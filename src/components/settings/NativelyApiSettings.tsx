@@ -342,6 +342,9 @@ function RollingPrice({ price, from }: { price: string; from: string }) {
   const value = reelDollars(price);
   const [shown, setShown] = useState(reduceMotion ? value : reelDollars(from) ?? value);
   useEffect(() => {
+    // A hidden page gets no frames, so the reels would sit on the old figure (a
+    // pack showing the plan's $8) until it is shown. Nobody sees a roll there.
+    if (document.visibilityState === 'hidden') { setShown(value); return; }
     const id = requestAnimationFrame(() => setShown(value));
     return () => cancelAnimationFrame(id);
   }, [value]);
@@ -952,7 +955,7 @@ const PACK_LOOK: Record<string, { mesh: TierMesh; pattern: TierPattern; blurb: s
   pack_heavy: { mesh: 'ultra', pattern: 'grid', blurb: 'For a busy week of meetings, with no plan to cancel.' },
 };
 
-function ProPacks({ currentPlan, onBuy, arrive, changeNote }: { currentPlan?: string; onBuy: (url: string) => void; arrive: (i: number) => object; changeNote?: string | null }) {
+function ProPacks({ currentPlan, onBuy, arrive, rollFrom = [], changeNote }: { currentPlan?: string; onBuy: (url: string) => void; arrive: (i: number) => object; rollFrom?: readonly string[]; changeNote?: string | null }) {
   const urls: Record<string, string> = { pack_light: CHECKOUT_URLS.packLight, pack_heavy: CHECKOUT_URLS.packHeavy };
   const current = currentPlan?.toLowerCase();
   // Funnel (plans_visit): the packs were on screen during this visit.
@@ -971,8 +974,8 @@ function ProPacks({ currentPlan, onBuy, arrive, changeNote }: { currentPlan?: st
               <div className="api-tier-well">
                 <p className="api-tier-blurb">{look.blurb}</p>
                 <p className="api-tier-price">
-                  {/* The plans' odometer, still here: it sets the same line height, so a pack and a plan match. */}
-                  <span className="api-tier-amount"><RollingPrice price={`$${p.price}`} from={`$${p.price}`} /></span>
+                  {/* The plans' odometer: it rolls from the plan price this card replaced, and sets the same line height, so a pack and a plan match. */}
+                  <span className="api-tier-amount"><RollingPrice price={`$${p.price}`} from={rollFrom[i] ?? `$${p.price}`} /></span>
                   <span className="api-tier-per">once</span>
                 </p>
                 <button
@@ -1171,14 +1174,23 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   const plansView: PlansView = packsView ? 'hourly' : billingCycle;
   // Cards only dissolve in after a press on the switch, never on first paint.
   const [viewSwitched, setViewSwitched] = useState(false);
+  // Hourly swaps the cards, so no price stays mounted to roll as Monthly /
+  // Yearly's do. The cards coming in roll from the prices they replace, slot
+  // by slot (Standard <-> Light, Pro <-> Heavy); a slot with nothing before it
+  // starts on its own price. Empty until the first switch: no roll on first paint.
+  const [priceFrom, setPriceFrom] = useState<readonly string[]>([]);
   const choosePlansView = (next: PlansView) => {
     if (next === plansView) return;
     if (next === 'hourly') {
+      setPriceFrom(PLANS.map((p) => (billingCycle === 'yearly' ? p.yearlyPrice : p.price)));
       setViewSwitched(true);
       setPacksView(true);
       return;
     }
-    if (packsView) setViewSwitched(true);
+    if (packsView) {
+      setPriceFrom(PRO_PACKS.map((p) => `$${p.price}`));
+      setViewSwitched(true);
+    }
     setPacksView(false);
     plansVisit.cycleSwitched(next);
     setBillingCycle(next);
@@ -1882,7 +1894,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
       <AnimatePresence mode="popLayout" initial={false}>
       {packsView ? (
         <motion.div key="packs" exit={prefersReducedMotion ? { opacity: 0, transition: { duration: 0.15 } } : DISSOLVE.leave}>
-          <ProPacks currentPlan={usageData?.plan} onBuy={(url: string) => openExternal(url, 'pack')} arrive={arrive} changeNote={isSaved && usageData ? planChangeNote(usageData, 'packs') : null} />
+          <ProPacks currentPlan={usageData?.plan} onBuy={(url: string) => openExternal(url, 'pack')} arrive={arrive} rollFrom={priceFrom} changeNote={isSaved && usageData ? planChangeNote(usageData, 'packs') : null} />
         </motion.div>
       ) : (
       <motion.div key="plans" className="space-y-3" exit={prefersReducedMotion ? { opacity: 0, transition: { duration: 0.15 } } : DISSOLVE.leave}>
@@ -1935,7 +1947,10 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
                     one cell (yearlyFace), so the price card keeps the packs'
                     exact layout and height (Evin, 2026-11-16). The faces
                     swap like the section title: 4px rise, 2px blur clearing;
-                    reduced motion keeps only the fade. */}
+                    reduced motion keeps only the fade. Each face still rolls
+                    in from the price it replaced when arriving from the
+                    Hourly packs (priceFrom) — RollingPrice falls back to a
+                    static label on its own for a cents amount like $12.50. */}
                 {yearlyPerMonth ? (
                   <p className="api-tier-price" style={{ display: 'grid', position: 'relative' }}>
                     <span className="sr-only">{`${yearlyPerMonth} a month, billed ${plan.yearlyPrice} a year, ${YEARLY_MONTHS_FREE} months free`}</span>
@@ -1954,7 +1969,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
                             transition: `opacity ${on ? 250 : 150}ms ease-in-out, transform ${on ? 250 : 150}ms ease-in-out, filter ${on ? 250 : 150}ms ease-in-out`,
                           }}
                         >
-                          <span className="api-tier-amount"><StaticPrice price={amount} /></span>
+                          <span className="api-tier-amount"><RollingPrice price={amount} from={priceFrom[PLANS.indexOf(plan)] ?? amount} /></span>
                           <span className="api-tier-per">{per}</span>
                         </span>
                       );
@@ -1989,7 +2004,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
                 ) : (
                   <p className="api-tier-price">
                     <span className="api-tier-amount">
-                      <RollingPrice price={price} from={price} />
+                      <RollingPrice price={price} from={priceFrom[PLANS.indexOf(plan)] ?? price} />
                     </span>
                     <span className="api-tier-per">{yearly ? '/ year' : '/ month'}</span>
                   </p>
