@@ -331,18 +331,23 @@
   color: var(--tier-faint);
 }
 .api-tier-save[data-on='true'] { color: var(--tier-save); }
-/* "/ month", or Yearly's "/ year" over "2 months free", beside the price.
-   Never wraps: a narrow card used to split "/ year" across two lines. Yearly's
-   two 16px lines are the 32px price line, bottom-aligned with it, so a Yearly
-   card stands exactly as tall as a Monthly one. */
-.api-tier-per-group {
-  display: inline-flex;
-  flex-direction: column;
+.api-tier-per { white-space: nowrap; }
+/* Yearly's "2 months free", pinned to the price row's top-right corner and
+   shown on both faces, "$20.83 / month" and "$250 / year" (Evin, 2026-11-16).
+   Out of the flow, so it takes no width or height and the 36px row cannot
+   grow. At the launcher's minimum width (cards 259px) the widest face,
+   "$29.17", still clears it by 18px; wider windows only add room. */
+.api-tier-yearly-save {
+  position: absolute;
+  top: 0;
+  right: 0;
+  font-size: 12px;
+  line-height: 14px;
+  font-weight: 600;
+  color: var(--tier-save);
   white-space: nowrap;
+  pointer-events: none;
 }
-.api-tier-per-group[data-stacked='true'] { align-self: flex-end; }
-.api-tier-per-group[data-stacked='true'] > span { line-height: 16px; }
-.api-tier-save-stacked { margin: 0; }
 
 /* The button: .lg-paper on every tier, .lg-lavender on Pro. */
 .api-tier-cta {
@@ -377,8 +382,9 @@
 }
 .api-tier[data-tier='pro'] .api-tier-cta { color: var(--tier-lav-ink); background: var(--tier-sheen), var(--tier-lav); }
 
-/* Your current plan: the button's place, flat and inert. */
-.api-tier-cta[data-state='active'] {
+/* Your current plan, or a yearly key's locked row: the button's place, flat and inert. */
+.api-tier-cta[data-state='active'],
+.api-tier-cta[data-state='locked'] {
   cursor: default;
   font-weight: 500;
   color: var(--tier-muted);

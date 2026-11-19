@@ -5,7 +5,7 @@ import { prewarmPreparedJpeg } from './services/screen/preparedJpeg';
 import { repairCapReached, endsInsideFence } from './llm/repairCap';
 import { AntigravityService, initializeAntigravityLifecycle } from './services/AntigravityService';
 import { buildEmbeddingConfig } from './rag/embeddingConfigIdentity';
-import { app, BrowserWindow, clipboard, dialog, desktopCapturer, ipcMain, nativeImage, screen, shell, systemPreferences } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, desktopCapturer, ipcMain, nativeImage, safeStorage, screen, shell, systemPreferences } from 'electron';
 import { startChatWebSearch } from './services/webSearch/chatWebSearch';
 import { setOpenAtLogin, getOpenAtLogin } from './utils/windowsTaskbarPolicy';
 import { normalizeMeetingSurface } from './utils/meetingSurface';
@@ -27,6 +27,10 @@ import { CardLedger } from './services/cards/CardLedger';
 import { funnelTelemetry } from './services/FunnelTelemetry';
 import { checkFunnelProps, SURFACES as FUNNEL_SURFACES } from '../src/lib/funnel/funnelCatalog.mjs';
 import { mapTrialStartResult, resolveEntitlement, resolveMeetingAi, trialCardActionForChoice, usesLocalModel } from '../src/lib/funnel/funnelState.mjs';
+import { loadNativeModule } from './audio/nativeModuleLoader';
+import { classifyAnswerPress } from '../src/lib/funnel/answerPress.mjs';
+/** Where a trial's hardware id came from when LicenseManager's native module gave none (funnel trial_start_result.hwid_from). */
+type TrialHwidFrom = 'native_reload' | 'ioreg' | 'registry' | 'machine_id_file' | 'none';
 import { nativePromptsBlocked, UNDETECTABLE_REFUSAL_ERROR, UNDETECTABLE_REFUSAL_MESSAGES } from './services/stealthPromptGate';
 import { TEXT_PLACEHOLDER_RE } from './utils/curlPlaceholderPolicy';
 import { routeOverlayUiAction } from './utils/overlayUiActionRouter';
@@ -766,7 +770,37 @@ export function initializeIpcHandlers(appState: AppState): void {
    * server, have it refused, and call revertNativelyAutoDefaults() — undoing the
    * promotion this exists to apply.
    */
+  /**
+   * Hand the embedder the Natively credential that is stored NOW.
+   *
+   * NativelyEmbeddingProvider captures its key at construction, and nothing on
+   * the key paths rebuilt it — only boot, a Gemini/OpenAI key save and the
+   * Ollama pull did. So a customer who upgraded mid-meeting (Pro key cancelled,
+   * Ultra key pasted) kept embedding with the cancelled key: every /v1/embed
+   * answered 403 subscription_inactive, once a minute, and meeting memory and
+   * reference-file retrieval were dark until the app restarted (2026-11-16, 80+
+   * minutes of 403s from one Ultra customer).
+   *
+   * Cheap to call: EmbeddingPipeline.initialize() re-resolves only when
+   * embeddingConfigChanged() says an input moved (the key, the trial token).
+   */
+  const refreshNativelyEmbeddings = (reason: string): void => {
+    try {
+      const ragManager = appState.getRAGManager?.();
+      if (!ragManager) return;
+      ragManager.initializeEmbeddings(buildEmbeddingConfig())
+        .then(() => {
+          appState.scheduleModeReferenceIndexRetry?.();
+          return ragManager.retryPendingEmbeddings?.();
+        })
+        .catch((e: any) => console.warn(`[IPC] embeddings refresh after ${reason} failed:`, e?.message));
+    } catch (e: any) {
+      console.warn(`[IPC] embeddings refresh after ${reason} failed:`, e?.message);
+    }
+  };
+
   const syncNativelyModelRuntime = (): void => {
+    refreshNativelyEmbeddings('Natively credential change');
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
@@ -1163,8 +1197,13 @@ export function initializeIpcHandlers(appState: AppState): void {
    * (recheckLicence skips the stand-down then) is stood down once the trial
    * goes, whichever way it goes. Returns whether anything changed. Never throws.
    */
+  // True while a pack in use takes Pro over from a plan whose licence just went
+  // (runLicenceRecheck's onLost): Pro is off for those few seconds, and a stand-
+  // down then would switch off what the pack's Pro keeps (2026-11-18).
+  let packTakingOverPro = false;
   const standDownIfNoPro = (reason: string): boolean => {
     try {
+      if (packTakingOverPro) return false;
       if (isProOrTrialActive()) return false;
       let changed = false;
       try {
@@ -1397,13 +1436,58 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle('license:activate', async (event, key: string) => {
     try {
       const { LicenseManager } = require('../premium/electron/services/LicenseManager');
-      const result = await LicenseManager.getInstance().activateLicense(key);
+      const lm = LicenseManager.getInstance();
+      // The Natively key whose licence this activation may replace: put back if
+      // the pasted pack key cannot be saved for the AI (below).
+      let keyBefore: string | undefined;
+      try {
+        const { CredentialsManager } = require('./services/CredentialsManager');
+        const cmBefore = CredentialsManager.getInstance();
+        keyBefore = cmBefore.getNativelyPackApiKey?.() || cmBefore.getMainNativelyApiKey?.();
+      } catch { /* no key to put back */ }
+      let result = await lm.activateLicense(key);
       funnelTelemetry.keyEntered('pro_licence', result?.success ? 'ok' : 'invalid');
       if (result?.success) {
-        proWatch.check();
+        // A Pro pack key pasted here (2026-11-19): the licence alone left the
+        // buyer paywalled, because a pack gives Pro only with the AI and
+        // speech-to-text on Natively API, and nothing saved the key for them.
+        // Saved as if pasted under AI Providers (a plan key already there keeps
+        // its place and the pack is held beside it), then the pack switch runs.
+        // A plan key pasted here is left as before: licence only.
+        let details: { provider?: string; plan?: string } | null = null;
+        try { details = lm.getLicenseDetails(); } catch { /* not a pack, as far as we can tell */ }
+        const { isPackLicence } = require('./services/packs/packProRule') as typeof import('./services/packs/packProRule');
+        if (isPackLicence(details?.provider, details?.plan)) {
+          const pasted = typeof key === 'string' ? key.trim() : '';
+          const { CredentialsManager } = require('./services/CredentialsManager');
+          const cm = CredentialsManager.getInstance();
+          if (pasted && pasted !== cm.getMainNativelyApiKey() && pasted !== cm.getNativelyPackApiKey()) {
+            const saveKey = registeredHandlers.get('set-natively-api-key');
+            const saved = saveKey
+              ? await Promise.resolve(saveKey({}, pasted)).catch((e: any) => ({ success: false, error: e?.message }))
+              : { success: false, error: 'set-natively-api-key not registered' };
+            if (!saved?.success) {
+              // Not saved (a second pack key while one is in use: one pack key
+              // per customer; or the store refused). Its licence would show Pro
+              // the AI can never use: put back the licence of the key in use and
+              // say why, rather than report success.
+              console.warn('[IPC] license:activate: pack licence stored, but saving its key for the AI failed:', saved?.error);
+              if (keyBefore && keyBefore !== TRIAL_SENTINEL_KEY && keyBefore !== pasted) {
+                await Promise.resolve(lm.activateWithApiKey(keyBefore)).catch(() => null);
+              }
+              result = { success: false, error: saved?.error || 'Could not save this pack key.' };
+            }
+          }
+          checkProNow();
+        } else {
+          proWatch.check();
+        }
+        // What the windows show is what holds now: a pack off Natively API, or
+        // a licence just put back, is not "Pro on".
+        const isPremiumNow = licencePremiumForWindows();
         BrowserWindow.getAllWindows().forEach((win) => {
           if (!win.isDestroyed())
-            win.webContents.send('license-status-changed', { isPremium: true });
+            win.webContents.send('license-status-changed', { isPremium: isPremiumNow });
         });
         // A licence supersedes an EXPIRED trial (a running one keeps going: the
         // licence is the Pro app, not AI access).
@@ -1457,7 +1541,26 @@ export function initializeIpcHandlers(appState: AppState): void {
     });
     return recheckLicence(lm, {
       stillAllowed: isProOrTrialActive,
-      onLost: () => {
+      onLost: async () => {
+        // The plan's licence went while a pack is in use: the plan may have
+        // ended, and the pack includes Pro (services/packs/nativelyPackFallback.ts
+        // moves it to the pack key). The pack takes Pro over FIRST; only if Pro
+        // is still gone after that is anything switched off. Switching off
+        // first left Profile Intelligence and the Pro mode off for good once
+        // the pack's Pro arrived (live test 2026-11-18).
+        try {
+          const { currentNativelyPackFallback } = require('./services/packs/nativelyPackFallback') as typeof import('./services/packs/nativelyPackFallback');
+          const fb = currentNativelyPackFallback();
+          if (fb?.state().inUse) {
+            packTakingOverPro = true;
+            try { await fb.check('licence lost'); } finally { packTakingOverPro = false; }
+            if (isProOrTrialActive()) {
+              console.log('[IPC] the plan\'s licence went; the pack in use took Pro over: Pro switches kept');
+              tell(licencePremiumForWindows());
+              return;
+            }
+          }
+        } catch { packTakingOverPro = false; /* not wired */ }
         try {
           const orchestrator = appState.getKnowledgeOrchestrator();
           if (orchestrator) {
@@ -1502,16 +1605,189 @@ export function initializeIpcHandlers(appState: AppState): void {
       () => appState.processingHelper?.getLLMHelper?.()?.fastResponseFamilyNow?.() ?? null,
     );
   } catch { /* the saved default model is read instead */ }
+  // A Pro pack moves the AI and speech-to-text to Natively API once per pack
+  // key, and puts them back when the pack is gone (packs/packNativelySwitch.ts).
+  // Runs wherever Pro is re-read: launch (a pack bought on an older version),
+  // every Pro watch, and right after an activation or a provider change.
+  let packSwitchRun: Promise<void> | null = null;
+  let packGoneSince: number | null = null;
+  // Fast Response Mode, live and in every window, as set-groq-fast-text-mode
+  // does after its save.
+  const applyFastModeLive = (on: boolean): void => {
+    appState.processingHelper?.getLLMHelper?.()?.setGroqFastTextMode?.(on);
+    BrowserWindow.getAllWindows().forEach((win) => {
+      if (!win.isDestroyed()) win.webContents.send('groq-fast-text-changed', on);
+    });
+  };
+  // A cleared or refused key puts back a Fast Response Mode the pack turned
+  // off; CredentialsManager saves it, this makes it live.
+  try { require('./services/CredentialsManager').CredentialsManager.getInstance().setPackFastModeListener(applyFastModeLive); } catch { /* applied at the next launch */ }
+  // ...and the embedding choice the switch replaced: through the Retrieval
+  // settings path (provider check, re-index), after the credentials save that
+  // called it, and only while embeddings are still on auto (a pin made since stands).
+  try {
+    require('./services/CredentialsManager').CredentialsManager.getInstance().setPackEmbeddingListener((choice: { mode?: string; provider?: string }) => {
+      setTimeout(() => {
+        try {
+          const { SettingsManager } = require('./services/SettingsManager');
+          const now = SettingsManager.getInstance().get('embedding') as { mode?: string } | undefined;
+          if ((now?.mode ?? 'auto') !== 'auto') return;
+          const handler = registeredHandlers.get('embedding:set-config');
+          if (handler) void Promise.resolve(handler({}, choice)).catch((e: any) => console.warn('[IPC] embedding put-back failed:', e?.message ?? e));
+        } catch (e: any) { console.warn('[IPC] embedding put-back failed:', e?.message ?? e); }
+      }, 0);
+    });
+  } catch { /* the user picks it again */ }
+  // Keys the server said are not live (refused, a pack that is over), and keys
+  // it did not answer for: asked again only after a while, not every 30 s.
+  const keyStateQuietUntil = new Map<string, number>();
+  let packSwitchEnteredAgain = false;
+  const reconcilePackSwitchNow = (opts: { entered?: boolean } = {}): void => {
+    if (packSwitchRun) {
+      // An entered key must not be lost to a background run already going.
+      if (opts.entered) packSwitchEnteredAgain = true;
+      return;
+    }
+    const entered = !!opts.entered;
+    packSwitchRun = (async () => {
+      const { reconcilePackSwitch } = require('./services/packs/packNativelySwitch') as typeof import('./services/packs/packNativelySwitch');
+      const { isPackLicence } = require('./services/packs/packProRule') as typeof import('./services/packs/packProRule');
+      const { storedLicenceFacts } = require('./services/proAccess') as typeof import('./services/proAccess');
+      const { CredentialsManager } = require('./services/CredentialsManager');
+      const { createHash } = require('node:crypto') as typeof import('node:crypto');
+      const licence = storedLicenceFacts();
+      if (!licence) return; // unreadable is not "no licence": nothing is put back on a guess
+      const cm = CredentialsManager.getInstance();
+      // A locked Keychain or unavailable DPAPI reads the licence file as "no
+      // licence" without throwing. Nothing moves until the store reads again:
+      // a restore on that guess, then the pack seen again, would switch twice.
+      if (cm.isCredentialStoreDegraded?.() || !safeStorage?.isEncryptionAvailable?.()) return;
+      const llm = () => appState.processingHelper?.getLLMHelper?.();
+      const { SettingsManager } = require('./services/SettingsManager');
+      const settings = SettingsManager.getInstance();
+      const fingerprint = (key: string | undefined): string | null =>
+        key && key !== TRIAL_SENTINEL_KEY ? createHash('sha256').update(key).digest('hex').slice(0, 16) : null;
+      const keyById = new Map<string, string>();
+      const rerankerProvider = (): string | null => ((settings.get('reranker') as { provider?: string } | undefined)?.provider) ?? null;
+      const embedding = () => (settings.get('embedding') as import('./services/packs/packNativelySwitch').EmbeddingChoice | undefined) ?? null;
+      const result = await reconcilePackSwitch({
+        facts: () => {
+          // The pack's own key: the held pack key, else the saved key. Not the
+          // key in use, which flips to the plan key while the licence stays the pack.
+          const key: string | undefined = cm.getNativelyPackApiKey?.() || cm.getMainNativelyApiKey?.();
+          const keyId = fingerprint(key);
+          if (keyId && key) keyById.set(keyId, key);
+          const helper = llm();
+          const savedModel: string | null = cm.getDefaultModel() ?? null;
+          const scopes = settings.get('providerDataScopes') as { reference_files?: boolean } | undefined;
+          return {
+            licencePremium: licence.isPremium,
+            licenceProvider: licence.provider,
+            licenceIsPack: isPackLicence(licence.provider, licence.plan),
+            keyId,
+            mainKeyId: fingerprint(cm.getMainNativelyApiKey?.()),
+            memory: cm.getNativelyPackSwitch() ?? null,
+            savedModel,
+            liveModel: helper?.getCurrentModelId?.() ?? savedModel,
+            sttProvider: cm.getSttProvider() ?? null,
+            rerankerProvider: rerankerProvider(),
+            embedding: embedding(),
+            // Same rule as the reranker promotion (CredentialsManager): document
+            // text leaves this device only if the privacy settings allow it.
+            documentsStayLocal: scopes?.reference_files === false,
+            // No AI helper yet: nothing moves until it is up.
+            aiReady: !!helper,
+            entered,
+          };
+        },
+        savedModel: () => cm.getDefaultModel() ?? null,
+        sttProvider: () => cm.getSttProvider() ?? null,
+        rerankerProvider,
+        embedding,
+        // As the Retrieval settings save them: the same handlers, the same checks
+        // and, for embeddings, the same re-index.
+        setReranker: (provider) => {
+          const current = (settings.get('reranker') as Record<string, unknown> | undefined) ?? {};
+          return !!settings.set('reranker', { ...current, provider });
+        },
+        setEmbedding: async (choice) => {
+          const handler = registeredHandlers.get('embedding:set-config');
+          if (!handler) return false;
+          const res = await Promise.resolve(handler({}, choice)).catch(() => null);
+          return !!res?.success;
+        },
+        keyState: async (keyId) => {
+          // fetchKeyUsage is declared further down this function: wait for it.
+          await null;
+          const quiet = keyStateQuietUntil.get(keyId);
+          if (quiet && Date.now() < quiet) return null;
+          const key = keyById.get(keyId);
+          if (!key) return null;
+          const { usedUp, packIsOver } = require('./services/packs/nativelyPackFallback') as typeof import('./services/packs/nativelyPackFallback');
+          const usage = await fetchKeyUsage(key);
+          if (usage.ok && !usage.pack?.ended) return { live: true, usedUp: usedUp(usage) ?? new Set() };
+          // Refused or over: asked again in 6 h (a renewal, a new pack). No
+          // answer at all (offline, a 5xx): in 10 minutes.
+          keyStateQuietUntil.set(keyId, Date.now() + (packIsOver(usage) ? 6 * 3_600_000 : 10 * 60_000));
+          return packIsOver(usage) ? { live: false } : null;
+        },
+        meetingActive: () => appState.getIsMeetingActive?.() === true,
+        write: (change, memory) => cm.applyNativelyPackSwitch(change, memory),
+        beforeChange: () => {
+          try { require('./services/packs/packClockWiring').getPackMeetingClock().countsChanged(); } catch { /* no clock: nothing to bill */ }
+        },
+        // The running AI, the overlay's model chip and Settings follow the saved model.
+        applyModel: () => syncNativelyModelRuntime(),
+        fastFamilyNow: () => llm()?.fastResponseFamilyNow?.() ?? null,
+        fastModeOn: () => {
+          const { SettingsManager } = require('./services/SettingsManager');
+          return Boolean(SettingsManager.getInstance().get('groqFastTextMode'));
+        },
+        // As set-groq-fast-text-mode does: saved, live, and every window told.
+        setFastMode: (on) => {
+          const { SettingsManager } = require('./services/SettingsManager');
+          if (!SettingsManager.getInstance().set('groqFastTextMode', on)) return false;
+          applyFastModeLive(on);
+          return true;
+        },
+        applyStt: async () => {
+          try { await appState.reconfigureSttProvider(); } finally { broadcastCredentialsChanged(); }
+        },
+        goneConfirmed: (gone) => {
+          if (!gone) { packGoneSince = null; return false; }
+          const now = Date.now();
+          if (packGoneSince === null || now < packGoneSince) { packGoneSince = now; return false; }
+          return now - packGoneSince >= 20_000; // the next 30 s watch, not the same moment
+        },
+        log: (m) => console.log(`[IPC] ${m}`),
+      });
+      // Pro follows at once, not at the next 30 s watch.
+      if (result) proWatch.check();
+    })()
+      .catch((e: any) => console.warn('[IPC] Natively switch failed:', e?.message ?? e))
+      .finally(() => {
+        packSwitchRun = null;
+        if (packSwitchEnteredAgain) {
+          packSwitchEnteredAgain = false;
+          reconcilePackSwitchNow({ entered: true });
+        }
+      });
+  };
+  // The switch first: its saves and the model change happen before its first
+  // await, so the watch already reads the moved providers and never stands Pro
+  // down just to bring it back.
+  reconcilePackSwitchNow();
   proWatch.check();
   checkProNow = () => {
     // The pack clock bills the time up to this switch by the providers it ran
     // on, not by the ones just picked (packs/PackMeetingClock.ts countsChanged).
     try { require('./services/packs/packClockWiring').getPackMeetingClock().countsChanged(); } catch { /* no clock: nothing to bill */ }
+    reconcilePackSwitchNow();
     proWatch.check();
   };
   {
     proWatchTimer && clearInterval(proWatchTimer);
-    proWatchTimer = setInterval(() => proWatch.check(), PRO_WATCH_EVERY_MS);
+    proWatchTimer = setInterval(() => { reconcilePackSwitchNow(); proWatch.check(); }, PRO_WATCH_EVERY_MS);
     if (typeof (proWatchTimer as any).unref === 'function') (proWatchTimer as any).unref();
   }
   try {
@@ -12776,6 +13052,58 @@ export function initializeIpcHandlers(appState: AppState): void {
   const _plansCache = new Map<string, { data: any; ts: number }>();
   const PLANS_CACHE_TTL_MS = 15 * 60_000;
 
+  /**
+   * One app, two Natively keys (2026-11-17). A pack key pasted while a live
+   * monthly/yearly key is saved is HELD beside it, not saved over it; a
+   * monthly/yearly key pasted over a live pack saves normally and holds the
+   * pack. The held key takes over when the plan is used up
+   * (services/packs/nativelyPackFallback.ts). Removing the saved key while a
+   * pack is held saves the pack key in its place.
+   *
+   * Answers `done` when the save is finished here (the key was held), else the
+   * key the normal save below should store.
+   */
+  const routePastedNativelyKey = async (cm: any, apiKey: string): Promise<{ done?: { success: boolean; error?: string; storedAs?: 'pack' }; apiKey: string }> => {
+    const pastedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+    if (pastedKey) {
+      const slot = await packFallback.slotForSave(pastedKey);
+      if (slot === 'same') return { done: { success: true, storedAs: 'pack' }, apiKey };
+      if (slot === 'pack_taken') {
+        // One pack key per customer: every pack lands on it (Evin, 2026-11-17).
+        console.log('[IPC] set-natively-api-key: refused a second pack key while a live one is here');
+        const { PACK_TAKEN_MESSAGE } = require('./services/packs/nativelyPackFallback') as typeof import('./services/packs/nativelyPackFallback');
+        return { done: { success: false, error: PACK_TAKEN_MESSAGE }, apiKey };
+      }
+      if (slot === 'pack') {
+        const wasInUse = cm.isNativelyPackInUse();
+        if (!cm.setNativelyPackApiKey(pastedKey)) return { done: { success: false, error: 'credentials_unavailable' }, apiKey };
+        if (wasInUse) await resyncNativelyKeyInUse('held pack key replaced');
+        _usageCache.clear();
+        broadcastCredentialsChanged();
+        // The pack is used first: it goes in use now.
+        void packFallback.check('pack key held');
+        BrowserWindow.getAllWindows().forEach((win) => {
+          if (!win.isDestroyed()) win.webContents.send('natively-pack-fallback-changed', packFallback.state());
+        });
+        funnelTelemetry.keyEntered('api_key', 'ok');
+        console.log('[IPC] set-natively-api-key: pack key held beside the saved plan key');
+        return { done: { success: true, storedAs: 'pack' }, apiKey };
+      }
+      if (slot === 'swap') {
+        cm.setNativelyPackApiKey(cm.getMainNativelyApiKey() ?? null);
+        console.log('[IPC] set-natively-api-key: plan key saved; the live pack key it replaces is held beside it');
+      }
+      return { apiKey };
+    }
+    const held: string | undefined = cm.getNativelyPackApiKey();
+    if (held) {
+      cm.setNativelyPackApiKey(null);
+      console.log('[IPC] set-natively-api-key: saved key removed — the held pack key becomes the saved key');
+      return { apiKey: held };
+    }
+    return { apiKey };
+  };
+
   safeHandle('set-natively-api-key', async (_, apiKey: string) => {
     // Set when the server REFUSES the key, so the handler can report the real
     // reason instead of the unconditional { success: true } it used to return
@@ -12788,6 +13116,10 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
+
+      const routed = await routePastedNativelyKey(cm, apiKey); // a pack key may be held
+      if (routed.done) return routed.done;
+      apiKey = routed.apiKey;
       const prevSttProvider = cm.getSttProvider();
       // Captured BEFORE the write, because the write overwrites the trial
       // sentinel. A live trial running underneath this save is a state both
@@ -12801,9 +13133,11 @@ export function initializeIpcHandlers(appState: AppState): void {
         !trialTimeIsUp();
       cm.setNativelyApiKey(apiKey);
 
-      // Update LLMHelper immediately (same pattern as other provider keys)
+      // Update LLMHelper immediately (same pattern as other provider keys).
+      // The key IN USE, not the one just saved: a held pack in use stays in use
+      // when a plan key is saved beside it (services/packs/nativelyPackFallback.ts).
       const llmHelper = appState.processingHelper.getLLMHelper();
-      llmHelper.setNativelyKey(apiKey || null);
+      llmHelper.setNativelyKey(cm.getNativelyApiKey() || null);
 
       // Sync the model into LLMHelper and notify the UI whenever the effective default changed
       const defaultModel = cm.getDefaultModel();
@@ -13005,9 +13339,23 @@ export function initializeIpcHandlers(appState: AppState): void {
         });
       }
 
+      // Last, once the stored key (and trial token) are final for this save:
+      // a refused key may have restored the trial above, a purchase cleared it.
+      refreshNativelyEmbeddings('Natively key saved');
+
       // A cleared key is not a key entered; the trial sentinel never comes
       // through this handler (trial:start writes it directly).
       if (apiKey) funnelTelemetry.keyEntered('api_key', keyRejection ? 'invalid' : 'ok');
+
+      // A plan key saved beside a held pack (the swap, or a new plan key): the
+      // pack is used first, so it goes (back) in use. Last, so the Pro set-up
+      // above for the plan's key is already done.
+      if (apiKey && !keyRejection && cm.getNativelyPackApiKey()) void packFallback.check('plan key saved beside a pack');
+
+      // A key entered and accepted: the AI, speech-to-text, the reranker and
+      // embeddings move to Natively API now, even for a key switched before
+      // (services/packs/packNativelySwitch.ts).
+      if (apiKey && !keyRejection) reconcilePackSwitchNow({ entered: true });
 
       return keyRejection
         ? { success: false, error: keyRejection.error }
@@ -13035,6 +13383,21 @@ export function initializeIpcHandlers(appState: AppState): void {
   //
   // NO KEY REQUIRED, deliberately: a visitor deciding which plan to buy has no
   // key yet, and that is exactly who the table is for.
+  // The opt-in diagnostic report (2026-11-18, #759). Both run only when the
+  // person asks: the preview shows exactly what the send would carry.
+  safeHandle('diagnostic-report:preview', async () => {
+    const { previewCurrentDiagnosticReport } = require('./services/diagnosticReportWiring') as typeof import('./services/diagnosticReportWiring');
+    return previewCurrentDiagnosticReport();
+  });
+  safeHandle('connect-diagnosis:last', async () => {
+    const { lastConnectionNotice } = require('./services/diagnosticReportWiring') as typeof import('./services/diagnosticReportWiring');
+    return lastConnectionNotice();
+  });
+  safeHandle('diagnostic-report:send', async () => {
+    const { sendCurrentDiagnosticReport } = require('./services/diagnosticReportWiring') as typeof import('./services/diagnosticReportWiring');
+    return sendCurrentDiagnosticReport();
+  });
+
   safeHandle('get-natively-plans', async () => {
     try {
       const cached = _plansCache.get('plans');
@@ -13085,12 +13448,18 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
-  safeHandle('get-natively-usage', async (_event, opts?: { force?: boolean }) => {
+  safeHandle('get-natively-usage', async (_event, opts?: { force?: boolean; which?: 'active' | 'main' | 'pack' }) => {
     // Hoisted out of try so the catch block's stale-cache lookup can reach it.
     let key: string | undefined;
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
-      key = CredentialsManager.getInstance().getNativelyApiKey();
+      const cmUsage = CredentialsManager.getInstance();
+      // 'active' (default): the key in use, which is what the quota banners
+      // describe. Plans & Billing asks for the saved key ('main') and for the
+      // pack key held beside it ('pack') separately.
+      key = opts?.which === 'main' ? cmUsage.getMainNativelyApiKey()
+        : opts?.which === 'pack' ? cmUsage.getNativelyPackApiKey()
+        : cmUsage.getNativelyApiKey();
       if (!key) return { ok: false, error: 'no_key' };
 
       // Return cached value if it's still fresh — skipped when the caller
@@ -13110,6 +13479,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       // to Standard): ask the licence server now rather than at the next 6-hour
       // check. A reason to ask only; the licence check decides.
       const askLicenceIf = (answer: { ok: boolean; plan?: unknown; error?: unknown }) => {
+        // The held pack key's own numbers say nothing about the key in use.
+        if (opts?.which === 'pack') return;
         try {
           const { usageSuggestsProLost } = require('./services/licenceRecheck') as typeof import('./services/licenceRecheck');
           if (usageSuggestsProLost(answer)) triggerLicenceRecheck('usage');
@@ -13137,6 +13508,16 @@ export function initializeIpcHandlers(appState: AppState): void {
       const data = (await res.json()) as any;
       askLicenceIf({ ok: true, plan: data?.plan });
       const result = { ok: true, ...data };
+      // A held pack that was over is live again: a new pack landed on its key.
+      // It is used first, so look now rather than at the slow watch.
+      if (opts?.which === 'pack' && data?.pack && !data.pack.ended) {
+        try {
+          const { currentNativelyPackFallback } = require('./services/packs/nativelyPackFallback') as typeof import('./services/packs/nativelyPackFallback');
+          const fb = currentNativelyPackFallback();
+          const st = fb?.state();
+          if (fb && st?.held && !st.inUse && !st.stoppedEarly) void fb.check('held pack live again');
+        } catch { /* not wired */ }
+      }
 
       // Cache the successful response
       _usageCache.set(key, { data: result, ts: Date.now() });
@@ -13144,7 +13525,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // The plan is now known. If it includes Pro and Pro is off on this device,
       // fix that here — this is the moment the user is looking at "Ultra" with no
       // Pro features. Fire-and-forget; passes the plan so no second request is made.
-      if (typeof data?.plan === 'string') {
+      if (typeof data?.plan === 'string' && opts?.which !== 'pack') {
         try {
           const { getProEntitlementReconciler } = require('./services/proEntitlementWiring');
           void getProEntitlementReconciler().run('usage-ok', { plan: data.plan });
@@ -13161,9 +13542,233 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
+  // The signed upgrade token for the saved key (natively-api /v1/upgrade-link,
+  // 2026-11-17). The Plans tab adds it to a checkout link so the purchase lands
+  // on THIS key even when the customer pays with another email. Any failure
+  // answers ok:false and the link opens untouched (the server then matches by
+  // email). The key itself never leaves the main process.
+  safeHandle('get-natively-upgrade-link', async (_event, family?: unknown) => {
+    try {
+      const { CredentialsManager } = require('./services/CredentialsManager');
+      const cm = CredentialsManager.getInstance();
+      // A plan purchase carries the plan's (saved) key; a pack purchase carries
+      // the held pack key, so the new pack stacks on the customer's ONE pack key
+      // even when they pay with another email.
+      const key: string | undefined = (family === 'pack' ? cm.getNativelyPackApiKey() : undefined) ?? cm.getMainNativelyApiKey();
+      if (!key) return { ok: false, error: 'no_key' };
+      const res = await fetch(`${NATIVELY_API_BASE}/v1/upgrade-link`, {
+        headers: { 'x-natively-key': key },
+        signal: AbortSignal.timeout(2500),
+      });
+      const body = (await res.json().catch(() => ({}))) as any;
+      if (!res.ok || body?.ok !== true) return { ok: false, error: body?.error || `http_${res.status}` };
+      return {
+        ok: true,
+        token: typeof body.token === 'string' ? body.token : null,
+        email: typeof body.email === 'string' ? body.email : null,
+      };
+    } catch (error: any) {
+      return { ok: false, error: error?.message || 'network_error' };
+    }
+  });
+
+  // A live yearly plan moving up a yearly tier on its own Dodo subscription
+  // (natively-api POST /v1/yearly-upgrade, 2026-11-17). Without expectedAmount it
+  // only asks what would be charged; with it, Dodo charges that amount (the
+  // server refuses if the amount moved). The saved plan key, never a held pack.
+  safeHandle('natively-yearly-upgrade', async (_e, plan: unknown, expectedAmount?: unknown) => {
+    try {
+      if (typeof plan !== 'string' || !/^(standard|pro|max|ultra)$/.test(plan)) return { ok: false, error: 'bad_plan' };
+      const { CredentialsManager } = require('./services/CredentialsManager');
+      const key: string | undefined = CredentialsManager.getInstance().getMainNativelyApiKey();
+      if (!key) return { ok: false, error: 'no_key' };
+      const body: Record<string, unknown> = { plan };
+      if (typeof expectedAmount === 'number' && Number.isFinite(expectedAmount)) body.expected_amount = expectedAmount;
+      const res = await fetch(`${NATIVELY_API_BASE}/v1/yearly-upgrade`, {
+        method: 'POST',
+        headers: { 'x-natively-key': key, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(20_000),
+      });
+      const out = (await res.json().catch(() => ({}))) as any;
+      const preview = out?.preview && Number.isFinite(out.preview.amount) && typeof out.preview.currency === 'string'
+        ? { plan: String(out.preview.plan), amount: Number(out.preview.amount), currency: out.preview.currency }
+        : null;
+      if (!res.ok || out?.ok !== true) return { ok: false, error: out?.error || `http_${res.status}`, preview };
+      if (out.changed) _usageCache.clear();
+      return { ok: true, changed: out.changed === true, preview };
+    } catch (error: any) {
+      return { ok: false, error: error?.message || 'network_error' };
+    }
+  });
+
   // Allow other handlers to force-invalidate the usage cache (e.g. after key change)
   safeHandle('invalidate-natively-usage-cache', () => {
     _usageCache.clear();
+    return { ok: true };
+  });
+
+  // ── One app, two Natively keys (2026-11-17) ──────────────────────────────────
+  // A pack key held beside a monthly/yearly key takes over while the plan's
+  // allowance is used up (services/packs/nativelyPackFallback.ts).
+  const fetchKeyUsage = async (key: string): Promise<import('./services/packs/nativelyPackFallback').KeyUsage> => {
+    try {
+      const res = await fetch(`${NATIVELY_API_BASE}/v1/usage`, {
+        headers: { 'x-natively-key': key },
+        signal: AbortSignal.timeout(8000),
+      });
+      const body = (await res.json().catch(() => ({}))) as any;
+      if (!res.ok) return { ok: false, error: body?.error || 'request_failed', status: res.status, ...(body?.pack ? { pack: body.pack } : {}) };
+      return { ok: true, ...body };
+    } catch (e: any) {
+      return { ok: false, error: 'network_error' };
+    }
+  };
+
+  /** Re-point everything that holds a Natively key at the key in use now. */
+  const resyncNativelyKeyInUse = async (reason: string): Promise<void> => {
+    const { CredentialsManager } = require('./services/CredentialsManager');
+    const cm = CredentialsManager.getInstance();
+    const active: string | undefined = cm.getNativelyApiKey();
+    _usageCache.clear();
+    try { appState.processingHelper?.getLLMHelper?.()?.setNativelyKey(active || null); } catch (e: any) {
+      console.warn('[PackFallback] LLM key update failed:', e?.message);
+    }
+    syncNativelyModelRuntime(); // retrieval, the model chip, the settings panels
+    // The voice pipeline holds its key: rebuild it (mid-meeting too) on the key in use.
+    if (cm.getSttProvider() === 'natively') {
+      try { await appState.reconfigureSttProvider(); } catch (e: any) { console.warn('[PackFallback] voice rebuild failed:', e?.message); }
+    }
+    try {
+      const { packMeetingClockIfStarted } = require('./services/packs/packClockWiring');
+      packMeetingClockIfStarted()?.keyChanged();
+    } catch { /* clock not running */ }
+    // Pro follows the key in use, and moves only when it has to (review
+    // 2026-11-17). A pack includes Natively Pro on Natively API.
+    //   - Pack in use: Pro is activated with the pack key only when Pro is not
+    //     on already (a Standard plan) or the plan itself has ended. A Pro, Max
+    //     or Ultra plan's licence stays on the plan's key, so the pack ending
+    //     never touches it.
+    //   - Plan key back: Pro is activated with it. A definite "no" (the plan has
+    //     no Pro, or its key is refused) re-checks the stored licence, which
+    //     removes a pack's Pro once the pack is over. No answer (offline, 5xx)
+    //     changes nothing: the licence re-check schedule settles it later. A
+    //     lifetime or Dodo licence is never touched (skipped).
+    try {
+      const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+      const lm = LicenseManager.getInstance();
+      const onPack = !!active && active === cm.getNativelyPackApiKey();
+      let changed = false;
+      if (onPack) {
+        if (!licencePremiumForWindows() || reason.startsWith('plan ended')) {
+          changed = !!(await lm.activateWithApiKey(active))?.success;
+        }
+      } else {
+        const result = active && active !== TRIAL_SENTINEL_KEY ? await lm.activateWithApiKey(active) : null;
+        changed = !!result?.success;
+        const definiteNo = !result
+          || (!result.success && !result.skipped && (result.keyRejected || /does not include Natively Pro/i.test(result.error || '')));
+        if (definiteNo) {
+          const { recheckProNow } = require('./services/packs/packClockWiring') as typeof import('./services/packs/packClockWiring');
+          await recheckProNow();
+          // The pack clock's teardown is main.ts's, registered at the first
+          // meeting: stand the Pro-only features down here as well, so a pack
+          // that ends before any meeting leaves nothing switched on.
+          standDownIfNoPro('pack over, plan key back');
+          changed = true;
+        }
+      }
+      if (changed) {
+        const isPremium = licencePremiumForWindows();
+        BrowserWindow.getAllWindows().forEach((win) => {
+          if (!win.isDestroyed()) win.webContents.send('license-status-changed', { isPremium });
+        });
+      }
+    } catch { /* open-source build: no Pro */ }
+    console.log(`[PackFallback] key in use re-synced (${reason})`);
+  };
+
+  const { createNativelyPackFallback, setNativelyPackFallback } =
+    require('./services/packs/nativelyPackFallback') as typeof import('./services/packs/nativelyPackFallback');
+  const packFallback = createNativelyPackFallback({
+    getMainKey: () => require('./services/CredentialsManager').CredentialsManager.getInstance().getMainNativelyApiKey(),
+    getPackKey: () => require('./services/CredentialsManager').CredentialsManager.getInstance().getNativelyPackApiKey(),
+    getInUseUntil: () => require('./services/CredentialsManager').CredentialsManager.getInstance().getNativelyPackInUseUntil(),
+    setInUseUntil: (iso) => { require('./services/CredentialsManager').CredentialsManager.getInstance().setNativelyPackInUseUntil(iso); },
+    fetchUsage: fetchKeyUsage,
+    resync: resyncNativelyKeyInUse,
+    notify: (state) => {
+      BrowserWindow.getAllWindows().forEach((win) => {
+        if (!win.isDestroyed()) win.webContents.send('natively-pack-fallback-changed', state);
+      });
+    },
+    isPlaceholderKey: (key) => key === TRIAL_SENTINEL_KEY,
+  });
+  setNativelyPackFallback(packFallback);
+  onNativelyPlanLimit((limit) => { void packFallback.onPlanLimit(limit); });
+  void packFallback.start().catch((e: any) => console.warn('[PackFallback] start failed:', e?.message));
+
+  /** The pack key held beside the saved key, for the Plans & Billing row. Never the key itself. */
+  safeHandle('get-natively-pack-key', () => {
+    const { CredentialsManager } = require('./services/CredentialsManager');
+    const cm = CredentialsManager.getInstance();
+    const pack: string | undefined = cm.getNativelyPackApiKey();
+    const state = packFallback.state();
+    return {
+      ok: true,
+      held: !!pack,
+      last4: pack ? pack.slice(-4) : null,
+      inUse: state.inUse,
+      until: state.until,
+      stoppedEarly: state.stoppedEarly,
+    };
+  });
+
+  /**
+   * The pack key was removed while Pro came from a pack (2026-11-18): that Pro
+   * is not this app's any more. Its key is gone, so meetings no longer count
+   * its hours, and it would have lasted until the pack's last day. Pro moves to
+   * the key that is left when that key includes it (a plan with Pro, or itself
+   * a pack); otherwise the pack's licence goes and the Pro features stand down.
+   * A plan, lifetime or Dodo licence is never touched (licenceIsPack). Never throws.
+   */
+  const dropRemovedPackPro = async (cm: any): Promise<void> => {
+    try {
+      const { licenceIsPack } = require('./services/proAccess') as typeof import('./services/proAccess');
+      if (!licenceIsPack()) return;
+      const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+      const lm = LicenseManager.getInstance();
+      const left: string | undefined = cm.getNativelyApiKey();
+      const moved = left && left !== TRIAL_SENTINEL_KEY
+        ? !!(await lm.activateWithApiKey(left).catch(() => null))?.success
+        : false;
+      if (!moved && licenceIsPack()) {
+        await lm.deactivate();
+        console.log('[IPC] pack key removed: the pack\'s Pro removed with it');
+        standDownIfNoPro('pack key removed');
+      }
+      proWatch.check();
+      const isPremium = licencePremiumForWindows();
+      BrowserWindow.getAllWindows().forEach((win) => {
+        if (!win.isDestroyed()) win.webContents.send('license-status-changed', { isPremium });
+      });
+    } catch (e: any) {
+      console.warn('[IPC] pack key removed: Pro check failed:', e?.message ?? e);
+    }
+  };
+
+  safeHandle('remove-natively-pack-key', async () => {
+    const { CredentialsManager } = require('./services/CredentialsManager');
+    const cm = CredentialsManager.getInstance();
+    const wasInUse = cm.isNativelyPackInUse();
+    if (!cm.setNativelyPackApiKey(null)) return { ok: false, error: 'credentials_unavailable' };
+    if (wasInUse) await resyncNativelyKeyInUse('pack key removed');
+    await dropRemovedPackPro(cm);
+    _usageCache.clear();
+    broadcastCredentialsChanged();
+    BrowserWindow.getAllWindows().forEach((win) => {
+      if (!win.isDestroyed()) win.webContents.send('natively-pack-fallback-changed', packFallback.state());
+    });
     return { ok: true };
   });
 
@@ -13175,8 +13780,10 @@ export function initializeIpcHandlers(appState: AppState): void {
   // fallback button) and by itself with a meeting (the hook further down).
   async function startTrialFlow(surface?: unknown) {
     const startSurface = funnelSurface(surface);
+    // Set when the hardware id did not come from LicenseManager's native module.
+    let hwidFrom: TrialHwidFrom | undefined;
     const reportStart = (r: Parameters<typeof mapTrialStartResult>[0]) =>
-      funnelTelemetry.track('trial_start_result', { surface: startSurface, result: mapTrialStartResult(r) });
+      funnelTelemetry.track('trial_start_result', { surface: startSurface, result: mapTrialStartResult(r), ...(hwidFrom ? { hwid_from: hwidFrom } : {}) });
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
@@ -13201,8 +13808,28 @@ export function initializeIpcHandlers(appState: AppState): void {
       } catch {
         /* LicenseManager not available — handled by the guard below */
       }
+      // The native module did not load for LicenseManager (2026-11-19: 23
+      // installs in 10 days never got a trial, while the rest of the app worked
+      // for them). Every esbuild bundle has its own loader, so this bundle's may
+      // still load it; failing that, the same id read without it
+      // (services/machineIdFallback.ts). Where it came from is reported, so the
+      // funnel shows how often each path is needed.
       if (!hwid || hwid === 'unavailable') {
-        console.error('[Trial] Refusing to start a trial without a real hardware id (native module unavailable).');
+        hwid = '';
+        try {
+          const own = loadNativeModule()?.getHardwareId?.();
+          if (typeof own === 'string' && own && own !== 'unavailable') { hwid = own; hwidFrom = 'native_reload'; }
+        } catch { /* the id read without the module, below */ }
+        if (!hwid) {
+          const { machineHardwareIdFallback, liveMachineIdDeps } = require('./services/machineIdFallback') as typeof import('./services/machineIdFallback');
+          const fb = await machineHardwareIdFallback(liveMachineIdDeps());
+          if (fb) { hwid = fb.hwid; hwidFrom = fb.source; }
+        }
+        if (hwid) console.warn(`[Trial] native hardware id unavailable to LicenseManager; using the same id read via ${hwidFrom}`);
+      }
+      if (!hwid) {
+        console.error('[Trial] Refusing to start a trial without a real hardware id (native module and machine id both unavailable).');
+        hwidFrom = 'none';
         reportStart({ hwidUnavailable: true });
         return { ok: false, error: 'hardware_id_unavailable' };
       }
@@ -16889,7 +17516,14 @@ export function initializeIpcHandlers(appState: AppState): void {
     ) => {
       // The press, for the answer's latency trace (PiTraceInit.startedAt).
       const pressedAt = tracerNow();
-      return _tracked(async () => {
+      // Counted into the running meeting by what it gave (src/lib/funnel/answerPress.mjs):
+      // "no answer and no failure" was the funnel's blind spot.
+      const answersBefore = appState.getIntelligenceManager?.()?.getAnswerCount?.();
+      const pressDone = funnelTelemetry.answerPressStarted();
+      let pressResult: { answer?: unknown; error?: unknown } | undefined;
+      let pressThrew = false;
+      try {
+        pressResult = await _tracked(async () => {
       // Auto Answer V3: a manual What-to-Answer (hotkey, button, or an accepted
       // offer card) commits whatever Auto Answer was offering — retract the card.
       try { appState.onManualWhatToAnswer?.(); } catch { /* never block the answer */ }
@@ -17228,6 +17862,21 @@ export function initializeIpcHandlers(appState: AppState): void {
         };
       }
       });
+      } catch (e) {
+        pressThrew = true;
+        throw e;
+      } finally {
+        try {
+          pressDone(classifyAnswerPress({
+            threw: pressThrew,
+            error: pressResult?.error,
+            answer: pressResult?.answer,
+            answersBefore,
+            answersAfter: appState.getIntelligenceManager?.()?.getAnswerCount?.(),
+          }));
+        } catch { /* analytics never touches the answer */ }
+      }
+      return pressResult;
     },
   );
 

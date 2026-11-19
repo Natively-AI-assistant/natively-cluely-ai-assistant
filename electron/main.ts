@@ -7,6 +7,7 @@
 // init_DatabaseManager() (which is what loads better-sqlite3).
 // ============================================================================
 import './nativeArchGate';
+import { summarizeRunEnd } from '../src/lib/funnel/runEnd.mjs';
 // Dev-only prompt recorder: must wrap fetch before any SDK client exists (inert unless NATIVELY_PROMPT_DEBUG=1, never when packaged).
 import './llm/promptDebug';
 // Pin the packaged userData to the historical "Natively" folder BEFORE any
@@ -64,6 +65,11 @@ trustSystemCertificates();
 if (!app.isPackaged) {
   require('dotenv').config();
 }
+
+// Any failed call to the Natively API starts the connection check
+// (connectivityWiring), not only the Pro check. After .env: the API origin
+// can come from it in development.
+try { (require('./services/connectivityWiring') as typeof import('./services/connectivityWiring')).installApiFailureHook(); } catch { /* the app works without it */ }
 
 // ============================================================================
 // FONTATIONS RENDERER-CRASH MITIGATION (2026-07-10) — user crash report on
@@ -247,7 +253,7 @@ process.on('uncaughtException', (err) => {
   // alive here is the worst outcome: the window keeps working, the user keeps
   // holding meetings, and every one of them is silently discarded. End the
   // process so the next launch comes back with a working database.
-  terminateAfterFatalError('uncaughtException', 1);
+  terminateAfterFatalError('uncaughtException', 1, err);
 });
 
 // Crash-loop guard for unhandledRejection, mirroring the render-process-gone
@@ -301,7 +307,7 @@ process.on('unhandledRejection', (reason, promise) => {
       rejectionsInWindow: unhandledRejectionHistory.length,
       windowMs: UNHANDLED_REJECTION_WINDOW_MS,
     });
-    terminateAfterFatalError('unhandledRejection-loop-giveup', 1);
+    terminateAfterFatalError('unhandledRejection-loop-giveup', 1, reason);
   }
 });
 
@@ -572,14 +578,14 @@ function emergencyCloseDatabase(reason: string): void {
 // — fatal signals routinely arrive in pairs (e.g. the mic and system STT
 // sockets failing in the same tick) and only the first may act.
 let _fatalMainProcess: FatalMainProcessCoordinator | null = null;
-function terminateAfterFatalError(reason: string, exitCode: number): void {
+function terminateAfterFatalError(reason: string, exitCode: number, error?: unknown): void {
   // 2026-11-14: every fatal exit tells the next launch it was one (app_run_ended
   // 'crash'). The give-ups (renderer crash loop, rejection loop, a failed
   // startup) exit through app.exit(), which skips before-quit, and used to
   // leave no reason at all.
   try {
     const { LifecycleTracker } = require('./utils/lifecycleTracker');
-    LifecycleTracker.getInstance().markFatal(reason);
+    LifecycleTracker.getInstance().markFatal(reason, error);
   } catch { /* best-effort */ }
   if (!_fatalMainProcess) {
     _fatalMainProcess = new FatalMainProcessCoordinator({
@@ -646,6 +652,8 @@ function writeProcessReport(label: string): string | null {
 
 function logStartupPhase(phase: string, meta: Record<string, unknown> = {}): void {
   logToFile(`[STARTUP:${phase}] ${safeJsonForLog(getCrashDiagnostics(meta))}`);
+  // The crash report says how far startup got (app_run_ended startup_phase).
+  try { require('./utils/lifecycleTracker').LifecycleTracker.getInstance().noteStartupPhase(phase); } catch { /* best-effort */ }
 }
 
 // Lazy redactor import — pulled at first call so this file can boot even if
@@ -9248,8 +9256,8 @@ export class AppState {
     //   ElevenLabsStreaming  language_code omitted
     //   NvidiaNimStreaming   null → the model's own multi default
     //   SonioxStreaming      no hint + enable_language_identification
-    //   LocalWhisperSTT      auto-detect (and self-normalises for Nemotron,
-    //                        which has no auto mode — see modelLanguageSupport)
+    //   LocalWhisperSTT      auto-detect (Nemotron: its own Auto prompt,
+    //                        NEMOTRON_AUTO_LANG_ID — see languageTable.ts)
     //   RestSTT              language form-field omitted
     // Collapsing here silently answered "Auto Detect" with English on all of
     // them, and — now that getSttLanguage() defaults to 'auto' — would have
@@ -10711,6 +10719,12 @@ export class AppState {
     this._applyDisguise(this.disguiseMode);
   }
 
+  /** Windows: the taskbar ID (and so icon and grouping) of one window. */
+  public applyTaskbarIdentity(win: BrowserWindow, mode = this.disguiseMode): void {
+    if (process.platform !== 'win32' || win.isDestroyed()) return;
+    win.setAppDetails({ appId: appUserModelIdForDisguise(mode, app.isPackaged) });
+  }
+
   // Attach (idempotently) a page-title-updated guard to a window: while
   // undetectable, the renderer's <title> ("Natively") must not override the
   // disguise window title. The page loads async (after createWindow), and
@@ -10807,8 +10821,16 @@ export class AppState {
     // is the installer shortcut's ID so the running window groups with a
     // pinned Natively instead of adding a second button; each disguise keeps
     // its own ID so it never groups with the real app. See windowsTaskbarPolicy.
+    //
+    // The disguise ID goes on each window (setAppDetails), never on the app:
+    // Electron stamps the APP's ID onto "<exe product name>.lnk" whenever a
+    // notification shows — the installer's own Natively.lnk — so a reminder
+    // while disguised would re-point the real shortcut at the disguise. And
+    // app.setAppUserModelId never reaches a window already on the taskbar,
+    // which kept its old icon after a live switch.
     if (isWin) {
-      app.setAppUserModelId(appUserModelIdForDisguise(mode));
+      app.setAppUserModelId(appUserModelIdForDisguise('none', app.isPackaged));
+      for (const win of BrowserWindow.getAllWindows()) this.applyTaskbarIdentity(win, mode);
     }
 
     // 4. Update Icons
@@ -11078,6 +11100,7 @@ async function initializeApp() {
       const appState = AppState.peekInstance();
       appState?.guardWindowTitle(win);
       appState?.guardWindowProtection(win);
+      appState?.applyTaskbarIdentity(win);
     } catch (err) {
       console.error('[Main] browser-window-created title guard failed:', err);
     }
@@ -11111,7 +11134,9 @@ async function initializeApp() {
         `[Lifecycle] previous session ended unexpectedly: ` +
         `pid=${prev.pid} lastEvent=${prev.lastEvent} reason=${prev.quitReason ?? 'unknown'} ` +
         `startedAt=${prev.startedAt} lastEventAt=${prev.lastEventAt}` +
-        (prev.lastIncident ? ` lastIncident=${prev.lastIncident.event}@${prev.lastIncident.at}` : '')
+        (prev.lastIncident ? ` lastIncident=${prev.lastIncident.event}@${prev.lastIncident.at}` : '') +
+        // 2026-11-16: what the crash report sends about it, so the log and the report agree.
+        ` report=${JSON.stringify(summarizeRunEnd(prev, app.getVersion())?.props ?? null)}`
       );
     }
   } catch (err) {
@@ -12304,6 +12329,7 @@ if (process.env.THINKING_MATRIX === '1') {
   });
 
   logStartupPhase('initializeApp:complete');
+  try { require('./utils/lifecycleTracker').LifecycleTracker.getInstance().markStartedUp(); } catch { /* best-effort */ }
 
   // Refresh each keyed provider's model catalogue once it is older than its TTL
   // (LiveModelCatalogService.ttlFor), off the launch path, then re-check hourly:
@@ -12878,6 +12904,6 @@ initializeApp().catch((err) => {
   // gate renders its own dialog and exits from its dedicated handler, so skip
   // it here and let that path own the user-facing message.
   if (!isNativeArchGateCrash(err)) {
-    terminateAfterFatalError('initializeApp-failed', 1);
+    terminateAfterFatalError('initializeApp-failed', 1, err);
   }
 })

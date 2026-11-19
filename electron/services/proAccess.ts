@@ -60,6 +60,17 @@ function readLicenceFacts(): { provider?: string; plan?: string; isPremium: bool
   licenceFacts = { at: now, provider: d?.provider, plan: d?.plan, isPremium: Boolean(d?.isPremium) };
   return licenceFacts;
 }
+/**
+ * The stored licence as stored (the pack rule not applied), kept 10 s. null
+ * when it cannot be read, which is not the same as no licence.
+ */
+export function storedLicenceFacts(): { provider?: string; plan?: string; isPremium: boolean } | null {
+  try {
+    return readLicenceFacts();
+  } catch {
+    return null;
+  }
+}
 /** Activation, deactivation, a re-check: read the licence afresh next time. */
 export function forgetLicenceFacts(): void {
   licenceFacts = null;
@@ -223,7 +234,7 @@ export function userBioForAnswers(): string {
  */
 export async function recheckLicence(
   license: { isPremium(): boolean; isPremiumAsync(): Promise<boolean> },
-  deps: { stillAllowed(): boolean; onLost(): void; onRestored?(): void },
+  deps: { stillAllowed(): boolean; onLost(): void | Promise<void>; onRestored?(): void },
 ): Promise<boolean> {
   let wasPremium = false;
   try { wasPremium = license.isPremium() === true; } catch { wasPremium = false; }
@@ -233,7 +244,8 @@ export async function recheckLicence(
     let allowed = false;
     try { allowed = deps.stillAllowed() === true; } catch { allowed = false; }
     if (!allowed) {
-      try { deps.onLost(); } catch { /* standing down is best effort */ }
+      // Awaited: onLost may first let a pack in use take Pro over (ipcHandlers.ts).
+      try { await deps.onLost(); } catch { /* standing down is best effort */ }
     }
   }
   if (!wasPremium && active) {
