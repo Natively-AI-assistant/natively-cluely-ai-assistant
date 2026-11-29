@@ -149,8 +149,9 @@ export function privateFactsText(facts: readonly PrivateFact[]): string {
   return `${PRIVATE_FACTS_HEADING}\n`
     + `The user's own notes say this is not for the other side: ${facts.map((f) => `"${f.text}"`).join(' ')}\n`
     + 'What they keep private is never said aloud: not the figure or detail, not rounded, not as a range around it, not as a hint, and never confirmed or '
-    + 'denied when the other side guesses it or asks directly (no "good guess", no "not quite", no "no"). Asked for it, decline in one friendly line (the '
-    + 'way their notes say to, if they say how) and move to what they do share. For that fact this replaces "say it as written" above; their other saved answers are still said as written.';
+    + 'denied. When the other side guesses it, answer as if no guess had been made: nothing about whether it is right, wrong, near or far. Asked for it, '
+    // Naming the phrases to avoid ("no 'good guess', no 'not quite'") made them the opening words of 2 of 2 answers.
+    + 'decline in one friendly line (the way their notes say to, if they say how) and move to what they do share. For that fact this replaces "say it as written" above; their other saved answers are still said as written.';
 }
 
 const JOB_MODES = new Set(['looking-for-work', 'technical-interview']);

@@ -105,8 +105,9 @@ export const OWN_ANSWER_SHAPE = `${OWN_ANSWER_SHAPE_HEADING}\n`
   + 'The shape, for a question about other interviews:\n'
   + '**If you have other processes:** Yes, I\'m talking with other companies as well, and I\'ll keep you posted on timing.\n'
   + '**If you don\'t:** No, this is the only process I\'m in right now.\n'
-  + '- A number or date only they know: one sentence that gives no figure or date of their own and does not call a stated range fine, workable, high or low. '
-  + 'It may repeat a range the other side stated, and ends by asking the one thing the answer depends on.';
+  + '- A number or date only they know (what they earn now, what they want, their notice or start date): one sentence that gives no figure or date of their '
+  + 'own and does not call a stated range fine, workable, high or low. It ends by asking the one thing the answer depends on (for pay, the range set for '
+  + 'the role). A range the other side stated is theirs: it may be repeated as theirs, never as what the user earns or wants.';
 
 /** Added when the user's own material speaks to some of the topics: those are settled, never options. */
 export function ownAnswerSettledLine(labels: readonly string[]): string {
@@ -137,7 +138,7 @@ export function ownAnswerDecidedLine(labels: readonly string[]): string {
 export function ownAnswerDecidedNote(labels: readonly string[]): string {
   if (!labels.length) return '';
   return `\n(This asks for the user's own answer about ${labels.join('; ')}: something only they know. If their notes or their own words above state it, `
-    + 'say that, as written. Otherwise do not pick it for them and do not answer a different question: write what the last section below says.)';
+    + 'say that, as written. Otherwise do not state it or pick it for them, and do not answer a different question: write what the last section below says.)';
 }
 
 const SAID_LINES_MAX = 4;
