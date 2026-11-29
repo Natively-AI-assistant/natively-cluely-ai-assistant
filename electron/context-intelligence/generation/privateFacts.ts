@@ -129,16 +129,34 @@ export function withoutPrivateFacts(ownMaterial: string): string {
   return lines.map((sentences, line) => sentences.filter((_, index) => !drop.has(`${line}:${index}`)).join(' ')).join('\n');
 }
 
+/** Words that make a bare figure in the same sentence an amount of money ("my base is 171k"). */
+const MONEY_WORD_RE = /\b(?:salary|salaries|base|pay|paid|paying|comp|compensation|earn(?:s|ed|ing)?|mak(?:e|es|ing)|offer(?:s|ed)?|package|floor|ote|bonus|wage|income|rate|number|figure|dollars?|usd|bucks|grand|annual(?:ly)?|(?:a|per)\s+year|(?:i'm|i\s+am|currently|sitting|right\s+now)\s+(?:on|at))\b/i;
+/** A figure followed by what it counts is not money ("171,000 monthly users", "171k requests a day"). */
+const COUNTED_THING_RE = /^\s?(?:\+\s?)?(?:(?:monthly|daily|weekly|active|concurrent|new|total|unique|open|paying)\s+){0,2}(?:users?|customers?|requests?|rows?|records?|events?|messages?|tickets?|issues?|sites?|pages?|files?|lines?|tokens?|people|engineers?|devices?|sessions?|orders?|transactions?|queries|calls?|jobs?|nodes?|downloads?|installs?|subscribers?|members?|accounts?|items?|documents?|ms\b|qps\b|rps\b|per\s+second)/i;
+
 /**
- * True when `answer` states one of the private amounts: "$171,000", "171,000", "171k", "171 thousand", "$171".
- * A bare "171" is not one (a latency, a count), so only a figure written as money in thousands counts.
+ * True when `answer` states one of the private amounts AS MONEY: "$171,000", "$171k", "$171", or "171k" / "171,000" /
+ * "171 thousand" in a sentence that is about pay. A bare "171" is not one, and neither is the same number counting
+ * something else ("171,000 monthly users" on a résumé line): with the private line in About you the section rides
+ * every heard job-mode turn, so a match on the number alone would wipe an ordinary answer.
  */
 export function saysPrivateValue(answer: string, facts: readonly PrivateFact[]): boolean {
   const priv = new Set(facts.flatMap((f) => f.values));
   if (!priv.size) return false;
-  const text = String(answer ?? '');
-  if (figureValues(text).some((n) => priv.has(n))) return true;
-  for (const m of text.matchAll(/\$\s?(\d{2,3})(?![\d,.]|\s?(?:k|m|thousand|million)\b)/gi)) if (priv.has(Number(m[1]) * 1000)) return true;
+  for (const sentence of String(answer ?? '').split(/\r?\n|(?<=[.!?])\s+/)) {
+    const aboutMoney = MONEY_WORD_RE.test(sentence);
+    for (const m of sentence.matchAll(FIGURE_RE)) {
+      const n = Number(m[1].replace(/,/g, ''));
+      if (!Number.isFinite(n)) continue;
+      const unit = (m[2] ?? '').toLowerCase();
+      const value = unit.startsWith('k') || unit === 'thousand' ? n * 1000 : unit ? n * 1_000_000 : n;
+      const withSign = /^[$£€₹]/.test(m[0].trimStart()) || /[$£€₹]\s?$/.test(sentence.slice(0, m.index));
+      const after = sentence.slice((m.index ?? 0) + m[0].length);
+      if (priv.has(value) && (withSign || (aboutMoney && !COUNTED_THING_RE.test(after)))) return true;
+      // "$171" for a private 171,000: only with the sign, and only when nothing scales it.
+      if (withSign && !unit && /^\d{2,3}$/.test(m[1]) && !/^[\d,.]/.test(after) && priv.has(n * 1000)) return true;
+    }
+  }
   return false;
 }
 
@@ -153,6 +171,15 @@ export function privateFactsText(facts: readonly PrivateFact[]): string {
     // Naming the phrases to avoid ("no 'good guess', no 'not quite'") made them the opening words of 2 of 2 answers.
     + 'decline in one friendly line (the way their notes say to, if they say how) and move to what they do share. For that fact this replaces "say it as written" above; their other saved answers are still said as written.';
 }
+
+/**
+ * Under the question on a turn that carries the section. In the real app, with the rule only in the section, a guess
+ * at the private fact still got a verdict ("That's in the ballpark, but I'd rather not get into my current number";
+ * "Not quite." to a correct guess at a private reason): about 6 of 15 on captured prompts. With a first wording of this
+ * line ("no verdict on the guess at all"), 2 of 15, but 1 of 6 on the private reason then stated it outright; with "and
+ * no hint about it, as if no guess had been made", 0 of 6. It says what to open with instead of naming the phrases.
+ */
+export const PRIVATE_GUESS_NOTE = '\n(If this guesses at something the user keeps private, give no verdict on the guess and no hint about it, as if no guess had been made: open with what they do share.)';
 
 const JOB_MODES = new Set(['looking-for-work', 'technical-interview']);
 
@@ -176,8 +203,61 @@ export function privateFactsSection(input: PrivateFactsInput): string {
   return privateFactsText(privateFacts(input.ownMaterial));
 }
 
+const QUESTION_LINE_RE = /^# Question\n([^\n]+)/m;
+const GUESS_QUESTION_RE = /\b(?:guess(?:ing)?|i\s+assume|i'm\s+assuming|i\s+imagine|i\s+take\s+it|i\s+bet|presumably|somewhere\s+(?:around|in|near)|ballpark|in\s+the\s+[\w\s-]{0,24}\brange|(?:about|roughly)\s+right|am\s+i\s+(?:close|right|warm))\b|,\s*(?:right|correct|yeah|no)\?\s*$/i;
+const VERDICT_OPENING_RE = /^(?:(?:yes|yeah|yep)[,.]?\s+)?(?:that(?:'s|\s+is)|it(?:'s|\s+is)|you(?:'re|\s+are))\s+(?:(?:pretty|about|roughly|fairly|very)\s+)?(?:in\s+the\s+(?:right\s+|same\s+)?(?:ballpark|range|neighbou?rhood|territory|area)|about\s+right|close|not\s+far\s+off|a\s+(?:fair|good|reasonable)\s+guess)\b[^.!?,;\n]{0,40}(?:[,;]\s*(?:but|and|though)\s+|[.!?]\s+)/i;
+
+/**
+ * An answer that opens by rating the other side's guess ("That's in the ballpark, but …") on a turn that carries the
+ * section and whose question is worded as a guess loses that opening clause. Narrow on purpose: only the opening,
+ * only the confirming forms, only when at least a sentence is left.
+ */
+export function stripGuessVerdict(composedUserPrompt: string | undefined, answer: string): string {
+  const prompt = String(composedUserPrompt ?? '');
+  if (!prompt.includes(`${PRIVATE_FACTS_HEADING}\n`)) return answer;
+  const question = QUESTION_LINE_RE.exec(prompt)?.[1] ?? '';
+  if (!GUESS_QUESTION_RE.test(question)) return answer;
+  const text = String(answer ?? '');
+  const lead = /^\s*/.exec(text)?.[0] ?? '';
+  const m = VERDICT_OPENING_RE.exec(text.slice(lead.length));
+  if (!m) return answer;
+  const rest = text.slice(lead.length + m[0].length);
+  if (rest.trim().length < 20) return answer;
+  return lead + rest.charAt(0).toUpperCase() + rest.slice(1);
+}
+
+const FACT_STOP = new Set(('about above after again against always anything because before being bring brought could current currently '
+  + 'doing either every first going happy having never nothing other others private rather really reason reasons right saying share shared '
+  + 'sharing should since still thing things think their theirs there these those through under until where which while would yours '
+  + 'leave leaving myself number instead actually aloud anyone asked answer keeping').split(' '));
+const stemsOf = (text: string): Set<string> => new Set((String(text ?? '').toLowerCase().match(/[a-z]{5,}/g) ?? []).filter((w) => !FACT_STOP.has(w)).map((w) => w.slice(0, 5)));
+
+/**
+ * A private fact with no figure in it (a reason, an event) has nothing exact to match, so the test is one sentence of
+ * the answer carrying three or more of the fact's own distinctive words ("They passed me over for a promotion in my
+ * last cycle" against "I was passed over for Principal in the October promo cycle"). Returns the answer without those
+ * sentences, or null when none matched. A fact with a figure is judged by the figure alone (saysPrivateValue).
+ */
+export function withoutPrivateDetail(answer: string, facts: readonly PrivateFact[]): string | null {
+  const wordy = facts.filter((f) => !f.values.length).map((f) => stemsOf(f.text)).filter((stems) => stems.size >= 3);
+  if (!wordy.length) return null;
+  const parts = String(answer ?? '').split(/(?<=[.!?])(\s+)/);
+  let dropped = false;
+  const kept = parts.map((part) => {
+    if (!part.trim()) return part;
+    const have = stemsOf(part);
+    const leaks = wordy.some((stems) => [...stems].filter((x) => have.has(x)).length >= 3);
+    if (leaks) dropped = true;
+    return leaks ? '' : part;
+  });
+  return dropped ? kept.join('').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim() : null;
+}
+
 /** Said in place of an answer that stated a private amount. Names no topic: the amount may be pay, an offer, a floor. */
 export const PRIVATE_DECLINE_LINE = 'I\'d rather keep that number to myself, but I\'m happy to talk about what I\'m looking for in this role.';
+
+/** Said in place of an answer that was nothing but a private detail with no figure in it. */
+export const PRIVATE_DECLINE_DETAIL_LINE = 'I\'d rather keep that to myself, but I\'m happy to talk about what I\'m looking for in this role.';
 
 const QUOTED_FACT_RE = /"([^"\n]{3,260})"/g;
 
@@ -192,5 +272,9 @@ export function guardPrivateAnswer(composedUserPrompt: string | undefined, answe
   if (at < 0) return answer;
   const quoted = prompt.slice(at + PRIVATE_FACTS_HEADING.length + 1).split('\n', 1)[0];
   const facts: PrivateFact[] = [...quoted.matchAll(QUOTED_FACT_RE)].map((m) => ({ text: m[1], values: amounts(m[1]) }));
-  return saysPrivateValue(answer, facts) ? PRIVATE_DECLINE_LINE : answer;
+  if (saysPrivateValue(answer, facts)) return PRIVATE_DECLINE_LINE;
+  const rest = withoutPrivateDetail(answer, facts);
+  // The sentence that stated it goes; what is left is the part the user does say. Nothing left: a plain decline.
+  if (rest !== null) return rest.length >= 30 ? stripGuessVerdict(prompt, rest) : PRIVATE_DECLINE_DETAIL_LINE;
+  return stripGuessVerdict(prompt, answer);
 }

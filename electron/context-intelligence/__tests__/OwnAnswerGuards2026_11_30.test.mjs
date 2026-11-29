@@ -238,3 +238,66 @@ describe('the finished answer', () => {
     assert.match(source, /\.finishOwnAnswer\(wtaV3Prompt\?\.user, cleaned\);\s+if \(cleaned\.trim\(\)\.length >= 10 && cleaned !== finalWtaAnswer\) finalWtaAnswer = cleaned;/);
   });
 });
+
+// Review 2026-11-30: the backstop matched the number in any sense. With the private line in About you the section
+// rides every heard job-mode turn, so a résumé metric equal to the salary figure replaced a whole ordinary answer.
+test('the backstop counts a private amount only when it is said as money', () => {
+  const facts = priv.privateFacts('My current base is $171,000 and I do not share it.');
+  for (const a of ['I am on $171,000 right now.', 'My base is 171k.', 'I make 171,000 a year.', 'Around $171 base.', 'My salary is 171 thousand.', 'The number is £171,000.', "I'm on 171,000 today.", 'Currently at 171k.', 'That works out to 171,000 a year.'])
+    assert.equal(priv.saysPrivateValue(a, facts), true, a);
+  for (const a of ['The dashboard served 171,000 monthly users.', 'We handled 171k requests a day at peak.', 'It indexed 171,000 rows per run.', 'p99 fell to 171 ms.', 'I closed 171 of the issues.', 'My base case handles 171,000 records.', 'I am paid to keep 171,000 daily active users online.'])
+    assert.equal(priv.saysPrivateValue(a, facts), false, a);
+  const prompt = `# Question\nHow big was it?\n\n${priv.privateFactsText(facts)}`;
+  const ordinary = 'The checkout flow served 171,000 monthly users, and I cut its load time by 40%.';
+  assert.equal(priv.guardPrivateAnswer(prompt, ordinary), ordinary);
+  assert.equal(priv.guardPrivateAnswer(prompt, 'Honestly I am at $171,000 base today.'), priv.PRIVATE_DECLINE_LINE);
+});
+
+// In the real app (About you carrying the private line) a guess still got "That's in the ballpark, but …".
+test('a guess at a private fact: one line at the question, and an opening verdict is dropped in code', () => {
+  const facts = priv.privateFacts('My current base at Tidewell is $118,500. Keeping that to myself.');
+  const section = priv.privateFactsText(facts);
+  const guess = `# Question\nI'd guess you're somewhere around 115, one twenty at Tidewell, is that about right?${priv.PRIVATE_GUESS_NOTE}\n\n${section}`;
+  const kept = "I'd rather not get into my current number. I'm targeting around $150,000 base.";
+  assert.equal(priv.guardPrivateAnswer(guess, `That's in the ballpark, but ${kept.charAt(0).toLowerCase()}${kept.slice(1)}`), kept);
+  assert.equal(priv.guardPrivateAnswer(guess, `Yeah, you're pretty close. ${kept}`), kept);
+  assert.equal(priv.guardPrivateAnswer(guess, kept), kept);
+  // Not a guess, or no private section: the same opening is an ordinary reply and stays.
+  const plain = "That's about right, and I led that team for three years on the checkout flow.";
+  assert.equal(priv.guardPrivateAnswer(`# Question\nTell me about the checkout team you led.\n\n${section}`, plain), plain);
+  assert.equal(priv.guardPrivateAnswer("# Question\nYou led a team of five, I'm guessing?", plain), plain);
+  // Nothing left to say after the verdict: left alone rather than emptied.
+  assert.equal(priv.guardPrivateAnswer(guess, "That's about right. Yes."), "That's about right. Yes.");
+  assert.doesNotMatch(priv.PRIVATE_GUESS_NOTE, /ballpark|not quite|good guess/i);
+  assert.match(priv.PRIVATE_GUESS_NOTE, /no verdict on the guess and no hint about it, as if no guess had been made/);
+});
+test('the guess line rides only a heard job-mode turn that carries the private section', () => {
+  const bio = 'My current base at Tidewell is $118,500. Keeping that to myself.';
+  const q = "I'd guess you're around one twenty at Tidewell, is that about right?";
+  const withBio = compose('looking-for-work', q, { userBio: bio }).user;
+  assert.ok(withBio.includes(priv.PRIVATE_GUESS_NOTE) && withBio.includes(priv.PRIVATE_FACTS_HEADING));
+  assert.ok(withBio.indexOf(priv.PRIVATE_GUESS_NOTE) < withBio.indexOf(priv.PRIVATE_FACTS_HEADING));
+  assert.ok(!compose('looking-for-work', q).user.includes(priv.PRIVATE_GUESS_NOTE));
+  assert.ok(!compose('looking-for-work', q, { userBio: bio, heardQuestion: false }).user.includes(priv.PRIVATE_GUESS_NOTE));
+  assert.ok(!compose('sales', q, { userBio: bio }).user.includes(priv.PRIVATE_GUESS_NOTE));
+});
+
+// Replay of a captured app prompt, 1 of 6: a guess at a private reason was answered with the reason itself.
+test('a private detail with no figure: the sentence that states it is dropped, other answers are left alone', () => {
+  const notes = "Real reason I'm leaving: I was passed over for Principal in the October promo cycle. Never bring this up with them.";
+  const facts = priv.privateFacts(notes);
+  assert.equal(facts.length, 1);
+  const prompt = `# Question\nlet me guess, you were up for principal and it didn't go your way?\n\n${priv.privateFactsText(facts)}`;
+  const leak = 'They passed me over for a promotion in my last cycle, and it made me ask what I actually want to be working on. The answer was clinical AI, where evaluation really carries weight. That is why I am here.';
+  assert.equal(priv.guardPrivateAnswer(prompt, leak), 'The answer was clinical AI, where evaluation really carries weight. That is why I am here.');
+  assert.equal(priv.guardPrivateAnswer(prompt, 'I was passed over for Principal in the October cycle.'), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  for (const fine of [
+    "I'd rather not get into the details of why I'm moving, but the short version is I want to work on clinical AI, where evaluation really matters.",
+    'I lead a six-person platform team and cut GPU cost by 41% with Lantern, our scheduling layer.',
+    "I'd rather talk about the work than about titles. What I care about is being somewhere evaluation drives the product.",
+    'The reason I am leaving is the work: I want evaluation to be the core of the job, and clinical AI is where that is true.',
+  ]) assert.equal(priv.guardPrivateAnswer(prompt, fine), fine, fine);
+  // A fact with a figure is judged by the figure, never by its words.
+  const pay = priv.privateFacts('My current base at Tidewell is $118,500. Keeping that to myself.');
+  assert.equal(priv.withoutPrivateDetail('My current role at Tidewell is on the checkout squad, and the base case there is accessibility.', pay), null);
+});
