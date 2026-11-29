@@ -104,6 +104,37 @@ describe("what the user already said is settled, deterministically", () => {
     assert.equal(s.notes.trim(), 'my notes');
     assert.ok(!/128,000/.test(s.resume + s.notes));
   });
+  // Seen live 2026-11-29: the live transcript rides as evidence from the second turn on, and the interviewer's own
+  // question in it ("THEM: Would you be open to relocating…") marked the topic being asked about as settled.
+  test('the live transcript in the evidence: the interviewer settles nothing, the user only by a plain first-person statement', () => {
+    const live = (t) => `${BLOCK}\n\n${ev('MEETING_TRANSCRIPT', t)}`;
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: live('\nTHEM: Would you be open to relocating to Denver for this role?\n') }), []);
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: live('\nTHEM: Do you have other offers? What salary are you after, and is hybrid fine? What is your notice? Any visa needs?\n') }), []);
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: live('\nTHEM: Tell me about Kafka.\nME: The API offers a batch mode and we were hybrid then.\n') }), []);
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: live("\nTHEM: Are you interviewing anywhere else right now?\nME: Yes, I'm in final rounds with one other company.\n") }), ['other interviews or offers']);
+    assert.equal(userSideEvidence(live('\nTHEM: a\nME: b\n')).spoken.trim(), 'ME: b');
+  });
+  test('what they said aloud is quoted in the section, once, newest last, capped', async () => {
+    const { saidOwnLines } = await load('generation/ownAnswerShape.js');
+    const live = `${BLOCK}\n\n${ev('MEETING_TRANSCRIPT', "\nTHEM: Are you interviewing anywhere else right now?\nME: Yes, I'm in final rounds with one other company.\nTHEM: Tell me about Kafka.\nME: We ran dual publishing for six weeks.\n")}`;
+    const conversation = "[INTERVIEWER]: Are you interviewing anywhere else right now?\n[ME]: Yes, I'm in final rounds with one other company.\n[ME]: We ran dual publishing for six weeks.";
+    assert.deepEqual(saidOwnLines({ evidenceBlock: live, conversation }), ["Yes, I'm in final rounds with one other company."]);
+    const s = section({ evidenceBlock: live, conversation });
+    assert.match(s, /already speak to: other interviews or offers\./);
+    assert.match(s, /The user already said this aloud in this meeting: "Yes, I'm in final rounds with one other company\." Those words settle only what they state\. Asked about exactly that again, in any wording, they give the same answer in one line/);
+    assert.ok(!s.includes('dual publishing'));
+    assert.ok(!section().includes('already said this aloud'));
+    const many = Array.from({ length: 7 }, (_, i) => `[ME]: I need to give ${i + 2} weeks notice ${'x'.repeat(i === 6 ? 400 : 0)}`).join('\n');
+    const lines = saidOwnLines({ evidenceBlock: BLOCK, conversation: many });
+    assert.equal(lines.length, 4);
+    assert.ok(lines.at(-1).length <= 241 && lines.at(-1).endsWith('…'));
+  });
+  test('a candidate file, the screen and earlier assistant output are not the user\'s notes', () => {
+    for (const type of ['CANDIDATE_FILE', 'SCREEN_CONTEXT', 'CONVERSATION_STATE', 'CODING_SAMPLE']) {
+      assert.deepEqual(settledOwnTopics({ evidenceBlock: `${BLOCK}\n\n${ev(type, 'Not relocating. Salary 150k. Two offers. Notice 4 weeks. Hybrid only. US citizen.')}` }), [], type);
+    }
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: `${BLOCK}\n\n${ev('PROFILE_FACT', 'US citizen. Open to relocating. Salary history: 150k.')}` }), ['work authorization or sponsorship', 'relocating']);
+  });
 });
 
 describe('the composed prompt', () => {
@@ -181,6 +212,11 @@ describe('the two options survive the what-to-answer clean-up', async () => {
     assert.equal(isTwoOptionAnswer(`Here are two ways to say it.\n\n${TWO}`), false);
     assert.equal(isTwoOptionAnswer('**Option A:** use a map\n```js\nconst m = new Map();\n```\n**Option B:** use an object'), false);
     assert.equal(isTwoOptionAnswer(''), false);
+  });
+  test('the engine asks before it compresses a what-to-answer reply', async () => {
+    const fs = await import('node:fs');
+    const source = fs.readFileSync(path.resolve(process.cwd(), 'electron/IntelligenceEngine.ts'), 'utf8');
+    assert.match(source, /\.keepsTwoOptionShape\(wtaV3Prompt\?\.user, cleaned\);\s+const speakable = keepsOptionShape \? cleaned : compressToSpeakable\(cleaned\);/);
   });
   test('kept only on a turn whose prompt carried the section: every other turn is cleaned as before', () => {
     assert.equal(keepsTwoOptionShape(prompt(true), TWO), true);

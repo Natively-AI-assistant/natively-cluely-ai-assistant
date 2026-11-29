@@ -7622,12 +7622,12 @@ export class IntelligenceEngine extends EventEmitter {
                         && (wtaDiagramTurn?.signals?.undecided === true
                             || (wtaDiagramTurn?.request.operation !== 'explain' && wtaDiagramTurn?.request.output !== 'text-only'))
                         && /^[ \t]*\|.+\|[ \t]*$|^ {0,3}(?:`{3,}|~{3,})/m.test(cleaned);
-                    // Two labelled options for a question only the user can answer (ownAnswerShape.ts):
-                    // the labels are the answer. Stripped, the two opposite lines read as one paragraph.
-                    const keepsOptionShape = (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape'))
-                        .keepsTwoOptionShape(wtaV3Prompt?.user, cleaned);
-                    if (!keepsVisualShape && !keepsOptionShape && (SCAFFOLD_LABEL_RE.test(cleaned) || BOLD_PSEUDO_HEADER_RE.test(cleaned))) {
-                        const speakable = compressToSpeakable(cleaned);
+                    if (!keepsVisualShape && (SCAFFOLD_LABEL_RE.test(cleaned) || BOLD_PSEUDO_HEADER_RE.test(cleaned))) {
+                        // Two labelled options for a question only the user can answer (ownAnswerShape.ts):
+                        // the labels are the answer. Stripped, the two opposite lines read as one paragraph.
+                        const keepsOptionShape = (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape'))
+                            .keepsTwoOptionShape(wtaV3Prompt?.user, cleaned);
+                        const speakable = keepsOptionShape ? cleaned : compressToSpeakable(cleaned);
                         if (speakable.trim().length >= 40) cleaned = speakable;
                     }
                     if (cleaned.trim().length >= 10 && cleaned !== finalWtaAnswer) finalWtaAnswer = cleaned;

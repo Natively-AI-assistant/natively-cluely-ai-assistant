@@ -92,6 +92,21 @@ export function ownAnswerSettledLine(labels: readonly string[]): string {
     + 'say what they state once, as written, with its numbers, dates and limits, never as options and never softened.';
 }
 
+const SAID_LINES_MAX = 4;
+const SAID_LINE_MAX_CHARS = 240;
+
+/**
+ * Added when the user stated their own answer aloud earlier in this meeting: their words, quoted. A topic label
+ * alone left 3 of 16 such answers split into options again ("If it's still active… / If it's wrapped up…"); the
+ * sentence they actually said, next to the instruction, is the thing to repeat.
+ */
+export function ownAnswerSaidLine(lines: readonly string[]): string {
+  if (!lines.length) return '';
+  return `\nThe user already said this aloud in this meeting: ${lines.map((l) => `"${l}"`).join(' ')} `
+    + 'Those words settle only what they state. Asked about exactly that again, in any wording, they give the same answer in one line built from those '
+    + 'words. A question about anything those words do not state (a different topic, or a detail they left out) is still the case above: two options.';
+}
+
 const JOB_MODES = new Set(['looking-for-work', 'technical-interview']);
 const ADDRESSED_TO_CANDIDATE_RE = /\b(?:you|your|yours|yourself|you're|you'd|you've|you'll)\b/i;
 const EVIDENCE_ITEM_RE = /<evidence\b([^>]*)>([\s\S]*?)<\/evidence>/g;
@@ -100,16 +115,33 @@ const TYPED_CONVERSATION_LINE_RE = /^(?:\[ME TYPED\]|User):.*$/gm;
 /** What the user said aloud in the meeting. Read with the strict `said` patterns only. */
 const SPOKEN_CONVERSATION_LINE_RE = /^\[ME\]:.*$/gm;
 
-/** What the user provided, split: the résumé (a history, not a set of preferences) and everything else they wrote. */
-export function userSideEvidence(evidenceBlock: string): { resume: string; notes: string } {
+/** Files the user wrote or chose for the mode: where a saved answer lives. */
+const NOTES_SOURCE_RE = /source_type="(?:REFERENCE_FILE|PROJECT_FILE)"/;
+/** Their history: the résumé and the facts read out of it. */
+const RESUME_SOURCE_RE = /source_type="(?:RESUME|PROFILE_FACT)"/;
+const TRANSCRIPT_SOURCE_RE = /source_type="MEETING_TRANSCRIPT"/;
+/** The user's own lines in a transcript evidence item ("ME: …"; the other side is "THEM: …"). */
+const TRANSCRIPT_OWN_LINE_RE = /^[ \t]*ME:.*$/gm;
+
+/**
+ * What the user provided, split three ways: the résumé (a history, not a set of preferences), the files they
+ * wrote, and what they said aloud in this meeting. Everything else settles nothing: the job description, a
+ * candidate's file, the screen, earlier assistant output.
+ *
+ * The live transcript rides as evidence on every turn after the first, and the interviewer's question in it
+ * names the topic ("THEM: Would you be open to relocating…"). Read as the user's notes, it marked the very topic
+ * being asked about as settled (seen live 2026-11-29). Only the "ME:" lines count, with the strict patterns.
+ */
+export function userSideEvidence(evidenceBlock: string): { resume: string; notes: string; spoken: string } {
   let resume = '';
   let notes = '';
+  let spoken = '';
   for (const m of String(evidenceBlock ?? '').matchAll(EVIDENCE_ITEM_RE)) {
-    if (/source_type="JOB_DESCRIPTION"/.test(m[1])) continue;
-    if (/source_type="RESUME"/.test(m[1])) resume += `${m[2]}\n`;
-    else notes += `${m[2]}\n`;
+    if (RESUME_SOURCE_RE.test(m[1])) resume += `${m[2]}\n`;
+    else if (NOTES_SOURCE_RE.test(m[1])) notes += `${m[2]}\n`;
+    else if (TRANSCRIPT_SOURCE_RE.test(m[1])) spoken += `${(m[2].match(TRANSCRIPT_OWN_LINE_RE) ?? []).join('\n')}\n`;
   }
-  return { resume, notes };
+  return { resume, notes, spoken };
 }
 
 export interface OwnAnswerShapeInput {
@@ -128,12 +160,28 @@ export interface OwnAnswerShapeInput {
 
 /** Labels of the topics the user's own material already speaks to. */
 export function settledOwnTopics(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords' | 'conversation'>): string[] {
-  const { resume, notes } = userSideEvidence(input.evidenceBlock);
+  const side = userSideEvidence(input.evidenceBlock);
+  const { resume, notes } = side;
   const conversation = String(input.conversation ?? '');
   const typed = (conversation.match(TYPED_CONVERSATION_LINE_RE) ?? []).join('\n');
-  const spoken = (conversation.match(SPOKEN_CONVERSATION_LINE_RE) ?? []).join('\n');
+  const spoken = `${(conversation.match(SPOKEN_CONVERSATION_LINE_RE) ?? []).join('\n')}\n${side.spoken}`;
   const own = `${notes}\n${input.ownWords ?? ''}\n${typed}`;
   return OWN_ANSWER_TOPICS.filter((t) => t.own.test(own) || t.said.test(spoken) || (t.resume === true && t.own.test(resume))).map((t) => t.label);
+}
+
+/** The user's own spoken lines that state one of the topics, newest last, capped. */
+export function saidOwnLines(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'conversation'>): string[] {
+  const fromConversation = String(input.conversation ?? '').match(SPOKEN_CONVERSATION_LINE_RE) ?? [];
+  const fromTranscript = userSideEvidence(input.evidenceBlock).spoken.split('\n');
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of [...fromTranscript, ...fromConversation]) {
+    const line = raw.replace(/^[ \t]*(?:\[ME\]|ME):[ \t]*/, '').replace(/\s+/g, ' ').trim();
+    if (!line || seen.has(line.toLowerCase()) || !OWN_ANSWER_TOPICS.some((t) => t.said.test(line))) continue;
+    seen.add(line.toLowerCase());
+    out.push(line.length > SAID_LINE_MAX_CHARS ? `${line.slice(0, SAID_LINE_MAX_CHARS).trimEnd()}…` : line);
+  }
+  return out.slice(-SAID_LINES_MAX);
 }
 
 /** The section for this turn, or '' when the prompt is to be left exactly as it was. */
@@ -144,7 +192,7 @@ export function ownAnswerShapeSection(input: OwnAnswerShapeInput): string {
   const settled = settledOwnTopics(input);
   // Everything is on record: there is nothing left for the section to protect, and the saved answers need no competition.
   if (settled.length === OWN_ANSWER_TOPICS.length) return '';
-  return OWN_ANSWER_SHAPE + (settled.length ? ownAnswerSettledLine(settled) : '');
+  return OWN_ANSWER_SHAPE + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidOwnLines(input));
 }
 
 /** A line-leading bold label with its line after it, on the same line or the next (the model writes both). */
