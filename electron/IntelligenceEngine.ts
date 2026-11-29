@@ -7606,6 +7606,10 @@ export class IntelligenceEngine extends EventEmitter {
                     // verbatim into the spoken answer. Widen the gate to also fire on
                     // BOLD_PSEUDO_HEADER_RE — this adds no new stripping logic, it only
                     // lets compressToSpeakable's existing generic strip run.
+                    // A lead-in sentence in front of two options is about the answer, not part of it
+                    // (ownAnswerShape.ts trimOptionLeadIn); with it the options below were joined into one paragraph.
+                    cleaned = (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape'))
+                        .trimOptionLeadIn(wtaV3Prompt?.user, cleaned);
                     SCAFFOLD_LABEL_RE.lastIndex = 0;
                     BOLD_PSEUDO_HEADER_RE.lastIndex = 0;
                     // A turn that was asked to produce a visual keeps its shape.

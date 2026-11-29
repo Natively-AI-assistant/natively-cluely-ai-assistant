@@ -15,7 +15,10 @@
  *  - a number or date only they know → one line that names no figure of theirs and asks what it depends on.
  *
  * WHO DECIDES THAT A QUESTION IS ONE OF THESE: the model, from a conditional that names the ordinary answer as the
- * default. A keyword list was built and measured first and lost: on 30 held-out questions written by another model
+ * default and gives it a test for any wording ("would you have to guess their answer?"), asked again in one line under
+ * the question (2026-11-30: on a fresh set of oddly worded questions in the real app the topic list alone was applied
+ * to 8 of 24; with the test and the line at the question, 20 of 24 on those captured prompts). A short list of plain
+ * question forms is also read in code (`asked`), only to stop one misreading; it is not the router. A keyword list was built and measured first and lost: on 30 held-out questions written by another model
  * it caught 14 ("anything else in final stages I should know about so we don't lose you" has no keyword), and it
  * split 3 of 12 look-alike questions into options ("You were hybrid at Brindle. How did you run code review…").
  * The conditional left every look-alike and ordinary question as one normal answer.
@@ -90,12 +93,20 @@ export const OWN_ANSWER_TOPICS: readonly OwnAnswerTopic[] = [
 /** The section's heading: how a caller tells that a composed prompt carried it. */
 export const OWN_ANSWER_SHAPE_HEADING = '# Only if this question asks for something only the user knows';
 
+// The condition is a test the model can apply to ANY wording ("would you have to guess their answer?"), not a list of
+// topics to recognise. With the topic list alone, a fresh set of oddly worded questions in the real app was split 8 of
+// 24 times ("Would January fifth work as a first day?" → "January fifth works for me"); replaying those captured
+// prompts with this wording and the note at the question (OWN_ANSWER_QUESTION_NOTE): 6 → 20 of 24, and 0 of 15
+// look-alike and ordinary questions split.
 export const OWN_ANSWER_SHAPE = `${OWN_ANSWER_SHAPE_HEADING}\n`
-  + 'Skip this section and answer normally unless BOTH are true: (1) the question asks for the user\'s own private status, plan, preference, '
-  + 'number or date in their job search (other interviews or offers, work authorization or sponsorship, relocating, office days or working hours, '
-  + 'the pay they want or have now, whether a stated pay figure works for them, their notice period or start date), and (2) nothing above states '
+  + 'Skip this section and answer normally unless BOTH are true: (1) a truthful answer depends on something about the user\'s own situation that only '
+  + 'they know: whether they are talking to other employers or hold offers, their right to work or need for sponsorship, whether they would move and '
+  + 'where they will live, the days, hours or travel they can do, the pay they have, want or would accept, what they owe their current employer and '
+  + 'when they could start, or any other plan, preference or commitment of theirs from here on, and (2) nothing above states '
   + 'their answer: not their résumé, not their notes, and not what they themselves said earlier in this conversation (their [ME] lines). If they '
-  + 'already said it in this meeting, their answer is known: say it again plainly, once, never as options. A question about their past work, about the role, or about how to do something is not this, even when it uses the same words.\n'
+  + 'already said it in this meeting, their answer is known: say it again plainly, once, never as options. A question about their past work, about the role, or about how to do something is not this, even when it uses the same words. '
+  + 'The test: if you would have to guess their answer, it is this case, however the question is put ("would the fifth work?", "anything tying you to '
+  + 'where you are?", "is that doable for you?", "I\'m guessing that\'s less than you\'re on?").\n'
   + 'When both are true, do not pick the answer for them:\n'
   + '- A yes-or-no about their situation: write exactly two options to choose from, never three, one for each way their real answer could go, and nothing '
   + 'before, between or after them. Each option is on its own line: a bold label of two to five words naming their situation, then ONE sentence of at most '
@@ -140,6 +151,17 @@ export function ownAnswerDecidedNote(labels: readonly string[]): string {
   return `\n(This asks for the user's own answer about ${labels.join('; ')}: something only they know. If their notes or their own words above state it, `
     + 'say that, as written. Otherwise do not state it or pick it for them, and do not answer a different question: write what the last section below says.)';
 }
+
+/**
+ * Under the question on a turn that carries the section and that the code did not read (every unusual wording). The
+ * decision is asked for where the model reads the question, not only in a section further down: alone it took 13 of
+ * 18 missed questions to two options, the reworded condition alone 9 of 18. Worded first as "First decide what this
+ * asks", it made the model narrate the decision in an ordinary answer ("This one's about my own working style, so I
+ * can answer it directly"), hence the plain conditional and "never mention this check": 0 narrations in 60.
+ */
+export const OWN_ANSWER_QUESTION_NOTE = '\n(If a truthful answer depends on the user\'s own plans, availability, location, hours, travel, money, legal status, '
+  + 'other employers or obligations, and nothing above states it, you do not know their answer: do not pick one, and write what the last section below '
+  + 'says. Otherwise answer as usual. Either way, never mention this check.)';
 
 const SAID_LINES_MAX = 4;
 const SAID_LINE_MAX_CHARS = 240;
@@ -302,12 +324,39 @@ export function stripOptionSelfNotes(answer: string): string {
   }).join('\n');
 }
 
+const IF_LABEL_LINE_RE = /^[ \t]*\*\*\s*if\b[^*\n]{1,116}:\*\*/gim;
+
+/**
+ * A sentence in front of the options ("Their hours are a personal fact the evidence doesn't state, so I'll give two
+ * ways to say it."): 1 of 20. It is about the answer, not part of it, and it made the two options look like an
+ * ordinary answer to the clean-up, which then joined them into one paragraph. One short lead-in paragraph before
+ * exactly two "If …" options is dropped; anything else is left as it is.
+ */
+export function trimOptionLeadIn(composedUserPrompt: string | undefined, answer: string): string {
+  if (!composedUserPrompt?.includes(OWN_ANSWER_SHAPE_HEADING)) return answer;
+  const text = String(answer ?? '');
+  const labels = [...text.matchAll(IF_LABEL_LINE_RE)];
+  if (labels.length !== 2 || !labels[0].index) return answer;
+  const leadIn = text.slice(0, labels[0].index).trim();
+  if (!leadIn || leadIn.length > 240 || /\n\s*\n/.test(leadIn) || /^ {0,3}(?:`{3,}|~{3,})/m.test(text)) return answer;
+  const rest = text.slice(labels[0].index);
+  return isTwoOptionAnswer(rest) ? rest : answer;
+}
+
+/** "a few other companies", "a couple of other teams": a count of the user's own that nothing states. */
+const OPTION_COUNT_RE = /\b(?:a (?:few|couple of|handful of|number of)|several|multiple|some|two or three|a couple)\s+other\s+(compan(?:y|ies)|teams?|process(?:es)?|conversations?|interviews?|offers?|roles?|opportunit(?:y|ies)|places|firms|employers|loops?)\b/gi;
+
+/** Inside a recognised two-option answer, an invented count of other employers is taken out: "other companies". */
+export function stripOptionCounts(answer: string): string {
+  return isTwoOptionAnswer(answer) ? answer.replace(OPTION_COUNT_RE, 'other $1') : answer;
+}
+
 /**
  * The code-side guards for a finished what-to-answer answer, in one call for the engine: a private amount is never
- * left on screen, and a recognised two-option answer loses a note-to-self sentence. Any other answer comes back
- * unchanged.
+ * left on screen, and a recognised two-option answer loses a note-to-self sentence and an invented count of other
+ * employers. Any other answer comes back unchanged.
  */
 export function finishOwnAnswer(composedUserPrompt: string | undefined, answer: string): string {
   const guarded = guardPrivateAnswer(composedUserPrompt, answer);
-  return keepsTwoOptionShape(composedUserPrompt, guarded) ? stripOptionSelfNotes(guarded) : guarded;
+  return keepsTwoOptionShape(composedUserPrompt, guarded) ? stripOptionCounts(stripOptionSelfNotes(guarded)) : guarded;
 }

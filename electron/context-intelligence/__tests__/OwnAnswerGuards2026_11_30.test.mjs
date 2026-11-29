@@ -84,6 +84,25 @@ describe('question forms read in code', () => {
     const c = compose('looking-for-work', 'Where does this one sit for you against whatever else you have going?');
     assert.ok(c.user.includes('You may say what is typical'));
     assert.ok(c.user.trimEnd().endsWith(own.OWN_ANSWER_SHAPE));
+    // …and is asked, at the question, to decide which kind it is (in-app on a fresh set: 6 → 20 of 24 with it).
+    assert.ok(c.user.includes(`${own.OWN_ANSWER_QUESTION_NOTE}\n\n`));
+    assert.ok(c.user.indexOf(own.OWN_ANSWER_QUESTION_NOTE) > c.user.indexOf('# Question'));
+    assert.ok(c.user.indexOf(own.OWN_ANSWER_QUESTION_NOTE) < c.user.indexOf(own.OWN_ANSWER_SHAPE_HEADING));
+  });
+  test('the question note rides only with the section: never in another mode, on a typed turn, or once every topic is settled', () => {
+    const note = own.OWN_ANSWER_QUESTION_NOTE;
+    assert.ok(!compose('looking-for-work', 'What are your salary expectations?').user.includes(note), 'a decided turn carries its own note');
+    for (const modeId of ['general', 'sales', 'recruiting', 'lecture', 'team-meet']) {
+      if (MODE_POLICIES[modeId]) assert.ok(!compose(modeId, 'Could you see yourself based here?').user.includes(note), modeId);
+    }
+    assert.ok(!compose('looking-for-work', 'Could I see myself based there?', { heardQuestion: false, typedByUser: true }).user.includes(note));
+    assert.ok(!compose('looking-for-work', 'How does the scheduler decide what runs?').user.includes(note), 'not addressed to the candidate');
+    const settledAll = 'Other processes: final rounds with Pellucid. I am a US citizen. Not relocating. Hybrid at 2 days a week. Salary: base between 182 and 198. Notice: three weeks.';
+    assert.ok(!compose('looking-for-work', 'Could you see yourself based here?', { modeNotes: settledAll }).user.includes(note));
+  });
+  test('the condition is a test the model can apply to any wording', () => {
+    assert.match(own.OWN_ANSWER_SHAPE, /\(1\) a truthful answer depends on something about the user's own situation that only they know/);
+    assert.match(own.OWN_ANSWER_SHAPE, /The test: if you would have to guess their answer, it is this case, however the question is put/);
   });
   test('other modes and typed turns are not read', () => {
     for (const modeId of ['general', 'sales', 'recruiting', 'lecture', 'team-meet']) {
@@ -185,6 +204,34 @@ describe('the finished answer', () => {
     // An ordinary answer that mentions a user (of a product) is not an option answer.
     const product = 'The user sees the error inline, and the candidate key is retried once.';
     assert.equal(own.finishOwnAnswer(sectionPrompt, product), product);
+  });
+  test('a lead-in sentence in front of two "If" options is dropped; anything else is left as it is', () => {
+    const sectionPrompt = compose('looking-for-work', 'What kind of hours do you tend to keep?').user;
+    const two = "**If you like an early start:** I'm usually online early.\n\n**If you start later:** I'm more of a ten-to-six person.";
+    assert.equal(own.trimOptionLeadIn(sectionPrompt, `Their hours are a personal fact the evidence doesn't state, so I'll give two ways to say it.\n\n${two}`), two);
+    assert.equal(own.trimOptionLeadIn(sectionPrompt, two), two);
+    // Not on a turn without the section, not for labels that are not options, not for a long or multi-paragraph opening.
+    const plain = compose('general', 'What kind of hours do you tend to keep?').user;
+    assert.equal(own.trimOptionLeadIn(plain, `Lead-in.\n\n${two}`), `Lead-in.\n\n${two}`);
+    const star = 'Here is the story.\n\n**Situation:** a\n\n**Result:** b';
+    assert.equal(own.trimOptionLeadIn(sectionPrompt, star), star);
+    const long = `I led the migration.\n\nIt took six weeks.\n\n${two}`;
+    assert.equal(own.trimOptionLeadIn(sectionPrompt, long), long);
+    const three = `Lead-in.\n\n${two}\n\n**If you'd rather not say:** I'd rather confirm later.`;
+    assert.equal(own.trimOptionLeadIn(sectionPrompt, three), three);
+  });
+  test('an invented count of other employers is taken out of an option, and only there', () => {
+    const sectionPrompt = compose('looking-for-work', 'Are you interviewing anywhere else?').user;
+    assert.equal(own.finishOwnAnswer(sectionPrompt, "**If you have other processes:** Yes, I'm talking with a few other companies as well.\n\n**If you don't:** No, this is the only process I'm in right now."),
+      "**If you have other processes:** Yes, I'm talking with other companies as well.\n\n**If you don't:** No, this is the only process I'm in right now.");
+    assert.equal(own.stripOptionCounts("**If you do:** I'm in a couple of other loops and several other conversations.\n**If you don't:** No."), "**If you do:** I'm in other loops and other conversations.\n**If you don't:** No.");
+    const ordinary = 'I worked with a few other teams on the migration, and several other companies use the same pattern.';
+    assert.equal(own.finishOwnAnswer(sectionPrompt, ordinary), ordinary);
+  });
+  test('the engine drops the lead-in before it decides whether to compress', () => {
+    const source = fs.readFileSync(path.resolve(process.cwd(), 'electron/IntelligenceEngine.ts'), 'utf8');
+    assert.ok(source.indexOf('.trimOptionLeadIn(wtaV3Prompt?.user, cleaned);') > 0);
+    assert.ok(source.indexOf('.trimOptionLeadIn(wtaV3Prompt?.user, cleaned);') < source.indexOf('.keepsTwoOptionShape(wtaV3Prompt?.user, cleaned);'));
   });
   test('the engine runs the guards on the cleaned what-to-answer reply', () => {
     const source = fs.readFileSync(path.resolve(process.cwd(), 'electron/IntelligenceEngine.ts'), 'utf8');

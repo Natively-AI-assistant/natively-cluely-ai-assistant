@@ -17,7 +17,7 @@
 // explicitly framed as untrusted data.
 
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
-import { ownAnswerShapeSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence } from './ownAnswerShape';
+import { ownAnswerShapeSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE } from './ownAnswerShape';
 import { privateFactsSection } from './privateFacts';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
@@ -1845,6 +1845,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     question: d.resolvedQuestion, modeId: policy.id, heard: Boolean(input.heardQuestion), evidenceBlock: packed.evidenceBlock,
     ownWords: [input.userBio, input.modeNotes, input.standingSkills].filter(Boolean).join('\n'), conversation: input.conversationSummary,
   };
+  const ownSection = ownAnswerShapeSection(ownShapeInput);
   const ownDecided = ownAnswerDecidedForTurn(ownShapeInput);
 
   const sections: string[] = [];
@@ -2038,7 +2039,8 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     push('refinement', refinementNotice(d.resolvedQuestion, input.conversationSummary, input.heardQuestion === true)),
     // A question the code read as "only the user knows" (ownAnswerShape.ts) carries that reading here, in place of the
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords)) : input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : ''}`),
+    // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : '')) : input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : ''}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
@@ -2064,7 +2066,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // A heard job-interview question about something only the user knows gets a thing to write (two options, or an
     // open line) because the "do not decide it for them" notes above measured as ignored (ownAnswerShape.ts). It
     // changes what is written, so only the user's own instructions may follow it.
-    push('own_answer_shape', ownAnswerShapeSection(ownShapeInput)),
+    push('own_answer_shape', ownSection),
     // A fact the user's own notes mark as not for the other side is never said aloud (privateFacts.ts). Last, next to
     // the section it overrides for that one fact.
     push('private_facts', privateFactsSection({
