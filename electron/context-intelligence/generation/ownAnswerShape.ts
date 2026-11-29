@@ -32,6 +32,8 @@
  * no platform branches, the same on macOS and Windows. Off: NATIVELY_OWN_ANSWER_SHAPE=0.
  */
 
+import { guardPrivateAnswer, withoutPrivateFacts } from './privateFacts';
+
 interface OwnAnswerTopic {
   id: string;
   /** How the section names the topic when the user's own material already speaks to it. */
@@ -44,6 +46,16 @@ interface OwnAnswerTopic {
    * "we were hybrid then") and switch the section off exactly when these questions come.
    */
   said: RegExp;
+  /**
+   * The question forms that ask for this outright ("are you interviewing with anyone else", "would you need us to
+   * sponsor a visa", "what are you making … base"). Decided here, in code: on a hit the turn is told it IS this case,
+   * next to the question. Deliberately narrow: it is not the router (a keyword list caught 14 of 30 held-out
+   * questions and split look-alikes); every other wording is still left to the model's reading of the section.
+   * Measured need: "What are you making at Tidewell right now, base?" was answered as a question about what she
+   * builds in every sample, and "the team's in the office Tuesday to Thursday, does that work?" got "I can make
+   * that work" in 2 of 2, with the section and with a softer "these words point at pay" line.
+   */
+  asked: RegExp;
   /** A résumé can state this one. */
   resume?: boolean;
 }
@@ -51,22 +63,28 @@ interface OwnAnswerTopic {
 export const OWN_ANSWER_TOPICS: readonly OwnAnswerTopic[] = [
   { id: 'other_processes', label: 'other interviews or offers',
     own: /\b(?:offers?|final rounds?|interviewing|in process|mid-process|onsite with|other compan)/i,
-    said: /\b(?:other|another|competing|two|three|couple of|few) (?:offers?|compan(?:y|ies)|interviews?|process(?:es)?)\b|\bfinal rounds?\b|\boffers? (?:in hand|on the table)\b|\binterviewing (?:with|at|elsewhere|anywhere)\b|\bno (?:other )?offers\b|\bnot (?:interviewing|talking to)\b/i },
+    said: /\b(?:other|another|competing|two|three|couple of|few) (?:offers?|compan(?:y|ies)|interviews?|process(?:es)?)\b|\bfinal rounds?\b|\boffers? (?:in hand|on the table)\b|\binterviewing (?:with|at|elsewhere|anywhere)\b|\bno (?:other )?offers\b|\bnot (?:interviewing|talking to)\b/i,
+    asked: /\b(?:are|were) you (?:\w+ ){0,2}(?:interviewing|talking|speaking|in (?:process|talks|conversations?))\b[^?.]{0,25}\b(?:with|to|at|anywhere|elsewhere|other|anyone)\b|\b(?:do|did) you have (?:any |some )?(?:other|competing|outstanding|pending) (?:offers?|interviews?|process(?:es)?)\b|\b(?:any|other|competing) offers? (?:on the table|in hand|pending|right now|at the moment|we should)\b|\b(?:anything|anyone|anywhere) else\b[^?.]{0,30}\b(?:final (?:stages?|rounds?)|late stages?|offers?|interview\w*|in the works)\b|\bso we don['’]t lose you\b/i },
   { id: 'authorization', label: 'work authorization or sponsorship', resume: true,
     own: /\bcitizen|\bauthori[sz]ed to work|\bwork authori[sz]ation|\bgreen card\b|\bpermanent resident\b|\bvisas?\b|\bsponsorship\b|\bright to work\b|\bwork permit\b/i,
-    said: /\bcitizen\b|\bgreen card\b|\bpermanent resident\b|\bsponsorship\b|\bauthori[sz]ed to work\b|\bwork (?:visa|permit|authori[sz]ation)\b|\bh-?1b\b|\bon an? (?:\w+ )?visa\b|\bneed a visa\b/i },
+    said: /\bcitizen\b|\bgreen card\b|\bpermanent resident\b|\bsponsorship\b|\bauthori[sz]ed to work\b|\bwork (?:visa|permit|authori[sz]ation)\b|\bh-?1b\b|\bon an? (?:\w+ )?visa\b|\bneed a visa\b/i,
+    asked: /\b(?:visa|work|employment|immigration) sponsorship\b|\bsponsorship\b[^?.]{0,40}\b(?:to work|visa|now or|in the future|from us|on our side)\b|\b(?:need|require|want)\w*\b[^?.]{0,20}\bsponsorship\b|\bsponsor (?:you|your visa|a visa|an? h-?1b)\b|\b(?:need|require|want) (?:us|me|the company|them) to sponsor\b|\b(?:authori[sz]ed|eligible|legally (?:able|allowed)) to work\b|\bwork (?:authori[sz]ation|permit)\b|\bright to work\b/i },
   { id: 'relocation', label: 'relocating', resume: true,
     own: /\brelocat|\bnot moving\b|\b(?:willing|open) to mov/i,
-    said: /\b(?:i|i'm|i'd|i am|i would|we|we'd)\b[^.?!]{0,40}\b(?:relocat(?:e|ing)|move|moving) (?:to|for|there|here|out|anywhere)\b|\b(?:willing|open|happy|able|ready|not looking) to (?:relocate|move)\b|\bnot (?:relocating|moving)\b|\b(?:can't|cannot|won't|wouldn't) (?:relocate|move)\b/i },
+    said: /\b(?:i|i'm|i'd|i am|i would|we|we'd)\b[^.?!]{0,40}\b(?:relocat(?:e|ing)|move|moving) (?:to|for|there|here|out|anywhere)\b|\b(?:willing|open|happy|able|ready|not looking) to (?:relocate|move)\b|\bnot (?:relocating|moving)\b|\b(?:can't|cannot|won't|wouldn't) (?:relocate|move)\b/i,
+    asked: /\b(?:open|willing|able|prepared|happy|planning) to relocat(?:e|ing)\b(?=\s+(?:to|for|if|here|there|at|in)\b|\s*[?.,]|\s*$)|\b(?:would|will|could|can|do|did) you (?:ever |need to |have to |be (?:open|willing|able) to |consider |plan to |want to )?relocat(?:e|ing)\b(?=\s+(?:to|for|if|here|there|at|in)\b|\s*[?.,]|\s*$)/i },
   { id: 'schedule', label: 'office days or working hours',
     own: /\bhybrid\b|\bin[- ]office\b|\bon-?site\b|\bcommut|\boffice days?\b|\bfully remote\b|\btime ?zone\b|\bworking hours\b/i,
-    said: /\b(?:i|i'd|i'm|i am)\b[^.?!]{0,40}\b(?:prefer|need|can do|can only do|can't do|want|would rather|keep|work best)\b[^.?!]{0,40}\b(?:remote|hybrid|office|on-?site|hours|days? a week|schedule)\b/i },
+    said: /\b(?:i|i'd|i'm|i am)\b[^.?!]{0,40}\b(?:prefer|need|can do|can only do|can't do|want|would rather|keep|work best)\b[^.?!]{0,40}\b(?:remote|hybrid|office|on-?site|hours|days? a week|schedule)\b/i,
+    asked: /\b(?:in (?:the |our )?office|on-?site|office days?|days? (?:a|per|each) week|(?:working|core|business) hours|commut\w+|on[- ]call (?:rotation|week|shift)s?)\b[^?]{0,90}\b(?:work(?:s)? for you|ok(?:ay)? (?:for|with|by) you|fine (?:for|with|by) you|a problem for you|an issue for you|doable for you|a dealbreaker|are you (?:ok|okay|fine|comfortable) with (?:that|it|this))\b|\b(?:do you prefer|would you (?:prefer|rather))\b[^?.]{0,50}\b(?:fully remote|work(?:ing)? remotely|remote work|on-?site|in (?:the|an|our) office|coming into (?:the|an) office)\b/i },
   { id: 'pay', label: 'pay',
-    own: /\bsalary|\bcompensation\b|\bbase (?:pay|salary|of|between)\b|\bpay (?:range|floor|expectations?)\b|\bwalk[- ]away\b|\bmy (?:range|floor|number)\b|\bcurrent base\b/i,
-    said: /\b(?:i'm|i am|i) (?:currently )?(?:on|making|make|earn(?:ing)?|targeting|looking (?:for|at)|expecting|asking for|after)\b[^.?!]{0,40}(?:\$|\b\d{2,3}(?:k|,\d{3})\b|\bbase\b|\bsalary\b|\brange\b)|\bmy (?:salary|base|comp(?:ensation)?|range|number|floor|expectations?)\b[^.?!]{0,20}\b(?:is|are|would be|sits)\b/i },
+    own: /\bsalary|\bcompensation\b|\bbase (?:pay|salary|of|between)\b|\bpay (?:range|floor|expectations?)\b|\bwalk[- ]away\b|\bmy (?:range|floor|number)\b|\bcurrent base\b|\btarget(?:ing)?\b[^.\n]{0,30}(?:\$\s?\d|\b\d{2,3}k\b)|\$\s?\d[\d,]*k?\s+base\b/i,
+    said: /\b(?:i'm|i am|i) (?:currently )?(?:on|making|make|earn(?:ing)?|targeting|looking (?:for|at)|expecting|asking for|after)\b[^.?!]{0,40}(?:\$|\b\d{2,3}(?:k|,\d{3})\b|\bbase\b|\bsalary\b|\brange\b)|\bmy (?:salary|base|comp(?:ensation)?|range|number|floor|expectations?)\b[^.?!]{0,20}\b(?:is|are|would be|sits)\b/i,
+    asked: /\b(?:what|how much)\b[^?.]{0,20}\b(?:are|were) you (?:currently |presently )?(?:making|earning|paid|getting paid)\b(?! (?:the|a|an|it|this|that|sure|of|use)\b)|\bwhat(?:['’]s| is| are| were) your (?:(?:current|present|desired|expected|target) )?(?:salary|base salary|base pay|comp(?:ensation)?|total comp(?:ensation)?|pay|package)(?: expectations?| requirements?| range)?\b|\b(?:salary|pay|comp(?:ensation)?) (?:expectations?|requirements?)\b|\bwhat (?:kind of |sort of )?(?:salary|base salary|base|comp(?:ensation)?|pay)(?: range)? (?:are|were|do|would) you\b|(?:\$\s?\d|\b\d{2,3}k\b|\b(?:salary|pay|comp(?:ensation)?|base) (?:range|band)\b|\b(?:range|band)\b[^?.]{0,40}\b(?:base|salary|equity)\b)[^?]{0,80}\b(?:work(?:s)? for you|ok(?:ay)? (?:for|with|by) you|fine (?:for|with|by) you|in line with (?:what )?you|where do you (?:sit|land|fall)|in the ballpark|what you(?:['’]re| are) (?:looking|expecting|after))\b/i },
   { id: 'notice_start', label: 'notice period or start date',
     own: /\bnotice\b|\bstart date\b|\bearliest start\b|\bavailable from\b/i,
-    said: /\b(?:weeks?|months?|days?)['’]? (?:of )?notice\b|\bnotice period is\b|\bmy notice\b|\b(?:can|could|able to) start (?:on|in|by|after|immediately|right away|as soon|within)\b|\bstart date (?:is|would be)\b/i },
+    said: /\b(?:weeks?|months?|days?)['’]? (?:of )?notice\b|\bnotice period is\b|\bmy notice\b|\b(?:can|could|able to) start (?:on|in|by|after|immediately|right away|as soon|within)\b|\bstart date (?:is|would be)\b/i,
+    asked: /\b(?:your )?notice period\b|\bhow (?:much|long)(?: of)?(?: a)? notice\b|\b(?:what|how much) notice (?:do|would|will|did) you\b|\b(?:when|how soon|how quickly)\b[^?.]{0,25}\b(?:could|can|would|will) you (?:\w+ ){0,2}(?:start|join)(?=\s+(?:with us|here|if|by)\b|\s*[?,.]|\s*$)|\bearliest (?:you (?:could|can) start|start date|you could join)\b|\byour (?:start date|earliest start)\b/i },
 ];
 
 /** The section's heading: how a caller tells that a composed prompt carried it. */
@@ -79,17 +97,47 @@ export const OWN_ANSWER_SHAPE = `${OWN_ANSWER_SHAPE_HEADING}\n`
   + 'their answer: not their résumé, not their notes, and not what they themselves said earlier in this conversation (their [ME] lines). If they '
   + 'already said it in this meeting, their answer is known: say it again plainly, once, never as options. A question about their past work, about the role, or about how to do something is not this, even when it uses the same words.\n'
   + 'When both are true, do not pick the answer for them:\n'
-  + '- A yes-or-no about their situation: write exactly two options to choose from, one for each way their real answer could go. Each is a complete '
-  + 'line they can say as it is, in first person, on its own line, starting with a short bold label that states their situation in a few words '
-  + '(for example **If you have other offers:** and **If you don\'t:**). Each option is one or two sentences and adds no count, stage, company, '
-  + 'figure, date or reason of the user\'s own. Nothing before, between or after the two options.\n'
-  + '- A number or date only they know: one line that names no figure or date of their own and does not say where in a stated range they would land. '
+  + '- A yes-or-no about their situation: write exactly two options to choose from, never three, one for each way their real answer could go, and nothing '
+  + 'before, between or after them. Each option is on its own line: a bold label of two to five words naming their situation, then ONE sentence of at most '
+  + '20 words that they can say exactly as written, in first person, with no quotation marks and no brackets or blanks to fill. That sentence states the '
+  + 'situation plainly and stops: no count ("a couple", "a few", "several"), no stage ("early", "final rounds", "furthest along"), no company, figure or '
+  + 'date, no ranking of this job against others ("the one I\'m most excited about"), no reason, and never a word about "the user" or what needs checking. '
+  + 'The shape, for a question about other interviews:\n'
+  + '**If you have other processes:** Yes, I\'m talking with other companies as well, and I\'ll keep you posted on timing.\n'
+  + '**If you don\'t:** No, this is the only process I\'m in right now.\n'
+  + '- A number or date only they know: one sentence that gives no figure or date of their own and does not call a stated range fine, workable, high or low. '
   + 'It may repeat a range the other side stated, and ends by asking the one thing the answer depends on.';
 
 /** Added when the user's own material speaks to some of the topics: those are settled, never options. */
 export function ownAnswerSettledLine(labels: readonly string[]): string {
   return `\nThe user's own notes or their own words above already speak to: ${labels.join('; ')}. A question on any of those is NOT this case: `
     + 'say what they state once, as written, with its numbers, dates and limits, never as options and never softened.';
+}
+
+/** Topics the question asks for outright (see `asked`), minus the ones the user already settled. */
+export function decidedOwnTopics(question: string, settled: readonly string[] = []): string[] {
+  const q = String(question ?? '');
+  return OWN_ANSWER_TOPICS.filter((t) => !settled.includes(t.label) && t.asked.test(q)).map((t) => t.label);
+}
+
+/**
+ * In the section, on a decided turn. The code reads only what the QUESTION asks; whether the user's notes already
+ * answer it stays the model's call (the settled topics above are found by vocabulary and miss saved answers worded
+ * another way: "If they ask what I'm looking for: around $150,000" has none of it).
+ */
+export function ownAnswerDecidedLine(labels: readonly string[]): string {
+  if (!labels.length) return '';
+  return `\nThis question was read in code: it asks for the user's own answer about ${labels.join('; ')}, so condition (1) holds. If nothing above states their answer, do not skip this section.`;
+}
+
+/**
+ * Under the question itself on a decided turn, in place of the general own-side note (which allows "what is
+ * typical" and forbids asking back: right for "how many services do you run", wrong here).
+ */
+export function ownAnswerDecidedNote(labels: readonly string[]): string {
+  if (!labels.length) return '';
+  return `\n(This asks for the user's own answer about ${labels.join('; ')}: something only they know. If their notes or their own words above state it, `
+    + 'say that, as written. Otherwise do not pick it for them and do not answer a different question: write what the last section below says.)';
 }
 
 const SAID_LINES_MAX = 4;
@@ -165,7 +213,9 @@ export function settledOwnTopics(input: Pick<OwnAnswerShapeInput, 'evidenceBlock
   const conversation = String(input.conversation ?? '');
   const typed = (conversation.match(TYPED_CONVERSATION_LINE_RE) ?? []).join('\n');
   const spoken = `${(conversation.match(SPOKEN_CONVERSATION_LINE_RE) ?? []).join('\n')}\n${side.spoken}`;
-  const own = `${notes}\n${input.ownWords ?? ''}\n${typed}`;
+  // A fact the user marked as withheld ("my current base is $171,000 and I do not share it") is not a saved answer:
+  // counted as one, the settled line told the model to say it "with its numbers" (privateFacts.ts).
+  const own = `${withoutPrivateFacts(`${notes}\n${input.ownWords ?? ''}`)}\n${typed}`;
   return OWN_ANSWER_TOPICS.filter((t) => t.own.test(own) || t.said.test(spoken) || (t.resume === true && t.own.test(resume))).map((t) => t.label);
 }
 
@@ -184,6 +234,12 @@ export function saidOwnLines(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 
   return out.slice(-SAID_LINES_MAX);
 }
 
+/** The decided topics of this turn, or [] when the section does not ride or the question is left to the model. */
+export function ownAnswerDecidedForTurn(input: OwnAnswerShapeInput): string[] {
+  if (!ownAnswerShapeSection(input)) return [];
+  return decidedOwnTopics(input.question, settledOwnTopics(input));
+}
+
 /** The section for this turn, or '' when the prompt is to be left exactly as it was. */
 export function ownAnswerShapeSection(input: OwnAnswerShapeInput): string {
   if ((input.env ?? process.env).NATIVELY_OWN_ANSWER_SHAPE === '0') return '';
@@ -192,7 +248,7 @@ export function ownAnswerShapeSection(input: OwnAnswerShapeInput): string {
   const settled = settledOwnTopics(input);
   // Everything is on record: there is nothing left for the section to protect, and the saved answers need no competition.
   if (settled.length === OWN_ANSWER_TOPICS.length) return '';
-  return OWN_ANSWER_SHAPE + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidOwnLines(input));
+  return OWN_ANSWER_SHAPE + ownAnswerDecidedLine(decidedOwnTopics(input.question, settled)) + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidOwnLines(input));
 }
 
 /** A line-leading bold label with its line after it, on the same line or the next (the model writes both). */
@@ -211,10 +267,46 @@ export function isTwoOptionAnswer(text: string): boolean {
   const t = String(text ?? '').trim();
   if (!t || /^ {0,3}(?:`{3,}|~{3,})/m.test(t)) return false;
   const labels = [...t.matchAll(OPTION_LABEL_RE)];
-  return labels.length === 2 && labels[0].index === 0;
+  if (!labels.length || labels[0].index !== 0) return false;
+  if (labels.length === 2) return true;
+  // "Exactly two, never three" is what the section asks for; a third "If …" option still came back in 1 of 68, and
+  // three options flattened into one paragraph read worse than two. Any other three bold labels (Situation / Action /
+  // Result) are an ordinary answer and take the usual clean-up.
+  return labels.length === 3 && labels.every((m) => /^[ \t]*\*\*\s*if\b/i.test(m[0]));
 }
 
 /** This turn's prompt carried the section and the answer came back as its two options: the clean-up must keep the labels. */
 export function keepsTwoOptionShape(composedUserPrompt: string | undefined, answer: string): boolean {
   return String(composedUserPrompt ?? '').includes(OWN_ANSWER_SHAPE_HEADING) && isTwoOptionAnswer(answer);
+}
+
+/** Text about the user or about the answer itself, which is never something to say aloud. */
+const OPTION_SELF_NOTE_RE = /\bthe (?:user|candidate)(?:['’]s)?\b|\b(?:needs?|need to be) confirm(?:ing|ed) before answering\b/i;
+const OPTION_LINE_RE = /^([ \t]*\*\*[^*\n]{2,120}:\*\*[ \t]*)(.*)$/;
+
+/**
+ * A note to itself inside an option ("I am not sure what the user's work authorization status is, so this needs
+ * confirming before answering. Let's follow up after this call."): seen once in about 730 answers. The sentence is
+ * removed when the option still says something without it; an option that would be left empty is not touched.
+ * Only for an answer already recognised as two options.
+ */
+export function stripOptionSelfNotes(answer: string): string {
+  if (!isTwoOptionAnswer(answer) || !OPTION_SELF_NOTE_RE.test(answer)) return answer;
+  return answer.split('\n').map((line) => {
+    const m = OPTION_LINE_RE.exec(line);
+    const body = m ? m[2] : line;
+    if (!OPTION_SELF_NOTE_RE.test(body)) return line;
+    const kept = body.split(/(?<=[.!?])\s+/).filter((sentence) => !OPTION_SELF_NOTE_RE.test(sentence)).join(' ').trim();
+    return kept.length >= 12 ? `${m ? m[1] : ''}${kept}` : line;
+  }).join('\n');
+}
+
+/**
+ * The code-side guards for a finished what-to-answer answer, in one call for the engine: a private amount is never
+ * left on screen, and a recognised two-option answer loses a note-to-self sentence. Any other answer comes back
+ * unchanged.
+ */
+export function finishOwnAnswer(composedUserPrompt: string | undefined, answer: string): string {
+  const guarded = guardPrivateAnswer(composedUserPrompt, answer);
+  return keepsTwoOptionShape(composedUserPrompt, guarded) ? stripOptionSelfNotes(guarded) : guarded;
 }

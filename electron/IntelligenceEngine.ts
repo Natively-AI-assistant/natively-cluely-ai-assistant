@@ -7630,6 +7630,10 @@ export class IntelligenceEngine extends EventEmitter {
                         const speakable = keepsOptionShape ? cleaned : compressToSpeakable(cleaned);
                         if (speakable.trim().length >= 40) cleaned = speakable;
                     }
+                    // A fact the user's notes keep private is never left on screen, and an option never
+                    // carries a note-to-self (ownAnswerShape.ts finishOwnAnswer; both decided in code).
+                    cleaned = (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape'))
+                        .finishOwnAnswer(wtaV3Prompt?.user, cleaned);
                     if (cleaned.trim().length >= 10 && cleaned !== finalWtaAnswer) finalWtaAnswer = cleaned;
                 } catch { /* cleanup never blocks the answer */ }
             }

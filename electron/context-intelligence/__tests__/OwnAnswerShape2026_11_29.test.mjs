@@ -20,7 +20,9 @@ const load = (p) => import(pathToFileURL(path.join(base, p)).href);
 const { MODE_POLICIES } = await load('policies/mode-policy-registry.js');
 const { decide } = await load('orchestration/orchestrator.js');
 const { composePrompt } = await load('generation/prompt-composer.js');
-const { ownAnswerShapeSection, settledOwnTopics, userSideEvidence, OWN_ANSWER_SHAPE, OWN_ANSWER_TOPICS } = await load('generation/ownAnswerShape.js');
+const { ownAnswerShapeSection, settledOwnTopics, userSideEvidence, OWN_ANSWER_SHAPE, OWN_ANSWER_TOPICS, ownAnswerDecidedLine } = await load('generation/ownAnswerShape.js');
+// The section for a question whose wording the code also reads ("are you interviewing anywhere else"): the same text plus one line.
+const DECIDED = OWN_ANSWER_SHAPE + ownAnswerDecidedLine(['other interviews or offers']);
 
 const ev = (type, text) => `<evidence evidence_id="e-${type}" source_type="${type}">\n${text}\n</evidence>`;
 const RESUME = ev('RESUME', 'TESSA LINDQVIST\nFrontend Engineer | Portland, OR\nBrindle Ticketing, Chicago, IL (hybrid) - Backend Engineer II, 2022 - Present');
@@ -32,10 +34,10 @@ const ALL_NOTES = 'Other processes: final rounds with Pellucid. I am a US citize
 
 describe('when the section rides', () => {
   test('a heard question to the candidate in a job mode, with only a résumé and a job description', () => {
-    assert.equal(section(), OWN_ANSWER_SHAPE);
-    assert.equal(section({ modeId: 'technical-interview' }), OWN_ANSWER_SHAPE);
+    assert.equal(section(), DECIDED);
+    assert.equal(section({ modeId: 'technical-interview' }), DECIDED);
     // The model decides what the question is: there is no keyword gate, so an unusual phrasing still carries it.
-    assert.equal(section({ question: "anything else in final stages I should know about so we don't lose you" }), OWN_ANSWER_SHAPE);
+    assert.equal(section({ question: 'Where does this one sit for you against whatever else you have going?' }), OWN_ANSWER_SHAPE);
   });
   test('no other mode, no typed turn, no question that is not addressed to the candidate', () => {
     for (const modeId of ['general', 'sales', 'recruiting', 'team-meet', 'lecture', 'seminar', 'call-center', undefined]) assert.equal(section({ modeId }), '', String(modeId));
@@ -48,7 +50,9 @@ describe('when the section rides', () => {
   test('the section states the ordinary answer as the default and both shapes', () => {
     assert.match(OWN_ANSWER_SHAPE, /Skip this section and answer normally unless BOTH are true/);
     assert.match(OWN_ANSWER_SHAPE, /exactly two options/);
-    assert.match(OWN_ANSWER_SHAPE, /names no figure or date of their own/);
+    assert.match(OWN_ANSWER_SHAPE, /gives no figure or date of their own and does not call a stated range fine/);
+    assert.match(OWN_ANSWER_SHAPE, /exactly two options to choose from, never three/);
+    assert.match(OWN_ANSWER_SHAPE, /ONE sentence of at most 20 words/);
     assert.match(OWN_ANSWER_SHAPE, /about their past work, about the role, or about how to do something is not this/);
   });
 });
@@ -72,7 +76,7 @@ describe("what the user already said is settled, deterministically", () => {
   test('ordinary speech in the meeting settles nothing: it would switch the section off by chance', () => {
     const speech = ['[ME]: The API offers a batch mode, and we were hybrid then, mostly on-site for launches.', '[ME]: I gave notice of the change a week early.', '[ME]: We took Visa cards and I looked at the salary tables for the comp tool.', '[ME]: I was interviewing users weekly, and relocating the service to a new region.', '[ME]: I started on the base image and moved to the new office tooling.'].join('\n');
     assert.deepEqual(settledOwnTopics({ evidenceBlock: BLOCK, conversation: speech }), []);
-    assert.equal(section({ conversation: speech }), OWN_ANSWER_SHAPE);
+    assert.equal(section({ conversation: speech }), DECIDED);
   });
   test('a first-person statement of their own answer, said aloud, settles its topic', () => {
     const said = (line) => settledOwnTopics({ evidenceBlock: BLOCK, conversation: `[INTERVIEWER]: Tell me about your situation.\n[ME]: ${line}` });
@@ -145,7 +149,7 @@ describe('the composed prompt', () => {
   test('a heard job-mode turn carries the section after everything the app says', () => {
     const c = compose('looking-for-work', Q);
     assert.ok(c.sections.includes('own_answer_shape'));
-    assert.ok(c.user.trimEnd().endsWith(OWN_ANSWER_SHAPE));
+    assert.ok(c.user.trimEnd().endsWith(DECIDED));
     // The notices that were already there stay: the section adds, it does not replace.
     assert.ok(c.sections.includes('personal_commitment'));
   });
@@ -208,6 +212,8 @@ describe('the two options survive the what-to-answer clean-up', async () => {
     assert.equal(isTwoOptionAnswer("Yes, I'm authorized to work in the US."), false);
     assert.equal(isTwoOptionAnswer('**Direct answer:** I led the migration.'), false);
     assert.equal(isTwoOptionAnswer('**Situation:** a\n**Task:** b\n**Result:** c'), false);
+    // A third "If …" option still came back in 1 of 68: kept as written. Any other three labels are an ordinary answer.
+    assert.equal(isTwoOptionAnswer("**If you're free now:** I can start right away.\n**If you have notice to serve:** I need to work my notice first.\n**If you'd rather not say yet:** I'd like to confirm the date later."), true);
     assert.equal(isTwoOptionAnswer('I ran it as a **hybrid review:** written first.\nThen **live:** for the rest.'), false);
     assert.equal(isTwoOptionAnswer(`Here are two ways to say it.\n\n${TWO}`), false);
     assert.equal(isTwoOptionAnswer('**Option A:** use a map\n```js\nconst m = new Map();\n```\n**Option B:** use an object'), false);
