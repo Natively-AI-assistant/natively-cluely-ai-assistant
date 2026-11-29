@@ -179,8 +179,10 @@ describe('Defect G contract: mode-identity check precedes the user-visible done 
   });
 
   test('LEGACY block: liveModeIdAtDoneEmit comparison gates the legacy gemini-stream-done emit', () => {
-    // The legacy done emit is the only one with the conditional-finalText spread.
-    const legacyDoneIdx = handlerBody.indexOf("send('gemini-stream-done', { ...(finalText ? { finalText } : {}), streamId: myStreamId })");
+    // The legacy done emit is the only one with the conditional-finalText
+    // spread (multi-line since 2026-11-29, when it gained the cut-off flags).
+    const legacyDoneMatch = /send\('gemini-stream-done', \{\s*\.\.\.\(finalText \? \{ finalText \} : \{\}\),\s*streamId: myStreamId,/.exec(handlerBody);
+    const legacyDoneIdx = legacyDoneMatch ? legacyDoneMatch.index : -1;
     assert.ok(legacyDoneIdx >= 0, 'legacy done emit must exist');
 
     const legacyGuardIdx = handlerBody.indexOf('liveModeIdAtDoneEmit');

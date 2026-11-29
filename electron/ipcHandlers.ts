@@ -5796,7 +5796,13 @@ export function initializeIpcHandlers(appState: AppState): void {
             },
           ];
           llmHelper.rememberAnswerCall?.(myController.signal, _manualAnswerArgs);
-          const stream = llmHelper.streamChat(..._manualAnswerArgs);
+          // WithOutcome, as the V3 path: a provider that breaks off after its
+          // first words ends the stream quietly, and only the outcome says so.
+          const { stream, outcome: manualStreamOutcome } = llmHelper.streamChatWithOutcome(..._manualAnswerArgs);
+          // Set where a regeneration or a fixed line REPLACES the streamed
+          // answer: that one was not cut off. Rewrites of the same text
+          // (sanitise, humanise, opener strip) leave it false.
+          let manualAnswerReplaced = false;
 
           // Coding chat STREAMS LIVE through a gate that holds tokens only until
           // the first "## " heading is confirmed (never code-first), then passes
@@ -6053,6 +6059,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             finalGenerationMode = 'provider_error_no_answer';
             sessionWriteDecision = decideSessionWritePolicy({ finalGenerationMode, validationOk: false, criticalViolations: ['provider_timeout_no_answer'] });
             fullResponse = fb;
+            manualAnswerReplaced = true; // a different answer now, not the cut one
             sendChunk(fb);
             chatTrace.mark('fallback_answer_used' as any, { answerType: answerPlan.answerType, finalGenerationMode });
           }
@@ -6173,6 +6180,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 const regenHasClosedFence = /```[a-zA-Z0-9_+\-]*\n[\s\S]*?```/.test(regenTrim);
                 if (regenTrim.length >= 20 && regenHasClosedFence && checkCodeCompleteness(regenTrim).ok) {
                   fullResponse = regenTrim;
+                  manualAnswerReplaced = true; // a different answer now, not the cut one
                   finalText = regenTrim;
                   // Re-strip <verification_spec>: the regen prompt includes the
                   // contract which teaches the model to emit a hidden spec block. The
@@ -6260,6 +6268,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 // answer with another truncated one).
                 if (regenTrim.length >= 20 && checkCodeCompleteness(regenTrim).ok) {
                   fullResponse = regenTrim;
+                  manualAnswerReplaced = true; // a different answer now, not the cut one
                   finalText = regenTrim;
                   piTelemetry.emit('pi_context_policy_applied', { answerType: answerPlan.answerType, via: 'code_regenerated_complete' });
                 }
@@ -6615,6 +6624,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 piTelemetry.emit('pi_assistant_voice_misfire_repaired', { answerType: answerPlan.answerType, reason: misfire.reason, regenerated: Boolean(regenerated) });
                 console.warn('[ProfileIntelligence] assistant-voice identity/refusal misfire', { answerType: answerPlan.answerType, reason: misfire.reason, regenerated: Boolean(regenerated) });
                 fullResponse = regenerated ?? honest;
+                manualAnswerReplaced = true; // a different answer now, not the cut one
                 finalText = regenerated ?? honest;
               }
             } catch (avErr: any) {
@@ -7292,6 +7302,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               } catch { propertyUnsupported = false; }
               if (propertyUnsupported && propertyRefusalLine) {
                 fullResponse = propertyRefusalLine;
+                manualAnswerReplaced = true; // a different answer now, not the cut one
                 finalText = propertyRefusalLine;
                 // An evidence-refusal is honest but not authoritative memory.
                 blockedFromSessionTracker = true;
@@ -7583,6 +7594,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                   && regenContractHonored;
                 if (regenValid) {
                   fullResponse = regenTrim;
+                  manualAnswerReplaced = true; // a different answer now, not the cut one
                   finalText = regenTrim;
                   _attr.assistant_voice_guard_triggered = true;
                   piTelemetry.emit('pi_doc_grounded_regenerated', { reason });
@@ -7637,6 +7649,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             if (_isNoActionOut(rawResponseForVerify) || _isNoActionOut(fullResponse)) {
               const fb = "I don't have enough context from the conversation to answer that yet.";
               fullResponse = fb;
+              manualAnswerReplaced = true; // a different answer now, not the cut one
               finalText = fb;
               finalGenerationMode = 'provider_error_no_answer';
               sessionWriteDecision = decideSessionWritePolicy({
@@ -7701,7 +7714,21 @@ export function initializeIpcHandlers(appState: AppState): void {
             // the streamed answer was already valid, finalText is undefined and the
             // already-streamed tokens stand. streamId (audit finding #3) lets the
             // renderer ignore a stale done from a superseded stream.
-            event.sender.send('gemini-stream-done', { ...(finalText ? { finalText } : {}), streamId: myStreamId });
+            // Cut short (2026-11-29): say so under the answer, as the V3 path
+            // does, unless a regeneration or fixed line replaced it.
+            const manualIncomplete = manualStreamOutcome.truncated === true && !manualAnswerReplaced;
+            if (manualIncomplete) {
+              console.warn('[IPC] manual chat answer (legacy path) is INCOMPLETE — not storing it as conversation history', {
+                streamId: myStreamId,
+                reason: manualStreamOutcome.reason,
+                chars: fullResponse.length,
+              });
+            }
+            event.sender.send('gemini-stream-done', {
+              ...(finalText ? { finalText } : {}),
+              streamId: myStreamId,
+              ...(manualIncomplete ? { incomplete: true, incompleteReason: manualStreamOutcome.reason } : {}),
+            });
             // Compile-only syntax check of fenced JavaScript (observe-only).
             try { require('./llm/codeVerification/syntaxCheckReport').observeAnswerJsSyntax(finalText ?? fullResponse, 'manual_chat_legacy'); } catch { /* observe only */ }
             chatTrace.mark('response_completed', { chars: fullResponse.length, repaired: Boolean(finalText) });
@@ -7714,7 +7741,9 @@ export function initializeIpcHandlers(appState: AppState): void {
               });
             commitTrace(iTrace);
             try {
-              PhoneMirrorService.getInstance().publishDone(String(myStreamId), fullResponse);
+              // Cut off: the phone ends it as the overlay does, as on V3.
+              if (manualIncomplete) PhoneMirrorService.getInstance().publishError(String(myStreamId), 'it was cut off');
+              else PhoneMirrorService.getInstance().publishDone(String(myStreamId), fullResponse);
             } catch (_) {
               /* noop */
             }
@@ -7729,7 +7758,23 @@ export function initializeIpcHandlers(appState: AppState): void {
             // do_not_store decision. It must NOT become authoritative
             // conversational memory or be logged as a real turn. blockedFromSessionTracker
             // (the doc-grounded validator gate) is kept as a separate guard.
-            if (fullResponse.trim().length > 0
+            // A cut-off answer never becomes history (2026-11-29, as V3): it
+            // would be replayed as a complete answer to the next follow-up. The
+            // call still counts as usage, marked synthetic so
+            // getRecentManualTurn does not feed it back into the next prompt.
+            if (manualIncomplete && fullResponse.trim().length > 0 && !contextChangedSinceAsk()) {
+              try {
+                intelligenceManager.pushUsage?.({
+                  type: 'chat',
+                  timestamp: Date.now(),
+                  question: String(message || ''),
+                  answer: fullResponse,
+                  source: 'manual_chat',
+                  synthetic: true,
+                  imagePaths,
+                });
+              } catch { /* usage only */ }
+            } else if (fullResponse.trim().length > 0
                 && !blockedFromSessionTracker
                 && !sessionWriteDecision.blockedFromSessionTracker
                 && !contextChangedSinceAsk()) {

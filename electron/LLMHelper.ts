@@ -113,6 +113,7 @@ import { CustomProvider, CurlProvider } from './services/CredentialsManager';
 import { TRIAL_SENTINEL_KEY } from './config/constants';
 import { emitNativelyPlanLimit, nativelyLimitErrorMessage } from './llm/nativelyPlanLimitEvents';
 import { interactiveSeedFor } from './llm/interactiveSeed';
+import { GeminiStreamCutError, isGeminiSdkStreamCut } from './llm/geminiStreamCut';
 import axios from 'axios';
 import { createProviderRateLimiters, RateLimiter } from './services/RateLimiter';
 import { chatGptCompatibleModel, CodexCliConfig, CodexCliService, codexSignedOutMessage, DEFAULT_CODEX_CLI_CONFIG, getCodexAuthStatus } from './services/CodexCliService';
@@ -14503,6 +14504,7 @@ let isMultimodal = !!(imagePaths?.length);
     const stream = streamResult.stream || streamResult;
 
     let _firstChunk = true;
+    let _chunksYielded = 0;
     try {
       for await (const chunk of stream) {
         if (abortSignal?.aborted) return;
@@ -14519,6 +14521,7 @@ let isMultimodal = !!(imagePaths?.length);
           chunkText = chunk.candidates[0].content.parts[0].text;
         }
         if (chunkText) {
+          _chunksYielded += 1;
           yield chunkText;
         }
       }
@@ -14526,6 +14529,13 @@ let isMultimodal = !!(imagePaths?.length);
       // A mid-stream abort now rejects the SDK iterator; swallow it as a clean
       // stop (same observable behavior as the pre-signal boundary `return`).
       if (isAbortError(streamErr)) return;
+      // The SDK's "Incomplete JSON segment at the end" / "terminated": the
+      // response stopped partway. Its own words were reaching the user
+      // verbatim; see geminiStreamCut.ts.
+      if (isGeminiSdkStreamCut(streamErr)) {
+        console.warn(`[LLMHelper] Gemini stream cut partway (model=${model}, chunks=${_chunksYielded})`);
+        throw new GeminiStreamCutError();
+      }
       throw streamErr;
     }
   }
@@ -14538,7 +14548,9 @@ let isMultimodal = !!(imagePaths?.length);
    *   - flash-lite selected (the default) → flash-lite → flash → pro
    *   - flash selected                    → flash → pro
    *   - pro selected                      → pro only
-   *   - any other (or a non-Gemini selection that fell through to Gemini)
+   *   - another Gemini model (e.g. gemini-3.5-flash-lite)
+   *                                       → that model → flash-lite → flash → pro
+   *   - a non-Gemini selection that fell through to Gemini
    *                                       → full ladder (flash-lite → flash → pro)
    * Falling forward (never down to a weaker model than the user chose) keeps the
    * selector meaningful while still providing a fallback if the chosen tier fails.
@@ -14576,7 +14588,32 @@ let isMultimodal = !!(imagePaths?.length);
       this.currentModelId === GEMINI_PRO_MODEL ? 2 :
       this.currentModelId === GEMINI_FLASH_MODEL ? 1 :
       0;
-    const providers = ladder.slice(startIndex);
+    // A Gemini model OUTSIDE the three fixed rungs (2026-11-29): it was
+    // silently dropped and the answer came from gemini-3.1-flash-lite, so a
+    // user who picked gemini-3.5-flash-lite in the selector never got it on
+    // this path. It now answers first, with the full ladder behind it.
+    const selectedGemini = this.currentModelId;
+    const selectedRung: TextStreamProvider | null =
+      selectedGemini
+        && selectedGemini !== GEMINI_FLASH_LITE_MODEL
+        && selectedGemini !== GEMINI_FLASH_MODEL
+        && selectedGemini !== GEMINI_PRO_MODEL
+        && this.resolveFastModelFamily(selectedGemini) === 'gemini'
+        ? {
+            id: `gemini_selected:${selectedGemini}`,
+            name: `Gemini (${selectedGemini})`,
+            isLocal: false,
+            priority: -1,
+            // Not flash-lite's 2.5 s even for a "lite" pick. Measured
+            // 2026-11-29, 25 calls each, the app's 23k-char system prompt and
+            // thinking config: gemini-3.5-flash-lite first word p50 3.2 s,
+            // max 4.1 s, 25/25 over 2.5 s, 0/25 over 5 s (it thinks at LOW;
+            // 3.1-flash-lite at MINIMAL is p50 1.1 s). Pro keeps Pro's.
+            ttftTimeoutMs: /pro/i.test(selectedGemini) ? GEMINI_TEXT_TTFT_MS.pro : GEMINI_TEXT_TTFT_MS.flash,
+            open: (sig) => this.streamWithGeminiModel(fullMessage, selectedGemini, imagePaths, systemInstruction, sig, thinkingBudget),
+          }
+        : null;
+    const providers = selectedRung ? [selectedRung, ...ladder] : ladder.slice(startIndex);
 
     // All rungs share ONE Gemini API key. A permanent key-level failure (expired
     // / invalid key, no credits, billing, 401/403) on one rung means every other
@@ -14589,7 +14626,14 @@ let isMultimodal = !!(imagePaths?.length);
     // return never reached it (forensics 2026-11-13, F-ACC-01).
     const cfg: VisionFallbackConfig = { ...DEFAULT_TEXT_FALLBACK_CONFIG, stopChainOnError: isPermanentKeyError, rethrowAfterCommit: true };
 
-    const ordered = orderTextByHealth(providers, this.textHealth, Date.now());
+    const now = Date.now();
+    const healthOrdered = orderTextByHealth(providers, this.textHealth, now);
+    // The user's pick stays first while it is healthy: health ordering puts a
+    // faster measured rung ahead, which would hand the answer back to
+    // flash-lite once its TTFT is known. Only an open breaker moves it back.
+    const ordered = selectedRung && (this.textHealth.get(selectedRung.id)?.openUntil ?? 0) <= now
+      ? [selectedRung, ...healthOrdered.filter((p) => p !== selectedRung)]
+      : healthOrdered;
     try {
       yield* runStreamingTextFallback(ordered, this.textHealth, cfg, {}, abortSignal);
     } catch (e) {

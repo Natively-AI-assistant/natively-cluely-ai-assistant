@@ -342,7 +342,6 @@ import {
   DIRECT_ASSIST_OPEN_PROVIDERS,
   directAssistFailureText,
   directAssistNoticeView,
-  ownStopFailure,
   liveAnswerStopFailure,
   type DirectAssistAnswerFailure,
   type DirectAssistFallbackHop,
@@ -9056,7 +9055,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // An answer Natively stopped itself — at the length limit, or because it
         // began repeating — says so under the text (2026-10-04). Attached
         // before either finalize path; both keep the row's other fields.
-        const ownStop = data?.incomplete ? ownStopFailure(data.incompleteReason) : null;
+        // Since 2026-11-29 also a provider that broke off mid-answer, as the
+        // live answer path already does: main sent `incomplete` with
+        // provider_failed_after_first_token and ownStopFailure had no words for
+        // it, so a Gemini answer cut mid-sentence ended with no notice at all.
+        const ownStop = data?.incomplete ? liveAnswerStopFailure(data.incompleteReason) : null;
         if (ownStop && pendingMsgIdSnapshot != null) {
           setMessages((prev) => prev.map((m) => (m.id === pendingMsgIdSnapshot ? { ...m, failure: ownStop } : m)));
         }
