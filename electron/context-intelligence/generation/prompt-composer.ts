@@ -17,6 +17,7 @@
 // explicitly framed as untrusted data.
 
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
+import { ownAnswerShapeSection } from './ownAnswerShape';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
 import { packContext, estimateTokens, type PackBudget, type PackedContext } from './context-packer';
@@ -2049,6 +2050,13 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // After the length default on purpose: the note says what that limit does
     // and does not cover on a diagram turn.
     diagramTurn ? push('diagram_turn', diagramTurn) : '',
+    // A heard job-interview question about something only the user knows gets a thing to write (two options, or an
+    // open line) because the "do not decide it for them" notes above measured as ignored (ownAnswerShape.ts). It
+    // changes what is written, so only the user's own instructions may follow it.
+    push('own_answer_shape', ownAnswerShapeSection({
+      question: d.resolvedQuestion, modeId: policy.id, heard: Boolean(input.heardQuestion), evidenceBlock: packed.evidenceBlock,
+      ownWords: [input.userBio, input.modeNotes, input.standingSkills].filter(Boolean).join('\n'), conversation: input.conversationSummary,
+    })),
     // LAST in the whole prompt — the strongest position — so nothing the app
     // says can follow, and so contradict, what the user asked for.
     userBlock ? push('user_instructions', userBlock) : '',

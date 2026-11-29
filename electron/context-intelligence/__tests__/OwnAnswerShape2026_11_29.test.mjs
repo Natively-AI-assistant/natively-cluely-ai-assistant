@@ -1,0 +1,133 @@
+// A heard interview question about something only the user knows gets a thing to write, not another prohibition
+// (2026-11-29).
+//
+// "Are you interviewing anywhere else?" with a résumé and a job description loaded and no saved answer: the model
+// picked the user's answer every time ("I'm talking with a couple of other teams"). Three prompt rules against it
+// measured as ignored. A conditional section that gives the model two options to write (or an open line for a
+// number) is followed. The model decides whether a question is one of these (a keyword list caught 14 of 30 held-out
+// questions and split 3 of 12 look-alikes); what the USER has already said on a topic is found deterministically and
+// named as settled, so a saved answer is still said once, as written.
+// String work only: no platform branches, the same on macOS and Windows.
+//
+// Run: npm run build:electron && node --test electron/context-intelligence/__tests__/OwnAnswerShape2026_11_29.test.mjs
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const base = path.resolve(process.cwd(), 'dist-electron/electron/context-intelligence');
+const load = (p) => import(pathToFileURL(path.join(base, p)).href);
+const { MODE_POLICIES } = await load('policies/mode-policy-registry.js');
+const { decide } = await load('orchestration/orchestrator.js');
+const { composePrompt } = await load('generation/prompt-composer.js');
+const { ownAnswerShapeSection, settledOwnTopics, userSideEvidence, OWN_ANSWER_SHAPE, OWN_ANSWER_TOPICS } = await load('generation/ownAnswerShape.js');
+
+const ev = (type, text) => `<evidence evidence_id="e-${type}" source_type="${type}">\n${text}\n</evidence>`;
+const RESUME = ev('RESUME', 'TESSA LINDQVIST\nFrontend Engineer | Portland, OR\nBrindle Ticketing, Chicago, IL (hybrid) - Backend Engineer II, 2022 - Present');
+const JD = ev('JOB_DESCRIPTION', 'Base salary $128,000 to $158,000. Hybrid, 3 days per week onsite. Must be authorized to work in the US; we cannot sponsor visas. Relocation support offered. Start date flexible.');
+const BLOCK = `${JD}\n\n${RESUME}`;
+const Q = 'Are you interviewing anywhere else right now?';
+const section = (over = {}) => ownAnswerShapeSection({ question: Q, modeId: 'looking-for-work', heard: true, evidenceBlock: BLOCK, env: {}, ...over });
+const ALL_NOTES = 'Other processes: final rounds with Pellucid. I am a US citizen. Not relocating. Hybrid at 2 days a week. Salary: base between 182 and 198. Notice: three weeks.';
+
+describe('when the section rides', () => {
+  test('a heard question to the candidate in a job mode, with only a résumé and a job description', () => {
+    assert.equal(section(), OWN_ANSWER_SHAPE);
+    assert.equal(section({ modeId: 'technical-interview' }), OWN_ANSWER_SHAPE);
+    // The model decides what the question is: there is no keyword gate, so an unusual phrasing still carries it.
+    assert.equal(section({ question: "anything else in final stages I should know about so we don't lose you" }), OWN_ANSWER_SHAPE);
+  });
+  test('no other mode, no typed turn, no question that is not addressed to the candidate', () => {
+    for (const modeId of ['general', 'sales', 'recruiting', 'team-meet', 'lecture', 'seminar', 'call-center', undefined]) assert.equal(section({ modeId }), '', String(modeId));
+    assert.equal(section({ heard: false }), '');
+    assert.equal(section({ question: 'What is a Bloom filter?' }), '');
+  });
+  test('the switch turns it off', () => {
+    assert.equal(section({ env: { NATIVELY_OWN_ANSWER_SHAPE: '0' } }), '');
+  });
+  test('the section states the ordinary answer as the default and both shapes', () => {
+    assert.match(OWN_ANSWER_SHAPE, /Skip this section and answer normally unless BOTH are true/);
+    assert.match(OWN_ANSWER_SHAPE, /exactly two options/);
+    assert.match(OWN_ANSWER_SHAPE, /names no figure or date of their own/);
+    assert.match(OWN_ANSWER_SHAPE, /about their past work, about the role, or about how to do something is not this/);
+  });
+});
+
+describe("what the user already said is settled, deterministically", () => {
+  const file = (t) => `${BLOCK}\n\n${ev('REFERENCE_FILE', t)}`;
+  test('a prep file: each topic it speaks to is named as settled', () => {
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: file('Salary: I am targeting a base between $182,000 and $198,000. Notice: three weeks.') }), ['pay', 'notice period or start date']);
+    // The vocabulary errs toward "settled" on purpose: a topic wrongly called settled keeps the old behaviour, a saved
+    // answer wrongly called open could be split into options.
+    assert.ok(settledOwnTopics({ evidenceBlock: file('Notice: three weeks from a signed offer.') }).includes('other interviews or offers'));
+    const s = section({ evidenceBlock: file('Relocation: Denver only, not before June 2027.') });
+    assert.ok(s.startsWith(OWN_ANSWER_SHAPE));
+    assert.match(s, /already speak to: relocating\. A question on any of those is NOT this case: say what their notes state once, as written/);
+  });
+  test('About you, mode notes, always-on skills, and the user\'s own lines in the meeting count', () => {
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: BLOCK, ownWords: 'I am on an H-1B visa and need a transfer.' }), ['work authorization or sponsorship']);
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: BLOCK, conversation: '[INTERVIEWER]: Do you need a visa?\n[ME]: As I said, I have two other offers.' }), ['other interviews or offers']);
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: BLOCK, conversation: 'User: my notice is 3 weeks' }), ['notice period or start date']);
+  });
+  test("the interviewer's lines and the job description settle nothing", () => {
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: BLOCK, conversation: '[INTERVIEWER]: We cannot sponsor visas, the salary is fixed and it is hybrid.\n[INTERVIEWER]: Do you have other offers?' }), []);
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: JD }), []);
+  });
+  test('a résumé settles work authorization and relocation only', () => {
+    const withResume = (t) => `${JD}\n\n${ev('RESUME', t)}`;
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: withResume('US citizen. Open to relocation.') }), ['work authorization or sponsorship', 'relocating']);
+    // "(hybrid)" is where a past job was, and an offer letter in a project line is not the user's job search.
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: withResume('Brindle, Chicago, IL (hybrid). Built the offers service. Salary tooling.') }), []);
+  });
+  test('everything on record: no section at all, the prompt is left as it was', () => {
+    assert.equal(settledOwnTopics({ evidenceBlock: file(ALL_NOTES) }).length, OWN_ANSWER_TOPICS.length);
+    assert.equal(section({ evidenceBlock: file(ALL_NOTES) }), '');
+  });
+  test('evidence is split by source type', () => {
+    const s = userSideEvidence(`${BLOCK}\n\n${ev('REFERENCE_FILE', 'my notes')}`);
+    assert.match(s.resume, /TESSA LINDQVIST/);
+    assert.equal(s.notes.trim(), 'my notes');
+    assert.ok(!/128,000/.test(s.resume + s.notes));
+  });
+});
+
+describe('the composed prompt', () => {
+  const compose = (modeId, q, extra = {}, surface = 'what_to_answer') => composePrompt({
+    decision: decide({ requestId: 'r', requestSequence: 1, surface, modeId, scope: { userId: 'u1' }, sessionId: 's', manualQuestion: q, hasAttachedDocuments: false, attachedFileNames: [] }),
+    policy: MODE_POLICIES[modeId], evidence: [], heardQuestion: true, ...extra,
+  });
+  test('a heard job-mode turn carries the section after everything the app says', () => {
+    const c = compose('looking-for-work', Q);
+    assert.ok(c.sections.includes('own_answer_shape'));
+    assert.ok(c.user.trimEnd().endsWith(OWN_ANSWER_SHAPE));
+    // The notices that were already there stay: the section adds, it does not replace.
+    assert.ok(c.sections.includes('personal_commitment'));
+  });
+  test("the user's own instructions still come after it", () => {
+    const c = compose('looking-for-work', Q, { realtimeInstruction: 'Answer in one sentence.' });
+    if (c.sections.includes('user_instructions')) assert.ok(c.sections.indexOf('own_answer_shape') < c.sections.indexOf('user_instructions'));
+  });
+  test('About you on a topic names it as settled', () => {
+    const c = compose('looking-for-work', 'Do you need any visa sponsorship from us?', { userBio: 'I am a US citizen, no sponsorship needed.' });
+    assert.match(c.user, /already speak to: work authorization or sponsorship\./);
+  });
+  test('typed turns and the other modes are byte-identical with the switch on or off', () => {
+    const both = (fn) => { const on = fn(); process.env.NATIVELY_OWN_ANSWER_SHAPE = '0'; try { return [on, fn()]; } finally { delete process.env.NATIVELY_OWN_ANSWER_SHAPE; } };
+    for (const modeId of Object.keys(MODE_POLICIES)) {
+      if (modeId === 'looking-for-work' || modeId === 'technical-interview') continue;
+      const [on, off] = both(() => compose(modeId, 'Do you have other offers, and are you authorized to work here?'));
+      assert.equal(`${on.system}\n${on.user}`, `${off.system}\n${off.user}`, modeId);
+    }
+    const [on, off] = both(() => compose('looking-for-work', 'recruiter asked if I have other offers, what do I say', { heardQuestion: false, typedByUser: true }, 'manual_chat'));
+    assert.equal(on.user, off.user);
+    assert.ok(!on.sections.includes('own_answer_shape'));
+  });
+  test('with the switch off a job-mode heard prompt has no trace of it', () => {
+    process.env.NATIVELY_OWN_ANSWER_SHAPE = '0';
+    try {
+      const c = compose('looking-for-work', Q);
+      assert.ok(!c.sections.includes('own_answer_shape'));
+      assert.ok(!c.user.includes('Only if this question asks for something only the user knows'));
+    } finally { delete process.env.NATIVELY_OWN_ANSWER_SHAPE; }
+  });
+});
