@@ -7,6 +7,7 @@ import { AIP_CSS } from './AIProvidersSettings';
 import { RETRIEVAL_HERO_PICKER_ATTR } from './SettingsRow';
 import { EmbeddingSettings, type EmbeddingSettingsParts } from './EmbeddingSettings';
 import { RerankerSettings, type RerankerSettingsParts } from './RerankerSettings';
+import { ReferenceFoldersSettings } from './ReferenceFoldersSettings';
 
 /**
  * Retrieval — the two halves of document search on one page.
@@ -250,6 +251,7 @@ const RetrievalLayout: React.FC<RetrievalLayoutProps> = ({ embedding, reranker, 
                 </div>
             )}
 
+            <ReferenceFoldersSettings />
             <style>{AIP_CSS}</style>
         </div>
     );

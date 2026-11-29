@@ -1122,7 +1122,10 @@ export class EmbeddingPipeline {
         });
     }
 
-    async getEmbeddingsWithFallback(texts: string[]): Promise<{ embeddings: number[][]; space: string; provider?: string; dimensions?: number }> {
+    async getEmbeddingsWithFallback(
+        texts: string[],
+        canDispatch?: (providerName: string) => boolean,
+    ): Promise<{ embeddings: number[][]; space: string; provider?: string; dimensions?: number }> {
         // Capture the active provider BEFORE the await. A concurrent
         // promoteFallbackProvider() (triggered by another caller failing over)
         // can reassign this.provider while getEmbeddings() is in flight; re-reading
@@ -1132,6 +1135,12 @@ export class EmbeddingPipeline {
         // metadata from the same reference that produced the embeddings — mirroring
         // what the fallback path below already does with its local `fallback` ref.
         const active = this.provider;
+        const checkDispatch = (provider: IEmbeddingProvider | null | undefined) => {
+            if (provider && canDispatch && !canDispatch(provider.name)) {
+                throw Object.assign(new Error('Reference embedding is no longer permitted'), { retryable: false });
+            }
+        };
+        checkDispatch(active);
         try {
             if (!active) throw new Error('Embedding provider not initialized');
             const embeddings = await this.getEmbeddings(texts);
@@ -1155,6 +1164,7 @@ export class EmbeddingPipeline {
             // would each need five failures to agree on one fact.
             let primaryError: unknown = firstError;
             for (let attempt = 0; attempt < QUERY_RETRY_ATTEMPTS; attempt++) {
+                checkDispatch(active);
                 const base = retryAfterMs(primaryError) ?? this.queryRetryBackoffMs[attempt] ?? 3_000;
                 const wait = base + Math.floor(Math.random() * QUERY_RETRY_JITTER_MS);
                 console.warn(
@@ -1164,6 +1174,7 @@ export class EmbeddingPipeline {
                     isRateLimited(primaryError) ? '(rate-limited)' : ''
                 );
                 await new Promise((r) => setTimeout(r, wait));
+                checkDispatch(active);
                 try {
                     if (!active) throw primaryError;
                     // Through `active`, never this.provider: two files index at
@@ -1188,6 +1199,7 @@ export class EmbeddingPipeline {
             // re-running the same call would silently double-embed and re-trigger
             // the same timeout. Surface the original failure instead.
             if (!fallback || fallback === this.provider) throw primaryError;
+            checkDispatch(fallback);
 
             const hardFailures = this.noteQueryHardFailure('ingest_embed_hard_failure');
             if (hardFailures < PROMOTE_AFTER_CONSECUTIVE_FAILURES) {

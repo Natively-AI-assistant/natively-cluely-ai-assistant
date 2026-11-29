@@ -3,6 +3,7 @@ import type { SkillUploadPayload } from './services/skills/SkillValidator';
 import type { NativelyUsageResponse, NativelyPlansResponse, NativelyPackKeyState } from '../src/types/nativelyUsage';
 import type { MeetingOutputsApi } from '../src/types/meetingOutputs';
 import type { ConnectorsApi } from '../src/types/connectors';
+import type { ReferenceFolderResult, ReferenceFolderStatusEvent } from '../src/types/referenceFolder';
 import type { AutoAnswerModelInstall, AutoAnswerModelSavings } from './premium/autoAnswer';
 type AutoAnswerModelState = { install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean };
 import { PAGE_CAPTURE_FALLBACK_CHANNEL, PAGE_CAPTURE_STARTED_CHANNEL, type PageCaptureFallbackNotice } from './services/pageCaptureFallback';
@@ -1444,6 +1445,7 @@ interface ElectronAPI {
       templateType: string;
       customContext: string;
       isActive: boolean;
+      isBuiltin?: boolean;
       createdAt: string;
       referenceFileCount: number;
     }>
@@ -1519,6 +1521,11 @@ interface ElectronAPI {
     modeId: string,
   ) => Promise<{ success: boolean; cancelled?: boolean; file?: any; error?: string }>;
   modesDeleteReferenceFile: (id: string) => Promise<{ success: boolean; error?: string }>;
+  modesGetReferenceFolder: (modeId: string) => Promise<ReferenceFolderResult>;
+  modesChooseReferenceFolder: (modeId: string) => Promise<ReferenceFolderResult>;
+  modesRefreshReferenceFolder: (modeId: string) => Promise<ReferenceFolderResult>;
+  modesDisconnectReferenceFolder: (modeId: string) => Promise<ReferenceFolderResult>;
+  onModeReferenceFolderStatus: (callback: (data: ReferenceFolderStatusEvent) => void) => () => void;
   modesGetReferenceFileStatus: (
     modeId: string,
   ) => Promise<{ success: boolean; statuses?: Array<{ fileId: string; fileName: string; status: string; chunkCount: number }>; error?: string }>;
@@ -3879,6 +3886,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   modesUploadReferenceFile: (modeId: string) =>
     ipcRenderer.invoke('modes:upload-reference-file', modeId),
   modesDeleteReferenceFile: (id: string) => ipcRenderer.invoke('modes:delete-reference-file', id),
+  modesGetReferenceFolder: (modeId: string) => ipcRenderer.invoke('modes:get-reference-folder', modeId),
+  modesChooseReferenceFolder: (modeId: string) => ipcRenderer.invoke('modes:choose-reference-folder', modeId),
+  modesRefreshReferenceFolder: (modeId: string) => ipcRenderer.invoke('modes:refresh-reference-folder', modeId),
+  modesDisconnectReferenceFolder: (modeId: string) => ipcRenderer.invoke('modes:disconnect-reference-folder', modeId),
+  onModeReferenceFolderStatus: (callback: (data: ReferenceFolderStatusEvent) => void) => {
+    const subscription = (_: Electron.IpcRendererEvent, data: ReferenceFolderStatusEvent) => callback(data);
+    ipcRenderer.on('mode-reference-folder-status', subscription);
+    return () => { ipcRenderer.removeListener('mode-reference-folder-status', subscription); };
+  },
   modesGetReferenceFileStatus: (modeId: string) =>
     ipcRenderer.invoke('modes:get-reference-file-status', modeId),
   onModeFileIndexStatus: (callback: (data: { modeId: string; fileId: string; phase: 'indexing' | 'done' }) => void) => {

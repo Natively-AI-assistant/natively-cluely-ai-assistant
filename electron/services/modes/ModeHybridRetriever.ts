@@ -7,6 +7,7 @@ import { ModeReferenceFile } from '../ModesManager';
 import { VectorStore, ScoredChunk } from '../../rag/VectorStore';
 import { EmbeddingPipeline } from '../../rag/EmbeddingPipeline';
 import Database from 'better-sqlite3';
+import { WATCHED_REFERENCE_FILE_PREFIX } from '../../../src/types/referenceFolder';
 import { buildDocumentMap, resolveTargetSections, sectionAwareChunksFromMap, selectTableOfContentsEntries, sentenceAwareWindows, tabularChunks } from './DocumentMap';
 import { wordsOf, buildLexicalStats, queryWeights, weightedOverlapScore, anchorTerms, anchorCoverage, corpusAnchorsQuestion, smallPoolAnchorsQuestion, isProbeFunctionWord, type LexicalStats } from './lexicalTokens';
 import { CHUNKER_VERSION, semanticChunks, normalizeLineEndings } from './semanticChunker';
@@ -155,6 +156,22 @@ const CHUNK_OVERLAP = 30;
 // per-call embed timeout and lose all progress. 100 aligns with the Gemini
 // batchEmbedContents request cap.
 const MODE_INDEX_EMBED_BATCH = Number(process.env.NATIVELY_MODE_INDEX_EMBED_BATCH) || 100;
+
+// The live, background and IPC paths can load separate esbuild bundles.
+// Retain the single main-process policy check across those bundles.
+const WATCHED_EMBEDDING_CHECK_KEY = '__nativelyWatchedReferenceEmbeddingCheckV1__';
+export function setWatchedReferenceEmbeddingCheck(check: ((providerName: string) => boolean) | null): void {
+    (globalThis as unknown as Record<string, unknown>)[WATCHED_EMBEDDING_CHECK_KEY] = check;
+}
+
+function watchedReferenceEmbeddingAllowed(providerName: string): boolean {
+    const check = (globalThis as unknown as Record<string, unknown>)[WATCHED_EMBEDDING_CHECK_KEY];
+    try {
+        return typeof check === 'function' ? check(providerName) === true : providerName === 'local';
+    } catch {
+        return false;
+    }
+}
 /**
  * Most chunks a single live query may embed ephemerally (chunks with no vector
  * in the active space). Sized for "a file was uploaded a moment ago and its
@@ -553,6 +570,7 @@ export class ModeHybridRetriever {
      * Update the index state for a file after embedding its chunks
      */
     private updateIndexState(fileId: string, contentHash: string, chunkCount: number, status: ModeReferenceIndexStatus = 'ready', embeddingSpace: string | null = null, embeddedChunkCount: number = 0): void {
+        if (!this.canIndexReferenceFile(fileId)) return;
         this.dropPersistedVectors(fileId);
         try {
             this.db.prepare(`
@@ -634,6 +652,20 @@ export class ModeHybridRetriever {
      */
     private inflightIndex = new Map<string, Promise<void>>();
 
+    /**
+     * A queued retry may hold an older revision after a rescan or disconnect
+     * deleted it. Check its durable origin before embedding or persisting.
+     * Manual uploads and the profile's pseudo-files keep their existing path.
+     */
+    private canIndexReferenceFile(fileId: string): boolean {
+        if (!fileId.startsWith(WATCHED_REFERENCE_FILE_PREFIX)) return true;
+        try {
+            return Boolean(this.db.prepare('SELECT 1 FROM mode_reference_folder_files WHERE file_id = ?').get(fileId));
+        } catch {
+            return false;
+        }
+    }
+
     // T13 / D4.6 — "at session start, re-embed any file whose vectors sit in a
     // non-primary space" is ALREADY IMPLEMENTED, and a second implementation was
     // written here before that was checked. `getFileIndexStatus` reports a
@@ -680,16 +712,25 @@ export class ModeHybridRetriever {
     private async embedSubBatchWithRetry(
         slice: string[],
         label: string,
-    ): Promise<{ embeddings: number[][]; space: string | null }> {
+        fileId: string,
+    ): Promise<{ embeddings: number[][]; space: string | null } | null> {
+        const allowWatchedProvider = fileId.startsWith(WATCHED_REFERENCE_FILE_PREFIX)
+            ? (providerName: string) => this.canIndexReferenceFile(fileId) && watchedReferenceEmbeddingAllowed(providerName)
+            : undefined;
         let lastErr: any = null;
         for (let attempt = 0; attempt <= MODE_INDEX_BATCH_RETRIES; attempt++) {
+            if (!this.canIndexReferenceFile(fileId)) return null;
             try {
-                const result = await this.embeddingPipeline.getEmbeddingsWithFallback(slice);
+                const result = allowWatchedProvider
+                    ? await this.embeddingPipeline.getEmbeddingsWithFallback(slice, allowWatchedProvider)
+                    : await this.embeddingPipeline.getEmbeddingsWithFallback(slice);
+                if (!this.canIndexReferenceFile(fileId)) return null;
                 if (!Array.isArray(result.embeddings) || result.embeddings.length !== slice.length) {
                     throw new Error(`returned ${result.embeddings?.length ?? 'none'} vectors for ${slice.length} chunks`);
                 }
                 return { embeddings: result.embeddings, space: result.space };
             } catch (err: any) {
+                if (!this.canIndexReferenceFile(fileId)) return null;
                 lastErr = err;
                 // `retryable === false` is the server's explicit verdict on a
                 // permanent rejection. Anything undefined is treated as
@@ -707,6 +748,7 @@ export class ModeHybridRetriever {
     }
 
     private async indexFileInner(file: ModeReferenceFile): Promise<void> {
+        if (!this.canIndexReferenceFile(file.id)) return;
         const content = (file.content || '').trim();
         if (!content) return;
         // Versioned (T9): this is the value compared against the stored state, so
@@ -814,6 +856,7 @@ export class ModeHybridRetriever {
                 }).ensureProviderLoaded?.();
             } catch { /* fall through to lexical_only below */ }
         }
+        if (!this.canIndexReferenceFile(file.id)) return;
 
         if (!this.isEmbeddingAvailable() || !activeSpace) {
             // No embedder: persist chunk TEXT (lexical retrieval still wins a
@@ -869,7 +912,8 @@ export class ModeHybridRetriever {
             if (resumeAt > 0) console.log(`[ModeHybridRetriever] ${file.fileName}: resuming at chunk ${resumeAt}/${chunks.length}`);
             const plan = planEmbedBatches(chunks.slice(resumeAt), INDEX_BATCH, MODE_INDEX_EMBED_BATCH_CHARS);
             if (plan.length === 1 && resumeAt === 0) {
-                const result = await this.embedSubBatchWithRetry(chunks, file.fileName);
+                const result = await this.embedSubBatchWithRetry(chunks, file.fileName, file.id);
+                if (!result) return;
                 const embeddings = result.embeddings;
                 const wrote = this.persistChunks(file.id, chunks, embeddings, result.space);
                 // Derived from the rows, not from what the loop believed it had.
@@ -895,7 +939,8 @@ export class ModeHybridRetriever {
                 for (const slice of plan) {
                     const start = embeddedVectors.length;
                     try {
-                        const result = await this.embedSubBatchWithRetry(slice, file.fileName);
+                        const result = await this.embedSubBatchWithRetry(slice, file.fileName, file.id);
+                        if (!result) return;
                         // One file, one space. A sustained outage can promote the
                         // fallback between two sub-batches; its vectors used to be
                         // appended to the primary's and the whole file stored under
@@ -1019,6 +1064,7 @@ export class ModeHybridRetriever {
      * The caller must not record success it did not get.
      */
     private persistChunks(fileId: string, chunks: string[], embeddings: number[][] | null, space: string | null): boolean {
+        if (!this.canIndexReferenceFile(fileId)) return false;
         this.dropPersistedVectors(fileId);
         try {
             const del = this.db.prepare('DELETE FROM mode_reference_chunks WHERE file_id = ?');
@@ -2708,14 +2754,25 @@ export class ModeHybridRetriever {
         const freshFileIds = fileIds.filter((id) => !staleFileIds.has(id));
         const persisted = activeSpace && freshFileIds.length ? this.loadPersistedEmbeddings(freshFileIds, activeSpace) : new Map<string, ArrayLike<number>>();
 
-        // Chunks WITHOUT a usable persisted vector (cold DB, brand-new upload,
-        // provider/space change) keep the pre-W3 behavior: batch-embed them
-        // ephemerally for THIS query so semantic matching never regresses.
-        // Once upload-time indexing lands (kicked below), this list is empty
-        // and the hot path is one query embed + a cosine loop.
+        // Manual uploads and profile files with missing vectors can use the
+        // old ephemeral batch. Watched files must use their guarded indexing
+        // path, and remain lexical-only on this turn until it finishes.
         h4mark('vectors_loaded', { persisted: persisted.size });
-        const missing = candidates.filter(c => !persisted.has(`${c.sourceId}:${c.chunkIndex}`));
-        diagLog('HYBRID performHybrid vectors', { activeSpace, totalCandidates: candidates.length, persistedHits: persisted.size, missingCount: missing.length });
+        const missing: ChunkCandidate[] = [];
+        const missingWatchedFileIds = new Set<string>();
+        for (const candidate of candidates) {
+            if (persisted.has(`${candidate.sourceId}:${candidate.chunkIndex}`)) continue;
+            if (candidate.sourceId.startsWith(WATCHED_REFERENCE_FILE_PREFIX)) missingWatchedFileIds.add(candidate.sourceId);
+            else missing.push(candidate);
+        }
+        if (activeSpace && missingWatchedFileIds.size) {
+            for (const file of files) {
+                if (missingWatchedFileIds.has(file.id) && file.content?.trim()) {
+                    this.indexFile(file).catch(() => { /* logged inside */ });
+                }
+            }
+        }
+        diagLog('HYBRID performHybrid vectors', { activeSpace, totalCandidates: candidates.length, persistedHits: persisted.size, missingCount: missing.length, missingWatchedFiles: missingWatchedFileIds.size });
         const ephemeral = new Map<string, number[]>();
         // NEVER re-embed a corpus on the hot path. When the active space has
         // just changed (a provider promotion after five hosted failures, or a
