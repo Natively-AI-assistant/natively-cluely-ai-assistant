@@ -23,7 +23,7 @@ import { splitGistLine } from './promptSystemV2';
 import { assessAnswerCoverage } from './answerCoverage';
 import { raceStreamWithDeadline, type StreamObserver } from './liveDeadlines';
 import { isCommitmentQuestion } from './commitmentQuestion';
-import { dropUnlinkedWork, isToolExperienceQuestion } from './experienceQuestion';
+import { denyUnbackedYes, dropUnlinkedWork, isToolExperienceQuestion } from './experienceQuestion';
 
 export type ClaimVerifierKind = 'personal' | 'product' | 'life' | 'meeting';
 
@@ -607,7 +607,7 @@ const CLOSING_CLAUSE_RE = /,\s+(?:so|and|which|but)\s/gi;
  * filler when the sentence says something before it, else the whole closing sentence. Two passes at most, and never
  * down to an answer under 12 words. Only for a "have you used X?" question; everything else is returned as it is.
  */
-export { dropUnlinkedWork };
+export { denyUnbackedYes, dropUnlinkedWork };
 
 export function dropClosingFiller(question: string, answer: string): string {
   if (!isToolExperienceQuestion(question)) return answer;

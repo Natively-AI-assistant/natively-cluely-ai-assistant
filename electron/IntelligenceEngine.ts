@@ -438,6 +438,13 @@ export class IntelligenceEngine extends EventEmitter {
         // Looking for work and Technical Interview: a "have you used X?" answer does not close on how fast they would
         // learn it or on a comment about the answer (cv.dropClosingFiller, owner 2026-11-27). Deterministic, no call.
         if (opts.modeId && cv.FULL_RECORD_MODES.has(opts.modeId)) {
+            // A yes about a tool the answer prompt said is nowhere in the résumé becomes "I haven't worked with X
+            // directly" in code (cv.denyUnbackedYes): no model call, in place of the checker that ran here to 2026-11-29.
+            const denied = cv.denyUnbackedYes(opts.answer, opts.material);
+            if (denied !== opts.answer) {
+                console.log(`[ClaimVerifier] unbacked yes replaced words ${opts.answer.split(/\s+/).length}->${denied.split(/\s+/).length}`);
+                opts = { ...opts, answer: denied };
+            }
             const trimmed = cv.dropClosingFiller(opts.question, opts.answer);
             if (trimmed !== opts.answer) {
                 console.log(`[ClaimVerifier] closing filler dropped words ${opts.answer.split(/\s+/).length}->${trimmed.split(/\s+/).length}`);

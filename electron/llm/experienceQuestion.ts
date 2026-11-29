@@ -100,13 +100,14 @@ export function experienceThing(question: string): string {
 
 /**
  * The material's record lines only: not the meeting's transcript ("[INTERVIEWER]: Have you used Docker?", "ME: ..."),
- * not a question, and not the answer instructions ("(This asks whether ...", whose example names Kafka). Live
+ * not a question, and not the answer instructions ("(This asks whether ...", whose example names Kafka, and "(Checked
+ * for you: Docker is in the user's skills list ...", which names the asked tool in a sentence). Live
  * 2026-11-27 the answer's user message carries all three, so a tool the interviewer asked about read as named.
  */
 export function recordText(material: string): string {
   return String(material ?? '').split(/\n/).filter((line) => {
     const t = line.trim();
-    return !/^\(?This asks whether\b/.test(t)
+    return !/^\(?(?:This asks whether|Checked for you:)/.test(t)
       && !/^\[?(?:INTERVIEWER|ME|THEM|USER|YOU|CANDIDATE|ASSISTANT|SPEAKER[^\]:]{0,12})\]?\s*:/i.test(t)
       && !/^#+\s*Question\b/i.test(t)
       && !/\?\s*$/.test(t);
@@ -232,4 +233,49 @@ export function toolRecordVerdict(question: string, record: string): ToolRecordV
   }
   if (where.length) return { thing, verdict: 'used', where };
   return { thing, verdict: listed ? 'listed' : 'absent', where: [] };
+}
+
+/** How the answer prompt says the record never names the tool (prompt-composer toolVerdictNotice). denyUnbackedYes reads it back. */
+export const absentVerdictLead = (thing: string): string => `Checked for you: ${thing} is nowhere in the user's record above`;
+const ABSENT_VERDICT_RE = /\(Checked for you: (.{1,80}?) is nowhere in the user's record above/;
+const OPENS_YES_RE = /^\W*(?:yes|yeah|yep|absolutely|definitely|of course)\b/i;
+const NEGATES_RE = /\b(?:haven'?t|have not|hasn'?t|never|not (?:directly|yet|used|worked|hands-on)|no (?:direct|hands-on|production))\b/i;
+const FIRST_PERSON_RE = /\b(?:I|I'm|I've|I'd|I'll|my|we|we've|our)\b/;
+
+/**
+ * The answer said yes about a tool the answer prompt had just been told is nowhere in the record: the yes is replaced
+ * in code with "I haven't worked with X directly.", keeping only the sentences that say what it is and the closest
+ * real work. No model call (owner's decision 2026-11-29: the right answer without a second pass,
+ * which is why the claim verifier no longer runs here). Live on the code-decided prompt it did not happen in 39
+ * answers; before it, "I've worked with GraphQL on the client side, wiring React frontends to it" did, and another
+ * model may do it more. Only when the prompt carried that verdict: with no verdict, or a "listed" or "used" one, the
+ * answer is returned as it is. The [[GIST]] line summarised the yes and goes with it.
+ */
+export function denyUnbackedYes(answer: string, material: string): string {
+  const thing = ABSENT_VERDICT_RE.exec(String(material ?? ''))?.[1];
+  if (!thing) return answer;
+  const text = String(answer ?? '');
+  const gistAt = text.indexOf('[[GIST]]');
+  const body = (gistAt >= 0 ? text.slice(0, gistAt) : text).trim();
+  if (!body || /```/.test(body) || OPENS_NO_RE.test(body)) return answer;
+  const esc = (w: string) => w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const names = (s: string) => thing.split(/\s+/).every((w) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${esc(w)}(?![\\p{L}\\p{N}])`, 'u').test(s.toLowerCase()));
+  const sentences = body.split(/(?<=[.!?])\s+/).filter(Boolean);
+  // The yes has to be about the asked tool, with the tool (or, in the opening sentence, "it") as what was used:
+  // "I've used Docker a lot. Kafka itself I haven't run." and "Cassandra is a different world from the SQL work I've
+  // done" are not one. Measured on 1,369 live answers from the earlier runs: this fired on none that did not say it.
+  const t = thing.split(/\s+/).map(esc).join('\\s+');
+  const obj = (i: number) => (i === 0 ? `(?:${t}|it|that|them)` : `(?:${t})`);
+  const says = (i: number) => new RegExp(
+    `\\bI(?:'ve| have)? (?:also |mostly |mainly )?(?:used?|worked (?:with|on|in)|built (?:with|on|in)|run|ran|deployed (?:to|on|with)|shipped (?:with|on)|set up|been using|written|wrote)(?: [\\w-]+){0,2}? ${obj(i)}(?![\\p{L}\\p{N}])`
+    + `|\\bI(?:'m| am) (?:very |quite |pretty |fairly )?(?:comfortable|experienced|proficient|familiar|fluent) (?:with|in) ${obj(i)}(?![\\p{L}\\p{N}])`
+    + `|\\b(?:I(?:'ve| have) |my )(?:[\\w-]+ ){0,3}experience (?:with|in) ${obj(i)}(?![\\p{L}\\p{N}])`, 'iu');
+  const claims = (s: string, i: number) => (i === 0 && OPENS_YES_RE.test(s)) || (!NEGATES_RE.test(s) && says(i).test(s));
+  if (!sentences.some(claims)) return answer;
+  // After a made-up yes the sentences around it describe the made-up use, so only two kinds stay: what the tool is
+  // ("It's a ...", "Jest is a ...") and the closest real work ("The closest I've done is ...").
+  const defines = new RegExp(`^\\W*(?:it(?:'s| is)|${t}(?:'s| is)) `, 'iu');
+  const kept = sentences.filter((s, i) => !claims(s, i) && !/\?\s*$/.test(s)
+    && ((defines.test(s) && !FIRST_PERSON_RE.test(s)) || (/^\W*(?:the |my )?closest\b/i.test(s) && !names(s))));
+  return [`I haven't worked with ${thing} directly.`, ...kept].join(' ');
 }

@@ -78,6 +78,7 @@ test('the [[GIST]] line stays after the trimmed body', () => {
 
 test('IntelligenceEngine trims before the checker, in Looking for work and Technical Interview only', () => {
   const src = fs.readFileSync(path.join(HERE, '..', '..', 'IntelligenceEngine.ts'), 'utf8');
-  assert.match(src, /if \(opts\.modeId && cv\.FULL_RECORD_MODES\.has\(opts\.modeId\)\) \{\n\s+const trimmed = cv\.dropClosingFiller\(opts\.question, opts\.answer\);/);
+  const gate = src.indexOf('if (opts.modeId && cv.FULL_RECORD_MODES.has(opts.modeId)) {');
+  assert.ok(gate > 0 && src.indexOf('const trimmed = cv.dropClosingFiller(opts.question, opts.answer);') > gate);
   assert.ok(src.indexOf('cv.dropClosingFiller(') < src.indexOf('cv.claimVerifierKind({'));
 });

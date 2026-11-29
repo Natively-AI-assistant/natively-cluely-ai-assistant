@@ -17,7 +17,7 @@
 // explicitly framed as untrusted data.
 
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
-import { EXPERIENCE_QUESTION_RE, isToolExperienceQuestion, pronounExperienceSubject, toolRecordVerdict } from '../../llm/experienceQuestion';
+import { EXPERIENCE_QUESTION_RE, absentVerdictLead, isToolExperienceQuestion, pronounExperienceSubject, toolRecordVerdict } from '../../llm/experienceQuestion';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
 import { packContext, estimateTokens, type PackBudget, type PackedContext } from './context-packer';
@@ -1418,7 +1418,7 @@ export function toolVerdictNotice(question: string, modeId: string | undefined, 
   if (v.verdict === 'absent' && elsewhere.trim() && toolRecordVerdict(question, elsewhere)?.verdict !== 'absent') return '';
   const stop = 'Stop there: no question back, no offer to say more, nothing about how fast they would learn it, and nothing about the record or this answer.';
   if (v.verdict === 'absent') {
-    return `\n(Checked for you: ${v.thing} is nowhere in the user's record above, so they have not used it. Answer in three short sentences, about 45 `
+    return `\n(${absentVerdictLead(v.thing)}, so they have not used it. Answer in three short sentences, about 45 `
       + `words in all. First: "I haven't worked with ${v.thing} directly." Second: what ${v.thing} is and what it is used for, from general knowledge. `
       + `Third, starting "The closest I've done is": the one piece of work in the record nearest to what ${v.thing} is for, saying only what the record `
       + `says about it. ${stop})`;

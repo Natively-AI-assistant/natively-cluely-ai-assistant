@@ -104,7 +104,7 @@ describe('the tool a question asks about', () => {
 
 describe('one question pattern for the notice and the gate', () => {
   test('the composer takes it from the shared module', () => {
-    assert.match(COMPOSER, /import \{ EXPERIENCE_QUESTION_RE, isToolExperienceQuestion, pronounExperienceSubject, toolRecordVerdict \} from '\.\.\/\.\.\/llm\/experienceQuestion';/);
+    assert.match(COMPOSER, /import \{[^}]*\bEXPERIENCE_QUESTION_RE\b[^}]*\} from '\.\.\/\.\.\/llm\/experienceQuestion';/);
     assert.match(COMPOSER, /const PERSONAL_EXPERIENCE_RE = EXPERIENCE_QUESTION_RE;/);
   });
   test('the tool test takes the thing asked about, whatever the wording', () => {
