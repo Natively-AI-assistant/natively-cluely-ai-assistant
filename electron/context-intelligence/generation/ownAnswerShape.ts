@@ -69,7 +69,10 @@ export const OWN_ANSWER_TOPICS: readonly OwnAnswerTopic[] = [
     said: /\b(?:weeks?|months?|days?)['’]? (?:of )?notice\b|\bnotice period is\b|\bmy notice\b|\b(?:can|could|able to) start (?:on|in|by|after|immediately|right away|as soon|within)\b|\bstart date (?:is|would be)\b/i },
 ];
 
-export const OWN_ANSWER_SHAPE = '# Only if this question asks for something only the user knows\n'
+/** The section's heading: how a caller tells that a composed prompt carried it. */
+export const OWN_ANSWER_SHAPE_HEADING = '# Only if this question asks for something only the user knows';
+
+export const OWN_ANSWER_SHAPE = `${OWN_ANSWER_SHAPE_HEADING}\n`
   + 'Skip this section and answer normally unless BOTH are true: (1) the question asks for the user\'s own private status, plan, preference, '
   + 'number or date in their job search (other interviews or offers, work authorization or sponsorship, relocating, office days or working hours, '
   + 'the pay they want or have now, whether a stated pay figure works for them, their notice period or start date), and (2) nothing above states '
@@ -142,4 +145,28 @@ export function ownAnswerShapeSection(input: OwnAnswerShapeInput): string {
   // Everything is on record: there is nothing left for the section to protect, and the saved answers need no competition.
   if (settled.length === OWN_ANSWER_TOPICS.length) return '';
   return OWN_ANSWER_SHAPE + (settled.length ? ownAnswerSettledLine(settled) : '');
+}
+
+/** A line-leading bold label with its line after it, on the same line or the next (the model writes both). */
+const OPTION_LABEL_RE = /^[ \t]*\*\*[^*\n]{2,120}:\*\*[ \t]*(?:\r?\n[ \t]*)?\S/gm;
+
+/**
+ * The answer is the two labelled options the section asks for: two line-leading bold labels, the first opening the
+ * answer, each followed by its line.
+ *
+ * Why this exists: the what-to-answer clean-up (IntelligenceEngine → compressToSpeakable) deletes a line-leading
+ * "**Label:**" of up to 40 characters and joins the paragraphs, because a label like that is normally a scaffold the
+ * model invented. On these turns the labels ARE the answer. Seen live 2026-11-29: "**If you're authorized to work in
+ * the US:** Yes… **If you're not authorized:** I'm not…" reached the overlay as one paragraph saying both.
+ */
+export function isTwoOptionAnswer(text: string): boolean {
+  const t = String(text ?? '').trim();
+  if (!t || /^ {0,3}(?:`{3,}|~{3,})/m.test(t)) return false;
+  const labels = [...t.matchAll(OPTION_LABEL_RE)];
+  return labels.length === 2 && labels[0].index === 0;
+}
+
+/** This turn's prompt carried the section and the answer came back as its two options: the clean-up must keep the labels. */
+export function keepsTwoOptionShape(composedUserPrompt: string | undefined, answer: string): boolean {
+  return String(composedUserPrompt ?? '').includes(OWN_ANSWER_SHAPE_HEADING) && isTwoOptionAnswer(answer);
 }

@@ -146,3 +146,46 @@ describe('the composed prompt', () => {
     } finally { delete process.env.NATIVELY_OWN_ANSWER_SHAPE; }
   });
 });
+
+// Seen live in the overlay 2026-11-29: the what-to-answer clean-up deleted both labels and joined the paragraphs,
+// so "Yes, I'm authorized… I'm not currently authorized…" showed as one answer.
+describe('the two options survive the what-to-answer clean-up', async () => {
+  const { isTwoOptionAnswer, keepsTwoOptionShape } = await load('generation/ownAnswerShape.js');
+  const { compressToSpeakable } = await import(pathToFileURL(path.resolve(process.cwd(), 'dist-electron/electron/llm/answerPolish.js')).href);
+  const TWO = "**If you're authorized to work in the US:** Yes, I'm authorized to work in the US, so that's not an issue on my end.\n\n**If you're not authorized:** I'd need to be straight with you, I'm not currently authorized to work in the US without sponsorship.";
+  const prompt = (on) => composePrompt({
+    decision: decide({ requestId: 'r', requestSequence: 1, surface: 'what_to_answer', modeId: 'looking-for-work', scope: { userId: 'u1' }, sessionId: 's', manualQuestion: Q, hasAttachedDocuments: false, attachedFileNames: [] }),
+    policy: MODE_POLICIES['looking-for-work'], evidence: [], heardQuestion: on,
+  }).user;
+
+  test('the clean-up, left alone, turns the two options into one paragraph that says both', () => {
+    const flat = compressToSpeakable(TWO);
+    assert.ok(!flat.includes('If you'), flat);
+    assert.match(flat, /not an issue on my end\. I'd need to be straight with you/);
+  });
+  test('two line-leading bold labels, the first opening the answer, is the two-option shape', () => {
+    assert.equal(isTwoOptionAnswer(TWO), true);
+    assert.equal(isTwoOptionAnswer(TWO.replace('\n\n', '\n')), true);
+    assert.equal(isTwoOptionAnswer(`  ${TWO}\n`), true);
+    // The label on its own line, the option under it (2 of 26 live answers), and Windows line endings.
+    assert.equal(isTwoOptionAnswer('**If you have other offers:**\nI do, and I can share timing.\n\n**If you don\'t:**\nNot right now.'), true);
+    assert.equal(isTwoOptionAnswer(TWO.replace(/\n/g, '\r\n')), true);
+    assert.equal(isTwoOptionAnswer('**If you have other offers:**\r\nI do.\r\n\r\n**If you don\'t:**\r\nNot right now.'), true);
+    assert.equal(isTwoOptionAnswer('**If you have other offers:**\n\n**If you don\'t:** Not right now.'), false);
+  });
+  test('ordinary answers are not: one label, three labels, a label mid-sentence, text before the first label, code', () => {
+    assert.equal(isTwoOptionAnswer("Yes, I'm authorized to work in the US."), false);
+    assert.equal(isTwoOptionAnswer('**Direct answer:** I led the migration.'), false);
+    assert.equal(isTwoOptionAnswer('**Situation:** a\n**Task:** b\n**Result:** c'), false);
+    assert.equal(isTwoOptionAnswer('I ran it as a **hybrid review:** written first.\nThen **live:** for the rest.'), false);
+    assert.equal(isTwoOptionAnswer(`Here are two ways to say it.\n\n${TWO}`), false);
+    assert.equal(isTwoOptionAnswer('**Option A:** use a map\n```js\nconst m = new Map();\n```\n**Option B:** use an object'), false);
+    assert.equal(isTwoOptionAnswer(''), false);
+  });
+  test('kept only on a turn whose prompt carried the section: every other turn is cleaned as before', () => {
+    assert.equal(keepsTwoOptionShape(prompt(true), TWO), true);
+    assert.equal(keepsTwoOptionShape(prompt(false), TWO), false);
+    assert.equal(keepsTwoOptionShape(undefined, TWO), false);
+    assert.equal(keepsTwoOptionShape(prompt(true), '**Direct answer:** I led the migration.'), false);
+  });
+});
