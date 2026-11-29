@@ -353,7 +353,11 @@ export function resolveFollowUp(ctx: FollowUpContext): ResolvedFollowUp {
       // Re-match on the RAW question so entity casing survives into the
       // rewrite; the cascade otherwise operates on the lowercased copy.
       const rawShift = (ctx.latestQuestion || '').trim().match(TOPIC_SHIFT_RE);
-      const phrase = (rawShift ? rawShift[1] : skillRaw).trim().replace(/[?.!,\s]+$/, '');
+      // "What's your experience with AWS Lambda?" matches the shift too ("what's your" + "experience with AWS
+      // Lambda"): the phrase is the thing, not "experience with" it, or the rewrite says "What is your experience
+      // with experience with AWS Lambda?" (live 2026-11-27).
+      const phrase = (rawShift ? rawShift[1] : skillRaw).trim().replace(/[?.!,\s]+$/, '')
+        .replace(/^(?:(?:hands-on |real |any |much )?(?:experience|background|exposure)\s+(?:with|in|using|on)\s+)/i, '');
       // Inherit the EXACT prior framing (rating vs experience) with the new skill.
       const wasRating = /\brate|out of (?:10|ten)|scale\b/.test(lc(ctx.previousQuestion));
       return {

@@ -435,6 +435,22 @@ export class IntelligenceEngine extends EventEmitter {
     }): Promise<string> {
         const cv = require('./llm/claimVerifier') as typeof import('./llm/claimVerifier');
         // The live transcript, conversation state and screen are not documents (claimVerifier.materialHasAttachedDocuments).
+        // Looking for work and Technical Interview: a "have you used X?" answer does not close on how fast they would
+        // learn it or on a comment about the answer (cv.dropClosingFiller, owner 2026-11-27). Deterministic, no call.
+        if (opts.modeId && cv.FULL_RECORD_MODES.has(opts.modeId)) {
+            const trimmed = cv.dropClosingFiller(opts.question, opts.answer);
+            if (trimmed !== opts.answer) {
+                console.log(`[ClaimVerifier] closing filler dropped words ${opts.answer.split(/\s+/).length}->${trimmed.split(/\s+/).length}`);
+                opts = { ...opts, answer: trimmed };
+            }
+            // A yes about a tool the résumé only lists among skills names no project for it (cv.dropUnlinkedWork):
+            // live 2026-11-27, "like the FastAPI backend I built for the kiosk" with Docker only in the skills list.
+            const unlinked = cv.dropUnlinkedWork(opts.question, opts.answer, opts.material);
+            if (unlinked !== opts.answer) {
+                console.log(`[ClaimVerifier] unlinked work dropped words ${opts.answer.split(/\s+/).length}->${unlinked.split(/\s+/).length}`);
+                opts = { ...opts, answer: unlinked };
+            }
+        }
         const noDocuments = cv.materialHasNoDocuments(opts.material);
         const kind = cv.claimVerifierKind({ modeId: opts.modeId, question: opts.question, draft: opts.answer, surface: 'spoken', noDocuments });
         if (!kind || !opts.modeId) return opts.answer;
@@ -467,6 +483,10 @@ export class IntelligenceEngine extends EventEmitter {
             isSuperseded: opts.isSuperseded,
             clean: cleanAnswerArtifacts,
             observe: secondaryStreamObserver('verification'),
+            // The deferral rail is for the speaker's own record only (cv.OWN_RECORD_MODES): elsewhere a deferral is
+            // the right edit of an invented capability or policy.
+            question: cv.OWN_RECORD_MODES.has(opts.modeId) ? opts.question : undefined,
+            allowDenial: cv.FULL_RECORD_MODES.has(opts.modeId) && !noDocuments,
         });
         // What an edit did, without its text (#776: a report said the pass edited
         // an answer that came out missing a requested part, and nothing showed

@@ -360,6 +360,83 @@ describe('which part of a brief a question gets', () => {
   test('a short function name still counts when typed as an identifier', () => {
     assert.match(sel('What does generateToken do?').text, /generateToken/);
   });
+
+  // A second, made-up repository: a Rust notes tool over Bluetooth, whose brief
+  // names product words (JavaScript, Node.js, iPhone) and code names its symbol
+  // index does not list, as a large repository's index keeps only some.
+  const NOTES_BRIEF = [
+    '## Overview',
+    '- Notes Sync is a Rust command-line tool that syncs Markdown notes to an iPhone over Bluetooth Low Energy with `btleplug` [Cargo.toml:1-20].',
+    '- A small JavaScript and Node.js web viewer shows the synced notes [viewer/package.json:1-12].',
+    '',
+    '## Functions',
+    '- `push_changed_frames` [src/sync.rs:1-40] diffs the local notes against the phone and sends only changed ones.',
+    '- `planBatchWrite` [src/ble.rs:10-55] splits a note into frames that fit the negotiated MTU, and triggers one search index rebuild.',
+    // A real brief has dozens of parts.
+    ...['scan for the phone', 'pair and bond', 'negotiate the MTU', 'retry a dropped frame', 'read the battery level',
+      'parse Markdown front matter', 'watch the notes folder', 'hash a note', 'store sync state in SQLite', 'print a progress bar',
+      'load the config file', 'log to a rotating file', 'handle Ctrl+C cleanly', 'report a version', 'print usage help']
+      .map((d, i) => `- \`step${i}\` [src/steps.rs:${i * 10 + 1}-${i * 10 + 9}] ${d}.`),
+  ].join('\n');
+  const readyNotes = {
+    entry: { key: 'someone/notes-sync', owner: 'someone', repo: 'notes-sync' },
+    result: {
+      ...PROSHOP, repo: { ...PROSHOP.repo, owner: 'someone', name: 'notes-sync', sha: 'abcdef1234567' }, brief: NOTES_BRIEF,
+      index: { symbols: [{ name: '__init__', qualified: '__init__', kind: 'function', path: 'tools/__init__.py', start: 1, end: 3, score: 1 }], files: [{ path: 'tools/__init__.py', lines: 3, language: 'python' }] },
+    },
+  };
+  const both = (q) => ctx.selectRepoContext(q, [readyProshop, readyNotes]).text;
+  const heads = (t) => [...t.matchAll(/^## ([\w.-]+\/[\w.-]+)/gm)].map((m) => m[1]);
+
+  test('"have you used X?": the repository whose brief shows X, as a possible match', () => {
+    // Live 2026-11-26 none got a repository: "let me confirm where I stand and
+    // come back to you" for Bluetooth with a Bluetooth repository added, and "I
+    // used Redis for caching" for a Microblog that uses Redis for jobs.
+    for (const [q, want] of [
+      ['Have you used Redux?', ['bradtraversy/proshop_mern']],
+      ['What\'s your experience with Mongoose?', ['bradtraversy/proshop_mern']],
+      ['Have you worked with Bluetooth?', ['someone/notes-sync']],
+      ['Have you built anything with Rust?', ['someone/notes-sync']],
+    ]) {
+      const t = both(q);
+      assert.deepEqual(heads(t), want, q);
+      assert.match(t, /Possible match: the question does not name this project\./, q);
+    }
+    for (const q of ['Have you used Kubernetes?', 'Have you worked with a difficult teammate?', 'What experience do you have with leadership?', 'Are you familiar with agile?']) {
+      assert.equal(both(q), '', q);
+    }
+  });
+  test('a code name the brief writes, though its symbol index does not list it', () => {
+    // Live 2026-11-26: "What does planPackSwitch do?" got no repository and the
+    // answer said it "isn't something I can walk through right now".
+    for (const q of ['What does planBatchWrite do?', 'Why does push_changed_frames only send changed notes?']) {
+      const t = both(q);
+      assert.deepEqual(heads(t), ['someone/notes-sync'], q);
+      assert.doesNotMatch(t, /Possible match/, `${q}: named, so sure`);
+    }
+  });
+  test('product names speech-to-text capitalises, and Python\'s dunder names, name no repository', () => {
+    for (const q of ['Explain closures in JavaScript.', 'What\'s new in Node.js 22?', 'How would you build an iPhone app?', 'What is the purpose of __init__ in Python?']) {
+      assert.equal(both(q), '', q);
+    }
+  });
+  test('"tell me about your GitHub projects": every repository, sure, overview first', () => {
+    for (const q of ['Tell me about your GitHub projects.', 'Tell me about your projects', 'Walk me through your repositories']) {
+      const t = both(q);
+      assert.deepEqual(heads(t).sort(), ['bradtraversy/proshop_mern', 'someone/notes-sync'], q);
+      assert.doesNotMatch(t, /Possible match|Not in this brief/, q);
+    }
+    assert.equal(both('Tell me about yourself.'), '');
+    assert.equal(ctx.isListingQuestion('Tell me about your ProShop project'), false, 'a named project is not a listing');
+  });
+  test('"in your project" with a topic: the repository most about it first', () => {
+    // Both briefs say "search"; ProShop's product search is written up in
+    // several parts, the notes tool mentions an index rebuild once.
+    assert.deepEqual(heads(both('What did you use for search in your project?'))[0], 'bradtraversy/proshop_mern');
+  });
+  test('speech around the question is not its topic for the coverage note', () => {
+    assert.doesNotMatch(sel('Let\'s talk about ProShop. How do the JWT tokens work there?').text, /Not in this brief/);
+  });
   test('stays inside the budget', () => {
     for (const q of ['What does addOrderItems do?', 'How did you handle authentication in your project?', 'What would you improve in the proshop code?']) {
       assert.ok(ctx.selectRepoContext(q, [readyProshop], 6000).text.length <= 6000 + 400, q);

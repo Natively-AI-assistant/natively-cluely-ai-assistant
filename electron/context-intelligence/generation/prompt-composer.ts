@@ -17,6 +17,7 @@
 // explicitly framed as untrusted data.
 
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
+import { EXPERIENCE_QUESTION_RE, isToolExperienceQuestion, pronounExperienceSubject, toolRecordVerdict } from '../../llm/experienceQuestion';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
 import { packContext, estimateTokens, type PackBudget, type PackedContext } from './context-packer';
@@ -1340,7 +1341,7 @@ export function heardQuestionPerspective(modeId: string | undefined): string {
  * rule is restated next to the question only when the question asks for it.
  */
 const PERSONAL_PREFERENCE_RE = COMMITMENT_QUESTION_RE;
-const PERSONAL_EXPERIENCE_RE = /\bhave you (?:ever )?(?:used|run|built|worked|done|managed|led|shipped|deployed|written|dealt|handled|operated|taken|studied|completed|attended)\b|\b(?:any|much) (?:hands-on )?experience (?:with|in)\b|\bhow long have you (?:been|worked|done)\b|\b(?:what'?s|tell me about|what is) your (?:own )?background\b|\bwere you (?:ever )?(?:an?|in)\b|\bare you familiar with\b|\bdo you know (?:much about )?(?:the |our )?\w+ (?:space|industry|market|well)\b/i;
+const PERSONAL_EXPERIENCE_RE = EXPERIENCE_QUESTION_RE;
 const NO_COMMITMENT_MODES: ReadonlySet<string> = new Set(['recruiting', 'lecture']);
 
 /**
@@ -1392,7 +1393,48 @@ export const TYPED_COMMITMENT_NOTICE = '(The user is asking you what to say abou
 const ABOUT_ME_RE = /\b(?:i|me|my|mine|myself|i'm|i'd|i've|i'll)\b/i;
 const ABOUT_YOU_RE = /\b(?:you|your|yours|yourself|you're|you'd|you've|you'll)\b/i;
 
-export function personalCommitmentNotice(question: string, modeId: string | undefined, heard: boolean, ownWords = false, typedByUser = true): string {
+/** The user's own record inside an evidence block: résumé and profile items, never the transcript or a job description. */
+export function recordEvidenceText(evidenceBlock: string): string {
+  const out: string[] = [];
+  for (const m of String(evidenceBlock ?? '').matchAll(/<evidence\b[^>]*\bsource_type="(RESUME|PROFILE_FACT)"[^>]*>([\s\S]*?)<\/evidence>/g)) out.push(m[2]);
+  return out.join('\n');
+}
+
+/**
+ * "Have you used X?" in Looking for work and Technical Interview with a résumé loaded: the verdict is decided in code
+ * (toolRecordVerdict) and the model is told only what to say for that one case, right under the question (2026-11-29).
+ *
+ * The earlier notice gave the model all three cases in one conditional paragraph, above the question, and a second
+ * notice under the question ("state nothing about that side as certain fact: no named tool ...") plus the story guard
+ * said otherwise. Live over five runs of 26 questions it dropped the general idea, tied a skills-list tool to a
+ * project, or closed on an offer in 2 to 6 answers a run, and rewording moved the misses around without ending them.
+ * Returns '' when it does not apply, and the general notices stand.
+ */
+export function toolVerdictNotice(question: string, modeId: string | undefined, heard: boolean, record: string, elsewhere = ''): string {
+  if (!heard || !modeId || !RESUME_RECORD_MODES.has(modeId) || !isToolExperienceQuestion(question)) return '';
+  const v = toolRecordVerdict(question, record);
+  if (!v) return '';
+  // Named only outside the record (an attached file, the user's notes, a repository): not this notice's call.
+  if (v.verdict === 'absent' && elsewhere.trim() && toolRecordVerdict(question, elsewhere)?.verdict !== 'absent') return '';
+  const stop = 'Stop there: no question back, no offer to say more, nothing about how fast they would learn it, and nothing about the record or this answer.';
+  if (v.verdict === 'absent') {
+    return `\n(Checked for you: ${v.thing} is nowhere in the user's record above, so they have not used it. Answer in three short sentences, about 45 `
+      + `words in all. First: "I haven't worked with ${v.thing} directly." Second: what ${v.thing} is and what it is used for, from general knowledge. `
+      + `Third, starting "The closest I've done is": the one piece of work in the record nearest to what ${v.thing} is for, saying only what the record `
+      + `says about it. ${stop})`;
+  }
+  if (v.verdict === 'listed') {
+    return `\n(Checked for you: ${v.thing} is in the user's skills list above, and no job or project there names it. Answer in two short sentences: `
+      + `yes, they use ${v.thing}, and what they use it for, in general terms. Name no employer, project or product with it. ${stop})`;
+  }
+  return `\n(Checked for you: the user's record above names ${v.thing} here: ${v.where.map((w) => `"${w}"`).join(' and ')}. Answer in two or three short `
+    + `sentences: yes, and how they used ${v.thing} in that work, saying only what the record says about it. ${stop})`;
+}
+/** Modes where a loaded résumé is the user's full record of what they have done (owner's decision 2026-11-27). */
+const RESUME_RECORD_MODES: ReadonlySet<string> = new Set(['looking-for-work', 'technical-interview']);
+
+
+export function personalCommitmentNotice(question: string, modeId: string | undefined, heard: boolean, ownWords = false, typedByUser = true, hasRecord = false): string {
   if (!heard) {
     // Only a question the user typed: Assist, Code hint and the other transcript surfaces are not heard either, and
     // the typed notice ("tell them directly, a value they keep private included") must never reach a line for the
@@ -1414,7 +1456,8 @@ export function personalCommitmentNotice(question: string, modeId: string | unde
   }
   const noCommitment = Boolean(modeId && NO_COMMITMENT_MODES.has(modeId));
   if (!noCommitment && modeId && PERSONAL_LIFE_MODES.has(modeId) && PERSONAL_LIFE_RE.test(q)) return PERSONAL_LIFE_NOTICE;
-  if (!noCommitment && (PERSONAL_PREFERENCE_RE.test(q) || (Boolean(modeId) && OWN_LIFE_MODES.has(modeId as string) && JOB_SEARCH_STATUS_RE.test(q)
+  // "Are you comfortable with Docker?" is about a tool, not a preference (live 2026-11-27); "...with relocating?" is.
+  if (!noCommitment && ((PERSONAL_PREFERENCE_RE.test(q) && !isToolExperienceQuestion(q)) || (Boolean(modeId) && OWN_LIFE_MODES.has(modeId as string) && JOB_SEARCH_STATUS_RE.test(q)
     && (modeId !== 'technical-interview' || ABOUT_YOU_RE.test(q))))) {
     return '(This asks for the user\'s own preference, commitment or reason. Unless something above states the user\'s own answer, '
       + 'do not decide it for them: no yes or no, no reason, no number of their own. Answer so it stays true either way, open or '
@@ -1436,6 +1479,29 @@ export function personalCommitmentNotice(question: string, modeId: string | unde
     // (2026-11-09 review). "Only if the evidence shows it" alone turned a
     // written "5 years with Go" into "I'll confirm that and come back to you".
     const src = ownWords ? 'the evidence or what the user wrote about themselves' : 'the evidence';
+    const pointing = pronounExperienceSubject(q);
+    // "...Kafka. Have you used it?" right after "Have you used Docker?" was answered "I've used Docker" first (live
+    // 2026-11-27, twice): the "it" is named for the answer.
+    const it = pointing ? ` Here "${pointing.pronoun}" is ${pointing.subject}: answer about ${pointing.subject}, not about something an earlier question asked about.` : '';
+    // Looking for work and Technical Interview with a résumé or other source loaded (owner's decision 2026-11-27):
+    // the résumé carries every fact about their work, so what it does not show they have not done. Said plainly, with
+    // the general idea of the thing and the closest experience it does show; never a claim. Live 2026-11-26 the
+    // checker's rewrites hid that ("Kafka isn't on my tool list" became an answer about Kafka in general), and the
+    // owner preferred the plain version.
+    if (hasRecord && modeId && RESUME_RECORD_MODES.has(modeId)) {
+      return `(This asks whether the user has done something. ${src[0].toUpperCase()}${src.slice(1)} above is their full record for this. If it shows it, say so`
+        // Live 2026-11-27: "I containerized services on AWS EC2" put Docker into a project the résumé lists without it.
+        + ` and how they used it. Tie it only to work ${src} names it in: one only in a skills list gets what they use it for, with no project or employer.`
+        + ` If it does not, say so plainly in one short clause, then one sentence on what it is and what it is used for, then the closest experience ${src}`
+        // Live 2026-11-27: "Jest-style testing in my Next.js work" for a résumé that shows no testing.
+        + ` states, from the same kind of work (for a CI server, how they built or shipped code; for a test framework, how they tested): "I haven't`
+        + ` worked with Kafka directly. It's a distributed log for streaming events between services, with topics split into partitions that consumer groups`
+        + ` read in parallel. The closest I've built is ...". Never say they have used it. Never mention the résumé, comment on the claim or the answer`
+        // Live 2026-11-27: "so I won't claim it" in 8 of 20, "It's on my résumé", "That's the honest answer on Jest",
+        // "REST-to-GraphQL is a quick ramp for me", and Jest and GraphQL answers that never said what the tool is.
+        + ` ("so I won't claim it", "it's on my résumé", "that's the honest answer on Kafka"), or end on how quickly they would learn it ("a quick ramp",`
+        + ` "I'd pick it up fast").${it})`;
+    }
     return `(This asks whether the user has done something. Claim it only if ${src} above shows it. Otherwise do not `
       + `say they have or have not: answer the substance, and name only the closest experience ${src} does show.`
       // Live 2026-11-09, 3 of 3: notes saying "mainly Java and Spring Boot"
@@ -1443,6 +1509,7 @@ export function personalCommitmentNotice(question: string, modeId: string | unde
       + (ownWords ? ' What they wrote is not a full list of what they have done: that it names one thing never means they have not done another,'
         + ' so no "I haven\'t", "I have not" or "not yet". Nor a new claim in its place: no "I\'m familiar with",'
         + ' "I understand", "I mentor" or "I lead" that they did not write.' : '')
+      + it
       + ')';
   }
   return '';
@@ -1818,7 +1885,9 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
   const { decision: d, policy, evidence } = input;
   // The user's own words about themselves are in this prompt (About you, mode notes, always-on skills).
   const hasOwnWords = Boolean(input.userBio?.trim() || input.modeNotes?.trim() || input.standingSkills?.trim());
-  const commitmentNotice = personalCommitmentNotice(d.resolvedQuestion, policy.id, Boolean(input.heardQuestion), hasOwnWords, input.typedByUser === true);
+  // A résumé, profile or attached file is loaded (the counts are unknown to some callers: then not claimed).
+  const hasRecord = (input.profileSourceCount ?? 0) > 0 || (input.attachedSourceCount ?? 0) > 0;
+  const commitmentNotice = personalCommitmentNotice(d.resolvedQuestion, policy.id, Boolean(input.heardQuestion), hasOwnWords, input.typedByUser === true, hasRecord);
 
   // An exhaustive request carries a tripled evidence cap on its plan; the
   // token budget must grow with it or the extra chunks are dropped here.
@@ -1836,6 +1905,10 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     transcriptTokens: policy.contextBudget.transcriptTokens,
   };
   const packed = packContext(d, evidence, budget);
+  // "Have you used X?" with a résumé in the evidence: the code's verdict replaces the general notices (toolVerdictNotice).
+  const toolVerdict = toolVerdictNotice(d.resolvedQuestion, policy.id, Boolean(input.heardQuestion), recordEvidenceText(packed.evidenceBlock),
+    [packed.evidenceBlock.replace(/<evidence\b[^>]*\bsource_type="(?:RESUME|PROFILE_FACT|MEETING_TRANSCRIPT|JOB_DESCRIPTION|SCREEN_CONTEXT)"[^>]*>[\s\S]*?<\/evidence>/g, ''),
+      input.codeRepos ?? '', input.userBio ?? '', input.modeNotes ?? '', input.standingSkills ?? ''].join('\n'));
 
   const sections: string[] = [];
   const push = (name: string, body: string) => { if (body.trim()) sections.push(name); return body; };
@@ -1893,7 +1966,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     push('precedence_contract', precedenceContract(evidence)),
     push('precedence_history', precedenceHistory(d)),
     push('secondary_source', secondarySourceGuidance(d)),
-    push('evidence_coverage', weakEvidenceGuidance(d, input.fallbackUsed, Boolean(packed.evidenceBlock))),
+    push('evidence_coverage', toolVerdict ? '' : weakEvidenceGuidance(d, input.fallbackUsed, Boolean(packed.evidenceBlock))),
     push('exhaustive', exhaustive && packed.evidenceBlock
       ? '# Exhaustive request\nThe user asked for EVERY occurrence. Every evidence block above is already '
         + 'loaded for you: do not narrate reading, loading or checking anything — output the list directly. '
@@ -2022,11 +2095,11 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
         + `\n${input.conversationSummary}`)
       : '',
     push('today', todayNotice(input.now ?? new Date(), d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock)),
-    push('evidence_story', evidenceStoryGuard(d, Boolean(packed.evidenceBlock), hasOwnWords, policy.id, Boolean(input.heardQuestion))),
-    push('personal_commitment', commitmentNotice),
+    push('evidence_story', toolVerdict ? '' : evidenceStoryGuard(d, Boolean(packed.evidenceBlock), hasOwnWords, policy.id, Boolean(input.heardQuestion))),
+    push('personal_commitment', toolVerdict ? '' : commitmentNotice),
     push('calculation', calculationNotice(d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock)),
     push('refinement', refinementNotice(d.resolvedQuestion, input.conversationSummary, input.heardQuestion === true)),
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) : input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : ''}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords)) : input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : ''}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,

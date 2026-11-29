@@ -50,7 +50,10 @@ export interface ResolvedQuestion {
   clarificationReason?: string;
 }
 
-const FILLER = /\b(um+|uh+|er+|ah+|like|you know|i mean|sort of|kind of|basically|actually|so yeah|right)\b/gi;
+// "Do you know GraphQL?" is the verb, not a filler: live 2026-11-29 it reached the model as "Do GraphQL?" and lost its
+// experience notice. Only that shape is kept (do/did/does + "you know" + up to three words ending the sentence): a
+// longer "how do you know the gains are not noise?" is cleaned as before, which its routing was measured on.
+const FILLER = /\b(um+|uh+|er+|ah+|like|(?:(?<!\b(?:do|did|does)\s)you know|you know(?!\s+(?:[\w.+#-]+\s+){0,2}[\w.+#-]+\s*(?:[?.!]|$)))|i mean|sort of|kind of|basically|actually|so yeah|right)\b/gi;
 
 /** Collapse the repeated fragments STT produces mid-utterance:
  *  "why did you why did you choose" -> "why did you choose". */

@@ -121,14 +121,15 @@ export interface Classification {
 // arrive like this on every turn. Only unambiguous fillers are removed ("like",
 // "so", "right" are real words too); an immediately repeated word ("the the",
 // "5 5") collapses to one.
-const FILLER_RE = /\b(?:um+|uh+|uhm|erm+|hmm+|hm+|arh+|ah+|er+|basically|you know|i mean)\b[,]?\s*/g;
+// "do you know GraphQL?" keeps its verb (see question-resolver FILLER); every other "you know" is cleaned as before.
+const FILLER_RE = /\b(?:um+|uh+|uhm|erm+|hmm+|hm+|arh+|ah+|er+|basically|(?:(?<!\b(?:do|did|does)\s)you know|you know(?!\s+(?:[\w.+#-]+\s+){0,2}[\w.+#-]+\s*(?:[?.!]|$)))|i mean)\b[,]?\s*/g;
 const STUTTER_RE = /\b(\w+)(?:\s+\1\b)+/g;
 // "right", "okay", "so", "like", "you know" are real words, so they are only
 // fillers when WEDGED between a function word and what it governs: "what is
 // right the annual discount pct", "for okay so proposal, what is the acv"
 // (2026-09-08, measured: the first went FAST and the sales persona invented a
 // 20 percent discount over a file that says 12).
-const MID_FILLER_RE = /\b(is|are|was|were|what|which|how|does|did|do|for|about|of|in|on|to|the)\s+(?:(?:right|okay|ok|so|like|you know|i mean)[,\s]+)+(?=[a-z0-9$])/gi;
+const MID_FILLER_RE = /\b(is|are|was|were|what|which|how|does|did|do|for|about|of|in|on|to|the)\s+(?:(?:right|okay|ok|so|like|(?:(?<!\b(?:do|did|does)\s)you know|you know(?!\s+(?:[\w.+#-]+\s+){0,2}[\w.+#-]+\s*(?:[?.!]|$)))|i mean)[,\s]+)+(?=[a-z0-9$])/gi;
 // Transcriber spellings of things people SAY as letters or symbols
 // (2026-09-08, measured): "queue two 2026" for Q2 2026, "p ninety five" for
 // p95, "n d c g" for nDCG. The files hold the written form; the model was told

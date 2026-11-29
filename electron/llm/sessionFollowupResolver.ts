@@ -37,7 +37,14 @@ const BARE_PRONOUN_RE = /\b(it|that|there)(?!['’])\b/i;
 function antecedentInEarlierClause(question: string, pronounAt: number): boolean {
   const clauses = question.slice(0, pronounAt).split(/,|;|\band\b|\bbut\b/i);
   clauses.pop(); // the pronoun's own clause
-  return clauses.some((c) => /\b(?:your|the|this|our|my|their)\s+[a-z]{3,}/i.test(c));
+  if (clauses.some((c) => /\b(?:your|the|this|our|my|their)\s+[a-z]{3,}/i.test(c))) return true;
+  // An earlier SENTENCE that names something (2026-11-27, live Technical Interview): "So we moved to Apache Spark
+  // last year. Have you used that?" became "...Have you used Redis?" (the skill remembered from two questions
+  // back), and "We run Kafka heavily here. Have you used it?" read the same way. A capitalised or dotted name that is
+  // not its sentence's first word ("Spark", "Kafka", "Node.js"; not "So", "I" or "Okay") is the antecedent.
+  const sentences = question.slice(0, pronounAt).split(/(?<=[.!?])\s+/);
+  sentences.pop(); // the pronoun's own sentence
+  return sentences.some((sentence) => /^\S+\s.*?(?<![\w.])(?:[A-Z][\w+#-]*[A-Za-z0-9+#](?:\.[a-z]+)?|[a-z]+\.(?:js|ts|io|net|py))\b/.test(sentence.trim()));
 }
 
 // Demonstrative references that point at a remembered entity of a given kind.
