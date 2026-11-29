@@ -62,12 +62,27 @@ describe("what the user already said is settled, deterministically", () => {
     assert.ok(settledOwnTopics({ evidenceBlock: file('Notice: three weeks from a signed offer.') }).includes('other interviews or offers'));
     const s = section({ evidenceBlock: file('Relocation: Denver only, not before June 2027.') });
     assert.ok(s.startsWith(OWN_ANSWER_SHAPE));
-    assert.match(s, /already speak to: relocating\. A question on any of those is NOT this case: say what their notes state once, as written/);
+    assert.match(s, /already speak to: relocating\. A question on any of those is NOT this case: say what they state once, as written/);
   });
-  test('About you, mode notes, always-on skills, and the user\'s own lines in the meeting count', () => {
+  test('About you, mode notes, always-on skills, and what the user typed to the assistant count', () => {
     assert.deepEqual(settledOwnTopics({ evidenceBlock: BLOCK, ownWords: 'I am on an H-1B visa and need a transfer.' }), ['work authorization or sponsorship']);
-    assert.deepEqual(settledOwnTopics({ evidenceBlock: BLOCK, conversation: '[INTERVIEWER]: Do you need a visa?\n[ME]: As I said, I have two other offers.' }), ['other interviews or offers']);
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: BLOCK, conversation: '[INTERVIEWER]: Do you need a visa?\n[ME TYPED]: i have two other offers btw' }), ['other interviews or offers']);
     assert.deepEqual(settledOwnTopics({ evidenceBlock: BLOCK, conversation: 'User: my notice is 3 weeks' }), ['notice period or start date']);
+  });
+  test('ordinary speech in the meeting settles nothing: it would switch the section off by chance', () => {
+    const speech = ['[ME]: The API offers a batch mode, and we were hybrid then, mostly on-site for launches.', '[ME]: I gave notice of the change a week early.', '[ME]: We took Visa cards and I looked at the salary tables for the comp tool.', '[ME]: I was interviewing users weekly, and relocating the service to a new region.', '[ME]: I started on the base image and moved to the new office tooling.'].join('\n');
+    assert.deepEqual(settledOwnTopics({ evidenceBlock: BLOCK, conversation: speech }), []);
+    assert.equal(section({ conversation: speech }), OWN_ANSWER_SHAPE);
+  });
+  test('a first-person statement of their own answer, said aloud, settles its topic', () => {
+    const said = (line) => settledOwnTopics({ evidenceBlock: BLOCK, conversation: `[INTERVIEWER]: Tell me about your situation.\n[ME]: ${line}` });
+    assert.deepEqual(said("I'm a US citizen, so no sponsorship needed."), ['work authorization or sponsorship']);
+    assert.deepEqual(said("I'm in final rounds with one other company and nothing else."), ['other interviews or offers']);
+    assert.deepEqual(said('I need to give four weeks notice.'), ['notice period or start date']);
+    assert.deepEqual(said("I'm not willing to relocate right now."), ['relocating']);
+    assert.deepEqual(said("I'd prefer two days a week in the office at most."), ['office days or working hours']);
+    assert.deepEqual(said("I'm targeting a base of 190k."), ['pay']);
+    assert.match(section({ conversation: "[ME]: I'm a US citizen." }), /their own words above already speak to: work authorization or sponsorship\./);
   });
   test("the interviewer's lines and the job description settle nothing", () => {
     assert.deepEqual(settledOwnTopics({ evidenceBlock: BLOCK, conversation: '[INTERVIEWER]: We cannot sponsor visas, the salary is fixed and it is hybrid.\n[INTERVIEWER]: Do you have other offers?' }), []);

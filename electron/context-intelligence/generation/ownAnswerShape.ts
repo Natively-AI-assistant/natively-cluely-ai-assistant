@@ -22,7 +22,9 @@
  *
  * WHAT STAYS DETERMINISTIC: the user's saved answers. With notes on file the model split 2 of 10 saved answers into
  * options, so the topics their own material speaks to are found here by vocabulary and named in the section as
- * settled ("say it once, as written, never as options"). A résumé is a history, not a list of preferences
+ * settled ("say it once, as written, never as options"). The same goes for what they said aloud earlier in the
+ * meeting (8 of 16 such answers were split when that was left to the model), read with strict first-person patterns
+ * so ordinary speech does not switch the section off. A résumé is a history, not a list of preferences
  * ("Chicago, IL (hybrid)" is where a past job was), so it settles only what a résumé really states: work
  * authorization and relocation. A job description never settles anything about the user.
  *
@@ -36,30 +38,43 @@ interface OwnAnswerTopic {
   label: string;
   /** Something the user provided mentions it, so their own answer may be on record. */
   own: RegExp;
+  /**
+   * The user SAID it aloud in this meeting ([ME] lines). Strict first-person statements only: the loose vocabulary
+   * above would mark every topic settled from half an hour of ordinary speech ("the API offers a batch mode",
+   * "we were hybrid then") and switch the section off exactly when these questions come.
+   */
+  said: RegExp;
   /** A résumé can state this one. */
   resume?: boolean;
 }
 
 export const OWN_ANSWER_TOPICS: readonly OwnAnswerTopic[] = [
   { id: 'other_processes', label: 'other interviews or offers',
-    own: /\b(?:offers?|final rounds?|interviewing|in process|mid-process|onsite with|other compan)/i },
+    own: /\b(?:offers?|final rounds?|interviewing|in process|mid-process|onsite with|other compan)/i,
+    said: /\b(?:other|another|competing|two|three|couple of|few) (?:offers?|compan(?:y|ies)|interviews?|process(?:es)?)\b|\bfinal rounds?\b|\boffers? (?:in hand|on the table)\b|\binterviewing (?:with|at|elsewhere|anywhere)\b|\bno (?:other )?offers\b|\bnot (?:interviewing|talking to)\b/i },
   { id: 'authorization', label: 'work authorization or sponsorship', resume: true,
-    own: /\bcitizen|\bauthori[sz]ed to work|\bwork authori[sz]ation|\bgreen card\b|\bpermanent resident\b|\bvisas?\b|\bsponsorship\b|\bright to work\b|\bwork permit\b/i },
+    own: /\bcitizen|\bauthori[sz]ed to work|\bwork authori[sz]ation|\bgreen card\b|\bpermanent resident\b|\bvisas?\b|\bsponsorship\b|\bright to work\b|\bwork permit\b/i,
+    said: /\bcitizen\b|\bgreen card\b|\bpermanent resident\b|\bsponsorship\b|\bauthori[sz]ed to work\b|\bwork (?:visa|permit|authori[sz]ation)\b|\bh-?1b\b|\bon an? (?:\w+ )?visa\b|\bneed a visa\b/i },
   { id: 'relocation', label: 'relocating', resume: true,
-    own: /\brelocat|\bnot moving\b|\b(?:willing|open) to mov/i },
+    own: /\brelocat|\bnot moving\b|\b(?:willing|open) to mov/i,
+    said: /\b(?:i|i'm|i'd|i am|i would|we|we'd)\b[^.?!]{0,40}\b(?:relocat(?:e|ing)|move|moving) (?:to|for|there|here|out|anywhere)\b|\b(?:willing|open|happy|able|ready|not looking) to (?:relocate|move)\b|\bnot (?:relocating|moving)\b|\b(?:can't|cannot|won't|wouldn't) (?:relocate|move)\b/i },
   { id: 'schedule', label: 'office days or working hours',
-    own: /\bhybrid\b|\bin[- ]office\b|\bon-?site\b|\bcommut|\boffice days?\b|\bfully remote\b|\btime ?zone\b|\bworking hours\b/i },
+    own: /\bhybrid\b|\bin[- ]office\b|\bon-?site\b|\bcommut|\boffice days?\b|\bfully remote\b|\btime ?zone\b|\bworking hours\b/i,
+    said: /\b(?:i|i'd|i'm|i am)\b[^.?!]{0,40}\b(?:prefer|need|can do|can only do|can't do|want|would rather|keep|work best)\b[^.?!]{0,40}\b(?:remote|hybrid|office|on-?site|hours|days? a week|schedule)\b/i },
   { id: 'pay', label: 'pay',
-    own: /\bsalary|\bcompensation\b|\bbase (?:pay|salary|of|between)\b|\bpay (?:range|floor|expectations?)\b|\bwalk[- ]away\b|\bmy (?:range|floor|number)\b|\bcurrent base\b/i },
+    own: /\bsalary|\bcompensation\b|\bbase (?:pay|salary|of|between)\b|\bpay (?:range|floor|expectations?)\b|\bwalk[- ]away\b|\bmy (?:range|floor|number)\b|\bcurrent base\b/i,
+    said: /\b(?:i'm|i am|i) (?:currently )?(?:on|making|make|earn(?:ing)?|targeting|looking (?:for|at)|expecting|asking for|after)\b[^.?!]{0,40}(?:\$|\b\d{2,3}(?:k|,\d{3})\b|\bbase\b|\bsalary\b|\brange\b)|\bmy (?:salary|base|comp(?:ensation)?|range|number|floor|expectations?)\b[^.?!]{0,20}\b(?:is|are|would be|sits)\b/i },
   { id: 'notice_start', label: 'notice period or start date',
-    own: /\bnotice\b|\bstart date\b|\bearliest start\b|\bavailable from\b/i },
+    own: /\bnotice\b|\bstart date\b|\bearliest start\b|\bavailable from\b/i,
+    said: /\b(?:weeks?|months?|days?)['’]? (?:of )?notice\b|\bnotice period is\b|\bmy notice\b|\b(?:can|could|able to) start (?:on|in|by|after|immediately|right away|as soon|within)\b|\bstart date (?:is|would be)\b/i },
 ];
 
 export const OWN_ANSWER_SHAPE = '# Only if this question asks for something only the user knows\n'
   + 'Skip this section and answer normally unless BOTH are true: (1) the question asks for the user\'s own private status, plan, preference, '
   + 'number or date in their job search (other interviews or offers, work authorization or sponsorship, relocating, office days or working hours, '
   + 'the pay they want or have now, whether a stated pay figure works for them, their notice period or start date), and (2) nothing above states '
-  + 'their answer. A question about their past work, about the role, or about how to do something is not this, even when it uses the same words.\n'
+  + 'their answer: not their résumé, not their notes, and not what they themselves said earlier in this conversation (their [ME] lines). If they '
+  + 'already said it in this meeting, their answer is known: say it again plainly, once, never as options. A question about their past work, about the role, or about how to do something is not this, even when it uses the same words.\n'
   + 'When both are true, do not pick the answer for them:\n'
   + '- A yes-or-no about their situation: write exactly two options to choose from, one for each way their real answer could go. Each is a complete '
   + 'line they can say as it is, in first person, on its own line, starting with a short bold label that states their situation in a few words '
@@ -70,15 +85,17 @@ export const OWN_ANSWER_SHAPE = '# Only if this question asks for something only
 
 /** Added when the user's own material speaks to some of the topics: those are settled, never options. */
 export function ownAnswerSettledLine(labels: readonly string[]): string {
-  return `\nThe user's own notes above already speak to: ${labels.join('; ')}. A question on any of those is NOT this case: `
-    + 'say what their notes state once, as written, with its numbers, dates and limits, never as options and never softened.';
+  return `\nThe user's own notes or their own words above already speak to: ${labels.join('; ')}. A question on any of those is NOT this case: `
+    + 'say what they state once, as written, with its numbers, dates and limits, never as options and never softened.';
 }
 
 const JOB_MODES = new Set(['looking-for-work', 'technical-interview']);
 const ADDRESSED_TO_CANDIDATE_RE = /\b(?:you|your|yours|yourself|you're|you'd|you've|you'll)\b/i;
 const EVIDENCE_ITEM_RE = /<evidence\b([^>]*)>([\s\S]*?)<\/evidence>/g;
-/** The user's own lines in the conversation block: what they said aloud, typed, or told the assistant. */
-const OWN_CONVERSATION_LINE_RE = /^(?:\[ME(?: TYPED)?\]|User):.*$/gm;
+/** The user's typed lines in the conversation block: what they told the assistant on purpose. Read with the loose vocabulary. */
+const TYPED_CONVERSATION_LINE_RE = /^(?:\[ME TYPED\]|User):.*$/gm;
+/** What the user said aloud in the meeting. Read with the strict `said` patterns only. */
+const SPOKEN_CONVERSATION_LINE_RE = /^\[ME\]:.*$/gm;
 
 /** What the user provided, split: the résumé (a history, not a set of preferences) and everything else they wrote. */
 export function userSideEvidence(evidenceBlock: string): { resume: string; notes: string } {
@@ -100,7 +117,7 @@ export interface OwnAnswerShapeInput {
   evidenceBlock: string;
   /** Everything the user wrote outside the evidence: About you, mode notes, always-on skills. */
   ownWords?: string;
-  /** The conversation block; only the user's own lines in it are read. */
+  /** The conversation block; only the user's own lines in it are read (typed loosely, spoken strictly). */
   conversation?: string;
   /** Injectable for tests; defaults to the process environment. */
   env?: Record<string, string | undefined>;
@@ -109,9 +126,11 @@ export interface OwnAnswerShapeInput {
 /** Labels of the topics the user's own material already speaks to. */
 export function settledOwnTopics(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords' | 'conversation'>): string[] {
   const { resume, notes } = userSideEvidence(input.evidenceBlock);
-  const said = (String(input.conversation ?? '').match(OWN_CONVERSATION_LINE_RE) ?? []).join('\n');
-  const own = `${notes}\n${input.ownWords ?? ''}\n${said}`;
-  return OWN_ANSWER_TOPICS.filter((t) => t.own.test(own) || (t.resume === true && t.own.test(resume))).map((t) => t.label);
+  const conversation = String(input.conversation ?? '');
+  const typed = (conversation.match(TYPED_CONVERSATION_LINE_RE) ?? []).join('\n');
+  const spoken = (conversation.match(SPOKEN_CONVERSATION_LINE_RE) ?? []).join('\n');
+  const own = `${notes}\n${input.ownWords ?? ''}\n${typed}`;
+  return OWN_ANSWER_TOPICS.filter((t) => t.own.test(own) || t.said.test(spoken) || (t.resume === true && t.own.test(resume))).map((t) => t.label);
 }
 
 /** The section for this turn, or '' when the prompt is to be left exactly as it was. */
