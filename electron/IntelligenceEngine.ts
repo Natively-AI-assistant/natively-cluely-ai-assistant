@@ -1131,6 +1131,8 @@ export class IntelligenceEngine extends EventEmitter {
         super();
         this.llmHelper = llmHelper;
         this.session = session;
+        // The private-notes reader (off unless NATIVELY_PRIVATE_FACTS_READER=1) asks through this helper, in the background.
+        try { (require('./context-intelligence/generation/privateFactsReader') as typeof import('./context-intelligence/generation/privateFactsReader')).bindPrivateFactsReader(llmHelper); } catch { /* the phrase list alone */ }
         // The design on the table, for callers that hold no session (AnswerPlanner
         // is pure and called from many places). One reader, registered here, so
         // every planner call routes a design follow-up the same way.
@@ -4697,6 +4699,8 @@ export class IntelligenceEngine extends EventEmitter {
                         questionSpeaker: questionSpokenByUser && !question?.trim() ? 'user' : 'other',
                         // Low-confidence query rewrite: the user's fast model, 1.5 s hard cap.
                         queryRewriter: require('./context-intelligence/retrieval/rewriter-binding').bindQueryRewriter(this.llmHelper),
+                        // Off by default (NATIVELY_OWN_ANSWER_PRECHECK=1): one label on the heard question, see ownAnswerPrecheck.ts.
+                        ownAnswerPrecheck: (require('./context-intelligence/generation/ownAnswerPrecheck') as typeof import('./context-intelligence/generation/ownAnswerPrecheck')).bindOwnAnswerPrecheck(this.llmHelper),
                         screenText: _screenDescription,
                         // The chat-history rollback must reach THIS surface too.
                         // ipcHandlers was the only call site passing it, so the
@@ -5206,6 +5210,28 @@ export class IntelligenceEngine extends EventEmitter {
             // What the gate has let through of a speculative run, shown or not.
             let speculativeGatedAnswer = '';
 
+            // What the user's notes keep private, and the two-option clean-ups, are decided BEFORE the
+            // text is shown (ownAnswerShape.ts OwnAnswerStreamGate). What the gate lets through is
+            // final, and the finished answer below is the same gate fed the whole text, so nothing on
+            // screen changes after it was shown (the user reads it aloud as it appears). Null on a
+            // coding turn and on a turn whose prompt carries neither section: nothing is held there.
+            const ownGate = !codingGate
+                ? (() => {
+                    try {
+                        const gate = new (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape')).OwnAnswerStreamGate(wtaV3Prompt?.user);
+                        return gate.active ? gate : null;
+                    } catch { return null; }
+                })()
+                : null;
+            // The same guards on a whole text, for an answer that is shown in one piece: one too short
+            // to have streamed, one the gates held to its end, a finished prefetch.
+            const ownFinished = (text: string): string => {
+                if (!ownGate) return text;
+                try {
+                    return (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape')).finishOwnAnswer(wtaV3Prompt?.user, text);
+                } catch { return text; }
+            };
+
             // ── LIVE LATENCY GUARDRAIL (Phase 9) ───────────────────────────────
             // Full-JIT policy: provider stalls/failures may not be repaired with
             // deterministic profile prose. We still enforce first-useful/inter-token
@@ -5318,15 +5344,21 @@ export class IntelligenceEngine extends EventEmitter {
             // Non-coding paint path: buffer tokens, decide the scaffold hold once,
             // hold canned openers, and paint the first SAFE prefix, then stream.
             // Shared by every live token and by the adoption flush below.
-            // `gated`: the text already went through the gates (the experience gate's end-of-stream flush).
-            const paintBuffered = (token: string, gated = false): void => {
-                if (preambleGate && !gated) {
+            // `gatedBy`: how far the text already came through the gates. 'experience' is the experience gate's
+            // end-of-stream flush, which still goes through the own-answer gate; 'all' is the own-answer gate's tail.
+            const paintBuffered = (token: string, gatedBy: 'none' | 'experience' | 'all' = 'none'): void => {
+                if (preambleGate && gatedBy === 'none') {
                     token = preambleGate.push(token);
                     if (!token) return;
                 }
-                // A speculative run's tokens went through the gate in onToken, before the mute check.
-                if (experienceGate && !gated && !isSpeculative) {
+                // A speculative run's tokens went through the experience gate in onToken, before the mute check.
+                if (experienceGate && gatedBy === 'none' && !isSpeculative) {
                     token = experienceGate.push(token);
+                    if (!token) return;
+                }
+                // An empty token is the adoption flush below: it paints what the buffer already holds.
+                if (ownGate && gatedBy !== 'all' && token) {
+                    token = ownGate.push(token);
                     if (!token) return;
                 }
                 streamingTokenBuffer += token;
@@ -5400,11 +5432,12 @@ export class IntelligenceEngine extends EventEmitter {
             const unmuteAdoptedStream = (pendingToken = ''): void => {
                 if (speculativeStreamingLive) return;
                 speculativeStreamingLive = true;
-                // With the experience gate, only what it has let through so far.
+                // With the experience gate, only what it has let through so far; then the own-answer gate.
                 const generated = experienceGate ? speculativeGatedAnswer : fullAnswer;
-                streamingTokenBuffer = pendingToken
+                const adoptedSoFar = pendingToken
                     ? generated.slice(0, generated.length - pendingToken.length)
                     : generated;
+                streamingTokenBuffer = ownGate ? ownGate.push(adoptedSoFar) : adoptedSoFar;
                 console.log(`[IntelligenceEngine] Adopted prefetch now streaming live (${fullAnswer.length} chars already generated)`);
             };
             if (isSpeculative) {
@@ -5575,13 +5608,37 @@ export class IntelligenceEngine extends EventEmitter {
                     if (experienceGate.held.size) console.log(`[ExperienceGate] kept off screen before paint: ${[...experienceGate.held].join(', ')}`);
                     if (rest) {
                         if (isSpeculative) speculativeGatedAnswer += rest;
-                        if (!isSpeculative || speculativeStreamingLive) paintBuffered(rest, true);
+                        if (!isSpeculative || speculativeStreamingLive) paintBuffered(rest, 'experience');
                     }
                 } catch (gateErr: any) {
                     console.warn('[IntelligenceEngine] experience gate flush skipped:', gateErr?.message);
                 }
             }
             trace.mark('response_completed', { chars: fullAnswer.length, coding: isCoding });
+            // The stream is over: what the own-answer gate still holds (a last sentence, or a whole
+            // reply to a question about pay) is decided and shown now, not after the checks below.
+            // Not after a deadline that fired with nothing shown: that text is discarded or replaced below, and
+            // whatever does get shown there is checked as a whole (ownFinished).
+            if (ownGate && !streamAborted && !(liveDeadlineFired && !emittedStreamingToken) && (!isSpeculative || speculativeStreamingLive)) {
+                try {
+                    const ownTail = ownGate.flush();
+                    if (ownTail) paintBuffered(ownTail, 'all');
+                } catch { /* the finished answer is checked again as a whole below */ }
+            }
+            // A reply the model marked as touching a private fact (privateFacts.ts PRIVATE_REPLY_TAG) is, from here
+            // on, the text the gate showed: every check below reads the answer the user sees, never the mark or
+            // the sentences that were held back.
+            if (ownGate) {
+                try {
+                    const replyTag = (require('./context-intelligence/generation/privateFacts') as typeof import('./context-intelligence/generation/privateFacts')).PRIVATE_REPLY_TAG;
+                    if (fullAnswer.includes(replyTag)) {
+                        const modelChars = fullAnswer.length;
+                        fullAnswer = ownFinished(fullAnswer);
+                        // Lengths only: the text is the user's private subject.
+                        console.log('[IntelligenceEngine] marked private reply held to the user\'s note lines', { modelChars, shownChars: fullAnswer.length });
+                    }
+                } catch { /* the finished answer is checked again as a whole below */ }
+            }
 
             // LIVE LATENCY FALLBACK: the deadline fired before any useful token.
             // Full-JIT policy forbids deterministic profile fallback here; ship a
@@ -5702,7 +5759,8 @@ export class IntelligenceEngine extends EventEmitter {
                     if (regenUsable) {
                         trace.mark('answer_regeneration_succeeded', { chars: regenerated.trim().length, answerType: answerPlan.answerType });
                         fullAnswer = regenerated;
-                        emitChunk(regenerated);
+                        // Shown in one piece: checked as a whole first, as the final below is.
+                        emitChunk(ownFinished(regenerated));
                         // FALL THROUGH — never `return fullAnswer` here. An early
                         // return skips the terminal `suggested_answer` emit, the
                         // setMode('idle'), session persistence, trace.finish AND
@@ -7579,7 +7637,7 @@ export class IntelligenceEngine extends EventEmitter {
                         pendingBuffer: specStripper ? specStripper.push(streamingTokenBuffer) + specStripper.finish() : streamingTokenBuffer,
                     }
                     : undefined;
-                return this.completeSpeculativeRun(generationId, question, confidence, fullAnswer, wtaWriteDecision, streamed, {
+                return this.completeSpeculativeRun(generationId, question, confidence, ownFinished(fullAnswer), wtaWriteDecision, streamed, {
                     answerType: answerPlan.answerType,
                     answerStyle: answerPlan.answerStyle as string,
                     // Same rule as the live final below: not when the cut-off
@@ -7631,6 +7689,7 @@ export class IntelligenceEngine extends EventEmitter {
                             unpainted = stripPlanningPreamble(fullAnswer).text;
                         } catch { /* paint unmodified */ }
                     }
+                    unpainted = ownFinished(unpainted);
                     this.emit('suggested_answer_token', unpainted, question || 'inferred', confidence, generationId);
                 }
             }
@@ -7706,9 +7765,18 @@ export class IntelligenceEngine extends EventEmitter {
                             || (wtaDiagramTurn?.request.operation !== 'explain' && wtaDiagramTurn?.request.output !== 'text-only'))
                         && /^[ \t]*\|.+\|[ \t]*$|^ {0,3}(?:`{3,}|~{3,})/m.test(cleaned);
                     if (!keepsVisualShape && (SCAFFOLD_LABEL_RE.test(cleaned) || BOLD_PSEUDO_HEADER_RE.test(cleaned))) {
-                        const speakable = compressToSpeakable(cleaned);
+                        // Two labelled options for a question only the user can answer (ownAnswerShape.ts):
+                        // the labels are the answer. Stripped, the two opposite lines read as one paragraph.
+                        const keepsOptionShape = (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape'))
+                            .keepsTwoOptionShape(wtaV3Prompt?.user, cleaned);
+                        const speakable = keepsOptionShape ? cleaned : compressToSpeakable(cleaned);
                         if (speakable.trim().length >= 40) cleaned = speakable;
                     }
+                    // A fact the user's notes keep private is never on screen, and an option never carries a
+                    // note-to-self (ownAnswerShape.ts finishOwnAnswer). The stream gate above already showed
+                    // exactly this text, so this changes nothing on screen: it is the same check on the whole.
+                    cleaned = (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape'))
+                        .finishOwnAnswer(wtaV3Prompt?.user, cleaned);
                     if (cleaned.trim().length >= 10 && cleaned !== finalWtaAnswer) finalWtaAnswer = cleaned;
                 } catch { /* cleanup never blocks the answer */ }
             }

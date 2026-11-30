@@ -234,7 +234,7 @@ describe('IntelligenceEngine wiring', () => {
     assert.match(src, /new ExperienceStreamGate\(requestSnapshot\.modeId \?\? null,\s+question \|\| extractedQuestion\.latestQuestion \|\| lastInterviewerTurn \|\| '', requestSnapshot\.v3Prompt\.user \?\? ''\)/);
   });
   test('every live token goes through it before it is painted, after the preamble gate', () => {
-    const paint = src.indexOf('const paintBuffered = (token: string, gated = false): void => {');
+    const paint = src.indexOf("const paintBuffered = (token: string, gatedBy: 'none' | 'experience' | 'all' = 'none'): void => {");
     const pre = src.indexOf('token = preambleGate.push(token);', paint);
     const exp = src.indexOf('token = experienceGate.push(token);', paint);
     assert.ok(paint > 0 && pre > paint && exp > pre && exp < src.indexOf('streamingTokenBuffer += token;', paint));
@@ -248,7 +248,8 @@ describe('IntelligenceEngine wiring', () => {
     const flush = src.indexOf('const rest = experienceGate.flush();');
     assert.ok(flush > 0 && flush < src.indexOf("trace.mark('response_completed'", flush));
     assert.ok(flush < src.indexOf('fullAnswer = await this.verifyAnswerClaims({'));
-    assert.match(src, /if \(!isSpeculative \|\| speculativeStreamingLive\) paintBuffered\(rest, true\);/);
+    // 'experience': past the preamble and experience gates, still through the own-answer gate (2026-11-30 merge).
+    assert.match(src, /if \(!isSpeculative \|\| speculativeStreamingLive\) paintBuffered\(rest, 'experience'\);/);
   });
   test('a first whole sentence is painted without waiting for forty characters', () => {
     assert.match(src, /if \(streamingTokenBuffer\.length >= \(experienceGate \? 4 : FIRST_PAINT_CHARS\)/);

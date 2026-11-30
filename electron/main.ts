@@ -7996,6 +7996,9 @@ export class AppState {
       ? { inputDeviceId: metadata.audio.inputDeviceId, outputDeviceId: metadata.audio.outputDeviceId }
       : null;
     this.simpleAutoAnswer.onMeetingStart();
+    // Off unless NATIVELY_PRIVATE_FACTS_READER=1: read the job mode's notes for private facts now, in the background,
+    // so the first question does not find them unread. Never waits, never throws.
+    try { (require('./services/answerPersonalContext') as typeof import('./services/answerPersonalContext')).privateSentencesForMode(); } catch { /* the phrase list alone */ }
 
     // If a previous endMeeting() is still draining STT in the background, wait
     // for it to finish before we boot a new session — otherwise the BG teardown

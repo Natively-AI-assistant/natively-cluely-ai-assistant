@@ -120,7 +120,8 @@ describe('the record is the résumé and profile evidence only', () => {
 describe('wired into the prompt', () => {
   const src = fs.readFileSync(path.join(HERE, '..', 'generation', 'prompt-composer.ts'), 'utf8');
   test('under the question, in place of the answer-side note', () => {
-    assert.match(src, /heardQuestionPerspective\(policy\.id\) \+ \(toolVerdict \|\| heardQuestionAnswerSide\(/);
+    // With the own-answer section (2026-11-30 merge): a verdict still stands alone; the own-answer reading only when there is none.
+    assert.match(src, /heardQuestionPerspective\(policy\.id\) \+ \(toolVerdict \|\| \(ownDecided\.length \? ownAnswerDecidedNote\(ownDecided\) : heardQuestionAnswerSide\(/);
   });
   test('the general experience notice, the story guard and the coverage note stand down for that turn', () => {
     assert.match(src, /push\('personal_commitment', toolVerdict \? '' : commitmentNotice\)/);

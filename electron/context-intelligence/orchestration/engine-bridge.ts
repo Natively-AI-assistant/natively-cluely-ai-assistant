@@ -89,6 +89,8 @@ export interface BridgeInput {
    * no provider imports); absent = off for this turn.
    */
   queryRewriter?: import('../retrieval/llm-query-rewrite').QueryRewriter;
+  /** Off unless NATIVELY_OWN_ANSWER_PRECHECK=1 (ownAnswerPrecheck.ts): reads the heard question alone while the evidence is gathered. */
+  ownAnswerPrecheck?: import('../generation/ownAnswerPrecheck').OwnAnswerPrecheck;
   /** Attached file NAMES — deterministic filename-role routing (glossary /
    *  formula sheet, deep-run 2 issue 9). Always populated by call sites;
    *  never gated on debug level (routing must not depend on logging). */
@@ -175,6 +177,8 @@ export interface BridgeInput {
   standingSkills?: string;
   /** Rule-headed sections of the mode's reference files (ModesManager.getActiveModeAnsweringRules). See ComposeInput.answeringRules. */
   answeringRules?: string;
+  /** Sentences of the user's notes a model read as withheld (AnswerPersonalContext.privateSentences). See ComposeInput.privateSentences. */
+  privateSentences?: string[];
   /**
    * The user's GitHub repository briefs, cut to this question (#781,
    * services/repoBrief). Undefined: read here from the question. '' sends none.
@@ -374,6 +378,13 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       modeSourceContract,
       keepConversationState: input.keepConversationState,
     };
+
+    // Started here so it runs while the evidence is gathered; read just before the prompt is composed. Never rejects.
+    const heardFromOther = input.surface === 'what-to-answer' && input.questionSpeaker !== 'user';
+    const ownPrecheck: Promise<string | null> = input.ownAnswerPrecheck
+      && (require('../generation/ownAnswerShape') as typeof import('../generation/ownAnswerShape')).wantsOwnAnswerPrecheck({ question, modeId, heard: heardFromOther, ownWords: [input.userBio, input.modeNotes, input.standingSkills].filter(Boolean).join('\n') })
+      ? input.ownAnswerPrecheck(question).catch(() => null)
+      : Promise.resolve(null);
 
     // Prior-turn continuity: callers that have a live transcript window pass
     // their own summary; everyone else falls back to the session's V3
@@ -661,6 +672,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       modeNotes: input.modeNotes,
       standingSkills: input.standingSkills,
       answeringRules: input.answeringRules,
+      privateSentences: input.privateSentences,
       codeRepos,
       diagramTurn,
       conversationSummary: convoSummary,
@@ -668,6 +680,12 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       heardQuestion: input.surface === 'what-to-answer' && input.questionSpeaker !== 'user',
       questionSpokenByUser: input.surface === 'what-to-answer' && input.questionSpeaker === 'user',
       typedByUser: input.surface === 'manual-chat',
+      // The label is used only on a turn that carries nothing the user wrote (ownAnswerShape decidedTopics). With
+      // their notes among the evidence it would be discarded, so the answer does not wait for it. The request was
+      // started before the evidence was known and is left to finish on its own.
+      ownPrecheckedTopic: (require('../generation/ownAnswerShape') as typeof import('../generation/ownAnswerShape')).evidenceCarriesOwnNotes(scopeFilter.evidence)
+        ? null
+        : await ownPrecheck,
       readingSurface: input.readingSurface === true,
       conversationHasContent: convoHasContent && Boolean(convoSummary),
       // Only TRUE when a screen line actually survived into the rendered

@@ -6768,7 +6768,7 @@ let isMultimodal = !!(imagePaths?.length);
    * user has, honours the outbound data-scope settings like every other call,
    * and returns '' when there is nothing suitable — never a ladder.
    */
-  public async generateQueryRewrite(message: string, opts: { timeoutMs?: number } = {}): Promise<string> {
+  public async generateQueryRewrite(message: string, opts: { timeoutMs?: number; maxOutputTokens?: number } = {}): Promise<string> {
     const timeoutMs = opts.timeoutMs ?? 1500;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -6785,7 +6785,7 @@ let isMultimodal = !!(imagePaths?.length);
         const res = await this.client.models.generateContent({
           model: GEMINI_FLASH_LITE_MODEL,
           contents: [{ role: 'user', parts: [{ text: message }] }],
-          config: { maxOutputTokens: 96, temperature: 0, responseMimeType: 'application/json', abortSignal: controller.signal },
+          config: { maxOutputTokens: opts.maxOutputTokens ?? 96, temperature: 0, responseMimeType: 'application/json', abortSignal: controller.signal },
         });
         const parts = res.candidates?.[0]?.content?.parts ?? [];
         return res.text ?? (Array.isArray(parts) ? parts : [parts]).map((p: any) => p?.text ?? '').join('');

@@ -18,6 +18,8 @@
 
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
 import { EXPERIENCE_QUESTION_RE, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool, asksAboutPerson } from '../../llm/experienceQuestion';
+import { ownAnswerShapeSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE } from './ownAnswerShape';
+import { privateFactsSection, privateTypedNote, PRIVATE_GUESS_NOTE } from './privateFacts';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
 import { packContext, estimateTokens, TRIMMED_EVIDENCE_MARKER, type PackBudget, type PackedContext } from './context-packer';
@@ -43,6 +45,14 @@ export interface ComposeInput {
   /** The question was TYPED by the user into a chat box (the 'manual-chat' surface). Not set on Assist, Code hint,
    *  Brainstorm, Recap or follow-ups, whose question comes from the transcript: those are neither heard nor typed. */
   typedByUser?: boolean;
+  /** The topic a pre-check of the heard question returned (ownAnswerPrecheck.ts, off by default); null or absent = undecided. */
+  ownPrecheckedTopic?: string | null;
+  /**
+   * Sentences of the user's own notes that a model read as not for the other side (privateFactsReader.ts; none unless
+   * NATIVELY_PRIVATE_FACTS_READER=1). They add to what the phrase list finds, and count only where this turn's own
+   * material has them word for word.
+   */
+  privateSentences?: readonly string[];
   /** The answer is READ, not said: the launcher's chat (2026-09-29). Drops the
    *  spoken-delivery rules that contradict the chat layout. Every live surface
    *  (what-to-answer, the overlay's typed box) leaves it unset. */
@@ -1923,6 +1933,26 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     [packed.evidenceBlock.replace(/<evidence\b[^>]*\bsource_type="(?:RESUME|PROFILE_FACT|MEETING_TRANSCRIPT|JOB_DESCRIPTION|SCREEN_CONTEXT)"[^>]*>[\s\S]*?<\/evidence>/g, ''),
       input.codeRepos ?? '', input.userBio ?? '', input.modeNotes ?? '', input.standingSkills ?? ''].join('\n'), wholeRecord);
 
+  // A heard job-interview question about something only the user knows (ownAnswerShape.ts). Built once: the section
+  // itself, and the topics the code read from the question's own words (told to the model next to the question).
+  const ownShapeInput = {
+    question: d.resolvedQuestion, modeId: policy.id, heard: Boolean(input.heardQuestion), evidenceBlock: packed.evidenceBlock,
+    ownWords: [input.userBio, input.modeNotes, input.standingSkills].filter(Boolean).join('\n'), conversation: input.conversationSummary,
+    precheckedTopic: input.ownPrecheckedTopic, privateSentences: input.privateSentences,
+  };
+  const ownSection = ownAnswerShapeSection(ownShapeInput);
+  const ownDecided = ownAnswerDecidedForTurn(ownShapeInput);
+  // A fact the user's own notes mark as not for the other side is never said aloud (privateFacts.ts).
+  const privateSection = privateFactsSection({
+    modeId: policy.id, heard: Boolean(input.heardQuestion),
+    ownMaterial: `${userSideEvidence(packed.evidenceBlock).notes}\n${ownShapeInput.ownWords}`, readSentences: input.privateSentences,
+  });
+  // The same marker must not be turned on the user: a typed question about their own notes is answered to them.
+  const privateTyped = input.heardQuestion ? '' : privateTypedNote({
+    modeId: policy.id, typedByUser: input.typedByUser === true, question: d.resolvedQuestion, alreadyTold: commitmentNotice === TYPED_COMMITMENT_NOTICE,
+    ownMaterial: `${userSideEvidence(packed.evidenceBlock).notes}\n${ownShapeInput.ownWords}`, readSentences: input.privateSentences,
+  });
+
   const sections: string[] = [];
   const push = (name: string, body: string) => { if (body.trim()) sections.push(name); return body; };
 
@@ -2112,7 +2142,11 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     push('personal_commitment', toolVerdict ? '' : commitmentNotice),
     push('calculation', calculationNotice(d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock)),
     push('refinement', refinementNotice(d.resolvedQuestion, input.conversationSummary, input.heardQuestion === true)),
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords)) : input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : ''}`),
+    // A question the code read as "only the user knows" (ownAnswerShape.ts) carries that reading here, in place of the
+    // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
+    // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
+    // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + (privateSection ? PRIVATE_GUESS_NOTE : '') : (input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + privateTyped}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
@@ -2135,6 +2169,12 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // After the length default on purpose: the note says what that limit does
     // and does not cover on a diagram turn.
     diagramTurn ? push('diagram_turn', diagramTurn) : '',
+    // A heard job-interview question about something only the user knows gets a thing to write (two options, or an
+    // open line) because the "do not decide it for them" notes above measured as ignored (ownAnswerShape.ts). It
+    // changes what is written, so only the user's own instructions may follow it.
+    push('own_answer_shape', ownSection),
+    // Last, next to the section it overrides for that one fact.
+    push('private_facts', privateSection),
     // LAST in the whole prompt — the strongest position — so nothing the app
     // says can follow, and so contradict, what the user asked for.
     userBlock ? push('user_instructions', userBlock) : '',
