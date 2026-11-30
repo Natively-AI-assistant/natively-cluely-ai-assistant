@@ -5541,6 +5541,15 @@ export class IntelligenceEngine extends EventEmitter {
                     if (ownTail) paintBuffered(ownTail, true);
                 } catch { /* the finished answer is checked again as a whole below */ }
             }
+            // A reply the model marked as touching a private fact (privateFacts.ts PRIVATE_REPLY_TAG) is, from here
+            // on, the text the gate showed: every check below reads the answer the user sees, never the mark or
+            // the sentences that were held back.
+            if (ownGate) {
+                try {
+                    const replyTag = (require('./context-intelligence/generation/privateFacts') as typeof import('./context-intelligence/generation/privateFacts')).PRIVATE_REPLY_TAG;
+                    if (fullAnswer.includes(replyTag)) fullAnswer = ownFinished(fullAnswer);
+                } catch { /* the finished answer is checked again as a whole below */ }
+            }
 
             // LIVE LATENCY FALLBACK: the deadline fired before any useful token.
             // Full-JIT policy forbids deterministic profile fallback here; ship a

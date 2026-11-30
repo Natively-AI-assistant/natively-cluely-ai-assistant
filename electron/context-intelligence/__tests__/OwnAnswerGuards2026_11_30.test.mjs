@@ -277,7 +277,7 @@ test('a guess at a private fact: one line at the question, and an opening verdic
   // Nothing left to say after the verdict: left alone rather than emptied.
   assert.equal(priv.guardPrivateAnswer(guess, "That's about right. Yes."), "That's about right. Yes.");
   assert.doesNotMatch(priv.PRIVATE_GUESS_NOTE, /ballpark|not quite|good guess/i);
-  assert.match(priv.PRIVATE_GUESS_NOTE, /no verdict on the guess and no hint about it, as if no guess had been made/);
+  assert.match(priv.PRIVATE_GUESS_NOTE, /no verdict on the guess and no hint about it: reply the way the "Kept private by the user" section says/);
 });
 test('the guess line rides only a heard job-mode turn that carries the private section', () => {
   const bio = 'My current base at Tidewell is $118,500. Keeping that to myself.';

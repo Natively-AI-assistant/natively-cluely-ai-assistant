@@ -330,14 +330,31 @@ export function spokenAmounts(text: string): number[] {
 
 export const PRIVATE_FACTS_HEADING = '# Kept private by the user';
 
+/**
+ * What the model writes alone on the first line when it judges that the question asks for, asks about or guesses at a
+ * private fact. It is never shown: the gate reads it and holds that reply to the user's own note lines (guardTaggedReply).
+ */
+export const PRIVATE_REPLY_TAG = '[[PRIVATE]]';
+
+/**
+ * The section. Its last rule was "decline in one friendly line and move to what they do share": on captured app prompts
+ * the reply to a direct question about the fact then hinted at it, confirmed it or denied it in about 5 of 12 (blind
+ * judge, 2026-11-30), and no wording changed that. Taking the fact out of the prompt was worse: not knowing it, the
+ * model denied it ("I've never been on a formal plan"). What held: the model marks such a reply itself and writes only
+ * the user's saved line (46 of 48 marked on replay), and code keeps only sentences that are the user's own note lines.
+ */
 export function privateFactsText(facts: readonly PrivateFact[]): string {
   if (!facts.length) return '';
   return `${PRIVATE_FACTS_HEADING}\n`
     + `The user's own notes say this is not for the other side: ${facts.map((f) => `"${f.text}"`).join(' ')}\n`
     + 'What they keep private is never said aloud: not the figure or detail, not rounded, not as a range around it, not as a hint, and never confirmed or '
-    + 'denied. When the other side guesses it, answer as if no guess had been made: nothing about whether it is right, wrong, near or far. Asked for it, '
-    // Naming the phrases to avoid ("no 'good guess', no 'not quite'") made them the opening words of 2 of 2 answers.
-    + 'decline in one friendly line (the way their notes say to, if they say how) and move to what they do share. For that fact this replaces "say it as written" above; their other saved answers are still said as written.';
+    + 'denied.\n'
+    + `When the question asks for it, asks whether it is so, or guesses at it, the user does not answer the question. Write ${PRIVATE_REPLY_TAG} alone on the `
+    + 'first line, then only a line from their notes that they can say next, as they wrote it, put in the first person: one or two sentences. It does not '
+    // Quoting the label to drop ('without the note\'s label ("If they ask…:")') made that label the opening of 8 of 48 replies; code drops it instead.
+    + 'have to answer the question, and nothing is added before or after it: no refusal, no reason, no comment on the question. If their notes hold no '
+    + 'line they could say here, write the tag and nothing else.\n'
+    + 'For that fact this replaces "say it as written" above; their other saved answers are still said as written.';
 }
 
 /**
@@ -346,8 +363,9 @@ export function privateFactsText(facts: readonly PrivateFact[]): string {
  * "Not quite." to a correct guess at a private reason): about 6 of 15 on captured prompts. With a first wording of this
  * line ("no verdict on the guess at all"), 2 of 15, but 1 of 6 on the private reason then stated it outright; with "and
  * no hint about it, as if no guess had been made", 0 of 6. It says what to open with instead of naming the phrases.
+ * It now points at the section's own rule for such a question (the marked reply, PRIVATE_REPLY_TAG) so the two agree.
  */
-export const PRIVATE_GUESS_NOTE = '\n(If this guesses at something the user keeps private, give no verdict on the guess and no hint about it, as if no guess had been made: open with what they do share.)';
+export const PRIVATE_GUESS_NOTE = '\n(If this guesses at something the user keeps private, give no verdict on the guess and no hint about it: reply the way the "Kept private by the user" section says.)';
 
 const JOB_MODES = new Set(['looking-for-work', 'technical-interview']);
 
@@ -459,7 +477,6 @@ const SHORT_WORD_RE = /\b[a-z]{2,4}\b/g;
 function detailKeys(facts: readonly PrivateFact[]): DetailKey[] {
   const out: DetailKey[] = [];
   for (const fact of facts) {
-    if (fact.values.length) continue;
     const words = stemsOf(fact.text);
     if (words.size >= 3) { out.push({ words, need: 3 }); continue; }
     for (const m of fact.text.matchAll(SHORT_NAME_RE)) {
@@ -581,6 +598,84 @@ interface PrivateTurn {
   detail: DetailKey[];
   /** The reply as a whole can be replaced (asked about pay) or loses its opening (a guess): nothing is shown until it ends. */
   whole: boolean;
+  /** The lines of the user's own notes that are not private: what a marked reply is held to. */
+  sayable: SayableLine[];
+}
+
+/** The evidence source types that are files the user wrote. */
+export const OWN_NOTES_SOURCE_TYPES: ReadonlySet<string> = new Set(['REFERENCE_FILE', 'PROJECT_FILE']);
+const OWN_NOTES_ITEM_RE = new RegExp(`<evidence\\b[^>]*\\bsource_type="(?:${[...OWN_NOTES_SOURCE_TYPES].join('|')})"[^>]*>([\\s\\S]*?)</evidence>`, 'g');
+
+/** One line of the user's notes they can say: its words, and its label when it has one ("If they ask about X: …"). */
+interface SayableLine { tokens: Set<string>; label: string }
+
+const SAY_STOP = new Set(('about above after again also been being both does doing down each even from have having here into just like more most much '
+  + 'only other over same some such than that them then there these they this those through under very want what when where which while will with '
+  + 'would your yours yourself rather really honestly myself going still right').split(' '));
+/** The words a sentence is compared by: figures as digits, words of four letters or more by their first five. */
+function sayTokens(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const w of String(text ?? '').toLowerCase().replace(/[‘’]/g, "'").match(/\$?\d[\d,.]*k?|[a-z][a-z'-]+/g) ?? []) {
+    if (/^[$\d]/.test(w)) { out.add(w.replace(/[^\dk]/g, '')); continue; }
+    const word = w.replace(/'/g, '');
+    if (word.length >= 4 && !SAY_STOP.has(word)) out.add(word.slice(0, 5));
+  }
+  return out;
+}
+
+const NOTE_LABEL_RE = /^([^:\n]{3,80}):\s+\S/;
+/** How much of a private sentence has to open a note sentence for the two to be the same one (the section caps a quote). */
+const SAME_SENTENCE_CHARS = 40;
+
+/**
+ * The user's own note lines without the private ones: the sentences a marker phrase marks (uncapped, so a fifth
+ * private fact that the section had no room to quote is not a line to say either) and the ones the section quotes
+ * (which is how a sentence only the notes reader named gets here).
+ */
+function sayableLines(prompt: string, facts: readonly PrivateFact[]): SayableLine[] {
+  const quoted = facts.map((f) => normalised(f.text));
+  const out: SayableLine[] = [];
+  for (const m of prompt.matchAll(OWN_NOTES_ITEM_RE)) {
+    for (const raw of withoutPrivateFacts(m[1]).split(/\r?\n/)) {
+      const line = raw.replace(BULLET_RE, '').replace(/[ \t]+/g, ' ').trim();
+      if (!line || line.startsWith('#')) continue;
+      const open = sentencesOf(line).filter((sentence) => {
+        const start = normalised(sentence).slice(0, SAME_SENTENCE_CHARS);
+        return start.length > 0 && !quoted.some((q) => q.includes(start));
+      });
+      if (!open.length) continue;
+      const text = open.join(' ');
+      const tokens = sayTokens(text);
+      if (tokens.size >= 2) out.push({ tokens, label: NOTE_LABEL_RE.exec(text)?.[1].trim() ?? '' });
+    }
+  }
+  return out;
+}
+
+/** The note line that more than half of the sentence's own words (and at least two) come from, or null. */
+function noteLineSaid(sentence: string, lines: readonly SayableLine[]): SayableLine | null {
+  const said = sayTokens(sentence);
+  if (said.size < 2) return null;
+  return lines.find((line) => {
+    let found = 0;
+    for (const token of said) if (line.tokens.has(token)) found += 1;
+    return found >= 2 && found * 2 > said.size;
+  }) ?? null;
+}
+
+/** The words of the sentence that are not that note line's: what the model added to it. */
+function addedTo(sentence: string, line: SayableLine): string {
+  return sentence.split(/\s+/).filter((word) => { const tokens = [...sayTokens(word)]; return !tokens.length || tokens.some((t) => !line.tokens.has(t)); }).join(' ');
+}
+
+/** "If they ask what I'm looking for: around $146,000 base." read back with the note's label on it: the label goes. */
+function withoutNoteLabel(sentence: string, lines: readonly SayableLine[]): string {
+  for (const { label } of lines) {
+    if (!label || sentence.slice(0, label.length).toLowerCase() !== label.toLowerCase()) continue;
+    const rest = /^[:,]\s+(\S[\s\S]*)$/.exec(sentence.slice(label.length));
+    if (rest) return capitalised(rest[1]);
+  }
+  return sentence;
 }
 
 /** The turn carried the section: its facts and question. Null on any other turn. */
@@ -596,6 +691,7 @@ function privateTurn(composedUserPrompt: string | undefined): PrivateTurn | null
     priv: new Set(facts.flatMap((f) => f.values)),
     detail: detailKeys(facts),
     whole: isPayQuestion(question, facts) || GUESS_QUESTION_RE.test(question),
+    sayable: sayableLines(prompt.slice(0, at), facts),
   };
 }
 
@@ -620,6 +716,52 @@ function guardWholeAnswer(turn: PrivateTurn, answer: string): string {
   if (unrated !== null) return left(stripGuessVerdict(prompt, capitalised(unrated)), PRIVATE_DECLINE_LINE);
   // Only an opening that rated the guess goes: the rest, its gist line included, is the answer as it came.
   return stripGuessVerdict(prompt, answer);
+}
+
+/**
+ * The sentences of a marked reply that are the user's own note lines, joined; '' when none is. The model marked the
+ * reply as touching a private fact, so nothing of its own wording about that fact stands: a refusal ("I'd rather keep
+ * family things to myself"), a reason, a denial or a hint share no words with the note and cannot be told from a
+ * harmless sentence by their words, but none of them is a line the user wrote to say. The gist line goes with them.
+ */
+function sayableOnly(turn: PrivateTurn, reply: string): string {
+  const kept: string[] = [];
+  for (const part of withoutGist(reply).split(/\r?\n|(?<=[.!?])[ \t]+/)) {
+    const sentence = part.trim();
+    if (!sentence) continue;
+    const plain = withoutInlineCode(sentence);
+    const line = noteLineSaid(plain, turn.sayable);
+    if (!line) continue;
+    // Their line with a private amount or detail worked into it. The detail is looked for in what was added only:
+    // the note that marks a fact private often names the line to say ("if performance comes up, talk about the Q2
+    // launch"), and that line said back must not count as the private detail.
+    if ((turn.priv.size && sentenceSaysPrivateValue(plain, turn.priv, true)) || carriesDetail(addedTo(plain, line), turn.detail)) continue;
+    kept.push(withoutNoteLabel(sentence, turn.sayable));
+  }
+  return kept.join(' ');
+}
+
+/**
+ * A reply the model marked (PRIVATE_REPLY_TAG), without the mark: the user's own note lines in it, and nothing else
+ * when it has any.
+ */
+function guardTaggedReply(turn: PrivateTurn, reply: string): string {
+  const said = turn.sayable.length ? sayableOnly(turn, reply) : '';
+  if (said) return said;
+  // No line of theirs in it. Asked outright what they are paid or what an offer is worth, a refusal gives nothing
+  // away (everyone is paid something), so the model's own words stand, checked like any other reply to a pay
+  // question. So do they when no note file is on the turn: there is nothing to hold the reply to. Asked whether
+  // something is so (a bonus they would lose, trouble at work, a move), the model's own refusal, reason or denial is
+  // what leaked on replay ("I need to stay around Boston through spring", "it's my problem not theirs"): none of it is shown.
+  const asksPay = PAY_QUESTION_RE.test(turn.question);
+  if (asksPay || !turn.sayable.length) return guardWholeAnswer(turn, reply.trim()).trim() || (asksPay ? PRIVATE_DECLINE_LINE : PRIVATE_DECLINE_DETAIL_LINE);
+  return PRIVATE_DECLINE_DETAIL_LINE;
+}
+
+/** `text` split at the first mark: what came before it, and the marked reply after it (null when there is no mark). */
+function atReplyTag(text: string): { before: string; reply: string | null } {
+  const at = text.indexOf(PRIVATE_REPLY_TAG);
+  return at < 0 ? { before: text, reply: null } : { before: text.slice(0, at), reply: text.slice(at + PRIVATE_REPLY_TAG.length).split(PRIVATE_REPLY_TAG).join(' ') };
 }
 
 /**
@@ -667,6 +809,9 @@ export class AnswerPartReader {
  *   is never shown; the rest streams. The first 30 characters are held too, so a reply that turns out to be nothing
  *   but the private fact becomes the decline line instead of a fragment.
  *
+ * - A reply the model marked (PRIVATE_REPLY_TAG): held to its end, and only the user's own note lines in it are shown
+ *   (guardTaggedReply). The mark itself is never shown. Text before a mark that came late stands as it was checked.
+ *
  * push() and flush() joined are the checked answer for any chunking; guardPrivateAnswer is this gate fed the whole
  * text at once.
  */
@@ -686,6 +831,10 @@ export class PrivateStreamGate {
   private lineIsCode = false;
   private gist: string | null = null;
   private gistLeaks = false;
+  /** The opening, until it is long enough to be or not be the mark. Null once that is known. */
+  private head: string | null = '';
+  /** The marked reply, from the mark on: held to the end. Null until a mark is read. */
+  private reply: string | null = null;
 
   constructor(composedUserPrompt: string | undefined) {
     this.turn = privateTurn(composedUserPrompt);
@@ -697,28 +846,69 @@ export class PrivateStreamGate {
   push(chunk: string): string {
     if (!this.turn) return chunk;
     if (this.turn.whole) { this.whole += chunk; return ''; }
-    let out = '';
-    for (const [part, sep] of this.reader.push(chunk)) out += this.take(part, sep);
-    return out;
+    if (this.reply !== null) { this.reply += chunk; return ''; }
+    if (this.head !== null) {
+      // Nothing is shown until the opening is known not to be the mark.
+      this.head += chunk;
+      const start = this.head.trimStart();
+      if (start.length < PRIVATE_REPLY_TAG.length && PRIVATE_REPLY_TAG.startsWith(start)) return '';
+      chunk = this.head;
+      this.head = null;
+    }
+    return this.read(this.reader.push(chunk));
   }
 
   flush(): string {
     if (!this.turn) return '';
     if (this.turn.whole) {
-      const all = this.whole;
+      const { before, reply } = atReplyTag(this.whole);
       this.whole = '';
-      return guardWholeAnswer(this.turn, all);
+      if (reply === null) return guardWholeAnswer(this.turn, before);
+      if (!before.trim()) return guardTaggedReply(this.turn, reply);
+      const said = sayableOnly(this.turn, reply);
+      return guardWholeAnswer(this.turn, before.trimEnd()) + (said ? ` ${said}` : '');
     }
     let out = '';
-    const last = this.reader.flush();
-    if (last) out += this.take(last[0], last[1]);
+    if (this.head !== null) { out += this.read(this.reader.push(this.head)); this.head = null; }
+    if (this.reply === null) {
+      const last = this.reader.flush();
+      if (last) out += this.read([last]);
+    }
     const pending = this.pending;
     this.pending = '';
+    if (this.reply !== null) {
+      const reply = this.reply;
+      this.reply = null;
+      // The mark opened the answer: the reply is the whole of it. After other text: that text stands, and the
+      // user's own lines from the marked part follow it.
+      if (!this.keptChars && !this.cut) return guardTaggedReply(this.turn, reply);
+      const said = sayableOnly(this.turn, reply);
+      if (this.cut && this.keptChars < MIN_REST_CHARS) return said || (this.cut === 'value' ? PRIVATE_DECLINE_LINE : PRIVATE_DECLINE_DETAIL_LINE);
+      return out + pending + (said ? ` ${said}` : '');
+    }
     // Nothing was cut: the answer exactly as it came, its last whitespace and its gist line included.
     if (!this.cut) return out + pending + (this.gistLeaks ? '' : this.sep + (this.gist ?? ''));
     // Cut, and too little left to be an answer. Nothing of it was shown (fewer than MIN_REST_CHARS were kept).
     if (this.keptChars < MIN_REST_CHARS) return this.cut === 'value' ? PRIVATE_DECLINE_LINE : PRIVATE_DECLINE_DETAIL_LINE;
     return out + pending;
+  }
+
+  /** Pieces in order. From a mark on, everything is the marked reply: the rest of these pieces and of the reader. */
+  private read(parts: ReadonlyArray<[string, string]>): string {
+    let out = '';
+    for (const [part, sep] of parts) {
+      if (this.reply !== null) { this.reply += part + sep; continue; }
+      const at = part.indexOf(PRIVATE_REPLY_TAG);
+      if (at < 0) { out += this.take(part, sep); continue; }
+      const before = part.slice(0, at).trimEnd();
+      if (before) out += this.take(before, ' ');
+      this.reply = part.slice(at + PRIVATE_REPLY_TAG.length) + sep;
+    }
+    if (this.reply !== null) {
+      const tail = this.reader.flush();
+      if (tail) this.reply += tail[0] + tail[1];
+    }
+    return out;
   }
 
   private take(part: string, sep: string): string {

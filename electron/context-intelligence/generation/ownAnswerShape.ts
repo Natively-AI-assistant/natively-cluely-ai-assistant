@@ -35,7 +35,7 @@
  * no platform branches, the same on macOS and Windows. Off: NATIVELY_OWN_ANSWER_SHAPE=0.
  */
 
-import { AnswerPartReader, PrivateStreamGate, withoutPrivateFacts } from './privateFacts';
+import { AnswerPartReader, PrivateStreamGate, withoutPrivateFacts, OWN_NOTES_SOURCE_TYPES } from './privateFacts';
 
 interface OwnAnswerTopic {
   id: string;
@@ -187,8 +187,7 @@ const TYPED_CONVERSATION_LINE_RE = /^(?:\[ME TYPED\]|User):.*$/gm;
 const SPOKEN_CONVERSATION_LINE_RE = /^\[ME\]:.*$/gm;
 
 /** Files the user wrote or chose for the mode: where a saved answer lives. */
-/** The evidence source types that are files the user wrote. */
-export const OWN_NOTES_SOURCE_TYPES: ReadonlySet<string> = new Set(['REFERENCE_FILE', 'PROJECT_FILE']);
+export { OWN_NOTES_SOURCE_TYPES };
 const NOTES_SOURCE_RE = new RegExp(`source_type="(?:${[...OWN_NOTES_SOURCE_TYPES].join('|')})"`);
 /**
  * The turn's evidence carries a file the user wrote. A pre-check label is then discarded (decidedTopics: their own
