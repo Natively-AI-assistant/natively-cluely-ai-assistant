@@ -26,14 +26,21 @@ describe('FLUXION_REFERRAL_URL', () => {
     assert.equal(u.pathname, '/register');
   });
 
-  test('is the sign-up link Evin gave (2026-11-03), character for character', () => {
-    assert.equal(FLUXION_REFERRAL_URL, 'https://global.sidrune.ai/register?promo=NATIVELY');
+  test('is the tracked sign-up link Evin gave (2026-11-30), character for character', () => {
+    assert.equal(
+      FLUXION_REFERRAL_URL,
+      'https://global.sidrune.ai/register?aff=4X9XFNNLNDWJ&promo=NATIVELY_COMMUNITY',
+    );
   });
 
-  test("carries Natively's attribution parameters", () => {
+  test("carries Natively's affiliate code and promo, once each", () => {
     assert.deepEqual(Object.fromEntries(u.searchParams), {
-      promo: 'NATIVELY',
+      aff: '4X9XFNNLNDWJ',
+      promo: 'NATIVELY_COMMUNITY',
     });
+    for (const key of ['aff', 'promo']) {
+      assert.equal(u.searchParams.getAll(key).length, 1, key);
+    }
   });
 });
 
