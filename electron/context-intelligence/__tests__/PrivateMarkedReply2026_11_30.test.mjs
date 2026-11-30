@@ -53,10 +53,19 @@ const PAY = [
 const P_PAY = prompt(PAY, 'Just so I can level you properly, what does Brindle pay you a year before any bonus?');
 
 const SAVED = "I'd want a $40,000 sign-on bonus to make the timing work.";
+/** A refusal with nothing of theirs after it ends with somewhere for the talk to go. */
+const alone = (text, refusals) => [].concat(refusals).some((r) => priv.PRIVATE_REFUSAL_TAILS.some((tail) => text === r.replace(/\.$/, '') + tail));
+/** A "keep that …" refusal is one of three wordings, by the question. */
+const KEEP = priv.PRIVATE_KEEP_REFUSALS;
+const keepThen = (text, rest) => KEEP.some((k) => text === `${k} ${rest}`);
 
 test('the section tells the model to mark such a reply and write only a line from the notes', () => {
   const section = priv.privateFactsText(priv.privateFacts(RETENTION));
-  assert.ok(section.includes(`Write ${TAG} alone on the first line`));
+  // The mark is a forced choice on such a turn: one mark or the other opens every reply.
+  assert.ok(section.includes('Every reply on this turn starts with one line that is a mark and nothing else.'));
+  assert.ok(section.includes(`${TAG} when the question asks for that fact, asks whether it is so, guesses at it, or has a part that could not be answered truthfully and fully without it.`));
+  assert.ok(section.includes(`${priv.PRIVATE_OPEN_TAG} when the question is about anything else. After ${priv.PRIVATE_OPEN_TAG}, answer as usual.`));
+  assert.ok(section.includes(`After ${TAG}, the user does not answer that part of the question:`));
   assert.match(section, /if their notes give them a line to say on that subject, write only that line, as they wrote it/);
   // No saved line for the subject: a refusal that names nothing, then a plain statement from their own material.
   assert.match(section, /If their notes give no line for that subject, write two things and nothing else\. First a refusal of a few words that names nothing: not the subject, not a reason, not "yet" or "for now"\./);
@@ -99,7 +108,7 @@ test('a marked reply with no line of the user\'s in it shows none of the model\'
     `${TAG}`, `${TAG}\n`, `  ${TAG}  `,
   ]) assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(P_RETENTION, reply)), reply);
   // A refusal of the model's is shown without what it names or hints at, and nothing after its "but" that is not theirs.
-  assert.equal(finish(P_RETENTION, `${TAG}\nI'd rather keep the reasons to myself, but I can tell you I'm planning around the spring.`), "I'd rather keep that to myself.");
+  assert.ok(alone(finish(P_RETENTION, `${TAG}\nI'd rather keep the reasons to myself, but I can tell you I'm planning around the spring.`), KEEP));
 });
 
 test('a note to self read out as it stands is not a line to say; said in the first person it is', () => {
@@ -186,18 +195,20 @@ test('the model\'s own refusal stands only when it names nothing, and what follo
   const p = redirectPrompt('Is Brindle about to be bought?');
   const proof = 'On the checkout platform I moved a 1.8-billion-row orders table to monthly partitions, and nightly vacuum went from five hours to 40 minutes.';
   for (const refusal of ["I'd rather keep that to myself.", "I'd rather not get into that.", "That's not something I want to get into.", "I'm going to keep that private.", "I can't get into that."]) {
-    assert.equal(finish(p, `${TAG}\n${refusal}`), refusal, refusal);
+    assert.ok(alone(finish(p, `${TAG}\n${refusal}`), refusal), refusal);
     assert.equal(finish(p, `${TAG}\n${refusal} ${proof}`), `${refusal} ${proof}`, refusal);
   }
   // A refusal that names the subject, gives a reason or says "for now" tells them something is there: it is shown
   // without that, with the model's own verb.
-  for (const [refusal, shown] of [["I'd rather keep the Tixora thing to myself.", "I'd rather keep that to myself."], ["I'd rather not get into that for now.", "I'd rather not get into that."],
-    ["I can't share that yet.", "I can't share that."], ["I'd rather keep that between me and Brindle.", "I'd rather keep that to myself."],
+  for (const [refusal, shown] of [["I'd rather keep the Tixora thing to myself.", KEEP], ["I'd rather not get into that for now.", "I'd rather not get into that."],
+    ["I can't share that yet.", "I can't share that."], ["I'd rather keep that between me and Brindle.", KEEP],
     ["I'd rather not get into that because it isn't public.", "I'd rather not get into that."], ["I'm not able to get into my personal schedule here.", "I'm not able to get into that."],
-    ["I'd rather keep my family's plans out of this.", "I'd rather keep that to myself."], ["I can't get into the Tixora news.", "I can't get into that."]]) {
-    assert.equal(finish(p, `${TAG}\n${refusal} ${proof}`), `${shown} ${proof}`, refusal);
-    assert.equal(finish(p, `${TAG}\n${refusal}`), shown, refusal);
+    ["I'd rather keep my family's plans out of this.", KEEP], ["I can't get into the Tixora news.", "I can't get into that."]]) {
+    assert.ok([].concat(shown).some((s) => finish(p, `${TAG}\n${refusal} ${proof}`) === `${s} ${proof}`), refusal);
+    assert.ok(alone(finish(p, `${TAG}\n${refusal}`), shown), refusal);
   }
+  // The same question always gets the same "keep" wording, and it is one that names nothing.
+  assert.equal(finish(p, `${TAG}\nI'd rather keep the Tixora thing to myself. ${proof}`), finish(p, `${TAG}\nI'd rather keep that between me and Brindle. ${proof}`));
   // Not a refusal: nothing of it is shown.
   for (const said of ["I'd share that.", "That's a rumor I won't comment on.", "My family's plans are my own."]) assert.equal(finish(p, `${TAG}\n${said} ${proof}`), proof, said);
   // A mark on a question that never speaks to the user is not a private turn: the reply is checked like any other.
@@ -209,7 +220,7 @@ test('the model\'s own refusal stands only when it names nothing, and what follo
   assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nBrindle is being bought by Tixora in January.`)));
   assert.equal(finish(p, `${TAG}\nI'd rather keep that to myself, but on the checkout platform I moved a 1.8-billion-row orders table to monthly partitions.`),
     "I'd rather keep that to myself. On the checkout platform I moved a 1.8-billion-row orders table to monthly partitions.");
-  assert.equal(finish(p, `${TAG}\nI'd rather keep that to myself, but things are moving at Brindle.`), "I'd rather keep that to myself.");
+  assert.ok(alone(finish(p, `${TAG}\nI'd rather keep that to myself, but things are moving at Brindle.`), "I'd rather keep that to myself."));
   // With a line of theirs in the reply, the line is the reply: no refusal in front of it.
   assert.equal(finish(P_RETENTION, `${TAG}\nI'd rather not get into that. ${SAVED}`), SAVED);
 });
@@ -349,7 +360,7 @@ test('with no note file on the turn the reply is held to their résumé; with no
   const statement = 'On the checkout platform I moved a 1.8-billion-row orders table to monthly partitions, and nightly vacuum went from five hours to 40 minutes.';
   // "payments" is a word of the private fact (a retention payment), so a sentence with it is about the subject.
   assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nOn the checkout platform I built the outbox pattern for payments reliability.`)));
-  assert.equal(finish(p, `${TAG}\nI'd rather keep that between me and Corvane. ${statement}`), `I'd rather keep that to myself. ${statement}`);
+  assert.ok(keepThen(finish(p, `${TAG}\nI'd rather keep that between me and Corvane. ${statement}`), statement));
   assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nYes, $62,500 on March 1.`)));
   // No evidence of any kind on the turn: nothing to hold the reply to, so the ordinary guard reads it.
   const bare = `# Question\nSounds like there's a retention bonus hanging over you. Is that right?\n(Said aloud by the interviewer, not by the user.)\n\n${priv.privateFactsText(priv.privateFacts(RETENTION))}`;
@@ -430,9 +441,44 @@ test('a private fact with a figure is also matched on its words: its existence a
 test('the engine reads a marked reply as the text the gate showed', () => {
   const src = fs.readFileSync(path.resolve(process.cwd(), 'electron/IntelligenceEngine.ts'), 'utf8');
   const flush = src.indexOf('const ownTail = ownGate.flush();');
-  const swap = src.indexOf('fullAnswer = ownFinished(fullAnswer);', src.indexOf('if (fullAnswer.includes(replyTag)) {'));
+  const swap = src.indexOf('fullAnswer = ownFinished(fullAnswer);', src.indexOf('if (fullAnswer.includes(marks.PRIVATE_REPLY_TAG)) {'));
   assert.ok(flush > 0 && swap > flush, 'after the stream ends, a marked reply becomes the checked text before any later check reads it');
   assert.ok(src.slice(flush, swap).includes('PRIVATE_REPLY_TAG'), 'the mark is the one the section names');
   // Every later use of the answer in that function comes after the swap: the final event, the session line, the return.
   assert.ok(src.indexOf("this.session.addAssistantMessage(finalWtaAnswer, wtaWriteDecision, 'what_to_answer');") > swap);
+});
+
+const OPEN = priv.PRIVATE_OPEN_TAG;
+test('the open mark is never shown: it is taken out with the whitespace after it, for any chunking', () => {
+  const answer = 'Three levers. Continuous batching is the biggest, and INT8 weight quantisation comes next. Moving offline batch jobs to spot capacity is the third.';
+  for (const marked of [`${OPEN}\n${answer}`, `${OPEN} ${answer}`, `${OPEN}${answer}`, `${OPEN}\n\n${answer}`, `  ${OPEN}\n${answer}`]) {
+    assert.equal(finish(P_RETENTION_DESIGN, marked).trim(), answer, JSON.stringify(marked.slice(0, 14)));
+    for (const size of [1, 2, 3, 5, 8, 13, 40]) {
+      const gate = new own.OwnAnswerStreamGate(P_RETENTION_DESIGN);
+      let shown = '';
+      for (let i = 0; i < marked.length; i += size) { shown += gate.push(marked.slice(i, i + size)); assert.ok(!shown.includes('[['), `size ${size}: ${shown.slice(0, 20)}`); }
+      assert.equal(shown + gate.flush(), finish(P_RETENTION_DESIGN, marked), `size ${size}`);
+    }
+  }
+  // The checks of an unmarked reply still run behind it, and a reply held to its end (a guess) loses the mark too.
+  const p = prompt(LEAVE, 'Anything on your calendar next spring we should know about, and what would you tackle first here?');
+  const first = 'What I would tackle first is the evaluation stack behind the release gates.';
+  assert.equal(finish(p, `${OPEN}\nI don't have anything on my calendar next spring. ${first}`), first);
+  assert.equal(finish(P_RETENTION, `${OPEN}\n${SAVED}`), SAVED);
+  // Both marks in one reply: the private one decides.
+  assert.equal(finish(P_RETENTION, `${OPEN}\n${TAG}\nYes, there is one. ${SAVED}`), SAVED);
+  // Text that only looks like the start of the mark is text.
+  const code = 'Index it as rows[[0]] and keep going with the rest of the batch as usual.';
+  assert.equal(finish(P_RETENTION_DESIGN, code), code);
+  const filter = new priv.OpenMarkFilter();
+  assert.equal(filter.push('a [[OP') + filter.push('EN]]  b [') + filter.flush(), 'a b [');
+});
+
+test('the engine takes the open mark off the provider\'s tokens before anything reads them', () => {
+  const src = fs.readFileSync(path.resolve(process.cwd(), 'electron/IntelligenceEngine.ts'), 'utf8');
+  const onToken = src.indexOf('onToken: (token: string) => {', src.indexOf('const openMark = ownGate'));
+  const filtered = src.indexOf('token = openMark.push(token);', onToken);
+  const added = src.indexOf('fullAnswer += token;', onToken);
+  assert.ok(onToken > 0 && filtered > onToken && added > filtered, 'the token is filtered before it joins the answer text or reaches a gate');
+  assert.ok(src.indexOf('const heldText = openMark.flush();') > added, 'what the filter held at the end of the stream is put back');
 });

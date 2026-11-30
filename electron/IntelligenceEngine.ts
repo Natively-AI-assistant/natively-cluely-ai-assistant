@@ -5169,6 +5169,16 @@ export class IntelligenceEngine extends EventEmitter {
                     } catch { return null; }
                 })()
                 : null;
+            // On a turn whose notes keep something private the model opens every reply with a mark. The one that
+            // says "about anything else" (privateFacts.ts PRIVATE_OPEN_TAG) is taken off the provider's tokens
+            // before anything reads them: the answer text, the opener checks and the paint never hold it.
+            const openMark = ownGate
+                ? (() => {
+                    try {
+                        return new (require('./context-intelligence/generation/privateFacts') as typeof import('./context-intelligence/generation/privateFacts')).OpenMarkFilter();
+                    } catch { return null; }
+                })()
+                : null;
             // The same guards on a whole text, for an answer that is shown in one piece: one too short
             // to have streamed, one the gates held to its end, a finished prefetch.
             const ownFinished = (text: string): string => {
@@ -5487,6 +5497,10 @@ export class IntelligenceEngine extends EventEmitter {
                     // endpoint. Manual chat already measured it here; the two
                     // surfaces feed one map and must mean the same thing.
                     if (!isSpeculative) noteFirstToken();
+                    if (openMark) {
+                        token = openMark.push(token);
+                        if (!token) return;
+                    }
                     fullAnswer += token;
                     if (isSpeculative) {
                         // A speculative prefetch never streams to the UI — the
@@ -5530,6 +5544,16 @@ export class IntelligenceEngine extends EventEmitter {
             if (streamAborted) {
                 console.log('[IntelligenceEngine] _what_to_say stream aborted by new generation');
             }
+            // Characters the open-mark filter held as a possible start of the mark ("[" at the very end) are text.
+            if (openMark) {
+                try {
+                    const heldText = openMark.flush();
+                    if (heldText) {
+                        fullAnswer += heldText;
+                        if (!streamAborted && !codingGate && (!isSpeculative || speculativeStreamingLive)) paintBuffered(heldText);
+                    }
+                } catch { /* nothing was held */ }
+            }
             trace.mark('response_completed', { chars: fullAnswer.length, coding: isCoding });
             // The stream is over: what the own-answer gate still holds (a last sentence, or a whole
             // reply to a question about pay) is decided and shown now, not after the checks below.
@@ -5546,8 +5570,8 @@ export class IntelligenceEngine extends EventEmitter {
             // the sentences that were held back.
             if (ownGate) {
                 try {
-                    const replyTag = (require('./context-intelligence/generation/privateFacts') as typeof import('./context-intelligence/generation/privateFacts')).PRIVATE_REPLY_TAG;
-                    if (fullAnswer.includes(replyTag)) {
+                    const marks = require('./context-intelligence/generation/privateFacts') as typeof import('./context-intelligence/generation/privateFacts');
+                    if (fullAnswer.includes(marks.PRIVATE_REPLY_TAG)) {
                         const modelChars = fullAnswer.length;
                         fullAnswer = ownFinished(fullAnswer);
                         // Lengths only: the text is the user's private subject.
