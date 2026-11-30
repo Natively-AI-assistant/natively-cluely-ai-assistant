@@ -93,7 +93,7 @@ describe('which turns are verified', () => {
     assert.equal(claimVerifierKind({ modeId: 'general', question: q, draft, surface: 'typed' }), null);
     assert.equal(claimVerifierKind({ modeId: 'general', question: q, draft }), null);
     assert.equal(claimVerifierKind({ modeId: 'general', question: 'How was your weekend?', draft: 'x', surface: 'typed' }), 'life');
-    assert.match(ENGINE, /claimVerifierKind\(\{ modeId: opts\.modeId, question: opts\.question, draft: opts\.answer, surface: 'spoken'(?:, noDocuments)? \}\)/);
+    assert.match(ENGINE, /claimVerifierKind\(\{ modeId: opts\.modeId, question: opts\.question, draft: opts\.answer, surface: 'spoken'(?:, noDocuments)?(?:, material: opts\.material)? \}\)/);
     assert.match(IPC, /claimVerifierKind\(\{ modeId: cvMode, question: String\(message \|\| ''\), draft: finalText, surface: 'typed' \}\)/);
   });
   test('the lecture and an unknown mode are never verified', () => {

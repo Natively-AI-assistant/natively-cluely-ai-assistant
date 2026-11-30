@@ -87,6 +87,23 @@ const SPOKEN_SYMBOL_MIN_WORDS = 3;
 /** Distinct question words one part of a brief must share for an unnamed past-work question to match. */
 const PAST_WORK_MIN_OVERLAP = 3;
 /**
+ * "Have you used Redis?", "What's your experience with Flask?": asked about a
+ * tool, not a repository. A repository whose brief shows the tool answers it
+ * (live 2026-11-26 these got none: "let me confirm where I stand and come back
+ * to you", and "I used Redis for caching" for a Microblog that uses it for jobs).
+ */
+const EXPERIENCE_RE = /\b(?:(?:have|had) you (?:ever )?(?:used|worked (?:with|on)|built (?:anything |something )?(?:with|on|in)|tried|shipped with|done (?:any|much))|did you (?:ever )?use|(?:your|any) experience (?:with|in|using)|experience (?:with|in|using)|familiar with|worked with)\b/i;
+/** Words of an experience or own-code question that name no tool or topic. */
+const NOT_SUBJECT = new Set(['experience', 'familiar', 'ever', 'worked', 'tried', 'done', 'much', 'shipped', 'built',
+  'github', 'project', 'repo', 'repository', 'codebase', 'code', 'side', 'own', 'app', 'application', 'what', 'like',
+  'know', 'yourself', 'anything', 'something',
+  // terms() splits "GitHub" into git + hub, and stems "repositories" to "repositori".
+  'git', 'hub', 'repositories', 'repos', 'codebases'].map((w) => stem(w)));
+/** An experience question names a tool or two ("Redis", "React Native"), never a paragraph. */
+const EXPERIENCE_MAX_SUBJECT_WORDS = 3;
+/** "Tell me about your GitHub projects" lists every repository the user added (the list holds at most 5). */
+const LIST_MAX_REPOS = 5;
+/**
  * The question is about some other part of the user's working life: a job, an
  * employer, a team, a salary. An unnamed "how did you handle X?" with these
  * words is not about the repository, even when X matches something in it.
@@ -149,6 +166,24 @@ function identifiers(text: string): Set<string> {
   return out;
 }
 
+/**
+ * Identifiers only code writes: snake_case, lowerCamelCase of 8+ letters that
+ * starts with two lowercase ones (planPackSwitch, not iPhone or macOS), and
+ * module.member (User.following_posts, not Node.js). Speech-to-text capitalises
+ * product names (JavaScript, GitHub, PostgreSQL), so PascalCase never counts:
+ * "Explain closures in JavaScript" must not match a brief that says JavaScript.
+ */
+function codeIdentifiers(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of String(text || '').match(/[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*/g) || []) {
+    const snake = m.length >= 5 && /[a-z]_[a-z]/i.test(m);
+    const camel = m.length >= 8 && /^[a-z]{2,}[A-Z]/.test(m);
+    const dotted = /^[A-Za-z_]\w{2,}\.[A-Za-z_]\w{2,}$/.test(m);
+    if (snake || camel || dotted) out.add(m.toLowerCase());
+  }
+  return out;
+}
+
 interface Unit {
   section: string;
   text: string;
@@ -187,6 +222,8 @@ interface RepoMatch {
   brief: ReadyBrief;
   score: number;
   namedSymbols: RepoBriefIndexSymbol[];
+  /** Matched only because the question says "your code" or asks about a tool, with too little in common to stand on its own: a follow-up that points back takes the previous repository instead. */
+  weak?: boolean;
 }
 
 /**
@@ -217,7 +254,9 @@ export const POSSIBLE_MATCH_NOTE = 'Possible match: the question does not name t
 export const NOT_COVERED_NOTE = 'Not in this brief: no part below is directly about what was asked. Use what below relates; how to answer is set out after the question.';
 /** Question words that say nothing about the topic, for the coverage check. */
 const NOT_TOPIC = new Set(['handle', 'handl', 'app', 'application', 'project', 'add', 'code', 'improve', 'build', 'built',
-  'implement', 'make', 'made', 'set', 'go', 'deal', 'approach', 'design', 'write', 'new'].map((w) => stem(w)));
+  'implement', 'make', 'made', 'set', 'go', 'deal', 'approach', 'design', 'write', 'new',
+  // Speech around the question ("let's talk about Microblog", "when someone drags a slider").
+  'let', 'someone', 'somebody', 'anyone', 'people'].map((w) => stem(w)));
 /**
  * Does one part of the brief hold most of the question's topic? Topic words
  * leave out the repository's name, words that name no topic ("handle", "add"),
@@ -235,15 +274,54 @@ function coversQuestion(question: string, b: ReadyBrief, units: Unit[]): boolean
   return best * 2 > topic.length;
 }
 
+/**
+ * briefUnits per brief, kept while the brief object lives: every question reads
+ * every brief, and a large one is ~180 KB of text to split.
+ */
+const unitsCache = new WeakMap<RepoBriefResult, { overview: string; units: Unit[]; overviewTerms: Set<string>; idents: Set<string> }>();
+function unitsOf(b: ReadyBrief) {
+  let c = unitsCache.get(b.result);
+  if (!c) {
+    const { overview, units } = briefUnits(b.result.brief);
+    const idents = new Set<string>(identifiers(overview));
+    for (const u of units) for (const id of u.idents) idents.add(id);
+    c = { overview, units, overviewTerms: terms(overview), idents };
+    unitsCache.set(b.result, c);
+  }
+  return c;
+}
+
 /** The most question words any one part of this brief shares. */
 function sharedWords(q: Set<string>, b: ReadyBrief): number {
-  return briefUnits(b.result.brief).units.reduce((n, u) => Math.max(n, [...q].filter((t) => u.terms.has(t)).length), 0);
+  return unitsOf(b).units.reduce((n, u) => Math.max(n, [...q].filter((t) => u.terms.has(t)).length), 0);
+}
+
+/**
+ * How many parts of the brief hold one of these words. Breaks a tie between
+ * briefs that share the same number of words with one part: a repository whose
+ * search is a feature, written up in several parts, beats one that mentions an
+ * index once. It only decides which two are kept when three or more tie.
+ */
+function mentions(words: string[], b: ReadyBrief): number {
+  return unitsOf(b).units.filter((u) => words.some((t) => u.terms.has(t))).length;
+}
+
+/** The question's words that name a tool or topic, for experience and own-code questions. */
+function subjectWords(question: string): string[] {
+  return [...terms(question)].filter((t) => !NOT_SUBJECT.has(t) && !NOT_TOPIC.has(t));
+}
+
+/** Every subject word in the overview, or all of them in one part: the brief shows the tool. */
+function showsAll(words: string[], b: ReadyBrief): boolean {
+  const { overviewTerms, units } = unitsOf(b);
+  return words.every((t) => overviewTerms.has(t)) || units.some((u) => words.every((t) => u.terms.has(t)));
 }
 
 /** Which repositories the question is about, best first. */
 export function matchRepos(question: string, briefs: ReadyBrief[]): RepoMatch[] {
   const q = terms(question);
   const qIdents = identifiers(question);
+  const qCodeIdents = codeIdentifiers(question);
   const qSpoken = spokenForm(question);
   const ownCode = OWN_CODE_RE.test(question);
   const out: RepoMatch[] = [];
@@ -266,7 +344,9 @@ export function matchRepos(question: string, briefs: ReadyBrief[]): RepoMatch[] 
     else if (projectHits) score += 2;
     const named: RepoBriefIndexSymbol[] = [];
     for (const s of b.result.index?.symbols || []) {
-      if (s.name.length < 4) continue;
+      // Python's dunder methods (__init__, __repr__) are in every Python
+      // repository: "What is __init__ for?" is a language question.
+      if (s.name.length < 4 || /^__\w+__$/.test(s.name)) continue;
       // Typed as written ("addOrderItems"), or spoken ("add order items"):
       // speech-to-text never writes camelCase. A name of one or two words
       // ("render", "setUp", "get_user") only counts when typed as an
@@ -278,27 +358,63 @@ export function matchRepos(question: string, briefs: ReadyBrief[]): RepoMatch[] 
     for (const f of b.result.index?.files || []) {
       const base = f.path.split('/').pop()!.replace(/\.[a-z0-9]+$/i, '');
       const phrase = spokenForm(base);
-      if (base.length >= 5 && (qIdents.has(base.toLowerCase()) || (phrase.trim().split(' ').length >= SPOKEN_SYMBOL_MIN_WORDS && qSpoken.includes(phrase)))) score += 3;
+      if (base.length >= 5 && !/^__\w+__$/.test(base) && (qIdents.has(base.toLowerCase()) || (phrase.trim().split(' ').length >= SPOKEN_SYMBOL_MIN_WORDS && qSpoken.includes(phrase)))) score += 3;
     }
     const unique = named.filter((s, i) => named.findIndex((o) => o.path === s.path && o.start === s.start) === i)
       .sort((x, y) => y.name.length - x.name.length || (y.score ?? 0) - (x.score ?? 0));
     score += Math.min(unique.length, 3) * 4;
+    // A code name the brief writes but its symbol index does not list (a large
+    // repository's index keeps only some functions): "What does planPackSwitch
+    // do?" went unanswered live 2026-11-26 though the brief describes it.
+    const indexed = new Set(unique.map((s) => s.name.toLowerCase()));
+    if ([...qCodeIdents].some((id) => !indexed.has(id) && unitsOf(b).idents.has(id))) score += 4;
     out.push({ brief: b, score, namedSymbols: unique.slice(0, 3) });
   }
   const anyNamed = out.some((m) => m.score > 0);
+  const overlap = new Map<RepoMatch, number>();
   if (!anyNamed) {
     const pastWork = PAST_WORK_RE.test(question);
+    const otherWork = OTHER_WORK_RE.test(question);
+    const subject = subjectWords(question);
+    const experience = EXPERIENCE_RE.test(question) && !otherWork
+      && subject.length > 0 && subject.length <= EXPERIENCE_MAX_SUBJECT_WORDS;
     for (const m of out) {
-      const best = sharedWords(q, m.brief);
-      // "Your project" with no name: the only repository, or one whose brief
-      // shares enough words. "How did you stop duplicate reviews?" (a follow-up
-      // that names nothing): only a strong match, so a question about some other
-      // job is not answered from this repository.
-      if (ownCode) m.score = briefs.length === 1 || best >= 2 ? 1 : 0;
-      else if (pastWork && best >= PAST_WORK_MIN_OVERLAP && !OTHER_WORK_RE.test(question)) m.score = 1;
+      // What decided an unnamed match before the listing, own-code and tool rules below were added: anything they
+      // match beyond it is `weak`, so "Why did you do it that way in your code?" still carries the repository the
+      // conversation is on instead of listing them all (review 2026-11-30).
+      m.weak = !(ownCode ? briefs.length === 1 || sharedWords(q, m.brief) >= 2
+        : pastWork && !otherWork && sharedWords(q, m.brief) >= PAST_WORK_MIN_OVERLAP);
+      if (ownCode && !subject.length) {
+        // "Tell me about your GitHub projects": all of them, sure, overview first.
+        m.score = SURE_MIN_SCORE;
+        continue;
+      }
+      if (ownCode) {
+        // "How did you handle authentication in your project?": the user said
+        // it is their code, so any repository whose brief shares a subject word,
+        // best first, marked possible.
+        const best = sharedWords(new Set(subject), m.brief);
+        overlap.set(m, best * 10_000 + mentions(subject, m.brief));
+        m.score = briefs.length === 1 || best >= 1 ? 1 : 0;
+        continue;
+      }
+      if (experience && showsAll(subject, m.brief)) {
+        m.score = 1;
+        continue;
+      }
+      // "How did you stop duplicate reviews?" (names nothing): only a strong
+      // match, so a question about some other job is not answered from this
+      // repository.
+      if (pastWork && !otherWork && sharedWords(q, m.brief) >= PAST_WORK_MIN_OVERLAP) m.score = 1;
     }
   }
-  return out.filter((m) => m.score > 0).sort((a, b) => b.score - a.score);
+  return out.filter((m) => m.score > 0)
+    .sort((a, b) => b.score - a.score || (overlap.get(b) ?? 0) - (overlap.get(a) ?? 0));
+}
+
+/** "Tell me about your projects / your GitHub / your code": every repository, not the best two. */
+export function isListingQuestion(question: string): boolean {
+  return OWN_CODE_RE.test(question) && subjectWords(question).length === 0;
 }
 
 function scoreUnit(u: Unit, q: Set<string>, qIdents: Set<string>, improve: boolean): number {
@@ -356,17 +472,19 @@ export function selectRepoContext(
   callerSaysFollowUp = false,
 ): { text: string; matches: RepoMatch[]; carried: boolean } {
   if (!question?.trim() || !briefs.length) return { text: '', matches: [], carried: false };
-  let matches = matchRepos(question, briefs).slice(0, 2);
+  let listing = isListingQuestion(question);
+  let matches = matchRepos(question, briefs).slice(0, listing ? LIST_MAX_REPOS : 2);
   // A follow-up that names nothing ("why did you do it that way?"): the
   // repositories the previous question was about, ranked with that question's
   // words too, so "it" finds the function the conversation is on.
   let carried = false;
   let rankText = question;
-  if (!matches.length && previous?.keys.length) {
+  if ((!matches.length || matches.every((m) => m.weak)) && previous?.keys.length) {
     const previousBriefs = briefs.filter((b) => previous.keys.includes(b.entry.key)).slice(0, 2);
     if (previousBriefs.length && (isFollowUpQuestion(question, callerSaysFollowUp) || isLongFollowUp(question, previousBriefs))) {
       matches = previousBriefs.map((brief) => ({ brief, score: 1, namedSymbols: [] }));
       carried = true;
+      listing = false;
       rankText = `${question} ${previous.question}`;
     }
   }
@@ -377,11 +495,11 @@ export function selectRepoContext(
   const perRepo = Math.floor(budgetChars / matches.length);
   const parts: string[] = [];
   for (const m of matches) {
-    const { overview, units } = briefUnits(m.brief.result.brief);
+    const { overview, units } = unitsOf(m.brief);
     let left = perRepo;
     const lines: string[] = [header(m.brief)];
     if (matchConfidence(m.score, carried) === 'possible') lines.push(POSSIBLE_MATCH_NOTE);
-    else if (!coversQuestion(rankText, m.brief, units)) lines.push(NOT_COVERED_NOTE);
+    else if (!listing && !coversQuestion(rankText, m.brief, units)) lines.push(NOT_COVERED_NOTE);
     const ov = overview.length > OVERVIEW_CAP ? `${overview.slice(0, OVERVIEW_CAP).replace(/\s+\S*$/, '')} …` : overview;
     if (ov) { lines.push(`### Overview\n${ov}`); left -= ov.length; }
     const ranked = units

@@ -435,6 +435,36 @@ export class IntelligenceEngine extends EventEmitter {
     }): Promise<string> {
         const cv = require('./llm/claimVerifier') as typeof import('./llm/claimVerifier');
         // The live transcript, conversation state and screen are not documents (claimVerifier.materialHasAttachedDocuments).
+        // Looking for work and Technical Interview: a "have you used X?" answer does not close on how fast they would
+        // learn it or on a comment about the answer (cv.dropClosingFiller, owner 2026-11-27). Deterministic, no call.
+        // Only for an answer whose prompt carries the code's verdict under the question ("Checked for you: ..."), and
+        // for the tool that verdict names (cv.verdictNoticeOf): the answer stream decides from the same reading.
+        const verdictNotice = opts.modeId && cv.FULL_RECORD_MODES.has(opts.modeId) ? cv.verdictNoticeOf(opts.material) : null;
+        if (verdictNotice) {
+            const asked = cv.verdictQuestion(verdictNotice);
+            // The answer stream applied these same three before anything was painted (llm/experienceStreamGate.ts,
+            // 2026-11-30), so the user never saw the text they remove. Here they make the final text the same as
+            // what was shown, and cover an answer that never streamed (a held prefetch, a regenerated answer).
+            // A yes about a tool the answer prompt said is nowhere in the résumé becomes the "no" that prompt
+            // quoted (cv.denyUnbackedYes): no model call, in place of the checker that ran here to 2026-11-29.
+            const denied = cv.denyUnbackedYes(opts.answer, opts.material);
+            if (denied !== opts.answer) {
+                console.log(`[ClaimVerifier] unbacked yes replaced words ${opts.answer.split(/\s+/).length}->${denied.split(/\s+/).length}`);
+                opts = { ...opts, answer: denied };
+            }
+            const trimmed = cv.dropClosingFiller(asked, opts.answer);
+            if (trimmed !== opts.answer) {
+                console.log(`[ClaimVerifier] closing filler dropped words ${opts.answer.split(/\s+/).length}->${trimmed.split(/\s+/).length}`);
+                opts = { ...opts, answer: trimmed };
+            }
+            // A yes about a tool the résumé only lists among skills names no project for it (cv.dropUnlinkedWork):
+            // live 2026-11-27, "like the FastAPI backend I built for the kiosk" with Docker only in the skills list.
+            const unlinked = verdictNotice.verdict === 'listed' ? cv.dropUnlinkedWork(asked, opts.answer, opts.material) : opts.answer;
+            if (unlinked !== opts.answer) {
+                console.log(`[ClaimVerifier] unlinked work dropped words ${opts.answer.split(/\s+/).length}->${unlinked.split(/\s+/).length}`);
+                opts = { ...opts, answer: unlinked };
+            }
+        }
         const noDocuments = cv.materialHasNoDocuments(opts.material);
         const kind = cv.claimVerifierKind({ modeId: opts.modeId, question: opts.question, draft: opts.answer, surface: 'spoken', noDocuments });
         if (!kind || !opts.modeId) return opts.answer;
@@ -467,6 +497,10 @@ export class IntelligenceEngine extends EventEmitter {
             isSuperseded: opts.isSuperseded,
             clean: cleanAnswerArtifacts,
             observe: secondaryStreamObserver('verification'),
+            // The deferral rail is for the speaker's own record only (cv.OWN_RECORD_MODES): elsewhere a deferral is
+            // the right edit of an invented capability or policy.
+            question: cv.OWN_RECORD_MODES.has(opts.modeId) ? opts.question : undefined,
+            allowDenial: cv.FULL_RECORD_MODES.has(opts.modeId) && !noDocuments,
         });
         // What an edit did, without its text (#776: a report said the pass edited
         // an answer that came out missing a requested part, and nothing showed
@@ -5152,6 +5186,25 @@ export class IntelligenceEngine extends EventEmitter {
                     } catch { return null; }
                 })()
                 : null;
+            // "Have you used X?" in Looking for work and Technical Interview (2026-11-30, owner: text that changes
+            // after it was shown is bad to read from). The three in-code cleanups verifyAnswerClaims applies to the
+            // finished answer used to be seen as a swap on screen; this gate applies them to the stream, so a
+            // made-up yes, a closing "I'd pick it up quickly" or work tied to a listed-only tool is never painted.
+            // Same conditions as the verifyAnswerClaims call below. A speculative run is gated too: its tokens go
+            // through the gate from the first one, shown or not, so an adopted stream starts from cleaned text.
+            const experienceGate = (!codingGate && !isCodingAnswerType(answerPlan.answerType) && !wtaDiagramTurn?.signals
+                && requestSnapshot.v3Prompt && process.env.NATIVELY_CLAIM_VERIFIER !== '0')
+                ? (() => {
+                    try {
+                        const { ExperienceStreamGate } = require('./llm/experienceStreamGate') as typeof import('./llm/experienceStreamGate');
+                        const gate = new ExperienceStreamGate(requestSnapshot.modeId ?? null,
+                            question || extractedQuestion.latestQuestion || lastInterviewerTurn || '', requestSnapshot.v3Prompt.user ?? '');
+                        return gate.active ? gate : null;
+                    } catch { return null; }
+                })()
+                : null;
+            // What the gate has let through of a speculative run, shown or not.
+            let speculativeGatedAnswer = '';
 
             // ── LIVE LATENCY GUARDRAIL (Phase 9) ───────────────────────────────
             // Full-JIT policy: provider stalls/failures may not be repaired with
@@ -5265,9 +5318,15 @@ export class IntelligenceEngine extends EventEmitter {
             // Non-coding paint path: buffer tokens, decide the scaffold hold once,
             // hold canned openers, and paint the first SAFE prefix, then stream.
             // Shared by every live token and by the adoption flush below.
-            const paintBuffered = (token: string): void => {
-                if (preambleGate) {
+            // `gated`: the text already went through the gates (the experience gate's end-of-stream flush).
+            const paintBuffered = (token: string, gated = false): void => {
+                if (preambleGate && !gated) {
                     token = preambleGate.push(token);
+                    if (!token) return;
+                }
+                // A speculative run's tokens went through the gate in onToken, before the mute check.
+                if (experienceGate && !gated && !isSpeculative) {
+                    token = experienceGate.push(token);
                     if (!token) return;
                 }
                 streamingTokenBuffer += token;
@@ -5302,7 +5361,11 @@ export class IntelligenceEngine extends EventEmitter {
                     const { shouldHoldForCannedOpener } = require('./llm/cannedOpener') as typeof import('./llm/cannedOpener');
                     openerHold = shouldHoldForCannedOpener(streamingTokenBuffer);
                 } catch { /* never hold on a helper failure */ }
-                if (streamingTokenBuffer.length >= FIRST_PAINT_CHARS
+                // What the experience gate lets through is whole sentences, never a fragment: "Yes, I use Docker."
+                // is 18 characters and must not wait for the second sentence, which the gate holds to the end of
+                // the stream. The guards the 40 is for still run: a whole sentence that is a non-answer sentinel
+                // is caught by name just below, and 4 is what the scaffold hold above decides on.
+                if (streamingTokenBuffer.length >= (experienceGate ? 4 : FIRST_PAINT_CHARS)
                     && !openerHold
                     && !IntelligenceEngine.isNonAnswerSentinel(streamingTokenBuffer)) {
                     // Prompt System v2: a misfired "[[NO_ACTION]] real
@@ -5337,9 +5400,11 @@ export class IntelligenceEngine extends EventEmitter {
             const unmuteAdoptedStream = (pendingToken = ''): void => {
                 if (speculativeStreamingLive) return;
                 speculativeStreamingLive = true;
+                // With the experience gate, only what it has let through so far.
+                const generated = experienceGate ? speculativeGatedAnswer : fullAnswer;
                 streamingTokenBuffer = pendingToken
-                    ? fullAnswer.slice(0, fullAnswer.length - pendingToken.length)
-                    : fullAnswer;
+                    ? generated.slice(0, generated.length - pendingToken.length)
+                    : generated;
                 console.log(`[IntelligenceEngine] Adopted prefetch now streaming live (${fullAnswer.length} chars already generated)`);
             };
             if (isSpeculative) {
@@ -5457,6 +5522,10 @@ export class IntelligenceEngine extends EventEmitter {
                     if (!isSpeculative) noteFirstToken();
                     fullAnswer += token;
                     if (isSpeculative) {
+                        if (experienceGate) {
+                            token = experienceGate.push(token);
+                            speculativeGatedAnswer += token;
+                        }
                         // A speculative prefetch never streams to the UI — the
                         // judge may still say no — UNTIL the dispatch adopts it
                         // (see unmuteAdoptedStream). Silent until then.
@@ -5497,6 +5566,20 @@ export class IntelligenceEngine extends EventEmitter {
             }
             if (streamAborted) {
                 console.log('[IntelligenceEngine] _what_to_say stream aborted by new generation');
+            }
+            // The stream has ended: the experience gate now knows which sentence was the last and lets the rest
+            // of the cleaned answer through. Here and not at the final emit, which waits for every guard below.
+            if (experienceGate && !streamAborted) {
+                try {
+                    const rest = experienceGate.flush();
+                    if (experienceGate.held.size) console.log(`[ExperienceGate] kept off screen before paint: ${[...experienceGate.held].join(', ')}`);
+                    if (rest) {
+                        if (isSpeculative) speculativeGatedAnswer += rest;
+                        if (!isSpeculative || speculativeStreamingLive) paintBuffered(rest, true);
+                    }
+                } catch (gateErr: any) {
+                    console.warn('[IntelligenceEngine] experience gate flush skipped:', gateErr?.message);
+                }
             }
             trace.mark('response_completed', { chars: fullAnswer.length, coding: isCoding });
 

@@ -216,7 +216,7 @@ describe('the claim verifier in the interview modes runs only without documents 
   test('IntelligenceEngine passes "no documents" to the kind, the gate and the instructions', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '..', '..', 'IntelligenceEngine.ts'), 'utf8');
     assert.match(src, /const noDocuments = cv\.materialHasNoDocuments\(opts\.material\);/);
-    assert.match(src, /cv\.claimVerifierKind\(\{ modeId: opts\.modeId, question: opts\.question, draft: opts\.answer, surface: 'spoken', noDocuments \}\)/);
+    assert.match(src, /cv\.claimVerifierKind\(\{ modeId: opts\.modeId, question: opts\.question, draft: opts\.answer, surface: 'spoken', noDocuments(?:, material: opts\.material)? \}\)/);
     assert.match(src, /if \(noDocuments && !cv\.claimVerifierRunsWithoutDocuments\(opts\.modeId, opts\.answer\)\) \{/);
     assert.match(src, /cv\.claimVerifierSystemPrompt\(opts\.modeId, 'spoken', \{ noDocuments \}\)/);
   });
