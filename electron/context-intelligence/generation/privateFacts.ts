@@ -623,6 +623,12 @@ export const PRIVATE_REFUSAL_TAILS: readonly string[] = [
   ', but I\'m glad to go deeper on the work itself.',
   ', but I\'m happy to talk through anything about the role.',
 ];
+/** A refusal in front of a statement about their work, where the model wrote none. */
+export const PRIVATE_BARE_REFUSALS: readonly string[] = [
+  'I\'d rather not get into that.',
+  'I\'d rather keep that to myself.',
+  'That\'s not something I want to get into.',
+];
 /** A refusal to keep something, with what it named taken out. */
 export const PRIVATE_KEEP_REFUSALS: readonly string[] = [
   'I\'d rather keep that to myself.',
@@ -824,7 +830,13 @@ const REPLY_NEGATION_RE = /\b(?:no|not|never|nothing|none|nobody|neither|nor|wit
  * not", "keep that to myself", "can't get into"), "for now", "that's really it".
  */
 const REPLY_HOLDS_BACK_RE = /\b(?:yes|yeah|yep|i do have|i did have|there is|there['’]s|there are|there was|rather|privat\w*|confidential\w*|secret\w*|keep(?:ing)? (?:it|that|this|those|them|my|the)\b|to myself|between (?:me|us)|shar(?:e|ing)\b|discuss\w*|disclos\w*|reveal\w*|get(?:ting)? into|go(?:ing)? into|comment\w*|confirm\w*|deny\w*|denied|rumou?rs?|speculat\w*|my (?:own )?(?:business|problem|situation)|personal\w*|for now|at this (?:point|stage)|just yet|yet\b|notes? says?|that['’]s (?:really |about )?(?:it|all)|only thing|nothing else|what i can (?:say|tell|speak)|can speak to|able to (?:talk|say|speak))\b/i;
-const REPLY_CHECKS = [REPLY_NEGATION_RE, REPLY_HOLDS_BACK_RE];
+/**
+ * A sentence about how free, ready or settled they are. Asked "Do you have any leave planned in the next six months?",
+ * "My schedule's clear, and I'm ready to work the hybrid days from the start" is a no, with no "no" in it (shown in the
+ * app, with knee surgery kept private). What a marked reply says besides their own lines is about their work.
+ */
+const REPLY_STATE_CLAIM_RE = /\b(?:schedule|calendar|timing|timeline|plate|diary)\b[^.,;]{0,24}\b(?:clear|open|free|flexible|fine|good|works?|empty|light)\b|\b(?:available|availability|all set|good to go|ready (?:to|for)|fully (?:focused|committed|available|here|in|on board)|all in|committed to|commit to|long haul|long[- ]term|here to stay|staying put|staying in|settled|rooted|roots|not going anywhere|i(?:['’]m| am) (?:fully |really |only )?focused on (?:this|the) role)\b/i;
+const REPLY_CHECKS = [REPLY_NEGATION_RE, REPLY_HOLDS_BACK_RE, REPLY_STATE_CLAIM_RE];
 /** A lead-in the model puts before the user's line; without it the line is theirs as written. */
 const REPLY_LEAD_IN_RE = /^(?:what i can (?:say|tell you|speak to) is(?: that)?|what i(?:['’]d| would) say is(?: that)?|honestly,?|look,?|well,?)\s+/i;
 const SHORT_COMMON = new Set('the and for was are but not you all any can had her his its our out one two who how now get got has him let may new old see way too use say did yet off per own put'.split(' '));
@@ -1047,6 +1059,11 @@ function sayableParts(turn: PrivateTurn, reply: string): { text: string; substan
   // Nothing but a question back, with no refusal before it: asked whether something is so, that is not a reply
   // (asked about pay it is: "What range have you set for this role?").
   if (kept.length && !decline && kept.every((part) => /\?\s*$/.test(part)) && !PAY_QUESTION_RE.test(turn.question)) return { text: '', substance: false };
+  // Asked only whether something is so (no "what", "how", "when" in the question), a statement about their work with
+  // nothing before it answers a question nobody asked. A refusal that names nothing goes first, as the model was told.
+  if (!decline && !theirLine && kept.length && !OPEN_ASK_RE.test(turn.question) && !PAY_QUESTION_RE.test(turn.question)) {
+    decline = PRIVATE_BARE_REFUSALS[(questionPick(turn.question) >> 6) % PRIVATE_BARE_REFUSALS.length];
+  }
   // A refusal with nothing of theirs after it gets somewhere for the talk to go, so it does not end the exchange.
   if (decline && !kept.length) return { text: decline.replace(/[.!]+$/, '') + PRIVATE_REFUSAL_TAILS[(questionPick(turn.question) >> 4) % PRIVATE_REFUSAL_TAILS.length], substance: false };
   return { text: (decline && !theirLine ? [decline, ...kept] : kept).join(' '), substance: kept.length > 0 };

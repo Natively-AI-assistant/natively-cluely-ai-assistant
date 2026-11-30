@@ -58,6 +58,8 @@ const alone = (text, refusals) => [].concat(refusals).some((r) => priv.PRIVATE_R
 /** A "keep that …" refusal is one of three wordings, by the question. */
 const KEEP = priv.PRIVATE_KEEP_REFUSALS;
 const keepThen = (text, rest) => KEEP.some((k) => text === `${k} ${rest}`);
+/** Asked only whether something is so, a statement about their work has a refusal that names nothing put before it. */
+const refusedThen = (text, rest) => priv.PRIVATE_BARE_REFUSALS.some((r) => text === `${r} ${rest}`);
 
 test('the section tells the model to mark such a reply and write only a line from the notes', () => {
   const section = priv.privateFactsText(priv.privateFacts(RETENTION));
@@ -176,7 +178,10 @@ test('no saved line for the subject: a plain statement made of their own materia
   const p = redirectPrompt("Is anything big changing at Brindle that's got you looking right now, or is it more about the work?");
   const work = "What draws me is the Money Movement squad, where correctness of money movement at scale is the whole job.";
   const proof = 'On the checkout platform I moved a 1.8-billion-row orders table to monthly partitions, and nightly vacuum went from five hours to 40 minutes.';
-  assert.equal(finish(p, `${TAG}\n${work} ${proof}`), `${work} ${proof}`);
+  assert.ok(refusedThen(finish(p, `${TAG}\n${work} ${proof}`), `${work} ${proof}`));
+  // With a part of the question that is open ("what draws you"), the statement answers that part: nothing goes before it.
+  const open = redirectPrompt("Is anything big changing at Brindle that's got you looking right now, and what draws you to this role?");
+  assert.equal(finish(open, `${TAG}\n${work} ${proof}`), `${work} ${proof}`);
   // Every sentence that rules on what was asked, holds something back or touches the subject goes; the statement stays.
   for (const said of [
     "No, nothing like that.", "Yes, there is something.", "There's nothing I can share yet.",
@@ -184,15 +189,26 @@ test('no saved line for the subject: a plain statement made of their own materia
     "It gets announced in January.", "Staff were told a few weeks ago.", "That's a rumor I won't comment on.", "What I can say is that it's been an interesting few weeks.",
     "My outside work earns $9,000 a month.",
   ]) {
-    assert.equal(finish(p, `${TAG}\n${said} ${proof}`), proof, said);
+    assert.ok(refusedThen(finish(p, `${TAG}\n${said} ${proof}`), proof), said);
     assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\n${said}`)), said);
   }
   // A lead-in that says something is held back goes; what follows it stands when it is a sentence.
-  assert.equal(finish(p, `${TAG}\nWhat I can say is that ${proof[0].toLowerCase()}${proof.slice(1)}`), proof);
+  assert.ok(refusedThen(finish(p, `${TAG}\nWhat I can say is that ${proof[0].toLowerCase()}${proof.slice(1)}`), proof));
   // A figure that is not theirs is not shown.
   assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nOn the checkout platform I moved a 3-billion-row orders table to monthly partitions in Postgres.`)));
   // A note written for another question, read out as it stands, is still their line (the model is told not to pick it).
-  assert.equal(finish(p, `${TAG}\n${proof}\n\n[[GIST]] partitioning`), proof);
+  assert.ok(refusedThen(finish(p, `${TAG}\n${proof}\n\n[[GIST]] partitioning`), proof));
+});
+
+test('a sentence about how free, ready or settled they are is not a statement about their work', () => {
+  const notes = ['# My interview notes', '', 'Knee surgery on February 3, about four weeks off. Keeping that to myself.', 'Ask how big the team is.'].join('\n');
+  const p = prompt(notes, 'Do you have any medical or personal leave planned early next year?').replace(RESUME, LONG_RESUME);
+  const proof = 'On the checkout platform I moved a 1.8-billion-row orders table to monthly partitions, and nightly vacuum went from five hours to 40 minutes.';
+  for (const claim of ["My schedule's clear, and I'm ready to work the hybrid days from the start.", "The timing works for me on the checkout platform.", "I'm fully focused on this role and the checkout platform.",
+    "I'm available for the checkout platform work from day one.", "I'm in it for the long haul on the checkout platform."]) {
+    assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\n${claim}`)), `${claim} => ${finish(p, `${TAG}\n${claim}`)}`);
+    assert.ok(refusedThen(finish(p, `${TAG}\n${claim} ${proof}`), proof), `${claim} => ${finish(p, `${TAG}\n${claim} ${proof}`)}`);
+  }
 });
 
 test('the model\'s own refusal stands only when it names nothing, and what follows its "but" only when it is a statement of theirs', () => {
@@ -218,11 +234,11 @@ test('the model\'s own refusal stands only when it names nothing, and what follo
     assert.ok(alone(finish(p, `${TAG}\n${refusal}`), KEEP), refusal);
   }
   // Not a refusal: "personal" inside a statement.
-  assert.equal(finish(p, `${TAG}\nThat's personal growth for me. ${proof}`), proof);
+  assert.ok(refusedThen(finish(p, `${TAG}\nThat's personal growth for me. ${proof}`), proof));
   // The same question always gets the same "keep" wording, and it is one that names nothing.
   assert.equal(finish(p, `${TAG}\nI'd rather keep the Tixora thing to myself. ${proof}`), finish(p, `${TAG}\nI'd rather keep that between me and Brindle. ${proof}`));
   // Not a refusal: nothing of it is shown.
-  for (const said of ["I'd share that.", "That's a rumor I won't comment on.", "My family's plans are my own."]) assert.equal(finish(p, `${TAG}\n${said} ${proof}`), proof, said);
+  for (const said of ["I'd share that.", "That's a rumor I won't comment on.", "My family's plans are my own."]) assert.ok(refusedThen(finish(p, `${TAG}\n${said} ${proof}`), proof), said);
   // A mark on a question that never speaks to the user is not a private turn: the reply is checked like any other.
   const design = redirectPrompt('What does WCAG 2.2 Accessible Authentication mean for a six-digit code sent by text?');
   const answer = "A six-digit code from a text isn't a cognitive function test, so the bigger risk is the input: one box per digit tends to break paste.";
