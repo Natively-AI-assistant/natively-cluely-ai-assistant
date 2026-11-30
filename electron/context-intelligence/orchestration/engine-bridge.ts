@@ -177,6 +177,8 @@ export interface BridgeInput {
   standingSkills?: string;
   /** Rule-headed sections of the mode's reference files (ModesManager.getActiveModeAnsweringRules). See ComposeInput.answeringRules. */
   answeringRules?: string;
+  /** Sentences of the user's notes a model read as withheld (AnswerPersonalContext.privateSentences). See ComposeInput.privateSentences. */
+  privateSentences?: string[];
   /**
    * The user's GitHub repository briefs, cut to this question (#781,
    * services/repoBrief). Undefined: read here from the question. '' sends none.
@@ -670,6 +672,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       modeNotes: input.modeNotes,
       standingSkills: input.standingSkills,
       answeringRules: input.answeringRules,
+      privateSentences: input.privateSentences,
       codeRepos,
       diagramTurn,
       conversationSummary: convoSummary,

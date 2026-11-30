@@ -505,3 +505,166 @@ describe('the question pre-check (off by default)', async () => {
     assert.equal(engine.split('bindOwnAnswerPrecheck(this.llmHelper)').length - 1, 1);
   });
 });
+
+// A fresh list of notes (2026-11-30): six private notes in wordings the list had not seen, and thirty ordinary lines.
+describe('private markers: unseen wording, and lines that only look like one', () => {
+  const texts = (notes) => priv.privateFacts(notes).map((f) => f.text);
+  test('a marker in its own sentence takes the fact written before it', () => {
+    assert.deepEqual(texts('The other offer is $150,000 base. Keeping this one quiet, I only say I have another offer.'), ['The other offer is $150,000 base. Keeping this one quiet, I only say I have another offer.']);
+    assert.deepEqual(texts('Bottom line: if base comes in under $135,000 I walk away. For my eyes only.'), ['Bottom line: if base comes in under $135,000 I walk away. For my eyes only.']);
+    assert.deepEqual(texts('Corvane owes me a $62,500 retention payment on March 1. That stays between me and my partner.'), ['Corvane owes me a $62,500 retention payment on March 1. That stays between me and my partner.']);
+    assert.match(texts('Real reason: my role is probably being cut.\nOff the record, even if they ask.')[0], /being cut\. Off the record/);
+    assert.deepEqual(priv.privateFacts('The other offer is $150,000 base. Keeping this one quiet.')[0].values, [150000]);
+  });
+  test('a talking point is never pulled into the private section by the line after it', () => {
+    for (const notes of [
+      'Mention focusfence v2 and the inert attribute. Code is on my private GitHub.',
+      'Mention focusfence v2 and the inert attribute.\nCode is on my private GitHub.',
+      'Lead with the Kafka move.\nThe beta was private for six weeks.',
+    ]) assert.ok(!texts(notes).join(' ').includes('Mention') && !texts(notes).join(' ').includes('Lead with'), notes);
+    assert.deepEqual(texts('Code is on my private GitHub.'), []);
+    assert.deepEqual(texts('My secret weapon is the outbox pattern.'), []);
+    assert.deepEqual(texts('My private walk-away floor is $174,000.'), ['My private walk-away floor is $174,000.']);
+  });
+  test('idioms about work are not the user hiding a fact', () => {
+    for (const line of [
+      "Glassdoor says on-call is kept quiet on weekends; ask if that's still true.",
+      'The launch was under wraps until the keynote, then we got 40k signups in a day. Use it for the impact question.',
+      'We kept the API private until v2.',
+      'Never say "I don\'t know".',
+      'Share the Lantern story early.',
+    ]) assert.deepEqual(texts(line), [], line);
+    assert.equal(texts('I have a side business. Keeping quiet about it.').length, 1);
+    assert.equal(texts('The offer is 150k. It stays under wraps.').length, 1);
+  });
+});
+
+// The notes reader (privateFactsReader.ts): a model names the sentences the notes mark as withheld, in the background.
+describe('the private-notes reader (off by default)', async () => {
+  const reader = await load('generation/privateFactsReader.js');
+  const ON = { NATIVELY_PRIVATE_FACTS_READER: '1' };
+  const NOTES = [
+    '# My interview notes', '',
+    'Lead with the Itinerary Builder rebuild: LCP 4.1 s to 1.8 s.',
+    "Retention bonus of 40k if I stay to June. Hush on that one.",
+    'If they ask what I am looking for: around $140,000 base.',
+    'Ask who reviews RFCs that touch more than one squad.',
+  ].join('\n');
+  const llmOf = (reply, calls = []) => ({ generateQueryRewrite: async (message, opts) => { calls.push({ message, opts }); return typeof reply === 'function' ? reply(calls.length) : reply; } });
+
+  test('off by default, off with the private section switched off, and then it asks nothing', async () => {
+    assert.equal(reader.privateReaderEnabled({}), false);
+    assert.equal(reader.privateReaderEnabled(ON), true);
+    assert.equal(reader.privateReaderEnabled({ ...ON, NATIVELY_PRIVATE_FACTS: '0' }), false);
+    const calls = [];
+    const r = reader.createPrivateFactsReader(llmOf('{"private":["x"]}', calls), { env: {}, log: () => {} });
+    assert.deepEqual(r.sentencesFor([NOTES]), []);
+    await r.settled();
+    assert.equal(calls.length, 0);
+    // The shared reader is unbound in a test process: nothing, and no throw.
+    assert.deepEqual(reader.privateSentencesFor([NOTES]), []);
+  });
+  test('it never waits: nothing on the first call, the sentences once the read is back, and one request per notes text', async () => {
+    const calls = []; const lines = [];
+    const r = reader.createPrivateFactsReader(llmOf('{"private":["Retention bonus of 40k if I stay to June. Hush on that one."]}', calls), { env: ON, log: (l) => lines.push(l) });
+    assert.deepEqual(r.sentencesFor([NOTES]), []);
+    assert.deepEqual(r.sentencesFor([NOTES]), []);
+    await r.settled();
+    assert.deepEqual(r.sentencesFor([NOTES]), ['Retention bonus of 40k if I stay to June. Hush on that one.']);
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].message.includes(NOTES) && calls[0].opts.timeoutMs === reader.PRIVATE_READER_TIMEOUT_MS);
+    assert.match(lines[0], /^\[private-reader\] 1 named \d+ms chars=\d+ key=[0-9a-f]{8}$/);
+    assert.ok(!lines.join(' ').includes('40k'), 'the notes are never logged');
+  });
+  test('an unreadable reply, an error and a hang leave nothing, and a text is tried twice at most', async () => {
+    for (const reply of ['sorry, I cannot', () => { throw new Error('boom'); }, '{"private":"all of it"}']) {
+      const calls = [];
+      const r = reader.createPrivateFactsReader(llmOf(reply, calls), { env: ON, log: () => {} });
+      for (let i = 0; i < 4; i++) { assert.deepEqual(r.sentencesFor([NOTES]), []); await r.settled(); }
+      assert.equal(calls.length, 2);
+    }
+    // "Nothing is private" is an answer: asked once.
+    const calls = [];
+    const r = reader.createPrivateFactsReader(llmOf('{"private":[]}', calls), { env: ON, log: () => {} });
+    for (let i = 0; i < 3; i++) { r.sentencesFor([NOTES]); await r.settled(); }
+    assert.equal(calls.length, 1);
+  });
+  test('a long file and a scrap are not read', async () => {
+    const calls = [];
+    const r = reader.createPrivateFactsReader(llmOf('{"private":[]}', calls), { env: ON, log: () => {} });
+    r.sentencesFor(['x'.repeat(reader.PRIVATE_READER_MAX_CHARS + 1), 'short', '', NOTES]);
+    await r.settled();
+    assert.equal(calls.length, 1);
+  });
+  test('the reply parser takes a list of sentences and nothing else', () => {
+    assert.deepEqual(reader.parsePrivateReader('```json\n{"private":["A fact.", "", 3, "  Another.  "]}\n```'), ['A fact.', 'Another.']);
+    assert.deepEqual(reader.parsePrivateReader('{"private":[]}'), []);
+    for (const bad of ['', 'none', '{"private":"x"}', '{"other":[]}', '{broken']) assert.equal(reader.parsePrivateReader(bad), null, bad);
+    assert.equal(reader.parsePrivateReader(JSON.stringify({ private: Array.from({ length: 30 }, (_, i) => `Sentence number ${i}.`) })).length, reader.PRIVATE_READER_MAX_SENTENCES);
+  });
+
+  const texts = (notes, read) => priv.privateFacts(notes, read).map((f) => f.text);
+  test('a named sentence counts only when the notes have it word for word', () => {
+    assert.deepEqual(texts(NOTES, []), []);
+    assert.deepEqual(texts(NOTES, ['Retention bonus of 40k if I stay to June. Hush on that one.']), ['Retention bonus of 40k if I stay to June. Hush on that one.']);
+    assert.deepEqual(priv.privateFacts(NOTES, ['Retention bonus of 40k if I stay to June.'])[0].values, [40000]);
+    // The marking sentence alone: the fact is the sentence before it.
+    assert.deepEqual(texts(NOTES, ['Hush on that one.']), ['Retention bonus of 40k if I stay to June. Hush on that one.']);
+    // A clause of a sentence, different quotes and spacing.
+    assert.equal(texts('my real number is 130k but they dont get to hear it, would anchor them low', ['my real number is 130k but they dont get to hear it']).length, 1);
+    // A paraphrase, an invention and a scrap match nothing: the reader can never put its own words in the prompt.
+    for (const read of [['The candidate has a 40k retention bonus they are hiding.'], ['Salary is $250,000.'], ['bonus'], ['']]) assert.deepEqual(texts(NOTES, read), [], read[0]);
+  });
+  test('a saved answer next to it stays an answer to say, and the private sentence is no longer a saved answer', () => {
+    const facts = texts(NOTES, ['Hush on that one.']).join(' ');
+    assert.ok(!facts.includes('140,000') && !facts.includes('Lead with'));
+    const rest = priv.withoutPrivateFacts(NOTES, ['Hush on that one.']);
+    assert.ok(!rest.includes('40k') && rest.includes('around $140,000 base'));
+    assert.equal(priv.withoutPrivateFacts(NOTES), NOTES.split('\n').map((l) => l.replace(/^#\s*/, '# ')).join('\n').replace('# My interview notes', '# My interview notes'));
+  });
+  test('the composer: with named sentences the section is on a heard job-mode turn; without them the prompt is as before', () => {
+    const q = 'Is there a bonus you would be walking away from?';
+    const over = { modeNotes: NOTES };
+    const named = ['Retention bonus of 40k if I stay to June. Hush on that one.'];
+    const before = compose('looking-for-work', q, over);
+    assert.ok(!before.user.includes(priv.PRIVATE_FACTS_HEADING));
+    assert.equal(compose('looking-for-work', q, { ...over, privateSentences: [] }).user, before.user);
+    assert.equal(compose('looking-for-work', q, { ...over, privateSentences: ['A sentence that is not in the notes at all.'] }).user, before.user);
+    const withIt = compose('looking-for-work', q, { ...over, privateSentences: named });
+    assert.ok(withIt.user.includes(`${priv.PRIVATE_FACTS_HEADING}\n`) && withIt.user.includes('"Retention bonus of 40k if I stay to June. Hush on that one."'));
+    assert.ok(compose('technical-interview', q, { ...over, privateSentences: named }).user.includes(priv.PRIVATE_FACTS_HEADING));
+    // Another mode, a typed turn, and the private section switched off: untouched.
+    assert.equal(compose('sales', q, { ...over, privateSentences: named }).user, compose('sales', q, over).user);
+    const typed = { ...over, heardQuestion: false, typedByUser: true };
+    assert.ok(!compose('looking-for-work', q, { ...typed, privateSentences: named }).user.includes(priv.PRIVATE_FACTS_HEADING));
+    // The guard reads the same section: an answer that says the figure anyway is replaced.
+    assert.equal(priv.guardPrivateAnswer(withIt.user, 'Yes, about 40k if I stay to June.'), priv.PRIVATE_DECLINE_LINE);
+  });
+  test('a question about the kind of money that is private is a pay question; a design question is not', () => {
+    const facts = priv.privateFacts(NOTES, ['Hush on that one.']);
+    assert.equal(priv.isPayQuestion('Is there a bonus you would be walking away from?', facts), true);
+    assert.equal(priv.isPayQuestion("Is there money at Corvane you'd be walking away from, and how much is it?", facts), true);
+    assert.equal(priv.isPayQuestion('Design a bonus calculation service for 40,000 employees.', []), false);
+    assert.equal(priv.isPayQuestion('How would you size the queue for 40k writes a second?', facts), false);
+    // The topic is shared but the amount is a count of something: left alone.
+    const design = 'Batch the bonus runs: 40k rows per job keeps each transaction short, and the ledger write stays idempotent.';
+    const prompt = compose('looking-for-work', 'How would you design the bonus payout job?', { modeNotes: NOTES, privateSentences: ['Hush on that one.'] }).user;
+    assert.equal(priv.guardPrivateAnswer(prompt, design), design);
+  });
+  test('a typed question about a fact only the reader found is answered to the user', () => {
+    const typedNote = (read) => priv.privateTypedNote({ modeId: 'looking-for-work', typedByUser: true, question: 'how much was my retention bonus again', ownMaterial: NOTES, readSentences: read, alreadyTold: false, env: {} });
+    assert.equal(typedNote([]), '');
+    assert.equal(typedNote(['Hush on that one.']), priv.PRIVATE_TYPED_NOTE);
+  });
+  test('wiring: bound in the engine, read at meeting start and with every answer, carried to the composer', () => {
+    const root = path.resolve(process.cwd(), 'electron');
+    const src = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+    assert.match(src('IntelligenceEngine.ts'), /bindPrivateFactsReader\(llmHelper\)/);
+    assert.match(src('main.ts'), /privateSentencesForMode\(\)/);
+    assert.match(src('services/answerPersonalContext.ts'), /if \(!reader\.privateReaderEnabled\(\)\) return \[\];/);
+    assert.match(src('services/ModesManager.ts'), /templateType !== 'looking-for-work' && mode\.templateType !== 'technical-interview'\)\) return \[\];/);
+    assert.match(src('context-intelligence/orchestration/engine-bridge.ts'), /privateSentences: input\.privateSentences,/);
+    // Never awaited on the way to an answer.
+    assert.ok(!/await[^\n]*privateSentencesFor/.test(src('services/answerPersonalContext.ts') + src('main.ts') + src('context-intelligence/orchestration/engine-bridge.ts')));
+  });
+});

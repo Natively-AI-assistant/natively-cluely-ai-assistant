@@ -230,12 +230,14 @@ export interface OwnAnswerShapeInput {
    * a question form read in code, and like one it yields to what the user's own material already says.
    */
   precheckedTopic?: string | null;
+  /** Sentences the notes reader named as withheld (ComposeInput.privateSentences): not saved answers either. */
+  privateSentences?: readonly string[];
   /** Injectable for tests; defaults to the process environment. */
   env?: Record<string, string | undefined>;
 }
 
 /** Labels of the topics the user's own material already speaks to. */
-export function settledOwnTopics(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords' | 'conversation'>): string[] {
+export function settledOwnTopics(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords' | 'conversation' | 'privateSentences'>): string[] {
   const side = userSideEvidence(input.evidenceBlock);
   const { resume, notes } = side;
   const conversation = String(input.conversation ?? '');
@@ -243,7 +245,7 @@ export function settledOwnTopics(input: Pick<OwnAnswerShapeInput, 'evidenceBlock
   const spoken = `${(conversation.match(SPOKEN_CONVERSATION_LINE_RE) ?? []).join('\n')}\n${side.spoken}`;
   // A fact the user marked as withheld ("my current base is $171,000 and I do not share it") is not a saved answer:
   // counted as one, the settled line told the model to say it "with its numbers" (privateFacts.ts).
-  const own = `${withoutPrivateFacts(`${notes}\n${input.ownWords ?? ''}`)}\n${typed}`;
+  const own = `${withoutPrivateFacts(`${notes}\n${input.ownWords ?? ''}`, input.privateSentences)}\n${typed}`;
   return OWN_ANSWER_TOPICS.filter((t) => t.own.test(own) || t.said.test(spoken) || (t.resume === true && t.own.test(resume))).map((t) => t.label);
 }
 

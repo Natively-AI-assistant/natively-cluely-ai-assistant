@@ -33,7 +33,8 @@ const PRIVATE_MARKER_RE = new RegExp([
   // "that stays private", "this is confidential", "it is not for them"
   '\\b(?:it|this|that|(?:this|that) one)(?:[\'’]s| is| stays| remains| has to stay| must stay) (?:strictly |purely )?(?:private|confidential|secret|off the record|for my eyes only|just for me|with me|between us|not for (?:them|sharing|the (?:recruiter|interviewer)))\\b',
   // "my private walk-away floor is $174,000", "(private)", "Private: …", "not for sharing"
-  '\\bmy (?:private|secret|confidential) \\w+',
+  // A fact of theirs, by name: "my private GitHub", "my private beta" and "my secret weapon" withhold nothing.
+  '\\bmy (?:private|secret|confidential) (?:[\\w-]+ ){0,2}(?:floor|number|figure|amount|minimum|min|salary|base|pay|comp(?:ensation)?|rate|ask|target|offer|limit|bottom line|walk-?away|reason|situation|diagnosis|plan|plans)\\b',
   '(?:^|[(\\[])\\s*(?:private|confidential|secret|do not share|don[\'’]t share|not for sharing|for my eyes only|off the record)\\s*(?:[:\\-–—)\\]]|$)',
   '\\b(?:not for sharing|not to be shared|for my eyes only|off the record)\\b',
   // Unseen wording, 2026-11-30 (a fresh set of six notes: two fully read, two markers read without their fact, two missed).
@@ -43,7 +44,11 @@ const PRIVATE_MARKER_RE = new RegExp([
   `\\b${NEGATION}\\s+(?:want|need)\\s+(?:them|anyone|anybody|people|the (?:recruiter|interviewer|company|hiring manager))\\s+(?:to\\s+)?(?:know|knowing|find out|finding out|hear|hearing)\\b`,
   '\\b(?:they|the (?:recruiter|interviewer|company|hiring manager)) (?:do(?:es)?n[\'’]t|do(?:es)? not) need to know\\b|\\b(?:nobody|no one) (?:else )?(?:needs to|has to|should) know\\b|\\b(?:none of|not) their business\\b',
   // "keeping quiet about it", "under wraps", "for me only", "eyes only", "not to be mentioned", "don't let this slip"
-  '\\b(?:keep|keeping|kept|stay|staying) (?:quiet|silent|mum) (?:about|on)\\b|\\bunder wraps\\b|\\bfor (?:me|my (?:own )?(?:eyes|reference)) only\\b|\\beyes only\\b',
+  // Anchored to what is withheld: "on-call is kept quiet on weekends" and "the launch was under wraps until the
+  // keynote" (flagged on a fresh list of 30 ordinary note lines) are not the user hiding a fact.
+  `\\b(?:keep|keeping|stay|staying) (?:quiet|silent|mum) (?:about|on)\\s+${WITHHELD}\\b`,
+  `\\b(?:keep|keeping)\\s+${WITHHELD}\\s+under wraps\\b|\\b(?:it|this|that|(?:this|that) one)(?:['’]s| is| stays| remains) under wraps\\b`,
+  '\\bfor (?:me|my (?:own )?eyes) only\\b|\\beyes only\\b',
   '\\bnot to be (?:mentioned|disclosed|repeated|raised|discussed|brought up)\\b',
   `\\b${NEGATION}\\s+let\\s+${WITHHELD}\\s+(?:slip|out|come up)\\b`,
   `\\b(?:avoid|avoiding|steer clear of|stay away from)\\s+(?:mentioning|bringing up|raising|sharing|saying|discussing|talking about)?\\s*${WITHHELD}\\b`,
@@ -52,11 +57,19 @@ const PRIVATE_MARKER_RE = new RegExp([
 const POINTS_BACK_RE = /\b(?:it|this|that|these|those|them)\b/i;
 /**
  * The marker sentence carries no fact of its own, so the fact is the sentence before it: it points back ("I never say
- * this number out loud."), or it is only the marker ("For my eyes only.", "Off the record, even if they ask.").
+ * this number out loud."), or it is nearly all marker ("For my eyes only.", "Off the record, even if they ask."). A
+ * short sentence with something of its own left over is not that: it is quoted alone, and the talking point written
+ * before it stays a talking point.
  */
-const BARE_MARKER_MAX_WORDS = 8;
-const marksThePrevious = (sentence: string): boolean => !amounts(sentence).length && sentence.length < 120
-  && (POINTS_BACK_RE.test(sentence) || (sentence.match(/[\p{L}\p{N}'’-]+/gu) ?? []).length <= BARE_MARKER_MAX_WORDS);
+const BARE_MARKER_REST_WORDS = 4;
+function marksThePrevious(sentence: string): boolean {
+  if (amounts(sentence).length || sentence.length >= 120) return false;
+  if (POINTS_BACK_RE.test(sentence)) return true;
+  const marker = PRIVATE_MARKER_RE.exec(sentence);
+  if (!marker) return false;
+  const rest = sentence.slice(0, marker.index) + sentence.slice(marker.index + marker[0].length);
+  return (rest.match(/[\p{L}\p{N}'’-]+/gu) ?? []).length <= BARE_MARKER_REST_WORDS;
+}
 
 const FACT_MAX_CHARS = 240;
 const FACTS_MAX = 4;
@@ -83,17 +96,35 @@ function sentencesOf(line: string): string[] {
   return line.split(/(?<=[.!?])\s+(?=[A-Z"'“(\[])/).map((s) => s.trim()).filter(Boolean);
 }
 
-interface MarkedSentence { line: number; index: number; sentences: string[] }
-function markedSentences(text: string): { lines: string[][]; marked: MarkedSentence[] } {
+interface MarkedSentence { line: number; index: number; sentences: string[]; /** Named by the reader only, not by a marker phrase. */ read: boolean }
+
+const normalised = (s: string) => s.replace(BULLET_RE, '').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim().toLowerCase();
+const READ_MIN_CHARS = 12;
+
+/**
+ * `read` is what the notes reader named as withheld (privateFactsReader.ts, off unless switched on). A sentence of the
+ * material counts only when the reader gave it back word for word (whole, as part of a longer quote, or as a clause
+ * of it): a paraphrase or an invented line matches nothing and is dropped.
+ */
+function markedSentences(text: string, read: readonly string[] = []): { lines: string[][]; marked: MarkedSentence[] } {
   const lines = String(text ?? '').split(/\r?\n/).map((l) => sentencesOf(l.replace(BULLET_RE, '').replace(/[ \t]+/g, ' ').trim()));
+  const named = read.map(normalised).filter((r) => r.length >= READ_MIN_CHARS);
   const marked: MarkedSentence[] = [];
   lines.forEach((sentences, line) => sentences.forEach((s, index) => {
     // A quoted line to say ('If asked, I say: "…"') is an answer, whatever words it contains.
     const own = s.replace(/["“][^"”]*["”]/g, ' ');
-    if (PRIVATE_MARKER_RE.test(own)) marked.push({ line, index, sentences });
+    if (PRIVATE_MARKER_RE.test(own)) { marked.push({ line, index, sentences, read: false }); return; }
+    if (!named.length) return;
+    const n = normalised(s);
+    if (n.length >= READ_MIN_CHARS && named.some((r) => r.includes(n) || (r.length >= 20 && n.includes(r)))) marked.push({ line, index, sentences, read: true });
   }));
   return { lines, marked };
 }
+/** The reader gave back only the sentence that marks ("Hiding this from the recruiter, …"): the fact is the one before it. */
+const takesThePrevious = (m: MarkedSentence): boolean => {
+  const sentence = m.sentences[m.index];
+  return m.read ? !amounts(sentence).length && sentence.length < 120 && POINTS_BACK_RE.test(sentence) : marksThePrevious(sentence);
+};
 
 export interface PrivateFact {
   /** The user's own sentence (with the one it points back at), as they wrote it, capped. */
@@ -103,8 +134,8 @@ export interface PrivateFact {
 }
 
 /** The facts the user's own material marks as withheld, in order, capped. */
-export function privateFacts(ownMaterial: string): PrivateFact[] {
-  const { lines, marked } = markedSentences(ownMaterial);
+export function privateFacts(ownMaterial: string, read: readonly string[] = []): PrivateFact[] {
+  const { lines, marked } = markedSentences(ownMaterial, read);
   const facts: PrivateFact[] = [];
   const seen = new Set<string>();
   for (const m of marked) {
@@ -112,7 +143,7 @@ export function privateFacts(ownMaterial: string): PrivateFact[] {
     const sentence = m.sentences[m.index];
     let text = sentence;
     // "… $174,000 base. I never say this number out loud." / the fact on the line above: the marker names nothing itself.
-    if (marksThePrevious(sentence)) {
+    if (takesThePrevious(m)) {
       const before = m.index > 0 ? m.sentences[m.index - 1] : (lines[m.line - 1] ?? []).at(-1);
       if (before) text = `${before} ${sentence}`;
     }
@@ -132,14 +163,13 @@ export function privateFacts(ownMaterial: string): PrivateFact[] {
  * The same material without the withheld sentences (and the sentence one points back at). A private fact is not a
  * saved answer: it must not count as "the user's notes already answer this" (ownAnswerShape settledOwnTopics).
  */
-export function withoutPrivateFacts(ownMaterial: string): string {
-  const { lines, marked } = markedSentences(ownMaterial);
+export function withoutPrivateFacts(ownMaterial: string, read: readonly string[] = []): string {
+  const { lines, marked } = markedSentences(ownMaterial, read);
   if (!marked.length) return String(ownMaterial ?? '');
   const drop = new Set<string>();
   for (const m of marked) {
     drop.add(`${m.line}:${m.index}`);
-    const sentence = m.sentences[m.index];
-    if (marksThePrevious(sentence)) {
+    if (takesThePrevious(m)) {
       if (m.index > 0) drop.add(`${m.line}:${m.index - 1}`);
       else if (lines[m.line - 1]?.length) drop.add(`${m.line - 1}:${lines[m.line - 1].length - 1}`);
     }
@@ -247,7 +277,20 @@ export function withoutPrivateValue(answer: string, facts: readonly PrivateFact[
  */
 export function isPayQuestion(question: string, facts: readonly PrivateFact[] = []): boolean {
   const q = String(question ?? '');
-  return PAY_QUESTION_RE.test(q) || nearGuessedAmounts(q, facts).length > 0;
+  return PAY_QUESTION_RE.test(q) || MONEY_OF_YOURS_RE.test(q) || sharesMoneyTopic(q, facts) || nearGuessedAmounts(q, facts).length > 0;
+}
+
+/** "Is there money at Corvane you'd be walking away from?" */
+const MONEY_OF_YOURS_RE = /\bmoney\b[^?.]{0,60}\byou(?:['’]d|['’]re|r)?\b|\byou(?:['’]d|['’]re|r)?\b[^?.]{0,60}\bmoney\b/i;
+const MONEY_TOPIC_RE = /\b(?:bonus(?:es)?|payout|retention|equity|rsus?|stock|pension|severance|commission|raise|counter-?offer)\b/gi;
+/**
+ * The question names the kind of money a private amount is ("Is there a bonus you'd be walking away from?" with
+ * "Retention bonus of 40k if I stay to June" kept private): "Yes, about 40k" is then the leak, with no pay word in it.
+ */
+function sharesMoneyTopic(question: string, facts: readonly PrivateFact[]): boolean {
+  const asked = new Set((question.match(MONEY_TOPIC_RE) ?? []).map((w) => w.toLowerCase().replace(/e?s$/, '')));
+  if (!asked.size) return false;
+  return facts.some((f) => f.values.length > 0 && (f.text.match(MONEY_TOPIC_RE) ?? []).some((w) => asked.has(w.toLowerCase().replace(/e?s$/, ''))));
 }
 
 const NUMBER_WORDS: Record<string, number> = {
@@ -314,6 +357,8 @@ export interface PrivateFactsInput {
   heard: boolean;
   /** Everything the user wrote that this turn carries: their files in the evidence, About you, mode notes, skills. */
   ownMaterial: string;
+  /** Sentences the notes reader named as withheld (privateFactsReader.ts); none unless that is switched on. */
+  readSentences?: readonly string[];
   env?: Record<string, string | undefined>;
 }
 
@@ -325,7 +370,7 @@ export interface PrivateFactsInput {
 export function privateFactsSection(input: PrivateFactsInput): string {
   if ((input.env ?? process.env).NATIVELY_PRIVATE_FACTS === '0') return '';
   if (!input.heard || !input.modeId || !JOB_MODES.has(input.modeId)) return '';
-  return privateFactsText(privateFacts(input.ownMaterial));
+  return privateFactsText(privateFacts(input.ownMaterial, input.readSentences));
 }
 
 const ABOUT_ME_RE = /\b(?:i|me|my|mine|myself|i['’]m|i['’]d|i['’]ve|i['’]ll)\b/i;
@@ -347,6 +392,8 @@ export interface PrivateTypedInput {
   typedByUser: boolean;
   question: string;
   ownMaterial: string;
+  /** Sentences the notes reader named as withheld (privateFactsReader.ts); none unless that is switched on. */
+  readSentences?: readonly string[];
   /** The turn already carries the typed commitment notice, which says the same thing. */
   alreadyTold: boolean;
   env?: Record<string, string | undefined>;
@@ -365,7 +412,7 @@ export function privateTypedNote(input: PrivateTypedInput): string {
   if (!input.typedByUser || input.alreadyTold || !input.modeId || !JOB_MODES.has(input.modeId)) return '';
   const question = String(input.question ?? '');
   if (!ABOUT_ME_RE.test(question) || ASKS_FOR_A_LINE_RE.test(question)) return '';
-  return privateFacts(input.ownMaterial).length ? PRIVATE_TYPED_NOTE : '';
+  return privateFacts(input.ownMaterial, input.readSentences).length ? PRIVATE_TYPED_NOTE : '';
 }
 
 const QUESTION_LINE_RE = /^# Question\n([^\n]+)/m;

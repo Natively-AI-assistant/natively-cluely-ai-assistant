@@ -1097,6 +1097,8 @@ export class IntelligenceEngine extends EventEmitter {
         super();
         this.llmHelper = llmHelper;
         this.session = session;
+        // The private-notes reader (off unless NATIVELY_PRIVATE_FACTS_READER=1) asks through this helper, in the background.
+        try { (require('./context-intelligence/generation/privateFactsReader') as typeof import('./context-intelligence/generation/privateFactsReader')).bindPrivateFactsReader(llmHelper); } catch { /* the phrase list alone */ }
         // The design on the table, for callers that hold no session (AnswerPlanner
         // is pure and called from many places). One reader, registered here, so
         // every planner call routes a design follow-up the same way.
