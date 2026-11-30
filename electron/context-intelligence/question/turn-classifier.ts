@@ -121,15 +121,19 @@ export interface Classification {
 // arrive like this on every turn. Only unambiguous fillers are removed ("like",
 // "so", "right" are real words too); an immediately repeated word ("the the",
 // "5 5") collapses to one.
-// "do you know GraphQL?" keeps its verb (see question-resolver FILLER); every other "you know" is cleaned as before.
-const FILLER_RE = /\b(?:um+|uh+|uhm|erm+|hmm+|hm+|arh+|ah+|er+|basically|(?:(?<!\b(?:do|did|does)\s)you know|you know(?!\s+(?:[\w.+#-]+\s+){0,2}[\w.+#-]+\s*(?:[?.!]|$)))|i mean)\b[,]?\s*/g;
+const FILLER_RE = /\b(?:um+|uh+|uhm|erm+|hmm+|hm+|arh+|ah+|er+|basically|you know|i mean)\b[,]?\s*/g;
+// "do you know GraphQL?" keeps its verb in Looking for work and Technical Interview (see question-resolver FILLER),
+// where it is a question about the user's own record. Every other mode routes as before: there "Do you know the SLA
+// terms?" or "Do you know HubSpot?" is a lookup in the user's files (review 2026-11-30).
+const KNOW_VERB_FILLER_RE = /\b(?:um+|uh+|uhm|erm+|hmm+|hm+|arh+|ah+|er+|basically|(?:(?<!\b(?:do|did|does)\s)you know|you know(?!\s+(?:[\w.+#-]+\s+){0,2}[\w.+#-]+\s*(?:[?.!]|$))|you know(?=\s+(?:the|a|an|it|that|this|these|those|what|who|whom|whose|how|why|when|where|which|if|whether|about|any|anyone|anybody|anything|much|many|my|your|our|their|his|her|its|me|him|them|us|you|i|we|they|he|she)\b))|i mean)\b[,]?\s*/g;
 const STUTTER_RE = /\b(\w+)(?:\s+\1\b)+/g;
 // "right", "okay", "so", "like", "you know" are real words, so they are only
 // fillers when WEDGED between a function word and what it governs: "what is
 // right the annual discount pct", "for okay so proposal, what is the acv"
 // (2026-09-08, measured: the first went FAST and the sales persona invented a
 // 20 percent discount over a file that says 12).
-const MID_FILLER_RE = /\b(is|are|was|were|what|which|how|does|did|do|for|about|of|in|on|to|the)\s+(?:(?:right|okay|ok|so|like|(?:(?<!\b(?:do|did|does)\s)you know|you know(?!\s+(?:[\w.+#-]+\s+){0,2}[\w.+#-]+\s*(?:[?.!]|$)))|i mean)[,\s]+)+(?=[a-z0-9$])/gi;
+const MID_FILLER_RE = /\b(is|are|was|were|what|which|how|does|did|do|for|about|of|in|on|to|the)\s+(?:(?:right|okay|ok|so|like|you know|i mean)[,\s]+)+(?=[a-z0-9$])/gi;
+const KNOW_VERB_MID_FILLER_RE = /\b(is|are|was|were|what|which|how|does|did|do|for|about|of|in|on|to|the)\s+(?:(?:right|okay|ok|so|like|(?:(?<!\b(?:do|did|does)\s)you know|you know(?!\s+(?:[\w.+#-]+\s+){0,2}[\w.+#-]+\s*(?:[?.!]|$))|you know(?=\s+(?:the|a|an|it|that|this|these|those|what|who|whom|whose|how|why|when|where|which|if|whether|about|any|anyone|anybody|anything|much|many|my|your|our|their|his|her|its|me|him|them|us|you|i|we|they|he|she)\b))|i mean)[,\s]+)+(?=[a-z0-9$])/gi;
 // Transcriber spellings of things people SAY as letters or symbols
 // (2026-09-08, measured): "queue two 2026" for Q2 2026, "p ninety five" for
 // p95, "n d c g" for nDCG. The files hold the written form; the model was told
@@ -262,15 +266,18 @@ export const canonicalizeSttSpellings = (s: string): string => {
   });
   return out;
 };
-export const normalizeSttQuestion = (s: string): string =>
-  canonicalizeSttSpellings(s).toLowerCase().replace(FILLER_RE, ' ').replace(MID_FILLER_RE, '$1 ').replace(STUTTER_RE, '$1').replace(/\s+([,.?!])/g, '$1').replace(/\s+/g, ' ').trim();
+export const normalizeSttQuestion = (s: string, keepKnowVerb = false): string =>
+  canonicalizeSttSpellings(s).toLowerCase().replace(keepKnowVerb ? KNOW_VERB_FILLER_RE : FILLER_RE, ' ').replace(keepKnowVerb ? KNOW_VERB_MID_FILLER_RE : MID_FILLER_RE, '$1 ').replace(STUTTER_RE, '$1').replace(/\s+([,.?!])/g, '$1').replace(/\s+/g, ' ').trim();
 /** Case-preserving variant for the question the model and the retriever see:
  *  "What is arh the discount pct?" reached the model verbatim and it answered
  *  about an "ARH percentage"; "what is arh so due for" became an "ARIS chart".
- *  Fillers are noise from the transcriber, never content. */
+ *  Fillers are noise from the transcriber, never content. "Do you know GraphQL?" keeps its verb in every mode: the
+ *  text is right everywhere, and only the two interview modes route on it (classifyTurn). */
 export const stripSttFillers = (s: string): string =>
-  canonicalizeSttSpellings(s).replace(new RegExp(FILLER_RE.source, 'gi'), ' ').replace(new RegExp(MID_FILLER_RE.source, 'gi'), '$1 ').replace(new RegExp(STUTTER_RE.source, 'gi'), '$1').replace(/\s+([,.?!])/g, '$1').replace(/\s+/g, ' ').trim();
+  canonicalizeSttSpellings(s).replace(new RegExp(KNOW_VERB_FILLER_RE.source, 'gi'), ' ').replace(new RegExp(KNOW_VERB_MID_FILLER_RE.source, 'gi'), '$1 ').replace(new RegExp(STUTTER_RE.source, 'gi'), '$1').replace(/\s+([,.?!])/g, '$1').replace(/\s+/g, ' ').trim();
 const norm = (s: string) => normalizeSttQuestion(s);
+/** The modes where "do you know X?" is asked about the user's own record, and keeps its verb. */
+const KNOW_VERB_MODES: ReadonlySet<string> = new Set(['looking-for-work', 'technical-interview']);
 
 // ── signals ─────────────────────────────────────────────────────────────────
 // Second person addressed to the candidate ("your project"), or explicit
@@ -1906,7 +1913,7 @@ export function mentionsAttachedFile(question: string, fileNames: readonly strin
 }
 
 export function classifyTurn(input: ClassificationInput): Classification {
-  const q = norm(input.resolvedQuestion);
+  const q = normalizeSttQuestion(input.resolvedQuestion, KNOW_VERB_MODES.has(input.policy.id));
   const { types, claims, clauses, exhaustive, inferred: inferredClaims } = detectTypes(q, input);
 
   // Required sources = union of what the detected claims need, INTERSECTED with

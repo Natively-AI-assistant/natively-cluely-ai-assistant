@@ -32,3 +32,32 @@ describe('"you know" as a filler still goes', () => {
     assert.doesNotMatch(cleanUtterance('Five runs is not many. How do you know the gains are not just noise?'), /you know/i);
   });
 });
+
+describe('only the two interview modes route on it (review 2026-11-30)', async () => {
+  const { decide } = await import('../../../dist-electron/electron/context-intelligence/orchestration/orchestrator.js');
+  const route = (q, modeId) => {
+    const d = decide({ requestId: 'r', requestSequence: 1, surface: 'what-to-answer', modeId, scope: { userId: 'u1', sessionId: 's' }, sessionId: 's', transcriptQuestion: q });
+    return { text: d.resolvedQuestion, types: d.questionTypes.join('+'), sources: d.retrievalPlan.sourceTypes.join('+') };
+  };
+  test('a named thing keeps its verb in every mode, and is a question about the user\'s record only in the two interview modes', () => {
+    for (const mode of ['sales', 'general', 'call-center', 'team-meet', 'lecture']) {
+      const r = route('Do you know MongoDB?', mode);
+      assert.equal(r.text, 'Do you know MongoDB?', mode);
+      assert.ok(!r.types.includes('PERSONAL_EXPERIENCE'), `${mode}: ${r.types}`);
+    }
+    for (const mode of ['looking-for-work', 'technical-interview']) {
+      const r = route('Do you know MongoDB?', mode);
+      assert.equal(r.text, 'Do you know MongoDB?', mode);
+      assert.match(r.types, /PERSONAL_EXPERIENCE/, mode);
+      assert.match(r.sources, /RESUME/, mode);
+    }
+  });
+  test('a pronoun, article or question word after "you know" is cleaned as before, in every mode', () => {
+    for (const mode of ['sales', 'general', 'technical-interview']) {
+      for (const q of ['Do you know the SLA terms?', 'How do you know it works?', 'Do you know what I mean?', 'And do you know the price?']) {
+        assert.ok(!route(q, mode).types.includes('PERSONAL_EXPERIENCE'), `${mode}: ${q}`);
+        assert.doesNotMatch(route(q, mode).text, /you know/, `${mode}: ${q}`);
+      }
+    }
+  });
+});
