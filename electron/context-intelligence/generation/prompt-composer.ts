@@ -44,6 +44,8 @@ export interface ComposeInput {
   /** The question was TYPED by the user into a chat box (the 'manual-chat' surface). Not set on Assist, Code hint,
    *  Brainstorm, Recap or follow-ups, whose question comes from the transcript: those are neither heard nor typed. */
   typedByUser?: boolean;
+  /** The topic a pre-check of the heard question returned (ownAnswerPrecheck.ts, off by default); null or absent = undecided. */
+  ownPrecheckedTopic?: string | null;
   /** The answer is READ, not said: the launcher's chat (2026-09-29). Drops the
    *  spoken-delivery rules that contradict the chat layout. Every live surface
    *  (what-to-answer, the overlay's typed box) leaves it unset. */
@@ -1844,6 +1846,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
   const ownShapeInput = {
     question: d.resolvedQuestion, modeId: policy.id, heard: Boolean(input.heardQuestion), evidenceBlock: packed.evidenceBlock,
     ownWords: [input.userBio, input.modeNotes, input.standingSkills].filter(Boolean).join('\n'), conversation: input.conversationSummary,
+    precheckedTopic: input.ownPrecheckedTopic,
   };
   const ownSection = ownAnswerShapeSection(ownShapeInput);
   const ownDecided = ownAnswerDecidedForTurn(ownShapeInput);

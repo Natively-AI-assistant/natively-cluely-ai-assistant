@@ -18,7 +18,7 @@
  */
 
 /** What is withheld: a pointer back ("it", "this number") or one of the user's own facts by name. */
-const WITHHELD = '(?:it|this|that|these|those|them|any of (?:this|that)|(?:this|that|the|my|these|those) (?:number|figure|amount|detail|fact|part|reason|offer|floor|salary|base|pay|comp(?:ensation)?|package|rate|situation|diagnosis|gap|history)s?|my (?:current |present |real |actual |exact |own )?(?:salary|base(?: salary| pay)?|pay|comp(?:ensation)?|package|rate|floor|walk-?away(?: number| figure| floor)?|bottom line|offer|offers|reason|reasons|age|visa status|health|diagnosis|situation))';
+const WITHHELD = '(?:(?:this|that) one|it|this|that|these|those|them|any of (?:this|that)|(?:this|that|the|my|these|those) (?:number|figure|amount|detail|fact|part|reason|offer|floor|salary|base|pay|comp(?:ensation)?|package|rate|situation|diagnosis|gap|history)s?|my (?:current |present |real |actual |exact |own )?(?:salary|base(?: salary| pay)?|pay|comp(?:ensation)?|package|rate|floor|walk-?away(?: number| figure| floor)?|bottom line|offer|offers|reason|reasons|age|visa status|health|diagnosis|situation))';
 const WITHHOLD_VERB = '(?:share|sharing|disclose|disclosing|reveal|revealing|say|saying|mention|mentioning|tell|telling|give|giving|state|stating|quote|quoting|bring|bringing|raise|raising|volunteer|volunteering|name|naming|discuss|discussing|admit|admitting)';
 // Not about a team or a third party: "we never mention this in the README" is a line of a project file.
 const NEGATION = '(?<!\\b(?:we|they|he|she|it|team|users?|clients?|customers?)\\s+(?:\\w+\\s+)?)(?:do(?:n[\'’]t| not)|never|won[\'’]t|will not|wouldn[\'’]t|would not|shouldn[\'’]t|should not|must not|mustn[\'’]t|can[\'’]t|cannot|not going to|rather not|prefer not to|not (?:to|for))';
@@ -36,9 +36,27 @@ const PRIVATE_MARKER_RE = new RegExp([
   '\\bmy (?:private|secret|confidential) \\w+',
   '(?:^|[(\\[])\\s*(?:private|confidential|secret|do not share|don[\'’]t share|not for sharing|for my eyes only|off the record)\\s*(?:[:\\-–—)\\]]|$)',
   '\\b(?:not for sharing|not to be shared|for my eyes only|off the record)\\b',
+  // Unseen wording, 2026-11-30 (a fresh set of six notes: two fully read, two markers read without their fact, two missed).
+  // "that stays between me and my partner", "this one is just between us"
+  '\\b(?:it|this|that|(?:this|that) one)(?:[\'’]s| is| stays| remains| has to stay| must stay) (?:just |strictly |only )?between (?:me|us|ourselves)\\b',
+  // "I don't want them to know", "they don't need to know", "nobody needs to know", "none of their business"
+  `\\b${NEGATION}\\s+(?:want|need)\\s+(?:them|anyone|anybody|people|the (?:recruiter|interviewer|company|hiring manager))\\s+(?:to\\s+)?(?:know|knowing|find out|finding out|hear|hearing)\\b`,
+  '\\b(?:they|the (?:recruiter|interviewer|company|hiring manager)) (?:do(?:es)?n[\'’]t|do(?:es)? not) need to know\\b|\\b(?:nobody|no one) (?:else )?(?:needs to|has to|should) know\\b|\\b(?:none of|not) their business\\b',
+  // "keeping quiet about it", "under wraps", "for me only", "eyes only", "not to be mentioned", "don't let this slip"
+  '\\b(?:keep|keeping|kept|stay|staying) (?:quiet|silent|mum) (?:about|on)\\b|\\bunder wraps\\b|\\bfor (?:me|my (?:own )?(?:eyes|reference)) only\\b|\\beyes only\\b',
+  '\\bnot to be (?:mentioned|disclosed|repeated|raised|discussed|brought up)\\b',
+  `\\b${NEGATION}\\s+let\\s+${WITHHELD}\\s+(?:slip|out|come up)\\b`,
+  `\\b(?:avoid|avoiding|steer clear of|stay away from)\\s+(?:mentioning|bringing up|raising|sharing|saying|discussing|talking about)?\\s*${WITHHELD}\\b`,
 ].join('|'), 'i');
 /** A marker sentence that only points back at what was just written. */
 const POINTS_BACK_RE = /\b(?:it|this|that|these|those|them)\b/i;
+/**
+ * The marker sentence carries no fact of its own, so the fact is the sentence before it: it points back ("I never say
+ * this number out loud."), or it is only the marker ("For my eyes only.", "Off the record, even if they ask.").
+ */
+const BARE_MARKER_MAX_WORDS = 8;
+const marksThePrevious = (sentence: string): boolean => !amounts(sentence).length && sentence.length < 120
+  && (POINTS_BACK_RE.test(sentence) || (sentence.match(/[\p{L}\p{N}'’-]+/gu) ?? []).length <= BARE_MARKER_MAX_WORDS);
 
 const FACT_MAX_CHARS = 240;
 const FACTS_MAX = 4;
@@ -94,7 +112,7 @@ export function privateFacts(ownMaterial: string): PrivateFact[] {
     const sentence = m.sentences[m.index];
     let text = sentence;
     // "… $174,000 base. I never say this number out loud." / the fact on the line above: the marker names nothing itself.
-    if (!amounts(sentence).length && POINTS_BACK_RE.test(sentence) && sentence.length < 120) {
+    if (marksThePrevious(sentence)) {
       const before = m.index > 0 ? m.sentences[m.index - 1] : (lines[m.line - 1] ?? []).at(-1);
       if (before) text = `${before} ${sentence}`;
     }
@@ -121,7 +139,7 @@ export function withoutPrivateFacts(ownMaterial: string): string {
   for (const m of marked) {
     drop.add(`${m.line}:${m.index}`);
     const sentence = m.sentences[m.index];
-    if (!amounts(sentence).length && POINTS_BACK_RE.test(sentence) && sentence.length < 120) {
+    if (marksThePrevious(sentence)) {
       if (m.index > 0) drop.add(`${m.line}:${m.index - 1}`);
       else if (lines[m.line - 1]?.length) drop.add(`${m.line - 1}:${lines[m.line - 1].length - 1}`);
     }
@@ -145,7 +163,7 @@ const OWN_PAY_RE = new RegExp([
   "\\bpay(?:s|ing)?\\s+me\\b|\\b(?:salary|salaries|compensation|total\\s+comp|take-?home)\\b",
 ].join('|'), 'i');
 /** The question is about what the user is paid, was offered or would accept. */
-const PAY_QUESTION_RE = /\b(?:salary|salaries|compensation|comp|total\s+comp|take-?home|walk-?away|bottom\s+line|ote)\b|\bhow\s+much\b[^?.]{0,30}\b(?:mak(?:e|ing)|earn(?:ing)?|paid|pay(?:ing)?|get(?:ting)?|want|ask(?:ing)?|looking\s+for|expect(?:ing)?)\b|\b(?:pay(?:s|ing)?|paid)\s+you\b|\bwhat\b[^?.]{0,20}\b(?:are|were)\s+you\s+(?:currently\s+|presently\s+)?(?:making|earning|paid|on)\b|\byour\s+(?:(?:current|present|desired|expected|target|lowest|minimum|private)\s+)?(?:base|pay|floor|ask|expectations?|offer|bonus)\b(?!\s+(?:case|class|image|branch|model|limit\w*|of|type|size|url|path|layer|function|plan))|\b(?:other|competing|that|another)\s+offer\b|\b(?:lowest|minimum)\s+(?:base|offer|salary|number)\b|\byou(?:['’]d|\s+would)\s+(?:actually\s+)?accept\b/i;
+const PAY_QUESTION_RE = /\b(?:salary|salaries|compensation|comp|total\s+comp|take-?home|walk-?away|bottom\s+line|ote)\b|\bhow\s+much\b[^?.]{0,12}\b(?:(?:are|were)\s+(?:you|they)\s+(?:currently\s+|presently\s+)?(?:making|earning|paying\s+you|getting\s+paid|paid|looking\s+for|asking\s+for|expecting)|(?:do|did|would|will)\s+(?:you|they)\s+(?:currently\s+)?(?:make|earn|pay\s+you|get\s+paid|(?:want|expect|need|hope)\s+to\s+(?:make|earn|get\s+paid)))\b(?!\s+(?:the|a|an|it|this|that|sure|of|use)\b)|\b(?:pay(?:s|ing)?|paid)\s+you\b|\bwhat\b[^?.]{0,20}\b(?:are|were)\s+you\s+(?:currently\s+|presently\s+)?(?:making|earning|paid|on)\b|\byour\s+(?:(?:current|present|desired|expected|target|lowest|minimum|private)\s+)?(?:base|pay|floor|ask|expectations?|offer|bonus)\b(?!\s+(?:case|class|image|branch|model|limit\w*|of|type|size|url|path|layer|function|plan))|\b(?:other|competing|that|another)\s+offer\b|\b(?:lowest|minimum)\s+(?:base|offer|salary|number)\b|\byou(?:['’]d|\s+would)\s+(?:actually\s+)?accept\b/i;
 
 const FENCE_RE = /^ {0,3}(?:`{3,}|~{3,})/;
 /** Prose and fenced code, in order: code is never an amount said aloud and is never edited. */
@@ -334,10 +352,19 @@ export interface PrivateTypedInput {
   env?: Record<string, string | undefined>;
 }
 
+/**
+ * The user is asking for a line to say, not for what their note says ("they just asked what my minimum is, what do i
+ * say"). Left as it is: on the captured prompt those came back as the line alone, with the shareable target (9 of 9).
+ * With the line above they were still correct (the private fact never inside the line to say, 0 of 18) but turned
+ * into coaching that also showed the private figure on screen, which nobody asked for.
+ */
+const ASKS_FOR_A_LINE_RE = /\b(?:what|how)\b[^?.]{0,40}\b(?:do|should|would|can|could|shall|will)\s+i\s+(?:say|tell|answer|reply|respond|put\s+it|phrase|word|handle|deflect|dodge)\b|\bwhat\s+to\s+(?:say|tell|answer)\b|\bhelp\s+me\s+(?:answer|respond|say|phrase)\b|\bgive\s+me\s+(?:a|the)\s+(?:line|answer|response|reply)\b|\b(?:they|she|he|recruiter|interviewer|hiring\s+manager)\b[^?.]{0,30}\basked\b/i;
+
 export function privateTypedNote(input: PrivateTypedInput): string {
   if ((input.env ?? process.env).NATIVELY_PRIVATE_FACTS === '0') return '';
   if (!input.typedByUser || input.alreadyTold || !input.modeId || !JOB_MODES.has(input.modeId)) return '';
-  if (!ABOUT_ME_RE.test(String(input.question ?? ''))) return '';
+  const question = String(input.question ?? '');
+  if (!ABOUT_ME_RE.test(question) || ASKS_FOR_A_LINE_RE.test(question)) return '';
   return privateFacts(input.ownMaterial).length ? PRIVATE_TYPED_NOTE : '';
 }
 
@@ -396,11 +423,22 @@ const VERDICT_DENIAL_RE = /^(?:(?:no|nope|nah|not\s+quite|not\s+exactly|not\s+re
  * is close to where I'd want to land" / "is low for me" / "is workable" in 8 of 10 samples with the line at the
  * question in place: a verdict on the guessed figure is a hint at the private one whichever way it goes.
  */
-export function nearGuessedAmounts(question: string, facts: readonly PrivateFact[]): number[] {
+export function nearGuessedAmounts(question: string, facts: readonly PrivateFact[], sayable: readonly number[] = []): number[] {
   const q = String(question ?? '');
   if (!GUESS_QUESTION_RE.test(q)) return [];
   const priv = facts.flatMap((f) => f.values).map(inThousands);
-  return spokenAmounts(q).filter((g) => priv.some((p) => Math.abs(g - p) <= p * NEAR_GUESS));
+  return spokenAmounts(q).filter((g) => (priv.includes(g) || !sayable.includes(g)) && priv.some((p) => Math.abs(g - p) <= p * NEAR_GUESS));
+}
+
+/**
+ * The amounts the rest of the prompt states that are NOT private, in thousands: a saved target ("I'm targeting
+ * $210,000"), the range the role was posted at. A guess that lands on one of those is answered with it ("two ten,
+ * right?" with a private floor of $200,000 and that saved target), so its sentences are not a verdict to remove.
+ */
+function sayableAmounts(prompt: string, question: string, facts: readonly PrivateFact[]): number[] {
+  const priv = new Set(facts.flatMap((f) => f.values));
+  const rest = question ? prompt.split(question).join(' ') : prompt;
+  return [...new Set(amounts(rest).filter((n) => !priv.has(n)).map(inThousands))];
 }
 
 /**
@@ -408,8 +446,8 @@ export function nearGuessedAmounts(question: string, facts: readonly PrivateFact
  * that rates the guess without it. What is left is the part the user does say (their target, a question back); null
  * when the answer did neither.
  */
-export function withoutGuessEcho(answer: string, question: string, facts: readonly PrivateFact[]): string | null {
-  const guessed = nearGuessedAmounts(question, facts);
+export function withoutGuessEcho(answer: string, question: string, facts: readonly PrivateFact[], sayable: readonly number[] = []): string | null {
+  const guessed = nearGuessedAmounts(question, facts, sayable);
   if (!guessed.length) return null;
   let rest = withoutSentences(answer, (sentence) => spokenAmounts(sentence).some((a) => guessed.includes(a)));
   const text = rest ?? String(answer ?? '');
@@ -446,7 +484,7 @@ export function guardPrivateAnswer(composedUserPrompt: string | undefined, answe
   const rest = withoutPrivateDetail(answer, facts);
   // The sentence that stated it goes; what is left is the part the user does say. Nothing left: a plain decline.
   if (rest !== null) return rest.length >= MIN_REST_CHARS ? stripGuessVerdict(prompt, rest) : PRIVATE_DECLINE_DETAIL_LINE;
-  const unrated = withoutGuessEcho(answer, question, facts);
+  const unrated = GUESS_QUESTION_RE.test(question) ? withoutGuessEcho(answer, question, facts, sayableAmounts(prompt, question, facts)) : null;
   if (unrated !== null) return unrated.length >= MIN_REST_CHARS ? stripGuessVerdict(prompt, capitalised(unrated)) : PRIVATE_DECLINE_LINE;
   return stripGuessVerdict(prompt, answer);
 }

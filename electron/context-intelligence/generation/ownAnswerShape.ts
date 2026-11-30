@@ -225,6 +225,11 @@ export interface OwnAnswerShapeInput {
   ownWords?: string;
   /** The conversation block; only the user's own lines in it are read (typed loosely, spoken strictly). */
   conversation?: string;
+  /**
+   * The topic id a pre-check of the question returned (ownAnswerPrecheck.ts, off by default), or nothing. Counts like
+   * a question form read in code, and like one it yields to what the user's own material already says.
+   */
+  precheckedTopic?: string | null;
   /** Injectable for tests; defaults to the process environment. */
   env?: Record<string, string | undefined>;
 }
@@ -257,10 +262,47 @@ export function saidOwnLines(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 
   return out.slice(-SAID_LINES_MAX);
 }
 
+/** The topics decided for this turn: read from the question's words in code, else the pre-check's, never a settled one. */
+function decidedTopics(input: OwnAnswerShapeInput, settled: readonly string[]): string[] {
+  const read = decidedOwnTopics(input.question, settled);
+  if (read.length || !input.precheckedTopic) return read;
+  // Only with a résumé and a job description and nothing the user wrote themselves. The settled topics are found by
+  // vocabulary, and a saved answer worded another way ("Remote from Somerville, happy to come to Minneapolis once a
+  // quarter" for office days) is not among them: decided anyway, that answer came back with a label or split into
+  // options in 3 of 6 replays. Their own notes, About you and mode notes leave the turn to the model, as it is
+  // without the pre-check.
+  if (hasOwnMaterial(input)) return [];
+  const topic = OWN_ANSWER_TOPICS.find((t) => t.id === input.precheckedTopic);
+  return topic && !settled.includes(topic.label) ? [topic.label] : [];
+}
+
+/**
+ * The user WROTE something of their own that this turn carries: notes on file, About you, mode notes, always-on skills.
+ * What they said aloud is not counted here: a meeting always has their speech in it, and the topics they stated aloud
+ * are already settled by the strict first-person patterns (`said`).
+ */
+function hasOwnMaterial(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords'>): boolean {
+  return Boolean(String(input.ownWords ?? '').trim() || userSideEvidence(input.evidenceBlock).notes.trim());
+}
+
 /** The decided topics of this turn, or [] when the section does not ride or the question is left to the model. */
 export function ownAnswerDecidedForTurn(input: OwnAnswerShapeInput): string[] {
   if (!ownAnswerShapeSection(input)) return [];
-  return decidedOwnTopics(input.question, settledOwnTopics(input));
+  return decidedTopics(input, settledOwnTopics(input));
+}
+
+/**
+ * Whether a pre-check of this question is worth a request: the section can ride (a heard job-mode question addressed
+ * to the candidate) and the question's own words did not already decide it. What the user's material settles is not
+ * known yet at this point (the evidence is still being gathered); it is applied when the label comes back.
+ */
+export function wantsOwnAnswerPrecheck(input: Pick<OwnAnswerShapeInput, 'question' | 'modeId' | 'heard' | 'env' | 'ownWords'>): boolean {
+  if ((input.env ?? process.env).NATIVELY_OWN_ANSWER_SHAPE === '0') return false;
+  if (!input.heard || !input.modeId || !JOB_MODES.has(input.modeId)) return false;
+  // Known before the evidence is: with anything of the user's own on the turn the label would not be used, so do not ask.
+  if (hasOwnMaterial({ evidenceBlock: '', ownWords: input.ownWords })) return false;
+  const q = String(input.question ?? '');
+  return ADDRESSED_TO_CANDIDATE_RE.test(q) && decidedOwnTopics(q).length === 0;
 }
 
 /** The section for this turn, or '' when the prompt is to be left exactly as it was. */
@@ -271,7 +313,7 @@ export function ownAnswerShapeSection(input: OwnAnswerShapeInput): string {
   const settled = settledOwnTopics(input);
   // Everything is on record: there is nothing left for the section to protect, and the saved answers need no competition.
   if (settled.length === OWN_ANSWER_TOPICS.length) return '';
-  return OWN_ANSWER_SHAPE + ownAnswerDecidedLine(decidedOwnTopics(input.question, settled)) + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidOwnLines(input));
+  return OWN_ANSWER_SHAPE + ownAnswerDecidedLine(decidedTopics(input, settled)) + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidOwnLines(input));
 }
 
 /** A line-leading bold label with its line after it, on the same line or the next (the model writes both). */

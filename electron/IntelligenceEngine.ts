@@ -4663,6 +4663,8 @@ export class IntelligenceEngine extends EventEmitter {
                         questionSpeaker: questionSpokenByUser && !question?.trim() ? 'user' : 'other',
                         // Low-confidence query rewrite: the user's fast model, 1.5 s hard cap.
                         queryRewriter: require('./context-intelligence/retrieval/rewriter-binding').bindQueryRewriter(this.llmHelper),
+                        // Off by default (NATIVELY_OWN_ANSWER_PRECHECK=1): one label on the heard question, see ownAnswerPrecheck.ts.
+                        ownAnswerPrecheck: (require('./context-intelligence/generation/ownAnswerPrecheck') as typeof import('./context-intelligence/generation/ownAnswerPrecheck')).bindOwnAnswerPrecheck(this.llmHelper),
                         screenText: _screenDescription,
                         // The chat-history rollback must reach THIS surface too.
                         // ipcHandlers was the only call site passing it, so the

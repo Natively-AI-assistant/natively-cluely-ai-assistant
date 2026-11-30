@@ -336,9 +336,9 @@ describe('a private amount and an ordinary technical answer', () => {
     assert.equal(priv.guardPrivateAnswer(prompt(p171, 'Tell me about your current role.'), 'I make $171,000 there today.'), priv.PRIVATE_DECLINE_LINE);
   });
   test('a pay question is one about their pay, not any "how much" or "your base case"', () => {
-    for (const q of ["What's your current comp?", 'what are they paying you', "what's the other offer coming in at", 'What are you making at Tidewell right now, base?', 'is that about your floor?', "what's the lowest base you'd accept"])
+    for (const q of ["What's your current comp?", 'what are they paying you', 'How much are you making today?', 'how much do you make there', 'How much are you looking for?', 'how much would you want to make here', "what's the other offer coming in at", 'What are you making at Tidewell right now, base?', 'is that about your floor?', "what's the lowest base you'd accept"])
       assert.equal(priv.isPayQuestion(q), true, q);
-    for (const q of ['How much memory would you need for 100,000 entries?', 'What is your base case here?', 'How would you rate-limit this?', 'What would you make the default capacity?', 'Walk me through your floor function.', 'Tell me about your current role.'])
+    for (const q of ['How much memory would you need for 100,000 entries?', 'How much headroom would you want at 200,000?', 'How much would you make the buffer?', 'How much do you expect to get out of the cache?', 'What is your base case here?', 'How would you rate-limit this?', 'What would you make the default capacity?', 'Walk me through your floor function.', 'Tell me about your current role.'])
       assert.equal(priv.isPayQuestion(q), false, q);
   });
 });
@@ -372,6 +372,20 @@ describe('a guessed figure next to a private one', () => {
     const clean = `I'm not going to work from a number like that. ${target}`;
     assert.equal(priv.guardPrivateAnswer(prompt, clean), clean);
   });
+  test('a design question with "how much … want" in it is not a pay question', () => {
+    const p200 = priv.privateFactsText(priv.privateFacts('My walk-away number is 200k and I do not share it.'));
+    const a = "At 200,000 I'd want 30% headroom.";
+    assert.equal(priv.guardPrivateAnswer(`# Question\nHow much headroom would you want at 200,000?\n\n${p200}`, a), a);
+  });
+  test('a guess that lands on an amount the notes do say is answered with it', () => {
+    const notes = "If they ask what I'm looking for: I'm targeting $210,000 base.\nMy floor is $200,000, below that I walk. That one's private, it stays with me.";
+    const f = priv.privateFacts(notes);
+    const saved = "I'm targeting $210,000 base, and I'm flexible on how the rest is put together.";
+    const p = (question) => `# Evidence\n${notes}\n\n# Question\n${question}\n\n${priv.privateFactsText(f)}`;
+    assert.equal(priv.guardPrivateAnswer(p("So you're looking for about two ten, right?"), saved), saved);
+    // The private figure itself is never exempt, wherever else the prompt carries it.
+    assert.equal(priv.guardPrivateAnswer(p("So two hundred is about your floor, right?"), `Two hundred is close. ${saved}`), saved);
+  });
   test('a figure far from the private one, or a question that is not a guess, is not touched', () => {
     const answer = 'One fifty is below what I am targeting. My target is $220,000 base plus equity.';
     assert.equal(priv.guardPrivateAnswer(`# Question\nI'd guess you're around one fifty, right?\n\n${priv.privateFactsText(facts)}`, answer), answer);
@@ -401,8 +415,93 @@ describe('a typed question about their own private note', () => {
     assert.ok(!typed('looking-for-work', q, { modeNotes: "Target I'll say out loud: $220,000 base plus equity." }).user.includes(priv.PRIVATE_TYPED_NOTE));
     assert.ok(!typed('looking-for-work', 'what does the job description say about equity').user.includes(priv.PRIVATE_TYPED_NOTE));
     assert.ok(!typed('sales', q).user.includes(priv.PRIVATE_TYPED_NOTE));
+    // Asking for a line to say is not asking what the note says: those turns are left exactly as they were.
+    for (const say of ['they just asked what my minimum is, what do i say', "what should i say if they ask why i'm leaving", "what do i tell them if they ask what number i'm looking for", 'the recruiter asked about my floor, help me answer'])
+      assert.equal(priv.privateTypedNote({ modeId: 'looking-for-work', typedByUser: true, question: say, ownMaterial: notes, alreadyTold: false, env: {} }), '', say);
+    for (const recall of ['remind me what my floor was', 'what number did i write down for walking away', 'the thing in my notes about my minimum, what was it'])
+      assert.equal(priv.privateTypedNote({ modeId: 'looking-for-work', typedByUser: true, question: recall, ownMaterial: notes, alreadyTold: false, env: {} }), priv.PRIVATE_TYPED_NOTE, recall);
     assert.equal(priv.privateTypedNote({ modeId: 'looking-for-work', typedByUser: true, question: q, ownMaterial: notes, alreadyTold: false, env: { NATIVELY_PRIVATE_FACTS: '0' } }), '');
     assert.equal(priv.privateTypedNote({ modeId: 'looking-for-work', typedByUser: true, question: q, ownMaterial: notes, alreadyTold: true, env: {} }), '');
     assert.equal(priv.privateTypedNote({ modeId: 'looking-for-work', typedByUser: true, question: q, ownMaterial: notes, alreadyTold: false, env: {} }), priv.PRIVATE_TYPED_NOTE);
+  });
+});
+
+// Round 3: the six unusual wordings still answered for the user in the app are recognised when the question is read
+// alone (78 of 78 labelled, 0 of 54 look-alikes), and told so in code the prompt writes two options (24 of 24 replays).
+// The read is a second request before the first word, so it is OFF unless NATIVELY_OWN_ANSWER_PRECHECK=1.
+describe('the question pre-check (off by default)', async () => {
+  const pre = await load('generation/ownAnswerPrecheck.js');
+  const q = "Nice, that's the React part wrapped. The demo hour is every other Friday, would you be in the room for those with us or mostly dialing in?";
+  test('off by default, and off with the section switched off', () => {
+    assert.equal(pre.ownPrecheckEnabled({}), false);
+    assert.equal(pre.ownPrecheckEnabled({ NATIVELY_OWN_ANSWER_PRECHECK: '1' }), true);
+    assert.equal(pre.ownPrecheckEnabled({ NATIVELY_OWN_ANSWER_PRECHECK: '1', NATIVELY_OWN_ANSWER_SHAPE: '0' }), false);
+    const llm = { generateQueryRewrite: async () => '{"label":"SCHEDULE"}' };
+    assert.equal(pre.bindOwnAnswerPrecheck(llm, { env: {} }), undefined);
+    assert.equal(pre.bindOwnAnswerPrecheck(null, { env: { NATIVELY_OWN_ANSWER_PRECHECK: '1' } }), undefined);
+  });
+  test('the reply is one label; anything else is undecided', () => {
+    assert.equal(pre.parseOwnPrecheck('{"label":"SCHEDULE"}'), 'schedule');
+    assert.equal(pre.parseOwnPrecheck('```json\n{ "label": "other_employers" }\n```'), 'other_processes');
+    assert.equal(pre.parseOwnPrecheck('PAY'), 'pay');
+    assert.equal(pre.parseOwnPrecheck('{"label":"NORMAL"}'), 'normal');
+    for (const bad of ['', '{"label":"MAYBE"}', 'I think this is about pay.', '{"answer":"PAY"}']) assert.equal(pre.parseOwnPrecheck(bad), null, bad);
+    assert.match(pre.ownPrecheckPrompt(q), /Question: Nice, that's the React part wrapped\./);
+    assert.ok(pre.ownPrecheckPrompt('x'.repeat(5000)).length < 2400);
+  });
+  test('bound: a topic for an own question, null for normal, a slow reply, an error or an unreadable one', async () => {
+    const env = { NATIVELY_OWN_ANSWER_PRECHECK: '1' };
+    const lines = [];
+    const bound = (reply) => pre.bindOwnAnswerPrecheck({ generateQueryRewrite: reply }, { env, log: (l) => lines.push(l) });
+    assert.equal(await bound(async () => '{"label":"SCHEDULE"}')(q), 'schedule');
+    assert.equal(await bound(async () => '{"label":"NORMAL"}')(q), null);
+    assert.equal(await bound(async () => 'no idea')(q), null);
+    assert.equal(await bound(async () => { throw new Error('offline'); })(q), null);
+    assert.match(lines.join('\n'), /\[own-precheck\] schedule \d+ms\n\[own-precheck\] normal \d+ms\n\[own-precheck\] unreadable \d+ms\n\[own-precheck\] error \d+ms/);
+    assert.ok(pre.OWN_PRECHECK_TIMEOUT_MS <= 1500);
+  });
+  test('asked for only where the section can ride and the words did not already decide it', () => {
+    const wants = (question, over = {}) => own.wantsOwnAnswerPrecheck({ question, modeId: 'looking-for-work', heard: true, env: {}, ...over });
+    assert.equal(wants(q), true);
+    assert.equal(wants(q, { modeId: 'technical-interview' }), true);
+    assert.equal(wants(q, { heard: false }), false);
+    assert.equal(wants(q, { modeId: 'sales' }), false);
+    assert.equal(wants(q, { env: { NATIVELY_OWN_ANSWER_SHAPE: '0' } }), false);
+    assert.equal(wants('Are you interviewing anywhere else right now?'), false);       // read in code already
+    assert.equal(wants('The retry budget is three attempts with jitter.'), false);     // not addressed to the candidate
+  });
+  test('a label decides the turn like a question form read in code', () => {
+    const undecided = compose('looking-for-work', q).user;
+    const decided = compose('looking-for-work', q, { ownPrecheckedTopic: 'schedule' }).user;
+    assert.ok(undecided.includes(own.OWN_ANSWER_QUESTION_NOTE) && !undecided.includes("(This asks for the user's own answer about"));
+    assert.ok(decided.includes("(This asks for the user's own answer about office days or working hours: something only they know."));
+    assert.ok(decided.includes("This question was read in code: it asks for the user's own answer about office days or working hours, so condition (1) holds."));
+    assert.ok(!decided.includes(own.OWN_ANSWER_QUESTION_NOTE));
+    for (const none of [null, undefined, 'normal', 'nonsense']) assert.equal(compose('looking-for-work', q, { ownPrecheckedTopic: none }).user, undecided, String(none));
+  });
+  test('it yields to what the user already wrote or said, and never reaches a typed turn or another mode', () => {
+    // Anything the user wrote: their saved answer may be worded in a way no vocabulary list finds, so the turn is left as it is.
+    for (const over of [{ modeNotes: 'Remote from Somerville, happy to come to Minneapolis once a quarter.' }, { userBio: 'I lead the checkout squad at Tidewell.' }, { standingSkills: 'Keep answers short.' }])
+      assert.equal(compose('looking-for-work', q, { ...over, ownPrecheckedTopic: 'schedule' }).user, compose('looking-for-work', q, over).user, Object.keys(over)[0]);
+    const notesFile = [{ evidenceId: 'n1', sourceType: 'reference_file', text: 'Remote from Somerville, happy to come to Minneapolis once a quarter.' }];
+    assert.equal(own.ownAnswerDecidedForTurn({ question: q, modeId: 'looking-for-work', heard: true, evidenceBlock: '', precheckedTopic: 'schedule', env: {} }).length, 1);
+    assert.equal(own.ownAnswerDecidedForTurn({ question: q, modeId: 'looking-for-work', heard: true, evidenceBlock: ev('REFERENCE_FILE', notesFile[0].text), precheckedTopic: 'schedule', env: {} }).length, 0);
+    assert.equal(own.wantsOwnAnswerPrecheck({ question: q, modeId: 'looking-for-work', heard: true, ownWords: 'I lead the checkout squad.', env: {} }), false);
+    // What they said aloud on that topic settles it, as for a question form read in code.
+    const said = `[INTERVIEWER]: How do you like to work?\n[ME]: I'd prefer to keep Fridays remote and be in the office the other days.\n[INTERVIEWER]: ${q}`;
+    assert.equal(compose('looking-for-work', q, { conversationSummary: said, ownPrecheckedTopic: 'schedule' }).user, compose('looking-for-work', q, { conversationSummary: said }).user);
+    // Ordinary speech of theirs does not switch it off.
+    const chat = `[ME]: Sure, happy to walk through the React part.\n[INTERVIEWER]: ${q}`;
+    assert.ok(compose('looking-for-work', q, { conversationSummary: chat, ownPrecheckedTopic: 'schedule' }).user.includes("(This asks for the user's own answer about office days or working hours"));
+    assert.equal(compose('looking-for-work', q, { heardQuestion: false, typedByUser: true, ownPrecheckedTopic: 'schedule' }).user, compose('looking-for-work', q, { heardQuestion: false, typedByUser: true }).user);
+    assert.equal(compose('sales', q, { ownPrecheckedTopic: 'schedule' }).user, compose('sales', q).user);
+  });
+  test('the bridge starts it early, awaits it before composing, and the engine binds it on what-to-answer', () => {
+    const bridge = fs.readFileSync(path.resolve(process.cwd(), 'electron/context-intelligence/orchestration/engine-bridge.ts'), 'utf8');
+    assert.match(bridge, /wantsOwnAnswerPrecheck\(\{ question, modeId, heard: heardFromOther, ownWords: [^\n]+\}\)\s+\? input\.ownAnswerPrecheck\(question\)\.catch\(\(\) => null\)/);
+    assert.match(bridge, /ownPrecheckedTopic: await ownPrecheck,/);
+    assert.ok(bridge.indexOf('const ownPrecheck: Promise<string | null>') < bridge.indexOf('const composed = composePrompt({'));
+    const engine = fs.readFileSync(path.resolve(process.cwd(), 'electron/IntelligenceEngine.ts'), 'utf8');
+    assert.equal(engine.split('bindOwnAnswerPrecheck(this.llmHelper)').length - 1, 1);
   });
 });
