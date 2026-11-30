@@ -1,9 +1,11 @@
 // Project Intel (#781, was "GitHub Repos"): its own tab in Profile Intelligence's sidebar, next to
 // Cue Cards. Lists the repositories found on the résumé and takes more by link.
 //
-// Laid out like the Modes Manager's editor (premium/src/ModesSettings.tsx), by
-// request: the 28px title with a pill beside it, bold section labels over one
-// bordered box each, Reference files' rows and empty box. The link and its Add button share one
+// The header (title, grey subtitle, pill on the right) matches the other Profile
+// Intelligence tabs, Company Intel's in particular, by request (2026-12-01). Below
+// it, laid out like the Modes Manager's editor (premium/src/ModesSettings.tsx), by
+// request: bold section labels over one bordered box each, Reference files' rows
+// and empty box. The link and its Add button share one
 // line at the top, by request. The styles below are
 // copies of that file's S.* objects with --mm-* swapped for the --pi-* tokens
 // Profile Intelligence defines with the same values (dark and light).
@@ -47,7 +49,6 @@ const EASE = 'cubic-bezier(0.23, 1, 0.32, 1)';
 
 // Modes Manager's styles (S.* in premium/src/ModesSettings.tsx), --mm-* → --pi-*.
 const S = {
-    title: { fontSize: 28, fontWeight: 700, color: 'var(--pi-hero)', lineHeight: 1.1, margin: 0 } as React.CSSProperties,
     sectionLabel: {
         fontSize: 15,
         fontWeight: 700,
@@ -309,9 +310,15 @@ export function RepoBriefsSection({ hasResume, onGoToIdentity }: { hasResume: bo
 
     return (
         <>
-            {/* Header: title + pill, as Modes Manager's title + Active */}
-            <div className="pi-repos" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 28 }}>
-                <h2 style={S.title}>Project Intel</h2>
+            {/* Header: title + one-line subtitle with the pill on the right, as every
+                other Profile Intelligence tab (Company Intel's title + Refresh pill). */}
+            <div className="pi-repos" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 20 }}>
+                <div>
+                    <h3 className="pi-section-label" style={{ margin: 0 }}>Project Intel</h3>
+                    <p style={{ fontSize: 12, color: 'var(--pi-secondary)', margin: '4px 0 0', lineHeight: 1.5 }}>
+                        Public repositories from your resume or added by link, read so answers about your code name its real functions.
+                    </p>
+                </div>
                 <span style={S.pill}>
                     {/* One flex item: the pill's gap would otherwise split "3" from "of 5". */}
                     <span><SwapText swapKey={String(state.repos.length)}>{state.repos.length}</SwapText> of {state.max}</span>
