@@ -113,3 +113,73 @@ describe('a reference index that dies part-way', () => {
     assert.equal(vectorRows(), total);
   });
 });
+
+describe('an unexpected error after the vectors were saved', () => {
+  test('keeps them, and the retry finishes without embedding anything again', async () => {
+    const p = pipeline();
+    const r = new ModeHybridRetriever(db, {}, p);
+    // Every sub-batch lands and is checkpointed; then the final full write
+    // throws (a bug, a locked database surfacing as an exception) and the
+    // error escapes the batch loop into indexFileInner's outer catch.
+    const real = r.persistChunks.bind(r);
+    let thrown = false;
+    r.persistChunks = (...args) => {
+      if (!thrown && args[2]) { thrown = true; throw new Error('unexpected'); }
+      return real(...args);
+    };
+    await r.indexFile(FILE);
+    assert.ok(thrown, 'the fixture must reach the final write');
+    const total = db.prepare("SELECT COUNT(*) AS n FROM mode_reference_chunks WHERE file_id = 'f1'").get().n;
+    assert.equal(vectorRows(), total, 'the outer catch must not wipe the saved vectors');
+    const st = r.getFileIndexStatus('f1');
+    assert.equal(st.status, 'failed', 'still retried by the launch sweep');
+    assert.equal(st.embeddedChunkCount, total);
+
+    const retry = pipeline();
+    const again = new ModeHybridRetriever(db, {}, retry);
+    await again.indexFile(FILE);
+    assert.equal(retry.state.embeddedTexts, 0, 'nothing is bought twice');
+    assert.deepEqual(again.getFileIndexStatus('f1'), { status: 'ready', chunkCount: total, embeddedChunkCount: total });
+  });
+});
+
+describe('the same file in two modes', () => {
+  const COPY = { ...FILE, id: 'f2', modeId: 'm2' };
+  const rowsOf = (id) => db.prepare('SELECT COUNT(*) AS n FROM mode_reference_chunks WHERE file_id = ? AND embedding IS NOT NULL').get(id).n;
+
+  test('the second copy reuses the first copy\'s vectors instead of buying them again', async () => {
+    const r = new ModeHybridRetriever(db, {}, pipeline());
+    await r.indexFile(FILE);
+    const total = rowsOf('f1');
+
+    const p = pipeline();
+    const r2 = new ModeHybridRetriever(db, {}, p);
+    await r2.indexFile(COPY);
+    assert.equal(p.state.embeddedTexts, 0);
+    assert.deepEqual(r2.getFileIndexStatus('f2'), { status: 'ready', chunkCount: total, embeddedChunkCount: total });
+    assert.equal(rowsOf('f2'), total);
+    assert.equal(rowsOf('f1'), total, 'the donor is left as it was');
+  });
+
+  test('a copy of a half-indexed file embeds only what neither copy has', async () => {
+    const first = pipeline({ hangAt: 3 });
+    new ModeHybridRetriever(db, {}, first).indexFile(FILE);
+    await untilCalls(first, 4);
+
+    const p = pipeline();
+    const r2 = new ModeHybridRetriever(db, {}, p);
+    await r2.indexFile(COPY);
+    const total = db.prepare("SELECT COUNT(*) AS n FROM mode_reference_chunks WHERE file_id = 'f2'").get().n;
+    assert.equal(p.state.embeddedTexts, total - 3);
+    assert.equal(r2.getFileIndexStatus('f2').status, 'ready');
+  });
+
+  test('different content is never seeded from another file', async () => {
+    await new ModeHybridRetriever(db, {}, pipeline()).indexFile(FILE);
+    const other = { ...COPY, content: FILE.content.replace(/Microservice/g, 'Monolith') };
+    const p = pipeline();
+    const r2 = new ModeHybridRetriever(db, {}, p);
+    await r2.indexFile(other);
+    assert.equal(p.state.embeddedTexts, rowsOf('f2'), 'every chunk embedded on its own');
+  });
+});

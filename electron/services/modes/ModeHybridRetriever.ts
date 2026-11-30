@@ -841,7 +841,15 @@ export class ModeHybridRetriever {
         // embedded prefix (the partial branch below), and every retry used to
         // embed the file again from chunk 0 — so it met the same rate limit at
         // the same place, and 30 PDFs spent hours re-buying the same vectors.
-        const resumeVectors = this.loadResumablePrefix(file.id, previous, contentHash, activeSpace, chunks);
+        // The same document uploaded to two modes is two file ids with one
+        // content hash. Each used to be embedded on its own, so the user paid
+        // twice for identical vectors. Seed this file from the copy that has the
+        // most of them; loadResumablePrefix then checks every reused row's text.
+        const ownPrefix = previous && previous.fileHash === contentHash && previous.embeddingSpace === activeSpace
+            && previous.chunkCount === chunks.length ? previous.embeddedChunkCount : 0;
+        const seeded = this.seedFromIdenticalFile(file.id, contentHash, activeSpace, chunks.length, ownPrefix);
+        const resumeState = seeded ? this.getIndexState(file.id) : previous;
+        const resumeVectors = this.loadResumablePrefix(file.id, resumeState, contentHash, activeSpace, chunks);
         this.updateIndexState(file.id, contentHash, chunks.length, 'indexing', activeSpace, resumeVectors.length);
         try {
             // Large files (e.g. a 14k-row CSV → hundreds of chunks) can't be embedded
@@ -970,6 +978,14 @@ export class ModeHybridRetriever {
             }
         } catch (e) {
             console.warn(`[ModeHybridRetriever] indexFile failed for ${file.fileName}:`, e instanceof Error ? e.message : e);
+            // Sub-batches checkpointed before the throw are paid for. Rewriting
+            // the file as lexical-only here deleted them, and the retry bought
+            // them again; keep them and record how many, so the retry resumes.
+            const kept = this.keepCheckpointOnFailure(file.id, contentHash, chunks);
+            if (kept > 0) {
+                emitIngestDebug('failed', 0, `${e instanceof Error ? e.message : String(e)} (kept ${kept} embedded chunks for the retry)`);
+                return;
+            }
             // Keep the chunk text for lexical retrieval; mark failed for retry.
             this.persistChunks(file.id, chunks, null, null);
             this.updateIndexState(file.id, contentHash, chunks.length, 'failed', null, 0);
@@ -994,7 +1010,10 @@ export class ModeHybridRetriever {
         if (state.fileHash !== contentHash || state.embeddingSpace !== activeSpace) return [];
         if (state.chunkCount !== chunks.length) return [];
         const want = state.embeddedChunkCount;
-        if (want <= 0 || want >= chunks.length) return [];
+        // A COMPLETE prefix is reusable too: a run whose vectors all landed but
+        // whose final write threw, or a file seeded from an identical copy. The
+        // batch loop then has nothing to embed and goes straight to the write.
+        if (want <= 0 || want > chunks.length) return [];
         try {
             const rows = this.db.prepare(`
                 SELECT chunk_index, text, embedding FROM mode_reference_chunks
@@ -1088,6 +1107,73 @@ export class ModeHybridRetriever {
         } catch (e) {
             console.warn('[ModeHybridRetriever] checkpointSubBatch failed (the file still completes; only crash-resume is lost):', e);
             return false;
+        }
+    }
+
+    /**
+     * Copy the embedded prefix of another file with the SAME content hash, space
+     * and chunk count into this one, when it has more than this file already
+     * has. Returns whether anything was copied (the state row then reads
+     * 'indexing' with the copied count). Local rows only: no network, no cost.
+     */
+    private seedFromIdenticalFile(fileId: string, contentHash: string, activeSpace: string | null, chunkCount: number, ownPrefix: number): boolean {
+        if (!activeSpace || chunkCount <= 0) return false;
+        try {
+            const donor = this.db.prepare(`
+                SELECT file_id, embedded_chunk_count AS n FROM mode_reference_index_state
+                WHERE file_hash = ? AND embedding_space = ? AND chunk_count = ? AND file_id != ? AND embedded_chunk_count > ?
+                ORDER BY embedded_chunk_count DESC LIMIT 1
+            `).get(contentHash, activeSpace, chunkCount, fileId, ownPrefix) as { file_id: string; n: number } | undefined;
+            if (!donor) return false;
+            const txn = this.db.transaction(() => {
+                this.db.prepare(`
+                    INSERT INTO mode_reference_chunks (file_id, chunk_index, text, embedding, embedding_space, created_at)
+                    SELECT ?, chunk_index, text, embedding, embedding_space, ? FROM mode_reference_chunks
+                    WHERE file_id = ? AND embedding IS NOT NULL AND embedding_space = ? AND chunk_index < ?
+                    ON CONFLICT(file_id, chunk_index) DO UPDATE SET
+                        text = excluded.text, embedding = excluded.embedding,
+                        embedding_space = excluded.embedding_space, created_at = excluded.created_at
+                `).run(fileId, Date.now(), donor.file_id, activeSpace, donor.n);
+            });
+            txn();
+            this.dropPersistedVectors(fileId);
+            this.updateIndexState(fileId, contentHash, chunkCount, 'indexing', activeSpace, donor.n);
+            console.log(`[ModeHybridRetriever] ${fileId}: reusing ${donor.n}/${chunkCount} vectors from identical file ${donor.file_id}`);
+            return true;
+        } catch (e) {
+            console.warn('[ModeHybridRetriever] seedFromIdenticalFile failed; embedding this copy on its own:', e);
+            return false;
+        }
+    }
+
+    /**
+     * After an error escaped the batch loop: keep the sub-batches already
+     * checkpointed for this content, give every other chunk a lexical row, and
+     * mark the file 'failed' WITH its embedded count so the retry resumes.
+     * Returns how many embedded chunks were kept (0 = nothing usable; the caller
+     * then falls back to the all-lexical write).
+     */
+    private keepCheckpointOnFailure(fileId: string, contentHash: string, chunks: string[]): number {
+        try {
+            const state = this.getIndexState(fileId);
+            if (!state || !state.embeddingSpace) return 0;
+            const kept = this.loadResumablePrefix(fileId, state, contentHash, state.embeddingSpace, chunks).length;
+            if (kept === 0) return 0;
+            const ins = this.db.prepare(`
+                INSERT OR IGNORE INTO mode_reference_chunks (file_id, chunk_index, text, embedding, embedding_space, created_at)
+                VALUES (?, ?, ?, NULL, NULL, ?)
+            `);
+            const txn = this.db.transaction(() => {
+                const now = Date.now();
+                for (let i = kept; i < chunks.length; i++) ins.run(fileId, i, chunks[i], now);
+            });
+            txn();
+            this.dropPersistedVectors(fileId);
+            this.updateIndexState(fileId, contentHash, chunks.length, 'failed', state.embeddingSpace, kept);
+            return kept;
+        } catch (e) {
+            console.warn('[ModeHybridRetriever] keepCheckpointOnFailure failed; falling back to lexical-only:', e);
+            return 0;
         }
     }
 
