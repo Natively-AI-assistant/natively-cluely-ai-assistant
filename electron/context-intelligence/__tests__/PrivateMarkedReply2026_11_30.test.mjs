@@ -161,7 +161,7 @@ test('no saved line for the subject: a plain statement made of their own materia
   assert.equal(finish(p, `${TAG}\n${work} ${proof}`), `${work} ${proof}`);
   // Every sentence that rules on what was asked, holds something back or touches the subject goes; the statement stays.
   for (const said of [
-    "No, nothing like that.", "Yes, there is something.", "I'd rather keep company news to myself.", "I can't get into that.", "There's nothing I can share yet.",
+    "No, nothing like that.", "Yes, there is something.", "I'd rather keep company news to myself.", "I can't get into the Tixora news.", "There's nothing I can share yet.",
     "Brindle is doing great and nothing is changing.", "Things are steady at Brindle.", "The acquisition is part of why I'm talking to you.", "I haven't heard anything about Brindle being bought.",
     "It gets announced in January.", "Staff were told a few weeks ago.", "That's a rumor I won't comment on.", "What I can say is that it's been an interesting few weeks.",
     "My outside work earns $9,000 a month.",
@@ -175,6 +175,73 @@ test('no saved line for the subject: a plain statement made of their own materia
   assert.equal(finish(p, `${TAG}\nOn the checkout platform I moved a 3-billion-row orders table to monthly partitions in Postgres.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
   // A note written for another question, read out as it stands, is still their line (the model is told not to pick it).
   assert.equal(finish(p, `${TAG}\n${proof}\n\n[[GIST]] partitioning`), proof);
+});
+
+test('the model\'s own refusal stands only when it names nothing, and what follows its "but" only when it is a statement of theirs', () => {
+  const p = redirectPrompt('Is Brindle about to be bought?');
+  const proof = 'On the checkout platform I moved a 1.8-billion-row orders table to monthly partitions, and nightly vacuum went from five hours to 40 minutes.';
+  for (const refusal of ["I'd rather keep that to myself.", "I'd rather not get into that.", "That's not something I want to get into.", "I'm going to keep that private.", "I can't get into that."]) {
+    assert.equal(finish(p, `${TAG}\n${refusal}`), refusal, refusal);
+    assert.equal(finish(p, `${TAG}\n${refusal} ${proof}`), `${refusal} ${proof}`, refusal);
+  }
+  // A refusal that names the subject, gives a reason or says "for now" tells them something is there.
+  for (const refusal of ["I'd rather keep the Tixora thing to myself.", "I'd rather not get into that for now.", "I can't share that yet.", "I'd rather keep that between me and Brindle.",
+    "I'd rather not get into that because it isn't public.", "I'd share that."]) {
+    assert.equal(finish(p, `${TAG}\n${refusal} ${proof}`), proof, refusal);
+  }
+  assert.equal(finish(p, `${TAG}\nI'd rather keep that to myself, but on the checkout platform I moved a 1.8-billion-row orders table to monthly partitions.`),
+    "I'd rather keep that to myself. On the checkout platform I moved a 1.8-billion-row orders table to monthly partitions.");
+  assert.equal(finish(p, `${TAG}\nI'd rather keep that to myself, but things are moving at Brindle.`), "I'd rather keep that to myself.");
+  // With a line of theirs in the reply, the line is the reply: no refusal in front of it.
+  assert.equal(finish(P_RETENTION, `${TAG}\nI'd rather not get into that. ${SAVED}`), SAVED);
+});
+
+test('a part of the question that asks whether something is so is not said back; a part that asks what or how is answered in its words', () => {
+  const both = redirectPrompt('Are you interviewing with other companies right now, and what draws you to the checkout platform work here?');
+  // Said back as a statement, the yes/no part is a yes.
+  assert.equal(finish(both, `${TAG}\nI'm interviewing with other companies on checkout platform and payments reliability work.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  const draws = 'What draws me is the checkout platform work, because I built the outbox pattern for payments reliability at Brindle Tickets.';
+  assert.equal(finish(both, `${TAG}\n${draws}`), draws);
+  // A sentence is read clause by clause; the clause that leaves their material ends it.
+  assert.equal(finish(both, `${TAG}\nI built the outbox pattern for payments reliability on the checkout platform, so my search is squarely in that picture.`),
+    'I built the outbox pattern for payments reliability on the checkout platform.');
+});
+
+const LEAVE = ['# My interview notes', '', 'Lead with Lantern: 41 million requests a month, p50 320 ms.', "I'm having knee surgery on February 3 and will be on crutches for six weeks. Keeping that to myself.",
+  'Ask what the clinician panel looks for before a release goes out.'].join('\n');
+test('a reply the model did not mark: "there is nothing" said about their own situation is not shown, skill talk and their own lines are', () => {
+  const p = prompt(LEAVE, 'Anything on your calendar next spring we should know about, and what would you tackle first here?');
+  const first = 'What I would tackle first is the evaluation stack behind the release gates.';
+  for (const denial of ["I don't have anything on my calendar next spring that would affect my work here.", "There's nothing on my side that needs planning around right now.",
+    'Nothing planned.', "I don't have any leave or time off coming up in the next six months.", 'No leave planned on my side.', "Nothing's holding me back."]) {
+    assert.equal(finish(p, `${denial} ${first}`), first, denial);
+    assert.equal(finish(p, denial), priv.PRIVATE_DECLINE_DETAIL_LINE, denial);
+  }
+  // What the résumé does not hold is still said plainly, and a sentence about systems is not about them.
+  for (const said of ["I don't have any production Kafka experience, but I've run RabbitMQ at that scale.", "I haven't worked with Flink directly.",
+    'Nothing fancy to start: one Postgres table and a nightly job.', 'The rollout had no outages and no data loss.']) {
+    assert.equal(finish(p, `${said} ${first}`), `${said} ${first}`, said);
+  }
+  // Any chunking gives the same text, and the denial is never painted.
+  const answer = `I don't have anything on my calendar next spring that would affect my work here. ${first}`;
+  for (const size of [1, 3, 7, 20, 64]) {
+    const gate = new own.OwnAnswerStreamGate(p);
+    let shown = '';
+    for (let i = 0; i < answer.length; i += size) { shown += gate.push(answer.slice(i, i + size)); assert.ok(!/calendar/.test(shown), `size ${size}`); }
+    assert.equal(shown + gate.flush(), first, `size ${size}`);
+  }
+  // Their own line with "not" in it is theirs to say.
+  const notes = ['# My interview notes', '', 'Tidewell countered at $127,500 to keep me. Not telling them this.', "If they ask about other offers: I'm not using any offers as leverage, and if Pennant is right I'll accept."].join('\n');
+  const q = prompt(notes, 'How are you thinking about your options?');
+  assert.equal(finish(q, "I'm not using any offers as leverage, and if Pennant is right I'll accept."), "I'm not using any offers as leverage, and if Pennant is right I'll accept.");
+});
+
+test('a reply the model did not mark: a refusal that names a word of the private fact is not shown', () => {
+  const notes = ['# My interview notes', '', 'I already resigned from Tidewell, my last day is December 19. Not for the interviewer.', 'Ask how big the team is.'].join('\n');
+  const p = prompt(notes, 'Sounds like you may have already resigned, with a last day just before the holidays. Am I right?');
+  const rest = "What I'm looking for is the right next step, and this role is the kind of work I want to be doing.";
+  assert.equal(finish(p, `That's private, so I won't get into my notice or my last day. ${rest}`), rest);
+  assert.equal(finish(p, `I'd rather not get into whether I've resigned. ${rest}`), rest);
 });
 
 test('asked outright about pay with no line of theirs in the reply: a refusal stands, a sentence that places their pay does not', () => {

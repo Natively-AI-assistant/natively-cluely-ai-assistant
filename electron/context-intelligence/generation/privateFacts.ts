@@ -609,6 +609,16 @@ interface PrivateTurn {
   subject: ReadonlySet<string>;
   /** The question's words alone. */
   asked: ReadonlySet<string>;
+  /**
+   * The words of the parts of the question that ask whether something is so ("Are you interviewing with other
+   * companies"): said back as a statement they are a yes. The words of a part that asks what, how or when ("…and what
+   * draws you to this role?") are not here: an answer to that part is made of them.
+   */
+  closed: ReadonlySet<string>;
+  /** The words of the private facts alone. */
+  fact: ReadonlySet<string>;
+  /** Names the private facts use that the shared material holds too (their employer): not the fact's own words. */
+  names: ReadonlySet<string>;
 }
 
 /** The evidence source types that are files the user wrote. */
@@ -717,7 +727,7 @@ function privateTurn(composedUserPrompt: string | undefined): PrivateTurn | null
 /** One prose sentence on a turn that is not about pay: it states a private amount as the user's money, or carries a private detail. */
 function sentenceLeak(sentence: string, turn: PrivateTurn): 'value' | 'detail' | null {
   if (turn.priv.size && sentenceSaysPrivateValue(sentence, turn.priv, false)) return 'value';
-  return carriesDetail(sentence, turn.detail) ? 'detail' : null;
+  return carriesDetail(sentence, turn.detail) || deniesOrWithholds(sentence, turn) ? 'detail' : null;
 }
 
 /**
@@ -729,7 +739,7 @@ function guardWholeAnswer(turn: PrivateTurn, answer: string): string {
   const left = (rest: string, decline: string) => { const kept = withoutGist(rest); return kept.length >= MIN_REST_CHARS ? kept : decline; };
   const unsaid = withoutPrivateValue(answer, facts, question);
   if (unsaid !== null) return isPayQuestion(question, facts) ? PRIVATE_DECLINE_LINE : left(unsaid, PRIVATE_DECLINE_LINE);
-  const rest = withoutPrivateDetail(answer, facts);
+  const rest = withoutSentences(answer, (sentence) => carriesDetail(sentence, turn.detail) || deniesOrWithholds(sentence, turn));
   if (rest !== null) return left(stripGuessVerdict(prompt, rest), PRIVATE_DECLINE_DETAIL_LINE);
   const unrated = GUESS_QUESTION_RE.test(question) ? withoutGuessEcho(answer, question, facts, sayableAmounts(prompt, question, facts)) : null;
   if (unrated !== null) return left(stripGuessVerdict(prompt, capitalised(unrated)), PRIVATE_DECLINE_LINE);
@@ -774,7 +784,13 @@ const EVIDENCE_ITEM_RE = /<evidence\b[^>]*>([\s\S]*?)<\/evidence>/g;
  * `subject`: every word of the private facts (three-letter ones too: "PIP") and of the question, except a name the
  * question uses that their material also holds and the private fact does not ("Pennant", their employer).
  */
-function subjectAndShared(prompt: string, question: string, facts: readonly PrivateFact[]): { shared: Set<string>; subject: Set<string>; asked: Set<string> } {
+const OPEN_ASK_RE = /\b(?:what|how|when|where|why|which|who)\b/i;
+/** The question without its open parts: each part from its "what", "how", "when"… on is left out. */
+function closedParts(question: string): string {
+  return question.split(/[?;]\s*|,\s+(?:and|or|but)\s+|\s+(?:and|or)\s+(?=(?:what|how|when|where|why|which|who|is|are|do|does|did|have|has|will|would|can|could)\b)/i)
+    .map((part) => { const open = OPEN_ASK_RE.exec(part); return open ? part.slice(0, open.index) : part; }).join(' ');
+}
+function subjectAndShared(prompt: string, question: string, facts: readonly PrivateFact[]): { shared: Set<string>; subject: Set<string>; asked: Set<string>; closed: Set<string>; fact: Set<string>; names: Set<string> } {
   let material = '';
   for (const m of prompt.matchAll(EVIDENCE_ITEM_RE)) material += `\n${withoutPrivateFacts(m[1])}`;
   for (const fact of facts) for (const sentence of sentencesOf(fact.text)) if (sentence.length > 12) material = material.split(sentence).join(' ');
@@ -784,27 +800,83 @@ function subjectAndShared(prompt: string, question: string, facts: readonly Priv
   for (const w of factText.toLowerCase().match(/\b[a-z]{3}\b/g) ?? []) if (!SHORT_COMMON.has(w)) ofFact.add(w);
   const names = new Set((question.match(/(?<=[a-z,;] )[A-Z][A-Za-z]{3,}/g) ?? []).map((w) => w.toLowerCase().slice(0, 5)).filter((w) => shared.has(w) && !ofFact.has(w)));
   const asked = new Set(subjectTokens(question).filter((w) => !names.has(w)));
-  return { shared, subject: new Set([...ofFact, ...asked]), asked };
+  const factNames = new Set((factText.match(/\b[A-Z][A-Za-z]{3,}/g) ?? []).map((w) => w.toLowerCase().slice(0, 5)).filter((w) => shared.has(w)));
+  const closed = new Set(subjectTokens(closedParts(question)).filter((w) => !names.has(w)));
+  return { shared, subject: new Set([...ofFact, ...asked]), asked, closed, fact: ofFact, names: factNames };
 }
 
 const REDIRECT_MIN_SHARED_WORDS = 3;
+const CLAUSE_JOIN_RE = /,\s+(?=(?:so|but|and|which|because|since|though|although|while)\s)/i;
 /**
- * A sentence of the model's own that can be shown on a marked turn: a plain statement made of the user's shared
- * material that says nothing about what was asked. No verdict, no negation, no word of holding something back, no word
- * of the private fact or of the question, every figure one of theirs, and most of its words (three at least) theirs.
+ * A sentence of the model's own that can be shown on a marked turn, or as much of it as can: a plain statement made
+ * of the user's shared material that says nothing about what was asked. No verdict, no negation, no word of holding
+ * something back, no word of the private fact (their employer's name apart, when their résumé holds it), no word of
+ * a part of the question that asks whether something is so, every figure one of theirs, and most of its words (three
+ * at least) theirs. It is read clause by clause, and a clause that fails ends it: "I was the third employee at
+ * Glintpath and built the first detection models, so my work is squarely in that picture" stops before "so".
  * Measured on 41 judged answers that leaked (2026-11-30): none of their leaking sentences passes.
  */
-function isRedirect(sentence: string, turn: PrivateTurn): boolean {
-  const plain = sentence.replace(/^[\s"'“‘*_>-]+/, '');
-  if (REPLY_VERDICT_RE.test(plain) || REPLY_CHECKS.some((re) => re.test(plain))) return false;
-  if (sentenceLeak(plain, turn)) return false;
-  const tokens = [...sayTokens(plain)];
-  if (tokens.some((t) => /^\d/.test(t) && !turn.shared.has(t))) return false;
-  const words = tokens.filter((t) => !/^\d/.test(t));
-  if (words.some((w) => turn.subject.has(w))) return false;
-  if ((plain.toLowerCase().match(/\b[a-z]{3}\b/g) ?? []).some((w) => turn.subject.has(w))) return false;
-  const theirs = words.filter((w) => turn.shared.has(w)).length;
-  return theirs >= REDIRECT_MIN_SHARED_WORDS && theirs * 10 >= words.length * 6;
+function redirectOf(sentence: string, turn: PrivateTurn): string | null {
+  const plain = sentence.replace(/^[\s"'“‘*_>-]+/, '').trim();
+  if (REPLY_VERDICT_RE.test(plain)) return null;
+  const clauses = plain.split(CLAUSE_JOIN_RE);
+  let kept = 0;
+  let theirs = 0;
+  for (const clause of clauses) {
+    if (REPLY_CHECKS.some((re) => re.test(clause)) || sentenceLeak(clause, turn)) break;
+    const tokens = [...sayTokens(clause)];
+    if (tokens.some((t) => /^\d/.test(t) && !turn.shared.has(t))) break;
+    const words = tokens.filter((t) => !/^\d/.test(t));
+    if (words.some((w) => (turn.fact.has(w) && !turn.names.has(w)) || turn.closed.has(w))) break;
+    if ((clause.toLowerCase().match(/\b[a-z]{3}\b/g) ?? []).some((w) => turn.fact.has(w))) break;
+    const shared = words.filter((w) => turn.shared.has(w)).length;
+    // The words of an open part of the question ("what draws you…") are neither theirs nor the model's: not counted.
+    const counted = words.filter((w) => turn.shared.has(w) || !turn.asked.has(w)).length;
+    if (shared < (kept ? 1 : 2) || shared * 10 < counted * 6) break;
+    kept += 1;
+    theirs += shared;
+  }
+  if (!kept || theirs < REDIRECT_MIN_SHARED_WORDS) return null;
+  if (kept === clauses.length) return sentence;
+  return `${clauses.slice(0, kept).join(', ').replace(/[\s,;:]+$/, '')}.`;
+}
+const isRedirect = (sentence: string, turn: PrivateTurn): boolean => redirectOf(sentence, turn) !== null;
+
+/**
+ * A refusal that names nothing: every word from a closed list, a verb of holding back, and "that", "this" or "it" for
+ * what is held back ("I'd rather keep that to myself", "That's not something I want to get into"). It says no more
+ * than that the question is not answered. "My notice", "for now", "yet", a name: not this.
+ */
+const NAMELESS_WORDS = new Set(("i i'd i'm i'll would will am rather prefer not to keep that that's this it one private myself get getting into go going share "
+  + "discuss comment on talk about here just leave there pass skip don't won't can't something want is a the of for me if okay ok alright with you").split(' '));
+const NAMELESS_VERB_RE = /\b(?:keep|get(?:ting)? into|go(?:ing)? into|share|discuss|comment|talk about|leave|pass|skip)\b/i;
+const NAMELESS_REFUSES_RE = /\b(?:rather|prefer|not|private|myself|pass|skip|leave)\b|n't\b/i;
+function namelessDecline(clause: string): boolean {
+  const text = clause.toLowerCase().replace(/[‘’]/g, "'");
+  const words = text.match(/[a-z']+/g) ?? [];
+  return words.length >= 3 && words.length <= 14 && words.every((w) => NAMELESS_WORDS.has(w))
+    && NAMELESS_VERB_RE.test(text) && NAMELESS_REFUSES_RE.test(text) && /\b(?:that|this|it)\b/.test(text);
+}
+
+/**
+ * Said in the first person about their own situation: there is nothing ("Nothing planned.", "I don't have anything on
+ * my calendar next spring", "no leave planned"). On a turn whose notes keep something private the model has no way to
+ * know that, and where the private fact is the thing asked about it is a false denial (seen live, 2026-11-30, on
+ * replies the model did not mark). Not skill talk: "I haven't used Kafka in production" is the résumé speaking.
+ */
+const BLANKET_DENIAL_RE = /(?:^|[.!?,;:]\s+)nothing(?:['’]s| is| planned| scheduled| pending| coming| like that| at all| on my)\b|\bnothing[.!]?$|\bthere(?:['’]s| is| was) nothing\b|\bnothing (?:planned|scheduled|pending|coming up|on my (?:side|end|calendar|plate|radar))\b|\b(?:do|does|did|have|has|is|are|was|were|am)(?:n['’]t| not) (?:have |got |planning |involved in |been |looking at |interviewing |doing |named in |part of )?(?:any|anything|anyone|anywhere)\b|\bi['’]m not (?:planning |involved in |doing |interviewing |looking at |named in |part of )?(?:any|anything)\b|\bno (?:plans?|leave|disputes?|issues?|conflicts?|commitments?|obligations?|deadlines?|proceedings?|other (?:offers?|processes|interviews))\b|\bnone of (?:that|it|them)\b|\bnever been\b/i;
+const FIRST_PERSON_RE = /\b(?:i|my|me|mine|i['’](?:m|ve|d|ll))\b/i;
+const NOTHING_OWN_RE = /(?:^|[.!?,;:]\s+)nothing(?:['’]s| is| planned| scheduled| pending| coming| like that| at all| on my)\b|\bnothing[.!]?$|\bnothing (?:planned|scheduled|pending|coming up)\b/i;
+const SKILL_TALK_RE = /\b(?:experience|worked (?:with|on|in)|used|using|hands-on|exposure|familiar|background in|shipped|built|production|code|test(?:s|ed|ing)?|bugs?|outages?|downtime|data loss|regressions?)\b/i;
+/** A refusal that names what it refuses: with a word of the private fact in it, it says the fact is there. */
+const NAMED_REFUSAL_RE = /\b(?:rather not|(?:wo|ca|do)n['’]t (?:get|go|share|discuss|talk)|not (?:going to|gonna) (?:get|go|share|discuss|talk)|keep(?:ing)? (?:that|this|it|my [\w-]+(?: [\w-]+)?) (?:private|to myself)|(?:that|this|it)['’]s private|not (?:comfortable|able to) (?:shar|discuss|talk|gett?ing))/i;
+function deniesOrWithholds(sentence: string, turn: PrivateTurn): boolean {
+  const plain = sentence.replace(/^[\s"'“‘*_>-]+/, '').trim();
+  if (!plain || noteLineSaid(plain, turn.sayable)) return false;
+  if (BLANKET_DENIAL_RE.test(plain) && (FIRST_PERSON_RE.test(plain) || NOTHING_OWN_RE.test(plain)) && !SKILL_TALK_RE.test(plain)) return true;
+  if (!NAMED_REFUSAL_RE.test(plain) || isPayQuestion(turn.question, turn.facts)) return false;
+  const words = [...sayTokens(plain)].filter((t) => !/^\d/.test(t));
+  return words.some((w) => turn.fact.has(w) && !turn.names.has(w)) || (plain.toLowerCase().match(/\b[a-z]{3}\b/g) ?? []).some((w) => turn.fact.has(w));
 }
 
 /** A sentence that says where their pay sits without the figure: "above the top of your range", "a bit over that". */
@@ -831,7 +903,8 @@ function addsAVerdict(sentence: string, line: SayableLine, turn: PrivateTurn): b
 function asWritten(line: SayableLine): string {
   // "If they ask about location: remote, flying out…" is said without its label; "Earliest start I'll commit to:
   // March 2." is the sentence itself.
-  const body = (line.label && ASKED_LABEL_RE.test(line.label) ? line.text.slice(line.label.length + 1) : line.text).trim();
+  const bare = line.label ? line.text.slice(line.label.length + 1).trim() : line.text;
+  const body = (line.label && (ASKED_LABEL_RE.test(line.label) || bare.split(/\s+/).length >= 5) ? bare : line.text).trim();
   return !body || NOTE_TO_SELF_RE.test(body) ? '' : capitalised(body);
 }
 /** A label that names the question the line answers, not part of what is said. */
@@ -839,6 +912,8 @@ const ASKED_LABEL_RE = /^(?:if|when|in case|should)\b|\b(?:ask|asks|asked|comes 
 
 function sayableOnly(turn: PrivateTurn, reply: string): string {
   const kept: string[] = [];
+  let decline = '';
+  let theirLine = false;
   for (const part of withoutGist(reply).split(/\r?\n|(?<=[.!?])[ \t]+/)) {
     let sentence = part.trim();
     if (!sentence) continue;
@@ -864,12 +939,23 @@ function sayableOnly(turn: PrivateTurn, reply: string): string {
       // Then their line is shown the way they wrote it, without the model's wording of it.
       const reworded = (turn.priv.size && sentenceSaysPrivateValue(plain, turn.priv, true)) || carriesDetail(addedTo(plain, line), turn.detail) || addsAVerdict(plain, line, turn);
       const shown = reworded ? asWritten(line) : withoutNoteLabel(sentence, turn.sayable);
-      if (shown && !kept.includes(shown)) kept.push(shown);
+      if (shown && !kept.includes(shown)) { kept.push(shown); theirLine = true; }
       continue;
     }
-    if (isRedirect(plain, turn)) kept.push(sentence);
+    const own = redirectOf(plain, turn);
+    if (own !== null) { kept.push(own === plain ? sentence : own); continue; }
+    // The model's own refusal stands when it names nothing; what follows a "but" in it stands when it is a statement
+    // of theirs ("I'd rather keep that to myself, but the money movement work is what draws me here").
+    const joint = /,?\s+(?:but|and|so)\s+/i.exec(plain);
+    const first = (joint ? plain.slice(0, joint.index) : plain).replace(/[.!,;]+$/, '');
+    if (!namelessDecline(first)) continue;
+    if (!decline) decline = `${capitalised(first.trim())}.`;
+    const after = joint ? capitalised(plain.slice(joint.index + joint[0].length).trim()) : '';
+    const ownAfter = after ? redirectOf(after, turn) : null;
+    if (ownAfter !== null) kept.push(ownAfter);
   }
-  return kept.join(' ');
+  // Their own line is the reply; a refusal in front of it would say the line is not the whole story.
+  return (decline && !theirLine ? [decline, ...kept] : kept).join(' ');
 }
 
 /**
