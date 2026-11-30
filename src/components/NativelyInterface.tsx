@@ -2495,7 +2495,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   }, []);
 
   // Glass and modern keep a dark panel under the light app theme; default and
-  // lavender follow the app.
+  // lavender follow the app. Text drawn ON the panel (message rows, inline
+  // code, quotes, answer labels) goes by this, not by isLightTheme: under the
+  // light app theme glass and modern painted near-black text on their dark
+  // panel (support report, 2026-11-30).
   const isLightSurface = interfaceThemeSurface(interfaceTheme, isLightTheme ? 'light' : 'dark') === 'light';
   // Lavender's code sits in a well of its own glass (2026-10-30), light or
   // dark with the app (2026-10-31), so it takes the matching code theme.
@@ -2587,7 +2590,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           }
           return (
             <code
-              className={`overlay-inline-code-surface rounded px-1 py-0.5 text-[13px] font-mono ${isLightTheme ? 'text-slate-800' : ''}`}
+              className={`overlay-inline-code-surface rounded px-1 py-0.5 text-[13px] font-mono ${isLightSurface ? 'text-slate-800' : ''}`}
               {...props}
             >
               {children}
@@ -2637,7 +2640,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         ),
         blockquote: ({ node, ...props }: any) => (
           <blockquote
-            className={`border-l-2 pl-3 italic my-1 ${isLightTheme ? 'border-slate-300 text-slate-600' : 'border-slate-700 text-slate-400'}`}
+            className={`border-l-2 pl-3 italic my-1 ${isLightSurface ? 'border-slate-300 text-slate-600' : 'border-slate-700 text-slate-400'}`}
             {...props}
           />
         ),
@@ -2707,7 +2710,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
       },
     }),
-    [isLightTheme],
+    [isLightSurface],
   );
 
   // ── Code-expansion spring ────────────────────────────────────────────────
@@ -10124,8 +10127,8 @@ Provide only the answer, nothing else.`;
   // other deps so its inclusion is mostly defensive.
   const renderMessageText = useCallback(
     (msg: Message) => {
-      const labelColorClass = isLightTheme ? 'text-slate-500' : 'text-slate-400';
-      const headerBorderClass = isLightTheme ? 'border-b pb-1.5 border-black/5' : 'border-b pb-1.5 border-white/5';
+      const labelColorClass = isLightSurface ? 'text-slate-500' : 'text-slate-400';
+      const headerBorderClass = isLightSurface ? 'border-b pb-1.5 border-black/5' : 'border-b pb-1.5 border-white/5';
 
       // ── Imperative streaming short-circuit ──────────────────────────────
       // While the message is mid-stream, render a plain div with a ref so
@@ -10708,7 +10711,7 @@ Provide only the answer, nothing else.`;
     // diagramsEnabled: flipping the switch must re-dispatch every row (a
     // Mermaid block is a diagram card when on, a code card when off).
     // handleDiagramRepaired is stable ([]).
-    [isLightTheme, mdComponents, appearance, t, diagramsEnabled, handleDiagramRepaired, handleDiagramLayout, interfaceTheme],
+    [isLightTheme, isLightSurface, mdComponents, appearance, t, diagramsEnabled, handleDiagramRepaired, handleDiagramLayout, interfaceTheme],
   );
 
   // We use a ref to hold the latest handlers to avoid re-binding the event listener on every render
@@ -12722,7 +12725,7 @@ Provide only the answer, nothing else.`;
                     <MessageRow
                       key={msg.id}
                       msg={msg}
-                      isLightTheme={isLightTheme}
+                      isLightTheme={isLightSurface}
                       isLavenderTheme={isLavenderTheme}
                       appearance={appearance}
                       renderMessageText={renderMessageText}
