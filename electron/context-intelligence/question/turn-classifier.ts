@@ -266,15 +266,17 @@ export const canonicalizeSttSpellings = (s: string): string => {
   });
   return out;
 };
+/** "Have you, uh, used GraphQL?": the hesitation goes with its commas (see question-resolver COMMA_HESITATION_RE). */
+const COMMA_HESITATION_RE = /,\s*\b(?:um+|uh+|uhm|erm+|er+|ah+|hmm+|hm+)\b\s*,\s*/gi;
 export const normalizeSttQuestion = (s: string, keepKnowVerb = false): string =>
-  canonicalizeSttSpellings(s).toLowerCase().replace(keepKnowVerb ? KNOW_VERB_FILLER_RE : FILLER_RE, ' ').replace(keepKnowVerb ? KNOW_VERB_MID_FILLER_RE : MID_FILLER_RE, '$1 ').replace(STUTTER_RE, '$1').replace(/\s+([,.?!])/g, '$1').replace(/\s+/g, ' ').trim();
+  (keepKnowVerb ? canonicalizeSttSpellings(s).replace(COMMA_HESITATION_RE, ' ') : canonicalizeSttSpellings(s)).toLowerCase().replace(keepKnowVerb ? KNOW_VERB_FILLER_RE : FILLER_RE, ' ').replace(keepKnowVerb ? KNOW_VERB_MID_FILLER_RE : MID_FILLER_RE, '$1 ').replace(STUTTER_RE, '$1').replace(/\s+([,.?!])/g, '$1').replace(/\s+/g, ' ').trim();
 /** Case-preserving variant for the question the model and the retriever see:
  *  "What is arh the discount pct?" reached the model verbatim and it answered
  *  about an "ARH percentage"; "what is arh so due for" became an "ARIS chart".
  *  Fillers are noise from the transcriber, never content. "Do you know GraphQL?" keeps its verb in every mode: the
  *  text is right everywhere, and only the two interview modes route on it (classifyTurn). */
 export const stripSttFillers = (s: string): string =>
-  canonicalizeSttSpellings(s).replace(new RegExp(KNOW_VERB_FILLER_RE.source, 'gi'), ' ').replace(new RegExp(KNOW_VERB_MID_FILLER_RE.source, 'gi'), '$1 ').replace(new RegExp(STUTTER_RE.source, 'gi'), '$1').replace(/\s+([,.?!])/g, '$1').replace(/\s+/g, ' ').trim();
+  canonicalizeSttSpellings(s).replace(COMMA_HESITATION_RE, ' ').replace(new RegExp(KNOW_VERB_FILLER_RE.source, 'gi'), ' ').replace(new RegExp(KNOW_VERB_MID_FILLER_RE.source, 'gi'), '$1 ').replace(new RegExp(STUTTER_RE.source, 'gi'), '$1').replace(/\s+([,.?!])/g, '$1').replace(/\s+/g, ' ').trim();
 const norm = (s: string) => normalizeSttQuestion(s);
 /** The modes where "do you know X?" is asked about the user's own record, and keeps its verb. */
 const KNOW_VERB_MODES: ReadonlySet<string> = new Set(['looking-for-work', 'technical-interview']);

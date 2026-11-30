@@ -68,8 +68,13 @@ function dedupeStutter(text: string): string {
   return out.replace(/\b(\w+)(\s+\1\b)+/gi, '$1');
 }
 
+/** A hesitation sound set off by commas mid-sentence: "Have you, uh, used GraphQL?" is "Have you used GraphQL?". Removing
+ *  only the sound left "Have you, used GraphQL?", which no question pattern reads (2026-11-30). */
+export const COMMA_HESITATION_RE = /,\s*\b(?:um+|uh+|uhm|erm+|er+|ah+|hmm+|hm+)\b\s*,\s*/gi;
+
 export function cleanUtterance(text: string): string {
   return dedupeStutter(String(text))
+    .replace(COMMA_HESITATION_RE, ' ')
     .replace(FILLER, ' ')
     // Removing a filler word strips the word but leaves its punctuation behind:
     // "so um, like, why…" becomes "so ,, why…". Collapse the orphans, or the

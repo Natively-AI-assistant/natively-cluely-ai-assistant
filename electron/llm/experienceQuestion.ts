@@ -44,7 +44,7 @@ function experienceObject(q: string): { object: string; index: number } {
  */
 export function isToolExperienceQuestion(question: string): boolean {
   const { object } = experienceObject(String(question ?? ''));
-  return object !== '' && !NOT_A_TOOL.has(object);
+  return object !== '' && !NOT_A_TOOL.has(object) && !asksAboutPerson(question);
 }
 
 const POINTING = new Set(['it', 'that', 'this', 'them', 'those', 'these']);
@@ -335,6 +335,41 @@ function askedTool(question: string): { name: string[]; lower: string; rest: str
 }
 
 /**
+ * Plain one-word names people use for tools, languages and services. "Do you know X?" asks about a person as often as
+ * about a tool ("Do you know John?", "Do you know Maria from payments?"), and a name such as "Kafka" or "John" looks the
+ * same. So under "do you know" a name counts as a tool only when it is written like one (GraphQL, AWS, Node.js, C#, K8s,
+ * a vendor in front) or is one of these. "Have you used X?" needs no such check: nobody uses John.
+ */
+const KNOWN_TOOL_WORDS = new Set(`kafka docker kubernetes terraform jenkins redis snowflake python rust java spark airflow django flask
+react angular vue svelte elasticsearch opensearch cassandra jest ansible grafana prometheus kotlin swift scala ruby rails perl php haskell
+elixir erlang clojure go golang dart flutter linux unix bash powershell git jira confluence figma tableau looker excel salesforce hubspot
+zendesk stripe twilio heroku vercel netlify firebase supabase postgres postgresql mysql oracle sqlite mariadb redshift bigquery databricks
+hadoop hive presto trino dbt kinesis lambda fargate azure nginx tomcat kibana logstash splunk datadog sentry pagerduty helm istio envoy
+consul vault nomad packer pulumi chef puppet circleci travis teamcity gitlab github bitbucket webpack vite babel rollup npm yarn pnpm
+maven gradle cargo pip conda numpy pandas scipy matplotlib pytorch tensorflow keras sklearn langchain spacy nltk opencv unity unreal
+blender selenium cypress playwright puppeteer mocha jasmine pytest junit postman swagger graphql grpc protobuf rabbitmq activemq zeromq
+nats pulsar celery sidekiq redux mobx rxjs jquery bootstrap tailwind sass storybook nextjs nuxt gatsby remix express fastapi spring
+hibernate laravel symfony dotnet blazor xamarin electron tauri matlab julia fortran cobol solidity ethereum cloudformation openshift
+rancher argo argocd flux spinnaker sonarqube nexus artifactory jfrog memcached mongodb mongo dynamodb couchdb neo4j influxdb clickhouse
+cockroachdb timescaledb fivetran segment amplitude mixpanel optimizely contentful strapi wordpress shopify magento drupal sharepoint
+servicenow workday sap netsuite quickbooks okta auth0 keycloak cloudflare akamai fastly twilio sendgrid mailchimp slack notion asana
+trello linear clickup miro canva photoshop illustrator sketch invision zeplin webflow framer bubble zapier airtable retool metabase
+superset powerbi qlik alteryx informatica talend nifi beam flink storm samza hbase kudu impala druid pinot vespa solr lucene pinecone
+weaviate milvus qdrant chroma faiss ollama llama mistral claude gemini openai anthropic copilot cursor vscode intellij eclipse xcode
+android ios swiftui jetpack compose`.split(/\s+/).filter(Boolean));
+const TOOL_SHAPED_RE = /[\p{Ll}\p{N}][\p{Lu}]|[\p{N}.+#]|^\p{Lu}{2,}$|^\p{Ll}+\p{Lu}/u;
+
+/** "Do you know Maria?", "Do you know Sarah Chen?": a name under "do you know" that is not written like a tool, nor a known one. */
+export function asksAboutPerson(question: string): boolean {
+  const q = String(question ?? '');
+  if (!/\bd(?:o|id|oes) you know\b/i.test(q) || pronounExperienceSubject(q)) return false;
+  const asked = askedTool(q);
+  if (!asked || !asked.name.length) return false;
+  if (asked.name.some((w) => TOOL_SHAPED_RE.test(w) || VENDOR_WORDS.has(w.toLowerCase()))) return false;
+  return !asked.name.some((w) => KNOWN_TOOL_WORDS.has(w.toLowerCase()));
+}
+
+/**
  * The question asks about something written as a name ("Are you comfortable with Docker?"), not about terms, a day or
  * a way of working ("...with net-30 terms?", "...with Friday delivery?", "...with relocating?"). The one case where a
  * tool reading may take the place of the preference notice.
@@ -381,6 +416,7 @@ const CALENDAR_WORDS = new Set(['monday', 'tuesday', 'wednesday', 'thursday', 'f
 export function toolRecordVerdict(question: string, record: string, wholeRecord = true): ToolRecordVerdict | null {
   const asked = askedTool(question);
   if (!asked || !String(record ?? '').trim()) return null;
+  if (asksAboutPerson(question)) return null;
   const text = recordText(record);
   if (!QUALIFIER_RE.test(asked.rest.trim())) return null;
   const found = (thing: string, named: RegExp): ToolRecordVerdict | null => {

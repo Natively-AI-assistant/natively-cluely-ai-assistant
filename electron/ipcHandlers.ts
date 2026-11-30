@@ -2865,7 +2865,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             let v3ProfilePort: unknown = null;
             let v3ProfileCounts = { profileResume: 0, profileJd: 0, profileFact: 0 };
             let v3ProfileResolved: Array<{ role: string; id: string }> = [];
-            let v3ProfileWhole: { tokens: number; docs: number; answersTokens?: number } | null = null;
+            let v3ProfileWhole: { tokens: number; docs: number; answersTokens?: number; resumeOnly?: boolean } | null = null;
             try {
               if (policy.profileSources?.length) {
                 const { collectV3ProfileSources } = require('./services/knowledge/v3ProfileSources');

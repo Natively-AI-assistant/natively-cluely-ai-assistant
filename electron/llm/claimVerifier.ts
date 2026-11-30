@@ -601,6 +601,15 @@ export const OFFER_ONLY_RE = /^\s*(?:and |so )?(?:I'?d|I would|I can|I could|I'm
  */
 export const CLOSING_FILLER_RE = /\b(?:(?:I'?d|I would|I'?ll|I will|I can|I could)(?: be able to)? (?:pick (?:it |that |this |them |things )?up|ramp up|get up to speed|learn (?:it|that|them) (?:quickly|fast))|pick(?:s|ing)? (?:it |that |things |new tools )?up (?:quickly|fast)|(?:a )?quick (?:ramp|study|learner)|new (?:territory|area|ground) for me|(?:is|are|would be) new territory|that'?s (?:the|my) honest (?:answer|take)|familiar (?:ground|thinking|territory)|that'?s where I'?d start|than (?:just )?(?:claim|say|list) (?:it|that|yes)|tell me where you(?:'d)? (?:want|like) to (?:dig in|go deeper|start)|^\W*(?:I'?m |I am |and I'?m )?(?:happy|glad) to (?:go into|go deeper|dig into|walk (?:you )?through|talk (?:you )?through|share more)|translates? (?:well|directly|over)|so I won'?t claim (?:it|that)|it'?s (?:on|listed on) my r[ée]sum[ée])\b/i;
 const CLOSING_CLAUSE_RE = /,\s+(?:so|and|which|but)\s/gi;
+/** A figure: a digit, or a spelled number with what it counts ("eight months", "two years", "three engineers"). */
+const STATES_FIGURE_RE = /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a dozen|twenty|thirty|fifty|a hundred|several)\s+(?:[\w-]+\s+)?(?:years?|months?|weeks?|days?|hours?|people|engineers?|developers?|services?|teams?|clients?|customers?|users?|projects?|times?|releases?)\b/i;
+/**
+ * A closing sentence that is filler ("I'd pick it up quickly", "familiar ground for me") and states no figure. One that
+ * does ("I'm a quick learner and moved from intern to owning the kiosk backend in eight months", "familiar ground after
+ * two years of it") is kept whole: the figure is a fact about them, and the cleanup must not take a fact out (review
+ * 2026-11-30). The stream gate holds by the same test.
+ */
+export const isClosingFiller = (sentence: string): boolean => CLOSING_FILLER_RE.test(sentence) && !STATES_FIGURE_RE.test(sentence);
 
 /**
  * The answer without that closing filler: the clause from its last ", so / , and / , which / , but" before the
@@ -621,7 +630,7 @@ export function dropClosingFiller(question: string, answer: string): string {
     const lastStart = starts.length ? starts[starts.length - 1] : 0;
     const last = body.slice(lastStart);
     const hit = CLOSING_FILLER_RE.exec(last);
-    if (!hit) break;
+    if (!hit || !isClosingFiller(last)) break;
     const clauses = [...last.slice(0, hit.index).matchAll(CLOSING_CLAUSE_RE)];
     const cut = clauses.length ? clauses[clauses.length - 1].index ?? -1 : -1;
     const next = cut >= 0 && words(last.slice(0, cut)) >= 5

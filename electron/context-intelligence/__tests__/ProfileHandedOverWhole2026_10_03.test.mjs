@@ -77,8 +77,10 @@ describe('profileWholeInfo: when the profile is handed over whole', () => {
     assert.equal(info.tokens, Math.ceil(RESUME_RAW.trim().length / 4) + Math.ceil(JD_RAW.trim().length / 4));
     assert.ok(info.tokens > 1200, 'larger than six passages hold');
   });
-  test('a document without raw text: size unknown, nothing is handed over whole', () => {
-    assert.equal(profileWholeInfo([DOCS[0], { ...DOCS[1], rawText: null }], LFW.allowedSourceTypes, LFW.profileSources), null);
+  test('a document without raw text: size unknown, it is not handed over whole', () => {
+    // A job description without raw text leaves the résumé whole on its own (2026-11-30); a résumé without it, nothing.
+    assert.equal(profileWholeInfo([DOCS[0], { ...DOCS[1], rawText: null }], LFW.allowedSourceTypes, LFW.profileSources).resumeOnly, true);
+    assert.equal(profileWholeInfo([{ ...DOCS[0], rawText: null }, DOCS[1]], LFW.allowedSourceTypes, LFW.profileSources), null);
     assert.equal(profileWholeInfo([{ ...DOCS[0], rawText: '   ' }], LFW.allowedSourceTypes, LFW.profileSources), null);
   });
   test('too large: the port keeps retrieving', () => {
@@ -197,5 +199,74 @@ describe('wiring: both surfaces tell the plan how large the profile is', () => {
     assert.ok(pack >= 3 && prof === pack, `${prof} of ${pack}`);
     assert.match(ipc, /profileWhole: v3ProfileWhole/);
     assert.match(bridge, /profileWhole: input\.profileWhole \?\? null/);
+  });
+});
+
+describe('a long job description no longer keeps the résumé from going whole (2026-11-30)', () => {
+  // Together too large, the résumé alone fits: it goes whole, the job description in passages. Before, neither went
+  // whole, so "X is not on the résumé" could not be said for any question in that meeting (prompt-composer
+  // toolVerdictNotice needs the résumé whole).
+  const longJd = { ...DOCS[1], rawText: `${JD_RAW}\n${filler('Responsibility', 260)}` };
+  const docs = [DOCS[0], longJd];
+  test('the plan is told the résumé alone', () => {
+    const info = profileWholeInfo(docs, LFW.allowedSourceTypes, LFW.profileSources);
+    assert.equal(info.resumeOnly, true);
+    assert.equal(info.docs, 1);
+    assert.equal(info.tokens, Math.ceil(RESUME_RAW.trim().length / 4));
+    assert.ok(Math.ceil(longJd.rawText.trim().length / 4) + info.tokens > PROFILE_WHOLE_MAX_TOKENS, 'together they do not fit');
+  });
+  test('the port: the résumé is one whole item, the job description stays in passages, the semantic arm still reads it', async () => {
+    let calls = 0;
+    const arm = async () => { calls++; return [{ sourceId: 'psrc_res', text: 'Harbourline item 3: maintained the service.', score: 0.9, chunkIndex: 3 }, { sourceId: 'psrc_jd', text: 'Experience with Kafka and PostgreSQL', score: 0.8, chunkIndex: 1 }]; };
+    const info = profileWholeInfo(docs, LFW.allowedSourceTypes, LFW.profileSources);
+    const decision = decide(req('Do you have Kafka experience, and what does the role require?', { profileWhole: info }));
+    const { evidence } = await mkPort(docs, { rawRetriever: arm }).retrieve({ decision });
+    const whole = evidence.filter((e) => e.section === PROFILE_WHOLE_SECTION);
+    assert.deepEqual(whole.map((e) => e.sourceId), ['psrc_res']);
+    assert.equal(whole[0].content.trim(), RESUME_RAW.trim());
+    assert.equal(evidence.filter((e) => e.sourceId === 'psrc_res' && /^Document text/.test(e.section ?? '')).length, 0, 'no résumé passages next to the whole résumé');
+    assert.ok(calls >= 1, 'the job description is still read in passages');
+    if (decision.retrievalPlan.sourceTypes.includes('JOB_DESCRIPTION')) assert.ok(evidence.some((e) => e.sourceId === 'psrc_jd'));
+  });
+  test('a profile-only turn does not plan the job description as if it were whole', () => {
+    const info = profileWholeInfo(docs, LFW.allowedSourceTypes, LFW.profileSources);
+    const both = profileWholeInfo(DOCS, LFW.allowedSourceTypes, LFW.profileSources);
+    const q = 'Have you used Terraform?';
+    const d = decide(req(q, { profileWhole: info }));
+    const dBoth = decide(req(q, { profileWhole: both }));
+    if (dBoth.retrievalPlan.sourceTypes.includes('JOB_DESCRIPTION') && !decide(req(q)).retrievalPlan.sourceTypes.includes('JOB_DESCRIPTION')) {
+      assert.ok(!d.retrievalPlan.sourceTypes.includes('JOB_DESCRIPTION'), JSON.stringify(d.retrievalPlan.sourceTypes));
+    }
+    assert.ok(d.retrievalPlan.sourceTypes.includes('RESUME'), JSON.stringify(d.retrievalPlan.sourceTypes));
+  });
+  test('a résumé that is itself too large: nothing whole, as before', () => {
+    const bigResume = { ...DOCS[0], rawText: `${RESUME_RAW}\n${filler('Padding', 400)}` };
+    assert.equal(profileWholeInfo([bigResume, longJd], LFW.allowedSourceTypes, LFW.profileSources), null);
+  });
+  test('a job description without raw text no longer blocks a résumé that has it', () => {
+    const info = profileWholeInfo([DOCS[0], { ...DOCS[1], rawText: null }], LFW.allowedSourceTypes, LFW.profileSources);
+    assert.equal(info?.resumeOnly, true);
+  });
+});
+
+describe('end to end: with a long job description the answer prompt still says "not on the résumé" (2026-11-30)', async () => {
+  const { composePrompt } = await import(pathToFileURL(path.join(base, 'generation/prompt-composer.js')).href);
+  const { verdictNoticeOf } = await import(pathToFileURL(path.join(base, '..', 'llm', 'experienceQuestion.js')).href);
+  const longJd = { ...DOCS[1], rawText: `${JD_RAW}\n${filler('Responsibility', 260)}` };
+  const prompt = async (q, docs) => {
+    const decision = decide(req(q, { modeId: 'technical-interview', scope: { userId: 'u1', modeId: 'technical-interview' }, profileWhole: profileWholeInfo(docs, MODE_POLICIES['technical-interview'].allowedSourceTypes, MODE_POLICIES['technical-interview'].profileSources) }));
+    const port = createProfileRetrievalPort({ docs, allowedSourceTypes: MODE_POLICIES['technical-interview'].allowedSourceTypes, profileSources: MODE_POLICIES['technical-interview'].profileSources, userId: 'u1' });
+    const { evidence } = await port.retrieve({ decision });
+    return composePrompt({ decision, policy: MODE_POLICIES['technical-interview'], evidence, attachedSourceCount: 0, profileSourceCount: docs.length, heardQuestion: true }).user;
+  };
+  test('a tool the résumé never names: the code says so, with the long job description loaded', async () => {
+    for (const docs of [DOCS, [DOCS[0], longJd]]) {
+      const user = await prompt('Have you used Terraform?', docs);
+      assert.deepEqual(verdictNoticeOf(user), { verdict: 'absent', thing: 'Terraform' }, `${docs[1].rawText.length} chars of JD`);
+    }
+  });
+  test('a tool the résumé names is still found', async () => {
+    const user = await prompt('Have you used gRPC?', [DOCS[0], longJd]);
+    assert.notEqual(verdictNoticeOf(user)?.verdict, 'absent');
   });
 });

@@ -17,7 +17,7 @@
 // explicitly framed as untrusted data.
 
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
-import { EXPERIENCE_QUESTION_RE, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool } from '../../llm/experienceQuestion';
+import { EXPERIENCE_QUESTION_RE, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool, asksAboutPerson } from '../../llm/experienceQuestion';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
 import { packContext, estimateTokens, TRIMMED_EVIDENCE_MARKER, type PackBudget, type PackedContext } from './context-packer';
@@ -1480,7 +1480,8 @@ export function personalCommitmentNotice(question: string, modeId: string | unde
           + 'its numbers, dates, limits and exceptions, plainly: do not reopen or soften it. A value they marked private stays unsaid.)'
         : ')');
   }
-  if (personalExperienceRe(modeId).test(q)) {
+  // "Do you know Maria?" asks about a person, not whether the user has used something (2026-11-30).
+  if (personalExperienceRe(modeId).test(q) && !asksAboutPerson(q)) {
     // ownWords: About you, the mode's notes or an always-on skill are above
     // (2026-11-09 review). "Only if the evidence shows it" alone turned a
     // written "5 years with Go" into "I'll confirm that and come back to you".

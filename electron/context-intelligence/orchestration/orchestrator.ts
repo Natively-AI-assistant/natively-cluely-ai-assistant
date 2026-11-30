@@ -77,7 +77,7 @@ export interface AnswerRequest {
   attachedCorpusTokens?: number | null;
   /** Size and count of the profile documents the profile port hands over whole this turn
    *  (profile-retrieval-port profileWholeInfo). Set by the engine bridge; absent/null = retrieval as before. */
-  profileWhole?: { tokens: number; docs: number; answersTokens?: number } | null;
+  profileWhole?: { tokens: number; docs: number; answersTokens?: number; resumeOnly?: boolean } | null;
   /**
    * One bounded fast-model call that restates the question in the vocabulary a
    * document would use (see retrieval/llm-query-rewrite.ts). Injected by the engine
@@ -373,7 +373,7 @@ export function decide(req: AnswerRequest): Readonly<TurnDecision> {
     && !CODE_ASK_RE.test(q.resolved)
     && policy.retrievalPolicy.enabled;
   const readWithWholeProfile = (t: SourceType): boolean =>
-    (profileFits && (t === 'RESUME' || t === 'JOB_DESCRIPTION')) || (t === 'PROFILE_FACT' && answersFit);
+    (profileFits && (t === 'RESUME' || (t === 'JOB_DESCRIPTION' && !req.profileWhole?.resumeOnly))) || (t === 'PROFILE_FACT' && answersFit);
   const profilePrimaryTypes: SourceType[] = profilePrimaryTurn
     ? policy.allowedSourceTypes.filter(readWithWholeProfile) : [];
   const retrieves = cls.shouldRetrieve || sourcePrimaryTurn || profilePrimaryTypes.length > 0;
@@ -444,7 +444,9 @@ export function decide(req: AnswerRequest): Readonly<TurnDecision> {
   // a profile loaded had no résumé in the prompt. No claim is added: what the
   // evidence may SUPPORT is unchanged, only what is in view.
   const fittingTypes: SourceType[] = retrieves ? [
-    ...policy.allowedSourceTypes.filter((t) => (wholeProfile && (t === 'RESUME' || t === 'JOB_DESCRIPTION')) || (wholeAnswers && t === 'PROFILE_FACT')),
+    // Only the documents that go whole: with the résumé alone (`resumeOnly`), the job description is planned only
+    // when the question plans it, and read in passages.
+    ...policy.allowedSourceTypes.filter((t) => (wholeProfile && (t === 'RESUME' || (t === 'JOB_DESCRIPTION' && !req.profileWhole?.resumeOnly))) || (wholeAnswers && t === 'PROFILE_FACT')),
     ...(packFits && req.hasAttachedDocuments === true && req.profileOnlyDocuments !== true
       && policy.allowedSourceTypes.includes('REFERENCE_FILE') ? ['REFERENCE_FILE' as SourceType] : []),
   ] : [];

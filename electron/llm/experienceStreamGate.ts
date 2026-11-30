@@ -26,7 +26,7 @@
  * reading, so they cannot disagree about whether, or about which tool. Every other answer passes through untouched.
  * String work only: no platform branches, same on macOS and Windows.
  */
-import { CLOSING_FILLER_RE, FULL_RECORD_MODES, dropClosingFiller } from './claimVerifier';
+import { FULL_RECORD_MODES, dropClosingFiller, isClosingFiller } from './claimVerifier';
 import {
   denyUnbackedYes, dropUnlinkedWork, opensWithNo, unbackedYesOpening, unlinkedWorkCandidates, verdictNoticeOf,
   verdictQuestion, type VerdictNotice,
@@ -155,7 +155,7 @@ export class ExperienceStreamGate {
         fillerFrom = -1;
         break;
       }
-      if (CLOSING_FILLER_RE.test(sentence)) { if (fillerFrom < 0) fillerFrom = starts[i]; }
+      if (isClosingFiller(sentence)) { if (fillerFrom < 0) fillerFrom = starts[i]; }
       else fillerFrom = -1;
     }
     if (fillerFrom >= 0) safeEnd = fillerFrom;
