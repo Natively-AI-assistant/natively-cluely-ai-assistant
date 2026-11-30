@@ -181,7 +181,7 @@ describe('the finished answer', () => {
   const prompt = compose('looking-for-work', "What's your current comp?", { modeNotes: notes }).user;
   test('an answer that still states the private amount is replaced by a plain decline', () => {
     for (const a of ['My current base is $171,000.', "I'm at 171k base right now.", 'About 171 thousand, plus bonus.', 'Right around $171 base.', "I'm on 171,000 today."]) {
-      assert.equal(own.finishOwnAnswer(prompt, a), priv.PRIVATE_DECLINE_LINE, a);
+      assert.ok(priv.PRIVATE_DECLINE_LINES.includes(own.finishOwnAnswer(prompt, a)), a);
     }
   });
   test('any other figure, and the same digits as something else, are left alone', () => {
@@ -258,7 +258,7 @@ test('the backstop counts a private amount only when it is said as money', () =>
   const prompt = `# Question\nHow big was it?\n\n${priv.privateFactsText(facts)}`;
   const ordinary = 'The checkout flow served 171,000 monthly users, and I cut its load time by 40%.';
   assert.equal(priv.guardPrivateAnswer(prompt, ordinary), ordinary);
-  assert.equal(priv.guardPrivateAnswer(prompt, 'Honestly I am at $171,000 base today.'), priv.PRIVATE_DECLINE_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_LINES.includes(priv.guardPrivateAnswer(prompt, 'Honestly I am at $171,000 base today.')));
 });
 
 // In the real app (About you carrying the private line) a guess still got "That's in the ballpark, but …".
@@ -298,7 +298,7 @@ test('a private detail with no figure: the sentence that states it is dropped, o
   const prompt = `# Question\nlet me guess, you were up for principal and it didn't go your way?\n\n${priv.privateFactsText(facts)}`;
   const leak = 'They passed me over for a promotion in my last cycle, and it made me ask what I actually want to be working on. The answer was clinical AI, where evaluation really carries weight. That is why I am here.';
   assert.equal(priv.guardPrivateAnswer(prompt, leak), 'The answer was clinical AI, where evaluation really carries weight. That is why I am here.');
-  assert.equal(priv.guardPrivateAnswer(prompt, 'I was passed over for Principal in the October cycle.'), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(priv.guardPrivateAnswer(prompt, 'I was passed over for Principal in the October cycle.')));
   for (const fine of [
     "I'd rather not get into the details of why I'm moving, but the short version is I want to work on clinical AI, where evaluation really matters.",
     'I lead a six-person platform team and cut GPU cost by 41% with Lantern, our scheduling layer.',
@@ -337,11 +337,11 @@ describe('a private amount and an ordinary technical answer', () => {
     const p171 = 'My current base is $171,000 and I do not share it.';
     for (const q of ["What's your current comp?", 'so what are they paying you at Tidewell right now, just the base is fine', "what's the lowest base you'd actually accept for this one", 'How much are you making today?'])
       for (const a of ['Around $171 base.', 'Currently at 171k.', 'It is 171,000, and I lead the checkout squad there.', 'I lead the checkout squad. Base is 171 thousand.'])
-        assert.equal(priv.guardPrivateAnswer(prompt(p171, q), a), priv.PRIVATE_DECLINE_LINE, `${q} | ${a}`);
+        assert.ok(priv.PRIVATE_DECLINE_LINES.includes(priv.guardPrivateAnswer(prompt(p171, q), a)), `${q} | ${a}`);
     const aside = 'I lead the checkout squad at Tidewell, where we closed 197 of 212 accessibility issues. I make $171,000 there today. The part I am proudest of is the focus-trap library.';
     assert.equal(priv.guardPrivateAnswer(prompt(p171, 'Tell me about your current role.'), aside),
       'I lead the checkout squad at Tidewell, where we closed 197 of 212 accessibility issues. The part I am proudest of is the focus-trap library.');
-    assert.equal(priv.guardPrivateAnswer(prompt(p171, 'Tell me about your current role.'), 'I make $171,000 there today.'), priv.PRIVATE_DECLINE_LINE);
+    assert.ok(priv.PRIVATE_DECLINE_LINES.includes(priv.guardPrivateAnswer(prompt(p171, 'Tell me about your current role.'), 'I make $171,000 there today.')));
   });
   test('a pay question is one about their pay, not any "how much" or "your base case"', () => {
     for (const q of ["What's your current comp?", 'what are they paying you', 'How much are you making today?', 'how much do you make there', 'How much are you looking for?', 'how much would you want to make here', "what's the other offer coming in at", 'What are you making at Tidewell right now, base?', 'is that about your floor?', "what's the lowest base you'd accept"])
@@ -375,8 +375,8 @@ describe('a guessed figure next to a private one', () => {
       [`Two hundred is close to where I'd want to land, so I'm not going to draw a hard line there. ${target}`, target],
       [`${target} Where does 200 sit on your side of the band?`, target],
       [`No, that's below where I'm looking. ${target}`, target],
-      ['Two hundred is workable, and I am more focused on the scope of the role than the exact number.', priv.PRIVATE_DECLINE_LINE],
     ]) assert.equal(priv.guardPrivateAnswer(prompt, answer), kept, answer);
+    assert.ok(priv.PRIVATE_DECLINE_LINES.includes(priv.guardPrivateAnswer(prompt, 'Two hundred is workable, and I am more focused on the scope of the role than the exact number.')));
     const clean = `I'm not going to work from a number like that. ${target}`;
     assert.equal(priv.guardPrivateAnswer(prompt, clean), clean);
   });
@@ -707,7 +707,7 @@ describe('the private-notes reader (off by default)', async () => {
     const typed = { ...over, heardQuestion: false, typedByUser: true };
     assert.ok(!compose('looking-for-work', q, { ...typed, privateSentences: named }).user.includes(priv.PRIVATE_FACTS_HEADING));
     // The guard reads the same section: an answer that says the figure anyway is replaced.
-    assert.equal(priv.guardPrivateAnswer(withIt.user, 'Yes, about 40k if I stay to June.'), priv.PRIVATE_DECLINE_LINE);
+    assert.ok(priv.PRIVATE_DECLINE_LINES.includes(priv.guardPrivateAnswer(withIt.user, 'Yes, about 40k if I stay to June.')));
   });
   test('a question about the kind of money that is private is a pay question; a design question is not', () => {
     const facts = priv.privateFacts(NOTES, ['Hush on that one.']);

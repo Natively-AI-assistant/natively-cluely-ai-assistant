@@ -17,7 +17,7 @@ import { pathToFileURL } from 'node:url';
 const gen = path.resolve(process.cwd(), 'dist-electron/electron/context-intelligence/generation');
 const ld = (p) => import(pathToFileURL(path.join(process.env.OWN_GATE_DIST || gen, p)).href);
 const { OwnAnswerStreamGate, OptionStreamGate, finishOwnAnswer, keepsTwoOptionShape, afterOptionLeadIn, OWN_ANSWER_SHAPE_HEADING } = await ld('ownAnswerShape.js');
-const { PrivateStreamGate, AnswerPartReader, guardPrivateAnswer, PRIVATE_FACTS_HEADING, PRIVATE_DECLINE_LINE, PRIVATE_DECLINE_DETAIL_LINE } = await ld('privateFacts.js');
+const { PrivateStreamGate, AnswerPartReader, guardPrivateAnswer, PRIVATE_FACTS_HEADING, PRIVATE_DECLINE_LINES, PRIVATE_DECLINE_DETAIL_LINES } = await ld('privateFacts.js');
 
 const prompt = ({ facts = [], question, shape = false }) => [
   '# Evidence', '<evidence>…</evidence>',
@@ -95,9 +95,9 @@ describe('a private fact is decided before it is shown', () => {
   });
   test('nothing but the private fact: the decline line, and no fragment was shown first', () => {
     const { shown, frames } = streamed(P_REASON, 'Honestly? Tidewell is folding the Booking web team into the mobile team in January.');
-    assert.equal(shown, PRIVATE_DECLINE_DETAIL_LINE);
+    assert.ok(PRIVATE_DECLINE_DETAIL_LINES.includes(shown));
     for (const f of frames.slice(0, -1)) assert.equal(f, '');
-    assert.equal(finishOwnAnswer(P_DESIGN, 'Sure. My base is $141,300 right now.'), PRIVATE_DECLINE_LINE);
+    assert.ok(PRIVATE_DECLINE_LINES.includes(finishOwnAnswer(P_DESIGN, 'Sure. My base is $141,300 right now.')));
   });
   test('line breaks around a cut sentence are kept, two at most; a cut first sentence leaves no leading space', () => {
     assert.equal(finishOwnAnswer(P_DESIGN, 'I\'d virtualise the list so only visible rows render.\n\nMy base is $141,300 right now.\n\nThen cursor pagination.'),
@@ -116,7 +116,7 @@ describe('a question about pay, or a guess: the reply is held to its end', () =>
       assert.equal(shown, finishOwnAnswer(p, a));
       assert.ok(!shown.includes('141'), shown);
     }
-    assert.equal(finishOwnAnswer(P_PAY, a), PRIVATE_DECLINE_LINE);
+    assert.ok(PRIVATE_DECLINE_LINES.includes(finishOwnAnswer(P_PAY, a)));
   });
   test('an opening that rates the guess is gone before anything is shown; the gist line stays', () => {
     const a = 'That\'s in the ballpark, but I\'d rather not get into my current number. I\'m targeting around $148,000 base.\n\n[[GIST]] targeting 148k';

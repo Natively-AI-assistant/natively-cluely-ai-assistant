@@ -354,9 +354,7 @@ export function privateFactsText(facts: readonly PrivateFact[]): string {
     + 'denied.\n'
     + `When the question asks for it, asks whether it is so, or guesses at it, the user does not answer that. Write ${PRIVATE_REPLY_TAG} alone on the first `
     + 'line. Then, if their notes give them a line to say on that subject, write only that line, as they wrote it, put in the first person: one or two '
-    + 'sentences. If their notes give no line for that subject, write one or two plain sentences from their résumé and notes about the rest of what was '
-    + 'asked (their work, what they want from this role): no word about the subject, no yes or no, no "not", no refusal and nothing about keeping '
-    + 'anything back. A note written for another question is not said in its place.\n'
+    + 'sentences. If their notes give no line for that subject, write two things and nothing else. First a refusal of a few words that names nothing: not the subject, not a reason, not "yet" or "for now". Then one or two plain sentences from their résumé and notes on the rest of what was asked, or on the work they do when nothing else was asked: no word about the subject, no yes or no, no "not". A note written for another question is not said in its place.\n'
     + 'For that fact this replaces "say it as written" above; their other saved answers are still said as written.';
 }
 
@@ -575,10 +573,30 @@ export function withoutGuessEcho(answer: string, question: string, facts: readon
 }
 
 /** Said in place of an answer that stated a private amount. Names no topic: the amount may be pay, an offer, a floor. */
-export const PRIVATE_DECLINE_LINE = 'I\'d rather keep that number to myself, but I\'m happy to talk about what I\'m looking for in this role.';
-
-/** Said in place of an answer that was nothing but a private detail with no figure in it. */
-export const PRIVATE_DECLINE_DETAIL_LINE = 'I\'d rather keep that to myself, but I\'m happy to talk about what I\'m looking for in this role.';
+/**
+ * What is shown when nothing of the reply can be: a refusal that names nothing, and where the talk can go instead.
+ * Which wording is picked by the question, so two such replies in one interview do not read as the same canned line
+ * and the same question always gets the same one (the stream and the finished answer must agree).
+ */
+export const PRIVATE_DECLINE_LINES: readonly string[] = [
+  'I\'d rather keep that number to myself, but I\'m happy to talk about what I\'m looking for in this role.',
+  'I\'d rather not put a number on that, but I\'m glad to talk about what I\'m looking for here.',
+  'That number is one I\'d rather keep to myself, but I\'m happy to work from the range you have for this role.',
+];
+/** The same, where what is kept back is not an amount. */
+export const PRIVATE_DECLINE_DETAIL_LINES: readonly string[] = [
+  'I\'d rather keep that to myself, but I\'m happy to talk about what I\'m looking for in this role.',
+  'I\'d rather not get into that, but I\'m glad to go deeper on the work itself.',
+  'That\'s not something I want to get into, but I\'m happy to talk through anything about the role.',
+];
+export const PRIVATE_DECLINE_LINE = PRIVATE_DECLINE_LINES[0];
+export const PRIVATE_DECLINE_DETAIL_LINE = PRIVATE_DECLINE_DETAIL_LINES[0];
+export function privateDeclineLine(question: string, amount: boolean): string {
+  let sum = 0;
+  for (const ch of String(question ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')) sum = (sum * 31 + ch.charCodeAt(0)) % 9973;
+  const lines = amount ? PRIVATE_DECLINE_LINES : PRIVATE_DECLINE_DETAIL_LINES;
+  return lines[sum % lines.length];
+}
 
 const QUOTED_FACT_RE = /"([^"\n]{3,260})"/g;
 
@@ -738,11 +756,11 @@ function guardWholeAnswer(turn: PrivateTurn, answer: string): string {
   const { prompt, facts, question } = turn;
   const left = (rest: string, decline: string) => { const kept = withoutGist(rest); return kept.length >= MIN_REST_CHARS ? kept : decline; };
   const unsaid = withoutPrivateValue(answer, facts, question);
-  if (unsaid !== null) return isPayQuestion(question, facts) ? PRIVATE_DECLINE_LINE : left(unsaid, PRIVATE_DECLINE_LINE);
+  if (unsaid !== null) return isPayQuestion(question, facts) ? privateDeclineLine(turn.question, true) : left(unsaid, privateDeclineLine(turn.question, true));
   const rest = withoutSentences(answer, (sentence) => carriesDetail(sentence, turn.detail) || deniesOrWithholds(sentence, turn));
-  if (rest !== null) return left(stripGuessVerdict(prompt, rest), PRIVATE_DECLINE_DETAIL_LINE);
+  if (rest !== null) return left(stripGuessVerdict(prompt, rest), privateDeclineLine(turn.question, false));
   const unrated = GUESS_QUESTION_RE.test(question) ? withoutGuessEcho(answer, question, facts, sayableAmounts(prompt, question, facts)) : null;
-  if (unrated !== null) return left(stripGuessVerdict(prompt, capitalised(unrated)), PRIVATE_DECLINE_LINE);
+  if (unrated !== null) return left(stripGuessVerdict(prompt, capitalised(unrated)), privateDeclineLine(turn.question, true));
   // Only an opening that rated the guess goes: the rest, its gist line included, is the answer as it came.
   return stripGuessVerdict(prompt, answer);
 }
@@ -806,7 +824,7 @@ function subjectAndShared(prompt: string, question: string, facts: readonly Priv
 }
 
 const REDIRECT_MIN_SHARED_WORDS = 3;
-const CLAUSE_JOIN_RE = /,\s+(?=(?:so|but|and|which|because|since|though|although|while)\s)/i;
+const CLAUSE_JOIN_RE = /,\s+(?=(?:so|but|and|which|because|since|though|although|while|not)\s)/i;
 /**
  * A sentence of the model's own that can be shown on a marked turn, or as much of it as can: a plain statement made
  * of the user's shared material that says nothing about what was asked. No verdict, no negation, no word of holding
@@ -848,7 +866,7 @@ const isRedirect = (sentence: string, turn: PrivateTurn): boolean => redirectOf(
  * than that the question is not answered. "My notice", "for now", "yet", a name: not this.
  */
 const NAMELESS_WORDS = new Set(("i i'd i'm i'll would will am rather prefer not to keep that that's this it one private myself get getting into go going share "
-  + "discuss comment on talk about here just leave there pass skip don't won't can't something want is a the of for me if okay ok alright with you").split(' '));
+  + "discuss comment on talk about here just leave there pass skip don't won't can't can able something want is a the of for me if okay ok alright with you").split(' '));
 const NAMELESS_VERB_RE = /\b(?:keep|get(?:ting)? into|go(?:ing)? into|share|discuss|comment|talk about|leave|pass|skip)\b/i;
 const NAMELESS_REFUSES_RE = /\b(?:rather|prefer|not|private|myself|pass|skip|leave)\b|n't\b/i;
 function namelessDecline(clause: string): boolean {
@@ -857,6 +875,27 @@ function namelessDecline(clause: string): boolean {
   return words.length >= 3 && words.length <= 14 && words.every((w) => NAMELESS_WORDS.has(w))
     && NAMELESS_VERB_RE.test(text) && NAMELESS_REFUSES_RE.test(text) && /\b(?:that|this|it)\b/.test(text);
 }
+
+/**
+ * The model's refusal with what it names taken out: "I'd rather not get into my personal schedule here" tells them
+ * there is a personal schedule to get into; "I'd rather not get into that" does not. Its own verb is kept, so the
+ * wording still follows how the model answered this question. '' when the clause is not a refusal.
+ */
+const REFUSAL_OPEN_RE = /^(?:honestly,?\s+|look,?\s+|well,?\s+)?(i(?:['’]d| would) rather not|i(?:['’]d| would) prefer not to|i(?:['’]m| am) not (?:able|going) to|i can(?:['’]t|not)|i won['’]t|i don['’]t want to)\s+(get into|go into|share|discuss|talk about|comment on)\b/i;
+const REFUSAL_KEEP_RE = /^(?:honestly,?\s+|look,?\s+|well,?\s+)?i(?:['’]d| would| am going to|['’]m going to|['’]ll| want to)(?: rather| prefer to)? keep\b[^.!?]*\b(?:to myself|private|out of (?:this|it|that)|between (?:me|us))\b/i;
+function namelessForm(clause: string): string {
+  const text = clause.trim().replace(/[.!,;]+$/, '');
+  if (namelessDecline(text)) return `${capitalised(text)}.`;
+  const open = REFUSAL_OPEN_RE.exec(text);
+  if (open) return `${capitalised(open[1])} ${open[2].toLowerCase()} that.`;
+  return REFUSAL_KEEP_RE.test(text) ? "I'd rather keep that to myself." : '';
+}
+
+/**
+ * The question speaks of a person: the user ("you"), someone else ("they came in at…"), or the asker's own read of
+ * them ("I'd bet…"). A question with none of these is about a system or a spec.
+ */
+const ADDRESSES_USER_RE = /\b(?:you|your|yours|yourself|they|them|their|theirs|he|she|his|her|hers|i|my|me|mine)\b|\b(?:you|they|i|he|she)['’](?:re|ve|d|ll|m|s)\b/i;
 
 /**
  * Said in the first person about their own situation: there is nothing ("Nothing planned.", "I don't have anything on
@@ -876,7 +915,7 @@ function deniesOrWithholds(sentence: string, turn: PrivateTurn): boolean {
   if (BLANKET_DENIAL_RE.test(plain) && (FIRST_PERSON_RE.test(plain) || NOTHING_OWN_RE.test(plain)) && !SKILL_TALK_RE.test(plain)) return true;
   if (!NAMED_REFUSAL_RE.test(plain) || isPayQuestion(turn.question, turn.facts)) return false;
   const words = [...sayTokens(plain)].filter((t) => !/^\d/.test(t));
-  return words.some((w) => turn.fact.has(w) && !turn.names.has(w)) || (plain.toLowerCase().match(/\b[a-z]{3}\b/g) ?? []).some((w) => turn.fact.has(w));
+  return words.some((w) => turn.fact.has(w)) || (plain.toLowerCase().match(/\b[a-z]{3}\b/g) ?? []).some((w) => turn.fact.has(w));
 }
 
 /** A sentence that says where their pay sits without the figure: "above the top of your range", "a bit over that". */
@@ -910,7 +949,7 @@ function asWritten(line: SayableLine): string {
 /** A label that names the question the line answers, not part of what is said. */
 const ASKED_LABEL_RE = /^(?:if|when|in case|should)\b|\b(?:ask|asks|asked|comes up|come up)\b|^(?:fine to say|ok to say|okay to say|what i say|say|answer)\b/i;
 
-function sayableOnly(turn: PrivateTurn, reply: string): string {
+function sayableParts(turn: PrivateTurn, reply: string): { text: string; substance: boolean } {
   const kept: string[] = [];
   let decline = '';
   let theirLine = false;
@@ -944,38 +983,42 @@ function sayableOnly(turn: PrivateTurn, reply: string): string {
     }
     const own = redirectOf(plain, turn);
     if (own !== null) { kept.push(own === plain ? sentence : own); continue; }
-    // The model's own refusal stands when it names nothing; what follows a "but" in it stands when it is a statement
+    // The model's own refusal stands without what it names; what follows a "but" in it stands when it is a statement
     // of theirs ("I'd rather keep that to myself, but the money movement work is what draws me here").
     const joint = /,?\s+(?:but|and|so)\s+/i.exec(plain);
-    const first = (joint ? plain.slice(0, joint.index) : plain).replace(/[.!,;]+$/, '');
-    if (!namelessDecline(first)) continue;
-    if (!decline) decline = `${capitalised(first.trim())}.`;
+    const refusal = namelessForm(joint ? plain.slice(0, joint.index) : plain);
+    if (!refusal) continue;
+    if (!decline) decline = refusal;
     const after = joint ? capitalised(plain.slice(joint.index + joint[0].length).trim()) : '';
     const ownAfter = after ? redirectOf(after, turn) : null;
     if (ownAfter !== null) kept.push(ownAfter);
   }
   // Their own line is the reply; a refusal in front of it would say the line is not the whole story.
-  return (decline && !theirLine ? [decline, ...kept] : kept).join(' ');
+  return { text: (decline && !theirLine ? [decline, ...kept] : kept).join(' '), substance: kept.length > 0 };
 }
+const sayableOnly = (turn: PrivateTurn, reply: string): string => sayableParts(turn, reply).text;
 
 /**
  * A reply the model marked (PRIVATE_REPLY_TAG), without the mark: the user's own note lines in it, and nothing else
  * when it has any.
  */
 function guardTaggedReply(turn: PrivateTurn, reply: string): string {
-  // Nothing on the turn to hold the reply to (no notes file, no résumé): it is checked like any other reply.
-  if (!turn.sayable.length && !turn.shared.size) return guardWholeAnswer(turn, reply.trim()).trim() || PRIVATE_DECLINE_DETAIL_LINE;
-  const said = sayableOnly(turn, reply);
-  if (said) return said;
+  // Nothing on the turn to hold the reply to (no notes file, no résumé): it is checked like any other reply. So is a
+  // mark on a question that speaks of no person and uses no word of the private fact ("What does WCAG 2.2 mean
+  // for that screen?"): it asks nothing of theirs, and a mark there would turn a design answer into a refusal.
+  const asksNothingOfTheirs = !turn.whole && !ADDRESSES_USER_RE.test(turn.question) && !subjectTokens(turn.question).some((w) => turn.fact.has(w));
+  if ((!turn.sayable.length && !turn.shared.size) || asksNothingOfTheirs) return guardWholeAnswer(turn, reply.trim()).trim() || privateDeclineLine(turn.question, false);
+  const said = sayableParts(turn, reply);
+  if (said.substance || (said.text && !PAY_QUESTION_RE.test(turn.question))) return said.text;
   // Neither a line of theirs nor a plain statement from their material. Asked outright what they are paid or what an
   // offer is worth, a refusal gives nothing away (everyone is paid something), so the model's own words stand, checked
   // like any other reply to a pay question, without a sentence that places their pay ("above the top of your range").
   // Asked whether something is so (a bonus they would lose, trouble at work, a move), the model's own refusal, reason
   // or denial is what leaked on replay ("I need to stay around Boston through spring", "it's my problem not theirs"):
   // none of it is shown.
-  if (!PAY_QUESTION_RE.test(turn.question)) return PRIVATE_DECLINE_DETAIL_LINE;
+  if (!PAY_QUESTION_RE.test(turn.question)) return privateDeclineLine(turn.question, false);
   const unplaced = withoutGist(reply).split(/\r?\n|(?<=[.!?])[ \t]+/).map((part) => part.trim()).filter((part) => part && !PAY_PLACED_RE.test(part) && !REPLY_VERDICT_RE.test(part.replace(/^[\s"'“‘*_>-]+/, ''))).join(' ');
-  return (unplaced.length >= MIN_REST_CHARS ? guardWholeAnswer(turn, unplaced).trim() : '') || PRIVATE_DECLINE_LINE;
+  return (unplaced.length >= MIN_REST_CHARS ? guardWholeAnswer(turn, unplaced).trim() : '') || said.text || privateDeclineLine(turn.question, true);
 }
 
 /** `text` split at the first mark: what came before it, and the marked reply after it (null when there is no mark). */
@@ -1103,13 +1146,13 @@ export class PrivateStreamGate {
       // user's own lines from the marked part follow it.
       if (!this.keptChars && !this.cut) return guardTaggedReply(this.turn, reply);
       const said = sayableOnly(this.turn, reply);
-      if (this.cut && this.keptChars < MIN_REST_CHARS) return said || (this.cut === 'value' ? PRIVATE_DECLINE_LINE : PRIVATE_DECLINE_DETAIL_LINE);
+      if (this.cut && this.keptChars < MIN_REST_CHARS) return said || (this.cut === 'value' ? privateDeclineLine(this.turn.question, true) : privateDeclineLine(this.turn.question, false));
       return out + pending + (said ? ` ${said}` : '');
     }
     // Nothing was cut: the answer exactly as it came, its last whitespace and its gist line included.
     if (!this.cut) return out + pending + (this.gistLeaks ? '' : this.sep + (this.gist ?? ''));
     // Cut, and too little left to be an answer. Nothing of it was shown (fewer than MIN_REST_CHARS were kept).
-    if (this.keptChars < MIN_REST_CHARS) return this.cut === 'value' ? PRIVATE_DECLINE_LINE : PRIVATE_DECLINE_DETAIL_LINE;
+    if (this.keptChars < MIN_REST_CHARS) return this.cut === 'value' ? privateDeclineLine(this.turn.question, true) : privateDeclineLine(this.turn.question, false);
     return out + pending;
   }
 

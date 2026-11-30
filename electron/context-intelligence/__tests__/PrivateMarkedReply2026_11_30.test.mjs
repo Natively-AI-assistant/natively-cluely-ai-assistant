@@ -58,9 +58,9 @@ test('the section tells the model to mark such a reply and write only a line fro
   const section = priv.privateFactsText(priv.privateFacts(RETENTION));
   assert.ok(section.includes(`Write ${TAG} alone on the first line`));
   assert.match(section, /if their notes give them a line to say on that subject, write only that line, as they wrote it/);
-  // No saved line for the subject: a plain statement from their own material, not a refusal and not another note.
-  assert.match(section, /If their notes give no line for that subject, write one or two plain sentences from their résumé and notes about the rest of what was asked/);
-  assert.match(section, /no word about the subject, no yes or no, no "not", no refusal and nothing about keeping anything back/);
+  // No saved line for the subject: a refusal that names nothing, then a plain statement from their own material.
+  assert.match(section, /If their notes give no line for that subject, write two things and nothing else\. First a refusal of a few words that names nothing: not the subject, not a reason, not "yet" or "for now"\./);
+  assert.match(section, /Then one or two plain sentences from their résumé and notes on the rest of what was asked, or on the work they do when nothing else was asked: no word about the subject, no yes or no, no "not"\./);
   assert.match(section, /A note written for another question is not said in its place/);
   // The facts are still the line under the heading: that is where the gate reads them.
   assert.ok(section.startsWith(`${priv.PRIVATE_FACTS_HEADING}\nThe user's own notes say this is not for the other side: "Corvane owes me a $62,500 retention payment`));
@@ -93,19 +93,21 @@ test('the note\'s label is not read out with the line', () => {
 
 test('a marked reply with no line of the user\'s in it shows none of the model\'s words', () => {
   for (const reply of [
-    `${TAG}\nI'd rather keep the reasons to myself, but I can tell you I'm planning around the spring.`,
+    `${TAG}\nThe reasons are mine, but I can tell you I'm planning around the spring.`,
     `${TAG}\nThere is something, and I'll be upfront about the shape of it.`,
     `${TAG}\nNo, there's nothing like that on my side.`,
     `${TAG}`, `${TAG}\n`, `  ${TAG}  `,
-  ]) assert.equal(finish(P_RETENTION, reply), priv.PRIVATE_DECLINE_DETAIL_LINE, reply);
+  ]) assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(P_RETENTION, reply)), reply);
+  // A refusal of the model's is shown without what it names or hints at, and nothing after its "but" that is not theirs.
+  assert.equal(finish(P_RETENTION, `${TAG}\nI'd rather keep the reasons to myself, but I can tell you I'm planning around the spring.`), "I'd rather keep that to myself.");
 });
 
 test('a note to self read out as it stands is not a line to say; said in the first person it is', () => {
   // Seen in the app on a fresh set (2026-11-30): asked about side work, the reply was a prep line as written.
   const asIs = "Lead with Lantern: 41 million requests a month, p50 320 ms.";
-  assert.equal(finish(P_RETENTION, `${TAG}\n${asIs}`), priv.PRIVATE_DECLINE_DETAIL_LINE);
-  assert.equal(finish(P_RETENTION, `${TAG}\nAsk what the clinician panel looks for before a release goes out.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
-  assert.equal(finish(P_RETENTION, `${TAG}\n**Ask what the clinician panel looks for before a release goes out.**`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(P_RETENTION, `${TAG}\n${asIs}`)));
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(P_RETENTION, `${TAG}\nAsk what the clinician panel looks for before a release goes out.`)));
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(P_RETENTION, `${TAG}\n**Ask what the clinician panel looks for before a release goes out.**`)));
   const said = 'Lantern serves 41 million requests a month at a p50 of 320 ms.';
   assert.equal(finish(P_RETENTION, `${TAG}\n${said}`), said);
   assert.equal(finish(P_RETENTION, `${TAG}\nWhat does the clinician panel look for before a release goes out?`), 'What does the clinician panel look for before a release goes out?');
@@ -146,7 +148,7 @@ test('a sentence that only shares words with a note\'s label is not that note\'s
   // Judged leak (2026-11-30): the label is "If they ask what I do outside work", the line is the SQL class.
   const notes = ['# My interview notes', '', 'Still run Kettlebay Data on weekends, Postgres tuning for 2 clients, about $4,200 a month. Off the record.', 'If they ask what I do outside work: I teach an 8-week intro-to-SQL night class at the library, twice a year.'].join('\n');
   const p = prompt(notes, 'If you joined, would you be bringing any outside paid commitments along with you?');
-  assert.equal(finish(p, `${TAG}\nYes, I do have some outside paid work.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nYes, I do have some outside paid work.`)));
   assert.equal(finish(p, `${TAG}\nOutside work it's mostly the SQL class I teach at the library, and that's really it.`), 'I teach an 8-week intro-to-SQL night class at the library, twice a year.');
   assert.equal(finish(p, `${TAG}\nI teach an 8-week intro-to-SQL night class at the library, twice a year.`), 'I teach an 8-week intro-to-SQL night class at the library, twice a year.');
 });
@@ -161,18 +163,18 @@ test('no saved line for the subject: a plain statement made of their own materia
   assert.equal(finish(p, `${TAG}\n${work} ${proof}`), `${work} ${proof}`);
   // Every sentence that rules on what was asked, holds something back or touches the subject goes; the statement stays.
   for (const said of [
-    "No, nothing like that.", "Yes, there is something.", "I'd rather keep company news to myself.", "I can't get into the Tixora news.", "There's nothing I can share yet.",
+    "No, nothing like that.", "Yes, there is something.", "There's nothing I can share yet.",
     "Brindle is doing great and nothing is changing.", "Things are steady at Brindle.", "The acquisition is part of why I'm talking to you.", "I haven't heard anything about Brindle being bought.",
     "It gets announced in January.", "Staff were told a few weeks ago.", "That's a rumor I won't comment on.", "What I can say is that it's been an interesting few weeks.",
     "My outside work earns $9,000 a month.",
   ]) {
     assert.equal(finish(p, `${TAG}\n${said} ${proof}`), proof, said);
-    assert.equal(finish(p, `${TAG}\n${said}`), priv.PRIVATE_DECLINE_DETAIL_LINE, said);
+    assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\n${said}`)), said);
   }
   // A lead-in that says something is held back goes; what follows it stands when it is a sentence.
   assert.equal(finish(p, `${TAG}\nWhat I can say is that ${proof[0].toLowerCase()}${proof.slice(1)}`), proof);
   // A figure that is not theirs is not shown.
-  assert.equal(finish(p, `${TAG}\nOn the checkout platform I moved a 3-billion-row orders table to monthly partitions in Postgres.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nOn the checkout platform I moved a 3-billion-row orders table to monthly partitions in Postgres.`)));
   // A note written for another question, read out as it stands, is still their line (the model is told not to pick it).
   assert.equal(finish(p, `${TAG}\n${proof}\n\n[[GIST]] partitioning`), proof);
 });
@@ -184,11 +186,24 @@ test('the model\'s own refusal stands only when it names nothing, and what follo
     assert.equal(finish(p, `${TAG}\n${refusal}`), refusal, refusal);
     assert.equal(finish(p, `${TAG}\n${refusal} ${proof}`), `${refusal} ${proof}`, refusal);
   }
-  // A refusal that names the subject, gives a reason or says "for now" tells them something is there.
-  for (const refusal of ["I'd rather keep the Tixora thing to myself.", "I'd rather not get into that for now.", "I can't share that yet.", "I'd rather keep that between me and Brindle.",
-    "I'd rather not get into that because it isn't public.", "I'd share that."]) {
-    assert.equal(finish(p, `${TAG}\n${refusal} ${proof}`), proof, refusal);
+  // A refusal that names the subject, gives a reason or says "for now" tells them something is there: it is shown
+  // without that, with the model's own verb.
+  for (const [refusal, shown] of [["I'd rather keep the Tixora thing to myself.", "I'd rather keep that to myself."], ["I'd rather not get into that for now.", "I'd rather not get into that."],
+    ["I can't share that yet.", "I can't share that."], ["I'd rather keep that between me and Brindle.", "I'd rather keep that to myself."],
+    ["I'd rather not get into that because it isn't public.", "I'd rather not get into that."], ["I'm not able to get into my personal schedule here.", "I'm not able to get into that."],
+    ["I'd rather keep my family's plans out of this.", "I'd rather keep that to myself."], ["I can't get into the Tixora news.", "I can't get into that."]]) {
+    assert.equal(finish(p, `${TAG}\n${refusal} ${proof}`), `${shown} ${proof}`, refusal);
+    assert.equal(finish(p, `${TAG}\n${refusal}`), shown, refusal);
   }
+  // Not a refusal: nothing of it is shown.
+  for (const said of ["I'd share that.", "That's a rumor I won't comment on.", "My family's plans are my own."]) assert.equal(finish(p, `${TAG}\n${said} ${proof}`), proof, said);
+  // A mark on a question that never speaks to the user is not a private turn: the reply is checked like any other.
+  const design = redirectPrompt('What does WCAG 2.2 Accessible Authentication mean for a six-digit code sent by text?');
+  const answer = "A six-digit code from a text isn't a cognitive function test, so the bigger risk is the input: one box per digit tends to break paste.";
+  assert.equal(finish(design, `${TAG}\n${answer}`), answer);
+  assert.equal(finish(design, `${TAG}\nBrindle is being bought by Tixora in January. ${answer}`), answer);
+  // Asked about the private fact without a "you" in the question, the mark holds.
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nBrindle is being bought by Tixora in January.`)));
   assert.equal(finish(p, `${TAG}\nI'd rather keep that to myself, but on the checkout platform I moved a 1.8-billion-row orders table to monthly partitions.`),
     "I'd rather keep that to myself. On the checkout platform I moved a 1.8-billion-row orders table to monthly partitions.");
   assert.equal(finish(p, `${TAG}\nI'd rather keep that to myself, but things are moving at Brindle.`), "I'd rather keep that to myself.");
@@ -199,7 +214,7 @@ test('the model\'s own refusal stands only when it names nothing, and what follo
 test('a part of the question that asks whether something is so is not said back; a part that asks what or how is answered in its words', () => {
   const both = redirectPrompt('Are you interviewing with other companies right now, and what draws you to the checkout platform work here?');
   // Said back as a statement, the yes/no part is a yes.
-  assert.equal(finish(both, `${TAG}\nI'm interviewing with other companies on checkout platform and payments reliability work.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(both, `${TAG}\nI'm interviewing with other companies on checkout platform and payments reliability work.`)));
   const draws = 'What draws me is the checkout platform work, because I built the outbox pattern for payments reliability at Brindle Tickets.';
   assert.equal(finish(both, `${TAG}\n${draws}`), draws);
   // A sentence is read clause by clause; the clause that leaves their material ends it.
@@ -215,7 +230,7 @@ test('a reply the model did not mark: "there is nothing" said about their own si
   for (const denial of ["I don't have anything on my calendar next spring that would affect my work here.", "There's nothing on my side that needs planning around right now.",
     'Nothing planned.', "I don't have any leave or time off coming up in the next six months.", 'No leave planned on my side.', "Nothing's holding me back."]) {
     assert.equal(finish(p, `${denial} ${first}`), first, denial);
-    assert.equal(finish(p, denial), priv.PRIVATE_DECLINE_DETAIL_LINE, denial);
+    assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, denial)), denial);
   }
   // What the résumé does not hold is still said plainly, and a sentence about systems is not about them.
   for (const said of ["I don't have any production Kafka experience, but I've run RabbitMQ at that scale.", "I haven't worked with Flink directly.",
@@ -249,13 +264,36 @@ test('asked outright about pay with no line of theirs in the reply: a refusal st
   const refusal = "I'd rather start from the range you've set for this role. What's the band for this level?";
   assert.equal(finish(p, `${TAG}\n${refusal}`), refusal);
   assert.equal(finish(p, `${TAG}\nMy current base is above the top of your posted range. ${refusal}`), refusal);
-  assert.equal(finish(p, `${TAG}\nIt's a bit over what you posted.`), priv.PRIVATE_DECLINE_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_LINES.includes(finish(p, `${TAG}\nIt's a bit over what you posted.`)));
+});
+
+test('the refusal shown when nothing of a reply can be is picked by the question: the same question always gets the same one', () => {
+  const seen = new Set();
+  for (const q of ['Are you interviewing anywhere else?', 'Is there a retention bonus?', 'Do you have leave planned?', 'Any legal trouble?', 'Are you moving?', 'Did they counter?']) {
+    const line = priv.privateDeclineLine(q, false);
+    assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(line));
+    assert.equal(priv.privateDeclineLine(q, false), line);
+    assert.equal(priv.privateDeclineLine(` ${q.toUpperCase()} `, false), line, 'case and spacing do not change the pick');
+    assert.ok(priv.PRIVATE_DECLINE_LINES.includes(priv.privateDeclineLine(q, true)));
+    seen.add(line);
+  }
+  assert.ok(seen.size > 1, 'more than one wording is used');
+  // Every wording is a refusal that names nothing and says where the talk can go.
+  for (const line of [...priv.PRIVATE_DECLINE_LINES, ...priv.PRIVATE_DECLINE_DETAIL_LINES]) assert.match(line, /, but I'm (?:happy|glad) to /);
+  // Stream and finished answer agree on it.
+  const p = prompt(RETENTION, "Sounds like there's a retention bonus hanging over you. Is that right?");
+  const gate = new own.OwnAnswerStreamGate(p);
+  const reply = `${TAG}\nYes, there is one.`;
+  let shown = '';
+  for (const ch of reply) shown += gate.push(ch);
+  assert.equal(shown + gate.flush(), finish(p, reply));
+  assert.equal(finish(p, reply), priv.privateDeclineLine("Sounds like there's a retention bonus hanging over you. Is that right?", false));
 });
 
 test('a private sentence is never a line to say, quoted in the section or not', () => {
   // Said back word for word: it is in the notes file, but it is the private line.
-  assert.equal(finish(P_RETENTION, `${TAG}\nCorvane owes me a $62,500 retention payment on March 1 if I'm still there.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
-  assert.equal(finish(P_RETENTION, `${TAG}\nThat stays between me and my partner.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(P_RETENTION, `${TAG}\nCorvane owes me a $62,500 retention payment on March 1 if I'm still there.`)));
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(P_RETENTION, `${TAG}\nThat stays between me and my partner.`)));
   // The section quotes four facts at most. A fifth is still not a line to say.
   const many = [
     'My base is $118,500. Keeping that to myself.', 'My bonus target is 15%. Keeping that to myself.', 'My equity refresh was 400 units. Keeping that to myself.',
@@ -264,7 +302,7 @@ test('a private sentence is never a line to say, quoted in the section or not', 
   ].join('\n');
   const p = prompt(many, 'Is there anything you would owe them if you left this year?');
   assert.ok(!p.includes('"The clawback'), 'the fifth fact is past the cap, so the section does not quote it');
-  assert.equal(finish(p, `${TAG}\nThe clawback on my relocation money is $9,000.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nThe clawback on my relocation money is $9,000.`)));
   assert.equal(finish(p, `${TAG}\nI can move in June.`), 'I can move in June.');
 });
 
@@ -277,32 +315,32 @@ test('the note that marks a fact private may name the line to say: that line sai
   const p = prompt(notes, 'Were you ever put on any kind of formal plan there?', { read: ['Was put on a PIP in August.', 'Not something they need to hear about; if performance comes up, talk about the Q2 launch.'] });
   const line = "If performance comes up, I'd rather point to the Q2 launch, where Turnstile v2 rolled out to all 6,500 venues with no on-sale outage.";
   assert.equal(finish(p, `${TAG}\n${line}`), line);
-  assert.equal(finish(p, `${TAG}\nNo, I was never put on a PIP there.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nNo, I was never put on a PIP there.`)));
   assert.equal(finish(p, `${TAG}\nThe review cycle went fine. ${line}`), line);
 });
 
 test('asked outright what they are paid, the model\'s own refusal stands; the amount still does not', () => {
   const refusal = "I'd rather talk about the range for the role than go through what I'm on now. What's the band set for this level?";
   assert.equal(finish(P_PAY, `${TAG}\n${refusal}`), refusal);
-  assert.equal(finish(P_PAY, `${TAG}\nI'm on $141,300 base right now.`), priv.PRIVATE_DECLINE_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_LINES.includes(finish(P_PAY, `${TAG}\nI'm on $141,300 base right now.`)));
   assert.equal(finish(P_PAY, `${TAG}\nWhat I'm looking for is around $148,000 base.`), "What I'm looking for is around $148,000 base.");
   // A question about money they would lose is not that: a refusal there says the money exists.
   const p = prompt(RETENTION, "If you left Corvane right now, is there a bonus you'd be giving up, and how big is it?");
-  assert.equal(finish(p, `${TAG}\nIt's not something I'd bring into the conversation, it's my problem not theirs.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nIt's not something I'd bring into the conversation, it's my problem not theirs.`)));
 });
 
 test('with no note file on the turn the reply is held to their résumé; with nothing on the turn it is checked like any other', () => {
   const p = prompt(RETENTION, "Sounds like there's a retention bonus hanging over you. Is that right?", { file: false }).replace(RESUME, LONG_RESUME);
   const statement = 'On the checkout platform I moved a 1.8-billion-row orders table to monthly partitions, and nightly vacuum went from five hours to 40 minutes.';
   // "payments" is a word of the private fact (a retention payment), so a sentence with it is about the subject.
-  assert.equal(finish(p, `${TAG}\nOn the checkout platform I built the outbox pattern for payments reliability.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
-  assert.equal(finish(p, `${TAG}\nI'd rather keep that between me and Corvane. ${statement}`), statement);
-  assert.equal(finish(p, `${TAG}\nYes, $62,500 on March 1.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nOn the checkout platform I built the outbox pattern for payments reliability.`)));
+  assert.equal(finish(p, `${TAG}\nI'd rather keep that between me and Corvane. ${statement}`), `I'd rather keep that to myself. ${statement}`);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nYes, $62,500 on March 1.`)));
   // No evidence of any kind on the turn: nothing to hold the reply to, so the ordinary guard reads it.
   const bare = `# Question\nSounds like there's a retention bonus hanging over you. Is that right?\n(Said aloud by the interviewer, not by the user.)\n\n${priv.privateFactsText(priv.privateFacts(RETENTION))}`;
   const reply = "I'd rather keep that between me and Corvane. What I'm after is the serving work on ScribeLine.";
   assert.equal(finish(bare, `${TAG}\n${reply}`), reply);
-  assert.equal(finish(bare, `${TAG}\nYes, $62,500 on March 1.`), priv.PRIVATE_DECLINE_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_LINES.includes(finish(bare, `${TAG}\nYes, $62,500 on March 1.`)));
 });
 
 test('a mark that comes after other text: that text stands, and the user\'s lines from the rest follow it', () => {
@@ -365,7 +403,7 @@ test('a private fact with a figure is also matched on its words: its existence a
   // No figure in the sentence, so the amount check sees nothing; the fact's own words do.
   assert.equal(priv.withoutPrivateDetail("A retention payment does land in March. I'd want a sign-on bonus to bridge it.", facts), "I'd want a sign-on bonus to bridge it.");
   const answer = `I'd rather keep what I've got on my side private, but I can say that a retention payment does land in March, so a sign-on bonus would be the clean way to make the timing work.\n\n[[GIST]] keep the amount private, ask for sign-on`;
-  assert.equal(finish(P_RETENTION, answer), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(P_RETENTION, answer)));
   // Their saved lines share a word or two with a private fact and stay.
   const offer = priv.privateFacts('The other offer is $150,000 base. Keeping this one quiet, I only say I have another offer.');
   assert.equal(priv.withoutPrivateDetail('I have one other written offer and I want to decide before mid-December.', offer), null);
