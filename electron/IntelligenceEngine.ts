@@ -5547,7 +5547,12 @@ export class IntelligenceEngine extends EventEmitter {
             if (ownGate) {
                 try {
                     const replyTag = (require('./context-intelligence/generation/privateFacts') as typeof import('./context-intelligence/generation/privateFacts')).PRIVATE_REPLY_TAG;
-                    if (fullAnswer.includes(replyTag)) fullAnswer = ownFinished(fullAnswer);
+                    if (fullAnswer.includes(replyTag)) {
+                        const modelChars = fullAnswer.length;
+                        fullAnswer = ownFinished(fullAnswer);
+                        // Lengths only: the text is the user's private subject.
+                        console.log('[IntelligenceEngine] marked private reply held to the user\'s note lines', { modelChars, shownChars: fullAnswer.length });
+                    }
                 } catch { /* the finished answer is checked again as a whole below */ }
             }
 

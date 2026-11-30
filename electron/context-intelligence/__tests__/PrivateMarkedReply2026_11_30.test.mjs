@@ -224,7 +224,7 @@ test('a private fact with a figure is also matched on its words: its existence a
 test('the engine reads a marked reply as the text the gate showed', () => {
   const src = fs.readFileSync(path.resolve(process.cwd(), 'electron/IntelligenceEngine.ts'), 'utf8');
   const flush = src.indexOf('const ownTail = ownGate.flush();');
-  const swap = src.indexOf('if (fullAnswer.includes(replyTag)) fullAnswer = ownFinished(fullAnswer);');
+  const swap = src.indexOf('fullAnswer = ownFinished(fullAnswer);', src.indexOf('if (fullAnswer.includes(replyTag)) {'));
   assert.ok(flush > 0 && swap > flush, 'after the stream ends, a marked reply becomes the checked text before any later check reads it');
   assert.ok(src.slice(flush, swap).includes('PRIVATE_REPLY_TAG'), 'the mark is the one the section names');
   // Every later use of the answer in that function comes after the swap: the final event, the session line, the return.
