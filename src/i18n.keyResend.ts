@@ -29,11 +29,11 @@ const ROWS: Record<string, Row> = {
   ],
   'Send': ['Отправить', '发送', '送信', 'Enviar'],
   'Sending…': ['Отправка…', '正在发送…', '送信中…', 'Enviando…'],
-  "If that email has a Natively API key, it's on its way. Check Spam and Promotions too.": [
-    'Если на этот email оформлен ключ Natively API, письмо уже в пути. Проверьте также «Спам» и «Промоакции».',
-    '如果该邮箱有 Natively API 密钥，邮件已在路上。也请查看“垃圾邮件”和“推广”。',
-    'このメールアドレスに Natively API キーがあれば、メールを送信しました。「迷惑メール」と「プロモーション」も確認してください。',
-    'Si ese correo tiene una clave de Natively API, ya va en camino. Revisa también Spam y Promociones.',
+  "If that email has a Natively API key or Pro license, it's on its way. Check Spam and Promotions too.": [
+    'Если на этот email оформлен ключ Natively API или лицензия Pro, письмо уже в пути. Проверьте также «Спам» и «Промоакции».',
+    '如果该邮箱有 Natively API 密钥或 Pro 许可证，邮件已在路上。也请查看“垃圾邮件”和“推广”。',
+    'このメールアドレスに Natively API キーまたは Pro ライセンスがあれば、メールを送信しました。「迷惑メール」と「プロモーション」も確認してください。',
+    'Si ese correo tiene una clave de Natively API o una licencia Pro, ya va en camino. Revisa también Spam y Promociones.',
   ],
   'Cancel': ['Отмена', '取消', 'キャンセル', 'Cancelar'],
   'Too many tries. Please try again in an hour.': [
