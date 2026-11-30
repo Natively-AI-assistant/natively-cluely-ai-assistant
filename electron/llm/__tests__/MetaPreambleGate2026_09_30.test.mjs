@@ -198,7 +198,8 @@ describe('wiring', () => {
 
   test('hotkey: the gate runs only where the post-stream strip runs, before the first paint', () => {
     assert.match(engine, /const preambleGate = \(!isSpeculative && !codingGate && !isCodingAnswerType\(answerPlan\.answerType\)\)/);
-    assert.match(engine, /const paintBuffered = \(token: string\): void => \{\s*if \(preambleGate\) \{\s*token = preambleGate\.push\(token\);\s*if \(!token\) return;/);
+    // `checked` (2026-11-30): the own-answer gate's tail at the end of the stream already went through both gates.
+    assert.match(engine, /const paintBuffered = \(token: string, checked = false\): void => \{\s*if \(preambleGate && !checked\) \{\s*token = preambleGate\.push\(token\);\s*if \(!token\) return;/);
     assert.match(engine, /unpainted = stripPlanningPreamble\(fullAnswer\)\.text;/);
     assert.match(engine, /if \(!isSpeculative && fullAnswer && !isCodingAnswerType\(answerPlan\.answerType\)\) \{\s*try \{\s*const \{ stripPlanningPreamble \}/);
   });
