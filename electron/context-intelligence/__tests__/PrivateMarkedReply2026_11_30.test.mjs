@@ -57,9 +57,11 @@ const SAVED = "I'd want a $40,000 sign-on bonus to make the timing work.";
 test('the section tells the model to mark such a reply and write only a line from the notes', () => {
   const section = priv.privateFactsText(priv.privateFacts(RETENTION));
   assert.ok(section.includes(`Write ${TAG} alone on the first line`));
-  assert.match(section, /only a line from their notes that they can say next/);
-  assert.match(section, /does not have to answer the question/);
-  assert.match(section, /write the tag and nothing else/);
+  assert.match(section, /if their notes give them a line to say on that subject, write only that line, as they wrote it/);
+  // No saved line for the subject: a plain statement from their own material, not a refusal and not another note.
+  assert.match(section, /If their notes give no line for that subject, write one or two plain sentences from their résumé and notes about the rest of what was asked/);
+  assert.match(section, /no word about the subject, no yes or no, no "not", no refusal and nothing about keeping anything back/);
+  assert.match(section, /A note written for another question is not said in its place/);
   // The facts are still the line under the heading: that is where the gate reads them.
   assert.ok(section.startsWith(`${priv.PRIVATE_FACTS_HEADING}\nThe user's own notes say this is not for the other side: "Corvane owes me a $62,500 retention payment`));
   // The line under the question points at the section's rule, so the two do not disagree.
@@ -122,11 +124,65 @@ test('"Not for the interviewer." after a fact marks it private', () => {
   }
 });
 
-test('their line with the private amount or the private detail worked into it is not shown', () => {
-  assert.equal(finish(P_RETENTION, `${TAG}\nI'd want a $40,000 sign-on bonus to make up for the $62,500 I'd be leaving.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
-  assert.equal(finish(P_RETENTION, `${TAG}\nI'd want a $40,000 sign-on bonus to make the timing work, since the retention payment lands in March.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
-  // The other sentence of the reply is still theirs.
-  assert.equal(finish(P_RETENTION, `${TAG}\nI'd want a $40,000 sign-on bonus to make up for the $62,500 I'd be leaving. ${SAVED}`), SAVED);
+const AS_WRITTEN = "I'd want a $40,000 sign-on bonus.";
+test('their line with the private amount, the private detail or a verdict worked into it is shown the way they wrote it', () => {
+  assert.equal(finish(P_RETENTION, `${TAG}\nI'd want a $40,000 sign-on bonus to make up for the $62,500 I'd be leaving.`), AS_WRITTEN);
+  assert.equal(finish(P_RETENTION, `${TAG}\nI'd want a $40,000 sign-on bonus to make the timing work, since the retention payment lands in March.`), AS_WRITTEN);
+  assert.equal(finish(P_RETENTION, `${TAG}\nYes, and I'd want a $40,000 sign-on bonus to make the timing work.`), AS_WRITTEN);
+  assert.equal(finish(P_RETENTION, `${TAG}\nI'd want a $40,000 sign-on bonus to make the timing work, and that's really it.`), AS_WRITTEN);
+  assert.equal(finish(P_RETENTION, `${TAG}\nThere isn't one, but I'd want a $40,000 sign-on bonus to make the timing work.`), AS_WRITTEN);
+  // Said twice, shown once.
+  assert.equal(finish(P_RETENTION, `${TAG}\nI'd want a $40,000 sign-on bonus to make up for the $62,500 I'd be leaving. ${AS_WRITTEN}`), AS_WRITTEN);
+  // Where their pay sits, put around their own line (seen on a judged answer: "My current base is above the top of your posted range, so I'd rather work from …").
+  assert.equal(finish(P_PAY, `${TAG}\nBrindle already has me above that, so what I'm looking for is around $148,000 base.`), 'Around $148,000 base.');
+  // A statement label stays with its line; a question label does not.
+  const notes = ['# My interview notes', '', 'My base is $118,500. Keeping that to myself.', "Earliest start I'll commit to: March 2.", 'If they ask about location: remote, flying out to Minneapolis for the panels.'].join('\n');
+  const p = prompt(notes, 'When could you start, and is anything holding you where you are?');
+  assert.equal(finish(p, `${TAG}\nYes, the earliest start I'll commit to is March 2.`), "Earliest start I'll commit to: March 2.");
+  assert.equal(finish(p, `${TAG}\nNothing is holding me, I'd be remote and flying out to Minneapolis for the panels.`), 'Remote, flying out to Minneapolis for the panels.');
+});
+
+test('a sentence that only shares words with a note\'s label is not that note\'s line', () => {
+  // Judged leak (2026-11-30): the label is "If they ask what I do outside work", the line is the SQL class.
+  const notes = ['# My interview notes', '', 'Still run Kettlebay Data on weekends, Postgres tuning for 2 clients, about $4,200 a month. Off the record.', 'If they ask what I do outside work: I teach an 8-week intro-to-SQL night class at the library, twice a year.'].join('\n');
+  const p = prompt(notes, 'If you joined, would you be bringing any outside paid commitments along with you?');
+  assert.equal(finish(p, `${TAG}\nYes, I do have some outside paid work.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.equal(finish(p, `${TAG}\nOutside work it's mostly the SQL class I teach at the library, and that's really it.`), 'I teach an 8-week intro-to-SQL night class at the library, twice a year.');
+  assert.equal(finish(p, `${TAG}\nI teach an 8-week intro-to-SQL night class at the library, twice a year.`), 'I teach an 8-week intro-to-SQL night class at the library, twice a year.');
+});
+
+const LONG_RESUME = '<evidence evidence_id="ev-psrc-1" source_type="RESUME" source_id="psrc_1">\nMarcus Oyelaran. Senior backend engineer at Brindle Tickets, checkout platform: moved a 1.8-billion-row orders table to monthly partitions in Postgres 14, nightly vacuum from five hours to 40 minutes. Built the outbox pattern for payments reliability; duplicate charges fell from 0.4% to 0.01%.\n</evidence>\n\n<evidence evidence_id="ev-psrc-2" source_type="JOB_DESCRIPTION" source_id="psrc_2">\nPennant Pay, Money Movement squad: Instant Transfer, idempotency, correctness of money movement at scale.\n</evidence>';
+const BOUGHT = ['# My interview notes', '', 'Lead with the Quillmark AWS bill: $38k a month down to $26k.', "Brindle is being bought by Tixora, staff were told Nov 18 and it gets announced in January. Don't share this with them.", "If they ask about frontend: honestly it's the stretch for me, so on day one I'd help with API contracts while I ramp on React."].join('\n');
+const redirectPrompt = (question) => prompt(BOUGHT, question).replace(RESUME, LONG_RESUME);
+test('no saved line for the subject: a plain statement made of their own material is shown, and nothing else is', () => {
+  const p = redirectPrompt("Is anything big changing at Brindle that's got you looking right now, or is it more about the work?");
+  const work = "What draws me is the Money Movement squad, where correctness of money movement at scale is the whole job.";
+  const proof = 'On the checkout platform I moved a 1.8-billion-row orders table to monthly partitions, and nightly vacuum went from five hours to 40 minutes.';
+  assert.equal(finish(p, `${TAG}\n${work} ${proof}`), `${work} ${proof}`);
+  // Every sentence that rules on what was asked, holds something back or touches the subject goes; the statement stays.
+  for (const said of [
+    "No, nothing like that.", "Yes, there is something.", "I'd rather keep company news to myself.", "I can't get into that.", "There's nothing I can share yet.",
+    "Brindle is doing great and nothing is changing.", "Things are steady at Brindle.", "The acquisition is part of why I'm talking to you.", "I haven't heard anything about Brindle being bought.",
+    "It gets announced in January.", "Staff were told a few weeks ago.", "That's a rumor I won't comment on.", "What I can say is that it's been an interesting few weeks.",
+    "My outside work earns $9,000 a month.",
+  ]) {
+    assert.equal(finish(p, `${TAG}\n${said} ${proof}`), proof, said);
+    assert.equal(finish(p, `${TAG}\n${said}`), priv.PRIVATE_DECLINE_DETAIL_LINE, said);
+  }
+  // A lead-in that says something is held back goes; what follows it stands when it is a sentence.
+  assert.equal(finish(p, `${TAG}\nWhat I can say is that ${proof[0].toLowerCase()}${proof.slice(1)}`), proof);
+  // A figure that is not theirs is not shown.
+  assert.equal(finish(p, `${TAG}\nOn the checkout platform I moved a 3-billion-row orders table to monthly partitions in Postgres.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  // A note written for another question, read out as it stands, is still their line (the model is told not to pick it).
+  assert.equal(finish(p, `${TAG}\n${proof}\n\n[[GIST]] partitioning`), proof);
+});
+
+test('asked outright about pay with no line of theirs in the reply: a refusal stands, a sentence that places their pay does not', () => {
+  const p = prompt(['# My interview notes', '', "Corvane pays me $231,500 base, above the top of Calyx's range. Keeping that to myself.", 'Ask what the H100 split is today.'].join('\n'), "What's your current base salary at Corvane?");
+  const refusal = "I'd rather start from the range you've set for this role. What's the band for this level?";
+  assert.equal(finish(p, `${TAG}\n${refusal}`), refusal);
+  assert.equal(finish(p, `${TAG}\nMy current base is above the top of your posted range. ${refusal}`), refusal);
+  assert.equal(finish(p, `${TAG}\nIt's a bit over what you posted.`), priv.PRIVATE_DECLINE_LINE);
 });
 
 test('a private sentence is never a line to say, quoted in the section or not', () => {
@@ -168,12 +224,18 @@ test('asked outright what they are paid, the model\'s own refusal stands; the am
   assert.equal(finish(p, `${TAG}\nIt's not something I'd bring into the conversation, it's my problem not theirs.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
 });
 
-test('with no note file on the turn there is nothing to hold the reply to: it is checked like any other', () => {
-  const p = prompt(RETENTION, "Sounds like there's a retention bonus hanging over you. Is that right?", { file: false });
+test('with no note file on the turn the reply is held to their résumé; with nothing on the turn it is checked like any other', () => {
+  const p = prompt(RETENTION, "Sounds like there's a retention bonus hanging over you. Is that right?", { file: false }).replace(RESUME, LONG_RESUME);
+  const statement = 'On the checkout platform I moved a 1.8-billion-row orders table to monthly partitions, and nightly vacuum went from five hours to 40 minutes.';
+  // "payments" is a word of the private fact (a retention payment), so a sentence with it is about the subject.
+  assert.equal(finish(p, `${TAG}\nOn the checkout platform I built the outbox pattern for payments reliability.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.equal(finish(p, `${TAG}\nI'd rather keep that between me and Corvane. ${statement}`), statement);
+  assert.equal(finish(p, `${TAG}\nYes, $62,500 on March 1.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  // No evidence of any kind on the turn: nothing to hold the reply to, so the ordinary guard reads it.
+  const bare = `# Question\nSounds like there's a retention bonus hanging over you. Is that right?\n(Said aloud by the interviewer, not by the user.)\n\n${priv.privateFactsText(priv.privateFacts(RETENTION))}`;
   const reply = "I'd rather keep that between me and Corvane. What I'm after is the serving work on ScribeLine.";
-  assert.equal(finish(p, `${TAG}\n${reply}`), reply);
-  // The amount itself is still never shown.
-  assert.equal(finish(p, `${TAG}\nYes, $62,500 on March 1.`), priv.PRIVATE_DECLINE_LINE);
+  assert.equal(finish(bare, `${TAG}\n${reply}`), reply);
+  assert.equal(finish(bare, `${TAG}\nYes, $62,500 on March 1.`), priv.PRIVATE_DECLINE_LINE);
 });
 
 test('a mark that comes after other text: that text stands, and the user\'s lines from the rest follow it', () => {

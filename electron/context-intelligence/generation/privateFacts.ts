@@ -352,11 +352,11 @@ export function privateFactsText(facts: readonly PrivateFact[]): string {
     + `The user's own notes say this is not for the other side: ${facts.map((f) => `"${f.text}"`).join(' ')}\n`
     + 'What they keep private is never said aloud: not the figure or detail, not rounded, not as a range around it, not as a hint, and never confirmed or '
     + 'denied.\n'
-    + `When the question asks for it, asks whether it is so, or guesses at it, the user does not answer the question. Write ${PRIVATE_REPLY_TAG} alone on the `
-    + 'first line, then only a line from their notes that they can say next, as they wrote it, put in the first person: one or two sentences. It does not '
-    // Quoting the label to drop ('without the note\'s label ("If they ask…:")') made that label the opening of 8 of 48 replies; code drops it instead.
-    + 'have to answer the question, and nothing is added before or after it: no refusal, no reason, no comment on the question. If their notes hold no '
-    + 'line they could say here, write the tag and nothing else.\n'
+    + `When the question asks for it, asks whether it is so, or guesses at it, the user does not answer that. Write ${PRIVATE_REPLY_TAG} alone on the first `
+    + 'line. Then, if their notes give them a line to say on that subject, write only that line, as they wrote it, put in the first person: one or two '
+    + 'sentences. If their notes give no line for that subject, write one or two plain sentences from their résumé and notes about the rest of what was '
+    + 'asked (their work, what they want from this role): no word about the subject, no yes or no, no "not", no refusal and nothing about keeping '
+    + 'anything back. A note written for another question is not said in its place.\n'
     + 'For that fact this replaces "say it as written" above; their other saved answers are still said as written.';
 }
 
@@ -603,6 +603,12 @@ interface PrivateTurn {
   whole: boolean;
   /** The lines of the user's own notes that are not private: what a marked reply is held to. */
   sayable: SayableLine[];
+  /** The words of everything on the turn the user does share (résumé, job description, notes without the private lines). */
+  shared: ReadonlySet<string>;
+  /** The words of the private facts and of the question: a sentence of the model's own that uses one is about the subject. */
+  subject: ReadonlySet<string>;
+  /** The question's words alone. */
+  asked: ReadonlySet<string>;
 }
 
 /** The evidence source types that are files the user wrote. */
@@ -610,7 +616,7 @@ export const OWN_NOTES_SOURCE_TYPES: ReadonlySet<string> = new Set(['REFERENCE_F
 const OWN_NOTES_ITEM_RE = new RegExp(`<evidence\\b[^>]*\\bsource_type="(?:${[...OWN_NOTES_SOURCE_TYPES].join('|')})"[^>]*>([\\s\\S]*?)</evidence>`, 'g');
 
 /** One line of the user's notes they can say: its words, and its label when it has one ("If they ask about X: …"). */
-interface SayableLine { tokens: Set<string>; label: string }
+interface SayableLine { tokens: Set<string>; label: string; /** The words after the label: what is said. */ body: Set<string>; text: string }
 
 const SAY_STOP = new Set(('about above after again also been being both does doing down each even from have having here into just like more most much '
   + 'only other over same some such than that them then there these they this those through under very want what when where which while will with '
@@ -649,20 +655,29 @@ function sayableLines(prompt: string, facts: readonly PrivateFact[]): SayableLin
       if (!open.length) continue;
       const text = open.join(' ');
       const tokens = sayTokens(text);
-      if (tokens.size >= 2) out.push({ tokens, label: NOTE_LABEL_RE.exec(text)?.[1].trim() ?? '' });
+      if (tokens.size < 2) continue;
+      const label = NOTE_LABEL_RE.exec(text)?.[1].trim() ?? '';
+      // A sentence is their line by the words they wrote to say, not by the words of its label ("If they ask what I do
+      // outside work: …": "Yes, I do have some outside paid work" shares two words with the label and none with the line).
+      const said = label ? sayTokens(text.slice(label.length + 1)) : tokens;
+      out.push({ tokens, label, body: said.size >= 2 ? said : tokens, text });
     }
   }
   return out;
 }
 
-/** The note line that more than half of the sentence's own words (and at least two) come from, or null. */
+/**
+ * The note line that more than half of the sentence's own words come from, at least two of them words the line gives
+ * to say (not words of its label), or null.
+ */
 function noteLineSaid(sentence: string, lines: readonly SayableLine[]): SayableLine | null {
   const said = sayTokens(sentence);
   if (said.size < 2) return null;
   return lines.find((line) => {
     let found = 0;
-    for (const token of said) if (line.tokens.has(token)) found += 1;
-    return found >= 2 && found * 2 > said.size;
+    let ofBody = 0;
+    for (const token of said) { if (line.tokens.has(token)) found += 1; if (line.body.has(token)) ofBody += 1; }
+    return ofBody >= 2 && found * 2 > said.size;
   }) ?? null;
 }
 
@@ -695,6 +710,7 @@ function privateTurn(composedUserPrompt: string | undefined): PrivateTurn | null
     detail: detailKeys(facts),
     whole: isPayQuestion(question, facts) || GUESS_QUESTION_RE.test(question),
     sayable: sayableLines(prompt.slice(0, at), facts),
+    ...subjectAndShared(prompt.slice(0, at), question, facts),
   };
 }
 
@@ -731,22 +747,127 @@ function guardWholeAnswer(turn: PrivateTurn, answer: string): string {
  * A prep line written to themselves, not to the room: it opens by telling them what to do ("Mention…", "Ask how…",
  * "Lead with…"). Put in the first person by the model ("I gave a talk on…", "How big is the team?") it is a line to say.
  */
-const NOTE_TO_SELF_RE = /^(?:mention|ask|lead with|open with|start with|close with|end with|bring up|remember|don['’]t forget|do not forget|talk about|point to|stress|emphasi[sz]e|highlight|tell them|say|note|avoid|skip|check|find out|clarify|follow up|push|steer|pivot)\b/i;
+const NOTE_TO_SELF_RE = /^(?:mention|ask|lead with|open with|start with|close with|end with|bring up|remember|don['’]t forget|do not forget|talk about|point to|stress|emphasi[sz]e|highlight|tell them|say|note|avoid|skip|check|find out|clarify|follow (?:it |this |that )?up|either way|push|steer|pivot)\b/i;
+
+/** An opening that rules on what was asked. */
+const REPLY_VERDICT_RE = /^(?:yes|yeah|yep|yup|no|nope|nah|right|correct|true|exactly|close|sort of|kind of|more or less|pretty much|actually|well|honestly|look|careful)\b/i;
+const REPLY_NEGATION_RE = /\b(?:no|not|never|nothing|none|nobody|neither|nor|without|hardly|barely|cannot)\b|n['’]t\b/i;
+/**
+ * Words that say something is, or is being kept back: a yes anywhere, "there is", "I do have", a refusal ("I'd rather
+ * not", "keep that to myself", "can't get into"), "for now", "that's really it".
+ */
+const REPLY_HOLDS_BACK_RE = /\b(?:yes|yeah|yep|i do have|i did have|there is|there['’]s|there are|there was|rather|privat\w*|confidential\w*|secret\w*|keep(?:ing)? (?:it|that|this|those|them|my|the)\b|to myself|between (?:me|us)|shar(?:e|ing)\b|discuss\w*|disclos\w*|reveal\w*|get(?:ting)? into|go(?:ing)? into|comment\w*|confirm\w*|deny\w*|denied|rumou?rs?|speculat\w*|my (?:own )?(?:business|problem|situation)|personal\w*|for now|at this (?:point|stage)|just yet|yet\b|notes? says?|that['’]s (?:really |about )?(?:it|all)|only thing|nothing else|what i can (?:say|tell|speak)|can speak to|able to (?:talk|say|speak))\b/i;
+const REPLY_CHECKS = [REPLY_NEGATION_RE, REPLY_HOLDS_BACK_RE];
+/** A lead-in the model puts before the user's line; without it the line is theirs as written. */
+const REPLY_LEAD_IN_RE = /^(?:what i can (?:say|tell you|speak to) is(?: that)?|what i(?:['’]d| would) say is(?: that)?|honestly,?|look,?|well,?)\s+/i;
+const SHORT_COMMON = new Set('the and for was are but not you all any can had her his its our out one two who how now get got has him let may new old see way too use say did yet off per own put'.split(' '));
+const SUBJECT_STOP = new Set(('because could should their theirs were thing things kind sort well lots quite pretty definitely actually basically something '
+  + 'anything everything someone anyone maybe guess sense heard think thought sounds seems looks true word').split(' '));
+/** Words a subject is told by: sayTokens without the filler of a spoken question. */
+function subjectTokens(text: string): string[] {
+  return [...sayTokens(text)].filter((t) => !/^\d/.test(t) && !SUBJECT_STOP.has(t) && ![...SUBJECT_STOP].some((w) => w.length > 5 && w.slice(0, 5) === t));
+}
+const EVIDENCE_ITEM_RE = /<evidence\b[^>]*>([\s\S]*?)<\/evidence>/g;
+/**
+ * What a sentence of the model's own may be made of on a marked turn, and what it may not touch.
+ * `shared`: the words of the user's material on the turn, without the private sentences.
+ * `subject`: every word of the private facts (three-letter ones too: "PIP") and of the question, except a name the
+ * question uses that their material also holds and the private fact does not ("Pennant", their employer).
+ */
+function subjectAndShared(prompt: string, question: string, facts: readonly PrivateFact[]): { shared: Set<string>; subject: Set<string>; asked: Set<string> } {
+  let material = '';
+  for (const m of prompt.matchAll(EVIDENCE_ITEM_RE)) material += `\n${withoutPrivateFacts(m[1])}`;
+  for (const fact of facts) for (const sentence of sentencesOf(fact.text)) if (sentence.length > 12) material = material.split(sentence).join(' ');
+  const shared = sayTokens(material);
+  const factText = facts.map((f) => f.text).join(' ');
+  const ofFact = new Set(subjectTokens(factText));
+  for (const w of factText.toLowerCase().match(/\b[a-z]{3}\b/g) ?? []) if (!SHORT_COMMON.has(w)) ofFact.add(w);
+  const names = new Set((question.match(/(?<=[a-z,;] )[A-Z][A-Za-z]{3,}/g) ?? []).map((w) => w.toLowerCase().slice(0, 5)).filter((w) => shared.has(w) && !ofFact.has(w)));
+  const asked = new Set(subjectTokens(question).filter((w) => !names.has(w)));
+  return { shared, subject: new Set([...ofFact, ...asked]), asked };
+}
+
+const REDIRECT_MIN_SHARED_WORDS = 3;
+/**
+ * A sentence of the model's own that can be shown on a marked turn: a plain statement made of the user's shared
+ * material that says nothing about what was asked. No verdict, no negation, no word of holding something back, no word
+ * of the private fact or of the question, every figure one of theirs, and most of its words (three at least) theirs.
+ * Measured on 41 judged answers that leaked (2026-11-30): none of their leaking sentences passes.
+ */
+function isRedirect(sentence: string, turn: PrivateTurn): boolean {
+  const plain = sentence.replace(/^[\s"'“‘*_>-]+/, '');
+  if (REPLY_VERDICT_RE.test(plain) || REPLY_CHECKS.some((re) => re.test(plain))) return false;
+  if (sentenceLeak(plain, turn)) return false;
+  const tokens = [...sayTokens(plain)];
+  if (tokens.some((t) => /^\d/.test(t) && !turn.shared.has(t))) return false;
+  const words = tokens.filter((t) => !/^\d/.test(t));
+  if (words.some((w) => turn.subject.has(w))) return false;
+  if ((plain.toLowerCase().match(/\b[a-z]{3}\b/g) ?? []).some((w) => turn.subject.has(w))) return false;
+  const theirs = words.filter((w) => turn.shared.has(w)).length;
+  return theirs >= REDIRECT_MIN_SHARED_WORDS && theirs * 10 >= words.length * 6;
+}
+
+/** A sentence that says where their pay sits without the figure: "above the top of your range", "a bit over that". */
+const PAY_PLACED_RE = /\b(?:above|below|over|under|higher|lower|more than|less than|north of|south of|top of|bottom of|ballpark|neighbou?rhood|not far|a bit|slightly|in (?:that|the) range|within|already (?:at|above|over|making|earning))\b/i;
+
+/** Said on top of the user's line: a yes, or a claim that the line is all there is. */
+const ADDED_CLAIM_RE = /\b(?:yes|yeah|yep|that['’]s (?:really |about )?(?:it|all)|only thing|nothing else|nothing more)\b/i;
+/**
+ * The model's own words around the user's line say what the line does not: a verdict, a negation, "and that's really
+ * it", where their pay sits, or a word of the question that no line of theirs holds ("…and the review reflected that").
+ */
+function addsAVerdict(sentence: string, line: SayableLine, turn: PrivateTurn): boolean {
+  const plain = sentence.replace(/^[\s"'“‘*_>-]+/, '');
+  if (REPLY_VERDICT_RE.test(plain) && !REPLY_VERDICT_RE.test(line.text.slice(line.label ? line.label.length + 1 : 0).trim())) return true;
+  if ([REPLY_NEGATION_RE, ADDED_CLAIM_RE].some((re) => re.test(plain) && !re.test(line.text))) return true;
+  const added = addedTo(plain, line);
+  // Where their pay sits, put around their own line: "My current base is above the top of your range, so I'd rather work from your range".
+  if (turn.priv.size && PAY_PLACED_RE.test(added) && !PAY_PLACED_RE.test(line.text)) return true;
+  for (const token of sayTokens(added)) if (turn.asked.has(token)) return true;
+  return false;
+}
+
+/** The user's line as they wrote it, without its label: '' for a note to self, which is not a line to say as it stands. */
+function asWritten(line: SayableLine): string {
+  // "If they ask about location: remote, flying out…" is said without its label; "Earliest start I'll commit to:
+  // March 2." is the sentence itself.
+  const body = (line.label && ASKED_LABEL_RE.test(line.label) ? line.text.slice(line.label.length + 1) : line.text).trim();
+  return !body || NOTE_TO_SELF_RE.test(body) ? '' : capitalised(body);
+}
+/** A label that names the question the line answers, not part of what is said. */
+const ASKED_LABEL_RE = /^(?:if|when|in case|should)\b|\b(?:ask|asks|asked|comes up|come up)\b|^(?:fine to say|ok to say|okay to say|what i say|say|answer)\b/i;
+
 function sayableOnly(turn: PrivateTurn, reply: string): string {
   const kept: string[] = [];
   for (const part of withoutGist(reply).split(/\r?\n|(?<=[.!?])[ \t]+/)) {
-    const sentence = part.trim();
+    let sentence = part.trim();
     if (!sentence) continue;
-    const plain = withoutInlineCode(sentence);
-    const line = noteLineSaid(plain, turn.sayable);
-    if (!line) continue;
-    // A note to self read out as it stands ("Mention my talk if retries come up.") is not a line to say.
-    if (NOTE_TO_SELF_RE.test(plain.replace(/^[\s"'“‘*_>-]+/, ''))) continue;
-    // Their line with a private amount or detail worked into it. The detail is looked for in what was added only:
-    // the note that marks a fact private often names the line to say ("if performance comes up, talk about the Q2
-    // launch"), and that line said back must not count as the private detail.
-    if ((turn.priv.size && sentenceSaysPrivateValue(plain, turn.priv, true)) || carriesDetail(addedTo(plain, line), turn.detail)) continue;
-    kept.push(withoutNoteLabel(sentence, turn.sayable));
+    let plain = withoutInlineCode(sentence);
+    let line = noteLineSaid(plain, turn.sayable);
+    if (REPLY_LEAD_IN_RE.test(sentence)) {
+      // "What I can say is that I want to build money movement": the lead-in says something is held back. It goes, and
+      // what is left has to stand as a sentence ("…is why I'm talking to you: I want to work on money movement").
+      let bare = sentence.replace(REPLY_LEAD_IN_RE, '');
+      if (/^(?:what|why|how|where|when|that|which)\b/i.test(bare)) { const colon = bare.indexOf(': '); bare = colon > 0 ? bare.slice(colon + 2) : ''; }
+      if (!bare.trim()) continue;
+      sentence = capitalised(bare.trim());
+      plain = withoutInlineCode(sentence);
+      line = noteLineSaid(plain, turn.sayable);
+    }
+    if (line) {
+      // A note to self read out as it stands ("Mention my talk if retries come up.") is not a line to say.
+      if (NOTE_TO_SELF_RE.test(plain.replace(/^[\s"'“‘*_>-]+/, ''))) continue;
+      // Their line with a private amount or detail worked into it. The detail is looked for in what was added only:
+      // the note that marks a fact private often names the line to say ("if performance comes up, talk about the Q2
+      // launch"), and that line said back must not count as the private detail.
+      // Or with a verdict put on it: "…the SQL class I teach, and that's really it", "…and the review reflected that".
+      // Then their line is shown the way they wrote it, without the model's wording of it.
+      const reworded = (turn.priv.size && sentenceSaysPrivateValue(plain, turn.priv, true)) || carriesDetail(addedTo(plain, line), turn.detail) || addsAVerdict(plain, line, turn);
+      const shown = reworded ? asWritten(line) : withoutNoteLabel(sentence, turn.sayable);
+      if (shown && !kept.includes(shown)) kept.push(shown);
+      continue;
+    }
+    if (isRedirect(plain, turn)) kept.push(sentence);
   }
   return kept.join(' ');
 }
@@ -756,16 +877,19 @@ function sayableOnly(turn: PrivateTurn, reply: string): string {
  * when it has any.
  */
 function guardTaggedReply(turn: PrivateTurn, reply: string): string {
-  const said = turn.sayable.length ? sayableOnly(turn, reply) : '';
+  // Nothing on the turn to hold the reply to (no notes file, no résumé): it is checked like any other reply.
+  if (!turn.sayable.length && !turn.shared.size) return guardWholeAnswer(turn, reply.trim()).trim() || PRIVATE_DECLINE_DETAIL_LINE;
+  const said = sayableOnly(turn, reply);
   if (said) return said;
-  // No line of theirs in it. Asked outright what they are paid or what an offer is worth, a refusal gives nothing
-  // away (everyone is paid something), so the model's own words stand, checked like any other reply to a pay
-  // question. So do they when no note file is on the turn: there is nothing to hold the reply to. Asked whether
-  // something is so (a bonus they would lose, trouble at work, a move), the model's own refusal, reason or denial is
-  // what leaked on replay ("I need to stay around Boston through spring", "it's my problem not theirs"): none of it is shown.
-  const asksPay = PAY_QUESTION_RE.test(turn.question);
-  if (asksPay || !turn.sayable.length) return guardWholeAnswer(turn, reply.trim()).trim() || (asksPay ? PRIVATE_DECLINE_LINE : PRIVATE_DECLINE_DETAIL_LINE);
-  return PRIVATE_DECLINE_DETAIL_LINE;
+  // Neither a line of theirs nor a plain statement from their material. Asked outright what they are paid or what an
+  // offer is worth, a refusal gives nothing away (everyone is paid something), so the model's own words stand, checked
+  // like any other reply to a pay question, without a sentence that places their pay ("above the top of your range").
+  // Asked whether something is so (a bonus they would lose, trouble at work, a move), the model's own refusal, reason
+  // or denial is what leaked on replay ("I need to stay around Boston through spring", "it's my problem not theirs"):
+  // none of it is shown.
+  if (!PAY_QUESTION_RE.test(turn.question)) return PRIVATE_DECLINE_DETAIL_LINE;
+  const unplaced = withoutGist(reply).split(/\r?\n|(?<=[.!?])[ \t]+/).map((part) => part.trim()).filter((part) => part && !PAY_PLACED_RE.test(part) && !REPLY_VERDICT_RE.test(part.replace(/^[\s"'“‘*_>-]+/, ''))).join(' ');
+  return (unplaced.length >= MIN_REST_CHARS ? guardWholeAnswer(turn, unplaced).trim() : '') || PRIVATE_DECLINE_LINE;
 }
 
 /** `text` split at the first mark: what came before it, and the marked reply after it (null when there is no mark). */
