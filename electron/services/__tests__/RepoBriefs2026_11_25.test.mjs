@@ -388,6 +388,20 @@ describe('which part of a brief a question gets', () => {
   const both = (q) => ctx.selectRepoContext(q, [readyProshop, readyNotes]).text;
   const heads = (t) => [...t.matchAll(/^## ([\w.-]+\/[\w.-]+)/gm)].map((m) => m[1]);
 
+  test('a follow-up that says "your code" or "the project" still carries the repository the conversation is on', () => {
+    // Review 2026-11-30: with two repositories, "Why did you do it that way in your code?" listed both instead of
+    // staying on the one the previous question was about.
+    const prev = { question: 'How does push_changed_frames work in Notes Sync?', keys: ['someone/notes-sync'], at: Date.now() };
+    for (const q of ['Why did you do it that way in your code?', 'How did you test that in the project?', 'What was the hardest part of that project?', 'Why did you pick that for your backend?']) {
+      const r = ctx.selectRepoContext(q, [readyProshop, readyNotes], undefined, prev, false);
+      assert.deepEqual(heads(r.text), ['someone/notes-sync'], q);
+      assert.equal(r.carried, true, q);
+    }
+    // With nothing before it, the same wording still finds a repository on its own.
+    assert.ok(heads(ctx.selectRepoContext('Tell me about the project.', [readyProshop, readyNotes]).text).length >= 1);
+    assert.deepEqual(heads(ctx.selectRepoContext('Have you used React?', [readyProshop, readyNotes], undefined, prev, false).text), ['bradtraversy/proshop_mern']);
+  });
+
   test('"have you used X?": the repository whose brief shows X, as a possible match', () => {
     // Live 2026-11-26 none got a repository: "let me confirm where I stand and
     // come back to you" for Bluetooth with a Bluetooth repository added, and "I

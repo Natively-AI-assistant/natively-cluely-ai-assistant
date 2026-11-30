@@ -437,25 +437,29 @@ export class IntelligenceEngine extends EventEmitter {
         // The live transcript, conversation state and screen are not documents (claimVerifier.materialHasAttachedDocuments).
         // Looking for work and Technical Interview: a "have you used X?" answer does not close on how fast they would
         // learn it or on a comment about the answer (cv.dropClosingFiller, owner 2026-11-27). Deterministic, no call.
-        if (opts.modeId && cv.FULL_RECORD_MODES.has(opts.modeId)) {
+        // Only for an answer whose prompt carries the code's verdict under the question ("Checked for you: ..."), and
+        // for the tool that verdict names (cv.verdictNoticeOf): the answer stream decides from the same reading.
+        const verdictNotice = opts.modeId && cv.FULL_RECORD_MODES.has(opts.modeId) ? cv.verdictNoticeOf(opts.material) : null;
+        if (verdictNotice) {
+            const asked = cv.verdictQuestion(verdictNotice);
             // The answer stream applied these same three before anything was painted (llm/experienceStreamGate.ts,
             // 2026-11-30), so the user never saw the text they remove. Here they make the final text the same as
             // what was shown, and cover an answer that never streamed (a held prefetch, a regenerated answer).
-            // A yes about a tool the answer prompt said is nowhere in the résumé becomes "I haven't worked with X
-            // directly" in code (cv.denyUnbackedYes): no model call, in place of the checker that ran here to 2026-11-29.
+            // A yes about a tool the answer prompt said is nowhere in the résumé becomes the "no" that prompt
+            // quoted (cv.denyUnbackedYes): no model call, in place of the checker that ran here to 2026-11-29.
             const denied = cv.denyUnbackedYes(opts.answer, opts.material);
             if (denied !== opts.answer) {
                 console.log(`[ClaimVerifier] unbacked yes replaced words ${opts.answer.split(/\s+/).length}->${denied.split(/\s+/).length}`);
                 opts = { ...opts, answer: denied };
             }
-            const trimmed = cv.dropClosingFiller(opts.question, opts.answer);
+            const trimmed = cv.dropClosingFiller(asked, opts.answer);
             if (trimmed !== opts.answer) {
                 console.log(`[ClaimVerifier] closing filler dropped words ${opts.answer.split(/\s+/).length}->${trimmed.split(/\s+/).length}`);
                 opts = { ...opts, answer: trimmed };
             }
             // A yes about a tool the résumé only lists among skills names no project for it (cv.dropUnlinkedWork):
             // live 2026-11-27, "like the FastAPI backend I built for the kiosk" with Docker only in the skills list.
-            const unlinked = cv.dropUnlinkedWork(opts.question, opts.answer, opts.material);
+            const unlinked = verdictNotice.verdict === 'listed' ? cv.dropUnlinkedWork(asked, opts.answer, opts.material) : opts.answer;
             if (unlinked !== opts.answer) {
                 console.log(`[ClaimVerifier] unlinked work dropped words ${opts.answer.split(/\s+/).length}->${unlinked.split(/\s+/).length}`);
                 opts = { ...opts, answer: unlinked };

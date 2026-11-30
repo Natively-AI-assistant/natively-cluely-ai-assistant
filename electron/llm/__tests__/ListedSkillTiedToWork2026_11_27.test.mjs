@@ -143,6 +143,7 @@ test('IntelligenceEngine cuts it before the checker, in Looking for work and Tec
   const path = await import('node:path');
   const { fileURLToPath } = await import('node:url');
   const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'IntelligenceEngine.ts'), 'utf8');
-  const at = src.indexOf('cv.dropUnlinkedWork(opts.question, opts.answer, opts.material)');
-  assert.ok(at > src.indexOf('if (opts.modeId && cv.FULL_RECORD_MODES.has(opts.modeId)) {') && at < src.indexOf('cv.claimVerifierKind({'));
+  // Only when the prompt's verdict is "only in the skills list" (2026-11-30).
+  const at = src.indexOf("verdictNotice.verdict === 'listed' ? cv.dropUnlinkedWork(asked, opts.answer, opts.material)");
+  assert.ok(at > src.indexOf('const verdictNotice = opts.modeId && cv.FULL_RECORD_MODES.has(opts.modeId) ? cv.verdictNoticeOf(opts.material) : null;') && at < src.indexOf('cv.claimVerifierKind({'));
 });

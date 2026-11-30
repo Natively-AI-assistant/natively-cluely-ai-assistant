@@ -20,21 +20,39 @@
  *    end of the stream, because a later sentence may claim it and the opening would then have to change;
  *  - a sentence that reads like closing filler, until a sentence that is not follows it;
  *  - a sentence naming work the tool must not be tied to, and everything after it, to the end of the stream.
+ *
+ * When it applies: only to an answer whose prompt carries the code's verdict under the question ("Checked for you:
+ * ..."), read back from the prompt itself (verdictNoticeOf). The gate and the engine's final cleanup take that one
+ * reading, so they cannot disagree about whether, or about which tool. Every other answer passes through untouched.
  * String work only: no platform branches, same on macOS and Windows.
  */
 import { CLOSING_FILLER_RE, FULL_RECORD_MODES, dropClosingFiller } from './claimVerifier';
 import {
-  denyUnbackedYes, dropUnlinkedWork, isExperienceQuestion, isToolExperienceQuestion, opensWithNo, unbackedYesOpening,
-  unlinkedWorkCandidates,
+  denyUnbackedYes, dropUnlinkedWork, opensWithNo, unbackedYesOpening, unlinkedWorkCandidates, verdictNoticeOf,
+  verdictQuestion, type VerdictNotice,
 } from './experienceQuestion';
 
-/** The three cleanups in the order IntelligenceEngine.verifyAnswerClaims applies them. */
-export function cleanExperienceAnswer(question: string, answer: string, material: string): string {
-  return dropUnlinkedWork(question, dropClosingFiller(question, denyUnbackedYes(answer, material)), material);
+/** The verdict under this answer's question, in a mode where the résumé is the full record; null: no cleanup applies. */
+export function experienceCleanupNotice(modeId: string | null | undefined, material: string): VerdictNotice | null {
+  return modeId && FULL_RECORD_MODES.has(modeId) ? verdictNoticeOf(material) : null;
+}
+
+/**
+ * The three cleanups in the order IntelligenceEngine.verifyAnswerClaims applies them, for the verdict the prompt
+ * carries. `question` is not read: the tool comes from the notice (it is kept so callers pass what they have).
+ */
+export function cleanExperienceAnswer(_question: string, answer: string, material: string): string {
+  const notice = verdictNoticeOf(material);
+  if (!notice) return answer;
+  const asked = verdictQuestion(notice);
+  const trimmed = dropClosingFiller(asked, denyUnbackedYes(answer, material));
+  return notice.verdict === 'listed' ? dropUnlinkedWork(asked, trimmed, material) : trimmed;
 }
 
 /** Where a sentence starts: the boundary dropClosingFiller reads the closing sentence by. */
 const SENTENCE_START_RE = /(?<=[.!?])\s+(?=[*"'(A-Z])/g;
+/** A bulleted or numbered line: not prose. */
+const LIST_ITEM_RE = /(?:^|\n)\s*(?:[-*•]|\d+[.)])\s+\S/;
 
 /** A sentence still being written longer than this is not prose: the gate lets everything through as it comes. */
 export const EXPERIENCE_GATE_MAX_SENTENCE_CHARS = 600;
@@ -44,39 +62,49 @@ export class ExperienceStreamGate {
   readonly active: boolean;
   private raw = '';
   private shown = '';
-  private open = true;
-  private workWords: string[] | null = null;
-  private readonly toolQuestion: boolean;
+  /** gating: sentence by sentence. through: as it comes. holding: nothing more until flush(). */
+  private state: 'gating' | 'through' | 'holding' = 'gating';
+  private workRe: RegExp | null | undefined;
+  private readonly notice: VerdictNotice | null;
+  private readonly asked: string;
   /** What was kept off the screen, for the log: 'yes', 'filler', 'work'. */
   readonly held = new Set<string>();
 
-  constructor(modeId: string | null | undefined, private readonly question: string, private readonly material: string) {
-    this.active = Boolean(modeId) && FULL_RECORD_MODES.has(modeId as string) && isExperienceQuestion(question);
-    this.toolQuestion = isToolExperienceQuestion(question);
+  constructor(modeId: string | null | undefined, _question: string, private readonly material: string) {
+    this.notice = experienceCleanupNotice(modeId, material);
+    this.active = this.notice !== null;
+    this.asked = this.notice ? verdictQuestion(this.notice) : '';
   }
 
   push(chunk: string): string {
-    if (!this.active || !this.open) return chunk;
+    if (!this.active || this.state === 'through') return chunk;
     this.raw += chunk;
+    if (this.state === 'holding') return '';
     const safe = this.safeText();
-    if (safe === null) {
-      // Not prose (a list, a code block): shown as it comes from here on, as before this gate.
-      this.open = false;
-      const rest = this.raw.startsWith(this.shown) ? this.raw.slice(this.shown.length) : '';
+    if (safe !== null) return this.release(safe);
+    // Not prose (a list, a code block, one very long sentence).
+    if (this.raw.startsWith(this.shown) && denyUnbackedYes(this.raw, this.material) === this.raw) {
+      // Nothing was changed so far and it does not open with a made-up yes (a whole answer can arrive in one chunk,
+      // before anything was shown): shown as it comes from here on, as before this gate.
+      this.state = 'through';
+      const rest = this.raw.slice(this.shown.length);
       this.shown = this.raw;
       return rest;
     }
-    return this.release(safe);
+    // A made-up yes opens it, on screen already as the code's sentence or not shown yet: the raw text is not what the
+    // screen may continue with, so nothing more is shown until the end, where flush() gives the cleaned answer.
+    this.state = 'holding';
+    return '';
   }
 
   /** End of the stream: the rest of the cleaned answer. */
   flush(): string {
-    if (!this.active || !this.open) return '';
-    this.open = false;
-    const final = cleanExperienceAnswer(this.question, this.raw, this.material);
+    if (!this.active || this.state === 'through') return '';
+    this.state = 'through';
+    const final = cleanExperienceAnswer(this.asked, this.raw, this.material);
     if (final !== this.raw) {
       if (denyUnbackedYes(this.raw, this.material) !== this.raw) this.held.add('yes');
-      else if (dropClosingFiller(this.question, this.raw) !== this.raw) this.held.add('filler');
+      else if (dropClosingFiller(this.asked, this.raw) !== this.raw) this.held.add('filler');
       else this.held.add('work');
     }
     return this.release(final);
@@ -89,11 +117,22 @@ export class ExperienceStreamGate {
     return out;
   }
 
+  /** One pattern for the named work a skills-list yes must not be tied to; null when there is none. */
+  private work(): RegExp | null {
+    if (this.workRe === undefined) {
+      const words = this.notice?.verdict === 'listed' ? unlinkedWorkCandidates(this.asked, this.material) : [];
+      this.workRe = words.length
+        ? new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}])`, 'iu')
+        : null;
+    }
+    return this.workRe;
+  }
+
   /** The longest opening of the cleaned answer that the rest of the stream cannot change; null to stop gating. */
   private safeText(): string | null {
     const gistAt = this.raw.indexOf('[[GIST]]');
     const body = gistAt >= 0 ? this.raw.slice(0, gistAt) : this.raw;
-    if (/```/.test(body)) return null;
+    if (/```/.test(body) || LIST_ITEM_RE.test(body)) return null;
     let lastStart = 0;
     for (const m of body.matchAll(SENTENCE_START_RE)) lastStart = (m.index ?? 0) + m[0].length;
     if (body.length - lastStart > EXPERIENCE_GATE_MAX_SENTENCE_CHARS) return null;
@@ -104,21 +143,19 @@ export class ExperienceStreamGate {
     if (opening === 'yes') this.held.add('yes');
     const text = opening === 'yes' ? denyUnbackedYes(complete, this.material) : complete;
 
-    if (this.workWords === null) this.workWords = unlinkedWorkCandidates(this.question, this.material);
-    const work = opensWithNo(text) ? [] : this.workWords;
-    const namesWork = (s: string) => work.some((w) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(s));
+    const work = opensWithNo(text) ? null : this.work();
     const starts = [0, ...[...text.matchAll(SENTENCE_START_RE)].map((m) => (m.index ?? 0) + m[0].length)];
     let safeEnd = text.length;
     let fillerFrom = -1;
     for (let i = 0; i < starts.length; i++) {
       const sentence = text.slice(starts[i], i + 1 < starts.length ? starts[i + 1] : text.length);
       if (!sentence.trim()) continue;
-      if (work.length && namesWork(sentence)) {
+      if (work && work.test(sentence)) {
         safeEnd = fillerFrom >= 0 ? fillerFrom : starts[i];
         fillerFrom = -1;
         break;
       }
-      if (this.toolQuestion && CLOSING_FILLER_RE.test(sentence)) { if (fillerFrom < 0) fillerFrom = starts[i]; }
+      if (CLOSING_FILLER_RE.test(sentence)) { if (fillerFrom < 0) fillerFrom = starts[i]; }
       else fillerFrom = -1;
     }
     if (fillerFrom >= 0) safeEnd = fillerFrom;

@@ -78,7 +78,8 @@ test('the [[GIST]] line stays after the trimmed body', () => {
 
 test('IntelligenceEngine trims before the checker, in Looking for work and Technical Interview only', () => {
   const src = fs.readFileSync(path.join(HERE, '..', '..', 'IntelligenceEngine.ts'), 'utf8');
-  const gate = src.indexOf('if (opts.modeId && cv.FULL_RECORD_MODES.has(opts.modeId)) {');
-  assert.ok(gate > 0 && src.indexOf('const trimmed = cv.dropClosingFiller(opts.question, opts.answer);') > gate);
+  // Only under the verdict the prompt carries, and for the tool it names (2026-11-30).
+  const gate = src.indexOf('const verdictNotice = opts.modeId && cv.FULL_RECORD_MODES.has(opts.modeId) ? cv.verdictNoticeOf(opts.material) : null;');
+  assert.ok(gate > 0 && src.indexOf('const trimmed = cv.dropClosingFiller(asked, opts.answer);') > gate);
   assert.ok(src.indexOf('cv.dropClosingFiller(') < src.indexOf('cv.claimVerifierKind({'));
 });

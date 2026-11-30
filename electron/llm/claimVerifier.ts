@@ -23,7 +23,7 @@ import { splitGistLine } from './promptSystemV2';
 import { assessAnswerCoverage } from './answerCoverage';
 import { raceStreamWithDeadline, type StreamObserver } from './liveDeadlines';
 import { isCommitmentQuestion } from './commitmentQuestion';
-import { denyUnbackedYes, dropUnlinkedWork, isToolExperienceQuestion } from './experienceQuestion';
+import { denyUnbackedYes, dropUnlinkedWork, isToolExperienceQuestion, verdictNoticeOf, verdictQuestion } from './experienceQuestion';
 
 export type ClaimVerifierKind = 'personal' | 'product' | 'life' | 'meeting';
 
@@ -607,7 +607,7 @@ const CLOSING_CLAUSE_RE = /,\s+(?:so|and|which|but)\s/gi;
  * filler when the sentence says something before it, else the whole closing sentence. Two passes at most, and never
  * down to an answer under 12 words. Only for a "have you used X?" question; everything else is returned as it is.
  */
-export { denyUnbackedYes, dropUnlinkedWork };
+export { denyUnbackedYes, dropUnlinkedWork, verdictNoticeOf, verdictQuestion };
 
 export function dropClosingFiller(question: string, answer: string): string {
   if (!isToolExperienceQuestion(question)) return answer;
@@ -690,7 +690,10 @@ export function acceptVerifiedAnswer(input: { original: string; edited: string |
   // date, availability). With the question unknown the edit is taken as it is. When nothing but the deferral is left,
   // the answer stays as written: a refusal is never the shipped answer to a question it can answer. A deferral
   // sentence the answer already had is left in (dropDeferrals).
-  if (input.question !== undefined && DEFERRAL_RE.test(edited) && !LOGISTICS_QUESTION_RE.test(input.question)) {
+  // Only a question about the speaker ("you", "your"): what a third party did or decided ("When did legal sign off?",
+  // "Who owns the renewal?") is not theirs to state, and there the deferral is the honest edit (review 2026-11-30).
+  if (input.question !== undefined && DEFERRAL_RE.test(edited) && !LOGISTICS_QUESTION_RE.test(input.question)
+    && /\b(?:you|your|yours|yourself)\b/i.test(input.question)) {
     const rest = dropDeferrals(edited, body);
     if (rest.length < 20 || rest.split(/\s+/).filter(Boolean).length < 6) return keep('deferral_introduced');
     edited = rest;

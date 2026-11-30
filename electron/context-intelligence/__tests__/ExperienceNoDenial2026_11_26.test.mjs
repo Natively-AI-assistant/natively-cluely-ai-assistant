@@ -32,7 +32,16 @@ describe('every live wording of "have you used X?" gets the experience notice', 
     'Are you comfortable with Docker?', 'Are you good with SQL?', 'Are you strong in Python?',
   ]) {
     test(q, () => {
-      for (const m of MODES) assert.match(personalCommitmentNotice(q, m, true), /asks whether the user has done something/, `${m}: ${q}`);
+      for (const m of MODES) {
+        // "Are you comfortable with X?" reads as a tool question only in the two interview modes. In General it keeps
+        // the preference notice, which is what stops the answer committing the user (review 2026-11-30).
+        const n = personalCommitmentNotice(q, m, true);
+        if (m === 'general' && /asks for the user's own preference, commitment or reason/.test(n)) {
+          assert.match(q, /^Are you comfortable with /, `${m}: ${q}`);
+          continue;
+        }
+        assert.match(n, /asks whether the user has done something/, `${m}: ${q}`);
+      }
     });
   }
 });

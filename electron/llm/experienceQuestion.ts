@@ -98,6 +98,13 @@ export function experienceThing(question: string): string {
   return words.join(' ');
 }
 
+/** The user's own record inside an evidence block: résumé and profile items, never the transcript or a job description. */
+export function recordEvidenceText(evidenceBlock: string): string {
+  const out: string[] = [];
+  for (const m of String(evidenceBlock ?? '').matchAll(/<evidence\b[^>]*\bsource_type="(RESUME|PROFILE_FACT)"[^>]*>([\s\S]*?)<\/evidence>/g)) out.push(m[2]);
+  return out.join('\n');
+}
+
 /**
  * The material's record lines only: not the meeting's transcript ("[INTERVIEWER]: Have you used Docker?", "ME: ..."),
  * not a question, and not the answer instructions ("(This asks whether ...", whose example names Kafka, and "(Checked
@@ -105,7 +112,13 @@ export function experienceThing(question: string): string {
  * 2026-11-27 the answer's user message carries all three, so a tool the interviewer asked about read as named.
  */
 export function recordText(material: string): string {
-  return String(material ?? '').split(/\n/).filter((line) => {
+  // A composed prompt: only the résumé and profile evidence is the record. The rest of it (a job description, the
+  // transcript, the section headings and rules) named "work" of its own: review 2026-11-30, a job description's
+  // "Requirements: Kafka, Spark, Airflow" made Spark a skills-list tool and cut the answer's closest-work sentence,
+  // and the prompt's own words ("evidence", "said", "transcript") counted as named work.
+  const text = String(material ?? '');
+  const src = /<evidence\b/.test(text) ? recordEvidenceText(text) : text;
+  return src.split(/\n/).filter((line) => {
     const t = line.trim();
     return !/^\(?(?:This asks whether|Checked for you:)/.test(t)
       && !/^\[?(?:INTERVIEWER|ME|THEM|USER|YOU|CANDIDATE|ASSISTANT|SPEAKER[^\]:]{0,12})\]?\s*:/i.test(t)
@@ -115,8 +128,26 @@ export function recordText(material: string): string {
 }
 
 const SAYS_USED_IT_RE = /^\W*(?:yes|yeah|yep|absolutely|definitely|of course)\b|\bI(?:'ve| have) (?:used|worked (?:with|on)|built (?:with|on)|run|deployed|shipped|set up|been using|written|done)\b|\bI used\b|\bI(?:'ve| have) (?:a lot of|plenty of|solid|some|good|hands-on) experience\b|\bI(?:'m| am) (?:comfortable|experienced|proficient|familiar) with\b/i;
-/** A line that is only a list of names ("Node.js, Express, FastAPI, Redis, Docker"), with an optional "Label:" first. */
-const LIST_LINE_RE = /^\s*(?:[-*]\s*)?(?:\*\*)?(?:[\w &/+.-]{1,30}:)?(?:\*\*)?\s*(?:[^,.!?\n]|\.(?=\S)){1,40}(?:,\s*(?:[^,.!?\n]|\.(?=\S)){1,40}){2,}\.?\s*$/;
+/**
+ * A line that is only a list of names ("Node.js, Express, FastAPI, Redis, Docker"), with an optional "Label:" first:
+ * three or more comma-separated items, each a name of at most four words. Split on the commas and tested piece by
+ * piece. This was one pattern whose separator and item both took the space, so each comma had two readings: a 23-comma
+ * skills line followed by a second sentence took 1.2 s to fail, four times a turn, on the main process (review
+ * 2026-11-30). The four-word limit keeps a work bullet out ("Built data pipelines with Kafka, Spark, and Airflow at
+ * Acme." read as a skills list, so Kafka was "only in the skills list").
+ */
+const LIST_LABEL_RE = /^\s*(?:[-*]\s*)?(?:\*\*)?(?:[\w &/+.-]{1,30}:)?(?:\*\*)?\s*/;
+function isListLine(line: string): boolean {
+  const text = String(line ?? '');
+  if (text.length > 2000 || /[!?\n]/.test(text)) return false;
+  const body = text.replace(LIST_LABEL_RE, '').replace(/\.?\s*$/, '');
+  const items = body.split(',');
+  if (items.length < 3) return false;
+  return items.every((raw) => {
+    const item = raw.trim().replace(/^and\s+/i, '');
+    return item.length >= 1 && item.length <= 40 && !/\.(?!\S)/.test(item) && item.split(/\s+/).length <= 4;
+  });
+}
 /** A list that belongs to the project above it ("**Tools:** React, Node.js, Express, MongoDB, Redis, Stripe."). */
 const PROJECT_LIST_RE = /^\s*(?:[-*]\s*\**|\*\*)(?:tools|tech(?:nolog(?:y|ies))?(?: used)?|stack|tech stack|built with)\s*:/i;
 /** "Devops Skills: The candidate lists the following devops skills: Docker.", "devops: Docker." (the résumé's skills summary). */
@@ -157,17 +188,17 @@ export function unlinkedWorkCandidates(question: string, material: string): stri
   const thing = experienceThing(question);
   if (!thing) return [];
   const names = (line: string) => thing.split(/\s+/).every((w) => wordRe(w).test(line.toLowerCase()));
-  const lines = recordText(material).split(/\n+/).flatMap((l) => (LIST_LINE_RE.test(l) ? [l] : l.split(/(?<=[.!?])\s+/)));
-  const isList = (l: string) => (LIST_LINE_RE.test(l) || SKILLS_SENTENCE_RE.test(l)) && !PROJECT_LIST_RE.test(l);
+  const lines = recordText(material).split(/\n+/).flatMap((l) => (isListLine(l) ? [l] : l.split(/(?<=[.!?])\s+/)));
+  const isList = (l: string) => (isListLine(l) || SKILLS_SENTENCE_RE.test(l)) && !PROJECT_LIST_RE.test(l);
   const withThing = lines.filter(names);
   // Linked to work somewhere (a sentence or a project's tool list), or not in the material at all: not this case.
   if (!withThing.length || !withThing.every(isList)) return [];
   // Named work: a capitalised or hyphenated word of the material's prose and headings that no skills list has.
-  const listWords = new Set(lines.filter((l) => LIST_LINE_RE.test(l) || SKILLS_SENTENCE_RE.test(l)).join(' ').toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}-]*/gu) ?? []);
+  const listWords = new Set(lines.filter((l) => isListLine(l) || SKILLS_SENTENCE_RE.test(l)).join(' ').toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}-]*/gu) ?? []);
   const asked = String(question ?? '').toLowerCase();
   const work = new Set<string>();
   for (const line of lines) {
-    if (LIST_LINE_RE.test(line) || SKILLS_SENTENCE_RE.test(line)) continue;
+    if (isListLine(line) || SKILLS_SENTENCE_RE.test(line)) continue;
     const body = line.replace(/^[\s#>*-]+/, '');
     for (const m of body.matchAll(/(?<=\s|^|[(*"'_])([\p{Lu}][\p{L}\p{N}]*(?:-[\p{L}\p{N}]+)*|[\p{Ll}]+(?:-[\p{L}\p{N}]+)+)/gu)) {
       if ((m.index ?? 0) === 0 && !/^#/.test(line.trim())) continue; // a sentence's first word
@@ -193,6 +224,9 @@ const EXAMPLE_CLAUSE_RE = /,\s+(?:like|such as|including|e\.g\.,?|for example|mo
  * word for word. Returned as it is when nothing applies or the rest would be under four words.
  */
 export function dropUnlinkedWork(question: string, draft: string, material: string): string {
+  // The record never names the tool: there is no skills-list yes to keep clean, and the instructed "X isn't something
+  // I've used yet. ... The closest thing I've worked on is ..." must keep its closest work (review 2026-11-30).
+  if (absentVerdictThing(material)) return draft;
   const words = unlinkedWorkWords(question, draft, material);
   if (!words.length) return draft;
   const text = String(draft ?? '');
@@ -201,14 +235,23 @@ export function dropUnlinkedWork(question: string, draft: string, material: stri
   const tail = gistAt >= 0 ? text.slice(gistAt) : '';
   const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const named = (t: string) => words.some((w) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${esc(w)}(?![\\p{L}\\p{N}])`, 'iu').test(t));
-  const kept: string[] = [];
-  body.split(/(?<=[.!?])\s+/).forEach((sentence, i) => {
-    if (!named(sentence)) { kept.push(sentence); return; }
-    const cut = sentence.replace(EXAMPLE_CLAUSE_RE, (clause) => (named(clause) ? '' : clause)).replace(/\s*,?\s*$/, '').replace(/([^.!?])$/, '$1.');
-    if (!named(cut)) kept.push(cut);
-    else if (i === 0) kept.push(sentence);
-  });
-  const out = kept.join(' ').trim();
+  // Each kept sentence keeps the whitespace that came before it (a paragraph break stays one): the answer stream has
+  // already shown the text before a dropped sentence exactly as written.
+  let out = '';
+  const pieces = body.split(/((?<=[.!?])\s+)/);
+  for (let p = 0; p < pieces.length; p += 2) {
+    const sentence = pieces[p];
+    const before = p > 0 ? pieces[p - 1] : '';
+    let keep = '';
+    if (!named(sentence)) keep = sentence;
+    else {
+      const cut = sentence.replace(EXAMPLE_CLAUSE_RE, (clause) => (named(clause) ? '' : clause)).replace(/\s*,?\s*$/, '').replace(/([^.!?])$/, '$1.');
+      if (!named(cut)) keep = cut;
+      else if (p === 0) keep = sentence;
+    }
+    if (keep) out += (out ? before : '') + keep;
+  }
+  out = out.trim();
   if (out === body || out.split(/\s+/).filter(Boolean).length < 4) return draft;
   return tail ? `${out}\n${tail}` : out;
 }
@@ -222,28 +265,178 @@ export function dropUnlinkedWork(question: string, draft: string, material: stri
  */
 export type ToolRecordVerdict = { thing: string; verdict: 'absent' | 'listed' | 'used'; where: string[] };
 
-export function toolRecordVerdict(question: string, record: string): ToolRecordVerdict | null {
-  const thing = experienceThing(question);
-  if (!thing || !String(record ?? '').trim()) return null;
-  const esc = (w: string) => w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const names = (line: string) => thing.split(/\s+/).every((w) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${esc(w)}(?![\\p{L}\\p{N}])`, 'u').test(line.toLowerCase()));
+/** A word written as a name: "Docker", "AWS", "Node.js", "C++", "gRPC", "iOS", ".NET". */
+const NAME_SHAPED_RE = /^(?:\p{Lu}[\p{L}\p{N}.+#-]*|\p{Ll}+\p{Lu}[\p{L}\p{N}.+#-]*|\p{Ll}[\p{L}\p{N}-]*[.+#][\p{L}\p{N}.+#]*|\.\p{Lu}[\p{L}\p{N}]*)$/u;
+/** What may follow the tool's name without changing which tool is asked about ("a lot", "recently", "as a cache"). */
+const QUALIFIER_RE = /^(?:(?:a lot|a bit|a little|much|before|recently|lately|yet|at all|well|extensively|professionally|personally|yourself|hands-on|in production|in prod|at work|at scale|day to day|day-to-day|here|there|too|either|though)(?:\s+|$))*(?:(?:for|in|on|at|with|as|to|from|during|when|while|since|before|after)\b.*)?$/i;
+/** The company in front of a product's name: "AWS Lambda" is Lambda, "Apache Spark" is Spark. */
+const VENDOR_WORDS = new Set(['aws', 'amazon', 'apache', 'google', 'azure', 'microsoft', 'gcp', 'oracle', 'ibm', 'hashicorp']);
+/** Two spellings of one tool, each side a name people say for the other. Kept to exact synonyms. */
+const TOOL_ALIASES: string[][] = [
+  ['k8s', 'kubernetes'], ['js', 'javascript'], ['ts', 'typescript'], ['go', 'golang'], ['postgres', 'postgresql'],
+  ['mongo', 'mongodb'], ['node', 'node.js', 'nodejs'], ['react', 'react.js', 'reactjs'], ['vue', 'vue.js', 'vuejs'],
+  ['next', 'next.js', 'nextjs'], ['.net', 'dotnet'], ['c#', 'csharp'], ['c++', 'cpp'], ['gcp', 'google cloud'],
+  ['aws', 'amazon web services'], ['sklearn', 'scikit-learn'], ['py', 'python'],
+];
+const escRe = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const phraseRe = (name: string) => name.trim().split(/\s+/).map(escRe).join('\\s+');
+/**
+ * The record names exactly this tool. A short name ("Go", "C", "R") is matched in its own case and with no hyphen
+ * beside it: "go-to-market" and "C++" do not name Go or C. A longer one ignores case and may carry a suffix
+ * ("Docker-based", "Redis-backed"). Never a dotted continuation: "Node.js" is not "Node" here (the alias list is).
+ */
+function namedRe(name: string): RegExp {
+  const short = name.replace(/[^\p{L}\p{N}]/gu, '').length < 4;
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}.+#-])${phraseRe(name)}(?![\\p{L}\\p{N}+#])(?!\\.[\\p{L}\\p{N}])${short ? '(?!-)' : ''}`, short ? 'u' : 'iu');
+}
+/** The record has something close to the name without naming it: another case, a compound, a longer or shorter word. */
+function nearlyNamed(name: string, text: string): boolean {
+  const lower = text.toLowerCase();
+  const loose = (n: string) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${phraseRe(n)}(?![\\p{L}\\p{N}])`, 'iu');
+  if (loose(name).test(text)) return true;
+  const n = name.toLowerCase();
+  for (const group of TOOL_ALIASES) {
+    if (group.includes(n) && group.some((other) => other !== n && loose(other).test(text))) return true;
+  }
+  const words = n.split(/\s+/);
+  if (words.length > 1) return lower.split(/\n+/).some((line) => words.every((w) => loose(w).test(line)));
+  return lower.split(/[^\p{L}\p{N}.+#]+/u).some((raw) => {
+    const t = raw.replace(/\.+$/, '');
+    // A short name inside a longer one is close enough to stop a "no": SQL in PostgreSQL and SQLite, Git in GitHub,
+    // CSS in TailwindCSS. Someone who lists those has used it.
+    if (n.length < 4) return t !== n && (t.startsWith(n) || t.endsWith(n));
+    return t.length >= 4 && t !== n && (t.startsWith(n) || n.startsWith(t));
+  });
+}
+
+/**
+ * What the question asks about, read strictly: the run of name-shaped words after the verb ("Docker" in "Have you used
+ * Docker a lot?", "AWS Lambda", "Node.js"), what follows it, and whether a "the/a/our" came first. A word not written
+ * as a name ("remotely", "coding", "docker" from speech-to-text) is `lower`: it can be found in the record, never
+ * declared missing from it.
+ */
+function askedTool(question: string): { name: string[]; lower: string; rest: string; determiner: boolean } | null {
+  const q = String(question ?? '');
+  const pointing = pronounExperienceSubject(q);
+  if (pointing) return { name: pointing.subject.split(/\s+/), lower: '', rest: '', determiner: false };
+  const m = EXPERIENCE_QUESTION_RE.exec(q);
+  if (!m) return null;
+  const after = q.slice(m.index + m[0].length).replace(/^\s*(?:with|in|on|using|anything with|something with|any)?\s*/i, '');
+  const text = (after || m[0].replace(/^.*\bdo you (?:know|use)\s+/i, '')).split(/[?!]|\.(?=\s|$)/)[0];
+  const words = text.split(/\s+/).map((raw) => raw.replace(/^[("']+|[)"',;:!?]+$/g, '').replace(/\.$/, '')).filter(Boolean);
+  let i = 0;
+  let determiner = false;
+  if (words[i] && /^(?:the|a|an|our|your|my|this|that|these|those|any|some)$/i.test(words[i])) { determiner = true; i++; }
+  if (!words[i] || POINTING.has(words[i].toLowerCase())) return null;
+  const name: string[] = [];
+  while (i < words.length && name.length < 3 && NAME_SHAPED_RE.test(words[i])) name.push(words[i++]);
+  if (name.length) return { name, lower: '', rest: words.slice(i).join(' '), determiner };
+  return { name: [], lower: words[i].toLowerCase(), rest: words.slice(i + 1).join(' '), determiner };
+}
+
+/**
+ * The question asks about something written as a name ("Are you comfortable with Docker?"), not about terms, a day or
+ * a way of working ("...with net-30 terms?", "...with Friday delivery?", "...with relocating?"). The one case where a
+ * tool reading may take the place of the preference notice.
+ */
+export function asksAboutNamedTool(question: string): boolean {
+  const asked = askedTool(question);
+  return Boolean(asked && asked.name.length && !asked.determiner && !asked.name.some((w) => CALENDAR_WORDS.has(w.toLowerCase())));
+}
+
+/** Where the record names the tool: in a skills list (`listed`), and the lines of work that name it (`where`). */
+function locateInRecord(named: RegExp, text: string): { listed: boolean; where: string[] } {
   const plain = (line: string) => line.replace(/^[\s#>*-]+/, '').replace(/\*\*/g, '').trim();
   let heading = '';
   let listed = false;
   const where: string[] = [];
-  for (const raw of recordText(record).split(/\n+/)) {
-    if (/^\s*#{1,6}\s/.test(raw)) { heading = plain(raw); if (!names(raw)) continue; }
-    const parts = LIST_LINE_RE.test(raw) ? [raw] : raw.split(/(?<=[.!?])\s+/);
+  for (const raw of text.split(/\n+/)) {
+    if (/^\s*#{1,6}\s/.test(raw)) { heading = plain(raw); if (!named.test(raw)) continue; }
+    const parts = isListLine(raw) ? [raw] : raw.split(/(?<=[.!?])\s+/);
     for (const part of parts) {
-      if (!names(part)) continue;
-      if ((LIST_LINE_RE.test(part) || SKILLS_SENTENCE_RE.test(part)) && !PROJECT_LIST_RE.test(part)) { listed = true; continue; }
-      const text = plain(part).slice(0, 220);
-      const entry = heading && heading !== text ? `${heading}: ${text}` : text;
+      if (!named.test(part)) continue;
+      if ((isListLine(part) || SKILLS_SENTENCE_RE.test(part)) && !PROJECT_LIST_RE.test(part)) { listed = true; continue; }
+      const line = plain(part).slice(0, 220);
+      const entry = heading && heading !== line ? `${heading}: ${line}` : line;
       if (where.length < 2 && !where.includes(entry)) where.push(entry);
     }
   }
-  if (where.length) return { thing, verdict: 'used', where };
-  return { thing, verdict: listed ? 'listed' : 'absent', where: [] };
+  return { listed, where };
+}
+
+const CALENDAR_WORDS = new Set(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'january', 'february', 'march',
+  'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']);
+
+/**
+ * `wholeRecord` false: the record text is only part of the résumé (a large one handed over in passages, or one cut to
+ * fit), so that it does not name the tool proves nothing and `absent` is never returned.
+ *
+ * `absent` is the one verdict the app then enforces on the answer, so it is returned only when the code is sure
+ * (review 2026-11-30: "Have you used Docker a lot?" asked about a tool named "Docker a lot", was `absent`, and a true
+ * "Yes, I used Docker Compose at ..." was replaced with "I haven't used Docker a lot."). Null, and the general notice,
+ * whenever it is not: a word not written as a name, a name followed by anything but a qualifier, two tools in one
+ * question, or a record that has something close to the name (Postgres for PostgreSQL is found through the alias
+ * list; "go-to-market" for Go, "JavaScript" for Java and "Docker Swarm" beside Docker are not answers either way).
+ */
+export function toolRecordVerdict(question: string, record: string, wholeRecord = true): ToolRecordVerdict | null {
+  const asked = askedTool(question);
+  if (!asked || !String(record ?? '').trim()) return null;
+  const text = recordText(record);
+  if (!QUALIFIER_RE.test(asked.rest.trim())) return null;
+  const found = (thing: string, named: RegExp): ToolRecordVerdict | null => {
+    const at = locateInRecord(named, text);
+    if (at.where.length) return { thing, verdict: 'used', where: at.where };
+    if (!at.listed) return null;
+    // Only a skills list names it exactly, but a line of work has something close ("Docker" listed, "Dockerised
+    // the API" in a job): not "no job or project names it".
+    return nearlyNamed(thing, text.split(/\n+/).filter((l) => !isListLine(l) && !SKILLS_SENTENCE_RE.test(l) && !named.test(l)).join('\n'))
+      ? null : { thing, verdict: 'listed', where: [] };
+  };
+  if (!asked.name.length) {
+    // Not written as a name: found only where the record writes it as one, and not as a line's first word.
+    const w = asked.lower;
+    if (asked.determiner || w.length < 2 || NOT_A_TOOL.has(w) || GENERIC_WORK_WORDS.has(w)) return null;
+    const re = new RegExp(`(?:^|[^\\p{L}\\p{N}.+#-])(${escRe(w)})(?![\\p{L}\\p{N}+#])(?!\\.[\\p{L}\\p{N}])`, 'iu');
+    let written = '';
+    for (const line of text.split(/\n+/)) {
+      const body = line.replace(LIST_LABEL_RE, '').replace(/^[\s#>*-]+/, '');
+      for (const m of body.matchAll(new RegExp(re.source, 'giu'))) {
+        const at = (m.index ?? 0) + m[0].length - m[1].length;
+        if (m[1] !== m[1].toLowerCase() && (at > 0 || isListLine(line))) { written = m[1]; break; }
+      }
+      if (written) break;
+    }
+    return written ? found(written, namedRe(written)) : null;
+  }
+  const full = asked.name.join(' ');
+  // A day or a month is written like a name and is never a tool ("Are you good with Friday?").
+  if (asked.name.some((w) => CALENDAR_WORDS.has(w.toLowerCase()))) return null;
+  const vendorless = asked.name.filter((w, i) => !(i < asked.name.length - 1 && VENDOR_WORDS.has(w.toLowerCase()))).join(' ');
+  const names = [...new Set([full, vendorless])];
+  for (const name of names) {
+    // Without its vendor the name must be written as asked: "Lambda", not the "analytics" of "Google Analytics".
+    const named = name === full ? namedRe(name) : new RegExp(namedRe(name).source, 'u');
+    if (name !== full && (GENERIC_WORK_WORDS.has(name.toLowerCase()) || NOT_A_TOOL.has(name.toLowerCase()))) continue;
+    const hit = locateInRecord(named, text);
+    if (hit.listed || hit.where.length) return found(name, named);
+  }
+  // The other spelling, when it is long enough to be read without its case ("Kubernetes" for K8s, "PostgreSQL" for
+  // Postgres); a short one ("Go", "JS") only stops an `absent` below.
+  const aliases = TOOL_ALIASES.filter((g) => names.some((n) => g.includes(n.toLowerCase()))).flat()
+    .filter((a) => !names.some((n) => n.toLowerCase() === a) && a.replace(/[^a-z0-9]/g, '').length >= 4);
+  for (const alias of aliases) {
+    const named = namedRe(alias);
+    const hit = locateInRecord(named, text);
+    if (hit.listed || hit.where.length) return found(full, named);
+  }
+  // A shorter name the record does have ("Docker" for "Docker Swarm", "React" for "React Native"): not sure either way.
+  for (let n = asked.name.length - 1; n >= 1; n--) {
+    const prefix = asked.name.slice(0, n);
+    if (prefix.every((w) => VENDOR_WORDS.has(w.toLowerCase()))) continue;
+    if (namedRe(prefix.join(' ')).test(text)) return null;
+  }
+  if (!wholeRecord || names.some((n) => nearlyNamed(n, text))) return null;
+  return { thing: full, verdict: 'absent', where: [] };
 }
 
 /** How the answer prompt says the record never names the tool (prompt-composer toolVerdictNotice). denyUnbackedYes reads it back. */
@@ -309,6 +502,26 @@ const FIRST_PERSON_RE = /\b(?:I|I'm|I've|I'd|I'll|my|we|we've|our)\b/;
 /** A sentence about the nearest real work, however it starts (closestLead). */
 const CLOSEST_SENTENCE_RE = /^\W*(?:the |my )?(?:closest|nearest)\b/i;
 
+/**
+ * The verdict the answer prompt carries under its question, read back from the prompt: the one thing that says the
+ * in-code cleanups apply to this answer, and to which tool (review 2026-11-30: the cleanups and the stream gate each
+ * re-read the heard question, the notice was built from the resolved one, and the three disagreed).
+ */
+export type VerdictNotice = { verdict: 'absent' | 'listed' | 'used'; thing: string };
+const LISTED_VERDICT_RE = /\(Checked for you: (.{1,80}?) is in the user's skills list above, and no job or project there names it\./;
+const USED_VERDICT_RE = /\(Checked for you: the user's record above names (.{1,80}?) here: "/;
+export function verdictNoticeOf(material: string): VerdictNotice | null {
+  const text = String(material ?? '');
+  const absent = ABSENT_VERDICT_RE.exec(text)?.[1];
+  if (absent) return { verdict: 'absent', thing: absent };
+  const listed = LISTED_VERDICT_RE.exec(text)?.[1];
+  if (listed) return { verdict: 'listed', thing: listed };
+  const used = USED_VERDICT_RE.exec(text)?.[1];
+  return used ? { verdict: 'used', thing: used } : null;
+}
+/** The question the cleanups read the tool from: the notice's tool, not the heard wording. */
+export const verdictQuestion = (notice: VerdictNotice): string => `Have you used ${notice.thing}?`;
+
 /** The tool the answer prompt said is nowhere in the record, or '' when it said no such thing. */
 export function absentVerdictThing(material: string): string {
   return ABSENT_VERDICT_RE.exec(String(material ?? ''))?.[1] ?? '';
@@ -327,7 +540,15 @@ function unbackedYesRules(thing: string) {
     `\\bI(?:'ve| have)? (?:also |mostly |mainly )?(?:used?|worked (?:with|on|in)|built (?:with|on|in)|run|ran|deployed (?:to|on|with)|shipped (?:with|on)|set up|been using|written|wrote)(?: [\\w-]+){0,2}? ${obj(i)}(?![\\p{L}\\p{N}])`
     + `|\\bI(?:'m| am) (?:very |quite |pretty |fairly )?(?:comfortable|experienced|proficient|familiar|fluent) (?:with|in) ${obj(i)}(?![\\p{L}\\p{N}])`
     + `|\\b(?:I(?:'ve| have) |my )(?:[\\w-]+ ){0,3}experience (?:with|in) ${obj(i)}(?![\\p{L}\\p{N}])`, 'iu');
-  const claims = (s: string, i: number) => (i === 0 && OPENS_YES_RE.test(s)) || (!NEGATES_RE.test(s) && says(i).test(s));
+  // A "never" or "not" after the claim does not take it back: "I've used GraphQL for years and never had a problem
+  // with it" is a yes (review 2026-11-30). One before it does: "I haven't run it in production, though I've used it ...".
+  const claims = (s: string, i: number) => {
+    if (i === 0 && OPENS_YES_RE.test(s)) return true;
+    const said = says(i).exec(s);
+    if (!said) return false;
+    const negated = NEGATES_RE.exec(s);
+    return !negated || negated.index > said.index;
+  };
   // After a made-up yes the sentences around it describe the made-up use, so only two kinds stay: what the tool is
   // ("It's a ...", "Jest is a ...") and the closest real work ("The closest I've done is ...").
   const defines = new RegExp(`^\\W*(?:it(?:'s| is)|${t}(?:'s| is)) `, 'iu');
@@ -369,8 +590,11 @@ export function denyUnbackedYes(answer: string, material: string): string {
   const body = (gistAt >= 0 ? text.slice(0, gistAt) : text).trim();
   // An opening that says they have not ("I haven't...", "Honestly, I haven't worked with it") is the answer asked for:
   // left alone whatever follows, which also lets the stream show it at once (unbackedYesOpening).
-  if (!body || /```/.test(body) || unbackedYesOpening(body, material) === 'no') return answer;
-  const sentences = body.split(/(?<=[.!?])\s+/).filter(Boolean);
+  if (!body || unbackedYesOpening(body, material) === 'no') return answer;
+  // With a code block: only the prose before it is read, and the block goes with a made-up yes (it shows the made-up
+  // use). It used to be left whole, so the stream showed the "no" and the final text put the yes back (review 2026-11-30).
+  const fenceAt = body.indexOf('```');
+  const sentences = (fenceAt >= 0 ? body.slice(0, fenceAt) : body).trim().split(/(?<=[.!?])\s+/).filter(Boolean);
   const { claims, kept } = unbackedYesRules(thing);
   if (!sentences.some(claims)) return answer;
   return [absentVerdictOpening(material) || `I haven't worked with ${thing} directly.`, ...sentences.filter(kept)].join(' ');

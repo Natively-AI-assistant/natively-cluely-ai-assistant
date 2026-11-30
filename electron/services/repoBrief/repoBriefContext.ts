@@ -222,6 +222,8 @@ interface RepoMatch {
   brief: ReadyBrief;
   score: number;
   namedSymbols: RepoBriefIndexSymbol[];
+  /** Matched only because the question says "your code" or asks about a tool, with too little in common to stand on its own: a follow-up that points back takes the previous repository instead. */
+  weak?: boolean;
 }
 
 /**
@@ -377,6 +379,11 @@ export function matchRepos(question: string, briefs: ReadyBrief[]): RepoMatch[] 
     const experience = EXPERIENCE_RE.test(question) && !otherWork
       && subject.length > 0 && subject.length <= EXPERIENCE_MAX_SUBJECT_WORDS;
     for (const m of out) {
+      // What decided an unnamed match before the listing, own-code and tool rules below were added: anything they
+      // match beyond it is `weak`, so "Why did you do it that way in your code?" still carries the repository the
+      // conversation is on instead of listing them all (review 2026-11-30).
+      m.weak = !(ownCode ? briefs.length === 1 || sharedWords(q, m.brief) >= 2
+        : pastWork && !otherWork && sharedWords(q, m.brief) >= PAST_WORK_MIN_OVERLAP);
       if (ownCode && !subject.length) {
         // "Tell me about your GitHub projects": all of them, sure, overview first.
         m.score = SURE_MIN_SCORE;
@@ -465,18 +472,19 @@ export function selectRepoContext(
   callerSaysFollowUp = false,
 ): { text: string; matches: RepoMatch[]; carried: boolean } {
   if (!question?.trim() || !briefs.length) return { text: '', matches: [], carried: false };
-  const listing = isListingQuestion(question);
+  let listing = isListingQuestion(question);
   let matches = matchRepos(question, briefs).slice(0, listing ? LIST_MAX_REPOS : 2);
   // A follow-up that names nothing ("why did you do it that way?"): the
   // repositories the previous question was about, ranked with that question's
   // words too, so "it" finds the function the conversation is on.
   let carried = false;
   let rankText = question;
-  if (!matches.length && previous?.keys.length) {
+  if ((!matches.length || matches.every((m) => m.weak)) && previous?.keys.length) {
     const previousBriefs = briefs.filter((b) => previous.keys.includes(b.entry.key)).slice(0, 2);
     if (previousBriefs.length && (isFollowUpQuestion(question, callerSaysFollowUp) || isLongFollowUp(question, previousBriefs))) {
       matches = previousBriefs.map((brief) => ({ brief, score: 1, namedSymbols: [] }));
       carried = true;
+      listing = false;
       rankText = `${question} ${previous.question}`;
     }
   }

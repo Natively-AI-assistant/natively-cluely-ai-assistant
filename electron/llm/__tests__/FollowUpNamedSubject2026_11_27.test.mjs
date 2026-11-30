@@ -51,6 +51,30 @@ describe('a pronoun with no subject of its own still resolves', () => {
   }
 });
 
+describe('a capitalised word in an earlier sentence is not the pronoun\'s subject unless the question asks about using it', () => {
+  // Review 2026-11-30: "Thanks Arjun. What was your role in it?" stopped resolving, because "Arjun" read as the
+  // subject. The earlier-sentence rule is for "...Kafka. Have you used it?" only.
+  const turns = [
+    { role: 'interviewer', text: 'What was the most interesting project you worked on there?', t: 70 },
+    { role: 'user', text: 'Migrating the ledger from MySQL to Postgres with zero downtime, at about twelve thousand transactions a second at peak.', t: 90 },
+  ];
+  const resolve = (q) => resolveLiveFollowup({ turns, latestQuestion: q, now: 200, mode: 'interview', surface: 'what_to_answer' });
+  for (const q of [
+    'Thanks Arjun. What was your role in it?', 'Makes sense, I did similar work at AWS. What was your role in it?',
+    'Nice. On Monday we will go deeper. What was your role in it?', 'Good. The API side interests me. How did you test it?',
+  ]) {
+    test(q, () => {
+      const r = resolve(q);
+      assert.ok(r.resolvedQuestion && r.resolvedQuestion !== q, `${q} -> ${r.resolvedQuestion}`);
+      assert.doesNotMatch(r.resolvedQuestion, /\b(?:in|test) it\?$/, r.resolvedQuestion);
+    });
+  }
+  test('"...Kafka. Have you used it?" keeps its own subject', () => {
+    const q = 'We run Kafka heavily here. Have you used it?';
+    assert.equal(resolve(q).resolvedQuestion || q, q);
+  });
+});
+
 describe('"what\'s your experience with X?" is not rebuilt around itself', () => {
   const prev = { previousQuestion: 'Have you used Redis?', previousAnswerType: 'skill_experience_answer' };
   test('the live Lambda question', () => {

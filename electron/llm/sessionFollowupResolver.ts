@@ -22,6 +22,7 @@ import { resolveFollowUpOrClarify, type FollowUpSurface } from './FollowUpResolv
 import type { ResolvedFollowUp } from './FollowUpResolver';
 import { SessionMemory, type MemoryMode, type MemoryItemKind } from './SessionMemory';
 import type { AnswerType } from './AnswerPlanner';
+import { EXPERIENCE_QUESTION_RE } from './experienceQuestion';
 
 /** The bare-pronoun fallback, kept as one object so the substitution loop can
  *  tell it from the specific demonstrative rules. */
@@ -43,7 +44,10 @@ function antecedentInEarlierClause(question: string, pronounAt: number): boolean
   // back), and "We run Kafka heavily here. Have you used it?" read the same way. A capitalised or dotted name that is
   // not its sentence's first word ("Spark", "Kafka", "Node.js"; not "So", "I" or "Okay") is the antecedent.
   const sentences = question.slice(0, pronounAt).split(/(?<=[.!?])\s+/);
-  sentences.pop(); // the pronoun's own sentence
+  // Only when the pronoun's own sentence asks whether they have used it: "Thanks Arjun. What was your role in it?" and
+  // "The API side interests me. How did you test it?" still point at what the meeting was on (review 2026-11-30).
+  const own = (sentences.pop() ?? '') + question.slice(pronounAt).split(/(?<=[.!?])\s+/)[0];
+  if (!EXPERIENCE_QUESTION_RE.test(own)) return false;
   return sentences.some((sentence) => /^\S+\s.*?(?<![\w.])(?:[A-Z][\w+#-]*[A-Za-z0-9+#](?:\.[a-z]+)?|[a-z]+\.(?:js|ts|io|net|py))\b/.test(sentence.trim()));
 }
 

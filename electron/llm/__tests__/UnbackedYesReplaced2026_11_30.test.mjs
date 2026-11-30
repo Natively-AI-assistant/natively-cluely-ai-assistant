@@ -76,7 +76,7 @@ test('the notice under the question is not part of the record (it names the aske
 
 test('IntelligenceEngine applies it first, in Looking for work and Technical Interview only, before the cleanups', () => {
   const src = fs.readFileSync(path.join(HERE, '..', '..', 'IntelligenceEngine.ts'), 'utf8');
-  const gate = src.indexOf('if (opts.modeId && cv.FULL_RECORD_MODES.has(opts.modeId)) {');
+  const gate = src.indexOf('const verdictNotice = opts.modeId && cv.FULL_RECORD_MODES.has(opts.modeId) ? cv.verdictNoticeOf(opts.material) : null;');
   const at = src.indexOf('cv.denyUnbackedYes(opts.answer, opts.material)');
-  assert.ok(gate > 0 && at > gate && at < src.indexOf('cv.dropClosingFiller(opts.question, opts.answer)'));
+  assert.ok(gate > 0 && at > gate && at < src.indexOf('cv.dropClosingFiller(asked, opts.answer)'));
 });

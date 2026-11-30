@@ -17,10 +17,10 @@
 // explicitly framed as untrusted data.
 
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
-import { EXPERIENCE_QUESTION_RE, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, toolRecordVerdict } from '../../llm/experienceQuestion';
+import { EXPERIENCE_QUESTION_RE, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool } from '../../llm/experienceQuestion';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
-import { packContext, estimateTokens, type PackBudget, type PackedContext } from './context-packer';
+import { packContext, estimateTokens, TRIMMED_EVIDENCE_MARKER, type PackBudget, type PackedContext } from './context-packer';
 import { scopeLabels } from '../policies/provider-scope-policy';
 import {
   analyzeUserInstructions,
@@ -1341,7 +1341,12 @@ export function heardQuestionPerspective(modeId: string | undefined): string {
  * rule is restated next to the question only when the question asks for it.
  */
 const PERSONAL_PREFERENCE_RE = COMMITMENT_QUESTION_RE;
-const PERSONAL_EXPERIENCE_RE = EXPERIENCE_QUESTION_RE;
+// The wider pattern ("how comfortable are you with X?", "do you know X?", "what's your experience with X?") is read in
+// Looking for work, Technical Interview and General, where it was measured (2026-11-26). Every other mode keeps the
+// pattern it had: in Sales "How familiar are you with our product?" is no experience question (review 2026-11-30).
+const WIDE_EXPERIENCE_MODES: ReadonlySet<string> = new Set(['looking-for-work', 'technical-interview', 'general']);
+const LEGACY_PERSONAL_EXPERIENCE_RE = /\bhave you (?:ever )?(?:used|run|built|worked|done|managed|led|shipped|deployed|written|dealt|handled|operated|taken|studied|completed|attended)\b|\b(?:any|much) (?:hands-on )?experience (?:with|in)\b|\bhow long have you (?:been|worked|done)\b|\b(?:what'?s|tell me about|what is) your (?:own )?background\b|\bwere you (?:ever )?(?:an?|in)\b|\bare you familiar with\b|\bdo you know (?:much about )?(?:the |our )?\w+ (?:space|industry|market|well)\b/i;
+const personalExperienceRe = (modeId: string | undefined): RegExp => (modeId && WIDE_EXPERIENCE_MODES.has(modeId) ? EXPERIENCE_QUESTION_RE : LEGACY_PERSONAL_EXPERIENCE_RE);
 const NO_COMMITMENT_MODES: ReadonlySet<string> = new Set(['recruiting', 'lecture']);
 
 /**
@@ -1393,12 +1398,7 @@ export const TYPED_COMMITMENT_NOTICE = '(The user is asking you what to say abou
 const ABOUT_ME_RE = /\b(?:i|me|my|mine|myself|i'm|i'd|i've|i'll)\b/i;
 const ABOUT_YOU_RE = /\b(?:you|your|yours|yourself|you're|you'd|you've|you'll)\b/i;
 
-/** The user's own record inside an evidence block: résumé and profile items, never the transcript or a job description. */
-export function recordEvidenceText(evidenceBlock: string): string {
-  const out: string[] = [];
-  for (const m of String(evidenceBlock ?? '').matchAll(/<evidence\b[^>]*\bsource_type="(RESUME|PROFILE_FACT)"[^>]*>([\s\S]*?)<\/evidence>/g)) out.push(m[2]);
-  return out.join('\n');
-}
+export { recordEvidenceText };
 
 /**
  * "Have you used X?" in Looking for work and Technical Interview with a résumé loaded: the verdict is decided in code
@@ -1410,9 +1410,10 @@ export function recordEvidenceText(evidenceBlock: string): string {
  * project, or closed on an offer in 2 to 6 answers a run, and rewording moved the misses around without ending them.
  * Returns '' when it does not apply, and the general notices stand.
  */
-export function toolVerdictNotice(question: string, modeId: string | undefined, heard: boolean, record: string, elsewhere = ''): string {
+export function toolVerdictNotice(question: string, modeId: string | undefined, heard: boolean, record: string, elsewhere = '', wholeRecord = true): string {
   if (!heard || !modeId || !RESUME_RECORD_MODES.has(modeId) || !isToolExperienceQuestion(question)) return '';
-  const v = toolRecordVerdict(question, record);
+  // `wholeRecord` false: only part of the résumé is in this prompt, so "nowhere in the record" cannot be said.
+  const v = toolRecordVerdict(question, record, wholeRecord);
   if (!v) return '';
   // Named only outside the record (an attached file, the user's notes, a repository): not this notice's call.
   if (v.verdict === 'absent' && elsewhere.trim() && toolRecordVerdict(question, elsewhere)?.verdict !== 'absent') return '';
@@ -1430,6 +1431,8 @@ export function toolVerdictNotice(question: string, modeId: string | undefined, 
   return `\n(Checked for you: the user's record above names ${v.thing} here: ${v.where.map((w) => `"${w}"`).join(' and ')}. Answer in two or three short `
     + `sentences: yes, and how they used ${v.thing} in that work, saying only what the record says about it. ${stop})`;
 }
+/** The `section` of a résumé handed over whole (retrieval/profile-retrieval-port PROFILE_WHOLE_SECTION; a test holds the two equal). */
+export const WHOLE_DOCUMENT_SECTION = 'Document (whole)';
 /** Modes where a loaded résumé is the user's full record of what they have done (owner's decision 2026-11-27). */
 const RESUME_RECORD_MODES: ReadonlySet<string> = new Set(['looking-for-work', 'technical-interview']);
 
@@ -1452,12 +1455,15 @@ export function personalCommitmentNotice(question: string, modeId: string | unde
   // back "I haven't completed the sequence yet, but I'm familiar with the core
   // concepts" — both invented. Only the experience rule applies there.
   if (modeId && NO_COMMITMENT_MODES.has(modeId)) {
-    if (!ownWords || !PERSONAL_EXPERIENCE_RE.test(q)) return '';
+    if (!ownWords || !personalExperienceRe(modeId).test(q)) return '';
   }
   const noCommitment = Boolean(modeId && NO_COMMITMENT_MODES.has(modeId));
   if (!noCommitment && modeId && PERSONAL_LIFE_MODES.has(modeId) && PERSONAL_LIFE_RE.test(q)) return PERSONAL_LIFE_NOTICE;
   // "Are you comfortable with Docker?" is about a tool, not a preference (live 2026-11-27); "...with relocating?" is.
-  if (!noCommitment && ((PERSONAL_PREFERENCE_RE.test(q) && !isToolExperienceQuestion(q)) || (Boolean(modeId) && OWN_LIFE_MODES.has(modeId as string) && JOB_SEARCH_STATUS_RE.test(q)
+  // Only in the two interview modes, and only for something written as a name: "Are you comfortable with net-30
+  // terms?" and "...with Friday delivery?" must keep the preference notice everywhere, which is what stops the answer
+  // committing the user (review 2026-11-30).
+  if (!noCommitment && ((PERSONAL_PREFERENCE_RE.test(q) && !(modeId && RESUME_RECORD_MODES.has(modeId) && isToolExperienceQuestion(q) && asksAboutNamedTool(q))) || (Boolean(modeId) && OWN_LIFE_MODES.has(modeId as string) && JOB_SEARCH_STATUS_RE.test(q)
     && (modeId !== 'technical-interview' || ABOUT_YOU_RE.test(q))))) {
     return '(This asks for the user\'s own preference, commitment or reason. Unless something above states the user\'s own answer, '
       + 'do not decide it for them: no yes or no, no reason, no number of their own. Answer so it stays true either way, open or '
@@ -1474,12 +1480,12 @@ export function personalCommitmentNotice(question: string, modeId: string | unde
           + 'its numbers, dates, limits and exceptions, plainly: do not reopen or soften it. A value they marked private stays unsaid.)'
         : ')');
   }
-  if (PERSONAL_EXPERIENCE_RE.test(q)) {
+  if (personalExperienceRe(modeId).test(q)) {
     // ownWords: About you, the mode's notes or an always-on skill are above
     // (2026-11-09 review). "Only if the evidence shows it" alone turned a
     // written "5 years with Go" into "I'll confirm that and come back to you".
     const src = ownWords ? 'the evidence or what the user wrote about themselves' : 'the evidence';
-    const pointing = pronounExperienceSubject(q);
+    const pointing = modeId && WIDE_EXPERIENCE_MODES.has(modeId) ? pronounExperienceSubject(q) : null;
     // "...Kafka. Have you used it?" right after "Have you used Docker?" was answered "I've used Docker" first (live
     // 2026-11-27, twice): the "it" is named for the answer.
     const it = pointing ? ` Here "${pointing.pronoun}" is ${pointing.subject}: answer about ${pointing.subject}, not about something an earlier question asked about.` : '';
@@ -1907,9 +1913,14 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
   };
   const packed = packContext(d, evidence, budget);
   // "Have you used X?" with a résumé in the evidence: the code's verdict replaces the general notices (toolVerdictNotice).
-  const toolVerdict = toolVerdictNotice(d.resolvedQuestion, policy.id, Boolean(input.heardQuestion), recordEvidenceText(packed.evidenceBlock),
+  const recordEvidence = recordEvidenceText(packed.evidenceBlock);
+  // The whole résumé is in the prompt: handed over as one document (profile-retrieval-port), kept by the packer, and
+  // not cut to fit. A large résumé arrives as passages, and a tool it names elsewhere would read as never named.
+  const wholeRecord = !recordEvidence.includes(TRIMMED_EVIDENCE_MARKER) && evidence.some((e) => e.sourceType === 'RESUME'
+    && e.section === WHOLE_DOCUMENT_SECTION && packed.includedEvidenceIds.includes(e.evidenceId));
+  const toolVerdict = toolVerdictNotice(d.resolvedQuestion, policy.id, Boolean(input.heardQuestion), recordEvidence,
     [packed.evidenceBlock.replace(/<evidence\b[^>]*\bsource_type="(?:RESUME|PROFILE_FACT|MEETING_TRANSCRIPT|JOB_DESCRIPTION|SCREEN_CONTEXT)"[^>]*>[\s\S]*?<\/evidence>/g, ''),
-      input.codeRepos ?? '', input.userBio ?? '', input.modeNotes ?? '', input.standingSkills ?? ''].join('\n'));
+      input.codeRepos ?? '', input.userBio ?? '', input.modeNotes ?? '', input.standingSkills ?? ''].join('\n'), wholeRecord);
 
   const sections: string[] = [];
   const push = (name: string, body: string) => { if (body.trim()) sections.push(name); return body; };

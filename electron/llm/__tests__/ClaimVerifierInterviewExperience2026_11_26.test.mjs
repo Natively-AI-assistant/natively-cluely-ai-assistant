@@ -97,7 +97,10 @@ describe('the tool a question asks about', () => {
     ]) assert.equal(experienceThing(q), thing, q);
   });
   test('the material is matched by whole words', () => {
-    assert.equal(toolRecordVerdict('Have you used Go?', 'Built a Google Maps integration').verdict, 'absent');
+    // "Google" is not Go: never "used". Nor is it surely missing with a longer word that starts the same next to it,
+    // so the code gives no verdict there (2026-11-30); with nothing close it is a plain "not in the record".
+    assert.equal(toolRecordVerdict('Have you used Go?', 'Built a Google Maps integration'), null);
+    assert.equal(toolRecordVerdict('Have you used Jest?', 'Built a Google Maps integration').verdict, 'absent');
     assert.equal(toolRecordVerdict('Have you used Go?', 'Languages: Go, Rust, Python').verdict, 'listed');
   });
 });
@@ -105,7 +108,8 @@ describe('the tool a question asks about', () => {
 describe('one question pattern for the notice and the gate', () => {
   test('the composer takes it from the shared module', () => {
     assert.match(COMPOSER, /import \{[^}]*\bEXPERIENCE_QUESTION_RE\b[^}]*\} from '\.\.\/\.\.\/llm\/experienceQuestion';/);
-    assert.match(COMPOSER, /const PERSONAL_EXPERIENCE_RE = EXPERIENCE_QUESTION_RE;/);
+    // In the modes it was measured in; the rest keep the pattern they had (2026-11-30).
+    assert.match(COMPOSER, /WIDE_EXPERIENCE_MODES\.has\(modeId\) \? EXPERIENCE_QUESTION_RE : LEGACY_PERSONAL_EXPERIENCE_RE/);
   });
   test('the tool test takes the thing asked about, whatever the wording', () => {
     for (const q of [...LIVE, 'Have you used the AWS console?', 'Do you use C#?', 'Have you used Java with Spring Boot?', 'Okay, great. So have you used Redis?', 'We run Kafka heavily here. Have you used it?']) {
