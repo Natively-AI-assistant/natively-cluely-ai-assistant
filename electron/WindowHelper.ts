@@ -2936,12 +2936,17 @@ export class WindowHelper {
           }
         }, 60);
       } else {
+        // Hold the window in a local and re-check before focus(): an uncaught
+        // TypeError on the focus() line (3.2.1 main.js 526640, 9 macOS installs,
+        // mid-run) means the launcher was gone by the time show() returned. Cause
+        // unproven; a missed focus is harmless, a throw here kills the app.
+        const launcher = this.launcherWindow;
         // Restore opacity (may have been zeroed pre-screenshot by hideMainWindow)
-        this.launcherWindow.setOpacity(1);
-        this.launcherWindow.setContentProtection(this.contentProtection);
-        if (inactive) this.launcherWindow.showInactive();
-        else this.launcherWindow.show();
-        if (!inactive) this.launcherWindow.focus();
+        launcher.setOpacity(1);
+        launcher.setContentProtection(this.contentProtection);
+        if (inactive) launcher.showInactive();
+        else launcher.show();
+        if (!inactive && !launcher.isDestroyed()) launcher.focus();
       }
       this.lastLauncherShowInactive = requestedInactive;
       this.setWindowVisible(true);
