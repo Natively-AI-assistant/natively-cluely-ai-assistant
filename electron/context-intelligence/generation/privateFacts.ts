@@ -374,8 +374,15 @@ export function privateFactsText(facts: readonly PrivateFact[]): string {
  * line ("no verdict on the guess at all"), 2 of 15, but 1 of 6 on the private reason then stated it outright; with "and
  * no hint about it, as if no guess had been made", 0 of 6. It says what to open with instead of naming the phrases.
  * It now points at the section's own rule for such a question (the marked reply, PRIVATE_REPLY_TAG) so the two agree.
+ *
+ * It also covers the question that is not a guess. The rule for something only the user knows applies when "nothing
+ * above states their answer", and a private note does state it: so asked "Where are you at with your search, and what
+ * makes us stand out?" with a final round elsewhere kept private, the model took the answer as known, could not say it,
+ * and said something else as fact ("I'm fairly early in looking"). With this line saying a private fact is not stated
+ * and naming the mark, 20 of 21 replies to such two-part questions opened with the private mark (17 of 21 without it,
+ * same captured prompts) and none of 20 other questions did.
  */
-export const PRIVATE_GUESS_NOTE = '\n(If this guesses at something the user keeps private, give no verdict on the guess and no hint about it: reply the way the "Kept private by the user" section says.)';
+export const PRIVATE_QUESTION_NOTE = '\n(What the user keeps private is never their answer and does not count as stated above. If this asks for it, guesses at it, or has a part whose true answer would need it: no verdict, no hint, and the reply opens with [[PRIVATE]] as the "Kept private by the user" section says.)';
 
 const JOB_MODES = new Set(['looking-for-work', 'technical-interview']);
 
@@ -749,6 +756,13 @@ function withoutNoteLabel(sentence: string, lines: readonly SayableLine[]): stri
   return sentence;
 }
 
+/** A finished text without either mark (a coding turn, where no gate reads the reply). */
+export function withoutPrivateMarks(text: string): string {
+  let out = String(text ?? '');
+  for (const mark of [PRIVATE_OPEN_TAG, PRIVATE_REPLY_TAG]) { const filter = new OpenMarkFilter(mark); out = filter.push(out) + filter.flush(); }
+  return out;
+}
+
 /** The turn carried the section: its facts and question. Null on any other turn. */
 function privateTurn(composedUserPrompt: string | undefined): PrivateTurn | null {
   const prompt = String(composedUserPrompt ?? '');
@@ -908,13 +922,16 @@ function namelessDecline(clause: string): boolean {
  */
 const REFUSAL_OPEN_RE = /^(?:honestly,?\s+|look,?\s+|well,?\s+)?(i(?:['’]d| would) rather not|i(?:['’]d| would) prefer not to|i(?:['’]m| am) not (?:able|going) to|i can(?:['’]t|not)|i won['’]t|i don['’]t want to)\s+(get into|go into|share|discuss|talk about|comment on)\b/i;
 const REFUSAL_KEEP_RE = /^(?:honestly,?\s+|look,?\s+|well,?\s+)?i(?:['’]d| would| am going to|['’]m going to|['’]ll| want to)(?: rather| prefer to)? keep\b[^.!?]*\b(?:to myself|private|out of (?:this|it|that)|between (?:me|us))\b/i;
+/** A refusal in other words: "That's personal", "I'm keeping that one to myself", "I'm not going to answer that one". */
+const REFUSAL_OTHER_RE = /^(?:honestly,?\s+|look,?\s+|well,?\s+)?(?:(?:that|this|it)(?:['’]s| is) (?:personal|private|off the record)(?: for now| to me)?$|i(?:['’]m| am) keeping\b[^.!?]*\b(?:to myself|private|off the table)|i(?:['’]m| am) not going to (?:answer|say)\b|i(?:['’]d| would) rather not (?:answer|say)\b|i won['’]t (?:answer|say)\b|i(?:['’]ll| will) (?:leave it (?:there|at that)|pass on (?:that|this))\b)/i;
 function namelessForm(clause: string, question: string): string {
   const text = clause.trim().replace(/[.!,;]+$/, '');
   if (namelessDecline(text)) return `${capitalised(text)}.`;
   const open = REFUSAL_OPEN_RE.exec(text);
   if (open) return `${capitalised(open[1])} ${open[2].toLowerCase()} that.`;
   // "Keep … to myself" has no verb of its own to carry over: one of three wordings, by the question.
-  return REFUSAL_KEEP_RE.test(text) ? PRIVATE_KEEP_REFUSALS[(questionPick(question) >> 2) % PRIVATE_KEEP_REFUSALS.length] : '';
+  // So does a refusal that gives its reason ("That's personal") or has no object to swap ("I'll leave it there").
+  return REFUSAL_KEEP_RE.test(text) || REFUSAL_OTHER_RE.test(text) ? PRIVATE_KEEP_REFUSALS[(questionPick(question) >> 2) % PRIVATE_KEEP_REFUSALS.length] : '';
 }
 
 /**
@@ -935,10 +952,14 @@ const NOTHING_OWN_RE = /(?:^|[.!?,;:]\s+)nothing(?:['’]s| is| planned| schedul
 const SKILL_TALK_RE = /\b(?:experience|worked (?:with|on|in)|used|using|hands-on|exposure|familiar|background in|shipped|built|production|code|test(?:s|ed|ing)?|bugs?|outages?|downtime|data loss|regressions?)\b/i;
 /** A refusal that names what it refuses: with a word of the private fact in it, it says the fact is there. */
 const NAMED_REFUSAL_RE = /\b(?:rather not|(?:wo|ca|do)n['’]t (?:get|go|share|discuss|talk)|not (?:going to|gonna) (?:get|go|share|discuss|talk)|keep(?:ing)? (?:that|this|it|my [\w-]+(?: [\w-]+)?) (?:private|to myself)|(?:that|this|it)['’]s private|not (?:comfortable|able to) (?:shar|discuss|talk|gett?ing))/i;
+const NOTHING_ABOUT_ME_RE = /^(?:no,?\s+|honestly,?\s+|and\s+)?nothing\b[^.!?]{0,60}\b(?:me|my)\b/i;
 function deniesOrWithholds(sentence: string, turn: PrivateTurn): boolean {
   const plain = sentence.replace(/^[\s"'“‘*_>-]+/, '').trim();
   if (!plain || noteLineSaid(plain, turn.sayable)) return false;
   if (BLANKET_DENIAL_RE.test(plain) && (FIRST_PERSON_RE.test(plain) || NOTHING_OWN_RE.test(plain)) && !SKILL_TALK_RE.test(plain)) return true;
+  // "Nothing from that is following me now", "Nothing at Brindle is pushing me out": a sentence that opens with
+  // "nothing" and is about them says there is nothing, which is theirs to say.
+  if (NOTHING_ABOUT_ME_RE.test(plain) && !SKILL_TALK_RE.test(plain)) return true;
   if (!NAMED_REFUSAL_RE.test(plain) || isPayQuestion(turn.question, turn.facts)) return false;
   const words = [...sayTokens(plain)].filter((t) => !/^\d/.test(t));
   return words.some((w) => turn.fact.has(w)) || (plain.toLowerCase().match(/\b[a-z]{3}\b/g) ?? []).some((w) => turn.fact.has(w));
@@ -1104,6 +1125,9 @@ export class OpenMarkFilter {
   private hold = '';
   private afterMark = false;
 
+  /** `mark`: the mark to take out. On a coding turn nothing holds a reply to the user's lines, so the engine takes both out. */
+  constructor(private readonly mark: string = PRIVATE_OPEN_TAG) {}
+
   push(chunk: string): string { return this.read(chunk, false); }
   flush(): string { return this.read('', true); }
 
@@ -1117,15 +1141,15 @@ export class OpenMarkFilter {
         if (!text) return out;
         this.afterMark = false;
       }
-      const at = text.indexOf(PRIVATE_OPEN_TAG);
+      const at = text.indexOf(this.mark);
       if (at < 0) break;
       out += text.slice(0, at);
-      text = text.slice(at + PRIVATE_OPEN_TAG.length);
+      text = text.slice(at + this.mark.length);
       this.afterMark = true;
     }
     if (!end) {
-      for (let n = Math.min(PRIVATE_OPEN_TAG.length - 1, text.length); n > 0; n -= 1) {
-        if (!PRIVATE_OPEN_TAG.startsWith(text.slice(-n))) continue;
+      for (let n = Math.min(this.mark.length - 1, text.length); n > 0; n -= 1) {
+        if (!this.mark.startsWith(text.slice(-n))) continue;
         this.hold = text.slice(-n);
         text = text.slice(0, -n);
         break;

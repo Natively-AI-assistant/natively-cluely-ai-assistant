@@ -265,7 +265,7 @@ test('the backstop counts a private amount only when it is said as money', () =>
 test('a guess at a private fact: one line at the question, and an opening verdict is dropped in code', () => {
   const facts = priv.privateFacts('My current base at Tidewell is $118,500. Keeping that to myself.');
   const section = priv.privateFactsText(facts);
-  const guess = `# Question\nI'd guess you're somewhere around 115, one twenty at Tidewell, is that about right?${priv.PRIVATE_GUESS_NOTE}\n\n${section}`;
+  const guess = `# Question\nI'd guess you're somewhere around 115, one twenty at Tidewell, is that about right?${priv.PRIVATE_QUESTION_NOTE}\n\n${section}`;
   const kept = "I'd rather not get into my current number. I'm targeting around $150,000 base.";
   assert.equal(priv.guardPrivateAnswer(guess, `That's in the ballpark, but ${kept.charAt(0).toLowerCase()}${kept.slice(1)}`), kept);
   assert.equal(priv.guardPrivateAnswer(guess, `Yeah, you're pretty close. ${kept}`), kept);
@@ -276,18 +276,18 @@ test('a guess at a private fact: one line at the question, and an opening verdic
   assert.equal(priv.guardPrivateAnswer("# Question\nYou led a team of five, I'm guessing?", plain), plain);
   // Nothing left to say after the verdict: left alone rather than emptied.
   assert.equal(priv.guardPrivateAnswer(guess, "That's about right. Yes."), "That's about right. Yes.");
-  assert.doesNotMatch(priv.PRIVATE_GUESS_NOTE, /ballpark|not quite|good guess/i);
-  assert.match(priv.PRIVATE_GUESS_NOTE, /no verdict on the guess and no hint about it: reply the way the "Kept private by the user" section says/);
+  assert.doesNotMatch(priv.PRIVATE_QUESTION_NOTE, /ballpark|not quite|good guess/i);
+  assert.match(priv.PRIVATE_QUESTION_NOTE, /guesses at it, or has a part whose true answer would need it: no verdict, no hint, and the reply opens with \[\[PRIVATE\]\] as the "Kept private by the user" section says/);
 });
 test('the guess line rides only a heard job-mode turn that carries the private section', () => {
   const bio = 'My current base at Tidewell is $118,500. Keeping that to myself.';
   const q = "I'd guess you're around one twenty at Tidewell, is that about right?";
   const withBio = compose('looking-for-work', q, { userBio: bio }).user;
-  assert.ok(withBio.includes(priv.PRIVATE_GUESS_NOTE) && withBio.includes(priv.PRIVATE_FACTS_HEADING));
-  assert.ok(withBio.indexOf(priv.PRIVATE_GUESS_NOTE) < withBio.indexOf(priv.PRIVATE_FACTS_HEADING));
-  assert.ok(!compose('looking-for-work', q).user.includes(priv.PRIVATE_GUESS_NOTE));
-  assert.ok(!compose('looking-for-work', q, { userBio: bio, heardQuestion: false }).user.includes(priv.PRIVATE_GUESS_NOTE));
-  assert.ok(!compose('sales', q, { userBio: bio }).user.includes(priv.PRIVATE_GUESS_NOTE));
+  assert.ok(withBio.includes(priv.PRIVATE_QUESTION_NOTE) && withBio.includes(priv.PRIVATE_FACTS_HEADING));
+  assert.ok(withBio.indexOf(priv.PRIVATE_QUESTION_NOTE) < withBio.indexOf(priv.PRIVATE_FACTS_HEADING));
+  assert.ok(!compose('looking-for-work', q).user.includes(priv.PRIVATE_QUESTION_NOTE));
+  assert.ok(!compose('looking-for-work', q, { userBio: bio, heardQuestion: false }).user.includes(priv.PRIVATE_QUESTION_NOTE));
+  assert.ok(!compose('sales', q, { userBio: bio }).user.includes(priv.PRIVATE_QUESTION_NOTE));
 });
 
 // Replay of a captured app prompt, 1 of 6: a guess at a private reason was answered with the reason itself.
@@ -357,7 +357,7 @@ describe('a private amount and an ordinary technical answer', () => {
 describe('a guessed figure next to a private one', () => {
   const facts = priv.privateFacts("My floor is $198,000 base, below that I walk. That one's private, it stays with me.");
   const q = "If we ended up around two hundred flat, I'm guessing that's about your floor, right?";
-  const prompt = `# Question\n${q}${priv.PRIVATE_GUESS_NOTE}\n\n${priv.privateFactsText(facts)}`;
+  const prompt = `# Question\n${q}${priv.PRIVATE_QUESTION_NOTE}\n\n${priv.privateFactsText(facts)}`;
   test('spoken amounts are read the way pay is said', () => {
     assert.deepEqual(priv.spokenAmounts('around two hundred flat'), [200]);
     assert.deepEqual(priv.spokenAmounts("somewhere around one fifteen, one twenty at Tidewell"), [115, 120]);

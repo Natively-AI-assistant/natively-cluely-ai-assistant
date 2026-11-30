@@ -5226,17 +5226,28 @@ export class IntelligenceEngine extends EventEmitter {
             // On a turn whose notes keep something private the model opens every reply with a mark. The one that
             // says "about anything else" (privateFacts.ts PRIVATE_OPEN_TAG) is taken off the provider's tokens
             // before anything reads them: the answer text, the opener checks and the paint never hold it.
-            const openMark = ownGate
+            // A coding turn has no own-answer gate, and its prompt carries the same section: there both marks
+            // are taken off, so neither is painted or saved.
+            const privateMarks = (() => {
+                try {
+                    const marks = require('./context-intelligence/generation/privateFacts') as typeof import('./context-intelligence/generation/privateFacts');
+                    return String(wtaV3Prompt?.user ?? '').includes(`${marks.PRIVATE_FACTS_HEADING}\n`) ? marks : null;
+                } catch { return null; }
+            })();
+            const openMark = privateMarks
                 ? (() => {
-                    try {
-                        return new (require('./context-intelligence/generation/privateFacts') as typeof import('./context-intelligence/generation/privateFacts')).OpenMarkFilter();
-                    } catch { return null; }
+                    const filters = [new privateMarks.OpenMarkFilter(), ...(ownGate ? [] : [new privateMarks.OpenMarkFilter(privateMarks.PRIVATE_REPLY_TAG)])];
+                    return {
+                        push: (text: string): string => filters.reduce((t, f) => (t ? f.push(t) : t), text),
+                        // What an earlier filter held goes through the later one before that one is flushed.
+                        flush: (): string => filters.reduce((t, f) => (t ? f.push(t) : '') + f.flush(), ''),
+                    };
                 })()
                 : null;
             // The same guards on a whole text, for an answer that is shown in one piece: one too short
             // to have streamed, one the gates held to its end, a finished prefetch.
             const ownFinished = (text: string): string => {
-                if (!ownGate) return text;
+                if (!ownGate) return privateMarks ? privateMarks.withoutPrivateMarks(text) : text;
                 try {
                     return (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape')).finishOwnAnswer(wtaV3Prompt?.user, text);
                 } catch { return text; }
@@ -5787,6 +5798,8 @@ export class IntelligenceEngine extends EventEmitter {
                     streamedAnswerReplaced = true;
                     if (regenUsable) {
                         trace.mark('answer_regeneration_succeeded', { chars: regenerated.trim().length, answerType: answerPlan.answerType });
+                        // The retry answers the same prompt, so it opens with the same mark: off before it is the answer.
+                        if (privateMarks) { const unmarked = new privateMarks.OpenMarkFilter(); regenerated = unmarked.push(regenerated) + unmarked.flush(); }
                         fullAnswer = regenerated;
                         // Shown in one piece: checked as a whole first, as the final below is.
                         emitChunk(ownFinished(regenerated));
