@@ -1,4 +1,4 @@
-// GitHub Repos (#781): its own tab in Profile Intelligence's sidebar, next to
+// Project Intel (#781, was "GitHub Repos"): its own tab in Profile Intelligence's sidebar, next to
 // Cue Cards. Lists the repositories found on the résumé and takes more by link.
 //
 // Laid out like the Modes Manager's editor (premium/src/ModesSettings.tsx), by
@@ -311,7 +311,7 @@ export function RepoBriefsSection({ hasResume, onGoToIdentity }: { hasResume: bo
         <>
             {/* Header: title + pill, as Modes Manager's title + Active */}
             <div className="pi-repos" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, marginBottom: 28 }}>
-                <h2 style={S.title}>GitHub Repos</h2>
+                <h2 style={S.title}>Project Intel</h2>
                 <span style={S.pill}>
                     {/* One flex item: the pill's gap would otherwise split "3" from "of 5". */}
                     <span><SwapText swapKey={String(state.repos.length)}>{state.repos.length}</SwapText> of {state.max}</span>

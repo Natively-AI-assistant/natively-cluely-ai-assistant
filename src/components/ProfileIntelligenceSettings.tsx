@@ -1575,7 +1575,7 @@ const NAV_ITEMS = [
     // it completes the profile, so it sits right under it.
     { id: 'answers',     label: 'Cue Cards',          Icon: MessageSquare },
     // The résumé's GitHub projects, read ahead of the interview (#781).
-    { id: 'repos',       label: 'GitHub Repos',       Icon: FolderGit2 },
+    { id: 'repos',       label: 'Project Intel',      Icon: FolderGit2 },
     // Role Insight reads the résumé and JD that Profile owns, so it sits
     // directly after it — ahead of the outbound artifacts (Company Intel,
     // Cover Letter) that come later in the user's actual sequence.
