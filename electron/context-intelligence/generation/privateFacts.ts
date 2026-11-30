@@ -338,6 +338,13 @@ export const PRIVATE_FACTS_HEADING = '# Kept private by the user';
  * private fact. It is never shown: the gate reads it and holds that reply to the user's own note lines (guardTaggedReply).
  */
 export const PRIVATE_REPLY_TAG = '[[PRIVATE]]';
+/**
+ * The other mark: the question is about anything else. Asked only to flag the private case, the model left 18 of 21
+ * replies unflagged on questions with a second, answerable half ("Where are you at with your search, and what makes us
+ * stand out?") and answered the private half in them. Asked to open every reply on such a turn with one mark or the
+ * other, it flagged 17 of 21, and none of 20 other questions (replay, 2026-11-30). The gate never shows this mark.
+ */
+export const PRIVATE_OPEN_TAG = '[[OPEN]]';
 
 /**
  * The section. Its last rule was "decline in one friendly line and move to what they do share": on captured app prompts
@@ -352,8 +359,10 @@ export function privateFactsText(facts: readonly PrivateFact[]): string {
     + `The user's own notes say this is not for the other side: ${facts.map((f) => `"${f.text}"`).join(' ')}\n`
     + 'What they keep private is never said aloud: not the figure or detail, not rounded, not as a range around it, not as a hint, and never confirmed or '
     + 'denied.\n'
-    + `When the question asks for it, asks whether it is so, or guesses at it, the user does not answer that. Write ${PRIVATE_REPLY_TAG} alone on the first `
-    + 'line. Then, if their notes give them a line to say on that subject, write only that line, as they wrote it, put in the first person: one or two '
+    + `Every reply on this turn starts with one line that is a mark and nothing else. ${PRIVATE_REPLY_TAG} when the question asks for that fact, asks whether it `
+    + `is so, guesses at it, or has a part that could not be answered truthfully and fully without it. ${PRIVATE_OPEN_TAG} when the question is about anything else. `
+    + `After ${PRIVATE_OPEN_TAG}, answer as usual. After ${PRIVATE_REPLY_TAG}, the user does not answer that part of the question: `
+    + 'if their notes give them a line to say on that subject, write only that line, as they wrote it, put in the first person: one or two '
     + 'sentences. If their notes give no line for that subject, write two things and nothing else. First a refusal of a few words that names nothing: not the subject, not a reason, not "yet" or "for now". Then one or two plain sentences from their résumé and notes on the rest of what was asked, or on the work they do when nothing else was asked: no word about the subject, no yes or no, no "not". A note written for another question is not said in its place.\n'
     + 'For that fact this replaces "say it as written" above; their other saved answers are still said as written.';
 }
@@ -591,12 +600,28 @@ export const PRIVATE_DECLINE_DETAIL_LINES: readonly string[] = [
 ];
 export const PRIVATE_DECLINE_LINE = PRIVATE_DECLINE_LINES[0];
 export const PRIVATE_DECLINE_DETAIL_LINE = PRIVATE_DECLINE_DETAIL_LINES[0];
-export function privateDeclineLine(question: string, amount: boolean): string {
+/** A number the question's own letters give: the same question always picks the same wording. */
+function questionPick(question: string): number {
   let sum = 0;
   for (const ch of String(question ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')) sum = (sum * 31 + ch.charCodeAt(0)) % 9973;
-  const lines = amount ? PRIVATE_DECLINE_LINES : PRIVATE_DECLINE_DETAIL_LINES;
-  return lines[sum % lines.length];
+  return sum;
 }
+export function privateDeclineLine(question: string, amount: boolean): string {
+  const lines = amount ? PRIVATE_DECLINE_LINES : PRIVATE_DECLINE_DETAIL_LINES;
+  return lines[questionPick(question) % lines.length];
+}
+/** Where the talk can go, after a refusal of the model's that had nothing of theirs after it. */
+export const PRIVATE_REFUSAL_TAILS: readonly string[] = [
+  ', but I\'m happy to talk about what I\'m looking for in this role.',
+  ', but I\'m glad to go deeper on the work itself.',
+  ', but I\'m happy to talk through anything about the role.',
+];
+/** A refusal to keep something, with what it named taken out. */
+export const PRIVATE_KEEP_REFUSALS: readonly string[] = [
+  'I\'d rather keep that to myself.',
+  'I\'d rather keep that private.',
+  'That\'s something I\'d rather keep to myself.',
+];
 
 const QUOTED_FACT_RE = /"([^"\n]{3,260})"/g;
 
@@ -883,12 +908,13 @@ function namelessDecline(clause: string): boolean {
  */
 const REFUSAL_OPEN_RE = /^(?:honestly,?\s+|look,?\s+|well,?\s+)?(i(?:['’]d| would) rather not|i(?:['’]d| would) prefer not to|i(?:['’]m| am) not (?:able|going) to|i can(?:['’]t|not)|i won['’]t|i don['’]t want to)\s+(get into|go into|share|discuss|talk about|comment on)\b/i;
 const REFUSAL_KEEP_RE = /^(?:honestly,?\s+|look,?\s+|well,?\s+)?i(?:['’]d| would| am going to|['’]m going to|['’]ll| want to)(?: rather| prefer to)? keep\b[^.!?]*\b(?:to myself|private|out of (?:this|it|that)|between (?:me|us))\b/i;
-function namelessForm(clause: string): string {
+function namelessForm(clause: string, question: string): string {
   const text = clause.trim().replace(/[.!,;]+$/, '');
   if (namelessDecline(text)) return `${capitalised(text)}.`;
   const open = REFUSAL_OPEN_RE.exec(text);
   if (open) return `${capitalised(open[1])} ${open[2].toLowerCase()} that.`;
-  return REFUSAL_KEEP_RE.test(text) ? "I'd rather keep that to myself." : '';
+  // "Keep … to myself" has no verb of its own to carry over: one of three wordings, by the question.
+  return REFUSAL_KEEP_RE.test(text) ? PRIVATE_KEEP_REFUSALS[(questionPick(question) >> 2) % PRIVATE_KEEP_REFUSALS.length] : '';
 }
 
 /**
@@ -989,7 +1015,7 @@ function sayableParts(turn: PrivateTurn, reply: string): { text: string; substan
     // The model's own refusal stands without what it names; what follows a "but" in it stands when it is a statement
     // of theirs ("I'd rather keep that to myself, but the money movement work is what draws me here").
     const joint = /,?\s+(?:but|and|so)\s+/i.exec(plain);
-    const refusal = namelessForm(joint ? plain.slice(0, joint.index) : plain);
+    const refusal = namelessForm(joint ? plain.slice(0, joint.index) : plain, turn.question);
     if (!refusal) continue;
     if (!decline) decline = refusal;
     const after = joint ? capitalised(plain.slice(joint.index + joint[0].length).trim()) : '';
@@ -1000,6 +1026,8 @@ function sayableParts(turn: PrivateTurn, reply: string): { text: string; substan
   // Nothing but a question back, with no refusal before it: asked whether something is so, that is not a reply
   // (asked about pay it is: "What range have you set for this role?").
   if (kept.length && !decline && kept.every((part) => /\?\s*$/.test(part)) && !PAY_QUESTION_RE.test(turn.question)) return { text: '', substance: false };
+  // A refusal with nothing of theirs after it gets somewhere for the talk to go, so it does not end the exchange.
+  if (decline && !kept.length) return { text: decline.replace(/[.!]+$/, '') + PRIVATE_REFUSAL_TAILS[(questionPick(turn.question) >> 4) % PRIVATE_REFUSAL_TAILS.length], substance: false };
   return { text: (decline && !theirLine ? [decline, ...kept] : kept).join(' '), substance: kept.length > 0 };
 }
 const sayableOnly = (turn: PrivateTurn, reply: string): string => sayableParts(turn, reply).text;
@@ -1067,6 +1095,47 @@ export class AnswerPartReader {
 }
 
 /**
+ * Answer text without the open mark (PRIVATE_OPEN_TAG) and the whitespace after it, as it arrives. A possible start
+ * of the mark at the end of what has arrived is held until the next characters settle it, so no part of the mark is
+ * ever handed on. push() and flush() joined are the same text for any chunking. The engine runs the provider's
+ * tokens through one of these first, so nothing downstream (opener checks, the saved answer) ever reads the mark.
+ */
+export class OpenMarkFilter {
+  private hold = '';
+  private afterMark = false;
+
+  push(chunk: string): string { return this.read(chunk, false); }
+  flush(): string { return this.read('', true); }
+
+  private read(chunk: string, end: boolean): string {
+    let text = this.hold + chunk;
+    this.hold = '';
+    let out = '';
+    for (;;) {
+      if (this.afterMark) {
+        text = text.replace(/^\s+/, '');
+        if (!text) return out;
+        this.afterMark = false;
+      }
+      const at = text.indexOf(PRIVATE_OPEN_TAG);
+      if (at < 0) break;
+      out += text.slice(0, at);
+      text = text.slice(at + PRIVATE_OPEN_TAG.length);
+      this.afterMark = true;
+    }
+    if (!end) {
+      for (let n = Math.min(PRIVATE_OPEN_TAG.length - 1, text.length); n > 0; n -= 1) {
+        if (!PRIVATE_OPEN_TAG.startsWith(text.slice(-n))) continue;
+        this.hold = text.slice(-n);
+        text = text.slice(0, -n);
+        break;
+      }
+    }
+    return out + text;
+  }
+}
+
+/**
  * The private guard, in the answer stream: text is shown only after it was checked, so nothing private is painted
  * and then taken back (the user reads the answer aloud as it appears).
  *
@@ -1078,6 +1147,8 @@ export class AnswerPartReader {
  *   is never shown; the rest streams. The first 30 characters are held too, so a reply that turns out to be nothing
  *   but the private fact becomes the decline line instead of a fragment.
  *
+ * - The open mark (PRIVATE_OPEN_TAG) is taken out of the stream, with the whitespace after it, before anything else
+ *   reads the text.
  * - A reply the model marked (PRIVATE_REPLY_TAG): held to its end, and only the user's own note lines in it are shown
  *   (guardTaggedReply). The mark itself is never shown. Text before a mark that came late stands as it was checked.
  *
@@ -1104,6 +1175,7 @@ export class PrivateStreamGate {
   private head: string | null = '';
   /** The marked reply, from the mark on: held to the end. Null until a mark is read. */
   private reply: string | null = null;
+  private readonly openMark = new OpenMarkFilter();
 
   constructor(composedUserPrompt: string | undefined) {
     this.turn = privateTurn(composedUserPrompt);
@@ -1113,6 +1185,18 @@ export class PrivateStreamGate {
   get active(): boolean { return this.turn !== null; }
 
   push(chunk: string): string {
+    if (!this.turn) return chunk;
+    const text = this.openMark.push(chunk);
+    return text ? this.feed(text) : '';
+  }
+
+  flush(): string {
+    if (!this.turn) return '';
+    const rest = this.openMark.flush();
+    return (rest ? this.feed(rest) : '') + this.finish();
+  }
+
+  private feed(chunk: string): string {
     if (!this.turn) return chunk;
     if (this.turn.whole) { this.whole += chunk; return ''; }
     if (this.reply !== null) { this.reply += chunk; return ''; }
@@ -1127,7 +1211,7 @@ export class PrivateStreamGate {
     return this.read(this.reader.push(chunk));
   }
 
-  flush(): string {
+  private finish(): string {
     if (!this.turn) return '';
     if (this.turn.whole) {
       const { before, reply } = atReplyTag(this.whole);
