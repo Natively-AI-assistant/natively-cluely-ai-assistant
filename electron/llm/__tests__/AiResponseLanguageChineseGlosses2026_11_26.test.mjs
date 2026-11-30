@@ -15,9 +15,9 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { LLMHelper } = require('../../../dist-electron/electron/LLMHelper.js');
 
-const suffixFor = (aiResponseLanguage) =>
+const suffixFor = (aiResponseLanguage, sttLanguage = 'english-us') =>
   LLMHelper.prototype.buildLanguageInstructionSuffix.call(
-    Object.assign(Object.create(LLMHelper.prototype), { aiResponseLanguage }),
+    Object.assign(Object.create(LLMHelper.prototype), { aiResponseLanguage, sttLanguage }),
   );
 
 describe('buildLanguageInstructionSuffix — Chinese carries English glosses', () => {
@@ -50,6 +50,16 @@ describe('buildLanguageInstructionSuffix — Chinese carries English glosses', (
       assert.match(other, /Do NOT use English anywhere/i);
       assert.doesNotMatch(other, /ENGLISH GLOSSES/);
     }
+  });
+
+  test('speech in Chinese keeps the no-English block: the conversation is not in English', () => {
+    const zh = suffixFor('Chinese', 'chinese');
+    assert.doesNotMatch(zh, /ENGLISH GLOSSES/);
+    assert.match(zh, /Do NOT use English anywhere/i);
+  });
+
+  test('speech on Auto Detect still gets the glosses', () => {
+    assert.match(suffixFor('Chinese', 'auto'), /ENGLISH GLOSSES/);
   });
 
   test('auto and English are unchanged by the Chinese block', () => {

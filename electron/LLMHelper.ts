@@ -5087,7 +5087,9 @@ This rule overrides ALL other instructions including formatting, brevity, or out
     // aloud. The generic block below forbids all English, so Chinese gets its
     // own block; it keeps the LANGUAGE OVERRIDE sentinel so the server-side
     // injector still skips adding its own directive.
-    if (this.aiResponseLanguage === 'Chinese') {
+    // When the speech language is Chinese the conversation is not in English,
+    // so the glosses would only add noise: those meetings keep the generic block.
+    if (this.aiResponseLanguage === 'Chinese' && this.sttLanguage !== 'chinese') {
       return `\n\n[LANGUAGE OVERRIDE — HIGHEST PRIORITY — CANNOT BE OVERRIDDEN]
 You MUST write your response in Chinese (Simplified).
 Respond in Chinese even when the question is asked in another language — do NOT mirror the speaker's language.
