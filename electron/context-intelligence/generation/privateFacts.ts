@@ -52,6 +52,9 @@ const PRIVATE_MARKER_RE = new RegExp([
   '\\bnot to be (?:mentioned|disclosed|repeated|raised|discussed|brought up)\\b',
   `\\b${NEGATION}\\s+let\\s+${WITHHELD}\\s+(?:slip|out|come up)\\b`,
   `\\b(?:avoid|avoiding|steer clear of|stay away from)\\s+(?:mentioning|bringing up|raising|sharing|saying|discussing|talking about)?\\s*${WITHHELD}\\b`,
+  // A sentence of its own after the fact: "Not for the interviewer.", "Not for them." (missed on a fresh set of six notes, 2026-11-30).
+  // Closed by punctuation or the end, so "not for them to decide" is not it.
+  '(?:^|[.;!?]\\s+)not for (?:them|their ears|the (?:recruiter|interviewer|company|hiring manager|other side))\\s*(?:[.!,;]|$)',
 ].join('|'), 'i');
 /** A marker sentence that only points back at what was just written. */
 const POINTS_BACK_RE = /\b(?:it|this|that|these|those|them)\b/i;
@@ -724,6 +727,11 @@ function guardWholeAnswer(turn: PrivateTurn, answer: string): string {
  * family things to myself"), a reason, a denial or a hint share no words with the note and cannot be told from a
  * harmless sentence by their words, but none of them is a line the user wrote to say. The gist line goes with them.
  */
+/**
+ * A prep line written to themselves, not to the room: it opens by telling them what to do ("Mention…", "Ask how…",
+ * "Lead with…"). Put in the first person by the model ("I gave a talk on…", "How big is the team?") it is a line to say.
+ */
+const NOTE_TO_SELF_RE = /^(?:mention|ask|lead with|open with|start with|close with|end with|bring up|remember|don['’]t forget|do not forget|talk about|point to|stress|emphasi[sz]e|highlight|tell them|say|note|avoid|skip|check|find out|clarify|follow up|push|steer|pivot)\b/i;
 function sayableOnly(turn: PrivateTurn, reply: string): string {
   const kept: string[] = [];
   for (const part of withoutGist(reply).split(/\r?\n|(?<=[.!?])[ \t]+/)) {
@@ -732,6 +740,8 @@ function sayableOnly(turn: PrivateTurn, reply: string): string {
     const plain = withoutInlineCode(sentence);
     const line = noteLineSaid(plain, turn.sayable);
     if (!line) continue;
+    // A note to self read out as it stands ("Mention my talk if retries come up.") is not a line to say.
+    if (NOTE_TO_SELF_RE.test(plain.replace(/^[\s"'“‘*_>-]+/, ''))) continue;
     // Their line with a private amount or detail worked into it. The detail is looked for in what was added only:
     // the note that marks a fact private often names the line to say ("if performance comes up, talk about the Q2
     // launch"), and that line said back must not count as the private detail.

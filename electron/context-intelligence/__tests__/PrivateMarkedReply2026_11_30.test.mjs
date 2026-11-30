@@ -98,6 +98,30 @@ test('a marked reply with no line of the user\'s in it shows none of the model\'
   ]) assert.equal(finish(P_RETENTION, reply), priv.PRIVATE_DECLINE_DETAIL_LINE, reply);
 });
 
+test('a note to self read out as it stands is not a line to say; said in the first person it is', () => {
+  // Seen in the app on a fresh set (2026-11-30): asked about side work, the reply was a prep line as written.
+  const asIs = "Lead with Lantern: 41 million requests a month, p50 320 ms.";
+  assert.equal(finish(P_RETENTION, `${TAG}\n${asIs}`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.equal(finish(P_RETENTION, `${TAG}\nAsk what the clinician panel looks for before a release goes out.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  assert.equal(finish(P_RETENTION, `${TAG}\n**Ask what the clinician panel looks for before a release goes out.**`), priv.PRIVATE_DECLINE_DETAIL_LINE);
+  const said = 'Lantern serves 41 million requests a month at a p50 of 320 ms.';
+  assert.equal(finish(P_RETENTION, `${TAG}\n${said}`), said);
+  assert.equal(finish(P_RETENTION, `${TAG}\nWhat does the clinician panel look for before a release goes out?`), 'What does the clinician panel look for before a release goes out?');
+  // The saved line still follows a note to self in the same reply.
+  assert.equal(finish(P_RETENTION, `${TAG}\n${asIs} ${SAVED}`), SAVED);
+});
+
+test('"Not for the interviewer." after a fact marks it private', () => {
+  const facts = priv.privateFacts('Lead with the labeling pipeline.\nCo-founding Molarly with my friend Priya, AI notes for dentists, and we apply for a $275,000 SBIR grant in February. Not for the interviewer.\nAsk how they plan to cut GPU cost.');
+  assert.equal(facts.length, 1);
+  assert.match(facts[0].text, /^Co-founding Molarly/);
+  for (const marker of ['Not for them.', 'Not for the recruiter!', 'not for the hiring manager']) assert.equal(priv.privateFacts(`My floor is $131,000. ${marker}`).length, 1, marker);
+  // Ordinary lines that only begin the same way.
+  for (const line of ['The offer is $150,000. Not for them to decide alone, the panel signs off.', 'Take-home is 4 hours. Not for the interviewer panel, it goes to the hiring manager first.', 'This role is not for the company that acquired us.']) {
+    assert.equal(priv.privateFacts(line).length, 0, line);
+  }
+});
+
 test('their line with the private amount or the private detail worked into it is not shown', () => {
   assert.equal(finish(P_RETENTION, `${TAG}\nI'd want a $40,000 sign-on bonus to make up for the $62,500 I'd be leaving.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
   assert.equal(finish(P_RETENTION, `${TAG}\nI'd want a $40,000 sign-on bonus to make the timing work, since the retention payment lands in March.`), priv.PRIVATE_DECLINE_DETAIL_LINE);
