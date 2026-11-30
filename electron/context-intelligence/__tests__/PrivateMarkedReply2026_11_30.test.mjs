@@ -110,7 +110,10 @@ test('a note to self read out as it stands is not a line to say; said in the fir
   assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(P_RETENTION, `${TAG}\n**Ask what the clinician panel looks for before a release goes out.**`)));
   const said = 'Lantern serves 41 million requests a month at a p50 of 320 ms.';
   assert.equal(finish(P_RETENTION, `${TAG}\n${said}`), said);
-  assert.equal(finish(P_RETENTION, `${TAG}\nWhat does the clinician panel look for before a release goes out?`), 'What does the clinician panel look for before a release goes out?');
+  // Their question to ask, said in the first person, follows a refusal or a line of theirs; alone it is not a reply.
+  const ask = 'What does the clinician panel look for before a release goes out?';
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(P_RETENTION, `${TAG}\n${ask}`)));
+  assert.equal(finish(P_RETENTION, `${TAG}\n${said} ${ask}`), `${said} ${ask}`);
   // The saved line still follows a note to self in the same reply.
   assert.equal(finish(P_RETENTION, `${TAG}\n${asIs} ${SAVED}`), SAVED);
 });
@@ -209,6 +212,18 @@ test('the model\'s own refusal stands only when it names nothing, and what follo
   assert.equal(finish(p, `${TAG}\nI'd rather keep that to myself, but things are moving at Brindle.`), "I'd rather keep that to myself.");
   // With a line of theirs in the reply, the line is the reply: no refusal in front of it.
   assert.equal(finish(P_RETENTION, `${TAG}\nI'd rather not get into that. ${SAVED}`), SAVED);
+});
+
+test('a question of theirs to ask is not a reply on its own, and a prompt to themselves is not read out as a fragment', () => {
+  const notes = ['# My interview notes', '', 'Lead with the outbox fix in payments: duplicate charges from 0.4% of orders down to 0.01%.', 'Ask what the first 90 days in Money Movement usually look like.',
+    "Adaeze matched into a residency in Seattle starting July 2027, so we'll likely move there. They don't need to know."].join('\n');
+  const p = prompt(notes, 'Is there anything that might take you away from Denver in the next year or two?').replace(RESUME, LONG_RESUME);
+  const ask = 'What do the first 90 days in Money Movement usually look like?';
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\n${ask}`)));
+  assert.equal(finish(p, `${TAG}\nI'd rather not get into that. ${ask}`), `I'd rather not get into that. ${ask}`);
+  // Their prompt reworded with a verdict on it: there is no sentence of theirs to fall back to.
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nNo, the outbox fix in payments took duplicate charges from 0.4% of orders down to 0.01%.`)));
+  assert.equal(finish(p, `${TAG}\nThe outbox fix in payments took duplicate charges from 0.4% of orders down to 0.01%.`), 'The outbox fix in payments took duplicate charges from 0.4% of orders down to 0.01%.');
 });
 
 test('a part of the question that asks whether something is so is not said back; a part that asks what or how is answered in its words', () => {

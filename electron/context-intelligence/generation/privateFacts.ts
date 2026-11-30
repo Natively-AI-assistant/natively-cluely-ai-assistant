@@ -944,7 +944,9 @@ function asWritten(line: SayableLine): string {
   // March 2." is the sentence itself.
   const bare = line.label ? line.text.slice(line.label.length + 1).trim() : line.text;
   const body = (line.label && (ASKED_LABEL_RE.test(line.label) || bare.split(/\s+/).length >= 5) ? bare : line.text).trim();
-  return !body || NOTE_TO_SELF_RE.test(body) ? '' : capitalised(body);
+  // "Lead with the outbox fix: duplicate charges from 0.4% to 0.01%." is a prompt to themselves, and what follows its
+  // label is not a sentence.
+  return !body || NOTE_TO_SELF_RE.test(body) || NOTE_TO_SELF_RE.test(line.label) ? '' : capitalised(body);
 }
 /** A label that names the question the line answers, not part of what is said. */
 const ASKED_LABEL_RE = /^(?:if|when|in case|should)\b|\b(?:ask|asks|asked|comes up|come up)\b|^(?:fine to say|ok to say|okay to say|what i say|say|answer)\b/i;
@@ -978,7 +980,8 @@ function sayableParts(turn: PrivateTurn, reply: string): { text: string; substan
       // Then their line is shown the way they wrote it, without the model's wording of it.
       const reworded = (turn.priv.size && sentenceSaysPrivateValue(plain, turn.priv, true)) || carriesDetail(addedTo(plain, line), turn.detail) || addsAVerdict(plain, line, turn);
       const shown = reworded ? asWritten(line) : withoutNoteLabel(sentence, turn.sayable);
-      if (shown && !kept.includes(shown)) { kept.push(shown); theirLine = true; }
+      // A question of theirs to ask ("What do the first 90 days look like?") is not their answer on the subject.
+      if (shown && !kept.includes(shown)) { kept.push(shown); if (!/\?\s*$/.test(shown)) theirLine = true; }
       continue;
     }
     const own = redirectOf(plain, turn);
@@ -994,6 +997,9 @@ function sayableParts(turn: PrivateTurn, reply: string): { text: string; substan
     if (ownAfter !== null) kept.push(ownAfter);
   }
   // Their own line is the reply; a refusal in front of it would say the line is not the whole story.
+  // Nothing but a question back, with no refusal before it: asked whether something is so, that is not a reply
+  // (asked about pay it is: "What range have you set for this role?").
+  if (kept.length && !decline && kept.every((part) => /\?\s*$/.test(part)) && !PAY_QUESTION_RE.test(turn.question)) return { text: '', substance: false };
   return { text: (decline && !theirLine ? [decline, ...kept] : kept).join(' '), substance: kept.length > 0 };
 }
 const sayableOnly = (turn: PrivateTurn, reply: string): string => sayableParts(turn, reply).text;
