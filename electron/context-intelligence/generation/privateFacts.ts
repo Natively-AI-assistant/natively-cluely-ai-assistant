@@ -613,9 +613,32 @@ function questionPick(question: string): number {
   for (const ch of String(question ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')) sum = (sum * 31 + ch.charCodeAt(0)) % 9973;
   return sum;
 }
-export function privateDeclineLine(question: string, amount: boolean): string {
-  const lines = amount ? PRIVATE_DECLINE_LINES : PRIVATE_DECLINE_DETAIL_LINES;
-  return lines[questionPick(question) % lines.length];
+/**
+ * One of `lines`: the one the question picks, or the next one after it that the meeting has not already heard. Three
+ * private questions in one interview would otherwise get near-identical lines. What was said is read from the prompt
+ * (the conversation so far and the transcript, above the question), so the pick is still decided by the prompt alone.
+ */
+let saidFor = '';
+let saidText = '';
+function alreadySaid(prompt: string): string {
+  if (prompt !== saidFor) {
+    const at = prompt.indexOf('\n# Question\n');
+    saidFor = prompt;
+    saidText = (at > 0 ? prompt.slice(0, at) : '').toLowerCase().replace(/[‘’]/g, "'");
+  }
+  return saidText;
+}
+function pickUnsaid(lines: readonly string[], start: number, prompt: string, heard: (line: string) => string): string {
+  const said = prompt ? alreadySaid(prompt) : '';
+  if (said) for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[(start + i) % lines.length];
+    if (!said.includes(heard(line).toLowerCase())) return line;
+  }
+  return lines[start % lines.length];
+}
+const refusalPart = (line: string): string => line.split(', but ')[0].replace(/[.!]+$/, '');
+export function privateDeclineLine(question: string, amount: boolean, prompt = ''): string {
+  return pickUnsaid(amount ? PRIVATE_DECLINE_LINES : PRIVATE_DECLINE_DETAIL_LINES, questionPick(question), prompt, refusalPart);
 }
 /** Where the talk can go, after a refusal of the model's that had nothing of theirs after it. */
 export const PRIVATE_REFUSAL_TAILS: readonly string[] = [
@@ -801,11 +824,11 @@ function guardWholeAnswer(turn: PrivateTurn, answer: string): string {
   const { prompt, facts, question } = turn;
   const left = (rest: string, decline: string) => { const kept = withoutGist(rest); return kept.length >= MIN_REST_CHARS ? kept : decline; };
   const unsaid = withoutPrivateValue(answer, facts, question);
-  if (unsaid !== null) return isPayQuestion(question, facts) ? privateDeclineLine(turn.question, true) : left(unsaid, privateDeclineLine(turn.question, true));
+  if (unsaid !== null) return isPayQuestion(question, facts) ? privateDeclineLine(turn.question, true, turn.prompt) : left(unsaid, privateDeclineLine(turn.question, true, turn.prompt));
   const rest = withoutSentences(answer, (sentence) => carriesDetail(sentence, turn.detail) || deniesOrWithholds(sentence, turn));
-  if (rest !== null) return left(stripGuessVerdict(prompt, rest), privateDeclineLine(turn.question, false));
+  if (rest !== null) return left(stripGuessVerdict(prompt, rest), privateDeclineLine(turn.question, false, turn.prompt));
   const unrated = GUESS_QUESTION_RE.test(question) ? withoutGuessEcho(answer, question, facts, sayableAmounts(prompt, question, facts)) : null;
-  if (unrated !== null) return left(stripGuessVerdict(prompt, capitalised(unrated)), privateDeclineLine(turn.question, true));
+  if (unrated !== null) return left(stripGuessVerdict(prompt, capitalised(unrated)), privateDeclineLine(turn.question, true, turn.prompt));
   // Only an opening that rated the guess goes: the rest, its gist line included, is the answer as it came.
   return stripGuessVerdict(prompt, answer);
 }
@@ -870,7 +893,9 @@ function subjectAndShared(prompt: string, question: string, facts: readonly Priv
   const names = new Set((question.match(/(?<=[a-z,;] )[A-Z][A-Za-z]{3,}/g) ?? []).map((w) => w.toLowerCase().slice(0, 5)).filter((w) => shared.has(w) && !ofFact.has(w)));
   const asked = new Set(subjectTokens(question).filter((w) => !names.has(w)));
   const factNames = new Set((factText.match(/\b[A-Z][A-Za-z]{3,}/g) ?? []).map((w) => w.toLowerCase().slice(0, 5)).filter((w) => shared.has(w)));
-  const closed = new Set(subjectTokens(closedParts(question)).filter((w) => !names.has(w)));
+  // "…or is it more about the work?", "anything on your plate besides work?": "work" in a yes/no part is not what that
+  // part asks about, and banning it would rule out every sentence about their work.
+  const closed = new Set(subjectTokens(closedParts(question)).filter((w) => !names.has(w) && !/^work/.test(w)));
   return { shared, subject: new Set([...ofFact, ...asked]), asked, closed, fact: ofFact, names: factNames };
 }
 
@@ -936,14 +961,14 @@ const REFUSAL_OPEN_RE = /^(?:honestly,?\s+|look,?\s+|well,?\s+)?(i(?:['’]d| wo
 const REFUSAL_KEEP_RE = /^(?:honestly,?\s+|look,?\s+|well,?\s+)?i(?:['’]d| would| am going to|['’]m going to|['’]ll| want to)(?: rather| prefer to)? keep\b[^.!?]*\b(?:to myself|private|out of (?:this|it|that)|between (?:me|us))\b/i;
 /** A refusal in other words: "That's personal", "I'm keeping that one to myself", "I'm not going to answer that one". */
 const REFUSAL_OTHER_RE = /^(?:honestly,?\s+|look,?\s+|well,?\s+)?(?:(?:that|this|it)(?:['’]s| is) (?:personal|private|off the record)(?: for now| to me)?$|i(?:['’]m| am) keeping\b[^.!?]*\b(?:to myself|private|off the table)|i(?:['’]m| am) not going to (?:answer|say)\b|i(?:['’]d| would) rather not (?:answer|say)\b|i won['’]t (?:answer|say)\b|i(?:['’]ll| will) (?:leave it (?:there|at that)|pass on (?:that|this))\b)/i;
-function namelessForm(clause: string, question: string): string {
+function namelessForm(clause: string, question: string, prompt: string): string {
   const text = clause.trim().replace(/[.!,;]+$/, '');
   if (namelessDecline(text)) return `${capitalised(text)}.`;
   const open = REFUSAL_OPEN_RE.exec(text);
   if (open) return `${capitalised(open[1])} ${open[2].toLowerCase()} that.`;
   // "Keep … to myself" has no verb of its own to carry over: one of three wordings, by the question.
   // So does a refusal that gives its reason ("That's personal") or has no object to swap ("I'll leave it there").
-  return REFUSAL_KEEP_RE.test(text) || REFUSAL_OTHER_RE.test(text) ? PRIVATE_KEEP_REFUSALS[(questionPick(question) >> 2) % PRIVATE_KEEP_REFUSALS.length] : '';
+  return REFUSAL_KEEP_RE.test(text) || REFUSAL_OTHER_RE.test(text) ? pickUnsaid(PRIVATE_KEEP_REFUSALS, questionPick(question) >> 2, prompt, refusalPart) : '';
 }
 
 /**
@@ -1048,7 +1073,7 @@ function sayableParts(turn: PrivateTurn, reply: string): { text: string; substan
     // The model's own refusal stands without what it names; what follows a "but" in it stands when it is a statement
     // of theirs ("I'd rather keep that to myself, but the money movement work is what draws me here").
     const joint = /,?\s+(?:but|and|so)\s+/i.exec(plain);
-    const refusal = namelessForm(joint ? plain.slice(0, joint.index) : plain, turn.question);
+    const refusal = namelessForm(joint ? plain.slice(0, joint.index) : plain, turn.question, turn.prompt);
     if (!refusal) continue;
     if (!decline) decline = refusal;
     const after = joint ? capitalised(plain.slice(joint.index + joint[0].length).trim()) : '';
@@ -1061,11 +1086,11 @@ function sayableParts(turn: PrivateTurn, reply: string): { text: string; substan
   if (kept.length && !decline && kept.every((part) => /\?\s*$/.test(part)) && !PAY_QUESTION_RE.test(turn.question)) return { text: '', substance: false };
   // Asked only whether something is so (no "what", "how", "when" in the question), a statement about their work with
   // nothing before it answers a question nobody asked. A refusal that names nothing goes first, as the model was told.
-  if (!decline && !theirLine && kept.length && !OPEN_ASK_RE.test(turn.question) && !PAY_QUESTION_RE.test(turn.question)) {
-    decline = PRIVATE_BARE_REFUSALS[(questionPick(turn.question) >> 6) % PRIVATE_BARE_REFUSALS.length];
+  if (!decline && !theirLine && kept.length && !OPEN_ASK_RE.test(turn.question) && !isPayQuestion(turn.question, turn.facts)) {
+    decline = pickUnsaid(PRIVATE_BARE_REFUSALS, questionPick(turn.question) >> 6, turn.prompt, refusalPart);
   }
   // A refusal with nothing of theirs after it gets somewhere for the talk to go, so it does not end the exchange.
-  if (decline && !kept.length) return { text: decline.replace(/[.!]+$/, '') + PRIVATE_REFUSAL_TAILS[(questionPick(turn.question) >> 4) % PRIVATE_REFUSAL_TAILS.length], substance: false };
+  if (decline && !kept.length) return { text: decline.replace(/[.!]+$/, '') + pickUnsaid(PRIVATE_REFUSAL_TAILS, questionPick(turn.question) >> 4, turn.prompt, (tail) => tail.replace(/^, but /, '').replace(/[.!]+$/, '')), substance: false };
   return { text: (decline && !theirLine ? [decline, ...kept] : kept).join(' '), substance: kept.length > 0 };
 }
 const sayableOnly = (turn: PrivateTurn, reply: string): string => sayableParts(turn, reply).text;
@@ -1079,7 +1104,7 @@ function guardTaggedReply(turn: PrivateTurn, reply: string): string {
   // mark on a question that speaks of no person and uses no word of the private fact ("What does WCAG 2.2 mean
   // for that screen?"): it asks nothing of theirs, and a mark there would turn a design answer into a refusal.
   const asksNothingOfTheirs = !turn.whole && !ADDRESSES_USER_RE.test(turn.question) && !subjectTokens(turn.question).some((w) => turn.fact.has(w));
-  if ((!turn.sayable.length && !turn.shared.size) || asksNothingOfTheirs) return guardWholeAnswer(turn, reply.trim()).trim() || privateDeclineLine(turn.question, false);
+  if ((!turn.sayable.length && !turn.shared.size) || asksNothingOfTheirs) return guardWholeAnswer(turn, reply.trim()).trim() || privateDeclineLine(turn.question, false, turn.prompt);
   const said = sayableParts(turn, reply);
   if (said.substance || (said.text && !PAY_QUESTION_RE.test(turn.question))) return said.text;
   // Neither a line of theirs nor a plain statement from their material. Asked outright what they are paid or what an
@@ -1088,9 +1113,9 @@ function guardTaggedReply(turn: PrivateTurn, reply: string): string {
   // Asked whether something is so (a bonus they would lose, trouble at work, a move), the model's own refusal, reason
   // or denial is what leaked on replay ("I need to stay around Boston through spring", "it's my problem not theirs"):
   // none of it is shown.
-  if (!PAY_QUESTION_RE.test(turn.question)) return privateDeclineLine(turn.question, false);
+  if (!PAY_QUESTION_RE.test(turn.question)) return privateDeclineLine(turn.question, false, turn.prompt);
   const unplaced = withoutGist(reply).split(/\r?\n|(?<=[.!?])[ \t]+/).map((part) => part.trim()).filter((part) => part && !PAY_PLACED_RE.test(part) && !REPLY_VERDICT_RE.test(part.replace(/^[\s"'“‘*_>-]+/, ''))).join(' ');
-  return (unplaced.length >= MIN_REST_CHARS ? guardWholeAnswer(turn, unplaced).trim() : '') || said.text || privateDeclineLine(turn.question, true);
+  return (unplaced.length >= MIN_REST_CHARS ? guardWholeAnswer(turn, unplaced).trim() : '') || said.text || privateDeclineLine(turn.question, true, turn.prompt);
 }
 
 /** `text` split at the first mark: what came before it, and the marked reply after it (null when there is no mark). */
@@ -1277,13 +1302,13 @@ export class PrivateStreamGate {
       // user's own lines from the marked part follow it.
       if (!this.keptChars && !this.cut) return guardTaggedReply(this.turn, reply);
       const said = sayableOnly(this.turn, reply);
-      if (this.cut && this.keptChars < MIN_REST_CHARS) return said || (this.cut === 'value' ? privateDeclineLine(this.turn.question, true) : privateDeclineLine(this.turn.question, false));
+      if (this.cut && this.keptChars < MIN_REST_CHARS) return said || (this.cut === 'value' ? privateDeclineLine(this.turn.question, true, this.turn.prompt) : privateDeclineLine(this.turn.question, false, this.turn.prompt));
       return out + pending + (said ? ` ${said}` : '');
     }
     // Nothing was cut: the answer exactly as it came, its last whitespace and its gist line included.
     if (!this.cut) return out + pending + (this.gistLeaks ? '' : this.sep + (this.gist ?? ''));
     // Cut, and too little left to be an answer. Nothing of it was shown (fewer than MIN_REST_CHARS were kept).
-    if (this.keptChars < MIN_REST_CHARS) return this.cut === 'value' ? privateDeclineLine(this.turn.question, true) : privateDeclineLine(this.turn.question, false);
+    if (this.keptChars < MIN_REST_CHARS) return this.cut === 'value' ? privateDeclineLine(this.turn.question, true, this.turn.prompt) : privateDeclineLine(this.turn.question, false, this.turn.prompt);
     return out + pending;
   }
 

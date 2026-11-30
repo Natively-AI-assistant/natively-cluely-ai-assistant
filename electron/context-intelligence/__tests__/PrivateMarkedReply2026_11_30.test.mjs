@@ -211,6 +211,44 @@ test('a sentence about how free, ready or settled they are is not a statement ab
   }
 });
 
+test('a refusal wording the meeting already heard is not picked again', () => {
+  const heard = (p, line) => p.replace('\n\n# Question\n', `\n\n# Conversation so far\n[ASSISTANT (PREVIOUS SUGGESTION)]: ${line}\n\n# Question\n`);
+  const p = redirectPrompt('Is Brindle about to be bought?');
+  const proof = 'On the checkout platform I moved a 1.8-billion-row orders table to monthly partitions, and nightly vacuum went from five hours to 40 minutes.';
+  // The fallback line.
+  const first = finish(p, `${TAG}\nBrindle is being bought by Tixora in January.`);
+  const second = finish(heard(p, first), `${TAG}\nBrindle is being bought by Tixora in January.`);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(first) && priv.PRIVATE_DECLINE_DETAIL_LINES.includes(second) && second !== first);
+  const third = finish(heard(heard(p, first), second), `${TAG}\nBrindle is being bought by Tixora in January.`);
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(third) && third !== first && third !== second);
+  // All three heard: the question's own pick again.
+  assert.equal(finish(heard(heard(heard(p, first), second), third), `${TAG}\nBrindle is being bought by Tixora in January.`), first);
+  // The refusal put before a statement about their work, and a "keep" refusal, the same way.
+  const bare = finish(p, `${TAG}\n${proof}`);
+  const bareAgain = finish(heard(p, bare), `${TAG}\n${proof}`);
+  assert.ok(refusedThen(bare, proof) && refusedThen(bareAgain, proof) && bareAgain !== bare);
+  const keep = finish(p, `${TAG}\nThat's personal. ${proof}`);
+  const keepAgain = finish(heard(p, keep), `${TAG}\nThat's personal. ${proof}`);
+  assert.ok(keepThen(keep, proof) && keepThen(keepAgain, proof) && keepAgain !== keep);
+  // The same prompt always gives the same text, and any chunking gives it too.
+  const again = heard(p, first);
+  for (const size of [1, 7, 50]) {
+    const gate = new own.OwnAnswerStreamGate(again);
+    let shown = '';
+    const reply = `${TAG}\nBrindle is being bought by Tixora in January.`;
+    for (let i = 0; i < reply.length; i += size) shown += gate.push(reply.slice(i, i + size));
+    assert.equal(shown + gate.flush(), second, `size ${size}`);
+  }
+});
+
+test('"work" in a yes/no part of the question does not rule out a sentence about their work', () => {
+  const p = redirectPrompt("Is anything big changing at Brindle that's got you looking right now, or is it more about the work?");
+  const work = 'On the work side, on the checkout platform I moved a 1.8-billion-row orders table to monthly partitions.';
+  assert.ok(refusedThen(finish(p, `${TAG}\n${work}`), work));
+  // Another word of that part still does: said back as a statement it is a yes.
+  assert.ok(priv.PRIVATE_DECLINE_DETAIL_LINES.includes(finish(p, `${TAG}\nBig things are changing on the checkout platform at Brindle, where I moved the orders table to monthly partitions.`)));
+});
+
 test('the model\'s own refusal stands only when it names nothing, and what follows its "but" only when it is a statement of theirs', () => {
   const p = redirectPrompt('Is Brindle about to be bought?');
   const proof = 'On the checkout platform I moved a 1.8-billion-row orders table to monthly partitions, and nightly vacuum went from five hours to 40 minutes.';
