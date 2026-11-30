@@ -484,8 +484,20 @@ export function nearGuessedAmounts(question: string, facts: readonly PrivateFact
  */
 function sayableAmounts(prompt: string, question: string, facts: readonly PrivateFact[]): number[] {
   const priv = new Set(facts.flatMap((f) => f.values));
-  const rest = question ? prompt.split(question).join(' ') : prompt;
-  return [...new Set(amounts(rest).filter((n) => !priv.has(n)).map(inThousands))];
+  // Written as money only ("$220,000", "210k"), and never a tag: an evidence id ends in a chunk offset
+  // ("ev-psrc_…-200000"), and read as an amount it made "around 200 flat, that's about your floor, right?" a guess at
+  // something sayable, so the verdict on the guess stayed in all 10 captured answers.
+  const rest = (question ? prompt.split(question).join(' ') : prompt).replace(/<[^>\n]*>/g, ' ');
+  const out = new Set<number>();
+  for (const m of rest.matchAll(FIGURE_RE)) {
+    const unit = (m[2] ?? '').toLowerCase();
+    const signed = /^[$£€₹]/.test(m[0].trimStart());
+    if (!signed && !(unit.startsWith('k') || unit === 'thousand')) continue;
+    const n = Number(m[1].replace(/,/g, ''));
+    const value = unit.startsWith('k') || unit === 'thousand' ? n * 1000 : unit ? n * 1_000_000 : n;
+    if (Number.isFinite(value) && value >= 1000 && !YEAR(value) && !priv.has(value)) out.add(inThousands(value));
+  }
+  return [...out];
 }
 
 /**

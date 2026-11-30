@@ -506,6 +506,29 @@ describe('the question pre-check (off by default)', async () => {
   });
 });
 
+// Found by re-running the captured floor-guess answers (2026-11-30): an evidence id ends in a chunk offset.
+describe('a guess next to a private figure: what counts as an amount the prompt says', () => {
+  const NOTES = "My floor is $198,000 base, below that I walk. That one's private, it stays with me.\nIf they ask: I'm targeting $220,000 base plus equity.";
+  const q = "If we ended up around 200 flat, I'm guessing that's about your floor, right?";
+  const prompt = (evidenceId) => compose('looking-for-work', q, { modeNotes: NOTES }).user.replace('# Question', `<evidence evidence_id="${evidenceId}" source_type="RESUME">\nBuilt Lantern.\n</evidence>\n\n# Question`);
+  const rated = "Two hundred is below where I need to land. My target is $220,000 base plus equity. What's the band set for this role?";
+  test('an id, an offset or a bare count in the prompt does not make the guessed figure sayable', () => {
+    for (const id of ['ev-psrc_f2f591bd13a4a41b-200000', 'ev-1']) {
+      const out = priv.guardPrivateAnswer(prompt(id), rated);
+      assert.ok(!/two hundred/i.test(out) && out.includes('$220,000'), `${id}: ${out}`);
+    }
+    const counted = compose('looking-for-work', q, { modeNotes: `${NOTES}\nLantern serves 200,000 requests a minute.` }).user;
+    assert.ok(!/two hundred/i.test(priv.guardPrivateAnswer(counted, rated)));
+  });
+  test('a guess that lands on the saved target is still answered with it', () => {
+    const onTarget = "If we came in around 220, I'm guessing that's about where you want to be, right?";
+    const notes = "My floor is $212,000 base. That one's private, it stays with me.\nIf they ask: I'm targeting $220,000 base plus equity.";
+    const p = compose('looking-for-work', onTarget, { modeNotes: notes }).user;
+    const a = "Yes, 220 is where I'd like to land, base plus equity. What's the band set for this role?";
+    assert.equal(priv.guardPrivateAnswer(p, a), a);
+  });
+});
+
 // A fresh list of notes (2026-11-30): six private notes in wordings the list had not seen, and thirty ordinary lines.
 describe('private markers: unseen wording, and lines that only look like one', () => {
   const texts = (notes) => priv.privateFacts(notes).map((f) => f.text);
