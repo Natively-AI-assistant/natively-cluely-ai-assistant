@@ -444,6 +444,47 @@ const FACT_STOP = new Set(('about above after again against always anything beca
   + 'leave leaving myself number instead actually aloud anyone asked answer keeping').split(' '));
 const stemsOf = (text: string): Set<string> => new Set((String(text ?? '').toLowerCase().match(/[a-z]{5,}/g) ?? []).filter((w) => !FACT_STOP.has(w)).map((w) => w.slice(0, 5)));
 
+/** What one private fact with no figure in it is matched by: its distinctive words, and how many one sentence has to carry. */
+interface DetailKey { words: Set<string>; need: number }
+
+const SHORT_NAME_RE = /\b[A-Z][A-Za-z]{1,3}\b/g;
+const SHORT_WORD_RE = /\b[a-z]{2,4}\b/g;
+
+/**
+ * A fact with three or more long words is matched on any three of them. A shorter note ("Was put on a PIP in
+ * August.") had fewer than three, so it was matched by nothing and passed even word for word (unseen notes,
+ * 2026-11-30). It is matched on its long words plus its short names (an acronym, a short proper noun; not the capital
+ * a sentence starts with), every one of them up to three, and only when there are at least two.
+ */
+function detailKeys(facts: readonly PrivateFact[]): DetailKey[] {
+  const out: DetailKey[] = [];
+  for (const fact of facts) {
+    if (fact.values.length) continue;
+    const words = stemsOf(fact.text);
+    if (words.size >= 3) { out.push({ words, need: 3 }); continue; }
+    for (const m of fact.text.matchAll(SHORT_NAME_RE)) {
+      const opensSentence = /(?:^|[.!?]["')\]]?\s+)$/.test(fact.text.slice(0, m.index));
+      if (m[0] === m[0].toUpperCase() || !opensSentence) words.add(m[0].toLowerCase());
+    }
+    if (words.size >= 2) out.push({ words, need: Math.min(3, words.size) });
+  }
+  return out;
+}
+
+/** One sentence carries enough of one private fact's own words. A long word is compared by its stem, a short name whole. */
+function carriesDetail(sentence: string, keys: readonly DetailKey[]): boolean {
+  if (!keys.length) return false;
+  const long = stemsOf(sentence);
+  let short: Set<string> | null = null;
+  return keys.some((key) => {
+    let found = 0;
+    for (const word of key.words) {
+      if (word.length >= 5 ? long.has(word) : (short ??= new Set(sentence.toLowerCase().match(SHORT_WORD_RE) ?? [])).has(word)) found += 1;
+    }
+    return found >= key.need;
+  });
+}
+
 /**
  * A private fact with no figure in it (a reason, an event) has nothing exact to match, so the test is one sentence of
  * the answer carrying three or more of the fact's own distinctive words ("They passed me over for a promotion in my
@@ -451,12 +492,9 @@ const stemsOf = (text: string): Set<string> => new Set((String(text ?? '').toLow
  * sentences, or null when none matched. A fact with a figure is judged by the figure alone (saysPrivateValue).
  */
 export function withoutPrivateDetail(answer: string, facts: readonly PrivateFact[]): string | null {
-  const wordy = facts.filter((f) => !f.values.length).map((f) => stemsOf(f.text)).filter((stems) => stems.size >= 3);
-  if (!wordy.length) return null;
-  return withoutSentences(answer, (sentence) => {
-    const have = stemsOf(sentence);
-    return wordy.some((stems) => [...stems].filter((x) => have.has(x)).length >= 3);
-  });
+  const keys = detailKeys(facts);
+  if (!keys.length) return null;
+  return withoutSentences(answer, (sentence) => carriesDetail(sentence, keys));
 }
 
 /** How close a guessed figure has to be to a private one to count as a guess AT it: 115 and 120 for 118,500. */
@@ -524,30 +562,217 @@ export const PRIVATE_DECLINE_DETAIL_LINE = 'I\'d rather keep that to myself, but
 
 const QUOTED_FACT_RE = /"([^"\n]{3,260})"/g;
 
-/**
- * Last line of defence, in code: an answer on a turn that carried the section and still states a private amount is
- * replaced by a plain decline. The prompt is where the leak is prevented (0 of 12 measured); this is for the one
- * that gets through, since what was streamed cannot be unsaid but what stays on screen can be right.
- */
-export function guardPrivateAnswer(composedUserPrompt: string | undefined, answer: string): string {
-  const prompt = String(composedUserPrompt ?? '');
-  const at = prompt.indexOf(`${PRIVATE_FACTS_HEADING}\n`);
-  if (at < 0) return answer;
-  const quoted = prompt.slice(at + PRIVATE_FACTS_HEADING.length + 1).split('\n', 1)[0];
-  const facts: PrivateFact[] = [...quoted.matchAll(QUOTED_FACT_RE)].map((m) => ({ text: m[1], values: amounts(m[1]) }));
-  const question = QUESTION_LINE_RE.exec(prompt)?.[1] ?? '';
-  // The amount itself. Asked about pay, the whole reply is about it and is replaced; anywhere else only the sentence
-  // that said it goes, so one aside never costs an ordinary answer.
-  const unsaid = withoutPrivateValue(answer, facts, question);
-  if (unsaid !== null) return !isPayQuestion(question, facts) && unsaid.length >= MIN_REST_CHARS ? unsaid : PRIVATE_DECLINE_LINE;
-  const rest = withoutPrivateDetail(answer, facts);
-  // The sentence that stated it goes; what is left is the part the user does say. Nothing left: a plain decline.
-  if (rest !== null) return rest.length >= MIN_REST_CHARS ? stripGuessVerdict(prompt, rest) : PRIVATE_DECLINE_DETAIL_LINE;
-  const unrated = GUESS_QUESTION_RE.test(question) ? withoutGuessEcho(answer, question, facts, sayableAmounts(prompt, question, facts)) : null;
-  if (unrated !== null) return unrated.length >= MIN_REST_CHARS ? stripGuessVerdict(prompt, capitalised(unrated)) : PRIVATE_DECLINE_LINE;
-  return stripGuessVerdict(prompt, answer);
-}
-
 /** Less than this left after a cut is not an answer. */
 const MIN_REST_CHARS = 30;
 const capitalised = (text: string) => text.replace(/^(\s*)([a-z])/, (_, lead: string, first: string) => lead + first.toUpperCase());
+
+/** The teleprompter line the overlay shows as a chip. It sums up the whole answer, so it goes when a sentence was cut. */
+const GIST_LINE_RE = /^[ \t]*\[\[GIST\]\]/;
+const withoutGist = (text: string) => text.split('\n').filter((line) => !GIST_LINE_RE.test(line)).join('\n').trimEnd();
+
+/** What the guard reads off one composed prompt. */
+interface PrivateTurn {
+  prompt: string;
+  facts: PrivateFact[];
+  question: string;
+  /** The private amounts. */
+  priv: ReadonlySet<number>;
+  /** What each private fact that has no figure in it is matched by. */
+  detail: DetailKey[];
+  /** The reply as a whole can be replaced (asked about pay) or loses its opening (a guess): nothing is shown until it ends. */
+  whole: boolean;
+}
+
+/** The turn carried the section: its facts and question. Null on any other turn. */
+function privateTurn(composedUserPrompt: string | undefined): PrivateTurn | null {
+  const prompt = String(composedUserPrompt ?? '');
+  const at = prompt.indexOf(`${PRIVATE_FACTS_HEADING}\n`);
+  if (at < 0) return null;
+  const quoted = prompt.slice(at + PRIVATE_FACTS_HEADING.length + 1).split('\n', 1)[0];
+  const facts: PrivateFact[] = [...quoted.matchAll(QUOTED_FACT_RE)].map((m) => ({ text: m[1], values: amounts(m[1]) }));
+  const question = QUESTION_LINE_RE.exec(prompt)?.[1] ?? '';
+  return {
+    prompt, facts, question,
+    priv: new Set(facts.flatMap((f) => f.values)),
+    detail: detailKeys(facts),
+    whole: isPayQuestion(question, facts) || GUESS_QUESTION_RE.test(question),
+  };
+}
+
+/** One prose sentence on a turn that is not about pay: it states a private amount as the user's money, or carries a private detail. */
+function sentenceLeak(sentence: string, turn: PrivateTurn): 'value' | 'detail' | null {
+  if (turn.priv.size && sentenceSaysPrivateValue(sentence, turn.priv, false)) return 'value';
+  return carriesDetail(sentence, turn.detail) ? 'detail' : null;
+}
+
+/**
+ * The whole reply at once, for a question about pay or a guess: the amount itself (the reply is about it, so it is
+ * replaced), a private detail (its sentence goes), a guessed figure repeated or rated (those sentences go).
+ */
+function guardWholeAnswer(turn: PrivateTurn, answer: string): string {
+  const { prompt, facts, question } = turn;
+  const left = (rest: string, decline: string) => { const kept = withoutGist(rest); return kept.length >= MIN_REST_CHARS ? kept : decline; };
+  const unsaid = withoutPrivateValue(answer, facts, question);
+  if (unsaid !== null) return isPayQuestion(question, facts) ? PRIVATE_DECLINE_LINE : left(unsaid, PRIVATE_DECLINE_LINE);
+  const rest = withoutPrivateDetail(answer, facts);
+  if (rest !== null) return left(stripGuessVerdict(prompt, rest), PRIVATE_DECLINE_DETAIL_LINE);
+  const unrated = GUESS_QUESTION_RE.test(question) ? withoutGuessEcho(answer, question, facts, sayableAmounts(prompt, question, facts)) : null;
+  if (unrated !== null) return left(stripGuessVerdict(prompt, capitalised(unrated)), PRIVATE_DECLINE_LINE);
+  // Only an opening that rated the guess goes: the rest, its gist line included, is the answer as it came.
+  return stripGuessVerdict(prompt, answer);
+}
+
+/**
+ * Answer text cut the way withoutSentences cuts it, as it arrives: each piece with the whitespace after it. A piece
+ * is handed over once its separator is complete, which is when the first character of the next piece has arrived.
+ */
+export class AnswerPartReader {
+  private buf = '';
+
+  push(chunk: string): Array<[string, string]> {
+    this.buf += chunk;
+    const out: Array<[string, string]> = [];
+    for (;;) {
+      const nl = this.buf.indexOf('\n');
+      const sp = /(?<=[.!?])[ \t]+(?=[^ \t])/.exec(this.buf);
+      if (nl < 0 && !sp) return out;
+      if (sp && (nl < 0 || sp.index < nl)) {
+        out.push([this.buf.slice(0, sp.index), sp[0]]);
+        this.buf = this.buf.slice(sp.index + sp[0].length);
+      } else {
+        const cr = nl > 0 && this.buf[nl - 1] === '\r' ? 1 : 0;
+        out.push([this.buf.slice(0, nl - cr), this.buf.slice(nl - cr, nl + 1)]);
+        this.buf = this.buf.slice(nl + 1);
+      }
+    }
+  }
+
+  /** The unfinished tail, as the last piece. */
+  flush(): [string, string] | null {
+    const tail = this.buf;
+    this.buf = '';
+    return tail ? [tail, ''] : null;
+  }
+}
+
+/**
+ * The private guard, in the answer stream: text is shown only after it was checked, so nothing private is painted
+ * and then taken back (the user reads the answer aloud as it appears).
+ *
+ * - A turn without the section: every chunk passes straight through.
+ * - A question about pay, or a guess: the reply is held to its end and checked as a whole (guardWholeAnswer), because
+ *   it can be replaced outright. These are a few questions in an interview.
+ * - Any other turn with the section (it rides every heard job-mode turn once the notes keep something private): held
+ *   one sentence at a time. A sentence that states a private amount as the user's money, or carries a private detail,
+ *   is never shown; the rest streams. The first 30 characters are held too, so a reply that turns out to be nothing
+ *   but the private fact becomes the decline line instead of a fragment.
+ *
+ * push() and flush() joined are the checked answer for any chunking; guardPrivateAnswer is this gate fed the whole
+ * text at once.
+ */
+export class PrivateStreamGate {
+  private readonly turn: PrivateTurn | null;
+  private readonly reader = new AnswerPartReader();
+  private whole = '';
+  /** Kept text not shown yet (fewer than MIN_REST_CHARS kept so far). */
+  private pending = '';
+  private keptChars = 0;
+  /** Whitespace since the last kept piece. */
+  private sep = '';
+  private cut: 'value' | 'detail' | null = null;
+  private afterCut = false;
+  private lineStart = true;
+  private inCode = false;
+  private lineIsCode = false;
+  private gist: string | null = null;
+  private gistLeaks = false;
+
+  constructor(composedUserPrompt: string | undefined) {
+    this.turn = privateTurn(composedUserPrompt);
+  }
+
+  /** False on a turn without the section: the gate changes nothing and holds nothing. */
+  get active(): boolean { return this.turn !== null; }
+
+  push(chunk: string): string {
+    if (!this.turn) return chunk;
+    if (this.turn.whole) { this.whole += chunk; return ''; }
+    let out = '';
+    for (const [part, sep] of this.reader.push(chunk)) out += this.take(part, sep);
+    return out;
+  }
+
+  flush(): string {
+    if (!this.turn) return '';
+    if (this.turn.whole) {
+      const all = this.whole;
+      this.whole = '';
+      return guardWholeAnswer(this.turn, all);
+    }
+    let out = '';
+    const last = this.reader.flush();
+    if (last) out += this.take(last[0], last[1]);
+    const pending = this.pending;
+    this.pending = '';
+    // Nothing was cut: the answer exactly as it came, its last whitespace and its gist line included.
+    if (!this.cut) return out + pending + (this.gistLeaks ? '' : this.sep + (this.gist ?? ''));
+    // Cut, and too little left to be an answer. Nothing of it was shown (fewer than MIN_REST_CHARS were kept).
+    if (this.keptChars < MIN_REST_CHARS) return this.cut === 'value' ? PRIVATE_DECLINE_LINE : PRIVATE_DECLINE_DETAIL_LINE;
+    return out + pending;
+  }
+
+  private take(part: string, sep: string): string {
+    const turn = this.turn as PrivateTurn;
+    const atLineStart = this.lineStart;
+    this.lineStart = sep.endsWith('\n');
+    if (this.gist !== null) {
+      // The gist line is read like any other sentence; one that leaks goes as a whole (it is a chip, not prose to trim).
+      if (part.trim() && sentenceLeak(withoutInlineCode(part), turn)) this.gistLeaks = true;
+      this.gist += part + sep;
+      return '';
+    }
+    if (atLineStart) {
+      const fence = FENCE_RE.test(part);
+      this.lineIsCode = this.inCode || fence;
+      if (fence) this.inCode = !this.inCode;
+    }
+    if (!part) { this.sep += sep; return ''; }
+    if (!this.lineIsCode) {
+      if (atLineStart && GIST_LINE_RE.test(part)) {
+        this.gistLeaks = sentenceLeak(withoutInlineCode(part), turn) !== null;
+        this.gist = part + sep;
+        return '';
+      }
+      const leak = part.trim() ? sentenceLeak(withoutInlineCode(part), turn) : null;
+      if (leak) {
+        if (this.cut !== 'value') this.cut = leak;
+        this.afterCut = true;
+        this.sep += sep;
+        return '';
+      }
+    }
+    let lead = this.sep;
+    if (this.afterCut) {
+      // Where a sentence was taken out: one space, or the line breaks that were there (two at most).
+      const breaks = lead.replace(/[^\n]/g, '').slice(0, 2);
+      lead = this.keptChars ? (breaks || (lead ? ' ' : '')) : '';
+      this.afterCut = false;
+    }
+    this.sep = sep;
+    const text = lead + part;
+    this.keptChars += text.length;
+    if (this.keptChars < MIN_REST_CHARS) { this.pending += text; return ''; }
+    const shown = this.pending + text;
+    this.pending = '';
+    return shown;
+  }
+}
+
+/**
+ * The private guard for a finished answer: the same check the stream gate makes, on the whole text at once. An answer
+ * on a turn that carried the section never keeps a private amount or detail on screen.
+ */
+export function guardPrivateAnswer(composedUserPrompt: string | undefined, answer: string): string {
+  const gate = new PrivateStreamGate(composedUserPrompt);
+  return gate.push(String(answer ?? '')) + gate.flush();
+}

@@ -680,7 +680,12 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       heardQuestion: input.surface === 'what-to-answer' && input.questionSpeaker !== 'user',
       questionSpokenByUser: input.surface === 'what-to-answer' && input.questionSpeaker === 'user',
       typedByUser: input.surface === 'manual-chat',
-      ownPrecheckedTopic: await ownPrecheck,
+      // The label is used only on a turn that carries nothing the user wrote (ownAnswerShape decidedTopics). With
+      // their notes among the evidence it would be discarded, so the answer does not wait for it. The request was
+      // started before the evidence was known and is left to finish on its own.
+      ownPrecheckedTopic: (require('../generation/ownAnswerShape') as typeof import('../generation/ownAnswerShape')).evidenceCarriesOwnNotes(scopeFilter.evidence)
+        ? null
+        : await ownPrecheck,
       readingSurface: input.readingSurface === true,
       conversationHasContent: convoHasContent && Boolean(convoSummary),
       // Only TRUE when a screen line actually survived into the rendered

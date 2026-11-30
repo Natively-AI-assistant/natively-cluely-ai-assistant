@@ -14,6 +14,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -205,20 +206,27 @@ describe('the finished answer', () => {
     const product = 'The user sees the error inline, and the candidate key is retried once.';
     assert.equal(own.finishOwnAnswer(sectionPrompt, product), product);
   });
-  test('a lead-in sentence in front of two "If" options is dropped; anything else is left as it is', () => {
+  // 2026-11-30: the lead-in used to be cut from the finished answer, after it had been shown. Text that was shown is not
+  // taken back, so it stays; what matters is that the two options under it keep their labels (keepsTwoOptionShape).
+  test('a lead-in sentence in front of two "If" options: the options keep their shape and the lead-in is not cut', () => {
     const sectionPrompt = compose('looking-for-work', 'What kind of hours do you tend to keep?').user;
     const two = "**If you like an early start:** I'm usually online early.\n\n**If you start later:** I'm more of a ten-to-six person.";
-    assert.equal(own.trimOptionLeadIn(sectionPrompt, `Their hours are a personal fact the evidence doesn't state, so I'll give two ways to say it.\n\n${two}`), two);
-    assert.equal(own.trimOptionLeadIn(sectionPrompt, two), two);
+    const led = `Their hours are a personal fact the evidence doesn't state, so I'll give two ways to say it.\n\n${two}`;
+    assert.equal(own.afterOptionLeadIn(led), two);
+    assert.equal(own.keepsTwoOptionShape(sectionPrompt, led), true);
+    assert.equal(own.finishOwnAnswer(sectionPrompt, led), led);
+    assert.equal(own.afterOptionLeadIn(two), null);
+    assert.equal(own.keepsTwoOptionShape(sectionPrompt, two), true);
     // Not on a turn without the section, not for labels that are not options, not for a long or multi-paragraph opening.
     const plain = compose('general', 'What kind of hours do you tend to keep?').user;
-    assert.equal(own.trimOptionLeadIn(plain, `Lead-in.\n\n${two}`), `Lead-in.\n\n${two}`);
+    assert.equal(own.keepsTwoOptionShape(plain, `Lead-in.\n\n${two}`), false);
     const star = 'Here is the story.\n\n**Situation:** a\n\n**Result:** b';
-    assert.equal(own.trimOptionLeadIn(sectionPrompt, star), star);
+    assert.equal(own.afterOptionLeadIn(star), null);
+    assert.equal(own.keepsTwoOptionShape(sectionPrompt, star), false);
     const long = `I led the migration.\n\nIt took six weeks.\n\n${two}`;
-    assert.equal(own.trimOptionLeadIn(sectionPrompt, long), long);
+    assert.equal(own.afterOptionLeadIn(long), null);
     const three = `Lead-in.\n\n${two}\n\n**If you'd rather not say:** I'd rather confirm later.`;
-    assert.equal(own.trimOptionLeadIn(sectionPrompt, three), three);
+    assert.equal(own.afterOptionLeadIn(three), null);
   });
   test('an invented count of other employers is taken out of an option, and only there', () => {
     const sectionPrompt = compose('looking-for-work', 'Are you interviewing anywhere else?').user;
@@ -228,10 +236,10 @@ describe('the finished answer', () => {
     const ordinary = 'I worked with a few other teams on the migration, and several other companies use the same pattern.';
     assert.equal(own.finishOwnAnswer(sectionPrompt, ordinary), ordinary);
   });
-  test('the engine drops the lead-in before it decides whether to compress', () => {
+  test('the engine no longer cuts a lead-in after the answer was shown', () => {
     const source = fs.readFileSync(path.resolve(process.cwd(), 'electron/IntelligenceEngine.ts'), 'utf8');
-    assert.ok(source.indexOf('.trimOptionLeadIn(wtaV3Prompt?.user, cleaned);') > 0);
-    assert.ok(source.indexOf('.trimOptionLeadIn(wtaV3Prompt?.user, cleaned);') < source.indexOf('.keepsTwoOptionShape(wtaV3Prompt?.user, cleaned);'));
+    assert.ok(!source.includes('trimOptionLeadIn'));
+    assert.ok(source.includes('.keepsTwoOptionShape(wtaV3Prompt?.user, cleaned);'));
   });
   test('the engine runs the guards on the cleaned what-to-answer reply', () => {
     const source = fs.readFileSync(path.resolve(process.cwd(), 'electron/IntelligenceEngine.ts'), 'utf8');
@@ -496,10 +504,48 @@ describe('the question pre-check (off by default)', async () => {
     assert.equal(compose('looking-for-work', q, { heardQuestion: false, typedByUser: true, ownPrecheckedTopic: 'schedule' }).user, compose('looking-for-work', q, { heardQuestion: false, typedByUser: true }).user);
     assert.equal(compose('sales', q, { ownPrecheckedTopic: 'schedule' }).user, compose('sales', q).user);
   });
+  test('with the user\'s notes among the evidence the prompt does not wait for it; without them its label is used', async () => {
+    process.env.NATIVELY_TEST_USERDATA ??= fs.mkdtempSync(path.join(os.tmpdir(), 'own-pre-'));
+    const { buildV3Prompt } = await load('orchestration/engine-bridge.js');
+    const { CONTEXT_INTELLIGENCE_V3_ENV_KEY } = await load('contracts/flag.js');
+    const before = process.env[CONTEXT_INTELLIGENCE_V3_ENV_KEY];
+    process.env[CONTEXT_INTELLIGENCE_V3_ENV_KEY] = '1';
+    const item = (sourceType, content) => ({ evidenceId: `ev-${sourceType}`, sourceType, sourceId: `s-${sourceType}`, versionId: 'v1', scopeId: 'u:local', content,
+      finalScore: 0.9, authorityFor: ['DOCUMENT_FACT'], acceptedFor: ['DOCUMENT_FACT'], isDirectFact: true, isInferred: false, metadata: {}, trustLevel: 'untrusted_reference' });
+    let n = 0;
+    const turn = (evidence, ownAnswerPrecheck) => buildV3Prompt({
+      surface: 'what-to-answer', questionSpeaker: 'other', questionSource: 'transcript', questionConfidence: 0.9,
+      question: 'And how do you tend to like splitting your week between home and the office?',
+      modeTemplateType: 'looking-for-work', modeUniqueId: 'looking-for-work', attachedSourceCount: 1, profileSourceCount: 1,
+      requestId: `own-pre-${++n}`, requestSequence: n, scope: { userId: 'local', sessionId: `own-pre-${n}` },
+      retrieval: { async retrieve() { return { evidence, attempts: [] }; } },
+      ownAnswerPrecheck,
+    });
+    try {
+      let asked = 0;
+      const never = () => { asked += 1; return new Promise(() => {}); };
+      const late = Symbol('late');
+      const timer = new Promise((resolve) => setTimeout(() => resolve(late), 4000).unref());
+      const withNotes = await Promise.race([turn([item('REFERENCE_FILE', 'My interview notes: lead with the Kafka migration story.')], never), timer]);
+      assert.notEqual(withNotes, late, 'composed without waiting for a pre-check that never answers');
+      assert.equal(asked, 1, 'the question was still sent: it is asked before the evidence is known');
+      assert.ok(withNotes && typeof withNotes.user === 'string');
+      const resumeOnly = await turn([item('RESUME', 'Senior backend engineer, six years, Kafka and Postgres.')], async () => 'schedule');
+      assert.ok(resumeOnly && resumeOnly.user.includes('office days or working hours'), 'the label decided the turn');
+      assert.ok(!withNotes.user.includes('office days or working hours'), 'no label with notes on the turn');
+      const { evidenceCarriesOwnNotes } = own;
+      assert.equal(evidenceCarriesOwnNotes([{ sourceType: 'PROJECT_FILE', content: 'x' }]), true);
+      assert.equal(evidenceCarriesOwnNotes([{ sourceType: 'REFERENCE_FILE', content: '  ' }]), false);
+      assert.equal(evidenceCarriesOwnNotes([{ sourceType: 'RESUME', content: 'x' }, { sourceType: 'MEETING_TRANSCRIPT', content: 'y' }]), false);
+    } finally {
+      if (before === undefined) delete process.env[CONTEXT_INTELLIGENCE_V3_ENV_KEY]; else process.env[CONTEXT_INTELLIGENCE_V3_ENV_KEY] = before;
+    }
+  });
   test('the bridge starts it early, awaits it before composing, and the engine binds it on what-to-answer', () => {
     const bridge = fs.readFileSync(path.resolve(process.cwd(), 'electron/context-intelligence/orchestration/engine-bridge.ts'), 'utf8');
     assert.match(bridge, /wantsOwnAnswerPrecheck\(\{ question, modeId, heard: heardFromOther, ownWords: [^\n]+\}\)\s+\? input\.ownAnswerPrecheck\(question\)\.catch\(\(\) => null\)/);
-    assert.match(bridge, /ownPrecheckedTopic: await ownPrecheck,/);
+    // Awaited only when the label can be used: with the user's notes among the evidence it is discarded, so it is not waited for.
+    assert.ok(/ownPrecheckedTopic: \(require\('\.\.\/generation\/ownAnswerShape'\)[^\n]+\)\.evidenceCarriesOwnNotes\(scopeFilter\.evidence\)\s+\? null\s+: await ownPrecheck,/.test(bridge), 'the pre-check is awaited only when its label can be used');
     assert.ok(bridge.indexOf('const ownPrecheck: Promise<string | null>') < bridge.indexOf('const composed = composePrompt({'));
     const engine = fs.readFileSync(path.resolve(process.cwd(), 'electron/IntelligenceEngine.ts'), 'utf8');
     assert.equal(engine.split('bindOwnAnswerPrecheck(this.llmHelper)').length - 1, 1);

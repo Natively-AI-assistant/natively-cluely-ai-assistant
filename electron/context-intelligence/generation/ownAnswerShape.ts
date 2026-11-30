@@ -35,7 +35,7 @@
  * no platform branches, the same on macOS and Windows. Off: NATIVELY_OWN_ANSWER_SHAPE=0.
  */
 
-import { guardPrivateAnswer, withoutPrivateFacts } from './privateFacts';
+import { AnswerPartReader, PrivateStreamGate, withoutPrivateFacts } from './privateFacts';
 
 interface OwnAnswerTopic {
   id: string;
@@ -187,7 +187,16 @@ const TYPED_CONVERSATION_LINE_RE = /^(?:\[ME TYPED\]|User):.*$/gm;
 const SPOKEN_CONVERSATION_LINE_RE = /^\[ME\]:.*$/gm;
 
 /** Files the user wrote or chose for the mode: where a saved answer lives. */
-const NOTES_SOURCE_RE = /source_type="(?:REFERENCE_FILE|PROJECT_FILE)"/;
+/** The evidence source types that are files the user wrote. */
+export const OWN_NOTES_SOURCE_TYPES: ReadonlySet<string> = new Set(['REFERENCE_FILE', 'PROJECT_FILE']);
+const NOTES_SOURCE_RE = new RegExp(`source_type="(?:${[...OWN_NOTES_SOURCE_TYPES].join('|')})"`);
+/**
+ * The turn's evidence carries a file the user wrote. A pre-check label is then discarded (decidedTopics: their own
+ * notes leave the turn to the model), so the answer does not wait for it.
+ */
+export function evidenceCarriesOwnNotes(evidence: ReadonlyArray<{ sourceType?: string; content?: string }>): boolean {
+  return evidence.some((e) => OWN_NOTES_SOURCE_TYPES.has(String(e.sourceType)) && String(e.content ?? '').trim().length > 0);
+}
 /** Their history: the résumé and the facts read out of it. */
 const RESUME_SOURCE_RE = /source_type="(?:RESUME|PROFILE_FACT)"/;
 const TRANSCRIPT_SOURCE_RE = /source_type="MEETING_TRANSCRIPT"/;
@@ -342,9 +351,13 @@ export function isTwoOptionAnswer(text: string): boolean {
   return labels.length === 3 && labels.every((m) => /^[ \t]*\*\*\s*if\b/i.test(m[0]));
 }
 
-/** This turn's prompt carried the section and the answer came back as its two options: the clean-up must keep the labels. */
+/**
+ * This turn's prompt carried the section and the answer came back as its two options: the clean-up must keep the
+ * labels. A short sentence in front of the options (afterOptionLeadIn) does not change that.
+ */
 export function keepsTwoOptionShape(composedUserPrompt: string | undefined, answer: string): boolean {
-  return String(composedUserPrompt ?? '').includes(OWN_ANSWER_SHAPE_HEADING) && isTwoOptionAnswer(answer);
+  if (!String(composedUserPrompt ?? '').includes(OWN_ANSWER_SHAPE_HEADING)) return false;
+  return isTwoOptionAnswer(answer) || afterOptionLeadIn(answer) !== null;
 }
 
 /** Text about the user or about the answer itself, which is never something to say aloud. */
@@ -372,19 +385,19 @@ const IF_LABEL_LINE_RE = /^[ \t]*\*\*\s*if\b[^*\n]{1,116}:\*\*/gim;
 
 /**
  * A sentence in front of the options ("Their hours are a personal fact the evidence doesn't state, so I'll give two
- * ways to say it."): 1 of 20. It is about the answer, not part of it, and it made the two options look like an
- * ordinary answer to the clean-up, which then joined them into one paragraph. One short lead-in paragraph before
- * exactly two "If …" options is dropped; anything else is left as it is.
+ * ways to say it."): about 1 answer in 300. It made the two options look like an ordinary answer to the clean-up,
+ * which then joined them into one paragraph. The options after one short lead-in paragraph, or null when the answer
+ * is not that. The lead-in itself stays on screen: it has been shown by the time the options arrive, and text that
+ * was shown is not taken back.
  */
-export function trimOptionLeadIn(composedUserPrompt: string | undefined, answer: string): string {
-  if (!composedUserPrompt?.includes(OWN_ANSWER_SHAPE_HEADING)) return answer;
+export function afterOptionLeadIn(answer: string): string | null {
   const text = String(answer ?? '');
   const labels = [...text.matchAll(IF_LABEL_LINE_RE)];
-  if (labels.length !== 2 || !labels[0].index) return answer;
+  if (labels.length !== 2 || !labels[0].index) return null;
   const leadIn = text.slice(0, labels[0].index).trim();
-  if (!leadIn || leadIn.length > 240 || /\n\s*\n/.test(leadIn) || /^ {0,3}(?:`{3,}|~{3,})/m.test(text)) return answer;
+  if (!leadIn || leadIn.length > 240 || /\n\s*\n/.test(leadIn) || /^ {0,3}(?:`{3,}|~{3,})/m.test(text)) return null;
   const rest = text.slice(labels[0].index);
-  return isTwoOptionAnswer(rest) ? rest : answer;
+  return isTwoOptionAnswer(rest) ? rest : null;
 }
 
 /** "a few other companies", "a couple of other teams": a count of the user's own that nothing states. */
@@ -395,12 +408,156 @@ export function stripOptionCounts(answer: string): string {
   return isTwoOptionAnswer(answer) ? answer.replace(OPTION_COUNT_RE, 'other $1') : answer;
 }
 
+/** The answer's first characters: a line-leading bold label (true), not one (false), or too little to tell yet (null). */
+function opensWithLabel(text: string): boolean | null {
+  const t = text.trimStart();
+  if (/^\*\*[^*\n]{2,120}:\*\*/.test(t)) return true;
+  return /^(?:\*{0,2}|\*\*[^*\n]{1,120}:?\*?)$/.test(t) ? null : false;
+}
+
+/** A self-note sentence leaves its option only when the option still says this much without it. */
+const OPTION_MIN_KEPT_CHARS = 12;
+
 /**
- * The code-side guards for a finished what-to-answer answer, in one call for the engine: a private amount is never
- * left on screen, and a recognised two-option answer loses a note-to-self sentence and an invented count of other
- * employers. Any other answer comes back unchanged.
+ * The two-option clean-ups, in the answer stream. On a turn that carried the section, an answer that opens with a
+ * bold label is the options (124 of 125 such answers measured): a count of other employers nothing states is taken
+ * out of each sentence before it is shown, and a note-to-self sentence is held to the end of its line and dropped
+ * when the option still says something without it. Any other answer passes straight through after its first few
+ * characters. push() and flush() joined are the same text for any chunking.
  */
+export class OptionStreamGate {
+  private mode: 'undecided' | 'options' | 'plain';
+  private opening = '';
+  private readonly reader = new AnswerPartReader();
+  private lineStart = true;
+  /** Characters of this line's own text already shown (its label not counted). */
+  private lineKept = 0;
+  /** From a note-to-self sentence to the end of its line: [text, whitespace after it, is a note]. */
+  private held: Array<[string, string, boolean]> | null = null;
+  /** A code fence was reached: code is not an option, and nothing after it is touched. */
+  private raw = false;
+  /** Whitespace after the last piece shown; it is shown with the next piece, or dropped with a note that follows it. */
+  private sep = '';
+
+  constructor(composedUserPrompt: string | undefined) {
+    this.mode = String(composedUserPrompt ?? '').includes(OWN_ANSWER_SHAPE_HEADING) ? 'undecided' : 'plain';
+  }
+
+  /** False on a turn without the section: the gate changes nothing and holds nothing. */
+  get active(): boolean { return this.mode !== 'plain'; }
+
+  push(chunk: string): string {
+    if (this.mode === 'plain') return chunk;
+    if (this.mode === 'undecided') {
+      this.opening += chunk;
+      const label = opensWithLabel(this.opening);
+      if (label === null) return '';
+      chunk = this.opening;
+      this.opening = '';
+      this.mode = label ? 'options' : 'plain';
+      if (!label) return chunk;
+    }
+    let out = '';
+    for (const [part, sep] of this.reader.push(chunk)) out += this.take(part, sep);
+    return out;
+  }
+
+  flush(): string {
+    if (this.mode === 'plain') return '';
+    if (this.mode === 'undecided') { const all = this.opening; this.opening = ''; return all; }
+    let out = '';
+    const last = this.reader.flush();
+    if (last) out += this.take(last[0], last[1]);
+    out += this.endLine() + this.sep;
+    this.sep = '';
+    return out;
+  }
+
+  private take(part: string, sep: string): string {
+    if (this.raw) return part + sep;
+    const atLineStart = this.lineStart;
+    const endsLine = sep.endsWith('\n');
+    this.lineStart = endsLine;
+    if (atLineStart && /^ {0,3}(?:`{3,}|~{3,})/.test(part)) {
+      const out = this.endLine() + this.sep + part + sep;
+      this.sep = '';
+      this.raw = true;
+      return out;
+    }
+    let label = '';
+    let body = part.replace(OPTION_COUNT_RE, 'other $1');
+    if (atLineStart) {
+      this.lineKept = 0;
+      const m = OPTION_LINE_RE.exec(body);
+      if (m) { label = m[1]; body = m[2]; }
+    }
+    let out = '';
+    if (this.held || OPTION_SELF_NOTE_RE.test(body)) {
+      // The label is shown now; its line is decided when the line ends.
+      if (label) { out = this.sep + label; this.sep = ''; }
+      (this.held ??= []).push([body, sep, OPTION_SELF_NOTE_RE.test(body)]);
+    } else {
+      this.lineKept += body.trim().length;
+      out = this.sep + label + body;
+      this.sep = sep;
+    }
+    return endsLine ? out + this.endLine() : out;
+  }
+
+  /** The held part of a line, decided: without its note sentences when enough is left, as it came otherwise. */
+  private endLine(): string {
+    const held = this.held;
+    this.held = null;
+    if (!held) return '';
+    const lastSep = held[held.length - 1][1];
+    const kept = held.filter(([, , note]) => !note).map(([text]) => text.trim()).filter(Boolean);
+    const keptChars = this.lineKept + kept.reduce((n, text) => n + text.length, 0);
+    let text: string;
+    if (keptChars < OPTION_MIN_KEPT_CHARS) text = held.map(([piece, sep], i) => (i < held.length - 1 ? piece + sep : piece)).join('');
+    else text = kept.join(' ');
+    if (!text) {
+      // The note was all that was held: the space in front of it goes with it.
+      this.sep = lastSep.includes('\n') ? lastSep.replace(/[ \t]+/g, '') : '';
+      return '';
+    }
+    const out = this.sep + text;
+    this.sep = lastSep;
+    return out;
+  }
+}
+
+/**
+ * The code-side guards for a what-to-answer answer, in the stream: a private amount or detail is never shown
+ * (PrivateStreamGate), and the two options lose a note-to-self sentence and an invented count of other employers
+ * (OptionStreamGate). What the gate lets through is final: the engine shows it as it arrives and the finished answer
+ * is the same text, so nothing on screen changes after it was shown. On a turn that carries neither section every
+ * chunk passes straight through.
+ */
+export class OwnAnswerStreamGate {
+  private readonly priv: PrivateStreamGate;
+  private readonly options: OptionStreamGate;
+
+  constructor(composedUserPrompt: string | undefined) {
+    this.priv = new PrivateStreamGate(composedUserPrompt);
+    this.options = new OptionStreamGate(composedUserPrompt);
+  }
+
+  /** False when the turn needs neither guard. */
+  get active(): boolean { return this.priv.active || this.options.active; }
+
+  push(chunk: string): string {
+    const checked = this.priv.push(chunk);
+    return checked ? this.options.push(checked) : '';
+  }
+
+  flush(): string {
+    const checked = this.priv.flush();
+    return (checked ? this.options.push(checked) : '') + this.options.flush();
+  }
+}
+
+/** The same guards for a finished answer: the stream gate fed the whole text at once. Any other answer comes back unchanged. */
 export function finishOwnAnswer(composedUserPrompt: string | undefined, answer: string): string {
-  const guarded = guardPrivateAnswer(composedUserPrompt, answer);
-  return keepsTwoOptionShape(composedUserPrompt, guarded) ? stripOptionCounts(stripOptionSelfNotes(guarded)) : guarded;
+  const gate = new OwnAnswerStreamGate(composedUserPrompt);
+  return gate.push(String(answer ?? '')) + gate.flush();
 }
