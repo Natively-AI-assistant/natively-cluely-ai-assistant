@@ -18,7 +18,7 @@
 
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
 import { ownAnswerShapeSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE } from './ownAnswerShape';
-import { privateFactsSection, PRIVATE_GUESS_NOTE } from './privateFacts';
+import { privateFactsSection, privateTypedNote, PRIVATE_GUESS_NOTE } from './privateFacts';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
 import { packContext, estimateTokens, type PackBudget, type PackedContext } from './context-packer';
@@ -1852,6 +1852,11 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     modeId: policy.id, heard: Boolean(input.heardQuestion),
     ownMaterial: `${userSideEvidence(packed.evidenceBlock).notes}\n${ownShapeInput.ownWords}`,
   });
+  // The same marker must not be turned on the user: a typed question about their own notes is answered to them.
+  const privateTyped = input.heardQuestion ? '' : privateTypedNote({
+    modeId: policy.id, typedByUser: input.typedByUser === true, question: d.resolvedQuestion, alreadyTold: commitmentNotice === TYPED_COMMITMENT_NOTICE,
+    ownMaterial: `${userSideEvidence(packed.evidenceBlock).notes}\n${ownShapeInput.ownWords}`,
+  });
 
   const sections: string[] = [];
   const push = (name: string, body: string) => { if (body.trim()) sections.push(name); return body; };
@@ -2045,7 +2050,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // A question the code read as "only the user knows" (ownAnswerShape.ts) carries that reading here, in place of the
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : '')) + (privateSection ? PRIVATE_GUESS_NOTE : '') : input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : ''}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : '')) + (privateSection ? PRIVATE_GUESS_NOTE : '') : (input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + privateTyped}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,

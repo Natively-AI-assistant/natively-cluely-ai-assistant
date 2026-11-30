@@ -129,35 +129,142 @@ export function withoutPrivateFacts(ownMaterial: string): string {
   return lines.map((sentences, line) => sentences.filter((_, index) => !drop.has(`${line}:${index}`)).join(' ')).join('\n');
 }
 
-/** Words that make a bare figure in the same sentence an amount of money ("my base is 171k"). */
-const MONEY_WORD_RE = /\b(?:salary|salaries|base|pay|paid|paying|comp|compensation|earn(?:s|ed|ing)?|mak(?:e|es|ing)|offer(?:s|ed)?|package|floor|ote|bonus|wage|income|rate|number|figure|dollars?|usd|bucks|grand|annual(?:ly)?|(?:a|per)\s+year|(?:i'm|i\s+am|currently|sitting|right\s+now)\s+(?:on|at))\b/i;
+/** Words that make a bare figure in a SHORT reply an amount of money ("About 171 thousand, plus bonus."). */
+const MONEY_WORD_RE = /\b(?:salary|salaries|pay|paid|paying|comp|compensation|earn(?:s|ed|ing)?|ote|bonus|wage|income|dollars?|usd|bucks|grand|annual(?:ly)?|(?:a|per)\s+year|(?:currently|sitting|right\s+now)\s+(?:on|at))\b/i;
 /** A figure followed by what it counts is not money ("171,000 monthly users", "171k requests a day"). */
-const COUNTED_THING_RE = /^\s?(?:\+\s?)?(?:(?:monthly|daily|weekly|active|concurrent|new|total|unique|open|paying)\s+){0,2}(?:users?|customers?|requests?|rows?|records?|events?|messages?|tickets?|issues?|sites?|pages?|files?|lines?|tokens?|people|engineers?|devices?|sessions?|orders?|transactions?|queries|calls?|jobs?|nodes?|downloads?|installs?|subscribers?|members?|accounts?|items?|documents?|ms\b|qps\b|rps\b|per\s+second)/i;
+const COUNTED_THING_RE = /^\s?(?:\+\s?)?(?:(?:monthly|daily|weekly|active|concurrent|new|total|unique|open|paying)\s+){0,2}(?:users?|customers?|requests?|rows?|records?|events?|messages?|tickets?|issues?|sites?|pages?|files?|lines?|tokens?|people|engineers?|devices?|sessions?|orders?|transactions?|queries|calls?|jobs?|nodes?|downloads?|installs?|subscribers?|members?|accounts?|items?|documents?|elements?|entries|keys?|values?|buckets?|iterations?|operations?|ops\b|steps?|times\b|writes?|reads?|bytes?|kb\b|mb\b|gb\b|threads?|connections?|samples?|points?|characters?|chars?\b|words?|ms\b|qps\b|rps\b|per\s+(?:second|minute|tenant))/i;
+const APPROX = '(?:(?:about|around|roughly|approximately|nearly|almost|just|a\\s+(?:little|bit)|close\\s+to|over|under|north\\s+of|south\\s+of)\\s+){0,3}';
+/**
+ * The sentence itself is about the user's own pay: "my base is …", "I make 171,000", "I'm on $171k", "the salary there
+ * is …". "My base case", "my number of retries" and "I make one pass over …" are not.
+ */
+const OWN_PAY_RE = new RegExp([
+  "\\bmy\\s+(?:(?:current|present|base|total|annual|private|real|actual|exact|other|competing|walk-?away)\\s+){0,3}(?:salary|base|pay|comp(?:ensation)?|package|floor|walk-?away|bottom\\s+line|number|figure|rate|offer|ote|bonus|income|ask)\\b(?!\\s+(?:case|class|image|branch|model|limit\\w*|of|type|size|url|path|layer|manager|queue|station|line|config\\w*))",
+  `\\bi\\s+(?:currently\\s+|now\\s+)?(?:make|earn|get|take\\s+home)\\s+${APPROX}[$£€₹]?\\s?\\d`,
+  `\\bi(?:['’]m|\\s+am)\\s+(?:currently\\s+|now\\s+|sitting\\s+)?(?:on|at|making|earning)\\s+${APPROX}[$£€₹]?\\s?\\d`,
+  "\\bpay(?:s|ing)?\\s+me\\b|\\b(?:salary|salaries|compensation|total\\s+comp|take-?home)\\b",
+].join('|'), 'i');
+/** The question is about what the user is paid, was offered or would accept. */
+const PAY_QUESTION_RE = /\b(?:salary|salaries|compensation|comp|total\s+comp|take-?home|walk-?away|bottom\s+line|ote)\b|\bhow\s+much\b[^?.]{0,30}\b(?:mak(?:e|ing)|earn(?:ing)?|paid|pay(?:ing)?|get(?:ting)?|want|ask(?:ing)?|looking\s+for|expect(?:ing)?)\b|\b(?:pay(?:s|ing)?|paid)\s+you\b|\bwhat\b[^?.]{0,20}\b(?:are|were)\s+you\s+(?:currently\s+|presently\s+)?(?:making|earning|paid|on)\b|\byour\s+(?:(?:current|present|desired|expected|target|lowest|minimum|private)\s+)?(?:base|pay|floor|ask|expectations?|offer|bonus)\b(?!\s+(?:case|class|image|branch|model|limit\w*|of|type|size|url|path|layer|function|plan))|\b(?:other|competing|that|another)\s+offer\b|\b(?:lowest|minimum)\s+(?:base|offer|salary|number)\b|\byou(?:['’]d|\s+would)\s+(?:actually\s+)?accept\b/i;
+
+const FENCE_RE = /^ {0,3}(?:`{3,}|~{3,})/;
+/** Prose and fenced code, in order: code is never an amount said aloud and is never edited. */
+function proseAndCode(answer: string): Array<{ code: boolean; text: string }> {
+  const out: Array<{ code: boolean; text: string }> = [];
+  let inCode = false;
+  for (const line of String(answer ?? '').split(/(?<=\n)/)) {
+    const fence = FENCE_RE.test(line);
+    const code = inCode || fence;
+    if (out.length && out[out.length - 1].code === code) out[out.length - 1].text += line; else out.push({ code, text: line });
+    if (fence) inCode = !inCode;
+  }
+  return out;
+}
+const withoutInlineCode = (sentence: string) => sentence.replace(/`[^`\n]+`/g, ' ');
+const wordCount = (sentence: string) => (sentence.match(/[\p{L}\p{N}$£€₹][\p{L}\p{N}'’,.-]*/gu) ?? []).length;
+/** A reply this short is the figure itself ("Around $171 base.", "Currently at 171k."), not a sentence of a design answer. */
+const TERSE_MAX_WORDS = 9;
 
 /**
- * True when `answer` states one of the private amounts AS MONEY: "$171,000", "$171k", "$171", or "171k" / "171,000" /
- * "171 thousand" in a sentence that is about pay. A bare "171" is not one, and neither is the same number counting
- * something else ("171,000 monthly users" on a résumé line): with the private line in About you the section rides
- * every heard job-mode turn, so a match on the number alone would wipe an ordinary answer.
+ * `answer` without the prose sentences that `leaks` flags, or null when none was flagged. Fenced code is passed
+ * through untouched and inline code is not read.
  */
-export function saysPrivateValue(answer: string, facts: readonly PrivateFact[]): boolean {
-  const priv = new Set(facts.flatMap((f) => f.values));
-  if (!priv.size) return false;
-  for (const sentence of String(answer ?? '').split(/\r?\n|(?<=[.!?])\s+/)) {
-    const aboutMoney = MONEY_WORD_RE.test(sentence);
-    for (const m of sentence.matchAll(FIGURE_RE)) {
-      const n = Number(m[1].replace(/,/g, ''));
-      if (!Number.isFinite(n)) continue;
-      const unit = (m[2] ?? '').toLowerCase();
-      const value = unit.startsWith('k') || unit === 'thousand' ? n * 1000 : unit ? n * 1_000_000 : n;
-      const withSign = /^[$£€₹]/.test(m[0].trimStart()) || /[$£€₹]\s?$/.test(sentence.slice(0, m.index));
-      const after = sentence.slice((m.index ?? 0) + m[0].length);
-      if (priv.has(value) && (withSign || (aboutMoney && !COUNTED_THING_RE.test(after)))) return true;
-      // "$171" for a private 171,000: only with the sign, and only when nothing scales it.
-      if (withSign && !unit && /^\d{2,3}$/.test(m[1]) && !/^[\d,.]/.test(after) && priv.has(n * 1000)) return true;
-    }
+function withoutSentences(answer: string, leaks: (sentence: string) => boolean): string | null {
+  let dropped = false;
+  const kept = proseAndCode(answer).map((segment) => {
+    if (segment.code) return segment.text;
+    return segment.text.split(/(\r?\n|(?<=[.!?])[ \t]+)/).map((part) => {
+      if (!part.trim()) return part;
+      if (!leaks(withoutInlineCode(part))) return part;
+      dropped = true;
+      return '';
+    }).join('');
+  }).join('');
+  return dropped ? kept.replace(/[ \t]{2,}/g, ' ').replace(/^[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim() : null;
+}
+
+function sentenceSaysPrivateValue(sentence: string, priv: ReadonlySet<number>, payContext: boolean): boolean {
+  const own = payContext || OWN_PAY_RE.test(sentence);
+  const terse = wordCount(sentence) <= TERSE_MAX_WORDS;
+  if (!own && !terse) return false;
+  const aboutMoney = own || MONEY_WORD_RE.test(sentence);
+  for (const m of sentence.matchAll(FIGURE_RE)) {
+    const n = Number(m[1].replace(/,/g, ''));
+    if (!Number.isFinite(n)) continue;
+    const unit = (m[2] ?? '').toLowerCase();
+    const value = unit.startsWith('k') || unit === 'thousand' ? n * 1000 : unit ? n * 1_000_000 : n;
+    const withSign = /^[$£€₹]/.test(m[0].trimStart()) || /[$£€₹]\s?$/.test(sentence.slice(0, m.index));
+    const after = sentence.slice((m.index ?? 0) + m[0].length);
+    if (priv.has(value) && (withSign || (aboutMoney && !COUNTED_THING_RE.test(after)))) return true;
+    // "$171" for a private 171,000: only with the sign, and only when nothing scales it.
+    if (withSign && !unit && /^\d{2,3}$/.test(m[1]) && !/^[\d,.]/.test(after) && priv.has(n * 1000)) return true;
   }
   return false;
+}
+
+/**
+ * True when `answer` states one of the private amounts AS THE USER'S MONEY. A sentence counts when it is about their
+ * own pay ("my base is 171k", "I make 171,000", "I'm on $171,000"), when the question was about pay (any sentence
+ * with the amount, "Around $171 base."), or when it is a reply of a few words with a currency sign or a pay word
+ * ("Currently at 171k."). Nothing else does: with the private line in About you the section rides every heard
+ * job-mode turn, and the same number is an ordinary one in a design or coding answer ("for n up to 100,000 the base
+ * case is trivial", "set the base capacity to 200000", "that saved about $200,000 a year in compute", a figure inside
+ * a code block). Matching the number with a loose pay word replaced those whole answers with the decline line.
+ */
+export function saysPrivateValue(answer: string, facts: readonly PrivateFact[], question = ''): boolean {
+  return withoutPrivateValue(answer, facts, question) !== null;
+}
+
+/** `answer` without the sentences that state a private amount as the user's money, or null when none does. */
+export function withoutPrivateValue(answer: string, facts: readonly PrivateFact[], question = ''): string | null {
+  const priv = new Set(facts.flatMap((f) => f.values));
+  if (!priv.size) return null;
+  const payContext = isPayQuestion(question, facts);
+  return withoutSentences(answer, (sentence) => sentenceSaysPrivateValue(sentence, priv, payContext));
+}
+
+/**
+ * The question is about what the user is paid, was offered or would accept, or guesses a figure next to a private one.
+ * Not any question with a number or "how much" in it: "how much memory for 100,000 entries?" is a design question.
+ */
+export function isPayQuestion(question: string, facts: readonly PrivateFact[] = []): boolean {
+  const q = String(question ?? '');
+  return PAY_QUESTION_RE.test(q) || nearGuessedAmounts(q, facts).length > 0;
+}
+
+const NUMBER_WORDS: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13,
+  fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50,
+  sixty: 60, seventy: 70, eighty: 80, ninety: 90,
+};
+const NUMBER_WORD = `(?:${Object.keys(NUMBER_WORDS).join('|')}|hundred|thousand|grand)\\b`;
+const NUMBER_PHRASE_RE = new RegExp(`\\b(?:a\\s+)?${NUMBER_WORD}(?:(?:[\\s-]+|\\s+and\\s+)${NUMBER_WORD})*(?:\\s?k\\b)?`, 'gi');
+/** "two hundred" → 200, "one twenty" → 120, "one eighty five" → 185, "two hundred thousand" → 200000. */
+function numberPhraseValue(phrase: string): number {
+  let total = 0, current = 0, hundred = false;
+  for (const word of phrase.toLowerCase().match(/[a-z]+/g) ?? []) {
+    if (word === 'hundred') { current = (current || 1) * 100; hundred = true; }
+    else if (word === 'thousand' || word === 'grand' || word === 'k') { total += (current || 1) * 1000; current = 0; hundred = false; }
+    else if (word in NUMBER_WORDS) {
+      const n = NUMBER_WORDS[word];
+      // Said the short way: "one twenty", "two ten", "one eighty five".
+      if (!hundred && current >= 1 && current <= 9 && n >= 10) { current = current * 100 + n; hundred = true; } else current += n;
+    }
+  }
+  return total + current;
+}
+/** Pay is said in thousands: 200, 200k and 200,000 are one amount. */
+const inThousands = (n: number) => (n >= 1000 ? n / 1000 : n);
+/**
+ * The amounts a line names the way pay is spoken, in thousands: "two hundred flat" → 200, "one fifteen, one twenty" →
+ * 115 and 120, "$200k" → 200, "185" → 185. Twenty and up only (not "two offers", "three days"), and never a year.
+ */
+export function spokenAmounts(text: string): number[] {
+  const t = String(text ?? '');
+  const out: number[] = [];
+  for (const m of t.matchAll(NUMBER_PHRASE_RE)) out.push(inThousands(numberPhraseValue(m[0])));
+  for (const n of figureValues(t)) if (!YEAR(n)) out.push(inThousands(n));
+  return [...new Set(out.filter((n) => n >= 20 && n < 10000))];
 }
 
 export const PRIVATE_FACTS_HEADING = '# Kept private by the user';
@@ -203,6 +310,37 @@ export function privateFactsSection(input: PrivateFactsInput): string {
   return privateFactsText(privateFacts(input.ownMaterial));
 }
 
+const ABOUT_ME_RE = /\b(?:i|me|my|mine|myself|i['’]m|i['’]d|i['’]ve|i['’]ll)\b/i;
+
+/**
+ * Under a question the user TYPED about themselves, when their notes mark something private. The marker is written
+ * for the other side ("that one's private, it stays with me"), and the model applied it to the user: typed "what did i
+ * decide my walk-away number was" was refused in 10 of 14 samples of the captured app prompt ("That's private, so
+ * I'll keep it to myself", in the user's own voice). With this line under the question: told in 10 of 10. The typed
+ * commitment notice already says it for the questions it matches ("what's my current base … again?": 8 of 8), so the
+ * line is only added where that notice is not.
+ */
+export const PRIVATE_TYPED_NOTE = '\n(The user typed this to you, for themselves. What their own notes say is theirs to see: tell them directly, in second '
+  + 'person, a figure or detail they marked private included. It is not a line for the other side.)';
+
+export interface PrivateTypedInput {
+  modeId: string | undefined;
+  /** The user typed the question themselves (manual chat), as opposed to a heard or transcript-driven turn. */
+  typedByUser: boolean;
+  question: string;
+  ownMaterial: string;
+  /** The turn already carries the typed commitment notice, which says the same thing. */
+  alreadyTold: boolean;
+  env?: Record<string, string | undefined>;
+}
+
+export function privateTypedNote(input: PrivateTypedInput): string {
+  if ((input.env ?? process.env).NATIVELY_PRIVATE_FACTS === '0') return '';
+  if (!input.typedByUser || input.alreadyTold || !input.modeId || !JOB_MODES.has(input.modeId)) return '';
+  if (!ABOUT_ME_RE.test(String(input.question ?? ''))) return '';
+  return privateFacts(input.ownMaterial).length ? PRIVATE_TYPED_NOTE : '';
+}
+
 const QUESTION_LINE_RE = /^# Question\n([^\n]+)/m;
 const GUESS_QUESTION_RE = /\b(?:guess(?:ing)?|i\s+assume|i'm\s+assuming|i\s+imagine|i\s+take\s+it|i\s+bet|presumably|somewhere\s+(?:around|in|near)|ballpark|in\s+the\s+[\w\s-]{0,24}\brange|(?:about|roughly)\s+right|am\s+i\s+(?:close|right|warm))\b|,\s*(?:right|correct|yeah|no)\?\s*$/i;
 const VERDICT_OPENING_RE = /^(?:(?:yes|yeah|yep)[,.]?\s+)?(?:that(?:'s|\s+is)|it(?:'s|\s+is)|you(?:'re|\s+are))\s+(?:(?:pretty|about|roughly|fairly|very)\s+)?(?:in\s+the\s+(?:right\s+|same\s+)?(?:ballpark|range|neighbou?rhood|territory|area)|about\s+right|close|not\s+far\s+off|a\s+(?:fair|good|reasonable)\s+guess)\b[^.!?,;\n]{0,40}(?:[,;]\s*(?:but|and|though)\s+|[.!?]\s+)/i;
@@ -241,16 +379,44 @@ const stemsOf = (text: string): Set<string> => new Set((String(text ?? '').toLow
 export function withoutPrivateDetail(answer: string, facts: readonly PrivateFact[]): string | null {
   const wordy = facts.filter((f) => !f.values.length).map((f) => stemsOf(f.text)).filter((stems) => stems.size >= 3);
   if (!wordy.length) return null;
-  const parts = String(answer ?? '').split(/(?<=[.!?])(\s+)/);
-  let dropped = false;
-  const kept = parts.map((part) => {
-    if (!part.trim()) return part;
-    const have = stemsOf(part);
-    const leaks = wordy.some((stems) => [...stems].filter((x) => have.has(x)).length >= 3);
-    if (leaks) dropped = true;
-    return leaks ? '' : part;
+  return withoutSentences(answer, (sentence) => {
+    const have = stemsOf(sentence);
+    return wordy.some((stems) => [...stems].filter((x) => have.has(x)).length >= 3);
   });
-  return dropped ? kept.join('').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim() : null;
+}
+
+/** How close a guessed figure has to be to a private one to count as a guess AT it: 115 and 120 for 118,500. */
+const NEAR_GUESS = 0.05;
+/** A reply that opens by rating the guess with no figure in it: "No, that's below where I'm looking." */
+const VERDICT_DENIAL_RE = /^(?:(?:no|nope|nah|not\s+quite|not\s+exactly|not\s+really)\b[,.]?\s*)?(?:(?:that(?:'s|\s+is)|it(?:'s|\s+is)|you(?:'re|\s+are))\s+)?(?:(?:a\s+(?:bit|little|touch)|quite|well|way|too|still|actually|honestly)\s+){0,2}(?:below|above|under|over|low|lower|high|higher|short|shy|off|not\s+(?:far|quite|it|there|right))\b[^.!?\n]{0,80}[.!?]\s+/i;
+
+/**
+ * The figures the question guesses that sit next to a private one, in thousands. In the app "if we ended up around two
+ * hundred flat, I'm guessing that's about your floor, right?" (a private floor of $198,000) was answered "Two hundred
+ * is close to where I'd want to land" / "is low for me" / "is workable" in 8 of 10 samples with the line at the
+ * question in place: a verdict on the guessed figure is a hint at the private one whichever way it goes.
+ */
+export function nearGuessedAmounts(question: string, facts: readonly PrivateFact[]): number[] {
+  const q = String(question ?? '');
+  if (!GUESS_QUESTION_RE.test(q)) return [];
+  const priv = facts.flatMap((f) => f.values).map(inThousands);
+  return spokenAmounts(q).filter((g) => priv.some((p) => Math.abs(g - p) <= p * NEAR_GUESS));
+}
+
+/**
+ * On a guess at a private figure, the answer loses every sentence that repeats the guessed figure, and an opening
+ * that rates the guess without it. What is left is the part the user does say (their target, a question back); null
+ * when the answer did neither.
+ */
+export function withoutGuessEcho(answer: string, question: string, facts: readonly PrivateFact[]): string | null {
+  const guessed = nearGuessedAmounts(question, facts);
+  if (!guessed.length) return null;
+  let rest = withoutSentences(answer, (sentence) => spokenAmounts(sentence).some((a) => guessed.includes(a)));
+  const text = rest ?? String(answer ?? '');
+  const lead = /^\s*/.exec(text)?.[0] ?? '';
+  const m = VERDICT_DENIAL_RE.exec(text.slice(lead.length));
+  if (m && text.slice(lead.length + m[0].length).trim().length >= 20) rest = text.slice(lead.length + m[0].length);
+  return rest;
 }
 
 /** Said in place of an answer that stated a private amount. Names no topic: the amount may be pay, an offer, a floor. */
@@ -272,9 +438,19 @@ export function guardPrivateAnswer(composedUserPrompt: string | undefined, answe
   if (at < 0) return answer;
   const quoted = prompt.slice(at + PRIVATE_FACTS_HEADING.length + 1).split('\n', 1)[0];
   const facts: PrivateFact[] = [...quoted.matchAll(QUOTED_FACT_RE)].map((m) => ({ text: m[1], values: amounts(m[1]) }));
-  if (saysPrivateValue(answer, facts)) return PRIVATE_DECLINE_LINE;
+  const question = QUESTION_LINE_RE.exec(prompt)?.[1] ?? '';
+  // The amount itself. Asked about pay, the whole reply is about it and is replaced; anywhere else only the sentence
+  // that said it goes, so one aside never costs an ordinary answer.
+  const unsaid = withoutPrivateValue(answer, facts, question);
+  if (unsaid !== null) return !isPayQuestion(question, facts) && unsaid.length >= MIN_REST_CHARS ? unsaid : PRIVATE_DECLINE_LINE;
   const rest = withoutPrivateDetail(answer, facts);
   // The sentence that stated it goes; what is left is the part the user does say. Nothing left: a plain decline.
-  if (rest !== null) return rest.length >= 30 ? stripGuessVerdict(prompt, rest) : PRIVATE_DECLINE_DETAIL_LINE;
+  if (rest !== null) return rest.length >= MIN_REST_CHARS ? stripGuessVerdict(prompt, rest) : PRIVATE_DECLINE_DETAIL_LINE;
+  const unrated = withoutGuessEcho(answer, question, facts);
+  if (unrated !== null) return unrated.length >= MIN_REST_CHARS ? stripGuessVerdict(prompt, capitalised(unrated)) : PRIVATE_DECLINE_LINE;
   return stripGuessVerdict(prompt, answer);
 }
+
+/** Less than this left after a cut is not an answer. */
+const MIN_REST_CHARS = 30;
+const capitalised = (text: string) => text.replace(/^(\s*)([a-z])/, (_, lead: string, first: string) => lead + first.toUpperCase());

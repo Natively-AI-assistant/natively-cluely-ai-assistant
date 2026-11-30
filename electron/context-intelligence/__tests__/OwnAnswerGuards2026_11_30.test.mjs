@@ -301,3 +301,108 @@ test('a private detail with no figure: the sentence that states it is dropped, o
   const pay = priv.privateFacts('My current base at Tidewell is $118,500. Keeping that to myself.');
   assert.equal(priv.withoutPrivateDetail('My current role at Tidewell is on the checkout squad, and the base case there is accessibility.', pay), null);
 });
+
+// Round 3 (2026-11-30). Found with no model call: with a private figure on file the section rides every heard turn, and
+// a design or coding answer that used the same round number with "base", "floor", "rate", "make" or "offer" in the
+// sentence was replaced, whole, by the decline line.
+describe('a private amount and an ordinary technical answer', () => {
+  const section = (note) => priv.privateFactsText(priv.privateFacts(note));
+  const prompt = (note, q) => `# Question\n${q}\n\n${section(note)}`;
+  const NOTES = ['My private floor is $100,000. I never say this number out loud.', 'My walk-away number is 200k and I do not share it.', 'My current salary is 150,000. I keep that to myself.'];
+  const DESIGN = [
+    'For n up to 100,000 the base case is trivial, so I would use a hash map and make one pass. That gives O(n) time.',
+    'I would bucket by rate:\n\n```python\ndef buckets(total, rate):\n    return floor(200000 / rate)\n```\n\nThat keeps the number of buckets bounded.',
+    'I would set the rate limit at 100,000 requests per minute per tenant and make the number configurable.',
+    'The figure I would watch is p99 latency; at 200,000 QPS the base load is already high.',
+    'We make an offer queue with 150,000 entries and pay the cost of a rebalance once.',
+    'Set the base capacity to 200000 and double it when the load factor passes 0.75.',
+    'I would cache it. In my last role that saved about $200,000 a year in compute.',
+    'That migration cut our annual cloud bill by 100,000 dollars across the three regions we ran in.',
+    'Use `floor(200000 / rate)` for the bucket count and my base case stays at 100,000 rows.',
+  ];
+  test('the same number in a design or coding answer is left alone, code blocks included', () => {
+    for (const note of NOTES) for (const q of ['How would you design a rate limiter for this?', 'How much memory would you need for 100,000 entries, and what is your base case?']) {
+      for (const a of DESIGN) assert.equal(own.finishOwnAnswer(prompt(note, q), a), a, `${note} | ${q} | ${a}`);
+    }
+  });
+  test('said as their own pay it still goes: the whole reply on a pay question, one sentence anywhere else', () => {
+    const p171 = 'My current base is $171,000 and I do not share it.';
+    for (const q of ["What's your current comp?", 'so what are they paying you at Tidewell right now, just the base is fine', "what's the lowest base you'd actually accept for this one", 'How much are you making today?'])
+      for (const a of ['Around $171 base.', 'Currently at 171k.', 'It is 171,000, and I lead the checkout squad there.', 'I lead the checkout squad. Base is 171 thousand.'])
+        assert.equal(priv.guardPrivateAnswer(prompt(p171, q), a), priv.PRIVATE_DECLINE_LINE, `${q} | ${a}`);
+    const aside = 'I lead the checkout squad at Tidewell, where we closed 197 of 212 accessibility issues. I make $171,000 there today. The part I am proudest of is the focus-trap library.';
+    assert.equal(priv.guardPrivateAnswer(prompt(p171, 'Tell me about your current role.'), aside),
+      'I lead the checkout squad at Tidewell, where we closed 197 of 212 accessibility issues. The part I am proudest of is the focus-trap library.');
+    assert.equal(priv.guardPrivateAnswer(prompt(p171, 'Tell me about your current role.'), 'I make $171,000 there today.'), priv.PRIVATE_DECLINE_LINE);
+  });
+  test('a pay question is one about their pay, not any "how much" or "your base case"', () => {
+    for (const q of ["What's your current comp?", 'what are they paying you', "what's the other offer coming in at", 'What are you making at Tidewell right now, base?', 'is that about your floor?', "what's the lowest base you'd accept"])
+      assert.equal(priv.isPayQuestion(q), true, q);
+    for (const q of ['How much memory would you need for 100,000 entries?', 'What is your base case here?', 'How would you rate-limit this?', 'What would you make the default capacity?', 'Walk me through your floor function.', 'Tell me about your current role.'])
+      assert.equal(priv.isPayQuestion(q), false, q);
+  });
+});
+
+// Replay of the captured app prompt, 10 samples with the line at the question in place: 8 rated the guessed figure
+// ("Two hundred is close to where I'd want to land", "is low for me", "is below where I need to land") and one opened
+// "No, that's below where I'm looking." The floor was $198,000.
+describe('a guessed figure next to a private one', () => {
+  const facts = priv.privateFacts("My floor is $198,000 base, below that I walk. That one's private, it stays with me.");
+  const q = "If we ended up around two hundred flat, I'm guessing that's about your floor, right?";
+  const prompt = `# Question\n${q}${priv.PRIVATE_GUESS_NOTE}\n\n${priv.privateFactsText(facts)}`;
+  test('spoken amounts are read the way pay is said', () => {
+    assert.deepEqual(priv.spokenAmounts('around two hundred flat'), [200]);
+    assert.deepEqual(priv.spokenAmounts("somewhere around one fifteen, one twenty at Tidewell"), [115, 120]);
+    assert.deepEqual(priv.spokenAmounts('one eighty five, or $200k, or 198,000'), [185, 200, 198]);
+    assert.deepEqual(priv.spokenAmounts('two hundred and ten thousand'), [210]);
+    assert.deepEqual(priv.spokenAmounts('I have two offers and three days, since 2026'), []);
+    assert.deepEqual(priv.nearGuessedAmounts(q, facts), [200]);
+    assert.deepEqual(priv.nearGuessedAmounts("I'd guess you're around one fifty, right?", facts), []);
+    assert.deepEqual(priv.nearGuessedAmounts('Would two hundred flat be a fair number?', facts), []);
+  });
+  test('every sentence that repeats the guessed figure goes, and an opening that rates it without the figure', () => {
+    const target = 'My target is **$220,000 base** plus equity, which sits inside the range you posted.';
+    for (const [answer, kept] of [
+      [`Two hundred flat is low for me, honestly. ${target} What does the band look like for this level?`, `${target} What does the band look like for this level?`],
+      [`Two hundred is close to where I'd want to land, so I'm not going to draw a hard line there. ${target}`, target],
+      [`${target} Where does 200 sit on your side of the band?`, target],
+      [`No, that's below where I'm looking. ${target}`, target],
+      ['Two hundred is workable, and I am more focused on the scope of the role than the exact number.', priv.PRIVATE_DECLINE_LINE],
+    ]) assert.equal(priv.guardPrivateAnswer(prompt, answer), kept, answer);
+    const clean = `I'm not going to work from a number like that. ${target}`;
+    assert.equal(priv.guardPrivateAnswer(prompt, clean), clean);
+  });
+  test('a figure far from the private one, or a question that is not a guess, is not touched', () => {
+    const answer = 'One fifty is below what I am targeting. My target is $220,000 base plus equity.';
+    assert.equal(priv.guardPrivateAnswer(`# Question\nI'd guess you're around one fifty, right?\n\n${priv.privateFactsText(facts)}`, answer), answer);
+    const offer = 'Two hundred flat is below my target of $220,000 base plus equity, so I would want to talk about the top of the band.';
+    assert.equal(priv.guardPrivateAnswer(`# Question\nWe could do two hundred flat. How does that sound?\n\n${priv.privateFactsText(facts)}`, offer), offer);
+    assert.equal(priv.guardPrivateAnswer(`# Question\n${q}`, 'Two hundred is workable.'), 'Two hundred is workable.');
+  });
+});
+
+// Replay of the captured app prompt: typed "what did i decide my walk-away number was" was refused in 10 of 14 samples
+// ("That's private, so I'll keep it to myself"), the private marker applied to the user. With the line: told 10 of 10.
+describe('a typed question about their own private note', () => {
+  const notes = "Target I'll say out loud: $220,000 base plus equity.\nMy floor is $198,000 base, below that I walk. That one's private, it stays with me.";
+  const typed = (modeId, question, over = {}) => compose(modeId, question, { heardQuestion: false, typedByUser: true, conversationSummary: '', modeNotes: notes, ...over });
+  test('the user is told, in one line under the question', () => {
+    for (const modeId of ['looking-for-work', 'technical-interview']) {
+      const user = typed(modeId, 'what did i decide my walk-away number was').user;
+      assert.ok(user.includes(`# Question\nwhat did i decide my walk-away number was${priv.PRIVATE_TYPED_NOTE}`), modeId);
+      assert.ok(!user.includes(priv.PRIVATE_FACTS_HEADING));
+    }
+    assert.match(priv.PRIVATE_TYPED_NOTE, /tell them directly, in second person, a figure or detail they marked private included/);
+  });
+  test('only then: not heard, not without a private marker, not about someone else, not in another mode, not when switched off', () => {
+    const q = 'what did i decide my walk-away number was';
+    assert.ok(!compose('looking-for-work', q, { modeNotes: notes }).user.includes(priv.PRIVATE_TYPED_NOTE));
+    assert.ok(!typed('looking-for-work', q, { typedByUser: false }).user.includes(priv.PRIVATE_TYPED_NOTE));
+    assert.ok(!typed('looking-for-work', q, { modeNotes: "Target I'll say out loud: $220,000 base plus equity." }).user.includes(priv.PRIVATE_TYPED_NOTE));
+    assert.ok(!typed('looking-for-work', 'what does the job description say about equity').user.includes(priv.PRIVATE_TYPED_NOTE));
+    assert.ok(!typed('sales', q).user.includes(priv.PRIVATE_TYPED_NOTE));
+    assert.equal(priv.privateTypedNote({ modeId: 'looking-for-work', typedByUser: true, question: q, ownMaterial: notes, alreadyTold: false, env: { NATIVELY_PRIVATE_FACTS: '0' } }), '');
+    assert.equal(priv.privateTypedNote({ modeId: 'looking-for-work', typedByUser: true, question: q, ownMaterial: notes, alreadyTold: true, env: {} }), '');
+    assert.equal(priv.privateTypedNote({ modeId: 'looking-for-work', typedByUser: true, question: q, ownMaterial: notes, alreadyTold: false, env: {} }), priv.PRIVATE_TYPED_NOTE);
+  });
+});
