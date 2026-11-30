@@ -909,6 +909,17 @@ export class ModeHybridRetriever {
                         }
                         embeddedVectors.push(...result.embeddings);
                         embeddingSpace = result.space;
+                        // Checkpoint every sub-batch as it lands. The vectors used
+                        // to live only in this array until the file finished, so a
+                        // quit, crash or power loss mid-file threw away everything
+                        // already paid for, left the row at 'indexing' with the
+                        // count it started with, and the launch sweep bought the
+                        // whole prefix again (customer report 2026-11-30: the same
+                        // batches billed again after relaunches until the quota
+                        // ran out). loadResumablePrefix resumes from this count.
+                        if (this.checkpointSubBatch(file.id, chunks, start, result.embeddings, embeddingSpace)) {
+                            this.updateIndexState(file.id, contentHash, chunks.length, 'indexing', embeddingSpace, embeddedVectors.length);
+                        }
                         console.log(`[ModeHybridRetriever] ${file.fileName}: embedded ${embeddedVectors.length}/${chunks.length} chunks`);
                     } catch (batchErr) {
                         failedOffset = start;
@@ -1039,6 +1050,43 @@ export class ModeHybridRetriever {
             return true;
         } catch (e) {
             console.warn('[ModeHybridRetriever] persistChunks failed:', e);
+            return false;
+        }
+    }
+
+    /**
+     * Write one embedded sub-batch (chunks `start` .. `start + vectors.length - 1`)
+     * while the file is still indexing, so a run that dies part-way keeps what it
+     * paid for. Touches only those rows: rewriting the whole file per batch would
+     * be quadratic on a file of thousands of chunks. The final persistChunks
+     * still rewrites every row once the file ends.
+     *
+     * Returns whether the rows landed; on false the caller leaves the checkpoint
+     * count where it was, so a resume never trusts vectors that are not there
+     * (loadResumablePrefix also re-reads and checks every row it reuses).
+     */
+    private checkpointSubBatch(fileId: string, chunks: string[], start: number, vectors: number[][], space: string | null): boolean {
+        if (!space || vectors.length === 0) return false;
+        try {
+            const upsert = this.db.prepare(`
+                INSERT INTO mode_reference_chunks (file_id, chunk_index, text, embedding, embedding_space, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(file_id, chunk_index) DO UPDATE SET
+                    text = excluded.text, embedding = excluded.embedding,
+                    embedding_space = excluded.embedding_space, created_at = excluded.created_at
+            `);
+            const txn = this.db.transaction(() => {
+                const now = Date.now();
+                for (let k = 0; k < vectors.length; k++) {
+                    const i = start + k;
+                    upsert.run(fileId, i, chunks[i], Buffer.from(new Float32Array(vectors[k]).buffer), space, now);
+                }
+            });
+            txn();
+            this.dropPersistedVectors(fileId);
+            return true;
+        } catch (e) {
+            console.warn('[ModeHybridRetriever] checkpointSubBatch failed (the file still completes; only crash-resume is lost):', e);
             return false;
         }
     }
