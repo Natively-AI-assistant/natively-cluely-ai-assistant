@@ -138,13 +138,24 @@ const GENERIC_WORK_WORDS = new Set(['real-time', 'user-facing', 'open-source', '
  * and left alone, and so is a yes that names no work.
  */
 function unlinkedWorkWords(question: string, draft: string, material: string): string[] {
-  const thing = experienceThing(question);
   const text = String(draft ?? '');
-  if (!thing || OPENS_NO_RE.test(text)) return [];
+  if (!experienceThing(question) || OPENS_NO_RE.test(text)) return [];
   const sentences = text.split(/(?<=[.!?])\s+/);
   if (!sentences.some((s, i) => SAYS_USED_IT_RE.test(s) || SAYS_USES_IT_RE.test(s) || (i === 0 && /^\W*(?:yes|yeah|yep)\b/i.test(s)))) return [];
-  const esc = (w: string) => w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const wordRe = (w: string) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${esc(w)}(?![\\p{L}\\p{N}])`, 'u');
+  return unlinkedWorkCandidates(question, material).filter((w) => wordRe(w).test(text.toLowerCase()));
+}
+
+const escWord = (w: string) => w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const wordRe = (w: string) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${escWord(w)}(?![\\p{L}\\p{N}])`, 'u');
+
+/**
+ * The named work of the material that a yes about this question's tool must not be tied to, whatever the answer says:
+ * empty unless the material names the tool only in a skills list. The answer stream is held on these words before it
+ * is shown (experienceStreamGate), so the part that does not depend on the answer is its own function.
+ */
+export function unlinkedWorkCandidates(question: string, material: string): string[] {
+  const thing = experienceThing(question);
+  if (!thing) return [];
   const names = (line: string) => thing.split(/\s+/).every((w) => wordRe(w).test(line.toLowerCase()));
   const lines = recordText(material).split(/\n+/).flatMap((l) => (LIST_LINE_RE.test(l) ? [l] : l.split(/(?<=[.!?])\s+/)));
   const isList = (l: string) => (LIST_LINE_RE.test(l) || SKILLS_SENTENCE_RE.test(l)) && !PROJECT_LIST_RE.test(l);
@@ -165,7 +176,7 @@ function unlinkedWorkWords(question: string, draft: string, material: string): s
       work.add(w);
     }
   }
-  return [...work].filter((w) => wordRe(w).test(text.toLowerCase()));
+  return [...work];
 }
 
 export function tiesListedSkillToWork(question: string, draft: string, material: string): boolean {
@@ -238,13 +249,112 @@ export function toolRecordVerdict(question: string, record: string): ToolRecordV
 /** How the answer prompt says the record never names the tool (prompt-composer toolVerdictNotice). denyUnbackedYes reads it back. */
 export const absentVerdictLead = (thing: string): string => `Checked for you: ${thing} is nowhere in the user's record above`;
 const ABSENT_VERDICT_RE = /\(Checked for you: (.{1,80}?) is nowhere in the user's record above/;
+
+/**
+ * How the "no" is worded for a tool the record never names (owner 2026-11-30: one fixed "I haven't worked with X
+ * directly." on every such answer read as a template). The sentence follows how the question was asked ("how
+ * comfortable are you with X?" is not answered the way "have you used X?" is) and, within one way of asking, changes
+ * with the tool, so three such questions in a meeting do not open alike. Picked in code and quoted to the model:
+ * every one says plainly that they have not, none says "in production" or "much" (which say they have, a little), and
+ * each opens in a way unbackedYesOpening reads as a no, so the stream shows it at once.
+ */
+const ABSENT_OPENINGS: Array<{ asked: RegExp; say: Array<(t: string) => string> }> = [
+  { asked: /\bhow (?:comfortable|familiar|experienced|proficient|confident|strong) are you\b|\bare you (?:comfortable|familiar|experienced|proficient|confident)\b/i,
+    say: [(t) => `Honestly, I'm not hands-on with ${t}.`, (t) => `Not hands-on, I haven't used ${t} myself.`, (t) => `I haven't used ${t} myself, so not very.`] },
+  { asked: /\bexperience (?:with|in|using|on)\b/i,
+    say: [(t) => `I don't have hands-on experience with ${t}.`, (t) => `No hands-on experience with ${t}, honestly.`, (t) => `I haven't had hands-on time with ${t}.`] },
+  { asked: /\bdo you know\b/i,
+    say: [(t) => `I know what ${t} is, but I haven't built with it.`, (t) => `I know of ${t}, but I haven't used it myself.`, (t) => `Only from the outside, I haven't used ${t} myself.`] },
+  { asked: /\b(?:worked|working|work) (?:with|on|in)\b/i,
+    say: [(t) => `No, I haven't worked with ${t}.`, (t) => `I haven't worked with ${t} myself.`, (t) => `${t} isn't something I've worked with yet.`, (t) => `Honestly, I haven't worked with ${t}.`] },
+  { asked: /\b(?:run|deployed|operated|shipped)\b/i,
+    say: [(t) => `No, I haven't run ${t} myself.`, (t) => `I haven't run ${t} myself.`, (t) => `${t} isn't something I've run yet.`] },
+];
+const ABSENT_OPENINGS_USED: Array<(t: string) => string> = [
+  (t) => `No, I haven't used ${t}.`, (t) => `I haven't used ${t} myself.`, (t) => `${t} isn't something I've used yet.`, (t) => `Honestly, I haven't used ${t}.`,
+];
+/** How the sentence about the nearest real work starts: the same lead on every such answer read as a template too. */
+const CLOSEST_LEADS = ["The closest I've done is", "The closest thing I've worked on is", "The nearest I've come is", "The closest work I've done is"];
+
+/** A small stable number from the tool's name: the same tool always gets the same wording, different tools differ. */
+function wordingIndex(thing: string, salt: number, size: number): number {
+  let h = salt;
+  for (const ch of thing.toLowerCase()) h = (h * 31 + ch.codePointAt(0)!) % 9973;
+  return h % size;
+}
+
+/** The opening sentence for a tool the record never names, fitted to how the question was asked. */
+export function absentOpening(question: string, thing: string): string {
+  // The question itself, not what the interviewer said before it ("We run Kafka here. Have you used it?").
+  // and not anything that follows it: the last sentence that asks, else the last sentence.
+  const sentences = String(question ?? '').split(/(?<=[.!?])\s+/).filter(Boolean);
+  const asked = sentences.filter((x) => EXPERIENCE_QUESTION_RE.test(x)).pop() ?? sentences.pop() ?? '';
+  const pool = ABSENT_OPENINGS.find((o) => o.asked.test(asked))?.say ?? ABSENT_OPENINGS_USED;
+  return pool[wordingIndex(thing, 7, pool.length)](thing);
+}
+
+/** How the sentence about the nearest real work starts for this tool. */
+export function closestLead(thing: string): string {
+  return CLOSEST_LEADS[wordingIndex(thing, 3, CLOSEST_LEADS.length)];
+}
+
+/** The opening the answer prompt quoted for a tool nowhere in the record, or '' when it quoted none. */
+export function absentVerdictOpening(material: string): string {
+  const m = /\(Checked for you: .{1,80}? is nowhere in the user's record above[^)]{0,400}?\bFirst: "([^"\n]{4,160})"/.exec(String(material ?? ''));
+  return m?.[1] ?? '';
+}
 const OPENS_YES_RE = /^\W*(?:yes|yeah|yep|absolutely|definitely|of course)\b/i;
-const NEGATES_RE = /\b(?:haven'?t|have not|hasn'?t|never|not (?:directly|yet|used|worked|hands-on)|no (?:direct|hands-on|production))\b/i;
+const NEGATES_RE = /\b(?:haven'?t|have not|hasn'?t|never|not (?:directly|yet|used|worked|hands-on|something I)|isn'?t (?:something|in my|part of my)|no (?:direct|hands-on|production))\b/i;
 const FIRST_PERSON_RE = /\b(?:I|I'm|I've|I'd|I'll|my|we|we've|our)\b/;
+/** A sentence about the nearest real work, however it starts (closestLead). */
+const CLOSEST_SENTENCE_RE = /^\W*(?:the |my )?(?:closest|nearest)\b/i;
+
+/** The tool the answer prompt said is nowhere in the record, or '' when it said no such thing. */
+export function absentVerdictThing(material: string): string {
+  return ABSENT_VERDICT_RE.exec(String(material ?? ''))?.[1] ?? '';
+}
+
+export const opensWithNo = (text: string): boolean => OPENS_NO_RE.test(String(text ?? ''));
+
+function unbackedYesRules(thing: string) {
+  const names = (s: string) => thing.split(/\s+/).every((w) => wordRe(w).test(s.toLowerCase()));
+  // The yes has to be about the asked tool, with the tool (or, in the opening sentence, "it") as what was used:
+  // "I've used Docker a lot. Kafka itself I haven't run." and "Cassandra is a different world from the SQL work I've
+  // done" are not one. Measured on 1,369 live answers from the earlier runs: this fired on none that did not say it.
+  const t = thing.split(/\s+/).map(escWord).join('\\s+');
+  const obj = (i: number) => (i === 0 ? `(?:${t}|it|that|them)` : `(?:${t})`);
+  const says = (i: number) => new RegExp(
+    `\\bI(?:'ve| have)? (?:also |mostly |mainly )?(?:used?|worked (?:with|on|in)|built (?:with|on|in)|run|ran|deployed (?:to|on|with)|shipped (?:with|on)|set up|been using|written|wrote)(?: [\\w-]+){0,2}? ${obj(i)}(?![\\p{L}\\p{N}])`
+    + `|\\bI(?:'m| am) (?:very |quite |pretty |fairly )?(?:comfortable|experienced|proficient|familiar|fluent) (?:with|in) ${obj(i)}(?![\\p{L}\\p{N}])`
+    + `|\\b(?:I(?:'ve| have) |my )(?:[\\w-]+ ){0,3}experience (?:with|in) ${obj(i)}(?![\\p{L}\\p{N}])`, 'iu');
+  const claims = (s: string, i: number) => (i === 0 && OPENS_YES_RE.test(s)) || (!NEGATES_RE.test(s) && says(i).test(s));
+  // After a made-up yes the sentences around it describe the made-up use, so only two kinds stay: what the tool is
+  // ("It's a ...", "Jest is a ...") and the closest real work ("The closest I've done is ...").
+  const defines = new RegExp(`^\\W*(?:it(?:'s| is)|${t}(?:'s| is)) `, 'iu');
+  const kept = (s: string, i: number) => !claims(s, i) && !/\?\s*$/.test(s)
+    && ((defines.test(s) && !FIRST_PERSON_RE.test(s)) || (CLOSEST_SENTENCE_RE.test(s) && !names(s)));
+  return { claims, kept };
+}
+
+/**
+ * How an answer opens when the answer prompt said the tool is nowhere in the record: `none` when it said no such
+ * thing, `no` when the opening sentence says they have not and claims nothing (denyUnbackedYes then leaves the answer
+ * alone), `yes` when the opening sentence claims it, `neither` otherwise (a later sentence may still claim it). The answer stream decides
+ * from this what it may show before the answer has finished (experienceStreamGate).
+ */
+export function unbackedYesOpening(text: string, material: string): 'none' | 'no' | 'yes' | 'neither' {
+  const thing = absentVerdictThing(material);
+  if (!thing) return 'none';
+  const body = String(text ?? '').trim();
+  const first = body.split(/(?<=[.!?])\s+/)[0] ?? '';
+  const claims = unbackedYesRules(thing).claims(first, 0);
+  if (OPENS_NO_RE.test(body) || (NEGATES_RE.test(first) && !claims)) return 'no';
+  return claims ? 'yes' : 'neither';
+}
 
 /**
  * The answer said yes about a tool the answer prompt had just been told is nowhere in the record: the yes is replaced
- * in code with "I haven't worked with X directly.", keeping only the sentences that say what it is and the closest
+ * in code with the "no" the prompt quoted for that question (absentOpening), keeping only the sentences that say what it is and the closest
  * real work. No model call (owner's decision 2026-11-29: the right answer without a second pass,
  * which is why the claim verifier no longer runs here). Live on the code-decided prompt it did not happen in 39
  * answers; before it, "I've worked with GraphQL on the client side, wiring React frontends to it" did, and another
@@ -252,30 +362,16 @@ const FIRST_PERSON_RE = /\b(?:I|I'm|I've|I'd|I'll|my|we|we've|our)\b/;
  * answer is returned as it is. The [[GIST]] line summarised the yes and goes with it.
  */
 export function denyUnbackedYes(answer: string, material: string): string {
-  const thing = ABSENT_VERDICT_RE.exec(String(material ?? ''))?.[1];
+  const thing = absentVerdictThing(material);
   if (!thing) return answer;
   const text = String(answer ?? '');
   const gistAt = text.indexOf('[[GIST]]');
   const body = (gistAt >= 0 ? text.slice(0, gistAt) : text).trim();
-  if (!body || /```/.test(body) || OPENS_NO_RE.test(body)) return answer;
-  const esc = (w: string) => w.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const names = (s: string) => thing.split(/\s+/).every((w) => new RegExp(`(?:^|[^\\p{L}\\p{N}])${esc(w)}(?![\\p{L}\\p{N}])`, 'u').test(s.toLowerCase()));
+  // An opening that says they have not ("I haven't...", "Honestly, I haven't worked with it") is the answer asked for:
+  // left alone whatever follows, which also lets the stream show it at once (unbackedYesOpening).
+  if (!body || /```/.test(body) || unbackedYesOpening(body, material) === 'no') return answer;
   const sentences = body.split(/(?<=[.!?])\s+/).filter(Boolean);
-  // The yes has to be about the asked tool, with the tool (or, in the opening sentence, "it") as what was used:
-  // "I've used Docker a lot. Kafka itself I haven't run." and "Cassandra is a different world from the SQL work I've
-  // done" are not one. Measured on 1,369 live answers from the earlier runs: this fired on none that did not say it.
-  const t = thing.split(/\s+/).map(esc).join('\\s+');
-  const obj = (i: number) => (i === 0 ? `(?:${t}|it|that|them)` : `(?:${t})`);
-  const says = (i: number) => new RegExp(
-    `\\bI(?:'ve| have)? (?:also |mostly |mainly )?(?:used?|worked (?:with|on|in)|built (?:with|on|in)|run|ran|deployed (?:to|on|with)|shipped (?:with|on)|set up|been using|written|wrote)(?: [\\w-]+){0,2}? ${obj(i)}(?![\\p{L}\\p{N}])`
-    + `|\\bI(?:'m| am) (?:very |quite |pretty |fairly )?(?:comfortable|experienced|proficient|familiar|fluent) (?:with|in) ${obj(i)}(?![\\p{L}\\p{N}])`
-    + `|\\b(?:I(?:'ve| have) |my )(?:[\\w-]+ ){0,3}experience (?:with|in) ${obj(i)}(?![\\p{L}\\p{N}])`, 'iu');
-  const claims = (s: string, i: number) => (i === 0 && OPENS_YES_RE.test(s)) || (!NEGATES_RE.test(s) && says(i).test(s));
+  const { claims, kept } = unbackedYesRules(thing);
   if (!sentences.some(claims)) return answer;
-  // After a made-up yes the sentences around it describe the made-up use, so only two kinds stay: what the tool is
-  // ("It's a ...", "Jest is a ...") and the closest real work ("The closest I've done is ...").
-  const defines = new RegExp(`^\\W*(?:it(?:'s| is)|${t}(?:'s| is)) `, 'iu');
-  const kept = sentences.filter((s, i) => !claims(s, i) && !/\?\s*$/.test(s)
-    && ((defines.test(s) && !FIRST_PERSON_RE.test(s)) || (/^\W*(?:the |my )?closest\b/i.test(s) && !names(s))));
-  return [`I haven't worked with ${thing} directly.`, ...kept].join(' ');
+  return [absentVerdictOpening(material) || `I haven't worked with ${thing} directly.`, ...sentences.filter(kept)].join(' ');
 }

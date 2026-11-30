@@ -75,8 +75,9 @@ describe('what the model is told', () => {
     test(`${mode}: absent`, () => {
       assert.equal(toolVerdictNotice('Have you used Jest?', mode, true, RESUME),
         '\n(Checked for you: Jest is nowhere in the user\'s record above, so they have not used it. Answer in three short sentences, about 45 words in all. '
-        + 'First: "I haven\'t worked with Jest directly." Second: what Jest is and what it is used for, from general knowledge. '
-        + 'Third, starting "The closest I\'ve done is": the one piece of work in the record nearest to what Jest is for, saying only what the record says about it. ' + STOP);
+        // The "no" and the lead are picked for the question and the tool (absentOpening, closestLead; 2026-11-30).
+        + 'First: "I haven\'t used Jest myself." Second: what Jest is and what it is used for, from general knowledge. '
+        + 'Third, starting "The closest work I\'ve done is": the one piece of work in the record nearest to what Jest is for, saying only what the record says about it. ' + STOP);
     });
     test(`${mode}: only in the skills list`, () => {
       assert.equal(toolVerdictNotice('Have you used Docker?', mode, true, RESUME),

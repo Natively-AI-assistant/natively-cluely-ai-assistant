@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { denyUnbackedYes, absentVerdictLead, recordText } from '../../../dist-electron/electron/llm/experienceQuestion.js';
+import { denyUnbackedYes, absentVerdictLead, absentVerdictOpening, recordText } from '../../../dist-electron/electron/llm/experienceQuestion.js';
 import { toolVerdictNotice } from '../../../dist-electron/electron/context-intelligence/generation/prompt-composer.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -19,20 +19,25 @@ const RESUME = `# Sam Okafor\n\n## Projects\n\n### ShopCache\n- Built a scalable
 // The answer's user message as the engine sees it: the résumé, then the question with the composer's own notice.
 const prompt = (q, mode = 'technical-interview') => `${RESUME}\n# Question\n${q}${toolVerdictNotice(q, mode, true, RESUME)}`;
 
-describe('a made-up yes becomes "I haven\'t worked with X directly."', () => {
+// {NO} is the "no" the prompt quoted for that question (absentOpening, 2026-11-30): the code puts in that same sentence.
+describe('a made-up yes becomes the "no" the prompt quoted', () => {
   for (const [q, draft, expected] of [
     ['Have you used Jest?', 'Yes, I\'ve worked with Jest, mostly unit and integration tests on the React and Node side. Testing is something I care about. What are you testing on your end?',
-      "I haven't worked with Jest directly."],
+      "{NO}"],
     ['Do you know GraphQL?', "I've worked with GraphQL on the client side, wiring React frontends to it, though most of my backend work has been REST. Happy to go deeper on how I'd model a schema.",
-      "I haven't worked with GraphQL directly."],
+      "{NO}"],
     ['How comfortable are you with Kafka?', "I'm comfortable with Kafka, mostly consumer groups. It's a distributed log for streaming events between services.",
-      "I haven't worked with Kafka directly. It's a distributed log for streaming events between services."],
+      "{NO} It's a distributed log for streaming events between services."],
     ['We use AWS Lambda for everything. Have you worked with it?', "Yes, I've used it for a few event handlers. AWS Lambda is a serverless compute service that runs functions on demand. The closest I've done is the ShopCache backend.",
-      "I haven't worked with AWS Lambda directly. AWS Lambda is a serverless compute service that runs functions on demand. The closest I've done is the ShopCache backend."],
+      "{NO} AWS Lambda is a serverless compute service that runs functions on demand. The closest I've done is the ShopCache backend."],
     ['So we moved to Apache Spark last year. Have you used that?', "Yes, I've used Redis quite a bit, as a caching layer. Apache Spark I haven't worked with directly.",
-      "I haven't worked with Apache Spark directly."],
-    ['Do you know Terraform?', 'Yes, Terraform is how I set up most of my infrastructure.\n[[GIST]] Yes, Terraform for infrastructure', "I haven't worked with Terraform directly."],
-  ]) test(`${q} ${draft.slice(0, 40)}`, () => assert.equal(denyUnbackedYes(draft, prompt(q)), expected));
+      "{NO}"],
+    ['Do you know Terraform?', 'Yes, Terraform is how I set up most of my infrastructure.\n[[GIST]] Yes, Terraform for infrastructure', "{NO}"],
+  ]) test(`${q} ${draft.slice(0, 40)}`, () => {
+    const no = absentVerdictOpening(prompt(q));
+    assert.ok(no && !/directly/.test(no), no);
+    assert.equal(denyUnbackedYes(draft, prompt(q)), expected.replace('{NO}', no));
+  });
 });
 
 describe('left as written', () => {

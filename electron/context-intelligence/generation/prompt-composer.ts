@@ -17,7 +17,7 @@
 // explicitly framed as untrusted data.
 
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
-import { EXPERIENCE_QUESTION_RE, absentVerdictLead, isToolExperienceQuestion, pronounExperienceSubject, toolRecordVerdict } from '../../llm/experienceQuestion';
+import { EXPERIENCE_QUESTION_RE, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, toolRecordVerdict } from '../../llm/experienceQuestion';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
 import { packContext, estimateTokens, type PackBudget, type PackedContext } from './context-packer';
@@ -1419,8 +1419,8 @@ export function toolVerdictNotice(question: string, modeId: string | undefined, 
   const stop = 'Stop there: no question back, no offer to say more, nothing about how fast they would learn it, and nothing about the record or this answer.';
   if (v.verdict === 'absent') {
     return `\n(${absentVerdictLead(v.thing)}, so they have not used it. Answer in three short sentences, about 45 `
-      + `words in all. First: "I haven't worked with ${v.thing} directly." Second: what ${v.thing} is and what it is used for, from general knowledge. `
-      + `Third, starting "The closest I've done is": the one piece of work in the record nearest to what ${v.thing} is for, saying only what the record `
+      + `words in all. First: "${absentOpening(question, v.thing)}" Second: what ${v.thing} is and what it is used for, from general knowledge. `
+      + `Third, starting "${closestLead(v.thing)}": the one piece of work in the record nearest to what ${v.thing} is for, saying only what the record `
       + `says about it. ${stop})`;
   }
   if (v.verdict === 'listed') {
@@ -1495,7 +1495,8 @@ export function personalCommitmentNotice(question: string, modeId: string | unde
         + ` If it does not, say so plainly in one short clause, then one sentence on what it is and what it is used for, then the closest experience ${src}`
         // Live 2026-11-27: "Jest-style testing in my Next.js work" for a résumé that shows no testing.
         + ` states, from the same kind of work (for a CI server, how they built or shipped code; for a test framework, how they tested): "I haven't`
-        + ` worked with Kafka directly. It's a distributed log for streaming events between services, with topics split into partitions that consumer groups`
+        // 2026-11-30: was "I haven't worked with Kafka directly.", copied word for word into every such answer.
+        + ` used Kafka myself. It's a distributed log for streaming events between services, with topics split into partitions that consumer groups`
         + ` read in parallel. The closest I've built is ...". Never say they have used it. Never mention the résumé, comment on the claim or the answer`
         // Live 2026-11-27: "so I won't claim it" in 8 of 20, "It's on my résumé", "That's the honest answer on Jest",
         // "REST-to-GraphQL is a quick ramp for me", and Jest and GraphQL answers that never said what the tool is.
