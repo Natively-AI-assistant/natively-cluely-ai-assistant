@@ -49,15 +49,17 @@ const EASE = 'cubic-bezier(0.23, 1, 0.32, 1)';
 
 // Modes Manager's styles (S.* in premium/src/ModesSettings.tsx), --mm-* → --pi-*.
 const S = {
+    // A step below the tab title (.pi-section-label, 14px/600): the size and
+    // weight of Profile's own sub-headings (.pi-section-header-label), so
+    // "Add a repository" never reads louder than "Project Intel" (2026-12-01).
     sectionLabel: {
-        fontSize: 15,
-        fontWeight: 700,
-        color: 'var(--pi-hero)',
+        fontSize: 12,
+        fontWeight: 600,
+        color: 'var(--pi-primary)',
         margin: 0,
-        marginBottom: 10,
-        fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif',
-        letterSpacing: '-0.02em',
-        lineHeight: 1.2,
+        marginBottom: 8,
+        letterSpacing: '-0.01em',
+        lineHeight: 1.3,
     } as React.CSSProperties,
     contentBox: { border: '1px solid var(--pi-input-border)', borderRadius: 10, background: 'var(--pi-input-bg)' } as React.CSSProperties,
     fileRow: {
@@ -92,17 +94,22 @@ const S = {
         padding: '6px 2px',
         transition: `color 180ms ${EASE}, transform 140ms ${EASE}`,
     } as React.CSSProperties,
+    // The count beside the title: Company Intel's Refresh pill (.pi-pill-btn)
+    // metrics, never wrapped or squeezed by a two-line subtitle.
     pill: {
         display: 'flex',
         alignItems: 'center',
-        gap: 7,
-        padding: '7px 18px',
+        flexShrink: 0,
+        whiteSpace: 'nowrap',
+        padding: '6px 12px',
         background: 'var(--pi-btn-bg)',
         border: '1px solid var(--pi-btn-border)',
-        borderRadius: 20,
-        color: 'var(--pi-primary)',
+        borderRadius: 'var(--pi-r-pill)',
+        color: 'var(--pi-secondary)',
         fontSize: 12,
         fontWeight: 500,
+        lineHeight: 1.2,
+        fontVariantNumeric: 'tabular-nums',
     } as React.CSSProperties,
     input: {
         width: '100%',
