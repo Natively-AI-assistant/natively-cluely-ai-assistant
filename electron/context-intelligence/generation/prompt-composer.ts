@@ -42,6 +42,9 @@ export interface ComposeInput {
   /** The chosen question is the USER's own spoken line (what-to-answer picked
    *  it because the user asked after the other party). Never set with heardQuestion. */
   questionSpokenByUser?: boolean;
+  /** The question is the APP's own ask about a screenshot (llm/screenPressQuestion SCREEN_PRESS_ASK): nobody
+   *  said or typed it, and it requests no value from a document. Never set with heardQuestion. */
+  askedByApp?: boolean;
   /** The question was TYPED by the user into a chat box (the 'manual-chat' surface). Not set on Assist, Code hint,
    *  Brainstorm, Recap or follow-ups, whose question comes from the transcript: those are neither heard nor typed. */
   typedByUser?: boolean;
@@ -1073,8 +1076,9 @@ function weakEvidenceGuidance(
   d: Readonly<TurnDecision>,
   fallbackUsed: string | undefined,
   hasEvidence: boolean,
+  askedByApp = false,
 ): string {
-  if (!hasEvidence) return '';
+  if (!hasEvidence || askedByApp) return '';
   if (fallbackUsed !== 'PARTIAL_SUPPORT' && fallbackUsed !== 'GENERAL_KNOWLEDGE'
       && fallbackUsed !== 'DOCUMENT_FACT_NOT_FOUND') return '';
   const documentSpecific = d.claimRequirements.some((c) =>
@@ -1687,6 +1691,12 @@ export function refinementNotice(resolvedQuestion: string, conversation: string 
 
 /** The user's OWN spoken line was chosen as the question (they asked after the
  *  other party did): their "I" and "we" are the user's side. */
+/**
+ * With the app's own ask about a screenshot (ComposeInput.askedByApp). The question spoken before it already has its
+ * answer, which is why this press has none of its own. The conversation block normally shows that answer; when it
+ * did not, gemini-3.1-flash-lite answered the spoken question again, 4 of 4, about an unrelated email (2026-12-02).
+ */
+export const SCREEN_PRESS_QUESTION_NOTE = '\n(The last question in the conversation already has its answer. This turn is about the screen.)';
 export const USER_SPOKEN_QUESTION_PERSPECTIVE = '\n(Said aloud by the user in the meeting: "I", "we" and "our" mean the user and their side.)';
 
 /**
@@ -2021,7 +2031,10 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     push('precedence_contract', precedenceContract(evidence)),
     push('precedence_history', precedenceHistory(d)),
     push('secondary_source', secondarySourceGuidance(d)),
-    push('evidence_coverage', toolVerdict ? '' : weakEvidenceGuidance(d, input.fallbackUsed, Boolean(packed.evidenceBlock))),
+    // Not for the app's own ask about a screenshot: every screenshot turn in a mode that holds documents claims the
+    // document side (turn-classifier), and with nothing asked of a document the notice was spoken about the screen
+    // ("The exact refund policy could not be retrieved", 1 of 4 on an unrelated email, 2026-12-02).
+    push('evidence_coverage', toolVerdict ? '' : weakEvidenceGuidance(d, input.fallbackUsed, Boolean(packed.evidenceBlock), input.askedByApp === true)),
     push('exhaustive', exhaustive && packed.evidenceBlock
       ? '# Exhaustive request\nThe user asked for EVERY occurrence. Every evidence block above is already '
         + 'loaded for you: do not narrate reading, loading or checking anything — output the list directly. '
@@ -2158,7 +2171,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid : (input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + privateTyped}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid : (input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,

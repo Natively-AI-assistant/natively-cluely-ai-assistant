@@ -38,9 +38,10 @@ const RESUME = [
   '', '## Skills', 'TypeScript, Go, PostgreSQL, Kafka, AWS',
 ].join('\n');
 const JD = 'Senior Backend Engineer, Northwind Freight\n\nRequirements:\n- Strong Go, and experience running services on Kubernetes\n- PostgreSQL at scale\n- Event streaming with Kafka';
-const profile = () => ({
-  activeResume: { id: 'res-1', raw_text: RESUME, structured_data: { identity: { name: 'Alex Rivera' }, skills: ['TypeScript', 'Go', 'PostgreSQL', 'Kafka', 'AWS'], experience: [{ company: 'Brightline Logistics', role: 'Senior Software Engineer', start_date: '2022-01' }] } },
-  activeJD: { id: 'jd-1', raw_text: JD, structured_data: { title: 'Senior Backend Engineer', company: 'Northwind Freight', requirements: ['Go', 'Kubernetes', 'PostgreSQL', 'Kafka'] } },
+const LONG = RESUME + '\n\n## More projects\n' + Array.from({ length: 260 }, (_, i) => `- Project ${i + 1} at Brightline Logistics: shipped service change number ${i + 1}, reviewed by the platform group, measured over two release cycles.`).join('\n');
+const profile = (kind = 'small') => ({
+  activeResume: { id: 'res-1', raw_text: kind === 'no-text' ? '' : kind === 'long' ? LONG : RESUME, structured_data: { identity: { name: 'Alex Rivera' }, skills: ['TypeScript', 'Go', 'PostgreSQL', 'Kafka', 'AWS'], experience: [{ company: 'Brightline Logistics', role: 'Senior Software Engineer', start_date: '2022-01' }] } },
+  activeJD: { id: 'jd-1', raw_text: kind === 'no-text' ? '' : JD, structured_data: { title: 'Senior Backend Engineer', company: 'Northwind Freight', requirements: ['Go', 'Kubernetes', 'PostgreSQL', 'Kafka'] } },
   isKnowledgeMode: () => true,
 });
 
@@ -55,7 +56,7 @@ const SHOT = path.join(dist, 'not-read-by-this-test.png');
 async function run({ mode = 'looking-for-work', withProfile = true, heard = FIT, answer = FIT_ANSWER, presses = [{ image: SHOT }] }) {
   const { IntelligenceEngine } = await import(pathToFileURL(path.join(dist, 'IntelligenceEngine.js')).href);
   const { SessionTracker } = require(path.join(dist, 'SessionTracker.js'));
-  const orchestrator = withProfile ? profile() : null;
+  const orchestrator = withProfile ? profile(withProfile === true ? 'small' : withProfile) : null;
   const dispatched = [];
   const record = (args) => dispatched.push({ user: String(args[0] ?? ''), system: String(args[3] ?? ''), images: args[1] });
   const helper = new Proxy({}, {
@@ -113,21 +114,21 @@ describe('what the résumé layer is asked on such a press', () => {
     assert.equal(typeof SCREEN_PRESS_ASK, 'string');
     assert.ok(SCREEN_PRESS_ASK.trim().length > 10);
     assert.match(SCREEN_PRESS_ASK, /screen/i);
-    assert.equal(screenPressLookupAsk({ gaveWay: true, profileMode: true, profileReadable: true, profileDocs: 2 }), SCREEN_PRESS_ASK);
+    assert.equal(screenPressLookupAsk({ gaveWay: true, profileMode: true, profileReadable: true, wholeProfileDocs: 2 }), SCREEN_PRESS_ASK);
   });
   test('nothing when no question gave way', () => {
-    assert.equal(screenPressLookupAsk({ gaveWay: false, profileMode: true, profileReadable: true, profileDocs: 2 }), '');
+    assert.equal(screenPressLookupAsk({ gaveWay: false, profileMode: true, profileReadable: true, wholeProfileDocs: 2 }), '');
   });
   test('nothing in a mode that does not read the profile', () => {
-    assert.equal(screenPressLookupAsk({ gaveWay: true, profileMode: false, profileReadable: true, profileDocs: 2 }), '');
+    assert.equal(screenPressLookupAsk({ gaveWay: true, profileMode: false, profileReadable: true, wholeProfileDocs: 2 }), '');
   });
-  test('nothing when the profile may not be read, or none is loaded', () => {
-    assert.equal(screenPressLookupAsk({ gaveWay: true, profileMode: true, profileReadable: false, profileDocs: 2 }), '');
-    assert.equal(screenPressLookupAsk({ gaveWay: true, profileMode: true, profileReadable: true, profileDocs: 0 }), '');
+  test('nothing when the profile may not be read, or no document is handed over whole', () => {
+    assert.equal(screenPressLookupAsk({ gaveWay: true, profileMode: true, profileReadable: false, wholeProfileDocs: 2 }), '');
+    assert.equal(screenPressLookupAsk({ gaveWay: true, profileMode: true, profileReadable: true, wholeProfileDocs: 0 }), '');
   });
   test('nothing when the press carries its own instruction (a custom screenshot prompt, an action card)', () => {
-    assert.equal(screenPressLookupAsk({ gaveWay: true, profileMode: true, profileReadable: true, profileDocs: 2, ownInstruction: 'Translate this to German' }), '');
-    assert.equal(screenPressLookupAsk({ gaveWay: true, profileMode: true, profileReadable: true, profileDocs: 2, ownInstruction: '   ' }), SCREEN_PRESS_ASK);
+    assert.equal(screenPressLookupAsk({ gaveWay: true, profileMode: true, profileReadable: true, wholeProfileDocs: 2, ownInstruction: 'Translate this to German' }), '');
+    assert.equal(screenPressLookupAsk({ gaveWay: true, profileMode: true, profileReadable: true, wholeProfileDocs: 2, ownInstruction: '   ' }), SCREEN_PRESS_ASK);
   });
 });
 
@@ -153,6 +154,30 @@ describe('Looking for work, résumé and job description loaded, answered questi
     assert.ok(!r.question.includes(FIT), r.question);
     assert.doesNotMatch(r.question, /referring to|follow-up to/);
   });
+  test('the ask requests no value from a document, so no "exact value could not be retrieved" notice rides with it', async () => {
+    // Measured: 1 of 4 answers about an unrelated email said "The exact refund policy could not be retrieved".
+    const r = await run({});
+    assert.doesNotMatch(r.whole, /# Evidence coverage/);
+    assert.doesNotMatch(r.whole, /exact value could not be retrieved/);
+    // A heard question pressed with a screenshot keeps the notice it had.
+    const heard = await run({ answer: '' });
+    assert.match(heard.whole, /# Evidence coverage/);
+  });
+  test('the question block says the earlier question already has its answer', async () => {
+    // Measured on gemini-3.1-flash-lite with the earlier answer missing from the conversation block:
+    // 4 of 4 answered "why are you a good fit" again about an unrelated email.
+    const r = await run({});
+    assert.match(r.question, /already has its answer/);
+    // A heard question pressed with a screenshot carries no such note.
+    const heard = await run({ answer: '' });
+    assert.doesNotMatch(heard.whole, /already has its answer/);
+  });
+  test('Technical Interview reads the profile the same way', async () => {
+    const r = await run({ mode: 'technical-interview' });
+    assert.equal(r.gaveWay, true);
+    assert.ok(r.resume >= 1 && r.jd >= 1);
+    assert.ok(r.question.includes(SCREEN_PRESS_ASK), r.question);
+  });
   test('the next heard question is not read as a follow-up to the ask', async () => {
     const next = 'Why did you do it that way?';
     const r = await run({ presses: [{ image: SHOT }, { heard: next }] });
@@ -167,6 +192,14 @@ describe('presses this does not touch', () => {
     assert.equal(r.gaveWay, true);
     assert.equal(r.question, '');
     assert.equal(r.resume, 0);
+  });
+  test('a profile the lookup would not hand over whole (no stored text, or too long): the press goes out as before', async () => {
+    // The ask names nothing a search could match, so passages picked by it would be arbitrary.
+    for (const kind of ['no-text', 'long']) {
+      const r = await run({ withProfile: kind });
+      assert.equal(r.gaveWay, true, kind);
+      assert.equal(r.question, '', kind);
+    }
   });
   test('General mode with a profile on the device: no question block, no résumé', async () => {
     const r = await run({ mode: 'general' });

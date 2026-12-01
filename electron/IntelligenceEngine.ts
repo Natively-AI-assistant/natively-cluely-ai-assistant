@@ -3000,10 +3000,15 @@ export class IntelligenceEngine extends EventEmitter {
                 profileMode: snapshotProfileIntelligenceAllowed,
                 profileReadable: snapshotProfileReadable,
                 ownInstruction: options?.promptInstruction,
-                profileDocs: questionGaveWayToScreenshot ? (() => {
+                // The same rule the résumé layer applies when it reads the profile (v3ModeRetrievalContext).
+                wholeProfileDocs: questionGaveWayToScreenshot ? (() => {
                     try {
                         const { collectV3ProfileSources } = require('./services/knowledge/v3ProfileSources');
-                        return collectV3ProfileSources(this.llmHelper.getKnowledgeOrchestrator?.() ?? null).docs.length;
+                        const { profileWholeInfo } = require('./context-intelligence/retrieval/profile-retrieval-port');
+                        const { resolveModePolicy, resolveModeIdOrWarn } = require('./context-intelligence/policies/mode-policy-registry');
+                        const policy = resolveModePolicy(resolveModeIdOrWarn(snapshotModeInfo ? snapshotModeInfo.templateType ?? 'general' : null, 'engine/screen-press', { quietWhenAbsent: true }));
+                        const whole = profileWholeInfo(collectV3ProfileSources(this.llmHelper.getKnowledgeOrchestrator?.() ?? null).docs, policy.allowedSourceTypes, policy.profileSources);
+                        return whole && whole.tokens > 0 ? whole.docs : 0;
                     } catch { return 0; }
                 })() : 0,
             });

@@ -679,6 +679,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       // What-to-answer answers the OTHER person's question: their "I" is theirs.
       heardQuestion: input.surface === 'what-to-answer' && input.questionSpeaker !== 'user' && input.questionSpeaker !== 'app',
       questionSpokenByUser: input.surface === 'what-to-answer' && input.questionSpeaker === 'user',
+      askedByApp: input.surface === 'what-to-answer' && input.questionSpeaker === 'app',
       typedByUser: input.surface === 'manual-chat',
       // The label is used only on a turn that carries nothing the user wrote (ownAnswerShape decidedTopics). With
       // their notes among the evidence it would be discarded, so the answer does not wait for it. The request was

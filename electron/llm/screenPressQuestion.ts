@@ -101,11 +101,15 @@ export const SCREEN_PRESS_ASK = 'Help me with what is on my screen right now: an
 /**
  * The ask for this press, or '' when the press goes out as before: no question
  * gave way, the mode does not read the profile, the profile may not be read,
- * none is loaded, or the press carries its own instruction (a custom screenshot
- * prompt, an accepted action card). The résumé layer's prompt replaces the one
- * that carries that instruction, so the user's own words would be lost.
+ * no document of it is handed over whole, or the press carries its own
+ * instruction (a custom screenshot prompt, an accepted action card).
+ *
+ * Whole documents only (profile-retrieval-port profileWholeInfo): the ask names
+ * nothing a search could match, so passages picked by it would be arbitrary.
+ * The résumé layer's prompt also replaces the one that carries an instruction,
+ * so the user's own words would be lost.
  */
-export function screenPressLookupAsk(o: { gaveWay: boolean; profileMode: boolean; profileReadable: boolean; profileDocs: number; ownInstruction?: string | null }): string {
+export function screenPressLookupAsk(o: { gaveWay: boolean; profileMode: boolean; profileReadable: boolean; wholeProfileDocs: number; ownInstruction?: string | null }): string {
     if (String(o.ownInstruction ?? '').trim()) return '';
-    return o.gaveWay && o.profileMode && o.profileReadable && o.profileDocs > 0 ? SCREEN_PRESS_ASK : '';
+    return o.gaveWay && o.profileMode && o.profileReadable && o.wholeProfileDocs > 0 ? SCREEN_PRESS_ASK : '';
 }
