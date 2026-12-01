@@ -73,7 +73,8 @@ describe("the user's own spoken question", () => {
     assert.match(src, /heardQuestion: input\.surface === 'what-to-answer' && input\.questionSpeaker !== 'user'/);
     assert.match(src, /questionSpokenByUser: input\.surface === 'what-to-answer' && input\.questionSpeaker === 'user'/);
     const eng = fs.readFileSync(path.resolve(process.cwd(), 'electron/IntelligenceEngine.ts'), 'utf8');
-    assert.match(eng, /questionSpeaker: questionSpokenByUser && !question\?\.trim\(\) \? 'user' : 'other'/);
+    // 'app' first (2026-12-02): the app's own ask about a screenshot is neither side's speech.
+    assert.match(eng, /questionSpeaker: askedByApp \? 'app' : questionSpokenByUser && !question\?\.trim\(\) \? 'user' : 'other'/);
   });
 });
 

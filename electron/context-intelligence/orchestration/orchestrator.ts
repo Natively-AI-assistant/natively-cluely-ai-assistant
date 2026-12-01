@@ -120,6 +120,14 @@ export interface AnswerRequest {
    * session's conversation state as it found it.
    */
   keepConversationState?: boolean;
+  /**
+   * The question is complete as it stands: it is not resolved against the
+   * session's previous exchange. Set for the app's own ask about a screenshot
+   * (llm/screenPressQuestion SCREEN_PRESS_ASK): the question before it is the one
+   * that gave way, and a "help me with…" ask was rewritten into "how to phrase the
+   * answer to <that question>", which put it back.
+   */
+  standaloneQuestion?: boolean;
 }
 
 export interface RetrievalPort {
@@ -1077,7 +1085,7 @@ export async function orchestrate(
   try {
     const { resolveAgainstSession, getConversationState } = require('../question/conversation-state-store');
     const rawQ = originalQuestion;
-    if (rawQ) {
+    if (rawQ && !req.standaloneQuestion) {
       const priorState = getConversationState(req.sessionId);
       priorDecision = priorState?.previousDecision;
       // T7: pass this turn's scope so a topic from the PREVIOUS meeting/mode

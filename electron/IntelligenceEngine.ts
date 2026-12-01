@@ -10,7 +10,7 @@ import { repairCapReached, endsInsideFence, looksCutOff } from './llm/repairCap'
 import { CODE_HINT_STREAM_FAILED } from './llm/CodeHintLLM';
 import { BRAINSTORM_STREAM_FAILED } from './llm/BrainstormLLM';
 import { wasSpokenOverOtherParty, speechWindowWithoutUserLine, segmentsWithoutUserLine } from './llm/overlappingTurns';
-import { isTypedLineOnScreenPress, spokenQuestionWasAnswered } from './llm/screenPressQuestion';
+import { isTypedLineOnScreenPress, screenPressLookupAsk, spokenQuestionWasAnswered } from './llm/screenPressQuestion';
 import { finalCompletesPressedQuestion, type PressTranscriptSnapshot } from './llm/pressQuestionCompletion';
 import { EventEmitter } from 'events';
 import { LLMHelper } from './LLMHelper';
@@ -2975,18 +2975,38 @@ export class IntelligenceEngine extends EventEmitter {
             // SCREENSHOT (owner, 2026-12-02): "what is an api" was asked aloud
             // and answered, and a press on a screenshot of an email answered it
             // again, the screenshot riding along as evidence. The press then has
-            // no question of its own and takes the path of any screenshot press;
-            // the line stays in the transcript the model reads. Only an image
+            // no question of its own and takes the path of any screenshot press
+            // (with a profile loaded it asks about the screen instead, see
+            // screenPressAsk below); the line stays in the transcript the model
+            // reads. Only an image
             // the user attached, and only an answer from before this press: see
             // screenPressQuestion.ts.
+            let questionGaveWayToScreenshot = false;
             if ((options?.attachedByUser ?? hasImages) && !isSpeculative && !question?.trim()
                 && spokenQuestionWasAnswered(transcriptTurns, { question: extractedQuestion.latestQuestion || lastInterviewerTurn || '', before: options?.answeredBefore ?? now })) {
                 Object.assign(extractedQuestion, { latestQuestion: '', detectedSpeaker: 'unknown', questionType: 'general', isFollowUp: false, followUpTarget: '', confidence: 0 });
                 lastInterviewerTurn = null;
                 questionSpokenByUser = false;
+                questionGaveWayToScreenshot = true;
                 trace.mark('repair_used', { reason: 'answered_question_gave_way_to_screenshot' });
                 console.log('[IntelligenceEngine] the spoken question already has its answer; this press is about its screenshot');
             }
+            // Such a press still reads the résumé and the job description in the
+            // modes that have them: it asks the résumé layer a question of its own
+            // about the screen (SCREEN_PRESS_ASK). '' on every other press, which
+            // then goes out exactly as before.
+            const screenPressAsk = screenPressLookupAsk({
+                gaveWay: questionGaveWayToScreenshot,
+                profileMode: snapshotProfileIntelligenceAllowed,
+                profileReadable: snapshotProfileReadable,
+                ownInstruction: options?.promptInstruction,
+                profileDocs: questionGaveWayToScreenshot ? (() => {
+                    try {
+                        const { collectV3ProfileSources } = require('./services/knowledge/v3ProfileSources');
+                        return collectV3ProfileSources(this.llmHelper.getKnowledgeOrchestrator?.() ?? null).docs.length;
+                    } catch { return 0; }
+                })() : 0,
+            });
             // WTA mint point (Phase 6 Slice 1, "what changes" item 1): one
             // TurnId for this What-to-Answer invocation, threaded into every
             // buildTurnContractIfEnabled call this method makes below instead
@@ -3389,7 +3409,7 @@ export class IntelligenceEngine extends EventEmitter {
                 try {
                     const { isContextIntelligenceV3Enabled } = require('./context-intelligence/contracts/flag');
                     return isContextIntelligenceV3Enabled() === true
-                        && String(question || extractedQuestion.latestQuestion || lastInterviewerTurn || '').trim().length > 0;
+                        && String(question || extractedQuestion.latestQuestion || lastInterviewerTurn || screenPressAsk || '').trim().length > 0;
                 } catch { return false; }
             })();
             // Governed document turns resolve through EvidenceResolver inside
@@ -4711,13 +4731,20 @@ export class IntelligenceEngine extends EventEmitter {
                     // The turn's t0 mode and files, not whatever is live now (F-CTX-11).
                     const _ctx = this.v3ModeRetrievalContext(_screenPortText, { modeInfo: snapshotModeInfo, referenceFiles: snapshotReferenceFiles }, overlappedUserLine);
                     if (!_ctx) return undefined;
+                    // The press has no question of its own and asks about its screenshot (screenPressAsk above).
+                    const askedByApp = !wtaTurnQuestion && Boolean(screenPressAsk);
                     const _v3 = await buildV3Prompt({
                         // What the user told the app about themselves: About you (Cue Cards, Pro),
                         // the facts in the mode's Real-time prompt, "Use in every answer" skills.
                         ...(require('./services/answerPersonalContext') as typeof import('./services/answerPersonalContext')).personalContextForAnswers({ answerType: answerPlan.answerType, modeId: snapshotModeInfo?.id, explicitSkillId: options?.activeSkill?.id ?? null }),
                         surface: 'what-to-answer',
                         // The user's own spoken line was chosen above: its "we" is theirs.
-                        questionSpeaker: questionSpokenByUser && !question?.trim() ? 'user' : 'other',
+                        questionSpeaker: askedByApp ? 'app' : questionSpokenByUser && !question?.trim() ? 'user' : 'other',
+                        // Never resolved against the previous exchange: that is the question that gave way.
+                        standaloneQuestion: askedByApp,
+                        // Nor does it become the question the next follow-up refers to: the session's chain stays on the
+                        // last real question, as after any screenshot press. The answer is recorded by recordLiveTurn as before.
+                        keepConversationState: askedByApp,
                         // Low-confidence query rewrite: the user's fast model, 1.5 s hard cap.
                         queryRewriter: require('./context-intelligence/retrieval/rewriter-binding').bindQueryRewriter(this.llmHelper),
                         // Off by default (NATIVELY_OWN_ANSWER_PRECHECK=1): one label on the heard question, see ownAnswerPrecheck.ts.
@@ -4734,7 +4761,7 @@ export class IntelligenceEngine extends EventEmitter {
                         // exchange the speech window does not already carry
                         // (2026-09-24). So this flag really does roll it back.
                         multiTurnHistory: isIntelligenceFlagEnabled('chatHistoryMultiTurn'),
-                        question: String(wtaTurnQuestion || ''),
+                        question: String(wtaTurnQuestion || screenPressAsk || ''),
                         modeTemplateType: _ctx.raw,
                         modeUniqueId: _ctx.modeUniqueId,
                         modeName: _ctx.modeName,
@@ -4768,12 +4795,12 @@ export class IntelligenceEngine extends EventEmitter {
                         // extractLatestQuestion it is not, and the decision layer
                         // must see the extractor's real confidence rather than a
                         // blanket manual/1.0 stamp.
-                        questionSource: question ? 'manual' : 'transcript',
-                        questionConfidence: question ? 1 : extractedQuestion.confidence,
+                        questionSource: question || askedByApp ? 'manual' : 'transcript',
+                        questionConfidence: question || askedByApp ? 1 : extractedQuestion.confidence,
                         // Both were already computed far above and simply never
                         // threaded through, leaving usePreviousSourceContinuity
                         // dead for every live meeting turn.
-                        isFollowUp: extractedQuestion.isFollowUp,
+                        isFollowUp: askedByApp ? false : extractedQuestion.isFollowUp,
                         // PR #429 Bug 002: options.screenContext is the PERIODIC-CAPTURE
                         // OCR object. A screenshot the user attaches by hand rides in
                         // imagePaths with screenContext null, so this read was always

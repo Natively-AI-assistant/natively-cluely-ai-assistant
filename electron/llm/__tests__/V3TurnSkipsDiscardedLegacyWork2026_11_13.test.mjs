@@ -94,7 +94,7 @@ describe('IntelligenceEngine does not start legacy-only work on a V3 turn (sourc
     const decl = engineSrc.indexOf('const wtaV3ExpectedToCompose');
     const prefetch = engineSrc.indexOf('const modeContextPromise: Promise<string>');
     assert.ok(decl > 0 && decl < prefetch, 'predicate must exist before the prefetch kick');
-    assert.match(engineSrc, /isContextIntelligenceV3Enabled\(\) === true\s*&& String\(question \|\| extractedQuestion\.latestQuestion \|\| lastInterviewerTurn \|\| ''\)\.trim\(\)\.length > 0/);
+    assert.match(engineSrc, /isContextIntelligenceV3Enabled\(\) === true\s*&& String\(question \|\| extractedQuestion\.latestQuestion \|\| lastInterviewerTurn \|\| screenPressAsk \|\| ''\)\.trim\(\)\.length > 0/);
   });
   test('the prefetch, the premium grounding call and the coordinator are skipped on it', () => {
     assert.match(engineSrc, /const modeContextPromise: Promise<string> = options\?\.activeSkill \|\| docGroundedEnforcementActive \|\| !wtaPrefetchDecision\.allowed \|\| wtaV3ExpectedToCompose/);

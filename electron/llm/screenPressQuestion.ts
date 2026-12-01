@@ -82,3 +82,30 @@ export function spokenQuestionWasAnswered(
     }
     return false;
 }
+
+/**
+ * What the résumé layer is asked when the spoken question gave way to a
+ * screenshot (owner, 2026-12-02). The press then had no question, and the
+ * résumé layer refuses an empty one: in Looking for work, with a résumé loaded,
+ * a slide of the team's stack pressed after "why are you a good fit?" came back
+ * as three generic questions to ask. The same press with the question kept tied
+ * the candidate's own work to the slide.
+ *
+ * This is the app's own ask, never something said or typed, and never resolved
+ * against the previous exchange: that would put the answered question back
+ * ("how to phrase the answer to …"). No word of CODE_ASK_RE (orchestrator), which
+ * would keep the whole résumé out.
+ */
+export const SCREEN_PRESS_ASK = 'Help me with what is on my screen right now: answer what it asks, or give me what to say about it.';
+
+/**
+ * The ask for this press, or '' when the press goes out as before: no question
+ * gave way, the mode does not read the profile, the profile may not be read,
+ * none is loaded, or the press carries its own instruction (a custom screenshot
+ * prompt, an accepted action card). The résumé layer's prompt replaces the one
+ * that carries that instruction, so the user's own words would be lost.
+ */
+export function screenPressLookupAsk(o: { gaveWay: boolean; profileMode: boolean; profileReadable: boolean; profileDocs: number; ownInstruction?: string | null }): string {
+    if (String(o.ownInstruction ?? '').trim()) return '';
+    return o.gaveWay && o.profileMode && o.profileReadable && o.profileDocs > 0 ? SCREEN_PRESS_ASK : '';
+}

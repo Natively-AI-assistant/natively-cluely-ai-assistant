@@ -68,7 +68,9 @@ export interface BridgeInput {
   /** Who said the question on what-to-answer. 'user' when the engine chose the
    *  user's own newer spoken line over the other party's (2026-09-30): that
    *  question's "we" is the user's side, not the other speaker's. */
-  questionSpeaker?: 'other' | 'user';
+  questionSpeaker?: 'other' | 'user' | 'app';
+  /** The question is complete as it stands and is not resolved against the previous exchange (AnswerRequest.standaloneQuestion). */
+  standaloneQuestion?: boolean;
   question: string;
   /** Raw templateType from ModesManager; unknown ids fall back rather than throw. */
   modeTemplateType?: string | null;
@@ -375,10 +377,11 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       extraAllowedSourceTypes: input.extraAllowedSourceTypes,
       modeSourceContract,
       keepConversationState: input.keepConversationState,
+      standaloneQuestion: input.standaloneQuestion === true,
     };
 
     // Started here so it runs while the evidence is gathered; read just before the prompt is composed. Never rejects.
-    const heardFromOther = input.surface === 'what-to-answer' && input.questionSpeaker !== 'user';
+    const heardFromOther = input.surface === 'what-to-answer' && input.questionSpeaker !== 'user' && input.questionSpeaker !== 'app';
     const ownPrecheck: Promise<string | null> = input.ownAnswerPrecheck
       && (require('../generation/ownAnswerShape') as typeof import('../generation/ownAnswerShape')).wantsOwnAnswerPrecheck({ question, modeId, heard: heardFromOther, ownWords: [input.userBio, input.modeNotes, input.standingSkills].filter(Boolean).join('\n') })
       ? input.ownAnswerPrecheck(question).catch(() => null)
@@ -674,7 +677,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       diagramTurn,
       conversationSummary: convoSummary,
       // What-to-answer answers the OTHER person's question: their "I" is theirs.
-      heardQuestion: input.surface === 'what-to-answer' && input.questionSpeaker !== 'user',
+      heardQuestion: input.surface === 'what-to-answer' && input.questionSpeaker !== 'user' && input.questionSpeaker !== 'app',
       questionSpokenByUser: input.surface === 'what-to-answer' && input.questionSpeaker === 'user',
       typedByUser: input.surface === 'manual-chat',
       // The label is used only on a turn that carries nothing the user wrote (ownAnswerShape decidedTopics). With
