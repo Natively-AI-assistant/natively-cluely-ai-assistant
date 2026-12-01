@@ -7,7 +7,7 @@
 <br/>
 **Same UI as Cluely. More features. Ready in a minute with no API keys, or $0 for personal use with your own. Source available. No data breaches.**
 <br/>
-**The most advanced stealth of any tool we compare, Visual Answers that draw the system design for you, and, new in 3.2, a smarter Auto Answer and screenshot answers about twice as fast.**
+**The most advanced stealth of any tool we compare, Visual Answers that draw the system design for you, and, new in 3.3, answers that know your GitHub projects and a better Auto Answer model.**
 <br/>
 
 ## Sponsored by Sidrune AI
@@ -546,7 +546,22 @@ While Natively is **free for personal, educational, research, and non-commercial
   </a>
 </p>
 
-### What's New in v3.2.0 (Latest Release)
+### What's New in v3.3.0 (Latest Release)
+
+**Answers that know your projects.** A better Auto Answer model, your GitHub repos as interview sources, Natively hidden on mirrored screens, show and hide from your phone, and run results in page capture.
+
+#### New
+
+| Feature | What it does |
+| :------ | :----------- |
+| **Better Auto Answer model** | A new on-device model decides more accurately which questions are meant for you, so Auto Answer answers those and stays quiet for the rest. In **Settings → Intelligence**. |
+| **Your projects in interviews** | Add your public GitHub repositories in **Profile Intelligence → Project Intel**. Natively reads each one before your interview, so answers about your code name its real functions and files. |
+| **Hidden on shared screens** | With Undetectable on, Natively hides while your screen is mirrored to a projector or TV (AirPlay, Miracast, Win+P Duplicate) and comes back when the mirror ends. |
+| **Show and hide from your phone** | The phone mirror page can show or hide Natively on your computer. |
+| **Run results in page capture** | On HackerRank and LeetCode, **⌘/Ctrl+Y** also brings your code's run result: the status, compiler and runtime errors, your output and the expected output. |
+
+<details>
+<summary><b>What was new in v3.2.0</b></summary>
 
 **Ready from the first minute.** A smarter Auto Answer, screenshot answers about twice as fast, Answer length, every answer on your phone, and Natively plans by the month, the year or the hour.
 
@@ -590,7 +605,9 @@ While Natively is **free for personal, educational, research, and non-commercial
 - Auto Answer's on-device model is downloaded in **Settings → Intelligence**, not shipped in the installer.
 - Electron 43.7.7 and Node 22.13 or later, unchanged from 3.1.0.
 
-> 📄 **[Read the full v3.2.0 release notes →](docs/releases/v3.2.0.md)** · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
+</details>
+
+> 📄 [v3.2.0 release notes](docs/releases/v3.2.0.md) · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
 
 ## Table of Contents
 
@@ -605,7 +622,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 - [AI Coding Assistant](#free-ai-coding-interview-assistant-undetectable-on-leetcode-hackerrank--coderpad)
 - [Natively Plans (no API keys)](#natively-plans-ready-to-use-no-api-keys)
 - [Natively Pro](#natively-pro)
-- [What's New in v3.2.0](#whats-new-in-v320-latest-release)
+- [What's New in v3.3.0](#whats-new-in-v330-latest-release)
 - [Privacy & Security](#privacy--security-core-design-principle)
 - [Get started in a minute](#get-started-in-a-minute)
 - [Installation](#installation-developers--contributors)
