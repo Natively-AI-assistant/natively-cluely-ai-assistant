@@ -114,7 +114,9 @@ for (const mode of modes) {
           const [pid, kind] = e.split(':');
           const p = ds.pi_profiles.find(x => x.id === pid);
           lib[e] = { title: kind === 'RESUME' ? `the user's résumé (${p.candidate_name})` : `the job description the user is targeting`, text: kind === 'RESUME' ? p.resume.text : p.jd.text };
-        } else lib[e] = { title: ds.contexts[e].title, text: ds.contexts[e].text };
+        // judge_text (autopilot 2026-11-27): a big reference file built from a small authored core plus unrelated
+        // padding is judged against the core and a note, not the 2 MB file.
+        } else lib[e] = { title: ds.contexts[e].title, text: ds.contexts[e].judge_text ?? ds.contexts[e].text };
       }
     }
     fs.writeFileSync(path.join(outDir, `${id}.json`), JSON.stringify({ batch: id, instructions: 'Judge every item per CHARTER.md. evidence_ids / forbidden_ids refer to material_library.', material_library: lib, items: b.map(r => r.item) }, null, 1));

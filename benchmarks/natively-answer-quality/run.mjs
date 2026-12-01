@@ -232,7 +232,9 @@ async function modeFor(unit) {
     const add = await c.invoke('__e2e__:add-reference-file', { modeId: id, fileName: ctx.file_name, content: ctx.text });
     if (!add?.success) throw new Error(`add-reference-file failed for ${ctx.id}: ${add?.error}`);
     await c.invoke('__e2e__:prewarm-mode', id);
-    for (let i = 0; i < 40; i++) {
+    // Big files (autopilot phase D: up to ~2 MB) take minutes to embed; wait in proportion to their size.
+    const tries = Math.max(40, Math.ceil(ctx.text.length / 2000));
+    for (let i = 0; i < tries; i++) {
       const st = await c.invoke('__e2e__:index-status', id);
       const sx = st?.statuses ?? [];
       if (sx.length && sx.every(x => x.status === 'ready')) break;
@@ -319,6 +321,10 @@ function buildRow({ item, unit, modeInfo, m, wire, wsum, evidence, priorTurns, o
     stream_events: m.tokenEvents, generation_ids: m.generationIds, multiple_generations: (m.generationIds?.length ?? 0) > 1,
     input_tokens: inTok, output_tokens: outTok, total_tokens: totTok, cached_input_tokens: cached, tokens_per_second: tps,
     first_chunk: m.firstChunk,
+    // NATIVELY_BENCH_OVERLAY_STREAM=1: every piece painted in the overlay, [ms, text]; raw_answer is then their join.
+    stream_chunks: m.streamChunks ?? undefined,
+    // The engine's own return value on such a run: the model's text before the guards.
+    model_answer: m.modelText ?? undefined,
     raw_answer: raw, rendered_answer: finalText !== null && finalText !== raw ? finalText : null, answer_differs_raw_vs_rendered: finalText !== null && finalText !== raw,
     raw_answer_sha256: sha256(raw), rendered_answer_sha256: finalText !== null ? sha256(finalText) : null,
     heard_question: m.heardQuestion,
@@ -374,7 +380,9 @@ for (const unit of todo) {
     } else {
       if (item.surface === 'hotkey') {
         const last = history.filter(h => h.role === 'assistant').at(-1);
-        const lines = [{ speaker: 'user', text: spoken(last?.text) }].filter(l => l.text);
+        // `user_says` (2026-11-29): what the user actually said aloud before this turn, when it is not the whole previous answer
+        // (two options were shown and they said one). An empty string = they said nothing (the button pressed again).
+        const lines = [{ speaker: 'user', text: typeof item.user_says === 'string' ? item.user_says : spoken(last?.text) }].filter(l => l.text);
         priorTurns = history.map(h => ({ role: h.role === 'assistant' ? 'user_spoken_answer' : 'other_party', text: h.role === 'assistant' ? spoken(h.text) : h.text }));
         if (lines.length) await app.injectLines(c, lines);
       } else {
