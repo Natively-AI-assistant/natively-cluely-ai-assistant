@@ -7462,25 +7462,40 @@ let isMultimodal = !!(imagePaths?.length);
     // 4 screenshots × ~278KB base64 = ~1.1 MB, well within the 4 MB server limit.
     if (imagePaths?.length) {
       const images: { mime_type: string; data: string }[] = [];
+      // Screenshots that could not be attached. Sent as images_failed so the
+      // server tells the model the screenshot did not come through, instead of
+      // the question being answered as if there never was one (2026-12-02).
+      let imagesFailed = 0;
       for (const p of imagePaths) {
         if (fs.existsSync(p)) {
           try {
             // Usually made already, right after ⌘/Ctrl+H (services/screen/preparedJpeg).
+            // sharp first, Electron's nativeImage when sharp cannot encode it.
             const compressed = await preparedJpeg(p, NATIVELY_API_JPEG);
             images.push({ mime_type: 'image/jpeg', data: compressed.toString('base64') });
           } catch (compressErr: any) {
-            // Fallback: send raw if sharp fails (e.g. unsupported format)
+            // Last resort: the file as it is, labelled by its real type.
             console.warn('[LLMHelper] Image compression failed, sending raw:', compressErr.message);
-            const imageData = await fs.promises.readFile(p);
-            if (imageData.length > 500 * 1024) {
-              console.warn('[LLMHelper] Raw fallback image too large to send, skipping:', p);
-              continue;
+            try {
+              const imageData = await fs.promises.readFile(p);
+              if (imageData.length > 500 * 1024) {
+                console.warn('[LLMHelper] Raw fallback image too large to send, skipping:', p);
+                imagesFailed++;
+                continue;
+              }
+              const { imageMimeTypeFromPath } = require('./utils/curlUtils') as typeof import('./utils/curlUtils');
+              images.push({ mime_type: imageMimeTypeFromPath(p), data: imageData.toString('base64') });
+            } catch (readErr: any) {
+              console.warn('[LLMHelper] Screenshot could not be read, skipping:', readErr?.message);
+              imagesFailed++;
             }
-            images.push({ mime_type: 'image/png', data: imageData.toString('base64') });
           }
+        } else {
+          imagesFailed++;
         }
       }
       if (images.length) body.images = images;
+      if (imagesFailed > 0) body.images_failed = imagesFailed;
     }
     if (systemPrompt) body.system = systemPrompt;
     if (this.aiResponseLanguage) {
@@ -13442,33 +13457,51 @@ let isMultimodal = !!(imagePaths?.length);
     // 4 screenshots × ~278KB base64 = ~1.1 MB, well within the 4 MB server limit.
     if (imagePaths?.length) {
       const images: { mime_type: string; data: string }[] = [];
+      // Screenshots that could not be attached → images_failed (see generateWithNatively).
+      let imagesFailed = 0;
       for (const p of imagePaths) {
         if (fs.existsSync(p)) {
           try {
             // Usually made already, right after ⌘/Ctrl+H (services/screen/preparedJpeg).
+            // sharp first, Electron's nativeImage when sharp cannot encode it.
             const compressed = await preparedJpeg(p, NATIVELY_API_JPEG);
             images.push({ mime_type: 'image/jpeg', data: compressed.toString('base64') });
           } catch (compressErr: any) {
-            // Fallback: send raw if sharp fails (e.g. unsupported format)
+            // Last resort: the file as it is, labelled by its real type.
             console.warn(
               '[LLMHelper] streamWithNatively: image compression failed, sending raw:',
               directMode ? '[details omitted]' : compressErr.message,
             );
-            const imageData = await fs.promises.readFile(p);
+            let imageData: Buffer;
+            try {
+              imageData = await fs.promises.readFile(p);
+            } catch (readErr: any) {
+              if (directMode) {
+                throw new DirectAssistError('INVALID_ATTACHMENT', 'The image attachment is no longer available.');
+              }
+              console.warn('[LLMHelper] streamWithNatively: screenshot could not be read, skipping:', readErr?.message);
+              imagesFailed++;
+              continue;
+            }
             if (imageData.length > 500 * 1024) {
               if (directMode) {
                 throw new DirectAssistError('INVALID_ATTACHMENT', 'The image attachment could not be prepared for the selected provider.');
               }
               console.warn('[LLMHelper] streamWithNatively: raw fallback image too large, skipping:', directMode ? '[path omitted]' : p);
+              imagesFailed++;
               continue;
             }
-            images.push({ mime_type: 'image/png', data: imageData.toString('base64') });
+            const { imageMimeTypeFromPath } = require('./utils/curlUtils') as typeof import('./utils/curlUtils');
+            images.push({ mime_type: imageMimeTypeFromPath(p), data: imageData.toString('base64') });
           }
         } else if (directMode) {
           throw new DirectAssistError('INVALID_ATTACHMENT', 'The image attachment is no longer available.');
+        } else {
+          imagesFailed++;
         }
       }
       if (images.length) body.images = images;
+      if (imagesFailed > 0) body.images_failed = imagesFailed;
     }
 
     // WIDEN-ONLY. Returns `connectTimeoutMs` unchanged unless this network has
