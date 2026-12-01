@@ -348,11 +348,32 @@ export function isTwoOptionAnswer(text: string): boolean {
 }
 
 /**
+ * What the stream gate last let through, by prompt. The engine checks the finished answer once more as plain text,
+ * and that check must not change what is already on screen. Text the gate has passed for the same prompt is final.
+ */
+const PASSED_MAX = 8;
+const passed: Array<{ prompt: string; text: string }> = [];
+const squashed = (text: string): string => text.replace(/\s+/g, ' ').trim();
+function rememberPassed(prompt: string, text: string): void {
+  const squashedText = squashed(text);
+  if (!squashedText) return;
+  passed.push({ prompt, text: squashedText });
+  if (passed.length > PASSED_MAX) passed.shift();
+}
+function alreadyPassed(prompt: string, text: string): boolean {
+  const squashedText = squashed(text);
+  return passed.some((entry) => entry.prompt === prompt && entry.text === squashedText);
+}
+
+/**
  * This turn's prompt carried the section and the answer came back as its two options: the clean-up must keep the
  * labels. A short sentence in front of the options (afterOptionLeadIn) does not change that.
  */
 export function keepsTwoOptionShape(composedUserPrompt: string | undefined, answer: string): boolean {
   if (!String(composedUserPrompt ?? '').includes(OWN_ANSWER_SHAPE_HEADING)) return false;
+  // What the stream gate showed on such a turn stays as shown: one labelled option on its own was painted with its
+  // label and then repainted without it (1 of 100 answers in the app on release 3.3.0, 2 of 3 on a small set here).
+  if (alreadyPassed(String(composedUserPrompt ?? ''), answer)) return true;
   return isTwoOptionAnswer(answer) || afterOptionLeadIn(answer) !== null;
 }
 
@@ -530,21 +551,38 @@ export class OptionStreamGate {
  */
 export class OwnAnswerStreamGate {
   private readonly options: OptionStreamGate;
+  private readonly prompt: string;
+  private shown = '';
 
   constructor(composedUserPrompt: string | undefined) {
+    this.prompt = String(composedUserPrompt ?? '');
     this.options = new OptionStreamGate(composedUserPrompt);
   }
 
   /** False when the turn does not carry the two-option section. */
   get active(): boolean { return this.options.active; }
 
-  push(chunk: string): string { return this.options.push(chunk); }
+  push(chunk: string): string {
+    const out = this.options.push(chunk);
+    this.shown += out;
+    return out;
+  }
 
-  flush(): string { return this.options.flush(); }
+  flush(): string {
+    const out = this.options.flush();
+    this.shown += out;
+    if (this.active) rememberPassed(this.prompt, this.shown);
+    return out;
+  }
 }
 
-/** The same guards for a finished answer: the stream gate fed the whole text at once. Any other answer comes back unchanged. */
+/**
+ * The same guards for a finished answer: the stream gate fed the whole text at once. Any other answer comes back
+ * unchanged, and so does text the gate has already passed for this prompt.
+ */
 export function finishOwnAnswer(composedUserPrompt: string | undefined, answer: string): string {
+  const text = String(answer ?? '');
+  if (alreadyPassed(String(composedUserPrompt ?? ''), text)) return text;
   const gate = new OwnAnswerStreamGate(composedUserPrompt);
-  return gate.push(String(answer ?? '')) + gate.flush();
+  return gate.push(text) + gate.flush();
 }

@@ -103,6 +103,28 @@ describe('the two options: cleaned in the stream', () => {
   });
 });
 
+describe('what the gate showed is final', () => {
+  const p = prompt({ question: 'Is there anything at home that affects a move to Denver?', shape: true });
+  const ONE = "**Yes, there is something at home:** My mom has early-onset Alzheimer's and I'm her main caregiver, so she'd come to Denver with me.";
+  test('one labelled option on its own, once shown, keeps its label in the clean-up of the finished answer', () => {
+    // Not shown yet: one label is not the two-option shape, so the engine's clean-up may take the label off.
+    assert.equal(keepsTwoOptionShape(p, ONE), false);
+    const { shown } = streamed(p, ONE);
+    assert.equal(shown, ONE);
+    assert.equal(keepsTwoOptionShape(p, ONE), true);
+    assert.equal(keepsTwoOptionShape(p, ONE.replace(/\s+/g, '  ')), true, 'whitespace does not matter');
+    assert.equal(finishOwnAnswer(p, ONE), ONE);
+  });
+  test('only that text, and only for that prompt', () => {
+    assert.equal(keepsTwoOptionShape(p, ONE.replace('Denver', 'Austin')), false);
+    assert.equal(keepsTwoOptionShape(prompt({ question: 'Another question?', shape: true }), ONE), false);
+    // A turn without the section remembers nothing.
+    const plain = prompt({ question: 'Tell me about the Kafka migration.' });
+    streamed(plain, ONE);
+    assert.equal(keepsTwoOptionShape(plain, ONE), false);
+  });
+});
+
 describe('the piece reader', () => {
   test('pieces and separators joined are the text, for any chunking; a separator is complete only when the next piece starts', () => {
     const text = 'One.  Two!\r\nThree? Four\n\n  Five. ';
