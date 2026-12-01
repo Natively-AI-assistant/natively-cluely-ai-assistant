@@ -78,6 +78,8 @@ async function run({ mode = 'looking-for-work', withProfile = true, heard = FIT,
   const session = new SessionTracker();
   const engine = new IntelligenceEngine(helper, session);
   if (mode !== 'general') engine.getActiveModeInfo = () => ({ id: `mode_test_${mode}`, templateType: mode, name: mode, isCustom: false });
+  // The claim check reads the mode from here; left alone it sees General and edits every answer.
+  if (mode !== 'general') engine.getActiveModeId = () => mode;
   if (heard) session.handleTranscript({ speaker: 'interviewer', text: heard, timestamp: Date.now() - 7000, final: true });
   if (heard && answer) session.addAssistantMessage(answer, undefined, 'what_to_answer');
   const logs = [];
@@ -106,6 +108,7 @@ async function run({ mode = 'looking-for-work', withProfile = true, heard = FIT,
     resume: (whole.match(/source_type="RESUME"/g) || []).length,
     jd: (whole.match(/source_type="JOB_DESCRIPTION"/g) || []).length,
     gaveWay: logs.some((l) => l.includes('already has its answer')),
+    calls: dispatched.length - last,
   };
 }
 
@@ -171,6 +174,15 @@ describe('Looking for work, résumé and job description loaded, answered questi
     // A heard question pressed with a screenshot carries no such note.
     const heard = await run({ answer: '' });
     assert.doesNotMatch(heard.whole, /already has its answer/);
+  });
+  test('the press stays one model call: no edit pass after the answer, in either interview mode', async () => {
+    // The old path was one call. With a résumé loaded the claim check stands down in both modes (claimVerifierKind),
+    // so the text that streamed is the text that stays.
+    for (const mode of ['looking-for-work', 'technical-interview']) {
+      const r = await run({ mode });
+      assert.ok(r.question.includes(SCREEN_PRESS_ASK), mode);
+      assert.equal(r.calls, 1, mode);
+    }
   });
   test('Technical Interview reads the profile the same way', async () => {
     const r = await run({ mode: 'technical-interview' });
