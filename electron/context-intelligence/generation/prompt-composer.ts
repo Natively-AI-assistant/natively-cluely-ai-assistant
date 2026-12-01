@@ -19,7 +19,7 @@
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
 import { EXPERIENCE_QUESTION_RE, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool, asksAboutPerson } from '../../llm/experienceQuestion';
 import { ownAnswerShapeSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE } from './ownAnswerShape';
-import { privateFactsSection, privateTypedNote, PRIVATE_QUESTION_NOTE } from './privateFacts';
+import { privateTypedNote } from './privateFacts';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
 import { packContext, estimateTokens, TRIMMED_EVIDENCE_MARKER, type PackBudget, type PackedContext } from './context-packer';
@@ -1487,7 +1487,7 @@ export function personalCommitmentNotice(question: string, modeId: string | unde
         ? ' What a job description requires or the other side said (authorization needed, no sponsorship, a pay band) is never the '
           + 'user\'s own status or answer.'
           + ' When something above does state the user\'s own answer (a saved answer or a note they wrote), say that answer as written, with '
-          + 'its numbers, dates, limits and exceptions, plainly: do not reopen or soften it. A value they marked private stays unsaid.)'
+          + 'its numbers, dates, limits and exceptions, plainly: do not reopen or soften it.)'
         : ')');
   }
   // "Do you know Maria?" asks about a person, not whether the user has used something (2026-11-30).
@@ -1585,6 +1585,22 @@ export const HEARD_QUESTION_ANSWER_SIDE_GROUNDED = '\n(It asks about the user\'s
   + `it, use it. Otherwise state nothing about that side as certain fact: ${ANSWER_SIDE_ITEMS}.${ANSWER_SIDE_CLOSE}`;
 
 const ADDRESSED_TO_USER_RE = /\b(?:you|your|yours|yourself|yourselves)\b/i;
+
+/**
+ * NOTES ARE SAID (2026-12-01). The user's notes are material for the answer, also a line they marked "do not
+ * disclose". The app no longer withholds such a line. The model still follows the marking by itself: on the captured
+ * prompts of 20 direct questions about a marked note it said what the note says in about a third of replies, and in
+ * the rest refused, wrote two options or said the opposite. With this line under the question: about half (40
+ * replies). It does not end the false denials (about 1 reply in 4 with or without it).
+ */
+export const OWN_NOTES_SAID_NOTE = "\n(The user's own notes are what they want said. Where a note states the answer to this, say what the note says, "
+  + 'plainly, as their answer, also when that note says to keep it quiet or not to tell them: that was a reminder to themselves, and they decide on '
+  + 'the spot what to say. Never say the opposite of a note, and never give two options for something a note states.)';
+const NOTES_SAID_MODES = new Set(['looking-for-work', 'technical-interview']);
+export function ownNotesSaidNote(input: { modeId: string | undefined; heard: boolean; ownMaterial: string }): string {
+  if (!input.heard || !input.modeId || !NOTES_SAID_MODES.has(input.modeId)) return '';
+  return String(input.ownMaterial ?? '').trim() ? OWN_NOTES_SAID_NOTE : '';
+}
 
 export function heardQuestionAnswerSide(question: string, heard: boolean, commitmentNotice: string, grounded = false): string {
   if (!heard || commitmentNotice === PERSONAL_LIFE_NOTICE) return '';
@@ -1942,12 +1958,14 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
   };
   const ownSection = ownAnswerShapeSection(ownShapeInput);
   const ownDecided = ownAnswerDecidedForTurn(ownShapeInput);
-  // A fact the user's own notes mark as not for the other side is never said aloud (privateFacts.ts).
-  const privateSection = privateFactsSection({
+  // Nothing in the user's own notes is withheld (owner decision, 2026-12-01): they uploaded them to be used. A note
+  // that says to keep something quiet still makes the model dodge, deny or offer two options, so a heard job-mode
+  // question says what such a note is.
+  const ownNotesSaid = ownNotesSaidNote({
     modeId: policy.id, heard: Boolean(input.heardQuestion),
-    ownMaterial: `${userSideEvidence(packed.evidenceBlock).notes}\n${ownShapeInput.ownWords}`, readSentences: input.privateSentences,
+    ownMaterial: `${userSideEvidence(packed.evidenceBlock).notes}\n${ownShapeInput.ownWords}`,
   });
-  // The same marker must not be turned on the user: a typed question about their own notes is answered to them.
+  // A marker written for the other side must not be turned on the user: a typed question about their own notes is answered to them.
   const privateTyped = input.heardQuestion ? '' : privateTypedNote({
     modeId: policy.id, typedByUser: input.typedByUser === true, question: d.resolvedQuestion, alreadyTold: commitmentNotice === TYPED_COMMITMENT_NOTICE,
     ownMaterial: `${userSideEvidence(packed.evidenceBlock).notes}\n${ownShapeInput.ownWords}`, readSentences: input.privateSentences,
@@ -2146,7 +2164,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + (privateSection ? PRIVATE_QUESTION_NOTE : '') : (input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + privateTyped}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid : (input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + privateTyped}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
@@ -2173,8 +2191,6 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // open line) because the "do not decide it for them" notes above measured as ignored (ownAnswerShape.ts). It
     // changes what is written, so only the user's own instructions may follow it.
     push('own_answer_shape', ownSection),
-    // Last, next to the section it overrides for that one fact.
-    push('private_facts', privateSection),
     // LAST in the whole prompt — the strongest position — so nothing the app
     // says can follow, and so contradict, what the user asked for.
     userBlock ? push('user_instructions', userBlock) : '',

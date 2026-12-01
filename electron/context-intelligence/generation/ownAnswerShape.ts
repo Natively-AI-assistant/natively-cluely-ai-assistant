@@ -35,7 +35,7 @@
  * no platform branches, the same on macOS and Windows. Off: NATIVELY_OWN_ANSWER_SHAPE=0.
  */
 
-import { AnswerPartReader, PrivateStreamGate, withoutPrivateFacts, OWN_NOTES_SOURCE_TYPES } from './privateFacts';
+import { AnswerPartReader, PrivateStreamGate, OWN_NOTES_SOURCE_TYPES } from './privateFacts';
 
 interface OwnAnswerTopic {
   id: string;
@@ -251,9 +251,8 @@ export function settledOwnTopics(input: Pick<OwnAnswerShapeInput, 'evidenceBlock
   const conversation = String(input.conversation ?? '');
   const typed = (conversation.match(TYPED_CONVERSATION_LINE_RE) ?? []).join('\n');
   const spoken = `${(conversation.match(SPOKEN_CONVERSATION_LINE_RE) ?? []).join('\n')}\n${side.spoken}`;
-  // A fact the user marked as withheld ("my current base is $171,000 and I do not share it") is not a saved answer:
-  // counted as one, the settled line told the model to say it "with its numbers" (privateFacts.ts).
-  const own = `${withoutPrivateFacts(`${notes}\n${input.ownWords ?? ''}`, input.privateSentences)}\n${typed}`;
+  // A fact the user marked "I do not share it" is a saved answer like any other line of their notes (2026-12-01).
+  const own = `${notes}\n${input.ownWords ?? ''}\n${typed}`;
   return OWN_ANSWER_TOPICS.filter((t) => t.own.test(own) || t.said.test(spoken) || (t.resume === true && t.own.test(resume))).map((t) => t.label);
 }
 

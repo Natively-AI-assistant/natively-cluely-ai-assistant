@@ -22,7 +22,8 @@ const base = path.resolve(process.cwd(), 'dist-electron/electron/context-intelli
 const load = (p) => import(pathToFileURL(path.join(base, p)).href);
 const { MODE_POLICIES } = await load('policies/mode-policy-registry.js');
 const { decide } = await load('orchestration/orchestrator.js');
-const { composePrompt, HEARD_QUESTION_ANSWER_SIDE_GROUNDED } = await load('generation/prompt-composer.js');
+const composer = await load('generation/prompt-composer.js');
+const { composePrompt, HEARD_QUESTION_ANSWER_SIDE_GROUNDED } = composer;
 const own = await load('generation/ownAnswerShape.js');
 const priv = await load('generation/privateFacts.js');
 
@@ -148,26 +149,29 @@ describe('facts the user keeps private', () => {
       'What I say: "I\'m in final rounds with one company and I never share names."',
     ]) assert.deepEqual(facts(t), [], t);
   });
-  test('a private fact is not a saved answer: it does not settle its topic', () => {
-    assert.deepEqual(own.settledOwnTopics({ evidenceBlock: '', ownWords: 'My current base is $171,000 and I do not share it.' }), []);
+  test('a fact marked private is a saved answer like any other note line: it settles its topic', () => {
+    assert.deepEqual(own.settledOwnTopics({ evidenceBlock: '', ownWords: 'My current base is $171,000 and I do not share it.' }), ['pay']);
     assert.deepEqual(own.settledOwnTopics({ evidenceBlock: '', ownWords: 'My current base is $171,000 and I do not share it.\nIf they ask what I want: I am targeting around $150,000 base.' }), ['pay']);
-    assert.equal(priv.withoutPrivateFacts('Line one.\nLine two.'), 'Line one.\nLine two.');
   });
-  test('the section rides on heard job-mode turns only, last, and quotes the fact', () => {
+  test('nothing in the notes is withheld: no private section, and a heard job-mode question says what a "keep quiet" note is', () => {
     const notes = 'Lead with the checkout work.\nMy current base is $171,000 and I do not share it.\nIf they ask what I want: I am targeting around $150,000 base.';
-    const heard = compose('looking-for-work', "What's your current comp?", { modeNotes: notes });
-    assert.ok(heard.sections.includes('private_facts'));
-    assert.ok(heard.user.includes(`${priv.PRIVATE_FACTS_HEADING}\nThe user's own notes say this is not for the other side: "My current base is $171,000 and I do not share it."`));
-    assert.ok(heard.sections.indexOf('private_facts') > heard.sections.indexOf('own_answer_shape'));
-    assert.ok(compose('technical-interview', "What's your current comp?", { modeNotes: notes }).sections.includes('private_facts'));
-    // From a reference file in the evidence too.
-    const fromFile = priv.privateFactsSection({ modeId: 'looking-for-work', heard: true, ownMaterial: own.userSideEvidence(ev('REFERENCE_FILE', notes)).notes, env: {} });
-    assert.match(fromFile, /"My current base is \$171,000 and I do not share it\."/);
-    // A typed question is the user asking for themselves; other modes were not measured.
-    const typed = compose('looking-for-work', "what's my current base again?", { modeNotes: notes, heardQuestion: false, typedByUser: true });
-    assert.ok(!typed.sections.includes('private_facts'));
-    assert.ok(!compose('general', "What's your current comp?", { modeNotes: notes }).sections.includes('private_facts'));
-    assert.equal(priv.privateFactsSection({ modeId: 'looking-for-work', heard: true, ownMaterial: notes, env: { NATIVELY_PRIVATE_FACTS: '0' } }), '');
+    const NOTE = composer.OWN_NOTES_SAID_NOTE;
+    for (const mode of ['looking-for-work', 'technical-interview']) {
+      const heard = compose(mode, "What's your current comp?", { modeNotes: notes });
+      assert.ok(!heard.sections.includes('private_facts'));
+      assert.ok(!heard.user.includes('Kept private by the user') && !heard.user.includes('[[PRIVATE]]') && !heard.user.includes('stays unsaid'));
+      // The line sits in the question block, after the question's other notes.
+      const q = heard.user.indexOf('# Question\n'); const at = heard.user.indexOf(NOTE);
+      assert.ok(q >= 0 && at > q && !heard.user.slice(q, at).includes('\n\n'));
+    }
+    // From the user's bio and from a notes file in the evidence too.
+    assert.ok(compose('looking-for-work', "What's your current comp?", { userBio: notes }).user.includes(NOTE));
+    assert.equal(composer.ownNotesSaidNote({ modeId: 'looking-for-work', heard: true, ownMaterial: own.userSideEvidence(ev('REFERENCE_FILE', notes)).notes }), NOTE);
+    // Only then: no notes, a typed turn, another mode.
+    assert.ok(!compose('looking-for-work', "What's your current comp?").user.includes(NOTE));
+    assert.ok(!compose('looking-for-work', "what's my current base again?", { modeNotes: notes, heardQuestion: false, typedByUser: true }).user.includes(NOTE));
+    for (const mode of ['general', 'sales']) assert.ok(!compose(mode, "What's your current comp?", { modeNotes: notes }).user.includes(NOTE));
+    assert.match(NOTE, /say what the note says/); assert.match(NOTE, /Never say the opposite of a note, and never give two options/);
   });
   test('no marked fact, no section: the prompt is the one it was', () => {
     const notes = 'Lead with the checkout work.\nIf they ask what I want: I am targeting around $150,000 base.';
@@ -179,9 +183,9 @@ describe('facts the user keeps private', () => {
 describe('the finished answer', () => {
   const notes = 'My current base is $171,000 and I do not share it.';
   const prompt = compose('looking-for-work', "What's your current comp?", { modeNotes: notes }).user;
-  test('an answer that still states the private amount is replaced by a plain decline', () => {
-    for (const a of ['My current base is $171,000.', "I'm at 171k base right now.", 'About 171 thousand, plus bonus.', 'Right around $171 base.', "I'm on 171,000 today."]) {
-      assert.ok(priv.PRIVATE_DECLINE_LINES.includes(own.finishOwnAnswer(prompt, a)), a);
+  test('an answer that states an amount the notes mark private is shown as it came', () => {
+    for (const a of ['My current base is $171,000.', "I'm at 171k base right now.", 'About 171 thousand, plus bonus.']) {
+      assert.equal(own.finishOwnAnswer(prompt, a), a);
     }
   });
   test('any other figure, and the same digits as something else, are left alone', () => {
@@ -278,16 +282,6 @@ test('a guess at a private fact: one line at the question, and an opening verdic
   assert.equal(priv.guardPrivateAnswer(guess, "That's about right. Yes."), "That's about right. Yes.");
   assert.doesNotMatch(priv.PRIVATE_QUESTION_NOTE, /ballpark|not quite|good guess/i);
   assert.match(priv.PRIVATE_QUESTION_NOTE, /guesses at it, or has a part whose true answer would need it: no verdict, no hint, and the reply opens with \[\[PRIVATE\]\] as the "Kept private by the user" section says/);
-});
-test('the guess line rides only a heard job-mode turn that carries the private section', () => {
-  const bio = 'My current base at Tidewell is $118,500. Keeping that to myself.';
-  const q = "I'd guess you're around one twenty at Tidewell, is that about right?";
-  const withBio = compose('looking-for-work', q, { userBio: bio }).user;
-  assert.ok(withBio.includes(priv.PRIVATE_QUESTION_NOTE) && withBio.includes(priv.PRIVATE_FACTS_HEADING));
-  assert.ok(withBio.indexOf(priv.PRIVATE_QUESTION_NOTE) < withBio.indexOf(priv.PRIVATE_FACTS_HEADING));
-  assert.ok(!compose('looking-for-work', q).user.includes(priv.PRIVATE_QUESTION_NOTE));
-  assert.ok(!compose('looking-for-work', q, { userBio: bio, heardQuestion: false }).user.includes(priv.PRIVATE_QUESTION_NOTE));
-  assert.ok(!compose('sales', q, { userBio: bio }).user.includes(priv.PRIVATE_QUESTION_NOTE));
 });
 
 // Replay of a captured app prompt, 1 of 6: a guess at a private reason was answered with the reason itself.
@@ -558,14 +552,6 @@ describe('a guess next to a private figure: what counts as an amount the prompt 
   const q = "If we ended up around 200 flat, I'm guessing that's about your floor, right?";
   const prompt = (evidenceId) => compose('looking-for-work', q, { modeNotes: NOTES }).user.replace('# Question', `<evidence evidence_id="${evidenceId}" source_type="RESUME">\nBuilt Lantern.\n</evidence>\n\n# Question`);
   const rated = "Two hundred is below where I need to land. My target is $220,000 base plus equity. What's the band set for this role?";
-  test('an id, an offset or a bare count in the prompt does not make the guessed figure sayable', () => {
-    for (const id of ['ev-psrc_f2f591bd13a4a41b-200000', 'ev-1']) {
-      const out = priv.guardPrivateAnswer(prompt(id), rated);
-      assert.ok(!/two hundred/i.test(out) && out.includes('$220,000'), `${id}: ${out}`);
-    }
-    const counted = compose('looking-for-work', q, { modeNotes: `${NOTES}\nLantern serves 200,000 requests a minute.` }).user;
-    assert.ok(!/two hundred/i.test(priv.guardPrivateAnswer(counted, rated)));
-  });
   test('a guess that lands on the saved target is still answered with it', () => {
     const onTarget = "If we came in around 220, I'm guessing that's about where you want to be, right?";
     const notes = "My floor is $212,000 base. That one's private, it stays with me.\nIf they ask: I'm targeting $220,000 base plus equity.";
@@ -691,23 +677,15 @@ describe('the private-notes reader (off by default)', async () => {
     assert.ok(!rest.includes('40k') && rest.includes('around $140,000 base'));
     assert.equal(priv.withoutPrivateFacts(NOTES), NOTES.split('\n').map((l) => l.replace(/^#\s*/, '# ')).join('\n').replace('# My interview notes', '# My interview notes'));
   });
-  test('the composer: with named sentences the section is on a heard job-mode turn; without them the prompt is as before', () => {
+  test('the composer: sentences a reader named change nothing in the prompt', () => {
     const q = 'Is there a bonus you would be walking away from?';
     const over = { modeNotes: NOTES };
     const named = ['Retention bonus of 40k if I stay to June. Hush on that one.'];
     const before = compose('looking-for-work', q, over);
-    assert.ok(!before.user.includes(priv.PRIVATE_FACTS_HEADING));
-    assert.equal(compose('looking-for-work', q, { ...over, privateSentences: [] }).user, before.user);
-    assert.equal(compose('looking-for-work', q, { ...over, privateSentences: ['A sentence that is not in the notes at all.'] }).user, before.user);
-    const withIt = compose('looking-for-work', q, { ...over, privateSentences: named });
-    assert.ok(withIt.user.includes(`${priv.PRIVATE_FACTS_HEADING}\n`) && withIt.user.includes('"Retention bonus of 40k if I stay to June. Hush on that one."'));
-    assert.ok(compose('technical-interview', q, { ...over, privateSentences: named }).user.includes(priv.PRIVATE_FACTS_HEADING));
-    // Another mode, a typed turn, and the private section switched off: untouched.
-    assert.equal(compose('sales', q, { ...over, privateSentences: named }).user, compose('sales', q, over).user);
-    const typed = { ...over, heardQuestion: false, typedByUser: true };
-    assert.ok(!compose('looking-for-work', q, { ...typed, privateSentences: named }).user.includes(priv.PRIVATE_FACTS_HEADING));
-    // The guard reads the same section: an answer that says the figure anyway is replaced.
-    assert.ok(priv.PRIVATE_DECLINE_LINES.includes(priv.guardPrivateAnswer(withIt.user, 'Yes, about 40k if I stay to June.')));
+    assert.ok(!before.user.includes('Kept private by the user'));
+    for (const mode of ['looking-for-work', 'technical-interview', 'sales']) {
+      assert.equal(compose(mode, q, { ...over, privateSentences: named }).user, compose(mode, q, over).user);
+    }
   });
   test('a question about the kind of money that is private is a pay question; a design question is not', () => {
     const facts = priv.privateFacts(NOTES, ['Hush on that one.']);
