@@ -17809,6 +17809,11 @@ export function initializeIpcHandlers(appState: AppState): void {
     ) => {
       // The press, for the answer's latency trace (PiTraceInit.startedAt).
       const pressedAt = tracerNow();
+      // When the press was made, on the clock the session stamps answers with.
+      // The cropped-screenshot retry below is the same press: the refusal it
+      // retries must not read as "this question was already answered"
+      // (screenPressQuestion.ts).
+      const pressMadeAt = Date.now();
       // Counted into the running meeting by what it gave (src/lib/funnel/answerPress.mjs):
       // "no answer and no failure" was the funnel's blind spot.
       const answersBefore = appState.getIntelligenceManager?.()?.getAnswerCount?.();
@@ -17830,6 +17835,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         // The describe call was skipped because the answer reads the image (screenPrepass.ts).
         let screenFromImage = false;
 
+        // What the user attached to this press, before main adds a captured
+        // page's formula screenshot below (screenPressQuestion.ts).
+        const attachedByUser = Array.isArray(imagePaths) && imagePaths.length > 0;
         // A ⌘/Ctrl+Y capture's screenshot for formulas its page text could not
         // carry, when it was still being taken as this answer started (#645).
         if (imagePaths === undefined || Array.isArray(imagePaths)) {
@@ -18027,6 +18035,8 @@ export function initializeIpcHandlers(appState: AppState): void {
             forceFresh: true,
             screenContext,
             pressedAt,
+            answeredBefore: pressMadeAt,
+            attachedByUser,
             ...(screenFromImage ? { screenFromImage: true } : {}),
             promptInstruction:
               typeof options?.promptInstruction === 'string'
@@ -18073,6 +18083,8 @@ export function initializeIpcHandlers(appState: AppState): void {
                   {
                     skipCooldown: true,
                     forceFresh: true,
+                    answeredBefore: pressMadeAt,
+                    attachedByUser,
                     promptInstruction:
                       typeof options?.promptInstruction === 'string'
                         ? options.promptInstruction

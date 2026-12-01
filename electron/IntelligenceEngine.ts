@@ -10,6 +10,7 @@ import { repairCapReached, endsInsideFence, looksCutOff } from './llm/repairCap'
 import { CODE_HINT_STREAM_FAILED } from './llm/CodeHintLLM';
 import { BRAINSTORM_STREAM_FAILED } from './llm/BrainstormLLM';
 import { wasSpokenOverOtherParty, speechWindowWithoutUserLine, segmentsWithoutUserLine } from './llm/overlappingTurns';
+import { isTypedLineOnScreenPress, spokenQuestionWasAnswered } from './llm/screenPressQuestion';
 import { finalCompletesPressedQuestion, type PressTranscriptSnapshot } from './llm/pressQuestionCompletion';
 import { EventEmitter } from 'events';
 import { LLMHelper } from './LLMHelper';
@@ -2352,7 +2353,7 @@ export class IntelligenceEngine extends EventEmitter {
         })();
     }
 
-    async runWhatShouldISay(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number; finishedQuestionOfPress?: boolean }): Promise<string | null> {
+    async runWhatShouldISay(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean; finishedQuestionOfPress?: boolean }): Promise<string | null> {
         // The question the turn actually answered, read out of the inner run.
         // A Cmd+1 press passes none (it is resolved from the transcript), and
         // recording `question` filed the turn under whatever question last
@@ -2455,7 +2456,7 @@ export class IntelligenceEngine extends EventEmitter {
         return answer;
     }
 
-    private async runWhatShouldISayInner(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number; turnOut?: { question?: string; writeDecision?: SessionWriteDecision }; pressWatch?: PressCompletionWatch | null }): Promise<string | null> {
+    private async runWhatShouldISayInner(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean; turnOut?: { question?: string; writeDecision?: SessionWriteDecision }; pressWatch?: PressCompletionWatch | null }): Promise<string | null> {
         const now = Date.now();
         // Intelligence OS observe-only trace (Phase 1). Zero-cost NO-OP unless
         // intelligence_trace_enabled is on. Committed at the primary final-answer emit
@@ -2881,6 +2882,8 @@ export class IntelligenceEngine extends EventEmitter {
                 role: item.role,
                 text: item.text,
                 timestamp: item.timestamp,
+                // Typed into chat, not said: see screenPressQuestion.ts.
+                ...(item.typed ? { typed: true } : {}),
                 // F9: provenance flows to the extractor's confidence scoring.
                 ...(item.punctuationSource ? { punctuationSource: item.punctuationSource } : {}),
             }));
@@ -2893,8 +2896,14 @@ export class IntelligenceEngine extends EventEmitter {
                 180
             );
 
-            const lastInterviewerTurn = this.session.getLastInterviewerTurn();
+            let lastInterviewerTurn = this.session.getLastInterviewerTurn();
             const extractedQuestion = extractLatestQuestion(transcriptTurns);
+            // A line typed into chat already has its reply there. On a press
+            // that shows the screen it is not this press's question
+            // (2026-12-02: "what is an api" answered again over a screenshot).
+            // The two fallbacks below skip it: isTypedLineOnScreenPress.
+            const _wtaHasVisualContext = (imagePaths?.length ?? 0) > 0
+                || Boolean(options?.screenContext) || Boolean(options?.domContext);
             // Set when the user's OWN spoken line is chosen as the question below.
             let questionSpokenByUser = false;
             // A user line spoken over the other party's question (issue #775): left out of this answer's prompt.
@@ -2908,7 +2917,7 @@ export class IntelligenceEngine extends EventEmitter {
             // pressed the key: the most recent utterance from anyone is the
             // thing to answer. Speculative runs keep the strict extractor.
             if (!isSpeculative && !question?.trim() && !extractedQuestion.latestQuestion && !lastInterviewerTurn) {
-                const lastAnyTurn = [...transcriptTurns].reverse().find((t) => t.role !== 'assistant' && String(t.text || '').trim().length >= 3);
+                const lastAnyTurn = [...transcriptTurns].reverse().find((t) => t.role !== 'assistant' && !isTypedLineOnScreenPress(t, _wtaHasVisualContext) && String(t.text || '').trim().length >= 3);
                 if (lastAnyTurn) {
                     extractedQuestion.latestQuestion = String(lastAnyTurn.text).trim();
                     extractedQuestion.confidence = Math.max(extractedQuestion.confidence ?? 0, 0.6);
@@ -2928,7 +2937,7 @@ export class IntelligenceEngine extends EventEmitter {
             // thrown back at the other party ("what do you mean by that?") and
             // a plain statement keep the extractor's choice.
             if (!isSpeculative && !question?.trim()) {
-                const lastIdx = (role: 'user' | 'interviewer') => { for (let i = transcriptTurns.length - 1; i >= 0; i--) if (transcriptTurns[i].role === role && String(transcriptTurns[i].text || '').trim()) return i; return -1; };
+                const lastIdx = (role: 'user' | 'interviewer') => { for (let i = transcriptTurns.length - 1; i >= 0; i--) if (transcriptTurns[i].role === role && !isTypedLineOnScreenPress(transcriptTurns[i], _wtaHasVisualContext) && String(transcriptTurns[i].text || '').trim()) return i; return -1; };
                 const ui = lastIdx('user'), ii = lastIdx('interviewer');
                 const userText = ui >= 0 ? String(transcriptTurns[ui].text).trim() : '';
                 const userAskedLast = ui > ii && userText.length >= 12
@@ -2961,6 +2970,22 @@ export class IntelligenceEngine extends EventEmitter {
                     questionSpokenByUser = true;
                     console.log('[IntelligenceEngine] the user asked after the other party — answering the user\'s own question', { chars: userText.length });
                 }
+            }
+            // A SPOKEN QUESTION THAT ALREADY HAS ITS ANSWER GIVES WAY TO A NEW
+            // SCREENSHOT (owner, 2026-12-02): "what is an api" was asked aloud
+            // and answered, and a press on a screenshot of an email answered it
+            // again, the screenshot riding along as evidence. The press then has
+            // no question of its own and takes the path of any screenshot press;
+            // the line stays in the transcript the model reads. Only an image
+            // the user attached, and only an answer from before this press: see
+            // screenPressQuestion.ts.
+            if ((options?.attachedByUser ?? hasImages) && !isSpeculative && !question?.trim()
+                && spokenQuestionWasAnswered(transcriptTurns, { question: extractedQuestion.latestQuestion || lastInterviewerTurn || '', before: options?.answeredBefore ?? now })) {
+                Object.assign(extractedQuestion, { latestQuestion: '', detectedSpeaker: 'unknown', questionType: 'general', isFollowUp: false, followUpTarget: '', confidence: 0 });
+                lastInterviewerTurn = null;
+                questionSpokenByUser = false;
+                trace.mark('repair_used', { reason: 'answered_question_gave_way_to_screenshot' });
+                console.log('[IntelligenceEngine] the spoken question already has its answer; this press is about its screenshot');
             }
             // WTA mint point (Phase 6 Slice 1, "what changes" item 1): one
             // TurnId for this What-to-Answer invocation, threaded into every
@@ -3004,8 +3029,6 @@ export class IntelligenceEngine extends EventEmitter {
             // last interviewer turn; when ALL of it is empty, answer instantly
             // and deterministically (mirrors the runBrainstorm guard).
             // Speculative runs return silently, per the speculative contract.
-            const _wtaHasVisualContext = (imagePaths?.length ?? 0) > 0
-                || Boolean(options?.screenContext) || Boolean(options?.domContext);
             if (!question?.trim() && !extractedQuestion.latestQuestion && !lastInterviewerTurn
                 && !preparedTranscript.trim() && !_wtaHasVisualContext) {
                 if (isSpeculative) return null;
