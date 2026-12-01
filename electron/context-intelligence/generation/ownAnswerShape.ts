@@ -35,7 +35,7 @@
  * no platform branches, the same on macOS and Windows. Off: NATIVELY_OWN_ANSWER_SHAPE=0.
  */
 
-import { AnswerPartReader, PrivateStreamGate, OWN_NOTES_SOURCE_TYPES } from './privateFacts';
+import { AnswerPartReader, OWN_NOTES_SOURCE_TYPES } from './privateFacts';
 
 interface OwnAnswerTopic {
   id: string;
@@ -238,14 +238,12 @@ export interface OwnAnswerShapeInput {
    * a question form read in code, and like one it yields to what the user's own material already says.
    */
   precheckedTopic?: string | null;
-  /** Sentences the notes reader named as withheld (ComposeInput.privateSentences): not saved answers either. */
-  privateSentences?: readonly string[];
   /** Injectable for tests; defaults to the process environment. */
   env?: Record<string, string | undefined>;
 }
 
 /** Labels of the topics the user's own material already speaks to. */
-export function settledOwnTopics(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords' | 'conversation' | 'privateSentences'>): string[] {
+export function settledOwnTopics(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords' | 'conversation'>): string[] {
   const side = userSideEvidence(input.evidenceBlock);
   const { resume, notes } = side;
   const conversation = String(input.conversation ?? '');
@@ -525,33 +523,24 @@ export class OptionStreamGate {
 }
 
 /**
- * The code-side guards for a what-to-answer answer, in the stream: a private amount or detail is never shown
- * (PrivateStreamGate), and the two options lose a note-to-self sentence and an invented count of other employers
- * (OptionStreamGate). What the gate lets through is final: the engine shows it as it arrives and the finished answer
- * is the same text, so nothing on screen changes after it was shown. On a turn that carries neither section every
- * chunk passes straight through.
+ * The code-side guards for a what-to-answer answer, in the stream: the two options lose a note-to-self sentence and
+ * an invented count of other employers (OptionStreamGate). What the gate lets through is final: the engine shows it
+ * as it arrives and the finished answer is the same text, so nothing on screen changes after it was shown. On a turn
+ * without the two-option section every chunk passes straight through.
  */
 export class OwnAnswerStreamGate {
-  private readonly priv: PrivateStreamGate;
   private readonly options: OptionStreamGate;
 
   constructor(composedUserPrompt: string | undefined) {
-    this.priv = new PrivateStreamGate(composedUserPrompt);
     this.options = new OptionStreamGate(composedUserPrompt);
   }
 
-  /** False when the turn needs neither guard. */
-  get active(): boolean { return this.priv.active || this.options.active; }
+  /** False when the turn does not carry the two-option section. */
+  get active(): boolean { return this.options.active; }
 
-  push(chunk: string): string {
-    const checked = this.priv.push(chunk);
-    return checked ? this.options.push(checked) : '';
-  }
+  push(chunk: string): string { return this.options.push(chunk); }
 
-  flush(): string {
-    const checked = this.priv.flush();
-    return (checked ? this.options.push(checked) : '') + this.options.flush();
-  }
+  flush(): string { return this.options.flush(); }
 }
 
 /** The same guards for a finished answer: the stream gate fed the whole text at once. Any other answer comes back unchanged. */

@@ -1131,8 +1131,6 @@ export class IntelligenceEngine extends EventEmitter {
         super();
         this.llmHelper = llmHelper;
         this.session = session;
-        // The private-notes reader (off unless NATIVELY_PRIVATE_FACTS_READER=1) asks through this helper, in the background.
-        try { (require('./context-intelligence/generation/privateFactsReader') as typeof import('./context-intelligence/generation/privateFactsReader')).bindPrivateFactsReader(llmHelper); } catch { /* the phrase list alone */ }
         // The design on the table, for callers that hold no session (AnswerPlanner
         // is pure and called from many places). One reader, registered here, so
         // every planner call routes a design follow-up the same way.
@@ -5210,7 +5208,7 @@ export class IntelligenceEngine extends EventEmitter {
             // What the gate has let through of a speculative run, shown or not.
             let speculativeGatedAnswer = '';
 
-            // What the user's notes keep private, and the two-option clean-ups, are decided BEFORE the
+            // The two-option clean-ups are decided BEFORE the
             // text is shown (ownAnswerShape.ts OwnAnswerStreamGate). What the gate lets through is
             // final, and the finished answer below is the same gate fed the whole text, so nothing on
             // screen changes after it was shown (the user reads it aloud as it appears). Null on a
@@ -5223,31 +5221,10 @@ export class IntelligenceEngine extends EventEmitter {
                     } catch { return null; }
                 })()
                 : null;
-            // On a turn whose notes keep something private the model opens every reply with a mark. The one that
-            // says "about anything else" (privateFacts.ts PRIVATE_OPEN_TAG) is taken off the provider's tokens
-            // before anything reads them: the answer text, the opener checks and the paint never hold it.
-            // A coding turn has no own-answer gate, and its prompt carries the same section: there both marks
-            // are taken off, so neither is painted or saved.
-            const privateMarks = (() => {
-                try {
-                    const marks = require('./context-intelligence/generation/privateFacts') as typeof import('./context-intelligence/generation/privateFacts');
-                    return String(wtaV3Prompt?.user ?? '').includes(`${marks.PRIVATE_FACTS_HEADING}\n`) ? marks : null;
-                } catch { return null; }
-            })();
-            const openMark = privateMarks
-                ? (() => {
-                    const filters = [new privateMarks.OpenMarkFilter(), ...(ownGate ? [] : [new privateMarks.OpenMarkFilter(privateMarks.PRIVATE_REPLY_TAG)])];
-                    return {
-                        push: (text: string): string => filters.reduce((t, f) => (t ? f.push(t) : t), text),
-                        // What an earlier filter held goes through the later one before that one is flushed.
-                        flush: (): string => filters.reduce((t, f) => (t ? f.push(t) : '') + f.flush(), ''),
-                    };
-                })()
-                : null;
             // The same guards on a whole text, for an answer that is shown in one piece: one too short
             // to have streamed, one the gates held to its end, a finished prefetch.
             const ownFinished = (text: string): string => {
-                if (!ownGate) return privateMarks ? privateMarks.withoutPrivateMarks(text) : text;
+                if (!ownGate) return text;
                 try {
                     return (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape')).finishOwnAnswer(wtaV3Prompt?.user, text);
                 } catch { return text; }
@@ -5574,10 +5551,6 @@ export class IntelligenceEngine extends EventEmitter {
                     // endpoint. Manual chat already measured it here; the two
                     // surfaces feed one map and must mean the same thing.
                     if (!isSpeculative) noteFirstToken();
-                    if (openMark) {
-                        token = openMark.push(token);
-                        if (!token) return;
-                    }
                     fullAnswer += token;
                     if (isSpeculative) {
                         if (experienceGate) {
@@ -5625,21 +5598,6 @@ export class IntelligenceEngine extends EventEmitter {
             if (streamAborted) {
                 console.log('[IntelligenceEngine] _what_to_say stream aborted by new generation');
             }
-            // Characters the open-mark filter held as a possible start of the mark ("[" at the very end) are text.
-            if (openMark) {
-                try {
-                    let heldText = openMark.flush();
-                    if (heldText) {
-                        fullAnswer += heldText;
-                        // A speculative run's text goes through the experience gate here, as its tokens did in onToken.
-                        if (isSpeculative && experienceGate) {
-                            heldText = experienceGate.push(heldText);
-                            speculativeGatedAnswer += heldText;
-                        }
-                        if (heldText && !streamAborted && !codingGate && (!isSpeculative || speculativeStreamingLive)) paintBuffered(heldText);
-                    }
-                } catch { /* nothing was held */ }
-            }
             // The stream has ended: the experience gate now knows which sentence was the last and lets the rest
             // of the cleaned answer through. Here and not at the final emit, which waits for every guard below.
             if (experienceGate && !streamAborted) {
@@ -5663,20 +5621,6 @@ export class IntelligenceEngine extends EventEmitter {
                 try {
                     const ownTail = ownGate.flush();
                     if (ownTail) paintBuffered(ownTail, 'all');
-                } catch { /* the finished answer is checked again as a whole below */ }
-            }
-            // A reply the model marked as touching a private fact (privateFacts.ts PRIVATE_REPLY_TAG) is, from here
-            // on, the text the gate showed: every check below reads the answer the user sees, never the mark or
-            // the sentences that were held back.
-            if (ownGate) {
-                try {
-                    const marks = require('./context-intelligence/generation/privateFacts') as typeof import('./context-intelligence/generation/privateFacts');
-                    if (fullAnswer.includes(marks.PRIVATE_REPLY_TAG)) {
-                        const modelChars = fullAnswer.length;
-                        fullAnswer = ownFinished(fullAnswer);
-                        // Lengths only: the text is the user's private subject.
-                        console.log('[IntelligenceEngine] marked private reply held to the user\'s note lines', { modelChars, shownChars: fullAnswer.length });
-                    }
                 } catch { /* the finished answer is checked again as a whole below */ }
             }
 
@@ -5798,8 +5742,6 @@ export class IntelligenceEngine extends EventEmitter {
                     streamedAnswerReplaced = true;
                     if (regenUsable) {
                         trace.mark('answer_regeneration_succeeded', { chars: regenerated.trim().length, answerType: answerPlan.answerType });
-                        // The retry answers the same prompt, so it opens with the same mark: off before it is the answer.
-                        if (privateMarks) { const unmarked = new privateMarks.OpenMarkFilter(); regenerated = unmarked.push(regenerated) + unmarked.flush(); }
                         fullAnswer = regenerated;
                         // Shown in one piece: checked as a whole first, as the final below is.
                         emitChunk(ownFinished(regenerated));
@@ -7814,7 +7756,7 @@ export class IntelligenceEngine extends EventEmitter {
                         const speakable = keepsOptionShape ? cleaned : compressToSpeakable(cleaned);
                         if (speakable.trim().length >= 40) cleaned = speakable;
                     }
-                    // A fact the user's notes keep private is never on screen, and an option never carries a
+                    // An option never carries a
                     // note-to-self (ownAnswerShape.ts finishOwnAnswer). The stream gate above already showed
                     // exactly this text, so this changes nothing on screen: it is the same check on the whole.
                     cleaned = (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape'))

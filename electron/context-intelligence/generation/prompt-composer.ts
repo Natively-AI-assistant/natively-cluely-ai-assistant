@@ -47,12 +47,6 @@ export interface ComposeInput {
   typedByUser?: boolean;
   /** The topic a pre-check of the heard question returned (ownAnswerPrecheck.ts, off by default); null or absent = undecided. */
   ownPrecheckedTopic?: string | null;
-  /**
-   * Sentences of the user's own notes that a model read as not for the other side (privateFactsReader.ts; none unless
-   * NATIVELY_PRIVATE_FACTS_READER=1). They add to what the phrase list finds, and count only where this turn's own
-   * material has them word for word.
-   */
-  privateSentences?: readonly string[];
   /** The answer is READ, not said: the launcher's chat (2026-09-29). Drops the
    *  spoken-delivery rules that contradict the chat layout. Every live surface
    *  (what-to-answer, the overlay's typed box) leaves it unset. */
@@ -1954,7 +1948,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
   const ownShapeInput = {
     question: d.resolvedQuestion, modeId: policy.id, heard: Boolean(input.heardQuestion), evidenceBlock: packed.evidenceBlock,
     ownWords: [input.userBio, input.modeNotes, input.standingSkills].filter(Boolean).join('\n'), conversation: input.conversationSummary,
-    precheckedTopic: input.ownPrecheckedTopic, privateSentences: input.privateSentences,
+    precheckedTopic: input.ownPrecheckedTopic,
   };
   const ownSection = ownAnswerShapeSection(ownShapeInput);
   const ownDecided = ownAnswerDecidedForTurn(ownShapeInput);
@@ -1968,7 +1962,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
   // A marker written for the other side must not be turned on the user: a typed question about their own notes is answered to them.
   const privateTyped = input.heardQuestion ? '' : privateTypedNote({
     modeId: policy.id, typedByUser: input.typedByUser === true, question: d.resolvedQuestion, alreadyTold: commitmentNotice === TYPED_COMMITMENT_NOTICE,
-    ownMaterial: `${userSideEvidence(packed.evidenceBlock).notes}\n${ownShapeInput.ownWords}`, readSentences: input.privateSentences,
+    ownMaterial: `${userSideEvidence(packed.evidenceBlock).notes}\n${ownShapeInput.ownWords}`,
   });
 
   const sections: string[] = [];

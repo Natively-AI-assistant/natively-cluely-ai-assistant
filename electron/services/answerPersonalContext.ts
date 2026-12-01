@@ -21,8 +21,6 @@ export interface AnswerPersonalContext {
   standingSkills?: string;
   /** Rule-headed sections of the mode's reference files (autopilot 2026-11-27). */
   answeringRules?: string;
-  /** Sentences of the user's notes a model read as withheld (privateFactsReader; off unless switched on). */
-  privateSentences?: string[];
 }
 
 export interface AnswerPersonalContextOptions {
@@ -141,28 +139,6 @@ export function personalContextForAnswers(opts: AnswerPersonalContextOptions = {
     const block = SkillsManager.getInstance().getAlwaysOnPromptBlock(opts.explicitSkillId ?? undefined);
     if (block) out.standingSkills = block;
   } catch { /* skills unavailable */ }
-  try {
-    const named = privateSentencesForMode(opts.modeId ?? undefined, out.userBio);
-    if (named.length) out.privateSentences = named;
-  } catch { /* the phrase list alone, as with the reader off */ }
   return out;
-}
-
-/**
- * What the private-notes reader knows about this mode's notes now, starting a background read when it knows nothing.
- * [] at once when the reader is off (the default), for a mode that is not a job mode, and while the read is out:
- * it never waits. Also called when a meeting starts, so the notes are read before the first question, not on it.
- */
-export function privateSentencesForMode(modeId?: string, userBio = ''): string[] {
-  try {
-    const reader = require('../context-intelligence/generation/privateFactsReader') as typeof import('../context-intelligence/generation/privateFactsReader');
-    if (!reader.privateReaderEnabled()) return [];
-    const { ModesManager } = require('./ModesManager') as typeof import('./ModesManager');
-    const texts = ModesManager.getInstance().getJobModeOwnNotesTexts(modeId, reader.PRIVATE_READER_MAX_CHARS);
-    if (!texts.length) return [];
-    return reader.privateSentencesFor(userBio.trim() ? [userBio, ...texts] : texts);
-  } catch {
-    return [];
-  }
 }
 

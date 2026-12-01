@@ -1688,24 +1688,6 @@ export class ModesManager {
         return parts.join('\n\n');
     }
 
-    /**
-     * What the user wrote for a job mode, whole, for the private-notes reader (privateFactsReader.ts, off unless
-     * NATIVELY_PRIVATE_FACTS_READER=1): the Real-time prompt and each reference file small enough to read. [] for
-     * every other mode. Not prompt content: it only decides which of the user's own sentences are marked private.
-     */
-    public getJobModeOwnNotesTexts(pinnedModeId?: string, maxChars = 12_000): string[] {
-        const mode = this.resolveMode(pinnedModeId);
-        if (!mode || (mode.templateType !== 'looking-for-work' && mode.templateType !== 'technical-interview')) return [];
-        const out: string[] = [];
-        const raw = (mode.customContext || '').trim();
-        if (raw && raw.length <= maxChars) out.push(raw);
-        for (const file of this.getReferenceFiles(mode.id)) {
-            const content = (file.content || '').trim();
-            if (content && content.length <= maxChars) out.push(content);
-        }
-        return out;
-    }
-
     public getActiveModeUserNotes(answerType?: AnswerType, pinnedModeId?: string): string {
         const mode = this.resolveMode(pinnedModeId);
         if (!mode) return '';
