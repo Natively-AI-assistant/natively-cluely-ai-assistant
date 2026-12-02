@@ -60,6 +60,9 @@ export default defineConfig({
             ignored: [
                 '**/.claude/worktrees/**',
                 '**/.code-review-graph/**',
+                // dev:agent's userData (DB, logs, caches) lives here and is
+                // written all meeting long; watching it starves the dev server.
+                '**/.agent/**',
                 '**/dist-electron/**',
                 '**/release/**',
                 // Browser extension has its own esbuild pipeline
