@@ -17,6 +17,7 @@ import {
   Keyboard,
   Lightbulb,
   List,
+  Lock,
   MessageSquare,
   Mic,
   MicOff,
@@ -490,6 +491,7 @@ import {
 } from './overlay/audioWarningSlots.mjs';
 import { audioBannerId, pickOverlayBanners } from './overlay/overlayBannerSlots.mjs';
 import { MarkdownImage } from './MarkdownImage';
+import { proStandDownCopy } from './overlay/proStandDownCopy.mjs';
 import { forgetSettledSttOutages, sttReconnectingKey, sttStoppedKey } from './overlay/sttBannerKeys.mjs';
 
 // ── Streaming-height headroom buffer (native OS window resize during token
@@ -1541,6 +1543,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // sharing (premium/electron/autoAnswer/autoAnswerAccess.ts). Main sends
   // this once at meeting start; the close holds for the meeting.
   const [autoAnswerAccessNotice, setAutoAnswerAccessNotice] = useState(false);
+  // Without Pro a Pro mode was switched off, or the trial's end deleted the
+  // résumé (main: services/proStandDownNotice.ts). Sent when it happens and at
+  // every meeting start until closed; main forgets it once Pro is back.
+  const [proStandDown, setProStandDown] = useState<{ modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean } | null>(null);
   // #630: the screen was mirrored, so Natively stayed hidden; told once it
   // ends, when only the user can see it (presentationMirrorGuard.ts).
   const [mirrorNotice, setMirrorNotice] = useState<'shown-after-mirror' | 'shown-while-mirrored' | null>(null);
@@ -5687,11 +5693,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     const offReset = window.electronAPI?.onSessionReset?.(() => { setPackEndedReason(null); setAutoAnswerAccessNotice(false); });
     // Hours added mid-meeting (a top-up adds them to the same key) bring Pro
     // back; the notice goes with it rather than staying until the next meeting.
-    const offLicence = window.electronAPI?.onLicenseStatusChanged?.(({ isPremium }) => { if (isPremium) { setPackEndedReason(null); setAutoAnswerAccessNotice(false); } });
+    const offLicence = window.electronAPI?.onLicenseStatusChanged?.(({ isPremium }) => { if (isPremium) { setPackEndedReason(null); setAutoAnswerAccessNotice(false); setProStandDown(null); } });
     // The clock saw the hours come back (also when a lifetime licence kept Pro
     // on, so no licence change arrives).
     const offRenewed = window.electronAPI?.onPackRenewed?.(() => setPackEndedReason(null));
-    return () => { offEnded?.(); offAutoAnswerAccess?.(); offReset?.(); offLicence?.(); offRenewed?.(); };
+    const offStandDown = window.electronAPI?.onProStandDownNotice?.((notice) => setProStandDown(notice));
+    return () => { offEnded?.(); offAutoAnswerAccess?.(); offReset?.(); offLicence?.(); offRenewed?.(); offStandDown?.(); };
   }, []);
 
   useEffect(() => {
@@ -11803,6 +11810,7 @@ Provide only the answer, nothing else.`;
   // The audio banner that stands in for "Transcription Stopped" takes its rank,
   // so the cap never holds both back.
   const audioBannerSlotId = audioBannerId(audioWarningSeverity(systemAudioWarning), audioFailureBannerActive && sttFailed);
+  const proStandDownBanner = proStandDownCopy(proStandDown, t);
   const bannerSlots = pickOverlayBanners({
     [audioBannerSlotId]: !!systemAudioWarning,
     'stt-error': sttStatusBannerOpen && sttStatusBanner?.tone === 'error',
@@ -11812,6 +11820,7 @@ Provide only the answer, nothing else.`;
     guide: overlayGuide.wants,
     trial: !!trial.banner,
     'auto-answer-access': autoAnswerAccessNotice,
+    'pro-stand-down': proStandDownBanner !== null,
     'mirror-notice': mirrorNotice !== null,
     'auto-stop': autoStop.stopsAt !== null,
     'last-time': !!lastTime.recap,
@@ -12386,6 +12395,28 @@ Provide only the answer, nothing else.`;
                   actions={
                     <OverlayBannerButton variant="primary" onClick={() => { setAutoAnswerAccessNotice(false); window.electronAPI?.openSettingsTab?.('general'); }}>
                       {t('Choose')}
+                    </OverlayBannerButton>
+                  }
+                />
+              )}
+              </ChromeFold>
+
+              {/* Without Pro a Pro mode was switched off, or the trial's end
+                  deleted the résumé (overlay/proStandDownCopy.mjs). Closing or
+                  acting on it tells main, which stops sending it. */}
+              <ChromeFold show={proStandDownBanner !== null && bannerSlots.has('pro-stand-down')} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} innerClassName="pt-3 pb-1" testId="fold-pro-stand-down">
+              {proStandDownBanner && (
+                <OverlayBanner
+                  className="mx-4"
+                  tone="warning"
+                  icon={<Lock strokeWidth={2.2} />}
+                  title={proStandDownBanner.title}
+                  message={proStandDownBanner.message}
+                  onDismiss={() => { setProStandDown(null); window.electronAPI?.proStandDownNoticeSeen?.()?.catch?.(() => {}); }}
+                  dismissLabel={t('Dismiss')}
+                  actions={
+                    <OverlayBannerButton variant="primary" onClick={() => { setProStandDown(null); window.electronAPI?.proStandDownNoticeSeen?.()?.catch?.(() => {}); window.electronAPI?.openSettingsTab?.(proStandDownBanner.tab); }}>
+                      {proStandDownBanner.action}
                     </OverlayBannerButton>
                   }
                 />

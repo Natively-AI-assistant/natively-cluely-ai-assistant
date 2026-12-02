@@ -1357,6 +1357,10 @@ export interface ElectronAPI {
   getAutoAnswerAccess: () => Promise<{ available?: boolean; allowed: boolean; basis: 'pro' | 'sharing' | 'none'; uploads: boolean; consent: { version: number; grantedAt: string } | null; enabled: boolean }>;
   setAutoAnswerTrainingConsent: (granted: boolean) => Promise<{ success: boolean; error?: string }>;
   onAutoAnswerAccessRequired: (callback: (info: { reason: string }) => void) => () => void;
+  /** A Pro mode switched off, or trial data removed, without Pro (services/proStandDownNotice.ts); null when it is gone. */
+  onProStandDownNotice: (callback: (notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => void) => () => void;
+  /** The overlay's banner for it was closed or acted on. */
+  proStandDownNoticeSeen: () => Promise<{ success: boolean }>;
   // The on-device Auto Answer model: paid download (API keys + Pro) and its before/after card.
   getAutoAnswerModelStatus?: () => Promise<{ install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean }>;
   installAutoAnswerModel?: () => Promise<{ install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean }>;

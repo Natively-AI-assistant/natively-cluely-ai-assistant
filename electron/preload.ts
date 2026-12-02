@@ -1319,6 +1319,10 @@ interface ElectronAPI {
   getAutoAnswerAccess: () => Promise<{ available: boolean; allowed: boolean; basis: 'pro' | 'sharing' | 'none'; uploads: boolean; consent: { version: number; grantedAt: string } | null; enabled: boolean }>;
   setAutoAnswerTrainingConsent: (granted: boolean) => Promise<{ success: boolean; error?: string }>;
   onAutoAnswerAccessRequired: (callback: (info: { reason: string }) => void) => () => void;
+  /** A Pro mode switched off, or trial data removed, without Pro (services/proStandDownNotice.ts); null when it is gone. */
+  onProStandDownNotice: (callback: (notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => void) => () => void;
+  /** The overlay's banner for it was closed or acted on. */
+  proStandDownNoticeSeen: () => Promise<{ success: boolean }>;
   /**
    * #630: 'shown-after-mirror', the screen stopped mirroring and Natively,
    * hidden during it, is back; 'shown-while-mirrored', the user showed it on a
@@ -3670,6 +3674,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('stealth:mirror-notice', subscription);
     return () => { ipcRenderer.removeListener('stealth:mirror-notice', subscription); };
   },
+  onProStandDownNotice: (callback: (notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => void) => {
+    const subscription = (_: unknown, notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => callback(notice);
+    ipcRenderer.on('pro:stand-down-notice', subscription);
+    return () => { ipcRenderer.removeListener('pro:stand-down-notice', subscription); };
+  },
+  proStandDownNoticeSeen: () => ipcRenderer.invoke('pro:stand-down-notice-seen'),
   onAutoAnswerAccessRequired: (callback: (info: { reason: string }) => void) => {
     const subscription = (_: any, info: { reason: string }) => callback(info);
     ipcRenderer.on('auto-answer:access-required', subscription);

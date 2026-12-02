@@ -7,6 +7,9 @@ export interface AppSettings {
      *  back when the AI and speech-to-text are both on Natively API again.
      *  Cleared once used (ipcHandlers restorePackStandDown). */
     packProStandDownModeId?: string | null;
+    /** What going without Pro switched off or the trial's end removed, until
+     *  the overlay banner is closed or Pro is back (services/proStandDownNotice). */
+    proStandDownNotice?: import('./proStandDownNotice').ProStandDownNotice | null;
     /** The Calendar account name whose full-name mentions in saved notes were carried
      *  to the first name (calendarNameMigration); set once per name. */
     calendarFirstNameMigratedFor?: string;

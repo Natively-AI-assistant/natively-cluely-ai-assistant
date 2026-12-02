@@ -26,6 +26,7 @@
 //   ambient-mic        Ambient AI Chat: this meeting is not heard on purpose
 //   trial              the free trial started / is ending / ended / could not start
 //   auto-answer-access Auto Answer is paused: Pro, or free with transcript sharing
+//   pro-stand-down     without Pro, a Pro mode was switched off or trial data deleted
 //   last-time          what last time's notes left open
 //   capture-fallback   the page capture the user just asked for fell back
 //   refusal-retry      the screenshot answer was retried without the border
@@ -50,6 +51,7 @@ export const OVERLAY_BANNER_PRIORITY = Object.freeze([
   'guide',
   'trial',
   'auto-answer-access',
+  'pro-stand-down',
   'last-time',
   'capture-fallback',
   'refusal-retry',

@@ -163,8 +163,10 @@ test('a failing dependency never throws', async () => {
 test('the stand-down saves the mode only for the pack rule, and the watch restores before telling windows', () => {
   const ipc = readFileSync(path.join(here, '../../ipcHandlers.ts'), 'utf8');
   const down = ipc.slice(ipc.indexOf('const standDownIfNoPro'), ipc.indexOf('const restorePackStandDown'));
-  assert.match(down, /currentPackProBlock\(\) !== null/);
-  assert.match(down, /set\('packProStandDownModeId', stored\?\.id && currentPackProBlock\(\) !== null \? stored\.id : null\)/);
+  // Saved only when the pack rule paused Pro (2026-12-02: the block, 'ai' | 'stt' | 'both', also tells the overlay notice which setting brings the mode back).
+  assert.match(down, /block = stored\?\.id \? currentPackProBlock\(\) : null;/);
+  assert.match(down, /set\('packProStandDownModeId', block !== null \? stored!\.id : null\)/);
+  assert.match(down, /clearActiveModeOnLicenseLoss\(\{ pack: block \}\)/);
   assert.match(ipc, /allowed \? restorePackStandDown\(\) : Promise\.resolve\(\)\)\.finally/);
   assert.match(ipc, /registeredHandlers.get\('modes:set-active'\)/);
 });

@@ -8,6 +8,7 @@ export type OverlayBannerId =
   | 'guide'
   | 'trial'
   | 'auto-answer-access'
+  | 'pro-stand-down'
   | 'auto-stop'
   | 'last-time'
   | 'capture-fallback'

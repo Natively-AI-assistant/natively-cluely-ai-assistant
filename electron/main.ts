@@ -8130,6 +8130,21 @@ export class AppState {
         setTimeout(() => this._broadcastToAllWindows('auto-answer:access-required', { reason: 'meeting_start' }), 1500);
       }
     } catch { /* a prompt, never a blocker */ }
+    // A Pro mode switched off, or the résumé the trial's end removed, while
+    // nothing was on screen to say so (services/proStandDownNotice.ts): the
+    // overlay says it at the start of every meeting until it is closed.
+    // Pro back in the meantime (a pack's included): forgotten instead.
+    try {
+      const { readProStandDownNotice, clearProStandDownNotice } = require('./services/proStandDownNotice') as typeof import('./services/proStandDownNotice');
+      const { isProOrTrialActive } = require('./services/proAccess') as typeof import('./services/proAccess');
+      const sm = SettingsManager.getInstance();
+      const notice = readProStandDownNotice(sm);
+      if (notice && isProOrTrialActive()) {
+        clearProStandDownNotice(sm);
+        // An overlay already holding it takes it down too.
+        this._broadcastToAllWindows('pro:stand-down-notice', null);
+      } else if (notice) setTimeout(() => this._broadcastToAllWindows('pro:stand-down-notice', notice), 1500);
+    } catch { /* a notice, never a blocker */ }
     // Load the Auto Answer decider before the first question, so that decision
     // is not the one waiting on a ~0.5 s model load (no-op when off or absent).
     try { if (this.isAutoAnswerActive()) this.autoAnswerDecider().warmUp(); } catch { /* optional */ }

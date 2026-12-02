@@ -645,8 +645,31 @@ export function initializeIpcHandlers(appState: AppState): void {
       try { standDownIfNoPro('trial ended'); } catch { /* best effort; the read-time checks still hold */ }
       if (decision.wipe && !expiryWipeAttempted.has(trialId)) {
         expiryWipeAttempted.add(trialId);
+        // What there was to remove, read before the wipe. A user on their own
+        // AI keys gets no "Trial ended" card (resolveExpiredTrial), so without
+        // the overlay notice their résumé disappeared without a word. Read from
+        // the table the wipe empties, so a trial that ran out while the app was
+        // closed counts too (the knowledge engine may not be loaded yet at the
+        // startup read); the engine's own state covers a database it cannot open.
+        let had = { resume: false, jd: false };
+        try {
+          const db = DatabaseManager.getInstance().getDb();
+          const rows = db?.prepare?.("SELECT type, COUNT(*) AS n FROM knowledge_documents WHERE type IN ('resume', 'job_description') GROUP BY type").all?.() as Array<{ type: string; n: number }> | undefined;
+          for (const row of rows ?? []) {
+            if (row.type === 'resume' && row.n > 0) had.resume = true;
+            if (row.type === 'job_description' && row.n > 0) had.jd = true;
+          }
+        } catch { /* no such table yet: nothing was uploaded */ }
+        try {
+          const status = appState.getKnowledgeOrchestrator()?.getStatus?.();
+          had = { resume: had.resume || status?.hasResume === true, jd: had.jd || status?.hasActiveJD === true };
+        } catch { /* the table is the record */ }
         const wiped = wipeTrialProfileData();
         if (wiped.success) sm.set('trialExpiryWipedFor', trialId);
+        // Only when the steps that delete them ran clean: never say "removed" about a file still there.
+        if ((had.resume || had.jd) && !wiped.failed.includes('knowledge') && !wiped.failed.includes('sqlite:knowledge_documents')) {
+          noteProStandDown({ removedResume: had.resume, removedJd: had.jd });
+        }
       }
       if (decision.clearToken) {
         cm.clearTrialToken();
@@ -1205,14 +1228,53 @@ export function initializeIpcHandlers(appState: AppState): void {
   }
 
   // Clears premium-only context when the pro license is lost.
-  const clearActiveModeOnLicenseLoss = (): void => {
+  /**
+   * Remember what going without Pro switched off and tell the windows: the
+   * overlay shows it as a banner until it is closed or Pro is back
+   * (services/proStandDownNotice.ts). Never throws.
+   */
+  const noteProStandDown = (patch: import('./services/proStandDownNotice').ProStandDownPatch): void => {
+    try {
+      const { recordProStandDown } = require('./services/proStandDownNotice') as typeof import('./services/proStandDownNotice');
+      const notice = recordProStandDown(SettingsManager.getInstance(), patch);
+      if (!notice) return;
+      BrowserWindow.getAllWindows().forEach((win) => {
+        if (!win.isDestroyed()) win.webContents.send('pro:stand-down-notice', notice);
+      });
+    } catch { /* a notice, never a blocker */ }
+  };
+
+  /** The notice is closed, or Pro is back: forget it and take the banner down. Never throws. */
+  const forgetProStandDown = (): void => {
+    try {
+      const { clearProStandDownNotice, readProStandDownNotice } = require('./services/proStandDownNotice') as typeof import('./services/proStandDownNotice');
+      const sm = SettingsManager.getInstance();
+      if (!readProStandDownNotice(sm)) return;
+      clearProStandDownNotice(sm);
+      BrowserWindow.getAllWindows().forEach((win) => {
+        if (!win.isDestroyed()) win.webContents.send('pro:stand-down-notice', null);
+      });
+    } catch { /* a notice, never a blocker */ }
+  };
+
+  /**
+   * `notice: false` when the user switched Pro off themselves (deactivating
+   * the licence) and so already knows. `pack`: which provider left Natively
+   * API and paused a Pro pack's Pro; the mode comes back with it.
+   */
+  const clearActiveModeOnLicenseLoss = (opts: { notice?: boolean; pack?: import('./services/proStandDownNotice').ProStandDownPackBlock } = {}): void => {
     try {
       // Through ModesManager, not DatabaseManager, so the active-mode snapshot
       // is invalidated with the write. Clearing the row directly left every
       // answer surface still holding the premium mode it had cached — the
       // context this function exists to remove.
-      const { ModesManager } = require('./services/ModesManager');
+      const { ModesManager, modeNeedsPro } = require('./services/ModesManager') as typeof import('./services/ModesManager');
+      // Read before the clear: afterwards there is no trace of which mode it was.
+      const stored = ModesManager.getInstance().getStoredActiveMode();
       ModesManager.getInstance().setActiveMode(null);
+      if (opts.notice !== false && stored && modeNeedsPro(stored)) {
+        noteProStandDown({ modeName: stored.name, pack: opts.pack ?? null });
+      }
       BrowserWindow.getAllWindows().forEach((win) => {
         if (!win.isDestroyed()) win.webContents.send('modes-active-cleared');
       });
@@ -1254,14 +1316,18 @@ export function initializeIpcHandlers(appState: AppState): void {
           // A Pro pack's Pro went off because the AI or speech-to-text moved
           // off Natively API: remember the mode, so switching back puts it
           // back (restorePackStandDown). Used once, the next time Pro is back.
+          let block: import('./services/packs/packProRule').PackProBlock = null;
           try {
             const { currentPackProBlock } = require('./services/proAccess') as typeof import('./services/proAccess');
             const { SettingsManager } = require('./services/SettingsManager');
             // Pro lost any other way (the pack ran out, a plan lapsed): nothing
             // is put back later, so a stale mode cannot return weeks on.
-            SettingsManager.getInstance().set('packProStandDownModeId', stored?.id && currentPackProBlock() !== null ? stored.id : null);
+            block = stored?.id ? currentPackProBlock() : null;
+            SettingsManager.getInstance().set('packProStandDownModeId', block !== null ? stored!.id : null);
           } catch { /* the mode is not put back: the user picks it again */ }
-          clearActiveModeOnLicenseLoss();
+          // The notice says the mode comes back with Natively API, not "get Pro":
+          // a pack owner already paid for it.
+          clearActiveModeOnLicenseLoss({ pack: block });
           changed = true;
         }
       } catch { /* ignore */ }
@@ -1617,6 +1683,8 @@ export function initializeIpcHandlers(appState: AppState): void {
   const proWatch = createProWatch(isProOrTrialActive, (allowed) => {
     console.log(`[IPC] Pro ${allowed ? 'available' : 'gone'}: connector servers and Pro switches follow`);
     if (!allowed) standDownIfNoPro('Pro gone');
+    // Back: "needs Pro" is no longer true, so the notice goes.
+    else forgetProStandDown();
     try {
       void require('./services/outputs/outputsIpc').syncConnectorServersWithPro();
     } catch { /* connectors module absent */ }
@@ -1864,6 +1932,11 @@ export function initializeIpcHandlers(appState: AppState): void {
   } catch (e: any) {
     console.warn('[IPC] licence re-check schedule unavailable:', e?.message || e);
   }
+  // The overlay's "mode is off" banner was closed or acted on (proStandDownNotice.ts).
+  safeHandle('pro:stand-down-notice-seen', async () => {
+    forgetProStandDown();
+    return { success: true };
+  });
   safeHandle('license:deactivate', async () => {
     try {
       const { LicenseManager } = require('../premium/electron/services/LicenseManager');
@@ -1880,8 +1953,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       } catch (e) {
         /* ignore */
       }
-      // Notify all windows so the license UI (ProGate, settings) refreshes immediately
-      clearActiveModeOnLicenseLoss();
+      // Notify all windows so the license UI (ProGate, settings) refreshes immediately.
+      // The user removed the licence themselves: no notice about it.
+      clearActiveModeOnLicenseLoss({ notice: false });
       proWatch.check();
       BrowserWindow.getAllWindows().forEach((win) => {
         if (!win.isDestroyed())
