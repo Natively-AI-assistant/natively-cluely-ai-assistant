@@ -107,7 +107,7 @@ import type { TranscriptTurn } from "./llm/transcriptCleaner"
 import { applyCurlVariables, getByPath, injectImageIntoMessages, flattenStructuredJsonAnswer, blockedInfrastructureHost } from './utils/curlUtils';
 import { getImageOptimizer } from './services/screen/ImageOptimizer';
 import { isPhoneImagePath, visionImageEdge } from './utils/phoneImage';
-import { NATIVELY_API_JPEG, preparedJpeg } from './services/screen/preparedJpeg';
+import { NATIVELY_API_JPEG, isPngOrJpeg, preparedJpeg } from './services/screen/preparedJpeg';
 import curl2Json from "@bany/curl-to-json";
 import { CustomProvider, CurlProvider } from './services/CredentialsManager';
 import { TRIAL_SENTINEL_KEY } from './config/constants';
@@ -7575,6 +7575,11 @@ let isMultimodal = !!(imagePaths?.length);
                 imagesFailed++;
                 continue;
               }
+              if (isPngOrJpeg(imageData)) {
+                console.warn('[LLMHelper] Screenshot is unreadable (both encoders failed on a PNG/JPEG), skipping:', p);
+                imagesFailed++;
+                continue;
+              }
               const { imageMimeTypeFromPath } = require('./utils/curlUtils') as typeof import('./utils/curlUtils');
               images.push({ mime_type: imageMimeTypeFromPath(p), data: imageData.toString('base64') });
             } catch (readErr: any) {
@@ -13580,6 +13585,14 @@ let isMultimodal = !!(imagePaths?.length);
                 throw new DirectAssistError('INVALID_ATTACHMENT', 'The image attachment could not be prepared for the selected provider.');
               }
               console.warn('[LLMHelper] streamWithNatively: raw fallback image too large, skipping:', directMode ? '[path omitted]' : p);
+              imagesFailed++;
+              continue;
+            }
+            if (isPngOrJpeg(imageData)) {
+              if (directMode) {
+                throw new DirectAssistError('INVALID_ATTACHMENT', 'The image attachment could not be read.');
+              }
+              console.warn('[LLMHelper] streamWithNatively: screenshot is unreadable (both encoders failed on a PNG/JPEG), skipping:', p);
               imagesFailed++;
               continue;
             }

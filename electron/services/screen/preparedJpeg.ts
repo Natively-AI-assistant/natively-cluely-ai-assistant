@@ -108,6 +108,20 @@ export function jpegEncoderWithFallback(primary: JpegEncoder, fallback: JpegEnco
 
 const defaultEncoder: JpegEncoder = jpegEncoderWithFallback(encodeWithSharp, (p, spec) => encodeWithNativeImage(p, spec));
 
+/**
+ * A PNG or JPEG by its first bytes. Both encoders read these, so when the
+ * encode failed on one, the file itself is broken (a truncated or corrupt
+ * capture) and sending it raw only gets an unreadable image back from the API:
+ * live 2026-12-03, a 2 KB corrupt PNG drew ai_unavailable on every vision
+ * retry and the press timed out with no answer. Callers report it as not
+ * attached instead. Other types keep the raw fallback.
+ */
+export function isPngOrJpeg(buf: Buffer): boolean {
+  const png = buf.length >= 8 && buf.readUInt32BE(0) === 0x89504e47 && buf.readUInt32BE(4) === 0x0d0a1a0a;
+  const jpeg = buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  return png || jpeg;
+}
+
 /** Size + mtime ride in the key, so a file rewritten under the same name is never served stale. */
 function keyFor(filePath: string, spec: JpegSpec): string | null {
   try {
