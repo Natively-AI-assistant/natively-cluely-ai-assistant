@@ -17896,11 +17896,13 @@ export function initializeIpcHandlers(appState: AppState): void {
       const pressDone = funnelTelemetry.answerPressStarted();
       let pressResult: { answer?: unknown; error?: unknown } | undefined;
       let pressThrew = false;
+      // The press as Auto Answer numbered it: told how it ended, in `finally` below.
+      let autoAnswerPress = 0;
       try {
         pressResult = await _tracked(async () => {
-      // Auto Answer V3: a manual What-to-Answer (hotkey, button, or an accepted
-      // offer card) commits whatever Auto Answer was offering — retract the card.
-      try { appState.onManualWhatToAnswer?.(); } catch { /* never block the answer */ }
+      // The press answers the interviewer speech heard so far: Auto Answer must
+      // not answer it again (it hands it back if the press gives no answer).
+      try { autoAnswerPress = appState.onManualWhatToAnswer?.() ?? 0; } catch { /* never block the answer */ }
       try {
         let screenContext: any;
         let screenContextStatus: 'not_available' | 'available' | 'failed' = 'not_available';
@@ -18249,15 +18251,18 @@ export function initializeIpcHandlers(appState: AppState): void {
         pressThrew = true;
         throw e;
       } finally {
+        let pressKind: ReturnType<typeof classifyAnswerPress> | null = null;
         try {
-          pressDone(classifyAnswerPress({
+          pressKind = classifyAnswerPress({
             threw: pressThrew,
             error: pressResult?.error,
             answer: pressResult?.answer,
             answersBefore,
             answersAfter: appState.getIntelligenceManager?.()?.getAnswerCount?.(),
-          }));
+          });
+          pressDone(pressKind);
         } catch { /* analytics never touches the answer */ }
+        try { if (pressKind) appState.onManualWhatToAnswerEnded?.(autoAnswerPress, pressKind); } catch { /* never touches the answer */ }
       }
       return pressResult;
     },

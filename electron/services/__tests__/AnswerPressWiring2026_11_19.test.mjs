@@ -19,7 +19,7 @@ test('the press is started before the answer runs and finished in a finally', ()
   const start = body.indexOf('funnelTelemetry.answerPressStarted()');
   const run = body.indexOf('pressResult = await _tracked(');
   const fin = body.lastIndexOf('} finally {');
-  const done = body.indexOf('pressDone(classifyAnswerPress({', fin);
+  const done = body.indexOf('pressDone(pressKind);', fin);
   assert.ok(start > 0 && run > start, 'started before the answer runs');
   assert.ok(fin > run && done > fin, 'finished in a finally, so a throw is counted too');
   assert.match(body, /answersBefore = appState\.getIntelligenceManager\?\.\(\)\?\.getAnswerCount\?\.\(\)/);
@@ -28,5 +28,12 @@ test('the press is started before the answer runs and finished in a finally', ()
 });
 
 test('counting never reaches the answer: wrapped in its own try', () => {
-  assert.match(body, /try \{\s*pressDone\(classifyAnswerPress\(\{[\s\S]*?\}\)\);\s*\} catch \{ \/\* analytics never touches the answer \*\/ \}/);
+  assert.match(body, /try \{\s*pressKind = classifyAnswerPress\(\{[\s\S]*?\}\);\s*pressDone\(pressKind\);\s*\} catch \{ \/\* analytics never touches the answer \*\/ \}/);
+});
+
+test('Auto Answer hears how the press ended (2026-12-02): a press with no answer hands its speech back', () => {
+  const fin = body.lastIndexOf('} finally {');
+  assert.match(body, /autoAnswerPress = appState\.onManualWhatToAnswer\?\.\(\) \?\? 0;/);
+  assert.ok(body.indexOf('appState.onManualWhatToAnswerEnded?.(autoAnswerPress, pressKind)', fin) > fin, 'told in the finally, so a throw counts');
+  assert.match(body, /try \{ if \(pressKind\) appState\.onManualWhatToAnswerEnded\?\.\(autoAnswerPress, pressKind\); \} catch/);
 });

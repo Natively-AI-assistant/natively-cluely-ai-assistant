@@ -4293,11 +4293,25 @@ export class AppState {
     },
   });
 
-  /** A manual What-to-Answer started (hotkey / button / accepted offer): the offer card is committed. */
-  public onManualWhatToAnswer(): void {
+  /**
+   * A manual What-to-Answer started (hotkey / button). It answers the interviewer
+   * speech heard so far, so Auto Answer must not answer that speech again.
+   */
+  public onManualWhatToAnswer(): number {
     // What streams next is the manual answer, not the automatic one.
     this.autoAnswerUsage.stopAwaitingAnswer();
-    this.simpleAutoAnswer.onManualAnswerStarted();
+    return this.simpleAutoAnswer.onManualAnswerStarted({ answersHeardSpeech: true }) || 0;
+  }
+
+  /**
+   * How that press ended (classifyAnswerPress). 'failed' and 'message' recorded
+   * no answer and were not stopped by the user (a failed request, a provider
+   * error shown as text): Auto Answer gets the speech back. 'empty' is a press
+   * the user stopped or another press overtook; 'answered' answered it.
+   */
+  public onManualWhatToAnswerEnded(press: number, kind: 'answered' | 'message' | 'empty' | 'failed'): void {
+    if (!press) return;
+    this.simpleAutoAnswer.onManualPressOutcome(press, !(kind === 'failed' || kind === 'message'));
   }
 
   /** Per-mode ternary thresholds (V3 Amendment 4), resolved from the mode policy registry. */
@@ -9190,8 +9204,10 @@ export class AppState {
     })
 
     this.intelligenceManager.on('manual_answer_started', () => {
-      // The hotkey/click commits whatever Auto Answer was offering — and,
-      // inside the feedback window, says the automatic answer missed.
+      // MODE 5 (submit-manual-question): an answer to a question the caller
+      // supplies, not to the speech heard. Inside the feedback window it says
+      // the automatic answer missed; Auto Answer keeps what it heard (unlike
+      // onManualWhatToAnswer). No renderer calls it today.
       this.simpleAutoAnswer.onManualAnswerStarted();
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-manual-started')
