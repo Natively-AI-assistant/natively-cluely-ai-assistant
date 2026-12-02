@@ -68,7 +68,9 @@ export interface BridgeInput {
   /** Who said the question on what-to-answer. 'user' when the engine chose the
    *  user's own newer spoken line over the other party's (2026-09-30): that
    *  question's "we" is the user's side, not the other speaker's. */
-  questionSpeaker?: 'other' | 'user';
+  questionSpeaker?: 'other' | 'user' | 'app';
+  /** The question is complete as it stands and is not resolved against the previous exchange (AnswerRequest.standaloneQuestion). */
+  standaloneQuestion?: boolean;
   question: string;
   /** Raw templateType from ModesManager; unknown ids fall back rather than throw. */
   modeTemplateType?: string | null;
@@ -82,13 +84,15 @@ export interface BridgeInput {
    *  null when a file has no text yet. Lets a small corpus be read whole. */
   attachedCorpusTokens?: number | null;
   /** profileWholeInfo(collected docs): the résumé / JD are handed over whole this turn; null = retrieval as before. */
-  profileWhole?: { tokens: number; docs: number; answersTokens?: number } | null;
+  profileWhole?: { tokens: number; docs: number; answersTokens?: number; resumeOnly?: boolean } | null;
   /**
    * Bounded fast-model query rewrite for low-confidence retrieval — see
    * retrieval/llm-query-rewrite.ts. The CALLER binds the model (this module has
    * no provider imports); absent = off for this turn.
    */
   queryRewriter?: import('../retrieval/llm-query-rewrite').QueryRewriter;
+  /** Off unless NATIVELY_OWN_ANSWER_PRECHECK=1 (ownAnswerPrecheck.ts): reads the heard question alone while the evidence is gathered. */
+  ownAnswerPrecheck?: import('../generation/ownAnswerPrecheck').OwnAnswerPrecheck;
   /** Attached file NAMES — deterministic filename-role routing (glossary /
    *  formula sheet, deep-run 2 issue 9). Always populated by call sites;
    *  never gated on debug level (routing must not depend on logging). */
@@ -173,6 +177,14 @@ export interface BridgeInput {
   modeNotes?: string;
   /** "Use in every answer" skills (SkillsManager.getAlwaysOnPromptBlock). See ComposeInput.standingSkills. */
   standingSkills?: string;
+  /** Rule-headed sections of the mode's reference files (ModesManager.getActiveModeAnsweringRules). See ComposeInput.answeringRules. */
+  answeringRules?: string;
+  /**
+   * The user's GitHub repository briefs, cut to this question (#781,
+   * services/repoBrief). Undefined: read here from the question. '' sends none.
+   * Profile data: it leaves with the profile_history scope or not at all.
+   */
+  codeRepos?: string;
   /** The APP's per-turn length default — see ComposeInput.defaultLengthDirective. Never concatenate it onto realtimeInstruction. */
   defaultLengthDirective?: string;
   /**
@@ -296,6 +308,15 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     if (!isContextIntelligenceV3Enabled()) return null;
     const question = String(input.question || '').trim();
     if (!question) return null;
+    // Started now so the GitHub read for exact lines (≤1.5 s) overlaps retrieval.
+    const codeReposPromise: Promise<string> = input.codeRepos !== undefined
+      ? Promise.resolve(input.codeRepos)
+      : (require('../../services/repoBrief') as typeof import('../../services/repoBrief')).repoContextForQuestion(question, {
+        // "Why did you do it that way?" names nothing: the repository the
+        // previous question in this conversation was about carries over.
+        sessionId: input.scope?.sessionId,
+        isFollowUp: input.isFollowUp === true,
+      }).catch(() => '');
 
     const raw = input.modeTemplateType ?? 'general';
     const modeId: ModeId = isModeId(raw) ? raw : 'general';
@@ -356,7 +377,15 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       extraAllowedSourceTypes: input.extraAllowedSourceTypes,
       modeSourceContract,
       keepConversationState: input.keepConversationState,
+      standaloneQuestion: input.standaloneQuestion === true,
     };
+
+    // Started here so it runs while the evidence is gathered; read just before the prompt is composed. Never rejects.
+    const heardFromOther = input.surface === 'what-to-answer' && input.questionSpeaker !== 'user' && input.questionSpeaker !== 'app';
+    const ownPrecheck: Promise<string | null> = input.ownAnswerPrecheck
+      && (require('../generation/ownAnswerShape') as typeof import('../generation/ownAnswerShape')).wantsOwnAnswerPrecheck({ question, modeId, heard: heardFromOther, ownWords: [input.userBio, input.modeNotes, input.standingSkills].filter(Boolean).join('\n') })
+      ? input.ownAnswerPrecheck(question).catch(() => null)
+      : Promise.resolve(null);
 
     // Prior-turn continuity: callers that have a live transcript window pass
     // their own summary; everyone else falls back to the session's V3
@@ -606,6 +635,9 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     const userBioText = input.userBio?.trim() ?? '';
     const userBio = userBioText && !isScopeDenied('profile_history', scopePolicy) ? userBioText : undefined;
     if (userBioText && !userBio) auditWithheldScopes.add('profile_history');
+    const codeReposText = (await codeReposPromise).trim();
+    const codeRepos = codeReposText && !isScopeDenied('profile_history', scopePolicy) ? codeReposText : undefined;
+    if (codeReposText && !codeRepos) auditWithheldScopes.add('profile_history');
 
     // Persona resolution must never break a turn: a throwing factory or a null
     // return simply composes without one (today's behaviour).
@@ -640,11 +672,21 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       userBio,
       modeNotes: input.modeNotes,
       standingSkills: input.standingSkills,
+      answeringRules: input.answeringRules,
+      codeRepos,
       diagramTurn,
       conversationSummary: convoSummary,
       // What-to-answer answers the OTHER person's question: their "I" is theirs.
-      heardQuestion: input.surface === 'what-to-answer' && input.questionSpeaker !== 'user',
+      heardQuestion: input.surface === 'what-to-answer' && input.questionSpeaker !== 'user' && input.questionSpeaker !== 'app',
       questionSpokenByUser: input.surface === 'what-to-answer' && input.questionSpeaker === 'user',
+      askedByApp: input.surface === 'what-to-answer' && input.questionSpeaker === 'app',
+      typedByUser: input.surface === 'manual-chat',
+      // The label is used only on a turn that carries nothing the user wrote (ownAnswerShape decidedTopics). With
+      // their notes among the evidence it would be discarded, so the answer does not wait for it. The request was
+      // started before the evidence was known and is left to finish on its own.
+      ownPrecheckedTopic: (require('../generation/ownAnswerShape') as typeof import('../generation/ownAnswerShape')).evidenceCarriesOwnNotes(scopeFilter.evidence)
+        ? null
+        : await ownPrecheck,
       readingSurface: input.readingSurface === true,
       conversationHasContent: convoHasContent && Boolean(convoSummary),
       // Only TRUE when a screen line actually survived into the rendered
@@ -672,6 +714,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     if (convoSummary) packedDataScopes.add('transcript');
     if (diagramDesignAllowed) packedDataScopes.add('transcript');
     if (userBio) packedDataScopes.add('profile_history');
+    if (codeRepos) packedDataScopes.add('profile_history');
     // Declared separately from `transcript`: an audit that asks "did screen
     // content leave the device this turn?" must not have to know that screen
     // text is smuggled inside the conversation summary.

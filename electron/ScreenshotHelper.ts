@@ -8,6 +8,7 @@ import util from "util"
 import sharp, { type OverlayOptions } from "sharp"
 import { exec as execShell } from "child_process"
 import { FORMULA_IMAGE_PREFIX } from "./services/formulaScreenshotHandoff"
+import { isDeletableScreenshotPath } from "./utils/screenshotPathPolicy"
 
 // Module-level: promisified shell exec created once per process lifetime.
 // Uses the shell-capable exec variant (not execFile) because Linux screenshot
@@ -998,9 +999,18 @@ export class ScreenshotHelper {
     throw new Error(`Failed to read screenshot after ${maxRetries} retries (${maxRetries * delay}ms): ${filepath}`)
   }
 
+  /** The folders this helper writes screenshots to; nothing else may be deleted. */
+  public getScreenshotDirectories(): string[] {
+    return [this.screenshotDir, this.extraScreenshotDir]
+  }
+
   public async deleteScreenshot(
     path: string
   ): Promise<{ success: boolean; error?: string }> {
+    if (!isDeletableScreenshotPath(path, this.getScreenshotDirectories(), process.platform)) {
+      console.warn('[ScreenshotHelper] deleteScreenshot: path is not a screenshot, refused')
+      return { success: false, error: 'Path not allowed' }
+    }
     try {
       await fs.promises.unlink(path)
       this.formulaImageCaptures = this.formulaImageCaptures.map((paths) => paths.filter((p) => p !== path))

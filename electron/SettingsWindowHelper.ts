@@ -170,8 +170,12 @@ export class SettingsWindowHelper {
         } catch { /* renderer not ready — mount fetch covers first open */ }
     }
 
+    // isDestroyed() MUST come before isVisible(): any method call on a
+    // destroyed BrowserWindow throws "Object has been destroyed", and here
+    // that is an uncaught exception in a launcher move/resize handler, which
+    // takes the whole app down (top macOS 3.2.1 crash, main.js 527102).
     public reposition(mainBounds: Electron.Rectangle): void {
-        if (!this.settingsWindow || !this.settingsWindow.isVisible() || this.settingsWindow.isDestroyed()) return;
+        if (!this.settingsWindow || this.settingsWindow.isDestroyed() || !this.settingsWindow.isVisible()) return;
 
         const newX = mainBounds.x + this.offsetX;
         const newY = mainBounds.y + mainBounds.height + this.offsetY;
@@ -184,7 +188,7 @@ export class SettingsWindowHelper {
     // dropdown was opened from the overlay.
     public repositionForOverlay(overlayBounds: Electron.Rectangle, panelLeftMargin: number): void {
         if (!this.overlayAnchor) return;
-        if (!this.settingsWindow || !this.settingsWindow.isVisible() || this.settingsWindow.isDestroyed()) return;
+        if (!this.settingsWindow || this.settingsWindow.isDestroyed() || !this.settingsWindow.isVisible()) return;
         this.settingsWindow.setPosition(
             Math.round(overlayBounds.x + panelLeftMargin + this.overlayAnchor.offsetXFromPanel),
             Math.round(overlayBounds.y + overlayBounds.height + this.overlayAnchor.offsetY),
@@ -252,6 +256,24 @@ export class SettingsWindowHelper {
         }
 
         this.settingsWindow = new BrowserWindow(windowSettings)
+        // showWindow() parents this window to the launcher or overlay, and
+        // Electron closes child windows with their parent (both macOS and
+        // Windows). Drop the reference when that happens so every later call
+        // recreates the window instead of touching a destroyed one. The
+        // identity check keeps a late 'closed' from an old window from
+        // clearing a newer one.
+        const createdWindow = this.settingsWindow
+        createdWindow.on('closed', () => {
+            if (this.settingsWindow !== createdWindow) return
+            if (this.opacityTimeout) {
+                clearTimeout(this.opacityTimeout)
+                this.opacityTimeout = null
+            }
+            this.settingsWindow = null
+            this.overlayAnchor = null
+            // Release the overlay click-catcher if this was an open dropdown.
+            this.windowHelper?.notifyOverlayPopover?.('settings', false)
+        })
         require('./preloadBridgeGuard').attachPreloadBridgeGuard(this.settingsWindow, 'settings')
         // Windows counterpart of the NSPanel stealth attributes applied below
         // on macOS: WS_EX_NOACTIVATE so opening/clicking the settings popover
@@ -349,7 +371,7 @@ export class SettingsWindowHelper {
 
 
     private ensureVisibleOnScreen() {
-        if (!this.settingsWindow) return;
+        if (!this.settingsWindow || this.settingsWindow.isDestroyed()) return;
         const { x, y, width, height } = this.settingsWindow.getBounds();
         const display = screen.getDisplayNearestPoint({ x, y });
         const bounds = display.workArea;

@@ -1,6 +1,7 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { MarkdownImage } from '../MarkdownImage';
 
 /**
  * An Ask answer in the notepad (2026-11-01). It was drawn as plain text
@@ -18,6 +19,7 @@ import remarkGfm from 'remark-gfm';
 const ink = (v: string): React.CSSProperties => ({ color: `var(${v})` });
 
 const components = {
+    img: MarkdownImage,
     p: ({ node, ...props }: any) => <p className="np-md-block text-[14px] leading-[1.58] whitespace-pre-wrap" {...props} />,
     strong: ({ node, ...props }: any) => <strong className="font-semibold" style={ink('--np-ink-strong')} {...props} />,
     em: ({ node, ...props }: any) => <em className="italic" {...props} />,

@@ -50,6 +50,7 @@ import { copyText } from '../lib/copyText';
 import { resumeSpot } from '../../electron/services/meeting/meetingResume';
 import { resumeSavedMeeting } from '../lib/startMeetingRequest';
 import { joinSpeakers, mergeOffers, renameSpeaker, speakerChips, type SpeakerChip } from '../lib/speakerMerge';
+import { MarkdownImage } from './MarkdownImage';
 
 registerPrismLanguages();
 
@@ -329,6 +330,7 @@ const makeTableComponents = (tableClass: string) => ({
 
 // Shared markdown renderer config — used by both CodingAnswerBlock and plain answers.
 const mdComponents = {
+    img: MarkdownImage,
     h1: ({ node, ...props }: any) => <p className="text-[15px] text-text-secondary font-semibold leading-relaxed mb-2" {...props} />,
     h2: ({ node, ...props }: any) => <p className="text-[15px] text-text-secondary font-semibold leading-relaxed mb-2" {...props} />,
     h3: ({ node, ...props }: any) => <p className="text-[14px] text-text-secondary font-semibold leading-relaxed mb-1.5" {...props} />,
@@ -358,7 +360,11 @@ const mdComponents = {
 // The thesis line inside CodingAnswerBlock: the wrapping <p> already styles it, so
 // the markdown paragraph collapses to a fragment; bold reads brighter than the
 // surrounding text-primary body the way it does everywhere else.
+// The user's notes have no other overrides; only remote images are refused.
+const NOTES_MD_COMPONENTS = { img: MarkdownImage };
+
 const THESIS_MD_COMPONENTS = {
+    img: MarkdownImage,
     p: ({ children }: any) => <>{children}</>,
     strong: mdComponents.strong,
     code: mdComponents.code,
@@ -2324,12 +2330,14 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
                 setMeeting(fresh);
             } catch { /* swallow — the next tick retries */ }
         };
-        // Back off rather than stop. A generation still going after ten minutes is
-        // almost certainly hung — recoverUnprocessedMeetings only retries such a
-        // row at the NEXT app start — but "almost certainly" is not certain, and a
-        // poll that simply retired would leave the placeholder breathing at a view
-        // that has quietly stopped listening. Widening to 30s costs nothing (a
-        // local sqlite read) and keeps a late completion able to land.
+        // Back off rather than stop. Each read here also ends an abandoned
+        // generation: get-meeting-details settles a row left "being written" with
+        // no pass writing it (#778, MeetingPersistence.settleAbandonedNotes), and a
+        // running pass always ends, because each of its calls is time-boxed. A slow
+        // one (a long meeting, or the provider fallback chain) can run past ten
+        // minutes, so the poll widens to 30s instead of retiring: a view that had
+        // stopped listening would keep the placeholder up after the notes landed.
+        // Widening costs nothing (a local sqlite read).
         const startedMs = Date.now();
         let timer: ReturnType<typeof setTimeout> | undefined;
         const schedule = () => {
@@ -3326,6 +3334,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                     <ReactMarkdown
                                         remarkPlugins={[remarkGfm]}
                                         components={{
+                                            img: MarkdownImage,
                                             h1: ({ node, children, ...props }) => <h1 className="text-xl font-bold text-text-primary mt-4 mb-2" {...props}>{revealMarkdownChildren(children)}</h1>,
                                             h2: ({ node, children, ...props }) => <h2 className="text-lg font-semibold text-text-primary mt-4 mb-2" {...props}>{revealMarkdownChildren(children)}</h2>,
                                             h3: ({ node, children, ...props }) => <h3 className="text-base font-semibold text-text-primary mt-3 mb-1" {...props}>{revealMarkdownChildren(children)}</h3>,
@@ -3335,7 +3344,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                             li: ({ node, children, ...props }) => <li className="text-sm text-text-secondary" {...props}>{revealMarkdownChildren(children)}</li>,
                                             em: ({ node, children, ...props }) => <em {...props}>{revealMarkdownChildren(children)}</em>,
                                             strong: ({ node, children, ...props }) => <strong className="font-semibold text-text-primary" {...props}>{revealMarkdownChildren(children)}</strong>,
-                                            a: ({ node, children, ...props }) => <a className="text-accent-primary hover:underline" {...props}>{revealMarkdownChildren(children)}</a>,
+                                            a: ({ node, children, ...props }) => <a className="text-accent-primary hover:underline" {...props} target="_blank" rel="noopener noreferrer">{revealMarkdownChildren(children)}</a>,
                                             ...makeTableComponents('text-sm leading-relaxed'),
                                         }}
                                     >
@@ -3859,7 +3868,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                 {hasUserNotes ? (
                                     // The notepad writes markdown (2026-10-20): headings, lists, checkboxes, bold.
                                     <div className="notes-editor notes-editor-read text-text-primary break-words select-text cursor-text">
-                                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{readableNotesMarkdown(meeting.userNotes || '')}</ReactMarkdown>
+                                        <ReactMarkdown remarkPlugins={[remarkGfm]} components={NOTES_MD_COMPONENTS}>{readableNotesMarkdown(meeting.userNotes || '')}</ReactMarkdown>
                                     </div>
                                 ) : (
                                     <p className="text-text-tertiary">{t('No notes were typed in this meeting.')}</p>

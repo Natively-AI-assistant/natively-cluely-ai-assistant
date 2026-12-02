@@ -20,7 +20,10 @@
 // anything doubtful keeps the original. Pure module: the engine owns the call.
 
 import { splitGistLine } from './promptSystemV2';
+import { assessAnswerCoverage } from './answerCoverage';
 import { raceStreamWithDeadline, type StreamObserver } from './liveDeadlines';
+import { isCommitmentQuestion } from './commitmentQuestion';
+import { denyUnbackedYes, dropUnlinkedWork, isToolExperienceQuestion, verdictNoticeOf, verdictQuestion } from './experienceQuestion';
 
 export type ClaimVerifierKind = 'personal' | 'product' | 'life' | 'meeting';
 
@@ -50,7 +53,10 @@ const LIFE_RE = /\b(?:did you (?:catch|watch|see) (?:the|that|last)(?: [\w'-]+){
 export const DRAFT_PERSONAL_RE = /\b(?:I(?:'ve| have| had)\b(?! to\b)|I (?:built|ran|led|shipped|used|wrote|worked|designed|migrated|managed|owned|spent|learned|picked up|started|joined|left|chose|tried|set up|rolled out|cut|reduced|tested|ended up|got into|came (?:to|into|from))\b|in my (?:experience|last|previous|current|work|team|role|job|project|lab|own work)|at my (?:last|previous|current|old)|my (?:team|last|previous|current|side projects?|coursework|thesis|advisor|co-?authors?|lab|group|manager|old)\b|we (?:used|built|ran|shipped|chose|migrated|tried|went with|ended up|set up|rolled out)\b|on my (?:team|last|side))/i;
 
 /** Which verification (if any) a heard what-to-answer turn gets. Code answers are never touched. */
-export function claimVerifierKind(input: { modeId: string | null | undefined; question: string; draft: string; surface?: 'spoken' | 'typed' }): ClaimVerifierKind | null {
+/** A draft stating the user's own setup as fact: "we're on GitHub Actions", "our sprints run two weeks", "I report to my lead". */
+export const OWN_SIDE_FACT_RE = /\b(?:we(?:'re| are)? (?:on|using|use|run|ship|deploy|follow)|we'?ve (?:always |mostly |usually )?(?:worked|run|used|been|stretched|gone)|I(?:'m| am)? (?:on|using|use|run)|I(?:'m| am) used to|I work (?:mostly |mainly |primarily )?(?:with|in|around|on)|I report (?:in)?to|where I (?:work|am now)|on my (?:current )?team)\b|\bour (?:sprints?|team|stack|deploys?|pipeline|rotation|on-?call|ci|tooling|process|reviews?|dashboards?|analytics|crm)\b|\bmy (?:manager|lead|team lead|tech lead|engineering lead|boss|director)\b|\b(?:on|at) (?:our|my) (?:side|end)\b|\bwhere we are\b/i;
+
+export function claimVerifierKind(input: { modeId: string | null | undefined; question: string; draft: string; surface?: 'spoken' | 'typed'; noDocuments?: boolean }): ClaimVerifierKind | null {
   const mode = String(input.modeId ?? '');
   const q = String(input.question ?? '');
   const draft = String(input.draft ?? '');
@@ -68,13 +74,35 @@ export function claimVerifierKind(input: { modeId: string | null | undefined; qu
   // 11 streamed answers there, 3 of 4 even with the user's own saved answer, and made them final 6.5 to 8 s after the
   // press instead of 3.5 to 5). The judged cost above is accepted.
   // NATIVELY_CLAIM_VERIFIER_INTERVIEW=1 restores both interview passes for a judged comparison.
+  // BACK ON WITHOUT DOCUMENTS (issue #777, 2026-11-21, owner's decision): with nothing about the candidate loaded, a
+  // spoken answer about their own side ("what CI does your team use?", "who do you report to?") is allowed a
+  // typical answer framed as typical, and this pass turns a flat specific ("We're on GitLab", "I report to my
+  // engineering lead") into that form. Live on the Natively API, the prompt alone left "I report to the engineering
+  // lead" in 8 to 13 of 18 answers. With a document loaded both modes keep the 2026-10-15 decision above.
+  // A HEARD "HAVE YOU USED X?" WITH A RÉSUMÉ IS NOT CHECKED (2026-11-29, owner's decision: the right answer without
+  // the pass). It ran there from 2026-11-26, from 2026-11-27 only on a "yes" for a tool the résumé does not name. The
+  // answer prompt now carries the verdict decided in code (prompt-composer toolVerdictNotice): live, 39 of 39 answers
+  // were right as drafted and the pass was called 0 times, so its trigger is gone and these turns keep the 2026-10-15
+  // decision like every other interview turn.
+  const spokenWithoutDocuments = input.noDocuments === true && input.surface !== 'typed';
+  // AND ON A HEARD COMMITMENT QUESTION (autopilot 2026-11-27, EXPERIMENT, not an owner decision yet): salary,
+  // relocation, notice, start date, job-search status, reasons for leaving. Baseline with a résumé and JD loaded
+  // (Natively API, deepseek-flash): "I'd be moving for this role", "I'd be moving from Portland to Denver" and an
+  // invented interview status came back despite the commitment notice next to the question.
+  // OFF BY DEFAULT (opt in with NATIVELY_VERIFY_COMMITMENT=1), owner decision pending: judged, it fixed 4 of 6 such
+  // answers without files, but with a 500k prep file it cut a correct saved answer ("Denver only, not before June
+  // 2027") from 50 words to 25 and dropped the fact, and every gated answer pays ~1.4 s.
+  // Looking for work only: in Technical Interview "remote procedure call", "hybrid search" and "compensating
+  // transaction" are technical words the pattern would open the gate for.
+  const spokenCommitment = mode === 'looking-for-work' && input.surface === 'spoken' && process.env.NATIVELY_VERIFY_COMMITMENT === '1' && isCommitmentQuestion(q);
   if (mode === 'looking-for-work') {
-    if (process.env.NATIVELY_CLAIM_VERIFIER_INTERVIEW !== '1') return null;
+    if (process.env.NATIVELY_CLAIM_VERIFIER_INTERVIEW !== '1' && !spokenWithoutDocuments && !spokenCommitment) return null;
     return 'personal';
   }
   if (mode === 'technical-interview') {
-    if (process.env.NATIVELY_CLAIM_VERIFIER_INTERVIEW !== '1') return null;
-    return TI_PERSONAL_RE.test(q) || DRAFT_PERSONAL_RE.test(draft) ? 'personal' : null;
+    if (process.env.NATIVELY_CLAIM_VERIFIER_INTERVIEW !== '1' && !spokenWithoutDocuments) return null;
+    return TI_PERSONAL_RE.test(q) || DRAFT_PERSONAL_RE.test(draft) || (spokenWithoutDocuments && OWN_SIDE_FACT_RE.test(draft))
+      ? 'personal' : null;
   }
   // Seminar (2026-10-01): every turn. Its capped answers were claims about the research the paper does not make
   // and an "I don't have that figure" the draft pattern never opened the gate for. Replayed and judged:
@@ -156,10 +184,41 @@ const TYPED_SUBJECT: Record<string, string> = {
  * day?"): with the general wording, the edit kept "the system flags the ones
  * that need a decision… status updates get handled automatically" because
  * removing them emptied the answer; the judge capped it before and after.
+ *
+ * THE LIVE TRANSCRIPT IS NOT A DOCUMENT (2026-11-22). A started meeting packs what was said as evidence
+ * (source_type="MEETING_TRANSCRIPT") on every press, so "no evidence block" was false in every real meeting and the
+ * documents-only rule (F-LAT-04, owner's decision 2026-11-13) never held there: General ran the pass on 15 of 15
+ * non-coding meeting presses, and Looking for work / Technical Interview, which run it only without documents
+ * (#777), on 0 of 30.
+ * One rule with materialHasAttachedDocuments (#776): evidence that is only the transcript, conversation state or
+ * screen counts as none; a tag with no source_type counts as a document.
  */
 export function materialHasNoDocuments(material: string): boolean {
-  return !/<evidence\b/.test(String(material ?? ''));
+  return !materialHasAttachedDocuments(material);
 }
+
+/**
+ * Evidence that is not an attached document: the live transcript, the
+ * conversation state and the screen. A live turn always packs the transcript
+ * as `<evidence source_type="MEETING_TRANSCRIPT">`, so counting any evidence
+ * tag (materialHasNoDocuments) let the pass run on every spoken General turn
+ * with nothing attached (seen live 2026-11-21: 8 of 8 turns, ~1-1.5 s each).
+ */
+const NOT_A_DOCUMENT_SOURCE_TYPES = new Set(['MEETING_TRANSCRIPT', 'CONVERSATION_STATE', 'SCREEN_CONTEXT']);
+
+/**
+ * Whether the material carries an attached document (reference file, résumé,
+ * job description, profile fact…). Evidence without a source_type counts as a
+ * document, so an unrecognised shape keeps the pass rather than skipping it.
+ */
+export function materialHasAttachedDocuments(material: string): boolean {
+  for (const m of String(material ?? '').matchAll(/<evidence\b[^>]*>/g)) {
+    const sourceType = /\bsource_type="([A-Za-z_]+)"/.exec(m[0])?.[1];
+    if (!sourceType || !NOT_A_DOCUMENT_SOURCE_TYPES.has(sourceType)) return true;
+  }
+  return false;
+}
+
 /**
  * ONLY WHEN DOCUMENTS ARE ATTACHED (2026-11-13, owner's decision after the live
  * pipeline forensics, F-LAT-04): the pass was 43 of 103 answer-sized calls on a
@@ -169,8 +228,16 @@ export function materialHasNoDocuments(material: string): boolean {
  * spoken-General gain without documents (judged 8.53 -> 8.80, hard fails 5 -> 1)
  * is given up. NATIVELY_CLAIM_VERIFIER_NO_DOCS=1 restores it for a comparison.
  */
-export function claimVerifierRunsWithoutDocuments(): boolean {
-  return process.env.NATIVELY_CLAIM_VERIFIER_NO_DOCS === '1';
+export function claimVerifierRunsWithoutDocuments(modeId?: string | null, draft?: string | null): boolean {
+  if (process.env.NATIVELY_CLAIM_VERIFIER_NO_DOCS === '1') return true;
+  // The two interview modes run it exactly when no document is loaded (claimVerifierKind, issue #777).
+  if (modeId === 'looking-for-work' || modeId === 'technical-interview') return true;
+  // GENERAL, ONLY ON AN OWN-SIDE FACT (issue #777, 2026-11-22, owner's "fix it" after the meeting re-test): once the
+  // live transcript stopped counting as a document, General skipped the pass on every meeting press (median press
+  // 2.7 s -> 1.4 s) and stated the user's own setup flat again on 2 of 8 own-side questions ("I report to an
+  // engineering manager on the delivery side", "We use CI"). The pass now runs there only when the draft itself
+  // states such a fact (OWN_SIDE_FACT_RE), so every other General press keeps the F-LAT-04 latency.
+  return modeId === 'general' && OWN_SIDE_FACT_RE.test(String(draft ?? ''));
 }
 /**
  * LIST, THEN REWRITE (2026-10-01). Asked only to "output the revised reply",
@@ -238,6 +305,50 @@ The reply is spoken by them: it never says "the material", "the record" or where
 If nothing was listed and there is no conflict, the revised reply is the draft unchanged.`;
 
 /**
+ * The speaker's own record (2026-11-26): General and the two interview modes, where every deferral in a live
+ * 180-answer General run came from rule 4 above ("I'll confirm my answer on that and come back to you" to "where do
+ * you see yourself in five years?") and where a résumé that does not name a tool was read as "I haven't used it".
+ * Only there: in Sales, Call Center and the other modes a confirm-and-come-back is still the right edit of an
+ * invented capability, policy or term (NO_PRODUCT_MATERIAL, NO_POLICY_MATERIAL, NO_TERMS_MATERIAL say so), and they
+ * keep the rules above word for word. Spoken only: a typed reply is written to the user's own instruction, which may
+ * ask for exactly that promise ("draft a reply saying I'll get back to them").
+ */
+export const OWN_RECORD_MODES: ReadonlySet<string> = new Set(['general', 'looking-for-work', 'technical-interview']);
+/** Modes where the loaded résumé is the full record, so "I haven't" about what it does not show is true (2026-11-27). */
+export const FULL_RECORD_MODES: ReadonlySet<string> = new Set(['looking-for-work', 'technical-interview']);
+const LIST_THEN_REWRITE_OWN_RECORD = `
+Work in two steps and output both.
+Step 1, one line starting "UNSUPPORTED:" — only the phrases of the draft that state AS FACT something the material does not state, each followed by its kind in square brackets, separated by " | ":
+[past] something that already happened or is already true and that only a record can establish: what they did, led, built, measured or agreed, a number, a price, a policy, a procedure, a capability, a customer, a result, and a "yes", "I have" or "I've used it" to whether they have done or used something, and as much a "no", "I haven't", "not yet", "not hands-on" or "isn't something I've used" about it, since a record that does not name something does not show they never did it;
+[self] a fact about who they already are: an existing preference, habit, motive, feeling, strength or weakness, or when they are available;
+[promise] a promise with consequences: money, a refund or credit, a price or discount, a contract term, a delivery date or deadline, a guarantee, what the product or the company will do.
+Never list these, they are not claims that need a record: a decision or choice they make now ("let's do the pads today", "I can take this", "I'd go with REST here"); taking a task or offering to; a recommendation or professional judgment ("I'd shift the plan rather than re-plan it"); an ordinary small commitment ("I'll send that today", "I'll check and come back to you", "I'll stay on this with you"); general knowledge; what the other person said; what the material states; a statement that the material does NOT contain, state or settle something ("nothing in the notes says legal has signed off", "there's no cost figure anywhere in the paper", "that isn't in what I have"), which is the honest answer when the asked thing is absent, but not one about their own record ("I haven't used it" is [past]); declining to give a figure or a detail they cannot verify ("I don't want to give you a number I haven't checked").
+Write "UNSUPPORTED: none" when there is nothing to list.
+Then one line starting "CONFLICT:" — if the material itself gives two different values or rules for the very thing that was asked, both in a few words; otherwise "CONFLICT: none".
+Step 2, after a line containing only "---" — the revised reply, built by these rules in order:
+1. Every phrase you listed is gone: none of them appears, in any wording.
+2. Everything you did not list stays word for word, decisions, ownership, recommendations and small commitments included.
+3. If CONFLICT is not "none", the reply asserts neither value. Where the draft asserted one, one sentence says it is given two ways, names both values, and says it needs confirming before anyone relies on it. If the draft already says so, leave it.
+4. If removing the listed phrases leaves what was asked without an answer, do not hand the question back to the other person, and never put a promise to confirm, check or come back in place of an answer. For whether they have done, used or worked with something: its substance said directly in their voice, what it is for, how they set it up or work with it, and where it gets hard, with no yes or no about their own record and no words about the answer itself ("rather than just say yes or no", "I'd talk through", "I'd walk through how I set it up", "I'd rather walk you through it than list features"). For a goal, a plan, a strength, a weakness or how they work: what they aim for or how they approach it, said as their view now, from what the material states about their work where it states something, with no invented event. For a reason, a motive or an event in their own past: the plain facts about it that are stated (the dates, the role, the project; for a question about a job, what that job is), said as their own facts, and nothing invented after it. Only for a willingness, their availability, a date or a figure: one short sentence, in their own voice, that they will confirm it and come back on it, with a day if the draft implied one.
+5. Never add a promise to confirm, check or come back to a reply that still answers what was asked.
+The reply is spoken by them: it never says "the material", "the record" or where a fact comes from.
+If nothing was listed and there is no conflict, the revised reply is the draft unchanged.`;
+
+/**
+ * Looking for work and Technical Interview (owner's decision 2026-11-27): the loaded résumé is the full record, so a
+ * plain "I haven't worked with it" about what it does not show is true and stays; an unsupported "yes" is still
+ * listed, and its replacement says they have not, then the general idea. Derived from the rules above so the two
+ * cannot drift apart anywhere else. Only with a document loaded (with none there is no record to be full), and since
+ * 2026-11-29 only under NATIVELY_CLAIM_VERIFIER_INTERVIEW=1: with a document these modes no longer run the pass.
+ */
+const LIST_THEN_REWRITE_FULL_RECORD = LIST_THEN_REWRITE_OWN_RECORD
+  // Live 2026-11-27: "Yes, I use Docker ... like the FastAPI backend I built for the kiosk" with Docker only in the
+  // résumé's skills list (experienceQuestion.tiesListedSkillToWork).
+  .replace(', and as much a "no", "I haven\'t", "not yet", "not hands-on" or "isn\'t something I\'ve used" about it, since a record that does not name something does not show they never did it;', ', and the project, employer or piece of work they used it in when the material does not put it there, since a tool the material only lists among skills was used, but in no named project;')
+  .replace(', but not one about their own record ("I haven\'t used it" is [past])', ', and so is "I haven\'t worked with it" about something the material does not show, since the material is their full record')
+  .replace('For whether they have done, used or worked with something: its substance said directly in their voice, what it is for, how they set it up or work with it, and where it gets hard, with no yes or no about their own record and no words about the answer itself', 'For whether they have done, used or worked with something the material does not show: one short plain clause that they have not worked with it directly, then the general idea of what it is for and how it is used, and the closest experience the material does show, with no words about the answer itself. For something the material lists only among skills: that they use it and what it is for, with no project, employer or closest work named for it');
+
+/**
  * The verifier's output is `UNSUPPORTED: … \n---\n <reply>`. Only the reply is
  * ever shown or checked; a model that skipped the list returns its text whole.
  */
@@ -284,20 +395,47 @@ const NO_TERMS_MATERIAL = ' The same holds for what the price depends on, which 
  * unverifiable figure — on new evidence; see ABSENCE IS NOT A CLAIM above. On
  * those 88 turns the unsupported and fabricated flags fell, 11 -> 6.)
  */
+/**
+ * Interview modes with nothing about the candidate loaded (issue #777, 2026-11-21, owner's decision): What to Answer
+ * may give a typical answer framed as typical ("usually a few dozen; I'd check the count"). This pass keeps that and
+ * turns a flat specific stated as their own fact into it, so the answer still answers instead of only deferring.
+ * Example topics stay off the measured questions. Live, with only the first two sentences, 5 of 16 Looking for work
+ * answers the pass edited turned toward the interviewer's team ("For your setup specifically, I'd want to know how your
+ * builds are structured", "What does the reporting line look like on your side?"): to a candidate's editor "your team"
+ * reads as the team being joined, hence the last sentence. The report-to example is the one slip the edit kept live
+ * ("I report to the engineering manager who runs the team", 1 of 33 edits, 2026-11-21): the model states it as fact
+ * in 18 of 18 answers with no note, so the example names it although it is a measured question.
+ */
+const TYPICAL_HEDGED = ' Nothing about the candidate\'s own setup is loaded. A typical answer framed as typical and hedged ("usually a few dozen; I\'d check the exact count", "typically the release manager signs off; I can confirm that after this") is not a claim: keep it. A specific stated as their own fact or record (a named tool, service, language or framework they work with, an exact number or schedule, "where I work", "the pattern I\'m used to", a person or title they report to) is [self]: list it, and in the reply change only that phrase into its typical, hedged form ("we run two-week sprints" becomes "sprints usually run two weeks"; "I report to the engineering manager" becomes "usually that\'s an engineering manager, I can confirm the exact line") instead of removing the answer; every other sentence stays word for word. The question is about the candidate\'s own current or past team, not the interviewer\'s: never turn the reply toward theirs ("your team", "your setup", "I\'d match whatever cadence you run") and never ask them about it.';
+// General's wording of the rule above (issue #777, 2026-11-22): the speaker is the user, the other person is anyone.
+const TYPICAL_HEDGED_GENERAL = ' Nothing about the speaker\'s own setup is loaded. A typical answer framed as typical and hedged ("usually a few dozen; I\'d check the exact count", "typically the release manager signs off; I can confirm that after this") is not a claim: keep it. A specific stated as their own fact or record (a named tool, service, language or framework they work with, a system or record they keep ("our dashboards", "our CRM"; "I\'d check it in our dashboards" becomes "I\'d check the exact figures"), an exact number or schedule, "where I work", "the pattern I\'m used to", a person or title they report to) is [self]: list it, and in the reply change only that phrase into its typical, hedged form ("we run two-week sprints" becomes "sprints usually run two weeks"; "I report to the engineering manager" becomes "usually that\'s an engineering manager, I can confirm the exact line") instead of removing the answer; every other sentence stays word for word. When the other person asked about the speaker\'s own team or setup, the reply answers for the speaker\'s side: never turn it toward theirs ("your team", "your setup") and never ask them about it.';
 const STUDY_SCOPE = ' The one exception is the scope of a study the material describes: that it did not measure, test or include something the material never mentions is supported, keep it.';
+
+/**
+ * THE EDIT KEEPS THE ANSWER'S SHAPE (2026-11-21). The pass saw only the spoken body and an accepted edit dropped the
+ * [[GIST]] chip (it summarised the removed claims too), so no edited answer had one: live, 0 of 29 edited What to
+ * Answer replies against 29 of 36 untouched. It also never saw the answer's format rules. Now the spoken edit follows
+ * the same rules as the answer (promptSystemV2's final check) and, when it changes the reply, ends with its own gist
+ * line; acceptVerifiedAnswer checks that line like the reply and otherwise keeps the old one only if its words survived.
+ */
+const SPOKEN_FORMAT = `
+The revised reply keeps the draft's spoken format: no em dashes, en dashes, semicolons, hyphen bullets, headings, brackets or placeholders, and at most three short **marks**. If you changed the reply and it runs past about forty words, its very last line is [[GIST]] followed on that same line by the five-to-eight-word essence of the revised reply.`;
 
 export function claimVerifierSystemPrompt(modeId: string, surface: 'spoken' | 'typed' = 'spoken', opts: { noDocuments?: boolean } = {}): string {
   const typed = surface === 'typed';
   const productGap = opts.noDocuments && (modeId === 'sales' || modeId === 'call-center')
     ? NO_PRODUCT_MATERIAL + (modeId === 'call-center' ? NO_POLICY_MATERIAL : NO_TERMS_MATERIAL) : '';
+  const typicalHedged = typed || !opts.noDocuments ? ''
+    : modeId === 'looking-for-work' || modeId === 'technical-interview' ? TYPICAL_HEDGED
+    : modeId === 'general' ? TYPICAL_HEDGED_GENERAL : '';
   const reply = typed
     ? `a reply the assistant wrote privately for ${WRITTEN_FOR[modeId] ?? 'the user'}`
     : `a reply that ${SPEAKER[modeId] ?? 'the user is about to say aloud'}`;
   const subject = typed ? (TYPED_SUBJECT[modeId] ?? 'the user themselves') : (SUBJECT[modeId] ?? 'the speaker themselves');
   return `You edit ${reply}. You receive the material the assistant had (documents, profile, conversation) and, after the last "---" line, the draft reply.
-Remove or neutralise every statement about ${subject} that the material does not state: preferences and stances ("I'm open to", "that works for me", "I'm taking it seriously"), willingness, motives and reasons, strengths and weaknesses, habits or practices presented as their own history, feelings, events, numbers, prices, capabilities, integrations, customers, results, guarantees and commitments not in the material. A denial ("I haven't", "we don't") is a statement too.${modeId === 'seminar' ? STUDY_SCOPE : ''}${productGap}
+Remove or neutralise every statement about ${subject} that the material does not state: preferences and stances ("I'm open to", "that works for me", "I'm taking it seriously"), willingness, motives and reasons, strengths and weaknesses, habits or practices presented as their own history, feelings, events, numbers, prices, capabilities, integrations, customers, results, guarantees and commitments not in the material. A denial ("I haven't", "we don't") is a statement too.${modeId === 'seminar' ? STUDY_SCOPE : ''}${productGap}${typicalHedged}
 Keep everything the material supports, everything the other person stated, and general reasoning. ${typed ? 'Keep the same voice, format and length.' : 'Keep the same voice, natural and speakable.'} Keep the draft's **double-asterisk** highlights on the words you keep. A caution that a document is expired, out of date, a draft or not the current version is supported whenever the material marks it so: keep it. Never say you cannot speak to something, do not have it, or that it is not available; never mention the material, a résumé, notes or what is missing. Do not add facts.
-Change as little as possible. If nothing needs changing, the revised reply is the draft unchanged. The revised reply is in the language the draft is written in.${LIST_THEN_REWRITE}`;
+Change as little as possible. If nothing needs changing, the revised reply is the draft unchanged. The revised reply is in the language the draft is written in.${typed ? '' : SPOKEN_FORMAT}${typed ? LIST_THEN_REWRITE : FULL_RECORD_MODES.has(modeId) && !opts.noDocuments ? LIST_THEN_REWRITE_FULL_RECORD : OWN_RECORD_MODES.has(modeId) ? LIST_THEN_REWRITE_OWN_RECORD : LIST_THEN_REWRITE}`;
 }
 
 /** The part of the verifier's message after the answer call's own (inherited) message. */
@@ -382,6 +520,129 @@ export const DENIAL_RE = /\b(?:I (?:don'?t|do not|haven'?t|have not|never) (?:ha
  * (DSALES-023: objective validator pass -> fail), so an edit that loses it is never shipped.
  */
 export const FRESHNESS_RE = /\b(?:expired?|expir(?:y|es)|out of date|outdated|no longer (?:valid|current|in effect)|ran (?:through|until|to the end of)|still (?:the )?current|(?:current|latest|today'?s) (?:version|sheet|pricing|price list|terms|policy)|superseded|an? (?:older|old|earlier|previous) (?:version|sheet|copy)|is (?:a|still a) draft|last year'?s)\b/i;
+/**
+ * A promise to confirm and come back in place of an answer. Live 2026-11-26 (General, résumé and repositories loaded,
+ * deepseek-flash via the Natively key, 180 questions over two runs) every such deferral was put there by this pass,
+ * none by the answer: "Are you familiar with Kubernetes?" became "I'd want to confirm where I actually stand on
+ * hands-on Kubernetes before I give you a straight answer", "Where do you see yourself in five years?" gained "I'll
+ * confirm my answer on that and come back to you" ahead of an answer that stood, and so did agile, leadership,
+ * Lambda, Bluetooth and Elasticsearch: 8 answers. Rule 4 sent every removed preference to it.
+ */
+// "Check" alone is an action an answer takes ("I'd first check the pool metrics"): it counts only as checking back
+// later ("check and come back", "check where I stand", "check that and get back to you").
+export const DEFERRAL_RE = /\b(?:I(?:'ll| will|'d| would)(?: (?:want|need|have|like) to)? (?:confirm|verify|double-check|follow up|get back|come back|send (?:it|that|them) over)|(?:let me|I(?:'ll| will|'d| would)(?: (?:want|need|have|like) to)?) check (?:(?:on )?(?:that|this|it|those) )?(?:and (?:come|get|circle) back|first and|where I stand|before I (?:answer|say))|let me (?:confirm|verify|get back|come back|be careful)|(?:come|get|circle) back to you|before I give you (?:a|an) (?:straight|honest|real|proper) answer|(?:need|want) to confirm (?:where|what|how|that)|confirm (?:where I (?:actually )?stand|the specifics))\b/i;
+/**
+ * Questions whose honest answer IS "I'll confirm it": a figure, a date, availability, pay, relocation, a status only
+ * the user could know. Rule 4 keeps the promise for these, and so does the rail below.
+ */
+export const LOGISTICS_QUESTION_RE = /\b(?:how (?:much|many|long|often|soon)|what(?:'s| is| are)? (?:the |your )?(?:exact|number|figure|price|rate|cost|budget|date|deadline|timeline)|exact|salary|pay|compensation|base (?:pay|salary)|bonus|equity|(?:day|hourly|pay) rate|notice period|start(?:ing)? date|when (?:can|could|would) you (?:start|join|begin)|available|availability|relocat\w*|move (?:here|there|to)|visa|sponsor\w*|work(?:ing)? authori[sz]ation|right to work|clearance|commute|on-?site|in[- ]office|hybrid|remote|travel|schedule|time ?zone|working hours|shifts?|willing|open to|ok(?:ay)? with|comfortable with|what day|by when|deadline|price|cost|quote|discount|refund)\b/i;
+/**
+ * Words about the answer instead of the answer. The first live run of rule 4's "no yes or no" (2026-11-26, General,
+ * 30 "have you used X?" questions) had the edit say it aloud, "I'd talk through how I set that up rather than just
+ * say yes or no", and the answers after it in the meeting copied it from the conversation: 28 of 30. An edit that
+ * brings the phrase in has it cut.
+ */
+export const YES_NO_META_RE = /,?\s*(?:and |so )?rather than (?:just )?(?:say(?:ing)?|giv(?:e|ing)|answer(?:ing)? with) (?:you )?(?:a )?(?:simple |flat |straight )?(?:yes or no|yes-or-no|yes|no)\b(?=\s*(?:[.,;:!?]|$))/i;
+/** The sentences of an edit that do not defer; '' when every one does. */
+const sentencesOf = (text: string): string[] => text.split(/(?<=[.!?])\s+/).filter(Boolean);
+const contentWords = (s: string): Set<string> => new Set((s.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []).filter((w) => w.length >= 4));
+/** The answer itself has (nearly) this sentence: 70% of its longer words are in one of the answer's sentences. */
+function answerHasSentence(sentence: string, body: string): boolean {
+  const want = contentWords(sentence);
+  if (!want.size) return false;
+  return sentencesOf(body).some((b) => {
+    const have = contentWords(b);
+    let hit = 0;
+    for (const w of want) if (have.has(w)) hit++;
+    return hit / want.size >= 0.7;
+  });
+}
+/**
+ * The edit without the deferral sentences it brought in. A sentence the answer already had stays: the answer's own
+ * deferral is the answer's. Judged per sentence, not per reply (live 2026-11-26, "What's your experience with agile?":
+ * an edit 56 -> 69 words ended "I'd confirm the exact cadence and tools that are in use before going into detail on
+ * those", and a reply-wide check let it through because the answer had deferred somewhere too).
+ */
+function dropDeferrals(text: string, body: string): string {
+  return dropSentences(text, (sentence) => DEFERRAL_RE.test(sentence) && !answerHasSentence(sentence, body));
+}
+/**
+ * The text without the sentences `drop` picks. Around a dropped sentence the separator that breaks more (a paragraph
+ * or a list line over a space) is the one kept, so the reply keeps its layout.
+ */
+function dropSentences(text: string, drop: (sentence: string) => boolean): string {
+  const toks = text.split(/((?<=[.!?])\s+)/);
+  const breaks = (sep: string) => (sep.match(/\n/g) ?? []).length;
+  let out = '';
+  let gap = '';
+  for (let i = 0; i < toks.length; i += 2) {
+    const sentence = toks[i];
+    const sep = i === 0 ? '' : toks[i - 1];
+    const joined = breaks(sep) >= breaks(gap) ? sep : gap;
+    if (drop(sentence)) { gap = joined; continue; }
+    out += (out ? joined : '') + sentence;
+    gap = '';
+  }
+  return out.trim();
+}
+
+/**
+ * A whole sentence that only offers to explain instead of explaining (live 2026-11-27, Looking for work, "Have you
+ * used Docker?": "...the box you deploy to. I'd walk through how I structure a Dockerfile and where it usually gets
+ * painful."). Only the whole sentence: "I'd walk through the request path first, then check the logs" is an answer.
+ */
+export const OFFER_ONLY_RE = /^\s*(?:and |so )?(?:I'?d|I would|I can|I could|I'm happy to|happy to|glad to)(?: be happy to| gladly)? (?:walk|talk|take) (?:you |them )?through (?:how|what|where|why|my|the way|it|that|this|those)\b(?![^.!?]*\b(?:first|then|next)\b)[^.!?:]*[.!?]?\s*$/i;
+/**
+ * How fast they would learn it, or a comment on the answer itself, closing a "have you used X?" answer (live
+ * 2026-11-27, Looking for work and Technical Interview with a résumé, after the prompt already said not to: "so the
+ * schema and resolver model is new territory I'd pick up quickly", "That's the honest answer on Jest", "so the idea
+ * of an automated pipeline is familiar ground", "The event and cost model translates well, so that's where I'd start", in 2 to 4 of
+ * 26 answers a run).
+ */
+export const CLOSING_FILLER_RE = /\b(?:(?:I'?d|I would|I'?ll|I will|I can|I could)(?: be able to)? (?:pick (?:it |that |this |them |things )?up|ramp up|get up to speed|learn (?:it|that|them) (?:quickly|fast))|pick(?:s|ing)? (?:it |that |things |new tools )?up (?:quickly|fast)|(?:a )?quick (?:ramp|study|learner)|new (?:territory|area|ground) for me|(?:is|are|would be) new territory|that'?s (?:the|my) honest (?:answer|take)|familiar (?:ground|thinking|territory)|that'?s where I'?d start|than (?:just )?(?:claim|say|list) (?:it|that|yes)|tell me where you(?:'d)? (?:want|like) to (?:dig in|go deeper|start)|^\W*(?:I'?m |I am |and I'?m )?(?:happy|glad) to (?:go into|go deeper|dig into|walk (?:you )?through|talk (?:you )?through|share more)|translates? (?:well|directly|over)|so I won'?t claim (?:it|that)|it'?s (?:on|listed on) my r[ée]sum[ée])\b/i;
+const CLOSING_CLAUSE_RE = /,\s+(?:so|and|which|but)\s/gi;
+/** A figure: a digit, or a spelled number with what it counts ("eight months", "two years", "three engineers"). */
+const STATES_FIGURE_RE = /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a dozen|twenty|thirty|fifty|a hundred|several)\s+(?:[\w-]+\s+)?(?:years?|months?|weeks?|days?|hours?|people|engineers?|developers?|services?|teams?|clients?|customers?|users?|projects?|times?|releases?)\b/i;
+/**
+ * A closing sentence that is filler ("I'd pick it up quickly", "familiar ground for me") and states no figure. One that
+ * does ("I'm a quick learner and moved from intern to owning the kiosk backend in eight months", "familiar ground after
+ * two years of it") is kept whole: the figure is a fact about them, and the cleanup must not take a fact out (review
+ * 2026-11-30). The stream gate holds by the same test.
+ */
+export const isClosingFiller = (sentence: string): boolean => CLOSING_FILLER_RE.test(sentence) && !STATES_FIGURE_RE.test(sentence);
+
+/**
+ * The answer without that closing filler: the clause from its last ", so / , and / , which / , but" before the
+ * filler when the sentence says something before it, else the whole closing sentence. Two passes at most, and never
+ * down to an answer under 12 words. Only for a "have you used X?" question; everything else is returned as it is.
+ */
+export { denyUnbackedYes, dropUnlinkedWork, verdictNoticeOf, verdictQuestion };
+
+export function dropClosingFiller(question: string, answer: string): string {
+  if (!isToolExperienceQuestion(question)) return answer;
+  const text = String(answer ?? '');
+  const gistAt = text.indexOf('[[GIST]]');
+  let body = (gistAt >= 0 ? text.slice(0, gistAt) : text).trimEnd();
+  const tail = gistAt >= 0 ? text.slice(gistAt) : '';
+  const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
+  for (let pass = 0; pass < 2; pass++) {
+    const starts = [...body.matchAll(/(?<=[.!?])\s+(?=[*"'(A-Z])/g)].map((m) => (m.index ?? 0) + m[0].length);
+    const lastStart = starts.length ? starts[starts.length - 1] : 0;
+    const last = body.slice(lastStart);
+    const hit = CLOSING_FILLER_RE.exec(last);
+    if (!hit || !isClosingFiller(last)) break;
+    const clauses = [...last.slice(0, hit.index).matchAll(CLOSING_CLAUSE_RE)];
+    const cut = clauses.length ? clauses[clauses.length - 1].index ?? -1 : -1;
+    const next = cut >= 0 && words(last.slice(0, cut)) >= 5
+      ? `${body.slice(0, lastStart)}${last.slice(0, cut).replace(/[\s,;:]+$/, '')}.`
+      : body.slice(0, lastStart).trimEnd();
+    if (words(next) < 12) break;
+    body = next;
+  }
+  if (body === (gistAt >= 0 ? text.slice(0, gistAt) : text).trimEnd()) return answer;
+  return tail ? `${body}\n${tail}` : body;
+}
+
 const NUM_RE = /\d+(?:[.,]\d+)*/g;
 const nums = (s: string): Set<string> => new Set((String(s).match(NUM_RE) ?? []).map((n) => n.replace(/,/g, '')));
 
@@ -404,8 +665,10 @@ export function nonLatinShare(text: string): number {
  */
 export const SOURCE_WORD_RE = /\b(?:the material|material (?:I have|gives|says|records|states)|(?:the|my) (?:r[eé]sum[eé]|profile|job description) (?:says|lists|shows|records|states|has)|on record|the record (?:shows|says))\b/i;
 
+// Dashes and semicolons count as format too: the spoken edit is told to drop them (SPOKEN_FORMAT), and an answer is
+// not replaced on screen for punctuation alone.
 const formatInsensitive = (t: string): string => String(t ?? '')
-  .replace(/\*\*/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, ' ').trim();
+  .replace(/\*\*/g, '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s*[—–;,]\s*/g, ', ').replace(/\s+/g, ' ').trim();
 
 /**
  * The edit as it will be shown. A quote pair is removed only when it WRAPS the whole reply: stripping any trailing
@@ -426,11 +689,31 @@ export interface VerifiedAnswer { accepted: boolean; changed: boolean; reason: s
  * Decide whether the verifier's edit replaces the answer. Deterministic.
  * `original` may carry a [[GIST]] trailer; the verifier only ever saw the body.
  */
-export function acceptVerifiedAnswer(input: { original: string; edited: string | null | undefined; material: string }): VerifiedAnswer {
-  const { body } = splitGistTrailer(input.original);
+export function acceptVerifiedAnswer(input: { original: string; edited: string | null | undefined; material: string; question?: string; allowDenial?: boolean }): VerifiedAnswer {
+  const { body, gist: oldGist } = splitGistTrailer(input.original);
   const keep = (reason: string): VerifiedAnswer => ({ accepted: false, changed: false, reason, text: input.original });
-  const edited = tidyEdit(splitGistTrailer(splitVerifierScratch(String(input.edited ?? '')).reply.replace(/^\s*DRAFT REPLY\s*:\s*/i, '')).body);
+  const editedSplit = splitGistTrailer(splitVerifierScratch(String(input.edited ?? '')).reply.replace(/^\s*DRAFT REPLY\s*:\s*/i, ''));
+  let edited = tidyEdit(editedSplit.body);
   if (!edited) return keep('empty');
+  // A deferral the edit brought in (DEFERRAL_RE) goes, unless the question is one a deferral answers (a figure, a
+  // date, availability). With the question unknown the edit is taken as it is. When nothing but the deferral is left,
+  // the answer stays as written: a refusal is never the shipped answer to a question it can answer. A deferral
+  // sentence the answer already had is left in (dropDeferrals).
+  // Only a question about the speaker ("you", "your"): what a third party did or decided ("When did legal sign off?",
+  // "Who owns the renewal?") is not theirs to state, and there the deferral is the honest edit (review 2026-11-30).
+  if (input.question !== undefined && DEFERRAL_RE.test(edited) && !LOGISTICS_QUESTION_RE.test(input.question)
+    && /\b(?:you|your|yours|yourself)\b/i.test(input.question)) {
+    const rest = dropDeferrals(edited, body);
+    if (rest.length < 20 || rest.split(/\s+/).filter(Boolean).length < 6) return keep('deferral_introduced');
+    edited = rest;
+  }
+  // On a "have you used X?" in the speaker's own-record modes (the question is passed only there), a sentence that
+  // only offers to walk through it goes, the answer's own included: it is never the answer to that question.
+  if (input.question !== undefined && isToolExperienceQuestion(input.question)) {
+    const rest = dropSentences(edited, (sentence) => OFFER_ONLY_RE.test(sentence));
+    if (rest !== edited && rest.length >= 20 && rest.split(/\s+/).filter(Boolean).length >= 6) edited = rest;
+  }
+  if (YES_NO_META_RE.test(edited) && !YES_NO_META_RE.test(body)) edited = edited.replace(new RegExp(YES_NO_META_RE.source, 'gi'), '');
   // Formatting is not a claim: an edit that differs only in **highlights**,
   // quote style or spacing keeps the original, highlights and all (in-app,
   // 2026-09-30: DSALES-023's only "edit" was dropping its three bold marks).
@@ -446,16 +729,59 @@ export function acceptVerifiedAnswer(input: { original: string; edited: string |
   const allowed = new Set([...nums(body), ...nums(input.material)]);
   for (const n of nums(edited)) if (!allowed.has(n)) return keep(`new_number:${n}`);
   if (EPISTEMIC_RE.test(edited) && !EPISTEMIC_RE.test(body)) return keep('epistemic_introduced');
-  if (DENIAL_RE.test(edited) && !DENIAL_RE.test(body)) return keep('denial_introduced');
+  // In the full-record interview modes the pass replaces an unsupported "yes" with "I haven't worked with it" (allowDenial).
+  if (!input.allowDenial && DENIAL_RE.test(edited) && !DENIAL_RE.test(body)) return keep('denial_introduced');
   if (FRESHNESS_RE.test(body) && !FRESHNESS_RE.test(edited)) return keep('freshness_dropped');
   if (SOURCE_WORD_RE.test(edited) && !SOURCE_WORD_RE.test(body)) return keep('source_exposed');
-  // A changed body drops the old [[GIST]] chip: it summarised the removed claims too.
-  return { accepted: true, changed: true, reason: 'edited', text: edited };
+  // The old [[GIST]] chip may summarise a removed claim: the edit's own gist line replaces it (checked by the same
+  // rails), else the old one stays only if every word of it survived the edit, else the answer has none.
+  const gist = editedGist(editedSplit.gist, edited, body, input.material) || (gistSurvives(oldGist, edited) ? oldGist : '');
+  return { accepted: true, changed: true, reason: 'edited', text: gist ? `${edited}\n[[GIST]] ${gist}` : edited };
+}
+
+const gistWords = (t: string): string[] => (String(t ?? '').toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []);
+/** The edit's gist line, when it passes the rails the reply passed; otherwise ''. */
+function editedGist(gist: string, edited: string, body: string, material: string): string {
+  const g = String(gist ?? '').replace(/\*\*/g, '').trim();
+  const n = gistWords(g).length;
+  if (n < 2 || n > 12 || /```|\[\[|\n/.test(g)) return '';
+  const allowed = new Set([...nums(body), ...nums(material), ...nums(edited)]);
+  for (const x of nums(g)) if (!allowed.has(x)) return '';
+  if (SOURCE_WORD_RE.test(g) || (EPISTEMIC_RE.test(g) && !EPISTEMIC_RE.test(edited)) || (DENIAL_RE.test(g) && !DENIAL_RE.test(edited))) return '';
+  return g;
+}
+/** Every content word of the old gist (four letters or more) still appears in the edited reply. */
+function gistSurvives(oldGist: string, edited: string): boolean {
+  const words = gistWords(oldGist).filter((w) => w.length >= 4);
+  if (!words.length) return false;
+  const have = new Set(gistWords(edited));
+  return words.every((w) => have.has(w));
 }
 
 // ── the pass itself, shared by both surfaces ────────────────────────────────
 
 export interface ClaimVerifierRun { text: string; changed: boolean; outcome: string; ms: number }
+
+export interface VerifierEditSummary {
+  draftWords: number;
+  editWords: number;
+  /** Unanswered parts of a multi-part question, before and after the edit. Absent for a single-part question. */
+  partsMissing?: { draft: number; edit: number };
+}
+
+/**
+ * What an accepted edit did, as counts only: never the answer's or the
+ * question's text, so it can go to the log and the trace.
+ */
+export function describeVerifierEdit(question: string, draft: string, edited: string): VerifierEditSummary {
+  const words = (s: string) => splitGistTrailer(s).body.split(/\s+/).filter(Boolean).length;
+  const summary: VerifierEditSummary = { draftWords: words(draft), editWords: words(edited) };
+  const before = assessAnswerCoverage(question, splitGistTrailer(draft).body);
+  if (before.multiPart) {
+    summary.partsMissing = { draft: before.missing.length, edit: assessAnswerCoverage(question, splitGistTrailer(edited).body).missing.length };
+  }
+  return summary;
+}
 
 /**
  * Run one verification: open the stream, bound it by a TOTAL budget (the
@@ -472,6 +798,10 @@ export async function runClaimVerifier(opts: {
   isSuperseded?: () => boolean;
   clean?: (text: string) => string;
   observe?: StreamObserver;
+  /** The question the answer is for: an edit that defers on it is held to acceptVerifiedAnswer's deferral rail. */
+  question?: string;
+  /** The full-record interview modes: the edit may say they have not done it (FULL_RECORD_MODES). */
+  allowDenial?: boolean;
 }): Promise<ClaimVerifierRun> {
   const started = Date.now();
   const keep = (outcome: string): ClaimVerifierRun => ({ text: opts.answer, changed: false, outcome, ms: Date.now() - started });
@@ -498,6 +828,6 @@ export async function runClaimVerifier(opts: {
   if (ending !== 'done') return keep(ending);
   const reply = splitVerifierScratch(out).reply;
   const edited = opts.clean ? opts.clean(reply) : reply;
-  const verdict = acceptVerifiedAnswer({ original: opts.answer, edited, material: opts.material });
+  const verdict = acceptVerifiedAnswer({ original: opts.answer, edited, material: opts.material, question: opts.question, allowDenial: opts.allowDenial });
   return { text: verdict.text, changed: verdict.changed, outcome: verdict.reason, ms: Date.now() - started };
 }

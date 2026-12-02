@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useT } from '../i18n';
-import { ToggleLeft, ToggleRight, Search, Calendar, Globe, Clock, ChevronRight, LayoutGrid, RefreshCw, Eye, EyeOff, Ghost, Plus, Mail, Link as LinkIcon, ChevronDown, Bell, DownloadCloud, CheckCircle, AlertCircle, User, Sparkles, ArrowUpRight } from 'lucide-react';
+import { ToggleLeft, ToggleRight, Search, Calendar, Globe, Clock, ChevronRight, LayoutGrid, RefreshCw, Eye, EyeOff, Ghost, MonitorOff, Plus, Mail, Link as LinkIcon, ChevronDown, Bell, DownloadCloud, CheckCircle, AlertCircle, User, Sparkles, ArrowUpRight } from 'lucide-react';
 import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
 import { NativelyWordmark } from './NativelyWordmark';
 import mainui from "../UI_comp/mainui.png";
@@ -119,7 +119,19 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
     const [eventsLoaded, setEventsLoaded] = useState(false);
     const [isCalendarConnected, setIsCalendarConnected] = useState(false);
     const [isRefreshing, setIsRefreshing] = useState(false);
-    const [showNotification, setShowNotification] = useState(false);
+    // The corner toast: the calendar refresh, or #630's mirror notices:
+    // "hidden while your screen was mirrored", told once the mirror ends, and
+    // "your screen is mirrored", when the user shows Natively during one.
+    const [notification, setNotification] = useState<'refreshed' | 'shown-after-mirror' | 'shown-while-mirrored' | null>(null);
+    useEffect(() => {
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        const off = window.electronAPI?.onMirrorNotice?.((kind) => {
+            setNotification(kind);
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(() => setNotification((n) => (n === kind ? null : n)), 8000);
+        });
+        return () => { off?.(); if (timer) clearTimeout(timer); };
+    }, []);
 
     // Global search state (for AI chat overlay)
     const [isGlobalChatOpen, setIsGlobalChatOpen] = useState(false);
@@ -152,12 +164,12 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
         analytics.trackCommandExecuted('refresh_calendar');
         try {
             if (window.electronAPI && window.electronAPI.calendarRefresh) {
-                setShowNotification(true);
+                setNotification('refreshed');
                 await window.electronAPI.calendarRefresh();
                 fetchEvents();
                 fetchMeetings();
                 setTimeout(() => {
-                    setShowNotification(false);
+                    setNotification((n) => (n === 'refreshed' ? null : n));
                 }, 3000);
             } else {
                 console.warn("electronAPI.calendarRefresh not found");
@@ -171,7 +183,7 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
     };
 
     // Keybinds
-    const { isShortcutPressed } = useShortcuts();
+    const { isShortcutPressed, shortcuts } = useShortcuts();
     const isLight = useResolvedTheme() === 'light';
     useEffect(() => {
         let mounted = true;
@@ -1339,7 +1351,7 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
 
             {/* Notification Toast - Liquid Glass (macOS 26 Tahoe Concept) */}
             <AnimatePresence>
-                {showNotification && (
+                {notification && (
                     <motion.div
                         key="refresh-toast"
                         // The corner notices' slide (genieMotion.mjs SLIDE, where the
@@ -1355,20 +1367,32 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                         exit={prefersReducedMotion
                             ? { opacity: 0, transition: { duration: 0.15, ease: 'linear' } }
                             : { x: 'calc(100% + 40px)', opacity: 0, filter: 'blur(2px)', transition: { x: { duration: 0.4, ease: [0.4, 0.2, 1, 0.8] }, opacity: { duration: 0.4, ease: [0.7, 0, 1, 1] }, filter: { duration: 0.4, ease: [0.7, 0, 1, 1] } } }}
-                        className={`fixed bottom-10 right-10 z-[2000] flex items-center gap-4 pl-4 pr-6 py-3.5 rounded-[18px] backdrop-blur-xl saturate-[180%] ring-1 ring-black/10 ${isLight ? 'bg-bg-elevated/90 border border-border-muted shadow-[0_8px_32px_rgba(0,0,0,0.15),inset_0_1px_0_rgba(255,255,255,0.9)]' : 'bg-[#2A2A2E]/40 border border-white/10 shadow-[0_40px_80px_-20px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.3),inset_0_-1px_0_rgba(255,255,255,0.05)]'}`}
+                        className={`fixed bottom-10 right-10 z-[2000] max-w-[340px] flex items-center gap-4 pl-4 pr-6 py-3.5 rounded-[18px] backdrop-blur-xl saturate-[180%] ring-1 ring-black/10 ${isLight ? 'bg-bg-elevated/90 border border-border-muted shadow-[0_8px_32px_rgba(0,0,0,0.15),inset_0_1px_0_rgba(255,255,255,0.9)]' : 'bg-[#2A2A2E]/40 border border-white/10 shadow-[0_40px_80px_-20px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(255,255,255,0.3),inset_0_-1px_0_rgba(255,255,255,0.05)]'}`}
                     >
                         {/* Liquid Icon Orb */}
                         <div className="relative flex items-center justify-center w-9 h-9 rounded-full bg-gradient-to-b from-blue-400/20 to-blue-600/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] border border-white/5">
                             <div className="absolute inset-0 rounded-full bg-blue-500/20 blur-md" />
                             {/* Light: a darker blue and no glow, as ProviderChangeNotice's ORB does;
                                 the dark theme's pale blue-300 vanished into the pale disc. */}
-                            <RefreshCw size={15} className={`relative animate-[spin_2s_linear_infinite] ${isLight ? 'text-blue-600' : 'text-blue-300 drop-shadow-[0_0_5px_rgba(59,130,246,0.6)]'}`} />
+                            {notification === 'shown-after-mirror' || notification === 'shown-while-mirrored'
+                                ? <MonitorOff size={15} className={`relative ${isLight ? 'text-blue-600' : 'text-blue-300 drop-shadow-[0_0_5px_rgba(59,130,246,0.6)]'}`} />
+                                : <RefreshCw size={15} className={`relative animate-[spin_2s_linear_infinite] ${isLight ? 'text-blue-600' : 'text-blue-300 drop-shadow-[0_0_5px_rgba(59,130,246,0.6)]'}`} />}
                         </div>
 
                         {/* Text Content */}
                         <div className="flex flex-col gap-0.5">
-                            <span className="text-[14px] font-semibold text-text-primary leading-none tracking-tight">{t('Refreshed')}</span>
-                            <span className="text-[11px] text-text-tertiary font-medium leading-none tracking-wide">{t('Synced with calendar')}</span>
+                            <span className="text-[14px] font-semibold text-text-primary leading-none tracking-tight">
+                                {notification === 'shown-while-mirrored' ? t('Screen mirrored')
+                                    : notification === 'shown-after-mirror' ? t('Mirroring ended')
+                                    : t('Refreshed')}
+                            </span>
+                            <span className="text-[11px] text-text-tertiary font-medium leading-none tracking-wide">
+                                {/* One short line, as "Synced with calendar": the toast keeps the
+                                    size of the app's other corner toasts (340px at most). */}
+                                {notification === 'shown-while-mirrored' ? `${(shortcuts.toggleVisibility ?? []).join(isMac ? '' : '+')} ${t('hides Natively')}`
+                                    : notification === 'shown-after-mirror' ? t('Natively was hidden')
+                                    : t('Synced with calendar')}
+                            </span>
                         </div>
 
                         {/* Specular Highlight Overlay */}

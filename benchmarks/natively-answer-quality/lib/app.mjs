@@ -18,12 +18,12 @@ import { sha256 } from './metrics.mjs';
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-export async function setupProfile(c, { deepseekKey, agentrouterKey }) {
+export async function setupProfile(c, { deepseekKey, agentrouterKey, nativelyKey }) {
   // Exactly ONE LLM key in the profile, no setModel(): the app's own default routing decides.
   const r = await c.launcher.evaluate(`(async () => {
     const api = window.electronAPI; const out = {};
     out.before = await api.getCurrentLlmConfig();
-    out.ds = ${agentrouterKey ? `await api.setAgentRouterApiKey(${JSON.stringify(agentrouterKey)})` : `await api.setDeepseekApiKey(${JSON.stringify(deepseekKey)})`};
+    out.ds = ${nativelyKey ? `await api.setNativelyApiKey(${JSON.stringify(nativelyKey)})` : agentrouterKey ? `await api.setAgentRouterApiKey(${JSON.stringify(agentrouterKey)})` : `await api.setDeepseekApiKey(${JSON.stringify(deepseekKey)})`};
     out.pro = await api.e2eInvoke('__e2e__:enable-pro');
     out.cfg = await api.getCurrentLlmConfig();
     return out;
@@ -148,7 +148,21 @@ const TYPED_JS = (question, context, timeoutMs) => `(async () => {
 export async function timedAsk(c, { surface, question, uiContext = '', timeoutMs = 90000 }) {
   if (surface === 'hotkey') {
     await c.invoke('__e2e__:inject-transcript', { speaker: 'interviewer', text: question, final: true });
+    // The answer row lives in the overlay: its token batches and its final event go to that window, not the
+    // launcher. NATIVELY_BENCH_OVERLAY_STREAM=1 records them there, so a row carries what was painted, chunk by
+    // chunk, and the final text that replaced it (2026-11-30: proving nothing shown is taken back).
+    const watchOverlay = process.env.NATIVELY_BENCH_OVERLAY_STREAM === '1';
+    if (watchOverlay) {
+      await c.overlay.evaluate(`(() => { const api = window.electronAPI; try { window.__benchCap?.off(); } catch {} const cap = { toks: [], fin: null, t0: performance.now() };
+        const off1 = api.onIntelligenceTokenBatch((d) => { if (d && d.kind === 'suggested_answer') for (const it of d.items || []) cap.toks.push([performance.now() - cap.t0, it.token]); });
+        const off2 = api.onIntelligenceSuggestedAnswer((d) => { cap.fin = { answer: d && d.answer != null ? d.answer : null, ms: performance.now() - cap.t0 }; });
+        cap.off = () => { try { off1(); off2(); } catch {} }; window.__benchCap = cap; return true; })()`);
+    }
     const r = await c.launcher.evaluate(HOTKEY_JS(timeoutMs), timeoutMs + 30000);
+    if (watchOverlay) {
+      const o = await c.overlay.evaluate(`(async () => { await new Promise(r => setTimeout(r, 300)); const cap = window.__benchCap; if (!cap) return null; cap.off(); return { toks: cap.toks, fin: cap.fin }; })()`);
+      if (o) { r.tokens = o.toks; if (o.fin) { r.fin = { answer: o.fin.answer, question: null }; r.finMs = o.fin.ms; } r.overlayStream = true; }
+    }
     const raw = r.tokens.map(x => x[1]).join('');
     const finalText = r.fin?.answer ?? r.ret?.answer ?? null;
     return {
@@ -157,6 +171,8 @@ export async function timedAsk(c, { surface, question, uiContext = '', timeoutMs
       firstTokenMs: r.tokens[0]?.[0] ?? null, lastTokenMs: r.tokens.at(-1)?.[0] ?? null,
       firstChunk: r.tokens[0]?.[1] ?? null, tokenEvents: r.tokens.length, generationIds: r.generationIds,
       totalMs: r.retMs, finalEventMs: r.finMs, heardQuestion: r.fin?.question ?? r.ret?.question ?? null,
+      streamChunks: r.overlayStream ? r.tokens : undefined,
+      modelText: r.overlayStream ? (r.ret?.answer ?? null) : undefined,
     };
   }
   const r = await c.overlay.evaluate(TYPED_JS(question, uiContext, timeoutMs), timeoutMs + 30000);

@@ -7,12 +7,12 @@
 <br/>
 **Same UI as Cluely. More features. Ready in a minute with no API keys, or $0 for personal use with your own. Source available. No data breaches.**
 <br/>
-**The most advanced stealth of any tool we compare, Visual Answers that draw the system design for you, and, new in 3.2, a smarter Auto Answer and screenshot answers about twice as fast.**
+**The most advanced stealth of any tool we compare, Visual Answers that draw the system design for you, and, new in 3.3, answers that know your GitHub projects and a better Auto Answer model.**
 <br/>
 
 ## Sponsored by Sidrune AI
 
-<a href="https://fluxionai.world/register?source=github&campaign=natively&promo=NATIVELY">
+<a href="https://global.sidrune.ai/register?aff=4X9XFNNLNDWJ&promo=NATIVELY_COMMUNITY">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sidrune-logo-white.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/sponsors/sidrune-logo-black.svg">
@@ -20,7 +20,7 @@
   </picture>
 </a>
 
-**We recommend [Sidrune AI](https://fluxionai.world/register?source=github&campaign=natively&promo=NATIVELY): one API for GPT, Claude, and other leading AI models.** Get $3 in API credit through Natively. Sidrune is built into Natively as a provider, so you can pick it in Settings › AI Providers.
+**We recommend [Sidrune AI](https://global.sidrune.ai/register?aff=4X9XFNNLNDWJ&promo=NATIVELY_COMMUNITY): one API for GPT, Claude, and other leading AI models.** Get $3 in API credit through Natively. Sidrune is built into Natively as a provider, so you can pick it in Settings › AI Providers.
 
 <a href="#" style="pointer-events: none; cursor: default; color: inherit; text-decoration: none;" title="#1 Cluely clone · Free Cluely alternative · Source-available interview copilot · Free Interview Coder alternative · AI coding interview assistant · LeetCode AI solver · HackerRank AI cheat · Final Round AI free alternative · LockedIn AI alternative · Parakeet AI source-available · Undetectable interview AI · Stealth mode interview copilot.Cluely clone · Cluely alternative · Free Cluely · Cluely free version · source-available Cluely ·
     Final Round AI clone · Final Round AI alternative · Free Final Round AI · Final Round AI free version ·
@@ -168,9 +168,9 @@ Every star pushes Natively higher in GitHub search, helping developers and job s
 
 ## Demo
 
-![Natively AI Assistant Demo - Real-time Interview Helper and Transcription](assets/natively-ai-meeting-assistant-demo.gif)
+![Natively home screen with recent meetings and the Start Natively button](assets/dashboard-preview.png)
 
-This demo shows **a complete live meeting scenario**:
+Natively covers **a complete live meeting scenario**:
 
 - Real-time transcription as the meeting happens
 - Rolling context awareness across multiple speakers
@@ -193,7 +193,7 @@ Other tools hide a window. Natively hides the whole app, at every layer a screen
 - **Nothing it opens leaks.** Tooltips, dialogs, dropdowns, file pickers and notifications are separate windows, and an overlay that forgets them shows up in the share. In Undetectable mode Natively keeps every one of them out.
 - **No Dock icon, no taskbar button, no tray icon** while Undetectable mode is on.
 - **Process Disguise on macOS and Windows.** Have the app present itself as Terminal, System Settings or Activity Monitor in the process list, the Dock and the taskbar.
-- **Type without losing focus (Windows).** Stealth typing sends your keys to the overlay while your call keeps focus, and Protect Natively shortcuts stops a shortcut from also typing into the app underneath.
+- **Type without losing focus (Windows).** Stealth typing sends your keys to the overlay while your call keeps focus, and Protect Natively shortcuts stops a shortcut from also typing into the app underneath. The app underneath gets none of those keystrokes, so this keeps you in the call but is not a promise that a page or proctoring tool that watches for typing can't notice.
 - **Quiet on the network.** Third-party analytics and crash reporting switch off for as long as Undetectable mode is on.
 
 Interview Coder built its name on process-level hiding. Natively disguises its process on both macOS and Windows, adds everything above, covers the whole interview instead of only the coding round, and is free for personal use.
@@ -546,7 +546,22 @@ While Natively is **free for personal, educational, research, and non-commercial
   </a>
 </p>
 
-### What's New in v3.2.0 (Latest Release)
+### What's New in v3.3.0 (Latest Release)
+
+**Answers that know your projects.** A better Auto Answer model, your GitHub repos as interview sources, Natively hidden on mirrored screens, show and hide from your phone, and run results in page capture.
+
+#### New
+
+| Feature | What it does |
+| :------ | :----------- |
+| **Better Auto Answer model** | A new on-device model decides more accurately which questions are meant for you, so Auto Answer answers those and stays quiet for the rest. In **Settings → Intelligence**. |
+| **Your projects in interviews** | Add your public GitHub repositories in **Profile Intelligence → Project Intel**. Natively reads each one before your interview, so answers about your code name its real functions and files. |
+| **Hidden on shared screens** | With Undetectable on, Natively hides while your screen is mirrored to a projector or TV (AirPlay, Miracast, Win+P Duplicate) and comes back when the mirror ends. |
+| **Show and hide from your phone** | The phone mirror page can show or hide Natively on your computer. |
+| **Run results in page capture** | On HackerRank and LeetCode, **⌘/Ctrl+Y** also brings your code's run result: the status, compiler and runtime errors, your output and the expected output. |
+
+<details>
+<summary><b>What was new in v3.2.0</b></summary>
 
 **Ready from the first minute.** A smarter Auto Answer, screenshot answers about twice as fast, Answer length, every answer on your phone, and Natively plans by the month, the year or the hour.
 
@@ -590,7 +605,9 @@ While Natively is **free for personal, educational, research, and non-commercial
 - Auto Answer's on-device model is downloaded in **Settings → Intelligence**, not shipped in the installer.
 - Electron 43.7.7 and Node 22.13 or later, unchanged from 3.1.0.
 
-> 📄 **[Read the full v3.2.0 release notes →](docs/releases/v3.2.0.md)** · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
+</details>
+
+> 📄 [v3.2.0 release notes](docs/releases/v3.2.0.md) · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
 
 ## Table of Contents
 
@@ -605,7 +622,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 - [AI Coding Assistant](#free-ai-coding-interview-assistant-undetectable-on-leetcode-hackerrank--coderpad)
 - [Natively Plans (no API keys)](#natively-plans-ready-to-use-no-api-keys)
 - [Natively Pro](#natively-pro)
-- [What's New in v3.2.0](#whats-new-in-v320-latest-release)
+- [What's New in v3.3.0](#whats-new-in-v330-latest-release)
 - [Privacy & Security](#privacy--security-core-design-principle)
 - [Get started in a minute](#get-started-in-a-minute)
 - [Installation](#installation-developers--contributors)
@@ -1262,6 +1279,10 @@ Cluely is a $20/month cloud-based tool that stores all data on their servers. In
 #### Is stealth mode actually undetectable?
 
 In the meeting apps we test, yes. Natively hides from the dock, disguises process names as harmless system utilities (Terminal, Activity Monitor, System Settings), and syncs state across all windows. It has been hardened across five major releases and tested against screen share detection in Zoom, Teams, and Google Meet. This is best-effort, not guaranteed: on macOS 15.4+ Apple can let modern capture tools see it anyway, and a phone camera always can.
+
+#### Does Stealth Typing hide that I am typing?
+
+No. Stealth Typing takes your keys before the app underneath sees them (a low-level keyboard hook on Windows, an event tap on macOS), so the meeting app or browser keeps focus while the text goes to Natively's overlay. The focused page does **not** receive `keydown`, `keyup`, `beforeinput` or `input` for those keys. That is on purpose, and it is not invisibility: a page that asks you to type, or proctoring software running on the computer, can still notice a focused page that gets no keystrokes. Treat Stealth Typing as a way to keep focus, not as a promise that your typing can't be observed.
 
 #### Zoom shows my overlay in screen share — how do I fix it?
 

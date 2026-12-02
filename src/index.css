@@ -50,6 +50,43 @@
   font-display: swap;
 }
 
+/* Inter, the app's body font (tailwind fontFamily.sans), bundled (audit
+   2026-12-02). Every window used to load it from fonts.googleapis.com: offline
+   or on a captive network the text waited on that request, and each window
+   start sent a request to Google, in undetectable mode too. These are the same
+   four weights the Google link asked for (400/500/600/700), as Inter 4.1's
+   static text cuts (optical size fixed for text, like the Google instance), so
+   online users see the same text as before and offline users now see Inter
+   instead of the system fallback. */
+@font-face {
+  font-family: 'Inter';
+  src: url('./font/Inter-4.1/web/Inter-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./font/Inter-4.1/web/Inter-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./font/Inter-4.1/web/Inter-SemiBold.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./font/Inter-4.1/web/Inter-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -1412,44 +1449,27 @@
   box-shadow: none !important;
 }
 
-/* In Liquid Glass, use dark zinc text in light mode and soft grey in dark mode */
-[data-theme='light'] [data-interface-theme="liquid-glass"] .ai-response-card p,
-[data-theme='light'] [data-interface-theme="liquid-glass"] .ai-response-card span:not(.token):not(code span):not(pre span),
-[data-theme='light'] [data-interface-theme="liquid-glass"] .ai-response-card li,
-[data-theme='light'] [data-interface-theme="liquid-glass"] .ai-response-card h1,
-[data-theme='light'] [data-interface-theme="liquid-glass"] .ai-response-card h2,
-[data-theme='light'] [data-interface-theme="liquid-glass"] .ai-response-card h3 {
-  color: #18181b !important;
-}
-
-[data-theme='dark'] [data-interface-theme="liquid-glass"] .ai-response-card p,
-[data-theme='dark'] [data-interface-theme="liquid-glass"] .ai-response-card span:not(.token):not(code span):not(pre span),
-[data-theme='dark'] [data-interface-theme="liquid-glass"] .ai-response-card li,
-[data-theme='dark'] [data-interface-theme="liquid-glass"] .ai-response-card h1,
-[data-theme='dark'] [data-interface-theme="liquid-glass"] .ai-response-card h2,
-[data-theme='dark'] [data-interface-theme="liquid-glass"] .ai-response-card h3 {
+/* Liquid Glass paints a dark panel under both app themes (interfaceThemeSurface),
+   so its answer text is light under both. Until 2026-11-30 the light app
+   theme forced #18181b here: black answers on the dark panel (support report,
+   Windows). [data-theme] keeps the old rules' specificity. */
+[data-theme] [data-interface-theme="liquid-glass"] .ai-response-card p,
+[data-theme] [data-interface-theme="liquid-glass"] .ai-response-card span:not(.token):not(code span):not(pre span),
+[data-theme] [data-interface-theme="liquid-glass"] .ai-response-card li,
+[data-theme] [data-interface-theme="liquid-glass"] .ai-response-card h1,
+[data-theme] [data-interface-theme="liquid-glass"] .ai-response-card h2,
+[data-theme] [data-interface-theme="liquid-glass"] .ai-response-card h3 {
   color: #f4f4f5 !important;
 }
 
-[data-theme='light'] [data-interface-theme="liquid-glass"] .ai-response-card a {
-  color: #2563eb !important;
-}
-
-[data-theme='dark'] [data-interface-theme="liquid-glass"] .ai-response-card a {
+[data-theme] [data-interface-theme="liquid-glass"] .ai-response-card a {
   color: #60a5fa !important;
 }
 
-[data-theme='light'] [data-interface-theme="liquid-glass"] .ai-response-card .text-\[\#4ade80\],
-[data-theme='light'] [data-interface-theme="liquid-glass"] .ai-response-card .text-emerald-400,
-[data-theme='light'] [data-interface-theme="liquid-glass"] .ai-response-card .text-emerald-500,
-[data-theme='light'] [data-interface-theme="liquid-glass"] .ai-response-card .text-text-tertiary {
-  color: #52525b !important;
-}
-
-[data-theme='dark'] [data-interface-theme="liquid-glass"] .ai-response-card .text-\[\#4ade80\],
-[data-theme='dark'] [data-interface-theme="liquid-glass"] .ai-response-card .text-emerald-400,
-[data-theme='dark'] [data-interface-theme="liquid-glass"] .ai-response-card .text-emerald-500,
-[data-theme='dark'] [data-interface-theme="liquid-glass"] .ai-response-card .text-text-tertiary {
+[data-theme] [data-interface-theme="liquid-glass"] .ai-response-card .text-\[\#4ade80\],
+[data-theme] [data-interface-theme="liquid-glass"] .ai-response-card .text-emerald-400,
+[data-theme] [data-interface-theme="liquid-glass"] .ai-response-card .text-emerald-500,
+[data-theme] [data-interface-theme="liquid-glass"] .ai-response-card .text-text-tertiary {
   color: rgba(255, 255, 255, 0.8) !important;
 }
 
@@ -1482,44 +1502,27 @@
 
 
 
-/* Ensure child text elements match theme contrast in Modern Jelly style */
-[data-theme='light'] [data-interface-theme="modern"] .ai-response-card p,
-[data-theme='light'] [data-interface-theme="modern"] .ai-response-card span:not(.token):not(code span):not(pre span),
-[data-theme='light'] [data-interface-theme="modern"] .ai-response-card li,
-[data-theme='light'] [data-interface-theme="modern"] .ai-response-card h1,
-[data-theme='light'] [data-interface-theme="modern"] .ai-response-card h2,
-[data-theme='light'] [data-interface-theme="modern"] .ai-response-card h3 {
-  color: #18181b !important;
-}
-
-[data-theme='dark'] [data-interface-theme="modern"] .ai-response-card p,
-[data-theme='dark'] [data-interface-theme="modern"] .ai-response-card span:not(.token):not(code span):not(pre span),
-[data-theme='dark'] [data-interface-theme="modern"] .ai-response-card li,
-[data-theme='dark'] [data-interface-theme="modern"] .ai-response-card h1,
-[data-theme='dark'] [data-interface-theme="modern"] .ai-response-card h2,
-[data-theme='dark'] [data-interface-theme="modern"] .ai-response-card h3 {
+/* Modern paints a dark panel under both app themes (interfaceThemeSurface),
+   so its answer text is light under both. Until 2026-11-30 the light app
+   theme forced #18181b here: black answers on the dark panel (support report,
+   Windows). [data-theme] keeps the old rules' specificity. */
+[data-theme] [data-interface-theme="modern"] .ai-response-card p,
+[data-theme] [data-interface-theme="modern"] .ai-response-card span:not(.token):not(code span):not(pre span),
+[data-theme] [data-interface-theme="modern"] .ai-response-card li,
+[data-theme] [data-interface-theme="modern"] .ai-response-card h1,
+[data-theme] [data-interface-theme="modern"] .ai-response-card h2,
+[data-theme] [data-interface-theme="modern"] .ai-response-card h3 {
   color: #ffffff !important;
 }
 
-[data-theme='light'] [data-interface-theme="modern"] .ai-response-card a {
-  color: #2563eb !important;
-}
-
-[data-theme='dark'] [data-interface-theme="modern"] .ai-response-card a {
+[data-theme] [data-interface-theme="modern"] .ai-response-card a {
   color: #93c5fd !important;
 }
 
-[data-theme='light'] [data-interface-theme="modern"] .ai-response-card .text-\[\#4ade80\],
-[data-theme='light'] [data-interface-theme="modern"] .ai-response-card .text-emerald-400,
-[data-theme='light'] [data-interface-theme="modern"] .ai-response-card .text-emerald-500,
-[data-theme='light'] [data-interface-theme="modern"] .ai-response-card .text-text-tertiary {
-  color: #52525b !important;
-}
-
-[data-theme='dark'] [data-interface-theme="modern"] .ai-response-card .text-\[\#4ade80\],
-[data-theme='dark'] [data-interface-theme="modern"] .ai-response-card .text-emerald-400,
-[data-theme='dark'] [data-interface-theme="modern"] .ai-response-card .text-emerald-500,
-[data-theme='dark'] [data-interface-theme="modern"] .ai-response-card .text-text-tertiary {
+[data-theme] [data-interface-theme="modern"] .ai-response-card .text-\[\#4ade80\],
+[data-theme] [data-interface-theme="modern"] .ai-response-card .text-emerald-400,
+[data-theme] [data-interface-theme="modern"] .ai-response-card .text-emerald-500,
+[data-theme] [data-interface-theme="modern"] .ai-response-card .text-text-tertiary {
   color: rgba(255, 255, 255, 0.85) !important;
 }
 

@@ -190,9 +190,10 @@ export function profileWholeInfo(
   docs: ReadonlyArray<Pick<ProfileDocLike, 'kind' | 'sourceId' | 'versionId' | 'rawText'> & { structured?: ProfileDocLike['structured'] }>,
   allowedSourceTypes: readonly SourceType[],
   profileSources: readonly SourceType[],
-): { tokens: number; docs: number; answersTokens?: number } | null {
+): { tokens: number; docs: number; answersTokens?: number; resumeOnly?: boolean } | null {
   const authorized = new Set<SourceType>((profileSources ?? []).filter((t) => (allowedSourceTypes ?? []).includes(t)));
   let tokens = 0; let count = 0; let answersTokens = 0; let sizeUnknown = false;
+  let resumeTokens = 0; let resumeCount = 0; let resumeSizeUnknown = false;
   for (const doc of docs ?? []) {
     // The user's own answers are one more whole item. Their size is reported
     // apart: it is room the plan adds, never part of the question "do the résumé
@@ -206,11 +207,20 @@ export function profileWholeInfo(
     if (doc.kind !== 'resume' && doc.kind !== 'jd') continue;
     if (!authorized.has(TYPE_FOR_KIND[doc.kind]) || !doc.sourceId || !doc.versionId) continue;
     const raw = typeof doc.rawText === 'string' ? doc.rawText.trim() : '';
-    if (!raw) { sizeUnknown = true; continue; }                 // size unknown: retrieval as before
+    if (!raw) { sizeUnknown = true; if (doc.kind === 'resume') resumeSizeUnknown = true; continue; } // size unknown: retrieval as before
     tokens += Math.ceil(raw.length / 4);
     count += 1;
+    if (doc.kind === 'resume') { resumeTokens += Math.ceil(raw.length / 4); resumeCount += 1; }
   }
   const fits = !sizeUnknown && count > 0 && tokens <= PROFILE_WHOLE_MAX_TOKENS;
+  // Too large together: the résumé alone still goes whole when it fits, and the job description is read in passages.
+  // A résumé read in passages is not the user's full record, so "X is not on it" could not be said (prompt-composer
+  // toolVerdictNotice), and a long job description used to switch that off for every question (2026-11-30).
+  if (!fits && !resumeSizeUnknown && resumeCount > 0 && resumeCount < count + (sizeUnknown ? 1 : 0) && resumeTokens <= PROFILE_WHOLE_MAX_TOKENS) {
+    return answersTokens > 0
+      ? { tokens: resumeTokens, docs: resumeCount, answersTokens, resumeOnly: true }
+      : { tokens: resumeTokens, docs: resumeCount, resumeOnly: true };
+  }
   if (!fits) return answersTokens > 0 ? { tokens: 0, docs: 0, answersTokens } : null;
   return answersTokens > 0 ? { tokens, docs: count, answersTokens } : { tokens, docs: count };
 }
@@ -648,9 +658,10 @@ export function createProfileRetrievalPort(input: ProfilePortInput): RetrievalPo
   const chunkVersions = new Map<string, string>();
   const sourceScopes = new Map<string, EvidenceScope>();
   const chunks: PortChunk[] = [];
-  /** Raw text of each registered résumé / JD; `wholeBlocked` when one of them has none. */
+  /** Raw text of each registered résumé / JD; `wholeBlocked` when one of them has none (`resumeBlocked`: a résumé). */
   const wholeTexts = new Map<string, { fileName: string; text: string }>();
   let wholeBlocked = false;
+  let resumeBlocked = false;
   /** The user's own answers, as one text per fact document: handed over with a whole profile, never on their own. */
   const ownAnswerTexts = new Map<string, { fileName: string; text: string }>();
 
@@ -738,7 +749,7 @@ export function createProfileRetrievalPort(input: ProfilePortInput): RetrievalPo
     if (idx === 0) continue;                                    // nothing renderable ⇒ not registered
     if (doc.kind === 'resume' || doc.kind === 'jd') {
       if (raw) wholeTexts.set(doc.sourceId, { fileName: doc.fileName, text: raw });
-      else wholeBlocked = true;
+      else { wholeBlocked = true; if (doc.kind === 'resume') resumeBlocked = true; }
     }
     if (doc.kind === 'fact') {
       const own = ownAnswersWholeText(doc.structured);
@@ -754,8 +765,17 @@ export function createProfileRetrievalPort(input: ProfilePortInput): RetrievalPo
 
   // Handed over whole (see PROFILE_WHOLE_MAX_TOKENS): every registered résumé /
   // JD has raw text and together they fit.
-  const wholeTokens = [...wholeTexts.values()].reduce((n, d) => n + Math.ceil(d.text.length / 4), 0);
-  const wholeEligible = input.wholeDocuments !== false && !wholeBlocked && wholeTexts.size > 0 && wholeTokens <= PROFILE_WHOLE_MAX_TOKENS;
+  const sizeOf = (ids: string[]) => ids.reduce((n, id) => n + Math.ceil((wholeTexts.get(id)?.text.length ?? 0) / 4), 0);
+  const allIds = [...wholeTexts.keys()];
+  const resumeIds = allIds.filter((id) => sourceTypes.get(id) === 'RESUME');
+  // Together when they fit; else the résumé alone when it fits, the job description in passages (profileWholeInfo
+  // says the same to the plan).
+  const wholeIds = new Set<string>(input.wholeDocuments === false || allIds.length === 0 ? []
+    : !wholeBlocked && sizeOf(allIds) <= PROFILE_WHOLE_MAX_TOKENS ? allIds
+      : !resumeBlocked && resumeIds.length > 0 && resumeIds.length < allIds.length + (wholeBlocked ? 1 : 0) && sizeOf(resumeIds) <= PROFILE_WHOLE_MAX_TOKENS ? resumeIds
+        : []);
+  const wholeEligible = wholeIds.size > 0;
+  const everyDocWhole = wholeEligible && !wholeBlocked && wholeIds.size === allIds.length;
 
   // Corpus arbitration over THIS port's chunks (see orchestrator). Statistics
   // are built once per port — a port is constructed per turn from documents
@@ -880,7 +900,7 @@ export function createProfileRetrievalPort(input: ProfilePortInput): RetrievalPo
       // chunk, BM25's hit went with it. The two arms fail differently; neither
       // may silence the other.
       let semanticRaw: RawRetrievedChunk[] = [];
-      if (input.rawRetriever && !whole) {
+      if (input.rawRetriever && !(whole && everyDocWhole)) {
         // A DEADLINE and a VOICE (review finding, reproduced): the arm was awaited
         // with no budget — a 6 s embedding stall held back BM25 evidence that was
         // already computed and the turn took 6,008 ms — and a throwing arm left
@@ -897,7 +917,7 @@ export function createProfileRetrievalPort(input: ProfilePortInput): RetrievalPo
           console.warn(`[ProfileRetrievalPort] semantic arm unavailable this turn (${e instanceof Error ? e.message : String(e)}); using BM25 only`);
           semanticRaw = [];
         } finally { if (timer) clearTimeout(timer); }
-        semanticRaw = semanticRaw.filter((r) => r && typeof r.text === 'string' && r.text.trim() && sourceTypes.has(r.sourceId));
+        semanticRaw = semanticRaw.filter((r) => r && typeof r.text === 'string' && r.text.trim() && sourceTypes.has(r.sourceId) && !(whole && wholeIds.has(r.sourceId)));
       }
       const useSemantic = semanticRaw.length > 0;
       const discriminative = firedRules.filter((rule) => {
@@ -1000,13 +1020,13 @@ export function createProfileRetrievalPort(input: ProfilePortInput): RetrievalPo
       // The user's own answers ride along as one more whole item, in place of
       // their per-answer sections: the question that needs one rarely shares a
       // word with it, and together they are a few hundred tokens.
-      const wholeRows = [...(whole ? wholeTexts.entries() : []), ...(wholeAnswers ? ownAnswerTexts.entries() : [])].map(([sourceId, d]) => ({
+      const wholeRows = [...(whole ? [...wholeTexts.entries()].filter(([id]) => wholeIds.has(id)) : []), ...(wholeAnswers ? ownAnswerTexts.entries() : [])].map(([sourceId, d]) => ({
         c: { sourceId, fileName: d.fileName, section: PROFILE_WHOLE_SECTION, text: d.text, chunkIndex: 200_000, boostKey: 'whole_document', completeInventory: false } as PortChunk,
         score: 1,
       }));
 
       return scoredChunks
-        .filter((s) => !(whole && s.c.boostKey === 'raw_document') && !(wholeAnswers && s.c.boostKey === OWN_ANSWERS_BOOST_KEY))
+        .filter((s) => !(whole && s.c.boostKey === 'raw_document' && wholeIds.has(s.c.sourceId)) && !(wholeAnswers && s.c.boostKey === OWN_ANSWERS_BOOST_KEY))
         .concat(wholeRows)
         .concat([...semanticByText.values()].map((row) => ({ ...row, i: -1 })))
         .filter((s) => s.score > 0.05)

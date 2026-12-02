@@ -40,6 +40,74 @@ const encodeWithSharp: JpegEncoder = async (filePath, { edge, quality }) =>
     .jpeg({ quality })
     .toBuffer();
 
+// ── Second encoder: Electron's own nativeImage (2026-12-02) ──────────────────
+// When sharp could not encode a capture, every caller fell back to sending the
+// raw file, and skipped it when it was over 500 KB, which a retina PNG always
+// is. The question then went out WITHOUT its screenshot and was answered blind.
+// nativeImage decodes PNG and JPEG and encodes JPEG on macOS and Windows alike,
+// and does not depend on sharp or on any native module of ours, so a capture
+// sharp chokes on still gets its JPEG.
+
+/** The slice of Electron's nativeImage this needs (injectable for tests). */
+export interface NativeImageLike {
+  createFromBuffer(buf: Buffer): {
+    isEmpty(): boolean;
+    getSize(): { width: number; height: number };
+    resize(opts: { width: number; height: number; quality?: 'good' | 'better' | 'best' }): ReturnType<NativeImageLike['createFromBuffer']>;
+    toJPEG(quality: number): Buffer;
+  };
+}
+
+/** Electron's nativeImage, or null outside Electron (plain Node / ELECTRON_RUN_AS_NODE tests). */
+function electronNativeImage(): NativeImageLike | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const ni = require('electron')?.nativeImage;
+    return ni && typeof ni.createFromBuffer === 'function' ? ni : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Same contract as the sharp encoder: longest edge ≤ spec.edge, never enlarged, JPEG at spec.quality. */
+export async function encodeWithNativeImage(
+  filePath: string,
+  { edge, quality }: JpegSpec,
+  nativeImageImpl: NativeImageLike | null = electronNativeImage(),
+): Promise<Buffer> {
+  if (!nativeImageImpl) throw new Error('nativeImage is not available outside Electron');
+  const img = nativeImageImpl.createFromBuffer(await fs.promises.readFile(filePath));
+  if (img.isEmpty()) throw new Error('nativeImage could not decode the image');
+  const { width, height } = img.getSize();
+  const scale = Math.min(1, edge / Math.max(width, height));
+  const sized = scale < 1
+    ? img.resize({ width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), quality: 'best' })
+    : img;
+  return sized.toJPEG(quality);
+}
+
+/**
+ * `primary`, and `fallback` when it fails. Rejects with the PRIMARY's error when
+ * both fail, so a caller's own last resort and its logging behave as before.
+ */
+export function jpegEncoderWithFallback(primary: JpegEncoder, fallback: JpegEncoder): JpegEncoder {
+  return async (filePath, spec) => {
+    try {
+      return await primary(filePath, spec);
+    } catch (primaryErr: any) {
+      try {
+        const buf = await fallback(filePath, spec);
+        console.warn(`[preparedJpeg] sharp could not encode a screenshot (${primaryErr?.message ?? primaryErr}); made its JPEG with nativeImage instead`);
+        return buf;
+      } catch {
+        throw primaryErr;
+      }
+    }
+  };
+}
+
+const defaultEncoder: JpegEncoder = jpegEncoderWithFallback(encodeWithSharp, (p, spec) => encodeWithNativeImage(p, spec));
+
 /** Size + mtime ride in the key, so a file rewritten under the same name is never served stale. */
 function keyFor(filePath: string, spec: JpegSpec): string | null {
   try {
@@ -55,7 +123,7 @@ function keyFor(filePath: string, spec: JpegSpec): string | null {
  * otherwise encoded now (and kept). Rejects exactly as an uncached encode
  * would, so callers keep their own fallbacks; a failure is never cached.
  */
-export function preparedJpeg(filePath: string, spec: JpegSpec, encode: JpegEncoder = encodeWithSharp): Promise<Buffer> {
+export function preparedJpeg(filePath: string, spec: JpegSpec, encode: JpegEncoder = defaultEncoder): Promise<Buffer> {
   const key = keyFor(filePath, spec);
   if (!key) return encode(filePath, spec);
   const hit = entries.get(key);
@@ -81,7 +149,7 @@ export function preparedJpeg(filePath: string, spec: JpegSpec, encode: JpegEncod
 export function prewarmPreparedJpeg(
   filePath: string,
   specs: JpegSpec[] = [NATIVELY_API_JPEG, SCREEN_CAPTURE_JPEG],
-  encode: JpegEncoder = encodeWithSharp,
+  encode: JpegEncoder = defaultEncoder,
 ): void {
   for (const spec of specs) preparedJpeg(filePath, spec, encode).catch(() => {});
 }

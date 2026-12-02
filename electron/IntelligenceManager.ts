@@ -348,7 +348,7 @@ export class IntelligenceManager extends EventEmitter {
         return this.engine.runAssistMode();
     }
 
-    async runWhatShouldISay(question?: string, confidence?: number, imagePaths?: string[], options?: { skipCooldown?: boolean; forceFresh?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; pressedAt?: number }): Promise<string | null> {
+    async runWhatShouldISay(question?: string, confidence?: number, imagePaths?: string[], options?: { skipCooldown?: boolean; forceFresh?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean }): Promise<string | null> {
         return this.engine.runWhatShouldISay(question, confidence, imagePaths, options);
     }
 
@@ -491,6 +491,11 @@ export class IntelligenceManager extends EventEmitter {
     /** Regenerate V3 notes for a saved meeting (optionally with a different mode/tone). */
     async regenerateMeetingSummary(meetingId: string, opts?: { templateType?: string; modeId?: string; noteTemplateId?: string | null; tone?: 'professional' | 'warm' | 'concise' | 'friendly' | 'your_style' }): Promise<boolean> {
         return this.persistence.regenerateSavedMeeting(meetingId, opts);
+    }
+
+    /** Settle a meeting whose notes read "being written" with no pass writing them (#778). True when the row changed. */
+    settleAbandonedNotes(meetingId: string): boolean {
+        return this.persistence.settleAbandonedNotes(meetingId);
     }
 
     /** Regenerate only the follow-up draft for a saved meeting (V3 notes or older ones). */

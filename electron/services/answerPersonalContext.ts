@@ -19,6 +19,8 @@ export interface AnswerPersonalContext {
   modeNotes?: string;
   /** Skills switched to "Use in every answer", rendered. */
   standingSkills?: string;
+  /** Rule-headed sections of the mode's reference files (autopilot 2026-11-27). */
+  answeringRules?: string;
 }
 
 export interface AnswerPersonalContextOptions {
@@ -90,6 +92,32 @@ export function personalContextBlockForAnswers(
   }
 }
 
+/**
+ * The user's GitHub repository briefs cut to this question (#781), as ONE block
+ * for the legacy paths (V3 off or failed, the manual answer, typed chat's
+ * fallback). The V3 composer carries the same text as its code_repos section;
+ * this renders it with the same section builder so the wording cannot drift.
+ * Profile data: '' when the "Profile and history" scope is off or unreadable
+ * (fail closed, as for About you). Never throws.
+ */
+export async function codeReposBlockForAnswers(
+  question: string,
+  opts: { sessionId?: string; isFollowUp?: boolean } = {},
+): Promise<string> {
+  try {
+    const scopes = require('../context-intelligence/policies/provider-scope-policy') as typeof import('../context-intelligence/policies/provider-scope-policy');
+    if (scopes.isScopeDenied('profile_history', scopes.readProviderScopePolicy())) return '';
+    const text = await (require('./repoBrief') as typeof import('./repoBrief')).repoContextForQuestion(question, opts);
+    if (!text.trim()) return '';
+    const composer = require('../context-intelligence/generation/prompt-composer') as typeof import('../context-intelligence/generation/prompt-composer');
+    // No question section on these paths to sit after: the answer shape
+    // follows the block directly.
+    return [composer.codeReposSection(text), composer.repoAnswerShapeSection(text)].filter(Boolean).join('\n\n');
+  } catch {
+    return '';
+  }
+}
+
 export function personalContextForAnswers(opts: AnswerPersonalContextOptions = {}): AnswerPersonalContext {
   const out: AnswerPersonalContext = { userBio: '' };
   try {
@@ -101,9 +129,16 @@ export function personalContextForAnswers(opts: AnswerPersonalContextOptions = {
     if (notes) out.modeNotes = notes;
   } catch { /* mode notes unavailable */ }
   try {
+    const { ModesManager } = require('./ModesManager') as typeof import('./ModesManager');
+    // V3 composer only (answeringRulesSection); the legacy block above leaves it out (not measured there).
+    const rules = ModesManager.getInstance().getActiveModeAnsweringRules(opts.answerType, opts.modeId ?? undefined);
+    if (rules) out.answeringRules = rules;
+  } catch { /* answering rules unavailable */ }
+  try {
     const { SkillsManager } = require('./SkillsManager') as typeof import('./SkillsManager');
     const block = SkillsManager.getInstance().getAlwaysOnPromptBlock(opts.explicitSkillId ?? undefined);
     if (block) out.standingSkills = block;
   } catch { /* skills unavailable */ }
   return out;
 }
+

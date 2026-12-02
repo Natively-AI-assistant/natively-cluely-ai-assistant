@@ -120,6 +120,8 @@ interface MeetingOfferPayload {
   autoStartAt: number | null;
 }
 
+type RepoBriefsState = { repos: import('./services/repoBrief/RepoBriefManager').RepoBriefView[]; suggestions: import('./services/repoBrief/githubRepoLinks').RepoSuggestion[]; max: number };
+
 interface ElectronAPI {
   updateContentDimensions: (dimensions: { width: number; height: number }) => Promise<void>;
   updateContentDimensionsCentered: (dimensions: {
@@ -1205,6 +1207,11 @@ interface ElectronAPI {
   profileDraftOwnAnswers: () => Promise<{ success: boolean; written?: string[]; error?: string }>;
   onProfileOwnAnswersUpdated: (callback: (data: { written: string[] }) => void) => () => void;
   profileGetProfile: () => Promise<any>;
+  repoBriefsList: () => Promise<RepoBriefsState>;
+  repoBriefsAdd: (url: string, projectName?: string) => Promise<({ success: true } & RepoBriefsState) | { success: false; error?: string; proRequired?: boolean }>;
+  repoBriefsRemove: (key: string) => Promise<{ success: boolean } & Partial<RepoBriefsState>>;
+  repoBriefsRefresh: (key: string) => Promise<{ success: boolean; error?: string } & Partial<RepoBriefsState>>;
+  onRepoBriefsUpdated: (callback: (data: RepoBriefsState) => void) => () => void;
   profileGetCompanyDossier: () => Promise<any | null>;
   profileSelectFile: () => Promise<{
     success?: boolean;
@@ -1312,6 +1319,18 @@ interface ElectronAPI {
   getAutoAnswerAccess: () => Promise<{ available: boolean; allowed: boolean; basis: 'pro' | 'sharing' | 'none'; uploads: boolean; consent: { version: number; grantedAt: string } | null; enabled: boolean }>;
   setAutoAnswerTrainingConsent: (granted: boolean) => Promise<{ success: boolean; error?: string }>;
   onAutoAnswerAccessRequired: (callback: (info: { reason: string }) => void) => () => void;
+  /** A Pro mode switched off, or trial data removed, without Pro (services/proStandDownNotice.ts); null when it is gone. */
+  onProStandDownNotice: (callback: (notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => void) => () => void;
+  /** The overlay's banner for it was closed or acted on. */
+  proStandDownNoticeSeen: () => Promise<{ success: boolean }>;
+  /** One of the user's own AI keys was refused for good (LLMHelper.onOwnKeyRefused). */
+  onOwnKeyRefused: (callback: (info: { provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' }) => void) => () => void;
+  /**
+   * #630: 'shown-after-mirror', the screen stopped mirroring and Natively,
+   * hidden during it, is back; 'shown-while-mirrored', the user showed it on a
+   * mirrored screen.
+   */
+  onMirrorNotice: (callback: (kind: 'shown-after-mirror' | 'shown-while-mirrored') => void) => () => void;
   getAutoAnswerModelStatus: () => Promise<AutoAnswerModelState>;
   installAutoAnswerModel: () => Promise<AutoAnswerModelState>;
   removeAutoAnswerModel: () => Promise<AutoAnswerModelState>;
@@ -1360,7 +1379,7 @@ interface ElectronAPI {
   }>;
   setScreenshotDisplay: (preference: string) => Promise<{ success: boolean; error?: string }>;
   /** Settings › Overlay › Answer length. get: what answers use now (Smart without Pro). */
-  getAnswerLength: () => Promise<{ value: 'shorter' | 'smart' | 'longer' }>;
+  getAnswerLength: () => Promise<{ value: 'shorter' | 'smart' | 'longer'; setByRealtimePrompt?: boolean }>;
   setAnswerLength: (value: 'shorter' | 'smart' | 'longer') => Promise<{ success: boolean; error?: string; message?: string }>;
   cropperPickDisplay: () => void;
   cropperDrag: (active: boolean) => void;
@@ -1975,7 +1994,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('switch-to-ollama', model, url),
   switchToGemini: (apiKey?: string, modelId?: string) =>
     ipcRenderer.invoke('switch-to-gemini', apiKey, modelId),
-  testLlmConnection: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter', apiKey: string) =>
+  testLlmConnection: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode', apiKey: string) =>
     ipcRenderer.invoke('test-llm-connection', provider, apiKey),
   selectServiceAccount: () => ipcRenderer.invoke('select-service-account'),
 
@@ -1996,6 +2015,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getAvailableNinerouterModels: () => ipcRenderer.invoke('get-available-ninerouter-models'),
   refreshNinerouterModels: () => ipcRenderer.invoke('refresh-ninerouter-models'),
   testNinerouterConnection: (config?: { apiKey?: string; baseURL?: string }) => ipcRenderer.invoke('test-ninerouter-connection', config),
+  // OpenCode — one key, four wire protocols. Models are stored prefixed
+  // (`opencode/<id>`); the metadata that decides the protocol is persisted main-side.
+  setOpencodeApiKey: (apiKey: string) => ipcRenderer.invoke('set-opencode-api-key', apiKey),
+  getAvailableOpencodeModels: () => ipcRenderer.invoke('get-available-opencode-models'),
   getCloudFetchedModels: () => ipcRenderer.invoke('get-cloud-fetched-models'),
   getDisabledProviders: () => ipcRenderer.invoke('get-disabled-providers'),
   setDisabledProviders: (providers: string[]) => ipcRenderer.invoke('set-disabled-providers', providers),
@@ -3512,6 +3535,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => { ipcRenderer.removeListener('profile:own-answers-updated', subscription); };
   },
   profileGetProfile: () => ipcRenderer.invoke('profile:get-profile'),
+  repoBriefsList: () => ipcRenderer.invoke('repo-briefs:list'),
+  repoBriefsAdd: (url: string, projectName?: string) => ipcRenderer.invoke('repo-briefs:add', url, projectName),
+  repoBriefsRemove: (key: string) => ipcRenderer.invoke('repo-briefs:remove', key),
+  repoBriefsRefresh: (key: string) => ipcRenderer.invoke('repo-briefs:refresh', key),
+  onRepoBriefsUpdated: (callback: (data: any) => void) => {
+    const subscription = (_: any, data: any) => callback(data);
+    ipcRenderer.on('repo-briefs:updated', subscription);
+    return () => { ipcRenderer.removeListener('repo-briefs:updated', subscription); };
+  },
   profileGetCompanyDossier: () => ipcRenderer.invoke('profile:get-company-dossier'),
   profileSelectFile: () => ipcRenderer.invoke('profile:select-file'),
 
@@ -3555,7 +3587,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setTavilyApiKey: (apiKey: string) => ipcRenderer.invoke('set-tavily-api-key', apiKey),
 
   // Dynamic Model Discovery & Live Catalog
-  fetchProviderModels: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter', apiKey: string) =>
+  fetchProviderModels: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode', apiKey: string) =>
     ipcRenderer.invoke('fetch-provider-models', provider, apiKey),
   onLiveCatalogUpdated: (callback: (data: { provider?: string; models?: any[] }) => void) => {
     const subscription = (_: any, data: { provider?: string; models?: any[] }) => callback(data);
@@ -3564,7 +3596,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.removeListener('models-catalog-updated', subscription);
     };
   },
-  setProviderPreferredModel: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'litellm' | 'ninerouter', modelId: string) =>
+  setProviderPreferredModel: (provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'litellm' | 'ninerouter' | 'opencode', modelId: string) =>
     ipcRenderer.invoke('set-provider-preferred-model', provider, modelId),
 
   // License Management
@@ -3639,6 +3671,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setAutoAnswerEnabled: (enabled: boolean) => ipcRenderer.invoke('set-auto-answer-enabled', enabled),
   getAutoAnswerAccess: () => ipcRenderer.invoke('auto-answer:get-access'),
   setAutoAnswerTrainingConsent: (granted: boolean) => ipcRenderer.invoke('auto-answer:set-training-consent', granted),
+  onMirrorNotice: (callback: (kind: 'shown-after-mirror' | 'shown-while-mirrored') => void) => {
+    const subscription = (_: unknown, kind: 'shown-after-mirror' | 'shown-while-mirrored') => callback(kind);
+    ipcRenderer.on('stealth:mirror-notice', subscription);
+    return () => { ipcRenderer.removeListener('stealth:mirror-notice', subscription); };
+  },
+  onProStandDownNotice: (callback: (notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => void) => {
+    const subscription = (_: unknown, notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => callback(notice);
+    ipcRenderer.on('pro:stand-down-notice', subscription);
+    return () => { ipcRenderer.removeListener('pro:stand-down-notice', subscription); };
+  },
+  proStandDownNoticeSeen: () => ipcRenderer.invoke('pro:stand-down-notice-seen'),
+  onOwnKeyRefused: (callback: (info: { provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' }) => void) => {
+    const subscription = (_: unknown, info: { provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' }) => callback(info);
+    ipcRenderer.on('own-key-refused', subscription);
+    return () => { ipcRenderer.removeListener('own-key-refused', subscription); };
+  },
   onAutoAnswerAccessRequired: (callback: (info: { reason: string }) => void) => {
     const subscription = (_: any, info: { reason: string }) => callback(info);
     ipcRenderer.on('auto-answer:access-required', subscription);

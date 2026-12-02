@@ -210,7 +210,7 @@ export function KeyResendHelp({ open, onClose }: { open: boolean; onClose: (from
                     <span className="natively-key-resend-check" aria-hidden="true">
                       <Check size={9} strokeWidth={3} />
                     </span>
-                    <span>{t("If that email has a Natively API key, it's on its way. Check Spam and Promotions too.")}</span>
+                    <span>{t("If that email has a Natively API key or Pro license, it's on its way. Check Spam and Promotions too.")}</span>
                   </motion.p>
                 )}
               </AnimatePresence>

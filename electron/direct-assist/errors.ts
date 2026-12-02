@@ -1,5 +1,6 @@
 import type { DirectAssistErrorCode, DirectAssistErrorPayload, DirectAssistFailureInfo } from './types';
 import { redactSecretsOnly } from '../utils/redactForLog';
+import { isGeminiStreamCut } from '../llm/geminiStreamCut';
 
 export class DirectAssistError extends Error {
   public readonly code: DirectAssistErrorCode;
@@ -73,6 +74,12 @@ export function normalizeDirectAssistError(error: unknown): DirectAssistError {
   }
   if (candidate?.name === 'AbortError' || candidate?.code === 'ABORT_ERR') {
     return new DirectAssistError('CANCELLED', 'The request was cancelled.');
+  }
+  // Gemini's stream stopped partway (geminiStreamCut.ts). The overlay says
+  // "Gemini stopped before finishing" for a cut-off answer, which is exactly
+  // what happened, instead of "Gemini failed" over the SDK's parser sentence.
+  if (isGeminiStreamCut(candidate)) {
+    return new DirectAssistError('INCOMPLETE_STREAM', 'The selected provider stopped before finishing the answer.', true);
   }
 
   // The Natively API refused for its trial or plan allowance (LLMHelper sets
@@ -334,6 +341,8 @@ export function describeDirectAssistFailure(
   const candidate = error as any;
   if (candidate == null) return NOTHING_TO_ADD;
   if (candidate.name === 'AbortError' || candidate.code === 'ABORT_ERR') return NOTHING_TO_ADD;
+  // Our own sentence for a cut Gemini stream says nothing the headline does not.
+  if (isGeminiStreamCut(candidate)) return NOTHING_TO_ADD;
 
   // A sentence we wrote ourselves is already safe to show; it is worth showing
   // only when it explains something ("Cloud providers are disabled in

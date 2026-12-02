@@ -3,9 +3,10 @@ import { createPortal } from 'react-dom';
 import { useT } from '../i18n';
 import {
     Github, Twitter, Linkedin, Instagram, Send, Star, Bug, Mail, Heart,
-    Smartphone, Camera,
+    Smartphone,
     LayoutGrid, Search, FileText, PlayCircle,
     HardDrive, Sliders, Lock, ArrowRight, Check, HandCoins,
+    FolderGit2, MonitorOff, SquareTerminal,
 } from 'lucide-react';
 import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
 import { AutoAnswerIcon } from './AutoAnswerIcon';
@@ -84,12 +85,18 @@ interface AboutItem { title: string; body: string; badge?: string; Icon: AboutIc
 // finding appears, sent only when the person chooses), and one Natively key that
 // moves AI, speech and search to Natively API (PR #767, pack-switch-to-natively).
 // Answer length, the speech-model row and "Packs keep working" moved out to keep five.
+// 3.3 (2026-12-01), the owner's picks from the commits since v3.2.1: Auto
+// Answer decider student v5 (87bbc0550), GitHub repos as interview sources
+// (#781, Profile Intelligence › Project Intel since be70e3d14), hide while the
+// screen is mirrored in Undetectable (#630, macOS CGDisplayIsInMirrorSet,
+// Windows Duplicate), show/hide from the phone mirror page (#667), and the
+// HackerRank/LeetCode run result in the page capture (#646).
 const WHATS_NEW: AboutItem[] = [
-    { title: 'Send a diagnostic report', body: 'If Natively cannot reach its servers, Natively API settings can send a report with a masked log.', Icon: Bug },
-    { title: 'One Natively key', body: 'A pack or plan key runs AI, speech and search on Natively API. Clearing it puts your settings back.', Icon: HandCoins },
-    { title: 'Smarter Auto Answer', body: 'An on-device model decides which questions to answer. In Intelligence.', Icon: AutoAnswerIcon },
-    { title: 'Faster screenshot answers', body: 'Answers start about twice as fast, and you choose the question. In Overlay.', Icon: Camera },
-    { title: 'Answers on your phone', body: 'Every overlay answer streams live to your paired phone.', Icon: Smartphone },
+    { title: 'Better Auto Answer model', body: 'A new on-device model decides more accurately which questions to answer. In Intelligence.', Icon: AutoAnswerIcon },
+    { title: 'Your projects in interviews', body: 'Add your GitHub repos and answers draw on your real work. In Profile Intelligence › Project Intel.', Icon: FolderGit2 },
+    { title: 'Hidden on shared screens', body: 'In Undetectable mode, Natively hides while your screen is mirrored to a projector or TV, and comes back after.', Icon: MonitorOff },
+    { title: 'Show and hide from your phone', body: 'The phone mirror page can show or hide Natively on your computer.', Icon: Smartphone },
+    { title: 'Run results in page capture', body: "On HackerRank and LeetCode, the capture also includes your code's run result and errors.", Icon: SquareTerminal },
 ];
 
 // Compressed 2026-09-25 at the owner's request. Not numbered: they are not a

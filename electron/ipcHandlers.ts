@@ -9,6 +9,7 @@ import { app, BrowserWindow, clipboard, dialog, desktopCapturer, ipcMain, native
 import { startChatWebSearch } from './services/webSearch/chatWebSearch';
 import { setOpenAtLogin, getOpenAtLogin } from './utils/windowsTaskbarPolicy';
 import { normalizeMeetingSurface } from './utils/meetingSurface';
+import { isDeletableScreenshotPath } from './utils/screenshotPathPolicy';
 import { openInNotepadBlockReason, resumeBlockReason } from './services/meeting/meetingResume';
 import { micSettingsUri } from '../src/lib/micPermissionPolicy.mjs';
 import { resolveMacScreenStatus } from '../src/lib/permissionAttentionPolicy.mjs';
@@ -128,7 +129,7 @@ function repairFirstUsefulMs(llmHelper: any, minMs: number = 7000, turnKey?: obj
     minMs,
   });
 }
-import { stripPriorAssistantTurns } from './llm/conversationHistoryPolicy';
+import { stripPriorAssistantTurns, SPEECH_WINDOW_SECONDS } from './llm/conversationHistoryPolicy';
 import { performanceHooks, applyAdaptiveTtft, secondaryStreamObserver } from './llm/performance/wiring';
 import { estimateTokens as _estimatePerfTokens } from './llm/modelCapabilities';
 import { DEEPSEEK_DEFAULT_MODEL, isDeepseekModelId } from './llm/deepseekModels';
@@ -214,6 +215,15 @@ import {
 import { nativelyApiBase } from './services/nativelyApiBase';
 import { startPhonePress, PHONE_LABELS, liveHelperLabel } from './services/phoneMirrorLiveAnswers';
 import { proRefusal } from './services/proGate';
+
+/**
+ * The one export of the private premium licenseVerifyPolicy that this file
+ * calls, typed here rather than with `typeof import('../premium/…')`. A
+ * type-level import makes `typecheck:electron` open the private file, and fork
+ * pull requests do not have it: since 2026-11-21 every fork PR failed Build
+ * Smoke on this line alone. ForkSafePremiumTypeImports2026_11_25 guards it.
+ */
+type LicenseVerifyPolicyModule = { normalizePastedKey(raw: unknown): string };
 
 type DirectAssistSource = 'typed' | 'stt' | 'screenshot';
 
@@ -635,8 +645,31 @@ export function initializeIpcHandlers(appState: AppState): void {
       try { standDownIfNoPro('trial ended'); } catch { /* best effort; the read-time checks still hold */ }
       if (decision.wipe && !expiryWipeAttempted.has(trialId)) {
         expiryWipeAttempted.add(trialId);
+        // What there was to remove, read before the wipe. A user on their own
+        // AI keys gets no "Trial ended" card (resolveExpiredTrial), so without
+        // the overlay notice their résumé disappeared without a word. Read from
+        // the table the wipe empties, so a trial that ran out while the app was
+        // closed counts too (the knowledge engine may not be loaded yet at the
+        // startup read); the engine's own state covers a database it cannot open.
+        let had = { resume: false, jd: false };
+        try {
+          const db = DatabaseManager.getInstance().getDb();
+          const rows = db?.prepare?.("SELECT type, COUNT(*) AS n FROM knowledge_documents WHERE type IN ('resume', 'job_description') GROUP BY type").all?.() as Array<{ type: string; n: number }> | undefined;
+          for (const row of rows ?? []) {
+            if (row.type === 'resume' && row.n > 0) had.resume = true;
+            if (row.type === 'job_description' && row.n > 0) had.jd = true;
+          }
+        } catch { /* no such table yet: nothing was uploaded */ }
+        try {
+          const status = appState.getKnowledgeOrchestrator()?.getStatus?.();
+          had = { resume: had.resume || status?.hasResume === true, jd: had.jd || status?.hasActiveJD === true };
+        } catch { /* the table is the record */ }
         const wiped = wipeTrialProfileData();
         if (wiped.success) sm.set('trialExpiryWipedFor', trialId);
+        // Only when the steps that delete them ran clean: never say "removed" about a file still there.
+        if ((had.resume || had.jd) && !wiped.failed.includes('knowledge') && !wiped.failed.includes('sqlite:knowledge_documents')) {
+          noteProStandDown({ removedResume: had.resume, removedJd: had.jd });
+        }
       }
       if (decision.clearToken) {
         cm.clearTrialToken();
@@ -701,6 +734,13 @@ export function initializeIpcHandlers(appState: AppState): void {
     LiveModelCatalogService.getInstance().setOnUpdated((provider: string, models: { id: string; label: string }[]) => {
       broadcastLiveCatalogUpdated(provider, models);
       if (provider === 'agentrouter') void followAgentRouterCatalogue(models);
+      // The service commits ids only. OpenCode's routing metadata (protocol,
+      // Go-or-paid base, vision) is applied here, AFTER the service's
+      // key-rotation and supersede guards have passed; the fetch behind it is
+      // a cache hit on the save path.
+      if (provider === 'opencode') {
+        void discoverOpencodeModels().catch((e: any) => console.warn('[IPC] OpenCode catalogue apply failed:', e?.message));
+      }
     });
   } catch (e: any) {
     console.warn('[IPC] Could not initialize LiveModelCatalogService update listener:', e?.message);
@@ -862,6 +902,12 @@ export function initializeIpcHandlers(appState: AppState): void {
       // never disagree about what a given id is. The renderer's
       // isProviderEnabled() in AIProvidersSettings.tsx must use the same names.
       const providerFamily = (modelId: string): string => {
+        // OpenCode FIRST. Its ids are the vendors' OWN (`claude-sonnet-5-5`,
+        // `gpt-6.1-sol`, `gemini-3.8-flash`), so every gateway check and every
+        // vendor predicate below would claim one. Classified late, the request is
+        // gated by — and billed to — the user's real vendor key, and nothing
+        // about the answer looks wrong.
+        if (modelId.startsWith('opencode/')) return 'opencode';
         if (modelId === 'natively') return 'natively';
         if (modelId.startsWith('antigravity:')) return 'antigravity';
         if (modelId.startsWith('codex-cli')) return 'codex-cli';
@@ -944,6 +990,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           if (!enabledForFamily.includes(allowListId)) return false;
         } else if (enabledForFamily.length > 0 && !enabledForFamily.includes(allowListId)) return false;
 
+        if (modelId.startsWith('opencode/')) return has(cm.getOpencodeApiKey());
         if (modelId === 'natively') return has(cm.getNativelyApiKey());
         if (modelId.startsWith('codex-cli')) return codexConfig.enabled === true && codexSignedIn;
         if (modelId.startsWith('antigravity:')) return AntigravityService.getInstance().getStatus().signedIn
@@ -1003,6 +1050,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       // Same contract again: stored fully prefixed (`ninerouter/<alias>/<model>`),
       // the form modelAvailable() classifies. Do not re-prefix.
       const ninerouterFallbackModel: string | null = cm.getPreferredModel?.('ninerouter') || null;
+      // Same contract again: stored fully prefixed (`opencode/<model>`), the
+      // form modelAvailable() classifies. Do not re-prefix.
+      const opencodeFallbackModel: string | null = cm.getPreferredModel?.('opencode') || null;
       if (has(cm.getLitellmBaseURL())) {
         try {
           const baseURL = (cm.getLitellmBaseURL() || 'http://localhost:4000/v1').replace(/\/+$/, '');
@@ -1083,6 +1133,12 @@ export function initializeIpcHandlers(appState: AppState): void {
         // falls through to `allProviders.find(...)` -> null and is told "No AI
         // providers configured" while holding a working instance.
         : (ninerouterFallbackModel && modelAvailable(ninerouterFallbackModel)) ? ninerouterFallbackModel
+        // OpenCode earns the same cheap rung: its preferred model is stored
+        // prefixed, and modelAvailable() already enforces the key, the disabled
+        // switch and the allow-list. Without it an OpenCode-only user whose
+        // default went stale is told they have no provider while holding a
+        // working key.
+        : (opencodeFallbackModel && modelAvailable(opencodeFallbackModel)) ? opencodeFallbackModel
         : antigravityFallback ? antigravityFallback
         : allProviders.find((p: any) => modelAvailable(p?.id))?.id
           || null;
@@ -1172,14 +1228,53 @@ export function initializeIpcHandlers(appState: AppState): void {
   }
 
   // Clears premium-only context when the pro license is lost.
-  const clearActiveModeOnLicenseLoss = (): void => {
+  /**
+   * Remember what going without Pro switched off and tell the windows: the
+   * overlay shows it as a banner until it is closed or Pro is back
+   * (services/proStandDownNotice.ts). Never throws.
+   */
+  const noteProStandDown = (patch: import('./services/proStandDownNotice').ProStandDownPatch): void => {
+    try {
+      const { recordProStandDown } = require('./services/proStandDownNotice') as typeof import('./services/proStandDownNotice');
+      const notice = recordProStandDown(SettingsManager.getInstance(), patch);
+      if (!notice) return;
+      BrowserWindow.getAllWindows().forEach((win) => {
+        if (!win.isDestroyed()) win.webContents.send('pro:stand-down-notice', notice);
+      });
+    } catch { /* a notice, never a blocker */ }
+  };
+
+  /** The notice is closed, or Pro is back: forget it and take the banner down. Never throws. */
+  const forgetProStandDown = (): void => {
+    try {
+      const { clearProStandDownNotice, readProStandDownNotice } = require('./services/proStandDownNotice') as typeof import('./services/proStandDownNotice');
+      const sm = SettingsManager.getInstance();
+      if (!readProStandDownNotice(sm)) return;
+      clearProStandDownNotice(sm);
+      BrowserWindow.getAllWindows().forEach((win) => {
+        if (!win.isDestroyed()) win.webContents.send('pro:stand-down-notice', null);
+      });
+    } catch { /* a notice, never a blocker */ }
+  };
+
+  /**
+   * `notice: false` when the user switched Pro off themselves (deactivating
+   * the licence) and so already knows. `pack`: which provider left Natively
+   * API and paused a Pro pack's Pro; the mode comes back with it.
+   */
+  const clearActiveModeOnLicenseLoss = (opts: { notice?: boolean; pack?: import('./services/proStandDownNotice').ProStandDownPackBlock } = {}): void => {
     try {
       // Through ModesManager, not DatabaseManager, so the active-mode snapshot
       // is invalidated with the write. Clearing the row directly left every
       // answer surface still holding the premium mode it had cached — the
       // context this function exists to remove.
-      const { ModesManager } = require('./services/ModesManager');
+      const { ModesManager, modeNeedsPro } = require('./services/ModesManager') as typeof import('./services/ModesManager');
+      // Read before the clear: afterwards there is no trace of which mode it was.
+      const stored = ModesManager.getInstance().getStoredActiveMode();
       ModesManager.getInstance().setActiveMode(null);
+      if (opts.notice !== false && stored && modeNeedsPro(stored)) {
+        noteProStandDown({ modeName: stored.name, pack: opts.pack ?? null });
+      }
       BrowserWindow.getAllWindows().forEach((win) => {
         if (!win.isDestroyed()) win.webContents.send('modes-active-cleared');
       });
@@ -1221,14 +1316,18 @@ export function initializeIpcHandlers(appState: AppState): void {
           // A Pro pack's Pro went off because the AI or speech-to-text moved
           // off Natively API: remember the mode, so switching back puts it
           // back (restorePackStandDown). Used once, the next time Pro is back.
+          let block: import('./services/packs/packProRule').PackProBlock = null;
           try {
             const { currentPackProBlock } = require('./services/proAccess') as typeof import('./services/proAccess');
             const { SettingsManager } = require('./services/SettingsManager');
             // Pro lost any other way (the pack ran out, a plan lapsed): nothing
             // is put back later, so a stale mode cannot return weeks on.
-            SettingsManager.getInstance().set('packProStandDownModeId', stored?.id && currentPackProBlock() !== null ? stored.id : null);
+            block = stored?.id ? currentPackProBlock() : null;
+            SettingsManager.getInstance().set('packProStandDownModeId', block !== null ? stored!.id : null);
           } catch { /* the mode is not put back: the user picks it again */ }
-          clearActiveModeOnLicenseLoss();
+          // The notice says the mode comes back with Natively API, not "get Pro":
+          // a pack owner already paid for it.
+          clearActiveModeOnLicenseLoss({ pack: block });
           changed = true;
         }
       } catch { /* ignore */ }
@@ -1458,7 +1557,8 @@ export function initializeIpcHandlers(appState: AppState): void {
         try { details = lm.getLicenseDetails(); } catch { /* not a pack, as far as we can tell */ }
         const { isPackLicence } = require('./services/packs/packProRule') as typeof import('./services/packs/packProRule');
         if (isPackLicence(details?.provider, details?.plan)) {
-          const pasted = typeof key === 'string' ? key.trim() : '';
+          const { normalizePastedKey } = require('../premium/electron/services/licenseVerifyPolicy') as LicenseVerifyPolicyModule;
+          const pasted = normalizePastedKey(key);
           const { CredentialsManager } = require('./services/CredentialsManager');
           const cm = CredentialsManager.getInstance();
           if (pasted && pasted !== cm.getMainNativelyApiKey() && pasted !== cm.getNativelyPackApiKey()) {
@@ -1583,6 +1683,8 @@ export function initializeIpcHandlers(appState: AppState): void {
   const proWatch = createProWatch(isProOrTrialActive, (allowed) => {
     console.log(`[IPC] Pro ${allowed ? 'available' : 'gone'}: connector servers and Pro switches follow`);
     if (!allowed) standDownIfNoPro('Pro gone');
+    // Back: "needs Pro" is no longer true, so the notice goes.
+    else forgetProStandDown();
     try {
       void require('./services/outputs/outputsIpc').syncConnectorServersWithPro();
     } catch { /* connectors module absent */ }
@@ -1641,6 +1743,8 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Keys the server said are not live (refused, a pack that is over), and keys
   // it did not answer for: asked again only after a while, not every 30 s.
   const keyStateQuietUntil = new Map<string, number>();
+  // natively_switch reports, de-duplicated per key for the whole run.
+  let switchReporter: ((r: import('./services/packs/packNativelySwitch').PackSwitchReport) => void) | null = null;
   let packSwitchEnteredAgain = false;
   const reconcilePackSwitchNow = (opts: { entered?: boolean } = {}): void => {
     if (packSwitchRun) {
@@ -1650,7 +1754,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
     const entered = !!opts.entered;
     packSwitchRun = (async () => {
-      const { reconcilePackSwitch } = require('./services/packs/packNativelySwitch') as typeof import('./services/packs/packNativelySwitch');
+      const { reconcilePackSwitch, createSwitchReporter } = require('./services/packs/packNativelySwitch') as typeof import('./services/packs/packNativelySwitch');
       const { isPackLicence } = require('./services/packs/packProRule') as typeof import('./services/packs/packProRule');
       const { storedLicenceFacts } = require('./services/proAccess') as typeof import('./services/proAccess');
       const { CredentialsManager } = require('./services/CredentialsManager');
@@ -1760,6 +1864,11 @@ export function initializeIpcHandlers(appState: AppState): void {
           return now - packGoneSince >= 20_000; // the next 30 s watch, not the same moment
         },
         log: (m) => console.log(`[IPC] ${m}`),
+        // natively_switch (funnel catalogue): flags only, no setting value, key or id.
+        report: (r) => {
+          switchReporter ??= createSwitchReporter((props) => funnelTelemetry.track('natively_switch', props));
+          switchReporter(r);
+        },
       });
       // Pro follows at once, not at the next 30 s watch.
       if (result) proWatch.check();
@@ -1823,6 +1932,11 @@ export function initializeIpcHandlers(appState: AppState): void {
   } catch (e: any) {
     console.warn('[IPC] licence re-check schedule unavailable:', e?.message || e);
   }
+  // The overlay's "mode is off" banner was closed or acted on (proStandDownNotice.ts).
+  safeHandle('pro:stand-down-notice-seen', async () => {
+    forgetProStandDown();
+    return { success: true };
+  });
   safeHandle('license:deactivate', async () => {
     try {
       const { LicenseManager } = require('../premium/electron/services/LicenseManager');
@@ -1839,8 +1953,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       } catch (e) {
         /* ignore */
       }
-      // Notify all windows so the license UI (ProGate, settings) refreshes immediately
-      clearActiveModeOnLicenseLoss();
+      // Notify all windows so the license UI (ProGate, settings) refreshes immediately.
+      // The user removed the licence themselves: no notice about it.
+      clearActiveModeOnLicenseLoss({ notice: false });
       proWatch.check();
       BrowserWindow.getAllWindows().forEach((win) => {
         if (!win.isDestroyed())
@@ -2176,14 +2291,15 @@ export function initializeIpcHandlers(appState: AppState): void {
   });
 
   safeHandle('delete-screenshot', async (event, filePath: string) => {
-    // Guard: only allow deletion of files within the app's own userData directory
-    const userDataDir = app.getPath('userData');
-    const resolved = path.resolve(filePath);
-    if (!resolved.startsWith(userDataDir + path.sep)) {
-      console.warn('[IPC] delete-screenshot: path outside userData rejected:', filePath);
+    // Guard: only a file directly inside the screenshot folders may be deleted
+    // (audit 2026-12-02: the old userData-prefix test let the renderer delete
+    // the database, credentials or settings; on Windows it was also
+    // case-sensitive). ScreenshotHelper.deleteScreenshot checks the same rule.
+    if (!isDeletableScreenshotPath(filePath, appState.getScreenshotDirectories(), process.platform)) {
+      console.warn('[IPC] delete-screenshot: not a screenshot path, rejected');
       return { success: false, error: 'Path not allowed' };
     }
-    return appState.deleteScreenshot(resolved);
+    return appState.deleteScreenshot(path.resolve(filePath));
   });
 
   safeHandle('take-screenshot', async () => {
@@ -2825,7 +2941,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             let v3ProfilePort: unknown = null;
             let v3ProfileCounts = { profileResume: 0, profileJd: 0, profileFact: 0 };
             let v3ProfileResolved: Array<{ role: string; id: string }> = [];
-            let v3ProfileWhole: { tokens: number; docs: number; answersTokens?: number } | null = null;
+            let v3ProfileWhole: { tokens: number; docs: number; answersTokens?: number; resumeOnly?: boolean } | null = null;
             try {
               if (policy.profileSources?.length) {
                 const { collectV3ProfileSources } = require('./services/knowledge/v3ProfileSources');
@@ -5541,6 +5657,9 @@ export function initializeIpcHandlers(appState: AppState): void {
           });
           // AFTER the rest: an over-budget context is trimmed from its head.
           if (personalBlock) context = context ? `${context}\n\n${personalBlock}` : personalBlock;
+          // The user's repositories (#781), which the V3 composer carries as code_repos.
+          const codeReposBlock = await (require('./services/answerPersonalContext') as typeof import('./services/answerPersonalContext')).codeReposBlockForAnswers(message);
+          if (codeReposBlock) context = context ? `${context}\n\n${codeReposBlock}` : codeReposBlock;
         }
         const legacyWebSearchBlock = await webSearchBlockPromise;
         if (legacyWebSearchBlock) {
@@ -5753,7 +5872,13 @@ export function initializeIpcHandlers(appState: AppState): void {
             },
           ];
           llmHelper.rememberAnswerCall?.(myController.signal, _manualAnswerArgs);
-          const stream = llmHelper.streamChat(..._manualAnswerArgs);
+          // WithOutcome, as the V3 path: a provider that breaks off after its
+          // first words ends the stream quietly, and only the outcome says so.
+          const { stream, outcome: manualStreamOutcome } = llmHelper.streamChatWithOutcome(..._manualAnswerArgs);
+          // Set where a regeneration or a fixed line REPLACES the streamed
+          // answer: that one was not cut off. Rewrites of the same text
+          // (sanitise, humanise, opener strip) leave it false.
+          let manualAnswerReplaced = false;
 
           // Coding chat STREAMS LIVE through a gate that holds tokens only until
           // the first "## " heading is confirmed (never code-first), then passes
@@ -6010,6 +6135,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             finalGenerationMode = 'provider_error_no_answer';
             sessionWriteDecision = decideSessionWritePolicy({ finalGenerationMode, validationOk: false, criticalViolations: ['provider_timeout_no_answer'] });
             fullResponse = fb;
+            manualAnswerReplaced = true; // a different answer now, not the cut one
             sendChunk(fb);
             chatTrace.mark('fallback_answer_used' as any, { answerType: answerPlan.answerType, finalGenerationMode });
           }
@@ -6130,6 +6256,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 const regenHasClosedFence = /```[a-zA-Z0-9_+\-]*\n[\s\S]*?```/.test(regenTrim);
                 if (regenTrim.length >= 20 && regenHasClosedFence && checkCodeCompleteness(regenTrim).ok) {
                   fullResponse = regenTrim;
+                  manualAnswerReplaced = true; // a different answer now, not the cut one
                   finalText = regenTrim;
                   // Re-strip <verification_spec>: the regen prompt includes the
                   // contract which teaches the model to emit a hidden spec block. The
@@ -6217,6 +6344,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 // answer with another truncated one).
                 if (regenTrim.length >= 20 && checkCodeCompleteness(regenTrim).ok) {
                   fullResponse = regenTrim;
+                  manualAnswerReplaced = true; // a different answer now, not the cut one
                   finalText = regenTrim;
                   piTelemetry.emit('pi_context_policy_applied', { answerType: answerPlan.answerType, via: 'code_regenerated_complete' });
                 }
@@ -6572,6 +6700,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 piTelemetry.emit('pi_assistant_voice_misfire_repaired', { answerType: answerPlan.answerType, reason: misfire.reason, regenerated: Boolean(regenerated) });
                 console.warn('[ProfileIntelligence] assistant-voice identity/refusal misfire', { answerType: answerPlan.answerType, reason: misfire.reason, regenerated: Boolean(regenerated) });
                 fullResponse = regenerated ?? honest;
+                manualAnswerReplaced = true; // a different answer now, not the cut one
                 finalText = regenerated ?? honest;
               }
             } catch (avErr: any) {
@@ -6660,7 +6789,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                   return getRegisteredAnswerLength();
                 } catch { return 'smart' as const; }
               })();
-              const budget = applySpeakabilityBudget(fullResponse, answerPlan.answerType, answerPlan.answerStyle as any, message, isCodingChat, measuredLength);
+              const budget = applySpeakabilityBudget(fullResponse, answerPlan.answerType, answerPlan.answerStyle as any, message, isCodingChat, measuredLength, { documentOpenQuestion: answerPlan.documentOpenQuestion });
               piTelemetry.emit('pi_context_policy_applied', { answerType: answerPlan.answerType, via: 'speakability_measured', speakabilityClass: budget.speakability_class, markerCount: budget.spoken_word_count, answerLength: measuredLength });
               // Visible scaffold in a DEFAULT-style answer (user didn't ask for
               // structure): compress to the speakable form. detectAnswerStyle
@@ -7249,6 +7378,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               } catch { propertyUnsupported = false; }
               if (propertyUnsupported && propertyRefusalLine) {
                 fullResponse = propertyRefusalLine;
+                manualAnswerReplaced = true; // a different answer now, not the cut one
                 finalText = propertyRefusalLine;
                 // An evidence-refusal is honest but not authoritative memory.
                 blockedFromSessionTracker = true;
@@ -7540,6 +7670,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                   && regenContractHonored;
                 if (regenValid) {
                   fullResponse = regenTrim;
+                  manualAnswerReplaced = true; // a different answer now, not the cut one
                   finalText = regenTrim;
                   _attr.assistant_voice_guard_triggered = true;
                   piTelemetry.emit('pi_doc_grounded_regenerated', { reason });
@@ -7594,6 +7725,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             if (_isNoActionOut(rawResponseForVerify) || _isNoActionOut(fullResponse)) {
               const fb = "I don't have enough context from the conversation to answer that yet.";
               fullResponse = fb;
+              manualAnswerReplaced = true; // a different answer now, not the cut one
               finalText = fb;
               finalGenerationMode = 'provider_error_no_answer';
               sessionWriteDecision = decideSessionWritePolicy({
@@ -7658,7 +7790,21 @@ export function initializeIpcHandlers(appState: AppState): void {
             // the streamed answer was already valid, finalText is undefined and the
             // already-streamed tokens stand. streamId (audit finding #3) lets the
             // renderer ignore a stale done from a superseded stream.
-            event.sender.send('gemini-stream-done', { ...(finalText ? { finalText } : {}), streamId: myStreamId });
+            // Cut short (2026-11-29): say so under the answer, as the V3 path
+            // does, unless a regeneration or fixed line replaced it.
+            const manualIncomplete = manualStreamOutcome.truncated === true && !manualAnswerReplaced;
+            if (manualIncomplete) {
+              console.warn('[IPC] manual chat answer (legacy path) is INCOMPLETE — not storing it as conversation history', {
+                streamId: myStreamId,
+                reason: manualStreamOutcome.reason,
+                chars: fullResponse.length,
+              });
+            }
+            event.sender.send('gemini-stream-done', {
+              ...(finalText ? { finalText } : {}),
+              streamId: myStreamId,
+              ...(manualIncomplete ? { incomplete: true, incompleteReason: manualStreamOutcome.reason } : {}),
+            });
             // Compile-only syntax check of fenced JavaScript (observe-only).
             try { require('./llm/codeVerification/syntaxCheckReport').observeAnswerJsSyntax(finalText ?? fullResponse, 'manual_chat_legacy'); } catch { /* observe only */ }
             chatTrace.mark('response_completed', { chars: fullResponse.length, repaired: Boolean(finalText) });
@@ -7671,7 +7817,9 @@ export function initializeIpcHandlers(appState: AppState): void {
               });
             commitTrace(iTrace);
             try {
-              PhoneMirrorService.getInstance().publishDone(String(myStreamId), fullResponse);
+              // Cut off: the phone ends it as the overlay does, as on V3.
+              if (manualIncomplete) PhoneMirrorService.getInstance().publishError(String(myStreamId), 'it was cut off');
+              else PhoneMirrorService.getInstance().publishDone(String(myStreamId), fullResponse);
             } catch (_) {
               /* noop */
             }
@@ -7686,7 +7834,23 @@ export function initializeIpcHandlers(appState: AppState): void {
             // do_not_store decision. It must NOT become authoritative
             // conversational memory or be logged as a real turn. blockedFromSessionTracker
             // (the doc-grounded validator gate) is kept as a separate guard.
-            if (fullResponse.trim().length > 0
+            // A cut-off answer never becomes history (2026-11-29, as V3): it
+            // would be replayed as a complete answer to the next follow-up. The
+            // call still counts as usage, marked synthetic so
+            // getRecentManualTurn does not feed it back into the next prompt.
+            if (manualIncomplete && fullResponse.trim().length > 0 && !contextChangedSinceAsk()) {
+              try {
+                intelligenceManager.pushUsage?.({
+                  type: 'chat',
+                  timestamp: Date.now(),
+                  question: String(message || ''),
+                  answer: fullResponse,
+                  source: 'manual_chat',
+                  synthetic: true,
+                  imagePaths,
+                });
+              } catch { /* usage only */ }
+            } else if (fullResponse.trim().length > 0
                 && !blockedFromSessionTracker
                 && !sessionWriteDecision.blockedFromSessionTracker
                 && !contextChangedSinceAsk()) {
@@ -9028,6 +9192,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
     let service: DirectAssistService;
     let selection: DirectAssistRequestInput['selection'];
+    let contextWindowTokens: number | undefined;
     try {
       const llmHelper = appState.processingHelper.getLLMHelper();
       const selected = llmHelper.getDirectAssistSelection();
@@ -9035,6 +9200,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         throw new Error('selection_unavailable');
       }
       selection = Object.freeze({ provider: selected.provider, model: selected.model });
+      contextWindowTokens = llmHelper.getDirectAssistContextWindowTokens(selection);
       service = new DirectAssistService(llmHelper);
     } catch {
       return rejectDirectAssist(
@@ -9064,8 +9230,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     // referenceFiles and meetingTranscript are always server-computed, not
     // taken from the renderer (which never sends either): raw, unchunked,
     // unranked — every attached reference file's full text, and the live
-    // session's last 180s of transcript (the same window the legacy live
-    // auto-answer path already reads via getFormattedContext). Direct Assist
+    // session's recent speech (the durable SPEECH_WINDOW_SECONDS window the
+    // other answer surfaces read). Direct Assist
     // has no retrieval step of its own; this is the entire "evidence", left
     // for the model to read itself. Sizing happens once, downstream, against
     // the real prompt budget.
@@ -9111,7 +9277,11 @@ export function initializeIpcHandlers(appState: AppState): void {
 
     let meetingTranscript = '';
     try {
-      meetingTranscript = appState.getIntelligenceManager()?.getFormattedContext?.(180) ?? '';
+      // The durable speech, as the other answer surfaces read it: the rolling
+      // context is evicted 180 s back, so a question set up earlier arrived
+      // without its setup (PR #793). Unbounded here: the request builder
+      // tails it to the prompt budget (tailTranscriptToFit).
+      meetingTranscript = appState.getIntelligenceManager()?.getFormattedSpeech?.(SPEECH_WINDOW_SECONDS) ?? '';
     } catch (error) {
       console.warn('[direct-assist] live session transcript unavailable, proceeding without it:', (error as Error)?.message);
     }
@@ -9158,6 +9328,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       requestedLanguage: request.requestedLanguage,
       requestedFormat: request.requestedFormat,
       maxContextChars: request.maxContextChars,
+      contextWindowTokens,
     });
 
     // The paired phone gets this answer too, as it streams (before, Direct
@@ -9424,9 +9595,17 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Settings › Overlay › Answer length (llm/answerLength.ts). get answers with
   // what answers use now: Smart without Pro, whatever is stored. Shorter and
   // Longer are Pro; going back to Smart is turning it off, which stays free.
+  // `setByRealtimePrompt`: the active mode's Real-time prompt sets the length,
+  // so the setting stands down (registeredInstructionsSetLength) and the row
+  // says so instead of a length answers will not use (#794).
   safeHandle('answer-length:get', async () => {
     const { effectiveAnswerLength } = require('./llm/answerLength') as typeof import('./llm/answerLength');
-    return { value: effectiveAnswerLength(SettingsManager.getInstance().get('answerLength'), isProOrTrialActive()) };
+    let setByRealtimePrompt = false;
+    try {
+      const { registeredInstructionsSetLength } = require('./llm/userInstructionContract') as typeof import('./llm/userInstructionContract');
+      setByRealtimePrompt = registeredInstructionsSetLength(null);
+    } catch { /* reads as not set: the row shows the setting's own line */ }
+    return { value: effectiveAnswerLength(SettingsManager.getInstance().get('answerLength'), isProOrTrialActive()), setByRealtimePrompt };
   });
 
   safeHandle('answer-length:set', async (_, value: unknown) => {
@@ -12991,6 +13170,148 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
+  // ── OpenCode ────────────────────────────────────────────────────────────
+  //
+  // The catalogue is richer than a list of ids: each entry names the wire
+  // protocol that serves it, its base URL (pay-as-you-go or Go) and whether it
+  // reads images. applyOpencodeCatalogue() is the ONE writer of that metadata:
+  // to credentials, so the next launch routes correctly, AND to the live
+  // helper, so the next turn does. Every path that reads the catalogue ends
+  // here — key save, the card's Refresh, the cold-start fetch and the
+  // background refresh. `modelFetcher` stays free of Electron.
+  // Every list the fetcher returns (including the background live-catalogue
+  // refresh) hides Go-only models once the saved key is known to lack Go.
+  try {
+    const { setOpencodeGoAccessReader } = require('./utils/modelFetcher') as typeof import('./utils/modelFetcher');
+    setOpencodeGoAccessReader(() => {
+      const { CredentialsManager } = require('./services/CredentialsManager');
+      return CredentialsManager.getInstance().getOpencodeGoAccess();
+    });
+  } catch (e: any) {
+    console.warn('[IPC] Could not install the OpenCode Go access reader:', e?.message);
+  }
+
+  const applyOpencodeCatalogue = (catalogue: import('./utils/modelFetcher').OpencodeCatalogueResult, key: string): void => {
+    const { CredentialsManager } = require('./services/CredentialsManager');
+    const { carryForwardGoRoutes } = require('./llm/opencode/catalog') as typeof import('./llm/opencode/catalog');
+    const cm = CredentialsManager.getInstance();
+    // A fetch that could not read the Go list must not erase the Go routes a
+    // Go subscriber with no credit depends on: keep the last known ones.
+    const meta = catalogue.goListRead ? catalogue.meta : carryForwardGoRoutes(catalogue.meta, cm.getOpencodeModelMeta());
+    cm.setOpencodeModelMeta(meta);
+    cm.setOpencodeVisionModels(catalogue.vision);
+    const llmHelper = appState.processingHelper.getLLMHelper();
+    llmHelper.setOpencodeModelMeta(meta);
+    // The usage endpoint's answer for THIS key (never another's: both writes
+    // check the key). This is also what un-sticks a stored answer after the
+    // user subscribes to Go or lets it lapse.
+    if (catalogue.goAccess !== 'unknown') {
+      cm.setOpencodeGoAccess(catalogue.goAccess, key);
+      llmHelper.setOpencodeGoAccess(catalogue.goAccess, key);
+    }
+  };
+
+  const discoverOpencodeModels = async () => {
+    const { CredentialsManager } = require('./services/CredentialsManager');
+    const cm = CredentialsManager.getInstance();
+    const key = (cm.getOpencodeApiKey() || '').trim();
+    if (!key) return null;
+    const { fetchOpencodeCatalogue } = require('./utils/modelFetcher') as typeof import('./utils/modelFetcher');
+    const catalogue = await fetchOpencodeCatalogue(key);
+    // The key can change while the fetch is in flight. A catalogue read with
+    // the OLD key names another workspace's models and bases: drop it.
+    if ((cm.getOpencodeApiKey() || '').trim() !== key) return null;
+    applyOpencodeCatalogue(catalogue, key);
+    return catalogue;
+  };
+
+  /** Prefixed ids from the stored metadata, plus the promoted default. */
+  const storedOpencodeModelIds = (): string[] => {
+    const { CredentialsManager } = require('./services/CredentialsManager');
+    const cm = CredentialsManager.getInstance();
+    const { opencodeOfferedIds } = require('./llm/opencode/catalog') as typeof import('./llm/opencode/catalog');
+    const ids = opencodeOfferedIds(cm.getOpencodeModelMeta() || {}, cm.getOpencodeGoAccess());
+    const preferred = cm.getPreferredModel?.('opencode');
+    if (preferred?.startsWith('opencode/')) {
+      const bare = preferred.slice('opencode/'.length);
+      if (bare && !ids.includes(bare)) ids.push(bare);
+    }
+    return ids.map((id) => `opencode/${id}`);
+  };
+
+  safeHandle('set-opencode-api-key', async (_, apiKey: string) => {
+    try {
+      const { CredentialsManager } = require('./services/CredentialsManager');
+      const cm = CredentialsManager.getInstance();
+      const normalizedKey = (apiKey || '').trim();
+      const keyChanged = (cm.getOpencodeApiKey() || '') !== normalizedKey;
+
+      // Same degraded-store rule as the OpenRouter handler: stop BEFORE the
+      // live clients are touched, or chat works this session against a key that
+      // is gone after the next restart while the card reads "Saved".
+      const saved = cm.setOpencodeApiKey(normalizedKey);
+      if (saved === false) {
+        return {
+          success: false,
+          error: 'credential_store_degraded',
+          message: 'Could not save the key. Your credential store is unavailable this session.',
+        };
+      }
+
+      let models: string[] = [];
+      let freeSkipped = 0;
+      let catalogueError: string | undefined;
+      if (normalizedKey) {
+        try {
+          const catalogue = await discoverOpencodeModels();
+          if (catalogue) {
+            models = catalogue.models.map((m) => m.id);
+            freeSkipped = catalogue.freeSkipped;
+          }
+        } catch (e: any) {
+          // The key is saved either way. A failed catalogue fetch is reported
+          // so the card can offer Refresh rather than silently showing presets.
+          // Redacted: an upstream message can quote the bearer token back.
+          const { redactOpencodeSecrets } = require('./llm/opencode/errors') as typeof import('./llm/opencode/errors');
+          catalogueError = redactOpencodeSecrets(e?.response?.data?.error?.message || e?.message || 'Model list unavailable');
+          console.warn('[IPC] OpenCode catalogue fetch failed:', catalogueError);
+        }
+      }
+
+      const llmHelper = appState.processingHelper.getLLMHelper();
+      llmHelper.setOpencodeConfig(normalizedKey, cm.getOpencodeModelMeta(), cm.getOpencodeGoAccess());
+      appState.getIntelligenceManager().resetEngine();
+      appState.getIntelligenceManager().initializeLLMs();
+      if (keyChanged) {
+        await refreshRuntimeDefaultIfUnavailable();
+        broadcastCredentialsChanged();
+      }
+      triggerLiveCatalogRefresh('opencode', normalizedKey);
+      return { success: true, models, freeSkipped, catalogueError };
+    } catch (error: any) {
+      console.error('Error saving OpenCode API key:', error);
+      return { success: false, error: error.message };
+    }
+  });
+
+  safeHandle('get-available-opencode-models', async () => {
+    try {
+      const stored = storedOpencodeModelIds();
+      if (stored.length > 0) return stored;
+      // Cold start: one fetch rather than an empty list until the user finds
+      // Refresh. A failure degrades to the renderer's presets.
+      const catalogue = await discoverOpencodeModels();
+      return catalogue ? catalogue.models.map((m) => m.id) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Refresh and Test Connection have no OpenCode-only channel on purpose: the
+  // card is the generic ProviderCard, so they arrive through
+  // 'fetch-provider-models' and 'test-llm-connection', which both have an
+  // OpenCode branch — the same shape as AgentRouter and Fluxion.
+
   safeHandle('get-disabled-providers', async () => {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
@@ -13117,6 +13438,12 @@ export function initializeIpcHandlers(appState: AppState): void {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
 
+      // A key pasted with a quote, a "> " or a zero-width character in front of
+      // it is stored as the key itself, not as that text.
+      if (typeof apiKey === 'string' && /natively_sk_/i.test(apiKey)) {
+        const { normalizePastedKey } = require('../premium/electron/services/licenseVerifyPolicy') as LicenseVerifyPolicyModule;
+        apiKey = normalizePastedKey(apiKey);
+      }
       const routed = await routePastedNativelyKey(cm, apiKey); // a pack key may be held
       if (routed.done) return routed.done;
       apiKey = routed.apiKey;
@@ -14797,6 +15124,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         hasLitellmBaseURL: hasKey(creds.litellmBaseURL),
         hasNinerouterBaseURL: hasKey(creds.ninerouterBaseURL),
         hasNinerouterKey: hasKey(creds.ninerouterApiKey),
+        hasOpencodeKey: hasKey(creds.opencodeApiKey),
         // The base URL is config, not a secret — returned in full so Settings can
         // prefill it (unlike API keys, which are only reported as booleans).
         litellmBaseURL: creds.litellmBaseURL || null,
@@ -14868,6 +15196,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         // Stored prefixed (`litellm/<model>`) — see StoredCredentials.litellmPreferredModel.
         litellmPreferredModel: creds.litellmPreferredModel || undefined,
         ninerouterPreferredModel: creds.ninerouterPreferredModel || undefined,
+        opencodePreferredModel: creds.opencodePreferredModel || undefined,
         disabledProviders: creds.disabledProviders || [],
         cloudEnabledModels: creds.cloudEnabledModels || {},
       };
@@ -14889,6 +15218,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         litellmMaxTokens: null,
         hasNinerouterBaseURL: false,
         hasNinerouterKey: false,
+        hasOpencodeKey: false,
         ninerouterBaseURL: null,
         ninerouterMaxTokens: null,
         ninerouterThinking: null,
@@ -14928,7 +15258,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle(
     'fetch-provider-models',
-    async (_, provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter', apiKey: string) => {
+    async (_, provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode', apiKey: string) => {
       try {
         // Fall back to stored key if no key was explicitly provided
         let key = apiKey?.trim();
@@ -14944,10 +15274,31 @@ export function initializeIpcHandlers(appState: AppState): void {
           else if (provider === 'openrouter') key = cm.getOpenrouterApiKey();
           else if (provider === 'fluxion') key = cm.getFluxionApiKey();
           else if (provider === 'agentrouter') key = cm.getAgentRouterApiKey();
+          else if (provider === 'opencode') key = cm.getOpencodeApiKey();
         }
 
         if (!key) {
           return { success: false, error: 'No API key available. Please save a key first.' };
+        }
+
+        // OpenCode replies with routing metadata beside each id, so it takes
+        // the richer fetch and persists what the adapters dispatch on.
+        if (provider === 'opencode') {
+          const { CredentialsManager } = require('./services/CredentialsManager');
+          const { fetchOpencodeCatalogue } = require('./utils/modelFetcher') as typeof import('./utils/modelFetcher');
+          const catalogue = await fetchOpencodeCatalogue(key);
+          const cm = CredentialsManager.getInstance();
+          // Routing metadata only for the SAVED key: the card can fetch with a
+          // typed-but-unsaved key, and that workspace's bases must not become
+          // the routing map for the key the app actually sends.
+          if (key.trim() === (cm.getOpencodeApiKey() || '').trim()) applyOpencodeCatalogue(catalogue, key.trim());
+          cm.setCloudFetchedModels(
+            provider,
+            catalogue.models.map((m) => ({ id: m.id, label: m.label || m.id })),
+            Date.now(),
+          );
+          broadcastLiveCatalogUpdated(provider, catalogue.models);
+          return { success: true, models: catalogue.models, freeSkipped: catalogue.freeSkipped };
         }
 
         const { fetchProviderModels } = require('./utils/modelFetcher');
@@ -15001,7 +15352,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle(
     'set-provider-preferred-model',
-    async (_, provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'litellm' | 'ninerouter', modelId: string) => {
+    async (_, provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'litellm' | 'ninerouter' | 'opencode', modelId: string) => {
       try {
         const { CredentialsManager } = require('./services/CredentialsManager');
         CredentialsManager.getInstance().setPreferredModel(provider, modelId);
@@ -16099,7 +16450,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle(
     'test-llm-connection',
-    async (_, provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter', apiKey?: string) => {
+    async (_, provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode', apiKey?: string) => {
       console.log(`[IPC] Received test-llm-connection request for provider: ${provider}`);
       try {
         if (!apiKey || !apiKey.trim()) {
@@ -16114,10 +16465,20 @@ export function initializeIpcHandlers(appState: AppState): void {
           else if (provider === 'openrouter') apiKey = creds.getOpenrouterApiKey();
           else if (provider === 'fluxion') apiKey = creds.getFluxionApiKey();
           else if (provider === 'agentrouter') apiKey = creds.getAgentRouterApiKey();
+          else if (provider === 'opencode') apiKey = creds.getOpencodeApiKey();
         }
 
         if (!apiKey || !apiKey.trim()) {
           return { success: false, error: 'No API key provided' };
+        }
+
+        // OpenCode answers `GET /v1/models` without a key, so a GET-only test
+        // would green-light an empty credential. probeOpencode stages a POST
+        // too — see llm/opencode/probe.ts.
+        if (provider === 'opencode') {
+          const { probeOpencode } = require('./llm/opencode/probe') as typeof import('./llm/opencode/probe');
+          const result = await probeOpencode(apiKey, { timeoutMs: 8000 });
+          return { success: result.ok, error: result.ok ? undefined : result.error };
         }
 
         const axios = require('axios');
@@ -16965,8 +17326,16 @@ export function initializeIpcHandlers(appState: AppState): void {
   });
 
   safeHandle('get-meeting-details', async (event, id) => {
-    // Helper to fetch full details
-    return DatabaseManager.getInstance().getMeetingDetails(id);
+    const db = DatabaseManager.getInstance();
+    const details = db.getMeetingDetails(id);
+    // The meeting page polls this and the notepad reads it while notes are
+    // written: notes left "being written" by a pass that is gone are settled
+    // here, or both would wait on them for good (#778).
+    const { isNotesPendingStatus } = require('./services/meeting/meetingResume') as typeof import('./services/meeting/meetingResume');
+    if (details && isNotesPendingStatus(details.summaryStatus) && appState.getIntelligenceManager()?.settleAbandonedNotes(id)) {
+      return db.getMeetingDetails(id);
+    }
+    return details;
   });
 
   // GLOBAL MEETING SEARCH V2 (Phase 9 wiring, behind global_search_v2_enabled).
@@ -17516,17 +17885,24 @@ export function initializeIpcHandlers(appState: AppState): void {
     ) => {
       // The press, for the answer's latency trace (PiTraceInit.startedAt).
       const pressedAt = tracerNow();
+      // When the press was made, on the clock the session stamps answers with.
+      // The cropped-screenshot retry below is the same press: the refusal it
+      // retries must not read as "this question was already answered"
+      // (screenPressQuestion.ts).
+      const pressMadeAt = Date.now();
       // Counted into the running meeting by what it gave (src/lib/funnel/answerPress.mjs):
       // "no answer and no failure" was the funnel's blind spot.
       const answersBefore = appState.getIntelligenceManager?.()?.getAnswerCount?.();
       const pressDone = funnelTelemetry.answerPressStarted();
       let pressResult: { answer?: unknown; error?: unknown } | undefined;
       let pressThrew = false;
+      // The press as Auto Answer numbered it: told how it ended, in `finally` below.
+      let autoAnswerPress = 0;
       try {
         pressResult = await _tracked(async () => {
-      // Auto Answer V3: a manual What-to-Answer (hotkey, button, or an accepted
-      // offer card) commits whatever Auto Answer was offering — retract the card.
-      try { appState.onManualWhatToAnswer?.(); } catch { /* never block the answer */ }
+      // The press answers the interviewer speech heard so far: Auto Answer must
+      // not answer it again (it hands it back if the press gives no answer).
+      try { autoAnswerPress = appState.onManualWhatToAnswer?.() ?? 0; } catch { /* never block the answer */ }
       try {
         let screenContext: any;
         let screenContextStatus: 'not_available' | 'available' | 'failed' = 'not_available';
@@ -17537,6 +17913,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         // The describe call was skipped because the answer reads the image (screenPrepass.ts).
         let screenFromImage = false;
 
+        // What the user attached to this press, before main adds a captured
+        // page's formula screenshot below (screenPressQuestion.ts).
+        const attachedByUser = Array.isArray(imagePaths) && imagePaths.length > 0;
         // A ⌘/Ctrl+Y capture's screenshot for formulas its page text could not
         // carry, when it was still being taken as this answer started (#645).
         if (imagePaths === undefined || Array.isArray(imagePaths)) {
@@ -17685,7 +18064,9 @@ export function initializeIpcHandlers(appState: AppState): void {
           try {
             const envelope = sanitizeContextEnvelope(options.domContextEnvelope);
             // Its formula markers too: an image that did not fit in this request (#645).
-            const header = appState.formulaTextFor(formatEnvelopeForPrompt(envelope), imagePaths);
+            // Kept under the shared budget with room to spare: formula text added
+            // below can lengthen it, and the cut below falls on the dom copy (#646).
+            const header = appState.formulaTextFor(formatEnvelopeForPrompt(envelope, DOM_CONTEXT_MAX_CHARS - 1000), imagePaths);
             if (header) {
               effectiveDomContext = `${header}\n\n---\n\n${effectiveDomContext || ''}`.substring(
                 0,
@@ -17732,6 +18113,8 @@ export function initializeIpcHandlers(appState: AppState): void {
             forceFresh: true,
             screenContext,
             pressedAt,
+            answeredBefore: pressMadeAt,
+            attachedByUser,
             ...(screenFromImage ? { screenFromImage: true } : {}),
             promptInstruction:
               typeof options?.promptInstruction === 'string'
@@ -17778,6 +18161,8 @@ export function initializeIpcHandlers(appState: AppState): void {
                   {
                     skipCooldown: true,
                     forceFresh: true,
+                    answeredBefore: pressMadeAt,
+                    attachedByUser,
                     promptInstruction:
                       typeof options?.promptInstruction === 'string'
                         ? options.promptInstruction
@@ -17866,15 +18251,18 @@ export function initializeIpcHandlers(appState: AppState): void {
         pressThrew = true;
         throw e;
       } finally {
+        let pressKind: ReturnType<typeof classifyAnswerPress> | null = null;
         try {
-          pressDone(classifyAnswerPress({
+          pressKind = classifyAnswerPress({
             threw: pressThrew,
             error: pressResult?.error,
             answer: pressResult?.answer,
             answersBefore,
             answersAfter: appState.getIntelligenceManager?.()?.getAnswerCount?.(),
-          }));
+          });
+          pressDone(pressKind);
         } catch { /* analytics never touches the answer */ }
+        try { if (pressKind) appState.onManualWhatToAnswerEnded?.(autoAnswerPress, pressKind); } catch { /* never touches the answer */ }
       }
       return pressResult;
     },
@@ -19917,6 +20305,70 @@ export function initializeIpcHandlers(appState: AppState): void {
     } catch (error: any) {
       return null;
     }
+  });
+
+  // ── GitHub repositories (#781, services/repoBrief) ──────────────────────
+  // Up to five public repositories, offered from the résumé's project links or
+  // pasted. The Natively API reads each one and writes an interview brief; the
+  // brief is kept on this device and read by answers about that code.
+  const repoBriefs = () => {
+    const mod = require('./services/repoBrief') as typeof import('./services/repoBrief');
+    return mod.peekRepoBriefManager()
+      ?? mod.initRepoBriefs(() => appState.getKnowledgeOrchestrator()?.getProfileData?.() ?? null);
+  };
+  let repoBriefsBroadcasting = false;
+  const repoBriefsView = () => {
+    const m = repoBriefs();
+    if (!repoBriefsBroadcasting) {
+      repoBriefsBroadcasting = true;
+      m.on('changed', () => {
+        const view = repoBriefsView();
+        BrowserWindow.getAllWindows().forEach((win) => {
+          try { if (!win.isDestroyed()) win.webContents.send('repo-briefs:updated', view); } catch { /* window gone */ }
+        });
+      });
+    }
+    const { suggestReposFromResume, MAX_REPOS } = require('./services/repoBrief/githubRepoLinks') as typeof import('./services/repoBrief/githubRepoLinks');
+    let profile: any = null;
+    try { profile = appState.getKnowledgeOrchestrator()?.getProfileData?.() ?? null; } catch { /* no résumé */ }
+    const repos = m.list();
+    const added = new Set(repos.map((r) => r.key));
+    const suggestions = suggestReposFromResume(profile, null, 20)
+      .filter((s) => !added.has(`${s.owner}/${s.repo}`.toLowerCase()))
+      .slice(0, MAX_REPOS);
+    return { repos, suggestions, max: MAX_REPOS };
+  };
+
+  safeHandle('repo-briefs:list', async () => {
+    try { return repoBriefsView(); } catch (error: any) {
+      console.error('[IPC] repo-briefs:list failed:', error?.message);
+      return { repos: [], suggestions: [], max: 5 };
+    }
+  });
+
+  safeHandle('repo-briefs:add', async (_, url: unknown, projectName?: unknown) => {
+    if (!isProOrTrialActive()) {
+      return proRefusal('Repository briefs are part of Natively Pro.');
+    }
+    if (typeof url !== 'string' || url.length > 500) return { success: false, error: 'Expected a link like github.com/owner/repo' };
+    const name = typeof projectName === 'string' ? projectName : undefined;
+    const res = repoBriefs().add(url, { projectName: name });
+    return res.ok ? { success: true, ...repoBriefsView() } : { success: false, error: res.error };
+  });
+
+  safeHandle('repo-briefs:remove', async (_, key: unknown) => {
+    if (typeof key !== 'string') return { success: false };
+    const ok = repoBriefs().remove(key);
+    return { success: ok, ...repoBriefsView() };
+  });
+
+  safeHandle('repo-briefs:refresh', async (_, key: unknown) => {
+    if (!isProOrTrialActive()) {
+      return proRefusal('Repository briefs are part of Natively Pro.');
+    }
+    if (typeof key !== 'string') return { success: false };
+    const ok = repoBriefs().refresh(key);
+    return { success: ok, ...repoBriefsView() };
   });
 
   // Standalone dossier hydration — reads the cached company-research dossier
@@ -22274,7 +22726,11 @@ export function initializeIpcHandlers(appState: AppState): void {
   PhoneMirrorService.getInstance().onPhoneCommand(async (cmd) => {
     const win = appState.getMainWindow();
 
-    if (cmd.type === 'action') {
+    if (cmd.type === 'visibility') {
+      // Show / Hide (#667): main's Toggle Visibility path, not the renderer's
+      // global-shortcut channel (Cmd/Ctrl+B is handled in main).
+      appState.setVisibilityFromPhone(cmd.visible, cmd.id);
+    } else if (cmd.type === 'action') {
       // Re-use the same global-shortcut dispatch path the keyboard uses.
       // This keeps phone actions identical to key-triggered stealth actions.
       const helper = appState.getWindowHelper();

@@ -26,9 +26,12 @@
 //   ambient-mic        Ambient AI Chat: this meeting is not heard on purpose
 //   trial              the free trial started / is ending / ended / could not start
 //   auto-answer-access Auto Answer is paused: Pro, or free with transcript sharing
+//   pro-stand-down     without Pro, a Pro mode was switched off or trial data deleted
+//   own-key-refused    one of the user's own AI keys is invalid or out of credit
 //   last-time          what last time's notes left open
 //   capture-fallback   the page capture the user just asked for fell back
 //   refusal-retry      the screenshot answer was retried without the border
+//   mirror-notice      the screen is or was mirrored (#630)
 //   stealth-permission stealth typing cannot start (Accessibility / keyboard hook)
 //   hotkey-conflict    the stealth typing hotkey is taken
 //   audio-advisory     audio advice, e.g. a Bluetooth mic in call mode
@@ -49,9 +52,12 @@ export const OVERLAY_BANNER_PRIORITY = Object.freeze([
   'guide',
   'trial',
   'auto-answer-access',
+  'pro-stand-down',
+  'own-key-refused',
   'last-time',
   'capture-fallback',
   'refusal-retry',
+  'mirror-notice',
   'stealth-permission',
   'hotkey-conflict',
   'audio-advisory',

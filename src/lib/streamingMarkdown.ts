@@ -48,7 +48,8 @@
 //     unrelated text.
 
 import { renderToString } from 'katex';
-import { Marked } from 'marked';
+import { Marked, type Tokens } from 'marked';
+import { isInlineMarkdownImageSrc, refusedMarkdownImageText } from './markdown/markdownImagePolicy.mjs';
 
 interface MathToken {
   type: string;
@@ -294,8 +295,20 @@ const bracketDisplayInline = {
  */
 export const STREAMING_MATH_EXTENSIONS = [inlineMath, inlineDollarDisplay, bracketDisplayInline];
 
+// The overlay paints a streaming answer from this HTML (DOMPurify, then
+// innerHTML). DOMPurify keeps <img src="https://…">, so a remote image in a
+// streamed answer was fetched as it arrived (audit 2026-12-02). Images follow
+// the same rule as the finished answer's MarkdownImage: only data:image (not
+// SVG) and blob: are drawn; anything else is its alt text, never a link.
 const streamingMarked = new Marked({
   extensions: STREAMING_MATH_EXTENSIONS,
+  renderer: {
+    image({ href, text }: Tokens.Image): string {
+      if (isInlineMarkdownImageSrc(href)) return `<img src="${htmlEscape(href)}" alt="${htmlEscape(text ?? '')}">`;
+      const alt = refusedMarkdownImageText(text);
+      return alt ? `<em>${htmlEscape(alt)}</em>` : '';
+    },
+  },
 });
 
 /**

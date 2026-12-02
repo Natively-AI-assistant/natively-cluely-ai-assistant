@@ -9,6 +9,9 @@ import type { CustomButtonActionV2 } from './llm/promptSystemV2';
 import { repairCapReached, endsInsideFence, looksCutOff } from './llm/repairCap';
 import { CODE_HINT_STREAM_FAILED } from './llm/CodeHintLLM';
 import { BRAINSTORM_STREAM_FAILED } from './llm/BrainstormLLM';
+import { wasSpokenOverOtherParty, speechWindowWithoutUserLine, segmentsWithoutUserLine } from './llm/overlappingTurns';
+import { isTypedLineOnScreenPress, screenPressLookupAsk, spokenQuestionWasAnswered } from './llm/screenPressQuestion';
+import { finalCompletesPressedQuestion, type PressTranscriptSnapshot } from './llm/pressQuestionCompletion';
 import { EventEmitter } from 'events';
 import { LLMHelper } from './LLMHelper';
 import { SessionTracker, TranscriptSegment, SuggestionTrigger, ContextItem } from './SessionTracker';
@@ -17,7 +20,7 @@ import {
     FollowUpQuestionsLLM, WhatToAnswerLLM,
     prepareTranscriptForWhatToAnswer, buildTemporalContext,
     AssistantResponse as LLMAssistantResponse, classifyIntent, hasQuestionSignal, planNextAssistantAction, PlannerDecision,
-    extractLatestQuestion, toCandidateFraming, planAnswer, validateAnswerStructure, isCompleteShortAnswer, detectExplicitCodingContract, isCodingContinuation, withActiveCodingProblem, detectAndExtractScaffoldMisfire, hasUnrecoveredScaffoldContamination, isScaffoldRegenerationEligible, isCodingAnswerType, isJdFactualLookupNotNegotiationAdvice, resolveFollowUp, resolveFollowUpOrClarify,
+    extractLatestQuestion, isEchoOfOtherPartyQuestion, otherPartyLinesBefore, toCandidateFraming, planAnswer, validateAnswerStructure, isCompleteShortAnswer, detectExplicitCodingContract, isCodingContinuation, withActiveCodingProblem, detectAndExtractScaffoldMisfire, hasUnrecoveredScaffoldContamination, isScaffoldRegenerationEligible, isCodingAnswerType, isJdFactualLookupNotNegotiationAdvice, resolveFollowUp, resolveFollowUpOrClarify,
     isLiveSessionMemoryEnabled, resolveLiveFollowup, toMemoryMode, toSurface, effectiveMemoryMode,
     resolveLiveSessionMemoryConfig, piTelemetry, ageBucket,
     buildContextRoute, summarizeContextRoute, shouldThrottleTrigger,
@@ -201,6 +204,29 @@ export interface IntelligenceModeEvents {
     // newly created candidate action (post-dedupe). Renderer subscribes via
     // window.electronAPI.onIntelligenceDynamicAction and renders cards.
     'dynamic_action_emitted': (action: DynamicAction) => void;
+}
+
+/** Issue #774: a manual press that may restart once its question is finished. */
+interface PressCompletionWatch {
+    /** The press's run; -1 until it reads the transcript. */
+    generationId: number;
+    snapshot: PressTranscriptSnapshot | null;
+    /** Starts the press again with the same arguments (a new generation). */
+    restart: () => Promise<string | null>;
+    restarted: Promise<string | null> | null;
+    /** Its answer reached the overlay: never replaced after that. */
+    answerShown: boolean;
+    /**
+     * Answers the finished question as a NEW answer under the shown one, for a
+     * finished line that lands after the press's answer was shown.
+     */
+    answerFinishedQuestion: () => Promise<string | null>;
+    /** The press has returned (its answer is recorded). */
+    pressReturned: boolean;
+    /** A finished line landed after the answer was shown but before the press returned. */
+    finishedWhileReturning: boolean;
+    /** The updated answer was started: at most one per press. */
+    updated: boolean;
 }
 
 /**
@@ -409,14 +435,48 @@ export class IntelligenceEngine extends EventEmitter {
         trace: PiLatencyTrace;
     }): Promise<string> {
         const cv = require('./llm/claimVerifier') as typeof import('./llm/claimVerifier');
-        const kind = cv.claimVerifierKind({ modeId: opts.modeId, question: opts.question, draft: opts.answer, surface: 'spoken' });
+        // The live transcript, conversation state and screen are not documents (claimVerifier.materialHasAttachedDocuments).
+        // Looking for work and Technical Interview: a "have you used X?" answer does not close on how fast they would
+        // learn it or on a comment about the answer (cv.dropClosingFiller, owner 2026-11-27). Deterministic, no call.
+        // Only for an answer whose prompt carries the code's verdict under the question ("Checked for you: ..."), and
+        // for the tool that verdict names (cv.verdictNoticeOf): the answer stream decides from the same reading.
+        const verdictNotice = opts.modeId && cv.FULL_RECORD_MODES.has(opts.modeId) ? cv.verdictNoticeOf(opts.material) : null;
+        if (verdictNotice) {
+            const asked = cv.verdictQuestion(verdictNotice);
+            // The answer stream applied these same three before anything was painted (llm/experienceStreamGate.ts,
+            // 2026-11-30), so the user never saw the text they remove. Here they make the final text the same as
+            // what was shown, and cover an answer that never streamed (a held prefetch, a regenerated answer).
+            // A yes about a tool the answer prompt said is nowhere in the résumé becomes the "no" that prompt
+            // quoted (cv.denyUnbackedYes): no model call, in place of the checker that ran here to 2026-11-29.
+            const denied = cv.denyUnbackedYes(opts.answer, opts.material);
+            if (denied !== opts.answer) {
+                console.log(`[ClaimVerifier] unbacked yes replaced words ${opts.answer.split(/\s+/).length}->${denied.split(/\s+/).length}`);
+                opts = { ...opts, answer: denied };
+            }
+            const trimmed = cv.dropClosingFiller(asked, opts.answer);
+            if (trimmed !== opts.answer) {
+                console.log(`[ClaimVerifier] closing filler dropped words ${opts.answer.split(/\s+/).length}->${trimmed.split(/\s+/).length}`);
+                opts = { ...opts, answer: trimmed };
+            }
+            // A yes about a tool the résumé only lists among skills names no project for it (cv.dropUnlinkedWork):
+            // live 2026-11-27, "like the FastAPI backend I built for the kiosk" with Docker only in the skills list.
+            const unlinked = verdictNotice.verdict === 'listed' ? cv.dropUnlinkedWork(asked, opts.answer, opts.material) : opts.answer;
+            if (unlinked !== opts.answer) {
+                console.log(`[ClaimVerifier] unlinked work dropped words ${opts.answer.split(/\s+/).length}->${unlinked.split(/\s+/).length}`);
+                opts = { ...opts, answer: unlinked };
+            }
+        }
+        const noDocuments = cv.materialHasNoDocuments(opts.material);
+        const kind = cv.claimVerifierKind({ modeId: opts.modeId, question: opts.question, draft: opts.answer, surface: 'spoken', noDocuments });
         if (!kind || !opts.modeId) return opts.answer;
-        // Only when documents are attached (F-LAT-04, owner's decision 2026-11-13).
-        if (cv.materialHasNoDocuments(opts.material) && !cv.claimVerifierRunsWithoutDocuments()) {
+        // Only when documents are attached (F-LAT-04, owner's decision 2026-11-13), except Looking for work and
+        // Technical Interview, which run it only without them (issue #777, 2026-11-21), and General when the draft
+        // states the user's own setup as fact (issue #777, 2026-11-22).
+        if (noDocuments && !cv.claimVerifierRunsWithoutDocuments(opts.modeId, opts.answer)) {
             opts.trace.mark('claim_verifier_skipped' as any, { reason: 'no_documents' });
             return opts.answer;
         }
-        const system = cv.claimVerifierSystemPrompt(opts.modeId, 'spoken', { noDocuments: cv.materialHasNoDocuments(opts.material) });
+        const system = cv.claimVerifierSystemPrompt(opts.modeId, 'spoken', { noDocuments });
         // The replayed answer call carries the material itself (its own user
         // message comes first); without one, the V3 user message stands in.
         const h: any = this.llmHelper;
@@ -438,9 +498,27 @@ export class IntelligenceEngine extends EventEmitter {
             isSuperseded: opts.isSuperseded,
             clean: cleanAnswerArtifacts,
             observe: secondaryStreamObserver('verification'),
+            // The deferral rail is for the speaker's own record only (cv.OWN_RECORD_MODES): elsewhere a deferral is
+            // the right edit of an invented capability or policy.
+            question: cv.OWN_RECORD_MODES.has(opts.modeId) ? opts.question : undefined,
+            allowDenial: cv.FULL_RECORD_MODES.has(opts.modeId) && !noDocuments,
         });
-        console.log(`[ClaimVerifier] hotkey kind=${kind} ${run.changed ? 'edited' : 'kept'} (${run.outcome}) ${run.ms}ms${shared ? ' shared_prefix' : ''}`);
-        opts.trace.mark('repair_used', { reason: 'claim_verifier', outcome: run.outcome, changed: run.changed, ms: run.ms });
+        // What an edit did, without its text (#776: a report said the pass edited
+        // an answer that came out missing a requested part, and nothing showed
+        // whether the edit removed it): word counts, and how many of the
+        // question's parts the draft and the edit each leave unanswered.
+        // Logging only: an error here must not lose an accepted edit.
+        let edit: ReturnType<typeof cv.describeVerifierEdit> | null = null;
+        try { if (run.changed) edit = cv.describeVerifierEdit(opts.question, opts.answer, run.text); } catch { edit = null; }
+        console.log(`[ClaimVerifier] hotkey kind=${kind} ${run.changed ? 'edited' : 'kept'} (${run.outcome}) ${run.ms}ms${shared ? ' shared_prefix' : ''}`
+            + (edit ? ` words ${edit.draftWords}->${edit.editWords}${edit.partsMissing ? ` parts_missing ${edit.partsMissing.draft}->${edit.partsMissing.edit}` : ''}` : ''));
+        opts.trace.mark('repair_used', {
+            reason: 'claim_verifier', outcome: run.outcome, changed: run.changed, ms: run.ms,
+            ...(edit ? {
+                draftWords: edit.draftWords, editWords: edit.editWords,
+                ...(edit.partsMissing ? { partsMissingDraft: edit.partsMissing.draft, partsMissingEdit: edit.partsMissing.edit } : {}),
+            } : {}),
+        });
         return run.text;
     }
 
@@ -518,6 +596,20 @@ export class IntelligenceEngine extends EventEmitter {
      */
     private automaticGenerationId: number | null = null;
     private nextRunIsAutomatic = false;
+    /**
+     * Issue #774: the manual press whose answer is still being written, with
+     * the transcript it read. An interviewer final that finishes that question
+     * restarts the answer once (see restartPressOnCompletedQuestion).
+     */
+    private pressAwaitingQuestionEnd: PressCompletionWatch | null = null;
+    /**
+     * The generation a #774 restart replaced. Its open row is discarded with
+     * reason 'restarted' instead of 'superseded', so the overlay keeps showing
+     * Thinking until the restarted answer's first words instead of going
+     * blank (no press of the user's started the new run, so nothing else
+     * would put Thinking back).
+     */
+    private pressRestartReplacedGenerationId: number | null = null;
     /**
      * Generation id of the engine's own SPECULATIVE prefetch, or null. Without
      * it, isManualAnswerActive read the prefetch (mode 'what_to_say', no
@@ -977,6 +1069,49 @@ export class IntelligenceEngine extends EventEmitter {
         } catch { return false; }
     }
 
+    /**
+     * What was said recently, for a prompt that has no composer of its own
+     * (Recap, Brainstorm, Code hint, and the legacy answer fallbacks). Read
+     * from the DURABLE transcript, like the composer's "Conversation so far":
+     * getFormattedContext reads the rolling window, which is evicted 180 s
+     * back whatever is asked for, so a problem stated four minutes before a
+     * Brainstorm press reached the model without its statement (PR #793).
+     * Speech plus the user's typed lines (labelled as typed), without the
+     * assistant's own suggestions; newest lines kept within
+     * SPEECH_WINDOW_MAX_CHARS, since these prompts have no budget of their own.
+     * Typed lines stay because the rolling window carried them, and with Chat
+     * history off nothing else does: a typed-only chat got "nothing to recap".
+     */
+    private recentSpeechForPrompt(): string {
+        return speechWindowForPrompt(this.session.getFormattedSpeech(SPEECH_WINDOW_SECONDS, { includeTyped: true }));
+    }
+
+    /**
+     * The earlier chat for the manual-answer fallback (the V3 composer built
+     * nothing). That fallback used to read the rolling window, which held the
+     * last answer, so "make it shorter" could see what to shorten; the speech
+     * window does not hold answers. Mirrors what V3 sends: the ring when Chat
+     * history is on, else the one previous question and answer, as a referent.
+     * '' when there is none or the transcript may not be sent.
+     */
+    private earlierChatForManualFallback(transcript: string, question: string): string {
+        const ring = this.conversationHistoryText(transcript);
+        if (ring) return ring;
+        try {
+            const { isScopeDenied, readProviderScopePolicy } = require('./context-intelligence/policies/provider-scope-policy') as
+                typeof import('./context-intelligence/policies/provider-scope-policy');
+            if (isScopeDenied('transcript', readProviderScopePolicy())) return '';
+            const { getConversationState } = require('./context-intelligence/question/conversation-state-store') as
+                typeof import('./context-intelligence/question/conversation-state-store');
+            const cs = getConversationState(this.conversationSessionId());
+            const prevQ = cs?.previousQuestion?.trim();
+            // A bridge that advanced the state before failing left THIS question there.
+            if (!prevQ || prevQ === question.trim()) return '';
+            return `Previous question: ${prevQ}`
+                + (cs?.previousAnswerSummary ? `\nPrevious answer (referent only, NOT evidence): ${cs.previousAnswerSummary}` : '');
+        } catch { return ''; }
+    }
+
     /** A transcript window and the conversation history, as one context string. */
     private withConversationHistory(transcript: string | null | undefined): string {
         const text = String(transcript ?? '');
@@ -1142,11 +1277,73 @@ export class IntelligenceEngine extends EventEmitter {
     }
 
     /**
+     * Issue #774: a manual press made while the interviewer was mid-sentence
+     * answered the words heard at the press ("application port", "there could
+     * be zero"), although the finished line landed seconds before the answer
+     * did. When an interviewer final finishes the question that press heard
+     * while its answer is still being written, start the answer again, once,
+     * from the finished transcript. The new run supersedes the old one the same
+     * way a second press does (its open row is discarded), and the press's
+     * caller awaits the new run (see runWhatShouldISay).
+     */
+    private restartPressOnCompletedQuestion(segment: TranscriptSegment): void {
+        const watch = this.pressAwaitingQuestionEnd;
+        if (!watch?.snapshot || watch.restarted || watch.updated || watch.finishedWhileReturning) return;
+        // Any run since the press (a second press, Auto Answer) read the
+        // transcript after this press did: the watch has nothing left to do.
+        if (watch.generationId !== this.currentGenerationId
+            || (!watch.answerShown && this.activeMode !== 'what_to_say')) {
+            this.pressAwaitingQuestionEnd = null;
+            return;
+        }
+        if (!finalCompletesPressedQuestion(watch.snapshot, { text: segment.text, timestamp: segment.timestamp })) return;
+        if (watch.answerShown) {
+            // The answer was already shown (a fast provider finishes before the
+            // interviewer does): keep it, and answer the finished question under it.
+            if (!watch.pressReturned) { watch.finishedWhileReturning = true; return; }
+            this.pressAwaitingQuestionEnd = null;
+            this.answerQuestionFinishedAfterAnswer(watch, segment.timestamp - watch.snapshot.readAt);
+            return;
+        }
+        this.pressAwaitingQuestionEnd = null;
+        console.log('[IntelligenceEngine] the interviewer finished the question after the press — answering the finished question', {
+            msAfterPress: segment.timestamp - watch.snapshot.readAt,
+            heardInterimChars: watch.snapshot.heardInterim.length,
+            finalChars: segment.text.length,
+        });
+        this.pressRestartReplacedGenerationId = watch.generationId;
+        const restarted = watch.restart();
+        restarted.catch(() => { /* surfaced to the press's caller, which awaits it */ });
+        watch.restarted = restarted;
+    }
+
+    /**
+     * Issue #774, the late case: the finished line landed after the press's
+     * answer was shown. That answer stays; the finished question gets its own
+     * answer under it, once per press. The new run is not a press (no watch of
+     * its own) and records its own turn.
+     */
+    private answerQuestionFinishedAfterAnswer(watch: PressCompletionWatch, msAfterPress: number): void {
+        watch.updated = true;
+        console.log('[IntelligenceEngine] the interviewer finished the question after the answer was shown — answering the finished question under it', { msAfterPress });
+        watch.answerFinishedQuestion().catch((error) => {
+            console.warn('[IntelligenceEngine] answer to the finished question failed:', (error as Error)?.message ?? error);
+        });
+    }
+
+    /** Discard a replaced run's open row (reason: see pressRestartReplacedGenerationId). */
+    private emitSupersededDiscard(generationId: number): void {
+        const reason = generationId === this.pressRestartReplacedGenerationId ? 'restarted' : 'superseded';
+        this.emit('suggested_answer_discard', reason, generationId);
+    }
+
+    /**
      * Process transcript from native audio, and trigger follow-up if appropriate
      */
     handleTranscript(segment: TranscriptSegment, skipRefinementCheck: boolean = false): void {
         const result = this.session.handleTranscript(segment);
         this.lastTranscriptTime = Date.now();
+        if (segment.final && result?.role === 'interviewer') this.restartPressOnCompletedQuestion(segment);
 
         // QUESTION LEDGER SHADOW (WTA audit Phase 2, 2026-08-18): behind the
         // default-OFF questionLedgerShadow flag, feed every FINAL turn into a
@@ -2156,7 +2353,7 @@ export class IntelligenceEngine extends EventEmitter {
         })();
     }
 
-    async runWhatShouldISay(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number }): Promise<string | null> {
+    async runWhatShouldISay(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean; finishedQuestionOfPress?: boolean }): Promise<string | null> {
         // The question the turn actually answered, read out of the inner run.
         // A Cmd+1 press passes none (it is resolved from the transcript), and
         // recording `question` filed the turn under whatever question last
@@ -2164,7 +2361,59 @@ export class IntelligenceEngine extends EventEmitter {
         // its screenshot were simply never recorded.
         const turnOut: { question?: string; writeDecision?: SessionWriteDecision } = {};
         const startedUnder = this.conversationSessionId();
-        const answer = await this.runWhatShouldISayInner(question, confidence, imagePaths, { ...options, turnOut });
+        // Issue #774: a manual press resolves its question from the transcript,
+        // so it can be restarted when the interviewer finishes that question
+        // mid-answer. Typed questions, Auto Answer and prefetches are not.
+        // The new run reports into its own turnOut: the replaced run may still
+        // write the old question into the first one while it unwinds.
+        let wakeOnRestart = () => {};
+        const restartStarted = new Promise<void>((resolve) => { wakeOnRestart = resolve; });
+        const restartTurnOut: { question?: string; writeDecision?: SessionWriteDecision } = {};
+        const { finishedQuestionOfPress, ...runOptions } = options ?? {};
+        const pressWatch: PressCompletionWatch | null = !runOptions.speculative && !question?.trim() && !this.nextRunIsAutomatic && !finishedQuestionOfPress
+            ? {
+                generationId: -1, snapshot: null, restarted: null, answerShown: false,
+                pressReturned: false, finishedWhileReturning: false, updated: false,
+                restart: () => {
+                    const run = this.runWhatShouldISayInner(question, confidence, imagePaths, { ...runOptions, turnOut: restartTurnOut });
+                    wakeOnRestart();
+                    return run;
+                },
+                answerFinishedQuestion: () => this.runWhatShouldISay(question, confidence, imagePaths, { ...runOptions, pressedAt: Date.now(), finishedQuestionOfPress: true }),
+            }
+            : null;
+        const markShown = (_a: string, _q: string, _c: number, generationId?: number) => {
+            if (pressWatch && generationId === pressWatch.generationId) pressWatch.answerShown = true;
+        };
+        if (pressWatch) this.on('suggested_answer', markShown);
+        let answer: string | null;
+        try {
+            const firstRun = this.runWhatShouldISayInner(question, confidence, imagePaths, { ...runOptions, turnOut, pressWatch });
+            if (pressWatch) {
+                // A restarted press answers with the new run; the replaced run
+                // unwinds on its own and its outcome (null, or an error after
+                // the abort) is not this press's answer.
+                firstRun.catch(() => { /* replaced runs are not reported */ });
+                await Promise.race([firstRun, restartStarted]);
+            }
+            if (pressWatch?.restarted) {
+                answer = await pressWatch.restarted;
+                turnOut.question = restartTurnOut.question;
+                turnOut.writeDecision = restartTurnOut.writeDecision;
+            } else {
+                answer = await firstRun;
+            }
+        } finally {
+            if (pressWatch) {
+                this.off('suggested_answer', markShown);
+                pressWatch.pressReturned = true;
+                // A shown answer keeps the watch for the rest of its window: the
+                // finished line may still land (answerQuestionFinishedAfterAnswer).
+                if (this.pressAwaitingQuestionEnd === pressWatch && (!pressWatch.answerShown || pressWatch.restarted)) {
+                    this.pressAwaitingQuestionEnd = null;
+                }
+            }
+        }
         // With no question, the turn is recorded only once the run got as far as
         // resolving one (turnOut is set there). A press that returned earlier
         // ("configure your API keys", "nothing to answer yet") answered nothing,
@@ -2196,10 +2445,18 @@ export class IntelligenceEngine extends EventEmitter {
                     ...(options?.screenFromImage ? { backupDescribe: 'what_to_say' as const } : {}),
                 });
         }
+        // The finished line landed between the answer showing and the press
+        // returning: its answer starts now, after this press's turn is recorded.
+        if (pressWatch?.finishedWhileReturning && pressWatch.snapshot && this.pressAwaitingQuestionEnd === pressWatch) {
+            this.pressAwaitingQuestionEnd = null;
+            if (pressWatch.generationId === this.currentGenerationId) {
+                this.answerQuestionFinishedAfterAnswer(pressWatch, Date.now() - pressWatch.snapshot.readAt);
+            }
+        }
         return answer;
     }
 
-    private async runWhatShouldISayInner(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number; turnOut?: { question?: string; writeDecision?: SessionWriteDecision } }): Promise<string | null> {
+    private async runWhatShouldISayInner(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean; turnOut?: { question?: string; writeDecision?: SessionWriteDecision }; pressWatch?: PressCompletionWatch | null }): Promise<string | null> {
         const now = Date.now();
         // Intelligence OS observe-only trace (Phase 1). Zero-cost NO-OP unless
         // intelligence_trace_enabled is on. Committed at the primary final-answer emit
@@ -2543,7 +2800,7 @@ export class IntelligenceEngine extends EventEmitter {
                     if (!isSpeculative) this.emit('suggested_answer', noKeyMsg, question || 'inferred', confidence, generationId);
                     return noKeyMsg;
                 }
-                const context = this.session.getFormattedContext(180);
+                const context = this.recentSpeechForPrompt();
                 const answer = await this.answerLLM.generate(question || '', context);
                 if (isWtaSuperseded()) {
                     recordWtaCancellation();
@@ -2584,6 +2841,7 @@ export class IntelligenceEngine extends EventEmitter {
             // (86/86 injected presses). The resolver cuts the interim to its
             // novel tail against recent finals, caps length, and skips stale ones.
             const lastInterim = this.session.getLastInterimInterviewer();
+            let injectedInterimText = '';
             if (lastInterim && lastInterim.text.trim().length > 0) {
                 const { resolveInterimInjection } = require('./llm/interimInjectionGuard') as typeof import('./llm/interimInjectionGuard');
                 const verdict = resolveInterimInjection({
@@ -2594,6 +2852,7 @@ export class IntelligenceEngine extends EventEmitter {
                 });
                 if (verdict.action === 'inject') {
                     console.log(`[IntelligenceEngine] Injecting interim transcript`, { length: verdict.text.length, rawLength: lastInterim.text.length, reason: verdict.reason });
+                    injectedInterimText = verdict.text;
                     contextItems.push({
                         role: 'interviewer',
                         text: verdict.text,
@@ -2606,11 +2865,25 @@ export class IntelligenceEngine extends EventEmitter {
                     console.log(`[IntelligenceEngine] Interim injection skipped`, { rawLength: lastInterim.text.length, reason: verdict.reason });
                 }
             }
+            // Issue #774: remember what this press heard, so a final that
+            // finishes the question while the answer is written restarts it.
+            const pressWatch = options?.pressWatch;
+            if (pressWatch && !isSpeculative && this.automaticGenerationId !== generationId) {
+                pressWatch.generationId = generationId;
+                pressWatch.snapshot = {
+                    readAt: Date.now(),
+                    interimAt: lastInterim?.timestamp ?? null,
+                    heardInterim: injectedInterimText,
+                };
+                this.pressAwaitingQuestionEnd = pressWatch;
+            }
 
             const transcriptTurns = contextItems.map(item => ({
                 role: item.role,
                 text: item.text,
                 timestamp: item.timestamp,
+                // Typed into chat, not said: see screenPressQuestion.ts.
+                ...(item.typed ? { typed: true } : {}),
                 // F9: provenance flows to the extractor's confidence scoring.
                 ...(item.punctuationSource ? { punctuationSource: item.punctuationSource } : {}),
             }));
@@ -2623,10 +2896,18 @@ export class IntelligenceEngine extends EventEmitter {
                 180
             );
 
-            const lastInterviewerTurn = this.session.getLastInterviewerTurn();
+            let lastInterviewerTurn = this.session.getLastInterviewerTurn();
             const extractedQuestion = extractLatestQuestion(transcriptTurns);
+            // A line typed into chat already has its reply there. On a press
+            // that shows the screen it is not this press's question
+            // (2026-12-02: "what is an api" answered again over a screenshot).
+            // The two fallbacks below skip it: isTypedLineOnScreenPress.
+            const _wtaHasVisualContext = (imagePaths?.length ?? 0) > 0
+                || Boolean(options?.screenContext) || Boolean(options?.domContext);
             // Set when the user's OWN spoken line is chosen as the question below.
             let questionSpokenByUser = false;
+            // A user line spoken over the other party's question (issue #775): left out of this answer's prompt.
+            let overlappedUserLine: { text: string; timestamp: number } | null = null;
             // SPEAKER-MISATTRIBUTION FALLBACK (2026-09-07, always answer). Real
             // diarization labels the other party as "user" often enough that a
             // manual press can arrive with a transcript and NO interviewer turn.
@@ -2636,7 +2917,7 @@ export class IntelligenceEngine extends EventEmitter {
             // pressed the key: the most recent utterance from anyone is the
             // thing to answer. Speculative runs keep the strict extractor.
             if (!isSpeculative && !question?.trim() && !extractedQuestion.latestQuestion && !lastInterviewerTurn) {
-                const lastAnyTurn = [...transcriptTurns].reverse().find((t) => t.role !== 'assistant' && String(t.text || '').trim().length >= 3);
+                const lastAnyTurn = [...transcriptTurns].reverse().find((t) => t.role !== 'assistant' && !isTypedLineOnScreenPress(t, _wtaHasVisualContext) && String(t.text || '').trim().length >= 3);
                 if (lastAnyTurn) {
                     extractedQuestion.latestQuestion = String(lastAnyTurn.text).trim();
                     extractedQuestion.confidence = Math.max(extractedQuestion.confidence ?? 0, 0.6);
@@ -2656,7 +2937,7 @@ export class IntelligenceEngine extends EventEmitter {
             // thrown back at the other party ("what do you mean by that?") and
             // a plain statement keep the extractor's choice.
             if (!isSpeculative && !question?.trim()) {
-                const lastIdx = (role: 'user' | 'interviewer') => { for (let i = transcriptTurns.length - 1; i >= 0; i--) if (transcriptTurns[i].role === role && String(transcriptTurns[i].text || '').trim()) return i; return -1; };
+                const lastIdx = (role: 'user' | 'interviewer') => { for (let i = transcriptTurns.length - 1; i >= 0; i--) if (transcriptTurns[i].role === role && !isTypedLineOnScreenPress(transcriptTurns[i], _wtaHasVisualContext) && String(transcriptTurns[i].text || '').trim()) return i; return -1; };
                 const ui = lastIdx('user'), ii = lastIdx('interviewer');
                 const userText = ui >= 0 ? String(transcriptTurns[ui].text).trim() : '';
                 const userAskedLast = ui > ii && userText.length >= 12
@@ -2665,8 +2946,24 @@ export class IntelligenceEngine extends EventEmitter {
                     // matched nothing here, so the extractor kept the other
                     // party's "thanks, bye" and retrieval ran on THAT.
                     && /\b(?:what|which|how (?:many|much|long|often)|who|whom|when|where|remind (?:me|us)|do we (?:know|have)|does (?:it|the \w+) say|what'?s|(?:did|does|do|has|have|had|is|are|was|were|will|can|could|should|would)\s+(?:anyone|anybody|someone|somebody|we|they|he|she|it|you|i|the\s+\w+|that|this|there))\b/i.test(userText)
-                    && !/\b(?:what do you mean|could you (?:repeat|clarify|rephrase)|say (?:that )?again|sorry,? (?:what|i (?:didn'?t|did not) (?:catch|get)))\b/i.test(userText);
-                if (userAskedLast && extractedQuestion.latestQuestion !== userText) {
+                    && !/\b(?:what do you mean|could you (?:repeat|clarify|rephrase)|say (?:that )?again|sorry,? (?:what|i (?:didn'?t|did not) (?:catch|get)))\b/i.test(userText)
+                    // The user saying the other party's question back while they think ("Like, how long is your
+                    // sprint? We... Our sprint") is not a question of their own. Taken as one, it was labelled as
+                    // said by the user and "your sprint" was answered as the interviewer's team (issue #777).
+                    // Compared with everything the other party said since the user last spoke, and with the
+                    // question the extractor picked, so a short turn after the question ("take your time")
+                    // does not hide it.
+                    && !(ii >= 0 && isEchoOfOtherPartyQuestion(userText, otherPartyLinesBefore(transcriptTurns, ui, extractedQuestion.latestQuestion)));
+                // Issue #775: a mic line said over the other party (crosstalk, or their words via the mic) is
+                // not the user's question, and stays out of this answer's prompt. See overlappingTurns.ts.
+                const userSpokeOverOtherParty = userAskedLast && ii >= 0
+                    && wasSpokenOverOtherParty(transcriptTurns[ui], transcriptTurns[ii]);
+                if (userSpokeOverOtherParty) {
+                    console.log('[IntelligenceEngine] user line overlapped the other party; kept theirs', { gapMs: transcriptTurns[ui].timestamp - transcriptTurns[ii].timestamp });
+                    overlappedUserLine = { text: userText, timestamp: transcriptTurns[ui].timestamp };
+                    preparedTranscript = prepareTranscriptForWhatToAnswer(transcriptTurns.filter((_, i) => i !== ui), 12);
+                }
+                if (userAskedLast && !userSpokeOverOtherParty && extractedQuestion.latestQuestion !== userText) {
                     extractedQuestion.latestQuestion = userText;
                     extractedQuestion.confidence = Math.max(extractedQuestion.confidence ?? 0, 0.75);
                     trace.mark('repair_used', { reason: 'question_from_user_utterance' });
@@ -2674,6 +2971,47 @@ export class IntelligenceEngine extends EventEmitter {
                     console.log('[IntelligenceEngine] the user asked after the other party — answering the user\'s own question', { chars: userText.length });
                 }
             }
+            // A SPOKEN QUESTION THAT ALREADY HAS ITS ANSWER GIVES WAY TO A NEW
+            // SCREENSHOT (owner, 2026-12-02): "what is an api" was asked aloud
+            // and answered, and a press on a screenshot of an email answered it
+            // again, the screenshot riding along as evidence. The press then has
+            // no question of its own and takes the path of any screenshot press
+            // (with a profile loaded it asks about the screen instead, see
+            // screenPressAsk below); the line stays in the transcript the model
+            // reads. Only an image
+            // the user attached, and only an answer from before this press: see
+            // screenPressQuestion.ts.
+            let questionGaveWayToScreenshot = false;
+            if ((options?.attachedByUser ?? hasImages) && !isSpeculative && !question?.trim()
+                && spokenQuestionWasAnswered(transcriptTurns, { question: extractedQuestion.latestQuestion || lastInterviewerTurn || '', before: options?.answeredBefore ?? now })) {
+                Object.assign(extractedQuestion, { latestQuestion: '', detectedSpeaker: 'unknown', questionType: 'general', isFollowUp: false, followUpTarget: '', confidence: 0 });
+                lastInterviewerTurn = null;
+                questionSpokenByUser = false;
+                questionGaveWayToScreenshot = true;
+                trace.mark('repair_used', { reason: 'answered_question_gave_way_to_screenshot' });
+                console.log('[IntelligenceEngine] the spoken question already has its answer; this press is about its screenshot');
+            }
+            // Such a press still reads the résumé and the job description in the
+            // modes that have them: it asks the résumé layer a question of its own
+            // about the screen (SCREEN_PRESS_ASK). '' on every other press, which
+            // then goes out exactly as before.
+            const screenPressAsk = screenPressLookupAsk({
+                gaveWay: questionGaveWayToScreenshot,
+                profileMode: snapshotProfileIntelligenceAllowed,
+                profileReadable: snapshotProfileReadable,
+                ownInstruction: options?.promptInstruction,
+                // The same rule the résumé layer applies when it reads the profile (v3ModeRetrievalContext).
+                wholeProfileDocs: questionGaveWayToScreenshot ? (() => {
+                    try {
+                        const { collectV3ProfileSources } = require('./services/knowledge/v3ProfileSources');
+                        const { profileWholeInfo } = require('./context-intelligence/retrieval/profile-retrieval-port');
+                        const { resolveModePolicy, resolveModeIdOrWarn } = require('./context-intelligence/policies/mode-policy-registry');
+                        const policy = resolveModePolicy(resolveModeIdOrWarn(snapshotModeInfo ? snapshotModeInfo.templateType ?? 'general' : null, 'engine/screen-press', { quietWhenAbsent: true }));
+                        const whole = profileWholeInfo(collectV3ProfileSources(this.llmHelper.getKnowledgeOrchestrator?.() ?? null).docs, policy.allowedSourceTypes, policy.profileSources);
+                        return whole && whole.tokens > 0 ? whole.docs : 0;
+                    } catch { return 0; }
+                })() : 0,
+            });
             // WTA mint point (Phase 6 Slice 1, "what changes" item 1): one
             // TurnId for this What-to-Answer invocation, threaded into every
             // buildTurnContractIfEnabled call this method makes below instead
@@ -2716,8 +3054,6 @@ export class IntelligenceEngine extends EventEmitter {
             // last interviewer turn; when ALL of it is empty, answer instantly
             // and deterministically (mirrors the runBrainstorm guard).
             // Speculative runs return silently, per the speculative contract.
-            const _wtaHasVisualContext = (imagePaths?.length ?? 0) > 0
-                || Boolean(options?.screenContext) || Boolean(options?.domContext);
             if (!question?.trim() && !extractedQuestion.latestQuestion && !lastInterviewerTurn
                 && !preparedTranscript.trim() && !_wtaHasVisualContext) {
                 if (isSpeculative) return null;
@@ -3078,7 +3414,7 @@ export class IntelligenceEngine extends EventEmitter {
                 try {
                     const { isContextIntelligenceV3Enabled } = require('./context-intelligence/contracts/flag');
                     return isContextIntelligenceV3Enabled() === true
-                        && String(question || extractedQuestion.latestQuestion || lastInterviewerTurn || '').trim().length > 0;
+                        && String(question || extractedQuestion.latestQuestion || lastInterviewerTurn || screenPressAsk || '').trim().length > 0;
                 } catch { return false; }
             })();
             // Governed document turns resolve through EvidenceResolver inside
@@ -4398,17 +4734,26 @@ export class IntelligenceEngine extends EventEmitter {
                             : '',
                     ].filter(Boolean).join('\n\n') || undefined;
                     // The turn's t0 mode and files, not whatever is live now (F-CTX-11).
-                    const _ctx = this.v3ModeRetrievalContext(_screenPortText, { modeInfo: snapshotModeInfo, referenceFiles: snapshotReferenceFiles });
+                    const _ctx = this.v3ModeRetrievalContext(_screenPortText, { modeInfo: snapshotModeInfo, referenceFiles: snapshotReferenceFiles }, overlappedUserLine);
                     if (!_ctx) return undefined;
+                    // The press has no question of its own and asks about its screenshot (screenPressAsk above).
+                    const askedByApp = !wtaTurnQuestion && Boolean(screenPressAsk);
                     const _v3 = await buildV3Prompt({
                         // What the user told the app about themselves: About you (Cue Cards, Pro),
                         // the facts in the mode's Real-time prompt, "Use in every answer" skills.
                         ...(require('./services/answerPersonalContext') as typeof import('./services/answerPersonalContext')).personalContextForAnswers({ answerType: answerPlan.answerType, modeId: snapshotModeInfo?.id, explicitSkillId: options?.activeSkill?.id ?? null }),
                         surface: 'what-to-answer',
                         // The user's own spoken line was chosen above: its "we" is theirs.
-                        questionSpeaker: questionSpokenByUser && !question?.trim() ? 'user' : 'other',
+                        questionSpeaker: askedByApp ? 'app' : questionSpokenByUser && !question?.trim() ? 'user' : 'other',
+                        // Never resolved against the previous exchange: that is the question that gave way.
+                        standaloneQuestion: askedByApp,
+                        // Nor does it become the question the next follow-up refers to: the session's chain stays on the
+                        // last real question, as after any screenshot press. The answer is recorded by recordLiveTurn as before.
+                        keepConversationState: askedByApp,
                         // Low-confidence query rewrite: the user's fast model, 1.5 s hard cap.
                         queryRewriter: require('./context-intelligence/retrieval/rewriter-binding').bindQueryRewriter(this.llmHelper),
+                        // Off by default (NATIVELY_OWN_ANSWER_PRECHECK=1): one label on the heard question, see ownAnswerPrecheck.ts.
+                        ownAnswerPrecheck: (require('./context-intelligence/generation/ownAnswerPrecheck') as typeof import('./context-intelligence/generation/ownAnswerPrecheck')).bindOwnAnswerPrecheck(this.llmHelper),
                         screenText: _screenDescription,
                         // The chat-history rollback must reach THIS surface too.
                         // ipcHandlers was the only call site passing it, so the
@@ -4421,7 +4766,7 @@ export class IntelligenceEngine extends EventEmitter {
                         // exchange the speech window does not already carry
                         // (2026-09-24). So this flag really does roll it back.
                         multiTurnHistory: isIntelligenceFlagEnabled('chatHistoryMultiTurn'),
-                        question: String(wtaTurnQuestion || ''),
+                        question: String(wtaTurnQuestion || screenPressAsk || ''),
                         modeTemplateType: _ctx.raw,
                         modeUniqueId: _ctx.modeUniqueId,
                         modeName: _ctx.modeName,
@@ -4455,12 +4800,12 @@ export class IntelligenceEngine extends EventEmitter {
                         // extractLatestQuestion it is not, and the decision layer
                         // must see the extractor's real confidence rather than a
                         // blanket manual/1.0 stamp.
-                        questionSource: question ? 'manual' : 'transcript',
-                        questionConfidence: question ? 1 : extractedQuestion.confidence,
+                        questionSource: question || askedByApp ? 'manual' : 'transcript',
+                        questionConfidence: question || askedByApp ? 1 : extractedQuestion.confidence,
                         // Both were already computed far above and simply never
                         // threaded through, leaving usePreviousSourceContinuity
                         // dead for every live meeting turn.
-                        isFollowUp: extractedQuestion.isFollowUp,
+                        isFollowUp: askedByApp ? false : extractedQuestion.isFollowUp,
                         // PR #429 Bug 002: options.screenContext is the PERIODIC-CAPTURE
                         // OCR object. A screenshot the user attaches by hand rides in
                         // imagePaths with screenContext null, so this read was always
@@ -4898,6 +5243,47 @@ export class IntelligenceEngine extends EventEmitter {
                     } catch { return null; }
                 })()
                 : null;
+            // "Have you used X?" in Looking for work and Technical Interview (2026-11-30, owner: text that changes
+            // after it was shown is bad to read from). The three in-code cleanups verifyAnswerClaims applies to the
+            // finished answer used to be seen as a swap on screen; this gate applies them to the stream, so a
+            // made-up yes, a closing "I'd pick it up quickly" or work tied to a listed-only tool is never painted.
+            // Same conditions as the verifyAnswerClaims call below. A speculative run is gated too: its tokens go
+            // through the gate from the first one, shown or not, so an adopted stream starts from cleaned text.
+            const experienceGate = (!codingGate && !isCodingAnswerType(answerPlan.answerType) && !wtaDiagramTurn?.signals
+                && requestSnapshot.v3Prompt && process.env.NATIVELY_CLAIM_VERIFIER !== '0')
+                ? (() => {
+                    try {
+                        const { ExperienceStreamGate } = require('./llm/experienceStreamGate') as typeof import('./llm/experienceStreamGate');
+                        const gate = new ExperienceStreamGate(requestSnapshot.modeId ?? null,
+                            question || extractedQuestion.latestQuestion || lastInterviewerTurn || '', requestSnapshot.v3Prompt.user ?? '');
+                        return gate.active ? gate : null;
+                    } catch { return null; }
+                })()
+                : null;
+            // What the gate has let through of a speculative run, shown or not.
+            let speculativeGatedAnswer = '';
+
+            // The two-option clean-ups are decided BEFORE the
+            // text is shown (ownAnswerShape.ts OwnAnswerStreamGate). What the gate lets through is
+            // final, and the finished answer below is the same gate fed the whole text, so nothing on
+            // screen changes after it was shown (the user reads it aloud as it appears). Null on a
+            // coding turn and on a turn whose prompt carries neither section: nothing is held there.
+            const ownGate = !codingGate
+                ? (() => {
+                    try {
+                        const gate = new (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape')).OwnAnswerStreamGate(wtaV3Prompt?.user);
+                        return gate.active ? gate : null;
+                    } catch { return null; }
+                })()
+                : null;
+            // The same guards on a whole text, for an answer that is shown in one piece: one too short
+            // to have streamed, one the gates held to its end, a finished prefetch.
+            const ownFinished = (text: string): string => {
+                if (!ownGate) return text;
+                try {
+                    return (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape')).finishOwnAnswer(wtaV3Prompt?.user, text);
+                } catch { return text; }
+            };
 
             // ── LIVE LATENCY GUARDRAIL (Phase 9) ───────────────────────────────
             // Full-JIT policy: provider stalls/failures may not be repaired with
@@ -5011,9 +5397,21 @@ export class IntelligenceEngine extends EventEmitter {
             // Non-coding paint path: buffer tokens, decide the scaffold hold once,
             // hold canned openers, and paint the first SAFE prefix, then stream.
             // Shared by every live token and by the adoption flush below.
-            const paintBuffered = (token: string): void => {
-                if (preambleGate) {
+            // `gatedBy`: how far the text already came through the gates. 'experience' is the experience gate's
+            // end-of-stream flush, which still goes through the own-answer gate; 'all' is the own-answer gate's tail.
+            const paintBuffered = (token: string, gatedBy: 'none' | 'experience' | 'all' = 'none'): void => {
+                if (preambleGate && gatedBy === 'none') {
                     token = preambleGate.push(token);
+                    if (!token) return;
+                }
+                // A speculative run's tokens went through the experience gate in onToken, before the mute check.
+                if (experienceGate && gatedBy === 'none' && !isSpeculative) {
+                    token = experienceGate.push(token);
+                    if (!token) return;
+                }
+                // An empty token is the adoption flush below: it paints what the buffer already holds.
+                if (ownGate && gatedBy !== 'all' && token) {
+                    token = ownGate.push(token);
                     if (!token) return;
                 }
                 streamingTokenBuffer += token;
@@ -5048,7 +5446,11 @@ export class IntelligenceEngine extends EventEmitter {
                     const { shouldHoldForCannedOpener } = require('./llm/cannedOpener') as typeof import('./llm/cannedOpener');
                     openerHold = shouldHoldForCannedOpener(streamingTokenBuffer);
                 } catch { /* never hold on a helper failure */ }
-                if (streamingTokenBuffer.length >= FIRST_PAINT_CHARS
+                // What the experience gate lets through is whole sentences, never a fragment: "Yes, I use Docker."
+                // is 18 characters and must not wait for the second sentence, which the gate holds to the end of
+                // the stream. The guards the 40 is for still run: a whole sentence that is a non-answer sentinel
+                // is caught by name just below, and 4 is what the scaffold hold above decides on.
+                if (streamingTokenBuffer.length >= (experienceGate ? 4 : FIRST_PAINT_CHARS)
                     && !openerHold
                     && !IntelligenceEngine.isNonAnswerSentinel(streamingTokenBuffer)) {
                     // Prompt System v2: a misfired "[[NO_ACTION]] real
@@ -5083,9 +5485,12 @@ export class IntelligenceEngine extends EventEmitter {
             const unmuteAdoptedStream = (pendingToken = ''): void => {
                 if (speculativeStreamingLive) return;
                 speculativeStreamingLive = true;
-                streamingTokenBuffer = pendingToken
-                    ? fullAnswer.slice(0, fullAnswer.length - pendingToken.length)
-                    : fullAnswer;
+                // With the experience gate, only what it has let through so far; then the own-answer gate.
+                const generated = experienceGate ? speculativeGatedAnswer : fullAnswer;
+                const adoptedSoFar = pendingToken
+                    ? generated.slice(0, generated.length - pendingToken.length)
+                    : generated;
+                streamingTokenBuffer = ownGate ? ownGate.push(adoptedSoFar) : adoptedSoFar;
                 console.log(`[IntelligenceEngine] Adopted prefetch now streaming live (${fullAnswer.length} chars already generated)`);
             };
             if (isSpeculative) {
@@ -5203,6 +5608,10 @@ export class IntelligenceEngine extends EventEmitter {
                     if (!isSpeculative) noteFirstToken();
                     fullAnswer += token;
                     if (isSpeculative) {
+                        if (experienceGate) {
+                            token = experienceGate.push(token);
+                            speculativeGatedAnswer += token;
+                        }
                         // A speculative prefetch never streams to the UI — the
                         // judge may still say no — UNTIL the dispatch adopts it
                         // (see unmuteAdoptedStream). Silent until then.
@@ -5244,7 +5653,31 @@ export class IntelligenceEngine extends EventEmitter {
             if (streamAborted) {
                 console.log('[IntelligenceEngine] _what_to_say stream aborted by new generation');
             }
+            // The stream has ended: the experience gate now knows which sentence was the last and lets the rest
+            // of the cleaned answer through. Here and not at the final emit, which waits for every guard below.
+            if (experienceGate && !streamAborted) {
+                try {
+                    const rest = experienceGate.flush();
+                    if (experienceGate.held.size) console.log(`[ExperienceGate] kept off screen before paint: ${[...experienceGate.held].join(', ')}`);
+                    if (rest) {
+                        if (isSpeculative) speculativeGatedAnswer += rest;
+                        if (!isSpeculative || speculativeStreamingLive) paintBuffered(rest, 'experience');
+                    }
+                } catch (gateErr: any) {
+                    console.warn('[IntelligenceEngine] experience gate flush skipped:', gateErr?.message);
+                }
+            }
             trace.mark('response_completed', { chars: fullAnswer.length, coding: isCoding });
+            // The stream is over: what the own-answer gate still holds (a last sentence, or a whole
+            // reply to a question about pay) is decided and shown now, not after the checks below.
+            // Not after a deadline that fired with nothing shown: that text is discarded or replaced below, and
+            // whatever does get shown there is checked as a whole (ownFinished).
+            if (ownGate && !streamAborted && !(liveDeadlineFired && !emittedStreamingToken) && (!isSpeculative || speculativeStreamingLive)) {
+                try {
+                    const ownTail = ownGate.flush();
+                    if (ownTail) paintBuffered(ownTail, 'all');
+                } catch { /* the finished answer is checked again as a whole below */ }
+            }
 
             // LIVE LATENCY FALLBACK: the deadline fired before any useful token.
             // Full-JIT policy forbids deterministic profile fallback here; ship a
@@ -5365,7 +5798,8 @@ export class IntelligenceEngine extends EventEmitter {
                     if (regenUsable) {
                         trace.mark('answer_regeneration_succeeded', { chars: regenerated.trim().length, answerType: answerPlan.answerType });
                         fullAnswer = regenerated;
-                        emitChunk(regenerated);
+                        // Shown in one piece: checked as a whole first, as the final below is.
+                        emitChunk(ownFinished(regenerated));
                         // FALL THROUGH — never `return fullAnswer` here. An early
                         // return skips the terminal `suggested_answer` emit, the
                         // setMode('idle'), session persistence, trace.finish AND
@@ -5439,7 +5873,7 @@ export class IntelligenceEngine extends EventEmitter {
                 // Don't update session or emit final event.
                 // If we opened a streaming row, discard it so the superseding
                 // generation's row is the only one (no orphaned partial answer).
-                if (discardOpenRow && openedStreamRow) this.emit('suggested_answer_discard', 'superseded', generationId);
+                if (discardOpenRow && openedStreamRow) this.emitSupersededDiscard(generationId);
                 if (isSpeculative && this.ownsSpeculativeSlot(generationId)) {
                     this.speculativeText = null;
                     this.speculativeTextExpiry = Infinity;
@@ -7242,7 +7676,7 @@ export class IntelligenceEngine extends EventEmitter {
                         pendingBuffer: specStripper ? specStripper.push(streamingTokenBuffer) + specStripper.finish() : streamingTokenBuffer,
                     }
                     : undefined;
-                return this.completeSpeculativeRun(generationId, question, confidence, fullAnswer, wtaWriteDecision, streamed, {
+                return this.completeSpeculativeRun(generationId, question, confidence, ownFinished(fullAnswer), wtaWriteDecision, streamed, {
                     answerType: answerPlan.answerType,
                     answerStyle: answerPlan.answerStyle as string,
                     // Same rule as the live final below: not when the cut-off
@@ -7294,6 +7728,7 @@ export class IntelligenceEngine extends EventEmitter {
                             unpainted = stripPlanningPreamble(fullAnswer).text;
                         } catch { /* paint unmodified */ }
                     }
+                    unpainted = ownFinished(unpainted);
                     this.emit('suggested_answer_token', unpainted, question || 'inferred', confidence, generationId);
                 }
             }
@@ -7369,9 +7804,18 @@ export class IntelligenceEngine extends EventEmitter {
                             || (wtaDiagramTurn?.request.operation !== 'explain' && wtaDiagramTurn?.request.output !== 'text-only'))
                         && /^[ \t]*\|.+\|[ \t]*$|^ {0,3}(?:`{3,}|~{3,})/m.test(cleaned);
                     if (!keepsVisualShape && (SCAFFOLD_LABEL_RE.test(cleaned) || BOLD_PSEUDO_HEADER_RE.test(cleaned))) {
-                        const speakable = compressToSpeakable(cleaned);
+                        // Two labelled options for a question only the user can answer (ownAnswerShape.ts):
+                        // the labels are the answer. Stripped, the two opposite lines read as one paragraph.
+                        const keepsOptionShape = (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape'))
+                            .keepsTwoOptionShape(wtaV3Prompt?.user, cleaned);
+                        const speakable = keepsOptionShape ? cleaned : compressToSpeakable(cleaned);
                         if (speakable.trim().length >= 40) cleaned = speakable;
                     }
+                    // An option never carries a
+                    // note-to-self (ownAnswerShape.ts finishOwnAnswer). The stream gate above already showed
+                    // exactly this text, so this changes nothing on screen: it is the same check on the whole.
+                    cleaned = (require('./context-intelligence/generation/ownAnswerShape') as typeof import('./context-intelligence/generation/ownAnswerShape'))
+                        .finishOwnAnswer(wtaV3Prompt?.user, cleaned);
                     if (cleaned.trim().length >= 10 && cleaned !== finalWtaAnswer) finalWtaAnswer = cleaned;
                 } catch { /* cleanup never blocks the answer */ }
             }
@@ -7578,7 +8022,7 @@ export class IntelligenceEngine extends EventEmitter {
             if (isWtaSuperseded()) {
                 recordWtaCancellation();
                 if (isSpeculative && this.ownsSpeculativeSlot(generationId)) { this.speculativeText = null; this.speculativeTextExpiry = Infinity; }
-                if (openedStreamRow) this.emit('suggested_answer_discard', 'superseded', generationId);
+                if (openedStreamRow) this.emitSupersededDiscard(generationId);
                 return null;
             }
             try {
@@ -7728,14 +8172,14 @@ export class IntelligenceEngine extends EventEmitter {
      * gave one answer the old mode's plan and the new mode's files
      * (pipeline forensics 2026-11-13, F-CTX-11).
      */
-    private v3ModeRetrievalContext(screenDescription?: string, snapshot?: { modeInfo: ActiveModeInfo | null; referenceFiles: readonly unknown[] }): {
+    private v3ModeRetrievalContext(screenDescription?: string, snapshot?: { modeInfo: ActiveModeInfo | null; referenceFiles: readonly unknown[] }, leaveOutUserLine?: { text: string; timestamp: number } | null): {
         raw: string; modeUniqueId: string | null; modeName: string | null; meetingId: string | null;
         attachedSourceCount: number;
         attachedFileNames: string[];
         /** referenceCorpusTokens(files): a small corpus is read whole (see mode-retrieval-port). */
         attachedCorpusTokens: number | null;
         /** profileWholeInfo(docs): the résumé / JD are handed over whole (see profile-retrieval-port). */
-        profileWhole: { tokens: number; docs: number; answersTokens?: number } | null;
+        profileWhole: { tokens: number; docs: number; answersTokens?: number; resumeOnly?: boolean } | null;
         profileSourceCount: number;
         resolvedProfileSources: Array<{ role: string; id: string }>;
         extraAllowedSourceTypes: string[];
@@ -7780,7 +8224,7 @@ export class IntelligenceEngine extends EventEmitter {
             // site; additive, so a failure degrades to attachments only.
             let profilePort: unknown = null;
             let profileSourceCount = 0;
-            let profileWhole: { tokens: number; docs: number; answersTokens?: number } | null = null;
+            let profileWhole: { tokens: number; docs: number; answersTokens?: number; resumeOnly?: boolean } | null = null;
             let resolvedProfileSources: Array<{ role: string; id: string }> = [];
             try {
                 if (policy.profileSources?.length) {
@@ -7838,7 +8282,7 @@ export class IntelligenceEngine extends EventEmitter {
                 const meeting = resolveMeetingEvidence({
                     rag: this.meetingRagProvider?.() ?? null,
                     // Uncompacted (compaction drops a long meeting's oldest lines from getFullTranscript).
-                    segments: (this.session as any)?.getRetrievalTranscript?.() ?? [],
+                    segments: segmentsWithoutUserLine((this.session as any)?.getRetrievalTranscript?.() ?? [], leaveOutUserLine, (sp: string) => this.session.mapSpeakerToRole(sp)),
                     allowedSourceTypes: policy.allowedSourceTypes,
                     userId: 'local',
                     sessionId: this.conversationSessionId(),
@@ -7902,7 +8346,8 @@ export class IntelligenceEngine extends EventEmitter {
                     const formatted = typeof s?.getFormattedSpeech === 'function'
                         ? s.getFormattedSpeech(SPEECH_WINDOW_SECONDS)
                         : s?.getFormattedContext?.(sec);
-                    return speechWindowForPrompt(String(formatted ?? ''));
+                    const spoken = leaveOutUserLine ? speechWindowWithoutUserLine(String(formatted ?? ''), leaveOutUserLine.text) : String(formatted ?? '');
+                    return speechWindowForPrompt(spoken);
                 },
             };
         } catch { return null; }
@@ -8253,7 +8698,7 @@ export class IntelligenceEngine extends EventEmitter {
 
             // The conversation so far too: in Ambient AI Chat, or outside a
             // meeting, the typed chat and hotkey answers ARE the conversation.
-            const context = this.withConversationHistory(this.session.getFormattedContext(120));
+            const context = this.withConversationHistory(this.recentSpeechForPrompt());
             if (!context) {
                 console.warn('[IntelligenceEngine] No context available for recap');
                 this.setMode('idle');
@@ -8849,9 +9294,12 @@ export class IntelligenceEngine extends EventEmitter {
                 const _docEnforced = (activeModeInfo as any)?.strictDocumentGroundedActive === true
                     || (activeModeInfo?.documentGroundedCustomModeActive === true
                         && Boolean((activeModeInfo as any)?.hasReferenceFiles));
-                const transcriptContext = _docEnforced || isCodingAnswerType(answerPlan.answerType)
+                const speech = _docEnforced || isCodingAnswerType(answerPlan.answerType)
                     ? undefined
-                    : this.session.getFormattedContext(120);
+                    : this.recentSpeechForPrompt();
+                const transcriptContext = speech === undefined
+                    ? undefined
+                    : [this.earlierChatForManualFallback(speech, question), speech].filter((part) => part.trim()).join('\n\n');
                 // About you, the mode's Real-time prompt facts and "Use in every
                 // answer" skills, which the V3 branch above carries (2026-11-09).
                 // Scoped by this turn's answer type, so a coding turn gets the
@@ -8863,7 +9311,9 @@ export class IntelligenceEngine extends EventEmitter {
                     answerType: answerPlan.answerType,
                     modeId: (activeModeInfo as any)?.id ?? null,
                 });
-                const context = [transcriptContext, personalBlock].filter(Boolean).join('\n\n') || undefined;
+                // The user's repositories (#781), which the V3 composer carries as code_repos.
+                const codeReposBlock = await (require('./services/answerPersonalContext') as typeof import('./services/answerPersonalContext')).codeReposBlockForAnswers(question || '');
+                const context = [transcriptContext, personalBlock, codeReposBlock].filter(Boolean).join('\n\n') || undefined;
                 answer = await this.answerLLM.generate(question, context, answerPlan, undefined, manualDiagramTurn);
             }
             const _manualSignals = require('./llm/codingPromptSignals').resolveCodingPromptSignals({
@@ -8967,7 +9417,7 @@ export class IntelligenceEngine extends EventEmitter {
             // still goes, in its own block (buildCodeHintMessage drops the
             // transcript beside a question): the constraints screenshot shared
             // two turns before the problem was detected belongs to the same problem.
-            const recentTranscript = questionContext === null ? this.session.getFormattedContext(180) : null;
+            const recentTranscript = questionContext === null ? this.recentSpeechForPrompt() : null;
             const transcriptContext = codeHintV3 || questionContext !== null
                 ? recentTranscript
                 : this.withConversationHistory(recentTranscript) || recentTranscript;
@@ -9059,7 +9509,7 @@ export class IntelligenceEngine extends EventEmitter {
 
             // With the conversation so far: a problem shared on a screenshot a
             // few turns ago is what a later Brainstorm press is about.
-            const context = this.withConversationHistory(this.session.getFormattedContext(180));
+            const context = this.withConversationHistory(this.recentSpeechForPrompt());
             // The problem statement goes with it so the LLM knows exactly what to brainstorm
             const resolvedProblem = problemStatement?.trim() ||
                 this.session.getDetectedCodingQuestion().question?.trim();
@@ -9330,6 +9780,8 @@ export class IntelligenceEngine extends EventEmitter {
     reset(): void {
         this.activeMode = 'idle';
         this.currentGenerationId++; // Increment to break all active LLM streams
+        this.pressAwaitingQuestionEnd = null;
+        this.pressRestartReplacedGenerationId = null;
         if (this.whatToAnswerCancellationToken) {
             this.whatToAnswerCancellationToken.abort('engine_reset');
             this.whatToAnswerCancellationToken = null;

@@ -147,8 +147,38 @@ class AnalyticsService {
         return AnalyticsService.instance;
     }
 
+    // Undetectable mode sends nothing to Google (audit 2026-12-02). The flag
+    // used to be set only by the launcher, after an async IPC call, so the
+    // overlay and the other windows loaded gtag.js and sent events in
+    // undetectable mode. Every window now learns the state before it starts
+    // analytics (startAnalytics), every event checks it (trackEvent), and
+    // GA's own opt-out flag stops an already-loaded gtag.js from sending.
     public setUndetectable(isUndetectable: boolean): void {
         this.undetectable = isUndetectable;
+        try {
+            (window as any)[`ga-disable-${GA4_MEASUREMENT_ID}`] = isUndetectable;
+        } catch { /* no window: nothing loaded to stop */ }
+    }
+
+    public isUndetectable(): boolean {
+        return this.undetectable;
+    }
+
+    /**
+     * Start analytics in this window once the undetectable state is known.
+     * Fails closed: if the state cannot be read, nothing is loaded.
+     * Resolves true when analytics is running.
+     */
+    public async startAnalytics(readUndetectable: (() => Promise<boolean>) | undefined): Promise<boolean> {
+        let undetectable = true;
+        try {
+            if (readUndetectable) undetectable = (await readUndetectable()) === true;
+        } catch {
+            undetectable = true;
+        }
+        this.setUndetectable(undetectable);
+        this.initAnalytics();
+        return this.initialized && !this.undetectable;
     }
 
     public initAnalytics(): void {
@@ -303,7 +333,8 @@ class AnalyticsService {
     // --- Core Event Sender ---
 
     private trackEvent(eventName: AnalyticsEventName, payload?: Record<string, any>): void {
-        if (import.meta.env.DEV) {
+        if (!this.initialized || this.undetectable) return;
+        if (import.meta.env?.DEV) {
             console.log(`[Analytics] ${eventName}`, payload);
         }
 

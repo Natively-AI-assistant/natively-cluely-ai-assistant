@@ -8,10 +8,13 @@ export type OverlayBannerId =
   | 'guide'
   | 'trial'
   | 'auto-answer-access'
+  | 'pro-stand-down'
+  | 'own-key-refused'
   | 'auto-stop'
   | 'last-time'
   | 'capture-fallback'
   | 'refusal-retry'
+  | 'mirror-notice'
   | 'stealth-permission'
   | 'hotkey-conflict'
   | 'audio-advisory';

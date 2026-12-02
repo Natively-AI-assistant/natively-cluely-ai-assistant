@@ -81,7 +81,11 @@ describe('Brainstorm is that caller, and the answer surfaces are not', () => {
 
   test('the engine asks for it only on the brainstorm tag', () => {
     assert.match(engine, /keepConversationState: tag === 'brainstorm',/);
-    assert.equal(engine.split('keepConversationState').length - 1, 1, 'one place, inside buildV3ForTranscriptSurface');
+    // Second caller (2026-12-02): a What to Answer press whose question gave way to a screenshot asks the
+    // résumé layer the app's own question (screenPressQuestion SCREEN_PRESS_ASK). Nobody asked it, so it
+    // must not become what the next follow-up refers to (ScreenPressProfile2026_12_02).
+    assert.match(engine, /keepConversationState: askedByApp,/);
+    assert.equal(engine.split('keepConversationState').length - 1, 2, 'two places: buildV3ForTranscriptSurface, and the screen ask of a What to Answer press');
   });
 
   test('the bridge passes it through to the request', () => {

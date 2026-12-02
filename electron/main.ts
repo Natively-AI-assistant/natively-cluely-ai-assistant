@@ -900,6 +900,9 @@ let latestSystemAudioPermissionWarning: string | null = null;
 // Undetectable mode for the windows setContentProtection cannot reach (file
 // pickers, message boxes, tooltips, popups). Built in initializeApp.
 let foreignWindowCaptureGuard: ForeignWindowCaptureGuard | null = null;
+// Undetectable mode while the screen is mirrored to a projector (#630): a
+// mirror is not a capture, so the windows are hidden. Built in initializeApp.
+let presentationMirrorGuard: PresentationMirrorGuard | null = null;
 
 function rememberSystemAudioPermissionWarning(message: string): void {
   latestSystemAudioPermissionWarning = message;
@@ -1469,6 +1472,7 @@ import { SettingsManager } from "./services/SettingsManager"
 import { parseScreenshotDisplayPreference, resolveScreenshotDisplay } from "./screenshotDisplay"
 import { buildTelemetrySinks } from "./services/telemetry/telemetrySinks"
 import { PhoneMirrorService, shouldStartPhoneMirrorOnBoot } from "./services/PhoneMirrorService"
+import { createPhoneVisibilityController } from "./services/phoneVisibility"
 import { PHONE_IMAGE_PREFIX } from "./utils/phoneImage"
 import {
   imageExtFromBytes,
@@ -1506,6 +1510,8 @@ import { ProviderStatusRegistry } from './services/ProviderStatusRegistry'
 import { decideToggle, decideDockTransition } from './services/toggleStateReducer'
 import { nativePromptsBlocked } from './services/stealthPromptGate'
 import { createForeignWindowCaptureGuard, wrapAsyncDialogs, type ForeignWindowCaptureGuard } from './services/foreignWindowCaptureGuard'
+import { createPresentationMirrorGuard, type PresentationMirrorGuard } from './services/presentationMirrorGuard'
+import { createMirrorShowGate, type GateableWindow } from './services/mirrorShowGate'
 import { NativeOomTrace } from './utils/NativeOomTrace'
 import { setStealthHookAvailabilityProvider, setNoActivateClickDelivery } from './utils/windowsFocusPolicy'
 import { hasLiveRenderer } from './utils/rendererLiveness'
@@ -1526,7 +1532,7 @@ import { createStealthProtectionLoop } from './utils/stealthProtection'
 import { resolveTrayIcon } from './utils/trayIcon'
 import { appUserModelIdForDisguise, setOpenAtLogin } from './utils/windowsTaskbarPolicy'
 import { decideOpenAtLoginDefault } from './utils/openAtLoginDefault'
-import { shouldOpenExternally } from './utils/windowOpenPolicy'
+import { shouldOpenExternally, isSameDocumentNavigation } from './utils/windowOpenPolicy'
 import { ensureNativeModuleAbi } from './utils/nativeModuleGuard'
 import { getPackMeetingClock } from './services/packs/packClockWiring'
 import { applyGuideEvent, guideScreenshotTaken } from './services/firstRunGuideStore'
@@ -1712,6 +1718,8 @@ export class AppState {
   // a real screenshot. Cleared the moment that renderer reloads or goes away,
   // so a crashed tour can never leave the real shortcuts disabled.
   private shortcutTourContents: Electron.WebContents | null = null;
+  // Phone mirror Show / Hide (#667): see setVisibilityFromPhone.
+  private phoneVisibility: ReturnType<typeof createPhoneVisibilityController> | null = null;
   private detachShortcutTour: (() => void) | null = null;
 
   public setShortcutTour(active: boolean, contents: Electron.WebContents): void {
@@ -1903,6 +1911,13 @@ export class AppState {
     // after dev:agent's userData override (module load, above whenReady).
     configureVisionCapabilityStore(path.join(app.getPath('userData'), 'vision-capabilities.json'))
     this.processingHelper = new ProcessingHelper(this)
+    // One of the user's own AI keys was refused for good (invalid, out of
+    // credit): the overlay says which and points at AI Providers
+    // (overlay/ownKeyRefusedCopy.mjs). Before, it was skipped in silence.
+    try {
+      const llm = this.processingHelper.getLLMHelper?.();
+      if (llm) llm.onOwnKeyRefused = (info) => this._broadcastToAllWindows('own-key-refused', info);
+    } catch { /* a notice never blocks startup */ }
 
     this.windowHelper.setContentProtection(this.isUndetectable);
     this.settingsWindowHelper.setContentProtection(this.isUndetectable);
@@ -1915,6 +1930,17 @@ export class AppState {
       // The notepad's demand (FunnelTelemetry.notepadUsed): it came up.
       if (visible) { try { require('./services/FunnelTelemetry').funnelTelemetry.notepadUsed('opened'); } catch { /* analytics only */ } }
     });
+    // The phone mirror's Show / Hide button (#667): it reads whether Natively
+    // is on screen as the user sees it (a collapsing overlay is not), held
+    // 300 ms so a screenshot's brief hide does not reach the phone, and its
+    // taps run the Toggle Visibility path.
+    this.phoneVisibility = createPhoneVisibilityController({
+      source: this.windowHelper,
+      toggle: () => this.revealAfterMirrorHide(() => this.toggleMainWindow(true)),
+      publish: (visible, force, replyTo) => PhoneMirrorService.getInstance().setDesktopVisible(visible, force, replyTo),
+    });
+    this.windowHelper.onVisibilityChange(() => this.phoneVisibility?.windowChanged());
+    this.phoneVisibility.start();
     // Closing the notepad never leaves the screen empty (utils/meetingSurface.ts):
     // after a Stop it brings up the launcher Stop held back (endMeeting); during
     // a notepad meeting it goes home, as the overlay's logo does, and the
@@ -2219,7 +2245,7 @@ export class AppState {
           // presses keys or moves focus; the user pastes.
           require('./services/dictation/wireDictation').pressDictation();
         } else if (actionId === 'general:toggle-visibility') {
-          this.toggleMainWindow(true);
+          this.revealAfterMirrorHide(() => this.toggleMainWindow(true));
         } else if (actionId === 'general:toggle-mouse-passthrough') {
           // Adapted from public PR #113 — verify premium interaction
           this.toggleOverlayMousePassthrough();
@@ -2518,9 +2544,6 @@ export class AppState {
 
     // Intent-classifier warmup is scheduled after the launcher is visible so
     // transformers/ONNX initialization cannot contend with the first paint.
-
-    // Setup Ollama IPC
-    this.setupOllamaIpcHandlers()
 
     // --- NEW SYSTEM AUDIO PIPELINE (SOX + NODE GOOGLE STT) ---
     // LAZY INIT: Do not setup pipeline here to prevent launch volume surge.
@@ -2976,13 +2999,24 @@ export class AppState {
           const hasCloudEmbeddingKey =
             !!(cm.getOpenaiApiKey() || process.env.OPENAI_API_KEY) ||
             !!(cm.getGeminiApiKey() || process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY);
-          if (hasCloudEmbeddingKey) {
-            console.log('[AppState] Skipping Ollama embeddings bootstrap — a cloud embedding provider is configured.');
+          // The key check alone missed the Natively key and a trial: a
+          // Natively-only user got `ollama serve` (and the model pull) on every
+          // launch. It also overrode a hand-picked Ollama for users with an
+          // OpenAI or Gemini key.
+          const { EmbeddingProviderResolver } = require('./rag/EmbeddingProviderResolver');
+          const { ollamaBootstrapSkipReason } = require('./rag/ollamaBootstrapGate');
+          const skipReason = ollamaBootstrapSkipReason({
+            config: buildEmbeddingConfig(),
+            buildCandidates: EmbeddingProviderResolver.buildCandidates,
+            hasCloudEmbeddingKey,
+          });
+          if (skipReason) {
+            console.log(`[AppState] Skipping Ollama embeddings bootstrap — ${skipReason}.`);
             return;
           }
         } catch (guardErr: any) {
-          // Credential lookup failed — fall through and attempt the bootstrap.
-          console.warn('[AppState] Ollama bootstrap cloud-key guard failed (non-fatal):', guardErr?.message);
+          // Credential or settings lookup failed — fall through and attempt the bootstrap.
+          console.warn('[AppState] Ollama bootstrap guard failed (non-fatal):', guardErr?.message);
         }
 
         // PHASE-2C: capability resolver — even when no cloud key is
@@ -3028,6 +3062,10 @@ export class AppState {
              console.log('[AppState] Ollama model ready, re-evaluating RAG pipeline provider');
              // One shared builder — this site used to omit geminiKeys (killing key
              // rotation) and would have omitted the Natively key the same way.
+             // Whether Ollama is running is not part of the config, so without
+             // this the call saw "config unchanged" and stayed on the bundled
+             // model until restart (code review 2026-11-21).
+             this.ragManager.getEmbeddingPipeline().markConfigStale();
              this.ragManager.initializeEmbeddings(buildEmbeddingConfig());
              this.scheduleModeReferenceIndexRetry();
           }
@@ -3345,6 +3383,15 @@ export class AppState {
       }
     } catch (error) {
       console.error('[AppState] Failed to initialize KnowledgeOrchestrator:', error);
+    }
+
+    // The user's GitHub repositories (#781): resume any brief build cut off by
+    // the last quit. Independent of the orchestrator; it only reads the résumé's
+    // GitHub login through it when one exists.
+    try {
+      require('./services/repoBrief').initRepoBriefs(() => this.knowledgeOrchestrator?.getProfileData?.() ?? null);
+    } catch (error) {
+      console.error('[AppState] Failed to initialize repository briefs:', error);
     }
   }
 
@@ -4253,11 +4300,25 @@ export class AppState {
     },
   });
 
-  /** A manual What-to-Answer started (hotkey / button / accepted offer): the offer card is committed. */
-  public onManualWhatToAnswer(): void {
+  /**
+   * A manual What-to-Answer started (hotkey / button). It answers the interviewer
+   * speech heard so far, so Auto Answer must not answer that speech again.
+   */
+  public onManualWhatToAnswer(): number {
     // What streams next is the manual answer, not the automatic one.
     this.autoAnswerUsage.stopAwaitingAnswer();
-    this.simpleAutoAnswer.onManualAnswerStarted();
+    return this.simpleAutoAnswer.onManualAnswerStarted({ answersHeardSpeech: true }) || 0;
+  }
+
+  /**
+   * How that press ended (classifyAnswerPress). 'failed' and 'message' recorded
+   * no answer and were not stopped by the user (a failed request, a provider
+   * error shown as text): Auto Answer gets the speech back. 'empty' is a press
+   * the user stopped or another press overtook; 'answered' answered it.
+   */
+  public onManualWhatToAnswerEnded(press: number, kind: 'answered' | 'message' | 'empty' | 'failed'): void {
+    if (!press) return;
+    this.simpleAutoAnswer.onManualPressOutcome(press, !(kind === 'failed' || kind === 'message'));
   }
 
   /** Per-mode ternary thresholds (V3 Amendment 4), resolved from the mode policy registry. */
@@ -8090,6 +8151,21 @@ export class AppState {
         setTimeout(() => this._broadcastToAllWindows('auto-answer:access-required', { reason: 'meeting_start' }), 1500);
       }
     } catch { /* a prompt, never a blocker */ }
+    // A Pro mode switched off, or the résumé the trial's end removed, while
+    // nothing was on screen to say so (services/proStandDownNotice.ts): the
+    // overlay says it at the start of every meeting until it is closed.
+    // Pro back in the meantime (a pack's included): forgotten instead.
+    try {
+      const { readProStandDownNotice, clearProStandDownNotice } = require('./services/proStandDownNotice') as typeof import('./services/proStandDownNotice');
+      const { isProOrTrialActive } = require('./services/proAccess') as typeof import('./services/proAccess');
+      const sm = SettingsManager.getInstance();
+      const notice = readProStandDownNotice(sm);
+      if (notice && isProOrTrialActive()) {
+        clearProStandDownNotice(sm);
+        // An overlay already holding it takes it down too.
+        this._broadcastToAllWindows('pro:stand-down-notice', null);
+      } else if (notice) setTimeout(() => this._broadcastToAllWindows('pro:stand-down-notice', notice), 1500);
+    } catch { /* a notice, never a blocker */ }
     // Load the Auto Answer decider before the first question, so that decision
     // is not the one waiting on a ~0.5 s model load (no-op when off or absent).
     try { if (this.isAutoAnswerActive()) this.autoAnswerDecider().warmUp(); } catch { /* optional */ }
@@ -9135,8 +9211,10 @@ export class AppState {
     })
 
     this.intelligenceManager.on('manual_answer_started', () => {
-      // The hotkey/click commits whatever Auto Answer was offering — and,
-      // inside the feedback window, says the automatic answer missed.
+      // MODE 5 (submit-manual-question): an answer to a question the caller
+      // supplies, not to the speech heard. Inside the feedback window it says
+      // the automatic answer missed; Auto Answer keeps what it heard (unlike
+      // onManualWhatToAnswer). No renderer calls it today.
       this.simpleAutoAnswer.onManualAnswerStarted();
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-manual-started')
@@ -9371,29 +9449,6 @@ export class AppState {
   }
 
   // Window management methods
-  public setupOllamaIpcHandlers(): void {
-    ipcMain.handle('get-ollama-models', async () => {
-      try {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 2000); // 2s timeout for detection
-
-        const response = await fetch('http://localhost:11434/api/tags', {
-          signal: controller.signal
-        });
-        clearTimeout(timeoutId);
-
-        if (response.ok) {
-          const data = await response.json();
-          // data.models is an array of objects: { name: "llama3:latest", ... }
-          return data.models.map((m: any) => m.name);
-        }
-        return [];
-      } catch (error) {
-        // console.warn("Ollama detection failed:", error);
-        return [];
-      }
-    });
-  }
 
   public createWindow(): void {
     this.windowHelper.createWindow()
@@ -9451,6 +9506,109 @@ export class AppState {
 
     // Reset view to initial state
     this.setView("queue")
+  }
+
+  /**
+   * Presentation-mirror hide (#630): the same hide and restore a screenshot
+   * uses, without the capture. Restores without focus.
+   */
+  public hideWindowsForMirroring(): ScreenshotCaptureSession {
+    const session = this.createScreenshotCaptureSession('full', false);
+    this.hideWindowsForScreenshot(session);
+    return session;
+  }
+
+  public restoreWindowsAfterMirroring(session: ScreenshotCaptureSession): void {
+    this.restoreWindowsAfterScreenshot(session);
+  }
+
+  /**
+   * A window opened by itself while mirrored and was hidden again. Restore the
+   * later state (its window mode: a meeting that started mid-mirror comes back
+   * as the overlay) and keep the main window and notepad if either hide saw them.
+   */
+  public mergeMirroringHides(earlier: ScreenshotCaptureSession, later: ScreenshotCaptureSession): ScreenshotCaptureSession {
+    return {
+      ...later,
+      wasMainWindowVisible: earlier.wasMainWindowVisible || later.wasMainWindowVisible,
+      wasNotesVisible: earlier.wasNotesVisible || later.wasNotesVisible,
+      wasStealthTypingActive: earlier.wasStealthTypingActive || later.wasStealthTypingActive,
+    };
+  }
+
+  /** Whether a window hideWindowsForMirroring() would hide is on screen. */
+  public isAnyMirrorHideableWindowVisible(): boolean {
+    const shown = (win: BrowserWindow | null | undefined) => !!win && !win.isDestroyed() && win.isVisible();
+    return this.windowHelper.isVisible()
+      || shown(this.settingsWindowHelper.getSettingsWindow())
+      || shown(this.modelSelectorWindowHelper.getWindow())
+      || this.notesWindowHelper.isVisible();
+  }
+
+  /**
+   * Toggle Visibility and the tray's Show (#630). The presentation-mirror
+   * guard first restores whatever it hid (main window, notepad, Settings),
+   * through the screenshot restore; `show` runs only when the main window is
+   * still hidden after that. Running the toggle on a just-restored window
+   * would hide it again.
+   *
+   * The first press of a mirror then tells the user, in the window just
+   * shown, that the screen is mirrored and Natively is on the other display
+   * too. Without that it vanished and came back with no word on why.
+   */
+  /**
+   * Show or Hide from the phone mirror (#667): the same toggle as Toggle
+   * Visibility (Cmd+B / Ctrl+B) and the tray's Toggle Window, mirror reveal
+   * included. The phone sends the state it wants, so a repeat or a stale
+   * label does nothing (services/phoneVisibility.ts).
+   */
+  public setVisibilityFromPhone(visible: boolean, requestId?: string): void {
+    this.phoneVisibility?.request(visible, requestId);
+  }
+
+  private revealAfterMirrorHide(show: () => void): void {
+    const reveal = presentationMirrorGuard?.noteUserReveal();
+    if (!(reveal?.restored && this.windowHelper.isVisible())) show();
+    if (reveal?.firstWhileMirrored && this.windowHelper.isVisible()) {
+      this.sendMirrorNotice('shown-while-mirrored');
+    }
+  }
+
+  /**
+   * The windows the presentation-mirror guard hides and restores (#630), so
+   * the ones mirrorShowGate holds off a mirrored screen: launcher, overlay and
+   * its pill and toggle, Settings, the model selector and the notepad.
+   */
+  public isMirrorGuardedWindow(win: GateableWindow): boolean {
+    const guarded = [
+      this.windowHelper.getLauncherWindow(),
+      this.windowHelper.getOverlayWindow(),
+      this.windowHelper.getPillWindow(),
+      this.windowHelper.getToggleWindow(),
+      this.settingsWindowHelper.getSettingsWindow(),
+      this.modelSelectorWindowHelper.getWindow(),
+      this.notesWindowHelper.getWindow(),
+    ];
+    return guarded.some((w) => !!w && (w as unknown) === win);
+  }
+
+  /**
+   * The presentation-mirror notices (#630), shown by the main window:
+   *   - 'shown-after-mirror': the mirror ended and the windows the guard hid
+   *     are back. Only then: during the mirror the notice would be on the
+   *     projector too.
+   *   - 'shown-while-mirrored': the user showed Natively while mirrored, so it
+   *     is on the projector anyway; the notice says so, and how to hide it.
+   */
+  public sendMirrorNotice(kind: 'shown-after-mirror' | 'shown-while-mirrored'): void {
+    const win = this.windowHelper.getCurrentWindowMode() === 'overlay'
+      ? this.windowHelper.getOverlayWindow()
+      : this.windowHelper.getLauncherWindow();
+    if (win && !win.isDestroyed()) win.webContents.send('stealth:mirror-notice', kind);
+  }
+
+  public isScreenshotCaptureInProgress(): boolean {
+    return this.screenshotCaptureInProgress;
   }
 
   private createScreenshotCaptureSession(
@@ -9607,6 +9765,9 @@ export class AppState {
 
     const session = this.createScreenshotCaptureSession(captureKind, restoreFocus);
     this.screenshotCaptureInProgress = true;
+    // The phone mirror's Show / Hide button ignores this hide, and a tap
+    // during it waits for the restore (#667).
+    this.phoneVisibility?.holdStart();
 
     try {
       this.hideWindowsForScreenshot(session);
@@ -9624,6 +9785,7 @@ export class AppState {
         this.restoreWindowsAfterScreenshot(session);
       } finally {
         this.screenshotCaptureInProgress = false;
+        this.phoneVisibility?.holdEnd();
       }
     }
   }
@@ -9910,6 +10072,10 @@ export class AppState {
     return this.screenshotHelper.deleteScreenshot(path)
   }
 
+  public getScreenshotDirectories(): string[] {
+    return this.screenshotHelper.getScreenshotDirectories()
+  }
+
   // New methods to move the window
   public moveWindowLeft(): void {
     this.windowHelper.moveWindowLeft()
@@ -9998,13 +10164,13 @@ export class AppState {
       {
         label: 'Show Natively',
         click: () => {
-          this.centerAndShowWindow()
+          this.revealAfterMirrorHide(() => this.centerAndShowWindow())
         }
       },
       {
         label: `Toggle Window (${displayToggle})`,
         click: () => {
-          this.toggleMainWindow(true)
+          this.revealAfterMirrorHide(() => this.toggleMainWindow(true))
         }
       },
       {
@@ -10092,6 +10258,7 @@ export class AppState {
     this.cropperWindowHelper.setContentProtection(state)
     this.notesWindowHelper.setContentProtection(state)
     foreignWindowCaptureGuard?.sync(state)
+    presentationMirrorGuard?.sync(state)
     // A meeting already running: its inactivity stop follows (a stop shows the launcher).
     try { this.meetingAutoStop.setUndetectable(state) } catch { /* auto-stop never blocks stealth */ }
 
@@ -11057,8 +11224,30 @@ async function initializeApp() {
   // content protection, even in undetectable mode. https goes to the default
   // browser (the 'open-external' rule); everything else is dropped. Registered
   // before whenReady so it covers every window. See utils/windowOpenPolicy.ts.
+  //
+  // Nor may a renderer move its own window to another page (audit 2026-12-02):
+  // a link with no target in an AI answer loaded the website inside the
+  // launcher with the preload attached, so the outside page got
+  // window.electronAPI. 'will-navigate' keeps every window on the app's own
+  // document and sends an https link to the default browser the same way;
+  // 'will-redirect' is refused outright.
   app.on('web-contents-created', (_event, contents) => {
     contents.setWindowOpenHandler(({ url }) => {
+      sendLinkOutside(url, 'window.open');
+      return { action: 'deny' };
+    });
+    contents.on('will-navigate', (event, url) => {
+      if (isSameDocumentNavigation(contents.getURL(), url)) return;
+      event.preventDefault();
+      sendLinkOutside(url, 'navigation');
+    });
+    contents.on('will-redirect', (event, url) => {
+      if (isSameDocumentNavigation(contents.getURL(), url)) return;
+      event.preventDefault();
+      console.warn('[Main] Blocked redirect', { protocol: url.split(':')[0] });
+    });
+
+    function sendLinkOutside(url: string, what: 'window.open' | 'navigation'): void {
       if (shouldOpenExternally(url)) {
         // Through the funnel service, so a checkout link opened this way leaves
         // tagged and counted exactly like one sent through 'open-external'.
@@ -11071,10 +11260,9 @@ async function initializeApp() {
           .then((opened: boolean) => { if (!opened) console.warn('[Main] openExternal failed'); })
           .catch(() => { /* already reported */ });
       } else {
-        console.warn('[Main] Blocked window.open', { protocol: url.split(':')[0] });
+        console.warn(`[Main] Blocked ${what}`, { protocol: url.split(':')[0] });
       }
-      return { action: 'deny' };
-    });
+    }
   });
 
   // Attach the window-title guard to EVERY BrowserWindow at creation time, so
@@ -12148,6 +12336,66 @@ if (process.env.THINKING_MATRIX === '1') {
         console.warn('[Init] Startup screen recording permission check failed:', e);
       }
     }, 800);
+  }
+
+  // Undetectable while the screen is mirrored to a projector or another
+  // display (#630, presentationMirrorGuard.ts): the windows are hidden until
+  // the mirror ends or the user presses Toggle Visibility. Polled while
+  // Undetectable is on; display changes and window shows check at once.
+  // mirrorShowGate holds a window that opens by itself (a meeting starting)
+  // before it reaches the screen; the show check is the fallback.
+  try {
+    // Deferred a tick: a show handler runs inside the show path, which still
+    // has its own visibility bookkeeping to finish.
+    let checkQueued = false;
+    const queueMirrorCheck = () => {
+      if (checkQueued) return;
+      checkQueued = true;
+      setTimeout(() => {
+        checkQueued = false;
+        presentationMirrorGuard?.check();
+      }, 0);
+    };
+    const mirrorShowGate = createMirrorShowGate({
+      isGuarded: (win) => appState.isMirrorGuardedWindow(win),
+      shouldHold: () => presentationMirrorGuard?.shouldHoldShow() ?? false,
+      onHeld: queueMirrorCheck,
+      log: (message) => console.log(message),
+    });
+    presentationMirrorGuard = createPresentationMirrorGuard({
+      readMirrorState: () => {
+        const { loadNativeModule } = require('./audio/nativeModuleLoader');
+        const fn = loadNativeModule()?.getDisplayMirrorState;
+        return typeof fn === 'function' ? fn() : null;
+      },
+      isUndetectable: () => appState.getUndetectable(),
+      anyWindowVisible: () => appState.isAnyMirrorHideableWindowVisible(),
+      isBusy: () => appState.isScreenshotCaptureInProgress(),
+      hideAll: () => appState.hideWindowsForMirroring(),
+      restore: (session) => appState.restoreWindowsAfterMirroring(session),
+      merge: (earlier, later) => appState.mergeMirroringHides(earlier, later),
+      releaseHeld: () => mirrorShowGate.releaseAll(),
+      onShownAfterMirror: () => appState.sendMirrorNotice('shown-after-mirror'),
+      // Never what keeps the process alive at quit.
+      setInterval: (fn, ms) => {
+        const handle = setInterval(fn, ms);
+        handle.unref?.();
+        return handle;
+      },
+      clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
+      log: (message) => console.log(message),
+    });
+    const watchShow = (win: BrowserWindow) => {
+      mirrorShowGate.install(win);
+      win.on('show', queueMirrorCheck);
+    };
+    BrowserWindow.getAllWindows().forEach(watchShow);
+    app.on('browser-window-created', (_event, win) => watchShow(win));
+    screen.on('display-added', queueMirrorCheck);
+    screen.on('display-removed', queueMirrorCheck);
+    presentationMirrorGuard.sync(appState.getUndetectable());
+  } catch (e) {
+    console.error('[Main] Failed to start the presentation mirror guard:', e);
   }
 
   // Undetectable also covers the process's non-BrowserWindow windows: file

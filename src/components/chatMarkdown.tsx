@@ -9,6 +9,7 @@ import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { mapLanguageForPrism, isBlockCode } from '../utils/prismLanguage';
 import { registerPrismLanguages } from '../utils/registerPrismLanguages';
 import { normalizeFinalizedMarkdownMath } from '../lib/streamingMarkdown';
+import { MarkdownImage } from './MarkdownImage';
 
 registerPrismLanguages();
 
@@ -34,7 +35,8 @@ export const renderChatMarkdown = (chunk: string, key: React.Key) => (
         rehypePlugins={[[rehypeKatex, { throwOnError: false, strict: false, errorColor: '#cc0000' }]]}
         components={{
             p: ({ node, ...props }: any) => <p className="mb-[6px] last:mb-0 leading-relaxed whitespace-pre-wrap text-[13.5px]" {...props} />,
-            a: ({ node, ...props }: any) => <a className="text-accent-primary hover:underline" {...props} />,
+            a: ({ node, ...props }: any) => <a className="text-accent-primary hover:underline" {...props} target="_blank" rel="noopener noreferrer" />,
+            img: MarkdownImage,
             h1: ({ node, ...props }: any) => <h1 className="text-sm font-bold mt-2 mb-[4.5px] leading-relaxed uppercase tracking-wide" {...props} />,
             h2: ({ node, ...props }: any) => <h2 className="text-xs font-bold mt-1.5 mb-[4.5px] leading-relaxed uppercase tracking-wide" {...props} />,
             h3: ({ node, ...props }: any) => <h3 className="text-xs font-semibold mt-1.5 mb-[4.5px] leading-relaxed" {...props} />,

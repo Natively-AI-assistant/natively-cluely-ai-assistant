@@ -101,7 +101,11 @@ export function ollamaRequestContext(modelId: string, env: NodeJS.ProcessEnv = p
 // by their own catalogue — come back supportsImages:false.
 // AgentRouter is Fluxion's shape (bare vendor ids behind the prefix), so the
 // same single strip leaves `claude-opus-5` — the id the predicates know.
-const ROUTING_PREFIX_RE = /^(?:litellm|nvidia_nim|openrouter|fluxion|ninerouter|agentrouter)\//i;
+// OpenCode is Fluxion's shape too (`opencode/claude-sonnet-5-5`): one bare,
+// slash-free vendor id behind the prefix, so the single strip below already
+// leaves the id the predicates know. Its ids are the REAL vendors' own, which
+// is why it must be in this list at all.
+const ROUTING_PREFIX_RE = /^(?:litellm|nvidia_nim|openrouter|fluxion|ninerouter|agentrouter|opencode)\//i;
 export function stripProviderRoutingPrefix(id: string): string {
   if (!ROUTING_PREFIX_RE.test(id)) return id;
   const withoutProvider = id.replace(ROUTING_PREFIX_RE, '');
@@ -202,6 +206,20 @@ const OPENAI_VISION_EXTRA_RE = /^(?:o[13](?:-pro)?|o4-mini(?:-high)?|gpt-4-turbo
 function deepseekFlashReadsImages(routedId: string, strippedLower: string): boolean {
   const direct = (routedId || '').toLowerCase() === strippedLower;
   return (direct || /^agentrouter\//i.test(routedId || '')) && /^deepseek-(?:v\d+-)?flash(?:$|-)/.test(strippedLower);
+}
+
+/** Results of the unknown-model fallback below: their window is the cloud
+ *  tier's guess, not a fact about the model. Tagged rather than flagged on the
+ *  object so ModelCapabilities keeps its shape for every other consumer. */
+const ASSUMED_WINDOW = new WeakSet<ModelCapabilities>();
+
+/**
+ * True when `caps` came from the unknown-model fallback (a custom endpoint, a
+ * gateway model no table lists), so its maxContextTokens is assumed. Only the
+ * object getModelCapabilities returned carries the tag; a copy does not.
+ */
+export function hasAssumedContextWindow(caps: ModelCapabilities): boolean {
+  return ASSUMED_WINDOW.has(caps);
 }
 
 export function getModelCapabilities(modelId: string, isOllama: boolean): ModelCapabilities {
@@ -317,7 +335,7 @@ export function getModelCapabilities(modelId: string, isOllama: boolean): ModelC
 
   // Unknown -> conservative cloud assumption (custom providers are usually large hosted).
   const b = TIER_BUDGETS['cloud'];
-  return {
+  const assumed: ModelCapabilities = {
     tier: 'cloud',
     maxContextTokens: b.max,
     promptBudgetTokens: b.system,
@@ -326,6 +344,8 @@ export function getModelCapabilities(modelId: string, isOllama: boolean): ModelC
     supportsImages: gatewayVisionHint,
     name: displayId || 'unknown',
   };
+  ASSUMED_WINDOW.add(assumed);
+  return assumed;
 }
 
 export function selectPromptTier(modelId: string, isOllama: boolean): PromptTier {
