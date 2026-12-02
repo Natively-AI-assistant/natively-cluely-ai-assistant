@@ -1911,6 +1911,13 @@ export class AppState {
     // after dev:agent's userData override (module load, above whenReady).
     configureVisionCapabilityStore(path.join(app.getPath('userData'), 'vision-capabilities.json'))
     this.processingHelper = new ProcessingHelper(this)
+    // One of the user's own AI keys was refused for good (invalid, out of
+    // credit): the overlay says which and points at AI Providers
+    // (overlay/ownKeyRefusedCopy.mjs). Before, it was skipped in silence.
+    try {
+      const llm = this.processingHelper.getLLMHelper?.();
+      if (llm) llm.onOwnKeyRefused = (info) => this._broadcastToAllWindows('own-key-refused', info);
+    } catch { /* a notice never blocks startup */ }
 
     this.windowHelper.setContentProtection(this.isUndetectable);
     this.settingsWindowHelper.setContentProtection(this.isUndetectable);

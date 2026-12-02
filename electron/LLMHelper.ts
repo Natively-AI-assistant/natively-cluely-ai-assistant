@@ -265,6 +265,25 @@ export const OPENROUTER_JUDGE_MODEL = 'openrouter/google/gemini-3.1-flash-lite'
 /** The judge's LAST model rung (the gateway, else Natively) may use most of the controller's 2.5 s. */
 const LAST_JUDGE_RUNG_TIMEOUT_MS = 2300
 /**
+ * How long the Auto Answer judge skips one of the user's own keys after the
+ * provider refused it for good (invalid key, no credits: isPermanentKeyError).
+ * Live 2026-12-02: an invalid Gemini key and an OpenAI key with no credits
+ * cost ~3.5 s on EVERY question (the OpenAI SDK retries a 429 twice), so the
+ * 1.9 s judge deadline passed before the Natively rung was reached. Not for the
+ * session: credits can be added without re-entering the key.
+ */
+export const JUDGE_DEAD_KEY_SKIP_MS = 10 * 60_000
+/** The judge's own-key rungs, as judgeDeadKeys names them. */
+export type JudgeKeyRung = 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'
+const JUDGE_KEY_RUNGS = Object.freeze(['gemini', 'groq', 'openai', 'deepseek', 'claude'] as const)
+/** A refused key out of credit (billing / quota / 402), else refused as a key. Only called on isPermanentKeyError. */
+export function ownKeyRefusalReason(err: unknown): 'no_credit' | 'invalid' {
+  const status = Number((err as { status?: unknown })?.status);
+  const msg = String((err as { message?: unknown })?.message ?? err ?? '').toLowerCase();
+  return status === 402 || /billing|insufficient[_ ]?(?:credit|quota|funds|balance)|no credits?|out of credits?|payment required|\b402\b|exceeded your current quota/.test(msg)
+    ? 'no_credit' : 'invalid';
+}
+/**
  * First-token budgets for the Gemini TEXT cascade, per rung.
  *
  * The cascade used one flat 2.5 s (DEFAULT_TEXT_FALLBACK_CONFIG) for every rung.
@@ -1007,6 +1026,23 @@ export class LLMHelper {
   // (set/clear via setDeepseekApiKey) or app restart. In-memory only — no IPC,
   // no DB write, so it costs nothing per request.
   private deepseekPermanentlyDead: boolean = false;
+
+  /**
+   * The user's own keys the provider refused for good on a judge rung or a
+   * fast-model call (callFastModel), until when they are skipped
+   * (JUDGE_DEAD_KEY_SKIP_MS). Cleared by that provider's key setter.
+   * Lazily created: suites build this class without running field initialisers.
+   */
+  private judgeDeadKeys?: Map<JudgeKeyRung, number>;
+  /** Own-key refusals so far (noteJudgeKeyRefused): the judge sees whether its fast pick was refused. */
+  private ownKeyRefusals?: number;
+  /** Refused own keys already reported (onOwnKeyRefused): once per key, again after its setter runs. */
+  private ownKeyRefusalReported?: Set<JudgeKeyRung>;
+  /**
+   * Set by main: one of the user's own keys was refused for good. The overlay
+   * says so (overlay/ownKeyRefusedCopy.mjs); before, the app skipped it in silence.
+   */
+  public onOwnKeyRefused: ((info: { provider: JudgeKeyRung; reason: 'no_credit' | 'invalid' }) => void) | null = null;
 
   // One-shot log flag — `DeepSeek permanently disabled…` only fires the first
   // time the chain skips after the breaker trips. Without this, every chat
@@ -1833,6 +1869,7 @@ export class LLMHelper {
     // would keep a fresh key's selection off the front for the cooldown.
     for (const id of ['gemini_flash_lite', 'gemini_flash', 'gemini_pro', 'gemini_selected']) this.visionHealth.delete(id);
     this.textHealth.delete('gemini_flash'); // text race uses gemini_flash — retry fresh key immediately
+    this.judgeDeadKeys?.delete('gemini'); this.ownKeyRefusalReported?.delete('gemini');
     if (!trimmed) {
       this.apiKey = null;
       this.client = null;
@@ -1861,6 +1898,7 @@ export class LLMHelper {
     this._groqLocalDisabled = false;
     this.visionHealth.delete('groq'); // fresh key → retry immediately, skip auth cooldown
     this.textHealth.delete('groq');
+    this.judgeDeadKeys?.delete('groq'); this.ownKeyRefusalReported?.delete('groq');
     if (!trimmed) {
       this.groqApiKey = null;
       this.groqClient = null;
@@ -1877,6 +1915,7 @@ export class LLMHelper {
     this.visionHealth.delete('openai'); // fresh key → retry immediately, skip auth cooldown
     this.visionHealth.delete('openai_selected');
     this.textHealth.delete('openai');
+    this.judgeDeadKeys?.delete('openai'); this.ownKeyRefusalReported?.delete('openai');
     if (!trimmed) {
       this.openaiApiKey = null;
       this.openaiClient = null;
@@ -1893,6 +1932,7 @@ export class LLMHelper {
     this.visionHealth.delete('claude'); // fresh key → retry immediately, skip auth cooldown
     this.visionHealth.delete('claude_selected');
     this.textHealth.delete('claude');
+    this.judgeDeadKeys?.delete('claude'); this.ownKeyRefusalReported?.delete('claude');
     if (!trimmed) {
       this.claudeApiKey = null;
       this.claudeClient = null;
@@ -1907,6 +1947,7 @@ export class LLMHelper {
   public setDeepseekApiKey(apiKey: string) {
     const trimmed = (apiKey || '').trim();
     this.visionHealth.delete('deepseek'); // fresh key → its selection leads again at once
+    this.judgeDeadKeys?.delete('deepseek'); this.ownKeyRefusalReported?.delete('deepseek');
     if (!trimmed) {
       this.deepseekApiKey = null;
       this.deepseekClient = null;
@@ -6599,6 +6640,11 @@ let isMultimodal = !!(imagePaths?.length);
 
     const family = this.resolveFastModelFamily(modelId);
     if (!family) return notDispatchable();
+    // The user's own key behind this pick, when it is one (judgeDeadKeys). A
+    // refused one is skipped like the judge's own rungs: this call has a short
+    // deadline (1.8 s as the judge's first rung) that a dead key used up.
+    const ownRung: JudgeKeyRung | null = (JUDGE_KEY_RUNGS as readonly string[]).includes(family) ? family as JudgeKeyRung : null;
+    if (ownRung && !this.judgeKeyUsable(ownRung)) return null;
 
     // A caller with neither a signal nor a timeout would leave the request running
     // to the SDK default (10 min on OpenAI) long after its result is worthless.
@@ -6674,7 +6720,7 @@ let isMultimodal = !!(imagePaths?.length);
           const res: any = await this.fluxionAnthropicClient.messages.create({
             model: this.fluxionWireModel(modelId), max_tokens: 256, temperature: 0,
             messages: [{ role: 'user', content: message }],
-          }, { signal: timer });
+          }, { signal: timer, maxRetries: 0 });
           return finish((res?.content ?? []).map((c: any) => (c?.type === 'text' ? c.text : '')).join(''));
         }
         if (!gw.client) return notDispatchable();
@@ -6685,7 +6731,7 @@ let isMultimodal = !!(imagePaths?.length);
           messages: [{ role: 'user', content: message }],
           temperature: 0, max_tokens: 256,
           ...(opts.json ? { response_format: { type: 'json_object' as const } } : {}),
-        }, { signal: timer });
+        }, { signal: timer, maxRetries: 0 });
         return finish(res.choices?.[0]?.message?.content);
       }
 
@@ -6698,7 +6744,7 @@ let isMultimodal = !!(imagePaths?.length);
           max_completion_tokens: 512,
           ...(opts.json ? { response_format: { type: 'json_object' as const } } : {}),
           ...openaiReasoningParam(modelId),
-        }, { signal: timer });
+        }, { signal: timer, maxRetries: 0 });
         return finish(res.choices?.[0]?.message?.content);
       }
       if (family === 'groq' && this.groqClient && !this._groqLocalDisabled) {
@@ -6706,7 +6752,7 @@ let isMultimodal = !!(imagePaths?.length);
         await this.rateLimiters.groq?.acquire();
         const res = await this.createGroqCompletion(
           { model: modelId, messages: [{ role: 'user', content: message }], temperature: 0, max_tokens: 256, stream: false },
-          { signal: timer },
+          { signal: timer, maxRetries: 0 },
         );
         return finish(res.choices?.[0]?.message?.content);
       }
@@ -6734,7 +6780,7 @@ let isMultimodal = !!(imagePaths?.length);
           temperature: 0, max_tokens: 256,
           ...(opts.json ? { response_format: { type: 'json_object' as const } } : {}),
           ...DEEPSEEK_NO_THINKING,
-        }, { signal: timer });
+        }, { signal: timer, maxRetries: 0 });
         return finish(res.choices?.[0]?.message?.content);
       }
       if (family === 'claude' && this.claudeClient) {
@@ -6745,7 +6791,7 @@ let isMultimodal = !!(imagePaths?.length);
           // Not on models that reject sampling params — see claudeAcceptsSamplingParams.
           ...(claudeAcceptsSamplingParams(modelId) ? { temperature: 0 } : {}),
           messages: [{ role: 'user', content: message }],
-        }, { signal: timer });
+        }, { signal: timer, maxRetries: 0 });
         return finish((res?.content ?? []).map((c: any) => (c?.type === 'text' ? c.text : '')).join(''));
       }
       // Family resolved but its client is not configured right now (key removed
@@ -6753,6 +6799,7 @@ let isMultimodal = !!(imagePaths?.length);
       return notDispatchable();
     } catch (error) {
       if (opts.signal?.aborted) throw error;
+      if (ownRung) this.noteJudgeKeyRefused(ownRung, error);
       return null;
     }
   }
@@ -6801,6 +6848,32 @@ let isMultimodal = !!(imagePaths?.length);
     }
   }
 
+  /** Whether the judge may try this own-key rung (judgeDeadKeys). */
+  private judgeKeyUsable(rung: JudgeKeyRung): boolean {
+    const until = this.judgeDeadKeys?.get(rung);
+    if (until === undefined) return true;
+    if (Date.now() >= until) { this.judgeDeadKeys!.delete(rung); return true; }
+    return false;
+  }
+
+  /** A judge rung failed: a key refused for good is skipped for JUDGE_DEAD_KEY_SKIP_MS. True when it was. */
+  private noteJudgeKeyRefused(rung: JudgeKeyRung, err: unknown): boolean {
+    if (!isPermanentKeyError(err)) return false;
+    (this.judgeDeadKeys ??= new Map()).set(rung, Date.now() + JUDGE_DEAD_KEY_SKIP_MS);
+    this.ownKeyRefusals = (this.ownKeyRefusals ?? 0) + 1;
+    console.warn(`[LLMHelper] Auto Answer judge: the ${rung} key was refused (invalid or out of credit); skipping it for ${JUDGE_DEAD_KEY_SKIP_MS / 60_000} min`);
+    this.reportOwnKeyRefused(rung, err);
+    return true;
+  }
+
+  /** Tell main, once per key, that the provider refused it for good (isPermanentKeyError). */
+  private reportOwnKeyRefused(provider: JudgeKeyRung, err: unknown): void {
+    const reported = (this.ownKeyRefusalReported ??= new Set());
+    if (reported.has(provider)) return;
+    reported.add(provider);
+    try { this.onOwnKeyRefused?.({ provider, reason: ownKeyRefusalReason(err) }); } catch { /* a notice never breaks a call */ }
+  }
+
   /**
    * The Auto Answer judge's call. A small, FAST model — never the user's chat
    * model. Live telemetry (2026-09-22, OpenAI-only user on gpt-5.6-luna): the
@@ -6829,10 +6902,23 @@ let isMultimodal = !!(imagePaths?.length);
     // unset or failing pick degrades to exactly the previous behaviour. An abort
     // here propagates rather than falling through — a superseded judge must not
     // spend a ladder call on a verdict the controller has already discarded.
+    const refusalsBefore = this.ownKeyRefusals ?? 0;
     const picked = await this.callFastModel(message, { signal, json: true, timeoutMs: FAST_MODEL_JUDGE_RUNG_TIMEOUT_MS });
     if (picked) return picked;
 
-    if (this.client) {
+    // Once an own key is refused on this call (the fast pick's included), a
+    // Natively key goes next: trying the user's other own keys first spent the
+    // 1.9 s deadline on the first question after a key died (live 2026-12-02:
+    // 2.4 s). Without a Natively key the ladder carries on as before.
+    let refusedHere = (this.ownKeyRefusals ?? 0) > refusalsBefore;
+    const ownKeyTurn = () => !(refusedHere && this.nativelyKey);
+    const refused = (rung: JudgeKeyRung, e: unknown) => {
+      const r = this.noteJudgeKeyRefused(rung, e);
+      if (r) refusedHere = true;
+      return r;
+    };
+
+    if (ownKeyTurn() && this.client && this.judgeKeyUsable('gemini')) {
       for (const modelId of [GEMINI_FLASH_LITE_MODEL, GEMINI_FLASH_MODEL]) {
         if (aborted()) throw abortError();
         try {
@@ -6847,10 +6933,14 @@ let isMultimodal = !!(imagePaths?.length);
           const parts = res.candidates?.[0]?.content?.parts ?? [];
           const text = res.text ?? (Array.isArray(parts) ? parts : [parts]).map((p: any) => p?.text ?? '').join('');
           if (text) return text;
-        } catch { if (aborted()) throw abortError(); /* try the next rung */ }
+        } catch (e) {
+          if (aborted()) throw abortError();
+          // The next Gemini model runs on the same key: a refused key fails it too.
+          if (refused('gemini', e)) break;
+        }
       }
     }
-    if (this.groqClient && !this._groqLocalDisabled && !this.isLocalOnlyMode) {
+    if (ownKeyTurn() && this.groqClient && !this._groqLocalDisabled && !this.isLocalOnlyMode && this.judgeKeyUsable('groq')) {
       if (aborted()) throw abortError();
       try {
         this.assertOutboundScopes('groq', message);
@@ -6859,13 +6949,13 @@ let isMultimodal = !!(imagePaths?.length);
         // and ladders a retired id down to the production tier.
         const res = await this.createGroqCompletion(
           { model: GROQ_MODEL, messages: userOnly, temperature: 0, max_tokens: 256, stream: false },
-          { signal },
+          { signal, maxRetries: 0 },
         );
         const text = stripLeadingReasoningBlock(res.choices?.[0]?.message?.content || '');
         if (text) return text;
-      } catch { if (aborted()) throw abortError(); }
+      } catch (e) { if (aborted()) throw abortError(); refused('groq', e); }
     }
-    if (this.openaiClient && !this.isLocalOnlyMode) {
+    if (ownKeyTurn() && this.openaiClient && !this.isLocalOnlyMode && this.judgeKeyUsable('openai')) {
       if (aborted()) throw abortError();
       try {
         this.assertOutboundScopes('openai', message);
@@ -6879,12 +6969,12 @@ let isMultimodal = !!(imagePaths?.length);
           max_completion_tokens: 512,
           response_format: { type: 'json_object' },
           ...openaiReasoningParam(OPENAI_JUDGE_MODEL),
-        }, { signal });
+        }, { signal, maxRetries: 0 });
         const text = res.choices?.[0]?.message?.content || '';
         if (text) return text;
-      } catch { if (aborted()) throw abortError(); }
+      } catch (e) { if (aborted()) throw abortError(); refused('openai', e); }
     }
-    if (this.deepseekClient && !this.isLocalOnlyMode) {
+    if (ownKeyTurn() && this.deepseekClient && !this.isLocalOnlyMode && !this.deepseekPermanentlyDead && this.judgeKeyUsable('deepseek')) {
       if (aborted()) throw abortError();
       try {
         this.assertOutboundScopes('deepseek', message);
@@ -6900,12 +6990,12 @@ let isMultimodal = !!(imagePaths?.length);
           // so the rung would silently fall through on exactly the calls
           // it exists to answer.
           ...DEEPSEEK_NO_THINKING,
-        }, { signal });
+        }, { signal, maxRetries: 0 });
         const text = stripLeadingReasoningBlock(res.choices?.[0]?.message?.content || '');
         if (text) return text;
-      } catch { if (aborted()) throw abortError(); }
+      } catch (e) { if (aborted()) throw abortError(); refused('deepseek', e); }
     }
-    if (this.claudeClient && !this.isLocalOnlyMode) {
+    if (ownKeyTurn() && this.claudeClient && !this.isLocalOnlyMode && this.judgeKeyUsable('claude')) {
       if (aborted()) throw abortError();
       try {
         this.assertOutboundScopes('claude', message);
@@ -6918,10 +7008,10 @@ let isMultimodal = !!(imagePaths?.length);
           max_tokens: 256,
           ...(claudeAcceptsSamplingParams(CLAUDE_MODEL) ? { temperature: 0 } : {}),
           messages: userOnly,
-        }, { signal });
+        }, { signal, maxRetries: 0 });
         const text = (res?.content ?? []).map((c: any) => (c?.type === 'text' ? c.text : '')).join('');
         if (text) return text;
-      } catch { if (aborted()) throw abortError(); }
+      } catch (e) { if (aborted()) throw abortError(); refused('claude', e); }
     }
     if (aborted()) throw abortError();
     // Natively-only users have no small rung above, so without this their judge
@@ -7309,9 +7399,11 @@ let isMultimodal = !!(imagePaths?.length);
    * nothing that accepts an image — the vision chain must fall through to
    * another provider rather than silently answer text-only.
    */
-  private async createGroqCompletion(request: any, opts?: { signal?: AbortSignal; strictModel?: boolean }): Promise<any> {
+  private async createGroqCompletion(request: any, opts?: { signal?: AbortSignal; strictModel?: boolean; maxRetries?: number }): Promise<any> {
     if (!this.groqClient) throw new Error("Groq client not initialized");
-    const sdkOptions = opts?.signal ? { signal: opts.signal } : undefined;
+    const sdkOptions = opts?.signal || opts?.maxRetries !== undefined
+      ? { ...(opts?.signal ? { signal: opts.signal } : {}), ...(opts?.maxRetries !== undefined ? { maxRetries: opts.maxRetries } : {}) }
+      : undefined;
     // KNOWN-GONE MEMO (code-review 2026-08-23): after a retirement, every call
     // used to pay a doomed full-payload round trip to the dead model before
     // laddering — callers keep passing the module const. Skip straight to the

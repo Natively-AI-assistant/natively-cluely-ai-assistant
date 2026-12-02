@@ -9,6 +9,7 @@ export type OverlayBannerId =
   | 'trial'
   | 'auto-answer-access'
   | 'pro-stand-down'
+  | 'own-key-refused'
   | 'auto-stop'
   | 'last-time'
   | 'capture-fallback'

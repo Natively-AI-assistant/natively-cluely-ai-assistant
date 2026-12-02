@@ -1361,6 +1361,8 @@ export interface ElectronAPI {
   onProStandDownNotice: (callback: (notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => void) => () => void;
   /** The overlay's banner for it was closed or acted on. */
   proStandDownNoticeSeen: () => Promise<{ success: boolean }>;
+  /** One of the user's own AI keys was refused for good (LLMHelper.onOwnKeyRefused). */
+  onOwnKeyRefused: (callback: (info: { provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' }) => void) => () => void;
   // The on-device Auto Answer model: paid download (API keys + Pro) and its before/after card.
   getAutoAnswerModelStatus?: () => Promise<{ install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean }>;
   installAutoAnswerModel?: () => Promise<{ install: AutoAnswerModelInstall; savings: AutoAnswerModelSavings; judgeViaNatively?: boolean }>;

@@ -1323,6 +1323,8 @@ interface ElectronAPI {
   onProStandDownNotice: (callback: (notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => void) => () => void;
   /** The overlay's banner for it was closed or acted on. */
   proStandDownNoticeSeen: () => Promise<{ success: boolean }>;
+  /** One of the user's own AI keys was refused for good (LLMHelper.onOwnKeyRefused). */
+  onOwnKeyRefused: (callback: (info: { provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' }) => void) => () => void;
   /**
    * #630: 'shown-after-mirror', the screen stopped mirroring and Natively,
    * hidden during it, is back; 'shown-while-mirrored', the user showed it on a
@@ -3680,6 +3682,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => { ipcRenderer.removeListener('pro:stand-down-notice', subscription); };
   },
   proStandDownNoticeSeen: () => ipcRenderer.invoke('pro:stand-down-notice-seen'),
+  onOwnKeyRefused: (callback: (info: { provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' }) => void) => {
+    const subscription = (_: unknown, info: { provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' }) => callback(info);
+    ipcRenderer.on('own-key-refused', subscription);
+    return () => { ipcRenderer.removeListener('own-key-refused', subscription); };
+  },
   onAutoAnswerAccessRequired: (callback: (info: { reason: string }) => void) => {
     const subscription = (_: any, info: { reason: string }) => callback(info);
     ipcRenderer.on('auto-answer:access-required', subscription);

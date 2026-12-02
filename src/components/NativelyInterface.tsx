@@ -17,6 +17,7 @@ import {
   Keyboard,
   Lightbulb,
   List,
+  KeyRound,
   Lock,
   MessageSquare,
   Mic,
@@ -492,6 +493,7 @@ import {
 import { audioBannerId, pickOverlayBanners } from './overlay/overlayBannerSlots.mjs';
 import { MarkdownImage } from './MarkdownImage';
 import { proStandDownCopy } from './overlay/proStandDownCopy.mjs';
+import { ownKeyRefusedCopy } from './overlay/ownKeyRefusedCopy.mjs';
 import { forgetSettledSttOutages, sttReconnectingKey, sttStoppedKey } from './overlay/sttBannerKeys.mjs';
 
 // ── Streaming-height headroom buffer (native OS window resize during token
@@ -1547,6 +1549,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // résumé (main: services/proStandDownNotice.ts). Sent when it happens and at
   // every meeting start until closed; main forgets it once Pro is back.
   const [proStandDown, setProStandDown] = useState<{ modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean } | null>(null);
+  // One of the user's own AI keys was refused for good (main: LLMHelper.onOwnKeyRefused,
+  // once per key). Held until closed; a later refusal replaces it.
+  const [ownKeyRefused, setOwnKeyRefused] = useState<{ provider: 'gemini' | 'groq' | 'openai' | 'deepseek' | 'claude'; reason: 'no_credit' | 'invalid' } | null>(null);
   // #630: the screen was mirrored, so Natively stayed hidden; told once it
   // ends, when only the user can see it (presentationMirrorGuard.ts).
   const [mirrorNotice, setMirrorNotice] = useState<'shown-after-mirror' | 'shown-while-mirrored' | null>(null);
@@ -5698,7 +5703,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // on, so no licence change arrives).
     const offRenewed = window.electronAPI?.onPackRenewed?.(() => setPackEndedReason(null));
     const offStandDown = window.electronAPI?.onProStandDownNotice?.((notice) => setProStandDown(notice));
-    return () => { offEnded?.(); offAutoAnswerAccess?.(); offReset?.(); offLicence?.(); offRenewed?.(); offStandDown?.(); };
+    const offKeyRefused = window.electronAPI?.onOwnKeyRefused?.((info) => setOwnKeyRefused(info));
+    return () => { offEnded?.(); offAutoAnswerAccess?.(); offReset?.(); offLicence?.(); offRenewed?.(); offStandDown?.(); offKeyRefused?.(); };
   }, []);
 
   useEffect(() => {
@@ -11811,6 +11817,7 @@ Provide only the answer, nothing else.`;
   // so the cap never holds both back.
   const audioBannerSlotId = audioBannerId(audioWarningSeverity(systemAudioWarning), audioFailureBannerActive && sttFailed);
   const proStandDownBanner = proStandDownCopy(proStandDown, t);
+  const ownKeyRefusedBanner = ownKeyRefusedCopy(ownKeyRefused, t);
   const bannerSlots = pickOverlayBanners({
     [audioBannerSlotId]: !!systemAudioWarning,
     'stt-error': sttStatusBannerOpen && sttStatusBanner?.tone === 'error',
@@ -11821,6 +11828,7 @@ Provide only the answer, nothing else.`;
     trial: !!trial.banner,
     'auto-answer-access': autoAnswerAccessNotice,
     'pro-stand-down': proStandDownBanner !== null,
+    'own-key-refused': ownKeyRefusedBanner !== null,
     'mirror-notice': mirrorNotice !== null,
     'auto-stop': autoStop.stopsAt !== null,
     'last-time': !!lastTime.recap,
@@ -12417,6 +12425,28 @@ Provide only the answer, nothing else.`;
                   actions={
                     <OverlayBannerButton variant="primary" onClick={() => { setProStandDown(null); window.electronAPI?.proStandDownNoticeSeen?.()?.catch?.(() => {}); window.electronAPI?.openSettingsTab?.(proStandDownBanner.tab); }}>
                       {proStandDownBanner.action}
+                    </OverlayBannerButton>
+                  }
+                />
+              )}
+              </ChromeFold>
+
+              {/* One of the user's own AI keys is invalid or out of credit
+                  (overlay/ownKeyRefusedCopy.mjs). The app skips it; this says
+                  which and why, once per key. */}
+              <ChromeFold show={ownKeyRefusedBanner !== null && bannerSlots.has('own-key-refused')} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} innerClassName="pt-3 pb-1" testId="fold-own-key-refused">
+              {ownKeyRefusedBanner && (
+                <OverlayBanner
+                  className="mx-4"
+                  tone="warning"
+                  icon={<KeyRound strokeWidth={2.2} />}
+                  title={ownKeyRefusedBanner.title}
+                  message={ownKeyRefusedBanner.message}
+                  onDismiss={() => setOwnKeyRefused(null)}
+                  dismissLabel={t('Dismiss')}
+                  actions={
+                    <OverlayBannerButton variant="primary" onClick={() => { setOwnKeyRefused(null); window.electronAPI?.openSettingsTab?.(ownKeyRefusedBanner.tab); }}>
+                      {ownKeyRefusedBanner.action}
                     </OverlayBannerButton>
                   }
                 />
