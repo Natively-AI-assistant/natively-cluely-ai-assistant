@@ -3337,7 +3337,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                             li: ({ node, children, ...props }) => <li className="text-sm text-text-secondary" {...props}>{revealMarkdownChildren(children)}</li>,
                                             em: ({ node, children, ...props }) => <em {...props}>{revealMarkdownChildren(children)}</em>,
                                             strong: ({ node, children, ...props }) => <strong className="font-semibold text-text-primary" {...props}>{revealMarkdownChildren(children)}</strong>,
-                                            a: ({ node, children, ...props }) => <a className="text-accent-primary hover:underline" {...props}>{revealMarkdownChildren(children)}</a>,
+                                            a: ({ node, children, ...props }) => <a className="text-accent-primary hover:underline" {...props} target="_blank" rel="noopener noreferrer">{revealMarkdownChildren(children)}</a>,
                                             ...makeTableComponents('text-sm leading-relaxed'),
                                         }}
                                     >

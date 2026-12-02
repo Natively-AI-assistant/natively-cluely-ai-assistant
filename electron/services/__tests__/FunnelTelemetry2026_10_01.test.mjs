@@ -318,7 +318,11 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
   test('the window-open handler sends https links through that opener, on every window', () => {
     const src = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
     const a = src.indexOf("app.on('web-contents-created'");
-    const block = src.slice(a, src.indexOf("return { action: 'deny' };", a));
+    // The hook's whole body: since 2026-12-02 the window-open handler and the
+    // will-navigate guard both hand links to one sendLinkOutside below them.
+    const block = src.slice(a, src.indexOf("app.on('browser-window-created'", a));
+    assert.match(block, /setWindowOpenHandler\(\(\{ url \}\) => \{\s*sendLinkOutside\(url, 'window\.open'\);\s*return \{ action: 'deny' \};/);
+    assert.match(block, /event\.preventDefault\(\);\s*sendLinkOutside\(url, 'navigation'\);/);
     assert.match(block, /if \(shouldOpenExternally\(url\)\) \{/);
     assert.match(block, /funnelTelemetry\.openOutgoing\(url, 'other', open\)/);
     assert.match(block, /const open = \(target: string\) => shell\.openExternal\(target\);/);

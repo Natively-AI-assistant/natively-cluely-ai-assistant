@@ -1532,7 +1532,7 @@ import { createStealthProtectionLoop } from './utils/stealthProtection'
 import { resolveTrayIcon } from './utils/trayIcon'
 import { appUserModelIdForDisguise, setOpenAtLogin } from './utils/windowsTaskbarPolicy'
 import { decideOpenAtLoginDefault } from './utils/openAtLoginDefault'
-import { shouldOpenExternally } from './utils/windowOpenPolicy'
+import { shouldOpenExternally, isSameDocumentNavigation } from './utils/windowOpenPolicy'
 import { ensureNativeModuleAbi } from './utils/nativeModuleGuard'
 import { getPackMeetingClock } from './services/packs/packClockWiring'
 import { applyGuideEvent, guideScreenshotTaken } from './services/firstRunGuideStore'
@@ -11208,8 +11208,30 @@ async function initializeApp() {
   // content protection, even in undetectable mode. https goes to the default
   // browser (the 'open-external' rule); everything else is dropped. Registered
   // before whenReady so it covers every window. See utils/windowOpenPolicy.ts.
+  //
+  // Nor may a renderer move its own window to another page (audit 2026-12-02):
+  // a link with no target in an AI answer loaded the website inside the
+  // launcher with the preload attached, so the outside page got
+  // window.electronAPI. 'will-navigate' keeps every window on the app's own
+  // document and sends an https link to the default browser the same way;
+  // 'will-redirect' is refused outright.
   app.on('web-contents-created', (_event, contents) => {
     contents.setWindowOpenHandler(({ url }) => {
+      sendLinkOutside(url, 'window.open');
+      return { action: 'deny' };
+    });
+    contents.on('will-navigate', (event, url) => {
+      if (isSameDocumentNavigation(contents.getURL(), url)) return;
+      event.preventDefault();
+      sendLinkOutside(url, 'navigation');
+    });
+    contents.on('will-redirect', (event, url) => {
+      if (isSameDocumentNavigation(contents.getURL(), url)) return;
+      event.preventDefault();
+      console.warn('[Main] Blocked redirect', { protocol: url.split(':')[0] });
+    });
+
+    function sendLinkOutside(url: string, what: 'window.open' | 'navigation'): void {
       if (shouldOpenExternally(url)) {
         // Through the funnel service, so a checkout link opened this way leaves
         // tagged and counted exactly like one sent through 'open-external'.
@@ -11222,10 +11244,9 @@ async function initializeApp() {
           .then((opened: boolean) => { if (!opened) console.warn('[Main] openExternal failed'); })
           .catch(() => { /* already reported */ });
       } else {
-        console.warn('[Main] Blocked window.open', { protocol: url.split(':')[0] });
+        console.warn(`[Main] Blocked ${what}`, { protocol: url.split(':')[0] });
       }
-      return { action: 'deny' };
-    });
+    }
   });
 
   // Attach the window-title guard to EVERY BrowserWindow at creation time, so
