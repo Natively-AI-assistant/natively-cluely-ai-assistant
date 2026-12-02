@@ -1047,9 +1047,11 @@ export const NativelyProSettings: React.FC<NativelyProSettingsProps> = ({
                                     </div>
                                     {/* Both plans ship the same Pro features, named as the app names them.
                                         Auto Answer, with its fine-tuned decision model (Evin, 2026-11-16): a Pro
-                                        licence downloads the model (deciderModelInstaller.ts). */}
+                                        licence downloads the model (deciderModelInstaller.ts). Project Intel
+                                        (Profile Intelligence › Project Intel; repo-briefs:add refuses without
+                                        Pro) is listed like the website's pricing cards (2026-12-03). */}
                                     <ul className="api-tier-tray">
-                                        {['Persona Modes Manager', 'Connectors', 'Profile Intelligence', 'Auto Answer'].map((f) => (
+                                        {['Persona Modes Manager', 'Connectors', 'Profile Intelligence', 'Project Intel', 'Auto Answer'].map((f) => (
                                             <li key={f}><Check size={14} strokeWidth={2} aria-hidden="true" /><span>{t(f)}</span></li>
                                         ))}
                                     </ul>
