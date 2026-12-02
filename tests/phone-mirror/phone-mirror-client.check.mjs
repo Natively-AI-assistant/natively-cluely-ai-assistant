@@ -205,7 +205,33 @@ const DEVICES = [
   { name: 'galaxy-landscape', engine: chromium, desc: devices['Galaxy S9+ landscape'] },
 ];
 // channel 'chromium' = the full build, so the separate headless shell isn't needed.
-const launch = (engine) => engine.launch(engine === chromium ? { channel: 'chromium' } : {});
+//
+// Every scenario launches and closes its own browser. On Windows the run hung
+// for good twice (2026-12-03), each time between two scenarios, with WebKit
+// processes left behind: a launch or close that never settled. Each is bounded
+// and says so; Playwright still kills its browsers when the process exits.
+const BOUND_MS = 15000;
+function bounded(what, p) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => { console.log(`[harness] ${what} did not settle in ${BOUND_MS / 1000} s; moving on`); resolve(null); }, BOUND_MS);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+async function launch(engine) {
+  const opts = engine === chromium ? { channel: 'chromium' } : {};
+  const browser = (await bounded(`${engine.name()} launch`, engine.launch(opts))) ?? await engine.launch(opts);
+  const close = browser.close.bind(browser);
+  browser.close = () => bounded(`${engine.name()} close`, close());
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...a) => {
+    const ctx = await newContext(...a);
+    const closeCtx = ctx.close.bind(ctx);
+    ctx.close = () => bounded(`${engine.name()} context close`, closeCtx());
+    return ctx;
+  };
+  return browser;
+}
 
 const failures = [];
 function check(dev, name, ok, detail) {
@@ -230,6 +256,14 @@ async function openPage(browser, dev, scheme) {
   await page.waitForFunction(() => document.getElementById('app').dataset.conn === 'live', null, { timeout: 5000 });
   return { ctx, page, errors };
 }
+
+// The transcript drawer's close animation, waited out instead of a fixed 900 ms
+// (2026-12-03: under load the read landed 2-3 px before the end, failing a
+// different device each run). A drawer that never closes still fails the check.
+const txSettlesAt = (page, h) => page.waitForFunction(
+  (target) => Math.abs(document.getElementById('tx').getBoundingClientRect().height - target) < 2,
+  h, { timeout: 3000 },
+).catch(() => {});
 
 const geo = (page) => page.evaluate(() => {
   const r = (sel) => { const n = document.querySelector(sel); if (!n) return null; const b = n.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, height: b.height, width: b.width }; };
@@ -404,7 +438,7 @@ async function scenario(dev, scheme) {
       await page.mouse.down();
       for (let s = 1; s <= 6; s++) { await page.mouse.move(box.x, box.y - s * 30); await sleep(8); }
       await page.mouse.up();
-      await sleep(900);
+      await txSettlesAt(page, h0);
       const h2 = (await geo(page)).tx.height;
       check(tag, 'flick up closes it', Math.abs(h2 - h0) < 2, `${h2} vs ${h0}`);
       // Drag it open slowly past half-way.
@@ -418,7 +452,7 @@ async function scenario(dev, scheme) {
       check(tag, 'drag down opens it', h3 > h0 + 100, `${h3}`);
       const gOpen = await geo(page);
       await page.mouse.click(gOpen.vw / 2, gOpen.tx.bottom + 24);
-      await sleep(900);
+      await txSettlesAt(page, h0);
       const h4 = (await geo(page)).tx.height;
       check(tag, 'tap outside closes it', Math.abs(h4 - h0) < 2, `${h4}`);
     } else {
