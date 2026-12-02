@@ -1610,7 +1610,9 @@ const PI_GATE_FEATURES: Array<{
     { key: 'profile', label: 'Profile', desc: 'Every skill and role mapped.', hex: '#34d399', Icon: FileText, col: '3 / 5', row: '1 / 2', type: 'wide' },
     { key: 'company', label: 'Company Intel', hex: '#fbbf24', Icon: Building2, col: '3 / 4', row: '2 / 3', type: 'small' },
     { key: 'cover', label: 'Cover Letter', hex: '#fb7185', Icon: Mail, col: '4 / 5', row: '2 / 3', type: 'small' },
-    { key: 'talking', label: 'Talking Points', desc: 'Every fit gap answered.', hex: '#f472b6', Icon: MessageSquare, col: '1 / 3', row: '3 / 4', type: 'wide' },
+    // Project Intel replaced Talking Points (Evin, 2026-12-03): the Pro tab that
+    // reads your GitHub repos. Same icon as its sidebar tab; one-line desc.
+    { key: 'repos', label: 'Project Intel', desc: 'Reads your GitHub repos.', hex: '#f472b6', Icon: FolderGit2, col: '1 / 3', row: '3 / 4', type: 'wide' },
     { key: 'search', label: 'Web Search', desc: 'Live research, on demand.', hex: '#38bdf8', Icon: Globe, col: '3 / 5', row: '3 / 4', type: 'wide' },
 ];
 
@@ -1623,7 +1625,7 @@ const PI_GATE_FEATURES: Array<{
 // Derivation (re-derive with the harness before changing — do not eyeball):
 //   row(core) = ink + 2*padding; row(track) = core + 14
 //   (the "+14" is .pig-bento-shell's 6px padding + 1px border, both sides)
-// Row 1 & row 3 both hold a wide card (Profile / Talking Points & Web Search)
+// Row 1 & row 3 both hold a wide card (Profile / Project Intel & Web Search)
 // and are kept EQUAL so the top and bottom wide rows read as symmetric, not
 // like a layout bug. Measured wide-card ink (icon + title + 1-line desc) is
 // ~32.5px; with the card's own 13px vertical padding, core ≈ 58.5 → row ≈ 73.
@@ -2035,10 +2037,13 @@ function ProfileIntelligenceProGate({ onOpenNativelyAPI, onClose }: {
             </div>
 
             {/* ── Footer ──────────────────────────────────────────────────────── */}
+            {/* No background of its own (2026-12-03): the gate behind it is the same
+                --pig-bg, and the footer's fade-in puts it on a layer above the grid,
+                so a fill here cut a hovered card's shadow off in a hard line. */}
             <div className="pig-foot" style={{
                 padding: '24px 32px',
                 display: 'grid', gridTemplateColumns: '1fr auto 1fr', alignItems: 'center',
-                flexShrink: 0, background: 'var(--pig-bg)',
+                flexShrink: 0,
             }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
                     {onOpenNativelyAPI && (
