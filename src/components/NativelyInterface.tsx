@@ -489,6 +489,7 @@ import {
   type AudioWarningState,
 } from './overlay/audioWarningSlots.mjs';
 import { audioBannerId, pickOverlayBanners } from './overlay/overlayBannerSlots.mjs';
+import { MarkdownImage } from './MarkdownImage';
 import { forgetSettledSttOutages, sttReconnectingKey, sttStoppedKey } from './overlay/sttBannerKeys.mjs';
 
 // ── Streaming-height headroom buffer (native OS window resize during token
@@ -2549,6 +2550,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const mdComponents = useMemo(
     () => ({
       standard: {
+        img: MarkdownImage,
         p: ({ node, ...props }: any) => (
           <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />
         ),
@@ -2607,6 +2609,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         ),
       },
       codeText: {
+        img: MarkdownImage,
         p: ({ node, ...props }: any) => (
           <p className="mb-[2.5px] last:mb-0 leading-[1.45] whitespace-pre-wrap text-[14px]" {...props} />
         ),
@@ -2654,6 +2657,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         ),
       },
       whatToAnswerText: {
+        img: MarkdownImage,
         p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
@@ -2676,6 +2680,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
       },
       recapText: {
+        img: MarkdownImage,
         p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
@@ -2687,6 +2692,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
       },
       followUpQuestionsText: {
+        img: MarkdownImage,
         p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
@@ -2699,6 +2705,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
       },
       shortenText: {
+        img: MarkdownImage,
         p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong

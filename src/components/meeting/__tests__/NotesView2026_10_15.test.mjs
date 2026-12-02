@@ -155,7 +155,7 @@ describe('wiring (source contracts)', () => {
     test('"Your notes" is a tab only when there are notes; it shows them as typed and Copy copies them', () => {
         assert.match(DETAILS, /NOTES_TABS\.filter\(tab => tab !== 'yours' \|\| hasUserNotes\)/);
         // The notepad writes markdown (2026-10-20): read as headings, lists and checkboxes; Copy gives the readable text.
-        assert.match(DETAILS, /activeTab === 'yours' && \([\s\S]*?<ReactMarkdown remarkPlugins=\{\[remarkGfm\]\}>\{readableNotesMarkdown\(meeting\.userNotes \|\| ''\)\}<\/ReactMarkdown>/);
+        assert.match(DETAILS, /activeTab === 'yours' && \([\s\S]*?<ReactMarkdown remarkPlugins=\{\[remarkGfm\]\} components=\{NOTES_MD_COMPONENTS\}>\{readableNotesMarkdown\(meeting\.userNotes \|\| ''\)\}<\/ReactMarkdown>/);
         assert.match(DETAILS, /activeTab === 'yours'\) \{\s*textToCopy = readableNotesMarkdown\(meeting\.userNotes \|\| ''\)/);
     });
 
