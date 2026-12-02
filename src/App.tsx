@@ -159,16 +159,25 @@ const App: React.FC = () => {
     // Let's protect initialization to ensure single run per window.
     // The service handles single-init, but let's be thoughtful about WHICH window tracks "App Open".
     // Launcher is the main entry. Overlay is the "Assistant".
-
-    analytics.initAnalytics();
-
-    if (isLauncherWindow || isDefault) {
-      analytics.trackAppOpen();
-    }
-
-    if (isOverlayWindow) {
-      analytics.trackAssistantStart();
-    }
+    //
+    // Undetectable mode first (audit 2026-12-02): every window reads it before
+    // gtag.js is loaded, and follows later switches, so no window talks to
+    // Google while the app is undetectable. Only the launcher used to set it,
+    // after analytics had already started everywhere.
+    let cancelled = false;
+    void analytics.startAnalytics(window.electronAPI?.getUndetectable).then((running) => {
+      if (cancelled || !running) return;
+      if (isLauncherWindow || isDefault) {
+        analytics.trackAppOpen();
+      }
+      if (isOverlayWindow) {
+        analytics.trackAssistantStart();
+      }
+    });
+    const removeUndetectableListener = window.electronAPI?.onUndetectableChanged?.((undetectable) => {
+      analytics.setUndetectable(undetectable);
+      if (!undetectable) analytics.initAnalytics();
+    });
 
     // Cleanup / Session End
     const handleUnload = () => {
@@ -182,6 +191,8 @@ const App: React.FC = () => {
 
     window.addEventListener('beforeunload', handleUnload);
     return () => {
+      cancelled = true;
+      removeUndetectableListener?.();
       window.removeEventListener('beforeunload', handleUnload);
     };
   }, [isLauncherWindow, isOverlayWindow, isDefault]);
