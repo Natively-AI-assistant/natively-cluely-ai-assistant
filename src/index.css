@@ -50,6 +50,43 @@
   font-display: swap;
 }
 
+/* Inter, the app's body font (tailwind fontFamily.sans), bundled (audit
+   2026-12-02). Every window used to load it from fonts.googleapis.com: offline
+   or on a captive network the text waited on that request, and each window
+   start sent a request to Google, in undetectable mode too. These are the same
+   four weights the Google link asked for (400/500/600/700), as Inter 4.1's
+   static text cuts (optical size fixed for text, like the Google instance), so
+   online users see the same text as before and offline users now see Inter
+   instead of the system fallback. */
+@font-face {
+  font-family: 'Inter';
+  src: url('./font/Inter-4.1/web/Inter-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./font/Inter-4.1/web/Inter-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./font/Inter-4.1/web/Inter-SemiBold.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('./font/Inter-4.1/web/Inter-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
