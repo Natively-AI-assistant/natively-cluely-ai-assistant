@@ -24,6 +24,9 @@ const write = (name, buf) => { const p = path.join(dir, name); fs.writeFileSync(
 // Not an image: sharp cannot encode it, and outside Electron there is no nativeImage.
 const bigBroken = write('big-broken.png', Buffer.alloc(600 * 1024, 7));
 const smallBroken = write('small-broken.jpg', Buffer.alloc(10 * 1024, 7));
+// A PNG / JPEG header over garbage: both encoders read those types, so the file itself is broken (2026-12-03).
+const corruptPng = write('corrupt.png', Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(2000, 7)]));
+const corruptJpg = write('corrupt.jpg', Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(2000, 7)]));
 const missing = path.join(dir, 'gone.png');
 const good = path.join(dir, 'good.png');
 await sharp({ create: { width: 2940, height: 1912, channels: 3, background: { r: 240, g: 240, b: 250 } } }).png().toFile(good);
@@ -71,6 +74,13 @@ for (const [name, send] of [['generateWithNatively', viaGenerate], ['streamWithN
     assert.equal(body.images.length, 1);
     assert.equal(body.images[0].mime_type, 'image/jpeg', 'a .jpg is not labelled image/png');
     assert.equal(body.images_failed, undefined);
+  });
+
+  test(`${name}: a small corrupt PNG or JPEG is reported, not sent raw (the API cannot read it either)`, async () => {
+    const body = await send([corruptPng, corruptJpg]);
+    assert.ok(body, 'the question is still sent: the user still gets an answer');
+    assert.equal(body.images, undefined);
+    assert.equal(body.images_failed, 2);
   });
 
   test(`${name}: a good screenshot goes as JPEG; one lost beside it is still counted`, async () => {
