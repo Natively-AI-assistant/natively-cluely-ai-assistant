@@ -9,6 +9,7 @@ import { app, BrowserWindow, clipboard, dialog, desktopCapturer, ipcMain, native
 import { startChatWebSearch } from './services/webSearch/chatWebSearch';
 import { setOpenAtLogin, getOpenAtLogin } from './utils/windowsTaskbarPolicy';
 import { normalizeMeetingSurface } from './utils/meetingSurface';
+import { isDeletableScreenshotPath } from './utils/screenshotPathPolicy';
 import { openInNotepadBlockReason, resumeBlockReason } from './services/meeting/meetingResume';
 import { micSettingsUri } from '../src/lib/micPermissionPolicy.mjs';
 import { resolveMacScreenStatus } from '../src/lib/permissionAttentionPolicy.mjs';
@@ -2216,14 +2217,15 @@ export function initializeIpcHandlers(appState: AppState): void {
   });
 
   safeHandle('delete-screenshot', async (event, filePath: string) => {
-    // Guard: only allow deletion of files within the app's own userData directory
-    const userDataDir = app.getPath('userData');
-    const resolved = path.resolve(filePath);
-    if (!resolved.startsWith(userDataDir + path.sep)) {
-      console.warn('[IPC] delete-screenshot: path outside userData rejected:', filePath);
+    // Guard: only a file directly inside the screenshot folders may be deleted
+    // (audit 2026-12-02: the old userData-prefix test let the renderer delete
+    // the database, credentials or settings; on Windows it was also
+    // case-sensitive). ScreenshotHelper.deleteScreenshot checks the same rule.
+    if (!isDeletableScreenshotPath(filePath, appState.getScreenshotDirectories(), process.platform)) {
+      console.warn('[IPC] delete-screenshot: not a screenshot path, rejected');
       return { success: false, error: 'Path not allowed' };
     }
-    return appState.deleteScreenshot(resolved);
+    return appState.deleteScreenshot(path.resolve(filePath));
   });
 
   safeHandle('take-screenshot', async () => {

@@ -10060,6 +10060,10 @@ export class AppState {
     return this.screenshotHelper.deleteScreenshot(path)
   }
 
+  public getScreenshotDirectories(): string[] {
+    return this.screenshotHelper.getScreenshotDirectories()
+  }
+
   // New methods to move the window
   public moveWindowLeft(): void {
     this.windowHelper.moveWindowLeft()
