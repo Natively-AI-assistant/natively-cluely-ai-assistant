@@ -38,6 +38,11 @@ function findServerCatalog() {
 }
 
 const SERVER_PATH = findServerCatalog();
+
+// The text with LF endings: natively-api has no .gitattributes, so with
+// core.autocrlf=true (the Windows default) it checks out CRLF while the app's
+// copy stays LF, and identical files compared unequal (2026-12-03).
+const readLf = (file) => fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
 const skip = SERVER_PATH ? false : 'natively-api/lib/funnelCatalog.js not found (submodule not checked out)';
 
 test('the app and the server export the same catalogue', { skip }, async () => {
@@ -49,7 +54,7 @@ test('the app and the server export the same catalogue', { skip }, async () => {
 
 test('below the header the two files are the same text', { skip }, () => {
   const marker = '/** What the install can do right now';
-  const body = (file) => { const t = fs.readFileSync(file, 'utf8'); const i = t.indexOf(marker); assert.ok(i > 0, `${file} lost its marker`); return t.slice(i); };
+  const body = (file) => { const t = readLf(file); const i = t.indexOf(marker); assert.ok(i > 0, `${file} lost its marker`); return t.slice(i); };
   assert.equal(body(path.join(HERE, '..', 'funnelCatalog.mjs')), body(SERVER_PATH));
 });
 
@@ -242,7 +247,7 @@ const serverFile = (name) => path.join(path.dirname(SERVER_PATH), name);
 
 test('the puzzle is defined by the same text in the app and on the server', { skip }, () => {
   const marker = '/** What gets hashed. */';
-  const body = (file) => { const t = fs.readFileSync(file, 'utf8'); const i = t.indexOf(marker); assert.ok(i > 0, `${file} lost its marker`); return t.slice(i); };
+  const body = (file) => { const t = readLf(file); const i = t.indexOf(marker); assert.ok(i > 0, `${file} lost its marker`); return t.slice(i); };
   assert.equal(body(path.join(HERE, '..', 'funnelPow.mjs')), body(serverFile('funnelPow.js')));
 });
 
