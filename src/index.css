@@ -7599,6 +7599,18 @@ html[data-platform="linux"][data-window="launcher"] body {
 .markdown-content p:last-child {
   margin-bottom: 0 !important;
 }
+/* The block right above the gist chip ends the answer text, so it drops its
+   bottom margin as a last child would. The streaming bubble puts the chip
+   straight after the last paragraph, where :last-child never matches; the
+   finished "What to answer" card wraps the paragraphs, where it does. The
+   6px difference moved the answer when streaming ended. */
+.markdown-content p:has(+ .overlay-gist-chip),
+.markdown-content pre:has(+ .overlay-gist-chip) {
+  margin-bottom: 0 !important;
+}
+.markdown-content table:has(+ .overlay-gist-chip) {
+  margin-bottom: 0;
+}
 .markdown-content li p {
   margin-top: 0 !important;
   margin-bottom: 0 !important;
