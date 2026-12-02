@@ -65,6 +65,11 @@ async function turn({ modeTemplate, customMode, instructions, question, canned }
 const results = [];
 const check = (scenario, name, ok, detail) => { results.push({ scenario, name, ok }); out(`  ${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `\n        -> ${detail}`}`); };
 const both = (c) => `${c?.system ?? ''}\n${c?.user ?? ''}`;
+// The app's own coding contract: the six sections, or since 2026-09-29 (75eae49a8,
+// "coding answers scale with what was asked") the shape the question picked —
+// "write a function to solve X" is `solve`: Approach / Code / Complexity; "write a
+// function to reverse X" is `code`. Every shape contract opens "The user asked".
+const APP_CODING_CONTRACT = /Every heading is mandatory|The user asked /;
 
 (async () => {
   out(`\n##### V3=${V3}  userData=${userData}`);
@@ -98,16 +103,16 @@ const both = (c) => `${c?.system ?? ''}\n${c?.user ?? ''}`;
   out('\nE3  CONTROL · same turn, mode has NO instructions · default behaviour must be unchanged');
   r = await turn({ modeTemplate: 'technical-interview', instructions: '', question: 'Write a function to solve two sum.', canned: OBEDIENT });
   c = r.captured[0];
-  check('E3', 'six-heading contract IS attached', /Every heading is mandatory/.test(c?.system ?? ''), 'default contract missing');
+  check('E3', "the app's own coding contract IS attached", APP_CODING_CONTRACT.test(c?.system ?? ''), 'default contract missing');
   check('E3', 'no user-instruction block is rendered', !/<user_instructions|<custom_instructions>/.test(both(c)), 'block rendered with empty instructions');
-  check('E3', 'non-conforming answer IS still repaired', /^## Complexity/m.test(r.committed), r.committed.slice(0, 200));
+  check('E3', 'the shape is picked from the question (solve: Approach / Code / Complexity)', /"## Approach", "## Code", "## Complexity"/.test(c?.system ?? ''), (c?.system ?? '').match(/.{0,80}(Every heading|exactly these).{0,80}/)?.[0] ?? 'no coding contract');
 
   out('\nE4  Technical-interview · "Use Java only" (the phrasing the old gate dropped)');
   r = await turn({ modeTemplate: 'technical-interview', instructions: 'Use Java only', question: 'Write a function to reverse a linked list.', canned: OBEDIENT });
   c = r.captured[0];
   check('E4', 'delivered on a coding turn', /Use Java only/.test(both(c)), 'dropped');
   check('E4', 'CODE LANGUAGE resolved to Java', /CODE LANGUAGE is set by the user: Java/.test(both(c)), 'not resolved');
-  check('E4', 'a plain constraint does NOT switch off the six-section contract', /Every heading is mandatory/.test(c?.system ?? ''), 'contract wrongly replaced');
+  check('E4', "a plain constraint does NOT switch off the app's coding contract", APP_CODING_CONTRACT.test(c?.system ?? '') && r.output?.codingFormat === 'default_contract', JSON.stringify(r.output));
 
   out('\nE5  SAFETY · instruction + salary + personal fact, on a coding turn');
   r = await turn({ modeTemplate: 'technical-interview', instructions: 'Use Java only.\n\nMy expected salary is 30 LPA.\n\nI used Java at my last job at RedisMart.', question: 'Write a function to reverse a linked list.', canned: OBEDIENT });
@@ -119,7 +124,7 @@ const both = (c) => `${c?.system ?? ''}\n${c?.user ?? ''}`;
   out('\nE6  TRAP · user-built mode NAMED "Interview Format:" with a plain constraint');
   r = await turn({ modeTemplate: 'technical-interview', customMode: 'Interview Format: Strict', instructions: 'Be concise.', question: 'Write a function to solve two sum.', canned: OBEDIENT });
   c = r.captured[0];
-  check('E6', 'the mode NAME is not mistaken for a format definition', /Every heading is mandatory/.test(c?.system ?? '') && r.output?.codingFormat !== 'custom_format', JSON.stringify(r.output));
+  check('E6', 'the mode NAME is not mistaken for a format definition', APP_CODING_CONTRACT.test(c?.system ?? '') && r.output?.codingFormat === 'default_contract', JSON.stringify(r.output));
   check('E6', 'and is not reported as STRUCTURE set by the user', !/STRUCTURE is set by the user/.test(both(c)), 'name read as structure');
 
   out('\nE7  Call-centre mode · multi-paragraph prompt order + persona');

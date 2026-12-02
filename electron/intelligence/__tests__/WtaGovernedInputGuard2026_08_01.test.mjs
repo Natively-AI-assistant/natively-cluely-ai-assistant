@@ -30,9 +30,15 @@ describe('WTA governed-input guard', () => {
     assert.match(block, /!extractedQuestion\.latestQuestion/);
     assert.match(block, /!lastInterviewerTurn/);
     assert.match(block, /!preparedTranscript\.trim\(\)/);
-    assert.match(block, /screenContext/);
-    assert.match(block, /domContext/);
-    assert.match(block, /imagePaths/);
+    // Screen/DOM/image ride in through _wtaHasVisualContext, which is built
+    // earlier in the function (2026-12-02, the screen-press fallbacks use it too).
+    assert.match(block, /!_wtaHasVisualContext/);
+    const def = src.match(/const _wtaHasVisualContext = ([^;]+);/);
+    assert.ok(def, '_wtaHasVisualContext definition missing');
+    assert.ok(src.indexOf(def[0]) < guardIdx, 'it must be defined before the guard');
+    assert.match(def[1], /imagePaths/);
+    assert.match(def[1], /screenContext/);
+    assert.match(def[1], /domContext/);
   });
 
   test('speculative runs return silently; manual presses get a deterministic message', () => {

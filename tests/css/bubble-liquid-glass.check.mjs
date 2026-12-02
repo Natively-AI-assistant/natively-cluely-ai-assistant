@@ -64,11 +64,12 @@ const TOKENS_PATH = resolve(process.cwd(), 'src/index.css');
 
 // MeetingDetails' panes: bg-bg-elevated in dark, bg-bg-secondary in light.
 const PANES = { dark: '#151515', light: '#EBEBF0' };
-const TOGGLE = [0x66, 0x88, 0xF5];    // --toggle-on, the Settings toggle's ON colour
+// Lavender since 0da540b5b (2026-11-09, "lavender accent, periwinkle switches"); was #6688F5.
+const TOGGLE = [0x7C, 0x5C, 0xFF];    // --toggle-on, the Settings toggle's ON colour
 // The rendered body per theme: the toggle colour in dark, and in light the
-// toggle mixed 75/25 with white (140.25, 165.75, 247.5 before 8-bit rounding).
-const FILLS = { dark: TOGGLE, light: [0x8C, 0xA6, 0xF8] };
-const HC_FILL = 'rgb(44, 91, 241)';    // #2C5BF1, prefers-contrast: more
+// toggle mixed 75/25 with white (156.75, 132.75, 255 before 8-bit rounding).
+const FILLS = { dark: TOGGLE, light: [0x9D, 0x85, 0xFF] };
+const HC_FILL = 'rgb(91, 63, 208)';    // #5B3FD0, prefers-contrast: more (white text ~6.9:1)
 const CORNER = 16;                     // rounded-2xl
 const WIDE = 666;                      // the tall bubble's width in the real Usage tab
 const WIDTH = 760;
