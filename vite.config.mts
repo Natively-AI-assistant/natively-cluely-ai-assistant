@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import path from 'path'
 import { execFileSync } from 'node:child_process'
 import { version } from './package.json'
+import { cspInlineScriptHashes } from './scripts/lib/csp-inline-script-hashes.mjs'
 
 // Inject version so the React frontend can read it via import.meta.env.VITE_APP_VERSION
 process.env.VITE_APP_VERSION = version;
@@ -35,7 +36,9 @@ process.env.VITE_BUILD_COMMIT = buildCommit.startsWith('unknown')
 
 // https://vitejs.dev/config/
 export default defineConfig({
-    plugins: [react()],
+    // Built pages: script-src lists the inline theme script's hash instead of
+    // 'unsafe-inline' (audit 2026-12-02). See scripts/lib/csp-inline-script-hashes.mjs.
+    plugins: [react(), cspInlineScriptHashes()],
     base: './', // Use relative paths for Electron
     resolve: {
         alias: {
