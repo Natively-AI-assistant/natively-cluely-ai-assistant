@@ -4,8 +4,8 @@
 // src/lib/lifetimeSale.ts, so the app and /pricing never disagree.
 //
 //   Halloween           until 20 November 2026
-//   Black Friday        20 November – 4 December
-//   Christmas           5 – 31 December
+//   Black Friday        20 November – 2 December
+//   Christmas           3 – 31 December (moved up from the 5th, Evin, 2026-12-03)
 //   New Year            1 – 31 January 2027
 //
 // Outside a named sale the lifetime card goes back to its BEST VALUE pill and
@@ -28,7 +28,7 @@ export const YEARLY_SALE = 30;
 export const YEARLY_PCT_OFF = 24;
 
 const BLACK_FRIDAY_FROM = new Date(2026, 10, 20).getTime();
-const CHRISTMAS_FROM = new Date(2026, 11, 5).getTime();
+const CHRISTMAS_FROM = new Date(2026, 11, 3).getTime();
 const NEW_YEAR_FROM = new Date(2027, 0, 1).getTime();
 const SALE_ENDS = new Date(2027, 1, 1).getTime();
 
