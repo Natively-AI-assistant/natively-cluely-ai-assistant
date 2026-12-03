@@ -1190,6 +1190,10 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     if (packsView) {
       setPriceFrom(PRO_PACKS.map((p) => `$${p.price}`));
       setViewSwitched(true);
+    } else {
+      // Monthly <-> Yearly swaps the price row, so its reels mount again: an
+      // earlier Hourly visit's pack prices must not roll in here.
+      setPriceFrom([]);
     }
     setPacksView(false);
     plansVisit.cycleSwitched(next);

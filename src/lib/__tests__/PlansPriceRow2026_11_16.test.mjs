@@ -40,6 +40,9 @@ test('Hourly and back: the incoming cards roll from the prices they replace', ()
   assert.match(code, /const \[priceFrom, setPriceFrom\] = useState<readonly string\[\]>\(\[\]\);/, 'no roll on first paint');
   assert.match(code, /if \(next === 'hourly'\) \{\s*setPriceFrom\(PLANS\.map\(\(p\) => \(billingCycle === 'yearly' \? p\.yearlyPrice : p\.price\)\)\);/);
   assert.match(code, /if \(packsView\) \{\s*setPriceFrom\(PRO_PACKS\.map\(\(p\) => `\$\$\{p\.price\}`\)\);/);
+  // Monthly <-> Yearly remounts the price row: an old Hourly visit's pack
+  // prices must not roll in there.
+  assert.match(code, /setViewSwitched\(true\);\s*\} else \{\s*setPriceFrom\(\[\]\);\s*\}/);
   // One line: onBuy's arrow holds a '>', so [^>] can't span the tag.
   assert.match(code, /<ProPacks [^\n]*rollFrom=\{priceFrom\}[^\n]*\/>/);
   assert.match(code, /<RollingPrice price=\{`\$\$\{p\.price\}`\} from=\{rollFrom\[i\] \?\? `\$\$\{p\.price\}`\} \/>/);
