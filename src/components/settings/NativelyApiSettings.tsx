@@ -227,7 +227,7 @@ export const PLANS = [
     yearlyUrl: CHECKOUT_URLS.apiUltraYearly,
     badgeText: 'For heavy users',
     includesPro: true,
-    description: 'For the heaviest daily use: about 12.5 hours of meetings a month.',
+    description: 'The most AI and transcription for the heaviest daily use.',
     note: 'Includes the full Natively Pro desktop app license while you are subscribed.',
     features: [
       'Maximum AI usage, all day',
