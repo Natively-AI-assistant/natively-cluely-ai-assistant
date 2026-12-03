@@ -254,6 +254,13 @@
     radial-gradient(115% 145% at 50% 106%, #33275A 0%, rgba(51, 39, 90, 0) 66%),
     linear-gradient(150deg, #2B2242 0%, #251D3A 100%);
 }
+.api-tier-band[data-mesh='unlimited'] {
+  background:
+    radial-gradient(120% 150% at 16% 6%, #45356C 0%, rgba(69, 53, 108, 0) 62%),
+    radial-gradient(95% 125% at 84% 4%, #5A4392 0%, rgba(90, 67, 146, 0) 64%),
+    radial-gradient(115% 145% at 50% 106%, #3C2E6A 0%, rgba(60, 46, 106, 0) 66%),
+    linear-gradient(150deg, #33284F 0%, #2C2246 100%);
+}
 [data-theme='light'] .api-tier-band[data-mesh='standard'] {
   background:
     radial-gradient(120% 150% at 16% 6%, #FFFFFF 0%, rgba(255, 255, 255, 0) 62%),
@@ -274,6 +281,14 @@
     radial-gradient(95% 125% at 84% 4%, #B9A1F6 0%, rgba(185, 161, 246, 0) 64%),
     radial-gradient(115% 145% at 50% 106%, #BEA6F5 0%, rgba(190, 166, 245, 0) 66%),
     linear-gradient(150deg, #E9DFFC 0%, #D5C3F7 100%);
+}
+
+[data-theme='light'] .api-tier-band[data-mesh='unlimited'] {
+  background:
+    radial-gradient(120% 150% at 16% 6%, #EDE4FE 0%, rgba(237, 228, 254, 0) 62%),
+    radial-gradient(95% 125% at 84% 4%, #A88BF2 0%, rgba(168, 139, 242, 0) 64%),
+    radial-gradient(115% 145% at 50% 106%, #AE92F2 0%, rgba(174, 146, 242, 0) 66%),
+    linear-gradient(150deg, #E2D5FB 0%, #CBB5F4 100%);
 }
 
 /* Pro: white name and white motif strokes on its saturated band, and the

@@ -34,6 +34,11 @@ export const CHECKOUT_URLS = {
     apiMaxYearly: 'https://checkout.dodopayments.com/buy/pdt_0NrMWz1alVbZKPXvGjxz2',
     /** Natively API — Ultra tier, yearly ($350) */
     apiUltraYearly: 'https://checkout.dodopayments.com/buy/pdt_0NrMWzLKdFcSU6HozUl55',
+    // Unlimited (2026-12-04): fair use 80 meeting hours a month, 8 in any 24 h.
+    /** Natively API — Unlimited tier, monthly ($45) */
+    apiUnlimited: 'https://checkout.dodopayments.com/buy/pdt_0NtIl4rC1vZobRVHwTyl2',
+    /** Natively API — Unlimited tier, yearly ($450) */
+    apiUnlimitedYearly: 'https://checkout.dodopayments.com/buy/pdt_0NtIl4uSV1Y2lelM73ie2',
     // Pro packs: one-time. Natively Pro + the API until the hours or the days
     // run out, whichever comes first. Another pack adds hours. Never renews.
     /** Light pack — $5, 2 hours of meetings within 2 days */

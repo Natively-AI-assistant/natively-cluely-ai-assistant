@@ -39,7 +39,7 @@ export function withUpgradeLink(url, link) {
   return u.toString();
 }
 
-const RANK = { pack_light: 0, pack_heavy: 1, starter: 2, standard: 2, pro: 3, max: 4, ultra: 5 };
+const RANK = { pack_light: 0, pack_heavy: 1, starter: 2, standard: 2, pro: 3, max: 4, ultra: 5, unlimited: 6 };
 const isPack = (plan) => plan === 'pack_light' || plan === 'pack_heavy';
 
 /**
@@ -84,7 +84,7 @@ export function isYearlyLocked(key) {
  * offers it (usage.yearly_upgrade), on the Yearly view, to a higher tier.
  *
  * @param {{ plan?: string, billing_period?: string, yearly_upgrade?: boolean }} key
- * @param {string} planId  standard | pro | max | ultra
+ * @param {string} planId  standard | pro | max | ultra | unlimited
  * @param {'monthly'|'yearly'} cycle
  */
 export function canUpgradeYearlyTo(key, planId, cycle) {

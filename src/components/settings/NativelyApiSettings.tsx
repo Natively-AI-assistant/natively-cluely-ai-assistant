@@ -236,6 +236,30 @@ export const PLANS = [
       'Natively Pro features',
     ],
   },
+  {
+    // Unlimited (Evin, 2026-12-04): meetings without counting them, under a
+    // fair-use ceiling the server enforces (natively-api lib/plans.js,
+    // PLANS.unlimited): 80 meeting hours a month, 8 in any 24 hours, one
+    // meeting at a time. Said plainly on the card, never only in small print.
+    id: 'natively_api_unlimited_monthly',
+    name: 'Unlimited',
+    planKey: 'unlimited',
+    price: '$45',
+    // 10x monthly: two months free. The allowance still refills every month.
+    yearlyPrice: '$450',
+    url: CHECKOUT_URLS.apiUnlimited,
+    yearlyUrl: CHECKOUT_URLS.apiUnlimitedYearly,
+    badgeText: 'Unlimited meetings',
+    includesPro: true,
+    description: 'Unlimited meetings for people in calls all day.',
+    note: 'Includes the full Natively Pro desktop app license while you are subscribed.',
+    features: [
+      'Unlimited meetings, fair use',
+      'Up to 80 meeting hours a month',
+      'Up to 8 meeting hours a day',
+      'Natively Pro features',
+    ],
+  },
 ] as const;
 
 // ─── Website tier look ───────────────────────────────────────
@@ -249,7 +273,7 @@ export const PLANS = [
 // One lavender family, deepening with the tier, replaced the four-hue fill
 // ladder (teal / azure / amethyst / cherry) on 2026-11-09. Pro keeps the one
 // saturated band and the lavender button, because it is the recommended plan.
-export type TierMesh = 'standard' | 'pro' | 'max' | 'ultra';
+export type TierMesh = 'standard' | 'pro' | 'max' | 'ultra' | 'unlimited';
 export type TierPattern = 'dots' | 'rings' | 'grid';
 
 const TIER_LOOK: Record<string, { mesh: TierMesh; pattern: TierPattern }> = {
@@ -257,6 +281,7 @@ const TIER_LOOK: Record<string, { mesh: TierMesh; pattern: TierPattern }> = {
   pro: { mesh: 'pro', pattern: 'rings' },
   max: { mesh: 'max', pattern: 'rings' },
   ultra: { mesh: 'ultra', pattern: 'grid' },
+  unlimited: { mesh: 'unlimited', pattern: 'grid' },
 };
 
 // The website's per-tier motifs, copied from UnlockProPlans.tsx `motif` and
@@ -1222,6 +1247,8 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
         selectPlan('natively_api_max_monthly');
       } else if (planName === 'ultra') {
         selectPlan('natively_api_ultra_monthly');
+      } else if (planName === 'unlimited') {
+        selectPlan('natively_api_unlimited_monthly');
       }
     }
   }, [usageData, selectPlan]);
@@ -2078,7 +2105,8 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
       {/* How a plan works, said once under the row, like the packs' note. */}
       <p className="text-[11px] text-text-tertiary px-1 -mt-1 leading-snug">
         A plan covers AI, voice, retrieval and research, with no keys of your own. Its allowance refills every
-        month{billingCycle === 'yearly' ? ', even when billed yearly' : ''}. Pro, Max and Ultra include Natively Pro.
+        month{billingCycle === 'yearly' ? ', even when billed yearly' : ''}. Pro, Max, Ultra and Unlimited include Natively Pro.
+        Unlimited is fair use: up to 80 meeting hours a month and 8 a day, one meeting at a time.
         Cancel anytime.
       </p>
       {/* What changing plan does to THIS key (natively-api lib/planChange.js). */}

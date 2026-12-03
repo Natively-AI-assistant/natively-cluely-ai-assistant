@@ -15,7 +15,7 @@ const OWN_AI_FLAGS = [
 
 function tierOf(plan) {
   const p = String(plan ?? '').toLowerCase();
-  return p === 'pro' || p === 'max' || p === 'ultra' ? p : 'other';
+  return p === 'pro' || p === 'max' || p === 'ultra' || p === 'unlimited' ? p : 'other';
 }
 
 /**

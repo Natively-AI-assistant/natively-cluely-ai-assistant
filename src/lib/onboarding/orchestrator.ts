@@ -118,7 +118,7 @@ export interface UserState {
   /** Has an AI route of its own (src/lib/trialPolicy.mjs hasOwnAiKey). */
   hasOwnAiKey: boolean;
   /** Licence plan: 'free' without one; 'other' for lifetime/legacy plans. */
-  planTier: 'free' | 'pro' | 'max' | 'ultra' | 'other';
+  planTier: 'free' | 'pro' | 'max' | 'ultra' | 'unlimited' | 'other';
   hasJD: boolean;
   /** Highest Natively quota use this cycle, 0–100 (0 without a Natively key). */
   nativelyQuotaPct: number;

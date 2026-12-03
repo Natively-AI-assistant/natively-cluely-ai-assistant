@@ -31,6 +31,8 @@ export const CHECKOUT_PRODUCT_BY_DODO_ID = Object.freeze({
   pdt_0NrMWzLKdFcSU6HozUl55: 'api_ultra_yearly',
   pdt_0NrMWztmLVYzyt4L9SQJd: 'pack_light',
   pdt_0NrMX0EGK6xaJYhsWRIla: 'pack_heavy',
+  pdt_0NtIl4rC1vZobRVHwTyl2: 'api_unlimited',
+  pdt_0NtIl4uSV1Y2lelM73ie2: 'api_unlimited_yearly',
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

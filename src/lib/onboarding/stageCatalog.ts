@@ -67,7 +67,7 @@ const home = (ms: number): Triggers => ({
 const hasNoKeys = (s: UserState) => !s.hasNativelyKey && !s.hasOwnAiKey;
 
 /** No promotional card during a free trial, none for Max/Ultra subscribers. */
-const promoAudience = (s: UserState) => !s.hasTrialToken && s.planTier !== 'max' && s.planTier !== 'ultra';
+const promoAudience = (s: UserState) => !s.hasTrialToken && s.planTier !== 'max' && s.planTier !== 'ultra' && s.planTier !== 'unlimited';
 
 export const STAGE_ORDER: ToasterId[] = [
   'permissions',

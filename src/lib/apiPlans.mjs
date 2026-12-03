@@ -14,6 +14,7 @@ export const API_PLAN_PRICES = Object.freeze({
   pro: Object.freeze({ monthly: 15, yearly: 150 }),
   max: Object.freeze({ monthly: 25, yearly: 250 }),
   ultra: Object.freeze({ monthly: 35, yearly: 350 }),
+  unlimited: Object.freeze({ monthly: 45, yearly: 450 }),
 });
 
 /** Months a yearly plan saves against twelve monthly payments. */

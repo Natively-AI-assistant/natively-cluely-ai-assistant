@@ -1,4 +1,4 @@
-export type ApiPlanKey = 'standard' | 'pro' | 'max' | 'ultra';
+export type ApiPlanKey = 'standard' | 'pro' | 'max' | 'ultra' | 'unlimited';
 export type BillingCycle = 'monthly' | 'yearly';
 export type ProPackId = 'pack_light' | 'pack_heavy';
 

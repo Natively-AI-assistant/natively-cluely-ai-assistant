@@ -228,6 +228,17 @@ export function categorizeSttError(rawError: string): SttErrorCategory {
         };
     }
 
+    // 4a. Unlimited's daily fair-use limit (natively-api lib/dailySttCap.js).
+    // The server sends transcription_quota_exceeded with this message, so it
+    // must be matched before the generic quota wording below.
+    if (lower.includes('daily fair-use limit')) {
+        return {
+            title: 'Daily Limit Reached',
+            body: 'Unlimited includes up to 8 meeting hours in any 24 hours. Transcription comes back as earlier meetings age out.',
+            category: 'quota',
+        };
+    }
+
     // 4. Quota exceeded
     if (
         lower.includes('transcription_quota_exceeded')

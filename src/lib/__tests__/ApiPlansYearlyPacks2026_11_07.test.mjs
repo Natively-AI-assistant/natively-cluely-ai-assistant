@@ -25,7 +25,7 @@ const settingsCode = stripComments(settings);
 test('yearly is ten months of the monthly price on every tier', () => {
   assert.deepEqual(
     Object.fromEntries(Object.entries(API_PLAN_PRICES).map(([k, v]) => [k, [v.monthly, v.yearly]])),
-    { standard: [8, 80], pro: [15, 150], max: [25, 250], ultra: [35, 350] },
+    { standard: [8, 80], pro: [15, 150], max: [25, 250], ultra: [35, 350], unlimited: [45, 450] },
   );
   for (const v of Object.values(API_PLAN_PRICES)) assert.equal(v.yearly, v.monthly * 10);
   assert.equal(YEARLY_MONTHS_FREE, 2);

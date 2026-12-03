@@ -33,6 +33,8 @@ export const CHECKOUT_PRODUCTS = Object.freeze([
   // 2026-11-06: yearly API plans and the two one-time Pro packs.
   'api_standard_yearly', 'api_pro_yearly', 'api_max_yearly', 'api_ultra_yearly',
   'pack_light', 'pack_heavy',
+  // 2026-12-04: Unlimited ($45 a month, $450 a year).
+  'api_unlimited', 'api_unlimited_yearly',
 ])
 
 /** Every place in the app that can open a checkout page or offer a trial. */

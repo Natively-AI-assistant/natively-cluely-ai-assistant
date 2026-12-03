@@ -163,7 +163,12 @@ test('a caller that already knows the plan passes it in — no second /v1/usage'
 });
 
 test('the plan set matches the server (natively-api lib/plans.js PRO_PLANS)', () => {
-  assert.deepEqual([...PRO_CAPABLE_PLANS].sort(), ['max', 'pack_heavy', 'pack_light', 'pro', 'ultra']);
+  assert.deepEqual([...PRO_CAPABLE_PLANS].sort(), ['max', 'pack_heavy', 'pack_light', 'pro', 'ultra', 'unlimited']);
+});
+
+test('an Unlimited key turns Pro on like Ultra does (2026-12-04)', async () => {
+  const w = world();
+  assert.equal(await w.r.run('usage-ok', { plan: 'unlimited' }), 'activated');
 });
 
 test('a Pro pack key turns Pro on like a Pro plan does', async () => {
