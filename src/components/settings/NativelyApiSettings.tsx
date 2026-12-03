@@ -330,6 +330,8 @@ function perMonthOfYearly(label: string): string | null {
   const m = /^\$(\d+(?:\.\d+)?)$/.exec(label);
   return m ? `$${(Number(m[1]) / 12).toFixed(2)}` : null;
 }
+/** Yearly's saving as a percent of twelve monthly payments: 2 of 12 → 17. */
+const YEARLY_SAVE_PERCENT = Math.round((YEARLY_MONTHS_FREE / 12) * 100);
 const reelDollars = (label: string): number | null => {
   const m = /^\$(\d{1,3})$/.exec(label);
   return m ? Number(m[1]) : null;
@@ -1957,8 +1959,32 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
                         </span>
                       );
                     })}
-                    {/* Stays put while the two faces swap under it. */}
-                    <span className="api-tier-yearly-save" aria-hidden="true">{`${YEARLY_MONTHS_FREE} months free`}</span>
+                    {/* Pinned to the corner. "Save 17%" beside the monthly
+                        share, which is wide ($12.50, $29.17) and ran into the
+                        longer label; "2 months free" beside the yearly price.
+                        Each swaps with its face (Evin, 2026-12-03). */}
+                    <span className="api-tier-yearly-save" aria-hidden="true">
+                      <span style={{ display: 'grid', justifyItems: 'end' }}>
+                        {([['month', `Save ${YEARLY_SAVE_PERCENT}%`], ['year', `${YEARLY_MONTHS_FREE} months free`]] as const).map(([face, label]) => {
+                          const on = yearlyFace === face;
+                          return (
+                            <span
+                              key={face}
+                              data-face={face}
+                              className="col-start-1 row-start-1"
+                              style={{
+                                opacity: on ? 1 : 0,
+                                transform: on || prefersReducedMotion ? 'none' : 'translateY(4px)',
+                                filter: on || prefersReducedMotion ? 'none' : 'blur(2px)',
+                                transition: `opacity ${on ? 250 : 150}ms ease-in-out, transform ${on ? 250 : 150}ms ease-in-out, filter ${on ? 250 : 150}ms ease-in-out`,
+                              }}
+                            >
+                              {label}
+                            </span>
+                          );
+                        })}
+                      </span>
+                    </span>
                   </p>
                 ) : (
                   <p className="api-tier-price">

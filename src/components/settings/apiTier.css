@@ -332,11 +332,12 @@
 }
 .api-tier-save[data-on='true'] { color: var(--tier-save); }
 .api-tier-per { white-space: nowrap; }
-/* Yearly's "2 months free", pinned to the price row's top-right corner and
-   shown on both faces, "$20.83 / month" and "$250 / year" (Evin, 2026-11-16).
-   Out of the flow, so it takes no width or height and the 36px row cannot
-   grow. At the launcher's minimum width (cards 259px) the widest face,
-   "$29.17", still clears it by 18px; wider windows only add room. */
+/* Yearly's saving, pinned to the price row's top-right corner (Evin,
+   2026-11-16): "Save 17%" beside the monthly share ("$20.83 / month") and
+   "2 months free" beside the yearly price ("$250 / year"), each swapping with
+   its face. "2 months free" beside "$12.50" left no gap at a 237px card
+   (2026-12-03), so the wide face got the short label. Out of the flow, so it
+   takes no width or height and the 36px row cannot grow. */
 .api-tier-yearly-save {
   position: absolute;
   top: 0;
