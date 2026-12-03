@@ -125,10 +125,10 @@ describe('Natively Pro relay', () => {
             ['auth_required', 'Sign In Required'],
         ];
         for (const [code, title] of cases) {
-            const err = nativelyProServerError({ error: code, message: 'Renew at natively.software/api' }, true);
+            const err = nativelyProServerError({ error: code, message: 'Renew at heynatively.com/pricing' }, true);
             assert.equal(err.code, code);
             assert.equal(err.terminal, true);
-            assert.equal(err.message, `${code}: Renew at natively.software/api`);
+            assert.equal(err.message, `${code}: Renew at heynatively.com/pricing`);
             assert.deepEqual([seen(err).kind, seen(err).title], ['auth', title], code);
         }
         const quota = nativelyProServerError({ error: 'transcription_quota_exceeded' }, true);
