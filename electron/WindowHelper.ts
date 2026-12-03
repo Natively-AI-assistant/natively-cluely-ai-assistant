@@ -25,6 +25,7 @@ import { setVisibleOnAllWorkspacesKeepingDock } from './utils/macDockPolicy';
 import { clearStaleHover } from './utils/overlayAuxHover';
 import { resizeEnvelopeFor, OVERLAY_PANEL_INSET } from '../src/lib/overlayCustomSize.mjs';
 import { decideLauncherClose } from '../src/lib/launcherCloseDecision.mjs';
+import { SettingsManager } from './services/SettingsManager';
 import { DEV_SERVER_URL } from './devServerUrl';
 import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutRestore';
 
@@ -1214,11 +1215,8 @@ export class WindowHelper {
     // "loads once, then stuck at logo/black forever." In dev we therefore let a
     // window close actually quit the app, so no zombie survives between runs.
     //
-    // NO-TRAY RULE (2026-09-12, three Windows reviews "closing the app doesn't
-    // work / only in Task Manager"): undetectable mode destroys the tray and
-    // removes the taskbar button, so hide-to-tray left the user with no way
-    // to bring the window back or quit. Hide only while a tray exists;
-    // otherwise X quits. Decision table: src/lib/launcherCloseDecision.mjs.
+    // In Undetectable mode, users can keep the app running when they close
+    // the launcher and bring it back with Toggle Visibility.
     if (process.platform !== 'darwin') {
       this.launcherWindow.on('close', (e) => {
         const decision = decideLauncherClose({
@@ -1226,6 +1224,8 @@ export class WindowHelper {
           isDev,
           quitting: this.appState.isQuitting(),
           hasTray: this.appState.hasTray(),
+          isUndetectable: this.appState.getUndetectable(),
+          quitOnCloseInUndetectableMode: SettingsManager.getInstance().get('quitWhenClosingWithoutTray'),
         });
         if (decision === 'close') return;
         if (decision === 'quit') {

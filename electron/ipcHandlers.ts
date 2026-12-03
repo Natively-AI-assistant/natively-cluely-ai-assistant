@@ -8302,6 +8302,14 @@ export function initializeIpcHandlers(appState: AppState): void {
     appState.getWindowHelper().closeWindow();
   });
 
+  safeHandle('get-quit-when-closing-without-tray', () =>
+    SettingsManager.getInstance().get('quitWhenClosingWithoutTray') !== false
+  );
+
+  safeHandle('set-quit-when-closing-without-tray', (_, enabled: unknown) =>
+    typeof enabled === 'boolean' && SettingsManager.getInstance().set('quitWhenClosingWithoutTray', enabled)
+  );
+
   safeHandle('window-is-maximized', async () => {
     return appState.getWindowHelper().isMainWindowMaximized();
   });

@@ -32,7 +32,7 @@ import { OverlayMockup } from './settings/OverlayMockup';
 import { LocalWhisperModelPanel, type ChannelConfig as LocalWhisperChannelConfig } from './LocalWhisperModelPanel';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useShortcuts } from '../hooks/useShortcuts';
-import { isMac, isWindows } from '../utils/platformUtils';
+import { isLinux, isMac, isWindows } from '../utils/platformUtils';
 import { SettingsToggle } from './settings/SettingsToggle';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import {
@@ -744,6 +744,39 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     const [isMousePassthrough, setIsMousePassthrough] = useState(false);
     const [disguiseMode, setDisguiseMode] = useState<'terminal' | 'settings' | 'activity' | 'none'>('none');
     const [openOnLogin, setOpenOnLogin] = useState(false);
+    const [quitOnCloseInUndetectableMode, setQuitOnCloseInUndetectableMode] = useState<boolean | null>(null);
+    const [savingLauncherClosePreference, setSavingLauncherClosePreference] = useState(false);
+    const [launcherClosePreferenceError, setLauncherClosePreferenceError] = useState<'load' | 'save' | null>(null);
+
+    useEffect(() => {
+        if (!isOpen || !(isWindows || isLinux)) return;
+        let active = true;
+        setQuitOnCloseInUndetectableMode(null);
+        setLauncherClosePreferenceError(null);
+        window.electronAPI?.getQuitWhenClosingWithoutTray?.()
+            .then((enabled) => { if (active) setQuitOnCloseInUndetectableMode(enabled); })
+            .catch(() => { if (active) setLauncherClosePreferenceError('load'); });
+        return () => { active = false; };
+    }, [isOpen]);
+
+    const saveLauncherClosePreference = async () => {
+        if (quitOnCloseInUndetectableMode === null || savingLauncherClosePreference) return;
+        const enabled = !quitOnCloseInUndetectableMode;
+        setSavingLauncherClosePreference(true);
+        setLauncherClosePreferenceError(null);
+        try {
+            const saved = await window.electronAPI?.setQuitWhenClosingWithoutTray?.(enabled);
+            if (saved) {
+                setQuitOnCloseInUndetectableMode(enabled);
+            } else {
+                setLauncherClosePreferenceError('save');
+            }
+        } catch {
+            setLauncherClosePreferenceError('save');
+        } finally {
+            setSavingLauncherClosePreference(false);
+        }
+    };
     // Follow the meeting app's mute (Settings › Audio; main: MeetingMuteSync).
     // Null until read; saved first, and a failed save puts the switch back.
     const [followMeetingMute, setFollowMeetingMute] = useState<boolean | null>(null);
@@ -2715,6 +2748,35 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         className={isUndetectable ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
                                                     />
                                                 </div>
+
+                                                {(isWindows || isLinux) && (
+                                                    <div className="flex items-center justify-between px-4 py-3">
+                                                        <div className="flex min-w-0 items-center gap-4">
+                                                            <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
+                                                                <AppWindow size={20} aria-hidden="true" />
+                                                            </div>
+                                                            <div className="min-w-0">
+                                                                <h3 className="settings-title text-text-primary">{t('Quit on close in Undetectable mode')}</h3>
+                                                                <p className="text-xs text-text-secondary mt-0.5">
+                                                                    {t('Turn off to keep Natively running.')}
+                                                                </p>
+                                                                {launcherClosePreferenceError && (
+                                                                    <p role="status" className="text-xs text-red-400 mt-0.5">
+                                                                        {launcherClosePreferenceError === 'load'
+                                                                            ? t('Could not load the launcher close setting.')
+                                                                            : t('Could not save the launcher close setting.')}
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                        <SettingsToggle
+                                                            checked={quitOnCloseInUndetectableMode !== false}
+                                                            label={t('Quit on close in Undetectable mode')}
+                                                            disabled={quitOnCloseInUndetectableMode === null || savingLauncherClosePreference}
+                                                            onChange={saveLauncherClosePreference}
+                                                        />
+                                                    </div>
+                                                )}
 
                                                 {/* Open at Login */}
                                                 <div className="flex items-center justify-between px-4 py-3">
