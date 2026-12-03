@@ -231,7 +231,7 @@ export const PLANS = [
     note: 'Includes the full Natively Pro desktop app license while you are subscribed.',
     features: [
       'Maximum AI usage, all day',
-      'The most meeting transcription',
+      'Maximum transcription',
       'Maximum web searches',
       'Natively Pro features',
     ],
