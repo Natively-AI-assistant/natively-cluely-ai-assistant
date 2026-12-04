@@ -237,10 +237,9 @@ export const PLANS = [
     ],
   },
   {
-    // Unlimited (Evin, 2026-12-04): meetings without counting them, under a
-    // fair-use ceiling the server enforces (natively-api lib/plans.js,
-    // PLANS.unlimited): 80 meeting hours a month, 8 in any 24 hours, one
-    // meeting at a time. Said plainly on the card, never only in small print.
+    // Unlimited (Evin, 2026-12-04): all-day meetings and all-day AI usage under
+    // the fair use policy. The card names no hours (Evin); the ceiling is the
+    // server's (natively-api lib/plans.js, PLANS.unlimited).
     id: 'natively_api_unlimited_monthly',
     name: 'Unlimited',
     planKey: 'unlimited',
@@ -251,12 +250,12 @@ export const PLANS = [
     yearlyUrl: CHECKOUT_URLS.apiUnlimitedYearly,
     badgeText: 'Unlimited meetings',
     includesPro: true,
-    description: 'Unlimited meetings for people in calls all day.',
+    description: 'All-day meetings and all-day AI usage, under our fair use policy.',
     note: 'Includes the full Natively Pro desktop app license while you are subscribed.',
     features: [
-      'Unlimited meetings, fair use',
-      'Up to 80 meeting hours a month',
-      'Up to 8 meeting hours a day',
+      'All-day meetings',
+      'All-day AI usage',
+      'Under our fair use policy',
       'Natively Pro features',
     ],
   },
@@ -2106,7 +2105,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
       <p className="text-[11px] text-text-tertiary px-1 -mt-1 leading-snug">
         A plan covers AI, voice, retrieval and research, with no keys of your own. Its allowance refills every
         month{billingCycle === 'yearly' ? ', even when billed yearly' : ''}. Pro, Max, Ultra and Unlimited include Natively Pro.
-        Unlimited is fair use: up to 80 meeting hours a month and 8 a day, one meeting at a time.
+        Unlimited is all-day meetings and AI under our fair use policy, one meeting at a time.
         Cancel anytime.
       </p>
       {/* What changing plan does to THIS key (natively-api lib/planChange.js). */}
