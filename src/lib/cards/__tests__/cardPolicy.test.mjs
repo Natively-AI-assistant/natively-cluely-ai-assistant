@@ -30,6 +30,7 @@ test('card classes and priorities match the spec', () => {
       jd_ad: ['promo', 4],
       review_prompt: ['promo', 5],
       support: ['promo', 6],
+      purchase_reason: ['survey', null],
     },
   );
 });
@@ -248,4 +249,51 @@ test('msUntilCardAllowed: the longest wait wins', () => {
 test('msUntilCardAllowed: Max/Ultra waits out its billing cycle', () => {
   const l = after(emptyLedger(T0), 'max_ultra', ['acted', T0 + 2 * D, { until: T0 + 20 * D }]);
   assert.equal(msUntilCardAllowed(l, 'max_ultra', T0 + 5 * D), 15 * D);
+});
+
+// ── the purchase survey (2026-12-04): its own spacing, outside the promo budget ──
+test('purchase_reason is a survey: 14 days apart, at most 3 showings', () => {
+  assert.deepEqual(CARDS.purchase_reason, { cls: 'survey', priority: null, gapMs: 14 * D, maxShows: 3 });
+});
+
+test('survey shown: the next showing is 14 days later, and a 4th never happens', () => {
+  let l = after(emptyLedger(T0), 'purchase_reason', ['shown', T0 + 2 * D]);
+  assert.equal(entryOf(l, 'purchase_reason').nextEligibleAt, T0 + 16 * D);
+  assert.equal(isCardAvailable(l, 'purchase_reason', T0 + 16 * D - 1), false);
+  assert.equal(msUntilCardAllowed(l, 'purchase_reason', T0 + 3 * D), 13 * D);
+  l = after(l, 'purchase_reason', ['later', T0 + 2 * D]);
+  assert.ok(entryOf(l, 'purchase_reason').nextEligibleAt >= T0 + 16 * D, 'a "not now" never brings it back sooner than 14 days');
+  l = after(l, 'purchase_reason', ['shown', T0 + 16 * D], ['later', T0 + 16 * D]);
+  assert.equal(entryOf(l, 'purchase_reason').retired, false);
+  assert.equal(msUntilCardAllowed(l, 'purchase_reason', T0 + 16 * D), 14 * D);
+  l = after(l, 'purchase_reason', ['shown', T0 + 30 * D]);
+  assert.equal(entryOf(l, 'purchase_reason').shows, 3);
+  assert.equal(entryOf(l, 'purchase_reason').retired, true, 'the third showing is the last');
+  assert.equal(msUntilCardAllowed(l, 'purchase_reason', T0 + 400 * D), null);
+});
+
+test('survey: an answer or "Don\'t ask again" retires it', () => {
+  const acted = after(emptyLedger(T0), 'purchase_reason', ['shown', T0], ['acted', T0]);
+  assert.equal(msUntilCardAllowed(acted, 'purchase_reason', T0 + 99 * D), null);
+  const never = after(emptyLedger(T0), 'purchase_reason', ['shown', T0], ['never', T0]);
+  assert.equal(entryOf(never, 'purchase_reason').retiredReason, 'never');
+  assert.equal(msUntilCardAllowed(never, 'purchase_reason', T0 + 99 * D), null);
+});
+
+test('survey: showing it leaves the promo budget alone, and a promo can still show the same day', () => {
+  const l = after(emptyLedger(T0), 'purchase_reason', ['shown', T0 + 5 * D]);
+  assert.equal(l.lastPromoShownAt, null);
+  assert.equal(promoBudgetOpen(l, T0 + 5 * D), true);
+  assert.equal(msUntilCardAllowed(l, 'support', T0 + 5 * D), 0);
+  assert.equal(pickPromotional(['support'], l, T0 + 5 * D), 'support');
+});
+
+test('survey: ignores day one, the promo budget and the onboarding gap', () => {
+  assert.equal(msUntilCardAllowed(emptyLedger(T0), 'purchase_reason', T0 + 1), 0, 'day one');
+  const promo = after(emptyLedger(T0), 'support', ['shown', T0 + 5 * D]);
+  assert.equal(msUntilCardAllowed(promo, 'purchase_reason', T0 + 5 * D), 0, 'promo budget');
+  const onboarding = after(emptyLedger(T0), 'plans', ['shown', T0 + 5 * D]);
+  assert.equal(msUntilCardAllowed(onboarding, 'purchase_reason', T0 + 5 * D), 0, 'onboarding gap');
+  const survey = after(emptyLedger(T0), 'purchase_reason', ['shown', T0 + 5 * D]);
+  assert.equal(msUntilCardAllowed(survey, 'plans', T0 + 5 * D), 0, 'and it does not hold back an onboarding card');
 });

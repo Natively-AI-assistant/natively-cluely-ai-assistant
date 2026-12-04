@@ -1,7 +1,8 @@
 export type CardId =
   | 'plans' | 'browser_extension' | 'trial_promo' | 'natively_api_new' | 'demo_video'
-  | 'max_ultra' | 'natively_api_existing' | 'profile_ad' | 'jd_ad' | 'review_prompt' | 'support';
-export type CardClass = 'onboarding' | 'promo';
+  | 'max_ultra' | 'natively_api_existing' | 'profile_ad' | 'jd_ad' | 'review_prompt' | 'support'
+  | 'purchase_reason';
+export type CardClass = 'onboarding' | 'promo' | 'survey';
 export type Outcome = 'shown' | 'acted' | 'later' | 'never' | 'interrupted';
 
 export interface CardConfig {
@@ -9,6 +10,10 @@ export interface CardConfig {
   priority: number | null;
   followUpAfterActedMs?: number;
   actedRetiresUntilCycleEnd?: boolean;
+  /** Survey cards: the wait after each showing (ms). */
+  gapMs?: number;
+  /** Survey cards: the showing that retires it. */
+  maxShows?: number;
 }
 
 export interface Entry {
@@ -16,7 +21,7 @@ export interface Entry {
   strikes: number;
   nextEligibleAt: number | null;
   retired: boolean;
-  retiredReason: 'acted' | 'never' | 'strikes' | 'migrated' | null;
+  retiredReason: 'acted' | 'never' | 'strikes' | 'shows' | 'migrated' | null;
   retiredUntil: number | null;
   lastShownAt: number | null;
   followUpPending: boolean;

@@ -13,6 +13,9 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * Onboarding cards may show from day 1 and do not spend the promo budget.
  * Promotional cards share the budget; lower priority numbers win.
+ * Survey cards ask, they do not sell: they neither spend nor wait for the promo
+ * budget, day one or the onboarding gap. Each keeps its own spacing (`gapMs`
+ * after every showing) and stops after `maxShows`.
  */
 export const CARDS = Object.freeze({
   plans: Object.freeze({ cls: 'onboarding', priority: null }),
@@ -27,6 +30,9 @@ export const CARDS = Object.freeze({
   jd_ad: Object.freeze({ cls: 'promo', priority: 4 }),
   review_prompt: Object.freeze({ cls: 'promo', priority: 5 }),
   support: Object.freeze({ cls: 'promo', priority: 6 }),
+  // "What's stopping you?" after a checkout that was not paid (2026-12-04,
+  // src/lib/cards/purchaseReason.mjs): once per 14 days, 3 times at most.
+  purchase_reason: Object.freeze({ cls: 'survey', priority: null, gapMs: 14 * DAY_MS, maxShows: 3 }),
 });
 
 export const OUTCOMES = Object.freeze(['shown', 'acted', 'later', 'never', 'interrupted']);
@@ -83,11 +89,13 @@ function withEntry(ledger, id, entry) {
 /**
  * Apply what happened to a card. Returns a NEW ledger; the input is untouched.
  *
- * - shown: counts the showing; a promotional card also spends the budget.
+ * - shown: counts the showing; a promotional card also spends the budget; a
+ *   survey waits `gapMs` for the next and retires at `maxShows`.
  * - acted: retires the card, except the browser extension (one follow-up
  *   after 7 days) and Max/Ultra (retired until `meta.until`, the cycle end).
  * - later: a strike; wait 7 days, then 21; the 3rd strike retires. A "later"
- *   on the extension's follow-up retires it.
+ *   on the extension's follow-up retires it. A survey's strike never shortens
+ *   its own gap.
  * - never: retires at once.
  * - interrupted (app quit or crashed while open): nothing changes.
  */
@@ -102,6 +110,11 @@ export function applyOutcome(ledger, id, outcome, now, meta = {}) {
       return ledger;
 
     case 'shown': {
+      if (card.cls === 'survey') {
+        const shows = e.shows + 1;
+        const entry = { ...e, shows, lastShownAt: now, nextEligibleAt: now + card.gapMs };
+        return withEntry(ledger, id, shows >= card.maxShows ? { ...entry, retired: true, retiredReason: 'shows' } : entry);
+      }
       const next = withEntry(ledger, id, { ...e, shows: e.shows + 1, lastShownAt: now });
       return card.cls === 'promo' ? { ...next, lastPromoShownAt: now } : next;
     }
@@ -124,6 +137,10 @@ export function applyOutcome(ledger, id, outcome, now, meta = {}) {
         return withEntry(ledger, id, { ...e, retired: true, retiredReason: 'acted', followUpPending: false });
       }
       const strikes = e.strikes + 1;
+      if (card.cls === 'survey') {
+        const wait = now + card.gapMs;
+        return withEntry(ledger, id, { ...e, strikes, nextEligibleAt: isNum(e.nextEligibleAt) ? Math.max(e.nextEligibleAt, wait) : wait });
+      }
       if (strikes >= MAX_STRIKES) {
         return withEntry(ledger, id, { ...e, strikes, retired: true, retiredReason: 'strikes' });
       }
@@ -195,8 +212,8 @@ export function dayOneOver(ledger, now) {
  * Milliseconds until the ledger allows this card (0 = now), or null when it
  * never will (retired, or not a card). Promotional cards also wait for day one
  * and the promo budget; onboarding cards for 24 hours after the last onboarding
- * card. The scheduler turns this into its next deadline and adds the
- * per-launch cap, which the ledger cannot know.
+ * card; survey cards only for their own wait. The scheduler turns this into
+ * its next deadline and adds the per-launch cap, which the ledger cannot know.
  */
 export function msUntilCardAllowed(ledger, id, now) {
   if (!Object.prototype.hasOwnProperty.call(CARDS, id)) return null;
@@ -208,7 +225,7 @@ export function msUntilCardAllowed(ledger, id, now) {
   if (CARDS[id].cls === 'promo') {
     at = Math.max(at, ledger.firstLaunchAt + DAY_ONE_MS);
     if (isNum(ledger.lastPromoShownAt)) at = Math.max(at, ledger.lastPromoShownAt + PROMO_BUDGET_MS);
-  } else {
+  } else if (CARDS[id].cls === 'onboarding') {
     const lastOnboarding = lastOnboardingShownAt(ledger);
     if (lastOnboarding !== null) at = Math.max(at, lastOnboarding + ONBOARDING_GAP_MS);
   }

@@ -382,7 +382,7 @@ interface ElectronAPI {
   cardsRecord: (id: string, outcome: string, meta?: { until?: number }) => Promise<{ ok: boolean; ledger?: any; error?: string }>;
   /** Report a funnel event only the renderer can see (a card on screen, a locked feature opened). */
   funnelTrack: (eventType: string, props?: Record<string, string | number | boolean>) => Promise<{ ok: boolean; result?: string; error?: string }>;
-  /** The last checkout link this install opened (null when none, or Usage statistics was off). */
+  /** The last checkout link this install opened (null when none, or while Usage statistics is off). */
   funnelLastCheckout: () => Promise<LastCheckout | null>;
   cardsImportLegacy: (legacy: Record<string, unknown>) => Promise<{ ok: boolean; ledger?: any; error?: string }>;
   onCardsChanged: (cb: (ledger: any) => void) => () => void;

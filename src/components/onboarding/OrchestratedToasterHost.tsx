@@ -19,6 +19,7 @@ import { PermissionsToaster } from './PermissionsToaster';
 import { BrowserExtensionToaster } from './BrowserExtensionToaster';
 import { PlansToaster } from './PlansToaster';
 import { DemoVideoToaster } from './DemoVideoToaster';
+import { PurchaseReasonToaster, type PurchaseReasonChoice } from './PurchaseReasonToaster';
 import { SupportToaster } from '../SupportToaster';
 import ReviewPromptHost from '../ReviewPromptHost';
 import {
@@ -29,6 +30,7 @@ import {
 } from '../../premium';
 import { CARDS, DAY_MS } from '../../lib/cards/cardPolicy.mjs';
 import { createShowingRecorder } from '../../lib/cards/outcomeLatch.mjs';
+import { PURCHASE_REASON_CARD_OUTCOME, purchaseReasonProps } from '../../lib/cards/purchaseReason.mjs';
 import { createOrchestratorEventChannel } from '../../lib/onboarding/orchestratorEventChannel.mjs';
 import { dispatchGuide } from '../guide/useGuide';
 
@@ -147,6 +149,24 @@ export const OrchestratedToasterHost: React.FC<HostProps> = ({ onOpenSettings, o
         launchCount: us.cardLedger?.launchCount ?? 1,
       },
     });
+  };
+  /**
+   * The purchase survey closed: one purchase_reason event for the tap, with
+   * the last checkout's product and surface, then the card outcome (an answer
+   * is acted, "Not now" a later, "Don't ask again" a never). A forced (dev)
+   * showing sends nothing, like the ledger.
+   */
+  const closePurchaseReason = (choice: PurchaseReasonChoice) => {
+    if (!forced) {
+      const props = purchaseReasonProps(
+        choice.outcome,
+        orch.getUserState().lastCheckout,
+        choice.outcome === 'answered' ? choice.answer : undefined,
+      );
+      window.electronAPI?.funnelTrack?.('purchase_reason', props)?.catch?.(() => {});
+    }
+    const outcome = PURCHASE_REASON_CARD_OUTCOME[choice.outcome];
+    closeWith('purchase_reason')(outcome === 'later' ? undefined : outcome);
   };
   const openSettings = (tab: string) => {
     if (onOpenSettings) onOpenSettings(tab);
@@ -292,6 +312,9 @@ export const OrchestratedToasterHost: React.FC<HostProps> = ({ onOpenSettings, o
           onUpgrade={() => openSettings('plans')}
         />
       );
+
+    case 'purchase_reason':
+      return <PurchaseReasonToaster isOpen={true} onClose={closePurchaseReason} />;
 
     case 'review_prompt':
       return (

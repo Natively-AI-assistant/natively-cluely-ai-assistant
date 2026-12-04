@@ -65,7 +65,8 @@ export type ToasterId =
   | 'profile_ad'
   | 'jd_ad'
   | 'max_ultra'
-  | 'demo_video';
+  | 'demo_video'
+  | 'purchase_reason';
 
 export interface OrchestratorState {
   version: string;

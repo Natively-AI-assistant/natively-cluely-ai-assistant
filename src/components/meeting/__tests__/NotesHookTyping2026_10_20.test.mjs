@@ -278,7 +278,8 @@ test('notepad telemetry: every action the notepad reports is in the catalogue, a
   // Only a fixed name, the phase and a recipe id leave the renderer.
   assert.match(read('src/components/NotesWindow.tsx'), /funnelTrack\?\.\('notepad_used', \{ action, phase, \.\.\.\(recipe \? \{ recipe: recipe\.replace\(\/-\/g, '_'\) \} : \{\}\) \}\)/);
   const ipc = read('electron/ipcHandlers.ts');
-  assert.match(ipc, /'answer_failed', 'notepad_used'\]\);/);
+  // The renderer may send notepad_used (the list also grew purchase_reason, 2026-12-04).
+  assert.match(ipc, /RENDERER_FUNNEL_EVENTS = new Set\(\[[^\]]*'notepad_used'[^\]]*\]\);/);
   assert.match(ipc, /funnelTelemetry\.meetingSurfaceSet\(before, surface\)/);
 });
 

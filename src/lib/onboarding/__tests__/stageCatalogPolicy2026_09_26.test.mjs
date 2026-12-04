@@ -43,6 +43,7 @@ test('catalog order and card links', () => {
       ['jd_ad', 13, 'jd_ad'],
       ['review_prompt', 14, 'review_prompt'],
       ['support', 15, 'support'],
+      ['purchase_reason', 16, 'purchase_reason'],
     ],
   );
 });

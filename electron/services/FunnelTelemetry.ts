@@ -354,9 +354,14 @@ export class FunnelTelemetry {
         } catch { /* a survey hint is never worth a failed checkout */ }
     }
 
-    /** The last checkout this install opened with Usage statistics on, or null. */
+    /**
+     * The last checkout this install opened with Usage statistics on, or null.
+     * Also null while Usage statistics is off now: the survey card it feeds
+     * must not ask then. The stored value is kept, so turning statistics back
+     * on brings it back.
+     */
     public lastCheckout(): LastCheckout | null {
-        try { return this.loadState().lastCheckout; } catch { return null; }
+        try { return this.isEnabled() ? this.loadState().lastCheckout : null; } catch { return null; }
     }
 
     /** ipcHandlers hands this in once it can answer; until then events carry no entitlement. */

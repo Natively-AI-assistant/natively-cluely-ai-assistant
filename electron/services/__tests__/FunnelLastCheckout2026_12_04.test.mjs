@@ -132,6 +132,21 @@ describe('the last checkout, in FunnelTelemetry', { skip: HAVE_BUILD ? false : '
     assert.ok(!h.state()?.lastCheckout);
   });
 
+  test('Usage statistics turned off later hides the remembered checkout; turned back on, it is there again', () => {
+    // The survey card reads only this: with statistics off it never asks.
+    const h = load({ packaged: true, state: { firstRunSent: true } });
+    h.ft.setSnapshotResolver(() => snapshot('trial'));
+    assert.equal(h.ft.track('checkout_opened', CHECKOUT), 'queued');
+    const last = h.ft.lastCheckout();
+    assert.equal(last?.product, 'api_pro', 'statistics on: the checkout');
+    const settings = globalThis.__nativelySettingsManagerV1__;
+    assert.equal(settings.set('telemetryEnabled', false), true);
+    assert.equal(h.ft.lastCheckout(), null, 'statistics off: nothing');
+    assert.deepEqual(h.state().lastCheckout, last, 'kept on disk, not deleted');
+    assert.equal(settings.set('telemetryEnabled', true), true);
+    assert.deepEqual(h.ft.lastCheckout(), last, 'statistics back on: the same checkout');
+  });
+
   test('an unpackaged build remembers nothing', () => {
     const h = load({ packaged: false });
     assert.equal(h.ft.track('checkout_opened', CHECKOUT), 'disabled');
