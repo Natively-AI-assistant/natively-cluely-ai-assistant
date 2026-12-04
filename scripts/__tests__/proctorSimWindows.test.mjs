@@ -118,6 +118,8 @@ test('proctor-sim Windows observer: WDA + capture exclusion on a real runner', {
     } catch (e) {
       result.captures.printwindow = { error: String(e.message ?? e).split('\n')[0] };
     }
+    const working = Object.values(result.captures).filter((c) => typeof c.protected === 'number');
+    assert.ok(working.length > 0, 'no capture stack produced an image on this runner');
     console.log('PROCTOR_SIM_WINDOWS ' + JSON.stringify(result));
     const outFile = path.join(process.env.RUNNER_TEMP || tmp, 'proctor-sim-windows.json');
     fs.writeFileSync(outFile, JSON.stringify(result, null, 2));
