@@ -65,6 +65,23 @@ export const SURFACES = Object.freeze([
 export const CARD_IDS = Object.freeze([
   'plans', 'browser_extension', 'trial_promo', 'natively_api_new', 'max_ultra',
   'natively_api_existing', 'profile_ad', 'jd_ad', 'review_prompt', 'support', 'demo_video',
+  // 2026-12-04: the "what stopped you from buying" survey card.
+  'purchase_reason',
+])
+
+/**
+ * The cards on the plans page that people can rest the pointer on (2026-12-04),
+ * the same names the website uses for its own pricing events. Never a price.
+ */
+export const PLAN_ATTENTION_CARDS = Object.freeze([
+  'standard', 'pro', 'max', 'ultra', 'unlimited',
+  'pack_light', 'pack_heavy', 'pro_yearly', 'pro_lifetime',
+])
+
+/** The answers to "what stopped you from buying?", app and website alike. */
+export const PURCHASE_REASONS = Object.freeze([
+  'too_expensive', 'not_sure_it_works', 'still_trying', 'using_own_keys',
+  'payment_failed', 'wrong_plan', 'bought_already', 'other',
 ])
 
 /**
@@ -454,6 +471,31 @@ export const FUNNEL_CATALOG = Object.freeze({
     cycle_switched: BOOL,
     checkouts: INT,          // checkout links opened from the tab
     refund_opened: BOOL,     // opened "How it works & refund policy"
+    // 2026-12-04: attention. A card is "considered" when a mouse or pen rested
+    // on it for 0.6 s; these are the seconds it was held, per card, at most
+    // 1800 each. Touch never counts. Seconds, never a position.
+    consider_standard_s: INT,
+    consider_pro_s: INT,
+    consider_max_s: INT,
+    consider_ultra_s: INT,
+    consider_unlimited_s: INT,
+    consider_pack_light_s: INT,
+    consider_pack_heavy_s: INT,
+    consider_pro_yearly_s: INT,
+    consider_pro_lifetime_s: INT,
+    considered: INT,         // how many cards were held for 2 s or more
+    top_card: [...PLAN_ATTENTION_CARDS, 'none'], // the card held longest, 'none' if none was
+    cycle_flips: INT,        // times the Monthly / Yearly switch was moved
+  },
+
+  // The "what stopped you from buying" card (added 2026-12-04), launcher only.
+  // answered: they picked one answer. dismissed: "Not now". never: "Don't ask
+  // again". product and surface are from the last checkout this install opened.
+  purchase_reason: {
+    answer: PURCHASE_REASONS,
+    outcome: ['answered', 'dismissed', 'never'],
+    product: CHECKOUT_PRODUCTS,
+    surface: SURFACES,
   },
 
   // ── The notepad ──────────────────────────────────────────────────────────

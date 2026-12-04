@@ -76,7 +76,12 @@ test('both validators give the same verdict on the same input', { skip }, async 
 });
 
 test('every card the app can raise is in the catalogue, with every outcome', () => {
-  assert.deepEqual([...client.CARD_IDS].sort(), Object.keys(CARDS).sort(),
+  // purchase_reason is named in the catalogue ahead of the card itself
+  // (2026-12-04, pricing telemetry Task 1): the server must know the id before
+  // any app sends it. The pricing telemetry card task adds CARDS.purchase_reason
+  // and deletes this list.
+  const CATALOGUE_AHEAD_OF_CARDS = ['purchase_reason'];
+  assert.deepEqual([...client.CARD_IDS].filter((id) => !CATALOGUE_AHEAD_OF_CARDS.includes(id) || id in CARDS).sort(), Object.keys(CARDS).sort(),
     'a card was added to or removed from cardPolicy.mjs: update CARD_IDS in BOTH catalogue files, server first');
   assert.deepEqual([...client.CARD_OUTCOMES], [...OUTCOMES]);
 });
