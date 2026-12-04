@@ -274,14 +274,14 @@ export const PLANS = [
 // ladder (teal / azure / amethyst / cherry) on 2026-11-09. Pro keeps the one
 // saturated band and the lavender button, because it is the recommended plan.
 export type TierMesh = 'standard' | 'pro' | 'max' | 'ultra' | 'unlimited';
-export type TierPattern = 'dots' | 'rings' | 'grid';
+export type TierPattern = 'dots' | 'rings' | 'grid' | 'sun';
 
 const TIER_LOOK: Record<string, { mesh: TierMesh; pattern: TierPattern }> = {
   standard: { mesh: 'standard', pattern: 'dots' },
   pro: { mesh: 'pro', pattern: 'rings' },
   max: { mesh: 'max', pattern: 'rings' },
   ultra: { mesh: 'ultra', pattern: 'grid' },
-  unlimited: { mesh: 'unlimited', pattern: 'grid' },
+  unlimited: { mesh: 'unlimited', pattern: 'sun' },
 };
 
 // The website's per-tier motifs, copied from UnlockProPlans.tsx `motif` and
@@ -302,6 +302,17 @@ const TIER_MOTIF: Record<TierPattern, React.CSSProperties[]> = {
     { right: -64, top: -80, width: 210, height: 210, borderRadius: '50%', border: '1px solid var(--tier-line)' },
     { right: -40, top: -56, width: 150, height: 150, borderRadius: '50%', border: '1px solid var(--tier-line)' },
     { right: -16, top: -36, width: 92, height: 92, borderRadius: '50%', border: '1px solid var(--tier-line)' },
+  ],
+  // Unlimited (2026-12-04): a sun rising in the corner, its rays fanning
+  // over the band: all day. The same drawing as the website's "sun".
+  sun: [
+    {
+      inset: -24,
+      backgroundImage: 'repeating-conic-gradient(from 0deg at 90% 6%, var(--tier-line) 0deg 1.2deg, transparent 1.2deg 9deg)',
+      ...motifFade('225deg', '70%'),
+    },
+    { right: -20, top: -28, width: 84, height: 84, borderRadius: '50%', background: 'radial-gradient(closest-side, var(--tier-sun, rgba(255,255,255,0.9)), rgba(255,255,255,0))' },
+    { right: -48, top: -56, width: 140, height: 140, borderRadius: '50%', border: '1px dashed var(--tier-dot)' },
   ],
   grid: [
     {

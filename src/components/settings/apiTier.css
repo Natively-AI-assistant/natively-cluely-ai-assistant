@@ -192,6 +192,12 @@
 .api-tier-band[data-pattern='grid'] .api-tier-motif:nth-of-type(3) { animation: api-tier-glow 3.5s ease-in-out infinite alternate-reverse; }
 .api-tier-band[data-pattern='grid'] .api-tier-motif:nth-of-type(4) { animation: api-tier-sway 10s ease-in-out infinite alternate; }
 .api-tier-band[data-pattern='grid'] .api-tier-motif:nth-of-type(5) { animation: api-tier-sway 8s ease-in-out infinite alternate-reverse; }
+/* sun: the rays sway, the sun glows, the dashed ring turns */
+.api-tier-band[data-pattern='sun'] .api-tier-motif:nth-of-type(1) { animation: api-tier-sway-x 9s ease-in-out infinite alternate; }
+.api-tier-band[data-pattern='sun'] .api-tier-motif:nth-of-type(2) { animation: api-tier-sun 4s ease-in-out infinite alternate; }
+.api-tier-band[data-pattern='sun'] .api-tier-motif:nth-of-type(3) { animation: api-tier-turn 30s linear infinite; }
+@keyframes api-tier-sway-x { from { translate: -12px 0; } to { translate: 12px 0; } }
+@keyframes api-tier-sun { from { opacity: 0.45; scale: 0.92; } to { opacity: 1; scale: 1.08; } }
 @keyframes api-tier-creep-20 { to { background-position: 20px 20px; } }
 @keyframes api-tier-glow { from { opacity: 0; } to { opacity: 1; } }
 @keyframes api-tier-sway { from { rotate: -26deg; } to { rotate: 28deg; } }
@@ -255,11 +261,14 @@
     linear-gradient(150deg, #2B2242 0%, #251D3A 100%);
 }
 .api-tier-band[data-mesh='unlimited'] {
+  /* Its own colour, not one more step of Ultra's lavender (Evin, 2026-12-04):
+     periwinkle, lit from the top right where its sun rises. */
+  --tier-sun: rgba(196, 202, 255, 0.55);
   background:
-    radial-gradient(120% 150% at 16% 6%, #45356C 0%, rgba(69, 53, 108, 0) 62%),
-    radial-gradient(95% 125% at 84% 4%, #5A4392 0%, rgba(90, 67, 146, 0) 64%),
-    radial-gradient(115% 145% at 50% 106%, #3C2E6A 0%, rgba(60, 46, 106, 0) 66%),
-    linear-gradient(150deg, #33284F 0%, #2C2246 100%);
+    radial-gradient(60% 90% at 90% 0%, #5D63B8 0%, rgba(93, 99, 184, 0) 60%),
+    radial-gradient(120% 150% at 16% 6%, #32345F 0%, rgba(50, 52, 95, 0) 62%),
+    radial-gradient(115% 145% at 50% 106%, #2C2F63 0%, rgba(44, 47, 99, 0) 66%),
+    linear-gradient(150deg, #282A4C 0%, #222443 100%);
 }
 [data-theme='light'] .api-tier-band[data-mesh='standard'] {
   background:
@@ -284,11 +293,12 @@
 }
 
 [data-theme='light'] .api-tier-band[data-mesh='unlimited'] {
+  --tier-sun: rgba(255, 255, 255, 0.9);
   background:
-    radial-gradient(120% 150% at 16% 6%, #EDE4FE 0%, rgba(237, 228, 254, 0) 62%),
-    radial-gradient(95% 125% at 84% 4%, #A88BF2 0%, rgba(168, 139, 242, 0) 64%),
-    radial-gradient(115% 145% at 50% 106%, #AE92F2 0%, rgba(174, 146, 242, 0) 66%),
-    linear-gradient(150deg, #E2D5FB 0%, #CBB5F4 100%);
+    radial-gradient(60% 90% at 90% 0%, #FFFFFF 0%, rgba(255, 255, 255, 0) 60%),
+    radial-gradient(120% 150% at 16% 6%, #EEEDFF 0%, rgba(238, 237, 255, 0) 62%),
+    radial-gradient(115% 145% at 50% 106%, #8F99F1 0%, rgba(143, 153, 241, 0) 66%),
+    linear-gradient(150deg, #D9DBFC 0%, #ABB1F4 100%);
 }
 
 /* Pro: white name and white motif strokes on its saturated band, and the
