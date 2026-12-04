@@ -107,7 +107,7 @@ have a trial or an account, to that trial or account.
 |---|---|---|
 | Hardware identifier (the same device fingerprint used for trials and licences) and a random installation identifier | Recognise the same device across launches and reinstalls, and tell installations apart | 13 months |
 | Your trial or your Natively account, worked out by our server from the trial token or Natively key the app sends with the request (through the account: your billing email and plan) | Know which trial or customer an event belongs to | 13 months |
-| Usage events — the app was opened for the first time; the app was used on a given day; a getting-started step was shown or completed; a meeting started or ended (including one cut short because the app was closed), how many whole minutes it lasted and how many answers it produced; an answer could not be given, and the kind of reason, chosen from a fixed list (for example: no AI is set up, a key was refused, the request timed out) and never the provider's message; which features you used that day; a card or a locked feature was shown, and what you chose; a free trial was started, or could not be and why; a checkout page was opened, and from which screen; on Settings › Plans & Billing, which plan cards a mouse or pen rested on and for how many whole seconds, and how many times Monthly / Yearly was switched; your answer to the card *What's stopping you?*, one of eight fixed choices, or that you closed it; a licence key or API key was entered, and whether it was accepted | Understand how the product is used, where people give up, and what leads to a purchase | 13 months |
+| Usage events — the app was opened for the first time; the app was used on a given day; a getting-started step was shown or completed; a meeting started or ended (including one cut short because the app was closed), how many whole minutes it lasted and how many answers it produced; an answer could not be given, and the kind of reason, chosen from a fixed list (for example: no AI is set up, a key was refused, the request timed out) and never the provider's message; which features you used that day; a card or a locked feature was shown, and what you chose; a free trial was started, or could not be and why; a checkout page was opened, and from which screen; on Settings › Plans & Billing, which plan cards a mouse or pen rested on and for how many whole seconds, and how many times Monthly / Yearly was switched; your answer to the card *What's stopping you?*, one of eight fixed choices, or that you closed it or chose *Don't ask again*; a licence key or API key was entered, and whether it was accepted | Understand how the product is used, where people give up, and what leads to a purchase | 13 months |
 | The state of the installation at that moment, as yes/no values — whether it is on a trial, has a plan, has a Pro licence, or uses its own AI keys — with the application version and operating system | Compare those groups | 13 months |
 | Country — a two-letter country code that our server works out from the network address the request arrives from | See roughly where in the world the app is in use, and show it per country on our website (see below) | 13 months |
 | Connection check (Usage statistics on) — only when a request to our servers (a key you saved, the Pro check, transcription or another call) cannot reach them: the error code of each step (name lookup, secure handshake with and without your computer's own certificates, our server's answer), whether two public connectivity-check sites loaded, whether a proxy is set (never its address), how many minutes your computer's clock differs from the internet's, how many system certificates were read and added, and, if something re-signed the connection, which security product it is — from a fixed list such as Kaspersky, ESET, Zscaler, or "other" | Tell a blocked connection from a broken one, fix it for you where we can, and count how many people are affected | Same as the events above; at most one report every 30 minutes |
@@ -123,16 +123,19 @@ two-letter country code with the event. The address is not stored and is not sen
 this lookup. Nothing finer than the country is kept: no region, city or network.
 
 **Plans & Billing and the purchase question.** While Settings › Plans & Billing is open, the app
-notes which plan cards a mouse or pen rested on (from about half a second; touch is not counted) and
+notes which plan cards a mouse or pen rested on (from 0.6 seconds; touch is not counted) and
 reports, when you leave the page, the whole seconds per card, which card held it longest, and how
 many times you switched between Monthly and Yearly. Never where the pointer was, and nothing you
 typed. If you opened a checkout page while you had no paid plan and, at least 2 hours later, still
 have none, the launcher may show a card asking *What's stopping you?* It is never shown during a
 meeting, at most once every 14 days and 3 times in all, and **Don't ask again** stops it for good.
-It sends the answer you pick, one of eight fixed choices (for example "Too expensive" or "Still
-trying it"), or that you closed it, with the plan and screen of that checkout. There is no text box.
-To know when to ask, the app keeps the time, plan and screen of the last checkout it opened on your
-device. All of this happens only while Usage statistics is on.
+Each tap sends one event with the plan and screen of that checkout: the answer you pick, one of
+eight fixed choices (for example "Too expensive" or "Still trying it"); or that you chose **Not
+now** or closed the card; or that you chose **Don't ask again**. There is no text box. To know when to ask, the app
+keeps on your device the time, plan and screen of the last checkout it opened, and whether you
+already had a paid plan then. It records that only while Usage statistics is on. If you turn Usage
+statistics off later, the stored checkout stays on your device but is no longer used or sent, the
+card is not shown, and the plan-card seconds are not reported.
 
 **Connection check.** When a Natively key, the Pro check or any other request to our servers fails because they cannot be reached,
 the app runs a short check to find out why and tells you the result on your own screen. If the cause is

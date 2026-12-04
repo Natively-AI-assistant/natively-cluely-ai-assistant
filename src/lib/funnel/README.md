@@ -83,7 +83,7 @@ in the app and the same card on the site count together.
 | `cycle_switched` | the Monthly/Yearly switch was moved |
 | `checkout_click` | a checkout button was pressed, with plan and billing |
 | `refund_opened` | the refund answer in the pricing questions was opened |
-| `purchase_reason` | the same browser came back within 7 days of a `checkout_click` and answered "What stopped you from buying?" (same eight answers as the app), dismissed it or asked not to be asked again; once per 14 days per browser |
+| `purchase_reason` | the same browser came back within 7 days of a `checkout_click` and was asked "What stopped you from buying?" (same eight answers as the app); once per 14 days per browser. The prompt has the answers and a close button only: an answer is `outcome: answered`; a close is `outcome: dismissed` and still carries `answer: other`, because the catalogue requires an answer. Filter on `outcome` before counting answers, or closes count as "other". `never` is in the catalogue but the website never sends it |
 
 Each row carries `visit_id` (random, made per tab, kept in that tab), `browser_id` (random, kept 30
 days, only where the visitor's region needs no consent or the cookie banner was accepted; otherwise
