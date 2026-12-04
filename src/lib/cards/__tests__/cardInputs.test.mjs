@@ -89,10 +89,23 @@ test('planTier: the plan the usage reports wins over the stored licence plan', (
 });
 
 // 2026-12-04: the purchase survey card reads the last checkout main remembers.
-test('lastCheckout passes through; "no checkout yet" is null; a missing source leaves it out', () => {
+// It is passed on only with the licence and the credentials of the same read:
+// without them planTier stays at its default 'free' and the card could ask
+// someone who has paid.
+test('lastCheckout passes through with licence and creds; "no checkout yet" is null; a missing source leaves it out', () => {
   const lastCheckout = { at: 1764800000000, product: 'api_pro', surface: 'trial_card', paidAtCheckout: false };
-  assert.deepEqual(cardInputsFromSources({ lastCheckout }), { lastCheckout });
-  assert.deepEqual(cardInputsFromSources({ lastCheckout: null }), { lastCheckout: null });
-  assert.deepEqual(cardInputsFromSources({ lastCheckout: undefined }), {});
+  const creds = { hasNativelyKey: true };
+  const licence = { isPremium: false };
+  assert.deepEqual(cardInputsFromSources({ creds, licence, lastCheckout }).lastCheckout, lastCheckout);
+  assert.equal(cardInputsFromSources({ creds, licence, lastCheckout: null }).lastCheckout, null);
+  assert.ok(!('lastCheckout' in cardInputsFromSources({ creds, licence, lastCheckout: undefined })));
   assert.deepEqual(cardInputsFromSources({}), {});
+});
+
+test('lastCheckout waits for the plan: no licence or no creds in the same read → no lastCheckout key', () => {
+  const lastCheckout = { at: 1764800000000, product: 'api_pro', surface: 'trial_card', paidAtCheckout: false };
+  assert.ok(!('lastCheckout' in cardInputsFromSources({ creds: { hasNativelyKey: true }, lastCheckout })), 'creds but no licence');
+  assert.ok(!('lastCheckout' in cardInputsFromSources({ licence: { isPremium: true, plan: 'pro' }, lastCheckout })), 'licence but no creds');
+  assert.ok(!('lastCheckout' in cardInputsFromSources({ lastCheckout })), 'neither');
+  assert.ok(!('lastCheckout' in cardInputsFromSources({ creds: { hasNativelyKey: true }, lastCheckout: null })), 'null waits too');
 });

@@ -82,6 +82,9 @@ export function cardInputsFromSources({ creds, licence, profile, trialLocal, ext
     patch.nativelyQuotaResetsAt = quotaCycleEnd(usage) ?? null;
   }
   // null is an answer (no checkout yet); undefined is a source that did not answer.
-  if (lastCheckout !== undefined) patch.lastCheckout = lastCheckout;
+  // The purchase question needs to know the plan: pass the last checkout on only
+  // when the licence and the credentials answered in the same read, or planTier
+  // stays at its default 'free' and the card could ask someone who has paid.
+  if (lastCheckout !== undefined && licence && creds) patch.lastCheckout = lastCheckout;
   return patch;
 }
