@@ -197,7 +197,7 @@ describe('funnel telemetry through the real IPC handlers', { skip: HAVE_BUILD ? 
 
     const visitProps = {
       from: 'link', seconds: 42, saw_api_plans: true, saw_packs: true, saw_pro: false, saw_bottom: false,
-      plan_cards: 3, saw_max_ultra: true, rail_scrolled: true, cycle: 'yearly', cycle_switched: true,
+      plan_cards: 3, saw_max_ultra: true, saw_unlimited: false, rail_scrolled: true, cycle: 'yearly', cycle_switched: true,
       checkouts: 1, refund_opened: false,
     };
     const visit = await during(() => call('funnel:track', 'plans_visit', visitProps));

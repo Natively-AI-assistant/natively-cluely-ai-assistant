@@ -27,8 +27,8 @@ export const PLANS_SECTIONS = Object.freeze(['api_plans', 'packs', 'pro', 'botto
 /** A visit longer than this is reported as this many seconds. */
 export const PLANS_VISIT_SECONDS_MAX = 1800
 
-/** The four API plan cards in the rail. */
-export const PLAN_CARDS = Object.freeze(['standard', 'pro', 'max', 'ultra'])
+/** The five API plan cards in the rail (Unlimited added 2026-12-04). */
+export const PLAN_CARDS = Object.freeze(['standard', 'pro', 'max', 'ultra', 'unlimited'])
 
 /** A Dodo checkout link: the same test the main process tags checkouts by. */
 export function isCheckoutUrl(url) {
@@ -135,6 +135,7 @@ export function createPlansVisitTracker(deps = {}) {
         saw_bottom: v.sections.has('bottom'),
         plan_cards: v.cards.size,
         saw_max_ultra: v.cards.has('max') || v.cards.has('ultra'),
+        saw_unlimited: v.cards.has('unlimited'),
         rail_scrolled: v.railScrolled,
         cycle_switched: v.cycleSwitched,
         checkouts: v.checkouts,

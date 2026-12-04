@@ -446,8 +446,9 @@ export const FUNNEL_CATALOG = Object.freeze({
     saw_packs: BOOL,         // the Pro packs
     saw_pro: BOOL,           // the Natively Pro licence cards
     saw_bottom: BOOL,        // the end of the page (partner programs, refunds)
-    plan_cards: INT,         // how many of the four plan cards were on screen
+    plan_cards: INT,         // how many of the five plan cards were on screen
     saw_max_ultra: BOOL,     // Max or Ultra was on screen
+    saw_unlimited: BOOL,     // Unlimited was on screen (added 2026-12-04)
     rail_scrolled: BOOL,     // moved the plan rail themselves
     cycle: ['monthly', 'yearly'], // the Monthly / Yearly switch when they left
     cycle_switched: BOOL,

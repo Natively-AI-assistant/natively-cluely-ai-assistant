@@ -23,7 +23,7 @@ test('a visit with nothing done reports the bare minimum, and passes the catalog
   const props = tracker.end();
   assert.deepEqual(props, {
     from: 'sidebar', seconds: 3, saw_api_plans: false, saw_packs: false, saw_pro: false, saw_bottom: false,
-    plan_cards: 0, saw_max_ultra: false, rail_scrolled: false, cycle_switched: false, checkouts: 0, refund_opened: false,
+    plan_cards: 0, saw_max_ultra: false, saw_unlimited: false, rail_scrolled: false, cycle_switched: false, checkouts: 0, refund_opened: false,
   });
   assert.deepEqual(sent, [props]);
   assert.equal(checkFunnelProps('plans_visit', props).ok, true);
@@ -35,7 +35,7 @@ test('what was seen and touched is all counted, once, and passes the catalogue',
   tracker.cycle('monthly');
   tracker.seen('api_plans'); tracker.seen('api_plans'); tracker.seen('packs'); tracker.seen('pro'); tracker.seen('bottom');
   tracker.seen('nonsense');
-  tracker.card('standard'); tracker.card('pro'); tracker.card('pro'); tracker.card('ultra'); tracker.card('mega');
+  tracker.card('standard'); tracker.card('pro'); tracker.card('pro'); tracker.card('ultra'); tracker.card('unlimited'); tracker.card('mega');
   tracker.railScrolled();
   tracker.cycleSwitched('yearly');
   tracker.opened(CHECKOUT); tracker.opened(CHECKOUT); tracker.opened(TERMS);
@@ -44,7 +44,7 @@ test('what was seen and touched is all counted, once, and passes the catalogue',
   const props = tracker.end();
   assert.deepEqual(props, {
     from: 'link', seconds: 61, saw_api_plans: true, saw_packs: true, saw_pro: true, saw_bottom: true,
-    plan_cards: 3, saw_max_ultra: true, rail_scrolled: true, cycle_switched: true, checkouts: 2, refund_opened: true,
+    plan_cards: 4, saw_max_ultra: true, saw_unlimited: true, rail_scrolled: true, cycle_switched: true, checkouts: 2, refund_opened: true,
     cycle: 'yearly',
   });
   assert.equal(checkFunnelProps('plans_visit', props).ok, true);

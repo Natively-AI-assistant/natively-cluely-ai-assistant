@@ -1,7 +1,7 @@
 export const PLANS_SECTIONS: readonly ['api_plans', 'packs', 'pro', 'bottom'];
 export type PlansSection = (typeof PLANS_SECTIONS)[number];
 export const PLANS_VISIT_SECONDS_MAX: number;
-export const PLAN_CARDS: readonly ['standard', 'pro', 'max', 'ultra'];
+export const PLAN_CARDS: readonly ['standard', 'pro', 'max', 'ultra', 'unlimited'];
 export function isCheckoutUrl(url: string): boolean;
 
 export type PlansVisitProps = {
@@ -13,6 +13,7 @@ export type PlansVisitProps = {
   saw_bottom: boolean;
   plan_cards: number;
   saw_max_ultra: boolean;
+  saw_unlimited: boolean;
   rail_scrolled: boolean;
   cycle_switched: boolean;
   checkouts: number;
