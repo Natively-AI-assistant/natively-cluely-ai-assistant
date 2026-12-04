@@ -9,6 +9,8 @@
 <br/>
 **The most advanced stealth of any tool we compare, Visual Answers that draw the system design for you, and, new in 3.3, answers that know your GitHub projects and a better Auto Answer model.**
 <br/>
+**Also a bot-free AI note taker, like Granola, Otter or Fireflies: notes, action items and follow-up emails for Zoom, Google Meet and Teams, with no bot in the call.**
+<br/>
 
 ## Sponsored by Sidrune AI
 
@@ -100,6 +102,23 @@ brew install --cask Natively-AI-assistant/tap/natively
 Natively started as a pixel-perfect recreation of Cluely's interface — then kept going. If you've used Cluely, you already know how to use Natively. Same overlay, same workflow, same shortcuts. Except it's free for personal, educational, research, and non-commercial use, source-available, keeps your meetings on your device, works out of the box with a Natively plan or with any LLM you bring, and has never breached a single user's data.
 
 > Looking for a **free personal-use Cluely alternative**? A **source-available Cluely clone**? You found it.
+
+---
+
+## Also an AI Note Taker, With No Bot in the Call
+
+Natively is a full AI meeting note taker too, in the same app. It records the call from your own computer (your microphone and the meeting's sound), so no bot joins Zoom, Google Meet or Teams and nobody sees an extra participant. While you talk it writes a live transcript; when the call ends it writes the notes.
+
+- **Notes the moment the call ends:** a summary, decisions and action items, split into yours and theirs. Type your own notes in the notepad during the call and they are worked into the result.
+- **Note templates:** general notes are free; 29 templates (sales calls, 1:1s, standups, lectures, interviews and more) come with Pro.
+- **Follow-up email:** a draft in your own tone, to copy or to send from your own Gmail once it is connected.
+- **Meetings named from your calendar:** Google Calendar, Outlook, Apple Calendar on Mac, or any calendar link.
+- **Speaker labels:** you and the other side are always kept apart, and names are read from the Zoom and Teams desktop apps and from Google Meet.
+- **Every meeting kept and searchable on your computer:** ask questions across past meetings, export to Markdown, PDF, HTML, text or JSON, or share the notes as a link.
+- **Send notes where you work:** Gmail, Slack, Notion, HubSpot, Salesforce, Attio, Pipedrive, Affinity, Zapier and webhooks (Pro).
+- **Runs your way:** fully on your computer with Ollama and on-device speech, on your own API key with no subscription, or on the hosted Natively API. macOS and Windows.
+
+Comparing note takers? See [AI note taker](https://heynatively.com/ai-note-taker), [Granola alternative](https://heynatively.com/granola-alternative), [Natively vs Otter](https://heynatively.com/natively-vs-otter) and [Natively vs Fireflies](https://heynatively.com/natively-vs-fireflies).
 
 ---
 
@@ -534,7 +553,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 | **Custom Persona Modes (Sales, Tech, etc.)**        |      ❌       |      ✅      |
 | **Custom Context & Notes**                          |      ❌       |      ✅      |
 | **Reference Files (PDF/DOCX/TXT upload)**           |      ❌       |      ✅      |
-| **Speaker Diarization**                             |      ❌       |      ✅      |
+| **Speaker Labels**                                  |      ✅       |      ✅      |
 | **Priority Feature Access & Support**               |      ❌       |      ✅      |
 
 <p align="center">
