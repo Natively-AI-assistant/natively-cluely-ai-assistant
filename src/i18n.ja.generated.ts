@@ -1056,7 +1056,7 @@ export const JA_GENERATED: Record<string, string> = {
     "from {version}": "{version} から",
     "{done} of {total} MB": "{done} / {total} MB",
     "{n}s left": "残り {n} 秒",
-    "Runs Auto Answer, quick decisions and Fast Response Mode.": "Auto Answer、すばやい判断、高速応答モードに使われます。",
+    "Auto Answer's checks, quick decisions and Fast Response Mode.": "Auto Answer の判定、すばやい判断、高速応答モードに使われます。",
     "Answers with the Background Model, not the Active Model.": "現在のモデルではなく、Background Model で回答します。",
     "Pick a Background Model to turn this on.": "オンにするには Background Model を選んでください。",
     "Add a cloud model below, then pick it as the Background Model.": "下でクラウドモデルを追加し、Background Model として選んでください。",

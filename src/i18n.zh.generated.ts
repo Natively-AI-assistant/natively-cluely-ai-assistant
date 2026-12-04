@@ -1055,7 +1055,7 @@ export const ZH_GENERATED: Record<string, string> = {
     "from {version}": "从 {version}",
     "{done} of {total} MB": "{done} / {total} MB",
     "{n}s left": "剩余 {n} 秒",
-    "Runs Auto Answer, quick decisions and Fast Response Mode.": "用于 Auto Answer、快速判断和快速响应模式。",
+    "Auto Answer's checks, quick decisions and Fast Response Mode.": "用于 Auto Answer 的问题检查、快速判断和快速响应模式。",
     "Answers with the Background Model, not the Active Model.": "使用 Background Model 回答，而不是 Active Model。",
     "Pick a Background Model to turn this on.": "选择一个 Background Model 即可开启。",
     "Add a cloud model below, then pick it as the Background Model.": "在下方添加一个云端模型，然后将其选为 Background Model。",

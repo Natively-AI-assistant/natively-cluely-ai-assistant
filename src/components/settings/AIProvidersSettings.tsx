@@ -5443,7 +5443,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
             <div className="aip-card p-5 flex items-center justify-between gap-4">
                     <div className="min-w-0">
                         <label className="block mb-0 aip-row-title">{t('Background Model')}</label>
-                        <p className="text-xs aip-muted mt-0.5">{t('Runs Auto Answer, quick decisions and Fast Response Mode.')}</p>
+                        <p className="text-xs aip-muted mt-0.5">{t("Auto Answer's checks, quick decisions and Fast Response Mode.")}</p>
                         {/* Advisory only: a big pick silently re-creates the latency
                             problem the measured judge ladder exists to avoid, but a
                             hard filter would need a hand-maintained list that goes

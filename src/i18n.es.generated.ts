@@ -1056,7 +1056,7 @@ export const ES_GENERATED: Record<string, string> = {
     "from {version}": "desde {version}",
     "{done} of {total} MB": "{done} de {total} MB",
     "{n}s left": "quedan {n} s",
-    "Runs Auto Answer, quick decisions and Fast Response Mode.": "Auto Answer, decisiones rápidas y Modo de respuesta rápida.",
+    "Auto Answer's checks, quick decisions and Fast Response Mode.": "Comprobaciones de Auto Answer, decisiones rápidas y Modo de respuesta rápida.",
     "Answers with the Background Model, not the Active Model.": "Responde con el Background Model, no con el Active Model.",
     "Pick a Background Model to turn this on.": "Elige un Background Model para activarlo.",
     "Add a cloud model below, then pick it as the Background Model.": "Añade un modelo en la nube abajo y elígelo como Background Model.",

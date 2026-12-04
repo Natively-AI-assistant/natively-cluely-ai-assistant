@@ -487,7 +487,7 @@ const HelpPane: React.FC<{
                     </p>
                     <HelpDefinitions
                         items={[
-                            { term: 'Background Model', detail: 'Runs Auto Answer, quick background decisions and Fast Response Mode. Auto is recommended.' },
+                            { term: 'Background Model', detail: 'Checks whether Auto Answer should answer, makes quick background decisions and runs Fast Response Mode. The Active Model still writes Auto Answer\'s answers. Auto is recommended.' },
                             { term: 'Fast Response Mode', detail: "Text answers from the Background Model instead of the Active Model. On Auto, whichever connected model this computer has measured fastest. AI Providers says when it can't apply." },
                             { term: 'Direct Assist', detail: 'Sends what you type, say or capture straight to the model, unprocessed. In beta.' },
                             { term: 'Custom Providers', detail: <>A cURL command, with <code className="font-mono text-text-primary">{'{{TEXT}}'}</code> where the question goes.</> },
@@ -743,7 +743,7 @@ const HelpPane: React.FC<{
             icon: <AutoAnswerIcon size={20} />,
             title: t('Auto Answer'),
             description: t('Answers as soon as the interviewer finishes a question.'),
-            keywords: 'automatic hands free beta background model',
+            keywords: 'automatic hands free beta background model active model on-device decision model fine-tuned local api usage',
             body: (
                 <>
                     {autoAnswerClip && <HelpClip clip={autoAnswerClip} label={autoAnswerClip.label} />}
@@ -751,9 +751,15 @@ const HelpPane: React.FC<{
                         Turn it on in <HelpPath parts={['General']} />, where it is marked Beta. Each question is answered when it ends,
                         with nothing to press, and questions meant for someone else in the call are skipped.
                     </p>
+                    <HelpDefinitions
+                        items={[
+                            { term: 'Deciding', detail: <>Our on-device Auto Answer model decides on this computer whether a question needs an answer, with no API call. It comes with Natively Pro and Natively API keys; download it in <HelpPath parts={['Intelligence']} />.</> },
+                            { term: 'Checking', detail: <>Moments it isn't sure of, or every moment without it, go to the Background Model in <HelpPath parts={['AI Providers']} />.</> },
+                            { term: 'Answering', detail: 'The Active Model writes the answer, just as it does when you press What to answer? With Fast Response Mode on, the Background Model writes text answers.' },
+                        ]}
+                    />
                     <p>
-                        Auto Answer runs on the Background Model, in <HelpPath parts={['AI Providers']} />. What to answer? still works
-                        for anything it didn't answer.
+                        What to answer? still works for anything it didn't answer.
                     </p>
                 </>
             ),

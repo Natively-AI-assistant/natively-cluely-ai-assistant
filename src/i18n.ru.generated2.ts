@@ -369,7 +369,7 @@ export const RU_GENERATED2: Record<string, string> = {
     "from {version}": "с {version}",
     "{done} of {total} MB": "{done} из {total} МБ",
     "{n}s left": "осталось {n} с",
-    "Runs Auto Answer, quick decisions and Fast Response Mode.": "Auto Answer, быстрые решения и режим быстрого ответа.",
+    "Auto Answer's checks, quick decisions and Fast Response Mode.": "Проверки Auto Answer, быстрые решения и режим быстрого ответа.",
     "Answers with the Background Model, not the Active Model.": "Отвечает с помощью Background Model, а не активной модели.",
     "Pick a Background Model to turn this on.": "Чтобы включить, выберите Background Model.",
     "Add a cloud model below, then pick it as the Background Model.": "Добавьте облачную модель ниже, затем выберите её как Background Model.",
