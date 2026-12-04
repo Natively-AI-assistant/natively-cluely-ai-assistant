@@ -1,12 +1,14 @@
 # Terms &amp; Conditions
 
-_Last updated: April 25th 2026_
+_Last updated: October 15th 2026_
 
 These Terms &amp; Conditions ("**Terms**") govern your use of **Natively** — including the Natively desktop application, the **Natively Pro** licensed features, and the **Natively API** managed service (together, the "**Service**").
 
 By installing the app, clicking "Continue" on the startup screen, activating a Pro license, saving a Natively API key, or otherwise using the Service, you **agree to these Terms** and to the [Refund Policy](https://natively.software/refundpolicy) and [Privacy Policy](https://natively.software/privacy), each of which is incorporated by reference. If you don't agree to all of them, please don't use the Service.
 
 The Service is built and operated by a single developer ("**Natively**", "**we**", "**us**"). We've tried to write these Terms in plain English. If anything is unclear, email **legal@heynatively.com**. We aim to reply within **24–72 hours on weekdays**. We may not respond on weekends or Indian public holidays.
+
+**Write only to our official domain.** All Natively mailboxes live on **`@heynatively.com`**. Older or unofficial addresses on other domains — for example `natively.contact@gmail.com` — are no longer monitored. Emails sent to any address whose domain does not end in **`@heynatively.com`** will not be received, read, or actioned, and **any request in them (including a refund, cancellation, or legal request) will not be entertained**.
 
 > **Please read sections 11 (AI outputs), 12 (honest feedback vs. defamation), 14 (disclaimers), 16 (limitation of liability), and 20 (governing law &amp; dispute resolution) carefully — they limit our liability, restrict the kind of statements you can make about us, and require disputes to be resolved in a specific way.**
 
@@ -207,7 +209,12 @@ In short:
 - **Natively Pro** is generally non-refundable, with a 1-hour pre-activation grace window for honest mistakes (case-by-case).
 - **Natively API** is refundable within 24 hours of the **first purchase only** (renewals are not refundable), and one refund per customer.
 - **All voucher / promo-code / limited-time-offer purchases are final sale** for both products.
+- **Renewals you don't cancel in time are not refunded.** You are not entitled to a refund for a subscription you forgot to cancel. We email a reminder before each renewal, but cancelling in time is your responsibility and the reminder is a courtesy.
 - **App-store purchases** are governed by the store's refund flow, not ours.
+
+**Cancel in the portal, or write to us in time.** Subscriptions are self-service: cancel any time from the [Dodo Payments customer portal](https://customer.dodopayments.com/), which takes about a minute and stops future renewals immediately. Natively is a side project run by one developer and email is answered in whatever time is left over, so the portal is the faster route. If you do email an `@heynatively.com` mailbox before the renewal date and the renewal still goes through, that renewal is cancelled and refunded in full, under section 3.6 of the Refund Policy.
+
+**Official channels only.** Refund and billing requests are valid only when sent to an `@heynatively.com` mailbox listed in these Terms or the Refund Policy. Emails sent to old or unofficial addresses on other domains — for example `natively.contact@gmail.com`, or any address not ending in `@heynatively.com` — are not monitored, will not be read, and **will not be entertained**. Reaching out to an old address does not satisfy any notice, cancellation, or refund deadline in these Terms or the Refund Policy; a request is made only when it reaches an `@heynatively.com` mailbox.
 
 Please read the full Refund Policy before purchasing.
 
@@ -454,7 +461,7 @@ You agree to defend, indemnify, and hold harmless Natively (and its officers, em
 
 ### 18.1 By you
 
-You can stop using the Service at any time. For paid subscriptions, cancel through your account or by emailing us — your plan will stop renewing at the end of the current period.
+You can stop using the Service at any time. For paid subscriptions, cancel in the [Dodo Payments customer portal](https://customer.dodopayments.com/) — the same place your receipts come from. Your plan will stop renewing at the end of the current period. **The portal is the faster way to cancel:** Natively is a side project run by one developer, and email is answered in whatever time is left over. If you email an `@heynatively.com` mailbox before the renewal date and the renewal still goes through, that renewal is cancelled and refunded in full (Refund Policy, section 3.6).
 
 ### 18.2 By us
 
@@ -568,6 +575,8 @@ We may update the Service and these Terms over time as the product evolves. Mate
 For anything to do with these Terms, refunds, billing, abuse reports, defamation concerns, security disclosures, legal notices, or general questions:
 
 **Email:** legal@heynatively.com
+
+**Please write only to our official domain.** All Natively mailboxes live on `@heynatively.com`. Old or unofficial addresses on other domains — for example `natively.contact@gmail.com` — are no longer monitored. Emails sent to them, or to any address whose domain does not end in `@heynatively.com`, will not be received, read, or actioned, and the requests in them (including refund, billing, or legal notice requests) will not be entertained.
 
 We aim to reply within **24–72 hours on weekdays**. We may not respond on weekends or Indian public holidays — if you write in over a weekend, please expect a reply early the following week.
 

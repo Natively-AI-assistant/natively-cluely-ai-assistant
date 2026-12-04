@@ -1,10 +1,12 @@
 # Refund Policy
 
-_Last updated: 4 September 2026_
+_Last updated: 15 October 2026_
 
 This is the full refund policy for **Natively Pro** and the **Natively API** service. We've tried to write it like a person, not a lawyer — please give it a read before purchasing.
 
 If you have a question that isn't answered here, email us at **refund@heynatively.com**. We aim to reply within **24–72 hours on weekdays**. We may not respond on weekends or Indian public holidays — if you write in over a weekend, please expect a reply early the following week.
+
+**Please write only to our official domain.** All Natively mailboxes live on **`@heynatively.com`**. Older or unofficial addresses on other domains — for example `natively.contact@gmail.com` — are no longer monitored. Emails sent to any address whose domain does not end in **`@heynatively.com`** will not be received, read, or actioned, and **any request in them (including a refund request) will not be entertained**.
 
 ---
 
@@ -64,7 +66,7 @@ If you bought a Natively API plan **at full price** (no voucher, no promo code),
 
 To be clear about the scope:
 
-- This window applies to your **first purchase** of a given plan only. **Renewals are not refundable.** If your plan auto-renews and you'd prefer it didn't, please cancel from your account before the next renewal date. We'll email you a reminder before each renewal — see section 3.6.
+- This window applies to your **first purchase** of a given plan only. **Renewals are not refundable.** If your plan auto-renews and you'd prefer it didn't, please cancel in the customer portal before the next renewal date. We'll email you a reminder before each renewal — see section 3.6.
 - Each customer is generally eligible for **one refund** under this window. We may decline subsequent refund requests where a customer has previously been refunded.
 - After 24 hours, refunds aren't guaranteed, but we're always happy to hear what's going on and see what we can do.
 
@@ -74,9 +76,11 @@ Anything bought with a coupon, voucher, referral credit, or limited-time offer i
 
 ### 2.3 Cancelling a subscription
 
-You can cancel any time from your account dashboard or by emailing us. Your plan will simply stop renewing at the end of the current period, and you'll keep access until then.
+You can cancel at any time, yourself, from the [Dodo Payments customer portal](https://customer.dodopayments.com/) — the same place your receipts come from. It takes about a minute and you don't have to wait for a reply from us. Your plan then stops renewing at the end of the current period, and you keep access until then.
 
-We don't refund the unused portion of a cycle that's already started, and a renewal you didn't cancel in time isn't refundable (see section 3.6). A courtesy credit, partial refund, or goodwill adjustment on an earlier invoice does not constitute a subscription cancellation; cancellations must be completed directly via the self-service portal or written notice. If you think a charge was a mistake on our side — a duplicate, or a renewal after you'd already cancelled — please reach out.
+**The portal is the fastest way to cancel.** Natively is a side project run by one developer, and email is answered in whatever time is left over, so the portal is the only route that doesn't wait on us. If you do email us before the renewal date and the renewal still goes through, that renewal is cancelled and refunded in full — see section 3.6. Writing to us is never worse than doing nothing; the portal is just quicker.
+
+We don't refund the unused portion of a cycle that's already started, and a renewal you didn't cancel in time isn't refundable (see section 3.6). A courtesy credit, partial refund, or goodwill adjustment on an earlier invoice does not constitute a subscription cancellation; unless you wrote to us before the renewal date (section 3.6), **cancellations must be completed in the self-service portal** (section 2.3). If you think a charge was a mistake on our side — a duplicate, or a renewal after you'd already cancelled — please reach out.
 
 ### 2.4 Mid-cycle plan changes
 
@@ -143,7 +147,7 @@ Yearly Pro and Natively API plans renew automatically until you cancel them. (Li
 
 **We'll email you a reminder before every renewal**, typically up to a week ahead, at the address on your order, so you have time to cancel if you no longer want the plan. The exact timing can vary.
 
-If you don't cancel before the renewal date, the renewal charge is **final and will not be refunded, regardless of the situation**. That includes when:
+If you don't cancel before the renewal date, the renewal charge is **final and will not be refunded, regardless of the situation**. You are **not entitled to a refund** for a subscription you forgot to cancel. That includes when:
 
 - You forgot to cancel;
 - You didn't use Natively during the new period, or had stopped using it before the renewal;
@@ -151,7 +155,11 @@ If you don't cancel before the renewal date, the renewal charge is **final and w
 - You meant to cancel but didn't get to it before the renewal date;
 - You received a prior partial, courtesy, or goodwill refund on an earlier invoice and assumed it cancelled future recurring cycles without completing cancellation.
 
-The reminder is a courtesy — cancelling in time is your responsibility, and this rule applies whether or not the reminder reached you. The quickest way to cancel is the [customer portal](https://customer.dodopayments.com/), since it doesn't wait on a reply from us. If you'd rather cancel by email, please write in at least **3 business days before the renewal date**, since our replies can take 24–72 hours on weekdays.
+The reminder is a courtesy — cancelling in time is your responsibility, and this rule applies whether or not the reminder reached you. **Cancelling is self-service:** use the [customer portal](https://customer.dodopayments.com/). It takes about a minute, needs no reply from us, and stops future renewals immediately.
+
+**The one exception: a cancellation you sent us in time.** If you write to **refund@heynatively.com** (or any other `@heynatively.com` mailbox) **before the renewal date**, and the renewal goes through anyway because we hadn't got to your email, **that renewal is cancelled and refunded in full** — no $2.50 fee, no usage deduction, and no need to argue about it. Reply with the order ID and we'll refund the renewal charge through the original payment method. The 24–72 hour reply time doesn't affect this: what counts is the date you sent the email, not the date we answer it.
+
+This exists so that nobody ends up charged after asking us to stop. It is the one place the "no refund after renewal" rule above doesn't apply. Requests sent to old or unofficial addresses are covered by the domain rule at the top of this policy: those mailboxes are not monitored, so nothing sent there counts as a cancellation.
 
 This doesn't change the cases where the charge itself was our mistake: a duplicate charge (section 3.2) or a billing error on our side (section 3.5) will still be put right.
 
@@ -165,13 +173,13 @@ A **$2.50 refund processing fee** is deducted when a refund is requested. This f
 
 A few more details:
 
-- **Complete cancellation refunds end access immediately; partial or goodwill refunds do not cancel subscriptions.** When an order is refunded in full pursuant to an explicit cancellation request, the Natively API key and any Pro license on that order are deactivated and the subscription is cancelled, even though the fee and any usage cost were deducted. However, partial, courtesy, or discretionary refunds (such as goodwill billing adjustments under section 3.5) on an individual invoice do not automatically terminate recurring subscription mandates; active subscriptions continue to renew per schedule until explicitly cancelled by the customer via the [customer portal](https://customer.dodopayments.com/) or by written notice per section 3.6. (Refunds for our own mistakes, below, are the exception: you keep access.)
+- **Complete cancellation refunds end access immediately; partial or goodwill refunds do not cancel subscriptions.** When an order is refunded in full pursuant to an explicit cancellation request, the Natively API key and any Pro license on that order are deactivated and the subscription is cancelled, even though the fee and any usage cost were deducted. However, partial, courtesy, or discretionary refunds (such as goodwill billing adjustments under section 3.5) on an individual invoice do not automatically terminate recurring subscription mandates; active subscriptions continue to renew per schedule until explicitly cancelled by the customer in the [customer portal](https://customer.dodopayments.com/) (section 2.3). (Refunds for our own mistakes, below, are the exception: you keep access.)
 - Ask us and we'll send you a breakdown of any usage deduction.
 - Yearly and Lifetime Pro licenses run on your own AI keys, so there's no Natively usage to deduct — only the $2.50 fee applies.
 - If the deductions equal or exceed what you paid, no refund is due. You'll never owe us anything extra.
 - The fee is in US dollars. If you paid in another currency, we deduct the equivalent in that currency.
 - This section only sets **how much** a refund is. Whether you qualify for one is still decided by the sections above — for example, voucher purchases stay final sale.
-- **No fee or deduction when the mistake is ours.** A refund for a duplicate charge (section 3.2), a billing or quota-counter error on our side (section 2.5), or a confirmed outage or bug on our side (section 3.5) is paid in full, and you keep access.
+- **No fee or deduction when the mistake is ours.** A refund for a duplicate charge (section 3.2), a billing or quota-counter error on our side (section 2.5), or a confirmed outage or bug on our side (section 3.5) is paid in full, and you keep access. A renewal charged after you wrote to us before the renewal date (section 3.6) is also refunded in full, and the subscription is cancelled.
 
 ---
 
@@ -207,6 +215,8 @@ Email **refund@heynatively.com** with:
 3. A short note about **what happened** — a sentence or two is plenty.
 
 We aim to reply within **24–72 hours on weekdays**. Weekends and Indian public holidays may not be covered — please expect a reply early the following week if you write in over a weekend.
+
+**Send refund requests only to `refund@heynatively.com`.** That address, and the other official mailboxes on the `@heynatively.com` domain, are the only channels we receive. Emails sent to old or unofficial addresses on other domains — for example `natively.contact@gmail.com`, or any address not ending in `@heynatively.com` — are not monitored, will not be read, and **will not be entertained**. Writing to an old address does not pause, extend, or satisfy any deadline in this policy: a request is made only when it reaches an `@heynatively.com` mailbox.
 
 ---
 
