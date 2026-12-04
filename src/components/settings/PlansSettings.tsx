@@ -238,7 +238,7 @@ export const PlansSettings: React.FC<PlansSettingsProps> = ({
             <header>
                 <h2 className="settings-heading text-text-primary mb-1">{t('Plans & Billing')}</h2>
                 <p className="text-xs text-text-secondary">
-                    {t('Natively API covers AI, knowledge, voice, and research. Pro, Max, and Ultra include the Pro app license at no extra cost. You can also buy Pro on its own if you prefer to use your own AI keys.')}
+                    {t('Natively API covers AI, knowledge, voice, and research. Pro, Max, Ultra and Unlimited include the Pro app license at no extra cost. You can also buy Pro on its own if you prefer to use your own AI keys.')}
                 </p>
             </header>
 
