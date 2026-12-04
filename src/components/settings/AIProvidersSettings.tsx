@@ -1596,6 +1596,8 @@ export const CLOUD_PROVIDERS = [
     // model from its catalogue. NOT opt-in. Key format and Console URL from the
     // inference docs (read 2026-11-19).
     { id: 'opencode' as const, name: 'OpenCode', placeholder: 'oc_sk_...', url: 'https://opencode.ai/console' },
+    // OpenAI-compatible gateway with curated multi-model catalogue (NOT opt-in).
+    { id: 'opendesign' as const, name: 'OpenDesign Go', placeholder: 'sk-...', url: 'https://go.open-design.ai/' },
 ];
 export type CloudProviderId = (typeof CLOUD_PROVIDERS)[number]['id'];
 
@@ -3386,6 +3388,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
     const [openrouterApiKey, setOpenrouterApiKey] = useState('');
     const [fluxionApiKey, setFluxionApiKey] = useState('');
     const [agentrouterApiKey, setAgentrouterApiKey] = useState('');
+    const [opendesignApiKey, setOpendesignApiKey] = useState('');
     // OpenCode — one key, four wire protocols. `opencodeModels` holds the
     // prefixed catalogue ids the saved key can reach; the per-model protocol
     // metadata is persisted main-side where the adapters read it.
@@ -3453,6 +3456,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
         openrouter: [openrouterApiKey, setOpenrouterApiKey],
         fluxion: [fluxionApiKey, setFluxionApiKey],
         agentrouter: [agentrouterApiKey, setAgentrouterApiKey],
+        opendesign: [opendesignApiKey, setOpendesignApiKey],
         opencode: [opencodeApiKey, setOpencodeApiKey],
     };
 
@@ -3841,6 +3845,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                         openrouter: (creds as any).hasOpenrouterKey || false,
                         fluxion: (creds as any).hasFluxionKey || false,
                         agentrouter: (creds as any).hasAgentRouterKey || false,
+                        opendesign: (creds as any).hasOpendesignKey || false,
                         litellm: creds.hasLitellmBaseURL || false,
                         // Base URL, not key: a stock 9Router runs keyless.
                         ninerouter: (creds as any).hasNinerouterBaseURL || false,
@@ -3872,6 +3877,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                     if ((creds as any).fluxionPreferredModel) pm.fluxion = (creds as any).fluxionPreferredModel;
                     // Already prefixed on disk (`agentrouter/<model>`), same rule.
                     if ((creds as any).agentrouterPreferredModel) pm.agentrouter = (creds as any).agentrouterPreferredModel;
+                    if ((creds as any).opendesignPreferredModel) pm.opendesign = (creds as any).opendesignPreferredModel;
                     // Only adopt the stored protocol when a key actually exists.
                     // loadCredentials re-runs on EVERY credentials-changed broadcast —
                     // saving a Gemini key on another card fires one — and an
@@ -4950,6 +4956,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                 if (detected) setFluxionProtocol(detected);
             }
             if (provider === 'agentrouter') result = await window.electronAPI.setAgentRouterApiKey(key);
+            if (provider === 'opendesign') result = await window.electronAPI.setOpendesignApiKey(key);
             if (provider === 'opencode') {
                 result = await window.electronAPI.setOpencodeApiKey(key);
                 // The save also fetches the catalogue; adopt it here rather than
@@ -5165,6 +5172,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
             if (provider === 'openrouter') result = await window.electronAPI.setOpenrouterApiKey('');
             if (provider === 'fluxion') result = await window.electronAPI.setFluxionConfig({ apiKey: '' });
             if (provider === 'agentrouter') result = await window.electronAPI.setAgentRouterApiKey('');
+            if (provider === 'opendesign') result = await window.electronAPI.setOpendesignApiKey('');
 
             if (provider === 'opencode') {
                 result = await window.electronAPI.setOpencodeApiKey('');

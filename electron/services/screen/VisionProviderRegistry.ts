@@ -113,6 +113,7 @@ export function buildVisionProviders(
     // catalogue still seats it.
     providers.push(ninerouter(credentials, inputs));
     providers.push(opencode(credentials, inputs));
+    providers.push(opendesign(credentials, inputs));
     providers.push(deepseek(credentials, inputs));
     // Last of the cloud rungs: only when nothing above can read the screen.
     providers.push(oauthModel(inputs));
@@ -515,6 +516,25 @@ function openrouter(creds: CredentialsManager, _inputs: VisionProviderBuildInput
   };
 }
 
+function opendesign(creds: CredentialsManager, _inputs: VisionProviderBuildInputs): VisionProviderConfig {
+  const apiKey = creds.getOpendesignApiKey?.();
+  const activeModelId = readActiveModelId();
+  const isSelected = /^opendesign\//i.test(activeModelId);
+  const modelId = isSelected ? activeModelId : '';
+  return {
+    id: 'opendesign',
+    displayName: modelId ? `OpenDesign Go (${modelId.replace(/^opendesign\//, '')})` : 'OpenDesign Go',
+    modelId,
+    isLocal: false,
+    isConfigured: !!apiKey && isSelected,
+    supportsVision: !!apiKey && isSelected
+      && gatewaySeatReadsImages('opendesign', modelId, registryVisionFacts()),
+    scopeAllowsScreenshots: true,
+    hint: 'generic',
+    invoke: async (p) => callLLMHelperVision('opendesign', p),
+  };
+}
+
 /**
  * Fluxion AI as a vision rung. Same `isSelected` gate as the three gateways
  * above, and for Fluxion the gate is doing more work than it is for them: its
@@ -694,7 +714,7 @@ function selectionIsLocal(): boolean {
 export function selectionRung(): { id: string; key: string } | null {
   const selection = readActiveSelection();
   if (!selection) return null;
-  const GATEWAYS = ['litellm', 'nvidia_nim', 'openrouter', 'fluxion', 'agentrouter', 'ninerouter', 'opencode', 'deepseek'];
+  const GATEWAYS = ['litellm', 'nvidia_nim', 'openrouter', 'fluxion', 'agentrouter', 'ninerouter', 'opencode', 'opendesign', 'deepseek'];
   const id = GATEWAYS.includes(selection.provider) ? selection.provider
     : selection.provider === 'custom' || selection.provider === 'curl' ? selection.provider
     : null;

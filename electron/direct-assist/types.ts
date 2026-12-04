@@ -18,6 +18,7 @@ export const DIRECT_ASSIST_PROVIDERS = [
   'litellm',
   'ninerouter',
   'opencode',
+  'opendesign',
   'ollama',
   'codex-cli',
   'antigravity',

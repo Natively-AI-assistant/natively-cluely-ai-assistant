@@ -918,6 +918,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         // known Groq id and an `includes('openai')` match — classified late it
         // would be gated by, and billed to, the wrong provider's key.
         if (modelId.startsWith('openrouter/')) return 'openrouter';
+        if (modelId.startsWith('opendesign/')) return 'opendesign';
         // MUST stay above EVERY vendor check below, for a sharper version of the
         // same reason: Fluxion is a reseller, so its catalogue ids are not merely
         // look-alikes but the vendors' OWN ids. `fluxion/claude-sonnet-4-6` and
@@ -999,6 +1000,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         if (modelId.startsWith('nvidia_nim/')) return has(cm.getNvidiaNimApiKey());
         // Above the groq/openai lines for the reason providerFamily() gives.
         if (modelId.startsWith('openrouter/')) return has(cm.getOpenrouterApiKey());
+        if (modelId.startsWith('opendesign/')) return has(cm.getOpendesignApiKey());
         // Above the gemini/groq/openai/claude/deepseek lines for the reason
         // providerFamily() gives — all five would otherwise claim a Fluxion id.
         if (modelId.startsWith('fluxion/')) return has(cm.getFluxionApiKey());
@@ -1037,6 +1039,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // Already stored fully prefixed (`openrouter/<vendor>/<model>`), which is
       // the form modelAvailable() classifies — do not re-prefix.
       const openrouterFallbackModel: string | null = cm.getPreferredModel?.('openrouter') || null;
+      const opendesignFallbackModel: string | null = cm.getPreferredModel?.('opendesign') || null;
       // Same contract: stored fully prefixed (`fluxion/<model>`), the form
       // modelAvailable() classifies. Do not re-prefix.
       const fluxionFallbackModel: string | null = cm.getPreferredModel?.('fluxion') || null;
@@ -1117,6 +1120,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         // Without this rung a user whose only working provider is OpenRouter is
         // left pinned to a dead default and told "No AI providers configured".
         : (openrouterFallbackModel && modelAvailable(openrouterFallbackModel)) ? openrouterFallbackModel
+        : (opendesignFallbackModel && modelAvailable(opendesignFallbackModel)) ? opendesignFallbackModel
         // Fluxion earns a rung for the same reason, and the symptom is identical:
         // its preferred model was already being STORED and returned to the
         // renderer, but never consulted here, so a Fluxion-only user whose
@@ -12903,6 +12907,34 @@ export function initializeIpcHandlers(appState: AppState): void {
     } catch (error: any) { return { success: false, error: error.message }; }
   });
 
+  safeHandle('set-opendesign-api-key', async (_, apiKey: string) => {
+    try {
+      const { CredentialsManager } = require('./services/CredentialsManager');
+      const cm = CredentialsManager.getInstance();
+      const normalizedKey = (apiKey || '').trim();
+      const keyChanged = (cm.getOpendesignApiKey() || '') !== normalizedKey;
+
+      const saved = cm.setOpendesignApiKey(normalizedKey);
+      if (saved === false) {
+        return {
+          success: false,
+          error: 'credential_store_degraded',
+          message: 'Could not save the key. Your credential store is unavailable this session.',
+        };
+      }
+      appState.processingHelper.getLLMHelper().setOpendesignApiKey(normalizedKey);
+
+      appState.getIntelligenceManager().resetEngine();
+      appState.getIntelligenceManager().initializeLLMs();
+      if (keyChanged) {
+        await refreshRuntimeDefaultIfUnavailable();
+        broadcastCredentialsChanged();
+      }
+      triggerLiveCatalogRefresh('opendesign', normalizedKey);
+      return { success: true };
+    } catch (error: any) { return { success: false, error: error.message }; }
+  });
+
   safeHandle('set-litellm-config', async (_, config: { apiKey: string; baseURL: string; maxTokens?: number }) => {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
@@ -15125,6 +15157,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         hasNinerouterBaseURL: hasKey(creds.ninerouterBaseURL),
         hasNinerouterKey: hasKey(creds.ninerouterApiKey),
         hasOpencodeKey: hasKey(creds.opencodeApiKey),
+        hasOpendesignKey: hasKey(creds.opendesignApiKey),
         // The base URL is config, not a secret — returned in full so Settings can
         // prefill it (unlike API keys, which are only reported as booleans).
         litellmBaseURL: creds.litellmBaseURL || null,
@@ -15197,6 +15230,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         litellmPreferredModel: creds.litellmPreferredModel || undefined,
         ninerouterPreferredModel: creds.ninerouterPreferredModel || undefined,
         opencodePreferredModel: creds.opencodePreferredModel || undefined,
+        opendesignPreferredModel: creds.opendesignPreferredModel || undefined,
         disabledProviders: creds.disabledProviders || [],
         cloudEnabledModels: creds.cloudEnabledModels || {},
       };
@@ -15219,6 +15253,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         hasNinerouterBaseURL: false,
         hasNinerouterKey: false,
         hasOpencodeKey: false,
+        hasOpendesignKey: false,
         ninerouterBaseURL: null,
         ninerouterMaxTokens: null,
         ninerouterThinking: null,
@@ -15258,7 +15293,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle(
     'fetch-provider-models',
-    async (_, provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode', apiKey: string) => {
+    async (_, provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode' | 'opendesign', apiKey: string) => {
       try {
         // Fall back to stored key if no key was explicitly provided
         let key = apiKey?.trim();
@@ -15272,6 +15307,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           else if (provider === 'deepseek') key = cm.getDeepseekApiKey();
           else if (provider === 'nvidia_nim') key = cm.getNvidiaNimApiKey();
           else if (provider === 'openrouter') key = cm.getOpenrouterApiKey();
+          else if (provider === 'opendesign') key = cm.getOpendesignApiKey();
           else if (provider === 'fluxion') key = cm.getFluxionApiKey();
           else if (provider === 'agentrouter') key = cm.getAgentRouterApiKey();
           else if (provider === 'opencode') key = cm.getOpencodeApiKey();
@@ -15352,7 +15388,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle(
     'set-provider-preferred-model',
-    async (_, provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'litellm' | 'ninerouter' | 'opencode', modelId: string) => {
+    async (_, provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'litellm' | 'ninerouter' | 'opencode' | 'opendesign', modelId: string) => {
       try {
         const { CredentialsManager } = require('./services/CredentialsManager');
         CredentialsManager.getInstance().setPreferredModel(provider, modelId);
@@ -16450,7 +16486,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle(
     'test-llm-connection',
-    async (_, provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode', apiKey?: string) => {
+    async (_, provider: 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode' | 'opendesign', apiKey?: string) => {
       console.log(`[IPC] Received test-llm-connection request for provider: ${provider}`);
       try {
         if (!apiKey || !apiKey.trim()) {
@@ -16463,6 +16499,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           else if (provider === 'deepseek') apiKey = creds.getDeepseekApiKey();
           else if (provider === 'nvidia_nim') apiKey = creds.getNvidiaNimApiKey();
           else if (provider === 'openrouter') apiKey = creds.getOpenrouterApiKey();
+          else if (provider === 'opendesign') apiKey = creds.getOpendesignApiKey();
           else if (provider === 'fluxion') apiKey = creds.getFluxionApiKey();
           else if (provider === 'agentrouter') apiKey = creds.getAgentRouterApiKey();
           else if (provider === 'opencode') apiKey = creds.getOpencodeApiKey();
@@ -16698,6 +16735,14 @@ export function initializeIpcHandlers(appState: AppState): void {
             require('./llm/agentRouter') as typeof import('./llm/agentRouter');
           response = await axios.get(AGENTROUTER_MODELS_URL, {
             headers: agentRouterHttpHeaders(apiKey),
+            timeout: 15000,
+          });
+        }
+        else if (provider === 'opendesign') {
+          // Authenticated GET /v1/models (200 on valid key, 401 on invalid key),
+          // so testing a key verifies credentials without spending completion tokens.
+          response = await axios.get('https://amr-link.open-design.ai/v1/models', {
+            headers: { Authorization: `Bearer ${apiKey}` },
             timeout: 15000,
           });
         }
