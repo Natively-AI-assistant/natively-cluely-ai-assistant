@@ -72,6 +72,11 @@ test('timesStandard: the smaller ratio, rounded down to the half', () => {
   assert.equal(timesStandard({ ai_tokens: 6.5e6, transcription_minutes: 700 }, std), 2);
   assert.equal(timesStandard({ ai_tokens: 10e6, transcription_minutes: 1000 }, std), 3);
   assert.equal(timesStandard({ ai_tokens: 14e6, transcription_minutes: 1500 }, std), 4.5);
+  // The 2026-12-04 ladder against Standard 3M / 360 min.
+  const std2 = { ai_tokens: 3e6, transcription_minutes: 360 };
+  assert.equal(timesStandard({ ai_tokens: 8e6, transcription_minutes: 960 }, std2), 2.5);
+  assert.equal(timesStandard({ ai_tokens: 15e6, transcription_minutes: 1500 }, std2), 4);
+  assert.equal(timesStandard({ ai_tokens: 28e6, transcription_minutes: 3000 }, std2), 8);
   assert.equal(timesStandard(undefined, std), null);
   assert.equal(timesStandard({ ai_tokens: 1, transcription_minutes: 1 }, undefined), null);
 });
