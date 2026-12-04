@@ -118,6 +118,13 @@ takes the theme's text colour. The tile wash (`#14B8A6`) is a neutral teal
 chosen for contrast, not a brand colour. No licence statement accompanies the
 icon, so it is used nominatively, as stated at the top of this file.
 
+### OpenDesign Go
+
+`opendesign.svg` is a minimal monochrome geometric mark (`currentColor`, `1em`)
+for OpenDesign Go (`https://go.open-design.ai/`), inlined with `?raw` so it
+adapts to both light and dark themes. The tile wash (`#3B82F6`) is chosen for
+contrast on both themes.
+
 ### Jina
 
 Added for the hosted Jina reranker in Settings → Reranker, which is the only way

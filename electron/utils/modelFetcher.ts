@@ -28,7 +28,7 @@ export interface ProviderModel {
     label: string;
 }
 
-type Provider = 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode';
+type Provider = 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'opencode' | 'opendesign';
 
 /**
  * Fetch available models from a provider's API.
@@ -59,6 +59,8 @@ export async function fetchProviderModels(
             return fetchAgentRouterModels(apiKey);
         case 'opencode':
             return (await fetchOpencodeCatalogue(apiKey)).models;
+        case 'opendesign':
+            return fetchOpenDesignModels(apiKey);
         default:
             throw new Error(`Unknown provider: ${provider}`);
     }
@@ -144,6 +146,31 @@ async function fetchFluxionModels(apiKey: string): Promise<ProviderModel[]> {
     return (response.data?.data || [])
         .filter((m: any) => m?.id && !FLUXION_NON_CHAT_MODEL_IDS.has(String(m.id)))
         .map((m: any) => ({ id: `fluxion/${m.id}`, label: String(m.id) }))
+        .sort((a: ProviderModel, b: ProviderModel) => a.label.localeCompare(b.label));
+}
+
+/**
+ * OpenDesign Go's catalogue: OpenAI-compatible GET /v1/models carrying
+ * `architecture.input_modalities` and `architecture.output_modalities`.
+ * Models that do not output text (e.g. video generation models) are excluded
+ * from the chat picker, and vision capabilities are stored for the vision
+ * resolver. The `opendesign/` routing prefix isolates bare upstream ids from
+ * direct vendor keys.
+ */
+async function fetchOpenDesignModels(apiKey: string): Promise<ProviderModel[]> {
+    const response = await axios.get('https://amr-link.open-design.ai/v1/models', {
+        headers: { Authorization: `Bearer ${apiKey}` }, timeout: 15000,
+    });
+    const vision = parseOpenRouterVision(response.data);
+    if (vision.size > 0) getVisionCapabilityStore().replaceProviderAnswers('opendesign', '', vision);
+    return (response.data?.data || [])
+        .filter((m: any) => {
+            if (!m?.id || m.enabled === false) return false;
+            const out = m?.architecture?.output_modalities;
+            if (Array.isArray(out) && !out.includes('text')) return false;
+            return true;
+        })
+        .map((m: any) => ({ id: `opendesign/${m.id}`, label: String(m.id) }))
         .sort((a: ProviderModel, b: ProviderModel) => a.label.localeCompare(b.label));
 }
 

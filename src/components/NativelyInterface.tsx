@@ -13523,6 +13523,7 @@ Provide only the answer, nothing else.`;
                           // id reads `opencode/claude-sonnet-5` and the 16-char chip
                           // would show only "opencode/claude". Same rule.
                           if (m.startsWith('opencode/')) return gatewayModelLabel(m);
+                          if (m.startsWith('opendesign/')) return gatewayModelLabel(m);
                           // The managed route. LLMHelper.getCurrentModelDisplayName()
                           // returns the id verbatim for it, so the displayName branch
                           // below cannot name it and the chip fell through to `return m`

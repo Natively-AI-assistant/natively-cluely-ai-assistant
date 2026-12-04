@@ -65,6 +65,7 @@ export const CREDENTIAL_KEY_LABELS = {
   litellmApiKey: 'LiteLLM',
   ninerouterApiKey: '9Router',
   opencodeApiKey: 'OpenCode',
+  opendesignApiKey: 'OpenDesign Go',
   nativelyApiKey: 'Natively',
   nativelyPackApiKey: 'Natively pack',
   customEmbeddingApiKey: PHRASE.customEmbeddings,
