@@ -87,3 +87,12 @@ test('planTier: the plan the usage reports wins over the stored licence plan', (
   assert.equal(cardInputsFromSources({ licence: { isPremium: true, plan: 'lifetime' }, usage: { ok: true, plan: 'standard', quota } }).planTier, 'other');
   assert.equal(cardInputsFromSources({ licence: { isPremium: false }, usage: { ok: true, plan: 'max', quota } }).planTier, 'free', 'not paying: free, whatever the key says');
 });
+
+// 2026-12-04: the purchase survey card reads the last checkout main remembers.
+test('lastCheckout passes through; "no checkout yet" is null; a missing source leaves it out', () => {
+  const lastCheckout = { at: 1764800000000, product: 'api_pro', surface: 'trial_card', paidAtCheckout: false };
+  assert.deepEqual(cardInputsFromSources({ lastCheckout }), { lastCheckout });
+  assert.deepEqual(cardInputsFromSources({ lastCheckout: null }), { lastCheckout: null });
+  assert.deepEqual(cardInputsFromSources({ lastCheckout: undefined }), {});
+  assert.deepEqual(cardInputsFromSources({}), {});
+});

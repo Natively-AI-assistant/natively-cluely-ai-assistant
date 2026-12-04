@@ -583,17 +583,19 @@ const App: React.FC = () => {
     let refreshSeq = 0;
     const refresh = async () => {
       const mine = ++refreshSeq;
-      const [creds, licence, profile, trialLocal, extension] = await Promise.all([
+      const [creds, licence, profile, trialLocal, extension, lastCheckout] = await Promise.all([
         api?.getStoredCredentials?.().catch(() => undefined),
         api?.licenseGetDetails?.().catch(() => undefined),
         api?.profileGetStatus?.().catch(() => undefined),
         api?.getLocalTrial?.().catch(() => undefined),
         api?.phoneMirrorGetInfo?.().catch(() => undefined),
+        // An older preload has no such call, and a failed read proves nothing: either way left out.
+        api?.funnelLastCheckout?.().catch(() => undefined),
       ]);
       const usage = creds?.hasNativelyKey ? await api?.getNativelyUsage?.().catch(() => undefined) : undefined;
       if (disposed || mine !== refreshSeq) return;
       setOrchestratorUserState({
-        ...cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage }),
+        ...cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage, lastCheckout }),
         adsAvailable: PREMIUM_ADS_AVAILABLE,
       });
     };

@@ -49,10 +49,10 @@ export function quotaCycleEnd(usage) {
 
 /**
  * @param {{ creds?: object, licence?: object, profile?: object, trialLocal?: object,
- *           extension?: object, usage?: object }} sources
+ *           extension?: object, usage?: object, lastCheckout?: object | null }} sources
  * @returns {Partial<import('../onboarding/orchestrator').UserState>}
  */
-export function cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage } = {}) {
+export function cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage, lastCheckout } = {}) {
   const patch = {};
   if (creds) {
     patch.hasNativelyKey = !!creds.hasNativelyKey;
@@ -81,5 +81,7 @@ export function cardInputsFromSources({ creds, licence, profile, trialLocal, ext
     patch.nativelyQuotaPct = quotaPercent(usage);
     patch.nativelyQuotaResetsAt = quotaCycleEnd(usage) ?? null;
   }
+  // null is an answer (no checkout yet); undefined is a source that did not answer.
+  if (lastCheckout !== undefined) patch.lastCheckout = lastCheckout;
   return patch;
 }

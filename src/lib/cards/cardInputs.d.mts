@@ -7,4 +7,5 @@ export function cardInputsFromSources(sources?: {
   trialLocal?: { hasToken?: boolean; expired?: boolean; trialClaimed?: boolean } | null;
   extension?: { extensionConnected?: boolean } | null;
   usage?: unknown;
+  lastCheckout?: import('../../types/lastCheckout').LastCheckout | null;
 }): Partial<import('../onboarding/orchestrator').UserState>;

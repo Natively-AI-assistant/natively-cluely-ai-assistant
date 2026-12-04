@@ -34,6 +34,7 @@ import { CARDS, msUntilCardAllowed } from '../cards/cardPolicy.mjs';
 import type { CardId, Ledger } from '../cards/cardPolicy.mjs';
 import { launchCapAllows, loadLaunchSession, saveLaunchSession } from './launchSession.mjs';
 import type { LaunchSession } from './launchSession.mjs';
+import type { LastCheckout } from '../../types/lastCheckout';
 
 /** This window's sessionStorage, or null where there is none (tests) or it refuses. */
 function sessionStore(): Storage | null {
@@ -124,6 +125,8 @@ export interface UserState {
   nativelyQuotaPct: number;
   /** When the current Natively quota cycle ends (ms): Max/Ultra "acted" retires until then. */
   nativelyQuotaResetsAt: number | null;
+  /** The last checkout this install opened (main remembers it); null when none. For the purchase survey card. */
+  lastCheckout: LastCheckout | null;
   /**
    * The premium ad components are in this build (src/premium/index.tsx). An
    * ad stage without its component would hold the single card slot while
@@ -243,6 +246,7 @@ export const DEFAULT_USER_STATE: UserState = {
   hasJD: false,
   nativelyQuotaPct: 0,
   nativelyQuotaResetsAt: null,
+  lastCheckout: null,
   adsAvailable: false,
   trialClaimed: false,
   cardLedger: null,
