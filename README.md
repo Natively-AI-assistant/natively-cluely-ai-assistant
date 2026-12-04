@@ -460,14 +460,14 @@ Under the hood, Natively plans connect you to leading models:
 
 ### Plan Comparison
 
-| Feature                               | Standard | Pro | Max | Ultra |
-| :------------------------------------ | :------- | :-- | :-- | :---- |
-| **Monthly**                           | $8       | $15 | $25 | $35   |
-| **Yearly (two months free)**          | $80      | $150 | $250 | $350 |
-| **AI, transcription & web search**    | ✅ Yes   | ✅ Yes | ✅ Yes | ✅ Yes |
-| **Natively Pro included**             | ❌ No    | ✅ Yes | ✅ Yes | ✅ Yes |
-| **Premium Support**                   | ❌ No    | ✅ Yes | ✅ Yes | ✅ Yes |
-| **Higher Monthly Quotas**             | ❌ No    | ✅ Yes | ✅ Yes | ✅ Yes |
+| Feature                               | Standard | Pro | Max | Ultra | Unlimited |
+| :------------------------------------ | :------- | :-- | :-- | :---- | :-------- |
+| **Monthly**                           | $8       | $15 | $25 | $35   | $45       |
+| **Yearly (two months free)**          | $80      | $150 | $250 | $350 | $450 |
+| **AI, transcription & web search**    | ✅ Yes   | ✅ Yes | ✅ Yes | ✅ Yes | ✅ All-day, fair use |
+| **Natively Pro included**             | ❌ No    | ✅ Yes | ✅ Yes | ✅ Yes | ✅ Yes |
+| **Premium Support**                   | ❌ No    | ✅ Yes | ✅ Yes | ✅ Yes | ✅ Yes |
+| **Higher Monthly Quotas**             | ❌ No    | ✅ Yes | ✅ Yes | ✅ Yes | ✅ Yes |
 
 ### One-Time Packs (no subscription)
 
@@ -475,8 +475,8 @@ For a single interview week or a few calls. Each pack is Natively Pro plus AI, t
 
 | Pack           | Price | Meeting time | Use within | Includes |
 | :------------- | :---- | :----------- | :--------- | :------- |
-| **Light pack** | $5    | 2 hours      | 7 days     | Natively Pro + AI, transcription & web search |
-| **Heavy pack** | $10   | 5 hours      | 14 days    | Natively Pro + AI, transcription & web search |
+| **Light pack** | $5    | 2 hours      | 2 days     | Natively Pro + AI, transcription & web search |
+| **Heavy pack** | $10   | 5 hours      | 5 days     | Natively Pro + AI, transcription & web search |
 
 **Don't start the long way.** Skip the 20-minute manual setup. One Natively plan skips all of it: AI, transcription and web search are ready immediately. Yearly plans and packs are in the app under **Settings → Plans & Billing**.
 
@@ -493,6 +493,9 @@ For a single interview week or a few calls. Each pack is Natively Pro plus AI, t
   <a href="https://checkout.dodopayments.com/buy/pdt_0NcM7rC2kAb69TFKsZnUU">
     <img src="https://img.shields.io/badge/Ultra_Plan-Subscribe_Now-fbbf24?style=for-the-badge&logo=fastapi&logoColor=white" />
   </a>
+  <a href="https://checkout.dodopayments.com/buy/pdt_0NtIl4rC1vZobRVHwTyl2">
+    <img src="https://img.shields.io/badge/Unlimited_Plan-Subscribe_Now-7c83db?style=for-the-badge&logo=fastapi&logoColor=white" />
+  </a>
 </p>
 
 <p align="center">
@@ -508,7 +511,7 @@ For a single interview week or a few calls. Each pack is Natively Pro plus AI, t
 
 ## Natively Pro
 
-While Natively is **free for personal, educational, research, and non-commercial use**, we also offer a **Pro Edition**, **Yearly at $30** (list $39) or **Lifetime at $60** (list $79), designed specifically for power users and job seekers. Pro is also included with the Pro, Max and Ultra plans and with both packs. Purchasing a Pro license gives you an edge in the job market, all while directly supporting the continued development of Natively.
+While Natively is **free for personal, educational, research, and non-commercial use**, we also offer a **Pro Edition**, **Yearly at $30** (list $39) or **Lifetime at $60** (list $79), designed specifically for power users and job seekers. Pro is also included with the Pro, Max, Ultra and Unlimited plans and with both packs. Purchasing a Pro license gives you an edge in the job market, all while directly supporting the continued development of Natively.
 
 ### Free vs Pro Feature Comparison
 
