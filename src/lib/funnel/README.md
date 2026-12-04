@@ -10,7 +10,8 @@ the server from the trial token and Natively key a request carries; an event nev
 
 ## What is recorded
 
-One table, `funnel_events` (natively-api migrations 025 and 026).
+One table, `funnel_events` (natively-api migrations 025 and 026; 037 adds `web_visit_id`). The
+website's pricing events have a table of their own, `web_events` (below).
 
 | Event | Written by | When |
 |---|---|---|
@@ -30,7 +31,8 @@ One table, `funnel_events` (natively-api migrations 025 and 026).
 | `natively_switch` | app | what the Natively key switch decided: moved to Natively API, put back, left alone, or held back (a meeting is running, the server refused the key, no answer). Flags for which settings moved (AI, speech, reranker, embeddings, Fast Response) and a count of those left because their allowance was used up. Never a setting's value, a key or a provider name |
 | `upgrade_prompt`, `paywall_hit` | app | quota banner shown; locked Modes / Profile Intelligence opened |
 | `plans_viewed` | app | Settings › Plans & Billing came into view, once each time: `from` sidebar (picked in Settings) or link (opened there by a card, banner, the trial meter, Help or a meeting page). With `checkout_opened` from `api_settings` / `pro_settings` it counts who looked and left |
-| `plans_visit` | app | one row per visit to Plans & Billing, sent when it leaves view: how far down it got (API plans, Max/Ultra in the rail, packs, Pro cards, the bottom), whether the person moved the plan rail, the Monthly/Yearly switch, seconds while the window was visible and in front (at most 1800), checkouts opened from it, and whether the refund policy was opened. `src/lib/funnel/plansVisit.mjs`; the server report's `plans_page` sums it |
+| `plans_visit` | app | one row per visit to Plans & Billing, sent when it leaves view: how far down it got (API plans, Max/Ultra in the rail, packs, Pro cards, the bottom), whether the person moved the plan rail, the Monthly/Yearly switch, seconds while the window was visible and in front (at most 1800), checkouts opened from it, and whether the refund policy was opened. Since 2026-12-04 also which plan cards held attention: `consider_<card>_s`, whole seconds a mouse or pen rested on that card (a rest counts from 0.6 s, touch never; at most 1800; a key only from 1 s), for `standard`, `pro`, `max`, `ultra`, `unlimited`, `pack_light`, `pack_heavy`, `pro_yearly`, `pro_lifetime`; `considered`, how many cards held it for 2 s or more; `top_card`, the one held longest (`none` if none); `cycle_flips`, how many times Monthly/Yearly was switched. `src/lib/funnel/plansVisit.mjs`, `src/components/settings/usePlanAttention.ts`; the server report's `plans_page` sums it |
+| `purchase_reason` | app | the launcher card "What's stopping you?" (added 2026-12-04): `outcome` answered (with `answer`, one of `too_expensive`, `not_sure_it_works`, `still_trying`, `using_own_keys`, `payment_failed`, `wrong_plan`, `bought_already`, `other`), dismissed ("Not now") or never ("Don't ask again"), with the `product` and `surface` of the last checkout. Asked at least 2 hours after a checkout opened while the install had no paid plan, only while it still has none (free plan, no Natively key), no meeting is running and Usage statistics is on; once per 14 days, 3 times at most (`src/lib/cards/purchaseReason.mjs`, card ledger class `survey`). The main process keeps the last checkout (`lastCheckout` in the funnel state, IPC `funnel:last-checkout`, null while Usage statistics is off) |
 | `trial_started`, `trial_reissued` | server | a trial row was created or re-issued; ties trial to install |
 | `purchase_completed`, `checkout_failed`, `subscription_cancelled` | server | from Dodo webhooks; carries the install and screen the checkout link was opened from, and the amount |
 | `subscription_renewed`, `subscription_on_hold` | server | the customer paid again (one row per billing period); a renewal payment failed and access stopped |
@@ -60,9 +62,35 @@ Never recorded: IP address, email (reach it through `license_id`), key, model na
   the report reads the links from the tables that know (`natively-api/lib/funnelLinks.js`):
   `api_keys` (account ↔ subscription), `review_prompt_state` (device ↔ account), `pro_licenses`
   (a Pro purchase ↔ the accounts under the same email), `free_trials` (trial ↔ device).
+- **Purchase ↔ website visit:** a checkout link on heynatively.com carries `metadata_web_visit`, the
+  random visit id of the tab it was pressed in. The server writes it to `funnel_events.web_visit_id`
+  on the purchase row, so `web_events` for that visit can be read beside it.
 - **Not joinable:** a Pro licence bought on the website by someone with no Natively API account.
   The app checks that licence with Dodo, not with our server, so nothing ties the purchase to the
   install. It counts as a buyer who never ran the app, and the install as an existing customer.
+
+## The website's pricing events (`web_events`)
+
+Added 2026-12-04 (natively-api migration 037). What visitors of heynatively.com did with the plan
+cards, posted by the website to `POST /v1/telemetry/web`. The allowlist is
+`natively-api/lib/webCatalog.js`; plan names are the app's plan-card names plus `free`, so a card
+in the app and the same card on the site count together.
+
+| Event | When |
+|---|---|
+| `plan_seen` | a plan card came into view: plan, billing, placement, page, device |
+| `plan_considered` | a mouse or pen rested on a card for 0.6 s or more: plan and whole seconds |
+| `cycle_switched` | the Monthly/Yearly switch was moved |
+| `checkout_click` | a checkout button was pressed, with plan and billing |
+| `refund_opened` | the refund answer in the pricing questions was opened |
+| `purchase_reason` | the same browser came back within 7 days of a `checkout_click` and answered "What stopped you from buying?" (same eight answers as the app), dismissed it or asked not to be asked again; once per 14 days per browser |
+
+Each row carries `visit_id` (random, made per tab, kept in that tab), `browser_id` (random, kept 30
+days, only where the visitor's region needs no consent or the cookie banner was accepted; otherwise
+null) and a country the server looks up from the connection address, which is not stored. No IP,
+email, key, URL or free text. Rows from Pages preview origins are marked `preview = true`. Kept 400
+days, then deleted by `web_retention_sweep`. Limits: 50 events per request, 300 per visit per day,
+2,000 per address per day (salted hash, memory only), 100,000 rows per day overall.
 
 ## Where it is off
 
@@ -132,6 +160,13 @@ it cannot see (telemetry off, older app versions, purchases made outside the app
 meeting with no end event has no count. App 2.9.2 sent `feature_used: chat` at every meeting start
 and reported no end when the app was closed mid-meeting (a quarter of its meetings), so for that
 version read the Answers section's "with no end at all" line beside the answer rate.
+
+Plans side by side, app and website (seen → considered → checkout → paid → revenue, the hesitation
+signals and the "What stopped you" answers):
+
+```
+node --env-file=.env scripts/pricing-report.mjs --from 2026-12-05 --to 2027-01-04
+```
 
 One person's history, by email, device, install, trial or account:
 
