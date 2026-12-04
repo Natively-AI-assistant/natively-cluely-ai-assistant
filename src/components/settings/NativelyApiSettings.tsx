@@ -255,6 +255,7 @@ export const PLANS = [
     features: [
       'All-day meetings',
       'All-day AI usage',
+      "3x Ultra's web searches",
       'Under our fair use policy',
       'Natively Pro features',
     ],
