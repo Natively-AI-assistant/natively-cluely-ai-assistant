@@ -20,6 +20,8 @@ export interface AppSettings {
     // In the future, other non-secret data like 'language' or 'theme'
     // can be moved here from CredentialsManager to allow early boot access.
     isUndetectable?: boolean;
+    // Keep the original key so saved close preferences carry over.
+    quitWhenClosingWithoutTray?: boolean;
     disguiseMode?: 'terminal' | 'settings' | 'activity' | 'none';
     verboseLogging?: boolean;
     // Windows only, default on (explicit false opts out). A WH_KEYBOARD_LL hook

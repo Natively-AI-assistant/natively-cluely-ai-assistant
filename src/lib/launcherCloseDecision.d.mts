@@ -3,4 +3,6 @@ export function decideLauncherClose(input: {
   isDev: boolean;
   quitting: boolean;
   hasTray: boolean;
+  isUndetectable: boolean;
+  quitOnCloseInUndetectableMode?: boolean;
 }): 'close' | 'hide' | 'quit';
