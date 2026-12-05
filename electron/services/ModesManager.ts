@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
-import { DatabaseManager } from '../db/DatabaseManager';
+import { DatabaseManager, type WatchedReferenceSource } from '../db/DatabaseManager';
+import { WATCHED_REFERENCE_FILE_PREFIX } from '../../src/types/referenceFolder';
 import { isRetrievalFixEnabled } from '../context-intelligence/contracts/retrieval-flags';
 import { isProfileIntelligenceAllowed } from '../context-intelligence/policies/mode-policy-registry';
 import type { EmbeddingPipeline } from '../rag/EmbeddingPipeline';
@@ -1167,8 +1168,9 @@ export class ModesManager {
         content: string;
         pageCount?: number;
         extractedPageCount?: number;
+        watchedSource?: WatchedReferenceSource;
     }): ModeReferenceFile {
-        const id = `ref_${crypto.randomUUID()}`;
+        const id = `${params.watchedSource ? WATCHED_REFERENCE_FILE_PREFIX : 'ref_'}${crypto.randomUUID()}`;
         // FIX 2026-07-01: forward pageCount + extractedPageCount to the DB.
         // Previously these fields were accepted on the input params but dropped
         // before the INSERT, leaving NULL page_count on every row written after
@@ -1176,14 +1178,21 @@ export class ModesManager {
         // reportReferenceFilePageCounts telemetry) then triggered their
         // 3000-char heuristic instead of using the real pdf-parse-extracted
         // count. Round 1 — see also v22 backfill migration for existing rows.
-        DatabaseManager.getInstance().addReferenceFile({
+        const db = DatabaseManager.getInstance();
+        const row = {
             id,
             modeId: params.modeId,
             fileName: params.fileName,
             content: params.content,
             pageCount: params.pageCount,
             extractedPageCount: params.extractedPageCount,
-        });
+        };
+        if (params.watchedSource) {
+            const previousId = db.addWatchedReferenceFile(row, params.watchedSource);
+            if (previousId) this.removeReferenceFileIndexAndKnowledge(previousId);
+        } else {
+            db.addReferenceFile(row);
+        }
         // Ingestion audit (deep-test D4, 2026-08-01): a document must not be
         // treated as fully ingested when pages are missing. Extraction is
         // all-or-nothing upstream, so a mismatch here means image-only/empty
@@ -1252,6 +1261,16 @@ export class ModesManager {
     public deleteReferenceFile(id: string): void {
         DatabaseManager.getInstance().deleteReferenceFile(id);
         this.invalidateActiveModeCache();
+        this.removeReferenceFileIndexAndKnowledge(id);
+    }
+
+    public disconnectReferenceFolder(modeId: string): void {
+        const removedIds = DatabaseManager.getInstance().deleteModeReferenceFolder(modeId);
+        this.invalidateActiveModeCache();
+        for (const id of removedIds) this.removeReferenceFileIndexAndKnowledge(id);
+    }
+
+    private removeReferenceFileIndexAndKnowledge(id: string): void {
         // PI v3 (W3): drop the persisted chunk vectors + index state too.
         try { this.modeContextRetriever.removeReferenceFileIndex(id); } catch { /* non-fatal */ }
         // OKF Phase 2: invalidate the file's Knowledge Pack (the knowledge_*

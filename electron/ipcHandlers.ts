@@ -55,7 +55,9 @@ import { RERANK_CANDIDATE_POOL, resolveRerankPoolSize } from './services/modes/r
 import { buildRerankProbe } from './services/reranking/rerankProbe';
 import { ProviderStatusRegistry } from './services/ProviderStatusRegistry';
 import { SkillsManager } from './services/SkillsManager';
-import { SAFE_DOCUMENT_EXTENSIONS } from './services/SafeDocumentTextExtractor';
+import { SAFE_DOCUMENT_EXTENSIONS, extractSafeDocumentText } from './services/SafeDocumentTextExtractor';
+import { ReferenceFolderService } from './services/ReferenceFolderService';
+import { setWatchedReferenceEmbeddingCheck } from './services/modes/ModeHybridRetriever';
 import { DEFAULT_BUILTIN_SKILL_IDS, type SkillUploadPayload } from './services/skills/SkillValidator';
 
 import { TRIAL_SENTINEL_KEY, DOM_CONTEXT_MAX_CHARS } from './config/constants';
@@ -21213,6 +21215,86 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Modes IPC Handlers
   // ==========================================
 
+  const folderDb = () => DatabaseManager.getInstance();
+  const folderModes = () => (require('./services/ModesManager') as typeof import('./services/ModesManager')).ModesManager.getInstance();
+  setWatchedReferenceEmbeddingCheck((providerName) => isProOrTrialActive() && (
+    providerName === 'local' || SettingsManager.getInstance().get('providerDataScopes')?.embeddings !== false
+  ));
+  const referenceFolders = new ReferenceFolderService({
+    canSync: isProOrTrialActive,
+    accepts: (filePath) => SAFE_DOCUMENT_EXTENSIONS.has(path.extname(filePath).toLowerCase()),
+    extract: extractSafeDocumentText,
+    store: {
+      list: () => folderDb().getModeReferenceFolders(),
+      get: (modeId) => folderDb().getModeReferenceFolder(modeId),
+      attach: (modeId, rootPath) => folderDb().attachModeReferenceFolder(modeId, rootPath),
+      disconnect: (modeId) => folderModes().disconnectReferenceFolder(modeId),
+      files: (modeId) => folderDb().getModeReferenceFolderFiles(modeId),
+      updateFingerprint: (id, fingerprint) => folderDb().updateModeReferenceFolderFileFingerprint(id, fingerprint),
+      replace: async (params) => {
+        const manager = folderModes();
+        const file = manager.addReferenceFile(params);
+        await manager.indexReferenceFile(file);
+      },
+      remove: (id) => folderModes().deleteReferenceFile(id),
+    },
+    onStatus: (event) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send('mode-reference-folder-status', event);
+      }
+    },
+  });
+  referenceFolders.start();
+  app.once('will-quit', () => referenceFolders.dispose());
+
+  const isCustomFolderMode = (modeId: unknown): modeId is string =>
+    typeof modeId === 'string' && folderModes().getModes().some(mode => mode.id === modeId && !mode.isBuiltin);
+
+  safeHandle('modes:get-reference-folder', async (_, modeId: string) => {
+    try {
+      if (!isCustomFolderMode(modeId)) return { success: false, error: 'Choose a custom mode.' };
+      return { success: true, status: referenceFolders.getStatus(modeId) };
+    } catch {
+      return { success: false, error: 'Could not read the reference folder status.' };
+    }
+  });
+
+  safeHandle('modes:choose-reference-folder', async (_, modeId: string) => {
+    try {
+      if (!isProOrTrialActive()) return proRefusal();
+      if (!isCustomFolderMode(modeId)) return { success: false, error: 'Choose a custom mode.' };
+      if (referenceFolders.getStatus(modeId)) {
+        return { success: false, error: 'Disconnect the current folder before choosing another.' };
+      }
+      const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+      if (result.canceled || !result.filePaths[0]) return { success: false, cancelled: true };
+      if (!isCustomFolderMode(modeId)) return { success: false, error: 'Choose a custom mode.' };
+      return { success: true, status: await referenceFolders.attach(modeId, result.filePaths[0]) };
+    } catch {
+      return { success: false, error: 'Choose an accessible local folder.' };
+    }
+  });
+
+  safeHandle('modes:refresh-reference-folder', async (_, modeId: string) => {
+    try {
+      if (!isProOrTrialActive()) return proRefusal();
+      if (!isCustomFolderMode(modeId)) return { success: false, error: 'Choose a custom mode.' };
+      return { success: true, status: referenceFolders.refresh(modeId) };
+    } catch {
+      return { success: false, error: 'Could not refresh the reference folder.' };
+    }
+  });
+
+  safeHandle('modes:disconnect-reference-folder', async (_, modeId: string) => {
+    try {
+      if (!isCustomFolderMode(modeId)) return { success: false, error: 'Choose a custom mode.' };
+      referenceFolders.disconnect(modeId);
+      return { success: true, status: null };
+    } catch {
+      return { success: false, error: 'Could not disconnect the reference folder.' };
+    }
+  });
+
   safeHandle('modes:get-all', async () => {
     try {
       const { ModesManager } = require('./services/ModesManager');
@@ -21221,7 +21303,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // Attach reference file counts
       return modes.map((m: any) => ({
         ...m,
-        referenceFileCount: mgr.getReferenceFiles(m.id).length,
+        referenceFileCount: folderDb().countReferenceFiles(m.id),
       }));
     } catch (e: any) {
       console.error('[IPC] modes:get-all error:', e);
@@ -21522,6 +21604,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       if (!isProOrTrialActive()) return proRefusal();
       const { ModesManager } = require('./services/ModesManager');
       ModesManager.getInstance().deleteMode(id);
+      if (!folderDb().getModeReferenceFolder(id)) referenceFolders.forgetMode(id);
       return { success: true };
     } catch (e: any) {
       console.error('[IPC] modes:delete error:', e);
@@ -21740,6 +21823,9 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle('modes:delete-reference-file', async (_, id: string) => {
     try {
       if (!isProOrTrialActive()) return proRefusal();
+      if (folderDb().isModeReferenceFolderManaged(id)) {
+        return { success: false, error: 'Remove the file from its watched folder or disconnect the folder.' };
+      }
       const { ModesManager } = require('./services/ModesManager');
       ModesManager.getInstance().deleteReferenceFile(id);
       return { success: true };

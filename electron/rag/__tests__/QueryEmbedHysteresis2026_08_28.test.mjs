@@ -222,6 +222,27 @@ describe('T13 / D4.6 — ingestion never writes vectors into the wrong space', (
     assert.equal(fallback.calls, 0);
   });
 
+  test('watched reference embed retries recheck permission before dispatch', async () => {
+    const { promise: firstCall, resolve: called } = Promise.withResolvers();
+    const primary = batchProvider('gemini', 'gemini:v2:768', () => {
+      called();
+      return hardDown();
+    });
+    const fallback = batchProvider('local', 'local:minilm:384', null);
+    const p = makeBatchPipeline(primary, fallback);
+    p.queryRetryBackoffMs = [100, 100];
+    let permitted = true;
+    const result = assert.rejects(
+      p.getEmbeddingsWithFallback(['watched reference text'], () => permitted),
+      /no longer permitted/,
+    );
+    await firstCall;
+    permitted = false;
+    await result;
+    assert.equal(primary.calls, 1);
+    assert.equal(fallback.calls, 0);
+  });
+
   test('below the streak the batch FAILS rather than writing to the fallback space', async () => {
     const primary = batchProvider('gemini', 'gemini:v2:768', hardDown());
     const fallback = batchProvider('local', 'local:minilm:384', null);
