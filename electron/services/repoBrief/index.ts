@@ -18,6 +18,25 @@ const slot = globalThis as unknown as Record<string, RepoBriefManager | null | u
 const getInstance = (): RepoBriefManager | null => slot[SLOT] ?? null;
 const setInstance = (m: RepoBriefManager | null): void => { slot[SLOT] = m; };
 
+// May the briefs reach an answer right now? Pro (or the trial) AND Profile
+// Intelligence switched on, as for the résumé and the job description
+// (2026-12-07: ready briefs went on feeding answers after Pro ended, or with
+// Profile Intelligence off). Set by initRepoBriefs; on globalThis for the
+// same bundling reason as the manager. Unset (tests, a build that never wires
+// it) leaves answers as they were.
+const ALLOWED_SLOT = '__nativelyRepoBriefAnswersAllowed';
+const allowedSlot = globalThis as unknown as Record<string, (() => boolean) | null | undefined>;
+function answersAllowed(): boolean {
+  const check = allowedSlot[ALLOWED_SLOT];
+  if (typeof check !== 'function') return true;
+  try { return check() === true; } catch { return false; }
+}
+
+/** Tests only: the Pro and Profile Intelligence check, or null for none. */
+export function setRepoBriefAnswersAllowedForTests(check: (() => boolean) | null): void {
+  allowedSlot[ALLOWED_SLOT] = check;
+}
+
 function userDataDir(): string {
   if (process.env.NATIVELY_TEST_USERDATA) return process.env.NATIVELY_TEST_USERDATA;
   const { app } = require('electron') as typeof import('electron');
@@ -27,8 +46,11 @@ function userDataDir(): string {
 /**
  * @param getProfile the résumé as Profile Intelligence holds it (getProfileData),
  *   read when a build starts so a résumé uploaded later still counts.
+ * @param allowedInAnswers Pro or trial, and Profile Intelligence switched on:
+ *   asked on every answer before any brief is read.
  */
-export function initRepoBriefs(getProfile: () => any = () => null): RepoBriefManager {
+export function initRepoBriefs(getProfile: () => any = () => null, allowedInAnswers?: () => boolean): RepoBriefManager {
+  if (allowedInAnswers) allowedSlot[ALLOWED_SLOT] = allowedInAnswers;
   const existing = getInstance();
   if (existing) return existing;
   const { nativelyApiBase } = require('../nativelyApiBase') as typeof import('../nativelyApiBase');
@@ -42,6 +64,15 @@ export function initRepoBriefs(getProfile: () => any = () => null): RepoBriefMan
     },
     // Project Intel is Pro: the licence alone is enough (2026-12-07). Same
     // accessor as the Auto Answer model download; absent in the open-source build.
+    // The trial includes Project Intel (2026-12-07); its token only while it runs.
+    getTrialToken: () => {
+      try {
+        const { trialTimeIsUp } = require('../proAccess') as typeof import('../proAccess');
+        if (trialTimeIsUp()) return null;
+        const { CredentialsManager } = require('../CredentialsManager') as typeof import('../CredentialsManager');
+        return CredentialsManager.getInstance().getTrialToken() ?? null;
+      } catch { return null; }
+    },
     getLicence: () => {
       try {
         const { LicenseManager } = require('../../../premium/electron/services/LicenseManager');
@@ -82,6 +113,7 @@ export async function repoContextForQuestion(
   try {
     const m = getInstance();
     if (!m || !question?.trim()) return '';
+    if (!answersAllowed()) return '';
     const briefs = m.readyBriefs();
     if (!briefs.length) return '';
     return await buildRepoContext(question, briefs, {

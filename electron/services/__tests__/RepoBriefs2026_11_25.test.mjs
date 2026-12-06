@@ -134,6 +134,18 @@ describe('API client', () => {
     await assert.rejects(c.request('https://github.com/a/b'), (e) => e.code === 'no_key' && /Pro/.test(e.message) && !/Add a Natively key/.test(e.message));
     assert.equal(f.calls.length, 0);
   });
+  test('the free trial: its token is sent, and is enough on its own (the trial includes Project Intel)', async () => {
+    const f = fakeFetch(() => ({ body: { id: 'j1', status: 'queued' } }));
+    const c = createRepoBriefClient({ baseUrl: 'https://x', getKey: () => '__trial__', getTrialToken: () => 'TT', fetchImpl: f });
+    await c.request('https://github.com/a/b');
+    assert.equal(f.calls[0].init.headers['x-trial-token'], 'TT');
+    const f2 = fakeFetch(() => ({ body: { id: 'j1', status: 'queued' } }));
+    const c2 = createRepoBriefClient({ baseUrl: 'https://x', getKey: () => undefined, getTrialToken: () => 'TT', fetchImpl: f2 });
+    await c2.request('https://github.com/a/b');
+    assert.equal(f2.calls.length, 1);
+    const ended = createRepoBriefClient({ baseUrl: 'https://x', getKey: () => '__trial__', getTrialToken: () => 'TT', fetchImpl: fakeFetch(() => ({ status: 403, body: { error: 'trial_expired' } })) });
+    await assert.rejects(ended.request('https://github.com/a/b'), (e) => e.code === 'trial_expired' && /trial has ended/.test(e.message));
+  });
   test('licence refusals: inactive waits on the user, an unanswered check is transient', async () => {
     const off = createRepoBriefClient({ baseUrl: 'https://x', getKey: () => null, getLicence: () => ({ key: 'L', provider: 'dodo' }), fetchImpl: fakeFetch(() => ({ status: 403, body: { error: 'license_inactive' } })) });
     await assert.rejects(off.request('https://github.com/a/b'), (e) => e.code === 'license_inactive' && !e.transient && /licence/.test(e.message));
@@ -583,6 +595,28 @@ describe('legacy answer paths (V3 off or failed, manual answer, typed chat fallb
       repoBriefIndex.setRepoBriefManagerForTests(null);
     }
     assert.equal(await codeReposBlockForAnswers('What does addOrderItems do?'), '', 'no repositories added');
+  });
+  // 2026-12-07: ready briefs went on feeding answers after Pro ended, or with
+  // Profile Intelligence switched off; the résumé and the JD did not.
+  test('no Pro, or Profile Intelligence off: no repository in the answer; on again: back', async () => {
+    const m = managerWith(scriptedClient({ request: () => ({ id: 'j', status: 'ready', result: PROSHOP }), status: () => null }));
+    m.add('github.com/bradtraversy/proshop_mern', { projectName: 'ProShop eCommerce' });
+    await m.kick();
+    repoBriefIndex.setRepoBriefManagerForTests(m);
+    let allowed = false;
+    repoBriefIndex.setRepoBriefAnswersAllowedForTests(() => allowed);
+    try {
+      const q = 'What does addOrderItems do in your ProShop project?';
+      assert.equal(await codeReposBlockForAnswers(q), '');
+      assert.equal(await repoBriefIndex.repoContextForQuestion(q), '');
+      allowed = true;
+      assert.match(await codeReposBlockForAnswers(q), /orderController\.js:7-38/);
+      repoBriefIndex.setRepoBriefAnswersAllowedForTests(() => { throw new Error('licence store unreadable'); });
+      assert.equal(await repoBriefIndex.repoContextForQuestion(q), '', 'a failing check withholds');
+    } finally {
+      repoBriefIndex.setRepoBriefAnswersAllowedForTests(null);
+      repoBriefIndex.setRepoBriefManagerForTests(null);
+    }
   });
 });
 

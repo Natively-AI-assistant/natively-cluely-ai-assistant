@@ -51,7 +51,7 @@ export interface RepoBriefManagerDeps {
 }
 
 /** The codes that mean "nothing will change until the user does something". */
-const WAITING_CODES = new Set(['no_key', 'paid_key_required', 'unavailable', 'not_found', 'unauthorized', 'invalid_key', 'daily_limit', 'license_inactive']);
+const WAITING_CODES = new Set(['no_key', 'paid_key_required', 'unavailable', 'not_found', 'unauthorized', 'invalid_key', 'daily_limit', 'license_inactive', 'trial_expired', 'trial_ended', 'invalid_trial_token']);
 
 /**
  * Longest wait for GitHub's allowance. The Natively API reads GitHub without a

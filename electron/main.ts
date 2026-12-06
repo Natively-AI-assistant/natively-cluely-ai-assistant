@@ -3389,7 +3389,15 @@ export class AppState {
     // the last quit. Independent of the orchestrator; it only reads the résumé's
     // GitHub login through it when one exists.
     try {
-      require('./services/repoBrief').initRepoBriefs(() => this.knowledgeOrchestrator?.getProfileData?.() ?? null);
+      require('./services/repoBrief').initRepoBriefs(
+        () => this.knowledgeOrchestrator?.getProfileData?.() ?? null,
+        // In answers only with Pro (or the trial) and Profile Intelligence on,
+        // as the résumé and job description (2026-12-07).
+        () => {
+          const { isProOrTrialActive } = require('./services/proAccess') as typeof import('./services/proAccess');
+          return isProOrTrialActive() && this.knowledgeOrchestrator?.isKnowledgeModeSwitchedOn?.() === true;
+        },
+      );
     } catch (error) {
       console.error('[AppState] Failed to initialize repository briefs:', error);
     }

@@ -92,23 +92,32 @@ export interface RepoBriefClientOptions {
    * way the Auto Answer model download proves Pro.
    */
   getLicence?: () => RepoBriefProLicence | null | undefined;
+  /**
+   * The free trial's token while the trial runs (2026-12-07: the trial includes
+   * Project Intel, like the rest of Profile Intelligence). Sent as
+   * x-trial-token; the server builds under its daily cap per trial.
+   */
+  getTrialToken?: () => string | null | undefined;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
 
-export function createRepoBriefClient({ baseUrl, getKey, getLicence, fetchImpl = globalThis.fetch, timeoutMs = 20_000 }: RepoBriefClientOptions) {
+export function createRepoBriefClient({ baseUrl, getKey, getLicence, getTrialToken, fetchImpl = globalThis.fetch, timeoutMs = 20_000 }: RepoBriefClientOptions) {
   const base = baseUrl.replace(/\/+$/, '');
 
   async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<RepoBriefJob> {
     const key = getKey();
     let licence: RepoBriefProLicence | null | undefined = null;
     try { licence = getLicence?.(); } catch { licence = null; }
-    if (!key && !licence) throw new RepoBriefApiError('no_key', messageForCode('no_key'));
+    let trialToken: string | null | undefined = null;
+    try { trialToken = getTrialToken?.(); } catch { trialToken = null; }
+    if (!key && !licence && !trialToken) throw new RepoBriefApiError('no_key', messageForCode('no_key'));
     // Both when both exist: the server takes the API key first and falls back
     // to the licence (an API plan that lapsed still has Pro).
     const auth: Record<string, string> = {
       ...(key ? { 'x-natively-key': key } : {}),
       ...(licence ? { 'x-natively-pro-license': licence.key, 'x-natively-pro-provider': licence.provider } : {}),
+      ...(trialToken ? { 'x-trial-token': trialToken } : {}),
     };
     let res: Response;
     try {
@@ -154,6 +163,9 @@ export function messageForCode(code: string): string {
     case 'paid_key_required': return 'Repository briefs need Natively Pro or a paid Natively API key';
     case 'license_inactive': return 'Your Pro licence is no longer active. Check Plans & Billing';
     case 'license_check_unavailable': return 'Could not confirm your Pro licence right now';
+    case 'trial_expired':
+    case 'trial_ended':
+    case 'invalid_trial_token': return 'Your free trial has ended. Repository briefs need Natively Pro';
     case 'unavailable':
     case 'not_found': return 'Repository briefs are not available yet';
     case 'repo_not_found': return 'Repository not found. Is it public?';
