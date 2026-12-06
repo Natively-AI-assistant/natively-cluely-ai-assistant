@@ -30,6 +30,11 @@ export const PURCHASE_REASONS: readonly [
 ];
 export type PurchaseReason = (typeof PURCHASE_REASONS)[number];
 
+export const FOUND_US_SOURCES: readonly [
+  'google', 'chatgpt', 'claude', 'perplexity', 'gemini', 'reddit',
+  'youtube', 'x', 'github', 'instagram', 'friend', 'other',
+];
+
 export const MEETING_SURFACES: readonly ['overlay', 'notepad'];
 export const NOTE_RECIPE_IDS: readonly string[];
 export const NOTEPAD_ACTIONS: readonly string[];

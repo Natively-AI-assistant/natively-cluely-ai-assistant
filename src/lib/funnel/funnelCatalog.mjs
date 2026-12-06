@@ -67,6 +67,8 @@ export const CARD_IDS = Object.freeze([
   'natively_api_existing', 'profile_ad', 'jd_ad', 'review_prompt', 'support', 'demo_video',
   // 2026-12-04: the "what stopped you from buying" survey card.
   'purchase_reason',
+  // 2026-12-06: the "where did you find us?" card, first days only.
+  'found_us',
 ])
 
 /**
@@ -82,6 +84,15 @@ export const PLAN_ATTENTION_CARDS = Object.freeze([
 export const PURCHASE_REASONS = Object.freeze([
   'too_expensive', 'not_sure_it_works', 'still_trying', 'using_own_keys',
   'payment_failed', 'wrong_plan', 'bought_already', 'other',
+])
+
+/**
+ * Where someone first heard of Natively (2026-12-06), one tap on the launcher's
+ * first-days card. A fixed list: never a link, a name or a typed answer.
+ */
+export const FOUND_US_SOURCES = Object.freeze([
+  'google', 'chatgpt', 'claude', 'perplexity', 'gemini', 'reddit',
+  'youtube', 'x', 'github', 'instagram', 'friend', 'other',
 ])
 
 /**
@@ -496,6 +507,14 @@ export const FUNNEL_CATALOG = Object.freeze({
     outcome: ['answered', 'dismissed', 'never'],
     product: CHECKOUT_PRODUCTS,
     surface: SURFACES,
+  },
+
+  // The "where did you find us?" card (added 2026-12-06), launcher only, in an
+  // install's first days. answered: they picked one source. dismissed: "Not
+  // now". never: "Don't ask again".
+  found_us: {
+    source: FOUND_US_SOURCES,
+    outcome: ['answered', 'dismissed', 'never'],
   },
 
   // ── The notepad ──────────────────────────────────────────────────────────

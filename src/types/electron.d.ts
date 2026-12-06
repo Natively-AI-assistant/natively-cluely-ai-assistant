@@ -438,6 +438,8 @@ export interface ElectronAPI {
   funnelTrack: (eventType: string, props?: Record<string, string | number | boolean>) => Promise<{ ok: boolean; result?: string; error?: string }>
   /** The last checkout link this install opened (null when none, or while Usage statistics is off). */
   funnelLastCheckout: () => Promise<import('./lastCheckout').LastCheckout | null>
+  /** Whether funnel events are being sent now (Usage statistics on, a packaged build). */
+  funnelEnabled: () => Promise<boolean>
   cardsImportLegacy: (legacy: import('../lib/cards/cardPolicy.mjs').LegacyCardHistory) => Promise<{ ok: boolean; ledger?: import('../lib/cards/cardPolicy.mjs').Ledger; error?: string }>
   onCardsChanged: (cb: (ledger: import('../lib/cards/cardPolicy.mjs').Ledger) => void) => () => void
   onTrialEnded:   (cb: (data: { choice: string; expiresAt?: string; showEndedCard?: boolean }) => void) => () => void

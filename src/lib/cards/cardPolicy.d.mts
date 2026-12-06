@@ -1,7 +1,7 @@
 export type CardId =
   | 'plans' | 'browser_extension' | 'trial_promo' | 'natively_api_new' | 'demo_video'
   | 'max_ultra' | 'natively_api_existing' | 'profile_ad' | 'jd_ad' | 'review_prompt' | 'support'
-  | 'purchase_reason';
+  | 'purchase_reason' | 'found_us';
 export type CardClass = 'onboarding' | 'promo' | 'survey';
 export type Outcome = 'shown' | 'acted' | 'later' | 'never' | 'interrupted';
 

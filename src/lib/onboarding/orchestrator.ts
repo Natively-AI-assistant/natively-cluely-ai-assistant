@@ -66,7 +66,8 @@ export type ToasterId =
   | 'jd_ad'
   | 'max_ultra'
   | 'demo_video'
-  | 'purchase_reason';
+  | 'purchase_reason'
+  | 'found_us';
 
 export interface OrchestratorState {
   version: string;
@@ -156,6 +157,12 @@ export interface UserState {
    * a few real meetings.
    */
   savedMeetingCount: number;
+  /**
+   * Funnel events can be sent now: main's FunnelTelemetry.isEnabled (the Usage
+   * statistics switch, in a packaged build). False until main answers. The
+   * "where did you find us?" card only asks when its answer can be sent.
+   */
+  usageStatsOn: boolean;
 }
 
 export interface Triggers {
@@ -223,6 +230,13 @@ export interface Ctx {
    * a new launch starts without one). The review card asks after a meeting.
    */
   meetingEndedThisLaunch: boolean;
+  /**
+   * This launch began with the first-run Welcome (latched for the launch,
+   * renderer reloads included: launchSession.mjs).
+   */
+  welcomeLaunch: boolean;
+  /** The full-window cards this launch has shown, in order (launchSession.mjs). */
+  launchShown: readonly string[];
 }
 
 export type OrchestratorEvent =
@@ -266,6 +280,7 @@ export const DEFAULT_USER_STATE: UserState = {
   welcomeThisLaunch: false,
   permissionsRecoveryRequested: false,
   savedMeetingCount: 0,
+  usageStatsOn: false,
 };
 
 // ─── Orchestrator ─────────────────────────────────────────────────
@@ -925,6 +940,8 @@ export class OnboardingOrchestrator {
       lastShownTimes: this.state.lastShownTimes,
       now: Date.now(),
       meetingEndedThisLaunch: this.meetingEndedThisLaunch,
+      welcomeLaunch: this.launch.welcome,
+      launchShown: [...this.launch.shown],
     };
   }
 

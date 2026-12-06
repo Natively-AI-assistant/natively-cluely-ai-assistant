@@ -384,6 +384,8 @@ interface ElectronAPI {
   funnelTrack: (eventType: string, props?: Record<string, string | number | boolean>) => Promise<{ ok: boolean; result?: string; error?: string }>;
   /** The last checkout link this install opened (null when none, or while Usage statistics is off). */
   funnelLastCheckout: () => Promise<LastCheckout | null>;
+  /** Whether funnel events are being sent now (Usage statistics on, a packaged build). */
+  funnelEnabled: () => Promise<boolean>;
   cardsImportLegacy: (legacy: Record<string, unknown>) => Promise<{ ok: boolean; ledger?: any; error?: string }>;
   onCardsChanged: (cb: (ledger: any) => void) => () => void;
   /** Emitted by `trial:start` so a trial claimed mid-session unlocks without a relaunch. */
@@ -2097,6 +2099,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cardsRecord: (id: string, outcome: string, meta?: { until?: number }) => ipcRenderer.invoke('cards:record', id, outcome, meta),
   funnelTrack: (eventType: string, props?: Record<string, string | number | boolean>) => ipcRenderer.invoke('funnel:track', eventType, props),
   funnelLastCheckout: () => ipcRenderer.invoke('funnel:last-checkout'),
+  funnelEnabled: () => ipcRenderer.invoke('funnel:enabled'),
   cardsImportLegacy: (legacy: Record<string, unknown>) => ipcRenderer.invoke('cards:import-legacy', legacy),
   onCardsChanged: (cb: (ledger: any) => void) => {
     const sub = (_: any, ledger: any) => cb(ledger);

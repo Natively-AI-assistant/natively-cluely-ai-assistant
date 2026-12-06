@@ -49,10 +49,11 @@ export function quotaCycleEnd(usage) {
 
 /**
  * @param {{ creds?: object, licence?: object, profile?: object, trialLocal?: object,
- *           extension?: object, usage?: object, lastCheckout?: object | null }} sources
+ *           extension?: object, usage?: object, lastCheckout?: object | null,
+ *           funnelEnabled?: boolean }} sources
  * @returns {Partial<import('../onboarding/orchestrator').UserState>}
  */
-export function cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage, lastCheckout } = {}) {
+export function cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage, lastCheckout, funnelEnabled } = {}) {
   const patch = {};
   if (creds) {
     patch.hasNativelyKey = !!creds.hasNativelyKey;
@@ -86,5 +87,7 @@ export function cardInputsFromSources({ creds, licence, profile, trialLocal, ext
   // when the licence and the credentials answered in the same read, or planTier
   // stays at its default 'free' and the card could ask someone who has paid.
   if (lastCheckout !== undefined && licence && creds) patch.lastCheckout = lastCheckout;
+  // Only main's own boolean counts; an older main or a failed read says nothing.
+  if (typeof funnelEnabled === 'boolean') patch.usageStatsOn = funnelEnabled;
   return patch;
 }

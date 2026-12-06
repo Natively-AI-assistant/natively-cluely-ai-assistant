@@ -31,6 +31,7 @@ test('card classes and priorities match the spec', () => {
       review_prompt: ['promo', 5],
       support: ['promo', 6],
       purchase_reason: ['survey', null],
+      found_us: ['survey', null],
     },
   );
 });

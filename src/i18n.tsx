@@ -17,6 +17,7 @@ import { ANSWER_LENGTH_RU, ANSWER_LENGTH_ZH, ANSWER_LENGTH_JA, ANSWER_LENGTH_ES 
 import { KEY_RESEND_RU, KEY_RESEND_ZH, KEY_RESEND_JA, KEY_RESEND_ES } from './i18n.keyResend';
 import { OWN_KEY_REFUSED_RU, OWN_KEY_REFUSED_ZH, OWN_KEY_REFUSED_JA, OWN_KEY_REFUSED_ES } from './i18n.ownKeyRefused';
 import { PURCHASE_REASON_RU, PURCHASE_REASON_ZH, PURCHASE_REASON_JA, PURCHASE_REASON_ES } from './i18n.purchaseReason';
+import { FOUND_US_RU, FOUND_US_ZH, FOUND_US_JA, FOUND_US_ES } from './i18n.foundUs';
 
 // ─── Lightweight in-house i18n ────────────────────────────────────────────────
 // No external dependency. `t(englishText)` returns the translation for the
@@ -71,6 +72,7 @@ const RU: Record<string, string> = {
     ...KEY_RESEND_RU,
     ...OWN_KEY_REFUSED_RU,
     ...PURCHASE_REASON_RU,
+    ...FOUND_US_RU,
     // ── Settings sidebar / navigation ──
     'General': 'Основные',
     'AI Providers': 'AI-провайдеры',
@@ -325,6 +327,7 @@ const ZH: Record<string, string> = {
     ...KEY_RESEND_ZH,
     ...OWN_KEY_REFUSED_ZH,
     ...PURCHASE_REASON_ZH,
+    ...FOUND_US_ZH,
     'Language': '语言',
     'English': '英语',
     'Russian': '俄语',
@@ -354,6 +357,7 @@ const JA: Record<string, string> = {
     ...KEY_RESEND_JA,
     ...OWN_KEY_REFUSED_JA,
     ...PURCHASE_REASON_JA,
+    ...FOUND_US_JA,
     'Language': '言語',
     'English': '英語',
     'Russian': 'ロシア語',
@@ -382,6 +386,7 @@ const ES: Record<string, string> = {
     ...KEY_RESEND_ES,
     ...OWN_KEY_REFUSED_ES,
     ...PURCHASE_REASON_ES,
+    ...FOUND_US_ES,
     'Language': 'Idioma',
     'English': 'Inglés',
     'Russian': 'Ruso',

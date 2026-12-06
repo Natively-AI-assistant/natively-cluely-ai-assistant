@@ -20,6 +20,7 @@ import { BrowserExtensionToaster } from './BrowserExtensionToaster';
 import { PlansToaster } from './PlansToaster';
 import { DemoVideoToaster } from './DemoVideoToaster';
 import { PurchaseReasonToaster, type PurchaseReasonChoice } from './PurchaseReasonToaster';
+import { FoundUsToaster, type FoundUsChoice } from './FoundUsToaster';
 import { SupportToaster } from '../SupportToaster';
 import ReviewPromptHost from '../ReviewPromptHost';
 import {
@@ -31,6 +32,7 @@ import {
 import { CARDS, DAY_MS } from '../../lib/cards/cardPolicy.mjs';
 import { createShowingRecorder } from '../../lib/cards/outcomeLatch.mjs';
 import { PURCHASE_REASON_CARD_OUTCOME, purchaseReasonProps } from '../../lib/cards/purchaseReason.mjs';
+import { FOUND_US_CARD_OUTCOME, foundUsProps } from '../../lib/cards/foundUs.mjs';
 import { createOrchestratorEventChannel } from '../../lib/onboarding/orchestratorEventChannel.mjs';
 import { dispatchGuide } from '../guide/useGuide';
 
@@ -167,6 +169,21 @@ export const OrchestratedToasterHost: React.FC<HostProps> = ({ onOpenSettings, o
     }
     const outcome = PURCHASE_REASON_CARD_OUTCOME[choice.outcome];
     closeWith('purchase_reason')(outcome === 'later' ? undefined : outcome);
+  };
+  /**
+   * "Where did you find us?": the tap is reported the moment it lands, before
+   * the card's close animation, so nothing that takes the card away in that
+   * half second (Trial ended) can lose it. One found_us event, then the card
+   * outcome (an answer is acted, "Not now" a later, "Don't ask again" a
+   * never; the recorder keeps the first). The card only asks while main sends
+   * funnel events (foundUsEligible), so the event is not awaited. A forced
+   * (dev) showing sends nothing and records nothing.
+   */
+  const chooseFoundUs = (choice: FoundUsChoice) => {
+    if (forced) return;
+    const props = foundUsProps(choice.outcome, choice.outcome === 'answered' ? choice.source : undefined);
+    window.electronAPI?.funnelTrack?.('found_us', props)?.catch?.(() => {});
+    recorder.outcome(FOUND_US_CARD_OUTCOME[choice.outcome]);
   };
   const openSettings = (tab: string) => {
     if (onOpenSettings) onOpenSettings(tab);
@@ -315,6 +332,9 @@ export const OrchestratedToasterHost: React.FC<HostProps> = ({ onOpenSettings, o
 
     case 'purchase_reason':
       return <PurchaseReasonToaster isOpen={true} onClose={closePurchaseReason} />;
+
+    case 'found_us':
+      return <FoundUsToaster isOpen={true} onChoice={chooseFoundUs} onClose={onDismiss('found_us')} />;
 
     case 'review_prompt':
       return (

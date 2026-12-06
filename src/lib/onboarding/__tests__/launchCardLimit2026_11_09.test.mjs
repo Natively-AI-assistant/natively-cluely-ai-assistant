@@ -289,7 +289,7 @@ test('App.tsx tells the orchestrator about the Welcome launch and the failed-mee
   assert.equal(recoveries.length, 2, 'both mic-permission-denied paths');
 });
 
-test('the permissions stage may pass the launch limit only for that recovery', async () => {
+test('the permissions, review and found-us stages alone may pass the launch limit', async () => {
   const { STAGES } = await import(pathToFileURL(join(__dirname, '..', 'stageCatalog.ts')).href);
   const perms = STAGES.find((s) => s.id === 'permissions');
   assert.equal(perms.bypassesLaunchCap({ permissionsRecoveryRequested: true }), true);
@@ -297,5 +297,11 @@ test('the permissions stage may pass the launch limit only for that recovery', a
   const review = STAGES.find((s) => s.id === 'review_prompt');
   assert.equal(review.bypassesLaunchCap({}, { meetingEndedThisLaunch: true }), true, 'the review card, right after a meeting (2026-12-06)');
   assert.equal(review.bypassesLaunchCap({}, { meetingEndedThisLaunch: false }), false);
-  assert.ok(STAGES.filter((s) => s.id !== 'permissions' && s.id !== 'review_prompt').every((s) => !s.bypassesLaunchCap), 'no other stage passes it');
+  const foundUs = STAGES.find((s) => s.id === 'found_us');
+  const fu = (welcomeLaunch, launchShown) => foundUs.bypassesLaunchCap({}, { welcomeLaunch, launchShown });
+  assert.equal(fu(true, ['permissions', 'plans']), true, '"where did you find us?", right after Plans on the Welcome launch (2026-12-06)');
+  assert.equal(fu(true, ['permissions', 'demo_video']), false, 'never a third card after another one');
+  assert.equal(fu(true, ['permissions']), false);
+  assert.equal(fu(false, ['permissions', 'plans']), false);
+  assert.ok(STAGES.filter((s) => !['permissions', 'review_prompt', 'found_us'].includes(s.id)).every((s) => !s.bypassesLaunchCap), 'no other stage passes it');
 });

@@ -18,6 +18,7 @@
 import type { Ctx, StageConfig, ToasterId, UserState, Triggers } from './orchestrator';
 import { entryOf } from '../cards/cardPolicy.mjs';
 import { purchaseReasonEligible } from '../cards/purchaseReason.mjs';
+import { foundUsEligible, earliestSchedulerTime } from '../cards/foundUs.mjs';
 
 /**
  * Engagement policy for the review prompt, mirrored from the review ledger
@@ -92,6 +93,7 @@ export const STAGE_ORDER: ToasterId[] = [
   'demo_video',
   'natively_api_new',
   'browser_extension',
+  'found_us',
   'profile_intelligence',
   'modes_manager',
   'max_ultra',
@@ -181,6 +183,27 @@ export const STAGES: StageConfig[] = [
     triggers: home(6_000),
     requiresStages: ['permissions'],
     customPredicate: ({ userState: s }) => s.extensionSupported && !s.extensionConnected,
+  },
+
+  // "Where did you find us?" (2026-12-06): one tap, in an install's first 7
+  // days, only while Usage statistics can send the answer
+  // (src/lib/cards/foundUs.mjs). After every onboarding card, so on a later
+  // launch it never takes their slot. On the Welcome launch it may pass the
+  // card limit right after Plans, and only then (Welcome → permissions →
+  // Plans → this): the first launch is when the answer is freshest. Someone
+  // who got another card instead of Plans is asked on a later launch. A survey card,
+  // so it neither waits for nor spends the onboarding gap or promo budget.
+  {
+    id: 'found_us',
+    order: 5.5,
+    card: 'found_us',
+    triggers: home(6_000),
+    requiresStages: ['permissions'],
+    customPredicate: (ctx) =>
+      foundUsEligible({ ...ctx.userState, meetingActive: ctx.meetingActive }, ctx.now, earliestSchedulerTime(ctx)),
+    bypassesLaunchCap: (_s, ctx) =>
+      ctx.welcomeLaunch === true && ctx.launchShown?.length === 2
+      && ctx.launchShown[0] === 'permissions' && ctx.launchShown[1] === 'plans',
   },
 
   // ── Gate-only markers (no UI; kept for their persisted completion) ──

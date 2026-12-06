@@ -35,6 +35,7 @@ test('catalog order and card links', () => {
       ['demo_video', 3, 'demo_video'],
       ['natively_api_new', 4, 'natively_api_new'],
       ['browser_extension', 5, 'browser_extension'],
+      ['found_us', 5.5, 'found_us'],
       ['profile_intelligence', 6, null],
       ['modes_manager', 7, null],
       ['max_ultra', 10, 'max_ultra'],

@@ -33,6 +33,9 @@ export const CARDS = Object.freeze({
   // "What's stopping you?" after a checkout that was not paid (2026-12-04,
   // src/lib/cards/purchaseReason.mjs): once per 14 days, 3 times at most.
   purchase_reason: Object.freeze({ cls: 'survey', priority: null, gapMs: 14 * DAY_MS, maxShows: 3 }),
+  // "Where did you find us?" in an install's first days (2026-12-06,
+  // src/lib/cards/foundUs.mjs): 2 days after "Not now", 2 times at most.
+  found_us: Object.freeze({ cls: 'survey', priority: null, gapMs: 2 * DAY_MS, maxShows: 2 }),
 });
 
 export const OUTCOMES = Object.freeze(['shown', 'acted', 'later', 'never', 'interrupted']);
