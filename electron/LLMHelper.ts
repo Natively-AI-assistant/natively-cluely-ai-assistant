@@ -7306,8 +7306,23 @@ let isMultimodal = !!(imagePaths?.length);
       });
     }
 
+    // Priority 11: the selected model on its own provider, LAST (2026-12-07).
+    //
+    // The gap DeepSeek and AgentRouter closed, for every other key that can be
+    // a user's only one: OpenRouter, NVIDIA NIM, LiteLLM, 9Router, Sidrune
+    // (Fluxion), OpenCode and Groq had no rung, so a Pro user on one of them got
+    // "No reasoning model available" on every Profile Intelligence call (résumé
+    // and JD reading, Company Intel, negotiation, cover letter, Role Insight)
+    // and only a Natively key made it work. Profile Intelligence is Pro, and Pro
+    // runs on the user's own keys; Natively API is required only for a pack.
+    //
+    // The model is the one the user picked, as their answers use. Last on
+    // purpose: nobody with a working rung above is moved to another model.
+    const selectedRung = this.structuredSelectedModelRung(message, providers.map((p) => p.name));
+    if (selectedRung) providers.push(selectedRung);
+
     if (providers.length === 0) {
-      throw new Error('No reasoning model available. Please configure an API key (OpenAI, Claude, Gemini, Groq, Natively) or a custom provider.');
+      throw new Error('No reasoning model available. Add an AI provider key in Settings > AI Providers, or a custom provider.');
     }
 
     const MAX_ROTATIONS = 3;
@@ -17345,6 +17360,29 @@ let isMultimodal = !!(imagePaths?.length);
     if (this.isFluxionModel(m) && this.hasFluxionCredential()) return { name: 'Sidrune', run: (u, sys) => this.generateWithFluxion(u, sys) };
     if (this.isAgentRouterModel(m) && this.hasAgentRouterCredential()) return { name: 'AgentRouter', run: (u, sys) => this.generateWithAgentRouter(u, sys) };
     return null;
+  }
+
+  /**
+   * The structured ladder's last rung (2026-12-07): the selected model on its
+   * own provider, when that provider has no rung of its own above. OpenCode
+   * and Groq are checked here because selectedModelTextCall does not cover
+   * them. null when the selected model's provider already has a rung or no key.
+   */
+  private structuredSelectedModelRung(message: string, existing: string[]): { name: string; execute: () => Promise<string> } | null {
+    const m = this.currentModelId;
+    if (!m) return null;
+    if (this.isOpencodeModel(m) && this.hasOpencodeCredential()) {
+      return { name: `OpenCode (${m})`, execute: () => this.generateWithOpencode(message) };
+    }
+    if (this.isGroqModel(m) && this.groqClient) {
+      return { name: `Groq (${m})`, execute: () => this.generateWithGroq(message, m) };
+    }
+    const sel = this.selectedModelTextCall();
+    if (!sel) return null;
+    // OpenAI, Claude, DeepSeek and AgentRouter already have rungs above.
+    if (existing.some((n) => n.startsWith(sel.name))) return null;
+    if (['OpenAI', 'Claude', 'DeepSeek', 'AgentRouter'].includes(sel.name)) return null;
+    return { name: `${sel.name} (${m})`, execute: () => sel.run(message, '') };
   }
 
   /** Direct-key providers usable as a last cloud fallback, each on its default model. */
