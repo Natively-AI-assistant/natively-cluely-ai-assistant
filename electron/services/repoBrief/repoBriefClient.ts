@@ -77,24 +77,44 @@ export function isTransient(e: { code: string; status: number }): boolean {
   return e.status === 0 || e.status >= 500 || e.code === 'busy' || e.code === 'github_rate_limited';
 }
 
+/** A standalone Pro licence (Dodo or Gumroad), which the server confirms itself. */
+export interface RepoBriefProLicence {
+  key: string;
+  provider: 'dodo' | 'gumroad';
+}
+
 export interface RepoBriefClientOptions {
   baseUrl: string;
   getKey: () => string | undefined | null;
+  /**
+   * Project Intel is Pro (2026-12-07): with no paid Natively API key, the Pro
+   * licence alone builds briefs (natively-api repoBriefEntitlement.js), the
+   * way the Auto Answer model download proves Pro.
+   */
+  getLicence?: () => RepoBriefProLicence | null | undefined;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
 
-export function createRepoBriefClient({ baseUrl, getKey, fetchImpl = globalThis.fetch, timeoutMs = 20_000 }: RepoBriefClientOptions) {
+export function createRepoBriefClient({ baseUrl, getKey, getLicence, fetchImpl = globalThis.fetch, timeoutMs = 20_000 }: RepoBriefClientOptions) {
   const base = baseUrl.replace(/\/+$/, '');
 
   async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<RepoBriefJob> {
     const key = getKey();
-    if (!key) throw new RepoBriefApiError('no_key', 'Add a Natively key to build repository briefs');
+    let licence: RepoBriefProLicence | null | undefined = null;
+    try { licence = getLicence?.(); } catch { licence = null; }
+    if (!key && !licence) throw new RepoBriefApiError('no_key', messageForCode('no_key'));
+    // Both when both exist: the server takes the API key first and falls back
+    // to the licence (an API plan that lapsed still has Pro).
+    const auth: Record<string, string> = {
+      ...(key ? { 'x-natively-key': key } : {}),
+      ...(licence ? { 'x-natively-pro-license': licence.key, 'x-natively-pro-provider': licence.provider } : {}),
+    };
     let res: Response;
     try {
       res = await fetchImpl(`${base}${path}`, {
         method,
-        headers: { 'x-natively-key': key, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        headers: { ...auth, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -130,8 +150,10 @@ export type RepoBriefClient = ReturnType<typeof createRepoBriefClient>;
 
 export function messageForCode(code: string): string {
   switch (code) {
-    case 'no_key': return 'Add a Natively key to build repository briefs';
-    case 'paid_key_required': return 'Repository briefs need a paid Natively key';
+    case 'no_key': return 'Repository briefs need Natively Pro or a Natively API key';
+    case 'paid_key_required': return 'Repository briefs need Natively Pro or a paid Natively API key';
+    case 'license_inactive': return 'Your Pro licence is no longer active. Check Plans & Billing';
+    case 'license_check_unavailable': return 'Could not confirm your Pro licence right now';
     case 'unavailable':
     case 'not_found': return 'Repository briefs are not available yet';
     case 'repo_not_found': return 'Repository not found. Is it public?';

@@ -110,6 +110,36 @@ describe('API client', () => {
     await assert.rejects(c.request('https://github.com/a/b'), (e) => e.code === 'no_key');
     assert.equal(f.calls.length, 0);
   });
+  // Project Intel is Pro (2026-12-07): a Lifetime licence with the user's own
+  // model key, and no Natively API key, was told "Add a Natively key".
+  test('a Pro licence alone is sent and builds; no API key header', async () => {
+    const f = fakeFetch(() => ({ body: { id: 'j1', status: 'queued' } }));
+    const c = createRepoBriefClient({ baseUrl: 'https://x', getKey: () => undefined, getLicence: () => ({ key: 'DODO-1', provider: 'dodo' }), fetchImpl: f });
+    await c.request('https://github.com/a/b');
+    const h = f.calls[0].init.headers;
+    assert.equal(h['x-natively-pro-license'], 'DODO-1');
+    assert.equal(h['x-natively-pro-provider'], 'dodo');
+    assert.equal('x-natively-key' in h, false);
+  });
+  test('API key and licence: both are sent, so a lapsed API plan still has Pro', async () => {
+    const f = fakeFetch(() => ({ body: { id: 'j1', status: 'queued' } }));
+    const c = createRepoBriefClient({ baseUrl: 'https://x', getKey: () => 'natively_sk_x', getLicence: () => ({ key: 'G-1', provider: 'gumroad' }), fetchImpl: f });
+    await c.status('j1');
+    assert.equal(f.calls[0].init.headers['x-natively-key'], 'natively_sk_x');
+    assert.equal(f.calls[0].init.headers['x-natively-pro-license'], 'G-1');
+  });
+  test('neither, or a licence lookup that throws: no request, and the message names Pro', async () => {
+    const f = fakeFetch(() => ({ body: {} }));
+    const c = createRepoBriefClient({ baseUrl: 'https://x', getKey: () => '', getLicence: () => { throw new Error('no premium module'); }, fetchImpl: f });
+    await assert.rejects(c.request('https://github.com/a/b'), (e) => e.code === 'no_key' && /Pro/.test(e.message) && !/Add a Natively key/.test(e.message));
+    assert.equal(f.calls.length, 0);
+  });
+  test('licence refusals: inactive waits on the user, an unanswered check is transient', async () => {
+    const off = createRepoBriefClient({ baseUrl: 'https://x', getKey: () => null, getLicence: () => ({ key: 'L', provider: 'dodo' }), fetchImpl: fakeFetch(() => ({ status: 403, body: { error: 'license_inactive' } })) });
+    await assert.rejects(off.request('https://github.com/a/b'), (e) => e.code === 'license_inactive' && !e.transient && /licence/.test(e.message));
+    const down = createRepoBriefClient({ baseUrl: 'https://x', getKey: () => null, getLicence: () => ({ key: 'L', provider: 'dodo' }), fetchImpl: fakeFetch(() => ({ status: 503, body: { error: 'license_check_unavailable' } })) });
+    await assert.rejects(down.request('https://github.com/a/b'), (e) => e.code === 'license_check_unavailable' && e.transient);
+  });
   test('server refusals keep their code; a bare 404 means the endpoint is off', async () => {
     const c1 = createRepoBriefClient({ baseUrl: 'https://x', getKey: () => 'k', fetchImpl: fakeFetch(() => ({ status: 403, body: { error: 'paid_key_required', message: 'Repo briefs need a Natively key' } })) });
     await assert.rejects(c1.request('https://github.com/a/b'), (e) => e.code === 'paid_key_required' && !e.transient);
@@ -203,6 +233,22 @@ describe('manager: background builds', () => {
     m.retryWaiting();
     await m.kick();
     assert.equal(m.list()[0].status, 'ready');
+  });
+  test('a repo left waiting (3.3.0: Pro licence, no API key) is tried again at the next launch', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rb-mgr-'));
+    const refusing = scriptedClient({ request: () => { throw new RepoBriefApiError('no_key', 'Add a Natively key to build repository briefs'); }, status: () => null });
+    const m1 = new RepoBriefManager({ store: new RepoBriefStore(dir), client: refusing, sleep: noSleep, getLogin: () => null });
+    m1.add('github.com/bradtraversy/proshop_mern');
+    await m1.kick();
+    assert.equal(m1.list()[0].status, 'waiting');
+    m1.dispose();
+    const working = scriptedClient({ request: () => ({ id: 'j', status: 'ready', result: PROSHOP }), status: () => null });
+    const m2 = new RepoBriefManager({ store: new RepoBriefStore(dir), client: working, sleep: noSleep, getLogin: () => null });
+    assert.equal(m2.list()[0].status, 'queued');
+    assert.equal(m2.list()[0].error, null);
+    await m2.kick();
+    assert.equal(m2.list()[0].status, 'ready');
+    m2.dispose();
   });
   test('transient failures retry, then fail with the reason; a failed build reports the server error', async () => {
     const busy = scriptedClient({ request: () => { throw new RepoBriefApiError('busy', 'busy', 503); }, status: () => null });

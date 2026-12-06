@@ -51,7 +51,7 @@ export interface RepoBriefManagerDeps {
 }
 
 /** The codes that mean "nothing will change until the user does something". */
-const WAITING_CODES = new Set(['no_key', 'paid_key_required', 'unavailable', 'not_found', 'unauthorized', 'invalid_key', 'daily_limit']);
+const WAITING_CODES = new Set(['no_key', 'paid_key_required', 'unavailable', 'not_found', 'unauthorized', 'invalid_key', 'daily_limit', 'license_inactive']);
 
 /**
  * Longest wait for GitHub's allowance. The Natively API reads GitHub without a
@@ -89,6 +89,11 @@ export class RepoBriefManager extends EventEmitter {
       // A build cut off by quitting resumes from its job id (the server keeps
       // jobs an hour, and its brief cache longer).
       if (r.status === 'building') r.status = 'queued';
+      // Waiting on the user (no key, plan, daily limit): try once more per launch,
+      // since what was missing may now be there. A Pro licence was not enough
+      // before 2026-12-07, so repos added on 3.3.0 sat here for good. With
+      // nothing to send, the client refuses locally, without a request.
+      if (r.status === 'waiting') Object.assign(r, { status: 'queued', error: null });
     }
   }
 

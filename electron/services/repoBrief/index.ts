@@ -40,6 +40,14 @@ export function initRepoBriefs(getProfile: () => any = () => null): RepoBriefMan
         return CredentialsManager.getInstance().getNativelyApiKey();
       } catch { return undefined; }
     },
+    // Project Intel is Pro: the licence alone is enough (2026-12-07). Same
+    // accessor as the Auto Answer model download; absent in the open-source build.
+    getLicence: () => {
+      try {
+        const { LicenseManager } = require('../../../premium/electron/services/LicenseManager');
+        return LicenseManager.getInstance().getProLicenceForDownload?.() ?? null;
+      } catch { return null; }
+    },
   });
   const instance = new RepoBriefManager({
     store: new RepoBriefStore(path.join(userDataDir(), 'repo-briefs')),
