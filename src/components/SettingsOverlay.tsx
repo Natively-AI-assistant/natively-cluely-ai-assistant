@@ -2756,9 +2756,10 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                 <AppWindow size={20} aria-hidden="true" />
                                                             </div>
                                                             <div className="min-w-0">
-                                                                <h3 className="settings-title text-text-primary">{t('Quit on close in Undetectable mode')}</h3>
+                                                                <h3 className="settings-title text-text-primary">{t('Keep running when closed')}</h3>
                                                                 <p className="text-xs text-text-secondary mt-0.5">
-                                                                    {t('Turn off to keep Natively running.')}
+                                                                    {t('In Undetectable mode, closing hides Natively. Bring it back with {keys}.')
+                                                                        .replace('{keys}', (shortcuts.toggleVisibility ?? []).join('+') || t('the Toggle Visibility shortcut'))}
                                                                 </p>
                                                                 {launcherClosePreferenceError && (
                                                                     <p role="status" className="text-xs text-red-400 mt-0.5">
@@ -2770,8 +2771,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             </div>
                                                         </div>
                                                         <SettingsToggle
-                                                            checked={quitOnCloseInUndetectableMode !== false}
-                                                            label={t('Quit on close in Undetectable mode')}
+                                                            checked={quitOnCloseInUndetectableMode === false}
+                                                            label={t('Keep running when closed')}
                                                             disabled={quitOnCloseInUndetectableMode === null || savingLauncherClosePreference}
                                                             onChange={saveLauncherClosePreference}
                                                         />
