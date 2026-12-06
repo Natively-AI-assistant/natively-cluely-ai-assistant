@@ -2,29 +2,36 @@
  * Pure decision for what the launcher window's close (X / Alt+F4) should do
  * (unit-tested, platform injected so both branches run on any host).
  *
- * Extracted from WindowHelper's launcher 'close' handler on 2026-09-12 after
- * three Windows reviews said "closing the app doesn't work / only in Task
- * Manager": on win32/linux the close hides to the tray, but undetectable mode
- * destroys the tray AND removes the taskbar button, so after X nothing on
- * screen could bring the window back or quit it. Hide-to-tray is only a valid
- * answer to X while a tray exists to come back from; with no tray, X quits.
+ * NO-TRAY RULE (2026-09-12, three Windows reviews "closing the app doesn't
+ * work / only in Task Manager"): Undetectable mode destroys the tray and
+ * removes the taskbar button, so hiding left nothing on screen to bring the
+ * window back or quit it. So in Undetectable mode X quits by default. The
+ * user can opt out (Settings > General, Windows/Linux); then X hides, but only
+ * while the Toggle Visibility shortcut is live to bring the launcher back.
  *
  * @param {{
  *   platform: string,
  *   isDev: boolean,
  *   quitting: boolean,
  *   hasTray: boolean,
+ *   isUndetectable: boolean,
+ *   quitOnCloseInUndetectableMode?: boolean,
+ *   canRestoreWithShortcut?: boolean,
  * }} input
  * @returns {'close' | 'hide' | 'quit'}
  *   'close' — let the OS close proceed (darwin, or the app is already quitting)
- *   'hide'  — preventDefault and hide to the tray
- *   'quit'  — preventDefault and quit the app
+ *   'hide'  — hide the launcher and keep the app running
+ *   'quit'  — request that the app quit
  */
-export function decideLauncherClose({ platform, isDev, quitting, hasTray }) {
+export function decideLauncherClose({ platform, isDev, quitting, hasTray, isUndetectable, quitOnCloseInUndetectableMode, canRestoreWithShortcut }) {
   if (platform === 'darwin') return 'close';
   if (quitting) return 'close';
   // Dev: a hidden headless process survives Ctrl-C on Windows and holds the
-  // single-instance lock and port 5180 (2026-07-10 rule).
+  // single-instance lock and port 5180 (2026-07-10 rule). Applies in
+  // Undetectable mode too, whatever the close preference says.
   if (isDev) return 'quit';
+  if (isUndetectable) {
+    return quitOnCloseInUndetectableMode === false && canRestoreWithShortcut === true ? 'hide' : 'quit';
+  }
   return hasTray ? 'hide' : 'quit';
 }

@@ -181,6 +181,8 @@ interface ElectronAPI {
   windowMinimize: () => Promise<void>;
   windowMaximize: () => Promise<void>;
   windowClose: () => Promise<void>;
+  getQuitWhenClosingWithoutTray: () => Promise<boolean>;
+  setQuitWhenClosingWithoutTray: (enabled: boolean) => Promise<boolean>;
   windowIsMaximized: () => Promise<boolean>;
 
   analyzeImageFile: (path: string) => Promise<void>;
@@ -1824,6 +1826,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   windowMinimize: () => ipcRenderer.invoke('window-minimize'),
   windowMaximize: () => ipcRenderer.invoke('window-maximize'),
   windowClose: () => ipcRenderer.invoke('window-close'),
+  getQuitWhenClosingWithoutTray: () => ipcRenderer.invoke('get-quit-when-closing-without-tray'),
+  setQuitWhenClosingWithoutTray: (enabled: boolean) => ipcRenderer.invoke('set-quit-when-closing-without-tray', enabled),
   windowIsMaximized: () => ipcRenderer.invoke('window-is-maximized'),
 
   analyzeImageFile: (path: string) => ipcRenderer.invoke('analyze-image-file', path),

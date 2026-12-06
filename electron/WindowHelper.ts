@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, screen, systemPreferences } from 'electron';
+import { app, BrowserWindow, globalShortcut, Menu, screen, systemPreferences } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AppState } from './main';
@@ -25,6 +25,8 @@ import { setVisibleOnAllWorkspacesKeepingDock } from './utils/macDockPolicy';
 import { clearStaleHover } from './utils/overlayAuxHover';
 import { resizeEnvelopeFor, OVERLAY_PANEL_INSET } from '../src/lib/overlayCustomSize.mjs';
 import { decideLauncherClose } from '../src/lib/launcherCloseDecision.mjs';
+import { SettingsManager } from './services/SettingsManager';
+import { probeAccelerator } from './services/acceleratorValidation';
 import { DEV_SERVER_URL } from './devServerUrl';
 import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutRestore';
 
@@ -1216,9 +1218,10 @@ export class WindowHelper {
     //
     // NO-TRAY RULE (2026-09-12, three Windows reviews "closing the app doesn't
     // work / only in Task Manager"): undetectable mode destroys the tray and
-    // removes the taskbar button, so hide-to-tray left the user with no way
-    // to bring the window back or quit. Hide only while a tray exists;
-    // otherwise X quits. Decision table: src/lib/launcherCloseDecision.mjs.
+    // removes the taskbar button, so X quits there by default. A user who
+    // turns "Quit on close in Undetectable mode" off gets a hide instead, but
+    // only while Toggle Visibility is registered to bring the launcher back.
+    // Decision table: src/lib/launcherCloseDecision.mjs.
     if (process.platform !== 'darwin') {
       this.launcherWindow.on('close', (e) => {
         const decision = decideLauncherClose({
@@ -1226,6 +1229,7 @@ export class WindowHelper {
           isDev,
           quitting: this.appState.isQuitting(),
           hasTray: this.appState.hasTray(),
+          ...this.undetectableCloseInputs(),
         });
         if (decision === 'close') return;
         if (decision === 'quit') {
@@ -2548,6 +2552,20 @@ export class WindowHelper {
     } else {
       this.switchToLauncher(inactive);
     }
+  }
+
+  /**
+   * Inputs for the launcher close decision in Undetectable mode (Windows/Linux):
+   * the user's "Quit on close" preference, and whether Toggle Visibility is
+   * registered right now, so a hide never strands an invisible app.
+   */
+  private undetectableCloseInputs(): { isUndetectable: boolean; quitOnCloseInUndetectableMode?: boolean; canRestoreWithShortcut: boolean } {
+    const toggle = KeybindManager.getInstance().getKeybind('general:toggle-visibility')?.trim() ?? '';
+    return {
+      isUndetectable: this.appState.getUndetectable(),
+      quitOnCloseInUndetectableMode: SettingsManager.getInstance().get('quitWhenClosingWithoutTray'),
+      canRestoreWithShortcut: probeAccelerator(toggle, (acc) => globalShortcut.isRegistered(acc)) === 'alive',
+    };
   }
 
   public toggleMainWindow(onCurrentDisplay = false): void {

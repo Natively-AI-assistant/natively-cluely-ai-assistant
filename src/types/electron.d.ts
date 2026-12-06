@@ -271,6 +271,8 @@ export interface ElectronAPI {
   windowMinimize: () => Promise<void>
   windowMaximize: () => Promise<void>
   windowClose: () => Promise<void>
+  getQuitWhenClosingWithoutTray: () => Promise<boolean>
+  setQuitWhenClosingWithoutTray: (enabled: boolean) => Promise<boolean>
   windowIsMaximized: () => Promise<boolean>
 
   analyzeImageFile: (path: string) => Promise<void>
