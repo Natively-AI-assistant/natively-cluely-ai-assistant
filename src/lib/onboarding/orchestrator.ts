@@ -150,6 +150,12 @@ export interface UserState {
    * is the way out, so this launch's card limit does not hold it back.
    */
   permissionsRecoveryRequested: boolean;
+  /**
+   * Meetings saved on this device, the seeded demo meeting left out (the
+   * Launcher's list, which holds the latest 50). The review card waits for
+   * a few real meetings.
+   */
+  savedMeetingCount: number;
 }
 
 export interface Triggers {
@@ -196,7 +202,7 @@ export interface StageConfig {
    * Every card stage counts against one full-window card per launch
    * (launchSession.mjs). True here lets this stage show past it.
    */
-  bypassesLaunchCap?: (s: UserState) => boolean;
+  bypassesLaunchCap?: (s: UserState, ctx: Ctx) => boolean;
 }
 
 export interface Ctx {
@@ -212,6 +218,11 @@ export interface Ctx {
   skipped: ReadonlySet<string>;
   lastShownTimes: Record<string, number>;
   now: number;
+  /**
+   * A meeting went from active to inactive during this launch (not persisted:
+   * a new launch starts without one). The review card asks after a meeting.
+   */
+  meetingEndedThisLaunch: boolean;
 }
 
 export type OrchestratorEvent =
@@ -254,6 +265,7 @@ export const DEFAULT_USER_STATE: UserState = {
   trialEndedOpen: false,
   welcomeThisLaunch: false,
   permissionsRecoveryRequested: false,
+  savedMeetingCount: 0,
 };
 
 // ─── Orchestrator ─────────────────────────────────────────────────
@@ -285,6 +297,8 @@ export class OnboardingOrchestrator {
   private lastCardClosedAt: number | null = null;
   /** A full-window card the orchestrator does not schedule (the update card) holds the slot. */
   private externalCardId: string | null = null;
+  /** See Ctx.meetingEndedThisLaunch. Per launch, so never persisted. */
+  private meetingEndedThisLaunch = false;
 
   constructor() {
     this.state = loadState();
@@ -300,9 +314,9 @@ export class OnboardingOrchestrator {
   }
 
   /** One full-window card per launch, unless the stage may pass it now. */
-  private launchSlotOpen(config: StageConfig, s: UserState): boolean {
+  private launchSlotOpen(config: StageConfig, ctx: Ctx): boolean {
     if (config.isGateOnly) return true;
-    if (config.bypassesLaunchCap?.(s)) return true;
+    if (config.bypassesLaunchCap?.(ctx.userState, ctx)) return true;
     return launchCapAllows(this.launch, config.id);
   }
 
@@ -459,6 +473,7 @@ export class OnboardingOrchestrator {
         break;
 
       case 'meeting:state':
+        if (this.state.meetingActive && !event.isActive) this.meetingEndedThisLaunch = true;
         this.state.meetingActive = event.isActive;
         this.persist();
         break;
@@ -552,7 +567,7 @@ export class OnboardingOrchestrator {
       if (config.onceEver && ctx.completed[id] && !config.reEligibility?.(ctx.userState, ctx.completed)) continue;
       if (config.requiresStages?.some(dep => !ctx.completed[dep] && !ctx.skipped.has(dep))) continue;
       // This launch already had its card: nothing to wait for until the next.
-      if (!this.launchSlotOpen(config, ctx.userState)) continue;
+      if (!this.launchSlotOpen(config, ctx)) continue;
 
       const triggers = config.triggers;
       // These values cannot become true merely by waiting, so wait for their
@@ -691,7 +706,7 @@ export class OnboardingOrchestrator {
 
     // 7. One full-window card per launch, spacing after the previous card,
     // and the card ledger.
-    if (!this.launchSlotOpen(config, ctx.userState)) return false;
+    if (!this.launchSlotOpen(config, ctx)) return false;
     if (!config.isGateOnly && this.spacingRemainingMs() > 0) return false;
     if (config.card) {
       const wait = this.cardWaitMs(config.card, ctx);
@@ -909,6 +924,7 @@ export class OnboardingOrchestrator {
       skipped: this.state.skipped,
       lastShownTimes: this.state.lastShownTimes,
       now: Date.now(),
+      meetingEndedThisLaunch: this.meetingEndedThisLaunch,
     };
   }
 

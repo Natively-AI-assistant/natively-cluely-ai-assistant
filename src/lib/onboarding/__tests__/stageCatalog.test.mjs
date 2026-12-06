@@ -288,6 +288,8 @@ test('review_prompt: enough sessions alone qualifies, even with little usage', (
     startupCount: REVIEW_PROMPT_MIN_SESSIONS,
     totalUsageMs: 60 * 1000, // one minute — nowhere near the usage gate
     homepageMountedFor: 11_000,
+    meetingEndedThisLaunch: true,
+    userState: { ...DEFAULT_USER_STATE, savedMeetingCount: 5 },
   });
   assert.equal(show('review_prompt', ctx), true);
 });
@@ -298,6 +300,8 @@ test('review_prompt: enough usage alone qualifies, even on first session', () =>
     startupCount: 1,
     totalUsageMs: REVIEW_PROMPT_MIN_USAGE_MS,
     homepageMountedFor: 11_000,
+    meetingEndedThisLaunch: true,
+    userState: { ...DEFAULT_USER_STATE, savedMeetingCount: 5 },
   });
   assert.equal(show('review_prompt', ctx), true);
 });
@@ -308,8 +312,22 @@ test('review_prompt: withheld until at least one engagement gate is met', () => 
     startupCount: REVIEW_PROMPT_MIN_SESSIONS - 1,
     totalUsageMs: REVIEW_PROMPT_MIN_USAGE_MS - 1,
     homepageMountedFor: 11_000,
+    meetingEndedThisLaunch: true,
+    userState: { ...DEFAULT_USER_STATE, savedMeetingCount: 5 },
   });
   assert.equal(show('review_prompt', ctx), false);
+});
+
+test('review_prompt: never at launch, only after a meeting ends', () => {
+  const ctx = makeCtx({
+    completed: { ads: 1 },
+    startupCount: 99,
+    totalUsageMs: 99 * 60 * 1000,
+    homepageMountedFor: 11_000,
+    userState: { ...DEFAULT_USER_STATE, savedMeetingCount: 50 },
+  });
+  assert.equal(show('review_prompt', ctx), false);
+  assert.equal(show('review_prompt', { ...ctx, meetingEndedThisLaunch: true }), true);
 });
 
 test('review_prompt: engagement does not bypass the other triggers', () => {

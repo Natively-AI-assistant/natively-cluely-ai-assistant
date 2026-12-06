@@ -104,6 +104,14 @@ const formatTime = (dateStr: string) => {
 const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSettings, onOpenProfile, onOpenModes, onPageChange, ollamaPullStatus = 'idle', ollamaPullPercent = 0, ollamaPullMessage = '' }) => {
     const t = useT();
     const [meetings, setMeetings] = useState<Meeting[]>([]);
+    // The review card waits for a few real meetings (stageCatalog's
+    // REVIEW_PROMPT_MIN_MEETINGS). The seeded demo meeting is not one; the
+    // list holds the latest 50, plenty for a threshold of five.
+    useEffect(() => {
+        setOrchestratorUserState({
+            savedMeetingCount: meetings.filter((m) => m.id !== 'demo-meeting').length,
+        });
+    }, [meetings]);
     const [isDetectable, setIsDetectable] = useState(false);
     // The minute poll below is set up once: it reads the current value here.
     const isDetectableRef = useRef(isDetectable);

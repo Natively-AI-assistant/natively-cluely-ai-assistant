@@ -51,6 +51,22 @@ export function reviewEngagementMet(ctx: Ctx): boolean {
     || ctx.totalUsageMs >= REVIEW_PROMPT_MIN_USAGE_MS;
 }
 
+/**
+ * When the review card asks (the owner, 2026-12-06): right after a meeting
+ * ends, once the user has had a few real meetings. A rating given just after
+ * the product was used is about the product; one asked at launch is about the
+ * interruption. The engagement floor above still holds (it is the ledgers'
+ * shared rule, ReviewPromptPolicyParity), and five saved meetings clears it in
+ * practice.
+ */
+export const REVIEW_PROMPT_MIN_MEETINGS = 5;
+
+/** A meeting ended this launch and the user has had enough of them. */
+export function reviewAfterMeetingMet(ctx: Ctx): boolean {
+  return ctx.meetingEndedThisLaunch === true
+    && (ctx.userState?.savedMeetingCount ?? 0) >= REVIEW_PROMPT_MIN_MEETINGS;
+}
+
 /** Support asks only engaged users: 10 AI questions or 10 launches. */
 export const SUPPORT_MIN_TURNS = 10;
 export const SUPPORT_MIN_LAUNCHES = 10;
@@ -229,8 +245,14 @@ export const STAGES: StageConfig[] = [
     card: 'review_prompt',
     triggers: home(10_000),
     // Engagement is a predicate, not `triggers`: the orchestrator ANDs triggers
-    // and the policy is "sessions OR usage" (see reviewEngagementMet).
-    customPredicate: (ctx) => promoAudience(ctx.userState) && reviewEngagementMet(ctx),
+    // and the policy is "sessions OR usage" (see reviewEngagementMet). On top
+    // of it the card waits for a meeting to end, after five saved meetings.
+    customPredicate: (ctx) =>
+      promoAudience(ctx.userState) && reviewEngagementMet(ctx) && reviewAfterMeetingMet(ctx),
+    // Most launches have already shown their one card by the time a meeting
+    // ends, so the after-meeting moment may pass this launch's card limit. The
+    // ledger (strikes, retirement, day one, the 72 h promo budget) still holds.
+    bypassesLaunchCap: (_s, ctx) => ctx.meetingEndedThisLaunch === true,
   },
   {
     id: 'support',

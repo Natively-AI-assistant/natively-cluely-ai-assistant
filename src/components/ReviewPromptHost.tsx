@@ -2,8 +2,11 @@
 // Reviews-prompt orchestration. Mounted once at the top level; checks the
 // backend + local ledger for eligibility, then opens the ReviewModal.
 //
-// UX rules implemented here (mirrored from the backend so we don't open a
-// flash-of-modal during slow networks):
+// In the app the launcher's orchestrator opens this card (isOpen), on the
+// review_prompt stage in src/lib/onboarding/stageCatalog.ts: right after a
+// meeting ends, once five meetings are saved (2026-12-06). The self-scheduling
+// path below (check()) is the fallback when no orchestrator drives it; its
+// ledger rules, mirrored from the backend:
 //   * After 3 sessions OR 30 minutes of usage.
 //   * "Maybe later" → 7 days or 3 more sessions.
 //   * "Don't show again" → never.

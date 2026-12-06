@@ -155,12 +155,18 @@ table('jd_ad', [
 ]);
 
 const launches = (n) => ({ ...emptyLedger(NOW), launchCount: n });
+// After a meeting ends, with five meetings saved (2026-12-06), on top of the
+// ledgers' engagement floor.
+const met = (user) => ({ savedMeetingCount: 5, ...user });
+const ended = (counters = {}) => ({ meetingEndedThisLaunch: true, ...counters });
 table('review_prompt', [
-  ['3 launches', { cardLedger: launches(3) }, {}, true],
-  ['2 launches, 30 min of use', { cardLedger: launches(2) }, { totalUsageMs: 30 * 60_000 }, true],
-  ['2 launches, 29 min of use', { cardLedger: launches(2) }, { totalUsageMs: 29 * 60_000 }, false],
-  ['during a trial', { cardLedger: launches(9), hasTrialToken: true }, {}, false],
-  ['Ultra subscriber', { cardLedger: launches(9), planTier: 'ultra' }, {}, false],
+  ['3 launches, after a meeting', met({ cardLedger: launches(3) }), ended(), true],
+  ['2 launches, 30 min of use, after a meeting', met({ cardLedger: launches(2) }), ended({ totalUsageMs: 30 * 60_000 }), true],
+  ['2 launches, 29 min of use', met({ cardLedger: launches(2) }), ended({ totalUsageMs: 29 * 60_000 }), false],
+  ['at launch, no meeting ended yet', met({ cardLedger: launches(9) }), {}, false],
+  ['four meetings saved', { cardLedger: launches(9), savedMeetingCount: 4 }, ended(), false],
+  ['during a trial', met({ cardLedger: launches(9), hasTrialToken: true }), ended(), false],
+  ['Ultra subscriber', met({ cardLedger: launches(9), planTier: 'ultra' }), ended(), false],
 ]);
 
 table('support', [

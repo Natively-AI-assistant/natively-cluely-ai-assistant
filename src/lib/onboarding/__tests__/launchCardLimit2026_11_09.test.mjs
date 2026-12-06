@@ -294,5 +294,8 @@ test('the permissions stage may pass the launch limit only for that recovery', a
   const perms = STAGES.find((s) => s.id === 'permissions');
   assert.equal(perms.bypassesLaunchCap({ permissionsRecoveryRequested: true }), true);
   assert.equal(perms.bypassesLaunchCap({ permissionsRecoveryRequested: false }), false);
-  assert.ok(STAGES.filter((s) => s.id !== 'permissions').every((s) => !s.bypassesLaunchCap), 'no other stage passes it');
+  const review = STAGES.find((s) => s.id === 'review_prompt');
+  assert.equal(review.bypassesLaunchCap({}, { meetingEndedThisLaunch: true }), true, 'the review card, right after a meeting (2026-12-06)');
+  assert.equal(review.bypassesLaunchCap({}, { meetingEndedThisLaunch: false }), false);
+  assert.ok(STAGES.filter((s) => s.id !== 'permissions' && s.id !== 'review_prompt').every((s) => !s.bypassesLaunchCap), 'no other stage passes it');
 });
