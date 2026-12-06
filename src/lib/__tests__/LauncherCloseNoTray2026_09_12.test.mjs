@@ -14,7 +14,7 @@ import { test, describe } from 'node:test';
 import { decideLauncherClose } from '../launcherCloseDecision.mjs';
 
 const packagedWin = { platform: 'win32', isDev: false, quitting: false, isUndetectable: false };
-const undetectableWin = { ...packagedWin, isUndetectable: true, hasTray: false };
+const undetectableWin = { ...packagedWin, isUndetectable: true, hasTray: false, canRestoreWithShortcut: true };
 
 describe('decideLauncherClose', () => {
   test('win32, packaged, tray present → hide with either preference', () => {
@@ -26,6 +26,11 @@ describe('decideLauncherClose', () => {
     assert.equal(decideLauncherClose(undetectableWin), 'quit');
     assert.equal(decideLauncherClose({ ...undetectableWin, quitOnCloseInUndetectableMode: true }), 'quit');
     assert.equal(decideLauncherClose({ ...undetectableWin, quitOnCloseInUndetectableMode: false }), 'hide');
+  });
+
+  test('preference off but Toggle Visibility not live → quit (nothing could bring the window back)', () => {
+    assert.equal(decideLauncherClose({ ...undetectableWin, quitOnCloseInUndetectableMode: false, canRestoreWithShortcut: false }), 'quit');
+    assert.equal(decideLauncherClose({ ...undetectableWin, quitOnCloseInUndetectableMode: false, canRestoreWithShortcut: undefined }), 'quit');
   });
 
   test('the preference follows Undetectable mode even when tray state differs', () => {
@@ -48,7 +53,7 @@ describe('decideLauncherClose', () => {
   test('dev build → quit, so no zombie survives between runs (2026-07-10 rule)', () => {
     assert.equal(decideLauncherClose({ ...packagedWin, isDev: true, hasTray: true }), 'quit');
     assert.equal(decideLauncherClose({ ...packagedWin, isDev: true, hasTray: false }), 'quit');
-    assert.equal(decideLauncherClose({ ...undetectableWin, isDev: true, quitOnCloseInUndetectableMode: false }), 'hide');
+    assert.equal(decideLauncherClose({ ...undetectableWin, isDev: true, quitOnCloseInUndetectableMode: false }), 'quit');
   });
 
   test('darwin never intercepts the close', () => {

@@ -5,4 +5,5 @@ export function decideLauncherClose(input: {
   hasTray: boolean;
   isUndetectable: boolean;
   quitOnCloseInUndetectableMode?: boolean;
+  canRestoreWithShortcut?: boolean;
 }): 'close' | 'hide' | 'quit';
