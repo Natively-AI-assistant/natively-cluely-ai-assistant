@@ -14675,6 +14675,12 @@ export function initializeIpcHandlers(appState: AppState): void {
         reviewText = reviewText.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '').replace(/[<>]/g, '').trim().slice(0, 300)
         if (reviewText.length === 0) reviewText = null
       }
+      // Below five stars the card requires a note (ReviewModal's
+      // reviewNoteRequired). Hold the same line here so a renderer bug can't
+      // send a one-to-four-star rating with no reason.
+      if (payload.rating < 5 && !reviewText) {
+        return { ok: false, error: 'review_text_required_below_5' };
+      }
       const result = await svc.submitReview(apiKey, hwid, {
         rating: payload.rating,
         review_text: reviewText,

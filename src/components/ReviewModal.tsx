@@ -9,10 +9,11 @@
 // from it. Light and dark are one layout; only the CSS variables change.
 //
 // Behaviour is unchanged from the form it replaces:
-//   Step 1 ("review")      — rating 1-5 + optional 300-char note
-//   Step 2 ("testimonial") — Save with name (requires a name) or Send
-//                            anonymously; closing the card here publishes
-//                            nothing
+//   Step 1 ("review")      — rating 1-5 + 300-char note: optional at five
+//                            stars, required below five (the box asks why)
+//   Step 2 ("testimonial") — only when there is a note. Save with name
+//                            (requires a name) or Send anonymously; closing
+//                            the card here publishes nothing
 //   Step 3 ("thanks")      — confirmation, auto-dismisses after 5s
 //
 // All motion is gated on `useReducedMotion()`.
@@ -103,6 +104,23 @@ const RATING_WORDS = ["", "Poor", "Fair", "Good", "Great", "Exceptional"] as con
 const DEFAULT_RATING = 5
 
 /**
+ * Below five stars a note is required, and the box asks for the reason (the
+ * owner, 2026-12-06: only 7 of 67 reviews had words). So a review is either
+ * five stars, with or without a note, or one to four stars with what is wrong.
+ * The main process enforces the same rule (`review:submit`).
+ */
+export function reviewNoteRequired(rating: number): boolean {
+    return rating >= 1 && rating < 5
+}
+
+/** The note box's question for a rating. Short enough for three rows. */
+export function reviewNotePrompt(rating: number): string {
+    if (rating >= 5) return "What do you use Natively for most?"
+    if (rating === 4) return "What would make it a 5? A line is needed to send."
+    return "What went wrong? A line is needed to send."
+}
+
+/**
  * The API returns machine codes (`rate_limited_key`, `hardware_id_required`,
  * `http_500`); this component used to print them verbatim, so users saw raw
  * identifiers in the error slot. Map the ones a user can actually hit to copy
@@ -116,6 +134,7 @@ const ERROR_COPY: Record<string, string> = {
     rate_limited: "Too many attempts just now. Try again in a minute.",
     hardware_id_required: "Couldn't identify this install. Restart Natively and try again.",
     rating_required_1_to_5: "Pick a rating from one to five stars.",
+    review_text_required_below_5: "Tell us what would make it better, then send.",
     review_text_too_long: "That note is over the 300-character limit.",
     review_not_found: "This review is no longer available.",
     not_owner: "This review belongs to a different install.",
@@ -319,12 +338,14 @@ const ReviewModal: React.FC<ReviewModalProps> = ({
 
     const handleSubmitReview = async () => {
         if (rating < 1 || rating > 5 || text.length > MAX_CHARS || submitting) return
+        const note = text.trim()
+        if (reviewNoteRequired(rating) && !note) return
         setSubmitting(true)
         setSubmitError(null)
         try {
             const res = await submitReview({
                 rating,
-                review_text: text.trim().length > 0 ? text.trim() : null,
+                review_text: note.length > 0 ? note : null,
             })
             if (!res.ok) {
                 setSubmitError(errorCopy(res.error, "Couldn't share that. Try again."))
@@ -332,7 +353,14 @@ const ReviewModal: React.FC<ReviewModalProps> = ({
                 return
             }
             setReviewId(res.id || null)
-            setStep("testimonial")
+            // Step 2 signs the words; a bare rating has none to sign, so it
+            // goes straight to the receipt ("Your rating was recorded").
+            if (note) {
+                setStep("testimonial")
+            } else {
+                setAttributionSkipped(true)
+                setStep("thanks")
+            }
             setSubmitting(false)
             if (res.id) onSubmitted?.(res.id)
         } catch {
@@ -589,7 +617,10 @@ const StepReview: React.FC<StepReviewProps> = ({
 }) => {
     const remaining = maxChars - text.length
     const showCounter = remaining <= 60
-    const canSubmit = rating >= 1 && rating <= 5 && !submitting
+    const hasNote = text.trim().length > 0
+    const noteRequired = reviewNoteRequired(rating)
+    const canSubmit = rating >= 1 && rating <= 5 && !submitting && (!noteRequired || hasNote)
+    const notePrompt = reviewNotePrompt(rating)
 
     // Arrow-key navigation for the radio group (ARIA APG).
     const handleStarKey = useCallback((e: React.KeyboardEvent<HTMLButtonElement>, n: number) => {
@@ -615,7 +646,7 @@ const StepReview: React.FC<StepReviewProps> = ({
                     the note under it, so the three share a right edge. */}
                 <div className="review-fit">
                 <p className="review-standfirst">
-                    One rating, thirty seconds. It genuinely shapes<br />what we build next.
+                    Five stars? Send it as is. Below that, tell us why.<br />It genuinely shapes what we build next.
                 </p>
 
                 <div
@@ -642,7 +673,11 @@ const StepReview: React.FC<StepReviewProps> = ({
                                 if (suppressStarFocusPreview.current) return
                                 if (!submitting) setHoverRating(n)
                             }}
-                            onClick={() => setRating(n)}
+                            onClick={() => {
+                                setRating(n)
+                                // Below five the box asks why; put the caret there.
+                                if (reviewNoteRequired(n)) textareaRef.current?.focus()
+                            }}
                             onKeyDown={(e) => handleStarKey(e, n)}
                             disabled={submitting}
                             className="review-star"
@@ -669,7 +704,7 @@ const StepReview: React.FC<StepReviewProps> = ({
                 </div>
 
                 <div
-                    className="review-note"
+                    className={`review-note${noteRequired ? " is-asking" : ""}`}
                     onClick={(e) => { if (e.target === e.currentTarget) textareaRef.current?.focus() }}
                 >
                     <textarea
@@ -677,10 +712,11 @@ const StepReview: React.FC<StepReviewProps> = ({
                         ref={textareaRef}
                         value={text}
                         onChange={(e) => setText(e.target.value.slice(0, maxChars))}
-                        placeholder="What worked, what didn't, what surprised you…"
+                        placeholder={notePrompt}
                         rows={3}
                         disabled={submitting}
-                        aria-label="Optional feedback"
+                        aria-label={notePrompt}
+                        aria-required={noteRequired}
                         className="review-note-input"
                     />
                     <AnimatePresence initial={false}>
@@ -709,7 +745,7 @@ const StepReview: React.FC<StepReviewProps> = ({
                         transition={SPRING_SNAPPY}
                         className="review-cta"
                     >
-                        {submitting ? <><Spinner tone="ink" reduced={reduced} />Sending</> : "Send rating"}
+                        {submitting ? <><Spinner tone="ink" reduced={reduced} />Sending</> : (noteRequired || hasNote ? "Send review" : "Send rating")}
                     </motion.button>
                     {prompted && (
                         <div className="review-quiet-row">

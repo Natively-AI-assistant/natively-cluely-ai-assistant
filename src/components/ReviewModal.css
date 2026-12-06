@@ -289,10 +289,14 @@
   transition: background-color 200ms ease, box-shadow 200ms ease;
 }
 .review-note:hover { background: var(--rv-field-live); }
+/* Below five stars the note is required: a gold edge says the box is the next
+   step, without adding a line of text (the card keeps its height). */
+.review-note.is-asking { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rv-gold) 55%, transparent); }
 .review-note:focus-within {
   background: var(--rv-field-live);
   box-shadow: inset 0 0 0 1px var(--rv-outline);
 }
+.review-note.is-asking:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rv-gold) 70%, transparent); }
 .review-note-input {
   display: block;
   box-sizing: border-box;

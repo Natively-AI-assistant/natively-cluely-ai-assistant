@@ -172,7 +172,7 @@ describe('Review card: the note is a soft surface', () => {
     // The owner, 2026-10-12: "the horizontal width of the message box should
     // be as much as the shapes text", the standfirst's first line.
     test('it is as wide as the standfirst\'s first line, whatever the font', () => {
-        assert.match(MODAL, /className="review-fit">\s*<p className="review-standfirst">\s*One rating, thirty seconds\. It genuinely shapes<br \/>what we build next\.\s*<\/p>[\s\S]*?className="review-rating-rail"[\s\S]*?className="review-note"/,
+        assert.match(MODAL, /className="review-fit">\s*<p className="review-standfirst">\s*Five stars\? Send it as is\. Below that, tell us why\.<br \/>It genuinely shapes what we build next\.\s*<\/p>[\s\S]*?className="review-rating-rail"[\s\S]*?className=\{`review-note/,
             'the line is held where it breaks, and the stars and the note sit in the same box');
         assert.match(rule('.review-fit'), /width: max-content/);
         assert.match(rule('.review-fit .review-standfirst'), /white-space: nowrap/, 'the only child that gives the box a width');
@@ -180,7 +180,7 @@ describe('Review card: the note is a soft surface', () => {
     });
 
     test('a click on the surface\'s own padding lands in the textarea', () => {
-        assert.match(MODAL, /className="review-note"\s*onClick=\{\(e\) => \{ if \(e\.target === e\.currentTarget\) textareaRef\.current\?\.focus\(\) \}\}/);
+        assert.match(MODAL, /className=\{`review-note\$\{noteRequired \? " is-asking" : ""\}`\}\s*onClick=\{\(e\) => \{ if \(e\.target === e\.currentTarget\) textareaRef\.current\?\.focus\(\) \}\}/);
     });
 });
 
