@@ -6,6 +6,46 @@
 
 - **Switch report** — when the Natively key switch moves your settings to Natively API, puts them back, or holds back (a meeting is running, the key was refused, no answer), the app now sends one anonymous count of that decision with yes/no flags for which settings moved. No setting value, key or provider name is sent.
 
+## [3.3.1] - 2026-12-07
+
+Pro on your own keys: Project Intel with a Pro licence, Profile Intelligence on every AI provider, the Unlimited plan, and Keep running when closed. Full notes: [v3.3.1](docs/releases/v3.3.1.md).
+
+### Added
+
+- **Project Intel with a Pro licence** — the app sends the Pro licence beside or instead of the Natively key, and natively-api confirms it, so Pro buyers with their own model keys can build repository briefs. Repos left waiting on 3.3.0 are tried again at the next launch, and the free trial builds them under a daily cap per trial.
+- **Unlimited plan** — $45 a month or $450 a year, a fifth card on Settings → Plans & Billing (Monthly and Yearly) with its own periwinkle band. All-day meetings and AI under the fair use policy, one meeting at a time; no hours on the card. It includes Pro, and its daily limit has its own "Daily Limit Reached" message.
+- **Keep running when closed** — Windows and Linux, Settings → General, off by default. With it on, closing the launcher in Undetectable mode hides Natively, but only while the Toggle Visibility shortcut is registered; otherwise it still quits, so nothing invisible is left without a tray. Dev builds always quit (#831).
+- **"Where did you find us?"** — a one-tap card in an install's first 7 days, after the onboarding cards, never during a meeting, only while Usage statistics is on.
+- **"What's stopping you?"** — a one-tap card after a checkout opened without a paid plan, at most once every 14 days and 3 times in all; it waits until the plan is known.
+
+### Changed
+
+- **Review card** — opens only right after a meeting ends, once five meetings are saved (the demo meeting does not count). Five stars may be sent without a note; one to four stars need one, and the main process refuses a low rating with no note.
+- **Plan allowances** — the trial modal and the upgrade toaster say Pro 2.5x, Max 4x and Ultra 8x Standard.
+- **Christmas sale** — the Yearly and Lifetime pill reads "Christmas −24%" from 3 December, same prices.
+- **Profile Intelligence Pro page** — its bottom-left card is Project Intel instead of Talking Points.
+
+### Improved
+
+- **Yearly prices** — "Save 17%" beside the monthly share and "2 months free" beside the yearly price, each fading with its face; Hourly's prices roll in slot by slot.
+- **Auto Answer help** — Help lists the three steps (the on-device model decides, the Background Model checks, the Active Model answers unless Fast Response Mode is on), and the AI Providers caption matches, in es/ja/ru/zh too.
+
+### Fixed
+
+- **Profile Intelligence** — runs on OpenRouter, NVIDIA NIM, LiteLLM, 9Router, Sidrune, OpenCode and Groq keys instead of "No reasoning model available"; a last rung runs the selected model on its own provider.
+- **Project Intel** — ready briefs reach answers only with Pro or the trial and Profile Intelligence switched on, like the résumé and job description.
+- **Screenshots** — a PNG or JPEG no encoder can read is counted in images_failed instead of being sent raw, so the spoken question is still answered; Direct Assist reports it as an invalid attachment.
+- **Overlay** — the answer no longer jumps 6px when it finishes streaming.
+- **Licence** — Activate's "subscription not active" error links heynatively.com/pricing, not the dead natively.software/api.
+- **Plans** — Yearly's price row no longer wraps, and Ultra's blurb fits two lines.
+- **Pro pages** — a hovered card's shadow on the Profile Intelligence and Modes gates fades out instead of stopping in a line.
+
+### Technical
+
+- natively-api at 24db552, premium at 52a41bc.
+- Funnel: plan card attention on Plans & Billing, the purchase question with the stored last checkout, and found_us (PRIVACY.md updated).
+- Three Windows-only test hangs fixed; the Vite dev server no longer watches dev:agent's userData.
+
 ## [3.2.1] - Unreleased
 
 One Natively key runs everything: AI, speech, reranker, embeddings and search move to Natively API, plus a diagnostic report option, cleaner local speech, a trial that starts on more machines, and Pro on Windows. Draft notes: [v3.2.1](docs/releases/v3.2.1.md).

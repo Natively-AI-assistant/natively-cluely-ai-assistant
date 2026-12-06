@@ -3,10 +3,9 @@ import { createPortal } from 'react-dom';
 import { useT } from '../i18n';
 import {
     Github, Twitter, Linkedin, Instagram, Send, Star, Bug, Mail, Heart,
-    Smartphone,
     LayoutGrid, Search, FileText, PlayCircle,
     HardDrive, Sliders, Lock, ArrowRight, Check, HandCoins,
-    FolderGit2, MonitorOff, SquareTerminal,
+    FolderGit2, MonitorOff, SquareTerminal, KeyRound,
 } from 'lucide-react';
 import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
 import { AutoAnswerIcon } from './AutoAnswerIcon';
@@ -91,11 +90,15 @@ interface AboutItem { title: string; body: string; badge?: string; Icon: AboutIc
 // screen is mirrored in Undetectable (#630, macOS CGDisplayIsInMirrorSet,
 // Windows Duplicate), show/hide from the phone mirror page (#667), and the
 // HackerRank/LeetCode run result in the page capture (#646).
+// 3.3.1 (2026-12-07), a patch row for the same "What's New in v3.3" heading:
+// Project Intel on a Pro licence (79b00015b) and Profile Intelligence on every
+// own-key provider (5e432e4a2) lead, replacing "Show and hide from your phone"
+// to keep five.
 const WHATS_NEW: AboutItem[] = [
+    { title: 'Pro on your own keys', body: 'Project Intel needs only a Pro licence, and Profile Intelligence runs on any AI provider.', Icon: KeyRound },
     { title: 'Better Auto Answer model', body: 'A new on-device model decides more accurately which questions to answer. In Intelligence.', Icon: AutoAnswerIcon },
     { title: 'Your projects in interviews', body: 'Add your GitHub repos and answers draw on your real work. In Profile Intelligence › Project Intel.', Icon: FolderGit2 },
     { title: 'Hidden on shared screens', body: 'In Undetectable mode, Natively hides while your screen is mirrored to a projector or TV, and comes back after.', Icon: MonitorOff },
-    { title: 'Show and hide from your phone', body: 'The phone mirror page can show or hide Natively on your computer.', Icon: Smartphone },
     { title: 'Run results in page capture', body: "On HackerRank and LeetCode, the capture also includes your code's run result and errors.", Icon: SquareTerminal },
 ];
 
