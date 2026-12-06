@@ -2814,7 +2814,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             </div>
                                                             <div>
                                                                 <h3 className="settings-title text-text-primary">{t('Protect Natively shortcuts')}</h3>
-                                                                <p className="text-xs text-text-secondary mt-0.5">{t('Keeps shortcuts from typing into the app below. Turn off if antivirus flags it.')}</p>
+                                                                <p className="text-xs text-text-secondary mt-0.5">{t('Keeps shortcuts from typing into the app below.')}</p>
                                                             </div>
                                                         </div>
                                                         <SettingsToggle
