@@ -1214,13 +1214,15 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                                                         >
                                                             {/* The brand mark (brand/natively-mark-white.svg) drawn
                                                                 inline: its ring and strokes are heavier than icon.png's,
-                                                                which read thin at 18px on this button. icon.png stays
-                                                                as it is for the other screens that use it. */}
+                                                                which read thin at 18px on this button. Strokes are 80
+                                                                units here (the mark file has 75), a touch heavier again
+                                                                at this size. icon.png stays as it is for the other
+                                                                screens that use it. */}
                                                             <svg
                                                                 viewBox="106 106 812 812" aria-hidden
                                                                 className="w-[18px] h-[18px] shrink-0 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.1)] opacity-90"
                                                             >
-                                                                <path fill="currentColor" d="M512 106 A406 406 0 1 1 512 918 A406 406 0 1 1 512 106 Z M512 181 A331 331 0 1 0 512 843 A331 331 0 1 0 512 181 Z M288 194.91 H363 V829.09 H288 Z M661 194.91 H736 V829.09 H661 Z M269.75 211 L359.44 211 L754.25 813 L664.56 813 Z" />
+                                                                <path fill="currentColor" d="M512 106 A406 406 0 1 1 512 918 A406 406 0 1 1 512 106 Z M512 186 A326 326 0 1 0 512 838 A326 326 0 1 0 512 186 Z M288 194.91 H368 V829.09 H288 Z M656 194.91 H736 V829.09 H656 Z M266.76 211 L362.43 211 L757.24 813 L661.57 813 Z" />
                                                             </svg>
                                                             <span className="drop-shadow-[0_1px_1px_rgba(0,0,0,0.1)] text-[20px] leading-none">
                                                                 {t('Start Natively')}
