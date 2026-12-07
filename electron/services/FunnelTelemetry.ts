@@ -40,7 +40,7 @@ import {
 import { ANSWER_FAILURE_CAUSES, type FunnelProps, type FunnelEntitlement } from '../../src/lib/funnel/funnelCatalog.mjs';
 import { tagCheckoutUrl, viaWebsiteCheckout } from '../../src/lib/funnel/checkoutLinks.mjs';
 import { answerPressProps, type AnswerPressKind } from '../../src/lib/funnel/answerPress.mjs';
-import { createInstallRegistrar, type InstallRegistrar } from '../../src/lib/funnel/funnelInstall.mjs';
+import { createInstallRegistrar, INSTALL_MEETING_REST_MS, type InstallRegistrar } from '../../src/lib/funnel/funnelInstall.mjs';
 import { getAppSessionId, usageFlagEnabled } from './UsageOutbox';
 import { SettingsManager } from './SettingsManager';
 import { nativelyApiBase } from './nativelyApiBase';
@@ -117,6 +117,8 @@ export class FunnelTelemetry {
     /** process_gone: subscribed to the lifecycle tracker, and how many this run has reported. */
     private processGoneWired = false;
     private processGoneSent = 0;
+    /** A process_gone report was queued this run: registration may work (slowly) during a meeting. */
+    private crashReportWaiting = false;
     private meetingWasFirst = false;
     // The running meeting is a Resume of a saved one (2026-11-02).
     private meetingWasResumed = false;
@@ -283,8 +285,12 @@ export class FunnelTelemetry {
                 yieldFn: () => new Promise<void>((resolve) => { setImmediate(resolve); }),
                 sleep: (ms) => new Promise<void>((resolve) => { const t = setTimeout(resolve, ms); t.unref?.(); }),
                 isEnabled: () => this.isEnabled() || this.tokenForSharing > 0,
-                // Never during a meeting: it waits, and so do the events.
-                shouldPause: () => this.meetingStartedAt !== null,
+                // Not during a meeting: it waits, and so do the events. Except
+                // when a crash report is waiting (process_gone): then it works
+                // slowly through the meeting, so the crash is not held until
+                // the meeting ends and lost if the person gives up on the app.
+                shouldPause: () => this.meetingStartedAt !== null && !this.crashReportWaiting,
+                restMs: () => (this.meetingStartedAt !== null ? INSTALL_MEETING_REST_MS : 0),
                 loadToken: (installId) => this.loadState().tokens[installId],
                 saveToken: (installId, token) => {
                     const st = this.loadState();
@@ -477,6 +483,7 @@ export class FunnelTelemetry {
             const result = this.track('process_gone', { ...props });
             if (result === 'queued') {
                 this.processGoneSent++;
+                this.crashReportWaiting = true;
                 void this.getClient().dispatchOnce().catch(() => { /* sent at the next tick */ });
             }
             return result;

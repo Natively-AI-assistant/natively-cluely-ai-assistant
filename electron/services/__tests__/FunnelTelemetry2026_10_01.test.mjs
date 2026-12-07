@@ -548,7 +548,9 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     assert.match(src, /const FIRST_TICK_MS = 30_000;/);
     assert.match(src, /const first = setTimeout\(\(\) => \{ void this\.tick\(\); \}, FIRST_TICK_MS\);/);
     assert.match(src, /yieldFn: \(\) => new Promise<void>\(\(resolve\) => \{ setImmediate\(resolve\); \}\),/);
-    assert.match(src, /shouldPause: \(\) => this\.meetingStartedAt !== null,/);
+    // A meeting holds the puzzle back, unless a crash report waits (2026-12-07): then it rests between slices.
+    assert.match(src, /shouldPause: \(\) => this\.meetingStartedAt !== null && !this\.crashReportWaiting,/);
+    assert.match(src, /restMs: \(\) => \(this\.meetingStartedAt !== null \? INSTALL_MEETING_REST_MS : 0\),/);
     assert.ok(!/worker_threads|new Worker\(/.test(src));
   });
 

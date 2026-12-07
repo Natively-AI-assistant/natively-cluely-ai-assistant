@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import {
   solvePow, createInstallRegistrar,
-  INSTALL_MAX_BITS, INSTALL_SLICE_MS, INSTALL_RETRY_MS, INSTALL_MAX_ATTEMPTS,
+  INSTALL_MAX_BITS, INSTALL_SLICE_MS, INSTALL_RETRY_MS, INSTALL_MAX_ATTEMPTS, INSTALL_MEETING_REST_MS,
 } from '../funnelInstall.mjs';
 import { powInput, leadingZeroBits } from '../funnelPow.mjs';
 
@@ -228,4 +228,54 @@ test('the same code runs on both platforms: nothing here reads the platform', as
   const src = fs.readFileSync(new URL('../funnelInstall.mjs', import.meta.url), 'utf8');
   const code = src.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
   assert.ok(!/process\.platform|worker_threads|new Worker/.test(code));
+});
+
+// ── Working slowly during a meeting (2026-12-07) ─────────────────────────────
+// A crash report waiting to go lets registration run through a meeting, at a
+// slow pace: a rest after every slice, so the meeting keeps the main thread.
+
+test('restMs: the solver rests after every slice while it says so, and not otherwise', async () => {
+  const c = ticking();
+  let resting = true;
+  const r = await solvePow({
+    challenge: 'fic1.rest.sig', bits: 14, sha256, now: c.now, yieldFn: c.yieldFn, sleep: c.sleep, sliceMs: 2,
+    restMs: () => (resting ? INSTALL_MEETING_REST_MS : 0),
+  });
+  assert.ok(r.hashes > 2000);
+  assert.ok(c.sleeps.length >= c.yields - 1, `${c.sleeps.length} rests for ${c.yields} slices`);
+  assert.ok(c.sleeps.every((ms) => ms === INSTALL_MEETING_REST_MS));
+  const quiet = ticking();
+  resting = false;
+  await solvePow({ challenge: 'fic1.rest.sig', bits: 14, sha256, now: quiet.now, yieldFn: quiet.yieldFn, sleep: quiet.sleep, sliceMs: 2, restMs: () => (resting ? 100 : 0) });
+  assert.deepEqual(quiet.sleeps, []);
+});
+
+test('the meeting rest keeps the solver to a small share of the thread', () => {
+  assert.ok(INSTALL_MEETING_REST_MS >= 5 * INSTALL_SLICE_MS, 'at most about a sixth of the time spent hashing');
+});
+
+test('turning telemetry off during a rest stops the solver', async () => {
+  const c = ticking();
+  let enabled = true;
+  const r = await solvePow({
+    challenge: 'fic1.restabort.sig', bits: 40, sha256: boundedSha256(50_000, 'the solver did not stop'), now: c.now, sliceMs: 1,
+    yieldFn: c.yieldFn, sleep: async (ms) => { c.sleeps.push(ms); enabled = false; },
+    shouldAbort: () => !enabled, restMs: () => 100,
+  });
+  assert.equal(r, null);
+});
+
+test('the registrar passes restMs through to the solver', async () => {
+  const c = ticking();
+  const rests = [];
+  const reg = createInstallRegistrar({
+    fetchImpl: async (url) => (String(url).endsWith('/challenge') ? ok({ challenge: 'fic1.reg.sig', difficulty: 16 }) : ok({ install_token: 'fit1.t.sig' })),
+    challengeEndpoint: 'https://x/challenge', registerEndpoint: 'https://x/register', sha256,
+    now: c.now, yieldFn: c.yieldFn, sleep: async (ms) => { rests.push(ms); },
+    isEnabled: () => true, shouldPause: () => false, restMs: () => 100,
+    loadToken: () => undefined, saveToken: () => {}, clearToken: () => {},
+  });
+  const r = await reg.ensureToken(INSTALL);
+  assert.equal(r.token, 'fit1.t.sig');
+  assert.ok(rests.length > 0 && rests.every((ms) => ms === 100));
 });

@@ -14,7 +14,10 @@
 //     and yields between them. It never uses a worker thread: a worker's file
 //     has to be found inside a packaged app, and that path differs on macOS
 //     and Windows.
-//   - Work during a meeting. It waits.
+//   - Work during a meeting. It waits, except when a crash report is waiting
+//     to go (process_gone, 2026-12-07): then it works slowly, resting
+//     INSTALL_MEETING_REST_MS after every slice, so the crash is not lost if
+//     the person gives up on the app.
 //   - Work, or call the server, while Usage statistics is off.
 //   - Lose an event. Events wait in the queue until there is a token.
 //
@@ -31,6 +34,11 @@ import { powInput, leadingZeroBits } from './funnelPow.mjs';
 export const INSTALL_MAX_BITS = 26;
 /** How long the solver may hold the thread before it yields. */
 export const INSTALL_SLICE_MS = 12;
+/**
+ * The rest after each slice while a meeting runs (when it works at all then):
+ * 12 ms of work in every ~112, so the meeting keeps the main thread.
+ */
+export const INSTALL_MEETING_REST_MS = 100;
 /** Hashes between looks at the clock. Small enough that a slice cannot overrun by much. */
 const BATCH = 128;
 
@@ -55,9 +63,10 @@ export const INSTALL_MAX_ATTEMPTS = 3;
  * @param {(ms: number) => Promise<void>} o.sleep
  * @param {() => boolean} [o.shouldAbort]  stop for good (telemetry turned off)
  * @param {() => boolean} [o.shouldPause]  wait (a meeting is running)
+ * @param {() => number} [o.restMs]  rest this long after each slice (0: none)
  * @returns {Promise<{ solution: string, hashes: number } | null>} null when aborted
  */
-export async function solvePow({ challenge, bits, sha256, now, yieldFn, sleep, shouldAbort = () => false, shouldPause = () => false, sliceMs = INSTALL_SLICE_MS, pauseMs = 2000 }) {
+export async function solvePow({ challenge, bits, sha256, now, yieldFn, sleep, shouldAbort = () => false, shouldPause = () => false, restMs = () => 0, sliceMs = INSTALL_SLICE_MS, pauseMs = 2000 }) {
   let n = 0;
   let sliceStart = now();
   for (;;) {
@@ -69,6 +78,11 @@ export async function solvePow({ challenge, bits, sha256, now, yieldFn, sleep, s
       if (shouldAbort()) return null;
       while (shouldPause()) {
         await sleep(pauseMs);
+        if (shouldAbort()) return null;
+      }
+      const rest = restMs();
+      if (Number.isFinite(rest) && rest > 0) {
+        await sleep(rest);
         if (shouldAbort()) return null;
       }
       sliceStart = now();
@@ -87,6 +101,7 @@ export async function solvePow({ challenge, bits, sha256, now, yieldFn, sleep, s
  * @param {(ms: number) => Promise<void>} deps.sleep
  * @param {() => boolean} deps.isEnabled
  * @param {() => boolean} [deps.shouldPause]
+ * @param {() => number} [deps.restMs]
  * @param {(installId: string) => string | undefined} deps.loadToken
  * @param {(installId: string, token: string) => void} deps.saveToken
  * @param {(installId: string) => void} deps.clearToken
@@ -133,7 +148,7 @@ export function createInstallRegistrar(deps) {
 
     const solved = await solvePow({
       challenge, bits: difficulty, sha256: deps.sha256, now: deps.now, yieldFn: deps.yieldFn, sleep: deps.sleep,
-      shouldAbort: () => !deps.isEnabled(), shouldPause: deps.shouldPause,
+      shouldAbort: () => !deps.isEnabled(), shouldPause: deps.shouldPause, restMs: deps.restMs,
     });
     if (!solved) return { skipped: 'aborted' };
     stats.hashes += solved.hashes;

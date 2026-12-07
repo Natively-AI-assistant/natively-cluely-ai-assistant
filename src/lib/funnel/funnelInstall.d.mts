@@ -1,5 +1,6 @@
 export const INSTALL_MAX_BITS: number;
 export const INSTALL_SLICE_MS: number;
+export const INSTALL_MEETING_REST_MS: number;
 export const INSTALL_RETRY_MS: Readonly<{ network: number; refused: number; limited: number }>;
 export const INSTALL_MAX_ATTEMPTS: number;
 
@@ -12,6 +13,7 @@ export function solvePow(o: {
   sleep: (ms: number) => Promise<void>;
   shouldAbort?: () => boolean;
   shouldPause?: () => boolean;
+  restMs?: () => number;
   sliceMs?: number;
   pauseMs?: number;
 }): Promise<{ solution: string; hashes: number } | null>;
@@ -28,6 +30,7 @@ export interface InstallRegistrarDeps {
   sleep: (ms: number) => Promise<void>;
   isEnabled: () => boolean;
   shouldPause?: () => boolean;
+  restMs?: () => number;
   loadToken: (installId: string) => string | undefined;
   saveToken: (installId: string, token: string) => void;
   clearToken: (installId: string) => void;

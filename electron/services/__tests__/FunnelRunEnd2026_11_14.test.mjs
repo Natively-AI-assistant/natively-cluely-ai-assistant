@@ -212,9 +212,7 @@ describe('process_gone (2026-12-07)', { skip: HAVE_BUILD ? false : 'run `npm run
   test('says a meeting was running, counts each one, and stops after five in a run', async () => {
     const h = load({ state: { firstRunSent: true, runEndReported: 'x' } });
     h.ft.setSnapshotResolver(() => SNAPSHOT);
-    // Registered already, as any install is after its first launch. (An install
-    // that has never registered waits for the meeting to end: its one-time
-    // puzzle is paused while a meeting runs.)
+    // Registered already, as any install is after its first launch.
     await h.ft.tick();
     assert.ok(h.registrations.length > 0);
     h.ft.meetingStarted(0, 'overlay');
@@ -228,6 +226,21 @@ describe('process_gone (2026-12-07)', { skip: HAVE_BUILD ? false : 'run `npm run
     await settle();
     assert.ok(sent(h, 'process_gone').some((e) => e.props.in_meeting === true), 'sent during the meeting, not held for later');
     assert.equal(h.ft.processGone({ kind: 'helper', reason: 'killed', quitting: false }), 'invalid');
+  });
+
+  test('an install that never registered still sends it during a meeting: the puzzle works slowly instead of waiting', async () => {
+    const h = load({ state: { firstRunSent: true, runEndReported: 'x' } });
+    h.ft.setSnapshotResolver(() => SNAPSHOT);
+    h.ft.meetingStarted(0, 'overlay');
+    // Without a crash report waiting, a meeting holds registration back as before.
+    await h.ft.tick();
+    assert.equal(h.registrations.length, 0, 'no puzzle during a meeting for ordinary events');
+    assert.equal(h.ft.processGone(overlayCrash), 'queued');
+    for (let i = 0; i < 40 && sent(h, 'process_gone').length === 0; i++) await settle();
+    assert.ok(h.registrations.length > 0, 'registered during the meeting');
+    const ev = sent(h, 'process_gone');
+    assert.equal(ev.length, 1);
+    assert.equal(ev[0].props.in_meeting, true);
   });
 
   test('a clean exit, a quit closing windows, and Usage statistics off report nothing', async () => {
