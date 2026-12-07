@@ -64,6 +64,18 @@ async function launch(platform, dir) {
   return tracker;
 }
 
+/**
+ * The events a new window gets listeners for. Since 2026-12-07 every platform
+ * watches windows come and go (the open-window count, 'closed'); only Windows
+ * listens for the session ending on them.
+ */
+function windowListenersOnCreate() {
+  const on = [];
+  const win = { on: (ev) => on.push(ev), once: (ev) => on.push(ev), isDestroyed: () => false };
+  fire('browser-window-created', {}, win);
+  return on;
+}
+
 /** A marker another process left: the previous session. */
 function leavePrevious(marker) {
   fs.writeFileSync(markerFile(), JSON.stringify({ pid: process.pid + 1, ...marker }));
@@ -161,7 +173,7 @@ test('win32: a session that ends before any quit runs (the OS ends it after sess
 
 test('darwin: powerMonitor shutdown marks an OS shutdown; no window session-end is wired', async () => {
   const tracker = await launch('darwin');
-  assert.equal(handlers['browser-window-created'], undefined);
+  assert.deepEqual(windowListenersOnCreate().filter((e) => e.includes('session-end')), []);
   assert.equal(powerHandlers.shutdown.length, 1);
   powerHandlers.shutdown[0]();
   fire('before-quit', {});
@@ -320,7 +332,7 @@ test('win32: an update or a restart during a pending shutdown is not taken back 
 
 test('darwin: no query-session-end is wired (Windows only)', async () => {
   await launch('darwin');
-  assert.equal(handlers['browser-window-created'], undefined);
+  assert.deepEqual(windowListenersOnCreate().filter((e) => e.includes('session-end')), []);
 });
 
 // ── The debug log as evidence ───────────────────────────────────────────────

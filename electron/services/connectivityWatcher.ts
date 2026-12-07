@@ -54,6 +54,30 @@ export function looksLikeNetworkFailure(lastError: string | undefined): boolean 
   return /plan lookup failed|activation threw|fetch failed|network error|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EPROTO|ENET|EHOST|CERT_|certificate|UNABLE_TO_|socket hang up|timeout|abort/i.test(lastError);
 }
 
+/** The kinds of error that start a check, as funnelCatalog connect_diag `trigger` lists them. */
+export const CONNECT_TRIGGERS = ['timeout', 'reset', 'refused', 'dns', 'cert', 'hang_up', 'abort', 'fetch_failed', 'proxy', 'other'] as const;
+export type ConnectTrigger = typeof CONNECT_TRIGGERS[number];
+
+/**
+ * The kind of error that started a check (2026-12-07). The check says whether
+ * Natively can be reached now, and it usually can ("reachable"), which says
+ * nothing about why the call failed. Only the kind leaves the computer, never
+ * the text.
+ */
+export function triggerOf(lastError: string | undefined): ConnectTrigger {
+  const t = lastError ?? '';
+  if (/ETIMEDOUT|ESOCKETTIMEDOUT|UND_ERR_CONNECT_TIMEOUT|timed?\s?out|timeout/i.test(t)) return 'timeout';
+  if (/ECONNRESET|connection reset/i.test(t)) return 'reset';
+  if (/ECONNREFUSED|ENETUNREACH|EHOSTUNREACH|ENETDOWN|EHOSTDOWN/i.test(t)) return 'refused';
+  if (/ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(t)) return 'dns';
+  if (/CERT_|certificate|UNABLE_TO_|SELF_SIGNED|EPROTO/i.test(t)) return 'cert';
+  if (/socket hang up/i.test(t)) return 'hang_up';
+  if (/abort/i.test(t)) return 'abort';
+  if (/proxy|ERR_TUNNEL/i.test(t)) return 'proxy';
+  if (/fetch failed|network error/i.test(t)) return 'fetch_failed';
+  return 'other';
+}
+
 /** After heal() the Pro check got an answer from the server, whatever the answer was. */
 const ANSWERED = new Set(['activated', 'no_entitlement', 'key_rejected', 'skipped', 'not_needed']);
 
@@ -104,7 +128,7 @@ export function createConnectivityWatcher(deps: WatcherDeps) {
           }
         } catch (e: any) { log(`[ConnectDiag] heal failed: ${e?.message ?? e}`); }
       }
-      try { deps.track({ ...d.report, healed }); } catch { /* telemetry is best effort */ }
+      try { deps.track({ ...d.report, healed, trigger: triggerOf(lastError) }); } catch { /* telemetry is best effort */ }
       try { deps.notify({ verdict: d.verdict, message: healed ? HEALED_MESSAGE : d.userMessage, healed }); } catch { /* the notice is best effort */ }
       log(`[ConnectDiag] verdict ${d.verdict}${healed ? ' (healed)' : ''}`);
     } catch (e: any) {

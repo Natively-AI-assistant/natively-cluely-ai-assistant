@@ -22,6 +22,9 @@ export interface RunEndProps {
   arch?: string;
   translated?: boolean;
   os_version?: number;
+  last_power?: 'suspend' | 'resume' | 'lock_screen' | 'unlock_screen';
+  power_min?: number;
+  windows_open?: number;
 }
 
 export const FATAL_SOURCES: readonly string[];
@@ -44,3 +47,27 @@ export function summarizeRunEnd(
   currentVersion?: string,
   evidence?: { lastLogAt?: number | null; bootAt?: number | null },
 ): { key: string; props: RunEndProps } | null;
+
+export const POWER_EVENTS: readonly string[];
+export const PROCESS_GONE_REASONS: readonly string[];
+export const PROCESS_GONE_WINDOWS: readonly string[];
+export const PROCESS_GONE_PER_RUN: number;
+export function windowOfUrl(url: unknown): string;
+export interface ProcessGoneProps {
+  kind: 'renderer' | 'gpu' | 'helper';
+  reason: string;
+  window: string;
+  in_meeting: boolean;
+  minutes: number;
+  nth: number;
+}
+export function processGoneProps(d: {
+  kind: 'renderer' | 'gpu' | 'helper';
+  reason: unknown;
+  url?: string;
+  startedAt: number;
+  now: number;
+  nth: number;
+  inMeeting: boolean;
+  quitting?: boolean;
+}): ProcessGoneProps | null;

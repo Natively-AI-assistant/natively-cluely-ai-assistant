@@ -93,7 +93,25 @@ export interface LifecycleMarker {
   startupPhase?: string;
   /** The machine, as this run saw it: the crash report's arch, Rosetta and OS version. */
   env?: { platform: string; arch: string; translated?: boolean; osRelease: string };
+  // Added 2026-12-07: what a run that vanished was doing (runEnd.mjs powerProps).
+  /** The computer's last power or session signal (powerMonitor): suspend, resume, lock-screen, unlock-screen. */
+  power?: { event: string; at: string };
+  /** Windows open at the last count. On Windows only a window hears a shutdown ('session-end'). */
+  windows?: number;
 }
+
+/** A renderer, GPU or helper process that died while the app kept running (process_gone). */
+export interface ProcessGoneInfo {
+  kind: 'renderer' | 'gpu' | 'helper';
+  reason: string | undefined;
+  /** The renderer's URL, for runEnd.mjs windowOfUrl to name the window. Never reported as is. */
+  url?: string;
+  /** A quit had begun: windows closing then are not crashes. */
+  quitting: boolean;
+}
+
+/** The powerMonitor events kept on the marker (runEnd.mjs POWER_EVENTS). */
+export const POWER_MONITOR_EVENTS = ['suspend', 'resume', 'lock-screen', 'unlock-screen'] as const;
 
 /** `render-process-gone` / `child-process-gone` reasons that are failures. */
 export const CRASH_REASONS: ReadonlySet<string> = new Set([
@@ -162,6 +180,8 @@ export class LifecycleTracker {
   } | null = null;
   /** When the debug log was last written before this process first wrote to it (ms), or null. */
   private priorLogWriteAt: number | null | undefined = undefined;
+  /** Told when a process dies while the app keeps running (FunnelTelemetry sends process_gone). */
+  private goneListeners: Array<(info: ProcessGoneInfo) => void> = [];
 
   private constructor() {
     this.marker = {
@@ -203,9 +223,47 @@ export class LifecycleTracker {
     try { this.writeMarker(); } catch { /* best-effort */ }
     this.heartbeat = setInterval(() => {
       this.marker.aliveAt = new Date().toISOString();
+      const n = countOpenWindows();
+      if (n !== undefined) this.marker.windows = n;
       try { this.writeMarker(); } catch { /* best-effort */ }
     }, HEARTBEAT_MS);
     this.heartbeat.unref?.();
+
+    // 2026-12-07: the windows open, written when the count changes. Windows'
+    // shutdown notice goes to windows only, so a run with none open cannot
+    // hear one and reads as vanished (runEnd.mjs windows_open). Both platforms
+    // keep the count: macOS runs are the comparison.
+    const noteWindows = () => {
+      const n = countOpenWindows();
+      if (n === undefined || n === this.marker.windows) return;
+      this.marker.windows = n;
+      try { this.writeMarker(); } catch { /* best-effort */ }
+    };
+    try {
+      app.on('browser-window-created', (_event, win: BrowserWindow) => {
+        setImmediate(noteWindows);
+        try { win.once('closed', () => setImmediate(noteWindows)); } catch { /* best-effort */ }
+      });
+    } catch { /* best-effort */ }
+
+    // 2026-12-07: the computer's last power or session signal. A run that
+    // vanished right after 'suspend' went down with a sleeping computer (a
+    // battery that ran out, a hibernate the app did not survive), not a crash.
+    // powerMonitor needs the app ready; lock and unlock are macOS and Windows
+    // only, and a platform that has no such event simply never sends it.
+    try {
+      app.whenReady?.().then(() => {
+        for (const ev of POWER_MONITOR_EVENTS) {
+          try {
+            powerMonitor?.on?.(ev as any, () => {
+              this.marker.power = { event: ev, at: new Date().toISOString() };
+              try { this.writeMarker(); } catch { /* best-effort */ }
+            });
+          } catch { /* best-effort */ }
+        }
+        noteWindows();
+      }).catch(() => { /* best-effort */ });
+    } catch { /* best-effort */ }
 
     // Helper that logs + persists in one place. Never logs secrets.
     const record = (event: string, reason?: QuitReason, meta?: Record<string, unknown>) => {
@@ -287,19 +345,23 @@ export class LifecycleTracker {
 
     app.on('render-process-gone', (event, webContents: WebContents, details: Electron.RenderProcessGoneDetails) => {
       countCrash('renderer', details?.reason);
+      let url = '';
+      try { url = webContents.getURL(); } catch { /* destroyed */ }
       noteIncident(
         'render-process-gone',
         {
           reason: details.reason,
           exitCode: details.exitCode,
           webContentsId: webContents.id,
-          url: safeUrl(webContents.getURL()),
+          url: safeUrl(url),
         }
       );
+      this.emitProcessGone({ kind: 'renderer', reason: details?.reason, url, quitting: this.quitting });
     });
 
     app.on('child-process-gone', (event, details: Electron.Details) => {
-      countCrash(details?.type === 'GPU' ? 'gpu' : 'helper', details?.reason);
+      const kind = details?.type === 'GPU' ? 'gpu' : 'helper';
+      countCrash(kind, details?.reason);
       noteIncident(
         'child-process-gone',
         {
@@ -309,6 +371,7 @@ export class LifecycleTracker {
           serviceName: details.serviceName,
         }
       );
+      this.emitProcessGone({ kind, reason: details?.reason, quitting: this.quitting });
     });
 
     // TODO(electron43): dead event on Electron 43; remove after verifying child-process-gone covers GPU crashes on macOS+Windows
@@ -471,6 +534,21 @@ export class LifecycleTracker {
 
   getPriorLogWrite(): number | null {
     return this.priorLogWriteAt ?? null;
+  }
+
+  /**
+   * Hear about every renderer, GPU or helper process that dies while the app
+   * keeps running (2026-12-07). The listener decides what to report; one that
+   * throws never reaches the lifecycle handlers.
+   */
+  onProcessGone(listener: (info: ProcessGoneInfo) => void): void {
+    this.goneListeners.push(listener);
+  }
+
+  private emitProcessGone(info: ProcessGoneInfo): void {
+    for (const fn of this.goneListeners) {
+      try { fn(info); } catch { /* a listener never breaks the tracker */ }
+    }
   }
 
   private clearPendingShutdown(): void {
@@ -711,6 +789,17 @@ const SENSITIVE_VALUE_PATTERNS: ReadonlyArray<RegExp> = [
 ];
 const MAX_SANITIZE_DEPTH = 4;
 const MAX_STRING_LEN = 200;
+
+/** Windows that exist and are not destroyed, or undefined before the app can say. */
+function countOpenWindows(): number | undefined {
+  try {
+    const all = (BrowserWindow as any)?.getAllWindows?.();
+    if (!Array.isArray(all)) return undefined;
+    return all.filter((w: any) => !(typeof w?.isDestroyed === 'function' && w.isDestroyed())).length;
+  } catch {
+    return undefined;
+  }
+}
 
 function redactString(s: string): string {
   let out = s;

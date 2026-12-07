@@ -233,6 +233,86 @@ function contextProps(marker) {
 }
 
 const isCount = (v) => Number.isInteger(v) && v >= 0
+
+/** powerMonitor's event names (lifecycleTracker.ts), as the catalogue spells them. */
+const POWER_BY_EVENT = Object.freeze({
+  suspend: 'suspend',
+  resume: 'resume',
+  'lock-screen': 'lock_screen',
+  'unlock-screen': 'unlock_screen',
+})
+export const POWER_EVENTS = Object.freeze(Object.keys(POWER_BY_EVENT))
+
+/**
+ * The computer's last power or session signal and the windows open (2026-12-07):
+ * what a run that vanished was doing. `last` is the run's last sign of life (ms).
+ */
+function powerProps(marker, last) {
+  const out = {}
+  const p = marker.power
+  if (p && typeof p === 'object' && Object.prototype.hasOwnProperty.call(POWER_BY_EVENT, p.event)) {
+    out.last_power = POWER_BY_EVENT[p.event]
+    const at = ms(p.at)
+    if (Number.isFinite(at) && Number.isFinite(last)) out.power_min = Math.max(0, Math.min(10_000_000, Math.floor((last - at) / 60_000)))
+  }
+  if (isCount(marker.windows)) out.windows_open = Math.min(marker.windows, 1000)
+  return out
+}
+
+/** Renderer and helper exit reasons (Electron), as the catalogue spells them. */
+export const PROCESS_GONE_REASONS = Object.freeze([
+  'crashed', 'oom', 'abnormal_exit', 'launch_failed', 'integrity_failure', 'memory_eviction', 'killed', 'other',
+])
+/** The app's windows (the ?window= each loads, WindowHelper.ts), as the catalogue spells them. */
+export const PROCESS_GONE_WINDOWS = Object.freeze([
+  'launcher', 'overlay', 'settings', 'model_selector', 'notes', 'cropper', 'capture', 'pdf', 'other', 'none',
+])
+/** At most this many process_gone events per run: a crash loop is one story, not hundreds of events. */
+export const PROCESS_GONE_PER_RUN = 5
+/**
+ * Reasons worth a live report: the failures lifecycleTracker CRASH_REASONS
+ * counts. Not a clean exit, and not 'killed': the app and the OS stop helper
+ * and GPU processes in normal use (seen often in debug logs), and those would
+ * use up the per-run limit before a real crash.
+ */
+const LIVE_REASONS = new Set(['crashed', 'oom', 'abnormal-exit', 'launch-failed', 'integrity-failure', 'memory-eviction'])
+
+/** Which window a renderer belonged to, from the URL it had loaded. Never the URL itself. */
+export function windowOfUrl(url) {
+  if (typeof url !== 'string' || url === '') return 'none'
+  let u
+  try { u = new URL(url) } catch { return 'other' }
+  const w = u.searchParams.get('window')
+  if (w) {
+    const name = w.replace(/-/g, '_')
+    return PROCESS_GONE_WINDOWS.includes(name) && name !== 'none' && name !== 'capture' && name !== 'pdf' ? name : 'other'
+  }
+  if (/\/capture\.html$/i.test(u.pathname)) return 'capture'
+  if (u.protocol === 'file:' && /\.html?$/i.test(u.pathname)) return 'pdf'
+  return 'other'
+}
+
+/**
+ * The props of a live process_gone report (2026-12-07), or null when this one
+ * is not reported: a clean exit, during a quit, or past the run's limit.
+ * @param {{ kind: 'renderer'|'gpu'|'helper', reason: unknown, url?: string, startedAt: number, now: number, nth: number, inMeeting: boolean, quitting?: boolean }} d
+ */
+export function processGoneProps(d) {
+  if (!d || d.quitting) return null
+  if (!['renderer', 'gpu', 'helper'].includes(d.kind)) return null
+  if (typeof d.reason !== 'string' || !LIVE_REASONS.has(d.reason)) return null
+  if (!Number.isInteger(d.nth) || d.nth < 1 || d.nth > PROCESS_GONE_PER_RUN) return null
+  const reason = d.reason.replace(/-/g, '_')
+  const minutes = Number.isFinite(d.startedAt) && Number.isFinite(d.now) ? Math.max(0, Math.min(10_000_000, Math.floor((d.now - d.startedAt) / 60_000))) : 0
+  return {
+    kind: d.kind,
+    reason: PROCESS_GONE_REASONS.includes(reason) ? reason : 'other',
+    window: d.kind === 'renderer' ? windowOfUrl(d.url) : 'none',
+    in_meeting: d.inMeeting === true,
+    minutes,
+    nth: d.nth,
+  }
+}
 const ms = (iso) => {
   const t = typeof iso === 'string' ? Date.parse(iso) : NaN
   return Number.isFinite(t) ? t : NaN
@@ -307,6 +387,7 @@ export function summarizeRunEnd(marker, currentVersion, evidence = {}) {
   }
   if (reason === 'fatal-main-error') Object.assign(props, fatalProps(marker.quitMeta, marker.startedUp))
   Object.assign(props, contextProps(marker))
+  Object.assign(props, powerProps(marker, last))
 
   // Only known for markers that carry their version (2026-11-14 on).
   if (fromThisBuild && typeof currentVersion === 'string' && currentVersion) {

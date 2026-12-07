@@ -46,8 +46,8 @@ import { SettingsManager } from './SettingsManager';
 import { nativelyApiBase } from './nativelyApiBase';
 import { normalizeMeetingSurface, type MeetingSurface } from '../utils/meetingSurface';
 import { NOTEPAD_ACTIONS, NOTE_RECIPE_IDS } from '../../src/lib/funnel/funnelCatalog.mjs';
-import { summarizeRunEnd } from '../../src/lib/funnel/runEnd.mjs';
-import { LifecycleTracker } from '../utils/lifecycleTracker';
+import { summarizeRunEnd, processGoneProps } from '../../src/lib/funnel/runEnd.mjs';
+import { LifecycleTracker, type ProcessGoneInfo } from '../utils/lifecycleTracker';
 
 const NATIVELY_API_URL = nativelyApiBase();
 const DISPATCH_INTERVAL_MS = 30_000;
@@ -114,6 +114,9 @@ export class FunnelTelemetry {
     private timer: NodeJS.Timeout | null = null;
     private state: StoredState | null = null;
     private meetingStartedAt: number | null = null;
+    /** process_gone: subscribed to the lifecycle tracker, and how many this run has reported. */
+    private processGoneWired = false;
+    private processGoneSent = 0;
     private meetingWasFirst = false;
     // The running meeting is a Resume of a saved one (2026-11-02).
     private meetingWasResumed = false;
@@ -391,6 +394,10 @@ export class FunnelTelemetry {
             const first = setTimeout(() => { void this.tick(); }, FIRST_TICK_MS);
             first.unref?.();
             this.reportPreviousRunNow();
+            if (!this.processGoneWired) {
+                this.processGoneWired = true;
+                LifecycleTracker.getInstance().onProcessGone((info) => { this.processGone(info); });
+            }
         } catch (e: any) {
             console.warn('[Funnel] start failed:', e?.message || e);
         }
@@ -444,6 +451,37 @@ export class FunnelTelemetry {
         } catch {
             this.previousRunChecked = true;
             return false;
+        }
+    }
+
+    /**
+     * A window or helper process died and the app kept running (process_gone,
+     * 2026-12-07). Sent now, not at the next tick: app_run_ended only reaches
+     * us when the app is opened again, so a crash that made someone give up
+     * was never seen. At most PROCESS_GONE_PER_RUN per run (runEnd.mjs).
+     */
+    public processGone(info: ProcessGoneInfo): FunnelTrackResult {
+        try {
+            if (!this.isEnabled()) return 'disabled';
+            const props = processGoneProps({
+                kind: info.kind,
+                reason: info.reason,
+                url: info.url,
+                quitting: info.quitting,
+                startedAt: Date.now() - process.uptime() * 1000,
+                now: Date.now(),
+                nth: this.processGoneSent + 1,
+                inMeeting: this.meetingStartedAt !== null,
+            });
+            if (!props) return 'invalid';
+            const result = this.track('process_gone', { ...props });
+            if (result === 'queued') {
+                this.processGoneSent++;
+                void this.getClient().dispatchOnce().catch(() => { /* sent at the next tick */ });
+            }
+            return result;
+        } catch {
+            return 'error';
         }
     }
 

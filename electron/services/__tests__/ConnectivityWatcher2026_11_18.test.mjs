@@ -224,3 +224,44 @@ describe('dropSystemCertificates', () => {
     assert.equal(dropSystemCertificates({ tls: { getCACertificates: () => ['A'], setDefaultCACertificates: () => { throw new Error('no'); } } }), false);
   });
 });
+
+// 2026-12-07: what kind of error started the check. The verdict is usually
+// "reachable", which says nothing about why the call failed.
+describe('trigger: the kind of error that started the check', async () => {
+  const { triggerOf, CONNECT_TRIGGERS } = await import('../connectivityWatcher.ts');
+  test('maps the error texts the app sees to a fixed list', () => {
+    const cases = [
+      ['ETIMEDOUT connect ETIMEDOUT 1.2.3.4:443', 'timeout'],
+      ['plan lookup failed: The operation was aborted due to timeout', 'timeout'],
+      ['ECONNRESET read ECONNRESET', 'reset'],
+      ['ECONNREFUSED connect ECONNREFUSED', 'refused'],
+      ['EHOSTUNREACH', 'refused'],
+      ['getaddrinfo ENOTFOUND api.natively.software', 'dns'],
+      ['EAI_AGAIN', 'dns'],
+      ['UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'cert'],
+      ['socket hang up', 'hang_up'],
+      ['This operation was aborted', 'abort'],
+      ['ERR_TUNNEL_CONNECTION_FAILED', 'proxy'],
+      ['plan lookup failed: fetch failed', 'fetch_failed'],
+      [' websocket closed 1006', 'other'],
+      [undefined, 'other'],
+    ];
+    for (const [text, want] of cases) assert.equal(triggerOf(text), want, String(text));
+  });
+  test('every value it can give is in the catalogue', () => {
+    for (const t of CONNECT_TRIGGERS) {
+      assert.equal(checkFunnelProps('connect_diag', { reason: 'api_call', verdict: 'reachable', trigger: t }).ok, true, t);
+    }
+  });
+  test('the report carries it, never the error text', async () => {
+    const reports = [];
+    const w = createConnectivityWatcher({
+      diagnose: async () => ({ verdict: 'reachable', report: { reason: 'api_call', verdict: 'reachable' }, userMessage: 'm' }),
+      track: (p) => { reports.push(p); }, notify: () => {}, heal: () => false, retry: async () => 'activated', now: () => 1e12,
+    });
+    await w.onFailure('api_call', 'ECONNRESET read ECONNRESET 10.0.0.1:443');
+    assert.equal(reports[0].trigger, 'reset');
+    assert.doesNotMatch(JSON.stringify(reports[0]), /10\.0\.0\.1|ECONNRESET/);
+    assert.equal(checkFunnelProps('connect_diag', reports[0]).ok, true);
+  });
+});

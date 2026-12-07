@@ -324,6 +324,27 @@ export const FUNNEL_CATALOG = Object.freeze({
     arch: ['arm64', 'x64', 'ia32', 'other'],
     translated: BOOL,       // an Intel build running under Rosetta (or x64 emulation on Windows Arm)
     os_version: INT,        // macOS: Darwin major (25 = macOS 26). Windows: build (26100)
+    // The computer's last power or session signal the run heard (2026-12-07),
+    // and how many whole minutes before its last sign of life. A run that
+    // vanished right after 'suspend' went down with a sleeping computer.
+    last_power: ['suspend', 'resume', 'lock_screen', 'unlock_screen'],
+    power_min: INT,
+    // Windows open at its last sign of life (2026-12-07). On Windows only a
+    // window hears a shutdown ('session-end'): with none open, a shutdown
+    // reads as vanished.
+    windows_open: INT,
+  },
+  // A window or helper process died while the app kept running (2026-12-07),
+  // sent at once: app_run_ended only reaches us if the app is opened again, so
+  // a crash that made someone give up was never seen. At most 5 per run.
+  process_gone: {
+    kind: ['renderer', 'gpu', 'helper'],
+    reason: ['crashed', 'oom', 'abnormal_exit', 'launch_failed', 'integrity_failure', 'memory_eviction', 'killed', 'other'],
+    // Which window, for a renderer: the ?window= it loaded, from a fixed list.
+    window: ['launcher', 'overlay', 'settings', 'model_selector', 'notes', 'cropper', 'capture', 'pdf', 'other', 'none'],
+    in_meeting: BOOL,
+    minutes: INT,           // since the run started
+    nth: INT,               // 1 for the run's first, 2 for its second...
   },
   // An answer was asked for and did not come. At most once per cause per local
   // day per install: which kinds of failure someone met that day, not how often.
@@ -428,6 +449,9 @@ export const FUNNEL_CATALOG = Object.freeze({
     certs_merged: INT,
     certs_dropped: INT,
     healed: BOOL,            // the app switched the certificate merge off and it worked
+    // The kind of error that started the check (2026-12-07): the check itself
+    // only says whether Natively can be reached now, and it usually can.
+    trigger: ['timeout', 'reset', 'refused', 'dns', 'cert', 'hang_up', 'abort', 'fetch_failed', 'proxy', 'other'],
   },
   // What the Natively key switch did (added 2026-11-20, #767): moved the AI,
   // speech, reranker, embeddings (and turned Fast Response off) to Natively

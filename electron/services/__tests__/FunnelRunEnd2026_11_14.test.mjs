@@ -183,3 +183,60 @@ describe('app_run_ended (2026-11-14)', { skip: HAVE_BUILD ? false : 'run `npm ru
     assert.equal(of(h, 'app_run_ended').length, 0);
   });
 });
+
+// 2026-12-07: a process that died while the app kept running is reported at
+// once (process_gone), not at the next launch: app_run_ended never reaches us
+// from someone who gave up after a crash.
+describe('process_gone (2026-12-07)', { skip: HAVE_BUILD ? false : 'run `npm run build:electron` first' }, () => {
+  afterEach(() => {
+    Module._load = origLoad;
+    globalThis.fetch = origFetch;
+    for (const k of ENV_KEYS) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
+  });
+  const settle = () => new Promise((r) => setTimeout(r, 50));
+  const overlayCrash = { kind: 'renderer', reason: 'crashed', url: 'file:///x/index.html?window=overlay', quitting: false };
+
+  test('sent straight away, with the window named and nothing of the URL', async () => {
+    const h = load({ state: { firstRunSent: true, runEndReported: 'x' } });
+    h.ft.setSnapshotResolver(() => SNAPSHOT);
+    assert.equal(h.ft.processGone(overlayCrash), 'queued');
+    await settle();
+    const ev = sent(h, 'process_gone');
+    assert.equal(ev.length, 1, 'delivered without waiting for the 30-second tick');
+    const { minutes, ...rest } = ev[0].props;
+    assert.ok(Number.isInteger(minutes) && minutes >= 0);
+    assert.deepEqual(rest, { kind: 'renderer', reason: 'crashed', window: 'overlay', in_meeting: false, nth: 1 });
+    assert.doesNotMatch(JSON.stringify(ev[0]), /file:|index\.html/);
+  });
+
+  test('says a meeting was running, counts each one, and stops after five in a run', async () => {
+    const h = load({ state: { firstRunSent: true, runEndReported: 'x' } });
+    h.ft.setSnapshotResolver(() => SNAPSHOT);
+    // Registered already, as any install is after its first launch. (An install
+    // that has never registered waits for the meeting to end: its one-time
+    // puzzle is paused while a meeting runs.)
+    await h.ft.tick();
+    assert.ok(h.registrations.length > 0);
+    h.ft.meetingStarted(0, 'overlay');
+    const results = [];
+    for (let i = 0; i < 7; i++) results.push(h.ft.processGone({ kind: 'helper', reason: 'abnormal-exit', quitting: false }));
+    assert.deepEqual(results, ['queued', 'queued', 'queued', 'queued', 'queued', 'invalid', 'invalid']);
+    const all = [...of(h, 'process_gone'), ...sent(h, 'process_gone')];
+    const byNth = new Map(all.map((e) => [e.props.nth, e.props]));
+    assert.deepEqual([...byNth.keys()].sort(), [1, 2, 3, 4, 5]);
+    for (const p of byNth.values()) { assert.equal(p.in_meeting, true); assert.equal(p.window, 'none'); }
+    await settle();
+    assert.ok(sent(h, 'process_gone').some((e) => e.props.in_meeting === true), 'sent during the meeting, not held for later');
+    assert.equal(h.ft.processGone({ kind: 'helper', reason: 'killed', quitting: false }), 'invalid');
+  });
+
+  test('a clean exit, a quit closing windows, and Usage statistics off report nothing', async () => {
+    const h = load({ state: { firstRunSent: true, runEndReported: 'x' } });
+    assert.equal(h.ft.processGone({ ...overlayCrash, reason: 'clean-exit' }), 'invalid');
+    assert.equal(h.ft.processGone({ ...overlayCrash, quitting: true }), 'invalid');
+    const off = load({ state: { firstRunSent: true, runEndReported: 'x' }, settings: { telemetryEnabled: false } });
+    assert.equal(off.ft.processGone(overlayCrash), 'disabled');
+    await settle();
+    assert.equal(sent(off, 'process_gone').length + of(off, 'process_gone').length, 0);
+  });
+});
