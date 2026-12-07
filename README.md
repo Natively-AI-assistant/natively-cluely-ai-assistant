@@ -12,6 +12,16 @@
 **Also a bot-free AI note taker, like Granola, Otter or Fireflies: notes, action items and follow-up emails for Zoom, Google Meet and Teams, with no bot in the call.**
 <br/>
 
+<img src=".github/images/natively-demo.gif" width="900" alt="Natively in a coding interview: Command H takes a screenshot of the problem, Command Enter shows the approach, Python code and complexity in the overlay">
+
+<sub>A real screen recording: <kbd>⌘</kbd> <kbd>H</kbd> takes a screenshot of the problem, <kbd>⌘</kbd> <kbd>↵</kbd> answers with the approach, the code and its complexity.</sub>
+
+<br/>
+
+<img src=".github/images/natively-full-demo.gif" width="900" alt="Natively from start to finish: Start Natively in the app, the overlay answers two interview questions live from the résumé, then the meeting notes open with a summary, fit signals and concerns">
+
+<sub>The whole flow in under a minute: start a meeting, get live answers in the overlay, then read the notes written after the call. Real recording, waits trimmed.</sub>
+
 ## Sponsored by Sidrune AI
 
 <a href="https://global.sidrune.ai/register?aff=4X9XFNNLNDWJ&promo=NATIVELY_COMMUNITY">
