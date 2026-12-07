@@ -20,7 +20,7 @@
 
 <img src=".github/images/natively-full-demo.gif" width="900" alt="Natively from start to finish: Start Natively in the app, the overlay answers two interview questions live from the résumé, then the meeting notes open with a summary, fit signals and concerns">
 
-<sub>The whole flow in under a minute: start a meeting, get live answers in the overlay, then read the notes written after the call. Real recording, waits trimmed.</sub>
+<sub>The whole flow in under a minute, full screen: start a meeting, get live answers in the overlay, then read the notes written after the call. Real recording, waits trimmed.</sub>
 
 ## Sponsored by Sidrune AI
 
