@@ -183,7 +183,7 @@ describe('the last boundary before a cloud provider', () => {
     assert.doesNotThrow(() => helper({ activeCurlProvider: curl('http://127.0.0.1:9000/gen') }).assertOutboundScopes('custom_curl', marked));
   });
   test('a local selection\'s cloud helpers are not offered the turn: no Background Model pick, no cloud spare', () => {
-    const h = helper({ isLocalOnlyMode: false, hasNatively: () => true, client: {}, groqClient: {} });
+    const h = helper({ isLocalOnlyMode: false, hasNatively: () => true, client: {}, groqClient: {}, isCodexAvailable: () => false, antigravityFallbackModel: () => null });
     assert.deepEqual(h.buildTextSpareRungs(marked, 'sys', 0).map((r) => r.id), [], 'a spare would only be refused at the boundary: do not offer it');
     assert.ok(h.buildTextSpareRungs(plain, 'sys', 0).length > 0, 'control: spares exist for an ordinary turn');
     let asked = false;

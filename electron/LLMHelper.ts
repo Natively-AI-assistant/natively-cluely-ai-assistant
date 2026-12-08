@@ -3306,14 +3306,31 @@ export class LLMHelper {
     if (this.isProviderDisabled('antigravity')) return null;
     try {
       const service = AntigravityService.getInstance();
-      return LLMHelper.resolveAntigravityFallbackModel(
-        service.getStatus().signedIn, this.currentModelId, service.getCachedModels(),
-      );
+      const signedIn = service.getStatus().signedIn;
+      const cached = service.getCachedModels();
+      // Discovery runs when Settings or the model picker asks for the catalogue,
+      // or when the Active Model is an Antigravity one. With another Active
+      // Model (a local one, say) nothing asked, so the rung stayed unseated for
+      // the whole session. Start it in the background; this turn goes without,
+      // the next one has it. At most once a minute, so a failing discovery is
+      // not retried on every turn.
+      if (signedIn && !cached) this.warmAntigravityCatalog(service);
+      return LLMHelper.resolveAntigravityFallbackModel(signedIn, this.currentModelId, cached);
     } catch {
       // A credential-store or service failure must not take the turn down; it
       // just means no Antigravity rung this time.
       return null;
     }
+  }
+
+  private _antigravityWarmAt?: number;
+  private warmAntigravityCatalog(service: { getModels(force?: boolean): Promise<unknown> }): void {
+    const now = Date.now();
+    if (now - (this._antigravityWarmAt ?? 0) < 60_000) return;
+    this._antigravityWarmAt = now;
+    service.getModels().catch((e: any) => {
+      console.warn('[LLMHelper] Antigravity catalogue warm-up failed:', e?.message || e);
+    });
   }
 
   /**
@@ -3338,7 +3355,9 @@ export class LLMHelper {
     // The store spells this family 'codex-cli'; isProviderFamilyDisabled also
     // accepts the router's 'codex'.
     if (this.isProviderDisabled('codex-cli')) return false;
-    if (!this.codexCliConfig.enabled) return false;
+    // `?.`: buildTextSpareRungs asks on every selected-provider turn, so a
+    // missing config (a bare instance) must read as "no Codex", not throw.
+    if (!this.codexCliConfig?.enabled) return false;
     try {
       // Natively's own ChatGPT sign-in OR the Codex CLI's `codex login`.
       return getCodexAuthStatus().signedIn;
@@ -3511,13 +3530,20 @@ export class LLMHelper {
     if (hasOnDeviceScreenText(userContent)) return spares;
     const skip = new Set(excludeIds);
     let prio = 1;
-    if (!skip.has('natively') && this.hasNatively()) {
-      spares.push({
-        id: 'natively', name: 'Natively API', isLocal: false, priority: prio++,
-        ttftTimeoutMs: NATIVELY_TEXT_TTFT_MS,
-        open: (sig) => this.streamWithNatively(userContent, finalSystemPrompt, undefined, sig, INTERACTIVE_CONNECT_TIMEOUT_MS),
-      });
-    }
+    // The user's OWN providers come first and Natively comes LAST (2026-12-09).
+    // Every caller of this list is a turn on a provider the user chose
+    // (streamSelectedProviderWithFailover), and Natively used to be the first
+    // spare, so a slow own model (a local Qwen in WSL, measured on a customer's
+    // Windows PC) failed over to Natively on nearly every answer and spent the
+    // plan's AI usage the user had set up their own providers to avoid.
+    //
+    // Order matters more than it looks: the budget left after the primary's
+    // failover point is about 3.2 s against MIN_USEFUL_RUNG_MS of 3 s, and a
+    // spare without its own ttftTimeoutMs takes all of what is left, so in
+    // practice only the FIRST spare here ever runs. Fastest first-token first:
+    // Gemini Flash, Groq, then the two sign-in providers (Antigravity, then
+    // Codex, whose first token is 1.7–2.0 s), and Natively only when none of
+    // them is set up. Switching Natively off in Settings removes it entirely.
     if (!skip.has('gemini_flash') && this.client) {
       spares.push({
         id: 'gemini_flash', name: 'Gemini Flash', isLocal: false, priority: prio++,
@@ -3535,6 +3561,30 @@ export class LLMHelper {
       spares.push({
         id: 'groq', name: 'Groq', isLocal: false, priority: prio++,
         open: (sig) => this.streamWithGroq(userContent, GROQ_MODEL, groqSystem, sig),
+      });
+    }
+    // Antigravity: the model is the user's Antigravity pick or, when the Active
+    // Model is another provider, the first model of the discovered catalogue,
+    // which parseAntigravityModels sorts Flash-first. Null (not signed in,
+    // switched off, or no catalogue yet) seats no rung.
+    const antigravityModel = skip.has('antigravity') ? null : this.antigravityFallbackModel();
+    if (antigravityModel) {
+      spares.push({
+        id: 'antigravity', name: `Antigravity (${antigravityModel})`, isLocal: false, priority: prio++,
+        open: (sig) => this.streamWithAntigravity(userContent, finalSystemPrompt, undefined, sig, `antigravity:${antigravityModel}`),
+      });
+    }
+    if (!skip.has('codex') && this.isCodexAvailable()) {
+      spares.push({
+        id: 'codex', name: 'Codex', isLocal: false, priority: prio++,
+        open: (sig) => this.streamWithCodexCli(userContent, finalSystemPrompt, true, undefined, sig),
+      });
+    }
+    if (!skip.has('natively') && this.hasNatively()) {
+      spares.push({
+        id: 'natively', name: 'Natively API', isLocal: false, priority: prio++,
+        ttftTimeoutMs: NATIVELY_TEXT_TTFT_MS,
+        open: (sig) => this.streamWithNatively(userContent, finalSystemPrompt, undefined, sig, INTERACTIVE_CONNECT_TIMEOUT_MS),
       });
     }
     return spares;
@@ -6865,7 +6915,7 @@ let isMultimodal = !!(imagePaths?.length);
       const nativelyKey = this.nativelyKey || (() => {
         try { return require('./services/CredentialsManager').CredentialsManager.getInstance().getNativelyApiKey() || null; } catch { return null; }
       })();
-      if (nativelyKey) return await this.generateWithNatively(message, undefined, undefined, { timeoutMs, signal: controller.signal });
+      if (nativelyKey && !this.isProviderDisabled('natively')) return await this.generateWithNatively(message, undefined, undefined, { timeoutMs, signal: controller.signal });
       return '';
     } finally {
       clearTimeout(timer);
@@ -6935,7 +6985,9 @@ let isMultimodal = !!(imagePaths?.length);
     // 1.9 s deadline on the first question after a key died (live 2026-12-02:
     // 2.4 s). Without a Natively key the ladder carries on as before.
     let refusedHere = (this.ownKeyRefusals ?? 0) > refusalsBefore;
-    const ownKeyTurn = () => !(refusedHere && this.nativelyKey);
+    // Natively switched off in Settings: there is no Natively rung to skip to,
+    // so the user's other own keys stay in play.
+    const ownKeyTurn = () => !(refusedHere && this.nativelyKey && !this.isProviderDisabled('natively'));
     const refused = (rung: JudgeKeyRung, e: unknown) => {
       const r = this.noteJudgeKeyRefused(rung, e);
       if (r) refusedHere = true;
@@ -7051,7 +7103,7 @@ let isMultimodal = !!(imagePaths?.length);
     // could finish in the ~0.7 s left, and the engine fell back to the
     // heuristic verdict: 8 judge timeouts in ~110 consults across two runs.
     const judgeGateway = this.judgeGatewayModel();
-    if (this.nativelyKey) {
+    if (this.nativelyKey && !this.isProviderDisabled('natively')) {
       try {
         const text = await this.generateWithNatively(message, undefined, undefined, {
           purpose: 'decision', timeoutMs: judgeGateway ? FAST_MODEL_JUDGE_RUNG_TIMEOUT_MS : LAST_JUDGE_RUNG_TIMEOUT_MS, signal,
@@ -7272,7 +7324,8 @@ let isMultimodal = !!(imagePaths?.length);
     const nativelyKeyForStructured = this.nativelyKey || (() => {
       try { return require('./services/CredentialsManager').CredentialsManager.getInstance().getNativelyApiKey() || null; } catch { return null; }
     })();
-    if (nativelyKeyForStructured) {
+    // Switched off in Settings > AI Providers: no rung, even with a key.
+    if (nativelyKeyForStructured && !this.isProviderDisabled('natively')) {
       providers.push({
         name: 'Natively API',
         // Structured extraction: tell the server this is an extraction request so

@@ -1111,4 +1111,7 @@ export const JA_GENERATED: Record<string, string> = {
     "This install has already sent a review. Thank you.": "このインストールからはレビューを送信済みです。ありがとうございます。",
     "Write a review": "レビューを書く",
     "Sent": "送信済み",
+    "Off. Only your own providers answer, and nothing uses your plan's AI usage.": "オフ。ご自身のプロバイダーだけが回答し、プランの AI 使用量は消費されません。",
+    "Answers when your own providers can't, and runs some background tasks. Uses your plan's AI usage.": "ご自身のプロバイダーが回答できないときに回答し、一部のバックグラウンド処理も行います。プランの AI 使用量を消費します。",
+    "No model is left to answer. Add a provider or turn Natively AI back on.": "回答できるモデルがありません。プロバイダーを追加するか、Natively AI を再びオンにしてください。",
 };

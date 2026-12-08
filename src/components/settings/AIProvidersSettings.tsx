@@ -5638,6 +5638,39 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                     />
                 </div>
 
+            {/* Natively AI on/off (2026-12-09). Every other provider has this
+                switch; Natively had none, so a user with their own providers
+                could not stop it answering as their backup, and it spent their
+                plan's AI usage (a customer's local model failed over to it on
+                nearly every answer). LLMHelper has honoured a disabled
+                'natively' since 2.8.7 (hasNatively + the outbound boundary);
+                only the control was missing. AI only: transcription, retrieval
+                and Pro features do not read this flag. Shown only with a
+                Natively key, like ProviderCard's switch. */}
+            {hasStoredKey.natively && (
+                <div className="aip-card p-5 flex items-center justify-between gap-4">
+                    <div className="flex-1 min-w-0">
+                        <label className="block mb-0 aip-row-title">{t('Natively AI')}</label>
+                        <p className="text-xs aip-muted mt-0.5">
+                            {disabledProviders.includes('natively')
+                                ? t('Off. Only your own providers answer, and nothing uses your plan\'s AI usage.')
+                                : t('Answers when your own providers can\'t, and runs some background tasks. Uses your plan\'s AI usage.')}
+                        </p>
+                        <AipRevealNote
+                            text={disabledProviders.includes('natively') && buildAvailableModelOptions().length === 0
+                                ? t('No model is left to answer. Add a provider or turn Natively AI back on.')
+                                : ''}
+                            className="text-xs aip-warn-fg mt-0.5 font-medium"
+                        />
+                    </div>
+                    <AipSwitch
+                        checked={!disabledProviders.includes('natively')}
+                        onChange={() => handleToggleProvider('natively', disabledProviders.includes('natively'))}
+                        label={t('Natively AI')}
+                    />
+                </div>
+            )}
+
             {/* Provider groups. Splits the sections below into three views instead
                 of one long scroll. Each tab now carries id + aria-controls, each
                 panel role="tabpanel" + aria-labelledby + tabIndex, and the list has

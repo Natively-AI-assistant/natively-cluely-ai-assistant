@@ -378,4 +378,7 @@ export const RU_GENERATED2: Record<string, string> = {
     "On Auto this stays on your own endpoint — pick a Background Model to use another.": "В режиме «Авто» остаётся ваш собственный эндпоинт — чтобы использовать другой, выберите Background Model.",
     "Not applied: the providers it can use are switched off.": "Не применяется: провайдеры, которые он может использовать, отключены.",
     "Not applied to the current Active Model — pick a Background Model above for this to take effect.": "Не применяется к текущей активной модели — выберите Background Model выше, чтобы это заработало.",
+    "Off. Only your own providers answer, and nothing uses your plan's AI usage.": "Выключено. Отвечают только ваши собственные провайдеры, и лимит ИИ вашего плана не расходуется.",
+    "Answers when your own providers can't, and runs some background tasks. Uses your plan's AI usage.": "Отвечает, когда ваши собственные провайдеры не могут, и выполняет некоторые фоновые задачи. Расходует лимит ИИ вашего плана.",
+    "No model is left to answer. Add a provider or turn Natively AI back on.": "Не осталось модели для ответа. Добавьте провайдера или снова включите Natively AI.",
 };

@@ -31,6 +31,7 @@ import {
 import { gatewaySeatReadsImages, readsImages, resolveVision } from '../../llm/visionResolver';
 import { normalizeVisionBaseURL, storedVisionAnswer, storedVisionOverride, storedVisionTest } from '../../llm/visionCapabilityStore';
 import { agentRouterWireModel, isAgentRouterModelId } from '../../llm/agentRouter';
+import { isProviderFamilyDisabled } from '../../llm/ProviderRouter';
 
 export interface VisionProviderBuildInputs {
   mode: VisionMode;
@@ -130,7 +131,12 @@ export function buildVisionProviders(
 // ─── Provider builders ────────────────────────────────────────────────────
 
 function natively(creds: CredentialsManager, _inputs: VisionProviderBuildInputs): VisionProviderConfig {
-  const apiKey = creds.getNativelyApiKey();
+  // Natively AI switched off in Settings > AI Providers (2026-12-09): not a
+  // rung. LLMHelper's outbound boundary would refuse it anyway, but only after
+  // the chain had spent an attempt on it.
+  const apiKey = isProviderFamilyDisabled('natively', creds.getDisabledProviders?.() ?? [])
+    ? null
+    : creds.getNativelyApiKey();
   return {
     id: 'natively',
     displayName: 'Natively API',

@@ -1125,4 +1125,7 @@ export const ES_GENERATED: Record<string, string> = {
     "This install has already sent a review. Thank you.": "Esta instalación ya ha enviado una reseña. Gracias.",
     "Write a review": "Escribir una reseña",
     "Sent": "Enviada",
+    "Off. Only your own providers answer, and nothing uses your plan's AI usage.": "Desactivado. Solo responden tus propios proveedores y nada consume el uso de IA de tu plan.",
+    "Answers when your own providers can't, and runs some background tasks. Uses your plan's AI usage.": "Responde cuando tus propios proveedores no pueden y ejecuta algunas tareas en segundo plano. Consume el uso de IA de tu plan.",
+    "No model is left to answer. Add a provider or turn Natively AI back on.": "No queda ningún modelo para responder. Añade un proveedor o vuelve a activar Natively AI.",
 };
