@@ -480,6 +480,8 @@ const NINEROUTER_THINKING_LEVELS: readonly string[] = [
 /** The SDK's own reasoning_effort type, widened to admit 9Router's 'none'. */
 type ReasoningEffortValue = NonNullable<OpenAI.ChatCompletionCreateParams['reasoning_effort']> | 'none'
 const MAX_OUTPUT_TOKENS = 65536
+/** How long a failed notes rung waits behind Natively (generateMeetingSummary). */
+const NOTES_RUNG_FAILURE_MEMORY_MS = 10 * 60_000
 const CLAUDE_MAX_OUTPUT_TOKENS = 64000
 
 // ── Interactive-path connect timeout (REPORT_TO_CHATGPT §21 L1) ──────────────
@@ -3269,7 +3271,7 @@ export class LLMHelper {
 
   private getAntigravityModelId(model: string): string { return model.replace(/^antigravity:/, ''); }
 
-  private async *streamWithAntigravity(userPrompt: string, systemPrompt?: string, imagePaths?: string[], signal?: AbortSignal, model = this.currentModelId, direct = false): AsyncGenerator<string> {
+  private async *streamWithAntigravity(userPrompt: string, systemPrompt?: string, imagePaths?: string[], signal?: AbortSignal, model = this.currentModelId, direct = false, maxOutputTokens?: number): AsyncGenerator<string> {
     if (this.isLocalOnlyMode) throw new Error('Cloud providers disabled in local-only mode');
     // Direct Assist has already classified/stripped optional context. Its typed
     // current question must not be reclassified as meeting transcript here.
@@ -3281,7 +3283,9 @@ export class LLMHelper {
     }
     yield* AntigravityService.getInstance().stream({
       model: this.getAntigravityModelId(model), userPrompt, systemPrompt, images, signal,
-      maxOutputTokens: getModelCapabilities(this.getAntigravityModelId(model), false).outputBudgetTokens,
+      // A caller that knows the model's real budget (the notes chain) passes
+      // it; the general table gives every cloud model 4,000.
+      maxOutputTokens: maxOutputTokens ?? getModelCapabilities(this.getAntigravityModelId(model), false).outputBudgetTokens,
     });
   }
 
@@ -3325,6 +3329,9 @@ export class LLMHelper {
   }
 
   private _antigravityWarmAt?: number;
+  /** Notes rung name → when it last failed (generateMeetingSummary). */
+  private notesRungFailedAt?: Map<string, number>;
+  private notesFailures(): Map<string, number> { return (this.notesRungFailedAt ??= new Map()); }
   private warmAntigravityCatalog(service: { getModels(force?: boolean): Promise<unknown> }): void {
     const now = Date.now();
     if (now - (this._antigravityWarmAt ?? 0) < 60_000) return;
@@ -17536,7 +17543,7 @@ let isMultimodal = !!(imagePaths?.length);
     // never writes notes while a bigger one or Natively could, and nobody who
     // gets notes today loses them. Natively stays first when it is the Active
     // Model. Each rung returns the summary, or null to fall through.
-    type NotesRung = { name: string; limits: ModelLimits | null; run: () => Promise<string | null> };
+    type NotesRung = { name: string; limits: ModelLimits | null; demoted?: boolean; run: () => Promise<string | null> };
     const own: NotesRung[] = [];
 
     // ATTEMPT 0: Custom Provider / cURL endpoint (the user's own endpoint).
@@ -17634,8 +17641,9 @@ let isMultimodal = !!(imagePaths?.length);
     // unavailable. Consumes the streaming generator: AntigravityService only
     // exposes stream().
     const antigravitySummaryModel = this.antigravityFallbackModel();
+    const antigravityLimits = antigravitySummaryModel ? resolveModelLimits(antigravitySummaryModel) : null;
     if (antigravitySummaryModel) {
-      own.push({ name: `Antigravity (${antigravitySummaryModel})`, limits: resolveModelLimits(antigravitySummaryModel), run: async () => {
+      own.push({ name: `Antigravity (${antigravitySummaryModel})`, limits: antigravityLimits, run: async () => {
           console.log(`[LLMHelper] Attempting Antigravity for summary...`);
           // withTimeout only RACES: when the timer wins, the loser keeps running.
           // stream() honours input.signal, so an abort is what actually stops the
@@ -17650,7 +17658,10 @@ let isMultimodal = !!(imagePaths?.length);
                 let out = '';
                 for await (const chunk of this.streamWithAntigravity(
                   `Context:\n${context}`, systemPrompt, undefined, antigravityAbort.signal,
-                  `antigravity:${antigravitySummaryModel}`,
+                  `antigravity:${antigravitySummaryModel}`, false,
+                  // The model's own output budget, not the general 4,000: a
+                  // notes rung qualifies on >= 64k output and may use it.
+                  antigravityLimits ? Math.min(antigravityLimits.output, MAX_OUTPUT_TOKENS) : undefined,
                 )) out += chunk;
                 return out;
               })(),
@@ -17736,6 +17747,11 @@ let isMultimodal = !!(imagePaths?.length);
     }
 
     // Gemini: Flash-Lite, then Flash, then Pro, all 1,048,576 / 65,536.
+    // With Natively waiting behind it (an own-model user with Natively on),
+    // each model gets ONE attempt instead of 3/3/5 with backoff: a Gemini
+    // outage then costs about 2.5 minutes before Natively, not about 10.
+    const geminiAhead = !!nativelyRung && this.currentModelId !== 'natively';
+    const geminiTries = geminiAhead ? 1 : 3;
     if (this.client) {
       own.push({ name: 'Gemini', limits: resolveModelLimits(GEMINI_FLASH_LITE_MODEL), run: async () => {
         // A dead Gemini key (invalid/expired/billing) fails every model on it: one such
@@ -17746,7 +17762,7 @@ let isMultimodal = !!(imagePaths?.length);
         // 3 attempts with linear backoff before dropping to full Flash.
         if (this.client) {
           console.log(`[LLMHelper] Attempting Gemini Flash-Lite for summary...`);
-          for (let attempt = 1; attempt <= 3; attempt++) {
+          for (let attempt = 1; attempt <= geminiTries; attempt++) {
             try {
               const text = await this.withTimeout(
                 this.generateContent(contents, GEMINI_FLASH_LITE_MODEL),
@@ -17758,9 +17774,9 @@ let isMultimodal = !!(imagePaths?.length);
                 return this.processResponse(text);
               }
             } catch (e: any) {
-              console.warn(`[LLMHelper] ⚠️ Gemini Flash-Lite attempt ${attempt}/3 failed: ${e.message}`);
+              console.warn(`[LLMHelper] ⚠️ Gemini Flash-Lite attempt ${attempt}/${geminiTries} failed: ${e.message}`);
               if (isPermanentKeyError(e)) { geminiKeyDead = true; break; }
-              if (attempt < 3) {
+              if (attempt < geminiTries) {
                 await new Promise(r => setTimeout(r, 1000 * attempt)); // Linear backoff
               }
             }
@@ -17768,7 +17784,7 @@ let isMultimodal = !!(imagePaths?.length);
 
           // ATTEMPT 4: Gemini Flash (with 2 retries = 3 attempts total)
           if (!geminiKeyDead) console.log(`[LLMHelper] ⚠️ Flash-Lite exhausted. Switching to Gemini Flash...`);
-          for (let attempt = 1; attempt <= 3 && !geminiKeyDead; attempt++) {
+          for (let attempt = 1; attempt <= geminiTries && !geminiKeyDead; attempt++) {
             try {
               const text = await this.withTimeout(
                 this.generateWithFlash(contents),
@@ -17780,9 +17796,9 @@ let isMultimodal = !!(imagePaths?.length);
                 return this.processResponse(text);
               }
             } catch (e: any) {
-              console.warn(`[LLMHelper] ⚠️ Gemini Flash attempt ${attempt}/3 failed: ${e.message}`);
+              console.warn(`[LLMHelper] ⚠️ Gemini Flash attempt ${attempt}/${geminiTries} failed: ${e.message}`);
               if (isPermanentKeyError(e)) { geminiKeyDead = true; break; }
-              if (attempt < 3) {
+              if (attempt < geminiTries) {
                 await new Promise(r => setTimeout(r, 1000 * attempt)); // Linear backoff
               }
             }
@@ -17792,7 +17808,7 @@ let isMultimodal = !!(imagePaths?.length);
         }
 
         // ATTEMPT 5: Gemini Pro
-        const maxProRetries = 5;
+        const maxProRetries = geminiAhead ? 1 : 5;
 
         if (geminiKeyDead) {
           console.warn(`[LLMHelper] Gemini key rejected (invalid, expired or billing) — skipping the rest of the Gemini summary cascade.`);
@@ -17824,10 +17840,12 @@ let isMultimodal = !!(imagePaths?.length);
             } catch (e: any) {
               console.warn(`[LLMHelper] ⚠️ Gemini Pro attempt ${attempt} failed: ${e.message}`);
               if (isPermanentKeyError(e)) break;
-              // Aggressive backoff for Pro: 2s, 4s, 8s, 16s, 32s
-              const backoff = 2000 * Math.pow(2, attempt - 1);
-              console.log(`[LLMHelper] Waiting ${backoff}ms before next retry...`);
-              await new Promise(r => setTimeout(r, backoff));
+              // Aggressive backoff for Pro: 2s, 4s, 8s, 16s (none after the last try).
+              if (attempt < maxProRetries) {
+                const backoff = 2000 * Math.pow(2, attempt - 1);
+                console.log(`[LLMHelper] Waiting ${backoff}ms before next retry...`);
+                await new Promise(r => setTimeout(r, backoff));
+              }
             }
           }
         } else {
@@ -17870,12 +17888,24 @@ let isMultimodal = !!(imagePaths?.length);
       } });
     }
 
+    // A qualifying rung that failed in the last 10 minutes runs after Natively
+    // this time: one notes job makes a call per transcript chunk, and a dead
+    // provider ahead of Natively would otherwise stall every one of them.
+    const now = Date.now();
+    for (const r of own) {
+      const failedAt = this.notesFailures().get(r.name);
+      if (failedAt !== undefined && now - failedAt < NOTES_RUNG_FAILURE_MEMORY_MS) r.demoted = true;
+    }
     const plan = orderNotesRungs(own, nativelyRung, this.currentModelId === 'natively');
     console.log(`[LLMHelper] Summary order: ${plan.map((r) => r === nativelyRung ? r.name
-      : `${r.name} (${r.limits ? `${r.limits.input}/${r.limits.output}` : 'limits unknown'}${qualifiesForNotes(r.limits) ? '' : ', last resort'})`).join(' → ') || 'none'}`);
+      : `${r.name} (${r.limits ? `${r.limits.input}/${r.limits.output}` : 'limits unknown'}${!qualifiesForNotes(r.limits) ? ', last resort' : r.demoted ? ', failed recently' : ''})`).join(' → ') || 'none'}`);
     for (const rung of plan) {
       const text = await rung.run();
-      if (text !== null) return text;
+      if (text !== null) {
+        this.notesFailures().delete(rung.name);
+        return text;
+      }
+      if (rung !== nativelyRung && qualifiesForNotes(rung.limits)) this.notesFailures().set(rung.name, Date.now());
     }
 
     throw new Error("Failed to generate summary after all fallback attempts.");

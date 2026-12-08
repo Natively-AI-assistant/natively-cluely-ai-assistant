@@ -44,8 +44,19 @@ const KNOWN_LIMITS: ReadonlyArray<[RegExp, ModelLimits]> = [
   // platform.claude.com models overview: 1M context; output 64k on the 4.6
   // launch page, 128k on the reference page. The lower figure is used.
   [/^claude-sonnet-4-6$/i, { input: 1_000_000, output: 64_000 }],
-  // api-docs.deepseek.com (V4 Flash, served as deepseek-flash): 1,000,000 / 384,000.
-  [/^deepseek-flash$/i, { input: 1_000_000, output: 384_000 }],
+  // api-docs.deepseek.com/quick_start/pricing: V4 Flash (served as
+  // deepseek-flash) and V4 Pro, 1M context / 384K output each.
+  [/^deepseek-(?:flash|v4-pro)$/i, { input: 1_000_000, output: 384_000 }],
+  // Claude families: output = the caps the app already sends
+  // (LLMHelper.getClaudeMaxOutput); every Claude model since 3.x has at least
+  // a 200k window (platform.claude.com models overview).
+  [/^claude-opus-4-[01](?:\D|$)/i, { input: 200_000, output: 32_000 }],
+  [/^claude-(?:opus|sonnet|fable|mythos)-5/i, { input: 200_000, output: 128_000 }],
+  [/^claude-opus-4-/i, { input: 200_000, output: 128_000 }],
+  [/^claude-(?:sonnet-4-|haiku-4-5|mythos)/i, { input: 200_000, output: 64_000 }],
+  // OpenAI gpt-5.x / gpt-6.x: 128k output (modelCapabilities.getOpenAiMaxOutput);
+  // 272k is the standard window the gpt-5 family documents.
+  [/^gpt-[56](?:\.\d+)?(?:-[a-z0-9.-]+)?$/i, { input: 272_000, output: 128_000 }],
   // console.groq.com/docs/model/qwen/qwen3.8-27b: 131,072 context, 16,384 out.
   // Listed so the reason it does not qualify is explicit.
   [/^(?:qwen\/)?qwen3\.8-27b$/i, { input: 131_072, output: 16_384 }],
@@ -87,16 +98,19 @@ export function qualifiesForNotes(limits: ModelLimits | null): boolean {
 
 /**
  * The order the notes chain runs in. Each group keeps the chain's own order.
+ * A qualifying rung marked `demoted` (it failed recently) joins the last group.
  *   Natively is the Active Model: Natively, qualifying own models, the rest.
  *   Otherwise:                    qualifying own models, Natively, the rest.
  */
-export function orderNotesRungs<T extends { limits: ModelLimits | null }>(
+export function orderNotesRungs<T extends { limits: ModelLimits | null; demoted?: boolean }>(
   own: readonly T[],
   natively: T | null,
   nativelyIsActiveModel: boolean,
 ): T[] {
-  const capable = own.filter((r) => qualifiesForNotes(r.limits));
-  const small = own.filter((r) => !qualifiesForNotes(r.limits));
+  // `demoted`: a qualifying rung that failed recently waits behind Natively.
+  const ahead = (r: T) => qualifiesForNotes(r.limits) && !r.demoted;
+  const capable = own.filter(ahead);
+  const small = own.filter((r) => !ahead(r));
   const n = natively ? [natively] : [];
   return nativelyIsActiveModel ? [...n, ...capable, ...small] : [...capable, ...n, ...small];
 }

@@ -240,6 +240,49 @@ describe('meeting notes: own models with >= 64k in and out first, Natively next,
     await assert.rejects(h.generateMeetingSummary('sys', 'transcript'), /all fallback attempts/);
     assert.deepEqual(calls, []);
   });
+
+  test('the first qualifying rung fails: Natively writes it, and that rung waits behind Natively for the next chunks', async () => {
+    const { h, calls } = summaryHelper({
+      antigravityFallbackModel: () => 'gemini-3-flash',
+      streamWithAntigravity: async function* () { calls.push('antigravity'); throw new Error('503'); },
+      notesRungFailedAt: new Map(),
+    });
+    assert.equal(await h.generateMeetingSummary('sys', 'chunk 1'), 'Natively summary.');
+    assert.deepEqual(calls, ['antigravity', 'natively']);
+    calls.length = 0;
+    assert.equal(await h.generateMeetingSummary('sys', 'chunk 2'), 'Natively summary.');
+    assert.deepEqual(calls, ['natively'], 'a rung that just failed is not retried ahead of Natively');
+    // After 10 minutes it is tried first again.
+    for (const k of h.notesRungFailedAt.keys()) h.notesRungFailedAt.set(k, Date.now() - 10 * 60_000 - 1);
+    calls.length = 0;
+    await h.generateMeetingSummary('sys', 'chunk 3');
+    assert.deepEqual(calls, ['antigravity', 'natively']);
+  });
+
+  test('Antigravity notes calls ask for the model\'s own output budget, not the general 4,000', async () => {
+    let budget;
+    const { h } = summaryHelper({
+      antigravityFallbackModel: () => 'gemini-3-flash',
+      streamWithAntigravity: async function* (...args) { budget = args[6]; yield 'Antigravity summary.'; },
+    });
+    await h.generateMeetingSummary('sys', 'transcript');
+    assert.equal(budget, 65_536);
+  });
+
+  test('a failing Gemini key ahead of Natively: one try per model (3 calls), then Natively', async () => {
+    let geminiCalls = 0;
+    const fail = async () => { geminiCalls++; throw new Error('503 overloaded'); };
+    const { h, calls } = summaryHelper({
+      client: { models: { generateContent: fail } },
+      generateContent: fail, generateWithFlash: fail,
+      rateLimiters: { gemini: { acquire: async () => {} } },
+    });
+    const t0 = Date.now();
+    assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.');
+    assert.equal(geminiCalls, 3);
+    assert.deepEqual(calls, ['natively']);
+    assert.ok(Date.now() - t0 < 1500, `no backoff waits (${Date.now() - t0} ms)`);
+  });
 });
 
 describe('notes model limits (notesModelLimits.ts)', () => {
@@ -249,9 +292,12 @@ describe('notes model limits (notesModelLimits.ts)', () => {
       ['gemini-3.8-flash', true], ['gemini-3.1-flash-lite', true], ['gemini-3.1-pro-preview', true],
       ['gemini-3-flash', true], ['gemini-3.6-flash-low', true], ['openrouter/google/gemini-3.8-flash', true],
       ['gpt-5.4', true], ['gpt-5.6-luna', true], ['claude-sonnet-4-6', true], ['deepseek-flash', true],
-      ['agentrouter/claude-sonnet-4-6', true],
+      ['agentrouter/claude-sonnet-4-6', true], ['deepseek-v4-pro', true],
+      ['claude-opus-5', true], ['agentrouter/claude-opus-4-8', true], ['claude-haiku-4-5', true],
+      ['gpt-6-astra', true], ['agentrouter/gpt-6-astra', true], ['gpt-5.4-mini', true],
+      ['claude-opus-4-1', false], ['claude-3-7-sonnet-latest', false], ['gpt-4o', false],
       ['qwen/qwen3.8-27b', false], ['ninerouter/qwen/qwen3.8-27b', false],
-      ['qwen3:8b', false], ['llama3.1:8b', false], ['claude-opus-5', false], ['gpt-6-astra', false], ['', false],
+      ['qwen3:8b', false], ['llama3.1:8b', false], ['mistral-large', false], ['', false],
     ];
     for (const [id, ok] of cases) assert.equal(m.qualifiesForNotes(m.resolveModelLimits(id)), ok, id);
   });
