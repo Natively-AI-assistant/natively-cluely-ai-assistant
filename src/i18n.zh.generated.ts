@@ -1124,7 +1124,9 @@ export const ZH_GENERATED: Record<string, string> = {
     "This install has already sent a review. Thank you.": "此安装已提交过评价。谢谢。",
     "Write a review": "写评价",
     "Sent": "已提交",
-    "Off. Only your own providers answer, and nothing uses your plan's AI usage.": "已关闭。只有你自己的服务商会回答，不会消耗你套餐的 AI 用量。",
-    "Answers when your own providers can't, and runs some background tasks. Uses your plan's AI usage.": "在你自己的服务商无法回答时作答，并运行部分后台任务。会消耗你套餐的 AI 用量。",
-    "No model is left to answer. Add a provider or turn Natively AI back on.": "没有可用于回答的模型了。请添加服务商，或重新开启 Natively AI。",
+    "Use your Natively plan's AI": "使用你的 Natively 套餐 AI",
+    "Comes with a Natively plan. Add your Natively API key in Plans & Billing to use it.": "包含在 Natively 套餐中。请在“Plans & Billing”中添加你的 Natively API 密钥后使用。",
+    "Steps in when your own providers can't answer, and runs some background tasks. Counts toward your plan's AI usage.": "在你自己的提供商无法回答时接替回答，并运行一些后台任务。计入你套餐的 AI 用量。",
+    "Off. Only your own providers answer, and nothing counts toward your plan's AI usage.": "已关闭。只有你自己的提供商回答，不会计入你套餐的 AI 用量。",
+    "No model is left to answer. Add a provider or turn your Natively plan's AI back on.": "没有可回答的模型了。请添加提供商，或重新开启你的 Natively 套餐 AI。",
 };
