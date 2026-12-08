@@ -1111,9 +1111,9 @@ export const JA_GENERATED: Record<string, string> = {
     "This install has already sent a review. Thank you.": "このインストールからはレビューを送信済みです。ありがとうございます。",
     "Write a review": "レビューを書く",
     "Sent": "送信済み",
-    "Use your Natively plan's AI": "Natively プランの AI を使う",
+    "Natively AI as backup": "Natively AI をバックアップに使う",
     "Comes with a Natively plan. Add your Natively API key in Plans & Billing to use it.": "Natively プランに含まれます。使うには「Plans & Billing」で Natively API キーを追加してください。",
-    "Steps in when your own providers can't answer, and runs some background tasks. Counts toward your plan's AI usage.": "ご自身のプロバイダーが応答できないときに代わりに応答し、一部のバックグラウンド処理も行います。プランの AI 使用量にカウントされます。",
-    "Off. Only your own providers answer, and nothing counts toward your plan's AI usage.": "オフ。ご自身のプロバイダーだけが応答し、プランの AI 使用量には何もカウントされません。",
-    "No model is left to answer. Add a provider or turn your Natively plan's AI back on.": "応答できるモデルがありません。プロバイダーを追加するか、Natively プランの AI をオンに戻してください。",
+    "If your own AI can't answer, Natively's AI answers instead. It also runs a few background jobs. Uses your plan's AI usage.": "ご自身の AI が応答できないときは、Natively の AI が代わりに応答します。一部のバックグラウンド処理も行います。プランの AI 使用量を使います。",
+    "Off. Only your own AI answers. Your plan's AI usage isn't touched.": "オフ。ご自身の AI だけが応答します。プランの AI 使用量は使われません。",
+    "No AI is left to answer. Add a provider or turn this back on.": "応答できる AI がありません。プロバイダーを追加するか、これをオンに戻してください。",
 };

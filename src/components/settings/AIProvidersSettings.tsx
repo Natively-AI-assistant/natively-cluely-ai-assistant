@@ -5638,7 +5638,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                     />
                 </div>
 
-            {/* Natively plan AI on/off (2026-12-09). Every other provider has this
+            {/* "Natively AI as backup" on/off (2026-12-09; named by Evin). Every other provider has this
                 switch; Natively had none, so a user with their own providers
                 could not stop it answering as their backup, and it spent their
                 plan's AI usage (a customer's local model failed over to it on
@@ -5654,17 +5654,17 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                 return (
                     <div className={`aip-card p-5 flex items-center justify-between gap-4 ${!hasPlanKey ? 'opacity-50 grayscale' : ''}`}>
                         <div className="flex-1 min-w-0">
-                            <label className="block mb-0 aip-row-title">{t('Use your Natively plan\'s AI')}</label>
+                            <label className="block mb-0 aip-row-title">{t('Natively AI as backup')}</label>
                             <p className="text-xs aip-muted mt-0.5">
                                 {!hasPlanKey
                                     ? t('Comes with a Natively plan. Add your Natively API key in Plans & Billing to use it.')
                                     : planAiOn
-                                        ? t('Steps in when your own providers can\'t answer, and runs some background tasks. Counts toward your plan\'s AI usage.')
-                                        : t('Off. Only your own providers answer, and nothing counts toward your plan\'s AI usage.')}
+                                        ? t('If your own AI can\'t answer, Natively\'s AI answers instead. It also runs a few background jobs. Uses your plan\'s AI usage.')
+                                        : t('Off. Only your own AI answers. Your plan\'s AI usage isn\'t touched.')}
                             </p>
                             <AipRevealNote
                                 text={hasPlanKey && !planAiOn && buildAvailableModelOptions().length === 0
-                                    ? t('No model is left to answer. Add a provider or turn your Natively plan\'s AI back on.')
+                                    ? t('No AI is left to answer. Add a provider or turn this back on.')
                                     : ''}
                                 className="text-xs aip-warn-fg mt-0.5 font-medium"
                             />
@@ -5673,7 +5673,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                             checked={planAiOn}
                             hardDisabled={!hasPlanKey}
                             onChange={() => handleToggleProvider('natively', disabledProviders.includes('natively'))}
-                            label={t('Use your Natively plan\'s AI')}
+                            label={t('Natively AI as backup')}
                         />
                     </div>
                 );

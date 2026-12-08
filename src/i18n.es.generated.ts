@@ -1125,9 +1125,9 @@ export const ES_GENERATED: Record<string, string> = {
     "This install has already sent a review. Thank you.": "Esta instalación ya ha enviado una reseña. Gracias.",
     "Write a review": "Escribir una reseña",
     "Sent": "Enviada",
-    "Use your Natively plan's AI": "Usar la IA de tu plan de Natively",
+    "Natively AI as backup": "La IA de Natively como respaldo",
     "Comes with a Natively plan. Add your Natively API key in Plans & Billing to use it.": "Viene con un plan de Natively. Añade tu clave de API de Natively en Plans & Billing para usarla.",
-    "Steps in when your own providers can't answer, and runs some background tasks. Counts toward your plan's AI usage.": "Interviene cuando tus propios proveedores no pueden responder y ejecuta algunas tareas en segundo plano. Cuenta para el uso de IA de tu plan.",
-    "Off. Only your own providers answer, and nothing counts toward your plan's AI usage.": "Desactivado. Solo responden tus propios proveedores y nada cuenta para el uso de IA de tu plan.",
-    "No model is left to answer. Add a provider or turn your Natively plan's AI back on.": "No queda ningún modelo para responder. Añade un proveedor o vuelve a activar la IA de tu plan de Natively.",
+    "If your own AI can't answer, Natively's AI answers instead. It also runs a few background jobs. Uses your plan's AI usage.": "Si tu propia IA no puede responder, responde la IA de Natively. También ejecuta algunas tareas en segundo plano. Consume el uso de IA de tu plan.",
+    "Off. Only your own AI answers. Your plan's AI usage isn't touched.": "Desactivado. Solo responde tu propia IA. No se toca el uso de IA de tu plan.",
+    "No AI is left to answer. Add a provider or turn this back on.": "No queda ninguna IA para responder. Añade un proveedor o vuelve a activar esto.",
 };
