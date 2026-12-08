@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import Module from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -202,12 +203,75 @@ test('Antigravity request payload and SSE parser match the Code Assist wire shap
     .request.generationConfig.thinkingConfig;
   assert.deepEqual(thinking('gemini-3.8-flash-high'), { thinkingLevel: 'low' });
   assert.deepEqual(thinking('gemini-3.6-flash-low'), { thinkingLevel: 'minimal' });
+  assert.deepEqual(thinking('gemini-4-hydrogen-high'), { thinkingLevel: 'low' });
+  assert.deepEqual(thinking('gemini-3.1-pro-high'), { thinkingLevel: 'low' });
   assert.deepEqual(mod.parseAntigravityEvent(JSON.stringify({ response: {
     candidates: [{ content: { parts: [
       { text: 'Hello ' }, { thought: true, text: 'hidden' }, { text: 'world' },
     ] }, finishReason: 'STOP' }],
   } })), 'Hello world');
   assert.throws(() => mod.parseAntigravityEvent('{bad-json}'), /malformed streaming data/i);
+});
+
+test('Antigravity keeps models without quota fraction, resolves dynamic wire aliases, and resolves client version', async () => {
+  const mod = await loadService();
+  assert.notEqual(mod.ANTIGRAVITY_CLIENT_VERSION, '2.5.5');
+  assert.equal(mod.resolveAntigravityClientVersion({ NATIVELY_ANTIGRAVITY_CLIENT_VERSION: '2.99.0' }, 'win32'), '2.99.0');
+  assert.equal(mod.resolveAntigravityClientVersion({ NATIVELY_ANTIGRAVITY_CLIENT_VERSION: 'invalid' }, 'linux'), mod.DEFAULT_ANTIGRAVITY_CLIENT_VERSION);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-product-'));
+  try {
+    const productPath = path.join(tmpDir, 'Programs', 'Antigravity IDE', 'resources', 'app', 'product.json');
+    fs.mkdirSync(path.dirname(productPath), { recursive: true });
+    fs.writeFileSync(productPath, JSON.stringify({ ideVersion: '9.1.0' }));
+    assert.equal(mod.resolveAntigravityClientVersion({ LOCALAPPDATA: tmpDir }, 'win32'), '9.1.0');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const catalog = {
+    models: {
+      'gemini-4-hydrogen-xhigh': { displayName: 'Gemini 4 Hydrogen (xHigh)', quotaInfo: { remainingFraction: null } },
+      'gemini-4-hydrogen-high': { displayName: 'Gemini 4 Hydrogen (High)' },
+      'gemini-4-hydrogen-medium': { displayName: 'Gemini 4 Hydrogen (Medium)', quotaInfo: {} },
+      'gemini-4-hydrogen-tiered': { displayName: '' },
+      'gemini-4-carbon': { displayName: 'Gemini 4 Carbon', model: 'models/gemini-4-carbon-agent', quotaInfo: { remainingFraction: 0.9 } },
+      'claude-opus-5-5-high': { displayName: 'Claude Opus 5.5 (High)', quotaInfo: { remainingFraction: 0.8 } },
+      'exhausted-model': { displayName: 'Exhausted', quotaInfo: { remainingFraction: 0 } },
+    },
+  };
+  assert.deepEqual(mod.parseAntigravityModels(catalog).map(m => m.id), [
+    'claude-opus-5-5-high', 'gemini-4-carbon', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-xhigh',
+  ]);
+  const wireMap = mod.parseAntigravityWireModelMap(catalog);
+  assert.equal(mod.resolveAntigravityWireModel('gemini-4-hydrogen-xhigh', wireMap), 'gemini-4-hydrogen-tiered');
+  assert.equal(mod.resolveAntigravityWireModel('gemini-4-hydrogen-high', wireMap), 'gemini-4-hydrogen-tiered');
+  assert.equal(mod.resolveAntigravityWireModel('gemini-4-hydrogen-medium', wireMap), 'gemini-4-hydrogen-tiered');
+  assert.equal(mod.resolveAntigravityWireModel('gemini-4-carbon', wireMap), 'gemini-4-carbon-agent');
+  assert.equal(mod.resolveAntigravityWireModel('claude-opus-5-5-high', wireMap), 'claude-opus-5-5-high');
+  assert.equal(
+    mod.buildAntigravityRequestPayload({ projectId: 'p', model: 'claude-opus-5-5-high', userPrompt: 'q', wireAliases: wireMap })
+      .request.generationConfig.thinkingConfig,
+    undefined,
+  );
+
+  const stored = storageWith(validTokens());
+  const { service, oldGetter } = prepareService(mod, stored);
+  const oldFetch = globalThis.fetch;
+  let streamedModel;
+  globalThis.fetch = async (url, init) => {
+    if (url.endsWith(':fetchAvailableModels')) return jsonResponse(catalog);
+    streamedModel = JSON.parse(init.body).model;
+    return jsonResponse(JSON.parse(answer));
+  };
+  try {
+    await service.getModels(true);
+    assert.equal(await collect(service.stream({ model: 'gemini-4-hydrogen-high', userPrompt: 'Hi' })), 'answer');
+    assert.equal(streamedModel, 'gemini-4-hydrogen-tiered');
+  } finally {
+    cleanupService(service, oldGetter);
+    globalThis.fetch = oldFetch;
+  }
 });
 
 test('Antigravity refresh rotates tokens, deduplicates, and sends form headers', async () => {
