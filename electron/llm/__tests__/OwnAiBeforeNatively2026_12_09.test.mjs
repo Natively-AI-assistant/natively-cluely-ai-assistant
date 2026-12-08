@@ -59,6 +59,26 @@ describe('spare rungs for a turn on the user\'s own provider', () => {
     assert.deepEqual(ids(h), ['antigravity', 'codex', 'natively']);
   });
 
+  test('the Codex spare asks for low reasoning effort, whatever the user set', async () => {
+    let tuning;
+    const h = helper({ isCodexAvailable: () => true, codexCliConfig: { modelReasoningEffort: 'high' },
+      streamWithCodexCli: async function* (...args) { tuning = args[6]; yield 'x'; } });
+    const rung = h.buildTextSpareRungs('q', 'sys', 0).find((r) => r.id === 'codex');
+    for await (const _ of rung.open(new AbortController().signal)) { /* drain */ }
+    assert.deepEqual(tuning, { modelReasoningEffort: 'low' });
+  });
+
+  test('the Antigravity backup is the first model the provider card allows', () => {
+    const cached = [{ id: 'gemini-3-pro' }, { id: 'gemini-3-flash' }];
+    const pick = (allowed) => LLMHelper.resolveAntigravityFallbackModel(true, 'custom-qwen', cached, allowed);
+    assert.equal(pick([]), 'gemini-3-pro', 'empty list = every model');
+    assert.equal(pick(['antigravity:gemini-3-flash']), 'gemini-3-flash');
+    assert.equal(pick(['gemini-3-flash']), 'gemini-3-flash', 'a bare id is accepted too');
+    assert.equal(pick(['antigravity:claude-sonnet-4-6']), null, 'nothing ticked is in the catalogue: no backup');
+    assert.equal(LLMHelper.resolveAntigravityFallbackModel(true, 'antigravity:gemini-3-pro', cached, ['antigravity:gemini-3-flash']), 'gemini-3-pro',
+      'the selected Antigravity model is still used');
+  });
+
   test('the Antigravity rung names the model it will use', () => {
     const h = helper({ antigravityFallbackModel: () => 'gemini-3-flash' });
     const rung = h.buildTextSpareRungs('q', 'sys', 0)[0];

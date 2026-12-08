@@ -150,6 +150,17 @@ function expected(name, before, purpose = 'prepass') {
   // (d) Defect 9: the OpenAI rung said `gpt-4o` while the request went to the
   //     SELECTED OpenAI model. It now names, and sends to, the fixed vision model.
   rungs = rungs.map((r) => (r === 'openai=gpt-4o' ? `openai=${FIXED.openai}` : r));
+  // (g) 2026-12-09: Natively reads the screen first only when it is the Active
+  //     Model. With an own model active it moves behind the user's own cloud
+  //     rungs (still ahead of the custom / cURL / local rungs).
+  const nat = rungs.indexOf('natively=natively');
+  if (nat >= 0 && label !== 'natively') {
+    rungs.splice(nat, 1);
+    const ownCloud = (r) => !/^(ollama|codex|custom|curl|oauth)/.test(r) && !r.endsWith(' (local)');
+    let at = 0;
+    rungs.forEach((r, i) => { if (ownCloud(r)) at = i + 1; });
+    rungs.splice(at, 0, 'natively=natively');
+  }
   return rungs;
 }
 
@@ -270,13 +281,16 @@ describe('with a local model selected, no cloud provider gets the pre-pass scree
   test('a local custom endpoint that is text-only: no pre-pass, and still nothing cloud', () => {
     assert.deepEqual(eligible('everything', 'custom local, text only', 'vision_first'), []);
   });
+  // Rule (g), 2026-12-09: with an own model active, Natively reads after the user's own cloud keys.
   test('a HOSTED custom endpoint is a cloud selection: the cloud order is untouched', () => {
     const rungs = ids(eligible('vendors', 'custom hosted, reads images', 'vision_first'));
-    assert.deepEqual(rungs, ['natively', 'openai', 'gemini_flash_lite', 'gemini_flash', 'claude', 'gemini_pro', 'groq_scout', 'custom']);
+    assert.deepEqual(rungs, ['openai', 'gemini_flash_lite', 'gemini_flash', 'claude', 'gemini_pro', 'groq_scout', 'natively', 'custom']);
   });
   test('a cloud selection: the cloud order is untouched', () => {
     assert.deepEqual(ids(eligible('vendors', 'claude-opus-5', 'vision_first')),
-      ['natively', 'openai', 'gemini_flash_lite', 'gemini_flash', 'claude', 'gemini_pro', 'groq_scout']);
+      ['openai', 'gemini_flash_lite', 'gemini_flash', 'claude', 'gemini_pro', 'groq_scout', 'natively']);
+    assert.deepEqual(ids(eligible('vendors', 'natively', 'vision_first')),
+      ['natively', 'openai', 'gemini_flash_lite', 'gemini_flash', 'claude', 'gemini_pro', 'groq_scout'], 'Natively active: it reads first');
   });
   test('no live helper, or one that cannot name a selection: today\'s behaviour, not a refusal', () => {
     const want = ids(eligible('vendors', 'gemini-3.8-flash', 'vision_first'));
@@ -287,7 +301,8 @@ describe('with a local model selected, no cloud provider gets the pre-pass scree
     const { buildVisionProviders: build } = require(dist('services/screen/VisionProviderRegistry.js'));
     const rungs = build({ mode: 'vision_first', localOnly: false, scopeAllowsScreenshots: true }, credentials(KEY_SETS.vendors))
       .filter((p) => p.isConfigured && p.supportsVision).map((p) => p.id);
-    assert.deepEqual(rungs, want);
+    // No helper: the Active Model is unknown, so Natively keeps its old first place (rule g does not apply).
+    assert.deepEqual(rungs, ['natively', ...want.filter((id) => id !== 'natively')]);
   });
 });
 
@@ -295,9 +310,9 @@ describe('with a local model selected, no cloud provider gets the pre-pass scree
 
 describe('a selected DeepSeek model', () => {
   const ids = (list) => list.map((r) => r.split('=')[0]);
-  test('Flash, with a DeepSeek key: it runs the pre-pass, after every other cloud rung', () => {
+  test('Flash, with a DeepSeek key: it runs the pre-pass, after every other own cloud rung, then Natively', () => {
     assert.deepEqual(eligible('deepseek', 'deepseek-v4-flash', 'vision_first'), ['deepseek=deepseek-v4-flash']);
-    assert.equal(ids(eligible('everything', 'deepseek-v4-flash', 'vision_first')).at(-1), 'deepseek');
+    assert.deepEqual(ids(eligible('everything', 'deepseek-v4-flash', 'vision_first')).slice(-2), ['deepseek', 'natively']);
   });
   test('Pro: never seated — it answers without seeing the image', () => {
     assert.ok(!ids(eligible('everything', 'deepseek-v4-pro', 'vision_first')).includes('deepseek'));
@@ -331,7 +346,8 @@ describe('a selected cURL provider', () => {
   test('hosted and reads images: last, after the cloud rungs; never in "keep on this device" mode', () => {
     const rungs = ids(eligible('vendors', 'curl hosted, reads images', 'vision_first'));
     assert.equal(rungs.at(-1), 'curl');
-    assert.equal(rungs[0], 'natively', 'the cloud order is untouched');
+    assert.equal(rungs[0], 'openai', 'the cloud order is untouched');
+    assert.equal(rungs.at(-2), 'natively', 'rule (g): Natively after the own cloud keys');
     assert.deepEqual(eligible('vendors', 'curl hosted, reads images', 'private_vision'), []);
   });
   test('text-only (no image placeholder, no messages body): not seated', () => {

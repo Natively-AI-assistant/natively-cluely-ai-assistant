@@ -3328,6 +3328,14 @@ export class LLMHelper {
       const service = AntigravityService.getInstance();
       const signedIn = service.getStatus().signedIn;
       const cached = service.getCachedModels();
+      // The provider card's model list: an un-ticked model is never used as a
+      // backup (empty list = all, as everywhere else). Entries are stored as
+      // `antigravity:<id>`; a bare id is accepted too.
+      let allowed: string[] = [];
+      try {
+        const { CredentialsManager } = require('./services/CredentialsManager');
+        allowed = CredentialsManager.getInstance().getCloudEnabledModels?.('antigravity') || [];
+      } catch { /* no credential store: no list */ }
       // Discovery runs when Settings or the model picker asks for the catalogue,
       // or when the Active Model is an Antigravity one. With another Active
       // Model (a local one, say) nothing asked, so the rung stayed unseated for
@@ -3335,7 +3343,7 @@ export class LLMHelper {
       // the next one has it. At most once a minute, so a failing discovery is
       // not retried on every turn.
       if (signedIn && !cached) this.warmAntigravityCatalog(service);
-      return LLMHelper.resolveAntigravityFallbackModel(signedIn, this.currentModelId, cached);
+      return LLMHelper.resolveAntigravityFallbackModel(signedIn, this.currentModelId, cached, allowed);
     } catch {
       // A credential-store or service failure must not take the turn down; it
       // just means no Antigravity rung this time.
@@ -3363,6 +3371,7 @@ export class LLMHelper {
    */
   static resolveAntigravityFallbackModel(
     signedIn: boolean, currentModelId: string, cached: readonly { id: string }[] | null,
+    allowed: readonly string[] = [],
   ): string | null {
     if (!signedIn) return null;
     // The user's own selection wins over anything discovery happens to list first.
@@ -3370,7 +3379,9 @@ export class LLMHelper {
       const id = currentModelId.slice('antigravity:'.length).trim();
       return id || null;
     }
-    const first = cached?.[0]?.id?.trim();
+    // The first model the provider card's list allows (empty list = all).
+    const ok = (id: string) => allowed.length === 0 || allowed.includes(`antigravity:${id}`) || allowed.includes(id);
+    const first = cached?.map((m) => m.id?.trim()).find((id) => !!id && ok(id));
     return first || null;
   }
 
@@ -3600,7 +3611,10 @@ export class LLMHelper {
     if (!skip.has('codex') && this.isCodexAvailable()) {
       spares.push({
         id: 'codex', name: 'Codex', isLocal: false, priority: prio++,
-        open: (sig) => this.streamWithCodexCli(userContent, finalSystemPrompt, true, undefined, sig),
+        // Low reasoning effort, as the screenshot path asks: a spare has about
+        // 3 s to reach its first token, and the user's own effort setting
+        // (often medium or high, sized for typed coding questions) misses it.
+        open: (sig) => this.streamWithCodexCli(userContent, finalSystemPrompt, true, undefined, sig, undefined, { modelReasoningEffort: 'low' }),
       });
     }
     if (!skip.has('natively') && this.hasNatively()) {
@@ -10998,6 +11012,20 @@ let isMultimodal = !!(imagePaths?.length);
     const selectionKey = sel ? `${sel.provider}|${sel.model}|${this.customProvider?.curlCommand ?? ''}` : '';
     forgetBreakersOfOtherSelections((this.visionLeadSelection ??= new Map()), this.visionHealth, front.map(p => p.id), selectionKey);
     const ordered = orderVisionCandidates({ selected: front, cloud, local, localOnly, health: this.visionHealth, now: nowMs });
+    // Natively answers a screenshot first only when it is the Active Model
+    // (2026-12-09, as for text answers and the screen pre-pass). Otherwise it
+    // follows the user's own healthy cloud rungs, so a screenshot does not
+    // spend the plan's AI usage while one of their own keys can read it.
+    if (this.currentModelId !== 'natively' && !front.some(p => p.id === 'natively')) {
+      const n = ordered.findIndex(p => p.id === 'natively');
+      const cooling = (p: VisionStreamProvider) => (this.visionHealth.get(p.id)?.openUntil ?? 0) > nowMs;
+      if (n >= 0 && !cooling(ordered[n])) {
+        const [nat] = ordered.splice(n, 1);
+        let at = 0;
+        ordered.forEach((p, i) => { if (!p.isLocal && !cooling(p)) at = i + 1; });
+        ordered.splice(Math.max(at, Math.min(n, ordered.length)), 0, nat);
+      }
+    }
 
     // A LEADING selection is retried less than a fallback (2026-10-01). The
     // engine retries a transient failure up to three times per rung; with the

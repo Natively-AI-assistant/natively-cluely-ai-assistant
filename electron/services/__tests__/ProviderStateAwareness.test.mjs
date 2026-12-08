@@ -68,7 +68,7 @@ describe('Codex availability uses OAuth state, not only enabled config', () => {
     const start = source.indexOf('private isCodexAvailable(): boolean');
     assert.ok(start >= 0, 'isCodexAvailable helper must exist');
     const block = source.slice(start, source.indexOf('\n  }\n', start));
-    assert.match(block, /if\s*\(!this\.codexCliConfig\.enabled\)\s*return false/);
+    assert.match(block, /if\s*\(!this\.codexCliConfig\??\.enabled\)\s*return false/);
     assert.match(block, /getCodexAuthStatus\(\)\.signedIn/);
   });
 

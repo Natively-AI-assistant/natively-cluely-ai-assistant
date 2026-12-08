@@ -53,7 +53,9 @@ export interface VisionProviderBuildInputs {
 }
 
 /**
- * Produce the ordered list of vision providers for the given mode. Order is:
+ * Produce the ordered list of vision providers for the given mode. Order is
+ * (with the Active Model not Natively, Natively moves to just before the
+ * signed-in Codex / Antigravity record rung):
  *   vision_first / vision_only: Natively → OpenAI → Gemini Flash-Lite →
  *                                Gemini Flash → Claude → Gemini Pro → Groq Scout
  *                                → LiteLLM → NVIDIA NIM → … → signed-in Codex /
@@ -82,8 +84,18 @@ export function buildVisionProviders(
   const cloudAllowed = inputs.mode !== 'private_vision'
     && (inputs.purpose === 'record' || !selectionIsLocal());
 
+  // Natively reads the screen FIRST only when it is the Active Model
+  // (2026-12-09). For a user on their own model it comes after their own API
+  // keys, as it does for answers: before this, every screenshot went to
+  // Natively first and spent the plan's AI usage even with the user's own
+  // vision-capable key set up. It stays ahead of the signed-in Codex /
+  // Antigravity record rung, which is last on purpose. Unknown Active Model
+  // (no helper yet): the order is unchanged.
+  const activeModel = readActiveModelId();
+  const nativelyLast = activeModel !== '' && activeModel !== 'natively';
+
   if (cloudAllowed) {
-    providers.push(natively(credentials, inputs));
+    if (!nativelyLast) providers.push(natively(credentials, inputs));
     providers.push(openai(credentials, inputs));
     // Gemini cascade leads with flash-lite (cheapest/fastest), then flash.
     providers.push(geminiFlashLite(credentials, inputs));
@@ -115,6 +127,7 @@ export function buildVisionProviders(
     providers.push(ninerouter(credentials, inputs));
     providers.push(opencode(credentials, inputs));
     providers.push(deepseek(credentials, inputs));
+    if (nativelyLast) providers.push(natively(credentials, inputs));
     // Last of the cloud rungs: only when nothing above can read the screen.
     providers.push(oauthModel(inputs));
   }

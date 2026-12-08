@@ -119,10 +119,21 @@ test('the chain order changes only by the selection moving to the front', async 
   }
   const before = JSON.parse(fs.readFileSync(FIXTURE, 'utf8')).orders;
   assert.deepEqual(Object.keys(now).sort(), Object.keys(before).sort(), 'the case list changed');
-  for (const [name, was] of Object.entries(before)) {
-    const is = now[name];
-    if (JSON.stringify(is) === JSON.stringify(was)) continue;
+  for (const [name, wasRaw] of Object.entries(before)) {
+    let is = now[name];
+    let was = wasRaw;
     const label = name.slice(name.indexOf('] ') + 2);
+    // 2026-12-09: Natively reads first only when it is the selection; for any
+    // other selection it follows every own cloud rung (and stays ahead of the
+    // local ones). Checked here, then left out of the comparison below.
+    if (label !== 'natively' && is.includes('natively')) {
+      const at = is.indexOf('natively');
+      const LOCAL = new Set(['ollama', 'custom', 'curl']);
+      assert.ok(is.slice(at + 1).every((id) => LOCAL.has(id)), `${name}: an own cloud rung comes after Natively (${is.join(' > ')})`);
+      is = is.filter((id) => id !== 'natively');
+      was = was.filter((id) => id !== 'natively');
+    }
+    if (JSON.stringify(is) === JSON.stringify(was)) continue;
     const own = ownRungs(label);
     assert.ok(own.includes(is[0]), `${name}: the first rung is ${is[0]}, which is not the selection's own (was ${was.join(' > ')}; now ${is.join(' > ')})`);
     const rest = is.slice(1).filter((id) => id !== is[0]);
