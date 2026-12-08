@@ -123,6 +123,30 @@ export function currentPackProBlock(): import('./packs/packProRule').PackProBloc
   }
 }
 
+/**
+ * currentPackProBlock, told apart into the main model, Fast Response and
+ * speech-to-text (packProRule.ts packProCauses), for the paywalls' words.
+ * Same reads, same failure rule: anything unreadable is null.
+ */
+export function currentPackProCauses(): import('./packs/packProRule').PackProCauses | null {
+  try {
+    const details = readLicenceFacts();
+    if (!details.isPremium) return null;
+    const { packProCauses, isPackLicence } = require('./packs/packProRule') as typeof import('./packs/packProRule');
+    if (!isPackLicence(details.provider, details.plan)) return null;
+    const cm = credentials();
+    return packProCauses({
+      licenceProvider: details.provider,
+      licencePlan: details.plan,
+      defaultModel: currentAiModel(cm),
+      fastFamily: currentFastFamily(),
+      sttProvider: cm.getSttProvider(),
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** Is the stored licence a Pro pack's? Any failure reads as no. */
 export function licenceIsPack(): boolean {
   try {

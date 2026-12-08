@@ -62,6 +62,32 @@ export function packProBlock(f: PackProFacts): PackProBlock {
 }
 
 /**
+ * What exactly holds a pack's Pro off, finer than packProBlock (2026-12-08).
+ * The Profile Intelligence and Modes paywalls name the cause in words, and the
+ * main model and Fast Response are told apart there: both read as 'ai' in
+ * packProBlock, yet a customer who bought a pack with their own Groq or Gemini
+ * key saved, and Fast Response on, had no way to tell which one it was. null:
+ * not a pack licence, or nothing holds Pro off. Same inputs and rule as
+ * packProBlock, so the two never disagree.
+ */
+export interface PackProCauses {
+  /** The main AI model is not Natively API. */
+  model: boolean;
+  /** Fast Response answers on a provider that is not Natively API. */
+  fast: boolean;
+  /** Speech-to-text is not Natively API. */
+  stt: boolean;
+}
+
+export function packProCauses(f: PackProFacts): PackProCauses | null {
+  if (!isPackLicence(f.licenceProvider, f.licencePlan)) return null;
+  const model = f.defaultModel !== 'natively';
+  const fast = f.fastFamily != null && f.fastFamily !== 'natively';
+  const stt = f.sttProvider !== 'natively';
+  return model || fast || stt ? { model, fast, stt } : null;
+}
+
+/**
  * Should the pack meeting clock count this minute? Only while both the AI and
  * speech-to-text are on Natively API. The clock runs only for a pack key (the
  * server answers { metered: false } to any other), so no licence check here.

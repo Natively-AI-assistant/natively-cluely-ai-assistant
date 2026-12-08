@@ -1320,7 +1320,10 @@ export interface ElectronAPI {
   // License Management
   licenseActivate: (key: string) => Promise<{ success: boolean; error?: string }>
   licenseCheckPremium: () => Promise<boolean>
-  licenseGetDetails: () => Promise<{ isPremium: boolean; plan?: string; provider?: string }>
+  /** packProPaused / packProPausedBy: a Pro pack whose Pro is paused because a provider is off Natively API. */
+  licenseGetDetails: () => Promise<{ isPremium: boolean; plan?: string; provider?: string; packProPaused?: 'ai' | 'stt' | 'both'; packProPausedBy?: { model: boolean; fast: boolean; stt: boolean } | null }>
+  /** Moves the AI model, Fast Response and speech-to-text back to Natively API so a paused pack's Pro comes back. success: Pro is on now. */
+  licenseResumePackPro: () => Promise<{ success: boolean; isPremium: boolean; packProPaused: 'ai' | 'stt' | 'both' | null; packProPausedBy: { model: boolean; fast: boolean; stt: boolean } | null }>
   /** Async startup check — calls Dodo validate endpoint to detect server-side revocations. */
   licenseCheckPremiumAsync: () => Promise<boolean>
   getDiagnosticReportPreview: () => Promise<{ preview: string }>

@@ -1611,9 +1611,11 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const { LicenseManager } = require('../premium/electron/services/LicenseManager');
       const details = LicenseManager.getInstance().getLicenseDetails();
-      const { currentPackProBlock } = require('./services/proAccess') as typeof import('./services/proAccess');
+      const { currentPackProBlock, currentPackProCauses } = require('./services/proAccess') as typeof import('./services/proAccess');
       const block = details?.isPremium ? currentPackProBlock() : null;
-      return block ? { ...details, isPremium: false, packProPaused: block } : details;
+      // packProPausedBy tells the main model and Fast Response apart (both are
+      // 'ai' in packProPaused) so the paywalls can name the setting to change.
+      return block ? { ...details, isPremium: false, packProPaused: block, packProPausedBy: currentPackProCauses() } : details;
     } catch {
       return { isPremium: false };
     }
@@ -1707,6 +1709,13 @@ export function initializeIpcHandlers(appState: AppState): void {
       () => appState.processingHelper?.getLLMHelper?.()?.fastResponseFamilyNow?.() ?? null,
     );
   } catch { /* the saved default model is read instead */ }
+  // Fast Response on Auto stays on Natively API while the licence is a Pro
+  // pack's and the AI is on Natively API, so it cannot pause the pack's Pro by
+  // picking the user's own Groq or Gemini key (LLMHelper.autoFastPick).
+  try {
+    const { licenceIsPack } = require('./services/proAccess') as typeof import('./services/proAccess');
+    require('./LLMHelper').LLMHelper.setAutoFastPackCheck(() => licenceIsPack());
+  } catch { /* Auto behaves as before */ }
   // A Pro pack moves the AI and speech-to-text to Natively API once per pack
   // key, and puts them back when the pack is gone (packs/packNativelySwitch.ts).
   // Runs wherever Pro is re-read: launch (a pack bought on an older version),
@@ -1745,14 +1754,19 @@ export function initializeIpcHandlers(appState: AppState): void {
   const keyStateQuietUntil = new Map<string, number>();
   // natively_switch reports, de-duplicated per key for the whole run.
   let switchReporter: ((r: import('./services/packs/packNativelySwitch').PackSwitchReport) => void) | null = null;
-  let packSwitchEnteredAgain = false;
-  const reconcilePackSwitchNow = (opts: { entered?: boolean } = {}): void => {
+  // An entered key (or the paywalls' "Use Natively API") waiting behind a run
+  // already going; proOnly is kept only when every waiting ask wanted it.
+  let packSwitchEnteredAgain: { proOnly: boolean } | null = null;
+  const reconcilePackSwitchNow = (opts: { entered?: boolean; proOnly?: boolean } = {}): void => {
     if (packSwitchRun) {
       // An entered key must not be lost to a background run already going.
-      if (opts.entered) packSwitchEnteredAgain = true;
+      if (opts.entered) {
+        packSwitchEnteredAgain = { proOnly: !!opts.proOnly && (packSwitchEnteredAgain?.proOnly ?? true) };
+      }
       return;
     }
     const entered = !!opts.entered;
+    const proOnly = entered && !!opts.proOnly;
     packSwitchRun = (async () => {
       const { reconcilePackSwitch, createSwitchReporter } = require('./services/packs/packNativelySwitch') as typeof import('./services/packs/packNativelySwitch');
       const { isPackLicence } = require('./services/packs/packProRule') as typeof import('./services/packs/packProRule');
@@ -1802,6 +1816,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             // No AI helper yet: nothing moves until it is up.
             aiReady: !!helper,
             entered,
+            proOnly,
           };
         },
         savedModel: () => cm.getDefaultModel() ?? null,
@@ -1877,8 +1892,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       .finally(() => {
         packSwitchRun = null;
         if (packSwitchEnteredAgain) {
-          packSwitchEnteredAgain = false;
-          reconcilePackSwitchNow({ entered: true });
+          const again = packSwitchEnteredAgain;
+          packSwitchEnteredAgain = null;
+          reconcilePackSwitchNow({ entered: true, proOnly: again.proOnly });
         }
       });
   };
@@ -1894,6 +1910,41 @@ export function initializeIpcHandlers(appState: AppState): void {
     reconcilePackSwitchNow();
     proWatch.check();
   };
+  // The Profile Intelligence and Modes paywalls' "Use Natively API" (2026-12-08):
+  // a Pro pack whose Pro is paused because the AI model, Fast Response or
+  // speech-to-text is on another provider. Moves only those back to Natively
+  // API, with the same switch a pack runs when its key is entered (the
+  // previous choices are remembered and put back when the pack ends), then
+  // tells every window the licence as it now reads. The answer is re-read
+  // after the run, never assumed: a locked credential store or an AI helper
+  // not up yet moves nothing, and the paywall then says where to change it.
+  safeHandle('license:resume-pack-pro', async () => {
+    const { currentPackProBlock, currentPackProCauses } = require('./services/proAccess') as typeof import('./services/proAccess');
+    const answer = () => {
+      const block = currentPackProBlock();
+      const isPremium = licencePremiumForWindows();
+      // Success is Pro on now. "Not blocked" alone is also true with no pack
+      // licence at all (one that ended between the paywall and the click).
+      return { success: !block && isPremium, isPremium, packProPaused: block, packProPausedBy: block ? currentPackProCauses() : null };
+    };
+    try {
+      if (!currentPackProBlock()) return answer();
+      reconcilePackSwitchNow({ entered: true, proOnly: true });
+      // A run already going re-runs with this ask when it ends (finally above),
+      // and packSwitchRun is that next run by the time the first resolves.
+      for (let i = 0; packSwitchRun && i < 3; i++) await packSwitchRun;
+      proWatch.check();
+      const result = answer();
+      BrowserWindow.getAllWindows().forEach((win) => {
+        if (!win.isDestroyed()) win.webContents.send('license-status-changed', { isPremium: result.isPremium });
+      });
+      if (!result.success) console.warn('[IPC] license:resume-pack-pro: Pro still paused after the switch:', result.packProPaused);
+      return result;
+    } catch (e: any) {
+      console.warn('[IPC] license:resume-pack-pro failed:', e?.message ?? e);
+      return { ...answer(), success: false };
+    }
+  });
   {
     proWatchTimer && clearInterval(proWatchTimer);
     proWatchTimer = setInterval(() => { reconcilePackSwitchNow(); proWatch.check(); }, PRO_WATCH_EVERY_MS);

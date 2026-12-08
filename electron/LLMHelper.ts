@@ -6394,11 +6394,35 @@ let isMultimodal = !!(imagePaths?.length);
    */
   private autoFastPick(): { modelId: string; family: FastModelFamily; auto: boolean } | null {
     if (this.isCodexCliModel(this.currentModelId) || this.activeIsSelfHosted()) return null;
+    // A Pro pack with its AI on Natively API: Auto picks nothing, so the Active
+    // Model (Natively API) answers (2026-12-08). Auto's fastest candidate is
+    // often the user's own Groq, DeepSeek or Gemini key, and a pack's Pro holds
+    // only while every answer runs on Natively API (packs/packProRule.ts): a
+    // customer who turned Fast Response back on after buying a pack lost Pro
+    // with no word why. An explicit Background Model pick still answers, and
+    // the paywalls name it. With the Active Model on the user's own provider,
+    // Pro is paused anyway, and Auto stays as it was rather than spend the
+    // pack on fast turns.
+    if (this.getCurrentModelId() === 'natively' && LLMHelper.packKeepsAutoFastOnNatively()) return null;
     // Readiness is checked lazily, best first — most turns stop at the first
     // candidate, so the Codex sign-in file is read only when Codex is reached.
     const best = this.autoFastOrder().find((c) => this.fastCandidateUsable(c.modelId, c.family));
     if (!best || best.modelId === this.currentModelId) return null;
     return { modelId: best.modelId, family: best.family, auto: true };
+  }
+
+  /**
+   * "Is the stored licence a Pro pack's?", set once by ipcHandlers
+   * (proAccess.licenceIsPack). Static because the helper is rebuilt on some
+   * provider changes and the answer does not belong to one instance. Unset or
+   * throwing: false, so Auto behaves as before.
+   */
+  private static autoFastPackCheck: (() => boolean) | null = null;
+  public static setAutoFastPackCheck(check: (() => boolean) | null): void {
+    LLMHelper.autoFastPackCheck = check;
+  }
+  private static packKeepsAutoFastOnNatively(): boolean {
+    try { return LLMHelper.autoFastPackCheck?.() === true; } catch { return false; }
   }
 
   /** Can this pick or Auto candidate answer now: provider set up and switched

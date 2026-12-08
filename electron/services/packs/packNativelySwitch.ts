@@ -95,6 +95,13 @@ export interface PackSwitchFacts {
   aiReady: boolean;
   /** The user has just entered this key: switch again, even if done for it before. */
   entered?: boolean;
+  /**
+   * Only what a pack's Pro depends on: the AI model, speech-to-text and Fast
+   * Response (2026-12-08). The paywalls' "Use Natively API" button asks for
+   * this. The reranker and embeddings stay where the user left them: moving
+   * embeddings re-indexes their files, and neither one pauses Pro.
+   */
+  proOnly?: boolean;
 }
 
 export type PackSwitchPlan =
@@ -136,8 +143,8 @@ export function planPackSwitch(f: PackSwitchFacts): PackSwitchPlan {
 
   const ai = f.savedModel !== NATIVELY || f.liveModel !== NATIVELY;
   const stt = f.sttProvider !== NATIVELY;
-  const reranker = !f.documentsStayLocal && f.rerankerProvider !== NATIVELY;
-  const embedding = !f.documentsStayLocal && embeddingPinnedElsewhere(f.embedding);
+  const reranker = !f.proOnly && !f.documentsStayLocal && f.rerankerProvider !== NATIVELY;
+  const embedding = !f.proOnly && !f.documentsStayLocal && embeddingPinnedElsewhere(f.embedding);
 
   // Settings still on Natively API from an earlier switch keep the values from
   // before it.

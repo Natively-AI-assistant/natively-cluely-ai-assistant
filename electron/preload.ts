@@ -3614,6 +3614,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   licenseActivate: (key: string) => ipcRenderer.invoke('license:activate', key),
   licenseCheckPremium: () => ipcRenderer.invoke('license:check-premium'),
   licenseGetDetails: () => ipcRenderer.invoke('license:get-details'),
+  // A Pro pack's paused Pro: move the AI model, Fast Response and speech-to-text back to Natively API.
+  licenseResumePackPro: () => ipcRenderer.invoke('license:resume-pack-pro'),
   licenseCheckPremiumAsync: () => ipcRenderer.invoke('license:check-premium-async'),
   licenseDeactivate: () => ipcRenderer.invoke('license:deactivate'),
   licenseGetHardwareId: () => ipcRenderer.invoke('license:get-hardware-id'),

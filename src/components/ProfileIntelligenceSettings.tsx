@@ -20,6 +20,8 @@ import { PlansSwap } from './upgrade/PlansSwap';
 import { useConfirmDialog } from './ui/ConfirmDialog';
 import { OwnAnswersSection } from './OwnAnswersSection';
 import { copyText } from '../lib/copyText';
+import { usePackProPause, type PackProPause } from '../hooks/usePackProPause';
+import { packPauseReason, PACK_PAUSE_TITLE, PACK_PAUSE_ACTION, PACK_PAUSE_NOTE, packPauseFailed, PACK_PAUSE_BUTTON } from '../lib/packProPause';
 
 // ─── CSS ──────────────────────────────────────────────────────────────────────
 const PI_CSS = `
@@ -1854,11 +1856,21 @@ const PI_GATE_CSS = `
     }
 `;
 
-function ProfileIntelligenceProGate({ onOpenNativelyAPI, onClose }: {
+function ProfileIntelligenceProGate({ onOpenNativelyAPI, onClose, packPause, onPackResumed }: {
     onOpenNativelyAPI?: () => void;
     onClose?: () => void;
+    /** A Pro pack whose Pro is paused (usePackProPause): the gate says why and offers the switch instead of the plans. */
+    packPause?: PackProPause | null;
+    /** Pro came back after "Use Natively API". */
+    onPackResumed?: () => void;
 }) {
     const theme = useResolvedTheme();
+    // A pack holder already owns Pro: no plans, no "I have a license", the reason and the switch instead.
+    const paused = packPause?.pause ?? null;
+    const resumePack = async () => {
+        if (!packPause || packPause.state === 'busy') return;
+        if (await packPause.resume()) onPackResumed?.();
+    };
     // Funnel: someone without Pro opened Profile Intelligence and met this gate.
     useEffect(() => {
         (window as any).electronAPI?.funnelTrack?.('paywall_hit', { feature: 'profile_intelligence' })?.catch?.(() => {});
@@ -1923,13 +1935,15 @@ function ProfileIntelligenceProGate({ onOpenNativelyAPI, onClose }: {
                         letterSpacing: '-0.04em', lineHeight: 1.1,
                         color: 'var(--pig-hero)',
                     }}>
-                        Every answer.<br/>Grounded in you.
+                        {paused ? PACK_PAUSE_TITLE : <>Every answer.<br/>Grounded in you.</>}
                     </h1>
                     <p className="pig-sub" style={{
                         margin: 0, fontSize: 15, lineHeight: 1.4, fontWeight: 400,
                         color: 'var(--pig-sub)', letterSpacing: '-0.01em',
                     }}>
-                        Six intelligence layers turn your background into evidence-backed, personalized answers. Designed for professionals.
+                        {paused
+                            ? `${packPauseReason(paused.by)} ${PACK_PAUSE_ACTION}`
+                            : 'Six intelligence layers turn your background into evidence-backed, personalized answers. Designed for professionals.'}
                     </p>
                 </div>
 
@@ -2046,25 +2060,35 @@ function ProfileIntelligenceProGate({ onOpenNativelyAPI, onClose }: {
                 flexShrink: 0,
             }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
-                    {onOpenNativelyAPI && (
+                    {onOpenNativelyAPI && !paused && (
                         <button className="pig-text-btn" onClick={onOpenNativelyAPI}>
                             I have a license <ChevronRight size={12} />
                         </button>
                     )}
                 </div>
 
-                <div style={{ textAlign: 'center', fontSize: 11, color: 'var(--pig-sub-low)', letterSpacing: '-0.01em', lineHeight: 1.4 }}>
-                    Currently your answers carry no personal context.<br/>
-                    <span style={{ color: '#fbbf24' }}>Unlock Pro to ground every answer in your identity, experience, and research.</span>
-                </div>
+                {paused ? (
+                    <div style={{ textAlign: 'center', fontSize: 11, color: 'var(--pig-sub-low)', letterSpacing: '-0.01em', lineHeight: 1.4, maxWidth: 320 }}>
+                        {packPause?.state === 'failed'
+                            ? <span style={{ color: '#fbbf24' }}>{packPauseFailed(paused.by)}</span>
+                            : PACK_PAUSE_NOTE}
+                    </div>
+                ) : (
+                    <div style={{ textAlign: 'center', fontSize: 11, color: 'var(--pig-sub-low)', letterSpacing: '-0.01em', lineHeight: 1.4 }}>
+                        Currently your answers carry no personal context.<br/>
+                        <span style={{ color: '#fbbf24' }}>Unlock Pro to ground every answer in your identity, experience, and research.</span>
+                    </div>
+                )}
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                     <LiquidGlassButton
                         variant={theme === 'dark' ? 'sky' : 'neutral'}
                         className="lg-sm pig-unlock-lg"
-                        onClick={unlockPro}
+                        onClick={paused ? resumePack : unlockPro}
+                        disabled={!!paused && packPause?.state === 'busy'}
+                        data-pack-pro-paused={paused ? 'true' : undefined}
                     >
-                        Unlock Pro
+                        {paused ? PACK_PAUSE_BUTTON : 'Unlock Pro'}
                         <ArrowRight className="pig-unlock-arrow" size={15} strokeWidth={2.25} aria-hidden="true" />
                     </LiquidGlassButton>
                 </div>
@@ -2103,6 +2127,8 @@ export function ProfileIntelligenceSettings({
     const openPlans = () => onOpenNativelyAPI?.();
     const [licenseLoaded, setLicenseLoaded] = useState(false);
     const hasProfileAccess = isPremium || isTrialActive;
+    // A Pro pack whose Pro is paused: the gate below names why (2026-12-08).
+    const packPause = usePackProPause(licenseLoaded && !hasProfileAccess);
     const theme = useResolvedTheme();
     /* The CTA's Liquid Glass lens. Shared with LiquidGlassButton so the rAF
        gate and the focus-clears-the-pointer rule have one implementation. */
@@ -3910,6 +3936,12 @@ export function ProfileIntelligenceSettings({
             <ProfileIntelligenceProGate
                 onOpenNativelyAPI={onOpenNativelyAPI}
                 onClose={onClose}
+                packPause={packPause}
+                onPackResumed={() => {
+                    // Pro is on now: open the panel without waiting for a remount.
+                    setIsPremium(true);
+                    writePremiumCache(true, premiumPlan);
+                }}
             />
         );
     }
