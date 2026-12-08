@@ -139,6 +139,15 @@ describe('which spare actually runs (the failover engine, not just the list)', (
     assert.ok(threw, 'with no spare left the turn ends in an error');
   });
 
+  test('an own spare that failed recently goes behind Natively, so the next turn is not lost', async () => {
+    const { ProviderCircuitBreaker } = await import('../../../dist-electron/electron/llm/providerCallBudget.js');
+    const breaker = new ProviderCircuitBreaker();
+    breaker.recordFailure('antigravity');
+    const { out, opened } = await runTurn({ antigravityFallbackModel: () => 'gemini-3-flash', _providerBreaker: breaker });
+    assert.equal(out, 'from natively');
+    assert.deepEqual(opened, ['custom', 'natively']);
+  });
+
   test('Natively switched off and no own spare: Natively is never opened', async () => {
     const { opened } = await runTurn({ isProviderDisabled: off('natively') }).catch(() => ({ opened: ['custom'] }));
     assert.ok(!opened.includes('natively'), String(opened));
@@ -305,6 +314,42 @@ describe('meeting notes: own models with >= 64k in and out first, Natively next,
     assert.deepEqual(calls, ['antigravity', 'natively']);
   });
 
+  test('a timeout (often a short caller budget) does not mark a model failed', async () => {
+    const { h, calls } = summaryHelper({
+      antigravityFallbackModel: () => 'gemini-3-flash',
+      streamWithAntigravity: async function* () { calls.push('antigravity'); throw new Error('Antigravity Summary timed out after 17000ms'); },
+      notesRungFailedAt: new Map(),
+    });
+    await h.generateMeetingSummary('sys', 'line', 'sys', { timeoutMs: 12_000 });
+    calls.length = 0;
+    await h.generateMeetingSummary('sys', 'chunk');
+    assert.deepEqual(calls, ['antigravity', 'natively'], 'still tried first');
+  });
+
+  test('the caller\'s budget is spent: the next own rung is skipped and Natively answers', async () => {
+    const { h, calls } = summaryHelper({
+      antigravityFallbackModel: () => 'gemini-3-flash',
+      streamWithAntigravity: async function* () { calls.push('antigravity'); await new Promise((r) => setTimeout(r, 40)); throw new Error('500'); },
+      currentModelId: 'deepseek-flash',
+      selectedModelTextCall: () => ({ name: 'DeepSeek', run: async () => { calls.push('deepseek'); return 'DeepSeek summary.'; } }),
+    });
+    assert.equal(await h.generateMeetingSummary('sys', 'line', 'sys', { timeoutMs: 20 }), 'Natively summary.');
+    assert.deepEqual(calls, ['antigravity', 'natively']);
+  });
+
+  test('Gemini behind Natively keeps its retries (Natively fails, Gemini\'s second try works)', async () => {
+    let n = 0;
+    const { h, calls } = summaryHelper({
+      currentModelId: 'natively', ...nativelyFails,
+      client: { models: { generateContent: async () => { throw new Error('unused'); } } },
+      generateContent: async () => { n++; if (n === 1) throw new Error('503 overloaded'); return 'Gemini summary.'; },
+      rateLimiters: { gemini: { acquire: async () => {} } },
+    });
+    assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Gemini summary.');
+    assert.equal(n, 2);
+    assert.deepEqual(calls, []);
+  });
+
   test('Antigravity notes calls ask for the model\'s own output budget, not the general 4,000', async () => {
     let budget;
     const { h } = summaryHelper({
@@ -342,6 +387,7 @@ describe('notes model limits (notesModelLimits.ts)', () => {
       ['claude-opus-5', true], ['agentrouter/claude-opus-4-8', true], ['claude-haiku-4-5', true],
       ['gpt-6-astra', true], ['agentrouter/gpt-6-astra', true], ['gpt-5.4-mini', true],
       ['claude-opus-4-1', false], ['claude-3-7-sonnet-latest', false], ['gpt-4o', false],
+      ['gpt-5-chat-latest', false], ['gpt-5.1-chat-latest', false], ['gemini-3-pro-image-preview', false], ['gemini-3.8-flash-tts', false],
       ['qwen/qwen3.8-27b', false], ['ninerouter/qwen/qwen3.8-27b', false],
       ['qwen3:8b', false], ['llama3.1:8b', false], ['mistral-large', false], ['', false],
     ];
@@ -369,6 +415,11 @@ describe('notes model limits (notesModelLimits.ts)', () => {
     assert.deepEqual(names(m.orderNotesRungs([small, big, big2], nat, false)), ['big', 'big2', 'natively', 'small']);
     assert.deepEqual(names(m.orderNotesRungs([small, big, big2], nat, true)), ['natively', 'big', 'big2', 'small']);
     assert.deepEqual(names(m.orderNotesRungs([small, big], null, false)), ['big', 'small']);
+    const failed = { name: 'failed', limits: { input: 1e6, output: 1e5 }, demoted: true };
+    assert.deepEqual(names(m.orderNotesRungs([failed, small, big], nat, false)), ['big', 'natively', 'failed', 'small'],
+      'a failed big model waits behind Natively, still ahead of the small ones');
+    assert.deepEqual(names(m.orderNotesRungs([failed, small, big], null, false)), ['big', 'failed', 'small'],
+      'with no Natively, it only moves to the end of the big group');
   });
 });
 
@@ -420,6 +471,15 @@ describe('Auto Answer judge', () => {
   });
   test('Natively switched off: the key alone does not seat the rung', async () => {
     assert.equal(await judge({ isProviderDisabled: off('natively') }), 0);
+  });
+});
+
+describe('Auto Answer settings text', () => {
+  test('judgeRunsOnNatively is false once Natively AI is switched off', () => {
+    const on = helper({ nativelyKey: 'k', isLocalOnlyMode: false, fastModelId: null });
+    const off_ = helper({ nativelyKey: 'k', isLocalOnlyMode: false, fastModelId: null, isProviderDisabled: off('natively') });
+    assert.equal(off_.judgeRunsOnNatively(), false);
+    assert.equal(typeof on.judgeRunsOnNatively(), 'boolean');
   });
 });
 

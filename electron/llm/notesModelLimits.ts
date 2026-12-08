@@ -35,7 +35,7 @@ const KNOWN_LIMITS: ReadonlyArray<[RegExp, ModelLimits]> = [
   // ai.google.dev/gemini-api/docs/models: gemini-3.8-flash, gemini-3.1-flash-lite,
   // gemini-3.1-pro-preview. Antigravity serves the same models (gemini-3-flash,
   // gemini-3.6-flash-low...).
-  [/^gemini-3(?:\.\d+)?-(?:flash|flash-lite|pro)(?:-[a-z0-9.-]+)?$/i, GEMINI_3],
+  [/^gemini-3(?:\.\d+)?-(?:flash|flash-lite|pro)(?:-(?!.*(?:image|tts|audio|live|embedding))[a-z0-9.-]+)?$/i, GEMINI_3],
   // developers.openai.com/api/docs/models/gpt-5.4: 1,050,000 context, 128,000 out.
   [/^gpt-5\.4$/i, { input: 1_050_000, output: 128_000 }],
   // developers.openai.com/api/docs/models/gpt-5.6-luna (the Codex default):
@@ -56,7 +56,9 @@ const KNOWN_LIMITS: ReadonlyArray<[RegExp, ModelLimits]> = [
   [/^claude-(?:sonnet-4-|haiku-4-5|mythos)/i, { input: 200_000, output: 64_000 }],
   // OpenAI gpt-5.x / gpt-6.x: 128k output (modelCapabilities.getOpenAiMaxOutput);
   // 272k is the standard window the gpt-5 family documents.
-  [/^gpt-[56](?:\.\d+)?(?:-[a-z0-9.-]+)?$/i, { input: 272_000, output: 128_000 }],
+  // `-chat` variants (gpt-5-chat-latest: 16,384 out) and audio/image/realtime
+  // ids are excluded.
+  [/^gpt-[56](?:\.\d+)?(?:-(?!.*(?:chat|audio|image|realtime|transcribe|tts|search))[a-z0-9.-]+)?$/i, { input: 272_000, output: 128_000 }],
   // console.groq.com/docs/model/qwen/qwen3.8-27b: 131,072 context, 16,384 out.
   // Listed so the reason it does not qualify is explicit.
   [/^(?:qwen\/)?qwen3\.8-27b$/i, { input: 131_072, output: 16_384 }],
@@ -98,7 +100,8 @@ export function qualifiesForNotes(limits: ModelLimits | null): boolean {
 
 /**
  * The order the notes chain runs in. Each group keeps the chain's own order.
- * A qualifying rung marked `demoted` (it failed recently) joins the last group.
+ * A qualifying rung marked `demoted` (it failed recently) moves behind Natively,
+ * still ahead of the smaller models.
  *   Natively is the Active Model: Natively, qualifying own models, the rest.
  *   Otherwise:                    qualifying own models, Natively, the rest.
  */
@@ -107,10 +110,14 @@ export function orderNotesRungs<T extends { limits: ModelLimits | null; demoted?
   natively: T | null,
   nativelyIsActiveModel: boolean,
 ): T[] {
-  // `demoted`: a qualifying rung that failed recently waits behind Natively.
-  const ahead = (r: T) => qualifiesForNotes(r.limits) && !r.demoted;
-  const capable = own.filter(ahead);
-  const small = own.filter((r) => !ahead(r));
-  const n = natively ? [natively] : [];
-  return nativelyIsActiveModel ? [...n, ...capable, ...small] : [...capable, ...n, ...small];
+  // `demoted`: a qualifying rung that failed recently waits behind Natively,
+  // but still ahead of the small models; with no Natively rung it just moves
+  // to the end of the qualifying group.
+  const capable = own.filter((r) => qualifiesForNotes(r.limits) && !r.demoted);
+  const capableDemoted = own.filter((r) => qualifiesForNotes(r.limits) && r.demoted);
+  const small = own.filter((r) => !qualifiesForNotes(r.limits));
+  if (!natively) return [...capable, ...capableDemoted, ...small];
+  return nativelyIsActiveModel
+    ? [natively, ...capable, ...capableDemoted, ...small]
+    : [...capable, natively, ...capableDemoted, ...small];
 }

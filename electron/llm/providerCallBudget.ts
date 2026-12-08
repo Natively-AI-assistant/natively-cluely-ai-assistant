@@ -128,6 +128,12 @@ export class ProviderCircuitBreaker {
     return this.now < e.openUntil || e.probeInFlight;
   }
 
+  /** Read-only: did `family` fail within `ms`, with no success since? */
+  failedWithin(family: string, ms: number): boolean {
+    const e = this.entries.get(family);
+    return !!e && e.consecutiveFails > 0 && this.now - e.lastFailAt < ms;
+  }
+
   /** Remaining cool-down, for the user-facing error. */
   retryInMs(family: string): number {
     const e = this.entries.get(family);

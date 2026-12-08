@@ -482,6 +482,21 @@ type ReasoningEffortValue = NonNullable<OpenAI.ChatCompletionCreateParams['reaso
 const MAX_OUTPUT_TOKENS = 65536
 /** How long a failed notes rung waits behind Natively (generateMeetingSummary). */
 const NOTES_RUNG_FAILURE_MEMORY_MS = 10 * 60_000
+/** How long an answer spare that failed waits behind the healthy ones. */
+const SPARE_FAILURE_DEMOTE_MS = 5 * 60_000
+/**
+ * Whether a notes rung's failure says the PROVIDER is failing: not a timeout
+ * (often just a caller's short budget), not a cancel, and not a Settings or
+ * privacy refusal. An empty answer (no error) counts: the model returned
+ * nothing usable.
+ */
+function isNotesProviderFailure(e: unknown): boolean {
+  if (e === undefined || e === null) return true;
+  const err = e as { name?: string; message?: string };
+  if (err.name === 'AbortError' || err.name === 'ProviderDisabledError' || err.name === 'ProviderScopeDenied') return false;
+  if (e instanceof ProviderDisabledError) return false;
+  return !/timed out|timeout|aborted/i.test(err.message || '');
+}
 const CLAUDE_MAX_OUTPUT_TOKENS = 64000
 
 // ── Interactive-path connect timeout (REPORT_TO_CHATGPT §21 L1) ──────────────
@@ -3696,7 +3711,16 @@ export class LLMHelper {
     // spares against the remaining time and drop the ones that do not fit.
     let remainingForSpares = Math.max(0, budgetMs - primaryTtftMs);
     const fittedSpares: TextStreamProvider[] = [];
-    for (const spare of spares) {
+    // Only the first spare that fits usually runs, so a dead one there (a key
+    // out of quota) would lose every slow-primary turn (2026-12-09, now that
+    // Natively is the LAST spare). A spare whose breaker is open is skipped;
+    // one that failed in the last 5 minutes with no success since goes behind
+    // the healthy ones, so at most one turn is lost to it.
+    const fitBreaker = this.providerBreakerFor();
+    const usable = spares.filter((sp) => !fitBreaker.isOpen(sp.id));
+    const recentlyFailed = (sp: TextStreamProvider) => fitBreaker.failedWithin(sp.id, SPARE_FAILURE_DEMOTE_MS);
+    const fitOrder = [...usable.filter((sp) => !recentlyFailed(sp)), ...usable.filter(recentlyFailed)];
+    for (const spare of fitOrder) {
       if (remainingForSpares < MIN_USEFUL_RUNG_MS) break;
       const want = spare.ttftTimeoutMs ?? remainingForSpares;
       const give = Math.min(want, remainingForSpares);
@@ -15602,7 +15626,7 @@ let isMultimodal = !!(imagePaths?.length);
    * list price to compare against.
    */
   public judgeRunsOnNatively(): boolean {
-    if (!this.nativelyKey || this.isLocalOnlyMode) return false;
+    if (!this.nativelyKey || this.isLocalOnlyMode || this.isProviderDisabled('natively')) return false;
     // A pick only takes the judge when its provider can run now (callFastModel
     // otherwise falls through to the ladder below; review 2026-11-15).
     const pick = this.fastModelId;
@@ -17417,13 +17441,12 @@ let isMultimodal = !!(imagePaths?.length);
   }
 
   /**
-   * Robust Meeting Summary Generation
-   * Strategy:
-   * 0. Custom / cURL Provider (if user selected one — always takes priority)
-   * 1. Natively API (if configured)
-   * 2. Groq (if context text < 100k tokens approx)
-   * 3. Gemini Flash (Retry 2x)
-   * 4. Gemini Pro (Retry 5x)
+   * Robust Meeting Summary Generation (order: see orderNotesRungs).
+   *   1. The user's own models with >= 64k input AND output
+   *   2. Natively API (first instead when Natively is the Active Model)
+   *   3. Every other own model: custom / cURL endpoints, Groq, Ollama, unknown
+   *      gateway models (Evin, 2026-12-09: a last resort, so a long meeting
+   *      does not overflow them)
    */
   /**
    * The selected model's own provider, for plain text generation without the
@@ -17543,8 +17566,15 @@ let isMultimodal = !!(imagePaths?.length);
     // never writes notes while a bigger one or Natively could, and nobody who
     // gets notes today loses them. Natively stays first when it is the Active
     // Model. Each rung returns the summary, or null to fall through.
-    type NotesRung = { name: string; limits: ModelLimits | null; demoted?: boolean; run: () => Promise<string | null> };
+    type NotesRung = { name: string; limits: ModelLimits | null; demoted?: boolean; run: (ctx: { aheadOfNatively: boolean }) => Promise<string | null> };
     const own: NotesRung[] = [];
+    // The error the running rung failed with, so only a real provider failure
+    // marks it failed (not a caller's short budget or a policy refusal).
+    let notesRungError: unknown = undefined;
+    // A caller's budget (Shorten 12 s, speaker names 20 s, chunks 20-30 s)
+    // also bounds each own rung, as it bounded the Natively rung they now run
+    // ahead of.
+    const callerBudgetMs = opts?.timeoutMs ? opts.timeoutMs + 5000 : undefined;
 
     // ATTEMPT 0: Custom Provider / cURL endpoint (the user's own endpoint).
     // Its limits are unknown, so it is a last-resort rung for notes.
@@ -17568,7 +17598,7 @@ let isMultimodal = !!(imagePaths?.length);
               }
               return result;
             };
-            const text = await this.withTimeout(collectChunks(), 60000, 'Custom Provider Summary');
+            const text = await this.withTimeout(collectChunks(), callerBudgetMs ?? 60000, 'Custom Provider Summary');
             if (outcome.truncated) {
               // Do not persist an incomplete summary as the meeting's summary, and
               // do not silently swap the user's chosen provider either — fall to
@@ -17579,7 +17609,7 @@ let isMultimodal = !!(imagePaths?.length);
               return this.processResponse(text);
             }
           } catch (e: any) {
-            console.warn(`[LLMHelper] ⚠️ Custom provider summary failed: ${e.message}. Falling back...`);
+          notesRungError = e;            console.warn(`[LLMHelper] ⚠️ Custom provider summary failed: ${e.message}. Falling back...`);
           }
         return null;
       } });
@@ -17609,7 +17639,7 @@ let isMultimodal = !!(imagePaths?.length);
               return this.processResponse(text);
             }
           } catch (e: any) {
-            console.warn(`[LLMHelper] ⚠️ Natively API summary failed: ${e.message}. Falling back...`);
+          notesRungError = e;            console.warn(`[LLMHelper] ⚠️ Natively API summary failed: ${e.message}. Falling back...`);
           }
       return null;
     } } : null;
@@ -17621,7 +17651,7 @@ let isMultimodal = !!(imagePaths?.length);
           try {
             const text = await this.withTimeout(
               this.generateWithCodexCli(`Context:\n${context}`, systemPrompt),
-              Math.max(this.codexCliConfig.timeoutMs, 60000),
+              callerBudgetMs ?? Math.max(this.codexCliConfig.timeoutMs, 60000),
               'Codex CLI Summary'
             );
             if (text.trim().length > 0) {
@@ -17629,7 +17659,7 @@ let isMultimodal = !!(imagePaths?.length);
               return this.processResponse(text);
             }
           } catch (e: any) {
-            console.warn(`[LLMHelper] ⚠️ Codex CLI summary failed: ${e.message}. Falling back...`);
+          notesRungError = e;            console.warn(`[LLMHelper] ⚠️ Codex CLI summary failed: ${e.message}. Falling back...`);
           }
         return null;
       } });
@@ -17665,7 +17695,7 @@ let isMultimodal = !!(imagePaths?.length);
                 )) out += chunk;
                 return out;
               })(),
-              opts?.timeoutMs ? opts.timeoutMs + 5000 : 60000,
+              callerBudgetMs ?? 120000, // up to 65,536 tokens of output
               'Antigravity Summary',
             );
             if (text.trim().length > 0) {
@@ -17673,7 +17703,7 @@ let isMultimodal = !!(imagePaths?.length);
               return this.processResponse(text);
             }
           } catch (e: any) {
-            console.warn(`[LLMHelper] ⚠️ Antigravity summary failed: ${e.message}. Falling back...`);
+          notesRungError = e;            console.warn(`[LLMHelper] ⚠️ Antigravity summary failed: ${e.message}. Falling back...`);
           } finally {
             antigravityAbort.abort();
           }
@@ -17702,7 +17732,7 @@ let isMultimodal = !!(imagePaths?.length);
           return this.processResponse(text);
         }
       } catch (e: any) {
-        console.warn(`[LLMHelper] ⚠️ ${call.name} summary failed: ${e.message}. Falling back...`);
+      notesRungError = e;        console.warn(`[LLMHelper] ⚠️ ${call.name} summary failed: ${e.message}. Falling back...`);
       }
       return null;
     };
@@ -17743,7 +17773,7 @@ let isMultimodal = !!(imagePaths?.length);
               return this.processResponse(text);
             }
           } catch (e: any) {
-            console.warn(`[LLMHelper] ⚠️ Groq summary failed: ${e.message}. Falling back to Gemini...`);
+          notesRungError = e;            console.warn(`[LLMHelper] ⚠️ Groq summary failed: ${e.message}. Falling back to Gemini...`);
           }
         return null;
       } });
@@ -17752,13 +17782,13 @@ let isMultimodal = !!(imagePaths?.length);
     }
 
     // Gemini: Flash-Lite, then Flash, then Pro, all 1,048,576 / 65,536.
-    // With Natively waiting behind it (an own-model user with Natively on),
-    // each model gets ONE attempt instead of 3/3/5 with backoff: a Gemini
-    // outage then costs about 2.5 minutes before Natively, not about 10.
-    const geminiAhead = !!nativelyRung && this.currentModelId !== 'natively';
-    const geminiTries = geminiAhead ? 1 : 3;
+    // When it runs AHEAD of Natively, each model gets ONE attempt instead of
+    // 3/3/5 with backoff: a Gemini outage then costs about 2.5 minutes before
+    // Natively, not about 10. Behind Natively (or with none) it keeps them.
     if (this.client) {
-      own.push({ name: 'Gemini', limits: resolveModelLimits(GEMINI_FLASH_LITE_MODEL), run: async () => {
+      own.push({ name: 'Gemini', limits: resolveModelLimits(GEMINI_FLASH_LITE_MODEL), run: async (ctx) => {
+        const geminiTries = ctx.aheadOfNatively ? 1 : 3;
+        const geminiAttemptMs = (ms: number) => (callerBudgetMs ? Math.min(ms, callerBudgetMs) : ms);
         // A dead Gemini key (invalid/expired/billing) fails every model on it: one such
         // failure ends the whole Gemini cascade. Retrying it was 11 requests per call.
         let geminiKeyDead = false;
@@ -17771,7 +17801,7 @@ let isMultimodal = !!(imagePaths?.length);
             try {
               const text = await this.withTimeout(
                 this.generateContent(contents, GEMINI_FLASH_LITE_MODEL),
-                45000,
+                geminiAttemptMs(45000),
                 `Gemini Flash-Lite Summary (Attempt ${attempt})`
               );
               if (text.trim().length > 0) {
@@ -17779,7 +17809,7 @@ let isMultimodal = !!(imagePaths?.length);
                 return this.processResponse(text);
               }
             } catch (e: any) {
-              console.warn(`[LLMHelper] ⚠️ Gemini Flash-Lite attempt ${attempt}/${geminiTries} failed: ${e.message}`);
+              notesRungError = e;              console.warn(`[LLMHelper] ⚠️ Gemini Flash-Lite attempt ${attempt}/${geminiTries} failed: ${e.message}`);
               if (isPermanentKeyError(e)) { geminiKeyDead = true; break; }
               if (attempt < geminiTries) {
                 await new Promise(r => setTimeout(r, 1000 * attempt)); // Linear backoff
@@ -17793,7 +17823,7 @@ let isMultimodal = !!(imagePaths?.length);
             try {
               const text = await this.withTimeout(
                 this.generateWithFlash(contents),
-                45000,
+                geminiAttemptMs(45000),
                 `Gemini Flash Summary (Attempt ${attempt})`
               );
               if (text.trim().length > 0) {
@@ -17801,7 +17831,7 @@ let isMultimodal = !!(imagePaths?.length);
                 return this.processResponse(text);
               }
             } catch (e: any) {
-              console.warn(`[LLMHelper] ⚠️ Gemini Flash attempt ${attempt}/${geminiTries} failed: ${e.message}`);
+              notesRungError = e;              console.warn(`[LLMHelper] ⚠️ Gemini Flash attempt ${attempt}/${geminiTries} failed: ${e.message}`);
               if (isPermanentKeyError(e)) { geminiKeyDead = true; break; }
               if (attempt < geminiTries) {
                 await new Promise(r => setTimeout(r, 1000 * attempt)); // Linear backoff
@@ -17813,7 +17843,7 @@ let isMultimodal = !!(imagePaths?.length);
         }
 
         // ATTEMPT 5: Gemini Pro
-        const maxProRetries = geminiAhead ? 1 : 5;
+        const maxProRetries = ctx.aheadOfNatively ? 1 : 5;
 
         if (geminiKeyDead) {
           console.warn(`[LLMHelper] Gemini key rejected (invalid, expired or billing) — skipping the rest of the Gemini summary cascade.`);
@@ -17833,7 +17863,7 @@ let isMultimodal = !!(imagePaths?.length);
                     temperature: 0.3,
                   }
                 }),
-                60000,
+                geminiAttemptMs(60000),
                 `Gemini Pro Summary (Attempt ${attempt})`
               );
               const text = response.text || "";
@@ -17843,7 +17873,7 @@ let isMultimodal = !!(imagePaths?.length);
                 return this.processResponse(text);
               }
             } catch (e: any) {
-              console.warn(`[LLMHelper] ⚠️ Gemini Pro attempt ${attempt} failed: ${e.message}`);
+              notesRungError = e;              console.warn(`[LLMHelper] ⚠️ Gemini Pro attempt ${attempt} failed: ${e.message}`);
               if (isPermanentKeyError(e)) break;
               // Aggressive backoff for Pro: 2s, 4s, 8s, 16s (none after the last try).
               if (attempt < maxProRetries) {
@@ -17887,7 +17917,7 @@ let isMultimodal = !!(imagePaths?.length);
               return this.processResponse(text);
             }
           } catch (e: any) {
-            console.warn(`[LLMHelper] ⚠️ Ollama summary failed: ${e.message}`);
+          notesRungError = e;            console.warn(`[LLMHelper] ⚠️ Ollama summary failed: ${e.message}`);
           }
         return null;
       } });
@@ -17904,13 +17934,26 @@ let isMultimodal = !!(imagePaths?.length);
     const plan = orderNotesRungs(own, nativelyRung, this.currentModelId === 'natively');
     console.log(`[LLMHelper] Summary order: ${plan.map((r) => r === nativelyRung ? r.name
       : `${r.name} (${r.limits ? `${r.limits.input}/${r.limits.output}` : 'limits unknown'}${!qualifiesForNotes(r.limits) ? ', last resort' : r.demoted ? ', failed recently' : ''})`).join(' → ') || 'none'}`);
-    for (const rung of plan) {
-      const text = await rung.run();
+    const nativelyAt = nativelyRung ? plan.indexOf(nativelyRung) : -1;
+    const startedAt = Date.now();
+    for (let i = 0; i < plan.length; i++) {
+      const rung = plan[i];
+      const aheadOfNatively = nativelyAt > i;
+      // The caller's budget is spent and Natively is still to come: go to it
+      // rather than open another own rung the caller will not wait for.
+      if (aheadOfNatively && opts?.timeoutMs && Date.now() - startedAt >= opts.timeoutMs) {
+        console.log(`[LLMHelper] Summary budget spent; skipping ${rung.name} for Natively.`);
+        continue;
+      }
+      notesRungError = undefined;
+      const text = await rung.run({ aheadOfNatively });
       if (text !== null) {
         this.notesFailures().delete(rung.name);
         return text;
       }
-      if (rung !== nativelyRung && qualifiesForNotes(rung.limits)) this.notesFailures().set(rung.name, Date.now());
+      if (rung !== nativelyRung && qualifiesForNotes(rung.limits) && isNotesProviderFailure(notesRungError)) {
+        this.notesFailures().set(rung.name, Date.now());
+      }
     }
 
     throw new Error("Failed to generate summary after all fallback attempts.");
