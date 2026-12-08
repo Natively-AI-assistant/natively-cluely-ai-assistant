@@ -17709,6 +17709,11 @@ let isMultimodal = !!(imagePaths?.length);
     const selectedCall = this.selectedModelTextCall();
     if (selectedCall) {
       own.push({ name: selectedCall.name, limits: this.notesModelLimitsFor(this.currentModelId), run: () => tryKeySummary(selectedCall) });
+    } else if (this.isOpencodeModel(this.currentModelId) && this.hasOpencodeCredential()) {
+      // OpenCode had no rung here (selectedModelTextCall does not cover it),
+      // so an OpenCode user's own model never wrote their notes (2026-12-09).
+      const opencodeCall = { name: 'OpenCode', run: (u: string, sys: string) => this.generateWithOpencode(u, sys) };
+      own.push({ name: 'OpenCode', limits: this.notesModelLimitsFor(this.currentModelId), run: () => tryKeySummary(opencodeCall) });
     }
 
     // Groq (qwen3.8-27b: 16,384 output, so a last-resort rung).

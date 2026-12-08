@@ -241,6 +241,52 @@ describe('meeting notes: own models with >= 64k in and out first, Natively next,
     assert.deepEqual(calls, []);
   });
 
+  test('OpenCode (had no notes rung): a big model writes it before Natively, an unknown one after', async () => {
+    const run = (id) => {
+      const x = summaryHelper({ currentModelId: id, hasOpencodeCredential: () => true });
+      x.h.generateWithOpencode = async () => { x.calls.push('opencode'); return 'OpenCode summary.'; };
+      return x;
+    };
+    const big = run('opencode/claude-sonnet-5-5');
+    assert.equal(await big.h.generateMeetingSummary('sys', 'transcript'), 'OpenCode summary.');
+    assert.deepEqual(big.calls, ['opencode']);
+    const unknown = run('opencode/some-free-model');
+    assert.equal(await unknown.h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.');
+    assert.deepEqual(unknown.calls, ['natively']);
+    const alone = run('opencode/some-free-model');
+    alone.h.isProviderDisabled = off('natively');
+    assert.equal(await alone.h.generateMeetingSummary('sys', 'transcript'), 'OpenCode summary.', 'still writes them when it is all there is');
+  });
+
+  test('Sidrune: judged by the model behind it (fluxion/claude-opus-5 qualifies)', async () => {
+    const { h, calls } = summaryHelper({
+      currentModelId: 'fluxion/claude-opus-5',
+      selectedModelTextCall: () => ({ name: 'Sidrune', run: async () => { calls.push('sidrune'); return 'Sidrune summary.'; } }),
+    });
+    assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Sidrune summary.');
+    assert.deepEqual(calls, ['sidrune']);
+  });
+
+  test('9Router: its /v1/models limits decide; without them, the model behind it', async () => {
+    const selected = (calls) => () => ({ name: '9Router', run: async () => { calls.push('9router'); return '9Router summary.'; } });
+    const reportedSmall = summaryHelper({ currentModelId: 'ninerouter/glm-4-9b' });
+    reportedSmall.h.selectedModelTextCall = selected(reportedSmall.calls);
+    reportedSmall.h.ninerouterModelInputCaps = new Map([['glm-4-9b', 128_000]]);
+    reportedSmall.h.ninerouterModelBudgets = new Map([['glm-4-9b', 8_192]]);
+    assert.equal(await reportedSmall.h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.');
+    const unreportedBig = summaryHelper({ currentModelId: 'ninerouter/gemini-3.8-flash' });
+    unreportedBig.h.selectedModelTextCall = selected(unreportedBig.calls);
+    unreportedBig.h.ninerouterModelInputCaps = new Map();
+    unreportedBig.h.ninerouterModelBudgets = new Map();
+    assert.equal(await unreportedBig.h.generateMeetingSummary('sys', 'transcript'), '9Router summary.');
+  });
+
+  test('Ollama with Natively on: Natively writes it, Ollama is the last resort', async () => {
+    const { h, calls } = summaryHelper({ useOllama: true });
+    assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.');
+    assert.deepEqual(calls, ['natively']);
+  });
+
   test('the first qualifying rung fails: Natively writes it, and that rung waits behind Natively for the next chunks', async () => {
     const { h, calls } = summaryHelper({
       antigravityFallbackModel: () => 'gemini-3-flash',
