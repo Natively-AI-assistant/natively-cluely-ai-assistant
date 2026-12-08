@@ -8,12 +8,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { OWN_KEY_REFUSED_EN, OWN_KEY_REFUSED_ES, OWN_KEY_REFUSED_JA, OWN_KEY_REFUSED_RU, OWN_KEY_REFUSED_ZH } from '../../i18n.ownKeyRefused.ts';
+import { OWN_KEY_REFUSED_EN, OWN_KEY_REFUSED_ES, OWN_KEY_REFUSED_PT, OWN_KEY_REFUSED_JA, OWN_KEY_REFUSED_RU, OWN_KEY_REFUSED_ZH } from '../../i18n.ownKeyRefused.ts';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(dirname, '../..');
 const copy = fs.readFileSync(path.join(SRC, 'components/overlay/ownKeyRefusedCopy.mjs'), 'utf8');
-const TABLES = { ru: OWN_KEY_REFUSED_RU, zh: OWN_KEY_REFUSED_ZH, ja: OWN_KEY_REFUSED_JA, es: OWN_KEY_REFUSED_ES };
+const TABLES = { ru: OWN_KEY_REFUSED_RU, zh: OWN_KEY_REFUSED_ZH, ja: OWN_KEY_REFUSED_JA, es: OWN_KEY_REFUSED_ES, pt: OWN_KEY_REFUSED_PT };
 
 // 'AI Providers' (the button) is the Settings tab name, already in every dictionary.
 const used = [...new Set([...copy.matchAll(/\bt\(\s*'((?:[^'\\]|\\.)*)'\s*\)/g)].map((m) => m[1].replace(/\\'/g, "'")))]
@@ -38,5 +38,5 @@ test('every sentence has a row in every language, with its placeholder and the n
 
 test('the tables are part of the app dictionary', () => {
   const dict = fs.readFileSync(path.join(SRC, 'i18n.tsx'), 'utf8');
-  for (const lang of ['RU', 'ZH', 'JA', 'ES']) assert.ok(dict.includes(`...OWN_KEY_REFUSED_${lang},`), lang);
+  for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.ok(dict.includes(`...OWN_KEY_REFUSED_${lang},`), lang);
 });

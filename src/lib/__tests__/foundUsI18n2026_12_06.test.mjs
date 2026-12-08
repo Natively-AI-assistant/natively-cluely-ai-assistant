@@ -9,15 +9,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FOUND_US_EN, FOUND_US_ES, FOUND_US_JA, FOUND_US_RU, FOUND_US_ZH } from '../../i18n.foundUs.ts';
-import { PURCHASE_REASON_RU, PURCHASE_REASON_ZH, PURCHASE_REASON_JA, PURCHASE_REASON_ES } from '../../i18n.purchaseReason.ts';
+import { FOUND_US_EN, FOUND_US_ES, FOUND_US_PT, FOUND_US_JA, FOUND_US_RU, FOUND_US_ZH } from '../../i18n.foundUs.ts';
+import { PURCHASE_REASON_RU, PURCHASE_REASON_ZH, PURCHASE_REASON_JA, PURCHASE_REASON_ES, PURCHASE_REASON_PT } from '../../i18n.purchaseReason.ts';
 import { FOUND_US_ANSWERS } from '../cards/foundUs.mjs';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(dirname, '../..');
 const card = fs.readFileSync(path.join(SRC, 'components/onboarding/FoundUsToaster.tsx'), 'utf8');
-const TABLES = { ru: FOUND_US_RU, zh: FOUND_US_ZH, ja: FOUND_US_JA, es: FOUND_US_ES };
-const EARLIER = { ru: PURCHASE_REASON_RU, zh: PURCHASE_REASON_ZH, ja: PURCHASE_REASON_JA, es: PURCHASE_REASON_ES };
+const TABLES = { ru: FOUND_US_RU, zh: FOUND_US_ZH, ja: FOUND_US_JA, es: FOUND_US_ES, pt: FOUND_US_PT };
+const EARLIER = { ru: PURCHASE_REASON_RU, zh: PURCHASE_REASON_ZH, ja: PURCHASE_REASON_JA, es: PURCHASE_REASON_ES, pt: PURCHASE_REASON_PT };
 
 // Already in every dictionary ('Not now', 'Close') or in the purchase card's table.
 const ALREADY = ['Not now', 'Close', 'Quick question', "Don't ask again"];
@@ -52,7 +52,7 @@ test('the borrowed strings really are translated, and this table does not overri
 
 test('the tables are part of the app dictionary', () => {
   const dict = fs.readFileSync(path.join(SRC, 'i18n.tsx'), 'utf8');
-  for (const lang of ['RU', 'ZH', 'JA', 'ES']) assert.ok(dict.includes(`...FOUND_US_${lang},`), lang);
+  for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.ok(dict.includes(`...FOUND_US_${lang},`), lang);
 });
 
 test('house rules: no dash and no emoji in the English copy', () => {

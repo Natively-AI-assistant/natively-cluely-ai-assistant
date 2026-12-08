@@ -8,12 +8,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { KEY_RESEND_EN, KEY_RESEND_ES, KEY_RESEND_JA, KEY_RESEND_RU, KEY_RESEND_ZH } from '../../i18n.keyResend.ts';
+import { KEY_RESEND_EN, KEY_RESEND_ES, KEY_RESEND_PT, KEY_RESEND_JA, KEY_RESEND_RU, KEY_RESEND_ZH } from '../../i18n.keyResend.ts';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(dirname, '../..');
 const component = fs.readFileSync(path.join(SRC, 'components/settings/KeyResendHelp.tsx'), 'utf8');
-const TABLES = { ru: KEY_RESEND_RU, zh: KEY_RESEND_ZH, ja: KEY_RESEND_JA, es: KEY_RESEND_ES };
+const TABLES = { ru: KEY_RESEND_RU, zh: KEY_RESEND_ZH, ja: KEY_RESEND_JA, es: KEY_RESEND_ES, pt: KEY_RESEND_PT };
 
 const used = [...new Set([...component.matchAll(/\bt\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*\)/g)]
   .map((m) => (m[1] ?? m[2]).replace(/\\'/g, "'")))];
@@ -37,5 +37,5 @@ test('every string has a row in every language, and no row is left over', () => 
 
 test('the tables are part of the app dictionary', () => {
   const dict = fs.readFileSync(path.join(SRC, 'i18n.tsx'), 'utf8');
-  for (const lang of ['RU', 'ZH', 'JA', 'ES']) assert.ok(dict.includes(`...KEY_RESEND_${lang},`), lang);
+  for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.ok(dict.includes(`...KEY_RESEND_${lang},`), lang);
 });

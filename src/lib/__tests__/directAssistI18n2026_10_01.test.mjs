@@ -17,14 +17,14 @@ import {
   directAssistNoticeView,
 } from '../directAssistFailure.mjs';
 import {
-  DIRECT_ASSIST_ES,
+  DIRECT_ASSIST_ES, DIRECT_ASSIST_PT,
   DIRECT_ASSIST_JA,
   DIRECT_ASSIST_RU,
   DIRECT_ASSIST_ZH,
 } from '../../i18n.directAssist.ts';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
-const TABLES = { ru: DIRECT_ASSIST_RU, zh: DIRECT_ASSIST_ZH, ja: DIRECT_ASSIST_JA, es: DIRECT_ASSIST_ES };
+const TABLES = { ru: DIRECT_ASSIST_RU, zh: DIRECT_ASSIST_ZH, ja: DIRECT_ASSIST_JA, es: DIRECT_ASSIST_ES, pt: DIRECT_ASSIST_PT };
 const SENTENCES = [...DIRECT_ASSIST_PHRASES, DIRECT_ASSIST_OPEN_PROVIDERS];
 const slots = (text) => (text.match(/\{\w+\}/g) || []).sort();
 

@@ -43,12 +43,12 @@ test('every string in the row is translated, and the table has no leftover rows'
   const rows = new Set(table.SCREENSHOT_SCREEN_EN);
   for (const s of used) assert.ok(rows.has(s), `no translation row for: ${s}`);
   for (const r of rows) assert.ok(used.includes(r), `leftover row: ${r}`);
-  for (const lang of ['RU', 'ZH', 'JA', 'ES']) {
+  for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) {
     const column = table[`SCREENSHOT_SCREEN_${lang}`];
     for (const s of used) assert.ok(column[s] && column[s] !== s, `${lang} missing: ${s}`);
   }
   const i18n = read('i18n.tsx');
-  for (const lang of ['RU', 'ZH', 'JA', 'ES']) assert.match(i18n, new RegExp(`\\.\\.\\.SCREENSHOT_SCREEN_${lang},`));
+  for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.match(i18n, new RegExp(`\\.\\.\\.SCREENSHOT_SCREEN_${lang},`));
 });
 
 test('the selector: a click picks the whole screen, a drag reports itself to main', () => {
