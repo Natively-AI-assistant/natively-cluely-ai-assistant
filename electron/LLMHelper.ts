@@ -3385,6 +3385,17 @@ export class LLMHelper {
     return first || null;
   }
 
+  /**
+   * Natively is the model the user picked. NOT just `currentModelId ===
+   * 'natively'`: switching to Ollama or a custom / cURL endpoint leaves
+   * currentModelId as it was (setModel), so a user who moved from Natively to
+   * a local endpoint still has 'natively' there. Same precedence as
+   * getDirectAssistSelection.
+   */
+  private nativelyIsActiveModel(): boolean {
+    return !this.useOllama && !this.customProvider && !this.activeCurlProvider && this.currentModelId === 'natively';
+  }
+
   private isCodexAvailable(): boolean {
     // The store spells this family 'codex-cli'; isProviderFamilyDisabled also
     // accepts the router's 'codex'.
@@ -11016,7 +11027,7 @@ let isMultimodal = !!(imagePaths?.length);
     // (2026-12-09, as for text answers and the screen pre-pass). Otherwise it
     // follows the user's own healthy cloud rungs, so a screenshot does not
     // spend the plan's AI usage while one of their own keys can read it.
-    if (this.currentModelId !== 'natively' && !front.some(p => p.id === 'natively')) {
+    if (!this.nativelyIsActiveModel() && !front.some(p => p.id === 'natively')) {
       const n = ordered.findIndex(p => p.id === 'natively');
       const cooling = (p: VisionStreamProvider) => (this.visionHealth.get(p.id)?.openUntil ?? 0) > nowMs;
       if (n >= 0 && !cooling(ordered[n])) {
@@ -17637,7 +17648,8 @@ let isMultimodal = !!(imagePaths?.length);
               return this.processResponse(text);
             }
           } catch (e: any) {
-          notesRungError = e;            console.warn(`[LLMHelper] ⚠️ Custom provider summary failed: ${e.message}. Falling back...`);
+            notesRungError = e;
+            console.warn(`[LLMHelper] ⚠️ Custom provider summary failed: ${e.message}. Falling back...`);
           }
         return null;
       } });
@@ -17667,7 +17679,8 @@ let isMultimodal = !!(imagePaths?.length);
               return this.processResponse(text);
             }
           } catch (e: any) {
-          notesRungError = e;            console.warn(`[LLMHelper] ⚠️ Natively API summary failed: ${e.message}. Falling back...`);
+            notesRungError = e;
+            console.warn(`[LLMHelper] ⚠️ Natively API summary failed: ${e.message}. Falling back...`);
           }
       return null;
     } } : null;
@@ -17687,7 +17700,8 @@ let isMultimodal = !!(imagePaths?.length);
               return this.processResponse(text);
             }
           } catch (e: any) {
-          notesRungError = e;            console.warn(`[LLMHelper] ⚠️ Codex CLI summary failed: ${e.message}. Falling back...`);
+            notesRungError = e;
+            console.warn(`[LLMHelper] ⚠️ Codex CLI summary failed: ${e.message}. Falling back...`);
           }
         return null;
       } });
@@ -17731,7 +17745,8 @@ let isMultimodal = !!(imagePaths?.length);
               return this.processResponse(text);
             }
           } catch (e: any) {
-          notesRungError = e;            console.warn(`[LLMHelper] ⚠️ Antigravity summary failed: ${e.message}. Falling back...`);
+            notesRungError = e;
+            console.warn(`[LLMHelper] ⚠️ Antigravity summary failed: ${e.message}. Falling back...`);
           } finally {
             antigravityAbort.abort();
           }
@@ -17760,7 +17775,8 @@ let isMultimodal = !!(imagePaths?.length);
           return this.processResponse(text);
         }
       } catch (e: any) {
-      notesRungError = e;        console.warn(`[LLMHelper] ⚠️ ${call.name} summary failed: ${e.message}. Falling back...`);
+        notesRungError = e;
+        console.warn(`[LLMHelper] ⚠️ ${call.name} summary failed: ${e.message}. Falling back...`);
       }
       return null;
     };
@@ -17801,7 +17817,8 @@ let isMultimodal = !!(imagePaths?.length);
               return this.processResponse(text);
             }
           } catch (e: any) {
-          notesRungError = e;            console.warn(`[LLMHelper] ⚠️ Groq summary failed: ${e.message}. Falling back to Gemini...`);
+            notesRungError = e;
+            console.warn(`[LLMHelper] ⚠️ Groq summary failed: ${e.message}. Falling back to Gemini...`);
           }
         return null;
       } });
@@ -17837,7 +17854,8 @@ let isMultimodal = !!(imagePaths?.length);
                 return this.processResponse(text);
               }
             } catch (e: any) {
-              notesRungError = e;              console.warn(`[LLMHelper] ⚠️ Gemini Flash-Lite attempt ${attempt}/${geminiTries} failed: ${e.message}`);
+              notesRungError = e;
+              console.warn(`[LLMHelper] ⚠️ Gemini Flash-Lite attempt ${attempt}/${geminiTries} failed: ${e.message}`);
               if (isPermanentKeyError(e)) { geminiKeyDead = true; break; }
               if (attempt < geminiTries) {
                 await new Promise(r => setTimeout(r, 1000 * attempt)); // Linear backoff
@@ -17859,7 +17877,8 @@ let isMultimodal = !!(imagePaths?.length);
                 return this.processResponse(text);
               }
             } catch (e: any) {
-              notesRungError = e;              console.warn(`[LLMHelper] ⚠️ Gemini Flash attempt ${attempt}/${geminiTries} failed: ${e.message}`);
+              notesRungError = e;
+              console.warn(`[LLMHelper] ⚠️ Gemini Flash attempt ${attempt}/${geminiTries} failed: ${e.message}`);
               if (isPermanentKeyError(e)) { geminiKeyDead = true; break; }
               if (attempt < geminiTries) {
                 await new Promise(r => setTimeout(r, 1000 * attempt)); // Linear backoff
@@ -17901,7 +17920,8 @@ let isMultimodal = !!(imagePaths?.length);
                 return this.processResponse(text);
               }
             } catch (e: any) {
-              notesRungError = e;              console.warn(`[LLMHelper] ⚠️ Gemini Pro attempt ${attempt} failed: ${e.message}`);
+              notesRungError = e;
+              console.warn(`[LLMHelper] ⚠️ Gemini Pro attempt ${attempt} failed: ${e.message}`);
               if (isPermanentKeyError(e)) break;
               // Aggressive backoff for Pro: 2s, 4s, 8s, 16s (none after the last try).
               if (attempt < maxProRetries) {
@@ -17945,7 +17965,8 @@ let isMultimodal = !!(imagePaths?.length);
               return this.processResponse(text);
             }
           } catch (e: any) {
-          notesRungError = e;            console.warn(`[LLMHelper] ⚠️ Ollama summary failed: ${e.message}`);
+            notesRungError = e;
+            console.warn(`[LLMHelper] ⚠️ Ollama summary failed: ${e.message}`);
           }
         return null;
       } });
@@ -17959,7 +17980,7 @@ let isMultimodal = !!(imagePaths?.length);
       const failedAt = this.notesFailures().get(r.name);
       if (failedAt !== undefined && now - failedAt < NOTES_RUNG_FAILURE_MEMORY_MS) r.demoted = true;
     }
-    const plan = orderNotesRungs(own, nativelyRung, this.currentModelId === 'natively');
+    const plan = orderNotesRungs(own, nativelyRung, this.nativelyIsActiveModel());
     console.log(`[LLMHelper] Summary order: ${plan.map((r) => r === nativelyRung ? r.name
       : `${r.name} (${r.limits ? `${r.limits.input}/${r.limits.output}` : 'limits unknown'}${!qualifiesForNotes(r.limits) ? ', last resort' : r.demoted ? ', failed recently' : ''})`).join(' → ') || 'none'}`);
     const nativelyAt = nativelyRung ? plan.indexOf(nativelyRung) : -1;

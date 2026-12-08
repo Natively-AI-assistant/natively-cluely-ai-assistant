@@ -164,6 +164,17 @@ const chainIds = async (keys, selection, state = {}) => {
 };
 const coolingUntil = (id, until) => new Map([[id, { openUntil: until, consecutiveFails: 3, ttftEma: null }]]);
 
+test('a stale "natively" id behind an Ollama or custom pick: Natively follows the own cloud rungs (2026-12-09)', async () => {
+  for (const pick of [
+    { useOllama: true, ollamaModel: 'llava', ollamaVisionModel: 'llava', currentModelId: 'natively' },
+    { customProvider: { id: 'c1', name: 'Mine', curlCommand: 'curl https://example.com -d \'{"image":"{{IMAGE_BASE64}}"}\'' }, currentModelId: 'natively' },
+  ]) {
+    const ids = await chainIds(VENDORS, ['stale', pick]);
+    const at = ids.indexOf('natively');
+    assert.ok(at > ids.indexOf('openai') && at > ids.indexOf('claude'), ids.join(' > '));
+  }
+});
+
 test('a selected model whose breaker is open does not lead its screenshot turn; it leads again after', async () => {
   const cooling = await chainIds(EVERYTHING, 'fluxion/claude-opus-5', { visionHealth: coolingUntil('fluxion', Date.now() + 60_000) });
   assert.equal(cooling[0], 'openai', `a failing selection must not cost its first-token budget on every screenshot (got ${cooling.join(' > ')})`);

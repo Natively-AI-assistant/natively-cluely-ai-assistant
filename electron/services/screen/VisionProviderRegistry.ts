@@ -91,8 +91,18 @@ export function buildVisionProviders(
   // vision-capable key set up. It stays ahead of the signed-in Codex /
   // Antigravity record rung, which is last on purpose. Unknown Active Model
   // (no helper yet): the order is unchanged.
+  // The selection, not the raw model id: a custom / cURL / Ollama pick leaves
+  // a stale model id behind (possibly 'natively'). The id is only the fallback
+  // when the helper cannot name a selection.
+  const selection = readActiveSelection();
   const activeModel = readActiveModelId();
-  const nativelyLast = activeModel !== '' && activeModel !== 'natively';
+  const nativelyActive = selection ? selection.provider === 'natively' : activeModel === 'natively';
+  // Automatic screen-share snapshots (allowOAuthRecord: false, every 10-30 s)
+  // keep the old order: moving them onto the user's own pay-per-use keys is a
+  // new background cost nobody asked for. The Natively AI switch stops them
+  // spending the plan.
+  const nativelyLast = inputs.allowOAuthRecord !== false
+    && (selection !== null || activeModel !== '') && !nativelyActive;
 
   if (cloudAllowed) {
     if (!nativelyLast) providers.push(natively(credentials, inputs));

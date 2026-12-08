@@ -208,6 +208,18 @@ describe('meeting notes: own models with >= 64k in and out first, Natively next,
     assert.deepEqual(calls, ['natively']);
   });
 
+  test('a stale "natively" id behind a custom or Ollama pick does not put Natively first', async () => {
+    // setModel leaves currentModelId alone when the user switches to a custom
+    // endpoint or Ollama, so someone who moved off Natively still has it there.
+    for (const pick of [{ customProvider: {} }, { useOllama: true }, { activeCurlProvider: {} }]) {
+      const { h, calls } = summaryHelper({ currentModelId: 'natively', antigravityFallbackModel: () => 'gemini-3-flash',
+        streamWithAntigravity: async function* () { calls.push('antigravity'); yield 'Antigravity summary.'; }, ...pick });
+      assert.equal(h.nativelyIsActiveModel(), false, JSON.stringify(pick));
+      assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Antigravity summary.', JSON.stringify(pick));
+      assert.deepEqual(calls, ['antigravity']);
+    }
+  });
+
   test('a local custom endpoint (limits unknown) runs after Natively, and still writes them when Natively fails', async () => {
     const ok = summaryHelper({ customProvider: {} });
     assert.equal(await ok.h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.');

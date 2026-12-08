@@ -30,16 +30,16 @@ const credentials = {
   getNinerouterVisionModels: () => [], getAllCredentials: () => ({}),
 };
 
-function order(activeModel) {
+function order(activeModel, selection, extra = {}) {
   if (activeModel === null) delete globalThis.__nativelyGetLLMHelper;
   else globalThis.__nativelyGetLLMHelper = () => ({
     getCurrentModelId: () => activeModel,
-    getActiveCustomProvider: () => null, getActiveCurlProvider: () => null,
-    getDirectAssistSelection: () => ({ provider: activeModel === 'natively' ? 'natively' : 'openai', model: activeModel }),
+    getActiveCustomProvider: () => (selection?.provider === 'custom' ? selection.custom : null), getActiveCurlProvider: () => null,
+    getDirectAssistSelection: () => selection ?? ({ provider: activeModel === 'natively' ? 'natively' : 'openai', model: activeModel }),
     getFixedVisionModels: () => ({ openai: 'gpt-5.4', claude: 'claude-sonnet-4-6' }),
     getOllamaRecordTarget: () => null,
   });
-  return buildVisionProviders({ mode: 'vision_first', localOnly: false, scopeAllowsScreenshots: true }, credentials)
+  return buildVisionProviders({ mode: 'vision_first', localOnly: false, scopeAllowsScreenshots: true, ...extra }, credentials)
     .filter((p) => p.isConfigured && !p.isLocal).map((p) => p.id);
 }
 
@@ -59,6 +59,18 @@ describe('screenshot reading: where Natively sits', () => {
       assert.ok(i >= 0 && i < at, `${own} before natively: ${ids.join(',')}`);
     }
     assert.ok(ids.filter((id) => id.startsWith('gemini')).every((id) => ids.indexOf(id) < at), ids.join(','));
+  });
+
+  test('a stale "natively" id behind a hosted custom endpoint: Natively still follows the own keys', () => {
+    const custom = { id: 'c-hosted', name: 'c-hosted', curlCommand: 'curl https://api.example.com/v1/chat -d \'{"image":"{{IMAGE_BASE64}}"}\'', responsePath: 'text' };
+    const ids = order('natively', { provider: 'custom', model: 'c-hosted', custom });
+    assert.notEqual(ids[0], 'natively', ids.join(','));
+    assert.ok(ids.indexOf('natively') > ids.indexOf('openai'), ids.join(','));
+  });
+
+  test('automatic screen-share snapshots keep the old order (no new cost on the user\'s own keys)', () => {
+    assert.equal(order('gpt-5.4', undefined, { purpose: 'record', allowOAuthRecord: false })[0], 'natively');
+    assert.notEqual(order('gpt-5.4', undefined, { purpose: 'record' })[0], 'natively', 'a record after a screenshot answer moves');
   });
 
   test('no Active Model known yet: order unchanged', () => {
