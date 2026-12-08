@@ -29,6 +29,7 @@ import { getVisionCapabilityStore, normalizeVisionBaseURL, storedVisionAnswer, s
 import { VisionProbe, VISION_PROBE_QUESTION, VISION_PROBE_SYSTEM } from "./llm/visionProbe"
 import { parseOpenRouterVision } from "./llm/providerVisionData"
 import { trimUserContentToFit, userContentRoomChars } from "./llm/localContextTrim"
+import { orderNotesRungs, qualifiesForNotes, resolveModelLimits, type ModelLimits } from "./llm/notesModelLimits"
 import { getModelCapabilities, ollamaRequestContext, selectPromptTier, estimateTokens, truncateTranscriptToFit, getOpenAiMaxOutput, getOpenAiReasoningEffort, claudeAcceptsSamplingParams, claudeThinkingParam, type OpenAiReasoningEffort, type PromptTier, type ModelCapabilities } from "./llm/modelCapabilities"
 import { GeminiPromptCache } from "./llm/GeminiPromptCache"
 import {
@@ -17462,6 +17463,32 @@ let isMultimodal = !!(imagePaths?.length);
     return { name: `${sel.name} (${m})`, execute: () => sel.run(message, '') };
   }
 
+  /**
+   * The limits the notes chain judges a model by (notesModelLimits.ts): what
+   * LiteLLM or 9Router reported for it when they reported both numbers,
+   * otherwise the documented figures, otherwise null (never qualifies).
+   */
+  private notesModelLimitsFor(modelId: string | null | undefined): ModelLimits | null {
+    const m = modelId || '';
+    if (m.startsWith('litellm/')) {
+      return resolveModelLimits(m, { input: this.litellmInputCapFor(m), output: this.litellmModelBudgets.get(m.replace('litellm/', '')) });
+    }
+    if (m.startsWith('ninerouter/')) {
+      return resolveModelLimits(m, { input: this.ninerouterInputCapFor(m), output: this.ninerouterModelBudgets.get(m.replace('ninerouter/', '')) });
+    }
+    if (this.isDeepseekModel(m)) return resolveModelLimits(deepseekWireModel(m));
+    return resolveModelLimits(m);
+  }
+
+  /** The model a keyTextCalls entry sends to (the same choice its generateWith* makes). */
+  private keyTextCallModel(name: string): string {
+    const m = this.currentModelId;
+    if (name === 'DeepSeek') return this.isDeepseekModel(m) ? m : DEEPSEEK_MODEL;
+    if (name === 'OpenAI') return this.isOpenAiModel(m) ? m : OPENAI_MODEL;
+    if (name === 'Claude') return this.isClaudeModel(m) ? m : CLAUDE_MODEL;
+    return '';
+  }
+
   /** Direct-key providers usable as a last cloud fallback, each on its default model. */
   private keyTextCalls(): Array<{ name: string; run: (user: string, system: string) => Promise<string> }> {
     const calls: Array<{ name: string; run: (user: string, system: string) => Promise<string> }> = [];
@@ -17501,128 +17528,146 @@ let isMultimodal = !!(imagePaths?.length);
 
     const contents = [{ text: `${systemPrompt}\n\nCONTEXT:\n${context}` }];
 
-    // ATTEMPT 0: Custom Provider (highest priority — user explicitly chose this)
+    // The chain, as a list (2026-12-09). Each rung carries the limits of the
+    // model it calls; orderNotesRungs runs the user's own models that can take
+    // a long meeting (>= 64k in AND out, notesModelLimits.ts) first, then
+    // Natively, then every other own model as a last resort, so a too-small or
+    // unknown model (Ollama, a local custom endpoint, Groq's 16k-output model)
+    // never writes notes while a bigger one or Natively could, and nobody who
+    // gets notes today loses them. Natively stays first when it is the Active
+    // Model. Each rung returns the summary, or null to fall through.
+    type NotesRung = { name: string; limits: ModelLimits | null; run: () => Promise<string | null> };
+    const own: NotesRung[] = [];
+
+    // ATTEMPT 0: Custom Provider / cURL endpoint (the user's own endpoint).
+    // Its limits are unknown, so it is a last-resort rung for notes.
     if (this.customProvider || this.activeCurlProvider) {
-      try {
-        console.log(`[LLMHelper] Attempting custom provider for summary...`);
-        // Collect the async generator into a Promise so withTimeout works.
-        // ignoreKnowledgeMode=true: meeting summaries must never go through the
-        // profile/knowledge intercept — it would corrupt the output.
-        // streamChatLongForm, not streamChat: the live output cap is sized for
-        // what_to_answer answers (p100 2530 chars) and silently truncated long
-        // summaries, which then passed the length check below and were
-        // persisted as complete. `outcome` also lets that be DETECTED rather
-        // than inferred from the text.
-        const { stream, outcome } = this.streamChatLongForm(`Context:\n${context}`, undefined, undefined, systemPrompt, true);
-        const collectChunks = async (): Promise<string> => {
-          let result = '';
-          for await (const chunk of stream) {
-            result += chunk;
+      own.push({ name: 'Custom provider', limits: null, run: async () => {
+          try {
+            console.log(`[LLMHelper] Attempting custom provider for summary...`);
+            // Collect the async generator into a Promise so withTimeout works.
+            // ignoreKnowledgeMode=true: meeting summaries must never go through the
+            // profile/knowledge intercept — it would corrupt the output.
+            // streamChatLongForm, not streamChat: the live output cap is sized for
+            // what_to_answer answers (p100 2530 chars) and silently truncated long
+            // summaries, which then passed the length check below and were
+            // persisted as complete. `outcome` also lets that be DETECTED rather
+            // than inferred from the text.
+            const { stream, outcome } = this.streamChatLongForm(`Context:\n${context}`, undefined, undefined, systemPrompt, true);
+            const collectChunks = async (): Promise<string> => {
+              let result = '';
+              for await (const chunk of stream) {
+                result += chunk;
+              }
+              return result;
+            };
+            const text = await this.withTimeout(collectChunks(), 60000, 'Custom Provider Summary');
+            if (outcome.truncated) {
+              // Do not persist an incomplete summary as the meeting's summary, and
+              // do not silently swap the user's chosen provider either — fall to
+              // the next ATTEMPT the same way any other failure here does.
+              console.warn(`[LLMHelper] ⚠️ Custom provider summary stopped early (${outcome.reason}) — falling back rather than saving a partial summary.`);
+            } else if (text.trim().length > 0) {
+              console.log(`[LLMHelper] ✅ Custom provider summary generated successfully.`);
+              return this.processResponse(text);
+            }
+          } catch (e: any) {
+            console.warn(`[LLMHelper] ⚠️ Custom provider summary failed: ${e.message}. Falling back...`);
           }
-          return result;
-        };
-        const text = await this.withTimeout(collectChunks(), 60000, 'Custom Provider Summary');
-        if (outcome.truncated) {
-          // Do not persist an incomplete summary as the meeting's summary, and
-          // do not silently swap the user's chosen provider either — fall to
-          // the next ATTEMPT the same way any other failure here does.
-          console.warn(`[LLMHelper] ⚠️ Custom provider summary stopped early (${outcome.reason}) — falling back rather than saving a partial summary.`);
-        } else if (text.trim().length > 0) {
-          console.log(`[LLMHelper] ✅ Custom provider summary generated successfully.`);
-          return this.processResponse(text);
-        }
-      } catch (e: any) {
-        console.warn(`[LLMHelper] ⚠️ Custom provider summary failed: ${e.message}. Falling back...`);
-      }
+        return null;
+      } });
     }
 
-    // ATTEMPT 1: Natively API (if configured — first in chain)
-    // Inner fetch timeout: caller's timeoutMs, default NATIVELY_LONG_TEXT_TIMEOUT_MS.
-    // Outer safety net: timeoutMs + 5s — the extra slack covers JSON parsing and
-    // any overhead after the fetch resolves, mirroring the headroom
-    // generateWithNatively's own OVERALL_DEADLINE_MS gives the body read. The
-    // default was generateWithNatively's 8 s, which hung up on a long summary the
-    // server was still writing (it allows a JSON DeepSeek answer 30 s); only this
-    // rung's default changes, the other rungs keep theirs.
-    if (this.hasNatively()) {
-      try {
-        console.log(`[LLMHelper] Attempting Natively API for summary...`);
-        const nativelySummaryTimeoutMs = opts?.timeoutMs || NATIVELY_LONG_TEXT_TIMEOUT_MS;
-        const text = await this.withTimeout(
-          this.generateWithNatively(`Context:\n${context}`, systemPrompt, undefined, {
-            ...(opts?.purpose ? { purpose: opts.purpose } : {}),
-            timeoutMs: nativelySummaryTimeoutMs,
-          }),
-          nativelySummaryTimeoutMs + 5000,
-          'Natively Summary'
-        );
-        if (text.trim().length > 0) {
-          console.log(`[LLMHelper] ✅ Natively API summary generated successfully.`);
-          return this.processResponse(text);
-        }
-      } catch (e: any) {
-        console.warn(`[LLMHelper] ⚠️ Natively API summary failed: ${e.message}. Falling back...`);
-      }
-    }
+    // Natively API. Inner fetch timeout: caller's timeoutMs, default
+    // NATIVELY_LONG_TEXT_TIMEOUT_MS. Outer safety net: timeoutMs + 5s — the
+    // extra slack covers JSON parsing and any overhead after the fetch
+    // resolves, mirroring the headroom generateWithNatively's own
+    // OVERALL_DEADLINE_MS gives the body read. The default was
+    // generateWithNatively's 8 s, which hung up on a long summary the server
+    // was still writing (it allows a JSON DeepSeek answer 30 s).
+    const nativelyRung: NotesRung | null = this.hasNatively() ? { name: 'Natively API', limits: null, run: async () => {
+          try {
+            console.log(`[LLMHelper] Attempting Natively API for summary...`);
+            const nativelySummaryTimeoutMs = opts?.timeoutMs || NATIVELY_LONG_TEXT_TIMEOUT_MS;
+            const text = await this.withTimeout(
+              this.generateWithNatively(`Context:\n${context}`, systemPrompt, undefined, {
+                ...(opts?.purpose ? { purpose: opts.purpose } : {}),
+                timeoutMs: nativelySummaryTimeoutMs,
+              }),
+              nativelySummaryTimeoutMs + 5000,
+              'Natively Summary'
+            );
+            if (text.trim().length > 0) {
+              console.log(`[LLMHelper] ✅ Natively API summary generated successfully.`);
+              return this.processResponse(text);
+            }
+          } catch (e: any) {
+            console.warn(`[LLMHelper] ⚠️ Natively API summary failed: ${e.message}. Falling back...`);
+          }
+      return null;
+    } } : null;
 
-    // ATTEMPT 2: Codex CLI (if user has it enabled and signed in — text-only path)
+    // Codex CLI (enabled and signed in — text-only path).
     if (this.isCodexAvailable()) {
-      console.log(`[LLMHelper] Attempting Codex CLI for summary...`);
-      try {
-        const text = await this.withTimeout(
-          this.generateWithCodexCli(`Context:\n${context}`, systemPrompt),
-          Math.max(this.codexCliConfig.timeoutMs, 60000),
-          'Codex CLI Summary'
-        );
-        if (text.trim().length > 0) {
-          console.log(`[LLMHelper] ✅ Codex CLI summary generated successfully.`);
-          return this.processResponse(text);
-        }
-      } catch (e: any) {
-        console.warn(`[LLMHelper] ⚠️ Codex CLI summary failed: ${e.message}. Falling back...`);
-      }
+      own.push({ name: 'Codex CLI', limits: resolveModelLimits(this.getSelectedCodexCliModel()), run: async () => {
+          console.log(`[LLMHelper] Attempting Codex CLI for summary...`);
+          try {
+            const text = await this.withTimeout(
+              this.generateWithCodexCli(`Context:\n${context}`, systemPrompt),
+              Math.max(this.codexCliConfig.timeoutMs, 60000),
+              'Codex CLI Summary'
+            );
+            if (text.trim().length > 0) {
+              console.log(`[LLMHelper] ✅ Codex CLI summary generated successfully.`);
+              return this.processResponse(text);
+            }
+          } catch (e: any) {
+            console.warn(`[LLMHelper] ⚠️ Codex CLI summary failed: ${e.message}. Falling back...`);
+          }
+        return null;
+      } });
     }
 
-    // ATTEMPT 2b: Antigravity (signed in). Beside Codex CLI, the chain's other
-    // OAuth provider. This chain is FIXED — it does not consult the active model
-    // — so before this rung a user whose only working provider was Antigravity
-    // got no meeting summary at all once Natively and Codex were unavailable.
-    //
-    // Consumes the streaming generator rather than adding a non-streaming path:
-    // AntigravityService only exposes stream(), and one more shape to maintain
-    // is not worth saving a join here.
+    // Antigravity (signed in). Beside Codex CLI, the chain's other OAuth
+    // provider; before this rung a user whose only working provider was
+    // Antigravity got no meeting summary once Natively and Codex were
+    // unavailable. Consumes the streaming generator: AntigravityService only
+    // exposes stream().
     const antigravitySummaryModel = this.antigravityFallbackModel();
     if (antigravitySummaryModel) {
-      console.log(`[LLMHelper] Attempting Antigravity for summary...`);
-      // withTimeout only RACES: when the timer wins, the loser keeps running.
-      // stream() honours input.signal, so an abort is what actually stops the
-      // HTTP stream — without it a timed-out summary kept streaming to
-      // completion with nothing consuming it, holding the socket and spending
-      // output tokens on a request whose result had already been discarded.
-      // Aborted in `finally`, so the success path tears it down too.
-      const antigravityAbort = new AbortController();
-      try {
-        const text = await this.withTimeout(
-          (async () => {
-            let out = '';
-            for await (const chunk of this.streamWithAntigravity(
-              `Context:\n${context}`, systemPrompt, undefined, antigravityAbort.signal,
-              `antigravity:${antigravitySummaryModel}`,
-            )) out += chunk;
-            return out;
-          })(),
-          opts?.timeoutMs ? opts.timeoutMs + 5000 : 60000,
-          'Antigravity Summary',
-        );
-        if (text.trim().length > 0) {
-          console.log(`[LLMHelper] ✅ Antigravity summary generated successfully.`);
-          return this.processResponse(text);
-        }
-      } catch (e: any) {
-        console.warn(`[LLMHelper] ⚠️ Antigravity summary failed: ${e.message}. Falling back...`);
-      } finally {
-        antigravityAbort.abort();
-      }
+      own.push({ name: `Antigravity (${antigravitySummaryModel})`, limits: resolveModelLimits(antigravitySummaryModel), run: async () => {
+          console.log(`[LLMHelper] Attempting Antigravity for summary...`);
+          // withTimeout only RACES: when the timer wins, the loser keeps running.
+          // stream() honours input.signal, so an abort is what actually stops the
+          // HTTP stream — without it a timed-out summary kept streaming to
+          // completion with nothing consuming it, holding the socket and spending
+          // output tokens on a request whose result had already been discarded.
+          // Aborted in `finally`, so the success path tears it down too.
+          const antigravityAbort = new AbortController();
+          try {
+            const text = await this.withTimeout(
+              (async () => {
+                let out = '';
+                for await (const chunk of this.streamWithAntigravity(
+                  `Context:\n${context}`, systemPrompt, undefined, antigravityAbort.signal,
+                  `antigravity:${antigravitySummaryModel}`,
+                )) out += chunk;
+                return out;
+              })(),
+              opts?.timeoutMs ? opts.timeoutMs + 5000 : 60000,
+              'Antigravity Summary',
+            );
+            if (text.trim().length > 0) {
+              console.log(`[LLMHelper] ✅ Antigravity summary generated successfully.`);
+              return this.processResponse(text);
+            }
+          } catch (e: any) {
+            console.warn(`[LLMHelper] ⚠️ Antigravity summary failed: ${e.message}. Falling back...`);
+          } finally {
+            antigravityAbort.abort();
+          }
+        return null;
+      } });
     }
 
     // The user's own key (2026-10-15). The chain had rungs only for Natively,
@@ -17652,167 +17697,185 @@ let isMultimodal = !!(imagePaths?.length);
     };
     const selectedCall = this.selectedModelTextCall();
     if (selectedCall) {
-      const text = await tryKeySummary(selectedCall);
-      if (text !== null) return text;
+      own.push({ name: selectedCall.name, limits: this.notesModelLimitsFor(this.currentModelId), run: () => tryKeySummary(selectedCall) });
     }
 
+    // Groq (qwen3.8-27b: 16,384 output, so a last-resort rung).
     if (this.groqClient && tokenCount < 100000) {
-      console.log(`[LLMHelper] Attempting Groq for summary...`);
-      try {
-        const groqPrompt = groqSystemPrompt || systemPrompt;
-        const response = await this.withTimeout(
-          this.createGroqCompletion({
-            model: GROQ_MODEL,
-            messages: [
-              { role: "system", content: groqPrompt },
-              { role: "user", content: `Context:\n${context}` }
-            ],
-            temperature: 0.3,
-            max_tokens: 8192,
-            stream: false
-          }),
-          45000,
-          "Groq Summary"
-        );
-
-        const text = stripLeadingReasoningBlock(response.choices[0]?.message?.content || "");
-        if (text.trim().length > 0) {
-          console.log(`[LLMHelper] ✅ Groq summary generated successfully.`);
-          return this.processResponse(text);
-        }
-      } catch (e: any) {
-        console.warn(`[LLMHelper] ⚠️ Groq summary failed: ${e.message}. Falling back to Gemini...`);
-      }
-    } else {
-      if (tokenCount >= 100000) {
-        console.log(`[LLMHelper] Context too large for Groq (${tokenCount} tokens). Skipping straight to Gemini.`);
-      }
-    }
-
-    // A dead Gemini key (invalid/expired/billing) fails every model on it: one such
-    // failure ends the whole Gemini cascade. Retrying it was 11 requests per call.
-    let geminiKeyDead = false;
-
-    // ATTEMPT 3: Gemini Flash-Lite (cheapest/fastest — leads the Gemini cascade).
-    // 3 attempts with linear backoff before dropping to full Flash.
-    if (this.client) {
-      console.log(`[LLMHelper] Attempting Gemini Flash-Lite for summary...`);
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-          const text = await this.withTimeout(
-            this.generateContent(contents, GEMINI_FLASH_LITE_MODEL),
-            45000,
-            `Gemini Flash-Lite Summary (Attempt ${attempt})`
-          );
-          if (text.trim().length > 0) {
-            console.log(`[LLMHelper] ✅ Gemini Flash-Lite summary generated successfully (Attempt ${attempt}).`);
-            return this.processResponse(text);
-          }
-        } catch (e: any) {
-          console.warn(`[LLMHelper] ⚠️ Gemini Flash-Lite attempt ${attempt}/3 failed: ${e.message}`);
-          if (isPermanentKeyError(e)) { geminiKeyDead = true; break; }
-          if (attempt < 3) {
-            await new Promise(r => setTimeout(r, 1000 * attempt)); // Linear backoff
-          }
-        }
-      }
-
-      // ATTEMPT 4: Gemini Flash (with 2 retries = 3 attempts total)
-      if (!geminiKeyDead) console.log(`[LLMHelper] ⚠️ Flash-Lite exhausted. Switching to Gemini Flash...`);
-      for (let attempt = 1; attempt <= 3 && !geminiKeyDead; attempt++) {
-        try {
-          const text = await this.withTimeout(
-            this.generateWithFlash(contents),
-            45000,
-            `Gemini Flash Summary (Attempt ${attempt})`
-          );
-          if (text.trim().length > 0) {
-            console.log(`[LLMHelper] ✅ Gemini Flash summary generated successfully (Attempt ${attempt}).`);
-            return this.processResponse(text);
-          }
-        } catch (e: any) {
-          console.warn(`[LLMHelper] ⚠️ Gemini Flash attempt ${attempt}/3 failed: ${e.message}`);
-          if (isPermanentKeyError(e)) { geminiKeyDead = true; break; }
-          if (attempt < 3) {
-            await new Promise(r => setTimeout(r, 1000 * attempt)); // Linear backoff
-          }
-        }
-      }
-    } else {
-      console.log(`[LLMHelper] Gemini client not initialized — skipping Gemini Flash-Lite / Flash.`);
-    }
-
-    // ATTEMPT 5: Gemini Pro
-    const maxProRetries = 5;
-
-    if (geminiKeyDead) {
-      console.warn(`[LLMHelper] Gemini key rejected (invalid, expired or billing) — skipping the rest of the Gemini summary cascade.`);
-    } else if (this.client) {
-      console.log(`[LLMHelper] ⚠️ Flash exhausted. Switching to Gemini Pro for robust retry...`);
-      for (let attempt = 1; attempt <= maxProRetries; attempt++) {
-        try {
-          console.log(`[LLMHelper] 🔄 Gemini Pro Attempt ${attempt}/${maxProRetries}...`);
-          await this.rateLimiters.gemini.acquire();
-          const response = await this.withTimeout(
-            // @ts-ignore
-            this.client.models.generateContent({
-              model: GEMINI_PRO_MODEL,
-              contents: contents,
-              config: {
-                maxOutputTokens: MAX_OUTPUT_TOKENS,
+      own.push({ name: 'Groq', limits: resolveModelLimits(GROQ_MODEL), run: async () => {
+          console.log(`[LLMHelper] Attempting Groq for summary...`);
+          try {
+            const groqPrompt = groqSystemPrompt || systemPrompt;
+            const response = await this.withTimeout(
+              this.createGroqCompletion({
+                model: GROQ_MODEL,
+                messages: [
+                  { role: "system", content: groqPrompt },
+                  { role: "user", content: `Context:\n${context}` }
+                ],
                 temperature: 0.3,
-              }
-            }),
-            60000,
-            `Gemini Pro Summary (Attempt ${attempt})`
-          );
-          const text = response.text || "";
+                max_tokens: 8192,
+                stream: false
+              }),
+              45000,
+              "Groq Summary"
+            );
 
-          if (text.trim().length > 0) {
-            console.log(`[LLMHelper] ✅ Gemini Pro summary generated successfully.`);
-            return this.processResponse(text);
+            const text = stripLeadingReasoningBlock(response.choices[0]?.message?.content || "");
+            if (text.trim().length > 0) {
+              console.log(`[LLMHelper] ✅ Groq summary generated successfully.`);
+              return this.processResponse(text);
+            }
+          } catch (e: any) {
+            console.warn(`[LLMHelper] ⚠️ Groq summary failed: ${e.message}. Falling back to Gemini...`);
           }
-        } catch (e: any) {
-          console.warn(`[LLMHelper] ⚠️ Gemini Pro attempt ${attempt} failed: ${e.message}`);
-          if (isPermanentKeyError(e)) break;
-          // Aggressive backoff for Pro: 2s, 4s, 8s, 16s, 32s
-          const backoff = 2000 * Math.pow(2, attempt - 1);
-          console.log(`[LLMHelper] Waiting ${backoff}ms before next retry...`);
-          await new Promise(r => setTimeout(r, backoff));
+        return null;
+      } });
+    } else if (tokenCount >= 100000) {
+      console.log(`[LLMHelper] Context too large for Groq (${tokenCount} tokens). Skipping Groq.`);
+    }
+
+    // Gemini: Flash-Lite, then Flash, then Pro, all 1,048,576 / 65,536.
+    if (this.client) {
+      own.push({ name: 'Gemini', limits: resolveModelLimits(GEMINI_FLASH_LITE_MODEL), run: async () => {
+        // A dead Gemini key (invalid/expired/billing) fails every model on it: one such
+        // failure ends the whole Gemini cascade. Retrying it was 11 requests per call.
+        let geminiKeyDead = false;
+
+        // ATTEMPT 3: Gemini Flash-Lite (cheapest/fastest — leads the Gemini cascade).
+        // 3 attempts with linear backoff before dropping to full Flash.
+        if (this.client) {
+          console.log(`[LLMHelper] Attempting Gemini Flash-Lite for summary...`);
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+              const text = await this.withTimeout(
+                this.generateContent(contents, GEMINI_FLASH_LITE_MODEL),
+                45000,
+                `Gemini Flash-Lite Summary (Attempt ${attempt})`
+              );
+              if (text.trim().length > 0) {
+                console.log(`[LLMHelper] ✅ Gemini Flash-Lite summary generated successfully (Attempt ${attempt}).`);
+                return this.processResponse(text);
+              }
+            } catch (e: any) {
+              console.warn(`[LLMHelper] ⚠️ Gemini Flash-Lite attempt ${attempt}/3 failed: ${e.message}`);
+              if (isPermanentKeyError(e)) { geminiKeyDead = true; break; }
+              if (attempt < 3) {
+                await new Promise(r => setTimeout(r, 1000 * attempt)); // Linear backoff
+              }
+            }
+          }
+
+          // ATTEMPT 4: Gemini Flash (with 2 retries = 3 attempts total)
+          if (!geminiKeyDead) console.log(`[LLMHelper] ⚠️ Flash-Lite exhausted. Switching to Gemini Flash...`);
+          for (let attempt = 1; attempt <= 3 && !geminiKeyDead; attempt++) {
+            try {
+              const text = await this.withTimeout(
+                this.generateWithFlash(contents),
+                45000,
+                `Gemini Flash Summary (Attempt ${attempt})`
+              );
+              if (text.trim().length > 0) {
+                console.log(`[LLMHelper] ✅ Gemini Flash summary generated successfully (Attempt ${attempt}).`);
+                return this.processResponse(text);
+              }
+            } catch (e: any) {
+              console.warn(`[LLMHelper] ⚠️ Gemini Flash attempt ${attempt}/3 failed: ${e.message}`);
+              if (isPermanentKeyError(e)) { geminiKeyDead = true; break; }
+              if (attempt < 3) {
+                await new Promise(r => setTimeout(r, 1000 * attempt)); // Linear backoff
+              }
+            }
+          }
+        } else {
+          console.log(`[LLMHelper] Gemini client not initialized — skipping Gemini Flash-Lite / Flash.`);
         }
-      }
+
+        // ATTEMPT 5: Gemini Pro
+        const maxProRetries = 5;
+
+        if (geminiKeyDead) {
+          console.warn(`[LLMHelper] Gemini key rejected (invalid, expired or billing) — skipping the rest of the Gemini summary cascade.`);
+        } else if (this.client) {
+          console.log(`[LLMHelper] ⚠️ Flash exhausted. Switching to Gemini Pro for robust retry...`);
+          for (let attempt = 1; attempt <= maxProRetries; attempt++) {
+            try {
+              console.log(`[LLMHelper] 🔄 Gemini Pro Attempt ${attempt}/${maxProRetries}...`);
+              await this.rateLimiters.gemini.acquire();
+              const response = await this.withTimeout(
+                // @ts-ignore
+                this.client.models.generateContent({
+                  model: GEMINI_PRO_MODEL,
+                  contents: contents,
+                  config: {
+                    maxOutputTokens: MAX_OUTPUT_TOKENS,
+                    temperature: 0.3,
+                  }
+                }),
+                60000,
+                `Gemini Pro Summary (Attempt ${attempt})`
+              );
+              const text = response.text || "";
+
+              if (text.trim().length > 0) {
+                console.log(`[LLMHelper] ✅ Gemini Pro summary generated successfully.`);
+                return this.processResponse(text);
+              }
+            } catch (e: any) {
+              console.warn(`[LLMHelper] ⚠️ Gemini Pro attempt ${attempt} failed: ${e.message}`);
+              if (isPermanentKeyError(e)) break;
+              // Aggressive backoff for Pro: 2s, 4s, 8s, 16s, 32s
+              const backoff = 2000 * Math.pow(2, attempt - 1);
+              console.log(`[LLMHelper] Waiting ${backoff}ms before next retry...`);
+              await new Promise(r => setTimeout(r, backoff));
+            }
+          }
+        } else {
+          console.log(`[LLMHelper] Gemini client not initialized — skipping Gemini Pro.`);
+        }
+        return null;
+      } });
     } else {
-      console.log(`[LLMHelper] Gemini client not initialized — skipping Gemini Pro.`);
+      console.log(`[LLMHelper] Gemini client not initialized — skipping the Gemini summary cascade.`);
     }
 
     for (const call of this.keyTextCalls()) {
       if (call.name === selectedCall?.name) continue;
-      const text = await tryKeySummary(call);
-      if (text !== null) return text;
+      own.push({ name: call.name, limits: this.notesModelLimitsFor(this.keyTextCallModel(call.name)), run: () => tryKeySummary(call) });
     }
 
-    // ATTEMPT 6: Ollama (last-resort local fallback — gives users without ANY
-    // cloud key a usable summary path). Honors the post_call_summary scope gate
-    // via the same check used at the top of the function (no double-work since
-    // getDeniedDataScopes is cached). Uses resolveLocalSystemPrompt so a 7B
-    // coder model gets the tiny system prompt and isn't overwhelmed by the
-    // meeting-summarisation instructions.
+    // Ollama (local). The app sends it at most a 16k window
+    // (ollamaRequestContext), so it never qualifies: a last resort that still
+    // gives users without ANY cloud key a usable summary path. Honors the
+    // post_call_summary scope gate via the same check used at the top of the
+    // function. resolveLocalSystemPrompt gives a 7B coder model the tiny prompt.
     if (this.useOllama) {
-      try {
-        console.log(`[LLMHelper] ⚠️ Cloud providers exhausted. Falling back to local Ollama for summary...`);
-        const ollamaSystemPrompt = this.resolveLocalSystemPrompt(systemPrompt);
-        const text = await this.withTimeout(
-          this.callOllama(`Context:\n${context}`, undefined, ollamaSystemPrompt),
-          120000,
-          'Ollama Summary'
-        );
-        if (text.trim().length > 0) {
-          console.log(`[LLMHelper] ✅ Ollama summary generated successfully.`);
-          return this.processResponse(text);
-        }
-      } catch (e: any) {
-        console.warn(`[LLMHelper] ⚠️ Ollama summary failed: ${e.message}`);
-      }
+      own.push({ name: 'Ollama', limits: null, run: async () => {
+          try {
+            console.log(`[LLMHelper] ⚠️ Cloud providers exhausted. Falling back to local Ollama for summary...`);
+            const ollamaSystemPrompt = this.resolveLocalSystemPrompt(systemPrompt);
+            const text = await this.withTimeout(
+              this.callOllama(`Context:\n${context}`, undefined, ollamaSystemPrompt),
+              120000,
+              'Ollama Summary'
+            );
+            if (text.trim().length > 0) {
+              console.log(`[LLMHelper] ✅ Ollama summary generated successfully.`);
+              return this.processResponse(text);
+            }
+          } catch (e: any) {
+            console.warn(`[LLMHelper] ⚠️ Ollama summary failed: ${e.message}`);
+          }
+        return null;
+      } });
+    }
+
+    const plan = orderNotesRungs(own, nativelyRung, this.currentModelId === 'natively');
+    console.log(`[LLMHelper] Summary order: ${plan.map((r) => r === nativelyRung ? r.name
+      : `${r.name} (${r.limits ? `${r.limits.input}/${r.limits.output}` : 'limits unknown'}${qualifiesForNotes(r.limits) ? '' : ', last resort'})`).join(' → ') || 'none'}`);
+    for (const rung of plan) {
+      const text = await rung.run();
+      if (text !== null) return text;
     }
 
     throw new Error("Failed to generate summary after all fallback attempts.");

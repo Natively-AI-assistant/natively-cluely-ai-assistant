@@ -1,0 +1,102 @@
+// electron/llm/notesModelLimits.ts
+//
+// Which models may write meeting notes ahead of Natively AI (Evin, 2026-12-09):
+// a user's own model qualifies only with at least 64k tokens of INPUT and 64k
+// tokens of OUTPUT, so a long meeting never overflows it. Anything smaller, or
+// anything whose limits are not known, stays in the chain as a LAST RESORT
+// after Natively, so nobody who gets notes today stops getting them.
+//
+// Limits come from, in order:
+//   1. what a gateway reported for the model (LiteLLM /model/info, 9Router
+//      /v1/models), passed in by the caller;
+//   2. the table below, documented figures checked against each provider's
+//      model page on 2026-12-09.
+// No answer means "unknown", and unknown never qualifies. The app's general
+// capability table (modelCapabilities.ts) cannot be used here: it assumes 128k
+// in and 4k out for every cloud model and for any id it does not know.
+//
+// Platform note: pure data and string matching, identical on macOS and Windows.
+
+import { stripProviderRoutingPrefix } from './modelCapabilities';
+
+export const NOTES_MIN_INPUT_TOKENS = 64_000;
+export const NOTES_MIN_OUTPUT_TOKENS = 64_000;
+
+export interface ModelLimits {
+  input: number;
+  output: number;
+}
+
+const GEMINI_3: ModelLimits = { input: 1_048_576, output: 65_536 };
+
+// Exact ids, plus one family rule for Gemini 3.x, whose Flash, Flash-Lite and
+// Pro pages all give the same 1,048,576 / 65,536.
+const KNOWN_LIMITS: ReadonlyArray<[RegExp, ModelLimits]> = [
+  // ai.google.dev/gemini-api/docs/models: gemini-3.8-flash, gemini-3.1-flash-lite,
+  // gemini-3.1-pro-preview. Antigravity serves the same models (gemini-3-flash,
+  // gemini-3.6-flash-low...).
+  [/^gemini-3(?:\.\d+)?-(?:flash|flash-lite|pro)(?:-[a-z0-9.-]+)?$/i, GEMINI_3],
+  // developers.openai.com/api/docs/models/gpt-5.4: 1,050,000 context, 128,000 out.
+  [/^gpt-5\.4$/i, { input: 1_050_000, output: 128_000 }],
+  // developers.openai.com/api/docs/models/gpt-5.6-luna (the Codex default):
+  // 922,000 max input, 128,000 out.
+  [/^gpt-5\.6-luna$/i, { input: 922_000, output: 128_000 }],
+  // platform.claude.com models overview: 1M context; output 64k on the 4.6
+  // launch page, 128k on the reference page. The lower figure is used.
+  [/^claude-sonnet-4-6$/i, { input: 1_000_000, output: 64_000 }],
+  // api-docs.deepseek.com (V4 Flash, served as deepseek-flash): 1,000,000 / 384,000.
+  [/^deepseek-flash$/i, { input: 1_000_000, output: 384_000 }],
+  // console.groq.com/docs/model/qwen/qwen3.8-27b: 131,072 context, 16,384 out.
+  // Listed so the reason it does not qualify is explicit.
+  [/^(?:qwen\/)?qwen3\.8-27b$/i, { input: 131_072, output: 16_384 }],
+];
+
+/** Documented limits for a model id (gateway prefix allowed), or null. */
+export function knownModelLimits(modelId: string | null | undefined): ModelLimits | null {
+  if (!modelId) return null;
+  const bare = stripProviderRoutingPrefix(modelId.trim()).replace(/^models\//, '');
+  const lastSegment = bare.includes('/') ? bare.slice(bare.lastIndexOf('/') + 1) : bare;
+  for (const [re, limits] of KNOWN_LIMITS) {
+    if (re.test(bare) || re.test(lastSegment)) return limits;
+  }
+  return null;
+}
+
+/**
+ * The limits to judge a model by: what its gateway reported when it reported
+ * BOTH numbers (it may serve the model with a smaller window than the vendor
+ * documents), otherwise the documented figures, otherwise null.
+ */
+export function resolveModelLimits(
+  modelId: string | null | undefined,
+  reported?: { input?: number | null; output?: number | null },
+): ModelLimits | null {
+  const input = Number(reported?.input);
+  const output = Number(reported?.output);
+  if (Number.isFinite(input) && input > 0 && Number.isFinite(output) && output > 0) {
+    return { input: Math.floor(input), output: Math.floor(output) };
+  }
+  return knownModelLimits(modelId);
+}
+
+export function qualifiesForNotes(limits: ModelLimits | null): boolean {
+  return !!limits
+    && limits.input >= NOTES_MIN_INPUT_TOKENS
+    && limits.output >= NOTES_MIN_OUTPUT_TOKENS;
+}
+
+/**
+ * The order the notes chain runs in. Each group keeps the chain's own order.
+ *   Natively is the Active Model: Natively, qualifying own models, the rest.
+ *   Otherwise:                    qualifying own models, Natively, the rest.
+ */
+export function orderNotesRungs<T extends { limits: ModelLimits | null }>(
+  own: readonly T[],
+  natively: T | null,
+  nativelyIsActiveModel: boolean,
+): T[] {
+  const capable = own.filter((r) => qualifiesForNotes(r.limits));
+  const small = own.filter((r) => !qualifiesForNotes(r.limits));
+  const n = natively ? [natively] : [];
+  return nativelyIsActiveModel ? [...n, ...capable, ...small] : [...capable, ...n, ...small];
+}

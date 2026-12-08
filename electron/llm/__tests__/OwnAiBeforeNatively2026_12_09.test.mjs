@@ -11,7 +11,10 @@
 //   - with Natively switched off, a Natively key alone seats no Natively rung
 //     (meeting summary, structured ladder, Auto Answer judge, screenshot
 //     reading);
-//   - the Antigravity catalogue is warmed when nothing else asked for it.
+//   - the Antigravity catalogue is warmed when nothing else asked for it;
+//   - meeting notes: the user's own models with >= 64k input AND output go
+//     first, then Natively, then smaller or unknown own models as a last
+//     resort (Natively first when it is the Active Model).
 // The trade-off is pinned too: when the first own spare fails, Natively does
 // not get a turn (no budget is left for a second spare).
 
@@ -142,29 +145,138 @@ describe('which spare actually runs (the failover engine, not just the list)', (
   });
 });
 
-describe('meeting summaries', () => {
+describe('meeting notes: own models with >= 64k in and out first, Natively next, smaller ones last', () => {
   function summaryHelper(state) {
     const calls = [];
     const h = helper({
+      currentModelId: 'qwen-local',
       generateWithNatively: async () => { calls.push('natively'); return 'Natively summary.'; },
       streamWithAntigravity: async function* () { calls.push('antigravity'); yield 'Antigravity summary.'; },
+      streamChatLongForm: () => ({
+        stream: (async function* () { calls.push('custom'); yield 'Custom summary.'; })(),
+        outcome: { truncated: false },
+      }),
+      callOllama: async () => { calls.push('ollama'); return 'Ollama summary.'; },
+      resolveLocalSystemPrompt: (p) => p,
+      createGroqCompletion: async () => { calls.push('groq'); return { choices: [{ message: { content: 'Groq summary.' } }] }; },
       selectedModelTextCall: () => null,
       keyTextCalls: () => [],
       ...state,
     });
     return { h, calls };
   }
+  const nativelyFails = { generateWithNatively: async () => { throw new Error('quota'); } };
 
-  test('Natively first for summaries (unchanged in this commit)', async () => {
+  test('a qualifying own model (Antigravity Gemini, 1M/65k) writes the notes; Natively is not called', async () => {
     const { h, calls } = summaryHelper({ antigravityFallbackModel: () => 'gemini-3-flash' });
+    assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Antigravity summary.');
+    assert.deepEqual(calls, ['antigravity']);
+  });
+
+  test('Natively is the Active Model: Natively still goes first', async () => {
+    const { h, calls } = summaryHelper({ currentModelId: 'natively', antigravityFallbackModel: () => 'gemini-3-flash' });
     assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.');
     assert.deepEqual(calls, ['natively']);
+  });
+
+  test('a local custom endpoint (limits unknown) runs after Natively, and still writes them when Natively fails', async () => {
+    const ok = summaryHelper({ customProvider: {} });
+    assert.equal(await ok.h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.');
+    assert.deepEqual(ok.calls, ['natively']);
+    const fallback = summaryHelper({ customProvider: {}, ...nativelyFails });
+    assert.equal(await fallback.h.generateMeetingSummary('sys', 'transcript'), 'Custom summary.');
+    assert.deepEqual(fallback.calls, ['custom']);
+  });
+
+  test('Natively switched off and only Ollama: Ollama still writes the notes', async () => {
+    const { h, calls } = summaryHelper({ useOllama: true, isProviderDisabled: off('natively') });
+    assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Ollama summary.');
+    assert.deepEqual(calls, ['ollama']);
+  });
+
+  test('Groq (16,384 output) is a last resort, after Natively', async () => {
+    const { h, calls } = summaryHelper({ groqClient: {} });
+    assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.');
+    assert.deepEqual(calls, ['natively']);
+  });
+
+  test('the selected DeepSeek key (deepseek-flash, 1M/384k) runs before Natively', async () => {
+    const { h, calls } = summaryHelper({
+      currentModelId: 'deepseek-flash',
+      selectedModelTextCall: () => ({ name: 'DeepSeek', run: async () => { calls.push('deepseek'); return 'DeepSeek summary.'; } }),
+    });
+    assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'DeepSeek summary.');
+    assert.deepEqual(calls, ['deepseek']);
+  });
+
+  test('a selected OpenRouter model with no known limits runs after Natively', async () => {
+    const { h, calls } = summaryHelper({
+      currentModelId: 'openrouter/acme/unknown-model',
+      selectedModelTextCall: () => ({ name: 'OpenRouter', run: async () => { calls.push('openrouter'); return 'OpenRouter summary.'; } }),
+    });
+    assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.');
+    assert.deepEqual(calls, ['natively']);
+  });
+
+  test('LiteLLM: the limits the proxy reported decide, both ways', async () => {
+    const selected = (calls) => () => ({ name: 'LiteLLM', run: async () => { calls.push('litellm'); return 'LiteLLM summary.'; } });
+    const big = summaryHelper({ currentModelId: 'litellm/house-model' });
+    big.h.selectedModelTextCall = selected(big.calls);
+    big.h.litellmModelInputCaps = new Map([['house-model', 200_000]]);
+    big.h.litellmModelBudgets = new Map([['house-model', 100_000]]);
+    assert.equal(await big.h.generateMeetingSummary('sys', 'transcript'), 'LiteLLM summary.');
+    assert.deepEqual(big.calls, ['litellm']);
+    // A known-big model the proxy serves with a 32k window does not qualify.
+    const small = summaryHelper({ currentModelId: 'litellm/gemini-3.8-flash' });
+    small.h.selectedModelTextCall = selected(small.calls);
+    small.h.litellmModelInputCaps = new Map([['gemini-3.8-flash', 32_000]]);
+    small.h.litellmModelBudgets = new Map([['gemini-3.8-flash', 8_000]]);
+    assert.equal(await small.h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.');
+    assert.deepEqual(small.calls, ['natively']);
   });
 
   test('Natively switched off: never called, even when everything else fails', async () => {
     const { h, calls } = summaryHelper({ isProviderDisabled: off('natively') });
     await assert.rejects(h.generateMeetingSummary('sys', 'transcript'), /all fallback attempts/);
     assert.deepEqual(calls, []);
+  });
+});
+
+describe('notes model limits (notesModelLimits.ts)', () => {
+  test('documented models resolve; unknown ones do not', async () => {
+    const m = await import('../../../dist-electron/electron/llm/notesModelLimits.js');
+    const cases = [
+      ['gemini-3.8-flash', true], ['gemini-3.1-flash-lite', true], ['gemini-3.1-pro-preview', true],
+      ['gemini-3-flash', true], ['gemini-3.6-flash-low', true], ['openrouter/google/gemini-3.8-flash', true],
+      ['gpt-5.4', true], ['gpt-5.6-luna', true], ['claude-sonnet-4-6', true], ['deepseek-flash', true],
+      ['agentrouter/claude-sonnet-4-6', true],
+      ['qwen/qwen3.8-27b', false], ['ninerouter/qwen/qwen3.8-27b', false],
+      ['qwen3:8b', false], ['llama3.1:8b', false], ['claude-opus-5', false], ['gpt-6-astra', false], ['', false],
+    ];
+    for (const [id, ok] of cases) assert.equal(m.qualifiesForNotes(m.resolveModelLimits(id)), ok, id);
+  });
+  test('the bar is 64,000 in AND out (Gemini\'s 65,536 output passes, Groq\'s 16,384 does not)', async () => {
+    const m = await import('../../../dist-electron/electron/llm/notesModelLimits.js');
+    assert.equal(m.qualifiesForNotes({ input: 64_000, output: 64_000 }), true);
+    assert.equal(m.qualifiesForNotes({ input: 63_999, output: 1_000_000 }), false);
+    assert.equal(m.qualifiesForNotes({ input: 1_000_000, output: 63_999 }), false);
+    assert.equal(m.qualifiesForNotes(null), false);
+  });
+  test('a gateway\'s report beats the table only when it gives both numbers', async () => {
+    const m = await import('../../../dist-electron/electron/llm/notesModelLimits.js');
+    assert.deepEqual(m.resolveModelLimits('gemini-3.8-flash', { input: 32_000, output: 8_000 }), { input: 32_000, output: 8_000 });
+    assert.deepEqual(m.resolveModelLimits('gemini-3.8-flash', { input: 32_000 }), { input: 1_048_576, output: 65_536 });
+  });
+  test('order: Natively first only when it is the Active Model; small models always last', async () => {
+    const m = await import('../../../dist-electron/electron/llm/notesModelLimits.js');
+    const big = { name: 'big', limits: { input: 1e6, output: 1e5 } };
+    const small = { name: 'small', limits: null };
+    const big2 = { name: 'big2', limits: { input: 1e6, output: 1e5 } };
+    const nat = { name: 'natively', limits: null };
+    const names = (xs) => xs.map((x) => x.name);
+    assert.deepEqual(names(m.orderNotesRungs([small, big, big2], nat, false)), ['big', 'big2', 'natively', 'small']);
+    assert.deepEqual(names(m.orderNotesRungs([small, big, big2], nat, true)), ['natively', 'big', 'big2', 'small']);
+    assert.deepEqual(names(m.orderNotesRungs([small, big], null, false)), ['big', 'small']);
   });
 });
 

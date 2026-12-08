@@ -66,10 +66,23 @@ describe('1. meeting summary with a DeepSeek key', () => {
     assert.deepEqual(calls.map((c) => c.label), ['deepseek']);
   });
 
-  test('another model selected: Groq keeps the summary, DeepSeek is only the fallback', async () => {
+  // 2026-12-09 (Evin): notes go to models with >= 64k input AND output first.
+  // Groq's qwen3.8-27b has 16,384 output, so it is a last resort behind the
+  // DeepSeek key (deepseek-flash, 384k output). It used to keep the summary.
+  test('another model selected: the DeepSeek key writes it, Groq (16k output) is the last resort', async () => {
     const h = new LLMHelper(undefined, false);
     const calls = [];
     h.deepseekClient = fakeOpenAiClient(calls, 'deepseek');
+    h.groqClient = fakeOpenAiClient(calls, 'groq');
+    h.currentModelId = 'gpt-5.4';
+    const out = await h.generateMeetingSummary('Summarise.', 'Alice: we ship Friday.');
+    assert.match(out, /deepseek summary/);
+    assert.deepEqual(calls.map((c) => c.label), ['deepseek']);
+  });
+
+  test('Groq still writes it when it is the only provider', async () => {
+    const h = new LLMHelper(undefined, false);
+    const calls = [];
     h.groqClient = fakeOpenAiClient(calls, 'groq');
     h.currentModelId = 'gpt-5.4';
     const out = await h.generateMeetingSummary('Summarise.', 'Alice: we ship Friday.');
