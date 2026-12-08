@@ -130,6 +130,19 @@ export const ANSWER_FAILURE_CAUSES = Object.freeze([
  */
 export const MEETING_SURFACES = Object.freeze(['overlay', 'notepad'])
 
+/** The active mode's template while Auto Answer ran (meeting_ended.aa_mode): the
+ *  built-in templates ('-' written '_'), 'custom' for a user's own mode, 'none' for
+ *  no mode. Never a mode's name. The app's src/lib/funnel/autoAnswerMeeting.mjs keeps the same list. */
+export const AUTO_ANSWER_MODES = Object.freeze([
+  'none', 'custom', 'general', 'looking_for_work', 'sales', 'recruiting', 'team_meet', 'lecture',
+  'technical_interview', 'seminar', 'call_center',
+])
+
+/** The on-device Auto Answer model build installed (meeting_ended.aa_model):
+ *  'none' when Auto Answer ran on the judge alone, 'other' for a build this list
+ *  does not know yet. The app's src/lib/funnel/autoAnswerMeeting.mjs reads it. */
+export const AUTO_ANSWER_MODELS = Object.freeze(['none', 'int8', 'q4', 'other'])
+
 /**
  * The notepad's recipes, by id with "-" written "_" (enum values are [a-z0-9_]).
  * Mirrors NOTE_RECIPES in electron/llm/noteRecipes.ts (funnelCatalogParity.test.mjs
@@ -252,6 +265,28 @@ export const FUNNEL_CATALOG = Object.freeze({
     presses_failed: INT,
     presses_waiting: INT,
     wait_secs: INT,
+    // Auto Answer in this meeting (added 2026-12-09; the app's
+    // src/lib/funnel/autoAnswerMeeting.mjs). Sent only when Auto Answer
+    // considered at least one question, for every install (trial, free and
+    // paid alike). Counts and fixed lists only, never a question or an answer.
+    // Within 20 s of an automatic answer: kept (no manual press), superseded (a
+    // manual press), replaced (the next automatic answer, no press). missed: a
+    // manual press while Auto Answer was on, with no automatic answer in the
+    // 20 s before it. Success = (kept + replaced) / (kept + replaced +
+    // superseded + missed); natively-api lib/autoAnswerReport.js.
+    aa_mode: AUTO_ANSWER_MODES,
+    aa_model: AUTO_ANSWER_MODELS,
+    aa_candidates: INT,        // questions Auto Answer considered
+    aa_answers: INT,           // automatic answers it started
+    aa_shown: INT,             // of those, how many showed a first word
+    aa_kept: INT,
+    aa_superseded: INT,
+    aa_replaced: INT,
+    aa_missed: INT,
+    aa_judge_failed: INT,      // judge timeouts and errors
+    aa_on_device_answer: INT,  // the on-device model decided alone: answer
+    aa_on_device_quiet: INT,   // the on-device model decided alone: silent or wait
+    aa_escalated: INT,         // passed to the judge
   },
 
   // A meeting the app never saw end: it was closed or it crashed while one was

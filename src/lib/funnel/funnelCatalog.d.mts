@@ -36,6 +36,8 @@ export const FOUND_US_SOURCES: readonly [
 ];
 
 export const MEETING_SURFACES: readonly ['overlay', 'notepad'];
+export const AUTO_ANSWER_MODES: readonly ['none', 'custom', 'general', 'looking_for_work', 'sales', 'recruiting', 'team_meet', 'lecture', 'technical_interview', 'seminar', 'call_center'];
+export const AUTO_ANSWER_MODELS: readonly ['none', 'int8', 'q4', 'other'];
 export const NOTE_RECIPE_IDS: readonly string[];
 export const NOTEPAD_ACTIONS: readonly string[];
 export const CARD_OUTCOMES: readonly string[];

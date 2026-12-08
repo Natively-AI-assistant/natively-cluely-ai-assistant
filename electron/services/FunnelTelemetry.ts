@@ -40,6 +40,7 @@ import {
 import { ANSWER_FAILURE_CAUSES, type FunnelProps, type FunnelEntitlement } from '../../src/lib/funnel/funnelCatalog.mjs';
 import { tagCheckoutUrl, viaWebsiteCheckout } from '../../src/lib/funnel/checkoutLinks.mjs';
 import { answerPressProps, type AnswerPressKind } from '../../src/lib/funnel/answerPress.mjs';
+import { AutoAnswerMeeting } from '../../src/lib/funnel/autoAnswerMeeting.mjs';
 import { createInstallRegistrar, INSTALL_MEETING_REST_MS, type InstallRegistrar } from '../../src/lib/funnel/funnelInstall.mjs';
 import { getAppSessionId, usageFlagEnabled } from './UsageOutbox';
 import { SettingsManager } from './SettingsManager';
@@ -127,6 +128,8 @@ export class FunnelTelemetry {
     /** Presses still running, by when they started. */
     private pressesWaiting = new Map<number, number>();
     private pressSeq = 0;
+    /** Auto Answer in the running meeting (src/lib/funnel/autoAnswerMeeting.mjs): counts for meeting_ended. */
+    private readonly autoAnswer = new AutoAnswerMeeting();
     /** Bumped at every meeting start and end: a press that finishes after its meeting counts nowhere. */
     private meetingEpoch = 0;
     /** The running meeting's notepad, for meeting_ended: counts and yes/no only, never the notes. */
@@ -617,6 +620,7 @@ export class FunnelTelemetry {
                 props.answers = Math.max(0, n);
             }
             Object.assign(props, answerPressProps(this.meetingPresses, [...this.pressesWaiting.values()], Date.now()));
+            Object.assign(props, this.autoAnswer.props());
             this.resetPresses();
             this.track('meeting_ended', props);
         } catch { /* never into a meeting */ }
@@ -626,6 +630,44 @@ export class FunnelTelemetry {
         this.meetingEpoch += 1;
         this.meetingPresses = { answered: 0, message: 0, empty: 0, failed: 0 };
         this.pressesWaiting.clear();
+        this.autoAnswer.reset();
+    }
+
+    /**
+     * Auto Answer inside the running meeting, counted for meeting_ended (aa_*;
+     * src/lib/funnel/autoAnswerMeeting.mjs). Outside a meeting nothing counts.
+     * Counts only, never a question or an answer. Never throws.
+     *
+     * @param event an Auto Answer engine telemetry event (candidate, judged, decision, feedback)
+     * @param ctx for a candidate: the active mode label (template id, 'custom:<template>' or null)
+     *            and the installed on-device model's variant (null when none is installed)
+     */
+    public autoAnswerEvent(event: { name?: string; questionId?: string; judgeOutcome?: string; action?: string; feedback?: string }, ctx?: { mode?: string | null; model?: string | null | (() => string | null) }): void {
+        try { if (this.meetingStartedAt !== null) this.autoAnswer.engineEvent(event, Date.now(), ctx); } catch { /* never into a meeting */ }
+    }
+
+    /** One on-device decider decision (its telemetry event). */
+    public autoAnswerDecided(event: { decisionMode?: string; decisionBackend?: string; decisionAction?: string; escalated?: boolean }): void {
+        try { if (this.meetingStartedAt !== null) this.autoAnswer.deciderEvent(event); } catch { /* never into a meeting */ }
+    }
+
+    /** Answer content reached the overlay. */
+    public autoAnswerShown(): void {
+        try { if (this.meetingStartedAt !== null) this.autoAnswer.answerShown(); } catch { /* never into a meeting */ }
+    }
+
+    /** An answer stream was discarded before its final text: an automatic one never showed. */
+    public autoAnswerDiscarded(): void {
+        try { if (this.meetingStartedAt !== null) this.autoAnswer.answerDiscarded(); } catch { /* never into a meeting */ }
+    }
+
+    /**
+     * A manual What to answer press, for Auto Answer's superseded / missed split.
+     * @param autoAnswerOn whether Auto Answer is on at this moment (a press after turning it off is no miss)
+     * @param ctx the active mode label and installed model, as for a candidate
+     */
+    public autoAnswerManualPress(autoAnswerOn: boolean, ctx?: { mode?: string | null; model?: string | null | (() => string | null) }): void {
+        try { if (this.meetingStartedAt !== null) this.autoAnswer.manualPress(Date.now(), autoAnswerOn, ctx); } catch { /* never into a meeting */ }
     }
 
     /**

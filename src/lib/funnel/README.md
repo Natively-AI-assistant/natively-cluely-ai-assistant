@@ -18,7 +18,7 @@ website's pricing events have a table of their own, `web_events` (below).
 | `app_first_run` | app | first launch of a new install |
 | `app_active_day` | app | once per local day the app is open, with yes/no state (own AI, API key, Pro) |
 | `onboarding_stage` | app | welcome, tour and permissions: shown, completed |
-| `meeting_started`, `meeting_ended` | app | every meeting; whose AI answers, whole minutes, how many answers (a count). Quitting the app with a meeting running reports the end too |
+| `meeting_started`, `meeting_ended` | app | every meeting; whose AI answers, whole minutes, how many answers (a count). Quitting the app with a meeting running reports the end too. Since 2026-12-09 `meeting_ended` also carries Auto Answer's counts (`aa_*`) when it judged a question: considered, answered, shown, kept, superseded, missed (a manual press with no automatic answer in the 20 s before), judge failures, on-device vs judge, and the mode's template (`src/lib/funnel/autoAnswerMeeting.mjs`); natively-api `scripts/auto-answer-report.mjs` turns them into success = kept / (answers + missed) |
 | `meeting_cut_off` | app | a meeting the app never saw end (a crash, a kill, a shutdown), reported at the next launch; minutes up to when the app was last up |
 | `answer_failed` | app | an answer did not come: the kind of cause (one word from a fixed list), whose AI, whether a meeting was running; once per cause per day |
 | `feature_used` | app | which features were used that day, once per feature per day. `chat` is a typed question; `answer` is the button pressed, not an answer received |

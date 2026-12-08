@@ -440,6 +440,36 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     assert.equal(ended.props.asks, 0);
   });
 
+  // ── Auto Answer (2026-12-09) ───────────────────────────────────────────────
+
+  test('meeting_ended carries Auto Answer counts for every install, and none when Auto Answer judged nothing', () => {
+    const h = load({ packaged: true, state: { firstRunSent: true } });
+    h.ft.setSnapshotResolver(() => SNAPSHOT);
+    h.ft.autoAnswerEvent({ name: 'auto_answer_candidate', questionId: 'before' }, { mode: 'general', model: 'int8' }); // no meeting: nothing counts
+    h.ft.meetingStarted(0);
+    h.ft.autoAnswerEvent({ name: 'auto_answer_candidate', questionId: 'q1' }, { mode: 'technical-interview', model: 'q4' });
+    h.ft.autoAnswerDecided({ decisionMode: 'on', decisionBackend: 'local', decisionAction: 'answer', escalated: false });
+    h.ft.autoAnswerEvent({ name: 'auto_answer_decision', questionId: 'q1', action: 'auto' });
+    h.ft.autoAnswerShown();
+    h.ft.autoAnswerEvent({ name: 'auto_answer_feedback', questionId: 'q1', feedback: 'kept' });
+    h.ft.autoAnswerEvent({ name: 'auto_answer_candidate', questionId: 'q2' }, { mode: 'technical-interview', model: 'q4' });
+    h.ft.autoAnswerDecided({ decisionMode: 'on', decisionBackend: 'local', decisionAction: 'escalate', escalated: true });
+    h.ft.autoAnswerEvent({ name: 'auto_answer_judged', questionId: 'q2', judgeOutcome: 'timeout' });
+    h.ft.autoAnswerManualPress(false); // Auto Answer turned off: not a miss
+    h.ft.autoAnswerManualPress(true);  // more than 20 s after q1's answer? no: inside it, so not a miss either
+    h.ft.meetingEnded(1);
+    const ended = h.queue().filter((e) => e.event_type === 'meeting_ended').at(-1);
+    assert.deepEqual(
+      Object.fromEntries(Object.entries(ended.props).filter(([k]) => k.startsWith('aa_'))),
+      { aa_mode: 'technical_interview', aa_model: 'q4', aa_candidates: 2, aa_answers: 1, aa_shown: 1, aa_kept: 1, aa_superseded: 0, aa_replaced: 0, aa_missed: 0, aa_judge_failed: 1, aa_on_device_answer: 1, aa_on_device_quiet: 0, aa_escalated: 1 },
+    );
+    // The next meeting starts from zero; without Auto Answer it sends no aa_ field at all.
+    h.ft.meetingStarted(0);
+    h.ft.meetingEnded(1);
+    const next = h.queue().filter((e) => e.event_type === 'meeting_ended').at(-1);
+    assert.equal(Object.keys(next.props).some((k) => k.startsWith('aa_')), false);
+  });
+
   test('notepad_used: unknown actions and recipes are refused; after Stop it is the ended phase; a switch reports only a change', () => {
     const h = load({ packaged: true, state: { firstRunSent: true } });
     assert.equal(h.ft.notepadUsed('typed_a_secret'), 'invalid');

@@ -4038,6 +4038,11 @@ export class AppState {
         telemetryService.track({ name, provider, properties: { meetingGeneration, ...properties } });
       } catch { /* telemetry must never break the pipeline */ }
       this.autoAnswerUsage.observe(event);
+      // Every install (trial and free too): Auto Answer counts on meeting_ended (src/lib/funnel/autoAnswerMeeting.mjs).
+      try {
+        const { funnelTelemetry } = require('./services/FunnelTelemetry');
+        funnelTelemetry.autoAnswerEvent(event, event.name === 'auto_answer_candidate' ? { mode: this.autoAnswerModeLabel(), model: () => this.autoAnswerModelVariant() } : undefined);
+      } catch { /* analytics never blocks a meeting */ }
     },
     log: (line) => { if (this._verboseLogging) console.log(line); },
     // review#10 parity (2026-08-25): boot on the registry's no-mode default
@@ -4140,6 +4145,8 @@ export class AppState {
           const { name, ...properties } = event;
           telemetryService.track({ name, properties });
         } catch { /* telemetry must never break the pipeline */ }
+        // On-device vs judge, counted on meeting_ended for every install.
+        try { require('./services/FunnelTelemetry').funnelTelemetry.autoAnswerDecided(event); } catch { /* analytics never blocks a meeting */ }
       },
     });
     return this._autoAnswerDecider;
@@ -4283,6 +4290,29 @@ export class AppState {
     return up;
   }
 
+  /** The active mode as Auto Answer's telemetry labels it: its template id, 'custom:<template>' for a user mode, null for none. */
+  private autoAnswerModeLabel(): string | null {
+    try {
+      const { ModesManager } = require('./services/ModesManager');
+      const am = ModesManager.getInstance().getActiveMode();
+      if (!am) return null;
+      return am.isBuiltin ? am.templateType : `custom:${am.templateType}`;
+    } catch { return null; }
+  }
+
+  /** The installed on-device Auto Answer model's variant ('int8' / 'q4'), or null when none is installed (funnel meeting_ended). */
+  private autoAnswerModelVariant(): string | null {
+    try {
+      const s = this.deciderInstaller().status();
+      return s.state === 'installed' ? s.variant : null;
+    } catch { return null; }
+  }
+
+  /** Answer content reached the overlay: the first after an automatic answer is its first word (funnel meeting_ended). */
+  private funnelAutoAnswerShown(): void {
+    try { require('./services/FunnelTelemetry').funnelTelemetry.autoAnswerShown(); } catch { /* analytics never blocks an answer */ }
+  }
+
   private readonly autoAnswerUsage = loadAutoAnswerPremium().createUsageTelemetry({
     sink: (row) => {
       // The same setting TelemetryService honours.
@@ -4315,6 +4345,7 @@ export class AppState {
   public onManualWhatToAnswer(): number {
     // What streams next is the manual answer, not the automatic one.
     this.autoAnswerUsage.stopAwaitingAnswer();
+    try { require('./services/FunnelTelemetry').funnelTelemetry.autoAnswerManualPress(this.isAutoAnswerActive(), { mode: this.autoAnswerModeLabel(), model: () => this.autoAnswerModelVariant() }); } catch { /* analytics never blocks an answer */ }
     return this.simpleAutoAnswer.onManualAnswerStarted({ answersHeardSpeech: true }) || 0;
   }
 
@@ -9091,6 +9122,7 @@ export class AppState {
       // (fallback paths, code-hint, brainstorm) that don't compute it.
       flushBatchesBeforeFinal();
       this.autoAnswerUsage.answerShown();
+      this.funnelAutoAnswerShown();
       const win = answerWindow()
       // emittedAt (2026-07-31): WTA supersession is generation-relative only —
       // a slow generation stays "current" through any number of manual turns
@@ -9108,6 +9140,7 @@ export class AppState {
       // other live streams (code hint / brainstorm) — id-less items are accepted.
       queueBatch('suggested_answer', { token, question, confidence, generationId });
       this.autoAnswerUsage.answerShown();
+      this.funnelAutoAnswerShown();
     })
 
     // Orphaned-scaffold fix: a what-to-answer stream that already showed a
@@ -9118,6 +9151,7 @@ export class AppState {
     // a replaced run instead of clearing the newer answer (F-CTX-09, 2026-11-13).
     this.intelligenceManager.on('suggested_answer_discard', (reason: string, generationId?: number) => {
       this.autoAnswerUsage.stopAwaitingAnswer();
+      try { require('./services/FunnelTelemetry').funnelTelemetry.autoAnswerDiscarded(); } catch { /* analytics never blocks an answer */ }
       flushBatchesBeforeFinal();
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-suggested-answer-discard', { reason, ...(typeof generationId === 'number' ? { generationId } : {}) })
