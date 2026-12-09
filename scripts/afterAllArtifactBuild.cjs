@@ -60,7 +60,7 @@ const {
 // electron-builder (named from productName) and rebuilds the styled DMG here, so
 // VOLNAME and productName must agree or the artifact set desyncs.
 const VOLNAME = require('./disguise-name.cjs').darwin;
-const BACKGROUND = path.resolve(__dirname, '..', 'assets', 'dmg-background.png');
+const { DMG_LAYOUT, DMG_BACKGROUND } = require('./lib/dmg-layout.cjs');
 const VOLICON = path.resolve(__dirname, '..', 'assets', 'natively.icns');
 
 function sha512base64(file) {
@@ -311,6 +311,45 @@ function resolveStageTempBase() {
 }
 
 /**
+ * create-dmg arguments for the styled DMG window. Layout numbers come from
+ * scripts/lib/dmg-layout.cjs, the same ones the background artwork was drawn to
+ * (scripts/dmg-background/generate.mjs). The background is a 1x + 2x TIFF at the
+ * window's point size, so Finder shows it at the right scale on any display.
+ * NATIVELY_DMG_BACKGROUND=0 ships the plain white window instead.
+ */
+function styledDmgArgs({
+  appName,
+  identity,
+  outDmg,
+  stage,
+  background = DMG_BACKGROUND,
+  volicon = VOLICON,
+  env = process.env,
+  exists = fs.existsSync,
+}) {
+  const { window: win, iconSize, app, applicationsLink } = DMG_LAYOUT;
+  const args = [
+    '--volname', VOLNAME,
+    '--window-pos', '200', '120',
+    '--window-size', String(win.width), String(win.height),
+    '--icon-size', String(iconSize),
+    '--icon', appName, String(app.x), String(app.y),
+    '--app-drop-link', String(applicationsLink.x), String(applicationsLink.y),
+    '--hide-extension', appName,
+    '--no-internet-enable',
+    '--hdiutil-quiet',
+  ];
+  if (exists(volicon)) args.push('--volicon', volicon);
+  if (env.NATIVELY_DMG_BACKGROUND !== '0') {
+    if (exists(background)) args.push('--background', background);
+    else console.warn(`[dmg] background ${background} is missing; the DMG window will be plain white.`);
+  }
+  if (identity) args.push('--codesign', identity); // sign the DMG container itself
+  args.push(outDmg, stage);
+  return args;
+}
+
+/**
  * Build a styled, Developer-ID-signed DMG from a single signed .app using create-dmg.
  * create-dmg stages via `hdiutil create -srcfolder`, preserving the app's nested
  * code signatures (unlike electron-builder's DMG layout, which corrupts them).
@@ -325,27 +364,7 @@ function buildStyledDmg({ appPath, outDmg, identity }) {
 
   if (fs.existsSync(outDmg)) fs.unlinkSync(outDmg);
 
-  const args = [
-    '--volname', VOLNAME,
-    '--window-pos', '200', '120',
-    '--window-size', '660', '400',
-    '--icon-size', '120',
-    '--icon', path.basename(appPath), '170', '190',
-    '--app-drop-link', '490', '190',
-    '--hide-extension', path.basename(appPath),
-    '--no-internet-enable',
-    '--hdiutil-quiet',
-  ];
-  if (fs.existsSync(VOLICON)) args.push('--volicon', VOLICON);
-  // Background is opt-in. assets/dmg-background.png is 2640×1600 px = 660×400 pt at 4x,
-  // but create-dmg/Finder lays a non-@2x image 1:1 point-for-pixel into the 660×400-pt
-  // window, so the artwork renders off-scale/mis-positioned relative to the icon/drop-link.
-  // Ship the default white DMG window unless a correctly-sized background is explicitly enabled.
-  if (process.env.NATIVELY_DMG_BACKGROUND === '1' && fs.existsSync(BACKGROUND)) {
-    args.push('--background', BACKGROUND);
-  }
-  if (identity) args.push('--codesign', identity); // sign the DMG container itself
-  args.push(outDmg, stage);
+  const args = styledDmgArgs({ appName: path.basename(appPath), identity, outDmg, stage });
 
   try {
     // Exit 2 (layout skipped, dmg still valid + signed) is accepted; exit 64 (the
@@ -493,5 +512,6 @@ module.exports = async function afterAllArtifactBuild(buildResult) {
 module.exports.isInconclusiveStaplerFailure = isInconclusiveStaplerFailure;
 // Exported for scripts/dmg-job-run.cjs (the early arm64 DMG job).
 module.exports.produceDmgForArch = produceDmgForArch;
+module.exports.styledDmgArgs = styledDmgArgs;
 module.exports.notarytoolArgs = notarytoolArgs;
 module.exports.resolveDeveloperIdIdentity = resolveDeveloperIdIdentity;
