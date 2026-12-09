@@ -23,7 +23,18 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '../../..');
 
 const catalogMod = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/CodexModelCatalog.js')).href);
-const { resolveCodexHome, parseCodexModelsCache, readCodexModelCatalog, CHATGPT_UNSUPPORTED_CODEX_MODELS, isChatGptUnsupportedCodexModel } = catalogMod;
+const {
+  resolveCodexHome,
+  parseCodexModelsCache,
+  readCodexModelCatalog,
+  fetchCodexModelCatalog,
+  discoverCodexModelCatalog,
+  resolveCodexClientVersion,
+  buildCodexModelsUrl,
+  DEFAULT_CODEX_CLIENT_VERSION,
+  CHATGPT_UNSUPPORTED_CODEX_MODELS,
+  isChatGptUnsupportedCodexModel,
+} = catalogMod;
 const cliMod = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/CodexCliService.js')).href);
 const { CodexCliService, chatGptCompatibleModel, DEFAULT_CODEX_CLI_CONFIG, CODEX_NOT_SIGNED_IN_MESSAGE, isCodexAuthError } = cliMod;
 // src/utils/modelUtils.ts is imported for REAL (node >= 22.6 strips the types).
@@ -234,5 +245,128 @@ describe('wording', () => {
     assert.match(CODEX_NOT_SIGNED_IN_MESSAGE, /^Not signed in to ChatGPT/);
     assert.match(CODEX_NOT_SIGNED_IN_MESSAGE, /codex login/);
     assert.ok(isCodexAuthError(new Error(CODEX_NOT_SIGNED_IN_MESSAGE)));
+  });
+});
+
+describe('live Codex backend model discovery', () => {
+  const LIVE_CATALOG = JSON.stringify({
+    models: [
+      { slug: 'gpt-6.2-astra', display_name: 'GPT-6.2 Astra', visibility: 'list', priority: 1 },
+      { slug: 'gpt-5.6-luna', display_name: 'GPT-5.6 Luna', visibility: 'list', priority: 2 },
+      { slug: 'gpt-5.5', display_name: 'GPT-5.5', visibility: 'list', priority: 3 },
+      { slug: 'hidden-model', display_name: 'Hidden', visibility: 'hide', priority: 4 },
+    ],
+  });
+
+  test('resolveCodexClientVersion and buildCodexModelsUrl support env overrides', () => {
+    assert.equal(resolveCodexClientVersion({}), DEFAULT_CODEX_CLIENT_VERSION);
+    assert.equal(resolveCodexClientVersion({ NATIVELY_CODEX_CLIENT_VERSION: '0.199.1' }), '0.199.1');
+    assert.equal(resolveCodexClientVersion({ NATIVELY_CODEX_CLIENT_VERSION: 'bad-version' }), DEFAULT_CODEX_CLIENT_VERSION);
+    assert.equal(
+      buildCodexModelsUrl('0.199.1'),
+      'https://chatgpt.com/backend-api/codex/models?client_version=0.199.1',
+    );
+  });
+
+  test('fetchCodexModelCatalog sends Codex auth headers and filters unsupported models', async () => {
+    let seenUrl = '';
+    let seenHeaders = {};
+    const catalog = await fetchCodexModelCatalog({
+      env: {},
+      getCredential: async () => ({ source: 'natively', accessToken: 'tok-1', accountId: 'acct-9' }),
+      fetchImpl: async (url, init) => {
+        seenUrl = String(url);
+        seenHeaders = init?.headers || {};
+        return new Response(LIVE_CATALOG, { status: 200, headers: { 'Content-Type': 'application/json' } });
+      },
+    });
+    assert.equal(seenUrl, buildCodexModelsUrl(DEFAULT_CODEX_CLIENT_VERSION));
+    assert.equal(seenHeaders.Authorization, 'Bearer tok-1');
+    assert.equal(seenHeaders.originator, 'codex_cli_rs');
+    assert.equal(seenHeaders['chatgpt-account-id'], 'acct-9');
+    assert.equal(catalog.source, 'codex-cli');
+    assert.deepEqual(catalog.models, [
+      { id: 'gpt-6.2-astra', name: 'GPT-6.2 Astra' },
+      { id: 'gpt-5.6-luna', name: 'GPT-5.6 Luna' },
+    ]);
+  });
+
+  test('fetchCodexModelCatalog refreshes once on 401 for natively OAuth, never for codex-cli', async () => {
+    let refreshCount = 0;
+    let calls = 0;
+    const retried = await fetchCodexModelCatalog({
+      getCredential: async () => ({ source: 'natively', accessToken: 'stale-tok', accountId: 'acct-1' }),
+      refreshCredential: async () => {
+        refreshCount += 1;
+        return { source: 'natively', accessToken: 'fresh-tok', accountId: 'acct-1' };
+      },
+      fetchImpl: async (_url, init) => {
+        calls += 1;
+        if (calls === 1) return new Response('{}', { status: 401 });
+        assert.equal(init?.headers?.Authorization, 'Bearer fresh-tok');
+        return new Response(LIVE_CATALOG, { status: 200 });
+      },
+    });
+    assert.equal(refreshCount, 1);
+    assert.equal(calls, 2);
+    assert.equal(retried.models[0].id, 'gpt-6.2-astra');
+
+    let cliRefreshCount = 0;
+    const cliResult = await fetchCodexModelCatalog({
+      getCredential: async () => ({ source: 'codex-cli', accessToken: 'cli-tok' }),
+      refreshCredential: async () => {
+        cliRefreshCount += 1;
+        return { source: 'natively', accessToken: 'nope' };
+      },
+      fetchImpl: async () => new Response('{}', { status: 401 }),
+    });
+    assert.equal(cliRefreshCount, 0);
+    assert.equal(cliResult, null);
+  });
+
+  test('discoverCodexModelCatalog prefers live catalog and falls back to local cache then unavailable', async () => {
+    const liveWins = await discoverCodexModelCatalog({
+      env: {},
+      homeDir: '/Users/ana',
+      pathImpl: path.posix,
+      readFile: async () => CACHE,
+      getCredential: async () => ({ source: 'natively', accessToken: 'tok-1' }),
+      fetchImpl: async () => new Response(LIVE_CATALOG, { status: 200 }),
+    });
+    assert.equal(liveWins.source, 'codex-cli');
+    assert.equal(liveWins.models[0].id, 'gpt-6.2-astra');
+
+    const fallbackOnError = await discoverCodexModelCatalog({
+      env: {},
+      homeDir: '/Users/ana',
+      pathImpl: path.posix,
+      readFile: async () => CACHE,
+      getCredential: async () => ({ source: 'natively', accessToken: 'tok-1' }),
+      fetchImpl: async () => new Response('error', { status: 500 }),
+    });
+    assert.equal(fallbackOnError.source, 'codex-cli');
+    assert.equal(fallbackOnError.models[0].id, 'gpt-5.6-terra');
+
+    const fallbackOnThrow = await discoverCodexModelCatalog({
+      env: {},
+      homeDir: '/Users/ana',
+      pathImpl: path.posix,
+      readFile: async () => CACHE,
+      getCredential: async () => ({ source: 'natively', accessToken: 'tok-1' }),
+      fetchImpl: async () => { throw new Error('offline'); },
+    });
+    assert.equal(fallbackOnThrow.source, 'codex-cli');
+    assert.equal(fallbackOnThrow.models[0].id, 'gpt-5.6-terra');
+
+    const bothUnavailable = await discoverCodexModelCatalog({
+      env: {},
+      homeDir: '/Users/ana',
+      pathImpl: path.posix,
+      readFile: async () => { const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; },
+      getCredential: async () => null,
+      fetchImpl: async () => { throw new Error('should not be called'); },
+    });
+    assert.equal(bothUnavailable.source, 'unavailable');
+    assert.deepEqual(bothUnavailable.models, []);
   });
 });

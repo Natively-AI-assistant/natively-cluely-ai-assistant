@@ -4576,6 +4576,9 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                         window.electronAPI?.setCodexCliConfig?.(next);
                         return next;
                     });
+                    window.electronAPI?.getCodexCliModels?.().then((catalog) => {
+                        if (catalog) setCodexModelCatalog(catalog);
+                    }).catch(() => {});
                 }));
             }
             if (api?.onCodexLoginFailed) {
@@ -4857,6 +4860,9 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                     setCodexAuthStatus('success');
                     setCodexAuthMessage(`${t('Signed in to ChatGPT')}${result.email ? ` ${t('as')} ${result.email}` : ''}.`);
                     setCodexOauthStatus({ signedIn: true, email: result.email, expiresAt: result.expiresAt });
+                    window.electronAPI?.getCodexCliModels?.().then((catalog) => {
+                        if (catalog) setCodexModelCatalog(catalog);
+                    }).catch(() => {});
                 } else {
                     setCodexAuthStatus('error');
                     setCodexAuthMessage(result?.error || t('Codex sign-in failed.'));

@@ -16817,12 +16817,11 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
-  // The installed Codex CLI's model catalogue, for the model pickers. Reads the
-  // CLI's models_cache.json only — never its credentials. 'unavailable' (no CLI)
-  // tells the renderer to use its built-in presets.
+  // Codex model catalogue for the pickers: live backend fetch when signed in,
+  // falling back to the local CLI models_cache.json, or 'unavailable' for presets.
   safeHandle('codex-cli:models', async () => {
-    const { readCodexModelCatalog } = require('./services/CodexModelCatalog') as typeof import('./services/CodexModelCatalog');
-    return readCodexModelCatalog();
+    const { discoverCodexModelCatalog } = require('./services/CodexModelCatalog') as typeof import('./services/CodexModelCatalog');
+    return discoverCodexModelCatalog();
   });
 
   safeHandle('set-codex-cli-config', (_, config: any) => {
