@@ -3393,7 +3393,15 @@ export class LLMHelper {
    * getDirectAssistSelection.
    */
   private nativelyIsActiveModel(): boolean {
-    return !this.useOllama && !this.customProvider && !this.activeCurlProvider && this.currentModelId === 'natively';
+    return !this.ownEndpointSelected() && this.currentModelId === 'natively';
+  }
+
+  /**
+   * The user picked Ollama or a custom / cURL endpoint. currentModelId is then
+   * stale (setModel leaves it alone), so it does not name the Active Model.
+   */
+  private ownEndpointSelected(): boolean {
+    return !!(this.useOllama || this.customProvider || this.activeCurlProvider);
   }
 
   private isCodexAvailable(): boolean {
@@ -17783,9 +17791,12 @@ let isMultimodal = !!(imagePaths?.length);
     const selectedCall = this.selectedModelTextCall();
     if (selectedCall) {
       own.push({ name: selectedCall.name, limits: this.notesModelLimitsFor(this.currentModelId), run: () => tryKeySummary(selectedCall) });
-    } else if (this.isOpencodeModel(this.currentModelId) && this.hasOpencodeCredential()) {
+    } else if (!this.ownEndpointSelected() && this.isOpencodeModel(this.currentModelId) && this.hasOpencodeCredential()) {
       // OpenCode had no rung here (selectedModelTextCall does not cover it),
       // so an OpenCode user's own model never wrote their notes (2026-12-09).
+      // Not behind an Ollama / custom / cURL pick: the id is then stale, and a
+      // big OpenCode model would write the notes ahead of the endpoint the user
+      // chose, on their OpenCode credential (as selectedModelTextCall refuses).
       const opencodeCall = { name: 'OpenCode', run: (u: string, sys: string) => this.generateWithOpencode(u, sys) };
       own.push({ name: 'OpenCode', limits: this.notesModelLimitsFor(this.currentModelId), run: () => tryKeySummary(opencodeCall) });
     }
