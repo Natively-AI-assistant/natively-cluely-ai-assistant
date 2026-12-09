@@ -1520,6 +1520,7 @@ import { resumeMetadata, resumedChatFrom, type ResumeBase } from './services/mee
 import { isDefaultMeetingTitle } from './MeetingPersistence'
 import {
   shouldPromoteToRegularAtStartup,
+  dockMustStayHidden,
   planDisguiseTitleWrites,
   DOCK_ENFORCE_INTERVAL_MS,
   DOCK_ENFORCE_MAX_ATTEMPTS,
@@ -1634,6 +1635,9 @@ export class AppState {
   // View management
   private view: "queue" | "solutions" = "queue"
   private isUndetectable: boolean = false
+  // macOS "Hide Dock icon" (issue #786): hides only the Dock tile, not the
+  // menu-bar icon, and changes nothing else Undetectable mode does.
+  private hideDockIcon: boolean = false
 
   private problemInfo: {
     problem_statement: string
@@ -1828,6 +1832,7 @@ export class AppState {
     // 1. Load boot-critical settings first (used by WindowHelpers)
     const settingsManager = SettingsManager.getInstance();
     this.isUndetectable = settingsManager.get('isUndetectable') ?? false;
+    this.hideDockIcon = settingsManager.get('hideDockIcon') === true;
     this.disguiseMode = normalizeDisguiseMode(settingsManager.get('disguiseMode'));
     // Default OFF: ON means full content capture (transcripts, questions,
     // answers in plaintext), which must be opt-in. Crash breadcrumbs do not
@@ -9855,6 +9860,9 @@ export class AppState {
     // if we are in undetectable mode.
     if (process.platform === 'darwin' && this.isUndetectable) {
       if (app.dock) app.dock.hide();  // app.dock is macOS-only (undefined elsewhere); darwin+isUndetectable gated at 6599
+    } else if (process.platform === 'darwin' && this.hideDockIcon) {
+      // "Hide Dock icon" (#786): the same re-activation can reveal the tile.
+      this.reassertDockPolicy();
     }
     const mainWindow = this.getMainWindow();
     this.sendToWindow(mainWindow, 'capture-and-process', {
@@ -10516,25 +10524,30 @@ export class AppState {
     // the newer toggle owns the dock now (and cleared these timers anyway).
     if (this.isUndetectable !== wantUndetectable) return;
 
+    // The Dock tile is hidden in undetectable mode AND, outside it, when the
+    // user turned on "Hide Dock icon" (#786). Read live on every attempt, so a
+    // setting change mid-loop is picked up by the next pass.
+    const wantDockHidden = dockMustStayHidden(process.platform, wantUndetectable, this.hideDockIcon);
+
     // app.dock.isVisible() is the OS ground truth. decideDockTransition tells us
     // whether the dock needs changing given the desired state and what's
     // currently applied (currentlyHidden = !visible).
     const currentlyHidden = !app.dock!.isVisible();  // app.dock is macOS-only (undefined elsewhere); non-darwin early-returns at 6933
-    const { shouldApply } = decideDockTransition(wantUndetectable, currentlyHidden);
+    const { shouldApply } = decideDockTransition(wantDockHidden, currentlyHidden);
 
     if (shouldApply) {
-      if (wantUndetectable) {
+      if (wantDockHidden) {
         const nativelyWasFocused =
           targetFocusWindow != null &&
           !targetFocusWindow.isDestroyed() &&
           targetFocusWindow.isFocused();
 
-        console.log(`[Stealth] app.dock.hide() (enforce attempt ${attempt})`);
+        console.log(`[Stealth] app.dock.hide() (enforce attempt ${attempt}${wantUndetectable ? '' : ', hide-dock-icon'})`);
         if (app.dock) app.dock.hide();  // app.dock is macOS-only (undefined elsewhere); non-darwin early-returns at 6933
-        this.hideTray();
 
         // Re-assert content protection: the activation-policy flip can reset
         // the windows' sharingType, silently undoing screen-capture stealth.
+        // (Outside undetectable mode this re-applies "off" — harmless.)
         this.reassertAllContentProtection();
 
         // Keep focus on Natively (win.focus(), not app.focus()) so dock.hide()'s
@@ -10545,9 +10558,18 @@ export class AppState {
       } else {
         console.log(`[Stealth] app.dock.show() (enforce attempt ${attempt})`);
         if (app.dock) app.dock.show();  // app.dock is macOS-only (undefined elsewhere); non-darwin early-returns at 6933
-        this.showTray();
         // Do NOT call focus() — let the user's current app retain focus.
       }
+    }
+
+    // The menu-bar icon follows undetectable mode ONLY, independent of the
+    // Dock: with "Hide Dock icon" on, turning undetectable off leaves the Dock
+    // hidden (nothing to apply above) but must still bring the tray back.
+    // Both calls are idempotent (showTray returns early when a tray exists).
+    if (wantUndetectable) {
+      this.hideTray();
+    } else {
+      this.showTray();
     }
 
     // Verify it actually stuck. macOS may apply the policy change a tick later
@@ -10642,6 +10664,66 @@ export class AppState {
     this.reassertAllContentProtection();
     const focusWindow = this.windowHelper.getMainWindow();
     this._enforceDockState(true, focusWindow, 0, maxAttempts);
+  }
+
+  // Re-drive the Dock to whatever the settings want after an operation that can
+  // reveal a hidden tile (a launcher show, an app activation, a process.title
+  // write). Undetectable mode delegates to reassertUndetectableStealth() above,
+  // unchanged. Outside it, "Hide Dock icon" (#786) runs the same self-verifying
+  // loop with wantUndetectable=false, so the tile is re-hidden while the tray,
+  // content protection and focus behaviour stay those of normal mode. With
+  // neither setting on it does nothing — a normal user's Dock is never touched.
+  public reassertDockPolicy(maxAttempts: number = DOCK_ENFORCE_MAX_ATTEMPTS): void {
+    if (process.platform !== 'darwin') return;
+    if (this.isUndetectable) {
+      this.reassertUndetectableStealth(maxAttempts);
+      return;
+    }
+    if (!this.hideDockIcon) return;
+    for (const timer of this._dockReassertTimers) {
+      clearTimeout(timer);
+    }
+    this._dockReassertTimers = [];
+    this._enforceDockState(false, this.windowHelper.getMainWindow(), 0, maxAttempts);
+  }
+
+  public getHideDockIcon(): boolean {
+    // Windows has no Dock: report the setting as off there rather than a value
+    // that changes nothing.
+    return process.platform === 'darwin' && this.hideDockIcon;
+  }
+
+  /**
+   * macOS "Hide Dock icon" (#786). Persists the choice, then converges the Dock
+   * through the same debounced, self-verifying path the undetectable toggle
+   * uses. Returns false off macOS (nothing is saved there), so the caller can
+   * report the platform rather than pretend it applied.
+   */
+  public setHideDockIcon(enabled: boolean): boolean {
+    if (process.platform !== 'darwin') return false;
+    this.hideDockIcon = enabled;
+    SettingsManager.getInstance().set('hideDockIcon', enabled);
+    console.log(`[AppState] hideDockIcon set to ${enabled}`);
+
+    // In undetectable mode the tile is hidden either way; nothing to drive.
+    // The setting takes effect when undetectable is turned off.
+    if (this.isUndetectable) return true;
+
+    // Same debounce as setUndetectable: a fast on/off/on burst collapses into
+    // one settled Dock transition instead of churning the activation policy.
+    if (this._dockDebounceTimer) {
+      clearTimeout(this._dockDebounceTimer);
+      this._dockDebounceTimer = null;
+    }
+    for (const timer of this._dockReassertTimers) {
+      clearTimeout(timer);
+    }
+    this._dockReassertTimers = [];
+    this._dockDebounceTimer = setTimeout(() => {
+      this._dockDebounceTimer = null;
+      this._enforceDockState(this.isUndetectable, this.windowHelper.getMainWindow(), 0);
+    }, 350);
+    return true;
   }
 
   // --- Mouse Passthrough (Adapted from public PR #113 — verify premium interaction) ---
@@ -11011,7 +11093,8 @@ export class AppState {
     // 1. Update process title (affects Activity Monitor / Task Manager).
     // On macOS this write re-checks the app in with LaunchServices, which
     // UNHIDES a hidden Dock tile — see planDisguiseTitleWrites below.
-    const titlePlan = planDisguiseTitleWrites(process.platform, this.isUndetectable);
+    // "Hide Dock icon" (#786) keeps the tile hidden outside undetectable too.
+    const titlePlan = planDisguiseTitleWrites(process.platform, this.isUndetectable, this.hideDockIcon);
     const titleWritten = !(titlePlan.skipUnchangedWrite && process.title === appName);
     if (titleWritten) process.title = appName;
 
@@ -11153,8 +11236,10 @@ export class AppState {
     }
 
     // A write above has already unhidden the tile; hide it again now.
+    // reassertDockPolicy() is reassertUndetectableStealth() in undetectable
+    // mode, and re-hides the tile alone under "Hide Dock icon".
     if (titlePlan.reassertStealthAfterWrite && titleWritten) {
-      this.reassertUndetectableStealth();
+      this.reassertDockPolicy();
     }
   }
 
@@ -11935,7 +12020,7 @@ if (process.env.THINKING_MATRIX === '1') {
   // Electron.app is patched to LSUIElement=1 and is born without one. A packaged
   // bundle is born 'regular', so it is left alone (re-promoting is churn), and
   // undetectable mode is never promoted.
-  if (shouldPromoteToRegularAtStartup(process.platform, appState.getUndetectable(), app.dock?.isVisible() ?? false)) {
+  if (shouldPromoteToRegularAtStartup(process.platform, appState.getUndetectable(), app.dock?.isVisible() ?? false, appState.getHideDockIcon())) {
     app.setActivationPolicy('regular');
   }
 
@@ -11943,6 +12028,11 @@ if (process.env.THINKING_MATRIX === '1') {
   if (!appState.getUndetectable()) {
     // Normal mode: show tray (dock is already showing — no need to call dock.show() again)
     appState.showTray();
+    // "Hide Dock icon" (#786): a packaged bundle is born 'regular' with a tile,
+    // and the launcher's first show re-registers it, so converge through the
+    // self-verifying loop with the startup budget, as undetectable does below.
+    // No-op unless the setting is on (and off macOS).
+    appState.reassertDockPolicy(DOCK_ENFORCE_STARTUP_MAX_ATTEMPTS);
   } else {
     // Persisted undetectable: the pre-emptive app.dock.hide() above is NOT
     // sufficient — createWindow() + the launcher's first show re-registers the
@@ -12565,6 +12655,7 @@ if (process.env.THINKING_MATRIX === '1') {
         undetectable: appState.getUndetectable(),
         centerAndShow: () => appState.centerAndShowWindow(),
         reassertStealth: () => appState.reassertUndetectableStealth(),
+        reassertDock: () => appState.reassertDockPolicy(),
       }, event);
     });
 
@@ -12668,6 +12759,10 @@ if (process.env.THINKING_MATRIX === '1') {
         // event and stayed. Not calling dock.show() is not enough; drive the
         // Dock back to hidden. (Identified in PR #595.)
         appState.reassertUndetectableStealth();
+      } else if (appState.getHideDockIcon()) {
+        // "Hide Dock icon" (#786): the re-open made the tile reappear the same
+        // way; hide it again instead of showing it.
+        appState.reassertDockPolicy();
       } else if (!appState.getIsMeetingActive()) {
         // Do NOT call dock.show() while a meeting is running — the dock icon
         // appearing mid-meeting is a critical stealth failure.

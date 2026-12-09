@@ -8387,6 +8387,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       } else {
         launcherWin.show();
         launcherWin.focus();
+        // "Hide Dock icon" (#786): this show bypasses switchToLauncher too.
+        appState.reassertDockPolicy();
       }
     }
   });
@@ -19341,6 +19343,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     } else {
       launcherWin.show();
       launcherWin.focus();
+      appState.reassertDockPolicy(); // "Hide Dock icon" (#786); no-op otherwise
     }
     return { success: true };
   });

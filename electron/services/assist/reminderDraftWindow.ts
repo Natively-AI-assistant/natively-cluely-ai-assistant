@@ -27,6 +27,8 @@ export interface ReminderDraftWindowDeps {
   undetectable: boolean;
   centerAndShow(): void;
   reassertStealth(): void;
+  /** macOS "Hide Dock icon" (#786): re-hide a tile the activating show revealed. No-op when the setting is off. */
+  reassertDock?(): void;
 }
 
 /** Sends the draft request to the launcher and brings that window forward. False when there is no launcher. */
@@ -42,6 +44,7 @@ export function showLauncherForReminderDraft(deps: ReminderDraftWindowDeps, even
   } else {
     launcher.show();
     launcher.focus();
+    deps.reassertDock?.();
   }
   return true;
 }

@@ -152,16 +152,23 @@ test('disguise title writes cannot leave the Dock tile showing in undetectable m
   // Activity Monitor shows).
   const body = extractIfElseBlock('private _applyDisguise(');
   assert.ok(
-    /planDisguiseTitleWrites\s*\(\s*process\.platform\s*,\s*this\.isUndetectable\s*\)/.test(body),
-    'BUG: _applyDisguise must ask planDisguiseTitleWrites(process.platform, this.isUndetectable).',
+    /planDisguiseTitleWrites\s*\(\s*process\.platform\s*,\s*this\.isUndetectable\s*,\s*this\.hideDockIcon\s*\)/.test(body),
+    'BUG: _applyDisguise must ask planDisguiseTitleWrites(process.platform, this.isUndetectable, this.hideDockIcon) ' +
+      '— "Hide Dock icon" (#786) keeps the tile hidden outside undetectable too.',
   );
   const gate = body.indexOf('.scheduleReasserts');
   const firstSchedule = body.indexOf('scheduleUpdate(200)');
   assert.ok(gate >= 0 && firstSchedule > gate,
     'BUG: the process.title re-assert timers must be scheduled only when scheduleReasserts is true.');
   assert.ok(
-    /reassertStealthAfterWrite[\s\S]{0,120}this\.reassertUndetectableStealth\s*\(/.test(body),
-    'BUG: after a title write in undetectable mode, _applyDisguise must re-drive reassertUndetectableStealth().',
+    /reassertStealthAfterWrite[\s\S]{0,120}this\.reassertDockPolicy\s*\(/.test(body),
+    'BUG: after a title write while the Dock must stay hidden, _applyDisguise must re-drive reassertDockPolicy() ' +
+      '(reassertUndetectableStealth() in undetectable mode, the tile alone under "Hide Dock icon").',
+  );
+  const policy = mainSource.slice(mainSource.indexOf('public reassertDockPolicy('));
+  assert.ok(
+    /if\s*\(\s*this\.isUndetectable\s*\)\s*\{\s*this\.reassertUndetectableStealth\s*\(\s*maxAttempts\s*\)/.test(policy.slice(0, 600)),
+    'BUG: reassertDockPolicy() must delegate to reassertUndetectableStealth() in undetectable mode.',
   );
   assert.ok(
     /skipUnchangedWrite[\s\S]{0,80}process\.title\s*===\s*appName/.test(body),
