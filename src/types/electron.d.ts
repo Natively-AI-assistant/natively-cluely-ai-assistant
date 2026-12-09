@@ -1355,6 +1355,12 @@ export interface ElectronAPI {
   getStealthShortcutGuard: () => Promise<boolean>;
   setStealthShortcutGuard: (enabled: boolean) => Promise<{ success: boolean }>;
 
+  // macOS "Hide Dock icon" (#786): hides only the Dock tile; the menu-bar icon
+  // and normal (detectable) behaviour stay. Windows has no Dock: the getter
+  // reports false and the setter returns { success: false, error: 'unsupported_platform' }.
+  getHideDockIcon: () => Promise<boolean>;
+  setHideDockIcon: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
+
   // Ambient AI Chat — when enabled, meetings run without mic/system audio capture
   getAmbientChatEnabled: () => Promise<boolean>;
   setAmbientChatEnabled: (enabled: boolean) => Promise<{ success: boolean }>;

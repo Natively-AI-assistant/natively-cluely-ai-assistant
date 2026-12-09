@@ -1313,6 +1313,8 @@ interface ElectronAPI {
   exportDebugLogs: () => Promise<{ success: boolean; path?: string; files?: string[]; error?: string }>;
   getStealthShortcutGuard: () => Promise<boolean>;
   setStealthShortcutGuard: (enabled: boolean) => Promise<{ success: boolean }>;
+  getHideDockIcon: () => Promise<boolean>;
+  setHideDockIcon: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
   debugDropHotkey: (id: string) => Promise<{ dropped: boolean }>;
 
   // Ambient AI Chat — when enabled, meetings run without mic/system audio capture
@@ -3666,6 +3668,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   exportDebugLogs: () => ipcRenderer.invoke('export-debug-logs'),
   getStealthShortcutGuard: () => ipcRenderer.invoke('get-stealth-shortcut-guard'),
   setStealthShortcutGuard: (enabled: boolean) => ipcRenderer.invoke('set-stealth-shortcut-guard', enabled),
+  getHideDockIcon: () => ipcRenderer.invoke('get-hide-dock-icon'),
+  setHideDockIcon: (enabled: boolean) => ipcRenderer.invoke('set-hide-dock-icon', enabled),
   debugDropHotkey: (id: string) => ipcRenderer.invoke('debug:drop-hotkey', id),
 
   // Ambient AI Chat — when enabled, meetings run without mic/system audio capture

@@ -8564,6 +8564,19 @@ export function initializeIpcHandlers(appState: AppState): void {
     return appState.getStealthShortcutGuardEnabled();
   });
 
+  // macOS "Hide Dock icon" (#786). Windows has no Dock: the getter reports
+  // false there and the setter refuses rather than saving a setting that
+  // would do nothing.
+  safeHandle('get-hide-dock-icon', async () => {
+    return appState.getHideDockIcon();
+  });
+
+  safeHandle('set-hide-dock-icon', async (_, enabled: unknown) => {
+    if (typeof enabled !== 'boolean') return { success: false, error: 'invalid_argument' };
+    if (!appState.setHideDockIcon(enabled)) return { success: false, error: 'unsupported_platform' };
+    return { success: true };
+  });
+
   safeHandle('set-stealth-shortcut-guard', async (_, enabled: boolean) => {
     appState.setStealthShortcutGuardEnabled(!!enabled);
     return { success: true };

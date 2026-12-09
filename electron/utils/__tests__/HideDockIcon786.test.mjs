@@ -38,6 +38,7 @@ const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
 const mainSource = read('electron/main.ts');
 const whSource = read('electron/WindowHelper.ts');
 const ipcSource = read('electron/ipcHandlers.ts');
+const settingsUi = read('src/components/SettingsOverlay.tsx');
 
 function methodBody(source, signature) {
   const start = source.indexOf(signature);
@@ -223,4 +224,15 @@ test('every path that can reveal the tile re-hides it under Hide Dock icon', () 
     'BUG: a packaged bundle is born with a tile; startup must hide it.');
   assert.ok(/shouldPromoteToRegularAtStartup\(process\.platform,[^\n]*,\s*appState\.getHideDockIcon\(\)\)\)/.test(mainSource),
     'BUG: startup must not add a tile the user hid.');
+});
+
+test('IPC and Settings: macOS-only toggle, typed boolean, honest failure on Windows', () => {
+  assert.ok(ipcSource.includes("safeHandle('get-hide-dock-icon'"));
+  const set = ipcSource.slice(ipcSource.indexOf("safeHandle('set-hide-dock-icon'"));
+  assert.ok(/typeof enabled !== 'boolean'/.test(set.slice(0, 400)), 'BUG: the setter must reject non-booleans');
+  assert.ok(set.slice(0, 400).includes("'unsupported_platform'"), 'BUG: Windows must get an explicit refusal');
+  const uiIdx = settingsUi.indexOf("t('Hide Dock icon')");
+  assert.ok(uiIdx >= 0, 'toggle missing');
+  const gate = settingsUi.lastIndexOf('{isMac && (', uiIdx);
+  assert.ok(gate >= 0 && uiIdx - gate < 1200, 'BUG: the toggle must render on macOS only');
 });
