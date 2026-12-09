@@ -467,6 +467,20 @@ describe('notes model limits (notesModelLimits.ts)', () => {
   });
 });
 
+describe('structured ladder: selected-model rung', () => {
+  test('a stale OpenCode or Groq id behind a custom / cURL / Ollama pick seats no rung', () => {
+    for (const id of ['opencode/claude-sonnet-5-5', 'qwen/qwen3.8-27b']) {
+      const base = { currentModelId: id, hasOpencodeCredential: () => true, _groqClient: {} };
+      const control = helper(base);
+      assert.notEqual(control.structuredSelectedModelRung('m', []), null, `${id}: seated when it is the selection`);
+      for (const pick of [{ customProvider: {} }, { activeCurlProvider: {} }, { useOllama: true }]) {
+        const h = helper({ ...base, ...pick });
+        assert.equal(h.structuredSelectedModelRung('m', []), null, `${id} ${JSON.stringify(pick)}`);
+      }
+    }
+  });
+});
+
 describe('structured ladder', () => {
   function structuredHelper(state) {
     const calls = [];

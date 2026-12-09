@@ -17525,7 +17525,9 @@ let isMultimodal = !!(imagePaths?.length);
    */
   private structuredSelectedModelRung(message: string, existing: string[]): { name: string; execute: () => Promise<string> } | null {
     const m = this.currentModelId;
-    if (!m) return null;
+    // An Ollama / custom / cURL pick leaves a stale id: it does not name the
+    // selected model, so it seats no rung (as selectedModelTextCall refuses).
+    if (!m || this.ownEndpointSelected()) return null;
     if (this.isOpencodeModel(m) && this.hasOpencodeCredential()) {
       return { name: `OpenCode (${m})`, execute: () => this.generateWithOpencode(message) };
     }
