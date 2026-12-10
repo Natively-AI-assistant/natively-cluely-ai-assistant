@@ -1,6 +1,6 @@
 # Refund Policy
 
-_Last updated: 15 October 2026_
+_Last updated: 7 November 2026_
 
 This is the full refund policy for **Natively Pro** and the **Natively API** service. We've tried to write it like a person, not a lawyer — please give it a read before purchasing.
 
@@ -53,6 +53,12 @@ Anything bought with a coupon (including `INSIDER20`), voucher, referral credit,
 A license is meant for a single user across a small number of devices. If you're moving to a new computer, just deactivate the license on the old one in **Settings → Natively Pro** — that's fully supported.
 
 Sharing keys, reselling them, listing them on resale platforms, or activating beyond the allowed device limit unfortunately means we'll have to deactivate the license, and a refund won't be possible in those situations.
+
+### 1.7 Pro packs are final sale
+
+The **Light** pack ($5: two hours of meetings within two days) and the **Heavy** pack ($10: five hours within five days) are bought once and are **non-refundable**, whether or not the hours or the days have been used. A pack is a prepaid pass; it is not a subscription, it doesn't renew, and there is nothing to cancel.
+
+If the purchase itself goes wrong — the hours never reach your key, or you're charged for the wrong pack — that's our mistake, and we'll fix it or refund it in full under section 3.5.
 
 ---
 

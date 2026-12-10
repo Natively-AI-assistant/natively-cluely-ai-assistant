@@ -1,6 +1,6 @@
 # Terms &amp; Conditions
 
-_Last updated: October 15th 2026_
+_Last updated: November 7th 2026_
 
 These Terms &amp; Conditions ("**Terms**") govern your use of **Natively** — including the Natively desktop application, the **Natively Pro** licensed features, and the **Natively API** managed service (together, the "**Service**").
 
@@ -210,6 +210,7 @@ In short:
 - **Natively API** is refundable within 24 hours of the **first purchase only** (renewals are not refundable), and one refund per customer.
 - **All voucher / promo-code / limited-time-offer purchases are final sale** for both products.
 - **Renewals you don't cancel in time are not refunded.** You are not entitled to a refund for a subscription you forgot to cancel. We email a reminder before each renewal, but cancelling in time is your responsibility and the reminder is a courtesy.
+- **Light and Heavy packs are final sale.** Packs are one-time purchases and are **non-refundable**, whether or not the hours or the days have been used. They are not subscriptions, they do not renew, and there is nothing to cancel (Refund Policy, section 1.7).
 - **App-store purchases** are governed by the store's refund flow, not ours.
 
 **Cancel in the portal, or write to us in time.** Subscriptions are self-service: cancel any time from the [Dodo Payments customer portal](https://customer.dodopayments.com/), which takes about a minute and stops future renewals immediately. Natively is a side project run by one developer and email is answered in whatever time is left over, so the portal is the faster route. If you do email an `@heynatively.com` mailbox before the renewal date and the renewal still goes through, that renewal is cancelled and refunded in full, under section 3.6 of the Refund Policy.
