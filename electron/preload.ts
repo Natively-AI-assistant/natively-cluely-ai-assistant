@@ -183,6 +183,8 @@ interface ElectronAPI {
   windowClose: () => Promise<void>;
   getQuitWhenClosingWithoutTray: () => Promise<boolean>;
   setQuitWhenClosingWithoutTray: (enabled: boolean) => Promise<boolean>;
+  getHideDockIcon: () => Promise<boolean>;
+  setHideDockIcon: (enabled: boolean) => Promise<boolean>;
   windowIsMaximized: () => Promise<boolean>;
 
   analyzeImageFile: (path: string) => Promise<void>;
@@ -1891,6 +1893,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getOverlayMousePassthrough: () => ipcRenderer.invoke('get-overlay-mouse-passthrough'),
   setOpenAtLogin: (open: boolean) => ipcRenderer.invoke('set-open-at-login', open),
   getOpenAtLogin: () => ipcRenderer.invoke('get-open-at-login'),
+  getHideDockIcon: () => ipcRenderer.invoke('get-hide-dock-icon'),
+  setHideDockIcon: (enabled: boolean) => ipcRenderer.invoke('set-hide-dock-icon', enabled),
   setDisguise: (mode: 'terminal' | 'settings' | 'activity' | 'none') =>
     ipcRenderer.invoke('set-disguise', mode),
   getDisguise: () => ipcRenderer.invoke('get-disguise'),

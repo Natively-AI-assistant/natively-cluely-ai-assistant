@@ -152,8 +152,8 @@ test('disguise title writes cannot leave the Dock tile showing in undetectable m
   // Activity Monitor shows).
   const body = extractIfElseBlock('private _applyDisguise(');
   assert.ok(
-    /planDisguiseTitleWrites\s*\(\s*process\.platform\s*,\s*this\.isUndetectable\s*\)/.test(body),
-    'BUG: _applyDisguise must ask planDisguiseTitleWrites(process.platform, this.isUndetectable).',
+    /planDisguiseTitleWrites\s*\(\s*process\.platform\s*,\s*this\.isUndetectable\s*,\s*this\.hideDockIcon\s*\)/.test(body),
+    'BUG: _applyDisguise must ask planDisguiseTitleWrites(process.platform, this.isUndetectable, this.hideDockIcon).',
   );
   const gate = body.indexOf('.scheduleReasserts');
   const firstSchedule = body.indexOf('scheduleUpdate(200)');

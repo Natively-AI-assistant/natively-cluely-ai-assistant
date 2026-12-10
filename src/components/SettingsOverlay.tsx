@@ -744,9 +744,42 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     const [isMousePassthrough, setIsMousePassthrough] = useState(false);
     const [disguiseMode, setDisguiseMode] = useState<'terminal' | 'settings' | 'activity' | 'none'>('none');
     const [openOnLogin, setOpenOnLogin] = useState(false);
+    const [hideDockIcon, setHideDockIcon] = useState<boolean | null>(null);
+    const [savingHideDockIcon, setSavingHideDockIcon] = useState(false);
+    const [hideDockIconError, setHideDockIconError] = useState<'load' | 'save' | null>(null);
     const [quitOnCloseInUndetectableMode, setQuitOnCloseInUndetectableMode] = useState<boolean | null>(null);
     const [savingLauncherClosePreference, setSavingLauncherClosePreference] = useState(false);
     const [launcherClosePreferenceError, setLauncherClosePreferenceError] = useState<'load' | 'save' | null>(null);
+
+    useEffect(() => {
+        if (!isOpen || !isMac) return;
+        let active = true;
+        setHideDockIcon(null);
+        setHideDockIconError(null);
+        window.electronAPI?.getHideDockIcon?.()
+            .then((enabled) => { if (active) setHideDockIcon(enabled); })
+            .catch(() => { if (active) setHideDockIconError('load'); });
+        return () => { active = false; };
+    }, [isOpen]);
+
+    const saveHideDockIconPreference = async () => {
+        if (hideDockIcon === null || savingHideDockIcon) return;
+        const enabled = !hideDockIcon;
+        setSavingHideDockIcon(true);
+        setHideDockIconError(null);
+        try {
+            const saved = await window.electronAPI?.setHideDockIcon?.(enabled);
+            if (saved) {
+                setHideDockIcon(enabled);
+            } else {
+                setHideDockIconError('save');
+            }
+        } catch {
+            setHideDockIconError('save');
+        } finally {
+            setSavingHideDockIcon(false);
+        }
+    };
 
     useEffect(() => {
         if (!isOpen || !(isWindows || isLinux)) return;
@@ -2748,6 +2781,35 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         className={isUndetectable ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
                                                     />
                                                 </div>
+
+                                                {isMac && (
+                                                    <div className="flex items-center justify-between px-4 py-3">
+                                                        <div className="flex min-w-0 items-center gap-4">
+                                                            <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
+                                                                <AppWindow size={20} aria-hidden="true" />
+                                                            </div>
+                                                            <div className="min-w-0">
+                                                                <h3 className="settings-title text-text-primary">{t('Hide Dock icon')}</h3>
+                                                                <p className="text-xs text-text-secondary mt-0.5">
+                                                                    {t('Keep Natively in the menu bar without showing it in the Dock.')}
+                                                                </p>
+                                                                {hideDockIconError && (
+                                                                    <p role="status" className="text-xs text-red-400 mt-0.5">
+                                                                        {hideDockIconError === 'load'
+                                                                            ? t('Could not load the Dock icon setting.')
+                                                                            : t('Could not save the Dock icon setting.')}
+                                                                    </p>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                        <SettingsToggle
+                                                            checked={hideDockIcon === true}
+                                                            label={t('Hide Dock icon')}
+                                                            disabled={hideDockIcon === null || savingHideDockIcon}
+                                                            onChange={saveHideDockIconPreference}
+                                                        />
+                                                    </div>
+                                                )}
 
                                                 {(isWindows || isLinux) && (
                                                     <div className="flex items-center justify-between px-4 py-3">

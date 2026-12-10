@@ -36,6 +36,8 @@ const repoRoot = path.resolve(__dirname, '../../..');
 
 const {
   setVisibleOnAllWorkspacesKeepingDock,
+  shouldHideMacDock,
+  shouldHideMacTray,
   shouldPromoteToRegularAtStartup,
   planDisguiseTitleWrites,
   DOCK_ENFORCE_INTERVAL_MS,
@@ -101,6 +103,30 @@ test('disguise title re-asserts are suppressed only where they unhide the macOS 
       reassertStealthAfterWrite: false,
     });
   }
+});
+
+test('Hide Dock icon hides the macOS Dock while keeping the menu bar tray visible', () => {
+  assert.equal(shouldHideMacDock('darwin', false, false), false);
+  assert.equal(shouldHideMacDock('darwin', false, true), true);
+  assert.equal(shouldHideMacDock('darwin', true, false), true);
+  assert.equal(shouldHideMacDock('darwin', true, true), true);
+  assert.equal(shouldHideMacDock('win32', false, true), false);
+
+  assert.equal(shouldHideMacTray('darwin', false), false);
+  assert.equal(shouldHideMacTray('darwin', true), true);
+  assert.equal(shouldHideMacTray('win32', true), false);
+
+  assert.equal(shouldPromoteToRegularAtStartup('darwin', false, false, true), false);
+  assert.deepEqual(planDisguiseTitleWrites('darwin', false, true), {
+    scheduleReasserts: false,
+    skipUnchangedWrite: true,
+    reassertStealthAfterWrite: true,
+  });
+  assert.deepEqual(planDisguiseTitleWrites('win32', false, true), {
+    scheduleReasserts: true,
+    skipUnchangedWrite: false,
+    reassertStealthAfterWrite: false,
+  });
 });
 
 test('disguise names are unchanged per platform (one source for startup and _applyDisguise)', () => {
