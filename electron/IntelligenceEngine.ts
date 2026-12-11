@@ -690,6 +690,8 @@ export class IntelligenceEngine extends EventEmitter {
      * dispatches do not.
      */
     private readonly draftAheadGuard = new DraftAheadGuard();
+    /** See setInterimDraftGate. */
+    private interimDraftGate: (() => boolean) | null = null;
     private readonly SPECULATIVE_MIN_WORDS = 7;
     private readonly SPECULATIVE_MIN_CONFIDENCE = 0.75;
     private readonly SPECULATIVE_SIMILARITY_THRESHOLD = 0.75;
@@ -1282,6 +1284,11 @@ export class IntelligenceEngine extends EventEmitter {
             if (Date.now() - this.lastTriggerTime < this.triggerCooldown) return;
             if (Date.now() - this.lastSpeculativeDeclineAt < this.triggerCooldown) return;
             if (!this.draftAheadGuard.canDraft()) return;
+            if (this.interimDraftGate) {
+                let open = false;
+                try { open = this.interimDraftGate() === true; } catch { open = false; }
+                if (!open) return;
+            }
             console.log(`[IntelligenceEngine] Speculative inference fired on interim`, { length: text.length, confidence });
             this.noteDraftAheadStarted();
             this.speculativeQuestionId = this.currentAutoCandidateId;
@@ -8183,6 +8190,19 @@ export class IntelligenceEngine extends EventEmitter {
      * MODE 3: Follow-Up (Refinement)
      * Modify the last assistant message
      */
+    /**
+     * Whether an answer may be drafted on interim interviewer speech
+     * (maybeSpeculate). Only the Auto Answer dispatch ever adopts such a draft
+     * (handleSuggestionTriggerInner); a hotkey press answers afresh. So with
+     * Auto Answer off every interim draft was billed to the user's AI quota and
+     * never shown (quota-burn investigation 2026-12-11). main.ts passes
+     * isAutoAnswerActive. Null (no gate, the default and every bare-engine
+     * test) keeps the old behaviour. A gate that throws reads as closed.
+     */
+    setInterimDraftGate(gate: (() => boolean) | null): void {
+        this.interimDraftGate = gate;
+    }
+
     /** Injected by IntelligenceManager once the RAG stack is up. */
     setMeetingRagProvider(provider: (() => import('./context-intelligence/retrieval/meeting-evidence').MeetingRagLike | null) | null): void {
         this.meetingRagProvider = provider;

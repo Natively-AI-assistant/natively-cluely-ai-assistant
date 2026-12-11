@@ -8,6 +8,7 @@
  * calls. No platform branch: the same on macOS and Windows.
  */
 import { test, describe } from 'node:test';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -133,4 +134,47 @@ describe('engine', () => {
         assert.equal(calls(), 1);
         assert.equal(engine.draftAheadGuard.unshownDrafts, 1);
     });
+
+    const INTERIM = { speaker: 'interviewer', text: 'So how would you shard the orders table across regions', final: false, confidence: 0.95, timestamp: Date.now() };
+
+    test('with Auto Answer off (gate closed) nothing is drafted on interim speech: only Auto Answer adopts those drafts', async () => {
+        const { engine, calls } = await makeEngine();
+        engine.setInterimDraftGate(() => false);
+        engine.maybeSpeculate({ ...INTERIM, timestamp: Date.now() });
+        await settle(500);
+        assert.equal(calls(), 0);
+        assert.equal(engine.draftAheadGuard.unshownDrafts, 0, 'a gated draft is not counted');
+    });
+
+    test('with Auto Answer on (gate open) the interim draft runs; a gate that throws reads as closed', async () => {
+        const open = await makeEngine();
+        open.engine.setInterimDraftGate(() => true);
+        open.engine.maybeSpeculate({ ...INTERIM, timestamp: Date.now() });
+        await settle(500);
+        assert.equal(open.calls(), 1);
+        const broken = await makeEngine();
+        broken.engine.setInterimDraftGate(() => { throw new Error('settings unavailable'); });
+        broken.engine.maybeSpeculate({ ...INTERIM, timestamp: Date.now() });
+        await settle(500);
+        assert.equal(broken.calls(), 0);
+    });
+
+    test('the Auto Answer prefetch is not gated by it (it only runs while Auto Answer judges)', async () => {
+        const { engine, calls } = await makeEngine();
+        engine.setInterimDraftGate(() => false);
+        engine.prefetchAutoAnswer('1-q0', ASKS[0]);
+        await settle();
+        assert.equal(calls(), 1);
+    });
 });
+
+describe('wiring', () => {
+    test('main gates interim drafts on isAutoAnswerActive, through the manager', () => {
+        const root = path.resolve(__dirname, '../../..');
+        const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+        assert.match(main, /this\.intelligenceManager\.setInterimDraftGate\(\(\) => this\.isAutoAnswerActive\(\)\)/);
+        const mgr = fs.readFileSync(path.join(root, 'electron/IntelligenceManager.ts'), 'utf8');
+        assert.match(mgr, /setInterimDraftGate\(gate: \(\(\) => boolean\) \| null\): void \{\s*this\.engine\.setInterimDraftGate\(gate\);/);
+    });
+});
+

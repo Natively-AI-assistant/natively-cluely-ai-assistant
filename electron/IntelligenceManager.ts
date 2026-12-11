@@ -68,6 +68,11 @@ export class IntelligenceManager extends EventEmitter {
         this.engine.setMeetingRagProvider(provider);
     }
 
+    /** Whether answers may be drafted on interim speech (main: Auto Answer is active). See the engine. */
+    setInterimDraftGate(gate: (() => boolean) | null): void {
+        this.engine.setInterimDraftGate(gate);
+    }
+
     /**
      * Forward all events from IntelligenceEngine through this facade
      * so existing listeners on IntelligenceManager continue to work.

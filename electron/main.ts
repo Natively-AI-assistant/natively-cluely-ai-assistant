@@ -2481,6 +2481,10 @@ export class AppState {
 
     // Initialize IntelligenceManager with LLMHelper
     this.intelligenceManager = new IntelligenceManager(this.processingHelper.getLLMHelper())
+    // Only the Auto Answer dispatch ever adopts an answer drafted on interim
+    // speech; a press answers afresh. With Auto Answer off those drafts were
+    // billed and never shown (quota-burn 2026-12-11), so they wait for it.
+    try { this.intelligenceManager.setInterimDraftGate(() => this.isAutoAnswerActive()) } catch (e) { console.warn('[AppState] interim draft gate wiring skipped:', e) }
     this.liveNotes = new LiveNotesSession({
       setLive: (text) => this.intelligenceManager.setLiveUserNotes(text),
       saveEnded: (meetingId, text) => { DatabaseManager.getInstance().setMeetingUserNotes(meetingId, text); },
