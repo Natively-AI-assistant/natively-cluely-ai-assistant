@@ -80,6 +80,7 @@ import type { PromptAssemblyResult, KnowledgeOrchestratorBoundary } from './prem
 import type { AnswerType } from './llm/AnswerPlanner';
 import { isProfileIntelligenceAllowed } from './context-intelligence/policies/mode-policy-registry';
 import { stripUnsupportedDerivedResumeFields } from './context-intelligence/retrieval/profile-derived-support';
+import { DraftAheadGuard } from './llm/draftAheadGuard';
 
 /**
  * Credential-scrub a trace payload before it is stringified.
@@ -682,6 +683,13 @@ export class IntelligenceEngine extends EventEmitter {
     // epoch ms after which speculativeText is stale; Infinity while stream is still running
     private speculativeTextExpiry: number = Infinity;
     private readonly SPECULATIVE_DEBOUNCE_MS = 350;
+    /**
+     * Stops drafting answers ahead after a run of drafts nobody saw, until an
+     * answer is shown again (llm/draftAheadGuard.ts, quota-burn 2026-12-11).
+     * Both speculative triggers pass through it; the judge and the answer it
+     * dispatches do not.
+     */
+    private readonly draftAheadGuard = new DraftAheadGuard();
     private readonly SPECULATIVE_MIN_WORDS = 7;
     private readonly SPECULATIVE_MIN_CONFIDENCE = 0.75;
     private readonly SPECULATIVE_SIMILARITY_THRESHOLD = 0.75;
@@ -1132,6 +1140,10 @@ export class IntelligenceEngine extends EventEmitter {
         super();
         this.llmHelper = llmHelper;
         this.session = session;
+        // Every path that puts an answer in front of the user emits this (an
+        // adopted draft, a fresh answer, a manual press), so the draft guard
+        // resets on all of them without a hook at each site.
+        this.on('suggested_answer', () => this.draftAheadGuard.onAnswerShown());
         // The design on the table, for callers that hold no session (AnswerPlanner
         // is pure and called from many places). One reader, registered here, so
         // every planner call routes a design follow-up the same way.
@@ -1269,7 +1281,9 @@ export class IntelligenceEngine extends EventEmitter {
             if (this.speculativeText !== null) return;
             if (Date.now() - this.lastTriggerTime < this.triggerCooldown) return;
             if (Date.now() - this.lastSpeculativeDeclineAt < this.triggerCooldown) return;
+            if (!this.draftAheadGuard.canDraft()) return;
             console.log(`[IntelligenceEngine] Speculative inference fired on interim`, { length: text.length, confidence });
+            this.noteDraftAheadStarted();
             this.speculativeQuestionId = this.currentAutoCandidateId;
             this.runWhatShouldISay(text, confidence || 0.8, undefined, { speculative: true })
                 .catch(err => console.error('[IntelligenceEngine] Speculative run error:', err));
@@ -1335,6 +1349,13 @@ export class IntelligenceEngine extends EventEmitter {
     private emitSupersededDiscard(generationId: number): void {
         const reason = generationId === this.pressRestartReplacedGenerationId ? 'restarted' : 'superseded';
         this.emit('suggested_answer_discard', reason, generationId);
+    }
+
+    /** One answer drafted ahead; logs once when the guard starts holding. */
+    private noteDraftAheadStarted(): void {
+        if (this.draftAheadGuard.onDraftStarted()) {
+            console.log('[IntelligenceEngine] drafting ahead paused until an answer is shown', { unshownDrafts: this.draftAheadGuard.unshownDrafts });
+        }
     }
 
     /**
@@ -1767,11 +1788,18 @@ export class IntelligenceEngine extends EventEmitter {
                 console.log(`[IntelligenceEngine] Auto Answer prefetch claims the running interim speculation`, { questionId, similarity: Number(similarity.toFixed(2)) });
                 return;
             }
+            // Held: keep the interim run (the dispatch may still adopt it by text)
+            // rather than abort it for a replacement that will not start.
+            if (!this.draftAheadGuard.canDraft()) return;
             console.log(`[IntelligenceEngine] Auto Answer prefetch replaces an interim speculation on fewer words`, { questionId, similarity: Number(similarity.toFixed(2)) });
         }
+        // Held after a run of unshown drafts: the judge still rules and the
+        // dispatch still answers, just without a head start.
+        if (!this.draftAheadGuard.canDraft()) return;
         this.currentAutoCandidateId = questionId;
         this.speculativeQuestionId = questionId;
         console.log(`[IntelligenceEngine] Auto Answer prefetch fired while the judge decides`, { questionId, length: trimmed.length });
+        this.noteDraftAheadStarted();
         this.runWhatShouldISay(trimmed, 0.9, undefined, { speculative: true })
             .catch(err => console.error('[IntelligenceEngine] Auto Answer prefetch error:', err));
     }
@@ -9802,6 +9830,7 @@ export class IntelligenceEngine extends EventEmitter {
         this.speculativeTextExpiry = Infinity;
         this.speculativeAnswer = null;
         this.speculativeAdoptedGenerationId = null;
+        this.draftAheadGuard.reset();
     }
 
     /**
