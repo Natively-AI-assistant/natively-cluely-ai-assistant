@@ -75,6 +75,8 @@ export const PRO_IPC_CHANNELS: readonly string[] = [
   'modes:set-active', // a Pro mode; General and clearing are free
   'modes:upload-reference-file',
   'modes:delete-reference-file',
+  'modes:choose-reference-folder',
+  'modes:refresh-reference-folder',
   'modes:add-note-section',
   'modes:update-note-section',
   'modes:delete-note-section',
@@ -120,6 +122,8 @@ export const FREE_IPC_CHANNELS: readonly string[] = [
   'modes:get-note-sections',
   'modes:get-reference-file-status',
   'modes:get-reference-files',
+  'modes:get-reference-folder',
+  'modes:disconnect-reference-folder',
   'modes:get-source-contract',
   'live-notes:attach-image',
   'live-notes:calendar-candidates', // Calendar is free
