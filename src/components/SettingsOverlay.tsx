@@ -800,6 +800,9 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     // Windows-only. Defaults to true to match the main-process policy (unset ⟹
     // on), so the toggle doesn't flash off before the IPC read lands.
     const [shortcutGuard, setShortcutGuard] = useState(true);
+    // macOS-only "Hide Dock icon" (#786). Off until the IPC read lands, the
+    // same as the main-process default.
+    const [hideDockIcon, setHideDockIcon] = useState(false);
     const [themeMode, setThemeMode] = useState<'system' | 'light' | 'dark'>('system');
     const [isThemeDropdownOpen, setIsThemeDropdownOpen] = useState(false);
     const [isAiLangDropdownOpen, setIsAiLangDropdownOpen] = useState(false);
@@ -2170,6 +2173,9 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             if (isWindows && window.electronAPI?.getStealthShortcutGuard) {
                 window.electronAPI.getStealthShortcutGuard().then(setShortcutGuard).catch(() => { });
             }
+            if (isMac && window.electronAPI?.getHideDockIcon) {
+                window.electronAPI.getHideDockIcon().then(setHideDockIcon).catch(() => { });
+            }
             if (window.electronAPI?.getThemeMode) {
                 window.electronAPI.getThemeMode().then(({ mode }) => setThemeMode(mode));
             }
@@ -2801,6 +2807,43 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         className={openOnLogin ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
                                                     />
                                                 </div>
+
+                                                {/* Hide Dock icon — macOS only (#786). Windows has no Dock, and
+                                                    its taskbar button already follows the window, so there is
+                                                    no toggle to show there. */}
+                                                {isMac && (
+                                                    <div className="flex items-center justify-between px-4 py-3">
+                                                        <div className="flex items-center gap-4">
+                                                            <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
+                                                                <PanelBottomClose size={20} />
+                                                            </div>
+                                                            <div>
+                                                                <h3 className="settings-title text-text-primary">{t('Hide Dock icon')}</h3>
+                                                                <p className="text-xs text-text-secondary mt-0.5">{t('Natively stays in the menu bar. Nothing else changes.')}</p>
+                                                            </div>
+                                                        </div>
+                                                        <SettingsToggle
+                                                            checked={hideDockIcon}
+                                                            label={t('Hide Dock icon')}
+                                                            onChange={async () => {
+                                                                const previous = hideDockIcon;
+                                                                const newState = !previous;
+                                                                setHideDockIcon(newState); // Optimistic
+                                                                try {
+                                                                    const result = await window.electronAPI?.setHideDockIcon?.(newState);
+                                                                    if (result && !result.success) {
+                                                                        setHideDockIcon(previous);
+                                                                        console.error('[Settings] Failed to set Hide Dock icon:', result.error);
+                                                                    }
+                                                                } catch (err) {
+                                                                    setHideDockIcon(previous);
+                                                                    console.error('[Settings] Exception setting Hide Dock icon:', err);
+                                                                }
+                                                            }}
+                                                            className={hideDockIcon ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
+                                                        />
+                                                    </div>
+                                                )}
 
                                                 {/* Shortcut guard — Windows only. The macOS build has no
                                                     equivalent: RegisterHotKey is the Windows API that silently
