@@ -28,6 +28,19 @@ import os from 'os';
 import path from 'path';
 
 export const CODEX_MODELS_CACHE_FILE = 'models_cache.json';
+export const CODEX_MODELS_URL = 'https://chatgpt.com/backend-api/codex/models';
+export const DEFAULT_CODEX_CLIENT_VERSION = '0.175.0';
+const CODEX_MODELS_TIMEOUT_MS = 10_000;
+
+export function resolveCodexClientVersion(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.NATIVELY_CODEX_CLIENT_VERSION?.trim();
+  if (override && /^\d+\.\d+\.\d+/.test(override)) return override;
+  return DEFAULT_CODEX_CLIENT_VERSION;
+}
+
+export function buildCodexModelsUrl(clientVersion: string = resolveCodexClientVersion()): string {
+  return `${CODEX_MODELS_URL}?client_version=${encodeURIComponent(clientVersion)}`;
+}
 
 /**
  * Models the ChatGPT Codex backend rejects for a ChatGPT account — the only
@@ -141,4 +154,151 @@ export async function readCodexModelCatalog(opts: {
     // thing to the picker — fall back to presets.
   }
   return { source: 'unavailable', models: [] };
+}
+
+export interface CodexCatalogCredential {
+  source: 'natively' | 'codex-cli';
+  accessToken: string;
+  accountId?: string;
+}
+
+export interface DiscoverCodexModelCatalogOptions {
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+  pathImpl?: PathImpl;
+  readFile?: (filePath: string) => Promise<string>;
+  getCredential?: () => Promise<CodexCatalogCredential | null>;
+  refreshCredential?: () => Promise<CodexCatalogCredential | null>;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}
+
+async function defaultGetCodexCatalogCredential(): Promise<CodexCatalogCredential | null> {
+  try {
+    const { CodexOAuthService } = require('./CodexOAuthService') as typeof import('./CodexOAuthService');
+    const oauth = CodexOAuthService.getInstance();
+    if (oauth.getStatus().signedIn) {
+      const accessToken = await oauth.getAccessToken();
+      if (accessToken) {
+        return {
+          source: 'natively',
+          accessToken,
+          accountId: oauth.getCachedTokens()?.accountId,
+        };
+      }
+    }
+  } catch {
+    // Fall through to read-only CLI session check.
+  }
+
+  try {
+    const { readCodexCliAuth } = require('./CodexCliAuth') as typeof import('./CodexCliAuth');
+    const cli = readCodexCliAuth();
+    if (cli.status === 'ok') {
+      return { source: 'codex-cli', accessToken: cli.accessToken, accountId: cli.accountId };
+    }
+  } catch {
+    // No CLI session available.
+  }
+  return null;
+}
+
+async function defaultRefreshCodexCatalogCredential(): Promise<CodexCatalogCredential | null> {
+  try {
+    const { CodexOAuthService } = require('./CodexOAuthService') as typeof import('./CodexOAuthService');
+    const refreshed = await CodexOAuthService.getInstance().refreshTokens();
+    if (refreshed?.accessToken) {
+      return {
+        source: 'natively',
+        accessToken: refreshed.accessToken,
+        accountId: refreshed.accountId,
+      };
+    }
+  } catch {
+    // Token refresh failed; caller falls back to local cache or presets.
+  }
+  return null;
+}
+
+function buildCodexModelsHeaders(credential: CodexCatalogCredential): Record<string, string> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    Authorization: `Bearer ${credential.accessToken}`,
+    originator: 'codex_cli_rs',
+  };
+  if (credential.accountId) headers['chatgpt-account-id'] = credential.accountId;
+  return headers;
+}
+
+/**
+ * Fetch the live model list from ChatGPT's Codex backend using the signed-in
+ * OAuth session (Natively's own sign-in first, then read-only CLI auth).
+ * Returns null on sign-out, network failure, or empty response so callers can
+ * fall back to `$CODEX_HOME/models_cache.json` and built-in presets.
+ */
+export async function fetchCodexModelCatalog(
+  opts: DiscoverCodexModelCatalogOptions = {},
+): Promise<CodexModelCatalog | null> {
+  const getCredential = opts.getCredential ?? defaultGetCodexCatalogCredential;
+  const refreshCredential = opts.refreshCredential ?? defaultRefreshCodexCatalogCredential;
+  const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+  if (typeof fetchImpl !== 'function') return null;
+
+  let credential: CodexCatalogCredential | null;
+  try {
+    credential = await getCredential();
+  } catch {
+    return null;
+  }
+  if (!credential?.accessToken) return null;
+
+  const clientVersion = resolveCodexClientVersion(opts.env ?? process.env);
+  const url = buildCodexModelsUrl(clientVersion);
+  const timeoutMs = opts.timeoutMs ?? CODEX_MODELS_TIMEOUT_MS;
+
+  const requestOnce = async (cred: CodexCatalogCredential): Promise<Response> => {
+    const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined;
+    return fetchImpl(url, {
+      method: 'GET',
+      headers: buildCodexModelsHeaders(cred),
+      signal,
+    });
+  };
+
+  try {
+    let response = await requestOnce(credential);
+    if (response.status === 401 && credential.source === 'natively') {
+      try { await response.body?.cancel(); } catch { /* noop */ }
+      const refreshed = await refreshCredential();
+      if (!refreshed?.accessToken) return null;
+      response = await requestOnce(refreshed);
+    }
+    if (!response.ok) return null;
+    const raw = await response.text();
+    const parsed = parseCodexModelsCache(raw);
+    if (!parsed) return null;
+    return {
+      source: 'codex-cli',
+      models: parsed.models,
+      fetchedAt: parsed.fetchedAt ?? new Date().toISOString(),
+      clientVersion: parsed.clientVersion ?? clientVersion,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Discover Codex models for the picker: live backend fetch when signed in,
+ * falling back to `$CODEX_HOME/models_cache.json` and finally 'unavailable'
+ * (which tells the renderer to use its built-in presets).
+ */
+export async function discoverCodexModelCatalog(
+  opts: DiscoverCodexModelCatalogOptions = {},
+): Promise<CodexModelCatalog> {
+  const live = await fetchCodexModelCatalog(opts);
+  if (live) return live;
+  return readCodexModelCatalog(opts);
 }
