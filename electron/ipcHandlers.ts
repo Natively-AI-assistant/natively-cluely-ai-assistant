@@ -8387,6 +8387,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       } else {
         launcherWin.show();
         launcherWin.focus();
+        if (appState.getHideDockIcon()) appState.reassertHiddenDock();
       }
     }
   });
@@ -8452,6 +8453,12 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle('get-open-at-login', async () => {
     return getOpenAtLogin(app, process.platform, app.getPath('exe'));
   });
+
+  safeHandle('get-hide-dock-icon', () => appState.getHideDockIcon());
+
+  safeHandle('set-hide-dock-icon', (_, enabled: unknown) =>
+    typeof enabled === 'boolean' && appState.setHideDockIcon(enabled)
+  );
 
   safeHandle('get-verbose-logging', async () => {
     return appState.getVerboseLogging();

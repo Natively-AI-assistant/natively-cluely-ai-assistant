@@ -64,12 +64,38 @@ export function setVisibleOnAllWorkspacesKeepingDock(
  * Undetectable mode must never gain a tile, and Windows has no activation
  * policy (its taskbar follows skipTaskbar).
  */
+export function shouldHideMacDock(
+  platform: NodeJS.Platform,
+  undetectable: boolean,
+  hideDockIcon: boolean,
+): boolean {
+  return platform === 'darwin' && (undetectable || hideDockIcon);
+}
+
+/** Hide Dock icon only suppresses the Dock tile; the menu bar tray stays visible unless undetectable mode is on. */
+export function shouldHideMacTray(
+  platform: NodeJS.Platform,
+  undetectable: boolean,
+): boolean {
+  return platform === 'darwin' && undetectable;
+}
+
+/**
+ * Whether startup must promote the app to the 'regular' activation policy.
+ *
+ * Only to ADD a missing tile, once: the dev Electron.app is patched to
+ * LSUIElement=1 (scripts/patch-electron-plist.js) and is born without one.
+ * A packaged bundle is born 'regular', so promoting again is pure churn.
+ * Undetectable mode and the Hide Dock icon option must never gain a tile, and
+ * Windows has no activation policy (its taskbar follows skipTaskbar).
+ */
 export function shouldPromoteToRegularAtStartup(
   platform: NodeJS.Platform,
   undetectable: boolean,
   dockVisible: boolean,
+  hideDockIcon: boolean = false,
 ): boolean {
-  return platform === 'darwin' && !undetectable && !dockVisible;
+  return platform === 'darwin' && !undetectable && !hideDockIcon && !dockVisible;
 }
 
 export interface DisguiseTitlePlan {
@@ -98,8 +124,9 @@ export interface DisguiseTitlePlan {
 export function planDisguiseTitleWrites(
   platform: NodeJS.Platform,
   undetectable: boolean,
+  hideDockIcon: boolean = false,
 ): DisguiseTitlePlan {
-  const dockMustStayHidden = platform === 'darwin' && undetectable;
+  const dockMustStayHidden = shouldHideMacDock(platform, undetectable, hideDockIcon);
   return {
     scheduleReasserts: !dockMustStayHidden,
     skipUnchangedWrite: dockMustStayHidden,

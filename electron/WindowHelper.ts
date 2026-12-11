@@ -3023,6 +3023,8 @@ export class WindowHelper {
     // idempotent, and guards against macOS revealing the tile on a bare show.
     if (process.platform === 'darwin' && this.appState.getUndetectable()) {
       this.appState.reassertUndetectableStealth();
+    } else if (process.platform === 'darwin' && this.appState.getHideDockIcon()) {
+      this.appState.reassertHiddenDock();
     }
   }
 
