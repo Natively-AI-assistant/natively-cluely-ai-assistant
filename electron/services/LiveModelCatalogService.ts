@@ -23,7 +23,8 @@ export type LiveCatalogProvider =
     | 'openrouter'
     | 'fluxion'
     | 'agentrouter'
-    | 'opencode';
+    | 'opencode'
+    | 'opendesign';
 
 type CatalogFetcher = (provider: Parameters<typeof fetchProviderModels>[0], apiKey: string) => Promise<ProviderModel[]>;
 
@@ -113,6 +114,7 @@ export class LiveModelCatalogService {
             case 'fluxion': return cm.getFluxionApiKey?.() || '';
             case 'agentrouter': return cm.getAgentRouterApiKey?.() || '';
             case 'opencode': return cm.getOpencodeApiKey?.() || '';
+            case 'opendesign': return cm.getOpendesignApiKey?.() || '';
             default: return '';
         }
     }
@@ -239,6 +241,7 @@ export class LiveModelCatalogService {
             'fluxion',
             'agentrouter',
             'opencode',
+            'opendesign',
         ];
 
         for (const provider of providers) {

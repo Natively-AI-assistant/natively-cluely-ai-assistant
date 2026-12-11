@@ -27,6 +27,7 @@ const AI_KEY_FIELDS = [
   'agentrouterApiKey',
   'ninerouterApiKey',
   'opencodeApiKey',
+  'opendesignApiKey',
   'litellmBaseURL',
 ];
 

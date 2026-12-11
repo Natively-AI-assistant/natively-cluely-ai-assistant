@@ -223,5 +223,7 @@ export function createProviderRateLimiters() {
         // usage, not request rate), so this is the same conservative gateway
         // default rather than a documented figure.
         opencode: new RateLimiter(120, 2.0),
+        // OpenDesign Go (OpenAI-compatible gateway) — conservative gateway default.
+        opendesign: new RateLimiter(120, 2.0),
     };
 }
