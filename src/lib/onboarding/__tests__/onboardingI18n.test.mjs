@@ -7,14 +7,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ONBOARDING_RU, ONBOARDING_ZH, ONBOARDING_JA, ONBOARDING_ES } from '../../../i18n.onboarding.ts';
+import { ONBOARDING_RU, ONBOARDING_ZH, ONBOARDING_JA, ONBOARDING_ES, ONBOARDING_PT } from '../../../i18n.onboarding.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const onboarding = path.resolve(here, '../../../components/onboarding');
 const FILES = ['WelcomeScreen.tsx', 'ShortcutTour.tsx', 'WelcomeFlow.tsx', 'welcomeShared.tsx', 'DemoOverlay.tsx'];
 const source = Object.fromEntries(FILES.map(f => [f, fs.readFileSync(path.join(onboarding, f), 'utf8')]));
 
-const DICTS = { ru: ONBOARDING_RU, zh: ONBOARDING_ZH, ja: ONBOARDING_JA, es: ONBOARDING_ES };
+const DICTS = { ru: ONBOARDING_RU, zh: ONBOARDING_ZH, ja: ONBOARDING_JA, es: ONBOARDING_ES, pt: ONBOARDING_PT };
 // Translated in the generated files (or a product name), so not rows of ours.
 const ALREADY_TRANSLATED = new Set(['Back', 'What to answer?', 'Clarify', 'Recap', 'Follow Up Question', 'Ask anything on screen or conversation, or', 'for selective screenshot']);
 

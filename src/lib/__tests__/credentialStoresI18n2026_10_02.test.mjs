@@ -18,14 +18,14 @@ import {
   formatSavedAt,
 } from '../credentialStoresConflict.mjs';
 import {
-  CREDENTIAL_STORES_ES,
+  CREDENTIAL_STORES_ES, CREDENTIAL_STORES_PT,
   CREDENTIAL_STORES_JA,
   CREDENTIAL_STORES_RU,
   CREDENTIAL_STORES_ZH,
 } from '../../i18n.credentialStores.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const TABLES = { ru: CREDENTIAL_STORES_RU, zh: CREDENTIAL_STORES_ZH, ja: CREDENTIAL_STORES_JA, es: CREDENTIAL_STORES_ES };
+const TABLES = { ru: CREDENTIAL_STORES_RU, zh: CREDENTIAL_STORES_ZH, ja: CREDENTIAL_STORES_JA, es: CREDENTIAL_STORES_ES, pt: CREDENTIAL_STORES_PT };
 const slots = (text) => (text.match(/\{\w+\}/g) || []).sort();
 
 // Every t('…') literal in the card itself.
@@ -58,7 +58,7 @@ test('a translation keeps exactly the slots of its sentence', () => {
 
 test('the app dictionaries carry the rows', () => {
   const src = fs.readFileSync(path.join(root, 'src/i18n.tsx'), 'utf8');
-  for (const lang of ['RU', 'ZH', 'JA', 'ES']) assert.match(src, new RegExp(`\\.\\.\\.CREDENTIAL_STORES_${lang},`), `${lang} is spread into its dictionary`);
+  for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.match(src, new RegExp(`\\.\\.\\.CREDENTIAL_STORES_${lang},`), `${lang} is spread into its dictionary`);
 });
 
 test('a translated refusal names the store in its own language, on both platforms, with nothing left unfilled', () => {

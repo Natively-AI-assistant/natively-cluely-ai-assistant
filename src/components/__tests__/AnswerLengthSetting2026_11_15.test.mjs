@@ -38,7 +38,7 @@ test('every Answer length string is translated, and the table has no leftover ro
   for (const s of used) assert.ok(rows.has(s), `no translation row for: ${s}`);
   for (const r of rows) assert.ok(used.includes(r), `leftover row: ${r}`);
   const i18n = read('i18n.tsx');
-  for (const lang of ['RU', 'ZH', 'JA', 'ES']) {
+  for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) {
     const column = table[`ANSWER_LENGTH_${lang}`];
     for (const s of used) assert.ok(column[s] && column[s] !== s, `${lang} missing: ${s}`);
     assert.match(i18n, new RegExp(`\\.\\.\\.ANSWER_LENGTH_${lang},`));

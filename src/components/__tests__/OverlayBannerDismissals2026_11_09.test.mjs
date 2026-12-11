@@ -68,7 +68,7 @@ test('O4: the falling-behind notice and its advice are translated, and the mappe
   assert.equal(sttLocalModelCause([raw, 'The local model could not be loaded because this computer ran out of memory.']), 'memory');
   const table = await import(pathToFileURL(path.join(SRC, 'i18n.sttStatus.ts')).href);
   for (const en of ['Transcription Falling Behind', 'This local model is too slow for this computer, so text arrives later and later. Choose a lighter local model in Settings → Audio.']) {
-    for (const lang of ['RU', 'ZH', 'JA', 'ES']) assert.ok(table[`STT_STATUS_${lang}`][en], `${lang}: ${en}`);
+    for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.ok(table[`STT_STATUS_${lang}`][en], `${lang}: ${en}`);
   }
   // The renderer takes `behind` as a notice, not a state change.
   assert.match(overlay, /if \(data\.behind\) \{\s*setSttBehind\(true\);\s*return;\s*\}/);

@@ -139,7 +139,7 @@ test('the mic banner has a row in every language, and no row is left over', asyn
   const own = [BANNER_MESSAGE, 'Mic is off', 'Turn on mic'];
   const mod = await import(pathToFileURL(path.join(SRC, TABLE)).href);
   assert.deepEqual([...mod.AMBIENT_CHAT_EN].sort(), own.sort());
-  for (const [lang, table] of Object.entries({ ru: mod.AMBIENT_CHAT_RU, zh: mod.AMBIENT_CHAT_ZH, ja: mod.AMBIENT_CHAT_JA, es: mod.AMBIENT_CHAT_ES })) {
+  for (const [lang, table] of Object.entries({ ru: mod.AMBIENT_CHAT_RU, zh: mod.AMBIENT_CHAT_ZH, ja: mod.AMBIENT_CHAT_JA, es: mod.AMBIENT_CHAT_ES, pt: mod.AMBIENT_CHAT_PT })) {
     for (const en of own) {
       assert.ok(typeof table[en] === 'string' && table[en].trim(), `${lang} has no row for "${en}"`);
       assert.notEqual(table[en], en, `${lang} left "${en}" in English`);
@@ -148,7 +148,7 @@ test('the mic banner has a row in every language, and no row is left over', asyn
     }
   }
   const i18n = read('i18n.tsx');
-  for (const lang of ['RU', 'ZH', 'JA', 'ES']) {
+  for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) {
     assert.ok(i18n.includes(`...AMBIENT_CHAT_${lang},`), `the ${lang} dictionary does not include the table`);
   }
 });

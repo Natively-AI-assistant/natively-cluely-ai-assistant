@@ -8,13 +8,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PURCHASE_REASON_EN, PURCHASE_REASON_ES, PURCHASE_REASON_JA, PURCHASE_REASON_RU, PURCHASE_REASON_ZH } from '../../i18n.purchaseReason.ts';
+import { PURCHASE_REASON_EN, PURCHASE_REASON_ES, PURCHASE_REASON_PT, PURCHASE_REASON_JA, PURCHASE_REASON_RU, PURCHASE_REASON_ZH } from '../../i18n.purchaseReason.ts';
 import { PURCHASE_REASON_ANSWERS } from '../cards/purchaseReason.mjs';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(dirname, '../..');
 const card = fs.readFileSync(path.join(SRC, 'components/onboarding/PurchaseReasonToaster.tsx'), 'utf8');
-const TABLES = { ru: PURCHASE_REASON_RU, zh: PURCHASE_REASON_ZH, ja: PURCHASE_REASON_JA, es: PURCHASE_REASON_ES };
+const TABLES = { ru: PURCHASE_REASON_RU, zh: PURCHASE_REASON_ZH, ja: PURCHASE_REASON_JA, es: PURCHASE_REASON_ES, pt: PURCHASE_REASON_PT };
 
 // 'Not now' and 'Close' are already in every dictionary; their wording stands.
 const ALREADY = ['Not now', 'Close'];
@@ -46,7 +46,7 @@ test('the strings already translated elsewhere really are, in every language', (
 
 test('the tables are part of the app dictionary', () => {
   const dict = fs.readFileSync(path.join(SRC, 'i18n.tsx'), 'utf8');
-  for (const lang of ['RU', 'ZH', 'JA', 'ES']) assert.ok(dict.includes(`...PURCHASE_REASON_${lang},`), lang);
+  for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.ok(dict.includes(`...PURCHASE_REASON_${lang},`), lang);
 });
 
 test('house rules: no dash and no emoji in the English copy', () => {
