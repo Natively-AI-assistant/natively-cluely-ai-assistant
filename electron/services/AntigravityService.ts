@@ -7,8 +7,10 @@
  */
 
 import { EventEmitter } from 'events';
+import * as fs from 'fs';
 import * as http from 'http';
 import * as crypto from 'crypto';
+import * as path from 'path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { shell } from 'electron';
 import type { CredentialsManager } from './CredentialsManager';
@@ -112,8 +114,13 @@ export interface AntigravityStreamInput {
   signal?: AbortSignal;
 }
 
-export function resolveAntigravityWireModel(model: string): string {
+export function resolveAntigravityWireModel(
+  model: string,
+  wireAliases?: ReadonlyMap<string, string>,
+): string {
   const normalized = model.toLowerCase().replace(/^models\//, '');
+  const dynamicAlias = wireAliases?.get(normalized);
+  if (dynamicAlias) return dynamicAlias;
   // The catalogue carries a `-tiered` twin for each of these families, and its
   // own tieredModelIds.flash names gemini-3.8-flash-tiered.
   if (normalized.startsWith('gemini-3.8-flash')) return 'gemini-3.8-flash-tiered';
@@ -123,6 +130,32 @@ export function resolveAntigravityWireModel(model: string): string {
     return 'gemini-pro-agent';
   }
   return normalized;
+}
+
+export function parseAntigravityWireModelMap(value: unknown): Map<string, string> {
+  const models = value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>).models
+    : undefined;
+  const aliases = new Map<string, string>();
+  if (!models || typeof models !== 'object' || Array.isArray(models)) return aliases;
+
+  const entries = Object.entries(models as Record<string, unknown>);
+  const knownIds = new Set(entries.map(([id]) => id.toLowerCase().replace(/^models\//, '')));
+  for (const [id, raw] of entries) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const normalized = id.toLowerCase().replace(/^models\//, '');
+    const item = raw as Record<string, unknown>;
+    const explicit = typeof item.model === 'string' ? item.model.trim().toLowerCase().replace(/^models\//, '') : '';
+    if (explicit) {
+      aliases.set(normalized, explicit);
+      continue;
+    }
+    const family = normalized.replace(/-(?:minimal|low|medium|high|xhigh)$/, '');
+    if (family !== normalized && knownIds.has(`${family}-tiered`)) {
+      aliases.set(normalized, `${family}-tiered`);
+    }
+  }
+  return aliases;
 }
 
 export function generateAntigravityPkce(): {
@@ -166,24 +199,109 @@ export function antigravitySetupHeaders(accessToken: string): Record<string, str
 }
 
 // Google gates the model catalogue on this version. As `antigravity/1.23.2` an
-// account was served nothing newer than Gemini 3.6 Flash; as the installed IDE's
-// 2.5.5 the same account, endpoint and project also got 3.7 and 3.8 Flash
-// (measured 2026-09-25, only the User-Agent differing). Still a hard-coded
-// constant, so it goes stale: when a model the Antigravity app shows is missing
-// here, raise it to the IDE's product.json `ideVersion`.
-export const ANTIGRAVITY_CLIENT_VERSION = '2.5.5';
+// account was served nothing newer than Gemini 3.6 Flash; as `2.5.5` it got
+// 3.7 and 3.8 Flash; newer models (such as Gemini 4 Hydrogen) require a current
+// Antigravity client version. Still a fallback constant if the Antigravity app
+// isn't installed locally, so keep it bumped to a current release and prefer
+// any newer local IDE `product.json` `ideVersion` when present.
+export const DEFAULT_ANTIGRAVITY_CLIENT_VERSION = '2.38.0';
+
+function parseSemverTuple(version: string): [number, number, number] | null {
+  const match = version.trim().match(/^(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareSemver(a: string, b: string): number {
+  const pa = parseSemverTuple(a);
+  const pb = parseSemverTuple(b);
+  if (!pa || !pb) return 0;
+  for (let i = 0; i < 3; i += 1) {
+    if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  }
+  return 0;
+}
+
+function installedAntigravityProductPaths(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] {
+  if (platform === 'darwin') {
+    const home = env.HOME || '';
+    return [
+      '/Applications/Antigravity IDE.app/Contents/Resources/app/product.json',
+      '/Applications/Antigravity.app/Contents/Resources/app/product.json',
+      ...(home ? [
+        path.join(home, 'Applications/Antigravity IDE.app/Contents/Resources/app/product.json'),
+        path.join(home, 'Applications/Antigravity.app/Contents/Resources/app/product.json'),
+      ] : []),
+    ];
+  }
+  if (platform === 'win32') {
+    const roots = [env.LOCALAPPDATA, env.ProgramFiles, env['ProgramFiles(x86)']].filter(
+      (dir): dir is string => Boolean(dir && dir.trim()),
+    );
+    return roots.flatMap((dir) => [
+      path.join(dir, 'Programs', 'Antigravity IDE', 'resources', 'app', 'product.json'),
+      path.join(dir, 'Programs', 'Antigravity', 'resources', 'app', 'product.json'),
+      path.join(dir, 'Antigravity IDE', 'resources', 'app', 'product.json'),
+      path.join(dir, 'Antigravity', 'resources', 'app', 'product.json'),
+    ]);
+  }
+  return [
+    '/usr/share/antigravity-ide/resources/app/product.json',
+    '/usr/share/antigravity/resources/app/product.json',
+    '/opt/Antigravity IDE/resources/app/product.json',
+    '/opt/Antigravity/resources/app/product.json',
+  ];
+}
+
+export function resolveAntigravityClientVersion(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const override = env.NATIVELY_ANTIGRAVITY_CLIENT_VERSION?.trim();
+  if (override && parseSemverTuple(override)) return override;
+
+  let best = DEFAULT_ANTIGRAVITY_CLIENT_VERSION;
+  for (const candidatePath of installedAntigravityProductPaths(platform, env)) {
+    try {
+      if (!fs.existsSync(candidatePath)) continue;
+      const parsed = JSON.parse(fs.readFileSync(candidatePath, 'utf8')) as Record<string, unknown>;
+      const ideVersion = typeof parsed?.ideVersion === 'string' ? parsed.ideVersion.trim() : '';
+      if (ideVersion && parseSemverTuple(ideVersion) && compareSemver(ideVersion, best) > 0) {
+        best = ideVersion;
+      }
+    } catch {
+      // Ignore unreadable or malformed external product.json files.
+    }
+  }
+  return best;
+}
+
+export const ANTIGRAVITY_CLIENT_VERSION = resolveAntigravityClientVersion();
 
 /**
  * The IDE's own format, `antigravity/<ideVersion> <os>/<arch>`, with its Go-style
  * names: Windows is `windows` (not `win32`), x64 is `amd64`, ia32 is `386`.
  */
-export function buildAntigravityUserAgent(platform: NodeJS.Platform, arch: string): string {
+export function buildAntigravityUserAgent(
+  platform: NodeJS.Platform,
+  arch: string,
+  clientVersion: string = ANTIGRAVITY_CLIENT_VERSION,
+): string {
   const os = platform === 'win32' ? 'windows' : platform;
   const cpu = arch === 'x64' ? 'amd64' : arch === 'ia32' ? '386' : arch;
-  return `antigravity/${ANTIGRAVITY_CLIENT_VERSION} ${os}/${cpu}`;
+  return `antigravity/${clientVersion} ${os}/${cpu}`;
 }
 
 const ANTIGRAVITY_USER_AGENT = buildAntigravityUserAgent(process.platform, process.arch);
+
+function supportsMinimalThinking(wireModel: string): boolean {
+  // Gemini 3.0-3.6 Flash accept MINIMAL; 3.7, 3.8, 3.1-pro/gemini-pro-agent,
+  // and Gemini 4+ (such as gemini-4-hydrogen) require at least LOW.
+  return wireModel === 'gemini-3-flash'
+    || wireModel.startsWith('gemini-3.0-')
+    || wireModel.startsWith('gemini-3.5-')
+    || wireModel.startsWith('gemini-3.6-');
+}
 
 export function buildAntigravityRequestPayload(input: {
   projectId: string;
@@ -192,6 +310,7 @@ export function buildAntigravityRequestPayload(input: {
   systemPrompt?: string;
   images?: readonly AntigravityImage[];
   maxOutputTokens?: number;
+  wireAliases?: ReadonlyMap<string, string>;
 }): Record<string, unknown> {
   const projectId = input.projectId.trim();
   if (!projectId) throw new AntigravityError('request', 'Google account setup has no project yet. Sign in again.');
@@ -210,7 +329,7 @@ export function buildAntigravityRequestPayload(input: {
   }
   contents.push({ role: 'user', parts });
 
-  const wireModel = resolveAntigravityWireModel(input.model);
+  const wireModel = resolveAntigravityWireModel(input.model, input.wireAliases);
   const generationConfig: Record<string, unknown> = {
     candidateCount: 1,
     maxOutputTokens: Math.max(1, Math.floor(input.maxOutputTokens || 192)),
@@ -219,10 +338,10 @@ export function buildAntigravityRequestPayload(input: {
   if (wireModel.startsWith('gemini')) {
     // 3.8 rejects MINIMAL outright (HTTP 400 "Thinking level MINIMAL is not
     // supported for this model", measured 2026-09-25); LOW answers. 3.7 was
-    // already sent LOW.
+    // already sent LOW, and Gemini 4+ models start at LOW too.
     generationConfig.thinkingConfig = wireModel.startsWith('gemini-2.5')
       ? { thinkingBudget: 0 }
-      : { thinkingLevel: wireModel.includes('3.7') || wireModel.includes('3.8') ? 'low' : 'minimal' };
+      : { thinkingLevel: supportsMinimalThinking(wireModel) ? 'minimal' : 'low' };
   }
 
   return {
@@ -251,7 +370,7 @@ export function parseAntigravityModels(value: unknown): AntigravityModel[] {
       : undefined;
     if (!label || item.isInternal === true || !id || id.startsWith('gemini-3.5-flash')) continue;
     if (id.toLowerCase().includes('image') || label.toLowerCase().includes('flash lite')) continue;
-    if (typeof quota !== 'number' || !Number.isFinite(quota) || quota <= 0) continue;
+    if (quota != null && (typeof quota !== 'number' || !Number.isFinite(quota) || quota <= 0)) continue;
     result.push({ id, label });
   }
   return result.sort((a, b) => {
@@ -512,6 +631,7 @@ async function discoverProject(accessToken: string, signal: AbortSignal): Promis
 export class AntigravityService extends EventEmitter {
   private cachedTokens: AntigravityOAuthTokens | null = null;
   private cachedModels: AntigravityModel[] | null = null;
+  private cachedWireModels: Map<string, string> | null = null;
   private refreshInFlight: Promise<AntigravityOAuthTokens | null> | null = null;
   private refreshController: AbortController | null = null;
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -638,6 +758,7 @@ export class AntigravityService extends EventEmitter {
       if (!this.saveToStorage(tokens)) throw new AntigravityError('storage', 'Google sign-in could not be saved. Check credential storage and try again.');
       this.cachedTokens = tokens;
       this.cachedModels = null;
+      this.cachedWireModels = null;
       this.lastError = undefined;
       this.scheduleRefresh();
       this.emit('status-changed', this.getStatus());
@@ -678,6 +799,7 @@ export class AntigravityService extends EventEmitter {
     this.requestControllers.clear();
     this.cachedTokens = null;
     this.cachedModels = null;
+    this.cachedWireModels = null;
     this.lastError = undefined;
     this.emit('models-changed', []);
     this.emit('status-changed', this.getStatus());
@@ -815,6 +937,7 @@ export class AntigravityService extends EventEmitter {
       const catalog = await responseJson(response, 'models');
       if (generation !== this.generation || this.signedOut) throw new AntigravityError('cancelled', 'Google request cancelled.');
       const models = parseAntigravityModels(catalog);
+      this.cachedWireModels = parseAntigravityWireModelMap(catalog);
       this.cachedModels = models;
       this.emit('models-changed', models.map(model => ({ ...model })));
       return models.map(model => ({ ...model }));
@@ -830,7 +953,11 @@ export class AntigravityService extends EventEmitter {
     this.assertGeneration(generation);
     if (!token) throw new AntigravityError('auth_required', this.lastError || 'Sign in with Google Antigravity first.');
     const projectId = this.cachedTokens?.projectId || this.loadFromStorage()?.projectId || '';
-    const payload = buildAntigravityRequestPayload({ ...input, projectId });
+    const payload = buildAntigravityRequestPayload({
+      ...input,
+      projectId,
+      wireAliases: this.cachedWireModels ?? undefined,
+    });
     const request = this.registerRequest(input.signal);
     let streamTimedOut = false;
     const streamDeadline = setTimeout(() => { streamTimedOut = true; request.abort(); }, 60_000);
@@ -934,6 +1061,7 @@ export class AntigravityService extends EventEmitter {
     this.signedOut = true;
     this.cachedTokens = null;
     this.cachedModels = null;
+    this.cachedWireModels = null;
     this.stopRefreshTimer();
     for (const controller of this.requestControllers) controller.abort();
     this.lastError = message;
