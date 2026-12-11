@@ -35,7 +35,7 @@ require.cache[electronPath] = {
   id: electronPath, filename: electronPath, loaded: true,
   exports: { app: { isReady: () => true, getPath: () => os.tmpdir(), getVersion: () => '0.0.0-test' }, safeStorage: { isEncryptionAvailable: () => false } },
 };
-const { claudeThinkingParam } = require(dist('llm/modelCapabilities.js'));
+const { claudeThinkingParam, claudeLowLatencyEffort } = require(dist('llm/modelCapabilities.js'));
 const { LLMHelper } = require(dist('LLMHelper.js'));
 const Anthropic = require('@anthropic-ai/sdk').default ?? require('@anthropic-ai/sdk');
 
@@ -50,6 +50,15 @@ describe('claudeThinkingParam', () => {
   for (const id of BETWEEN_TOOLS) test(`${id}: between_tools, its lowest setting`, () => assert.deepEqual(claudeThinkingParam(id), { thinking: { type: 'between_tools' } }));
   for (const id of NONE) test(`${id || '(empty)'}: no thinking field (the only request it accepts, or unknown)`, () => assert.deepEqual(claudeThinkingParam(id), {}));
   test('case does not matter', () => assert.deepEqual(claudeThinkingParam('Claude-Sonnet-5'), { thinking: { type: 'disabled' } }));
+});
+
+// Thinking that can't be turned off is kept short with effort instead.
+const LOW_EFFORT = ['claude-opus-5-5', 'claude-opus-5-5-20260915', 'claude-haiku-5-5', 'claude-fable-5', 'claude-fable-5-1', 'claude-fable-5-2', 'claude-mythos-5', 'claude-mythos-5-1'];
+const DEFAULT_EFFORT = [...OFF, ...BETWEEN_TOOLS, 'claude-mythos-preview', 'claude-haiku-5', 'claude-opus-6', 'claude-something-new', ''];
+
+describe('claudeLowLatencyEffort', () => {
+  for (const id of LOW_EFFORT) test(`${id}: effort low`, () => assert.deepEqual(claudeLowLatencyEffort(id), { output_config: { effort: 'low' } }));
+  for (const id of DEFAULT_EFFORT) test(`${id || '(empty)'}: no effort field`, () => assert.deepEqual(claudeLowLatencyEffort(id), {}));
 });
 
 describe('every native Claude request, on the wire', () => {
@@ -103,10 +112,13 @@ describe('every native Claude request, on the wire', () => {
         const b = await sent(adapter, model);
         assert.equal(b.model, model);
         assert.equal('thinking' in b, false, `${model} was sent ${JSON.stringify(b.thinking)}`);
+        assert.deepEqual(b.output_config, { effort: 'low' }, `${model}: thinking stays on, so effort keeps it short`);
       }
     });
     test(`${adapter}: Sonnet 5.5 gets between_tools (it 400s on disabled)`, async () => {
-      assert.deepEqual((await sent(adapter, 'claude-sonnet-5-5')).thinking, { type: 'between_tools' });
+      const b = await sent(adapter, 'claude-sonnet-5-5');
+      assert.deepEqual(b.thinking, { type: 'between_tools' });
+      assert.equal('output_config' in b, false, 'between_tools is accepted at the default effort; leave it');
     });
   }
 });

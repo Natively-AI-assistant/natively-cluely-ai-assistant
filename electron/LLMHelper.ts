@@ -30,7 +30,7 @@ import { VisionProbe, VISION_PROBE_QUESTION, VISION_PROBE_SYSTEM } from "./llm/v
 import { parseOpenRouterVision } from "./llm/providerVisionData"
 import { trimUserContentToFit, userContentRoomChars } from "./llm/localContextTrim"
 import { orderNotesRungs, qualifiesForNotes, resolveModelLimits, type ModelLimits } from "./llm/notesModelLimits"
-import { getModelCapabilities, ollamaRequestContext, selectPromptTier, estimateTokens, truncateTranscriptToFit, getOpenAiMaxOutput, getOpenAiReasoningEffort, claudeAcceptsSamplingParams, claudeThinkingParam, type OpenAiReasoningEffort, type PromptTier, type ModelCapabilities } from "./llm/modelCapabilities"
+import { getModelCapabilities, ollamaRequestContext, selectPromptTier, estimateTokens, truncateTranscriptToFit, getOpenAiMaxOutput, getOpenAiReasoningEffort, claudeAcceptsSamplingParams, claudeThinkingParam, claudeLowLatencyEffort, type OpenAiReasoningEffort, type PromptTier, type ModelCapabilities } from "./llm/modelCapabilities"
 import { GeminiPromptCache } from "./llm/GeminiPromptCache"
 import {
   OPENCODE_ANTHROPIC_BASE,
@@ -3218,7 +3218,7 @@ export class LLMHelper {
     // The Claude 5 families (Opus 5 / 5.5, Sonnet 5 / 5.5, Fable 5 / 5.1,
     // Mythos 5 / 5.1) all allow 128K (Claude API model reference). They had no
     // entry, so every one fell to the 8192 default below — 16x under.
-    else if (/^claude-(?:opus|sonnet|fable|mythos)-5/.test(id)) cap = 128000;
+    else if (/^claude-(?:opus|sonnet|fable|mythos)-5|^claude-haiku-5-5/.test(id)) cap = 128000;
     else if (id.startsWith("claude-opus-4-")) cap = 128000;
     else if (id.startsWith("claude-sonnet-4-") || id.startsWith("claude-haiku-4-5") || id.startsWith("claude-mythos")) cap = 64000;
     else cap = 8192;
@@ -6917,10 +6917,18 @@ let isMultimodal = !!(imagePaths?.length);
       if (family === 'claude' && this.claudeClient) {
         this.assertOutboundScopes('claude', message);
         await this.rateLimiters.claude?.acquire();
+        // The user's Fast Response pick can be any Claude model. Sent with no
+        // `thinking`, Sonnet 5 / Opus 5 and every 5.5 / Fable model think by
+        // default, and thinking counts toward max_tokens, so 256 could be spent
+        // before any text. Thinking off where the model allows it, low effort
+        // where it doesn't, and room for that thinking.
+        const thinking = claudeThinkingParam(modelId) as { thinking?: { type: 'disabled' } };
         const res: any = await this.claudeClient.messages.create({
-          model: modelId, max_tokens: 256,
+          model: modelId, max_tokens: thinking.thinking ? 256 : 4096,
           // Not on models that reject sampling params — see claudeAcceptsSamplingParams.
           ...(claudeAcceptsSamplingParams(modelId) ? { temperature: 0 } : {}),
+          ...thinking,
+          ...claudeLowLatencyEffort(modelId),
           messages: [{ role: 'user', content: message }],
         }, { signal: timer, maxRetries: 0 });
         return finish((res?.content ?? []).map((c: any) => (c?.type === 'text' ? c.text : '')).join(''));
@@ -9461,6 +9469,8 @@ let isMultimodal = !!(imagePaths?.length);
       // Opus 5.5, Sonnet 5.5 and Fable 400 on `disabled` (claudeThinkingParam).
       // The cast: the installed SDK's types predate `between_tools`.
       ...(claudeThinkingParam(model) as { thinking?: { type: 'disabled' } }),
+      // Where thinking can't be turned off, low effort keeps it short (claudeLowLatencyEffort).
+      ...claudeLowLatencyEffort(model),
       // CACHE BOUNDARY: system blocks are static; dynamic content lives in `messages` only.
       ...(systemPrompt ? { system: this.buildClaudeSystemBlocks(systemPrompt, model) } : {}),
       messages: [{ role: "user" as const, content }],
@@ -14334,6 +14344,8 @@ let isMultimodal = !!(imagePaths?.length);
       // Opus 5.5, Sonnet 5.5 and Fable 400 on `disabled` (claudeThinkingParam).
       // The cast: the installed SDK's types predate `between_tools`.
       ...(claudeThinkingParam(model) as { thinking?: { type: 'disabled' } }),
+      // Where thinking can't be turned off, low effort keeps it short (claudeLowLatencyEffort).
+      ...claudeLowLatencyEffort(model),
       // CACHE BOUNDARY: system blocks are static; dynamic content lives in `messages` only.
       ...(systemPrompt ? { system: this.buildClaudeSystemBlocks(systemPrompt, model) } : {}),
       messages: [{ role: "user" as const, content: userMessage }],
@@ -14667,6 +14679,8 @@ let isMultimodal = !!(imagePaths?.length);
       // Opus 5.5, Sonnet 5.5 and Fable 400 on `disabled` (claudeThinkingParam).
       // The cast: the installed SDK's types predate `between_tools`.
       ...(claudeThinkingParam(model) as { thinking?: { type: 'disabled' } }),
+      // Where thinking can't be turned off, low effort keeps it short (claudeLowLatencyEffort).
+      ...claudeLowLatencyEffort(model),
       // CACHE BOUNDARY: system blocks are static; image bytes + user text stay in `messages`.
       ...(systemPrompt ? { system: this.buildClaudeSystemBlocks(systemPrompt, model) } : {}),
       messages: [{

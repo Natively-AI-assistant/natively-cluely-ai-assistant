@@ -10,7 +10,7 @@ Every implementation, bug fix, refactor, dependency update, configuration change
 
 ## MCP Tools: code-review-graph
 
-**IMPORTANT: This project has a knowledge graph. ALWAYS use the `code-review-graph` MCP tools BEFORE using Grep, Glob, Read, or broad filesystem exploration.**
+This project has a knowledge graph. Use the `code-review-graph` MCP tools for exploring code, tracing callers and impact, and reviewing changes, in place of Grep, Glob, or broad filesystem exploration. When you already know which file or region you need, read it directly.
 
 The graph is faster, cheaper, and provides structural context such as callers, dependents, affected flows, and test coverage that direct file scanning cannot provide.
 
@@ -23,7 +23,7 @@ The graph is faster, cheaper, and provides structural context such as callers, d
 * **Architecture questions:** Use `get_architecture_overview` and `list_communities`.
 * **Cross-platform investigation:** Use graph tools to locate macOS implementations, Windows implementations, shared abstractions, native helpers, and affected tests.
 
-Fall back to Grep, Glob, and Read only when the graph does not contain the required information or when exact implementation details must be inspected after graph-based discovery.
+Use Grep and Glob when the graph does not contain the required information, and Read for the exact source regions you need, whether the graph pointed you to them or you already knew where they are.
 
 ### Key tools
 
@@ -39,18 +39,9 @@ Fall back to Grep, Glob, and Read only when the graph does not contain the requi
 | `list_communities`          | Finding related architectural areas                        |
 | `refactor_tool`             | Planning renames and detecting dead code                   |
 
-### Required graph workflow
+### Before and after modifying code
 
-Before modifying code:
-
-1. Use `semantic_search_nodes` or `query_graph` to locate the implementation.
-2. Use `get_impact_radius` to identify affected modules and platform-specific dependents.
-3. Use `get_affected_flows` to identify affected user and system flows.
-4. Search for both macOS and Windows implementations of the same behavior.
-5. Use `query_graph` with `tests_for` to inspect existing coverage.
-6. Read only the relevant files and source regions discovered through the graph.
-7. After editing, use `detect_changes` to review the resulting change set.
-8. Re-run impact and affected-flow analysis if the implementation changed materially.
+Before you edit, know where the behavior lives, what depends on it (affected modules and flows), its macOS and Windows implementations, and the tests that cover it; the tools above answer these faster than reading files. After editing, review the change set with `detect_changes`, and check impact again if the implementation changed materially.
 
 The graph auto-updates when files change through repository hooks.
 

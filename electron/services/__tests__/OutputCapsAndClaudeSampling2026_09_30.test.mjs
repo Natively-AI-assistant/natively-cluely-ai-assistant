@@ -73,7 +73,7 @@ describe('output caps', () => {
   });
 
   test('Claude 5 families were at 8192 for want of a table entry; now the ceiling', () => {
-    for (const id of ['claude-opus-5', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-1']) {
+    for (const id of ['claude-opus-5', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-1', 'claude-haiku-5-5']) {
       assert.equal(h.getClaudeMaxOutput(id), 65536, id);
     }
     assert.equal(h.getClaudeMaxOutput('claude-opus-4-8'), 65536, 'real 128K, held to the ceiling');

@@ -51,7 +51,7 @@ const KNOWN_LIMITS: ReadonlyArray<[RegExp, ModelLimits]> = [
   // (LLMHelper.getClaudeMaxOutput); every Claude model since 3.x has at least
   // a 200k window (platform.claude.com models overview).
   [/^claude-opus-4-[01](?:\D|$)/i, { input: 200_000, output: 32_000 }],
-  [/^claude-(?:opus|sonnet|fable|mythos)-5/i, { input: 200_000, output: 128_000 }],
+  [/^claude-(?:opus|sonnet|fable|mythos)-5|^claude-haiku-5-5/i, { input: 200_000, output: 128_000 }],
   [/^claude-opus-4-/i, { input: 200_000, output: 128_000 }],
   [/^claude-(?:sonnet-4-|haiku-4-5|mythos)/i, { input: 200_000, output: 64_000 }],
   // OpenAI gpt-5.x / gpt-6.x: 128k output (modelCapabilities.getOpenAiMaxOutput);

@@ -440,6 +440,23 @@ export function claudeThinkingParam(modelId: string): { thinking?: { type: 'disa
   return {};
 }
 
+/**
+ * The low-latency `effort` for a NATIVE Claude model whose thinking can't be
+ * turned off up front, as a spread. On these models claudeThinkingParam sends
+ * nothing, so they think at their default effort (`medium` on Opus 5.5 and
+ * Haiku 5.5, `high` on Fable / Mythos 5.x): the TTFT intent above is not met
+ * without this. Effort is the documented control there; Haiku 5.5's migration
+ * notes say to lower effort rather than send `disabled`.
+ *
+ * An allow-list for the same reason as the two functions above. Measure
+ * quality at `low` before relying on it; `medium` is the step back.
+ */
+export function claudeLowLatencyEffort(modelId: string): { output_config?: { effort: 'low' } } {
+  const id = (modelId || '').toLowerCase();
+  if (/^claude-(?:opus-5-5|haiku-5-5|fable-5|mythos-5)(?:-|$)/.test(id)) return { output_config: { effort: 'low' } };
+  return {};
+}
+
 export type OpenAiReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 
 // Lowest-latency *valid* reasoning_effort for an OpenAI reasoning model, or null
