@@ -263,6 +263,22 @@ interface SpeculativeAnswer {
     stopReason?: string;
     /** The run's source badge, computed from the evidence its prompt carried (F-ACC-04). */
     sourceLabel?: string;
+    /**
+     * The claim check this draft did not run yet (quota-burn 2026-12-11). A
+     * draft nobody adopted skipped the verifier's paid call; it runs when the
+     * draft is adopted, before anything shows. What the check needs is kept
+     * here: the run's own abort signal is only the key its answer call was
+     * remembered under (LLMHelper.replayAnswerCall), never the check's signal.
+     */
+    deferredClaimCheck?: DeferredClaimCheck;
+}
+
+interface DeferredClaimCheck {
+    modeId: string | null;
+    question: string;
+    material: string;
+    turnKey: object;
+    trace: PiLatencyTrace;
 }
 
 export class IntelligenceEngine extends EventEmitter {
@@ -1655,7 +1671,7 @@ export class IntelligenceEngine extends EventEmitter {
                     }
                     if (finished) {
                         console.log(`[IntelligenceEngine] Speculative stream accepted (Jaccard=${similarity.toFixed(2)}) — already finished; revealing`);
-                        this.revealSpeculativeAnswer(finished, trigger.automatic === true);
+                        await this.revealAfterDeferredClaimCheck(finished, trigger.automatic === true);
                         return;
                     }
                     // Accepted, but the stream neither runs nor finished (aborted
@@ -1874,9 +1890,11 @@ export class IntelligenceEngine extends EventEmitter {
         writeDecision: SessionWriteDecision | undefined,
         streamed?: SpeculativeStreamed,
         plan?: { answerType?: AnswerType; answerStyle?: string; stopReason?: string; sourceLabel?: string },
+        deferredClaimCheck?: DeferredClaimCheck,
     ): string {
         const finished: SpeculativeAnswer = {
             generationId, question: question || 'inferred', confidence, text, writeDecision,
+            ...(deferredClaimCheck ? { deferredClaimCheck } : {}),
             ...(plan?.answerType ? { answerType: plan.answerType } : {}),
             ...(plan?.answerStyle ? { answerStyle: plan.answerStyle } : {}),
             ...(plan?.stopReason ? { stopReason: plan.stopReason } : {}),
@@ -1894,8 +1912,45 @@ export class IntelligenceEngine extends EventEmitter {
             this.speculativeTextExpiry = Date.now() + this.triggerCooldown + 500;
         }
         this.setMode('idle');
-        if (adoptedInFlight) this.revealSpeculativeAnswer(finished, this.automaticGenerationId === generationId, streamed);
+        if (adoptedInFlight) void this.revealAfterDeferredClaimCheck(finished, this.automaticGenerationId === generationId, streamed);
         return text;
+    }
+
+    /**
+     * Reveal an adopted draft, running first the claim check it deferred (see
+     * SpeculativeAnswer.deferredClaimCheck). Without one this is the plain
+     * reveal, unchanged. With one, nothing shows until the check is done, and
+     * the draft is dropped if a newer run, a reset or a barge-in came in while
+     * it ran: handleSuggestionTrigger has no queue, so the check can overlap them.
+     */
+    private async revealAfterDeferredClaimCheck(finished: SpeculativeAnswer, automatic: boolean, streamed?: SpeculativeStreamed): Promise<void> {
+        const check = finished.deferredClaimCheck;
+        if (!check) { this.revealSpeculativeAnswer(finished, automatic, streamed); return; }
+        const generationAtStart = this.currentGenerationId;
+        const superseded = () => this.currentGenerationId !== generationAtStart
+            || (this.automaticTriggerPending && this.automaticTriggerCancelled);
+        let text = finished.text;
+        try {
+            text = await this.verifyAnswerClaims({
+                answer: finished.text,
+                modeId: check.modeId,
+                question: check.question,
+                material: check.material,
+                turnKey: check.turnKey,
+                signal: new AbortController().signal,
+                isSuperseded: superseded,
+                trace: check.trace,
+            });
+        } catch (err: any) {
+            console.warn('[IntelligenceEngine] deferred claim check skipped:', err?.message);
+        }
+        if (superseded()) {
+            console.log('[IntelligenceEngine] adopted draft dropped: a newer run started during its claim check');
+            if (streamed?.emitted) this.emit('suggested_answer_discard', 'superseded', finished.generationId);
+            return;
+        }
+        const { deferredClaimCheck: _done, ...checked } = finished;
+        this.revealSpeculativeAnswer({ ...checked, text }, automatic, streamed);
     }
 
     /**
@@ -7159,7 +7214,27 @@ export class IntelligenceEngine extends EventEmitter {
             // E2E asserts. The rails already refuse a fenced answer; a table
             // has no fence, and an edit could not be checked against the
             // contract. On the dev set the resolver claims 3 of 360 questions.
+            // A draft written ahead (speculative) that no dispatch has adopted yet
+            // does not pay for the check now: most are never shown (quota-burn
+            // 2026-12-11: in one Windows meeting 6 of 7 checks were on drafts
+            // nobody saw). It runs at adoption instead, before the reveal
+            // (revealAfterDeferredClaimCheck). A draft already adopted mid-stream
+            // is being painted, so it is checked here exactly as before.
+            let deferredClaimCheck: DeferredClaimCheck | undefined;
             if (fullAnswer && !isCodingAnswerType(answerPlan.answerType)
+                && !IntelligenceEngine.isNonAnswerSentinel(fullAnswer)
+                && !wtaDiagramTurn?.signals
+                && requestSnapshot.v3Prompt && process.env.NATIVELY_CLAIM_VERIFIER !== '0'
+                && isSpeculative && this.speculativeAdoptedGenerationId !== generationId) {
+                deferredClaimCheck = {
+                    modeId: requestSnapshot.modeId ?? null,
+                    question: question || extractedQuestion.latestQuestion || lastInterviewerTurn || '',
+                    material: requestSnapshot.v3Prompt.user ?? '',
+                    turnKey: whatToAnswerCancellationToken.signal,
+                    trace,
+                };
+                console.log('[ClaimVerifier] draft written ahead: check deferred until it is adopted');
+            } else if (fullAnswer && !isCodingAnswerType(answerPlan.answerType)
                 && !IntelligenceEngine.isNonAnswerSentinel(fullAnswer)
                 && !wtaDiagramTurn?.signals
                 && requestSnapshot.v3Prompt && process.env.NATIVELY_CLAIM_VERIFIER !== '0') {
@@ -7719,7 +7794,7 @@ export class IntelligenceEngine extends EventEmitter {
                     stopReason: wtaTruncation.truncated && !streamedAnswerReplaced ? wtaTruncation.reason : undefined,
                     // The badge rides with the held answer so its reveal is labelled too (F-ACC-04).
                     sourceLabel: this.answerSourceLabel(requestSnapshot, _c3TurnPlan),
-                });
+                }, deferredClaimCheck);
             }
 
             // Keep the RAW answer (with the hidden <verification_spec>) for

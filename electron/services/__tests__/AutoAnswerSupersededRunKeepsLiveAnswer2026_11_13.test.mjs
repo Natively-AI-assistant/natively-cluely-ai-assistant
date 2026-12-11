@@ -21,6 +21,14 @@
  *
  * Same poke-the-instance pattern as AutoAnswerLiveTechInterview2026_09_26:
  * the real engine, scripted What-to-Answer streams, a held verifier.
+ *
+ * 2026-12-12 (quota burn): a draft nobody has adopted no longer runs the claim
+ * verifier at the end of its stream (DeferredClaimCheck2026_12_12), so gen A
+ * can no longer be held there. It is held in the other post-stream await a
+ * draft still reaches: its first take is a "could you repeat that?" misfire,
+ * and the regeneration (stubbed, held) returns the STALE draft. Same window
+ * (stream done, run not completed), same guards: removing the
+ * yieldToSupersedingRun returns turns these tests red (mutation-probed).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -73,14 +81,18 @@ async function makeEngine({ holdLiveVerifier = false } = {}) {
     const staleVerifier = deferred();
     const liveVerifier = deferred();
     let runs = 0;
+    let staleStreamed = false;
     engine.whatToAnswerLLM = {
         async *generateStream() {
             const n = ++runs;
-            if (n === 1) { yield STALE; return; }
+            // Gen A: a misfire whose regeneration (below) is held.
+            if (n === 1) { yield 'Could you repeat the question?'; return; }
             if (n === 2) { yield LIVE_HEAD; await liveTail.promise; yield LIVE_TAIL; return; }
             yield `Later run ${n} answer text that is long enough to be shown.`;
         },
     };
+    // Gen A's regeneration: stream done, run held here until released.
+    engine.regenerateUsableAnswer = async () => { staleStreamed = true; await staleVerifier.promise; return STALE; };
     let verifierCalls = 0;
     engine.verifyAnswerClaims = async (opts) => {
         verifierCalls++;
@@ -101,6 +113,7 @@ async function makeEngine({ holdLiveVerifier = false } = {}) {
     return {
         engine, session, tokens, finals, discards,
         runs: () => runs,
+        staleStreamed: () => staleStreamed,
         verifierCalls: () => verifierCalls,
         releaseLiveTail: () => liveTail.resolve(),
         releaseStaleVerifier: () => staleVerifier.resolve(),
@@ -114,10 +127,10 @@ const autoTrigger = (text, id = '1-q1') => ({
     candidateGeneration: 1, reuseSpeculative: true,
 });
 
-/** Steps 1-2: interim speculation in its verifier, replaced by the prefetch. */
+/** Steps 1-2: interim speculation done streaming but not completed, replaced by the prefetch. */
 async function staleRunWaitingBehindPrefetch(h) {
     void h.engine.runWhatShouldISay(TRUNCATED, 0.8, undefined, { speculative: true });
-    await until(() => h.verifierCalls() === 1);              // gen A: stream done, verifier held
+    await until(() => h.staleStreamed());                    // gen A: stream done, run held
     h.engine.prefetchAutoAnswer('1-q1', FULL);
     await until(() => h.runs() === 2);                       // gen B streaming (muted)
     assert.equal(h.engine.getActiveMode(), 'what_to_say');
@@ -173,8 +186,7 @@ test('prefetch gate: a new candidate cannot abort an adopted answer that is on s
     h.releaseStaleVerifier();
     // Skip the interim run: make run 1 the prefetch by consuming the STALE script first.
     void h.engine.runWhatShouldISay(TRUNCATED, 0.8, undefined, { speculative: true });
-    await until(() => h.verifierCalls() === 1);
-    await until(() => h.engine.getActiveMode() === 'idle');
+    await until(() => h.runs() === 1 && h.engine.getActiveMode() === 'idle');
     h.engine.lastTriggerTime = 0;
     h.engine.prefetchAutoAnswer('1-q1', FULL);
     await until(() => h.runs() === 2);
@@ -206,8 +218,8 @@ test('a visible answer replaced during its verifier sends no late discard (the r
     const h = await makeEngine({ holdLiveVerifier: true });
     h.releaseStaleVerifier();
     void h.engine.runWhatShouldISay(TRUNCATED, 0.8, undefined, { speculative: true });   // run 1, finishes
-    await until(() => h.verifierCalls() === 1);
-    await until(() => h.engine.getActiveMode() === 'idle');
+    await until(() => h.runs() === 1 && h.engine.getActiveMode() === 'idle');
+    assert.equal(h.verifierCalls(), 0, 'run 1 was never adopted: its check is deferred, not run');
     h.engine.lastTriggerTime = 0;
     h.engine.prefetchAutoAnswer('1-q1', FULL);                                            // run 2
     await until(() => h.runs() === 2);
@@ -215,7 +227,7 @@ test('a visible answer replaced during its verifier sends no late discard (the r
     await until(() => h.tokens.length > 0);
     const firstGen = h.tokens[0].gen;
     h.releaseLiveTail();                                                                  // stream ends, verifier held
-    await until(() => h.verifierCalls() === 2);
+    await until(() => h.verifierCalls() === 1);                                           // run 2's own check (adopted mid-stream)
     assert.equal(h.engine.getActiveMode(), 'what_to_say');
 
     // A new judged question replaces it (run 3 paints).
@@ -235,7 +247,7 @@ test('F-CTX-07: stopping the meeting cancels the answer still streaming; it neve
     const h = await makeEngine();
     h.releaseStaleVerifier();
     void h.engine.runWhatShouldISay(TRUNCATED, 0.8, undefined, { speculative: true });   // run 1, finishes
-    await until(() => h.engine.getActiveMode() === 'idle' && h.verifierCalls() === 1);
+    await until(() => h.engine.getActiveMode() === 'idle' && h.runs() === 1);
     h.engine.lastTriggerTime = 0;
     h.engine.prefetchAutoAnswer('1-q1', FULL);                                            // run 2
     await until(() => h.runs() === 2);
