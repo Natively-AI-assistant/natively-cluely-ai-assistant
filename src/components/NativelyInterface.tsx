@@ -5330,6 +5330,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   //      reach this handler. By the time this handler runs, lastScrollTopRef
   //      already reflects the corrected position, so the native clamp's own
   //      delta reads as ~0, not negative.
+  //   3. Not every shrink comes from a commit we observe: a diagram swapping
+  //      its source for the drawing, or an earlier answer re-rendering while
+  //      a newer one streams below it, shrinks the content on its own. That
+  //      clamp lands scrollTop exactly on the new bottom, which a real
+  //      scroll-up never does, so decideScrollInterrupt ignores an upward
+  //      move that ends on the bottom (live repro 2026-12-13).
   // The arm/re-arm decision itself is a pure function (decideScrollInterrupt,
   // src/lib/scrollInterruptDecision.mjs, table-tested) — this handler stays
   // responsible only for gathering its inputs from the DOM/refs and applying

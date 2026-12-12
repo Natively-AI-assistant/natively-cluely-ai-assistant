@@ -5,4 +5,5 @@ export function decideScrollInterrupt(input: {
   transitionInFlight: boolean;
   viewportResized?: boolean;
   rearmDistanceThresholdPx?: number;
+  clampTolerancePx?: number;
 }): 'arm' | 're-arm' | 'none';

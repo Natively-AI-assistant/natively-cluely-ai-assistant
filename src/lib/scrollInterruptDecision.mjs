@@ -25,7 +25,15 @@ export function decideScrollInterrupt({
   transitionInFlight,
   viewportResized = false,
   rearmDistanceThresholdPx = 28,
+  clampTolerancePx = 2,
 }) {
+  // An upward move that lands ON the bottom is the browser clamping scrollTop
+  // after the content got shorter (a diagram's source swapped for its drawing,
+  // an earlier answer re-rendering while a newer one streams below it). A real
+  // scroll-up always leaves the view above the bottom. Treating the clamp as
+  // the user stopped the overlay following the newest question (2026-12-13).
+  if (delta < 0 && distanceFromBottom <= clampTolerancePx) return 'none';
+
   // Fresh upward scroll: arm suppression. Gated on !alreadySuppressed so a
   // self-inflicted native scrollTop clamp (browser correcting for a growing
   // clientHeight mid-transition) can't re-snapshot the headroom baseline on

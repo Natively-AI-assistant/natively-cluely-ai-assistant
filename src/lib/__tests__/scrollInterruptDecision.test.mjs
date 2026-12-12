@@ -7,7 +7,7 @@ describe('decideScrollInterrupt', () => {
     assert.equal(
       decideScrollInterrupt({
         delta: -10,
-        distanceFromBottom: 0,
+        distanceFromBottom: 10,
         alreadySuppressed: false,
         transitionInFlight: false,
       }),
@@ -32,11 +32,13 @@ describe('decideScrollInterrupt', () => {
   // hadn't yet traveled past the re-arm tolerance (< 28px) was swallowed
   // instead of arming. Verifies arm wins even at 0 distance-from-bottom,
   // which is exactly the state auto-follow leaves the view in.
-  test('arms even at 0 distance-from-bottom (auto-following state)', () => {
+  // (A scroll-up of 3px from the bottom leaves the view 3px above it; an
+  // upward move that ends exactly on the bottom is the browser's clamp, below.)
+  test('arms on a small upward scroll from the bottom (auto-following state)', () => {
     assert.equal(
       decideScrollInterrupt({
         delta: -3,
-        distanceFromBottom: 0,
+        distanceFromBottom: 3,
         alreadySuppressed: false,
         transitionInFlight: false,
       }),
@@ -136,6 +138,31 @@ describe('decideScrollInterrupt', () => {
         viewportResized: true,
       }),
       'none',
+    );
+  });
+
+  // Live 2026-12-13: two answers streaming at once, a block in the earlier one
+  // got 12px shorter, the browser clamped scrollTop down 11px to the new
+  // bottom, and that read as a scroll-up: the view stayed on the first answer
+  // and the newest question's answer streamed out of sight.
+  test('does not arm when the upward move only lands on the new bottom (content shrank)', () => {
+    for (const distanceFromBottom of [0, -1, 0.5, 2]) {
+      assert.equal(
+        decideScrollInterrupt({
+          delta: -11,
+          distanceFromBottom,
+          alreadySuppressed: false,
+          transitionInFlight: false,
+        }),
+        'none',
+      );
+    }
+  });
+
+  test('still arms when the user scrolls up off the bottom by more than the clamp tolerance', () => {
+    assert.equal(
+      decideScrollInterrupt({ delta: -11, distanceFromBottom: 11, alreadySuppressed: false, transitionInFlight: false }),
+      'arm',
     );
   });
 });
