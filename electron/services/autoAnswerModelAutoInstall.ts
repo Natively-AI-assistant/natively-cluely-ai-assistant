@@ -50,6 +50,7 @@ export class AutoAnswerModelAutoInstall {
     private controller: AbortController | null = null;
     private failures = 0;
     private cancels = 0;
+    private cancelReason = 'a meeting';
 
     constructor(
         private readonly deps: AutoAnswerModelAutoInstallDeps,
@@ -85,12 +86,13 @@ export class AutoAnswerModelAutoInstall {
         if (this.blockedBy() !== null) return false;
         const controller = new AbortController();
         this.controller = controller;
+        this.cancelReason = 'a meeting';
         this.deps.log(`[AutoAnswerModel] background install started (${reason})`);
         let started: Promise<AutoInstallState>;
         try { started = this.deps.install(controller.signal); } catch (e) { started = Promise.reject(e); }
         started.then((s) => {
             if (s.state === 'installed') this.deps.log('[AutoAnswerModel] background install done');
-            else if (controller.signal.aborted) this.deps.log('[AutoAnswerModel] background install cancelled for a meeting');
+            else if (controller.signal.aborted) this.deps.log(`[AutoAnswerModel] background install cancelled (${this.cancelReason})`);
             else { this.failures++; this.deps.log(`[AutoAnswerModel] background install ended: ${s.state}`); }
         }, (e) => {
             if (!controller.signal.aborted) this.failures++;
@@ -125,8 +127,24 @@ export class AutoAnswerModelAutoInstall {
 
     /** The user removed the model: stop any background download now. */
     cancel(): void {
+        this.cancelReason = 'removed in Settings';
         this.abortRunning();
     }
 
     get running(): boolean { return this.controller !== null; }
+}
+
+/**
+ * Whether the person removed the model, for the background install. The saved flag decides once it
+ * exists (true after Remove, false after Download). Removals made before the flag existed (before
+ * 2026-12-12) left no flag, so for them the savings ledger answers: the model decided moments on
+ * this computer and Remove cleared its install date (an outdated model after an app update keeps
+ * it). `seed` asks the caller to save that answer, so the ledger is read once and its 60-day
+ * roll-off cannot bring the model back later.
+ */
+export function removedByUserNow(i: { flag: unknown; installed: boolean; removedAfterUse: boolean }): { removed: boolean; seed: boolean } {
+    if (i.flag === true) return { removed: true, seed: false };
+    if (i.flag === false) return { removed: false, seed: false };
+    if (!i.installed && i.removedAfterUse) return { removed: true, seed: true };
+    return { removed: false, seed: false };
 }

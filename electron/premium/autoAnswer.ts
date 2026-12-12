@@ -191,6 +191,8 @@ export interface AutoAnswerSavingsLedger {
     markRemoved(): void;
     flush(): void;
     summary(): AutoAnswerModelSavings;
+    /** The model decided moments here and was then removed (optional: older premium builds lack it). */
+    wasRemovedAfterUse?(): boolean;
 }
 
 // ─── Transcript sharing ──────────────────────────────────────────────────────

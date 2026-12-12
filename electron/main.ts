@@ -1491,8 +1491,8 @@ import { OllamaManager } from './services/OllamaManager'
 import { linkSessionToCalendar, cancelSessionCalendarLink } from './services/calendar/SessionCalendarLinker'
 import { configureAssistService, getAssistService } from './services/assist/AssistService'
 import { liveHelperDisplayKind, type LiveHelperAction } from './llm/liveHelpers'
-import { AutoAnswerModelAutoInstall } from './services/autoAnswerModelAutoInstall'
 import { autoAnswerDraftsAhead, autoAnswerStartsAtVerdict } from './llm/draftAheadGuard'
+import { AutoAnswerModelAutoInstall, removedByUserNow } from './services/autoAnswerModelAutoInstall'
 import { buildUserIdentity } from './services/assist/assistPeople'
 import { notesMayUseModel } from './services/assist/assistPrivacy'
 import { showLauncherForReminderDraft } from './services/assist/reminderDraftWindow'
@@ -4164,7 +4164,18 @@ export class AppState {
       env: process.env,
       autoAnswerActive: () => this.isAutoAnswerActive(),
       meetingActive: () => this.isMeetingActive,
-      removedByUser: () => SettingsManager.getInstance().get('autoAnswerModelRemovedByUser') === true,
+      removedByUser: () => {
+        const settings = SettingsManager.getInstance();
+        let removedAfterUse = false;
+        try { removedAfterUse = this.deciderSavings().wasRemovedAfterUse?.() === true; } catch { /* no ledger */ }
+        const r = removedByUserNow({
+          flag: settings.get('autoAnswerModelRemovedByUser'),
+          installed: this.deciderInstaller().status().state === 'installed',
+          removedAfterUse,
+        });
+        if (r.seed) { try { settings.set('autoAnswerModelRemovedByUser', true); } catch { /* settings degraded */ } }
+        return r.removed;
+      },
       status: () => this.deciderInstaller().status(),
       install: (signal) => this.installAutoAnswerModel(signal),
       log: (line) => console.log(line),

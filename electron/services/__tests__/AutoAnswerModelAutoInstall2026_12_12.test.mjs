@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '../../..');
-const { AutoAnswerModelAutoInstall, autoInstallSwitchedOff } = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/autoAnswerModelAutoInstall.js')).href);
+const { AutoAnswerModelAutoInstall, autoInstallSwitchedOff, removedByUserNow } = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/autoAnswerModelAutoInstall.js')).href);
 
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -171,7 +171,7 @@ describe('main wiring', () => {
     });
 
     test('it reads the remembered Remove and the real installer, and installs through the shared path', () => {
-        assert.match(main, /removedByUser: \(\) => SettingsManager\.getInstance\(\)\.get\('autoAnswerModelRemovedByUser'\) === true/);
+        assert.match(main, /removedByUser: \(\) => \{[\s\S]{0,400}flag: settings\.get\('autoAnswerModelRemovedByUser'\)/);
         assert.match(main, /status: \(\) => this\.deciderInstaller\(\)\.status\(\)/);
         assert.match(main, /install: \(signal\) => this\.installAutoAnswerModel\(signal\)/);
         assert.match(main, /const result = await this\.deciderInstaller\(\)\.install\(send, signal\);\s*if \(result\.state === 'installed'\) \{\s*this\.deciderSavings\(\)\.markInstalled\(\);\s*this\.resetAutoAnswerDecider\(\);/);
@@ -183,4 +183,43 @@ describe('main wiring', () => {
         assert.match(main, /noteAutoAnswerModelRequested\(\): void \{\s*try \{ SettingsManager\.getInstance\(\)\.set\('autoAnswerModelRemovedByUser', false\)/);
         assert.match(main, /noteAutoAnswerModelRemoved\(\): void \{\s*try \{ SettingsManager\.getInstance\(\)\.set\('autoAnswerModelRemovedByUser', true\)/);
     });
+});
+
+describe('a Remove made before the app recorded removals', () => {
+  test('the saved flag decides once it exists', () => {
+    assert.deepEqual(removedByUserNow({ flag: true, installed: false, removedAfterUse: false }), { removed: true, seed: false });
+    assert.deepEqual(removedByUserNow({ flag: false, installed: false, removedAfterUse: true }), { removed: false, seed: false }, 'a later Download wins over old ledger days');
+  });
+  test('no flag, model gone, but it decided moments here: removed, and the answer is saved', () => {
+    assert.deepEqual(removedByUserNow({ flag: undefined, installed: false, removedAfterUse: true }), { removed: true, seed: true });
+  });
+  test('no flag and never used here: not removed (a new user gets the install)', () => {
+    assert.deepEqual(removedByUserNow({ flag: undefined, installed: false, removedAfterUse: false }), { removed: false, seed: false });
+  });
+  test('no flag but installed: not removed', () => {
+    assert.deepEqual(removedByUserNow({ flag: undefined, installed: true, removedAfterUse: true }), { removed: false, seed: false });
+  });
+  test('the ledger: removed after use only when Remove cleared the install date and the model decided moments', async () => {
+    const { DeciderSavingsLedger } = await import(pathToFileURL(path.join(root, 'dist-electron/premium/electron/autoAnswer/decider/deciderSavings.js')).href);
+    const l = new DeciderSavingsLedger({ file: null });
+    l.recordJudgeCall(1000);
+    assert.equal(l.wasRemovedAfterUse(), false, 'never installed');
+    l.markInstalled();
+    l.recordLocalDecision();
+    assert.equal(l.wasRemovedAfterUse(), false, 'installed (or outdated after an app update): install date kept');
+    l.markRemoved();
+    assert.equal(l.wasRemovedAfterUse(), true, 'Remove clears installedAt but keeps the days');
+    const fresh = new DeciderSavingsLedger({ file: null });
+    fresh.markInstalled(); fresh.markRemoved();
+    assert.equal(fresh.wasRemovedAfterUse(), false, 'removed before it ever decided a moment: no evidence');
+  });
+  test('main.ts reads the ledger and saves the answer', () => {
+    const src = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+    const at = src.indexOf('removedByUser: () => {');
+    assert.ok(at > 0, 'removedByUser is a function block');
+    const block = src.slice(at, at + 900);
+    assert.match(block, /wasRemovedAfterUse\?\.\(\)/);
+    assert.match(block, /removedByUserNow\(/);
+    assert.match(block, /if \(r\.seed\)[\s\S]{0,80}set\('autoAnswerModelRemovedByUser', true\)/);
+  });
 });
