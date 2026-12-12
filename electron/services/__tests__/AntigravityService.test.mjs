@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import Module from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -173,6 +174,12 @@ test('Antigravity keeps the labelled 3.7/3.8 Flash tiers and drops their unlabel
     'gemini-3.6-flash-low': entry('Gemini 3.6 Flash (Low)'),
   } }).map(model => model.id);
   assert.deepEqual(models, ['gemini-3.6-flash-low', 'gemini-3.7-flash-medium', 'gemini-3.8-flash-high', 'gemini-3.8-flash-low']);
+  // Even when tieredModelIds point at a -tiered twin, its named tiers win: no duplicate.
+  const pointed = mod.parseAntigravityModels({ tieredModelIds: { flash: ['gemini-3.8-flash-tiered'] }, models: {
+    'gemini-3.8-flash-high': entry('Gemini 3.8 Flash (High)'),
+    'gemini-3.8-flash-tiered': entry(''),
+  } }).map(model => model.id);
+  assert.deepEqual(pointed, ['gemini-3.8-flash-high']);
 });
 
 test('Antigravity request payload and SSE parser match the Code Assist wire shape', async () => {
@@ -202,12 +209,145 @@ test('Antigravity request payload and SSE parser match the Code Assist wire shap
     .request.generationConfig.thinkingConfig;
   assert.deepEqual(thinking('gemini-3.8-flash-high'), { thinkingLevel: 'low' });
   assert.deepEqual(thinking('gemini-3.6-flash-low'), { thinkingLevel: 'minimal' });
+  assert.deepEqual(thinking('gemini-4-hydrogen-high'), { thinkingLevel: 'low' });
+  assert.deepEqual(thinking('gemini-3.1-pro-high'), { thinkingLevel: 'low' });
   assert.deepEqual(mod.parseAntigravityEvent(JSON.stringify({ response: {
     candidates: [{ content: { parts: [
       { text: 'Hello ' }, { thought: true, text: 'hidden' }, { text: 'world' },
     ] }, finishReason: 'STOP' }],
   } })), 'Hello world');
   assert.throws(() => mod.parseAntigravityEvent('{bad-json}'), /malformed streaming data/i);
+});
+
+test('Antigravity keeps models without quota fraction, resolves dynamic wire aliases, and resolves client version', async () => {
+  const mod = await loadService();
+  assert.notEqual(mod.ANTIGRAVITY_CLIENT_VERSION, '2.5.5');
+  assert.equal(mod.resolveAntigravityClientVersion({ NATIVELY_ANTIGRAVITY_CLIENT_VERSION: '2.99.0' }, 'win32'), '2.99.0');
+  assert.equal(mod.resolveAntigravityClientVersion({ NATIVELY_ANTIGRAVITY_CLIENT_VERSION: 'invalid' }, 'linux'), mod.DEFAULT_ANTIGRAVITY_CLIENT_VERSION);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-product-'));
+  try {
+    const productPath = path.join(tmpDir, 'Programs', 'Antigravity IDE', 'resources', 'app', 'product.json');
+    fs.mkdirSync(path.dirname(productPath), { recursive: true });
+    fs.writeFileSync(productPath, JSON.stringify({ ideVersion: '9.1.0' }));
+    assert.equal(mod.resolveAntigravityClientVersion({ LOCALAPPDATA: tmpDir }, 'win32'), '9.1.0');
+    const macProduct = path.join(tmpDir, 'Applications', 'Antigravity IDE.app', 'Contents', 'Resources', 'app', 'product.json');
+    fs.mkdirSync(path.dirname(macProduct), { recursive: true });
+    fs.writeFileSync(macProduct, JSON.stringify({ ideVersion: '9.2.0' }));
+    assert.equal(mod.resolveAntigravityClientVersion({ HOME: tmpDir }, 'darwin'), '9.2.0');
+    // An installed IDE older than the default never lowers the version sent.
+    fs.writeFileSync(macProduct, JSON.stringify({ ideVersion: '1.0.0' }));
+    assert.equal(mod.resolveAntigravityClientVersion({ HOME: tmpDir }, 'darwin'), mod.DEFAULT_ANTIGRAVITY_CLIENT_VERSION);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const catalog = {
+    models: {
+      'gemini-4-hydrogen-xhigh': { displayName: 'Gemini 4 Hydrogen (xHigh)', quotaInfo: { remainingFraction: null } },
+      'gemini-4-hydrogen-high': { displayName: 'Gemini 4 Hydrogen (High)' },
+      'gemini-4-hydrogen-medium': { displayName: 'Gemini 4 Hydrogen (Medium)', quotaInfo: {} },
+      'gemini-4-hydrogen-tiered': { displayName: '' },
+      'gemini-4-carbon': { displayName: 'Gemini 4 Carbon', model: 'models/gemini-4-carbon-agent', quotaInfo: { remainingFraction: 0.9 } },
+      'gemini-4-carbon-agent': { displayName: '' },
+      // An enum-style `model` is not a wire id and must not replace the key.
+      'gemini-4-oxygen': { displayName: 'Gemini 4 Oxygen', model: 'MODEL_PLACEHOLDER_M12', quotaInfo: { remainingFraction: 0.5 } },
+      // Measured rules win over anything the catalogue says.
+      'gemini-3.8-flash-high': { displayName: 'Gemini 3.8 Flash (High)', model: 'gemini-4-carbon-agent', quotaInfo: { remainingFraction: 1 } },
+      'claude-opus-5-5-high': { displayName: 'Claude Opus 5.5 (High)', quotaInfo: { remainingFraction: 0.8 } },
+      'exhausted-model': { displayName: 'Exhausted', quotaInfo: { remainingFraction: 0 } },
+    },
+  };
+  assert.deepEqual(mod.parseAntigravityModels(catalog).map(m => m.id), [
+    'gemini-3.8-flash-high', 'claude-opus-5-5-high', 'gemini-4-carbon', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-xhigh', 'gemini-4-oxygen',
+  ]);
+  const wireMap = mod.parseAntigravityWireModelMap(catalog);
+  assert.equal(mod.resolveAntigravityWireModel('gemini-4-hydrogen-xhigh', wireMap), 'gemini-4-hydrogen-tiered');
+  assert.equal(mod.resolveAntigravityWireModel('gemini-4-hydrogen-high', wireMap), 'gemini-4-hydrogen-tiered');
+  assert.equal(mod.resolveAntigravityWireModel('gemini-4-hydrogen-medium', wireMap), 'gemini-4-hydrogen-tiered');
+  assert.equal(mod.resolveAntigravityWireModel('gemini-4-carbon', wireMap), 'gemini-4-carbon-agent');
+  assert.equal(mod.resolveAntigravityWireModel('claude-opus-5-5-high', wireMap), 'claude-opus-5-5-high');
+  assert.equal(mod.resolveAntigravityWireModel('gemini-4-oxygen', wireMap), 'gemini-4-oxygen');
+  assert.equal(mod.resolveAntigravityWireModel('gemini-3.8-flash-high', wireMap), 'gemini-3.8-flash-tiered');
+  assert.equal(
+    mod.buildAntigravityRequestPayload({ projectId: 'p', model: 'claude-opus-5-5-high', userPrompt: 'q', wireAliases: wireMap })
+      .request.generationConfig.thinkingConfig,
+    undefined,
+  );
+
+  const stored = storageWith(validTokens());
+  const { service, oldGetter } = prepareService(mod, stored);
+  const oldFetch = globalThis.fetch;
+  let streamedModel;
+  globalThis.fetch = async (url, init) => {
+    if (url.endsWith(':fetchAvailableModels')) return jsonResponse(catalog);
+    streamedModel = JSON.parse(init.body).model;
+    return jsonResponse(JSON.parse(answer));
+  };
+  let catalogFetches = 0;
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (url.endsWith(':fetchAvailableModels')) catalogFetches += 1;
+    return realFetch(url, init);
+  };
+  try {
+    // Cold start: nothing fetched the catalogue yet, so the first stream does.
+    assert.equal(await collect(service.stream({ model: 'gemini-4-hydrogen-high', userPrompt: 'Hi' })), 'answer');
+    assert.equal(streamedModel, 'gemini-4-hydrogen-tiered');
+    assert.equal(catalogFetches, 1);
+    // Warm: no second catalogue fetch.
+    assert.equal(await collect(service.stream({ model: 'gemini-4-hydrogen-xhigh', userPrompt: 'Hi' })), 'answer');
+    assert.equal(streamedModel, 'gemini-4-hydrogen-tiered');
+    assert.equal(catalogFetches, 1);
+  } finally {
+    cleanupService(service, oldGetter);
+    globalThis.fetch = oldFetch;
+  }
+});
+
+test('Antigravity parses the real 2026-12-13 catalogue shape: enum `model` fields and disabled entries', async () => {
+  const mod = await loadService();
+  // Field shapes from a live fetchAvailableModels call (same at UA 2.5.5, 2.7.0,
+  // 2.28.1 and 2.38.0): every entry's `model` is an internal enum, Gemini 4 and
+  // 3.8 exist only as unlabelled routing entries, and Claude comes back disabled.
+  const q = { quotaInfo: { remainingFraction: 1, resetTime: '2026-12-14T00:00:00Z' } };
+  const catalog = { tieredModelIds: { flash: ['gemini-3.8-flash-tiered'] }, imageGenerationModelIds: ['gemini-nano-banana-3'], models: {
+    'gemini-nano-banana-3': { displayName: 'Nano Banana 3', model: 'MODEL_PLACEHOLDER_M470', ...q },
+    'gemini-3-flash': { displayName: 'Gemini 3 Flash', model: 'MODEL_PLACEHOLDER_M18', ...q },
+    'gemini-3.8-flash-tiered': { model: 'MODEL_PLACEHOLDER_M322', ...q },
+    'gemini-4-hydrogen-sonar': { model: 'MODEL_PLACEHOLDER_M578', ...q },
+    'gemini-2.5-flash': { displayName: 'Gemini 3.5 Flash Lite', model: 'MODEL_GOOGLE_GEMINI_2_5_FLASH', ...q },
+    'claude-opus-5-5-disabled': { displayName: 'Claude Opus 5.5', model: 'MODEL_PLACEHOLDER_M538', disabled: true },
+    'claude-sonnet-5-5-disabled': { displayName: 'Claude Sonnet 5.5', model: 'MODEL_PLACEHOLDER_M539', disabled: true },
+  } };
+  // gemini-2.5-flash is labelled "Flash Lite" and was already dropped for that.
+  // The unnamed 3.8 Flash (named by tieredModelIds.flash) and Gemini 4 entries
+  // are listed under generated names; disabled Claude is not.
+  assert.deepEqual(mod.parseAntigravityModels(catalog), [
+    { id: 'gemini-3-flash', label: 'Gemini 3 Flash' },
+    { id: 'gemini-3.8-flash-tiered', label: 'Gemini 3.8 Flash' },
+    { id: 'gemini-4-hydrogen-sonar', label: 'Gemini 4 Hydrogen Sonar' },
+  ]);
+  // Nano Banana is an image generator: hidden even when the catalogue does not list it as one.
+  assert.deepEqual(mod.parseAntigravityModels({ models: { 'gemini-nano-banana-4': { displayName: 'Nano Banana 4', ...q } } }), []);
+  // Unnamed entries nothing points at, older than Gemini 4, stay hidden.
+  assert.deepEqual(mod.parseAntigravityModels({ models: {
+    'gemini-3.8-flash-tiered': { ...q }, 'tab_flash_lite_preview': { ...q },
+  } }), []);
+  // An exhausted or disabled unnamed entry is not listed either.
+  assert.deepEqual(mod.parseAntigravityModels({ models: {
+    'gemini-4-x': { quotaInfo: { remainingFraction: 0 } }, 'gemini-4-y': { disabled: true },
+  } }), []);
+  const wireMap = mod.parseAntigravityWireModelMap(catalog);
+  assert.equal(wireMap.size, 0);
+  // Picking a listed entry sends it with a thinking level it accepts.
+  const sent = (model) => mod.buildAntigravityRequestPayload({ projectId: 'p', model, userPrompt: 'q', wireAliases: wireMap });
+  assert.equal(sent('gemini-3.8-flash-tiered').model, 'gemini-3.8-flash-tiered');
+  assert.deepEqual(sent('gemini-3.8-flash-tiered').request.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+  assert.deepEqual(sent('gemini-4-hydrogen-sonar').request.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+  for (const id of ['gemini-3-flash', 'gemini-2.5-flash', 'gemini-4-hydrogen-sonar']) {
+    assert.equal(mod.buildAntigravityRequestPayload({ projectId: 'p', model: id, userPrompt: 'q', wireAliases: wireMap }).model, id);
+  }
 });
 
 test('Antigravity refresh rotates tokens, deduplicates, and sends form headers', async () => {
@@ -670,3 +810,69 @@ test('a transient onboarding failure does NOT adopt the shared project', async (
 });
 
 test.after(() => { Module._load = originalModuleLoad; });
+
+test('Antigravity 403 VALIDATION_REQUIRED becomes an in-app Verify account step with Google\'s own link', async () => {
+  const mod = await loadService();
+  const verifyUrl = 'https://accounts.google.com/v3/signin/continue?plt=TEST&continue=https://developers.google.com/gemini-code-assist/auth/auth_success_gemini';
+  // Shape of the live 403 measured 2026-12-13 on daily-cloudcode-pa and cloudcode-pa.
+  const body = (url) => JSON.stringify({ error: { code: 403, message: 'Verify your account to continue.', status: 'PERMISSION_DENIED', details: [{
+    '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'VALIDATION_REQUIRED', domain: 'cloudcode-pa.googleapis.com',
+    metadata: { validation_url_link_text: 'Verify your account', validation_url: url, validation_error_message: 'Verify your account to continue.' },
+  }] } });
+  assert.deepEqual(mod.parseAntigravityVerification(body(verifyUrl)), { url: verifyUrl });
+  // A link to any other host is dropped (the step still shows, with Google's sign-in home).
+  assert.deepEqual(mod.parseAntigravityVerification(body('https://evil.example/verify')), {});
+  assert.equal(mod.parseAntigravityVerification(JSON.stringify({ error: { code: 403, message: 'Forbidden' } })), null);
+  assert.equal(mod.parseAntigravityVerification('not json'), null);
+
+  const stored = storageWith(validTokens());
+  const { service, oldGetter } = prepareService(mod, stored);
+  const oldFetch = globalThis.fetch;
+  const oldOpen = fakeElectron.shell.openExternal;
+  const opened = [];
+  fakeElectron.shell.openExternal = async (url) => { opened.push(url); };
+  let verified = false;
+  const statuses = [];
+  service.on('status-changed', s => statuses.push(s));
+  globalThis.fetch = async (url) => {
+    if (url.endsWith(':fetchAvailableModels')) return jsonResponse({ models: {} });
+    return verified ? jsonResponse(JSON.parse(answer)) : new Response(body(verifyUrl), { status: 403, headers: { 'Content-Type': 'application/json' } });
+  };
+  try {
+    await assert.rejects(collect(service.stream({ model: 'gemini-3-flash', userPrompt: 'Hi' })),
+      e => e.code === 'verification_required' && e.message === mod.ANTIGRAVITY_VERIFY_MESSAGE);
+    assert.equal(service.getStatus().verificationRequired, true);
+    assert.equal(service.getStatus().error, mod.ANTIGRAVITY_VERIFY_MESSAGE);
+    assert.equal(statuses.at(-1).verificationRequired, true);
+    assert.deepEqual(await service.openVerification(), { success: true });
+    assert.deepEqual(opened, [verifyUrl]);
+    // Once Google answers, the step and its message go away.
+    verified = true;
+    assert.equal(await collect(service.stream({ model: 'gemini-3-flash', userPrompt: 'Hi' })), 'answer');
+    assert.equal(service.getStatus().verificationRequired, undefined);
+    assert.equal(service.getStatus().error, undefined);
+    // A plain 403 keeps the old message and no verify step.
+    verified = false;
+    globalThis.fetch = async () => new Response('{"error":{"code":403,"message":"Forbidden"}}', { status: 403 });
+    await assert.rejects(collect(service.stream({ model: 'gemini-3-flash', userPrompt: 'Hi' })), /not permitted to use Antigravity/);
+    assert.equal(service.getStatus().verificationRequired, undefined);
+  } finally {
+    fakeElectron.shell.openExternal = oldOpen;
+    globalThis.fetch = oldFetch;
+    cleanupService(service, oldGetter);
+  }
+});
+
+test('Antigravity verify step is wired: IPC channel, preload, types and the Settings card button', () => {
+  const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+  assert.match(read('electron/ipcHandlers.ts'), /safeHandle\('antigravity:open-verification', \(\) => antigravity\.openVerification\(\)\)/);
+  assert.match(read('electron/preload.ts'), /antigravityOpenVerification: \(\) => ipcRenderer\.invoke\('antigravity:open-verification'\)/);
+  for (const p of ['electron/preload.ts', 'src/types/electron.d.ts']) {
+    assert.match(read(p), /antigravityOpenVerification: \(\) => Promise<\{ success: boolean; error\?: string \}>/);
+    assert.match(read(p), /antigravityStatus: \(\) => Promise<\{[^}]*verificationRequired\?: boolean \}>/);
+  }
+  const card = read('src/components/settings/AIProvidersSettings.tsx');
+  assert.match(card, /antigravityStatus\.verificationRequired \?/);
+  assert.match(card, /window\.electronAPI\.antigravityOpenVerification\?\.\(\)/);
+  assert.match(card, /t\('Verify account'\)/);
+});
