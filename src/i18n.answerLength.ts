@@ -66,7 +66,7 @@ const ROWS: Record<string, Row> = {
     '长度由当前模式的 Real-time prompt 决定',
     '長さはモードの Real-time prompt で設定されています',
     'La longitud la fija el Real-time prompt de tu modo',
-    'O prompt em tempo real do seu modo define o tamanho',
+    'O Real-time prompt do seu modo define o tamanho',
   ],
   "Couldn't save the answer length. Please try again.": [
     'Не удалось сохранить длину ответа. Попробуйте ещё раз.',
