@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { TRIAL_NOTICE_EN, TRIAL_NOTICE_ES, TRIAL_NOTICE_JA, TRIAL_NOTICE_RU, TRIAL_NOTICE_ZH } from '../../i18n.trial.ts';
+import { TRIAL_NOTICE_EN, TRIAL_NOTICE_ES, TRIAL_NOTICE_PT, TRIAL_NOTICE_JA, TRIAL_NOTICE_RU, TRIAL_NOTICE_ZH } from '../../i18n.trial.ts';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(dirname, '../..');
@@ -17,7 +17,7 @@ const SRC = path.resolve(dirname, '../..');
 // launcher's small card with the clock and the two allowances (2026-10-10).
 const component = ['components/overlay/TrialNotice.tsx', 'components/trial/TrialMeterToaster.tsx']
   .map((file) => fs.readFileSync(path.join(SRC, file), 'utf8')).join('\n');
-const TABLES = { ru: TRIAL_NOTICE_RU, zh: TRIAL_NOTICE_ZH, ja: TRIAL_NOTICE_JA, es: TRIAL_NOTICE_ES };
+const TABLES = { ru: TRIAL_NOTICE_RU, zh: TRIAL_NOTICE_ZH, ja: TRIAL_NOTICE_JA, es: TRIAL_NOTICE_ES, pt: TRIAL_NOTICE_PT };
 const slots = (text) => (text.match(/\{\w+\}/g) || []).sort();
 
 // Every string literal handed to t(): t('…') and t("…").
@@ -66,5 +66,5 @@ test('the launcher card adds its two labels and shares the rest', () => {
 
 test('the tables are part of the app dictionary', () => {
   const dict = fs.readFileSync(path.join(SRC, 'i18n.tsx'), 'utf8');
-  for (const lang of ['RU', 'ZH', 'JA', 'ES']) assert.ok(dict.includes(`...TRIAL_NOTICE_${lang},`), lang);
+  for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.ok(dict.includes(`...TRIAL_NOTICE_${lang},`), lang);
 });

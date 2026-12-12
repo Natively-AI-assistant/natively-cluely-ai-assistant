@@ -44,5 +44,5 @@ test('the phone chip reads Speak, and the word has its translations', () => {
   const phone = read('electron/services/phoneMirrorClient.ts');
   assert.match(phone, /data-action="answer">Speak<\/button>/);
   assert.match(phone, /answerChip\.textContent = recording \? 'Stop' : 'Speak';/);
-  assert.match(read('src/i18n.onboarding.ts'), /'Speak': \['Сказать', '说话', '話す', 'Hablar'\],/);
+  assert.match(read('src/i18n.onboarding.ts'), /'Speak': \['Сказать', '说话', '話す', 'Hablar', 'Falar'\],/);
 });

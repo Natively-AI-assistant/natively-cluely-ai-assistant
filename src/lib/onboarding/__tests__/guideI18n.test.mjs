@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ONBOARDING_RU, ONBOARDING_ZH, ONBOARDING_JA, ONBOARDING_ES } from '../../../i18n.onboarding.ts';
+import { ONBOARDING_RU, ONBOARDING_ZH, ONBOARDING_JA, ONBOARDING_ES, ONBOARDING_PT } from '../../../i18n.onboarding.ts';
 import { RU_GENERATED } from '../../../i18n.ru.generated.ts';
 import { ZH_GENERATED } from '../../../i18n.zh.generated.ts';
 import { JA_GENERATED } from '../../../i18n.ja.generated.ts';
@@ -16,7 +16,7 @@ import { ES_GENERATED } from '../../../i18n.es.generated.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const GUIDE = path.join(ROOT, 'src/components/guide');
-const OURS = { ru: ONBOARDING_RU, zh: ONBOARDING_ZH, ja: ONBOARDING_JA, es: ONBOARDING_ES };
+const OURS = { ru: ONBOARDING_RU, zh: ONBOARDING_ZH, ja: ONBOARDING_JA, es: ONBOARDING_ES, pt: ONBOARDING_PT };
 const GENERATED = { ru: RU_GENERATED, zh: ZH_GENERATED, ja: JA_GENERATED, es: ES_GENERATED };
 
 function guideStrings() {

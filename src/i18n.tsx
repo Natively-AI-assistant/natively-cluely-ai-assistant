@@ -4,24 +4,25 @@ import { RU_GENERATED2 } from './i18n.ru.generated2';
 import { ZH_GENERATED } from './i18n.zh.generated';
 import { JA_GENERATED } from './i18n.ja.generated';
 import { ES_GENERATED } from './i18n.es.generated';
-import { ONBOARDING_RU, ONBOARDING_ZH, ONBOARDING_JA, ONBOARDING_ES } from './i18n.onboarding';
-import { DIRECT_ASSIST_RU, DIRECT_ASSIST_ZH, DIRECT_ASSIST_JA, DIRECT_ASSIST_ES } from './i18n.directAssist';
-import { CREDENTIAL_STORES_RU, CREDENTIAL_STORES_ZH, CREDENTIAL_STORES_JA, CREDENTIAL_STORES_ES } from './i18n.credentialStores';
-import { TRIAL_NOTICE_RU, TRIAL_NOTICE_ZH, TRIAL_NOTICE_JA, TRIAL_NOTICE_ES } from './i18n.trial';
-import { ASSIST_RU, ASSIST_ZH, ASSIST_JA, ASSIST_ES } from './i18n.assist';
-import { AMBIENT_CHAT_RU, AMBIENT_CHAT_ZH, AMBIENT_CHAT_JA, AMBIENT_CHAT_ES } from './i18n.ambientChat';
-import { STT_STATUS_RU, STT_STATUS_ZH, STT_STATUS_JA, STT_STATUS_ES } from './i18n.sttStatus';
-import { SCREENSHOT_SCREEN_RU, SCREENSHOT_SCREEN_ZH, SCREENSHOT_SCREEN_JA, SCREENSHOT_SCREEN_ES } from './i18n.screenshotScreen';
-import { SCREENSHOT_QUESTION_RU, SCREENSHOT_QUESTION_ZH, SCREENSHOT_QUESTION_JA, SCREENSHOT_QUESTION_ES } from './i18n.screenshotQuestion';
-import { ANSWER_LENGTH_RU, ANSWER_LENGTH_ZH, ANSWER_LENGTH_JA, ANSWER_LENGTH_ES } from './i18n.answerLength';
-import { KEY_RESEND_RU, KEY_RESEND_ZH, KEY_RESEND_JA, KEY_RESEND_ES } from './i18n.keyResend';
-import { OWN_KEY_REFUSED_RU, OWN_KEY_REFUSED_ZH, OWN_KEY_REFUSED_JA, OWN_KEY_REFUSED_ES } from './i18n.ownKeyRefused';
-import { PURCHASE_REASON_RU, PURCHASE_REASON_ZH, PURCHASE_REASON_JA, PURCHASE_REASON_ES } from './i18n.purchaseReason';
-import { FOUND_US_RU, FOUND_US_ZH, FOUND_US_JA, FOUND_US_ES } from './i18n.foundUs';
+import { PT_GENERATED } from './i18n.pt.generated';
+import { ONBOARDING_RU, ONBOARDING_ZH, ONBOARDING_JA, ONBOARDING_ES, ONBOARDING_PT } from './i18n.onboarding';
+import { DIRECT_ASSIST_RU, DIRECT_ASSIST_ZH, DIRECT_ASSIST_JA, DIRECT_ASSIST_ES, DIRECT_ASSIST_PT } from './i18n.directAssist';
+import { CREDENTIAL_STORES_RU, CREDENTIAL_STORES_ZH, CREDENTIAL_STORES_JA, CREDENTIAL_STORES_ES, CREDENTIAL_STORES_PT } from './i18n.credentialStores';
+import { TRIAL_NOTICE_RU, TRIAL_NOTICE_ZH, TRIAL_NOTICE_JA, TRIAL_NOTICE_ES, TRIAL_NOTICE_PT } from './i18n.trial';
+import { ASSIST_RU, ASSIST_ZH, ASSIST_JA, ASSIST_ES, ASSIST_PT } from './i18n.assist';
+import { AMBIENT_CHAT_RU, AMBIENT_CHAT_ZH, AMBIENT_CHAT_JA, AMBIENT_CHAT_ES, AMBIENT_CHAT_PT } from './i18n.ambientChat';
+import { STT_STATUS_RU, STT_STATUS_ZH, STT_STATUS_JA, STT_STATUS_ES, STT_STATUS_PT } from './i18n.sttStatus';
+import { SCREENSHOT_SCREEN_RU, SCREENSHOT_SCREEN_ZH, SCREENSHOT_SCREEN_JA, SCREENSHOT_SCREEN_ES, SCREENSHOT_SCREEN_PT } from './i18n.screenshotScreen';
+import { SCREENSHOT_QUESTION_RU, SCREENSHOT_QUESTION_ZH, SCREENSHOT_QUESTION_JA, SCREENSHOT_QUESTION_ES, SCREENSHOT_QUESTION_PT } from './i18n.screenshotQuestion';
+import { ANSWER_LENGTH_RU, ANSWER_LENGTH_ZH, ANSWER_LENGTH_JA, ANSWER_LENGTH_ES, ANSWER_LENGTH_PT } from './i18n.answerLength';
+import { KEY_RESEND_RU, KEY_RESEND_ZH, KEY_RESEND_JA, KEY_RESEND_ES, KEY_RESEND_PT } from './i18n.keyResend';
+import { OWN_KEY_REFUSED_RU, OWN_KEY_REFUSED_ZH, OWN_KEY_REFUSED_JA, OWN_KEY_REFUSED_ES, OWN_KEY_REFUSED_PT } from './i18n.ownKeyRefused';
+import { PURCHASE_REASON_RU, PURCHASE_REASON_ZH, PURCHASE_REASON_JA, PURCHASE_REASON_ES, PURCHASE_REASON_PT } from './i18n.purchaseReason';
+import { FOUND_US_RU, FOUND_US_ZH, FOUND_US_JA, FOUND_US_ES, FOUND_US_PT } from './i18n.foundUs';
 
 // ─── Lightweight in-house i18n ────────────────────────────────────────────────
 // No external dependency. `t(englishText)` returns the translation for the
-// active language (ru / zh / ja / es), falling back to the English source when
+// active language (ru / zh / ja / es / pt), falling back to the English source when
 // a phrase isn't in the dictionary. `en` returns the English source unchanged.
 // Keying the dictionary by the English source string keeps call sites readable
 // (`{t('Start Natively')}`) and means untranslated phrases degrade gracefully to
@@ -31,10 +32,10 @@ import { FOUND_US_RU, FOUND_US_ZH, FOUND_US_JA, FOUND_US_ES } from './i18n.found
 // General). Abbreviations that read the same in every language — API, AI, STT,
 // RAG, URL, JSON, etc. — are intentionally left untranslated.
 
-export type Lang = 'en' | 'ru' | 'zh' | 'ja' | 'es';
+export type Lang = 'en' | 'ru' | 'zh' | 'ja' | 'es' | 'pt';
 
 const STORAGE_KEY = 'natively_lang';
-const SUPPORTED_LANGS: Lang[] = ['en', 'ru', 'zh', 'ja', 'es'];
+const SUPPORTED_LANGS: Lang[] = ['en', 'ru', 'zh', 'ja', 'es', 'pt'];
 
 // Each language named in itself, never passed through t(): a language picker
 // must read the same in every interface language, or someone who switched to
@@ -45,6 +46,7 @@ export const LANG_NATIVE_NAMES: Record<Lang, string> = {
     zh: '中文',
     ja: '日本語',
     es: 'Español',
+    pt: 'Português (Brasil)',
 };
 
 function isSupportedLang(v: string | null): v is Lang {
@@ -399,6 +401,36 @@ const ES: Record<string, string> = {
     'Close': 'Cerrar',
 };
 
+// Brazilian Portuguese — PT_GENERATED spread first, then hand-authored overrides on any collision.
+const PT: Record<string, string> = {
+    ...PT_GENERATED,
+    ...ONBOARDING_PT,
+    ...DIRECT_ASSIST_PT,
+    ...CREDENTIAL_STORES_PT,
+    ...TRIAL_NOTICE_PT,
+    ...ASSIST_PT,
+    ...AMBIENT_CHAT_PT,
+    ...STT_STATUS_PT,
+    ...SCREENSHOT_SCREEN_PT,
+    ...SCREENSHOT_QUESTION_PT,
+    ...ANSWER_LENGTH_PT,
+    ...KEY_RESEND_PT,
+    ...OWN_KEY_REFUSED_PT,
+    ...PURCHASE_REASON_PT,
+    ...FOUND_US_PT,
+    'Language': 'Idioma',
+    'English': 'Inglês',
+    'Russian': 'Russo',
+    'Chinese': 'Chinês',
+    'Japanese': 'Japonês',
+    'Spanish': 'Espanhol',
+    'Portuguese': 'Português',
+    'Interface language for Natively': 'Idioma da interface do Natively',
+    'Settings': 'Configurações',
+    'General': 'Geral',
+    'Close': 'Fechar',
+};
+
 // Per-language dictionary lookup. `en` always returns the source string (no
 // dictionary needed). Missing keys in any other language fall through to the
 // English source so the UI stays readable while translations are in progress.
@@ -407,6 +439,7 @@ const DICT: Record<Exclude<Lang, 'en'>, Record<string, string>> = {
     zh: ZH,
     ja: JA,
     es: ES,
+    pt: PT,
 };
 
 interface LanguageContextValue {

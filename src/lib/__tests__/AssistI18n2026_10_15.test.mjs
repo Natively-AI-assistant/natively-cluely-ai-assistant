@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ASSIST_EN, ASSIST_ES, ASSIST_JA, ASSIST_RU, ASSIST_ZH } from '../../i18n.assist.ts';
+import { ASSIST_EN, ASSIST_ES, ASSIST_PT, ASSIST_JA, ASSIST_RU, ASSIST_ZH } from '../../i18n.assist.ts';
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(dirname, '../..');
@@ -40,7 +40,7 @@ test('the launcher no longer shows Coming up today, Catch up or Yours to do (202
 });
 
 test('every language has every row, translated', () => {
-  for (const [lang, table] of Object.entries({ ru: ASSIST_RU, zh: ASSIST_ZH, ja: ASSIST_JA, es: ASSIST_ES })) {
+  for (const [lang, table] of Object.entries({ ru: ASSIST_RU, zh: ASSIST_ZH, ja: ASSIST_JA, es: ASSIST_ES, pt: ASSIST_PT })) {
     for (const en of ASSIST_EN) {
       assert.ok(typeof table[en] === 'string' && table[en].trim(), `${lang}: ${en}`);
       if (en.length > 4 && lang !== 'es') assert.notEqual(table[en], en, `${lang} left in English: ${en}`);

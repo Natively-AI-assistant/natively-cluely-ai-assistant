@@ -3026,6 +3026,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                 { code: 'zh' as const, label: LANG_NATIVE_NAMES.zh },
                                                                 { code: 'ja' as const, label: LANG_NATIVE_NAMES.ja },
                                                                 { code: 'es' as const, label: LANG_NATIVE_NAMES.es },
+                                                                { code: 'pt' as const, label: LANG_NATIVE_NAMES.pt },
                                                             ].map((option) => (
                                                                 <button
                                                                     key={option.code}

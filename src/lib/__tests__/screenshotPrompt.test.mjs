@@ -145,7 +145,7 @@ test('the Settings row: every string is translated, the table has no leftover ro
   for (const s of used) assert.ok(rows.has(s), `no translation row for: ${s}`);
   for (const r of rows) assert.ok(used.includes(r), `leftover row: ${r}`);
   const i18n = fs.readFileSync(path.join(SRC, 'i18n.tsx'), 'utf8');
-  for (const lang of ['RU', 'ZH', 'JA', 'ES']) {
+  for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) {
     const column = table[`SCREENSHOT_QUESTION_${lang}`];
     for (const s of used) assert.ok(column[s] && column[s] !== s, `${lang} missing: ${s}`);
     assert.match(i18n, new RegExp(`\\.\\.\\.SCREENSHOT_QUESTION_${lang},`));

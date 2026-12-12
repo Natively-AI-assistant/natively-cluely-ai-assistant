@@ -116,7 +116,7 @@ test('every banner sentence is translated, and the table has no leftover rows', 
   const rows = new Set(table.STT_STATUS_EN);
   for (const sentence of used) assert.ok(rows.has(sentence), `no translation row for: ${sentence}`);
   for (const row of rows) assert.ok(used.includes(row), `leftover row: ${row}`);
-  for (const lang of ['RU', 'ZH', 'JA', 'ES']) {
+  for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) {
     const column = table[`STT_STATUS_${lang}`];
     for (const sentence of used) {
       assert.ok(column[sentence] && column[sentence] !== sentence, `${lang} missing: ${sentence}`);
@@ -124,5 +124,5 @@ test('every banner sentence is translated, and the table has no leftover rows', 
   }
 
   const i18n = read('i18n.tsx');
-  for (const lang of ['RU', 'ZH', 'JA', 'ES']) assert.match(i18n, new RegExp(`\\.\\.\\.STT_STATUS_${lang},`));
+  for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) assert.match(i18n, new RegExp(`\\.\\.\\.STT_STATUS_${lang},`));
 });
