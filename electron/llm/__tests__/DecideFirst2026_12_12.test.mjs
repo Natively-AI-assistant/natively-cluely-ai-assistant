@@ -73,7 +73,7 @@ describe('main wiring', () => {
 
     test('interim drafts wait for drafting ahead too', () => {
         assert.match(main, /setInterimDraftGate\(\(\) => autoAnswerDraftsAhead\(process\.env\) && this\.isAutoAnswerActive\(\)\)/);
-        assert.match(main, /import \{ autoAnswerDraftsAhead \} from '\.\/llm\/draftAheadGuard'/);
+        assert.match(main, /import \{ autoAnswerDraftsAhead, autoAnswerStartsAtVerdict \} from '\.\/llm\/draftAheadGuard'/);
     });
 });
 
@@ -107,4 +107,18 @@ describe('the engine with the decide-first host', () => {
         const order = await run('silent');
         assert.deepEqual(order, ['judge_start', 'verdict']);
     });
+});
+
+describe('start at the held verdict (2026-12-13)', () => {
+  test('on unless NATIVELY_AUTO_ANSWER_START_AT_VERDICT=off', async () => {
+    const { autoAnswerStartsAtVerdict } = await import(pathToFileURL(path.join(root, 'dist-electron/electron/llm/draftAheadGuard.js')).href);
+    assert.equal(autoAnswerStartsAtVerdict({}), true);
+    assert.equal(autoAnswerStartsAtVerdict({ NATIVELY_AUTO_ANSWER_START_AT_VERDICT: 'OFF ' }), false);
+    assert.equal(autoAnswerStartsAtVerdict({ NATIVELY_AUTO_ANSWER_START_AT_VERDICT: 'on' }), true);
+  });
+  test('main.ts hands the engine startHeldAnswer behind that switch, and prefetchAnswer stays behind draft-ahead', () => {
+    const src = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+    assert.match(src, /\.\.\.\(autoAnswerStartsAtVerdict\(process\.env\) \? \{\s*startHeldAnswer: \(id: string, text: string\) => this\.intelligenceManager\.prefetchAutoAnswer\(id, text\),/);
+    assert.match(src, /\.\.\.\(autoAnswerDraftsAhead\(process\.env\) \? \{\s*prefetchAnswer:/);
+  });
 });

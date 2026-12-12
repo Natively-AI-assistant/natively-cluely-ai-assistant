@@ -90,3 +90,16 @@ export class DraftAheadGuard {
         return this.unshown;
     }
 }
+
+/**
+ * Whether Auto Answer starts the answer as soon as a "yes" verdict for the
+ * question is held for the turn-end timer (SimpleAutoAnswer startHeldAnswer),
+ * instead of when the timer commits it. Still decide-first: nothing is drafted
+ * before a verdict. On unless NATIVELY_AUTO_ANSWER_START_AT_VERDICT=off.
+ * Replayed 2026-12-13 against waiting for the commit: 0 unshown drafts and 0
+ * half-heard answers in both; first word ~0.1 s earlier with a provider
+ * endpoint and 0.6-1.2 s earlier without one.
+ */
+export function autoAnswerStartsAtVerdict(env: Record<string, string | undefined>): boolean {
+    return (env.NATIVELY_AUTO_ANSWER_START_AT_VERDICT || '').trim().toLowerCase() !== 'off';
+}

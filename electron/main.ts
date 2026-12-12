@@ -1491,8 +1491,8 @@ import { OllamaManager } from './services/OllamaManager'
 import { linkSessionToCalendar, cancelSessionCalendarLink } from './services/calendar/SessionCalendarLinker'
 import { configureAssistService, getAssistService } from './services/assist/AssistService'
 import { liveHelperDisplayKind, type LiveHelperAction } from './llm/liveHelpers'
-import { autoAnswerDraftsAhead } from './llm/draftAheadGuard'
 import { AutoAnswerModelAutoInstall } from './services/autoAnswerModelAutoInstall'
+import { autoAnswerDraftsAhead, autoAnswerStartsAtVerdict } from './llm/draftAheadGuard'
 import { buildUserIdentity } from './services/assist/assistPeople'
 import { notesMayUseModel } from './services/assist/assistPrivacy'
 import { showLauncherForReminderDraft } from './services/assist/reminderDraftWindow'
@@ -4019,6 +4019,11 @@ export class AppState {
     speculativeSnapshot: () => this.intelligenceManager.getSpeculativeSnapshot(),
     ...(autoAnswerDraftsAhead(process.env) ? {
       prefetchAnswer: (id, text) => this.intelligenceManager.prefetchAutoAnswer(id, text),
+    } : {}),
+    // Decide first, then generate at once: a "yes" verdict held for the
+    // turn-end timer starts the answer, and the commit shows it.
+    ...(autoAnswerStartsAtVerdict(process.env) ? {
+      startHeldAnswer: (id: string, text: string) => this.intelligenceManager.prefetchAutoAnswer(id, text),
     } : {}),
     // The retrieval query's embedding, started when the interviewer stops rather
     // than when the final lands (~0.7 s later). Filler words are stripped as the
