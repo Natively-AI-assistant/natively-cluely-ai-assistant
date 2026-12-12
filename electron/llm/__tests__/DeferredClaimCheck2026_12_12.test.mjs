@@ -30,10 +30,11 @@ const EDITED = 'I have run Kafka pipelines for order events.';
 function makeEngine({ slowStream = false, onVerify } = {}) {
     const engine = new IntelligenceEngine({ setNegotiationCoachingHandler() {} }, new SessionTracker());
     engine.lastTriggerTime = 0;
-    const counts = { streams: 0, verify: 0 };
+    const counts = { streams: 0, verify: 0, signals: [] };
     engine.whatToAnswerLLM = {
-        async *generateStream() {
+        async *generateStream(...args) {
             counts.streams += 1;
+            counts.signals.push(args[12]);
             if (!slowStream) { yield DRAFT; return; }
             for (const w of DRAFT.split(' ')) { yield `${w} `; await settle(25); }
         },
@@ -137,3 +138,54 @@ test('a manual press is checked inline as before', async () => {
     await engine.runWhatShouldISay(ASK, 0.9, undefined, { skipCooldown: true, forceFresh: true });
     assert.equal(counts.verify, 1);
 });
+
+test('the deferred check keeps the very key the answer call was remembered under (the run\'s abort signal)', async () => {
+    const { engine, counts } = makeEngine();
+    engine.prefetchAutoAnswer('1-q0', ASK);
+    await settle();
+    assert.ok(counts.signals[0], 'the stream got the run signal');
+    assert.equal(engine.speculativeAnswer.deferredClaimCheck.turnKey, counts.signals[0]);
+});
+
+test('while the adopted draft is in its check, an interim or a new prefetch starts no draft and cannot drop it', async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const { engine, counts, shown } = makeEngine({ onVerify: async () => { await held; return EDITED; } });
+    engine.prefetchAutoAnswer('1-q0', ASK);
+    await settle();
+    const adopting = adopt(engine);
+    await settle(30);
+    assert.equal(counts.verify, 1, 'the check is running');
+    engine.lastTriggerTime = 0;
+    engine.handleTranscript({ speaker: 'interviewer', text: 'Right, okay, so is that the same thing our networking team meant?', timestamp: Date.now(), final: false, confidence: 0.95 });
+    engine.prefetchAutoAnswer('1-q2', 'And how would you partition the topics for that workload?');
+    await settle(900);
+    assert.equal(counts.streams, 1, 'no draft started during the check');
+    release();
+    await adopting;
+    await settle();
+    assert.deepEqual(shown, [EDITED]);
+    // and drafting opens again afterwards
+    engine.lastTriggerTime = 0;
+    engine.prefetchAutoAnswer('1-q3', 'What retention would you set on those topics?');
+    await settle();
+    assert.equal(counts.streams, 2);
+});
+
+test('a manual press during the check supersedes it: the press shows, the draft does not', async () => {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const { engine, shown } = makeEngine({ onVerify: async (opts) => { if (opts.answer.trim() === DRAFT) await held; return opts.answer; } });
+    engine.prefetchAutoAnswer('1-q0', ASK);
+    await settle();
+    const adopting = adopt(engine);
+    await settle(30);
+    engine.whatToAnswerLLM = { async *generateStream() { yield 'A fresh answer to the press, long enough to show.'; } };
+    await engine.runWhatShouldISay('What did you use before Kafka?', 0.9, undefined, { skipCooldown: true, forceFresh: true });
+    release();
+    await adopting;
+    await settle();
+    assert.equal(shown.length, 1);
+    assert.ok(shown[0].startsWith('A fresh answer'));
+});
+

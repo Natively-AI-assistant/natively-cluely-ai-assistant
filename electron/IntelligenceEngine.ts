@@ -708,6 +708,14 @@ export class IntelligenceEngine extends EventEmitter {
     private readonly draftAheadGuard = new DraftAheadGuard();
     /** See setInterimDraftGate. */
     private interimDraftGate: (() => boolean) | null = null;
+    /**
+     * An adopted draft is running its deferred claim check (see
+     * revealAfterDeferredClaimCheck). The engine is idle meanwhile, so without
+     * this a new draft could start, bump the generation and drop the answer the
+     * judge just approved. Both draft triggers wait; a dispatch, a press or a
+     * reset still supersede it.
+     */
+    private deferredClaimCheckPending = false;
     private readonly SPECULATIVE_MIN_WORDS = 7;
     private readonly SPECULATIVE_MIN_CONFIDENCE = 0.75;
     private readonly SPECULATIVE_SIMILARITY_THRESHOLD = 0.75;
@@ -1300,6 +1308,7 @@ export class IntelligenceEngine extends EventEmitter {
             if (Date.now() - this.lastTriggerTime < this.triggerCooldown) return;
             if (Date.now() - this.lastSpeculativeDeclineAt < this.triggerCooldown) return;
             if (!this.draftAheadGuard.canDraft()) return;
+            if (this.deferredClaimCheckPending) return;
             if (this.interimDraftGate) {
                 let open = false;
                 try { open = this.interimDraftGate() === true; } catch { open = false; }
@@ -1813,12 +1822,13 @@ export class IntelligenceEngine extends EventEmitter {
             }
             // Held: keep the interim run (the dispatch may still adopt it by text)
             // rather than abort it for a replacement that will not start.
-            if (!this.draftAheadGuard.canDraft()) return;
+            if (!this.draftAheadGuard.canDraft() || this.deferredClaimCheckPending) return;
             console.log(`[IntelligenceEngine] Auto Answer prefetch replaces an interim speculation on fewer words`, { questionId, similarity: Number(similarity.toFixed(2)) });
         }
         // Held after a run of unshown drafts: the judge still rules and the
-        // dispatch still answers, just without a head start.
-        if (!this.draftAheadGuard.canDraft()) return;
+        // dispatch still answers, just without a head start. Also held while an
+        // adopted draft finishes its claim check.
+        if (!this.draftAheadGuard.canDraft() || this.deferredClaimCheckPending) return;
         this.currentAutoCandidateId = questionId;
         this.speculativeQuestionId = questionId;
         console.log(`[IntelligenceEngine] Auto Answer prefetch fired while the judge decides`, { questionId, length: trimmed.length });
@@ -1930,6 +1940,7 @@ export class IntelligenceEngine extends EventEmitter {
         const superseded = () => this.currentGenerationId !== generationAtStart
             || (this.automaticTriggerPending && this.automaticTriggerCancelled);
         let text = finished.text;
+        this.deferredClaimCheckPending = true;
         try {
             text = await this.verifyAnswerClaims({
                 answer: finished.text,
@@ -1943,6 +1954,8 @@ export class IntelligenceEngine extends EventEmitter {
             });
         } catch (err: any) {
             console.warn('[IntelligenceEngine] deferred claim check skipped:', err?.message);
+        } finally {
+            this.deferredClaimCheckPending = false;
         }
         if (superseded()) {
             console.log('[IntelligenceEngine] adopted draft dropped: a newer run started during its claim check');
