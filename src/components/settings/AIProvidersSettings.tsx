@@ -3591,7 +3591,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
     // without leaving Settings.
     const [codexOauthStatus, setCodexOauthStatus] = useState<CodexSignInStatus>({ signedIn: false });
     const [codexOauthInProgress, setCodexOauthInProgress] = useState(false);
-    const [antigravityStatus, setAntigravityStatus] = useState({ signedIn: false, inProgress: false, expiresAt: undefined as number | undefined });
+    const [antigravityStatus, setAntigravityStatus] = useState({ signedIn: false, inProgress: false, expiresAt: undefined as number | undefined, verificationRequired: false });
     const [antigravityModels, setAntigravityModels] = useState<{ id: string; label: string }[]>([]);
     const [antigravityError, setAntigravityError] = useState('');
     const [antigravityBusy, setAntigravityBusy] = useState(false);
@@ -3599,7 +3599,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
 
     useEffect(() => window.electronAPI.onAntigravityStatusChanged?.((status) => {
         ++antigravityLoad.current;
-        setAntigravityStatus({ signedIn: status.signedIn, inProgress: status.inProgress, expiresAt: status.expiresAt });
+        setAntigravityStatus({ signedIn: status.signedIn, inProgress: status.inProgress, expiresAt: status.expiresAt, verificationRequired: status.verificationRequired === true });
         if (!status.signedIn) setAntigravityModels([]);
         setAntigravityError(status.error || '');
     }), []);
@@ -3611,7 +3611,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
             const status = await window.electronAPI.antigravityStatus();
             const result = status.signedIn ? await window.electronAPI.antigravityModels(force) : null;
             if (run !== antigravityLoad.current) return;
-            setAntigravityStatus({ signedIn: status.signedIn, inProgress: status.inProgress, expiresAt: status.expiresAt });
+            setAntigravityStatus({ signedIn: status.signedIn, inProgress: status.inProgress, expiresAt: status.expiresAt, verificationRequired: status.verificationRequired === true });
             if (!status.signedIn || result?.success) setAntigravityModels(result?.models || []);
             setAntigravityError(result?.error || status.error || '');
         } catch {
@@ -5924,7 +5924,25 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                         </button>
                     </div>
                 )}
-                {antigravityError && <p className="text-xs aip-warn-fg" role="alert">{antigravityError}</p>}
+                {/* Google answers 403 VALIDATION_REQUIRED until the account is
+                    verified in a browser. Main keeps Google's link and opens it;
+                    the renderer never sees or passes a URL. */}
+                {antigravityStatus.signedIn && antigravityStatus.verificationRequired ? (
+                    <div className="space-y-1">
+                        <p className="text-xs aip-warn-fg" role="alert">{t('Google needs you to verify this account before Antigravity models can answer.')}</p>
+                        <button
+                            type="button"
+                            className="aip-btn"
+                            data-size="sm"
+                            onClick={() => window.electronAPI.antigravityOpenVerification?.()
+                                .then(r => { if (!r.success) setAntigravityError(r.error || t('Could not open the Google verification page.')); })
+                                .catch(() => setAntigravityError(t('Could not open the Google verification page.')))}
+                        >
+                            <ExternalLink size={12} strokeWidth={1.75} />
+                            {t('Verify account')}
+                        </button>
+                    </div>
+                ) : antigravityError && <p className="text-xs aip-warn-fg" role="alert">{antigravityError}</p>}
             </div>
 
             {/* Codex — ChatGPT subscription proxy.

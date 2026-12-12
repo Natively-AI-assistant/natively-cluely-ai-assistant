@@ -63,6 +63,8 @@ export type AntigravityErrorCode =
    * sign-out).
    */
   | 'setup_no_project'
+  /** Google answered 403 VALIDATION_REQUIRED: the account must be verified in a browser first. */
+  | 'verification_required'
   | 'models'
   | 'request'
   | 'response'
@@ -71,13 +73,46 @@ export type AntigravityErrorCode =
 export class AntigravityError extends Error {
   public readonly code: AntigravityErrorCode;
   public readonly status?: number;
+  /** Google's own verification page, for 'verification_required' only. */
+  public readonly verificationUrl?: string;
 
-  constructor(code: AntigravityErrorCode, message: string, status?: number) {
+  constructor(code: AntigravityErrorCode, message: string, status?: number, verificationUrl?: string) {
     super(message);
     this.name = 'AntigravityError';
     this.code = code;
     this.status = status;
+    this.verificationUrl = verificationUrl;
   }
+}
+
+export const ANTIGRAVITY_VERIFY_MESSAGE =
+  'Google needs you to verify this account before Antigravity can answer. Open Settings → AI Providers → Google Antigravity and choose Verify account.';
+
+/** Only Google's sign-in host is ever opened from a Google error body. */
+export function isGoogleVerificationUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname === 'accounts.google.com';
+  } catch { return false; }
+}
+
+/**
+ * A 403 whose body carries reason VALIDATION_REQUIRED (measured 2026-12-13 on
+ * both cloudcode-pa hosts: "Verify your account to continue.", with
+ * metadata.validation_url). Returns null for any other 403.
+ */
+export function parseAntigravityVerification(body: string): { url?: string } | null {
+  let details: unknown;
+  try { details = JSON.parse(body)?.error?.details; } catch { return null; }
+  if (!Array.isArray(details)) return null;
+  for (const detail of details) {
+    if (!detail || typeof detail !== 'object' || (detail as Record<string, unknown>).reason !== 'VALIDATION_REQUIRED') continue;
+    const metadata = (detail as Record<string, unknown>).metadata as Record<string, unknown> | undefined;
+    const url = metadata?.validation_url;
+    return isGoogleVerificationUrl(url) ? { url } : {};
+  }
+  return null;
 }
 
 export interface AntigravityOAuthTokens {
@@ -98,6 +133,8 @@ export interface AntigravityStatus {
   expiresAt?: number;
   projectId?: string;
   error?: string;
+  /** Google wants the account verified before it answers; openVerification() opens its page. */
+  verificationRequired?: boolean;
 }
 
 export interface AntigravityImage {
@@ -119,8 +156,6 @@ export function resolveAntigravityWireModel(
   wireAliases?: ReadonlyMap<string, string>,
 ): string {
   const normalized = model.toLowerCase().replace(/^models\//, '');
-  const dynamicAlias = wireAliases?.get(normalized);
-  if (dynamicAlias) return dynamicAlias;
   // The catalogue carries a `-tiered` twin for each of these families, and its
   // own tieredModelIds.flash names gemini-3.8-flash-tiered.
   if (normalized.startsWith('gemini-3.8-flash')) return 'gemini-3.8-flash-tiered';
@@ -129,7 +164,10 @@ export function resolveAntigravityWireModel(
   if (normalized === 'gemini-3.1-pro-high' || normalized === 'gemini-3.1-pro') {
     return 'gemini-pro-agent';
   }
-  return normalized;
+  // Families without a measured rule above (Gemini 4+) take their wire id from
+  // the fetched catalogue. The measured rules stay first so a catalogue field
+  // can never re-route a model that already works.
+  return wireAliases?.get(normalized) ?? normalized;
 }
 
 export function parseAntigravityWireModelMap(value: unknown): Map<string, string> {
@@ -146,7 +184,9 @@ export function parseAntigravityWireModelMap(value: unknown): Map<string, string
     const normalized = id.toLowerCase().replace(/^models\//, '');
     const item = raw as Record<string, unknown>;
     const explicit = typeof item.model === 'string' ? item.model.trim().toLowerCase().replace(/^models\//, '') : '';
-    if (explicit) {
+    // `model` may be an internal enum rather than a wire id; the catalogue's real
+    // shape has not been captured, so accept it only when it names another entry.
+    if (explicit && explicit !== normalized && knownIds.has(explicit)) {
       aliases.set(normalized, explicit);
       continue;
     }
@@ -354,22 +394,61 @@ export function buildAntigravityRequestPayload(input: {
   };
 }
 
+/** gemini-3.8-flash → "Gemini 3.8 Flash", gemini-4-hydrogen-sonar → "Gemini 4 Hydrogen Sonar". */
+export function antigravityModelLabel(id: string): string {
+  return id.split('-').filter(Boolean).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
+}
+
 export function parseAntigravityModels(value: unknown): AntigravityModel[] {
   const models = value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>).models
     : undefined;
   if (!models || typeof models !== 'object' || Array.isArray(models)) return [];
 
+  // Since late 2026 Google sends 3.8 Flash and Gemini 4 only as unnamed entries
+  // (gemini-3.8-flash-tiered, gemini-4-hydrogen-sonar), and the named 3.7/3.8
+  // tiers are gone. An unnamed entry is listed, under a generated name, when the
+  // catalogue's tieredModelIds point at it (flash/pro, the IDE's own choice) or
+  // it is Gemini 4 or newer, and no named entry of the same model exists.
+  const pointedAt = new Set<string>();
+  const tiered = (value as Record<string, unknown>).tieredModelIds;
+  if (tiered && typeof tiered === 'object' && !Array.isArray(tiered)) {
+    for (const [slot, ids] of Object.entries(tiered as Record<string, unknown>)) {
+      if (slot === 'flashLite' || !Array.isArray(ids)) continue;
+      for (const id of ids) if (typeof id === 'string') pointedAt.add(id);
+    }
+  }
+  // Image generators (Nano Banana) are not chat models. The catalogue names
+  // them in imageGenerationModelIds; the name check covers a catalogue without it.
+  const imageModels = new Set<string>();
+  const imageIds = (value as Record<string, unknown>).imageGenerationModelIds;
+  if (Array.isArray(imageIds)) for (const id of imageIds) if (typeof id === 'string') imageModels.add(id);
+  const named = Object.entries(models as Record<string, unknown>)
+    .filter(([, raw]) => typeof (raw as Record<string, unknown> | null)?.displayName === 'string'
+      && ((raw as Record<string, unknown>).displayName as string).trim())
+    .map(([id]) => id);
+
   const result: AntigravityModel[] = [];
   for (const [id, raw] of Object.entries(models as Record<string, unknown>)) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
     const item = raw as Record<string, unknown>;
-    const label = typeof item.displayName === 'string' ? item.displayName.trim() : '';
+    let label = typeof item.displayName === 'string' ? item.displayName.trim() : '';
+    if (!label && (pointedAt.has(id) || /^gemini-(?:[4-9]|\d{2,})(?:[.-]|$)/.test(id))) {
+      const family = id.replace(/-tiered$/, '').replace(/-(?:minimal|low|medium|high|xhigh)$/, '');
+      // Same model (gemini-4-x vs gemini-4-x-high) or a variant of a named one
+      // (gemini-4-carbon-agent beside gemini-4-carbon): keep only the named entry.
+      const sameModel = (other: string) => other === family || other.startsWith(`${family}-`) || family.startsWith(`${other}-`);
+      if (!named.some(sameModel)) label = antigravityModelLabel(family);
+    }
     const quota = item.quotaInfo && typeof item.quotaInfo === 'object'
       ? (item.quotaInfo as Record<string, unknown>).remainingFraction
       : undefined;
     if (!label || item.isInternal === true || !id || id.startsWith('gemini-3.5-flash')) continue;
+    // The live catalogue (2026-12-13) lists claude-*-disabled entries with
+    // `disabled: true` and no quotaInfo; they must not reach the picker.
+    if (item.disabled === true) continue;
     if (id.toLowerCase().includes('image') || label.toLowerCase().includes('flash lite')) continue;
+    if (imageModels.has(id) || /nano[\s-]?banana/i.test(`${id} ${label}`)) continue;
     if (quota != null && (typeof quota !== 'number' || !Number.isFinite(quota) || quota <= 0)) continue;
     result.push({ id, label });
   }
@@ -467,6 +546,8 @@ async function responseJson(response: Response, phase: AntigravityErrorCode): Pr
     const status = response.status;
     let oauthError: unknown;
     try { oauthError = JSON.parse(body)?.error; } catch { /* Non-JSON errors are transient session failures. */ }
+    const verification = status === 403 ? parseAntigravityVerification(body) : null;
+    if (verification) throw new AntigravityError('verification_required', ANTIGRAVITY_VERIFY_MESSAGE, status, verification.url);
     const permanent = phase === 'token_refresh' && (status === 400 || status === 401) && oauthError === 'invalid_grant';
     const message = permanent
       ? 'Google session expired. Sign in again.'
@@ -641,6 +722,9 @@ export class AntigravityService extends EventEmitter {
   private signedOut = false;
   private backgroundRefreshFailures = 0;
   private lastError: string | undefined;
+  /** Set by a 403 VALIDATION_REQUIRED; cleared by the next answer, sign-in or sign-out. */
+  private verificationRequired = false;
+  private verificationUrl: string | null = null;
 
   private constructor() { super(); }
 
@@ -680,7 +764,35 @@ export class AntigravityService extends EventEmitter {
       inProgress: Boolean(this.activeLogin),
       ...(tokens ? { expiresAt: tokens.expiresAt, projectId: tokens.projectId } : {}),
       ...(this.lastError ? { error: this.lastError } : {}),
+      ...(this.verificationRequired ? { verificationRequired: true } : {}),
     };
+  }
+
+  /** Opens Google's verification page for this account (only accounts.google.com). */
+  public async openVerification(): Promise<{ success: boolean; error?: string }> {
+    const url = this.verificationUrl && isGoogleVerificationUrl(this.verificationUrl)
+      ? this.verificationUrl : 'https://accounts.google.com/';
+    try {
+      await shell.openExternal(url);
+      return { success: true };
+    } catch {
+      return { success: false, error: 'Could not open the Google verification page.' };
+    }
+  }
+
+  private noteVerification(error: AntigravityError): void {
+    this.verificationRequired = true;
+    if (isGoogleVerificationUrl(error.verificationUrl)) this.verificationUrl = error.verificationUrl;
+    this.lastError = error.message;
+    this.emit('status-changed', this.getStatus());
+  }
+
+  private clearVerification(): void {
+    if (!this.verificationRequired) return;
+    this.verificationRequired = false;
+    this.verificationUrl = null;
+    if (this.lastError === ANTIGRAVITY_VERIFY_MESSAGE) this.lastError = undefined;
+    this.emit('status-changed', this.getStatus());
   }
 
   public cancelLogin(): boolean {
@@ -699,6 +811,8 @@ export class AntigravityService extends EventEmitter {
     if (this.activeLogin) throw new AntigravityError('callback', 'Google sign-in is already in progress.');
     const generation = ++this.generation;
     this.signedOut = false;
+    this.verificationRequired = false;
+    this.verificationUrl = null;
     const pkce = generateAntigravityPkce();
     const server = startCallbackServer(pkce.state);
     const controller = new AbortController();
@@ -801,6 +915,8 @@ export class AntigravityService extends EventEmitter {
     this.cachedModels = null;
     this.cachedWireModels = null;
     this.lastError = undefined;
+    this.verificationRequired = false;
+    this.verificationUrl = null;
     this.emit('models-changed', []);
     this.emit('status-changed', this.getStatus());
     return { success: true };
@@ -953,6 +1069,15 @@ export class AntigravityService extends EventEmitter {
     this.assertGeneration(generation);
     if (!token) throw new AntigravityError('auth_required', this.lastError || 'Sign in with Google Antigravity first.');
     const projectId = this.cachedTokens?.projectId || this.loadFromStorage()?.projectId || '';
+    // A tiered pick from a family with no measured rule (Gemini 4+) needs the
+    // catalogue's alias map. After a restart the first turn can stream before
+    // anything fetched the catalogue, so fetch it once here. On failure the id
+    // goes out as is (the old behaviour) and later turns do not retry.
+    if (!this.cachedWireModels && resolveAntigravityWireModel(input.model) === input.model.toLowerCase().replace(/^models\//, '')
+      && /-(?:minimal|low|medium|high|xhigh)$/i.test(input.model)) {
+      await this.getModels().catch(() => { this.cachedWireModels ??= new Map(); });
+      this.assertGeneration(generation);
+    }
     const payload = buildAntigravityRequestPayload({
       ...input,
       projectId,
@@ -970,6 +1095,8 @@ export class AntigravityService extends EventEmitter {
       }, token, 4, ANTIGRAVITY_STREAM_TIMEOUT_MS);
       if (!response.ok) {
         const status = response.status;
+        const verification = status === 403 ? parseAntigravityVerification(await response.text().catch(() => '')) : null;
+        if (verification) throw new AntigravityError('verification_required', ANTIGRAVITY_VERIFY_MESSAGE, status, verification.url);
         const message = status === 401
           ? 'Google access was rejected. Refresh the session or sign in again.'
           : status === 403
@@ -987,6 +1114,7 @@ export class AntigravityService extends EventEmitter {
         const text = parseAntigravityEvent(await response.text());
         this.assertGeneration(generation);
         if (!text) throw new AntigravityError('response', 'Google returned no answer.');
+        this.clearVerification();
         yield text;
         return;
       }
@@ -1011,8 +1139,13 @@ export class AntigravityService extends EventEmitter {
       }
       if (generation !== this.generation || this.signedOut) throw new AntigravityError('cancelled', 'Google request cancelled.');
       if (!emitted) throw new AntigravityError('response', 'Google returned no answer.');
+      this.clearVerification();
     } catch (error) {
       if (error instanceof AntigravityError && error.code === 'auth_revoked') throw error;
+      if (error instanceof AntigravityError && error.code === 'verification_required') {
+        this.noteVerification(error);
+        throw error;
+      }
       if (input.signal?.aborted || (request.signal.aborted && !streamTimedOut && this.generation !== generation)) {
         throw new AntigravityError('cancelled', 'Google request cancelled.');
       }
@@ -1059,6 +1192,8 @@ export class AntigravityService extends EventEmitter {
   private markSignedOut(message: string): void {
     this.generation += 1;
     this.signedOut = true;
+    this.verificationRequired = false;
+    this.verificationUrl = null;
     this.cachedTokens = null;
     this.cachedModels = null;
     this.cachedWireModels = null;

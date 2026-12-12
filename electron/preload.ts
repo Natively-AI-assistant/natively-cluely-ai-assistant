@@ -854,12 +854,13 @@ interface ElectronAPI {
   // startLogin kicks off the PKCE flow + opens the system browser; the
   // renderer listens for codex:login:complete / :failed events to update UI.
   codexLoginStatus: () => Promise<{ success: boolean; signedIn: boolean; source?: 'natively' | 'codex-cli' | null; cliLogin?: 'ok' | 'expired' | 'missing' | 'api-key' | 'invalid'; email?: string; expiresAt?: number; error?: string }>;
-  antigravityStatus: () => Promise<{ signedIn: boolean; inProgress: boolean; expiresAt?: number; projectId?: string; error?: string }>;
+  antigravityStatus: () => Promise<{ signedIn: boolean; inProgress: boolean; expiresAt?: number; projectId?: string; error?: string; verificationRequired?: boolean }>;
   antigravityStartLogin: () => Promise<{ success: boolean; error?: string }>;
   antigravityCancelLogin: () => Promise<void>;
+  antigravityOpenVerification: () => Promise<{ success: boolean; error?: string }>;
   antigravitySignOut: () => Promise<{ success: boolean; error?: string }>;
   antigravityModels: (force?: boolean) => Promise<{ success: boolean; models: { id: string; label: string }[]; error?: string }>;
-  onAntigravityStatusChanged: (callback: (status: { signedIn: boolean; inProgress: boolean; expiresAt?: number; projectId?: string; error?: string }) => void) => () => void;
+  onAntigravityStatusChanged: (callback: (status: { signedIn: boolean; inProgress: boolean; expiresAt?: number; projectId?: string; error?: string; verificationRequired?: boolean }) => void) => () => void;
   codexStartLogin: () => Promise<{ success: boolean; email?: string; expiresAt?: number; error?: string }>;
   codexSignOut: () => Promise<{ success: boolean; error?: string }>;
   codexRefreshTokens: () => Promise<{ success: boolean; email?: string; expiresAt?: number; error?: string }>;
@@ -2967,6 +2968,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   antigravityStatus: () => ipcRenderer.invoke('antigravity:status'),
   antigravityStartLogin: () => ipcRenderer.invoke('antigravity:start-login'),
   antigravityCancelLogin: () => ipcRenderer.invoke('antigravity:cancel-login'),
+  antigravityOpenVerification: () => ipcRenderer.invoke('antigravity:open-verification'),
   antigravitySignOut: () => ipcRenderer.invoke('antigravity:sign-out'),
   antigravityModels: (force?: boolean) => ipcRenderer.invoke('antigravity:models', force),
   onAntigravityStatusChanged: (callback) => {

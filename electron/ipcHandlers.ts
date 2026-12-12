@@ -16957,6 +16957,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     catch (error: any) { return { success: false, error: error.message }; }
   });
   safeHandle('antigravity:cancel-login', () => antigravity.cancelLogin());
+  // Opens Google's own verification page; the URL never comes from the renderer.
+  safeHandle('antigravity:open-verification', () => antigravity.openVerification());
   safeHandle('antigravity:sign-out', async () => {
     try { return await antigravity.signOut(); }
     catch (error: any) { return { success: false, error: error.message }; }
