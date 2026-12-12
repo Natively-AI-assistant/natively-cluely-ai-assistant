@@ -38,7 +38,7 @@ function rig(over = {}) {
         },
         log: (l) => logs.push(l),
     };
-    const ai = new AutoAnswerModelAutoInstall(deps, 2);
+    const ai = new AutoAnswerModelAutoInstall(deps, 2, world.maxCancels ?? 2);
     return { ai, calls, logs, world, done: (s) => finish(s) };
 }
 
@@ -99,17 +99,38 @@ describe('when it starts', () => {
 
 describe('meetings and the user', () => {
     test('a meeting cancels the download, and it is not counted as a failure', async () => {
-        const r = rig();
+        const r = rig({ maxCancels: 3 });
         r.ai.maybeStart('launch');
         r.ai.onMeetingStart();
         assert.equal(r.calls[0].aborted, true);
         await settle(); await settle();
         assert.equal(r.ai.running, false);
-        for (let i = 0; i < 3; i++) {
-            assert.equal(r.ai.maybeStart('meeting_ended'), true, `resumes after meeting ${i + 1}`);
+        assert.equal(r.ai.maybeStart('meeting_ended'), true, 'starts again after the meeting');
+        r.done({ state: 'error', retryable: true });
+        await settle(); await settle();
+        assert.equal(r.ai.maybeStart('meeting_ended'), true, 'one real failure: still trying');
+    });
+
+    test('after two meeting cancels it waits for the next launch (no 151 MB pulled over and over)', async () => {
+        const r = rig();
+        for (let i = 0; i < 2; i++) {
+            assert.equal(r.ai.maybeStart('meeting_ended'), true);
             r.ai.onMeetingStart();
             await settle(); await settle();
         }
+        assert.equal(r.ai.blockedBy(), 'cancelled_too_often');
+        assert.equal(r.calls.length, 2);
+    });
+
+    test('Remove is not counted as a meeting cancel', async () => {
+        const r = rig();
+        r.ai.maybeStart('launch');
+        r.ai.cancel();
+        await settle(); await settle();
+        r.ai.maybeStart('launch');
+        r.ai.cancel();
+        await settle(); await settle();
+        assert.equal(r.ai.blockedBy(), null);
     });
 
     test('two real failures and it stops trying this run', async () => {

@@ -15,7 +15,10 @@
 //    key or a Pro licence; trial and unsupported machines never get here) and
 //    Auto Answer is on.
 //  - Never during a meeting. A meeting that starts mid-download cancels it, so
-//    the meeting keeps the bandwidth; the next quiet moment starts it again.
+//    the meeting keeps the bandwidth. The installer keeps no partial file, so
+//    the next quiet moment starts the download again from the beginning; after
+//    MAX_CANCELS cancels it waits for the next launch, so 151 MB is not pulled
+//    over and over on a day of back-to-back meetings.
 //  - Never after the user removed the model in Settings.
 //  - At most MAX_ATTEMPTS failed tries per app run (a cancel is not a try).
 //  - NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL=off turns it off.
@@ -37,6 +40,7 @@ export interface AutoAnswerModelAutoInstallDeps {
 }
 
 export const AUTO_INSTALL_MAX_ATTEMPTS = 2;
+export const AUTO_INSTALL_MAX_CANCELS = 2;
 
 export function autoInstallSwitchedOff(env: Record<string, string | undefined>): boolean {
     return (env.NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL || '').trim().toLowerCase() === 'off';
@@ -45,8 +49,13 @@ export function autoInstallSwitchedOff(env: Record<string, string | undefined>):
 export class AutoAnswerModelAutoInstall {
     private controller: AbortController | null = null;
     private failures = 0;
+    private cancels = 0;
 
-    constructor(private readonly deps: AutoAnswerModelAutoInstallDeps, private readonly maxAttempts = AUTO_INSTALL_MAX_ATTEMPTS) {}
+    constructor(
+        private readonly deps: AutoAnswerModelAutoInstallDeps,
+        private readonly maxAttempts = AUTO_INSTALL_MAX_ATTEMPTS,
+        private readonly maxCancels = AUTO_INSTALL_MAX_CANCELS,
+    ) {}
 
     /** Why it would not start now, or null when it would. For logs and tests. */
     blockedBy(): string | null {
@@ -54,6 +63,7 @@ export class AutoAnswerModelAutoInstall {
         if (autoInstallSwitchedOff(d.env)) return 'switched_off';
         if (this.controller) return 'running';
         if (this.failures >= this.maxAttempts) return 'gave_up';
+        if (this.cancels >= this.maxCancels) return 'cancelled_too_often';
         let removed = false;
         try { removed = d.removedByUser() === true; } catch { removed = true; }
         if (removed) return 'removed_by_user';
@@ -80,7 +90,7 @@ export class AutoAnswerModelAutoInstall {
         try { started = this.deps.install(controller.signal); } catch (e) { started = Promise.reject(e); }
         started.then((s) => {
             if (s.state === 'installed') this.deps.log('[AutoAnswerModel] background install done');
-            else if (controller.signal.aborted) this.deps.log('[AutoAnswerModel] background install paused for a meeting');
+            else if (controller.signal.aborted) this.deps.log('[AutoAnswerModel] background install cancelled for a meeting');
             else { this.failures++; this.deps.log(`[AutoAnswerModel] background install ended: ${s.state}`); }
         }, (e) => {
             if (!controller.signal.aborted) this.failures++;
@@ -91,12 +101,17 @@ export class AutoAnswerModelAutoInstall {
         return true;
     }
 
-    /** A meeting started: it keeps the bandwidth. The download resumes at the next quiet moment. */
+    /** A meeting started: it keeps the bandwidth. The download starts again at the next quiet moment. */
     onMeetingStart(): void {
+        if (this.abortRunning()) this.cancels++;
+    }
+
+    private abortRunning(): boolean {
         const c = this.controller;
-        if (!c) return;
+        if (!c) return false;
         this.controller = null;
         try { c.abort(); } catch { /* already done */ }
+        return true;
     }
 
     /**
@@ -110,7 +125,7 @@ export class AutoAnswerModelAutoInstall {
 
     /** The user removed the model: stop any background download now. */
     cancel(): void {
-        this.onMeetingStart();
+        this.abortRunning();
     }
 
     get running(): boolean { return this.controller !== null; }
