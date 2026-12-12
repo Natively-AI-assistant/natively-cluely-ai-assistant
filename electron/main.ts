@@ -1491,6 +1491,7 @@ import { OllamaManager } from './services/OllamaManager'
 import { linkSessionToCalendar, cancelSessionCalendarLink } from './services/calendar/SessionCalendarLinker'
 import { configureAssistService, getAssistService } from './services/assist/AssistService'
 import { liveHelperDisplayKind, type LiveHelperAction } from './llm/liveHelpers'
+import { autoAnswerDraftsAhead } from './llm/draftAheadGuard'
 import { buildUserIdentity } from './services/assist/assistPeople'
 import { notesMayUseModel } from './services/assist/assistPrivacy'
 import { showLauncherForReminderDraft } from './services/assist/reminderDraftWindow'
@@ -2483,8 +2484,10 @@ export class AppState {
     this.intelligenceManager = new IntelligenceManager(this.processingHelper.getLLMHelper())
     // Only the Auto Answer dispatch ever adopts an answer drafted on interim
     // speech; a press answers afresh. With Auto Answer off those drafts were
-    // billed and never shown (quota-burn 2026-12-11), so they wait for it.
-    try { this.intelligenceManager.setInterimDraftGate(() => this.isAutoAnswerActive()) } catch (e) { console.warn('[AppState] interim draft gate wiring skipped:', e) }
+    // billed and never shown (quota-burn 2026-12-11). With it on, Auto Answer
+    // now decides first and then generates (autoAnswerDraftsAhead), so they
+    // run only when drafting ahead is switched back on.
+    try { this.intelligenceManager.setInterimDraftGate(() => autoAnswerDraftsAhead(process.env) && this.isAutoAnswerActive()) } catch (e) { console.warn('[AppState] interim draft gate wiring skipped:', e) }
     this.liveNotes = new LiveNotesSession({
       setLive: (text) => this.intelligenceManager.setLiveUserNotes(text),
       saveEnded: (meetingId, text) => { DatabaseManager.getInstance().setMeetingUserNotes(meetingId, text); },
@@ -4006,10 +4009,14 @@ export class AppState {
     cancelAutomaticAnswer: (reason) => this.intelligenceManager.cancelAutomaticAnswer(reason),
     // Speculative prefetch (2026-08-25): key the engine's own interim
     // speculation to this candidate, and let the engine start the answer while
-    // the judge is still deciding.
+    // the judge is still deciding. Since 2026-12-12 Auto Answer decides first
+    // and then generates: without prefetchAnswer the engine starts no answer
+    // until the decider has said to answer (autoAnswerDraftsAhead).
     noteCandidate: (id, gen) => this.intelligenceManager.noteAutoAnswerCandidate(id, gen),
     speculativeSnapshot: () => this.intelligenceManager.getSpeculativeSnapshot(),
-    prefetchAnswer: (id, text) => this.intelligenceManager.prefetchAutoAnswer(id, text),
+    ...(autoAnswerDraftsAhead(process.env) ? {
+      prefetchAnswer: (id, text) => this.intelligenceManager.prefetchAutoAnswer(id, text),
+    } : {}),
     // The retrieval query's embedding, started when the interviewer stops rather
     // than when the final lands (~0.7 s later). Filler words are stripped as the
     // orchestrator strips them from the question, so the texts line up.

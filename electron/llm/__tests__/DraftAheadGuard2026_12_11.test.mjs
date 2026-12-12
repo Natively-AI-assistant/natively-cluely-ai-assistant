@@ -169,10 +169,11 @@ describe('engine', () => {
 });
 
 describe('wiring', () => {
-    test('main gates interim drafts on isAutoAnswerActive, through the manager', () => {
+    test('main gates interim drafts on drafting ahead and isAutoAnswerActive, through the manager', () => {
         const root = path.resolve(__dirname, '../../..');
         const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
-        assert.match(main, /this\.intelligenceManager\.setInterimDraftGate\(\(\) => this\.isAutoAnswerActive\(\)\)/);
+        // Decide first, then generate (2026-12-12): closed unless drafting ahead is switched back on.
+        assert.match(main, /this\.intelligenceManager\.setInterimDraftGate\(\(\) => autoAnswerDraftsAhead\(process\.env\) && this\.isAutoAnswerActive\(\)\)/);
         const mgr = fs.readFileSync(path.join(root, 'electron/IntelligenceManager.ts'), 'utf8');
         assert.match(mgr, /setInterimDraftGate\(gate: \(\(\) => boolean\) \| null\): void \{\s*this\.engine\.setInterimDraftGate\(gate\);/);
     });

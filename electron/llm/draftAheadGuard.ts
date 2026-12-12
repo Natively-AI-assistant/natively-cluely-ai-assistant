@@ -30,6 +30,25 @@
 
 export const DRAFT_AHEAD_MAX_UNSHOWN = 6;
 
+/**
+ * Decide first, then generate (2026-12-12). Auto Answer used to start writing
+ * an answer while the decider was still ruling (the prefetch) and on interim
+ * interviewer speech, then adopt that draft if the verdict said answer.
+ * Replayed through the real engine on 8 recorded interviews and calls (89
+ * questions, same timing for every variant), waiting for the decision showed
+ * as many answers, never an answer written before the question was finished
+ * (6 before), no paid draft that nobody saw (114 before) and about half the
+ * AI tokens per shown answer. It costs time: the answer starts when the
+ * decider says so, about 0.2 s later with the on-device decider and about
+ * 0.8 s later with the cloud judge (median, same question).
+ *
+ * Off by default. NATIVELY_AUTO_ANSWER_DRAFT_AHEAD=on restores drafting ahead
+ * (both triggers), for side-by-side checks. The same on macOS and Windows.
+ */
+export function autoAnswerDraftsAhead(env: Record<string, string | undefined>): boolean {
+    return (env.NATIVELY_AUTO_ANSWER_DRAFT_AHEAD || '').trim().toLowerCase() === 'on';
+}
+
 export class DraftAheadGuard {
     private unshown = 0;
     private holding = false;
