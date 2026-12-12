@@ -416,7 +416,7 @@ export function replaceMermaidBlock(text, diagramIndex, newSource) {
   const openLine = /\n$/.test(opening) ? opening : `${opening}\n`;
   const body = String(newSource)
     .replace(/\r\n?/g, '\n')
-    .replace(/\s+$/, '')
+    .trimEnd()
     .split('\n')
     .map((line) => (line ? indent + line : line))
     .join('\n');

@@ -23477,17 +23477,26 @@ export function initializeIpcHandlers(appState: AppState): void {
     // statements + questions and observe whether the speculative trigger fires.
     safeHandle('__e2e__:inject-transcript', async (
       _,
-      seg: { speaker: string; text: string; final?: boolean; confidence?: number },
+      seg: { speaker: string; text: string; final?: boolean; confidence?: number; toSurfaces?: boolean },
     ) => {
       try {
+        const timestamp = Date.now();
+        const final = seg.final !== false;
+        const confidence = typeof seg.confidence === 'number' ? seg.confidence : 0.9;
         appState.getIntelligenceManager().handleTranscript({
           speaker: seg.speaker,
           text: seg.text,
-          timestamp: Date.now(),
-          final: seg.final !== false,
-          confidence: typeof seg.confidence === 'number' ? seg.confidence : 0.9,
+          timestamp,
+          final,
+          confidence,
           origin: 'test',
         } as any);
+        // `toSurfaces`: also reach the windows the way a real mic segment
+        // does, so the overlay's Speak recording (which listens only to
+        // native-audio-transcript) can be driven by a test.
+        if (seg.toSurfaces === true) {
+          (appState as any).emitTranscriptToSurfaces?.({ speaker: seg.speaker, text: seg.text, timestamp, final, confidence });
+        }
         return { success: true };
       } catch (e: any) {
         console.error('[E2E] inject-transcript error:', e);

@@ -269,3 +269,189 @@ export function simulateLateWtaAfterChatPlaceholder(
   }
   return finalizeStreamingByIntentMessages(messages, 'what_to_answer', wtaAnswer, idFactory);
 }
+
+// ── Two answers streaming at once (2026-12-11) ──────────────────────────────
+// The overlay paints ONE stream at a time (streamingMsgIdRef/TextRef/IntentRef
+// in NativelyInterface). Two answers can still be in flight together: a spoken
+// question sent with Stop, then What to Answer pressed two seconds later (a
+// customer's dry run, 10 Dec 04:46:21 → 04:46:23 UTC). Each token of the one
+// that was not painting took the slot back: shouldFlushPreviousStream sealed
+// the other row and opened a new one, so the tokens alternated rows. Every
+// fragment stood on its own line, a Mermaid block was scattered over a dozen
+// rows (its card said "The diagram was cut off before it finished"), and a
+// stray fence opened a code card around half a sentence.
+//
+// Now the stream that loses the slot is PARKED: its row stays open and keeps
+// receiving its own tokens (painted through React, not the reveal ticker) until
+// its own done, error or discard arrives. The stream that holds the slot is
+// never interrupted by the other one's tokens.
+
+/**
+ * Whether the stream holding the slot must be parked (kept open in its own
+ * row) because a stream of another intent is taking the slot. A stream whose
+ * provider already finished (a deferred finalize is draining it) is not
+ * parked: nothing more will arrive for it, and the existing flush commits it.
+ */
+export function shouldParkDisplacedStream({ activeMsgId, activeIntent, incomingIntent, activeStreamDone }) {
+  if (activeMsgId == null || activeIntent == null) return false;
+  if (activeIntent === incomingIntent) return false;
+  return !activeStreamDone;
+}
+
+/**
+ * Whether a token belongs to a parked stream: one of that intent is parked and
+ * the slot is not (or no longer) painting that intent.
+ */
+export function isParkedStreamToken(parked, activeIntent, incomingIntent) {
+  if (!parked || typeof parked.has !== 'function') return false;
+  return parked.has(incomingIntent) && activeIntent !== incomingIntent;
+}
+
+/** Whether a row belongs to a parked stream. */
+export function isParkedRowId(parked, msgId) {
+  if (!parked || msgId == null) return false;
+  for (const p of parked.values()) if (p.msgId === msgId) return true;
+  return false;
+}
+
+/**
+ * Paint a parked stream's text so far onto its row. The row stays streaming,
+ * so a diagram still being written shows as being drawn, not as cut off.
+ * A row that was already sealed (a finalize won the race) is left alone.
+ */
+export function updateParkedStreamRow(messages, msgId, text) {
+  if (!Array.isArray(messages) || !msgId) return messages;
+  const idx = messages.findLastIndex((m) => m.id === msgId);
+  if (idx === -1) return messages;
+  const row = messages[idx];
+  if (row.isStreaming === false) return messages;
+  if (row.text === text) return messages;
+  const updated = [...messages];
+  updated[idx] = { ...row, text, isStreaming: true };
+  return updated;
+}
+
+/**
+ * End a parked stream's row: its final text, sealed. A row that never got a
+ * word is removed rather than left as an empty answer.
+ */
+export function finalizeParkedStreamRow(messages, msgId, text) {
+  if (!Array.isArray(messages) || !msgId) return messages;
+  const idx = messages.findLastIndex((m) => m.id === msgId);
+  if (idx === -1) return messages;
+  const row = messages[idx];
+  if (!text) {
+    if (!row.text) return messages.filter((_, i) => i !== idx);
+    const updated = [...messages];
+    updated[idx] = { ...row, isStreaming: false };
+    return updated;
+  }
+  const updated = [...messages];
+  updated[idx] = { ...row, text, isStreaming: false };
+  return updated;
+}
+
+/**
+ * The renderer's token routing with parking, as a pure model (used by tests;
+ * NativelyInterface.queueToken does the same with refs). `events` is a list of
+ * { intent, token } in arrival order, or { intent, done: true, finalText? }.
+ * Returns the rows. Each stream starts in its own placeholder row when
+ * `placeholders` lists its intent (an answer the user started), like
+ * prepareIntelligenceStreamPlaceholder / the Answer-now chat placeholder.
+ */
+export function simulateConcurrentStreams(messages, events, { idFactory, keepParkedOpen = true } = {}) {
+  let n = 0;
+  const nextId = idFactory ?? (() => `row-${++n}`);
+  let rows = Array.isArray(messages) ? [...messages] : [];
+  const slot = { msgId: null, intent: null, text: '' };
+  const parked = new Map();
+
+  const park = (incomingIntent) => {
+    if (!shouldParkDisplacedStream({
+      activeMsgId: slot.msgId, activeIntent: slot.intent, incomingIntent, activeStreamDone: false,
+    })) return false;
+    parked.set(slot.intent, { msgId: slot.msgId, text: slot.text });
+    rows = updateParkedStreamRow(rows, slot.msgId, slot.text);
+    slot.msgId = null; slot.intent = null; slot.text = '';
+    return true;
+  };
+  const sealParked = (intent, finalText) => {
+    const p = parked.get(intent);
+    if (!p) return false;
+    parked.delete(intent);
+    rows = finalizeParkedStreamRow(rows, p.msgId, finalText || p.text);
+    return true;
+  };
+
+  for (const ev of events) {
+    if (ev.placeholder) {
+      sealParked(ev.intent);
+      park(ev.intent);
+      const id = nextId();
+      slot.msgId = id; slot.intent = ev.intent; slot.text = '';
+      // The real placeholder reducer: it seals open rows, except parked ones.
+      rows = prepareIntelligenceStreamPlaceholderMessages(rows, ev.intent, id, keepParkedOpen ? parkedRowIds(parked) : null);
+      continue;
+    }
+    if (ev.done) {
+      if (slot.intent !== ev.intent && sealParked(ev.intent, ev.finalText)) continue;
+      if (slot.intent === ev.intent) {
+        rows = commitStreamingFlush(rows, slot.msgId, ev.finalText || slot.text);
+        slot.msgId = null; slot.intent = null; slot.text = '';
+      }
+      continue;
+    }
+    const { intent, token } = ev;
+    if (isParkedStreamToken(parked, slot.intent, intent)) {
+      const p = parked.get(intent);
+      p.text += token;
+      rows = updateParkedStreamRow(rows, p.msgId, p.text);
+      continue;
+    }
+    if (shouldFlushPreviousStream(slot.intent, intent, slot.msgId) && !park(intent)) {
+      rows = commitStreamingFlush(rows, slot.msgId, slot.text);
+      slot.msgId = null; slot.intent = null; slot.text = '';
+    }
+    if (slot.msgId == null) {
+      const id = nextId();
+      slot.msgId = id; slot.intent = intent; slot.text = token;
+      rows = applyFirstStreamingToken(rows, { id, token, intent });
+      continue;
+    }
+    slot.text += token;
+    slot.intent = intent;
+    rows = rows.map((m) => (m.id === slot.msgId ? { ...m, text: slot.text } : m));
+  }
+  return rows;
+}
+
+/**
+ * Seal every streaming row except those of parked streams (`keepOpenIds`),
+ * which are still receiving their own answer.
+ */
+export function sealStreamingRowsExcept(messages, keepOpenIds) {
+  if (!Array.isArray(messages)) return messages;
+  const seal = (m) => m.isStreaming && !(keepOpenIds && keepOpenIds.has(m.id));
+  return messages.some(seal) ? messages.map((m) => (seal(m) ? { ...m, isStreaming: false } : m)) : messages;
+}
+
+/** The ids of parked streams' rows. */
+export function parkedRowIds(parked) {
+  const ids = new Set();
+  if (parked) for (const p of parked.values()) ids.add(p.msgId);
+  return ids;
+}
+
+/**
+ * Does a chat done/error belong to the answer the idle timer sealed? Ids are
+ * compared when both are known; an event without an id (older main) is taken
+ * as that answer's, because the slot holds another intent and must not be
+ * finalized by a chat event either way.
+ * @param {number|null|undefined} sealedStreamId
+ * @param {number|null|undefined} eventStreamId
+ * @returns {boolean}
+ */
+export function idleSealedDoneMatches(sealedStreamId, eventStreamId) {
+  if (typeof sealedStreamId === 'number' && typeof eventStreamId === 'number') return sealedStreamId === eventStreamId;
+  return true;
+}

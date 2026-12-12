@@ -98,7 +98,7 @@ test('Cmd+B re-expand respects a detached chat and re-reads the container', () =
 // What to Answer hotkey and main's manual start open their stream through
 // prepareIntelligenceStreamPlaceholder; Direct Assist through beginDirectAssist.
 test('an answer the user starts lifts the hold before its stream opens', () => {
-  const placeholder = between(code, 'const prepareIntelligenceStreamPlaceholder = useCallback(', '[flushToken, pinAnswerPanel, resumeAutoScroll]');
+  const placeholder = between(code, 'const prepareIntelligenceStreamPlaceholder = useCallback(', '[flushToken, pinAnswerPanel, resumeAutoScroll');
   assert.ok(placeholder.indexOf('resumeAutoScroll()') < placeholder.indexOf('streamingMsgIdRef.current = placeholderId'));
   const direct = between(code, 'const beginDirectAssist = useCallback(', 'settleDirectAssistIncomplete, resumeAutoScroll]);');
   assert.ok(direct.indexOf('resumeAutoScroll()') < direct.indexOf('streamingMsgIdRef.current = placeholderId'));

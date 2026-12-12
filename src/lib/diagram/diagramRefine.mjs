@@ -172,14 +172,14 @@ export function preserveDiagramsInRefinement(previous, refined) {
       // Original shape: lead sentence(s) → diagram → explanation.
       const breakAt = out.search(/\r?\n[ \t]*\r?\n/);
       if (breakAt === -1) {
-        out = `${out.replace(/\s+$/, '')}\n\n${renderBlock(first)}`;
+        out = `${out.trimEnd()}\n\n${renderBlock(first)}`;
       } else {
-        out = `${out.slice(0, breakAt).replace(/\s+$/, '')}\n\n${renderBlock(first)}\n\n${out.slice(breakAt).replace(/^\s+/, '')}`;
+        out = `${out.slice(0, breakAt).trimEnd()}\n\n${renderBlock(first)}\n\n${out.slice(breakAt).replace(/^\s+/, '')}`;
       }
     } else {
-      out = `${out.replace(/\s+$/, '')}\n\n${renderBlock(first)}`;
+      out = `${out.trimEnd()}\n\n${renderBlock(first)}`;
     }
-    for (const block of rest) out = `${out.replace(/\s+$/, '')}\n\n${renderBlock(block)}`;
+    for (const block of rest) out = `${out.trimEnd()}\n\n${renderBlock(block)}`;
     restored += missing.length;
   }
 

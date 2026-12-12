@@ -46,4 +46,5 @@ export function diagramViewLabel(view: string | null | undefined): string;
 export function diagramCardLabel(view: string | null | undefined): string;
 export const DIAGRAM_SVG_MAX_CHARS: number;
 export function isSafeDiagramSvg(svg: unknown): boolean;
+export function isDiagramSvgTooLarge(svg: unknown): boolean;
 export function diagramSourceKey(source: string): string;

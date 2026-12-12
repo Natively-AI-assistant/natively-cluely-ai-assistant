@@ -10,6 +10,7 @@ export function prepareIntelligenceStreamPlaceholderMessages<T extends { id: str
   prev: T[],
   intent: string,
   placeholderId: string,
+  keepOpenIds?: ReadonlySet<string> | null,
 ): T[];
 
 export function applyWhatToAnswerNullFeedbackMessages<T extends { id: string; role: string; text: string; intent?: string; isStreaming?: boolean }>(

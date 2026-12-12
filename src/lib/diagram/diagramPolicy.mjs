@@ -49,13 +49,27 @@ const DIAGRAM_TYPES = [
  */
 export const SUPPORTED_DIAGRAM_TYPES = Object.freeze(['flowchart', 'sequence', 'state', 'class', 'er', 'mindmap', 'timeline', 'gantt']);
 
+/**
+ * Ceilings that bound the work one diagram can cause, not what a diagram
+ * "should" be (the prompt asks for far less). They were 8000 chars / 220 lines
+ * / 60 nodes / 120 edges, and anything over them showed "too large to draw
+ * here" although Mermaid draws far bigger graphs quickly. Measured in the
+ * overlay (2026-12-12, pinned Mermaid, M-series Mac): a 150-node flowchart lays
+ * out in ~0.3 s, a 200-class class diagram in ~1.1 s, a 200-entity data model
+ * in ~0.8 s, a 300-node class diagram in ~1.7 s. At these ceilings the slowest
+ * family stays inside the renderer's 8 s wait on a machine several times
+ * slower, and a late drawing is still taken when it lands.
+ * The renderer's own Mermaid limits (maxTextSize, maxEdges in
+ * mermaidRenderer.ts) sit above these, so the policy is what refuses a block,
+ * with a readable message, never Mermaid's silent error picture.
+ */
 export const DIAGRAM_LIMITS = Object.freeze({
   /** Hard ceiling on source size handed to the renderer. */
-  maxSourceChars: 8000,
-  maxLines: 220,
-  /** Hard ceilings on estimated graph size (the prompt asks for far less). */
-  maxNodes: 60,
-  maxEdges: 120,
+  maxSourceChars: 40000,
+  maxLines: 1200,
+  /** Hard ceilings on estimated graph size. */
+  maxNodes: 250,
+  maxEdges: 400,
 });
 
 export const DIAGRAM_REJECTION = Object.freeze({
@@ -443,7 +457,11 @@ export function isPlaceholderDiagram(source, type) {
       }
       // Node labels only: text inside a shape, not the |"…"| on an arrow.
       const withoutEdges = line.replace(/\|[^|]*\|/g, ' ');
-      for (const m of withoutEdges.matchAll(/[\[({]+"([^"]+)"[\])}]+|[\[({]+([^"\[\](){}|]+)[\])}]+/g)) nodes.push(m[1] ?? m[2]);
+      // Starts only at the FIRST opener of a run ((?<!…)): any match from inside
+      // a run is also a match from its start, and without the lookbehind a long
+      // run of "(" was retried from every one of them, quadratically (1.9 s on
+      // a 40 000-char line).
+      for (const m of withoutEdges.matchAll(/(?<![\[({])[\[({]+"([^"]+)"[\])}]+|(?<![\[({])[\[({]+([^"\[\](){}|]+)[\])}]+/g)) nodes.push(m[1] ?? m[2]);
     }
     if (nodes.length === 0) return false;
     // A node drawn by its id alone has no label to be a gap.
@@ -551,7 +569,9 @@ export function checkDiagramSource(source, options = {}) {
   let text = stripFrontmatter(original, neutralised);
   text = stripDirectives(text, neutralised);
   text = stripInteraction(text, neutralised);
-  text = text.replace(/\s+$/, '');
+  // trimEnd, not /\s+$/: that regex retries from every space of a long run
+  // that is not at the end, which is quadratic (2 s on a 40 000-char line).
+  text = text.trimEnd();
   if (!text.trim()) return reject(DIAGRAM_REJECTION.EMPTY);
 
   const { type, view } = detectDiagramType(text);
@@ -687,8 +707,19 @@ const unsafeCssEitherWay = (text) => unsafeCss(text) || (text.includes('\\') && 
 const UNSAFE_SVG_RE =
   /url\(\s*(?!(?:&quot;|&#34;|&#x22;|&apos;|&#39;|["'])?\s*#)|@import|[\s/"'](?:[\w.-]+:)?href\s*=\s*["']?\s*(?!#)[^"'\s>]|[\s/"']src(?:set)?\s*=|<\s*\/?\s*(?:[\w.-]+:)?(?:script|foreignObject|iframe|image|img|a|use|animate|animateTransform|animateMotion|set|feImage|video|audio|source|track|object|embed|link|meta|base|form|input|button|textarea|handler|listener)\b|[\s/"']on[a-z]+\s*=|javascript:|vbscript:|expression\s*\(/i;
 
-/** Largest rendered SVG accepted across a process boundary (chars). */
-export const DIAGRAM_SVG_MAX_CHARS = 400_000;
+/**
+ * Largest rendered SVG accepted (chars), in the window and across a process
+ * boundary. It was 400 000, which a 30-entity data model already came within
+ * 15% of (345 KB measured) and a 100-class diagram passed, and the card then
+ * called a perfectly safe drawing "not safe to display". A 250-entity data
+ * model, the largest the source limits allow, is ~2.8 MB.
+ */
+export const DIAGRAM_SVG_MAX_CHARS = 4_000_000;
+
+/** A drawing over the size ceiling: a size problem, not a safety one. */
+export function isDiagramSvgTooLarge(svg) {
+  return typeof svg === 'string' && svg.length > DIAGRAM_SVG_MAX_CHARS;
+}
 
 /**
  * Is this text a self-contained, inert SVG drawing? A pure text check, usable

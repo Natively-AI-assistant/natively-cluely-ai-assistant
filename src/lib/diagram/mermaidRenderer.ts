@@ -21,7 +21,7 @@
 // a late result is cached, not shown). See docs/diagrams/README.md.
 
 import DOMPurify from 'dompurify';
-import { checkDiagramSource, isSafeDiagramSvg } from './diagramPolicy.mjs';
+import { checkDiagramSource, isDiagramSvgTooLarge, isSafeDiagramSvg } from './diagramPolicy.mjs';
 
 export interface DiagramThemeColors {
   /** Primary text / stroke colour. */
@@ -166,8 +166,11 @@ function initialise(mermaid: MermaidApi, colors: DiagramThemeColors): void {
     secure: ['secure', 'securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'suppressErrorRendering', 'htmlLabels', 'theme', 'themeVariables', 'themeCSS', 'fontFamily'],
     suppressErrorRendering: true,
     logLevel: 'fatal',
-    maxTextSize: 20000,
-    maxEdges: 200,
+    // Above the policy's own ceilings (DIAGRAM_LIMITS: 40 000 chars, 400
+    // edges), so a block the policy lets through is never turned into
+    // Mermaid's silent "Maximum text size" / "Edge limit" error picture.
+    maxTextSize: 50000,
+    maxEdges: 500,
     theme: 'base',
     // App-owned CSS, built only from the palette above (never from model
     // text; `themeCSS` is in the `secure` list). Boxes take the app's soft
@@ -339,7 +342,7 @@ function initialise(mermaid: MermaidApi, colors: DiagramThemeColors): void {
 
 function boundDiagnostic(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? '');
-  return raw.replace(/\s+$/g, '').slice(0, DIAGNOSTIC_MAX_CHARS);
+  return raw.trimEnd().slice(0, DIAGNOSTIC_MAX_CHARS);
 }
 
 /** A lone surrogate half (an emoji cut in two) is not text: show the replacement character. */
@@ -359,7 +362,9 @@ function isWellFormedXml(xml: string): boolean {
 }
 
 /** Sanitise Mermaid's SVG and verify nothing in it can load or run. */
-export function sanitiseDiagramSvg(svg: string): { ok: true; svg: string } | { ok: false; reason: string; malformed?: boolean } {
+export function sanitiseDiagramSvg(svg: string): { ok: true; svg: string } | { ok: false; reason: string; malformed?: boolean; tooLarge?: boolean } {
+  // Size first, and said as size: a big drawing is not an unsafe one.
+  if (isDiagramSvgTooLarge(svg)) return { ok: false, reason: 'drawing is too large', tooLarge: true };
   const sanitised = DOMPurify.sanitize(svg, {
     USE_PROFILES: { svg: true, svgFilters: true },
     // <style> carries Mermaid's own generated CSS; it is checked below.
@@ -448,6 +453,7 @@ async function renderNow(source: string, colors: DiagramThemeColors): Promise<Di
 
   const safe = sanitiseDiagramSvg(rawSvg);
   if (!safe.ok) {
+    if (safe.tooLarge) return { ok: false, stage: 'output', code: 'too_large', message: 'This diagram is too large to draw here.', diagnostic: safe.reason };
     return safe.malformed
       ? { ok: false, stage: 'output', code: 'malformed_output', message: 'The diagram could not be shown.', diagnostic: safe.reason }
       : { ok: false, stage: 'output', code: 'unsafe_output', message: 'The diagram was blocked because it is not safe to display.', diagnostic: safe.reason };

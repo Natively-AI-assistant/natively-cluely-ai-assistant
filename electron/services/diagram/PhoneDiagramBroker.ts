@@ -20,6 +20,10 @@
 import { isSafeDiagramSvg, diagramSourceKey, DIAGRAM_LIMITS } from '../../../src/lib/diagram/diagramPolicy.mjs';
 
 export const PHONE_DIAGRAM_CACHE_MAX = 24;
+/** Total size of the cached picture URLs. One big drawing may be several MB
+ *  (DIAGRAM_SVG_MAX_CHARS), so the count alone does not bound memory. The
+ *  newest picture is always kept, whatever its size. */
+export const PHONE_DIAGRAM_CACHE_MAX_CHARS = 24_000_000;
 export const PHONE_DIAGRAM_TIMEOUT_MS = 10_000;
 /** How long a failed diagram is not retried. */
 export const PHONE_DIAGRAM_FAILURE_TTL_MS = 60_000;
@@ -166,9 +170,12 @@ export class PhoneDiagramBroker {
     const dataUrl = phoneDiagramDataUrl(p.svg as string);
     this.cache.set(pending.key, dataUrl);
     this.failedAt.delete(pending.key);
-    while (this.cache.size > PHONE_DIAGRAM_CACHE_MAX) {
+    let cachedChars = 0;
+    for (const url of this.cache.values()) cachedChars += url.length;
+    while (this.cache.size > 1 && (this.cache.size > PHONE_DIAGRAM_CACHE_MAX || cachedChars > PHONE_DIAGRAM_CACHE_MAX_CHARS)) {
       const oldest = this.cache.keys().next().value;
       if (oldest === undefined) break;
+      cachedChars -= this.cache.get(oldest)?.length ?? 0;
       this.cache.delete(oldest);
     }
     this.deps.onSettled(pending.key, dataUrl);

@@ -20,6 +20,10 @@ import { parseFencedBlocks } from './fencedBlocks.mjs';
 import { checkDiagramSource } from './diagramPolicy.mjs';
 
 export const DIAGRAM_REPAIR_LIMITS = Object.freeze({
+  // Smaller than what the renderer accepts (DIAGRAM_LIMITS, 40 000) on purpose:
+  // a repair rewrites the whole block and must finish inside the main process's
+  // 20 s / 12 000-char repair budget (diagramIpc.ts). A larger broken block gets
+  // the readable fallback with its source.
   maxSourceChars: 8000,
   maxDiagnosticChars: 600,
   automaticPerSource: 1,

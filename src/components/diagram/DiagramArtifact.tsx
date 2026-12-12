@@ -15,7 +15,11 @@
 //   drawing failed                 → one bounded automatic repair on a live
 //                                    answer; otherwise a readable fallback
 //                                    with the source
-//   answer ended inside the block  → "cut off" fallback, never a spinner
+//   answer ended inside the block  → the part that arrived, drawn and labelled
+//                                    as partial (diagramSalvage.mjs: trailing
+//                                    half-lines dropped, open blocks closed);
+//                                    "cut off" fallback only when none of it
+//                                    draws. Never a spinner.
 //
 // The drawing is shown through an <img> with a data: URL, so the SVG is an
 // isolated document: it cannot run script, cannot load anything, and its ids
@@ -58,6 +62,7 @@ import { formatNumber } from '../../lib/diagram/chartCompute.mjs';
 import { fitDiagram, zoomAbout, clampPan, wheelZoomsDiagram, DIAGRAM_VIEW_LIMITS } from '../../lib/diagram/diagramViewport.mjs';
 import { diagramTimings } from '../../lib/diagram/diagramTimings.mjs';
 import { withArrivalMotion } from '../../lib/diagram/diagramReveal.mjs';
+import { truncatedMermaidCandidates } from '../../lib/diagram/diagramSalvage.mjs';
 import {
   diagramColorsFor,
   exportDiagram,
@@ -120,7 +125,7 @@ type RenderState =
   | { status: 'idle' }
   | { status: 'rendering' }
   | { status: 'repairing' }
-  | { status: 'ready'; result: DrawnResult; source: string; meta: VisualMeta | null }
+  | { status: 'ready'; result: DrawnResult; source: string; meta: VisualMeta | null; partial?: boolean }
   | { status: 'error'; message: string; stage: string; diagnostic?: string; source: string; repairTried: boolean; missing?: string[] };
 
 type Drawn = { result: DiagramRenderResult; meta: VisualMeta | null; missing?: string[] };
@@ -326,14 +331,47 @@ function DiagramArtifactImpl({
     if (complete && turnId) diagramTimings.mark(turnId, 'block_revealed', performance.now());
   }, [complete, turnId]);
 
+  // The answer ended while this Mermaid block was still open (stopped, failed,
+  // out of room, or the closing fence was simply never written).
+  const salvaging = kind === 'mermaid' && !complete && !streaming;
+
   // ── draw (only a COMPLETE block, only when the Diagram tab is showing) ────
+  // An unfinished block is drawn too once its answer has ENDED: the part that
+  // arrived, never a block that is still being written.
   useEffect(() => {
-    if (!colors || !complete || tab !== 'diagram') {
-      if (!complete) setState((s) => (s.status === 'idle' ? s : { status: 'idle' }));
+    if (!colors || (!complete && !salvaging) || tab !== 'diagram') {
+      if (!complete && !salvaging) setState((s) => (s.status === 'idle' ? s : { status: 'idle' }));
       return;
     }
     const token = (renderToken.current += 1);
     const target = effectiveSource;
+    if (salvaging) {
+      const candidates = truncatedMermaidCandidates(target);
+      const cutOffState = { status: 'error' as const, message: 'The diagram was cut off before it finished.', stage: 'cut-off', source: target, repairTried: true };
+      if (!candidates.length) {
+        setState(cutOffState);
+        return;
+      }
+      setState((s) => (s.status === 'ready' && s.source === target ? s : { status: 'rendering' }));
+      void (async () => {
+        for (const candidate of candidates) {
+          const result = await renderDiagram(candidate, colors);
+          if (!mounted.current || renderToken.current !== token) return;
+          if (result.ok) {
+            arrivedSource.current = target;
+            setState({ status: 'ready', result, source: target, meta: null, partial: true });
+            setView({ zoom: 1, x: 0, y: 0 });
+            return;
+          }
+          // A rejection by size or content is not cured by dropping a line.
+          if (result.stage === 'policy' && result.code !== 'empty') break;
+        }
+        if (mounted.current && renderToken.current === token) setState(cutOffState);
+      })().catch(() => {
+        if (mounted.current && renderToken.current === token) setState(cutOffState);
+      });
+      return;
+    }
     const cached = kind === 'mermaid' ? peekDiagramRender(target, colors) : null;
     const apply = ({ result, meta: drawnMeta, missing }: Drawn): void => {
       // Out-of-order completion: a newer source or theme owns the card now.
@@ -381,7 +419,7 @@ function DiagramArtifactImpl({
       .catch(() => apply({ result: { ok: false, stage: 'render', code: 'failed', message: kind === 'chart' ? 'This chart could not be drawn.' : 'This diagram could not be drawn.' }, meta: null }));
     // `colors` is covered by colorsKey (same key ⇒ same palette object contents).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveSource, complete, tab, colorsKey, turnId, kind]);
+  }, [effectiveSource, complete, salvaging, tab, colorsKey, turnId, kind]);
 
   // ── the previous version, while an update is still being written ──────────
   useEffect(() => {
@@ -653,9 +691,13 @@ function DiagramArtifactImpl({
   // A chart already prints its first assumption and source inside the image
   // (so an exported picture keeps them); only the rest is listed here.
   const inImage = meta?.artifact === 'chart' ? 1 : 0;
-  const notes = meta
-    ? [...meta.assumptions.slice(inImage), ...meta.sources.slice(inImage).map((src) => `Source: ${src}`), ...meta.notes]
-    : er ? er.notes : [];
+  const partial = state.status === 'ready' && Boolean(state.partial);
+  const notes = [
+    ...(partial ? ['The answer ended before this diagram was finished, so this shows the part that arrived.'] : []),
+    ...(meta
+      ? [...meta.assumptions.slice(inImage), ...meta.sources.slice(inImage).map((src) => `Source: ${src}`), ...meta.notes]
+      : er ? er.notes : []),
+  ];
   // A payload is shown indented, however compactly it was written.
   const sourceText = useMemo(() => {
     if (kind === 'mermaid') return shareSource;
@@ -826,7 +868,7 @@ function DiagramArtifactImpl({
         ) : null}
       </div>
     );
-  } else if (generating || state.status === 'rendering' || state.status === 'repairing' || (complete && state.status === 'idle')) {
+  } else if (generating || state.status === 'rendering' || state.status === 'repairing' || ((complete || salvaging) && state.status === 'idle' && tab === 'diagram')) {
     body = (
       <div ref={viewportRef} className="diagram-card__status" role="status">
         <span className="natively-thinking-label diagram-card__status-text">
@@ -871,7 +913,8 @@ function DiagramArtifactImpl({
       data-diagram-kind={kind}
       // What a calculation was not given (its message says so in words).
       data-diagram-missing={state.status === 'error' && state.missing?.length ? state.missing.join('; ') : undefined}
-      data-diagram-state={generating ? 'generating' : cutOff ? 'cut-off' : state.status}
+      data-diagram-state={generating ? 'generating' : cutOff && !(salvaging && (state.status === 'ready' || state.status === 'rendering' || state.status === 'idle')) ? 'cut-off' : state.status}
+      data-diagram-partial={partial ? 'true' : undefined}
       data-busy={busy ? 'true' : undefined}
       role="group"
       aria-label={t(label)}
