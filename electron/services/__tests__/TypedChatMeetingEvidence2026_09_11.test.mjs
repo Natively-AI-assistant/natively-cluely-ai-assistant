@@ -206,7 +206,9 @@ describe('renderer typed chat', () => {
     // 100 s of transcript) a follow-up kept the history but lost the evidence
     // its previous answer came from, and the model disowned that answer.
     const voice = between(ui, 'const handleAnswerNow = async () => {', 'const selectSkill = useCallback');
-    assert.match(voice, /followUpViaChat = shouldSkipLiveRagForChatFollowUp\(question, \{ hasPriorChat \}\);\s*if \(!followUpViaChat\) \{\s*const ragResult = await window\.electronAPI\.ragQueryLive/);
+    // Since 2026-12-12 only a turn ABOUT the meeting tries live RAG first; any
+    // other spoken question (an interview question read out) is answered.
+    assert.match(voice, /followUpViaChat = shouldSkipLiveRagForChatFollowUp\(question, \{ hasPriorChat \}\);[\s\S]{0,1200}?if \(!followUpViaChat && spokenTurnAsksAboutMeeting\(question\)\) \{\s*const ragResult = await window\.electronAPI\.ragQueryLive/);
     assert.match(voice, /followUpViaChat \? conversationContextForSubmit : prompt,/);
     assert.match(voice, /followUpViaChat \? \{ liveQuestion: true \} : \{ skipSystemPrompt: true, liveQuestion: true \},/);
   });
