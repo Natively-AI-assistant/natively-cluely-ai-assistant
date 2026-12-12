@@ -8635,19 +8635,13 @@ export function initializeIpcHandlers(appState: AppState): void {
   };
   safeHandle('auto-answer-model:get-status', async () => autoAnswerModelState());
   safeHandle('auto-answer-model:install', async () => {
-    const send = (install: unknown) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed()) win.webContents.send('auto-answer-model:progress', install);
-      }
-    };
-    const result = await appState.deciderInstaller().install(send);
-    if (result.state === 'installed') {
-      appState.deciderSavings().markInstalled();
-      appState.resetAutoAnswerDecider();
-    }
+    appState.noteAutoAnswerModelRequested();
+    await appState.installAutoAnswerModel();
     return autoAnswerModelState();
   });
   safeHandle('auto-answer-model:remove', async () => {
+    // Remove means remove: the background install (2026-12-12) never brings it back.
+    appState.noteAutoAnswerModelRemoved();
     // Stop the worker first: Windows will not delete a graph a process still has open.
     appState.resetAutoAnswerDecider();
     const installer = appState.deciderInstaller();

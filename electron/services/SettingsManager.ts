@@ -68,6 +68,10 @@ export interface AppSettings {
     // null/absent = not agreed. A version below TRAINING_CONSENT_VERSION does
     // not count, so a change of terms asks again.
     autoAnswerTrainingConsent?: { version: number; grantedAt: string } | null;
+    // The user removed the Auto Answer model in Settings (2026-12-12): the
+    // background install (autoAnswerModelAutoInstall.ts) never brings it back.
+    // A Settings "Download" clears it.
+    autoAnswerModelRemovedByUser?: boolean;
     // Meeting detection (2026-09-27): Natively reads which meeting the user is in
     // (the Companion extension's meeting tabs, later the meeting apps' windows and
     // microphone use) to link a session to its calendar event exactly and to

@@ -1,0 +1,165 @@
+/**
+ * The Auto Answer model installs in the background for entitled users,
+ * between meetings, never after a Remove (2026-12-12). Auto Answer decides
+ * first now, so the decider's time is answer time: on-device ~0.06 s, the
+ * cloud judge ~0.85 s, and on 3.3.1 29 of 58 active licences never clicked
+ * Download. No platform branch: the installer chooses the platform's graph
+ * and says 'unsupported' where there is none; both are injected here.
+ */
+import { test, describe } from 'node:test';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(__dirname, '../../..');
+const { AutoAnswerModelAutoInstall, autoInstallSwitchedOff } = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/autoAnswerModelAutoInstall.js')).href);
+
+const settle = () => new Promise((r) => setImmediate(r));
+
+function rig(over = {}) {
+    const calls = [];
+    const logs = [];
+    const world = { active: true, meeting: false, removed: false, state: { state: 'available' }, ...over };
+    let finish = null;
+    const deps = {
+        env: world.env || {},
+        autoAnswerActive: () => world.active,
+        meetingActive: () => world.meeting,
+        removedByUser: () => world.removed,
+        status: () => world.state,
+        install: (signal) => {
+            calls.push(signal);
+            return new Promise((resolve) => {
+                finish = resolve;
+                signal.addEventListener('abort', () => resolve({ state: 'error', retryable: true }), { once: true });
+            });
+        },
+        log: (l) => logs.push(l),
+    };
+    const ai = new AutoAnswerModelAutoInstall(deps, 2);
+    return { ai, calls, logs, world, done: (s) => finish(s) };
+}
+
+describe('when it starts', () => {
+    test('entitled, Auto Answer on, no meeting, model available: it starts once', async () => {
+        const r = rig();
+        assert.equal(r.ai.maybeStart('launch'), true);
+        assert.equal(r.ai.maybeStart('meeting_ended'), false, 'one run at a time');
+        assert.equal(r.calls.length, 1);
+        r.done({ state: 'installed' });
+        await settle(); await settle();
+        assert.equal(r.ai.running, false);
+        r.world.state = { state: 'installed' };
+        assert.equal(r.ai.maybeStart('launch'), false, 'installed: nothing to do');
+    });
+
+    for (const [name, over, why] of [
+        ['during a meeting', { meeting: true }, 'meeting_active'],
+        ['with Auto Answer off', { active: false }, 'auto_answer_off'],
+        ['after the user removed it', { removed: true }, 'removed_by_user'],
+        ['when not entitled (trial, no key)', { state: { state: 'not_entitled' } }, 'state_not_entitled'],
+        ['on a machine with no graph', { state: { state: 'unsupported' } }, 'state_unsupported'],
+        ['after a final error', { state: { state: 'error', retryable: false } }, 'state_error'],
+        ['when switched off', { env: { NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL: 'off' } }, 'switched_off'],
+    ]) {
+        test(`never ${name}`, () => {
+            const r = rig(over);
+            assert.equal(r.ai.blockedBy(), why);
+            assert.equal(r.ai.maybeStart('launch'), false);
+            assert.equal(r.calls.length, 0);
+        });
+    }
+
+    test('a retryable error is tried again', () => {
+        const r = rig({ state: { state: 'error', retryable: true } });
+        assert.equal(r.ai.maybeStart('meeting_ended'), true);
+    });
+
+    test('a dependency that throws reads as "do not start"', () => {
+        const ai = new AutoAnswerModelAutoInstall({
+            env: {}, autoAnswerActive: () => true, meetingActive: () => { throw new Error('x'); },
+            removedByUser: () => false, status: () => ({ state: 'available' }), install: () => Promise.resolve({ state: 'installed' }), log: () => {},
+        });
+        assert.equal(ai.blockedBy(), 'meeting_active');
+        const ai2 = new AutoAnswerModelAutoInstall({
+            env: {}, autoAnswerActive: () => true, meetingActive: () => false,
+            removedByUser: () => { throw new Error('store'); }, status: () => ({ state: 'available' }), install: () => Promise.resolve({ state: 'installed' }), log: () => {},
+        });
+        assert.equal(ai2.blockedBy(), 'removed_by_user');
+    });
+
+    test('the switch: only "off" turns it off', () => {
+        assert.equal(autoInstallSwitchedOff({}), false);
+        assert.equal(autoInstallSwitchedOff({ NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL: 'on' }), false);
+        assert.equal(autoInstallSwitchedOff({ NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL: ' OFF ' }), true);
+    });
+});
+
+describe('meetings and the user', () => {
+    test('a meeting cancels the download, and it is not counted as a failure', async () => {
+        const r = rig();
+        r.ai.maybeStart('launch');
+        r.ai.onMeetingStart();
+        assert.equal(r.calls[0].aborted, true);
+        await settle(); await settle();
+        assert.equal(r.ai.running, false);
+        for (let i = 0; i < 3; i++) {
+            assert.equal(r.ai.maybeStart('meeting_ended'), true, `resumes after meeting ${i + 1}`);
+            r.ai.onMeetingStart();
+            await settle(); await settle();
+        }
+    });
+
+    test('two real failures and it stops trying this run', async () => {
+        const r = rig();
+        for (let i = 0; i < 2; i++) {
+            assert.equal(r.ai.maybeStart('launch'), true);
+            r.done({ state: 'error', retryable: true });
+            await settle(); await settle();
+        }
+        assert.equal(r.ai.blockedBy(), 'gave_up');
+    });
+
+    test('a Settings download in the middle makes it the user\'s: a meeting no longer cancels it', () => {
+        const r = rig();
+        r.ai.maybeStart('launch');
+        r.ai.userTookOver();
+        r.ai.onMeetingStart();
+        assert.equal(r.calls[0].aborted, false);
+    });
+
+    test('Remove stops a background download', () => {
+        const r = rig();
+        r.ai.maybeStart('launch');
+        r.ai.cancel();
+        assert.equal(r.calls[0].aborted, true);
+    });
+});
+
+describe('main wiring', () => {
+    const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+    const ipc = fs.readFileSync(path.join(root, 'electron/ipcHandlers.ts'), 'utf8');
+
+    test('quiet moments start it; a meeting start cancels it', () => {
+        assert.match(main, /this\.scheduleAutoAnswerModelInstall\('launch', 90_000\)/);
+        assert.match(main, /this\.isMeetingActive = false;\s*this\._meetingGeneration\+\+;\s*this\._isDraining = true;[\s\S]{0,120}this\.scheduleAutoAnswerModelInstall\('meeting_ended', 30_000\)/);
+        assert.match(main, /this\.isMeetingActive = true;[\s\S]{0,160}this\._modelAutoInstall\?\.onMeetingStart\(\)/);
+        assert.match(main, /else this\.scheduleAutoAnswerModelInstall\('auto_answer_enabled', 5_000\)/);
+    });
+
+    test('it reads the remembered Remove and the real installer, and installs through the shared path', () => {
+        assert.match(main, /removedByUser: \(\) => SettingsManager\.getInstance\(\)\.get\('autoAnswerModelRemovedByUser'\) === true/);
+        assert.match(main, /status: \(\) => this\.deciderInstaller\(\)\.status\(\)/);
+        assert.match(main, /install: \(signal\) => this\.installAutoAnswerModel\(signal\)/);
+        assert.match(main, /const result = await this\.deciderInstaller\(\)\.install\(send, signal\);\s*if \(result\.state === 'installed'\) \{\s*this\.deciderSavings\(\)\.markInstalled\(\);\s*this\.resetAutoAnswerDecider\(\);/);
+    });
+
+    test('Settings Download and Remove tell it', () => {
+        assert.match(ipc, /'auto-answer-model:install', async \(\) => \{\s*appState\.noteAutoAnswerModelRequested\(\);\s*await appState\.installAutoAnswerModel\(\);/);
+        assert.match(ipc, /'auto-answer-model:remove', async \(\) => \{[\s\S]{0,140}appState\.noteAutoAnswerModelRemoved\(\);/);
+        assert.match(main, /noteAutoAnswerModelRequested\(\): void \{\s*try \{ SettingsManager\.getInstance\(\)\.set\('autoAnswerModelRemovedByUser', false\)/);
+        assert.match(main, /noteAutoAnswerModelRemoved\(\): void \{\s*try \{ SettingsManager\.getInstance\(\)\.set\('autoAnswerModelRemovedByUser', true\)/);
+    });
+});

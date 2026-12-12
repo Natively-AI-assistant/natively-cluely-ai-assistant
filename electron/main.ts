@@ -1492,6 +1492,7 @@ import { linkSessionToCalendar, cancelSessionCalendarLink } from './services/cal
 import { configureAssistService, getAssistService } from './services/assist/AssistService'
 import { liveHelperDisplayKind, type LiveHelperAction } from './llm/liveHelpers'
 import { autoAnswerDraftsAhead } from './llm/draftAheadGuard'
+import { AutoAnswerModelAutoInstall } from './services/autoAnswerModelAutoInstall'
 import { buildUserIdentity } from './services/assist/assistPeople'
 import { notesMayUseModel } from './services/assist/assistPrivacy'
 import { showLauncherForReminderDraft } from './services/assist/reminderDraftWindow'
@@ -1841,6 +1842,8 @@ export class AppState {
     // Send any shared Auto Answer meeting left over from an earlier run (quit
     // or offline at meeting end). A minute in, off the start-up path.
     setTimeout(() => { try { this.trainingUploader().start(); } catch { /* sharing is never a blocker */ } }, 60_000);
+    // The Auto Answer model, in the background, off the start-up path.
+    this.scheduleAutoAnswerModelInstall('launch', 90_000);
     console.log('[AutoAnswer] engine=simple (stoppage + judge)');
     console.log(`[AppState] Initialized with isUndetectable=${this.isUndetectable}, disguiseMode=${this.disguiseMode}, verboseLogging=${this._verboseLogging}, ambientChatEnabled=${this._ambientChatEnabled}, autoAnswerEnabled=${this._autoAnswerEnabled}`);
 
@@ -4122,6 +4125,63 @@ export class AppState {
     try { file = path.join(app.getPath('userData'), 'auto-answer-savings.json'); } catch { /* no userData */ }
     this._deciderSavings = loadAutoAnswerPremium().createSavingsLedger({ file });
     return this._deciderSavings;
+  }
+
+  /**
+   * Download the Auto Answer model. Settings' Download and the background
+   * install share this: progress goes to every window (the Settings card), and
+   * a finished install starts the before/after card and the next decider.
+   */
+  public async installAutoAnswerModel(signal?: AbortSignal) {
+    const send = (install: unknown) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) win.webContents.send('auto-answer-model:progress', install);
+      }
+    };
+    const result = await this.deciderInstaller().install(send, signal);
+    if (result.state === 'installed') {
+      this.deciderSavings().markInstalled();
+      this.resetAutoAnswerDecider();
+    }
+    return result;
+  }
+
+  private _modelAutoInstall: AutoAnswerModelAutoInstall | null = null;
+  /**
+   * The background install of the Auto Answer model (2026-12-12): entitled
+   * users with Auto Answer on, between meetings, never after a Remove.
+   * Auto Answer decides first now, so the on-device decider (~0.06 s) instead
+   * of the cloud judge (~0.85 s) is answer time. See autoAnswerModelAutoInstall.ts.
+   */
+  private modelAutoInstall(): AutoAnswerModelAutoInstall {
+    if (this._modelAutoInstall) return this._modelAutoInstall;
+    this._modelAutoInstall = new AutoAnswerModelAutoInstall({
+      env: process.env,
+      autoAnswerActive: () => this.isAutoAnswerActive(),
+      meetingActive: () => this.isMeetingActive,
+      removedByUser: () => SettingsManager.getInstance().get('autoAnswerModelRemovedByUser') === true,
+      status: () => this.deciderInstaller().status(),
+      install: (signal) => this.installAutoAnswerModel(signal),
+      log: (line) => console.log(line),
+    });
+    return this._modelAutoInstall;
+  }
+
+  /** A quiet moment for the background install, re-checked when the timer fires. */
+  private scheduleAutoAnswerModelInstall(reason: string, delayMs: number): void {
+    setTimeout(() => { try { this.modelAutoInstall().maybeStart(reason); } catch { /* an optimisation, never a blocker */ } }, delayMs);
+  }
+
+  /** Settings' Download: the user's own request, so a Remove no longer holds and a meeting no longer cancels it. */
+  public noteAutoAnswerModelRequested(): void {
+    try { SettingsManager.getInstance().set('autoAnswerModelRemovedByUser', false); } catch { /* settings degraded */ }
+    try { this._modelAutoInstall?.userTookOver(); } catch { /* none running */ }
+  }
+
+  /** Settings' Remove: stop any background download and never bring the model back on our own. */
+  public noteAutoAnswerModelRemoved(): void {
+    try { SettingsManager.getInstance().set('autoAnswerModelRemovedByUser', true); } catch { /* settings degraded */ }
+    try { this._modelAutoInstall?.cancel(); } catch { /* none running */ }
   }
 
   /** After a model install or removal: drop the decider so the next meeting starts on the new model. */
@@ -8191,6 +8251,8 @@ export class AppState {
     const meetingGeneration = ++this._meetingGeneration;
     this.isMeetingActive = true;
     this.autoAnswerUsage.meetingStarted();
+    // The meeting keeps the bandwidth: a background model download waits for the next quiet moment.
+    try { this._modelAutoInstall?.onMeetingStart(); } catch { /* none running */ }
     try { this.trainingUploader().meetingStarted(); } catch { /* sharing is never a blocker */ }
     // Auto Answer switched on from before it became Pro-or-sharing (2026-11-13),
     // or a licence that has since lapsed: it stays paused (isAutoAnswerActive
@@ -8756,6 +8818,8 @@ export class AppState {
     this.isMeetingActive = false;
     this._meetingGeneration++;
     this._isDraining = true;
+    // After the meeting's save and summary have had their turn.
+    this.scheduleAutoAnswerModelInstall('meeting_ended', 30_000);
     this.sttGap.endMeeting();
     try { void this.packMeetingClock().meetingEnded(); } catch (e) { console.warn('[Main] pack clock not stopped:', (e as Error)?.message); }
     this.broadcastMeetingState();
@@ -10908,6 +10972,7 @@ export class AppState {
     // let one more auto-answer land a second later.
     if (!enabled) this.cancelAutoAnswer();
     else if (this.isMeetingActive) { try { if (this.isAutoAnswerActive()) this.autoAnswerDecider().warmUp(); } catch { /* optional */ } }
+    else this.scheduleAutoAnswerModelInstall('auto_answer_enabled', 5_000);
     console.log(`[AppState] autoAnswerEnabled set to ${enabled}`);
     return true;
   }
