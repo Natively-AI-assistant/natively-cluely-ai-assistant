@@ -210,6 +210,7 @@ describe('renderer typed chat', () => {
     // other spoken question (an interview question read out) is answered.
     assert.match(voice, /followUpViaChat = shouldSkipLiveRagForChatFollowUp\(question, \{ hasPriorChat \}\);[\s\S]{0,1200}?if \(!followUpViaChat && spokenTurnAsksAboutMeeting\(question\)\) \{\s*const ragResult = await window\.electronAPI\.ragQueryLive/);
     assert.match(voice, /followUpViaChat \? conversationContextForSubmit : prompt,/);
-    assert.match(voice, /followUpViaChat \? \{ liveQuestion: true \} : \{ skipSystemPrompt: true, liveQuestion: true \},/);
+    // `parallel` + `clientRequestId` since 2026-12-13 (ParallelQuestions2026_12_13).
+    assert.match(voice, /\? \{ liveQuestion: true, parallel: true, clientRequestId: placeholderId \}\n\s+: \{ skipSystemPrompt: true, liveQuestion: true, parallel: true, clientRequestId: placeholderId \},/);
   });
 });

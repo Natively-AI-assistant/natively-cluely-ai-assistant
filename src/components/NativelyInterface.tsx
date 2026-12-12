@@ -332,6 +332,7 @@ import {
   pinnedViewportBudget,
   type OverlayResizeDirection,
 } from '../lib/overlayCustomSize.mjs';
+import { boundChatKey, isBoundChatKey, routeBoundChatEvent, cardsOfStoppedStreams, startedIsNewestQuestion } from '../lib/parallelChatAnswers.mjs';
 import { resolveChatStreamToken, resolveChatStreamDone, resolveLiveAnswerBatch, resolveChatStreamSurfaceError, isStaleDesktopChatEvent, shouldApplyLiveAnswerDiscard, liveAnswerDiscardKeepsThinking } from '../lib/chatStreamGuard.mjs';
 import { buildDirectWhatToSayPayload } from '../lib/directAssistWhatToSayPayload.mjs';
 import { resolveScreenshotPromptText, getScreenshotPresetPrompt } from '../lib/screenshotPrompt';
@@ -2198,12 +2199,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const awaitingChatStreamStartRef = useRef(false);
   const replacedChatStreamFloorRef = useRef<number | null>(null);
   const manualSubmitSeqRef = useRef(0);
-  // Each spoken question (Answer Now Stop) gets the next number. Its catch acts
-  // only on its own row, and resets the shared stream refs only if no newer
-  // question (spoken or typed) started meanwhile: since releaseAnswerLock a
-  // second press can start while the first one's invoke is still awaiting
-  // (review 2026-12-13).
-  const answerNowSeqRef = useRef(0);
   // Refs only, so the stream listeners (mounted once) can call any render's copy.
   const staleDesktopChatEvent = (streamId: unknown, source: unknown) => isStaleDesktopChatEvent(
     { awaitingStart: awaitingChatStreamStartRef.current, floor: replacedChatStreamFloorRef.current },
@@ -5738,11 +5733,14 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // Session Reset Listener - Clears UI when a NEW meeting starts
   // Set below, where the parked streams live (see parkActiveStream).
   const clearParkedStreamsRef = useRef<() => void>(() => {});
+  // Set below with the parked streams (endAllBoundChats).
+  const endAllBoundChatsRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (!window.electronAPI?.onSessionReset) return;
     const unsubscribe = window.electronAPI.onSessionReset((payload) => {
       console.log('[NativelyInterface] Resetting session state...');
       window.electronAPI?.cancelChatStream?.();
+      endAllBoundChatsRef.current();
       chatStreamIdRef.current = null;
       chatStreamSourceRef.current = null;
       requestStartTimeRef.current = null;
@@ -6882,6 +6880,25 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // finalized the OTHER answer painting there with this one's text.
   // `text`: what the row held when sealed, so late words continue it (review 2026-12-13).
   const idleSealedChatRef = useRef<{ msgId: string; streamId: number | null; text: string } | null>(null);
+  // Overlay questions answered at once (2026-12-13, src/lib/parallelChatAnswers.mjs).
+  // A question asked while an earlier one is still being answered no longer
+  // stops it: main keeps both streams and names each one's card in
+  // gemini-stream-started. The newest paints in the slot; the earlier ones are
+  // parked under `chat:<card id>` and get their own words, done and error.
+  //   chatRowByStreamRef   stream id -> its card, until the stream ends
+  //   desktopChatRowsRef   cards of overlay questions whose stream has not ended
+  //   sealedBoundChatTextRef  a card the idle timer closed -> its text, so late words continue it
+  //   newestChatRowRef     the newest question's card (its started moves the stale floor)
+  const chatRowByStreamRef = useRef(new Map<number, string>());
+  const desktopChatRowsRef = useRef(new Set<string>());
+  const sealedBoundChatTextRef = useRef(new Map<string, string>());
+  const newestChatRowRef = useRef<string | null>(null);
+  // An overlay question's stream is over (done, error, stopped): its card is no longer tied to it.
+  const endBoundChatRow = useCallback((msgId: string) => {
+    desktopChatRowsRef.current.delete(msgId);
+    sealedBoundChatTextRef.current.delete(msgId);
+    for (const [id, row] of chatRowByStreamRef.current) if (row === msgId) chatRowByStreamRef.current.delete(id);
+  }, []);
 
   // Stop tracking a parked stream (its frame and idle timer too); the row is
   // left as it is. Returns the entry it removed.
@@ -6924,18 +6941,24 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       parked.idle = null;
       if (parkedStreamsRef.current.get(intent) !== parked) return;
       if (intent === 'chat') idleSealedChatRef.current = { msgId: parked.msgId, streamId: parked.streamId ?? null, text: parked.text };
+      // An overlay question's card: its stream may still answer (main sends no
+      // done until it has); late words reopen the card with this text.
+      if (isBoundChatKey(intent)) sealedBoundChatTextRef.current.set(parked.msgId, parked.text);
       sealParkedStream(intent);
     }, PARKED_STREAM_IDLE_MS);
   }, [sealParkedStream]);
 
   // Release the slot from the stream holding it, WITHOUT sealing its row, when
   // a stream of another intent is about to take it. Returns whether it parked.
-  const parkActiveStream = useCallback((incomingIntent: string) => {
+  const parkActiveStream = useCallback((incomingIntent: string, opts?: { sameIntent?: boolean }) => {
     // A new chat question supersedes any idle-sealed chat stream in main (its
     // done is then suppressed), so that record is no longer needed.
     if (incomingIntent === 'chat') idleSealedChatRef.current = null;
     const msgId = streamingMsgIdRef.current;
     const intent = streamingIntentRef.current;
+    // An overlay question's answer (its card is tied to its own stream): parked
+    // under its card, also when the incoming answer is another chat question.
+    const boundChat = intent === 'chat' && msgId != null && desktopChatRowsRef.current.has(msgId);
     if (!shouldParkDisplacedStream({
       activeMsgId: msgId,
       activeIntent: intent,
@@ -6943,9 +6966,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // Its provider already finished and a deferred finalize is draining it:
       // nothing more will arrive, so the normal flush commits it.
       activeStreamDone: pendingFinalizeRef.current?.msgId === msgId,
+      parkSameIntent: opts?.sameIntent === true && boundChat,
     })) return false;
     const parkedId = msgId as string;
-    const parkedIntent = intent as string;
+    const parkedIntent = boundChat ? boundChatKey(parkedId) : (intent as string);
     const text = streamingTextRef.current;
     // An older parked answer of the same intent is over: closed as it stands.
     sealParkedStream(parkedIntent);
@@ -6976,6 +7000,35 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     setMessages((prev) => updateParkedStreamRow(prev, parkedId, withDiagramRepairs(text)));
     return true;
   }, [withDiagramRepairs, sealParkedStream, touchParked]);
+
+  // A new overlay question (typed or spoken) is starting: the answer still
+  // arriving for the one before it keeps going in its own card. Past
+  // MAX_PARALLEL_CHAT_ANSWERS main stops the oldest and names it in the new
+  // question's gemini-stream-started (closeStoppedChatCards).
+  const parkChatForNewQuestion = useCallback(() => {
+    parkActiveStream('chat', { sameIntent: true });
+  }, [parkActiveStream]);
+
+  // The earlier answers main stopped for a new question: closed as they stand
+  // (a card with no words yet is removed), and untied from their streams.
+  const closeStoppedChatCards = useCallback((stoppedStreamIds: unknown) => {
+    for (const msgId of cardsOfStoppedStreams(stoppedStreamIds, chatRowByStreamRef.current)) {
+      const key = boundChatKey(msgId);
+      if (parkedStreamsRef.current.has(key)) sealParkedStream(key);
+      endBoundChatRow(msgId);
+    }
+  }, [sealParkedStream, endBoundChatRow]);
+
+  // Every answer this window waits for was stopped (cancelChatStream): the
+  // overlay questions' cards are closed as they stand and untied.
+  const endAllBoundChats = useCallback(() => {
+    for (const key of [...parkedStreamsRef.current.keys()]) if (isBoundChatKey(key)) sealParkedStream(key);
+    chatRowByStreamRef.current.clear();
+    desktopChatRowsRef.current.clear();
+    sealedBoundChatTextRef.current.clear();
+    newestChatRowRef.current = null;
+  }, [sealParkedStream]);
+  endAllBoundChatsRef.current = endAllBoundChats;
 
   // A token of a parked stream: appended to its own text, painted once a frame.
   const appendParkedToken = useCallback((intent: string, token: string) => {
@@ -7286,6 +7339,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     const text = streamingTextRef.current;
     const msgId = streamingMsgIdRef.current;
     const node = streamingNodeRef.current;
+    // An overlay question's card closed while its stream may still answer
+    // (2026-12-13): late words reopen it and continue from this text.
+    if (msgId && desktopChatRowsRef.current.has(msgId)) sealedBoundChatTextRef.current.set(msgId, text);
     if (!msgId) {
       // Clear any imperative content so a transitional re-render doesn't
       // leave stale markdown stacked beneath the next render. The key="streaming"
@@ -7686,6 +7742,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // owner before reserving the Direct placeholder; requestId correlation then
     // rejects every late Direct event from an older turn.
     window.electronAPI?.cancelChatStream?.();
+    endAllBoundChatsRef.current();
     chatStreamIdRef.current = null;
     chatStreamSourceRef.current = null;
     forceFinalizeStaleRagStream();
@@ -7778,6 +7835,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       }
     }
     window.electronAPI?.cancelChatStream?.();
+    endAllBoundChatsRef.current();
     chatStreamIdRef.current = null;
     chatStreamSourceRef.current = null;
     requestStartTimeRef.current = null;
@@ -9282,6 +9340,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     cleanups.push(
       window.electronAPI.onGeminiStreamStarted((data) => {
         if (typeof data?.streamId !== 'number') return;
+        // An overlay question's stream: tied to its card. An earlier question
+        // whose id arrived after the next one was asked changes nothing else:
+        // the newest is still waiting for its own (2026-12-13).
+        const cardId = data.clientRequestId;
+        if (typeof cardId === 'string' && desktopChatRowsRef.current.has(cardId)) {
+          chatRowByStreamRef.current.set(data.streamId, cardId);
+        }
+        closeStoppedChatCards(data.stoppedStreamIds);
+        if (!startedIsNewestQuestion(cardId, newestChatRowRef.current)) return;
         replacedChatStreamFloorRef.current = data.streamId - 1;
         awaitingChatStreamStartRef.current = false;
       }),
@@ -9291,6 +9358,30 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // Direct Assist owns this overlay row while active. A legacy token that
         // was already queued before cancellation must never be adopted into it.
         if (activeDirectAssistRef.current) return;
+        // An earlier overlay question still being answered: its words go to its
+        // own card, never the newest question's (2026-12-13). Before the stale
+        // guard, which drops every stream older than the newest.
+        const routed = routeBoundChatEvent({
+          streamId: meta?.streamId, rowByStream: chatRowByStreamRef.current,
+          slotMsgId: streamingMsgIdRef.current, slotIntent: streamingIntentRef.current, parked: parkedStreamsRef.current,
+        });
+        if (routed.kind === 'parked') {
+          appendParkedToken(routed.key, token);
+          return;
+        }
+        if (routed.kind === 'sealed') {
+          // Its card was closed (the idle timer, or a flush): reopened, parked again.
+          const entry = {
+            msgId: routed.msgId, text: sealedBoundChatTextRef.current.get(routed.msgId) ?? '',
+            raf: null, idle: null, streamId: meta?.streamId as number,
+          };
+          sealedBoundChatTextRef.current.delete(routed.msgId);
+          parkedStreamsRef.current.set(routed.key, entry);
+          touchParked(routed.key, entry);
+          setMessages((prev) => reopenParkedStreamRow(prev, entry.msgId, withDiagramRepairs(entry.text), 'chat'));
+          appendParkedToken(routed.key, token);
+          return;
+        }
         if (staleDesktopChatEvent(meta?.streamId, (meta as any)?.source)) return;
         const decision = resolveChatStreamToken(
           chatStreamIdRef.current, meta?.streamId,
@@ -9333,6 +9424,23 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     cleanups.push(
       window.electronAPI.onGeminiStreamDone((data) => {
         if (activeDirectAssistRef.current) return;
+        // An overlay question's stream ended: an earlier question's answer ends
+        // in its own card (2026-12-13); the newest one's takes the path below.
+        const routedDone = routeBoundChatEvent({
+          streamId: data?.streamId, rowByStream: chatRowByStreamRef.current,
+          slotMsgId: streamingMsgIdRef.current, slotIntent: streamingIntentRef.current, parked: parkedStreamsRef.current,
+        });
+        if (routedDone.kind !== 'unbound') endBoundChatRow(routedDone.msgId);
+        if (routedDone.kind === 'parked' || routedDone.kind === 'sealed') {
+          const stop = data?.incomplete ? liveAnswerStopFailure(data.incompleteReason) : null;
+          const lateFinal = typeof data?.finalText === 'string' && data.finalText.trim() ? data.finalText : null;
+          if (routedDone.kind === 'parked') sealParkedStream(routedDone.key, lateFinal);
+          else if (lateFinal) setMessages((prev) => finalizeOrRestoreParkedRow(prev, routedDone.msgId, withDiagramRepairs(lateFinal), 'chat'));
+          if (stop) setMessages((prev) => prev.map((m) => (m.id === routedDone.msgId ? { ...m, failure: stop } : m)));
+          // The spinner belongs to the answer still painting, if there is one.
+          if (streamingMsgIdRef.current === null) setIsProcessing(false);
+          return;
+        }
         // Replaced by a newer typed question: the new question owns the card
         // and the spinner, so nothing here is released either.
         if (staleDesktopChatEvent(data?.streamId, (data as any)?.source)) return;
@@ -9543,6 +9651,26 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
             chatStreamIdRef.current = null;
             chatStreamSourceRef.current = null;
           }
+          return;
+        }
+        // An earlier overlay question failed: its own card is marked, the
+        // newest question's answer is left alone (2026-12-13).
+        const routedErr = routeBoundChatEvent({
+          streamId: meta?.streamId, rowByStream: chatRowByStreamRef.current,
+          slotMsgId: streamingMsgIdRef.current, slotIntent: streamingIntentRef.current, parked: parkedStreamsRef.current,
+        });
+        if (routedErr.kind !== 'unbound') endBoundChatRow(routedErr.msgId);
+        if (routedErr.kind === 'parked' || routedErr.kind === 'sealed') {
+          const lateFailure = failedLine(error);
+          if (routedErr.kind === 'parked') sealParkedStream(routedErr.key, null, lateFailure);
+          else {
+            setMessages((rows) => {
+              const row = rows.find((m) => m.id === routedErr.msgId);
+              if (row?.text?.trim()) return rows.map((m) => (m.id === routedErr.msgId ? { ...m, isStreaming: false, failure: { ...lateFailure.failure, partial: true } } : m));
+              return finalizeOrRestoreParkedRow(rows, routedErr.msgId, '', 'chat', lateFailure);
+            });
+          }
+          if (streamingMsgIdRef.current === null) setIsProcessing(false);
           return;
         }
         if (staleDesktopChatEvent(meta?.streamId, meta?.source)) return;
@@ -10007,10 +10135,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // forceFinalizeStaleRagStream's declaration) — force it to its final
         // state before this new placeholder can become "the last message".
         forceFinalizeStaleRagStream();
-        // An older spoken answer still parked is replaced by this one; an
-        // answer of another intent still arriving keeps its own row.
+        // The answer still arriving for an earlier overlay question keeps going
+        // in its own card (2026-12-13); an answer of another intent still
+        // arriving keeps its own row; a legacy parked chat (a phone turn) ends.
         sealParkedStream('chat');
-        parkActiveStream('chat');
+        parkChatForNewQuestion();
         // A spoken answer of the SAME intent still in the slot is not parked
         // (parking is for another intent): commit it before this placeholder
         // takes the slot, as typed send does. Reachable since Stop works while
@@ -10028,9 +10157,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           tokenBufRef.current.raf = null;
         }
         setMessages((prev) => sealStreamingRowsExcept(prev, parkedRowIds(parkedStreamsRef.current)));
-        const myPress = ++answerNowSeqRef.current;
-        const submitSeqAtPress = manualSubmitSeqRef.current;
         const placeholderId = genMessageId();
+        // Tied to its own stream once main names it (parallelChatAnswers.mjs).
+        desktopChatRowsRef.current.add(placeholderId);
+        newestChatRowRef.current = placeholderId;
         streamingMsgIdRef.current = placeholderId;
         streamingIntentRef.current = 'chat';
         streamingTextRef.current = '';
@@ -10088,6 +10218,8 @@ Instructions:
             if (!followUpViaChat && spokenTurnAsksAboutMeeting(question)) {
               const ragResult = await window.electronAPI.ragQueryLive?.(question);
               if (ragResult?.success) {
+                // Answered from the transcript: no chat stream will start for this card.
+                endBoundChatRow(placeholderId);
                 return;
               }
             }
@@ -10109,12 +10241,17 @@ Provide only the answer, nothing else.`;
           // answer (see chatStreamGuard.mjs). Claiming also evicts that phone
           // stream from the bubble, which is correct: the user just chose this
           // surface. The desktop done/error handlers both clear it again.
-          chatStreamIdRef.current = null;
-          chatStreamSourceRef.current = 'desktop';
-          // As for a typed question: older desktop streams' events are dropped
-          // until main names this one's (isStaleDesktopChatEvent).
-          awaitingChatStreamStartRef.current = true;
-          requestStartTimeRef.current = Date.now();
+          // Only while this is still the newest question: a question asked
+          // during the transcript search above owns the claim, and re-arming
+          // the wait for it would drop its whole answer (2026-12-13).
+          if (newestChatRowRef.current === placeholderId) {
+            chatStreamIdRef.current = null;
+            chatStreamSourceRef.current = 'desktop';
+            // As for a typed question: older desktop streams' events are dropped
+            // until main names this one's (isStaleDesktopChatEvent).
+            awaitingChatStreamStartRef.current = true;
+            requestStartTimeRef.current = Date.now();
+          }
           await window.electronAPI.streamGeminiChat(
             question,
             currentAttachments.length > 0 ? currentAttachments.map((s) => s.path) : undefined,
@@ -10122,9 +10259,19 @@ Provide only the answer, nothing else.`;
             // `liveQuestion`: a turn of this session (unlike a question about a
             // past meeting), so main decides the diagram contract for it with
             // the design that is on the table.
-            followUpViaChat ? { liveQuestion: true } : { skipSystemPrompt: true, liveQuestion: true },
+            // `parallel` + `clientRequestId`: an earlier question still being
+            // answered keeps going in its own card (2026-12-13).
+            followUpViaChat
+              ? { liveQuestion: true, parallel: true, clientRequestId: placeholderId }
+              : { skipSystemPrompt: true, liveQuestion: true, parallel: true, clientRequestId: placeholderId },
           );
         } catch (err) {
+          // Its card is no longer tied to a stream (none will start, or it failed).
+          const wasStopped = !desktopChatRowsRef.current.has(placeholderId) && streamingMsgIdRef.current !== placeholderId;
+          forgetParked(boundChatKey(placeholderId));
+          endBoundChatRow(placeholderId);
+          // Stopped for a newer question past the limit, or by Stop: closed, not failed.
+          if (wasStopped) return;
           const failed = failedLine(err);
           // This question's own row shows the error: replaced if it has no
           // words yet, else the error follows it. Found by id, never "the last
@@ -10140,7 +10287,7 @@ Provide only the answer, nothing else.`;
           };
           // A newer question started while this invoke was awaiting: the
           // stream refs and the spinner are its own now.
-          if (answerNowSeqRef.current !== myPress || manualSubmitSeqRef.current !== submitSeqAtPress) {
+          if (newestChatRowRef.current !== placeholderId) {
             setMessages(showFailure);
             return;
           }
@@ -10250,9 +10397,10 @@ Provide only the answer, nothing else.`;
     // text from the previous turn. Also flush any tokens still pending
     // in the rAF buffer so they land on the prior row, not the new one.
     // An answer of another intent still arriving (an Auto Answer) is parked
-    // in its own row instead; an older parked typed answer is replaced.
+    // in its own row instead; the answer still arriving for an earlier overlay
+    // question keeps going in its own card (2026-12-13).
     sealParkedStream('chat');
-    parkActiveStream('chat');
+    parkChatForNewQuestion();
     flushToken();
     tokenBufRef.current.intent = '';
     tokenBufRef.current.text = '';
@@ -10318,6 +10466,9 @@ Provide only the answer, nothing else.`;
     // Add placeholder for streaming response — wire queueToken to this row so
     // the first gemini-stream-token does not spawn a second streaming bubble.
     const placeholderId = genMessageId();
+    // Tied to its own stream once main names it (parallelChatAnswers.mjs).
+    desktopChatRowsRef.current.add(placeholderId);
+    newestChatRowRef.current = placeholderId;
     streamingMsgIdRef.current = placeholderId;
     streamingIntentRef.current = 'chat';
     streamingTextRef.current = '';
@@ -10374,36 +10525,45 @@ Provide only the answer, nothing else.`;
         userText || 'Analyze this screenshot',
         currentAttachments.length > 0 ? currentAttachments.map((s) => s.path) : undefined,
         conversationContextForSubmit, // Pass freshly-derived context so "answer this" works
+        // An earlier question still being answered keeps going in its own card (2026-12-13).
+        { parallel: true, clientRequestId: placeholderId },
       );
     } catch (err) {
-      // A newer question replaced this one (main stopped this stream): its card,
-      // claim and spinner belong to that question now.
-      if (mySubmit !== manualSubmitSeqRef.current) return;
+      const wasStopped = !desktopChatRowsRef.current.has(placeholderId) && streamingMsgIdRef.current !== placeholderId;
+      forgetParked(boundChatKey(placeholderId));
+      endBoundChatRow(placeholderId);
+      if (wasStopped) return;
+      // This question's own card shows the error: replaced if it has no words
+      // yet, else the error follows it. Found by id, never "the last message",
+      // which may be a newer question's card.
+      const failedOwn = failedLine(err);
+      const showFailure = (prev: Message[]) => {
+        const idx = prev.findIndex((m) => m.id === placeholderId);
+        if (idx !== -1 && !prev[idx].text) {
+          const updated = [...prev];
+          updated[idx] = { id: genMessageId(), role: 'system', ...failedOwn };
+          return updated;
+        }
+        return [...prev, { id: genMessageId(), role: 'system' as const, ...failedOwn }];
+      };
+      // A newer question (typed or spoken) started meanwhile: the claim and the
+      // spinner are its own.
+      if (newestChatRowRef.current !== placeholderId) {
+        setMessages(showFailure);
+        return;
+      }
       // No stream will start for a send that failed.
       awaitingChatStreamStartRef.current = false;
       // R-17: release the claim taken above — see the note at the other call site.
       chatStreamIdRef.current = null;
       chatStreamSourceRef.current = null;
+      if (streamingMsgIdRef.current === placeholderId) {
+        streamingMsgIdRef.current = null;
+        streamingIntentRef.current = null;
+        streamingTextRef.current = '';
+      }
       setIsProcessing(false);
-      setMessages((prev) => {
-        const last = prev[prev.length - 1];
-        if (last && last.isStreaming && last.text === '') {
-          // remove the empty placeholder
-          return prev.slice(0, -1).concat({
-            id: genMessageId(),
-            role: 'system',
-            ...failedLine(err),
-          });
-        }
-        return [
-          ...prev,
-          {
-            id: genMessageId(),
-            role: 'system',
-            ...failedLine(err),
-          },
-        ];
-      });
+      setMessages(showFailure);
     } finally {
       if (mySubmit === manualSubmitSeqRef.current) manualSubmitInFlightRef.current = false;
     }

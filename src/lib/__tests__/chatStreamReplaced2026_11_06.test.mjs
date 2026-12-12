@@ -42,12 +42,16 @@ test('wiring: the send releases the in-flight flag before it waits for the answe
   assert.ok(release > 0, 'released just before the round-trip');
   assert.ok(body.indexOf('awaitingChatStreamStartRef.current = true;') < release, 'armed before the send');
   assert.match(body, /const mySubmit = \+\+manualSubmitSeqRef\.current;/);
-  assert.match(body, /\} catch \(err\) \{\s*\/\/[^\n]*\n[^\n]*\n\s*if \(mySubmit !== manualSubmitSeqRef\.current\) return;/);
+  // Since 2026-12-13 the earlier question keeps its answer (ParallelQuestions2026_12_13):
+  // its catch marks only its own card, and leaves the claim to the newest question.
+  assert.match(body, /\} catch \(err\) \{[\s\S]{0,1600}if \(newestChatRowRef\.current !== placeholderId\) \{\n\s+setMessages\(showFailure\);\n\s+return;/);
   assert.match(body, /if \(mySubmit === manualSubmitSeqRef\.current\) manualSubmitInFlightRef\.current = false;/);
 });
 
 test('wiring: token, done and error of a replaced stream are dropped before anything else', () => {
-  assert.match(overlay, /if \(activeDirectAssistRef\.current\) return;\s*if \(staleDesktopChatEvent\(meta\?\.streamId, \(meta as any\)\?\.source\)\) return;\s*const decision = resolveChatStreamToken\(/);
+  // An earlier overlay question's own stream is routed to its card first
+  // (2026-12-13); every other stale stream is still dropped before the guards.
+  assert.match(overlay, /if \(staleDesktopChatEvent\(meta\?\.streamId, \(meta as any\)\?\.source\)\) return;\s*const decision = resolveChatStreamToken\(/);
   assert.match(overlay, /if \(staleDesktopChatEvent\(data\?\.streamId, \(data as any\)\?\.source\)\) return;/);
   assert.match(overlay, /if \(staleDesktopChatEvent\(meta\?\.streamId, meta\?\.source\)\) return;\s*if \(typeof meta\?\.streamId === 'number'/);
 });
@@ -68,10 +72,15 @@ test('an older question with no token yet cannot claim the new card: dropped unt
 });
 
 test('wiring: main names the stream before anything else of it; the overlay floors on it; every typed send arms the wait', () => {
-  assert.match(ipc, /_chatStreamsBySender\.set\(senderId, \{ streamId: myStreamId, controller: myController \}\);\s*(?:\/\/[^\n]*\n\s*)*try \{ event\.sender\.send\('gemini-stream-started', \{ streamId: myStreamId \}\); \}/);
+  const startAt = ipc.indexOf('_chatStreams.start(senderId, myStreamId, myController, {');
+  const startedAt = ipc.indexOf("event.sender.send('gemini-stream-started',", startAt);
+  assert.ok(startAt > 0 && startedAt > startAt && startedAt - startAt < 1800, 'started is sent right after the stream is registered');
+  assert.doesNotMatch(ipc.slice(startAt, startedAt), /event\.sender\.send\('gemini-stream-(token|done|error)'/);
   const handler = ipc.split('const _geminiChatStreamHandler = async (')[1].split('const myStreamId = ++_chatStreamId;')[0];
   assert.doesNotMatch(handler, /event\.sender\.send\(/, 'nothing reaches the overlay before the id exists');
-  assert.match(overlay, /onGeminiStreamStarted\(\(data\) => \{\s*if \(typeof data\?\.streamId !== 'number'\) return;\s*replacedChatStreamFloorRef\.current = data\.streamId - 1;\s*awaitingChatStreamStartRef\.current = false;/);
+  // The newest question's started moves the floor; an earlier question's late
+  // started only ties its stream to its card (2026-12-13).
+  assert.match(overlay, /onGeminiStreamStarted\(\(data\) => \{\s*if \(typeof data\?\.streamId !== 'number'\) return;[\s\S]{0,900}if \(!startedIsNewestQuestion\(cardId, newestChatRowRef\.current\)\) return;\s*replacedChatStreamFloorRef\.current = data\.streamId - 1;\s*awaitingChatStreamStartRef\.current = false;/);
   const sends = overlay.split('await window.electronAPI.streamGeminiChat(').length - 1;
   // Each call has the arm within the 12 lines before it.
   const lines = overlay.split('\n');
@@ -83,7 +92,7 @@ test('wiring: main names the stream before anything else of it; the overlay floo
 test('a replaced V3 stream ends quietly: no legacy run, no fallback counted', () => {
   const at = ipc.indexOf('} catch (v3Err: any) {');
   const body = ipc.slice(at, at + 1800);
-  assert.match(body, /if \(_chatStreamsBySender\.get\(senderId\)\?\.streamId !== myStreamId\) \{[\s\S]{0,200}return null;\s*\}/);
+  assert.match(body, /if \(!_chatStreams\.isLive\(senderId, myStreamId\)\) \{[\s\S]{0,200}return null;\s*\}/);
   assert.ok(body.indexOf('return null;') < body.indexOf('recordV3Fallback'));
 });
 

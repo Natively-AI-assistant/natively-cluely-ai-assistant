@@ -43,8 +43,11 @@ test('every failure goes through one place, which makes notice data and one plai
   // 13 since 2026-10-30: the user's own buttons (handleCustomButton) run the same way.
   // 11 since 2026-12-13: the spoken question's catch builds its line once
   // (const failed = failedLine(err)) and places it by its own row id.
-  assert.equal(overlay.split('...failedLine(err)').length - 1, 11);
+  // 9 since 2026-12-13: the typed send's catch builds its line once too
+  // (const failedOwn = failedLine(err)) and places it by its own card id.
+  assert.equal(overlay.split('...failedLine(err)').length - 1, 9);
   assert.ok(overlay.includes('const failed = failedLine(err);'));
+  assert.ok(overlay.includes('const failedOwn = failedLine(err);'));
 });
 
 test('a What to Answer failure is never silent, and is said once', () => {

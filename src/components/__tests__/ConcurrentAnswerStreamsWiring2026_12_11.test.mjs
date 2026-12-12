@@ -39,8 +39,10 @@ test('an answer the user starts parks the one still arriving before taking the s
 
   const answerNow = between('const handleAnswerNow = async () => {', 'setIsProcessing(true);');
   const placeholderAt = answerNow.indexOf("streamingIntentRef.current = 'chat'");
-  assert.ok(answerNow.indexOf("parkActiveStream('chat')") > 0);
-  assert.ok(answerNow.indexOf("parkActiveStream('chat')") < placeholderAt);
+  // Since 2026-12-13 through parkChatForNewQuestion (parkActiveStream('chat', { sameIntent: true })).
+  assert.ok(answerNow.indexOf('parkChatForNewQuestion()') > 0);
+  assert.ok(answerNow.indexOf('parkChatForNewQuestion()') < placeholderAt);
+  assert.match(code, /const parkChatForNewQuestion = useCallback\(\(\) => \{\n\s+parkActiveStream\('chat', \{ sameIntent: true \}\);/);
 });
 
 test('a parked chat answer ends in its own row before the done handler reads the slot', () => {
@@ -120,9 +122,9 @@ test('no effect copies messages into other state (it looped: "Maximum update dep
   }
 });
 
-test('a second spoken question commits a same-intent answer still in the slot, as typed send does (review 2026-12-13)', () => {
-  const voice = between("An older spoken answer still parked is replaced", "const placeholderId = genMessageId();");
-  assert.match(voice, /sealParkedStream\('chat'\);\s*parkActiveStream\('chat'\);[\s\S]*flushToken\(\);/);
+test('a second spoken question keeps the earlier answer going in its own card, as typed send does (2026-12-13)', () => {
+  const voice = between("The answer still arriving for an earlier overlay question keeps going", "const placeholderId = genMessageId();");
+  assert.match(voice, /sealParkedStream\('chat'\);\s*parkChatForNewQuestion\(\);[\s\S]*flushToken\(\);/);
 });
 
 test('an idle-sealed chat answer keeps its late done/error away from the slot (review 2026-12-13)', () => {

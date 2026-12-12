@@ -292,9 +292,11 @@ export function simulateLateWtaAfterChatPlaceholder(
  * provider already finished (a deferred finalize is draining it) is not
  * parked: nothing more will arrive for it, and the existing flush commits it.
  */
-export function shouldParkDisplacedStream({ activeMsgId, activeIntent, incomingIntent, activeStreamDone }) {
+export function shouldParkDisplacedStream({ activeMsgId, activeIntent, incomingIntent, activeStreamDone, parkSameIntent = false }) {
   if (activeMsgId == null || activeIntent == null) return false;
-  if (activeIntent === incomingIntent) return false;
+  // Same intent: parked only when asked (an overlay question answered while the
+  // next one is asked, 2026-12-13, src/lib/parallelChatAnswers.mjs).
+  if (activeIntent === incomingIntent && !parkSameIntent) return false;
   return !activeStreamDone;
 }
 

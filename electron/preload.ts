@@ -919,11 +919,11 @@ interface ElectronAPI {
     message: string,
     imagePaths?: string[],
     context?: string,
-    options?: { skipSystemPrompt?: boolean; ignoreKnowledgeMode?: boolean; liveQuestion?: boolean },
+    options?: { skipSystemPrompt?: boolean; ignoreKnowledgeMode?: boolean; liveQuestion?: boolean; parallel?: boolean; clientRequestId?: string },
   ) => Promise<void>;
   onGeminiStreamToken: (callback: (token: string, meta?: { streamId?: number }) => void) => () => void;
   onGeminiStreamDone: (callback: (data?: { finalText?: string; streamId?: number; incomplete?: boolean; incompleteReason?: string }) => void) => () => void;
-  onGeminiStreamStarted: (callback: (data: { streamId: number }) => void) => () => void;
+  onGeminiStreamStarted: (callback: (data: { streamId: number; clientRequestId?: string; stoppedStreamIds?: number[] }) => void) => () => void;
   onGeminiStreamError: (callback: (error: string, meta?: { streamId?: number | null; source?: string }) => void) => () => void;
 
   onUndetectableChanged: (callback: (state: boolean) => void) => () => void;
@@ -2863,7 +2863,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     message: string,
     imagePaths?: string[],
     context?: string,
-    options?: { skipSystemPrompt?: boolean; ignoreKnowledgeMode?: boolean; liveQuestion?: boolean },
+    options?: { skipSystemPrompt?: boolean; ignoreKnowledgeMode?: boolean; liveQuestion?: boolean; parallel?: boolean; clientRequestId?: string },
   ) => ipcRenderer.invoke('gemini-chat-stream', message, imagePaths, context, options),
 
   onGeminiStreamToken: (callback: (token: string, meta?: { streamId?: number }) => void) => {
@@ -2876,8 +2876,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     };
   },
 
-  onGeminiStreamStarted: (callback: (data: { streamId: number }) => void) => {
-    const subscription = (_: any, data: { streamId: number }) => callback(data);
+  onGeminiStreamStarted: (callback: (data: { streamId: number; clientRequestId?: string; stoppedStreamIds?: number[] }) => void) => {
+    const subscription = (_: any, data: { streamId: number; clientRequestId?: string; stoppedStreamIds?: number[] }) => callback(data);
     ipcRenderer.on('gemini-stream-started', subscription);
     return () => {
       ipcRenderer.removeListener('gemini-stream-started', subscription);

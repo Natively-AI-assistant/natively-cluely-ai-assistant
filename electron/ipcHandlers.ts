@@ -2610,7 +2610,10 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Streaming IPC Handler
   let _chatStreamId = 0;
   // Keep IDs globally unique for phone/desktop message correlation; supersession is per sender.
-  const _chatStreamsBySender = new Map<number, { streamId: number; controller: AbortController }>();
+  // Every live stream per sender (2026-12-13): an overlay question no longer stops the
+  // one still being answered (up to MAX_PARALLEL_CHAT_ANSWERS); see chatStreamRegistry.ts.
+  const { ChatStreamRegistry, MAX_PARALLEL_CHAT_ANSWERS } = require('./services/chatStreamRegistry') as typeof import('./services/chatStreamRegistry');
+  const _chatStreams = new ChatStreamRegistry();
   // Phone-mirror chat supersession is tracked SEPARATELY from the global id counter.
   // `_chatStreamId` is shared with the desktop chat path purely to keep correlation ids
   // globally unique, so checking it for phone supersession let a desktop message (which
@@ -2660,7 +2663,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       message: string,
       imagePaths?: string[],
       context?: string,
-      options?: { skipSystemPrompt?: boolean; ignoreKnowledgeMode?: boolean; surface?: 'live' | 'chat'; liveQuestion?: boolean },
+      options?: { skipSystemPrompt?: boolean; ignoreKnowledgeMode?: boolean; surface?: 'live' | 'chat'; liveQuestion?: boolean; parallel?: boolean; clientRequestId?: string },
     ): Promise<null> => {
       let myController: AbortController | null = null;
       let _manualFgToken: string | null = null;
@@ -2702,16 +2705,28 @@ export function initializeIpcHandlers(appState: AppState): void {
           try { return appState.getWindowHelper?.()?.getOverlayWindow?.()?.webContents?.id === senderId ? 'live' : 'chat'; } catch { return 'chat'; }
         })();
         const myStreamId = ++_chatStreamId;
-        const priorStream = _chatStreamsBySender.get(senderId);
-        if (priorStream) {
-          try { priorStream.controller.abort(); } catch { /* noop */ }
-        }
         myController = new AbortController();
-        _chatStreamsBySender.set(senderId, { streamId: myStreamId, controller: myController });
+        // An overlay question (`parallel`) keeps the answers still arriving for
+        // the questions before it, each in its own card (2026-12-13); any other
+        // sender's question stops its previous one, as before.
+        const stoppedStreams = _chatStreams.start(senderId, myStreamId, myController, {
+          parallel: options?.parallel === true && answerSurface === 'live',
+          max: MAX_PARALLEL_CHAT_ANSWERS,
+        });
+        if (stoppedStreams.length) console.log(`[IPC] gemini-chat-stream ${myStreamId} stopped earlier stream(s) ${stoppedStreams.join(', ')} for sender ${senderId}`);
         // This question's id, before anything else of its stream (2026-11-06):
         // the overlay drops every desktop chat event until it arrives, as all of
-        // them belong to older questions (isStaleDesktopChatEvent).
-        try { event.sender.send('gemini-stream-started', { streamId: myStreamId }); } catch { /* sender gone */ }
+        // them belong to older questions (isStaleDesktopChatEvent). With the
+        // card id the overlay sent, so it can tie this stream to that card
+        // while the earlier questions' answers keep arriving.
+        const clientRequestId = typeof options?.clientRequestId === 'string' ? options.clientRequestId.slice(0, 120) : undefined;
+        // `stoppedStreamIds`: the earlier answers this question stopped (past the
+        // limit), so the overlay closes exactly those cards.
+        try {
+          event.sender.send('gemini-stream-started', clientRequestId
+            ? { streamId: myStreamId, clientRequestId, ...(stoppedStreams.length ? { stoppedStreamIds: stoppedStreams } : {}) }
+            : { streamId: myStreamId });
+        } catch { /* sender gone */ }
         // The overlay cancels its own stream on session-reset, and modes:set-active
         // aborts every sender's, but the launcher's chat (GlobalChat /
         // MeetingChat fallback) is not cancelled at meeting stop. Its answer is
@@ -3546,7 +3561,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             };
             try {
               for await (const tok of v3Stream.stream) {
-                if (_chatStreamsBySender.get(senderId)?.streamId !== myStreamId) {
+                if (!_chatStreams.isLive(senderId, myStreamId)) {
                   finishDebug(finalText, false, 'superseded_by_newer_stream');
                   try { PhoneMirrorService.getInstance().publishError(String(myStreamId), 'a newer question replaced it'); } catch { /* mirror only */ }
                   return null;
@@ -3578,7 +3593,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               finishDebug(finalText, false, 'generation_error');
               throw streamErr;
             }
-            if (_chatStreamsBySender.get(senderId)?.streamId !== myStreamId) {
+            if (!_chatStreams.isLive(senderId, myStreamId)) {
               finishDebug(finalText, false, 'superseded_by_newer_stream');
               return null;
             }
@@ -3638,7 +3653,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                       true, true, composed.packedDataScopes ?? [], signal, undefined, { v3Owned: true },
                     ) as AsyncGenerator<string>,
                     parentSignal: myController.signal,
-                    isSuperseded: () => _chatStreamsBySender.get(senderId)?.streamId !== myStreamId,
+                    isSuperseded: () => !_chatStreams.isLive(senderId, myStreamId),
                     clean: (t) => require('./llm').cleanAnswerArtifacts?.(t) ?? t,
                     observe: secondaryStreamObserver('verification'),
                   });
@@ -3648,7 +3663,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               } catch (cvErr: any) {
                 console.warn('[IPC] claim verifier skipped:', cvErr?.message);
               }
-              if (_chatStreamsBySender.get(senderId)?.streamId !== myStreamId) {
+              if (!_chatStreams.isLive(senderId, myStreamId)) {
                 finishDebug(finalText, false, 'superseded_by_newer_stream');
                 return null;
               }
@@ -3833,7 +3848,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           // Replaced by a newer question (2026-11-06): main aborted this stream
           // for it, and some providers throw on the abort. Not a V3 defect, and
           // nobody is waiting for this answer: no legacy run, no fallback count.
-          if (_chatStreamsBySender.get(senderId)?.streamId !== myStreamId) {
+          if (!_chatStreams.isLive(senderId, myStreamId)) {
             console.log('[ContextIntelligenceV3] manual-chat stream replaced by a newer question; not falling back', { streamId: myStreamId });
             return null;
           }
@@ -3934,7 +3949,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             // Guard against a newer chat stream having taken over while we were computing
             // the canned reply — matches the protection the LLM path uses around its token
             // loop. Prevents cross-stream UI bleed.
-            if (_chatStreamsBySender.get(senderId)?.streamId !== myStreamId) {
+            if (!_chatStreams.isLive(senderId, myStreamId)) {
               console.log(
                 `[IPC] gemini-chat-stream ${myStreamId} (identity probe) superseded for sender ${senderId}, skipping emit.`,
               );
@@ -4645,7 +4660,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             else if (tpl === 'sales') clarSurface = 'sales';
           } catch { /* default manual */ }
           const clarification = buildContextFreeClarification(clarSurface);
-          if (_chatStreamsBySender.get(senderId)?.streamId !== myStreamId) return null;
+          if (!_chatStreams.isLive(senderId, myStreamId)) return null;
           event.sender.send('gemini-stream-token', clarification, { streamId: myStreamId });
           event.sender.send('gemini-stream-done', { finalText: clarification, streamId: myStreamId });
           try { PhoneMirrorService.getInstance().publishToken(String(myStreamId), clarification); } catch (_) { /* noop */ }
@@ -4728,7 +4743,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 hasProfileFacts: _hasProfileFactsForTurn,
                 hasLiveTranscript: Boolean(intelligenceManager.getFormattedContext(100)?.trim()),
               });
-            if (_chatStreamsBySender.get(senderId)?.streamId !== myStreamId) return null;
+            if (!_chatStreams.isLive(senderId, myStreamId)) return null;
             event.sender.send('gemini-stream-token', clarify, { streamId: myStreamId });
             event.sender.send('gemini-stream-done', { finalText: clarify, streamId: myStreamId });
             try { PhoneMirrorService.getInstance().publishToken(String(myStreamId), clarify); } catch (_) { /* noop */ }
@@ -4963,7 +4978,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               manualOwnership.requestedSource ?? null,
               { hasReferenceFiles: Boolean((manualActiveMode as any)?.hasReferenceFiles) },
             );
-            if (_chatStreamsBySender.get(senderId)?.streamId !== myStreamId) return null;
+            if (!_chatStreams.isLive(senderId, myStreamId)) return null;
             event.sender.send('gemini-stream-token', clarify, { streamId: myStreamId });
             event.sender.send('gemini-stream-done', { finalText: clarify, streamId: myStreamId });
             try { PhoneMirrorService.getInstance().publishToken(String(myStreamId), clarify); } catch (_) { /* noop */ }
@@ -6111,7 +6126,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             ),
             isUsefulYet: () => manualFirstUseful,
             shouldAbort: () => {
-              if (_chatStreamsBySender.get(senderId)?.streamId !== myStreamId) {
+              if (!_chatStreams.isLive(senderId, myStreamId)) {
                 console.log(`[IPC] gemini-chat-stream ${myStreamId} superseded for sender ${senderId}, stopping.`);
                 manualSuperseded = true; return true;
               }
@@ -6237,7 +6252,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 retryEnabledForContract
                 && looksMeta
                 && !hasCodeFence
-                && _chatStreamsBySender.get(senderId)?.streamId === myStreamId
+                && _chatStreams.isLive(senderId, myStreamId)
               ) {
                 piTelemetry.emit('pi_coding_meta_retry_attempted', { answerType: answerPlan.answerType });
                 console.warn('[IPC] coding answer looks like meta-reply, regenerating once', { snippetLen: fullResponse.length });
@@ -6358,7 +6373,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             // CODE-ONLY COMPLETENESS (spoken-answer-quality sprint 2026-06-15): a code answer
             try {
               const completeness = checkCodeCompleteness(fullResponse);
-              if (!completeness.ok && _chatStreamsBySender.get(senderId)?.streamId === myStreamId) {
+              if (!completeness.ok && _chatStreams.isLive(senderId, myStreamId)) {
                 piTelemetry.emit('pi_context_policy_applied', { answerType: answerPlan.answerType, via: 'code_truncation_detected', markerCount: completeness.issues.length });
                 console.warn('[IPC] code-only answer looks truncated, regenerating once', { issues: completeness.issues.map(i => i.code) });
                 // The turn's own shape (the same manualCodingShape the prompt
@@ -6477,7 +6492,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                   repairPath: 'profileFallbackRepair',
                 });
               }
-              if (critical && _chatStreamsBySender.get(senderId)?.streamId === myStreamId) {
+              if (critical && _chatStreams.isLive(senderId, myStreamId)) {
                 try {
                   const orch2 = llmHelper.getKnowledgeOrchestrator?.();
                   let facts = '';
@@ -6942,7 +6957,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           // is already pure, has unit coverage, and is answer-type-aware.
           if (manualActiveMode?.documentGroundedCustomModeActive
             && isDocGroundedAnswerType(answerPlan.answerType)
-            && _chatStreamsBySender.get(senderId)?.streamId === myStreamId) {
+            && _chatStreams.isLive(senderId, myStreamId)) {
             try {
               const GREETING_RE = /^\s*(?:hey|hi|hello)[!,.]?\s*(?:there)?[!,.]?\s*(?:what would you like help with|how can i help|what can i (?:help|do)(?: you with| for you)?|how may i (?:help|assist))\b/i;
               const trimmed = fullResponse.trim();
@@ -7825,7 +7840,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               requestMode: manualActiveMode?.id ?? null,
               liveMode: liveModeIdAtDoneEmit,
             });
-          } else if (_chatStreamsBySender.get(senderId)?.streamId === myStreamId) {
+          } else if (_chatStreams.isLive(senderId, myStreamId)) {
             // A canned opener followed by a real answer is thrown away on this
             // surface too (cannedOpener.ts, 2026-09-07): the renderer replaces
             // the streamed row with finalText, so the opener never survives.
@@ -8104,7 +8119,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                       return fixed;
                     },
                   });
-                  if (_chatStreamsBySender.get(senderId)?.streamId !== myStreamId) return; // superseded
+                  if (!_chatStreams.isLive(senderId, myStreamId)) return; // superseded
                   if (outcome.verdict.passed) {
                     event.sender.send('intelligence-code-verified', {
                       question: message,
@@ -8136,7 +8151,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             const klass = classifyProviderError(streamError);
             piTelemetry.emit('pi_provider_error_classified', { kind: klass.kind, outage: klass.isOutage, retryable: klass.retryable, surface: 'manual' });
             if (answerPlan.profileContextPolicy === 'required' && !fullResponse.trim()
-                && _chatStreamsBySender.get(senderId)?.streamId === myStreamId) {
+                && _chatStreams.isLive(senderId, myStreamId)) {
               // Codex auth failures are the one provider error the user can act
               // on directly, and the generic text below sends them looking for a
               // model problem instead of a sign-in. Surfaced verbatim because
@@ -8159,7 +8174,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               return null;
             }
           } catch (classifyErr: any) { console.warn('[IPC] provider-error classify/fallback skipped:', classifyErr?.message); }
-          if (_chatStreamsBySender.get(senderId)?.streamId === myStreamId) {
+          if (_chatStreams.isLive(senderId, myStreamId)) {
             event.sender.send(
               'gemini-stream-error',
               streamError.message || 'Unknown streaming error',
@@ -8188,12 +8203,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         throw error;
       } finally {
         if (_manualFgToken) ForegroundGate.end(_manualFgToken);
-        if (myController) {
-          const current = _chatStreamsBySender.get(event.sender.id);
-          if (current?.controller === myController) {
-            _chatStreamsBySender.delete(event.sender.id);
-          }
-        }
+        _chatStreams.finish(event.sender.id, myController);
       }
     };
   // Register the manual chat handler; also expose it for the E2E manual-ask
@@ -8215,7 +8225,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     im?.addTranscript?.({ text: message, speaker: 'user', timestamp: Date.now(), final: true, origin: 'manual_chat' }, true);
     try { PhoneMirrorService.getInstance().publishUserMessage(String(streamId), message, { awaitingAnswer: true }); } catch { /* mirror only */ }
     // A newer chat stream may have taken over; same guard as the legacy probe.
-    if (_chatStreamsBySender.get(senderId)?.streamId !== streamId) {
+    if (!_chatStreams.isLive(senderId, streamId)) {
       console.log(`[IPC] gemini-chat-stream ${streamId} (identity probe, pre-V3) superseded for sender ${senderId}, skipping emit.`);
       return;
     }
@@ -8245,11 +8255,8 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Renderer-driven cancellation for the sender's active chat stream.
   safeOn('gemini-chat-stream-stop', (event) => {
     const senderId = event.sender.id;
-    const stream = _chatStreamsBySender.get(senderId);
-    if (stream) {
-      try { stream.controller.abort(); } catch { /* noop */ }
-      _chatStreamsBySender.delete(senderId);
-    }
+    // Every answer this window is waiting for (2026-12-13: there may be several).
+    _chatStreams.abortSender(senderId);
   });
 
   safeHandle('quit-app', () => {
@@ -19667,7 +19674,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   // reach `live-` keys. Fixed at the source: abort any still-active query
   // matching this class BEFORE minting a new one, mirroring the same
   // "abort the old, start the new" pattern ipcHandlers.ts's manual-chat
-  // stream supersession (_chatStreamsBySender) already uses.
+  // stream supersession (_chatStreams) already uses.
   function abortPriorRAGQueriesOfClass(matchesClass: (key: string) => boolean): void {
     for (const [key, controller] of activeRAGQueries) {
       if (matchesClass(key)) {
@@ -21624,15 +21631,14 @@ export function initializeIpcHandlers(appState: AppState): void {
       // Defect G (2026-08-01): abort() alone was a RACE, not a decision — the
       // provider stream could finish before the abort landed, and because the
       // registry entry survived, every streamId supersession guard
-      // (`_chatStreamsBySender.get(senderId)?.streamId !== myStreamId`) still
+      // (`!_chatStreams.isLive(senderId, myStreamId)`) still
       // said "I am current", so the old mode's answer was delivered as the new
       // mode's. Deleting the registry entries (mirroring
       // gemini-chat-stream-stop) is what makes those ~10 streamId guards
       // deterministic: a stream started under the old mode can never look
       // current again after the switch, no matter how the abort raced.
       {
-        const { abortAndInvalidateChatStreams } = require('./services/chatStreamRegistry') as typeof import('./services/chatStreamRegistry');
-        abortAndInvalidateChatStreams(_chatStreamsBySender);
+        _chatStreams.abortAll();
       }
       // BUG-MODE-BLEEDING fix: clear mode-specific session context BEFORE switching modes
       // so Interview mode resume/JD context doesn't bleed into the new mode's responses.
@@ -22833,7 +22839,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       const phoneMirror = PhoneMirrorService.getInstance();
       const intelligenceManager = appState.getIntelligenceManager();
       // Read before the stream is awaited. Unlike desktop chat, a phone stream is
-      // not in _chatStreamsBySender, so neither the overlay's cancelChatStream()
+      // not in _chatStreams, so neither the overlay's cancelChatStream()
       // on session-reset nor modes:set-active's abort reaches it: a meeting stop
       // or mode switch mid-answer would save this answer into the context that
       // replaced the one it was asked in. The phone still gets the full answer.
@@ -22854,7 +22860,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // LIVE ModesManager singleton — so a `modes:set-active` landing mid-request
       // made retrieval read a DIFFERENT mode's documents than the contract this
       // turn was planned against. The phone surface is the worse half: unlike
-      // desktop it never registers in _chatStreamsBySender, so modes:set-active
+      // desktop it never registers in _chatStreams, so modes:set-active
       // does not abort it either.
       let phonePinnedModeId: string | null = null;
       try {

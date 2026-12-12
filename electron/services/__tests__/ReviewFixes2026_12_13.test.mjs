@@ -22,12 +22,12 @@ const UI = src('src/components/NativelyInterface.tsx');
 const section = (start, len = 4000) => { const i = UI.indexOf(start); assert.ok(i !== -1, start); return UI.slice(i, i + len); };
 
 describe('1. a spoken question asked again before the first word', () => {
-  test('the voice path closes every open row but the parked ones before its placeholder', () => {
-    const s = section('const releaseAnswerLock = () => {', 16000);
-    const flush = s.indexOf('flushToken();\n        // flushToken leaves an open row');
+  test('the voice path parks the earlier answer, then closes every other open row before its placeholder', () => {
+    const s = section('const releaseAnswerLock = () => {', 18000);
+    const park = s.indexOf('parkChatForNewQuestion();');
     const seal = s.indexOf('setMessages((prev) => sealStreamingRowsExcept(prev, parkedRowIds(parkedStreamsRef.current)));');
     const placeholder = s.indexOf('const placeholderId = genMessageId();');
-    assert.ok(flush !== -1 && seal > flush && placeholder > seal, `${flush} ${seal} ${placeholder}`);
+    assert.ok(park !== -1 && seal > park && placeholder > seal, `${park} ${seal} ${placeholder}`);
   });
   test('the sealed empty row of the first question is closed, a parked row stays open', () => {
     const rows = [
@@ -85,19 +85,20 @@ describe('3. a parked What to Answer that already showed words, then a discard',
 });
 
 describe('4. an earlier spoken question\'s error while a newer one is starting', () => {
-  test('each press is numbered, and a superseded catch only marks its own row', () => {
-    assert.match(UI, /const answerNowSeqRef = useRef\(0\);/);
-    const s = section('const myPress = ++answerNowSeqRef.current;', 9000);
+  // Since 2026-12-13 (questions answered at once) "a newer question started" is
+  // the newest card, which covers typed and spoken alike (ParallelQuestions2026_12_13).
+  test('the catch marks its own row by id, and resets the shared refs only for the newest question', () => {
+    const s = section('const releaseAnswerLock = () => {', 18000);
     const c = s.slice(s.indexOf('} catch (err) {'));
     assert.match(c, /const idx = prev\.findIndex\(\(m\) => m\.id === placeholderId\);/);
-    const guard = c.indexOf('if (answerNowSeqRef.current !== myPress || manualSubmitSeqRef.current !== submitSeqAtPress) {');
+    const guard = c.indexOf('if (newestChatRowRef.current !== placeholderId) {');
     const reset = c.indexOf('awaitingChatStreamStartRef.current = false;');
-    assert.ok(guard !== -1 && reset > guard, 'the shared refs are reset only after the newer-press check');
+    assert.ok(guard !== -1 && reset > guard, 'the shared refs are reset only after the newer-question check');
     assert.match(c.slice(guard, reset), /setMessages\(showFailure\);\n\s+return;/);
     assert.doesNotMatch(c, /const last = prev\[prev\.length - 1\];/);
   });
   test('the voice press does not bump the typed sequence (that would leave typed send locked)', () => {
-    const s = section('const releaseAnswerLock = () => {', 16000);
+    const s = section('const releaseAnswerLock = () => {', 18000);
     assert.doesNotMatch(s, /\+\+manualSubmitSeqRef\.current/);
   });
 });

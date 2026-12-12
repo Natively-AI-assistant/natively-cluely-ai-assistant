@@ -677,10 +677,10 @@ describe("the overlay's spoken question is a turn of the session", () => {
   const llm = fs.readFileSync(path.join(root, 'electron/LLMHelper.ts'), 'utf8');
 
   test('the overlay says so, and only the overlay: a question about a past meeting does not', () => {
-    assert.match(ui, /\{ skipSystemPrompt: true, liveQuestion: true \}/);
+    assert.match(ui, /\{ skipSystemPrompt: true, liveQuestion: true, parallel: true, clientRequestId: placeholderId \}/);
     const meetingChat = fs.readFileSync(path.join(root, 'src/components/MeetingChatOverlay.tsx'), 'utf8');
     assert.doesNotMatch(meetingChat, /liveQuestion/);
-    assert.match(fs.readFileSync(path.join(root, 'electron/preload.ts'), 'utf8'), /liveQuestion\?: boolean \},\s*\) => ipcRenderer\.invoke\('gemini-chat-stream'/);
+    assert.match(fs.readFileSync(path.join(root, 'electron/preload.ts'), 'utf8'), /liveQuestion\?: boolean; parallel\?: boolean; clientRequestId\?: string \},\s*\) => ipcRenderer\.invoke\('gemini-chat-stream'/);
   });
 
   test('main decides the turn with the design on the table and hands the decision to the transport', () => {

@@ -47,3 +47,84 @@ export function abortAndInvalidateChatStreams<T extends ChatStreamEntry>(
   }
   return invalidated;
 }
+
+/**
+ * How many overlay questions may be answered at once (2026-12-13). A question
+ * asked while an earlier one is still being answered no longer stops it: both
+ * answers keep streaming, each into its own card. A fourth question stops the
+ * oldest, so repeated presses cannot start an unbounded number of paid calls.
+ * The overlay closes the cards of the streams it stopped (gemini-stream-started
+ * names them; src/lib/parallelChatAnswers.mjs).
+ */
+export const MAX_PARALLEL_CHAT_ANSWERS = 3;
+
+/**
+ * Every in-flight manual-chat stream, per sender (2026-12-13; was one stream
+ * per sender in `_chatStreamsBySender`). A stream is live until it finishes or
+ * is aborted, and an aborted stream is removed at once, so each guard
+ * (`isLive(senderId, myStreamId)`) answers deterministically however the abort
+ * raced the provider (the Defect G rule above).
+ *
+ * `start` with `parallel` keeps the sender's other streams (up to `max` in
+ * all, the oldest stopped first); without it every other stream of that
+ * sender is stopped, as before (the launcher's chat, the E2E harness).
+ */
+export class ChatStreamRegistry {
+  private readonly bySender = new Map<number, Map<number, { abort(): void }>>();
+
+  /** Registers a stream; returns the ids of the streams it stopped. */
+  start(
+    senderId: number,
+    streamId: number,
+    controller: { abort(): void },
+    opts: { parallel?: boolean; max?: number } = {},
+  ): number[] {
+    let live = this.bySender.get(senderId);
+    if (!live) { live = new Map(); this.bySender.set(senderId, live); }
+    const keep = opts.parallel ? Math.max(1, Math.floor(opts.max ?? MAX_PARALLEL_CHAT_ANSWERS)) - 1 : 0;
+    const stopped: number[] = [];
+    // Ids rise, and a Map keeps insertion order: the first entries are the oldest.
+    for (const [id, other] of live) {
+      if (live.size <= keep) break;
+      try { other.abort(); } catch { /* already finished: the delete below still happens */ }
+      live.delete(id);
+      stopped.push(id);
+    }
+    live.set(streamId, controller);
+    return stopped;
+  }
+
+  /** Whether the stream is still wanted: not finished, stopped or replaced. */
+  isLive(senderId: number, streamId: number): boolean {
+    return this.bySender.get(senderId)?.has(streamId) === true;
+  }
+
+  /** The stream ended on its own (its handler's finally). */
+  finish(senderId: number, controller: { abort(): void } | null): void {
+    const live = this.bySender.get(senderId);
+    if (!live || !controller) return;
+    for (const [id, c] of live) if (c === controller) live.delete(id);
+    if (live.size === 0) this.bySender.delete(senderId);
+  }
+
+  /** Stop every stream of one sender (its Stop, a session reset). */
+  abortSender(senderId: number): number {
+    const live = this.bySender.get(senderId);
+    if (!live) return 0;
+    const n = abortAndInvalidateChatStreams(new Map([...live].map(([id, controller]) => [id, { streamId: id, controller }])));
+    this.bySender.delete(senderId);
+    return n;
+  }
+
+  /** Stop every stream of every sender (a mode switch). */
+  abortAll(): number {
+    let n = 0;
+    for (const senderId of [...this.bySender.keys()]) n += this.abortSender(senderId);
+    return n;
+  }
+
+  /** How many streams of a sender are live (tests, logs). */
+  liveCount(senderId: number): number {
+    return this.bySender.get(senderId)?.size ?? 0;
+  }
+}

@@ -193,8 +193,10 @@ test('streamChat gates each yield with `if (abortSignal?.aborted) return;` BEFOR
 // ---------------------------------------------------------------------------
 
 test('ipcHandlers tracks active gemini chat streams by sender id', () => {
+    // Since 2026-12-13 every live stream per sender (ChatStreamRegistry, keyed
+    // by sender id inside): an overlay question keeps the earlier one live.
     assert.ok(
-        /const\s+_chatStreamsBySender\s*=\s*new\s+Map\s*</.test(ipcHandlersSrc),
+        /const\s+_chatStreams\s*=\s*new\s+ChatStreamRegistry\s*\(\s*\)/.test(ipcHandlersSrc),
         'BUG: ipcHandlers must track chat streams by event.sender.id so launcher and overlay streams cannot cancel each other.',
     );
     assert.ok(
@@ -222,21 +224,16 @@ test('gemini-chat-stream handler supersedes only the current sender and passes s
         /const\s+senderId\s*=\s*event\.sender\.id/.test(handlerRegion),
         'BUG: gemini-chat-stream handler must key stream ownership by event.sender.id.',
     );
+    // Registered under this sender only; the registry stops that sender's
+    // earlier streams (all of them, or past the limit for an overlay question:
+    // ParallelQuestions2026_12_13 covers which).
     assert.ok(
-        /const\s+priorStream\s*=\s*_chatStreamsBySender\.get\s*\(\s*senderId\s*\)/.test(handlerRegion),
-        'BUG: gemini-chat-stream handler must look up only the current sender prior stream.',
-    );
-    assert.ok(
-        /priorStream\.controller\.abort\s*\(\s*\)/.test(handlerRegion),
-        'BUG: same-sender supersession must abort that sender\'s prior controller.',
-    );
-    assert.ok(
-        /_chatStreamsBySender\.set\s*\(\s*senderId\s*,\s*\{\s*streamId\s*:\s*myStreamId\s*,\s*controller\s*:\s*myController\s*\}\s*\)/.test(handlerRegion),
+        /_chatStreams\.start\s*\(\s*senderId\s*,\s*myStreamId\s*,\s*myController\s*,/.test(handlerRegion),
         'BUG: gemini-chat-stream handler must store the fresh controller under senderId.',
     );
     assert.ok(
-        /_chatStreamsBySender\.get\s*\(\s*senderId\s*\)\?\.streamId\s*!==\s*myStreamId/.test(handlerRegion),
-        'BUG: supersession checks must compare against the current sender stream id, not a global active stream id.',
+        /!_chatStreams\.isLive\s*\(\s*senderId\s*,\s*myStreamId\s*\)/.test(handlerRegion),
+        'BUG: supersession checks must ask about this sender and this stream id, not a global active stream id.',
     );
     // `streamChat` OR `streamChatWithOutcome` — the handler moved to the latter so
     // a truncated answer can be kept out of session history, and both funnel into
@@ -260,25 +257,19 @@ test('gemini-chat-stream-stop handler aborts only the requesting sender stream',
         stopRegPattern,
         "gemini-chat-stream-stop handler",
     );
+    // abortSender aborts and removes that sender's streams only (unit-tested in
+    // ParallelQuestions2026_12_13: other senders stay live).
     assert.ok(
-        /_chatStreamsBySender\.get\s*\(\s*senderId\s*\)/.test(stopHandlerBody),
-        'BUG: gemini-chat-stream-stop must look up the stream for the captured senderId only.',
-    );
-    assert.ok(
-        /stream\.controller\.abort\s*\(\s*\)/.test(stopHandlerBody),
-        'BUG: gemini-chat-stream-stop handler must abort the sender-owned controller.',
+        /_chatStreams\.abortSender\s*\(\s*senderId\s*\)/.test(stopHandlerBody),
+        'BUG: gemini-chat-stream-stop must abort the streams of the captured senderId only.',
     );
     assert.ok(
         /const\s+senderId\s*=\s*event\.sender\.id/.test(stopHandlerBody),
         'BUG: gemini-chat-stream-stop must capture event.sender.id before cancelling.',
     );
     assert.ok(
-        /_chatStreamsBySender\.delete\s*\(\s*senderId\s*\)/.test(stopHandlerBody),
-        'BUG: gemini-chat-stream-stop handler must remove only the sender-owned stream entry.',
-    );
-    assert.ok(
-        !/_chatStreamsBySender\.clear\s*\(/.test(stopHandlerBody),
-        'BUG: gemini-chat-stream-stop must not clear streams owned by other renderers.',
+        !/_chatStreams\.abortAll\s*\(/.test(stopHandlerBody),
+        'BUG: gemini-chat-stream-stop must not stop streams owned by other renderers.',
     );
 });
 

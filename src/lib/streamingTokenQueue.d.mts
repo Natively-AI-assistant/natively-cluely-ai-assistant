@@ -37,6 +37,7 @@ export function shouldParkDisplacedStream(params: {
   activeIntent: string | null;
   incomingIntent: string;
   activeStreamDone: boolean;
+  parkSameIntent?: boolean;
 }): boolean;
 
 export function isParkedStreamToken(

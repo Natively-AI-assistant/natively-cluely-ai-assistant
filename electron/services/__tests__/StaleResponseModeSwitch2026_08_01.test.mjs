@@ -105,18 +105,21 @@ describe('abortAndInvalidateChatStreams (Defect G registry invalidation)', () =>
 const ipcSource = fs.readFileSync(path.resolve(__dirname, '../../ipcHandlers.ts'), 'utf8');
 
 describe('Defect G contract: modes:set-active invalidates the chat-stream registry', () => {
-  test('the handler calls abortAndInvalidateChatStreams(_chatStreamsBySender) instead of a bare abort loop', () => {
+  // Since 2026-12-13 the registry is a ChatStreamRegistry (several live streams
+  // per sender); abortAll() aborts AND removes every one via
+  // abortAndInvalidateChatStreams (ParallelQuestions2026_12_13 tests that).
+  test('the handler calls _chatStreams.abortAll() instead of a bare abort loop', () => {
     const handlerBody = sliceSafeHandleBlock(ipcSource, 'modes:set-active');
     assert.ok(handlerBody.length > 0, 'modes:set-active handler must exist');
     assert.ok(
-      handlerBody.includes('abortAndInvalidateChatStreams(_chatStreamsBySender)'),
+      handlerBody.includes('_chatStreams.abortAll()'),
       'modes:set-active must abort AND DELETE registry entries via abortAndInvalidateChatStreams — abort() alone is a race, not a decision',
     );
   });
 
   test('invalidation happens BEFORE setActiveMode flips the mode', () => {
     const handlerBody = sliceSafeHandleBlock(ipcSource, 'modes:set-active');
-    const invalidateIdx = handlerBody.indexOf('abortAndInvalidateChatStreams(_chatStreamsBySender)');
+    const invalidateIdx = handlerBody.indexOf('_chatStreams.abortAll()');
     const setActiveIdx = handlerBody.indexOf('ModesManager.getInstance().setActiveMode');
     assert.ok(invalidateIdx >= 0, 'invalidation call must exist');
     assert.ok(setActiveIdx >= 0, 'setActiveMode call must exist');
