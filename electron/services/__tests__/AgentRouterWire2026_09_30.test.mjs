@@ -380,6 +380,15 @@ describe('Anthropic Messages (Claude and DeepSeek)', () => {
     assert.deepEqual(r.body.thinking, { type: 'disabled' }, 'extended thinking off, as the native Claude rung sends');
   });
 
+  test('Claude Opus 5.5 gets no thinking field: it 400s on `disabled`', async () => {
+    const h = makeHelper('agentrouter/claude-opus-5-5');
+    await collect(h.streamWithAgentRouter('q', 'SYS'));
+    const r = lastRequest();
+    assert.equal(r.body.model, 'claude-opus-5-5');
+    assert.equal(r.body.thinking, undefined, 'claudeThinkingParam: thinking is always on for Opus 5.5');
+    assert.equal(r.body.temperature, undefined);
+  });
+
   test('DeepSeek goes to /v1/messages with DEEPSEEK\'s values, not Claude\'s', async () => {
     // Measured: on Chat Completions AgentRouter ignored DeepSeek's thinking-off
     // on 9 of 12 requests and returned an EMPTY long answer (all 8192 tokens

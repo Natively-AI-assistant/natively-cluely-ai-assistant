@@ -36,13 +36,13 @@ const minChars = (modelId) =>
 const K = 4; // chars per token used by the helper
 
 describe('getClaudeCacheMinChars per-model prompt-cache floor', () => {
-  test('claude-opus-4-8 requires the 4,096-token (16,384-char) floor', () => {
-    assert.equal(minChars('claude-opus-4-8'), 4096 * K);
-    assert.equal(minChars('claude-opus-4-8'), 16384);
+  test('claude-opus-4-8 uses the 1,024-token floor (docs, read 2026-12-11)', () => {
+    assert.equal(minChars('claude-opus-4-8'), 1024 * K);
   });
 
-  test('every Opus 4.5+ point release gets the 16,384-char floor', () => {
-    for (const id of ['claude-opus-4-5', 'claude-opus-4-6', 'claude-opus-4-7', 'claude-opus-4-8']) {
+  test('Opus 4.7 gets 2,048 tokens; Opus 4.5 / 4.6 keep 4,096', () => {
+    assert.equal(minChars('claude-opus-4-7'), 2048 * K);
+    for (const id of ['claude-opus-4-5', 'claude-opus-4-6']) {
       assert.equal(minChars(id), 4096 * K, `${id} must require 4,096 tokens`);
     }
   });
@@ -66,8 +66,15 @@ describe('getClaudeCacheMinChars per-model prompt-cache floor', () => {
     assert.equal(minChars('claude-opus-4-11'), 4096 * K);
   });
 
-  test('Sonnet 4.6 uses the 2,048-token floor', () => {
-    assert.equal(minChars('claude-sonnet-4-6'), 2048 * K);
+  test('Sonnet 4.6 uses the 1,024-token floor', () => {
+    assert.equal(minChars('claude-sonnet-4-6'), 1024 * K);
+  });
+
+  test('the Claude 5 families use the 512-token floor, except Sonnet 5', () => {
+    for (const id of ['claude-opus-5', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2', 'claude-mythos-5-1']) {
+      assert.equal(minChars(id), 512 * K, id);
+    }
+    assert.equal(minChars('claude-sonnet-5'), 1024 * K);
   });
 
   test('Haiku 3.5 uses the 2,048-token floor', () => {
@@ -84,6 +91,6 @@ describe('getClaudeCacheMinChars per-model prompt-cache floor', () => {
   });
 
   test('model id matching is case-insensitive', () => {
-    assert.equal(minChars('CLAUDE-OPUS-4-8'), 4096 * K);
+    assert.equal(minChars('CLAUDE-OPUS-4-6'), 4096 * K);
   });
 });

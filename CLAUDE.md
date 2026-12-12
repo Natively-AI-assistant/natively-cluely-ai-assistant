@@ -27,6 +27,8 @@ Use Grep and Glob when the graph does not contain the required information, and 
 
 ### Key tools
 
+The MCP tool names carry a `_tool` suffix (`query_graph_tool`, `semantic_search_nodes_tool`, `detect_changes_tool`, …); `refactor_tool` is unchanged.
+
 | Tool                        | Use when                                                   |
 | --------------------------- | ---------------------------------------------------------- |
 | `detect_changes`            | Reviewing code changes and obtaining risk-scored analysis  |

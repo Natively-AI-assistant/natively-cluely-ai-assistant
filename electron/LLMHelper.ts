@@ -753,6 +753,18 @@ export function carriedDiagramContract(replaced: string | null | undefined): str
   return block ? `\n\n${block[0]}` : '';
 }
 
+/**
+ * A Claude reply that ended with no usable answer: a safety decline (stop_reason "refusal", often with no text) or a
+ * thinking model that spent every output token before writing any (max_tokens, no text). Both used to come back as ""
+ * and count as success. Thrown, so the caller's provider rotation answers instead. Used by the native Claude routes and,
+ * since review 2026-12-13, by the relays that speak the Anthropic protocol (AgentRouter, Sidrune), where Claude Opus
+ * 5.5 now always thinks first.
+ */
+export function claudeStopReasonError(route: string, model: string, stopReason: unknown, sawText: boolean): Error | null {
+  if (stopReason !== 'refusal' && !(stopReason === 'max_tokens' && !sawText)) return null;
+  return Object.assign(new Error(`${route} (${model}) ended with stop_reason ${String(stopReason)}`), { claudeStopReason: stopReason });
+}
+
 export class LLMHelper {
   // ── Provider clients ────────────────────────────────────────────────────
   //
@@ -3234,8 +3246,10 @@ export class LLMHelper {
    * turn. Returns size in CHARS (≈4 chars/token) so we can cheaply check
    * `text.length` without a tokenizer round-trip.
    *
-   *   Opus 4.8 / 4.7 / 4.6 / 4.5 → 4,096 tokens
-   *   Sonnet 4.6                → 2,048 tokens
+   *   Claude 5 families (not Sonnet 5) → 512 tokens
+   *   Opus 4.8 / Sonnet 4.6     → 1,024 tokens
+   *   Opus 4.7                  → 2,048 tokens
+   *   Opus 4.6 / 4.5            → 4,096 tokens
    *   Sonnet 4.5 / 4 + Opus 4.1 / 4.0 → 1,024 tokens
    *   Haiku 4.5                 → 4,096 tokens
    *   Haiku 3.5                 → 2,048 tokens
@@ -3251,9 +3265,15 @@ export class LLMHelper {
     // Anchor the 4.0/4.1 carve-out on a terminal version digit (followed by a
     // hyphen or end-of-string) so a future "claude-opus-4-10" isn't captured by
     // the "claude-opus-4-1" prefix.
+    // Per the prompt-caching docs' minimum table (read 2026-12-11): 512 tokens on
+    // Opus 5 / 5.5, Sonnet 5.5, Haiku 5.5, Fable and Mythos 5.x; 1,024 on Opus
+    // 4.8, Sonnet 5 and Sonnet 4.6; 2,048 on Opus 4.7.
+    if (/^claude-(?:opus-5|sonnet-5-5|haiku-5|fable-|mythos-5)/.test(id)) return 512 * 4;
     if (/^claude-opus-4-[01](-|$)/.test(id)) return 1024 * 4;
+    if (/^claude-opus-4-8(-|$)/.test(id)) return 1024 * 4;
+    if (/^claude-opus-4-7(-|$)/.test(id)) return 2048 * 4;
     if (id.startsWith("claude-opus-4-") || id.startsWith("claude-haiku-4-5")) return 4096 * 4;
-    if (id.startsWith("claude-sonnet-4-6")) return 2048 * 4;
+    if (id.startsWith("claude-sonnet-4-6")) return 1024 * 4;
     if (id.startsWith("claude-3-5-haiku") || id.startsWith("claude-haiku-3-5")) return 2048 * 4;
     if (id.startsWith("claude-")) return 1024 * 4;
     return 4096 * 4; // unknown model → conservative
@@ -5403,7 +5423,26 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       };
 
       if (!this.useOllama && this.isClaudeModel(this.currentModelId) && this.claudeClient) {
-        await warm(this.streamWithClaude('Hi', staticPrompt) as any).catch((_e: any): void => {});
+        // max_tokens: 0 writes the cache at the system breakpoint and returns with
+        // no output: no thinking or first token to wait for, no output billed.
+        // Same system blocks, thinking and effort as streamWithClaude, so live
+        // requests hit the entry this writes. (`model` above is currentModelId here.)
+        await (async () => {
+          this.assertOutboundScopes('claude', 'Hi');
+          await this.rateLimiters.claude.acquire();
+          await this.claudeClient!.messages.create({
+            model,
+            max_tokens: 0,
+            ...(claudeThinkingParam(model) as { thinking?: { type: 'disabled' } }),
+            ...claudeLowLatencyEffort(model),
+            system: this.buildClaudeSystemBlocks(staticPrompt, model),
+            messages: [{ role: 'user', content: 'Hi' }],
+          } as any);
+        })().catch(async (e: any): Promise<void> => {
+          // If max_tokens: 0 is refused, warm the old way so pre-warming keeps working.
+          console.warn(`[LLMHelper] Prewarm: max_tokens 0 failed (${e?.status ?? e?.message ?? e}); using a streamed warm`);
+          await warm(this.streamWithClaude('Hi', staticPrompt) as any).catch((_e: any): void => {});
+        });
       } else if (!this.useOllama && this.isOpenAiModel(this.currentModelId) && this.openaiClient) {
         await warm(this.streamWithOpenai('Hi', staticPrompt) as any).catch((_e: any): void => {});
       } else if (!this.useOllama && this.isGroqModel(this.currentModelId) && this.groqClient) {
@@ -5966,6 +6005,19 @@ let isMultimodal = !!(imagePaths?.length);
       }
 
       // --- Direct Routing based on Selected Model ---
+      // A Claude reply that ended with no answer (a refusal, or thinking that used every token) throws with
+      // claudeStopReason. These direct routes have no fallback of their own: without this the error reached the
+      // catch below and the user read "I encountered an error: Claude (…) ended with stop_reason refusal… Please
+      // try again." (review 2026-12-13). Such a reply falls through to the fallback chain instead.
+      const unlessClaudeStopped = async (call: () => Promise<string>): Promise<string | undefined> => {
+        try {
+          return await call();
+        } catch (e: any) {
+          if (!e?.claudeStopReason) throw e;
+          console.warn(`[LLMHelper] ${e.message}; trying the fallback chain`);
+          return undefined;
+        }
+      };
       if (this.currentModelId === 'natively') {
         const { CredentialsManager } = require('./services/CredentialsManager');
         const nativelyKey = CredentialsManager.getInstance().getNativelyApiKey();
@@ -5994,7 +6046,8 @@ let isMultimodal = !!(imagePaths?.length);
         return await this.generateWithOpenai(cloudUserContent, openaiSystemPrompt, cloudImagePaths);
       }
       if (this.isClaudeModel(this.currentModelId) && this.claudeClient) {
-        return await this.generateWithClaude(cloudUserContent, claudeSystemPrompt, cloudImagePaths);
+        const answered = await unlessClaudeStopped(() => this.generateWithClaude(cloudUserContent, claudeSystemPrompt, cloudImagePaths));
+        if (answered !== undefined) return answered;
       }
       if (this.isDeepseekModel(this.currentModelId) && this.deepseekClient) {
         // DeepSeek is text-only; ignore image attachments here and let the
@@ -6024,7 +6077,8 @@ let isMultimodal = !!(imagePaths?.length);
       // Before the Groq/OpenAI branches below, and before the Claude branch
       // above reachable through isClaudeModel — see isFluxionModel.
       if (this.isFluxionModel(this.currentModelId) && this.hasFluxionCredential()) {
-        return await this.generateWithFluxion(cloudUserContent, openaiSystemPrompt, cloudIsMultimodal ? cloudImagePaths : undefined);
+        const answered = await unlessClaudeStopped(() => this.generateWithFluxion(cloudUserContent, openaiSystemPrompt, cloudIsMultimodal ? cloudImagePaths : undefined));
+        if (answered !== undefined) return answered;
       }
       // Same position and reason as Fluxion: above the Groq branch and every
       // vendor branch that could otherwise see the bare id. Images only to a
@@ -6033,7 +6087,8 @@ let isMultimodal = !!(imagePaths?.length);
         const sendImages = cloudIsMultimodal && this.agentRouterModelSupportsVision(this.currentModelId);
         // Model family, not protocol — see agentRouterDefaultSystemPrompt.
         const arSystem = isAgentRouterClaudeWireModel(agentRouterWireModel(this.currentModelId)) ? claudeSystemPrompt : openaiSystemPrompt;
-        return await this.generateWithAgentRouter(cloudUserContent, arSystem, sendImages ? cloudImagePaths : undefined);
+        const answered = await unlessClaudeStopped(() => this.generateWithAgentRouter(cloudUserContent, arSystem, sendImages ? cloudImagePaths : undefined));
+        if (answered !== undefined) return answered;
       }
       if (this.isGroqModel(this.currentModelId) && this.groqClient) {
         if (cloudIsMultimodal && cloudImagePaths) {
@@ -6188,6 +6243,13 @@ let isMultimodal = !!(imagePaths?.length);
       const privacyMessage = this.describePrivacyRefusal(error);
       if (privacyMessage) return privacyMessage;
 
+      // Safety net for a stop the direct routes did not catch: plain words, never the internal message.
+      if (error?.claudeStopReason === 'refusal') {
+        return "The model declined to answer this one. Try rephrasing it, or switch to another model.";
+      }
+      if (error?.claudeStopReason) {
+        return "The model ran out of room before it could answer. Please try again.";
+      }
       if (error.message.includes("503") || error.message.includes("overloaded")) {
         return "The AI service is currently overloaded. Please try again in a moment.";
       }
@@ -6848,8 +6910,12 @@ let isMultimodal = !!(imagePaths?.length);
         if (family === 'fluxion' && !gw.client && this.fluxionAnthropicClient) {
           this.assertOutboundScopes('fluxion', message);
           await this.rateLimiters.fluxion?.acquire();
+          const wire = this.fluxionWireModel(modelId);
           const res: any = await this.fluxionAnthropicClient.messages.create({
-            model: this.fluxionWireModel(modelId), max_tokens: 256, temperature: 0,
+            model: wire, max_tokens: 256,
+            // Opus 4.7+ and the Claude 5 families 400 on any temperature
+            // (claudeAcceptsSamplingParams); other models on this group keep 0.
+            ...(/^claude-/i.test(wire) && !claudeAcceptsSamplingParams(wire) ? {} : { temperature: 0 }),
             messages: [{ role: 'user', content: message }],
           }, { signal: timer, maxRetries: 0 });
           return finish((res?.content ?? []).map((c: any) => (c?.type === 'text' ? c.text : '')).join(''));
@@ -8302,6 +8368,8 @@ let isMultimodal = !!(imagePaths?.length);
         throw hint ? new Error(hint) : e;
       }
       const textBlock = (response as any).content?.find((b: any) => b.type === 'text');
+      const stopped = claudeStopReasonError('Sidrune', model, (response as any).stop_reason, Boolean(textBlock?.text));
+      if (stopped) throw stopped;
       return textBlock?.text || '';
     }
 
@@ -8353,11 +8421,16 @@ let isMultimodal = !!(imagePaths?.length);
       const stream = client.messages.stream(request);
       const onAbort = () => { try { stream.abort(); } catch {} };
       abortSignal?.addEventListener('abort', onAbort, { once: true });
+      let stopReason: unknown;
+      let sawText = false;
       try {
         for await (const event of stream) {
           if (abortSignal?.aborted) return;
           if (event.type === 'content_block_delta' && (event as any).delta?.type === 'text_delta') {
+            if ((event as any).delta.text) sawText = true;
             yield (event as any).delta.text;
+          } else if (event.type === 'message_delta') {
+            stopReason = (event as any).delta?.stop_reason;
           }
         }
       } catch (e: any) {
@@ -8366,6 +8439,8 @@ let isMultimodal = !!(imagePaths?.length);
       } finally {
         abortSignal?.removeEventListener('abort', onAbort);
       }
+      const stopped = claudeStopReasonError('Sidrune', model, stopReason, sawText);
+      if (stopped) throw stopped;
       return;
     }
 
@@ -8443,8 +8518,8 @@ let isMultimodal = !!(imagePaths?.length);
   /**
    * Anthropic Messages parameters. For a Claude model = what
    * streamWithClaude sends: getClaudeMaxOutput, temperature 0.2 where the model
-   * accepts one (claudeAcceptsSamplingParams), thinking
-   * explicitly disabled (native's "made explicit" choice, for first-token time).
+   * accepts one (claudeAcceptsSamplingParams), thinking off in the form the
+   * model accepts (claudeThinkingParam), for first-token time.
    * The system prompt stays a plain string, not cache blocks — see
    * buildFluxionAnthropicRequest for why a relay cannot use them.
    */
@@ -8462,7 +8537,10 @@ let isMultimodal = !!(imagePaths?.length);
     return {
       max_tokens: opts?.maxTokens ?? (deepseek ? this.getDeepseekMaxOutput(model) : this.getClaudeMaxOutput(model)),
       ...((deepseek || claudeAcceptsSamplingParams(model)) ? { temperature } : {}),
-      thinking: { type: 'disabled' as const },
+      // DeepSeek takes `disabled`. A Claude model gets what native Claude sends:
+      // Opus 5.5 / Fable 400 on `disabled` and Sonnet 5.5 needs `between_tools`,
+      // and AgentRouter lists claude-opus-5-5 for some groups (agentRouter.ts, fact 7).
+      ...(deepseek ? { thinking: { type: 'disabled' as const } } : claudeThinkingParam(model)),
     };
   }
 
@@ -8547,11 +8625,16 @@ let isMultimodal = !!(imagePaths?.length);
       const stream = client.messages.stream(request);
       const onAbort = () => { try { stream.abort(); } catch {} };
       abortSignal?.addEventListener('abort', onAbort, { once: true });
+      let stopReason: unknown;
+      let sawText = false;
       try {
         for await (const event of stream) {
           if (abortSignal?.aborted) return;
           if (event.type === 'content_block_delta' && (event as any).delta?.type === 'text_delta') {
+            if ((event as any).delta.text) sawText = true;
             yield (event as any).delta.text;
+          } else if (event.type === 'message_delta') {
+            stopReason = (event as any).delta?.stop_reason;
           }
         }
       } catch (e: any) {
@@ -8560,6 +8643,9 @@ let isMultimodal = !!(imagePaths?.length);
       } finally {
         abortSignal?.removeEventListener('abort', onAbort);
       }
+      // Outside the catch, so agentRouterError does not rewrite it: the rotation reads claudeStopReason.
+      const stopped = claudeStopReasonError('AgentRouter', model, stopReason, sawText);
+      if (stopped) throw stopped;
       return;
     }
 
@@ -9424,6 +9510,16 @@ let isMultimodal = !!(imagePaths?.length);
   }
 
   /**
+   * One usage line per native Claude call: model, stop_reason and tokens by
+   * billing class. Metadata only, never prompt or answer text. This is what the
+   * effort sweep and the cache-floor change are measured from.
+   */
+  private logClaudeUsage(route: string, model: string, message: any): void {
+    const u = message?.usage ?? {};
+    console.log(`[LLMHelper] Claude usage ${JSON.stringify({ route, model, stop: message?.stop_reason ?? null, input: u.input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, output: u.output_tokens ?? 0 })}`);
+  }
+
+  /**
    * Non-streaming Claude generation with proper system/user separation
    */
   private async generateWithClaude(userMessage: string, systemPrompt?: string, imagePaths?: string[], modelId?: string, circuitKey?: string): Promise<string> {
@@ -9502,7 +9598,16 @@ let isMultimodal = !!(imagePaths?.length);
       }
     }
 
+    // A safety decline is an HTTP 200 with stop_reason "refusal" and often no
+    // text, and a thinking model can spend max_tokens before writing any. Both
+    // used to come back as "" - an empty success. Throw, so the caller's
+    // provider rotation answers instead.
+    this.logClaudeUsage('generate', model, response);
+    const stopReason = (response as any).stop_reason;
     const textBlock = response.content.find((block: any) => block.type === 'text') as any;
+    if (stopReason === 'refusal' || (stopReason === 'max_tokens' && !textBlock?.text)) {
+      throw Object.assign(new Error(`Claude (${model}) ended with stop_reason ${stopReason} and no usable answer`), { claudeStopReason: stopReason });
+    }
     return textBlock?.text || "";
   }
 
@@ -14357,15 +14462,29 @@ let isMultimodal = !!(imagePaths?.length);
     const stream = this.claudeClient.messages.stream(request, sdkRetryOptions(abortSignal));
     const onAbort = () => { try { stream.abort(); } catch {} };
     abortSignal?.addEventListener('abort', onAbort, { once: true });
+    let stopReason: string | null | undefined;
+    let sawText = false;
     try {
       for await (const event of stream) {
         if (abortSignal?.aborted) return;
         if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
+          if (event.delta.text) sawText = true;
           yield event.delta.text;
+        } else if (event.type === 'message_delta') {
+          stopReason = (event.delta as any)?.stop_reason;
         }
       }
     } finally {
       abortSignal?.removeEventListener('abort', onAbort);
+    }
+    // The stream has ended, so this resolves at once with the accumulated message.
+    await stream.finalMessage().then((m: any) => this.logClaudeUsage('stream', model, m), (): void => {});
+    // A decline arrives as stop_reason "refusal", often before any text; the text
+    // cascade logged that empty stream as a success. Thrown before any text, the
+    // rotation tries the next provider; thrown after text, the cascade ends the
+    // turn as incomplete (provider_died_post_commit) and does not re-answer.
+    if (stopReason === 'refusal' || (stopReason === 'max_tokens' && !sawText)) {
+      throw Object.assign(new Error(`Claude (${model}) ended with stop_reason ${stopReason}`), { claudeStopReason: stopReason });
     }
   }
 
@@ -14697,15 +14816,29 @@ let isMultimodal = !!(imagePaths?.length);
     const stream = this.claudeClient.messages.stream(request);
     const onAbort = () => { try { stream.abort(); } catch {} };
     abortSignal?.addEventListener('abort', onAbort, { once: true });
+    let stopReason: string | null | undefined;
+    let sawText = false;
     try {
       for await (const event of stream) {
         if (abortSignal?.aborted) return;
         if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
+          if (event.delta.text) sawText = true;
           yield event.delta.text;
+        } else if (event.type === 'message_delta') {
+          stopReason = (event.delta as any)?.stop_reason;
         }
       }
     } finally {
       abortSignal?.removeEventListener('abort', onAbort);
+    }
+    // The stream has ended, so this resolves at once with the accumulated message.
+    await stream.finalMessage().then((m: any) => this.logClaudeUsage('stream', model, m), (): void => {});
+    // A decline arrives as stop_reason "refusal", often before any text; the text
+    // cascade logged that empty stream as a success. Thrown before any text, the
+    // rotation tries the next provider; thrown after text, the cascade ends the
+    // turn as incomplete (provider_died_post_commit) and does not re-answer.
+    if (stopReason === 'refusal' || (stopReason === 'max_tokens' && !sawText)) {
+      throw Object.assign(new Error(`Claude (${model}) ended with stop_reason ${stopReason}`), { claudeStopReason: stopReason });
     }
   }
 
