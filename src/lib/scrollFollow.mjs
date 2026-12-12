@@ -79,3 +79,19 @@ export function shouldArmFromWheel({ deltaX, deltaY, scrollTop, scrollHeight, cl
 export function canScrollUp({ scrollTop, scrollHeight, clientHeight }) {
   return scrollHeight - clientHeight > 1 && scrollTop > 0;
 }
+
+/**
+ * True when a scroll event shows the browser clamping scrollTop down to the
+ * bottom because the content got shorter, not the user scrolling: the position
+ * fell below our last write and sits on the new bottom. Read in the scroll
+ * event itself, the earliest moment the clamp is visible: by the time a rAF
+ * check runs, new text may already have grown the content, and the clamped
+ * position then looks exactly like a scroll-up (live repro 2026-12-13).
+ * A real scroll-up always leaves the view above the bottom.
+ *
+ * @param {{ scrollTop: number, lastScrollTop: number, scrollHeight: number, clientHeight: number, tolerancePx?: number }} input
+ */
+export function isClampToBottom({ scrollTop, lastScrollTop, scrollHeight, clientHeight, tolerancePx = 2 }) {
+  if (!(scrollTop < lastScrollTop)) return false;
+  return scrollHeight - clientHeight - scrollTop <= tolerancePx;
+}

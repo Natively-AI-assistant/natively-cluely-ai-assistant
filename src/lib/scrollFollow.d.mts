@@ -20,3 +20,10 @@ export function canScrollUp(input: {
   scrollHeight: number;
   clientHeight: number;
 }): boolean;
+export function isClampToBottom(input: {
+  scrollTop: number;
+  lastScrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  tolerancePx?: number;
+}): boolean;

@@ -2,6 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   IDLE_SUPPRESSION,
+  isClampToBottom,
   suppressionKeyForArm,
   isAutoScrollSuppressed,
   detectExternalUpwardScroll,
@@ -162,5 +163,21 @@ describe('a viewport resize is never the user', () => {
       detectExternalUpwardScroll({ scrollTop: 256, lastScrollTop: 278, maxScroll: 259, viewportResized: false }),
       true,
     );
+  });
+});
+
+describe('isClampToBottom (2026-12-13)', () => {
+  test('a drop that lands on the new bottom is the browser clamping, not the user', () => {
+    // last write 827 at max 827; a row above shrank 12px, scrollTop clamped to 815
+    assert.equal(isClampToBottom({ scrollTop: 815, lastScrollTop: 827, scrollHeight: 1375, clientHeight: 560 }), true);
+    // fractional positions (125% scaling on Windows) still count
+    assert.equal(isClampToBottom({ scrollTop: 814.5, lastScrollTop: 827, scrollHeight: 1375, clientHeight: 560 }), true);
+  });
+  test('a scroll-up leaves the view above the bottom, so it is not a clamp', () => {
+    assert.equal(isClampToBottom({ scrollTop: 800, lastScrollTop: 827, scrollHeight: 1387, clientHeight: 560 }), false);
+  });
+  test('moving down or staying put is never a clamp (so a scroll back down still resumes)', () => {
+    assert.equal(isClampToBottom({ scrollTop: 827, lastScrollTop: 827, scrollHeight: 1387, clientHeight: 560 }), false);
+    assert.equal(isClampToBottom({ scrollTop: 840, lastScrollTop: 827, scrollHeight: 1400, clientHeight: 560 }), false);
   });
 });

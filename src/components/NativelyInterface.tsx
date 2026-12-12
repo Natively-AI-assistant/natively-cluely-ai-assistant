@@ -257,6 +257,7 @@ import {
   canScrollUp,
   detectExternalUpwardScroll,
   isAutoScrollSuppressed as isAutoScrollSuppressedFor,
+  isClampToBottom,
   shouldArmFromWheel,
   suppressionKeyForArm,
 } from '../lib/scrollFollow.mjs';
@@ -1966,6 +1967,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     const alreadySuppressed = isAutoScrollSuppressedFor(autoScrollSuppressedForMsgIdRef.current);
     const streamingId = streamingMsgIdRef.current;
     autoScrollSuppressedForMsgIdRef.current = suppressionKeyForArm(streamingId);
+    // Reading elsewhere: let the browser's scroll anchoring hold the spot
+    // when a row above it changes height (see resumeAutoScroll).
+    if (scrollContainerRef.current) scrollContainerRef.current.style.overflowAnchor = '';
     // Stop the width/height-transition sticky-bottom pin from re-fighting the
     // user through that other path too.
     wasAtBottomRef.current = false;
@@ -1989,6 +1993,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // reason the messages effect below does.
   const resumeAutoScroll = useCallback(() => {
     autoScrollSuppressedForMsgIdRef.current = null;
+    // Following the bottom: no scroll anchoring. When an earlier row shrinks,
+    // anchoring pulls scrollTop up by that much even while new text grows the
+    // bottom in the same layout, which leaves the view above the bottom and
+    // reads as the user scrolling up (the overlay then stopped following the
+    // newest answer, live repro 2026-12-13). The follow pins the bottom itself.
+    if (scrollContainerRef.current) scrollContainerRef.current.style.overflowAnchor = 'none';
     wasAtBottomRef.current = true;
     setJumpToLatestVisible(false);
     if (scrollSpacerRef.current) scrollSpacerRef.current.style.height = '0px';
@@ -5475,8 +5485,29 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // a prior mount could otherwise read as a spurious delta on the first
     // handleScrollInterrupt call after remount.
     lastScrollTopRef.current = container.scrollTop;
+    // Anchoring follows the follow state (see resumeAutoScroll).
+    container.style.overflowAnchor = isAutoScrollSuppressed() ? '' : 'none';
     let rafId: number | null = null;
     const onScroll = () => {
+      // Record a clamp now, in the event, before anything paints more text:
+      // the content got shorter, the browser pulled scrollTop down to the new
+      // bottom, and every later check (the stream follow, the messages
+      // effect, the rAF below) compares against lastScrollTopRef. Left stale,
+      // the next line of text lifts the bottom back above the clamped spot
+      // and that reads as the user scrolling up, so the overlay stopped
+      // following the newest answer. Upward moves only, so a scroll back down
+      // still reaches the rAF as a positive delta and resumes the follow.
+      if (
+        !isAutoScrollSuppressed() &&
+        isClampToBottom({
+          scrollTop: container.scrollTop,
+          lastScrollTop: lastScrollTopRef.current,
+          scrollHeight: container.scrollHeight,
+          clientHeight: container.clientHeight,
+        })
+      ) {
+        lastScrollTopRef.current = container.scrollTop;
+      }
       if (rafId !== null) return;
       rafId = requestAnimationFrame(() => {
         rafId = null;
@@ -5503,7 +5534,41 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     const onWheel = (e: WheelEvent) => handleWheelIntent(e.deltaY, e.deltaX);
     container.addEventListener('scroll', onScroll, { passive: true });
     container.addEventListener('wheel', onWheel, { passive: true });
+    // Same clamp record as onScroll, but at layout time: a row getting
+    // shorter fires this in the very frame the browser clamped, while the
+    // scroll event only arrives in the next one. Diagram answers render
+    // through React commits that can add content in a task between the two,
+    // and by then the clamped spot already looks like a scroll-up (the
+    // messages effect stopped following without this). Rows are the
+    // container's direct children; new ones are observed as they mount.
+    const rowObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => {
+      if (
+        !isAutoScrollSuppressed() &&
+        isClampToBottom({
+          scrollTop: container.scrollTop,
+          lastScrollTop: lastScrollTopRef.current,
+          scrollHeight: container.scrollHeight,
+          clientHeight: container.clientHeight,
+        })
+      ) {
+        lastScrollTopRef.current = container.scrollTop;
+      }
+    });
+    const rowWatcher = rowObserver && typeof MutationObserver !== 'undefined'
+      ? new MutationObserver((records) => {
+          for (const record of records) {
+            record.addedNodes.forEach((node) => { if (node instanceof Element) rowObserver.observe(node); });
+            record.removedNodes.forEach((node) => { if (node instanceof Element) rowObserver.unobserve(node); });
+          }
+        })
+      : null;
+    if (rowObserver) {
+      for (const row of Array.from(container.children)) rowObserver.observe(row);
+      rowWatcher?.observe(container, { childList: true });
+    }
     return () => {
+      rowWatcher?.disconnect();
+      rowObserver?.disconnect();
       container.removeEventListener('scroll', onScroll);
       container.removeEventListener('wheel', onWheel);
       if (rafId !== null) cancelAnimationFrame(rafId);
@@ -5513,6 +5578,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     checkCodeVisibility,
     handleScrollInterrupt,
     handleWheelIntent,
+    isAutoScrollSuppressed,
   ]);
 
   // Cancel all in-flight async work on unmount.
