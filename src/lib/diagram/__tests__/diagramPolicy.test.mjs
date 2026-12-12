@@ -134,16 +134,26 @@ describe('checkDiagramSource — active or remote content is rejected', () => {
 
 describe('checkDiagramSource — size', () => {
   test('a source over the character limit is rejected before anything else', () => {
-    const big = 'flowchart LR\n' + '    a --> b\n'.repeat(1000);
+    const big = 'flowchart LR\n' + '    a --> b\n'.repeat(Math.ceil(DIAGRAM_LIMITS.maxSourceChars / 12) + 10);
     assert.ok(big.length > DIAGRAM_LIMITS.maxSourceChars);
     assert.equal(checkDiagramSource(big).rejection, 'too_large');
   });
 
   test('a graph over the node or edge limit is rejected', () => {
-    const nodes = ['flowchart LR', ...Array.from({ length: 80 }, (_, i) => `    n${i}["N${i}"] --> n${i + 1}["N${i + 1}"]`)].join('\n');
+    const nodes = ['flowchart LR', ...Array.from({ length: DIAGRAM_LIMITS.maxNodes + 20 }, (_, i) => `    n${i}["N${i}"] --> n${i + 1}["N${i + 1}"]`)].join('\n');
     const r = checkDiagramSource(nodes);
     assert.equal(r.rejection, 'too_large');
     assert.ok(r.complexity.nodes > DIAGRAM_LIMITS.maxNodes);
+  });
+
+  test('a large but reasonable diagram is NOT rejected (it used to be over 60 nodes)', () => {
+    // 150 nodes, ~190 edges: Mermaid lays this out in ~0.3 s (measured 2026-12-12).
+    const lines = ['flowchart LR'];
+    for (let i = 0; i < 150; i += 1) lines.push(`    n${i}["Service ${i}"]`);
+    for (let i = 1; i < 150; i += 1) lines.push(`    n${Math.floor((i - 1) / 2)} -->|"calls"| n${i}`);
+    for (let i = 3; i < 150; i += 4) lines.push(`    n${i} -.-> n${(i * 7) % 150}`);
+    const r = checkDiagramSource(lines.join('\n'));
+    assert.equal(r.ok, true, JSON.stringify(r.complexity));
   });
 
   test('limits are configurable', () => {

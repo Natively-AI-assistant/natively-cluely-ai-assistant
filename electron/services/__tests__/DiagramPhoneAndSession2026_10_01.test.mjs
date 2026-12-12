@@ -25,11 +25,12 @@ delete process.env.NATIVELY_SYSTEM_DESIGN_DIAGRAMS;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = (p) => pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/', p)).href;
-const { PhoneDiagramBroker, PHONE_DIAGRAM_TIMEOUT_MS, PHONE_DIAGRAM_CACHE_MAX, phoneDiagramDataUrl } = await import(dist('services/diagram/PhoneDiagramBroker.js'));
+const { PhoneDiagramBroker, PHONE_DIAGRAM_TIMEOUT_MS, PHONE_DIAGRAM_CACHE_MAX, PHONE_DIAGRAM_CACHE_MAX_CHARS, phoneDiagramDataUrl } = await import(dist('services/diagram/PhoneDiagramBroker.js'));
 const { renderPhoneAnswer, setPhoneDiagramProvider } = await import(dist('services/phoneMirrorMarkdown.js'));
 const { PHONE_MIRROR_HTML } = await import(dist('services/phoneMirrorClient.js'));
 const { safeDiagramFileStem, uniqueDiagramFileName, diagramExportBytes } = await import(dist('services/diagram/diagramExport.js'));
 const { SessionTracker } = await import(dist('SessionTracker.js'));
+const { DIAGRAM_LIMITS, DIAGRAM_SVG_MAX_CHARS } = await import(pathToFileURL(path.resolve(__dirname, '../../../src/lib/diagram/diagramPolicy.mjs')).href);
 
 const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" width="10" height="10"><path d="M0 0L10 10"/><text>Queue</text></svg>';
 const SOURCE = 'flowchart LR\n    producer["Producer Service"] --> queue["Notification Queue"]\n    queue --> worker["Delivery Worker"]';
@@ -99,7 +100,7 @@ describe('PhoneDiagramBroker', () => {
       SVG.replace('<text>', '<foreignObject><div>x</div></foreignObject><text>'),
       SVG.replace('<path', '<image href="https://example.com/x.png"/><path'),
       '<div>not svg</div>',
-      '<svg>' + 'x'.repeat(500_000) + '</svg>',
+      '<svg>' + 'x'.repeat(DIAGRAM_SVG_MAX_CHARS) + '</svg>',
       42,
     ]) {
       const h = harness();
@@ -220,6 +221,23 @@ describe('PhoneDiagramBroker', () => {
     }
     assert.equal(h.broker.lookup(h.broker.key(`${SOURCE}\n    n0 --> worker`)), undefined, 'the oldest drawing was evicted');
     assert.ok(h.broker.lookup(h.broker.key(`${SOURCE}\n    n${PHONE_DIAGRAM_CACHE_MAX + 4} --> worker`)));
+  });
+
+  test('the cache is bounded by size too: big drawings evict older ones, the newest always stays', () => {
+    const h = harness();
+    const big = SVG.replace('<text>', `<text>${'x'.repeat(DIAGRAM_SVG_MAX_CHARS - SVG.length - 100)}`);
+    const keys = [];
+    for (let i = 0; i < 6; i += 1) {
+      const src = `${SOURCE}\n    big${i} --> worker`;
+      const key = h.broker.key(src);
+      keys.push(key);
+      h.broker.request(key, src);
+      assert.equal(h.broker.receive(7, { requestId: h.sent[h.sent.length - 1].payload.requestId, key, ok: true, svg: big }), true);
+    }
+    const kept = keys.filter((k) => h.broker.lookup(k));
+    assert.ok(kept.length >= 1 && kept.length < 6, `kept ${kept.length}`);
+    assert.ok(h.broker.lookup(keys[5]), 'the newest drawing stays');
+    assert.equal(h.broker.lookup(keys[0]), undefined, 'the oldest was evicted');
   });
 });
 
@@ -385,7 +403,11 @@ describe('export payload validation', () => {
 
   test('Mermaid source: bounded text, normalised newline at the end', () => {
     assert.equal(diagramExportBytes('mmd', 'flowchart LR\r\n  a --> b').toString('utf8'), 'flowchart LR\n  a --> b\n');
-    assert.equal(diagramExportBytes('mmd', 'x'.repeat(20_000)), null);
+    assert.equal(diagramExportBytes('mmd', 'x'.repeat(DIAGRAM_LIMITS.maxSourceChars + 1)), null);
+    // A long run of trailing spaces is trimmed in linear time (was /\s*$/).
+    const t0 = Date.now();
+    assert.equal(diagramExportBytes('mmd', 'flowchart LR' + ' '.repeat(DIAGRAM_LIMITS.maxSourceChars - 20) + 'x').toString('utf8').endsWith('x\n'), true);
+    assert.ok(Date.now() - t0 < 200);
   });
 
   test('unknown formats and non-strings are refused', () => {

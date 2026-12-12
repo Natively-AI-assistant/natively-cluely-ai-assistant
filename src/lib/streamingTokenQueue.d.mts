@@ -26,3 +26,47 @@ export function finalizeImperativeStreamMessages<T extends { id: string; role?: 
   messages: T[],
   params: { msgId: string | null; intent?: string; bufferedText: string; finalText?: string | null },
 ): T[];
+
+export interface ParkedStream {
+  msgId: string;
+  text: string;
+}
+
+export function shouldParkDisplacedStream(params: {
+  activeMsgId: string | null;
+  activeIntent: string | null;
+  incomingIntent: string;
+  activeStreamDone: boolean;
+}): boolean;
+
+export function isParkedStreamToken(
+  parked: ReadonlyMap<string, ParkedStream>,
+  activeIntent: string | null,
+  incomingIntent: string,
+): boolean;
+
+export function isParkedRowId(
+  parked: ReadonlyMap<string, ParkedStream>,
+  msgId: string | null | undefined,
+): boolean;
+
+export function updateParkedStreamRow<T extends { id: string; text: string; isStreaming?: boolean }>(
+  messages: T[],
+  msgId: string,
+  text: string,
+): T[];
+
+export function finalizeParkedStreamRow<T extends { id: string; text: string; isStreaming?: boolean }>(
+  messages: T[],
+  msgId: string,
+  text: string,
+): T[];
+
+export function sealStreamingRowsExcept<T extends { id: string; isStreaming?: boolean }>(
+  messages: T[],
+  keepOpenIds: ReadonlySet<string> | null,
+): T[];
+
+export function parkedRowIds(parked: ReadonlyMap<string, ParkedStream>): Set<string>;
+
+export function idleSealedDoneMatches(sealedStreamId: number | null | undefined, eventStreamId: number | null | undefined): boolean;

@@ -352,12 +352,20 @@ import {
 import { addAttachment, revealsOverlay, withoutFormulaImages } from '../lib/attachmentTray.mjs';
 import { createPendingScreenshots } from '../lib/pendingScreenshots.mjs';
 import { imageFilesFromDrop, overlayPasteAction } from '../lib/overlayImageDrop.mjs';
-import { shouldSkipLiveRagForChatFollowUp } from '../lib/liveRagFollowUpGate.mjs';
+import { shouldSkipLiveRagForChatFollowUp, spokenTurnAsksAboutMeeting } from '../lib/liveRagFollowUpGate.mjs';
 import {
   applyFirstStreamingToken,
   commitStreamingFlush,
   finalizeImperativeStreamMessages,
+  finalizeParkedStreamRow,
+  idleSealedDoneMatches,
+  isParkedRowId,
+  isParkedStreamToken,
+  parkedRowIds,
+  sealStreamingRowsExcept,
   shouldFlushPreviousStream,
+  shouldParkDisplacedStream,
+  updateParkedStreamRow,
 } from '../lib/streamingTokenQueue.mjs';
 import {
   createPacerState,
@@ -1573,7 +1581,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   // The notes window (`?window=notes`) is open: the Notes button shows it.
-  const [conversationContext, setConversationContext] = useState<string>('');
   const [isManualRecording, setIsManualRecording] = useState(false);
   const isRecordingRef = useRef(false); // Ref to track recording state (avoids stale closure)
   // Answer/Stop tail collection — see answerTailWait.mjs. The recording ref
@@ -5562,10 +5569,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   }, []);
   // ────────────────────────────────────────────────────────────────────────
 
-  // Build conversation context from messages
-  useEffect(() => {
-    setConversationContext(buildConversationContextFromMessages(messages));
-  }, [messages]);
+  // (No conversation-context state: every sender derives it fresh with
+  // buildConversationContextFromMessages(messages). A state copy refreshed by
+  // an effect on [messages] was never read, and while a deferred row update
+  // was pending it re-rendered on every commit: "Maximum update depth
+  // exceeded" and a lost answer row (2026-12-12).)
 
   // Listen for settings window visibility changes
   useEffect(() => {
@@ -5720,6 +5728,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   }, []);
 
   // Session Reset Listener - Clears UI when a NEW meeting starts
+  // Set below, where the parked streams live (see parkActiveStream).
+  const clearParkedStreamsRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (!window.electronAPI?.onSessionReset) return;
     const unsubscribe = window.electronAPI.onSessionReset((payload) => {
@@ -5731,6 +5741,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // A hold left over from the last meeting must not carry into this one.
       resumeAutoScroll();
       setMessages([]);
+      // A parked answer of the last meeting must not catch the new meeting's
+      // first answer of its intent (its row is gone with the messages).
+      clearParkedStreamsRef.current();
       eagerCodeExpansionHoldRef.current = false;
       answerPanelPinnedRef.current = false;
       setAnswerPanelPinned(false);
@@ -6774,7 +6787,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       setMessages((prev) => commitStreamingFlush(prev, pending.msgId, withDiagramRepairs(pending.text)));
     }, safetyNetMs);
     if (!reuseMsgId) {
-      setMessages((prev) => prepareIntelligenceStreamPlaceholderMessages(prev, intent, msgId));
+      setMessages((prev) => prepareIntelligenceStreamPlaceholderMessages(prev, intent, msgId, parkedRowIds(parkedStreamsRef.current)));
     }
     ensureRevealTicker(msgId);
   }, [ensureRevealTicker, computeSafetyNetMs]);
@@ -6830,10 +6843,193 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     ensureRevealTicker(msgId);
   }, [ensureRevealTicker, computeSafetyNetMs]);
 
+  // ── Parked streams: two answers in flight at once (2026-12-11) ──────────
+  // The slot above paints ONE stream. A second answer can start while the
+  // first is still arriving (a spoken question sent with Stop, then What to
+  // Answer pressed two seconds later). Before this, each token of the stream
+  // not painting took the slot back, sealing the other row and opening a new
+  // one: the two answers alternated rows, one fragment per line, and a diagram
+  // was scattered over many rows ("The diagram was cut off before it
+  // finished"). The stream that loses the slot is now parked: its row keeps
+  // receiving its own tokens, painted through React, until its own done, error
+  // or discard. Pure helpers and tests: src/lib/streamingTokenQueue.mjs,
+  // src/lib/__tests__/ConcurrentAnswerStreams2026_12_11.test.mjs.
+  // streamId: a parked answer's main-side id once known (a chat stream id, or
+  // a live answer's generation id), so a newer answer is not merged into it.
+  // idle: the guarantee that a parked stream ends. Main sends no done for a
+  // stream it cancelled or found stale, so one that hears nothing for
+  // PARKED_STREAM_IDLE_MS is sealed as it stands.
+  type ParkedStreamEntry = {
+    msgId: string;
+    text: string;
+    raf: number | null;
+    idle: ReturnType<typeof setTimeout> | null;
+    streamId?: number | null;
+  };
+  const PARKED_STREAM_IDLE_MS = 30_000;
+  const parkedStreamsRef = useRef(new Map<string, ParkedStreamEntry>());
+  // The last chat answer sealed by the idle timer (main had not sent its done
+  // yet, e.g. a long validate-then-repair). Its late done/error still belongs
+  // to that row: without this record it fell through to the slot path and
+  // finalized the OTHER answer painting there with this one's text.
+  const idleSealedChatRef = useRef<{ msgId: string; streamId: number | null } | null>(null);
+
+  // Stop tracking a parked stream (its frame and idle timer too); the row is
+  // left as it is. Returns the entry it removed.
+  const forgetParked = useCallback((intent: string) => {
+    const parked = parkedStreamsRef.current.get(intent);
+    if (!parked) return null;
+    if (parked.raf !== null) cancelAnimationFrame(parked.raf);
+    if (parked.idle !== null) clearTimeout(parked.idle);
+    parkedStreamsRef.current.delete(intent);
+    return parked;
+  }, []);
+
+  // End a parked stream: its final text (or what arrived), sealed. With
+  // `failure`, the row is marked the way the chat error path marks the slot's.
+  const sealParkedStream = useCallback((
+    intent: string,
+    finalText?: string | null,
+    failure?: { text: string; failure: DirectAssistAnswerFailure } | null,
+  ) => {
+    const parked = forgetParked(intent);
+    if (!parked) return false;
+    const text = withDiagramRepairs(finalText || parked.text);
+    setMessages((prev) => {
+      if (!failure) return finalizeParkedStreamRow(prev, parked.msgId, text);
+      const idx = prev.findLastIndex((m) => m.id === parked.msgId);
+      if (idx === -1) return [...prev, { id: genMessageId(), role: 'system', ...failure }];
+      const updated = [...prev];
+      updated[idx] = text.trim()
+        ? { ...prev[idx], text, isStreaming: false, failure: { ...failure.failure, partial: true } }
+        : { ...prev[idx], isStreaming: false, ...failure };
+      return updated;
+    });
+    return true;
+  }, [forgetParked, withDiagramRepairs]);
+
+  // (Re)start a parked stream's idle timer.
+  const touchParked = useCallback((intent: string, parked: ParkedStreamEntry) => {
+    if (parked.idle !== null) clearTimeout(parked.idle);
+    parked.idle = setTimeout(() => {
+      parked.idle = null;
+      if (parkedStreamsRef.current.get(intent) !== parked) return;
+      if (intent === 'chat') idleSealedChatRef.current = { msgId: parked.msgId, streamId: parked.streamId ?? null };
+      sealParkedStream(intent);
+    }, PARKED_STREAM_IDLE_MS);
+  }, [sealParkedStream]);
+
+  // Release the slot from the stream holding it, WITHOUT sealing its row, when
+  // a stream of another intent is about to take it. Returns whether it parked.
+  const parkActiveStream = useCallback((incomingIntent: string) => {
+    // A new chat question supersedes any idle-sealed chat stream in main (its
+    // done is then suppressed), so that record is no longer needed.
+    if (incomingIntent === 'chat') idleSealedChatRef.current = null;
+    const msgId = streamingMsgIdRef.current;
+    const intent = streamingIntentRef.current;
+    if (!shouldParkDisplacedStream({
+      activeMsgId: msgId,
+      activeIntent: intent,
+      incomingIntent,
+      // Its provider already finished and a deferred finalize is draining it:
+      // nothing more will arrive, so the normal flush commits it.
+      activeStreamDone: pendingFinalizeRef.current?.msgId === msgId,
+    })) return false;
+    const parkedId = msgId as string;
+    const parkedIntent = intent as string;
+    const text = streamingTextRef.current;
+    // An older parked answer of the same intent is over: closed as it stands.
+    sealParkedStream(parkedIntent);
+    // Its stream id is known only once a token arrived (the guards adopt it
+    // then); before that the slot's adopted id still belongs to an older one.
+    const streamId = !text ? null
+      : parkedIntent === 'chat' ? chatStreamIdRef.current
+      : parkedIntent === 'what_to_answer' ? liveAnswerGenIdRef.current
+      : null;
+    const entry: ParkedStreamEntry = { msgId: parkedId, text, raf: null, idle: null, streamId };
+    parkedStreamsRef.current.set(parkedIntent, entry);
+    touchParked(parkedIntent, entry);
+    // The imperative node is not blanked: React replaces it (the row leaves
+    // the key="streaming" branch) in the same commit that paints the text.
+    streamingNodeRef.current = null;
+    streamingTextRef.current = '';
+    streamingMsgIdRef.current = null;
+    streamingIntentRef.current = null;
+    streamingRenderModeRef.current = 'imperative';
+    if (streamingRafRef.current !== null) {
+      cancelAnimationFrame(streamingRafRef.current);
+      streamingRafRef.current = null;
+    }
+    if (streamingCodeRafRef.current !== null) {
+      cancelAnimationFrame(streamingCodeRafRef.current);
+      streamingCodeRafRef.current = null;
+    }
+    setMessages((prev) => updateParkedStreamRow(prev, parkedId, withDiagramRepairs(text)));
+    return true;
+  }, [withDiagramRepairs, sealParkedStream, touchParked]);
+
+  // A token of a parked stream: appended to its own text, painted once a frame.
+  const appendParkedToken = useCallback((intent: string, token: string) => {
+    const parked = parkedStreamsRef.current.get(intent);
+    if (!parked) return;
+    parked.text += token;
+    touchParked(intent, parked);
+    if (parked.raf !== null) return;
+    parked.raf = requestAnimationFrame(() => {
+      parked.raf = null;
+      if (parkedStreamsRef.current.get(intent) !== parked) return;
+      const text = withDiagramRepairs(parked.text);
+      setMessages((prev) => updateParkedStreamRow(prev, parked.msgId, text));
+    });
+  }, [withDiagramRepairs, touchParked]);
+
+  // A parked stream that was discarded (What to Answer declined) loses its row.
+  const dropParkedStream = useCallback((intent: string) => {
+    const parked = forgetParked(intent);
+    if (!parked) return false;
+    setMessages((prev) => prev.filter((m) => m.id !== parked.msgId));
+    return true;
+  }, [forgetParked]);
+
+  // Stop tracking one parked stream whose row the caller rewrites itself.
+  const clearParkedStream = useCallback((intent: string) => {
+    forgetParked(intent);
+  }, [forgetParked]);
+
+  // A parked answer's row (its own, not the slot's), or null.
+  const parkedRowIdFor = useCallback((intent: string) => parkedStreamsRef.current.get(intent)?.msgId ?? null, []);
+
+  // The live (What to Answer) answer's row: the slot's while it paints there,
+  // its own while parked, else null.
+  const liveAnswerRowId = useCallback(() => (
+    streamingIntentRef.current === 'what_to_answer'
+      ? streamingMsgIdRef.current
+      : parkedStreamsRef.current.get('what_to_answer')?.msgId ?? null
+  ), []);
+
+  const sealAllParkedStreams = useCallback(() => {
+    for (const intent of [...parkedStreamsRef.current.keys()]) sealParkedStream(intent);
+  }, [sealParkedStream]);
+
+  // Forget parked streams without touching rows (the session reset clears the
+  // rows itself; unmount has none). Reached through a ref from the session
+  // reset handler, which is declared above this block.
+  const clearParkedStreams = useCallback(() => {
+    for (const intent of [...parkedStreamsRef.current.keys()]) forgetParked(intent);
+  }, [forgetParked]);
+  clearParkedStreamsRef.current = clearParkedStreams;
+  useEffect(() => clearParkedStreams, [clearParkedStreams]);
+
   // queueToken: imperative DOM write per token + RAF markdown render.
   // Only the FIRST token of a stream calls setMessages (to mount the bubble).
   // Subsequent tokens bypass React entirely — zero re-renders mid-stream.
   const queueToken = useCallback((intent: string, token: string) => {
+    // A token of a parked stream goes to its own row and never takes the slot
+    // from the stream painting there (see parkActiveStream).
+    if (isParkedStreamToken(parkedStreamsRef.current, streamingIntentRef.current, intent)) {
+      appendParkedToken(intent, token);
+      return;
+    }
     // A token of a stream other than the one the height pin was taken in: the
     // pin stops being a ceiling so this answer can grow the overlay (the auto
     // budget, unchanged) — it stays a floor. The viewport's max-height flips
@@ -6846,14 +7042,16 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       heightPinIsCeilingRef.current = false;
       measureVerticalCapRef.current?.();
     }
-    // If a new stream intent arrives while one is active, flush the current
-    // stream into React state so the rows don't bleed into each other.
+    // If a new stream intent arrives while one is active: a stream still
+    // arriving is parked in its own row; one whose provider already finished
+    // is flushed into React state so the rows don't bleed into each other.
     if (
       shouldFlushPreviousStream(
         streamingIntentRef.current,
         intent,
         streamingMsgIdRef.current,
       )
+      && !parkActiveStream(intent)
     ) {
       const prevText = streamingTextRef.current;
       const prevId   = streamingMsgIdRef.current;
@@ -7033,7 +7231,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // New stream: start the reveal ticker fresh (the pacer resets inside
     // ensureRevealTicker since reservedId != the previous msgId).
     ensureRevealTicker(reservedId);
-  }, [ensureRevealTicker, startTransition, SHELL_WIDTH_EXPANDED]);
+  }, [ensureRevealTicker, startTransition, SHELL_WIDTH_EXPANDED, appendParkedToken, parkActiveStream]);
 
   // registerStreamingNode: ref-callback wired to the streaming bubble's div.
   // Called by React when the node mounts/unmounts.
@@ -7482,6 +7680,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     chatStreamIdRef.current = null;
     chatStreamSourceRef.current = null;
     forceFinalizeStaleRagStream();
+    // Every legacy answer stops reaching the overlay while Direct is active,
+    // so a parked one would never hear its end: close it as it stands.
+    sealAllParkedStreams();
     flushToken();
     // Every Direct Assist turn is one the user started (hotkey, Answer now, a
     // send): follow it even if the chat was held for reading (#723).
@@ -7551,7 +7752,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         message: '',
       });
     }
-  }, [flushToken, forceFinalizeStaleRagStream, settleDirectAssistFailure, settleDirectAssistIncomplete, resumeAutoScroll]);
+  }, [flushToken, sealAllParkedStreams, forceFinalizeStaleRagStream, settleDirectAssistFailure, settleDirectAssistIncomplete, resumeAutoScroll]);
 
   const cancelActiveChatStream = useCallback(() => {
     // Stop also stops diagram repairs: any in flight is cancelled, and the
@@ -7572,6 +7773,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     chatStreamSourceRef.current = null;
     requestStartTimeRef.current = null;
     setIsProcessing(false);
+    // Stop ends every answer on screen, a parked one too: main suppresses the
+    // done of a cancelled stream, so nothing else would ever seal its row.
+    sealAllParkedStreams();
     flushToken();
     // Defect G (2026-08-01): flushToken() finalizes a placeholder that already
     // streamed text (partial answer stays visible as committed history), but a
@@ -7596,7 +7800,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       cancelAnimationFrame(tokenBufRef.current.raf);
       tokenBufRef.current.raf = null;
     }
-  }, [flushToken, settleDirectAssistIncomplete]);
+  }, [flushToken, settleDirectAssistIncomplete, sealAllParkedStreams]);
 
   const resetChatState = useCallback(() => {
     cancelActiveChatStream();
@@ -7632,6 +7836,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       //      `finalizeStreamingByIntentMessages`, which only updates
       //      isStreaming=true rows of the SAME intent. Cross-intent rows
       //      are left untouched.
+      // A parked stream of this intent (another answer took the slot while it
+      // was arriving) ends in its own row; the painting stream is not touched.
+      if (streamingIntentRef.current !== intent && sealParkedStream(intent, text)) return;
       const activeStreamIntent = streamingIntentRef.current;
       const hasActiveOpenStream = streamingMsgIdRef.current != null;
       if (
@@ -7698,6 +7905,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         return;
       }
 
+      // A whole-payload answer is about to type out in the slot: a stream of
+      // another intent still arriving there keeps its row instead of being
+      // sealed mid-answer (its next token would otherwise open a new row).
+      parkActiveStream(intent);
       flushToken();
       // No buffered token text for this intent — this answer arrived as one
       // complete IPC payload with no preceding token stream at all (e.g. the
@@ -7723,7 +7934,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         ),
       );
     },
-    [flushToken, typeOutCompleteAnswer, finalizeWhenRevealCaughtUp],
+    [flushToken, typeOutCompleteAnswer, finalizeWhenRevealCaughtUp, sealParkedStream, parkActiveStream],
   );
 
   const pinAnswerPanel = useCallback(() => {
@@ -7734,6 +7945,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
   const prepareIntelligenceStreamPlaceholder = useCallback(
     (intent: string) => {
+      // An older answer of this same intent still parked is over: this press
+      // replaces it. An answer of another intent still arriving in the slot
+      // is parked rather than sealed after its first words.
+      sealParkedStream(intent);
+      parkActiveStream(intent);
       flushToken();
       tokenBufRef.current.intent = '';
       tokenBufRef.current.text = '';
@@ -7761,10 +7977,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       }
       pinAnswerPanel();
       setMessages((prev) =>
-        prepareIntelligenceStreamPlaceholderMessages(prev, intent, placeholderId),
+        // A parked answer's row stays open: it is still receiving its words.
+        prepareIntelligenceStreamPlaceholderMessages(prev, intent, placeholderId, parkedRowIds(parkedStreamsRef.current)),
       );
     },
-    [flushToken, pinAnswerPanel, resumeAutoScroll],
+    [flushToken, pinAnswerPanel, resumeAutoScroll, sealParkedStream, parkActiveStream],
   );
 
   // A quick action that failed before a single word arrived leaves its
@@ -7774,6 +7991,13 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // Only the action's own placeholder, and only while it is still empty: an
   // answer that had begun is never thrown away here.
   const discardEmptyPlaceholder = useCallback((intent: string) => {
+    // The action failed while parked (another answer held the slot): words it
+    // had stay and its row is closed; a row with none is taken away.
+    if (streamingIntentRef.current !== intent && parkedRowIdFor(intent) !== null) {
+      if (parkedStreamsRef.current.get(intent)!.text) sealParkedStream(intent);
+      else dropParkedStream(intent);
+      return;
+    }
     if (streamingIntentRef.current !== intent) {
       // Another action took the stream over before this one's first word. Its
       // placeholder closed this one's row as it was, with nothing in it.
@@ -7795,7 +8019,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       streamingCodeRafRef.current = null;
     }
     setMessages((prev) => discardStreamingByIntentMessages(prev, intent));
-  }, []);
+  }, [parkedRowIdFor, sealParkedStream, dropParkedStream]);
 
   const displayMessages = useMemo(
     () => collapseConsecutiveDuplicateSystemMessages(messages),
@@ -8008,7 +8232,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // keeps the row's other fields.
         // Since 2026-11-13 also a provider that broke off mid-answer (F-ACC-01).
         const ownStop = liveAnswerStopFailure((data as { stopReason?: string }).stopReason);
-        const liveRowId = streamingIntentRef.current === 'what_to_answer' ? streamingMsgIdRef.current : null;
+        const liveRowId = liveAnswerRowId();
         if (ownStop && liveRowId != null) {
           setMessages((prev) => prev.map((m) => (m.id === liveRowId ? { ...m, failure: ownStop } : m)));
         }
@@ -8029,6 +8253,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // A late discard from a replaced run must not clear the newer answer's
         // row: the row is found by intent, not by generation (F-CTX-09).
         if (!shouldApplyLiveAnswerDiscard(liveAnswerGenIdRef.current, data?.generationId)) return;
+        // A parked What to Answer (another answer took the slot while it was
+        // arriving) loses only its own row; the painting answer is untouched.
+        if (streamingIntentRef.current !== 'what_to_answer' && dropParkedStream('what_to_answer')) return;
         // A restart (#774) is still answering the same press: keep Thinking up
         // until its first words. The press's own finally clears it either way.
         if (!liveAnswerDiscardKeepsThinking(data?.reason)) setIsProcessing(false);
@@ -8128,6 +8355,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
             );
             liveAnswerGenIdRef.current = decision.activeId;
             if (!decision.accept) continue;
+            // A parked live answer is one generation: a token of another
+            // (newer) one ends it, so the new answer gets its own row. Same
+            // rule as a parked chat answer's stream id.
+            const generationId = (it as any).generationId;
+            const parkedWta = parkedStreamsRef.current.get('what_to_answer');
+            if (parkedWta && typeof generationId === 'number') {
+              if (parkedWta.streamId == null) parkedWta.streamId = generationId;
+              else if (parkedWta.streamId !== generationId) sealParkedStream('what_to_answer');
+            }
             queueToken('what_to_answer', (it as any).token);
           }
         } else if (kind === 'refined_answer') {
@@ -8153,6 +8389,18 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       window.electronAPI.onIntelligenceNegotiationCoaching((data) => {
         if (activeDirectAssistRef.current) return;
         if (legacyIntelligenceTombstonedRef.current) return;
+        // The What to Answer this coaching replaces was parked (another answer
+        // holds the slot): its own row becomes the card, and the answer still
+        // painting is not flushed.
+        const parkedWtaId = streamingIntentRef.current !== 'what_to_answer' ? parkedRowIdFor('what_to_answer') : null;
+        if (parkedWtaId) {
+          clearParkedStream('what_to_answer');
+          if (streamingMsgIdRef.current === null) setIsProcessing(false);
+          setMessages((prev) => prev.map((m) => (m.id === parkedWtaId
+            ? { ...m, text: '', isStreaming: false, isNegotiationCoaching: true, negotiationCoachingData: data.payload }
+            : m)));
+          return;
+        }
         // Flush any pending streamed tokens before swapping the streaming
         // row to a coaching card; otherwise rAF-buffered text would be
         // appended onto the card row's empty text after this setMessages.
@@ -9035,6 +9283,14 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         chatStreamIdRef.current = decision.activeId;
         chatStreamSourceRef.current = decision.activeSource ?? null;
         if (!decision.accept) return;
+        // A parked chat answer is one stream: it adopts its id from its first
+        // tagged token, and a token of another (newer — older ones are dropped
+        // above) chat stream ends it, so the new question gets its own row.
+        const parkedChat = parkedStreamsRef.current.get('chat');
+        if (parkedChat && typeof meta?.streamId === 'number') {
+          if (parkedChat.streamId == null) parkedChat.streamId = meta.streamId;
+          else if (parkedChat.streamId !== meta.streamId) sealParkedStream('chat');
+        }
         queueToken('chat', token);
       }),
     );
@@ -9060,6 +9316,35 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           // started. Without this the spinner runs forever whenever the user
           // types while a phone-mirror answer is streaming.
           if (doneDecision.release) setIsProcessing(false);
+          return;
+        }
+        // This chat answer was parked (What to Answer took the slot while it
+        // was arriving): it ends in its own row. The snapshot below would read
+        // the OTHER stream's text and id, so it must not run for this done.
+        if (streamingIntentRef.current !== 'chat' && parkedStreamsRef.current.has('chat')) {
+          const parkedId = parkedStreamsRef.current.get('chat')!.msgId;
+          const parkedStop = data?.incomplete ? liveAnswerStopFailure(data.incompleteReason) : null;
+          sealParkedStream('chat', data?.finalText);
+          if (parkedStop) {
+            setMessages((prev) => prev.map((m) => (m.id === parkedId ? { ...m, failure: parkedStop } : m)));
+          }
+          requestStartTimeRef.current = null;
+          // The spinner belongs to the answer still painting, if there is one.
+          if (streamingMsgIdRef.current === null) setIsProcessing(false);
+          return;
+        }
+        // …or it was parked and then sealed by the idle timer before this done
+        // came: the done still ends THAT row (its finalText, if any, replaces
+        // the sealed text), never the answer now in the slot.
+        const idleSealed = idleSealedChatRef.current;
+        if (idleSealed && streamingIntentRef.current !== 'chat' && idleSealedDoneMatches(idleSealed.streamId, data?.streamId)) {
+          idleSealedChatRef.current = null;
+          const lateFinal = data?.finalText;
+          if (typeof lateFinal === 'string' && lateFinal.trim()) {
+            setMessages((prev) => finalizeParkedStreamRow(prev, idleSealed.msgId, withDiagramRepairs(lateFinal)));
+          }
+          requestStartTimeRef.current = null;
+          if (streamingMsgIdRef.current === null) setIsProcessing(false);
           return;
         }
         // finalText is set ONLY when the backend's coding validate→repair changed
@@ -9229,6 +9514,27 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         if (typeof meta?.streamId === 'number'
           && chatStreamIdRef.current !== null
           && meta.streamId !== chatStreamIdRef.current) return;
+        // A parked chat answer failed: its own row is marked, and the answer
+        // painting in the slot is neither flushed nor marked with this error.
+        if (streamingIntentRef.current !== 'chat' && parkedStreamsRef.current.has('chat')) {
+          sealParkedStream('chat', null, failedLine(error));
+          requestStartTimeRef.current = null;
+          chatStreamIdRef.current = null;
+          chatStreamSourceRef.current = null;
+          if (streamingMsgIdRef.current === null) setIsProcessing(false);
+          return;
+        }
+        // An idle-sealed chat answer's late error: its row already holds the
+        // text that arrived; the answer in the slot is left alone.
+        const idleSealedErr = idleSealedChatRef.current;
+        if (idleSealedErr && streamingIntentRef.current !== 'chat' && idleSealedDoneMatches(idleSealedErr.streamId, meta?.streamId)) {
+          idleSealedChatRef.current = null;
+          requestStartTimeRef.current = null;
+          chatStreamIdRef.current = null;
+          chatStreamSourceRef.current = null;
+          if (streamingMsgIdRef.current === null) setIsProcessing(false);
+          return;
+        }
         flushToken();
         setIsProcessing(false);
         requestStartTimeRef.current = null; // Clear timer on error
@@ -9272,6 +9578,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         const shots = attachedContextRef.current;
         if (shots.length) setAttachedContext([]);
         if (activeDirectAssistRef.current) return;
+        sealParkedStream('chat');
+        parkActiveStream('chat');
         flushToken();
         requestStartTimeRef.current = Date.now();
         const userId = genMessageId();
@@ -9496,6 +9804,21 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const handleAnswerNow = async () => {
     if (isManualRecording) {
       if (!tryBeginOverlayAction('answer_now')) return;
+      // The lock covers turning the recording into a question (the STT tail
+      // wait below), where a second Stop must be absorbed. It does NOT cover
+      // the answer: main's chat stream resolves only when the whole answer has
+      // arrived, and a lock held that long ignored every Stop pressed while the
+      // previous spoken answer was still writing. The button stayed on "Stop",
+      // the mic kept recording, and the question was never sent; the other
+      // buttons (own locks) still worked (customer video, 2026-12-12). Released
+      // once, here or in the finally, so a later press's lock is never cleared.
+      let answerLockReleased = false;
+      const releaseAnswerLock = () => {
+        if (answerLockReleased) return;
+        answerLockReleased = true;
+        answerStopInFlightRef.current = false;
+        endOverlayAction('answer_now');
+      };
       try {
         // Stop recording - send accumulated voice input to Gemini.
         //
@@ -9554,6 +9877,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         voiceInputRef.current = '';
         setManualTranscript('');
         manualTranscriptRef.current = '';
+        // The recording is consumed: the next Speak/Stop may start now, even
+        // while this question's answer is still arriving.
+        releaseAnswerLock();
 
         if (!question && currentAttachments.length === 0) {
           if (sttUserStatus === 'failed' && sttUserError) {
@@ -9639,6 +9965,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // forceFinalizeStaleRagStream's declaration) — force it to its final
         // state before this new placeholder can become "the last message".
         forceFinalizeStaleRagStream();
+        // An older spoken answer still parked is replaced by this one; an
+        // answer of another intent still arriving keeps its own row.
+        sealParkedStream('chat');
+        parkActiveStream('chat');
+        // A spoken answer of the SAME intent still in the slot is not parked
+        // (parking is for another intent): commit it before this placeholder
+        // takes the slot, as typed send does. Reachable since Stop works while
+        // an answer is arriving (releaseAnswerLock above).
+        flushToken();
         const placeholderId = genMessageId();
         streamingMsgIdRef.current = placeholderId;
         streamingIntentRef.current = 'chat';
@@ -9691,7 +10026,10 @@ Instructions:
             // typed-chat route below; self-contained questions still hit
             // ragQueryLive.
             followUpViaChat = shouldSkipLiveRagForChatFollowUp(question, { hasPriorChat });
-            if (!followUpViaChat) {
+            // Only a question ABOUT the meeting goes to the transcript search;
+            // an interview question read out wants an answer, not a summary
+            // of the meeting (spokenTurnAsksAboutMeeting, 2026-12-12).
+            if (!followUpViaChat && spokenTurnAsksAboutMeeting(question)) {
               const ragResult = await window.electronAPI.ragQueryLive?.(question);
               if (ragResult?.success) {
                 return;
@@ -9759,8 +10097,7 @@ Provide only the answer, nothing else.`;
           });
         }
       } finally {
-        answerStopInFlightRef.current = false;
-        endOverlayAction('answer_now');
+        releaseAnswerLock();
       }
     } else {
       // Start recording - reset voice input state.
@@ -9849,6 +10186,10 @@ Provide only the answer, nothing else.`;
     // surfacing as the next answer starting mid-sentence with leftover
     // text from the previous turn. Also flush any tokens still pending
     // in the rAF buffer so they land on the prior row, not the new one.
+    // An answer of another intent still arriving (an Auto Answer) is parked
+    // in its own row instead; an older parked typed answer is replaced.
+    sealParkedStream('chat');
+    parkActiveStream('chat');
     flushToken();
     tokenBufRef.current.intent = '';
     tokenBufRef.current.text = '';
@@ -9856,11 +10197,7 @@ Provide only the answer, nothing else.`;
       cancelAnimationFrame(tokenBufRef.current.raf);
       tokenBufRef.current.raf = null;
     }
-    setMessages((prev) =>
-      prev.some((m) => m.isStreaming)
-        ? prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m))
-        : prev,
-    );
+    setMessages((prev) => sealStreamingRowsExcept(prev, parkedRowIds(parkedStreamsRef.current)));
 
     const userMessageId = genMessageId();
     setMessages((prev) => [
@@ -10193,7 +10530,24 @@ Provide only the answer, nothing else.`;
         streamingRenderModeRef.current === 'react-code' &&
         // …or a tilde-fenced diagram, which has no backtick fence at all.
         (msg.isCode || msg.text.includes('```') || hasOpeningMermaidFence(msg.text) || preFenceDiagramStream);
-      if (msg.isStreaming && msg.role === 'system' && !msg.isNegotiationCoaching && !isActiveReactCodeStream) {
+      // A parked answer (another took the slot while it was arriving) is
+      // painted from React state through the same Markdown and diagram
+      // renderer a finished answer uses, still marked streaming, so a diagram
+      // being written shows as being generated, not as raw Mermaid or cut off.
+      const isParkedRow = msg.role === 'system' && Boolean(msg.isStreaming) && isParkedRowId(parkedStreamsRef.current, msg.id);
+      if (isParkedRow && !msg.text) {
+        return (
+          <div
+            key="parked-thinking"
+            className="w-full ai-response-card my-2.5 min-h-[24px] transition-opacity duration-200 markdown-content text-[14px] leading-relaxed natively-streaming-answer"
+          >
+            <div className="flex items-center min-h-[24px] py-0.5">
+              <span className="natively-thinking-label text-[13px]">{t('Thinking')}</span>
+            </div>
+          </div>
+        );
+      }
+      if (msg.isStreaming && msg.role === 'system' && !msg.isNegotiationCoaching && !isActiveReactCodeStream && !isParkedRow) {
         // React-code pre-fence gap: streamingRenderModeRef already flipped to
         // 'react-code' (the raw arrived text has a fence) but the paced
         // msg.text hasn't caught up to it yet — isActiveReactCodeStream above

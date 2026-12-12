@@ -78,15 +78,19 @@ export function finalizeStreamingByIntentMessages(
 
 /**
  * Seal any in-flight streaming rows and mount an empty placeholder for the next stream.
+ * `keepOpenIds` (2026-12-11): rows of parked streams, another answer still
+ * arriving in its own row, which stay open (see streamingTokenQueue.mjs).
  */
 export function prepareIntelligenceStreamPlaceholderMessages(
   prev,
   intent,
   placeholderId,
+  keepOpenIds = null,
 ) {
   if (!Array.isArray(prev)) return [];
-  const base = prev.some((m) => m.isStreaming)
-    ? prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m))
+  const seal = (m) => m.isStreaming && !(keepOpenIds && keepOpenIds.has(m.id));
+  const base = prev.some(seal)
+    ? prev.map((m) => (seal(m) ? { ...m, isStreaming: false } : m))
     : prev;
   return [
     ...base,

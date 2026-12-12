@@ -104,7 +104,8 @@ export function diagramExportBytes(format: unknown, data: unknown): Buffer | nul
   }
   if (format === 'mmd') {
     if (data.length > DIAGRAM_LIMITS.maxSourceChars) return null;
-    return Buffer.from(data.replace(/\r\n?/g, '\n').replace(/\s*$/, '\n'), 'utf8');
+    // trimEnd, not /\s*$/: that regex is quadratic on a long run of spaces.
+    return Buffer.from(data.replace(/\r\n?/g, '\n').trimEnd() + '\n', 'utf8');
   }
   if (format === 'json') {
     // Written only if it IS JSON, and re-serialised so the file is exactly a
