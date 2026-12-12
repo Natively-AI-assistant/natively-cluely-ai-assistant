@@ -2085,6 +2085,15 @@ export const PHONE_MIRROR_HTML = `<!doctype html>
         // ever set as an image source, and only from an SVG data URL.
         var diagramImages = {};
         function applyDiagrams(scope) {
+          // A picture that arrived inline (a finished answer, or the first frame
+          // after joining) is kept too: live re-renders leave drawn pictures out
+          // and expect them to be put back from here.
+          Array.prototype.forEach.call(scope.querySelectorAll('figure.diagram.is-ready[data-diagram] img.diagram-img'), function (img) {
+            var fig = img.closest('figure');
+            var key = fig ? fig.getAttribute('data-diagram') || '' : '';
+            var src = img.getAttribute('src') || '';
+            if (key && src.indexOf('data:image/svg+xml;charset=utf-8,') === 0) diagramImages[key] = src;
+          });
           Array.prototype.forEach.call(scope.querySelectorAll('figure.diagram[data-diagram]'), function (fig) {
             var key = fig.getAttribute('data-diagram') || '';
             if (!Object.prototype.hasOwnProperty.call(diagramImages, key)) return;

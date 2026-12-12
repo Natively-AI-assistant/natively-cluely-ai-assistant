@@ -130,7 +130,8 @@ test('an idle-sealed chat answer keeps its late done/error away from the slot (r
   assert.match(idle, /if \(intent === 'chat'\) idleSealedChatRef\.current = \{ msgId: parked\.msgId/);
   const done = between('// …or it was parked and then sealed by the idle timer', '// finalText is set ONLY when');
   assert.match(done, /idleSealedDoneMatches\(idleSealed\.streamId, data\?\.streamId\)/);
-  assert.match(done, /finalizeParkedStreamRow\(prev, idleSealed\.msgId/);
+  // Review 2 (2026-12-13): the row comes back if the idle seal removed it as empty.
+  assert.match(done, /finalizeOrRestoreParkedRow\(prev, idleSealed\.msgId/);
   assert.match(done, /return;/);
   assert.match(code, /const idleSealedErr = idleSealedChatRef\.current;[\s\S]{0,300}idleSealedDoneMatches\(idleSealedErr\.streamId, meta\?\.streamId\)/);
   assert.match(code, /if \(incomingIntent === 'chat'\) idleSealedChatRef\.current = null;/);

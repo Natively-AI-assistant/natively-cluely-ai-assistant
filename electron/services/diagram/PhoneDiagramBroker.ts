@@ -24,6 +24,11 @@ export const PHONE_DIAGRAM_CACHE_MAX = 24;
  *  (DIAGRAM_SVG_MAX_CHARS), so the count alone does not bound memory. The
  *  newest picture is always kept, whatever its size. */
 export const PHONE_DIAGRAM_CACHE_MAX_CHARS = 24_000_000;
+/** Largest picture sent to a phone, as a data URL (review 2026-12-13). The desktop draws SVGs up to
+ *  DIAGRAM_SVG_MAX_CHARS (4 MB), and percent-encoding makes the URL larger still; the phone gets it in every
+ *  answer that holds it, so a picture over this is shown there as "too large", with its source. Same budget as
+ *  one screenshot or formula image (PhoneMirrorService). */
+export const PHONE_DIAGRAM_MAX_URL_CHARS = 1_200_000;
 export const PHONE_DIAGRAM_TIMEOUT_MS = 10_000;
 /** How long a failed diagram is not retried. */
 export const PHONE_DIAGRAM_FAILURE_TTL_MS = 60_000;
@@ -168,6 +173,10 @@ export class PhoneDiagramBroker {
       return false;
     }
     const dataUrl = phoneDiagramDataUrl(p.svg as string);
+    if (dataUrl.length > PHONE_DIAGRAM_MAX_URL_CHARS) {
+      this.fail(pending.key);
+      return false;
+    }
     this.cache.set(pending.key, dataUrl);
     this.failedAt.delete(pending.key);
     let cachedChars = 0;

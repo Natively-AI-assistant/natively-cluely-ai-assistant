@@ -358,6 +358,8 @@ import {
   commitStreamingFlush,
   finalizeImperativeStreamMessages,
   finalizeParkedStreamRow,
+  finalizeOrRestoreParkedRow,
+  reopenParkedStreamRow,
   idleSealedDoneMatches,
   isParkedRowId,
   isParkedStreamToken,
@@ -2196,6 +2198,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const awaitingChatStreamStartRef = useRef(false);
   const replacedChatStreamFloorRef = useRef<number | null>(null);
   const manualSubmitSeqRef = useRef(0);
+  // Each spoken question (Answer Now Stop) gets the next number. Its catch acts
+  // only on its own row, and resets the shared stream refs only if no newer
+  // question (spoken or typed) started meanwhile: since releaseAnswerLock a
+  // second press can start while the first one's invoke is still awaiting
+  // (review 2026-12-13).
+  const answerNowSeqRef = useRef(0);
   // Refs only, so the stream listeners (mounted once) can call any render's copy.
   const staleDesktopChatEvent = (streamId: unknown, source: unknown) => isStaleDesktopChatEvent(
     { awaitingStart: awaitingChatStreamStartRef.current, floor: replacedChatStreamFloorRef.current },
@@ -6872,7 +6880,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // yet, e.g. a long validate-then-repair). Its late done/error still belongs
   // to that row: without this record it fell through to the slot path and
   // finalized the OTHER answer painting there with this one's text.
-  const idleSealedChatRef = useRef<{ msgId: string; streamId: number | null } | null>(null);
+  // `text`: what the row held when sealed, so late words continue it (review 2026-12-13).
+  const idleSealedChatRef = useRef<{ msgId: string; streamId: number | null; text: string } | null>(null);
 
   // Stop tracking a parked stream (its frame and idle timer too); the row is
   // left as it is. Returns the entry it removed.
@@ -6914,7 +6923,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     parked.idle = setTimeout(() => {
       parked.idle = null;
       if (parkedStreamsRef.current.get(intent) !== parked) return;
-      if (intent === 'chat') idleSealedChatRef.current = { msgId: parked.msgId, streamId: parked.streamId ?? null };
+      if (intent === 'chat') idleSealedChatRef.current = { msgId: parked.msgId, streamId: parked.streamId ?? null, text: parked.text };
       sealParkedStream(intent);
     }, PARKED_STREAM_IDLE_MS);
   }, [sealParkedStream]);
@@ -8254,8 +8263,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // row: the row is found by intent, not by generation (F-CTX-09).
         if (!shouldApplyLiveAnswerDiscard(liveAnswerGenIdRef.current, data?.generationId)) return;
         // A parked What to Answer (another answer took the slot while it was
-        // arriving) loses only its own row; the painting answer is untouched.
-        if (streamingIntentRef.current !== 'what_to_answer' && dropParkedStream('what_to_answer')) return;
+        // arriving) ends only its own row; the painting answer is untouched.
+        // Words it already showed stay, closed as they stand: before parking,
+        // the other answer taking over sealed this row, and a discard never
+        // removed it (review 2026-12-13). Only an empty one is removed.
+        if (streamingIntentRef.current !== 'what_to_answer' && parkedStreamsRef.current.has('what_to_answer')) {
+          if (parkedStreamsRef.current.get('what_to_answer')!.text.trim()) sealParkedStream('what_to_answer');
+          else dropParkedStream('what_to_answer');
+          return;
+        }
         // A restart (#774) is still answering the same press: keep Thinking up
         // until its first words. The press's own finally clears it either way.
         if (!liveAnswerDiscardKeepsThinking(data?.reason)) setIsProcessing(false);
@@ -9291,6 +9307,24 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           if (parkedChat.streamId == null) parkedChat.streamId = meta.streamId;
           else if (parkedChat.streamId !== meta.streamId) sealParkedStream('chat');
         }
+        // Words of a chat answer the idle timer sealed (a slow model, parked
+        // before its first word): they continue that row, parked again, rather
+        // than opening a second row or taking the slot (review 2026-12-13). Any
+        // newer chat question cleared this record (parkActiveStream).
+        const idleSealedTok = idleSealedChatRef.current;
+        if (idleSealedTok && streamingIntentRef.current !== 'chat' && !parkedStreamsRef.current.has('chat')
+          && idleSealedDoneMatches(idleSealedTok.streamId, meta?.streamId)) {
+          idleSealedChatRef.current = null;
+          const entry = {
+            msgId: idleSealedTok.msgId, text: idleSealedTok.text, raf: null, idle: null,
+            streamId: idleSealedTok.streamId ?? (typeof meta?.streamId === 'number' ? meta.streamId : null),
+          };
+          parkedStreamsRef.current.set('chat', entry);
+          touchParked('chat', entry);
+          setMessages((prev) => reopenParkedStreamRow(prev, entry.msgId, withDiagramRepairs(entry.text), 'chat'));
+          appendParkedToken('chat', token);
+          return;
+        }
         queueToken('chat', token);
       }),
     );
@@ -9341,7 +9375,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           idleSealedChatRef.current = null;
           const lateFinal = data?.finalText;
           if (typeof lateFinal === 'string' && lateFinal.trim()) {
-            setMessages((prev) => finalizeParkedStreamRow(prev, idleSealed.msgId, withDiagramRepairs(lateFinal)));
+            // The seal may have removed the row (no words yet): it comes back with the answer.
+            setMessages((prev) => finalizeOrRestoreParkedRow(prev, idleSealed.msgId, withDiagramRepairs(lateFinal), 'chat'));
           }
           requestStartTimeRef.current = null;
           if (streamingMsgIdRef.current === null) setIsProcessing(false);
@@ -9529,6 +9564,13 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         const idleSealedErr = idleSealedChatRef.current;
         if (idleSealedErr && streamingIntentRef.current !== 'chat' && idleSealedDoneMatches(idleSealedErr.streamId, meta?.streamId)) {
           idleSealedChatRef.current = null;
+          // The row is marked, or added back with the error if the seal removed it as empty.
+          const lateFailure = failedLine(error);
+          setMessages((rows) => {
+            const row = rows.find((m) => m.id === idleSealedErr.msgId);
+            if (row?.text?.trim()) return rows.map((m) => (m.id === idleSealedErr.msgId ? { ...m, isStreaming: false, failure: { ...lateFailure.failure, partial: true } } : m));
+            return finalizeOrRestoreParkedRow(rows, idleSealedErr.msgId, '', 'chat', lateFailure);
+          });
           requestStartTimeRef.current = null;
           chatStreamIdRef.current = null;
           chatStreamSourceRef.current = null;
@@ -9974,6 +10016,20 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // takes the slot, as typed send does. Reachable since Stop works while
         // an answer is arriving (releaseAnswerLock above).
         flushToken();
+        // flushToken leaves an open row with no words yet (an earlier spoken
+        // question asked again before its first word) open: main sends that
+        // replaced stream no done, so it stayed an empty card forever. Every
+        // open row but the parked ones is closed here, as typed send does
+        // (review 2026-12-13). A closed row with no words draws nothing.
+        tokenBufRef.current.intent = '';
+        tokenBufRef.current.text = '';
+        if (tokenBufRef.current.raf !== null) {
+          cancelAnimationFrame(tokenBufRef.current.raf);
+          tokenBufRef.current.raf = null;
+        }
+        setMessages((prev) => sealStreamingRowsExcept(prev, parkedRowIds(parkedStreamsRef.current)));
+        const myPress = ++answerNowSeqRef.current;
+        const submitSeqAtPress = manualSubmitSeqRef.current;
         const placeholderId = genMessageId();
         streamingMsgIdRef.current = placeholderId;
         streamingIntentRef.current = 'chat';
@@ -10069,6 +10125,25 @@ Provide only the answer, nothing else.`;
             followUpViaChat ? { liveQuestion: true } : { skipSystemPrompt: true, liveQuestion: true },
           );
         } catch (err) {
+          const failed = failedLine(err);
+          // This question's own row shows the error: replaced if it has no
+          // words yet, else the error follows it. Found by id, never "the last
+          // message", which may be a newer question's placeholder.
+          const showFailure = (prev: Message[]) => {
+            const idx = prev.findIndex((m) => m.id === placeholderId);
+            if (idx !== -1 && !prev[idx].text) {
+              const updated = [...prev];
+              updated[idx] = { id: genMessageId(), role: 'system', ...failed };
+              return updated;
+            }
+            return [...prev, { id: genMessageId(), role: 'system' as const, ...failed }];
+          };
+          // A newer question started while this invoke was awaiting: the
+          // stream refs and the spinner are its own now.
+          if (answerNowSeqRef.current !== myPress || manualSubmitSeqRef.current !== submitSeqAtPress) {
+            setMessages(showFailure);
+            return;
+          }
           // R-17: a throw from invoke() never reaches the main process, so no
           // gemini-stream-error follows and nothing else releases the claim we
           // took above. Left set, it would pin the guard to 'desktop' and block
@@ -10076,25 +10151,13 @@ Provide only the answer, nothing else.`;
           awaitingChatStreamStartRef.current = false;
           chatStreamIdRef.current = null;
           chatStreamSourceRef.current = null;
+          if (streamingMsgIdRef.current === placeholderId) {
+            streamingMsgIdRef.current = null;
+            streamingIntentRef.current = null;
+            streamingTextRef.current = '';
+          }
           setIsProcessing(false);
-          setMessages((prev) => {
-            const last = prev[prev.length - 1];
-            if (last && last.isStreaming && last.text === '') {
-              return prev.slice(0, -1).concat({
-                id: genMessageId(),
-                role: 'system',
-                ...failedLine(err),
-              });
-            }
-            return [
-              ...prev,
-              {
-                id: genMessageId(),
-                role: 'system',
-                ...failedLine(err),
-              },
-            ];
-          });
+          setMessages(showFailure);
         }
       } finally {
         releaseAnswerLock();

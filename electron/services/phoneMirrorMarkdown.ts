@@ -48,6 +48,10 @@ export function setPhoneDiagramProvider(provider: PhoneDiagramProvider | null): 
 let completeDiagramSources: Set<string> | null = null;
 /** The answer being rendered is still arriving (an unfinished block may yet finish). */
 let renderingStream = false;
+/** False for the live re-renders of a streaming answer: a picture already drawn is left to the phone, which keeps
+ *  every picture it was sent by key (phoneMirrorClient applyDiagrams), so a multi-MB image is not re-sent every
+ *  120 ms (review 2026-12-13). */
+let inlineDiagramImages = true;
 const normSource = (v: string): string => String(v ?? '').replace(/\r\n?/g, '\n').trim();
 
 const IMG_DATA_URL = /^data:image\/svg\+xml;charset=utf-8,[A-Za-z0-9%._~!*'()-]+$/;
@@ -96,7 +100,10 @@ function diagramHtml(text: string, info: string): string | null {
   let view: string;
   let state = 'is-pending';
   let open = '';
-  if (image && IMG_DATA_URL.test(image)) {
+  if (image && IMG_DATA_URL.test(image) && !inlineDiagramImages) {
+    // A live re-render: the phone already holds this picture by key and puts it back in.
+    view = `<div class="diagram-note">Drawing diagram…</div>`;
+  } else if (image && IMG_DATA_URL.test(image)) {
     // The only place a drawing enters the page: as an image, which cannot run
     // script or load anything. The URL is percent-encoded, so it carries no quote.
     view = `<img class="diagram-img" alt="${label}" src="${image}" />`;
@@ -181,7 +188,10 @@ function visualHtml(kind: 'chart' | 'notation', text: string, info: string): str
     // Mermaid source written by this app (never the model's text) for the broker.
     key = diagramSourceKey(compiled.mermaid);
     const image = provider.lookup(key);
-    if (image && IMG_DATA_URL.test(image)) {
+    if (image && IMG_DATA_URL.test(image) && !inlineDiagramImages) {
+      view = `<div class="diagram-note">Drawing diagram…</div>`;
+      state = 'is-pending';
+    } else if (image && IMG_DATA_URL.test(image)) {
       view = `<img class="diagram-img" alt="${alt}" src="${image}" />`;
     } else if (provider.failed(key)) {
       view = `<div class="diagram-note">This diagram could not be drawn here. Its details are below.</div>`;
@@ -260,7 +270,7 @@ const phoneMarked = new Marked({
  * Render one answer. `streaming` hides a gist marker that is still arriving
  * (the overlay's splitGistLineStreaming), so it never flashes as text.
  */
-export function renderPhoneAnswer(markdown: string, opts: { streaming?: boolean } = {}): PhoneRenderedAnswer {
+export function renderPhoneAnswer(markdown: string, opts: { streaming?: boolean; inlineDiagrams?: boolean } = {}): PhoneRenderedAnswer {
   const split = opts.streaming ? splitGistLineStreaming(markdown || '') : splitGistLine(markdown || '');
   // Which Mermaid blocks are complete: only those are ever drawn. Decided by
   // the shared fence scanner, so a closing fence that has not fully arrived is
@@ -268,6 +278,7 @@ export function renderPhoneAnswer(markdown: string, opts: { streaming?: boolean 
   let body: string;
   try {
     renderingStream = opts.streaming === true;
+    inlineDiagramImages = opts.inlineDiagrams !== false;
     completeDiagramSources = mentionsVisualTag(split.body)
       ? new Set(extractVisualBlocks(split.body, { final: !opts.streaming }).filter((b) => b.closed).map((b) => normSource(b.source)))
       : null;
@@ -275,6 +286,7 @@ export function renderPhoneAnswer(markdown: string, opts: { streaming?: boolean 
   } finally {
     completeDiagramSources = null;
     renderingStream = false;
+    inlineDiagramImages = true;
   }
   // Wide tables scroll sideways inside the card instead of widening the page.
   // Safe to match on the tag: raw HTML was escaped, so <table> is marked's own.

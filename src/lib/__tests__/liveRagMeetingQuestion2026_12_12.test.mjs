@@ -31,6 +31,13 @@ test('interview and technical questions want an answer', () => {
     'Google said they value ownership. How would you show that?',
     'The interviewer asked about sharding, how would you answer?',
     'My manager suggested microservices; what would you do?',
+    // Review 2 (2026-12-13): behavioural and design questions with no "you" in them.
+    'Tell me about a time the client asked for something out of scope',
+    'Describe a situation where the customer wanted a refund',
+    'We decided to use Kafka here, how would it scale?',
+    'Netflix said they use chaos engineering, how does that work',
+    'Walk me through what happens when the client asked for a rollback mid-deploy',
+    'Give me an example of when the team decided to cut scope',
   ]) assert.equal(spokenTurnAsksAboutMeeting(q), false, q);
 });
 
@@ -58,6 +65,10 @@ test('questions about the meeting still use the transcript search', () => {
     'The interviewer mentioned a deadline, when is it?',
     'What did John say to you about the launch?',
     'Which database did Priya recommend to you?',
+    // Review 2 (2026-12-13): names in lower case, as speech-to-text writes them.
+    'what did john say about the api gateway',
+    'did priya mention the deadline',
+    'when is the deadline the client mentioned',
   ]) assert.equal(spokenTurnAsksAboutMeeting(q), true, q);
 });
 

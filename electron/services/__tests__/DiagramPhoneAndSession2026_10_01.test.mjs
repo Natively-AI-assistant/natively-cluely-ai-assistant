@@ -25,7 +25,7 @@ delete process.env.NATIVELY_SYSTEM_DESIGN_DIAGRAMS;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = (p) => pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/', p)).href;
-const { PhoneDiagramBroker, PHONE_DIAGRAM_TIMEOUT_MS, PHONE_DIAGRAM_CACHE_MAX, PHONE_DIAGRAM_CACHE_MAX_CHARS, phoneDiagramDataUrl } = await import(dist('services/diagram/PhoneDiagramBroker.js'));
+const { PhoneDiagramBroker, PHONE_DIAGRAM_TIMEOUT_MS, PHONE_DIAGRAM_CACHE_MAX, PHONE_DIAGRAM_CACHE_MAX_CHARS, PHONE_DIAGRAM_MAX_URL_CHARS, phoneDiagramDataUrl } = await import(dist('services/diagram/PhoneDiagramBroker.js'));
 const { renderPhoneAnswer, setPhoneDiagramProvider } = await import(dist('services/phoneMirrorMarkdown.js'));
 const { PHONE_MIRROR_HTML } = await import(dist('services/phoneMirrorClient.js'));
 const { safeDiagramFileStem, uniqueDiagramFileName, diagramExportBytes } = await import(dist('services/diagram/diagramExport.js'));
@@ -225,9 +225,14 @@ describe('PhoneDiagramBroker', () => {
 
   test('the cache is bounded by size too: big drawings evict older ones, the newest always stays', () => {
     const h = harness();
-    const big = SVG.replace('<text>', `<text>${'x'.repeat(DIAGRAM_SVG_MAX_CHARS - SVG.length - 100)}`);
+    // Review 2026-12-13: a phone picture is at most PHONE_DIAGRAM_MAX_URL_CHARS (bigger ones are shown as not
+    // drawn), so the size bound is exercised with many drawings just under that limit.
+    const big = SVG.replace('<text>', `<text>${'x'.repeat(PHONE_DIAGRAM_MAX_URL_CHARS - SVG.length - 200)}`);
+    assert.ok(phoneDiagramDataUrl(big).length <= PHONE_DIAGRAM_MAX_URL_CHARS && big.length < DIAGRAM_SVG_MAX_CHARS);
+    const N = Math.ceil(PHONE_DIAGRAM_CACHE_MAX_CHARS / PHONE_DIAGRAM_MAX_URL_CHARS) + 2;
+    assert.ok(N <= PHONE_DIAGRAM_CACHE_MAX, 'the size bound, not the count, does the evicting');
     const keys = [];
-    for (let i = 0; i < 6; i += 1) {
+    for (let i = 0; i < N; i += 1) {
       const src = `${SOURCE}\n    big${i} --> worker`;
       const key = h.broker.key(src);
       keys.push(key);
@@ -235,8 +240,8 @@ describe('PhoneDiagramBroker', () => {
       assert.equal(h.broker.receive(7, { requestId: h.sent[h.sent.length - 1].payload.requestId, key, ok: true, svg: big }), true);
     }
     const kept = keys.filter((k) => h.broker.lookup(k));
-    assert.ok(kept.length >= 1 && kept.length < 6, `kept ${kept.length}`);
-    assert.ok(h.broker.lookup(keys[5]), 'the newest drawing stays');
+    assert.ok(kept.length >= 1 && kept.length < N, `kept ${kept.length}`);
+    assert.ok(h.broker.lookup(keys[N - 1]), 'the newest drawing stays');
     assert.equal(h.broker.lookup(keys[0]), undefined, 'the oldest was evicted');
   });
 });

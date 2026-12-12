@@ -41,7 +41,10 @@ test('every failure goes through one place, which makes notice data and one plai
   assert.ok(uses >= 14, `failedLine is used at ${uses - 1} sites`);
   // 12 since 2026-10-15: the live helpers' handler (handleLiveHelper) is one more quick action.
   // 13 since 2026-10-30: the user's own buttons (handleCustomButton) run the same way.
-  assert.equal(overlay.split('...failedLine(err)').length - 1, 13);
+  // 11 since 2026-12-13: the spoken question's catch builds its line once
+  // (const failed = failedLine(err)) and places it by its own row id.
+  assert.equal(overlay.split('...failedLine(err)').length - 1, 11);
+  assert.ok(overlay.includes('const failed = failedLine(err);'));
 });
 
 test('a What to Answer failure is never silent, and is said once', () => {

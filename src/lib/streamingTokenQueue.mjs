@@ -352,6 +352,37 @@ export function finalizeParkedStreamRow(messages, msgId, text) {
 }
 
 /**
+ * A late end of an idle-sealed parked stream (review 2026-12-13). The idle seal
+ * removed the row if no word had arrived (finalizeParkedStreamRow), so a done
+ * that then brings the final text had no row to land on and the answer was
+ * lost. The row is finalized if it is still there, else added back with this
+ * id at the end. `row` is the rest of the row to add (a failure, for example).
+ */
+export function finalizeOrRestoreParkedRow(messages, msgId, text, intent, row = {}) {
+  if (!Array.isArray(messages) || !msgId) return messages;
+  if (messages.some((m) => m.id === msgId)) {
+    if (!row.failure) return finalizeParkedStreamRow(messages, msgId, text);
+    return messages.map((m) => (m.id === msgId ? { ...m, ...(text ? { text } : {}), ...row, isStreaming: false } : m));
+  }
+  if (!text && !row.text) return messages;
+  return [...messages, { id: msgId, role: 'system', intent, text: text || '', ...row, isStreaming: false }];
+}
+
+/**
+ * Words of an idle-sealed parked stream arrived after all (review 2026-12-13):
+ * its row is opened again (or added back, if the seal removed it as empty) with
+ * the text it had, so the late words continue it instead of starting a second row.
+ */
+export function reopenParkedStreamRow(messages, msgId, text, intent) {
+  if (!Array.isArray(messages) || !msgId) return messages;
+  const idx = messages.findLastIndex((m) => m.id === msgId);
+  if (idx === -1) return [...messages, { id: msgId, role: 'system', intent, text, isStreaming: true }];
+  const updated = [...messages];
+  updated[idx] = { ...messages[idx], text, isStreaming: true };
+  return updated;
+}
+
+/**
  * The renderer's token routing with parking, as a pure model (used by tests;
  * NativelyInterface.queueToken does the same with refs). `events` is a list of
  * { intent, token } in arrival order, or { intent, done: true, finalText? }.

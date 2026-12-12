@@ -165,7 +165,7 @@ interface PersistedMessage {
 }
 
 /** Markdown → the page's HTML (+ the [[GIST]] line split off). See phoneMirrorMarkdown.ts. */
-export type PhoneAnswerRenderer = (markdown: string, opts?: { streaming?: boolean }) => { html: string; gist: string | null };
+export type PhoneAnswerRenderer = (markdown: string, opts?: { streaming?: boolean; inlineDiagrams?: boolean }) => { html: string; gist: string | null };
 
 const DEFAULT_PORT = 4123;
 const PORT_PROBE_RANGE = 12;
@@ -192,6 +192,11 @@ const PHONE_SHOTS_REMEMBERED = 24;
 // Sent screenshots replayed to a phone that (re)connects: older ones leave the
 // history so the history frame stays small. The newest is always kept.
 const PHONE_IMAGE_HISTORY_CHARS = 1_200_000;
+// Total rendered answer HTML kept in history (review 2026-12-13): an answer
+// holding a drawn diagram carries the picture inline, up to
+// PHONE_DIAGRAM_MAX_URL_CHARS each. Over budget, the oldest answers keep their
+// text only (the page renders it); the newest is always kept whole.
+export const PHONE_HISTORY_HTML_CHARS = 6_000_000;
 // A phone question's answer is re-rendered at most this often while it streams.
 const LIVE_RENDER_INTERVAL_MS = 120;
 const RATE_WINDOW_MS = 60_000;
@@ -881,10 +886,10 @@ export class PhoneMirrorService {
     return gist ? { content, gist } : { content };
   }
 
-  private renderAnswer(markdown: string, streaming = false): { html: string; gist: string | null } | null {
+  private renderAnswer(markdown: string, streaming = false, inlineDiagrams = true): { html: string; gist: string | null } | null {
     if (!this.answerRenderer || !markdown) return null;
     try {
-      return this.answerRenderer(markdown, { streaming });
+      return this.answerRenderer(markdown, inlineDiagrams ? { streaming } : { streaming, inlineDiagrams: false });
     } catch (err: any) {
       console.warn('[PhoneMirror] answer render failed, the page will render it:', err?.message || err);
       return null;
@@ -905,6 +910,7 @@ export class PhoneMirrorService {
       const rendered = this.renderAnswer(msg.content);
       if (rendered) msg.html = rendered.html;
     }
+    this.trimHistoryHtml();
     if (!this.isRunning()) return;
     this.broadcast(dataUrl ? { type: 'diagram', key, src: dataUrl } : { type: 'diagram', key });
     // An answer still streaming re-renders on its own timer; nudge it so the
@@ -924,7 +930,8 @@ export class PhoneMirrorService {
       for (const [streamId, stream] of this.liveStreams) {
         if (!stream.dirty) continue;
         stream.dirty = false;
-        const rendered = this.renderAnswer(stream.content, true);
+        // Pictures already drawn are not re-sent every tick: each phone keeps them by key (phoneMirrorClient).
+        const rendered = this.renderAnswer(stream.content, true, false);
         if (rendered) this.broadcast({ type: 'render', streamId, html: rendered.html, gist: rendered.gist });
       }
     }, LIVE_RENDER_INTERVAL_MS);
@@ -2242,6 +2249,20 @@ export class PhoneMirrorService {
     // slice+reassign is O(1) GC pressure vs splice(0,n) which shifts every element.
     if (this.history.length > HISTORY_LIMIT * 2) {
       this.history = this.history.slice(-HISTORY_LIMIT);
+    }
+    this.trimHistoryHtml();
+  }
+
+  /** Keeps the rendered HTML in history within PHONE_HISTORY_HTML_CHARS, newest first; older answers keep their text. */
+  private trimHistoryHtml(): void {
+    let chars = 0;
+    let newest = true;
+    for (let i = this.history.length - 1; i >= 0; i--) {
+      const msg = this.history[i];
+      if (!msg.html) continue;
+      chars += msg.html.length;
+      if (!newest && chars > PHONE_HISTORY_HTML_CHARS) delete msg.html;
+      newest = false;
     }
   }
 

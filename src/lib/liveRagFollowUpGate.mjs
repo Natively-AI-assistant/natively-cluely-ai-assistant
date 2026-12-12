@@ -61,9 +61,11 @@ const ABOUT_THE_MEETING_RES = [
   // "what did we/they/he/she/the interviewer say/decide…" (not "what did you mean": that is asked OF the candidate).
   /\bwhat did (we|they|he|she|the (interviewer|client|customer|team|group|speaker|professor|manager|recruiter|panel))\s+(decide|agree|conclude|discuss|cover|say|ask|mention|mean|want|propose|suggest|talk about|bring up|raise|recommend)\b/i,
   /\bwhat did i (just )?(say|mention|ask)\b/i,
-  // A named person and a verb of speech: "what did John say", "the deadline Priya mentioned", "which database did Priya recommend".
-  /\b[Ww]hat did [A-Z][a-z]+\s+(say|ask|mention|mean|want|propose|suggest|raise|bring up|talk about|recommend)\b/,
-  /\b(did|does) [A-Z][a-z]+ (say|mention|recommend|suggest|propose|ask|want|bring up|agree)\b/,
+  // A named person and a verb of speech: "what did John say", "which database did Priya recommend". Case-insensitive,
+  // since speech-to-text often writes names in lower case ("what did john say"); you, I, it, that and this are not
+  // someone in the meeting ("what did you mean" is asked OF the candidate).
+  /\bwhat did (?!(?:you|i|it|that|this|your|the|a|an)\b)[a-z]+\s+(say|ask|mention|mean|want|propose|suggest|raise|bring up|talk about|recommend)\b/i,
+  /\b(did|does) (?!(?:you|i|it|that|this|your|the|a|an)\b)[a-z]+ (say|mention|recommend|suggest|propose|ask|want|bring up|agree)\b/i,
   /\bwhat (was|were|has been|have been) (said|decided|agreed|discussed|covered|asked|mentioned)\b/i,
   /\bwho (said|mentioned|asked|brought up|raised|suggested|proposed|recommended|agreed)\b/i,
   /\bdid (anyone|anybody|someone|they|he|she|we|the (interviewer|client|customer)) (say|mention|ask|bring up|talk about|agree)\b/i,
@@ -89,15 +91,23 @@ const ABOUT_THE_MEETING_RES = [
 // which one fits you best?", "the interviewer asked about X, how would you
 // answer?"), so they count only when the turn does not address the user.
 const LOOSE_RECALL_RES = [
-  new RegExp(`\\b[A-Z][a-z]+ ${SPEECH_VERB}\\b`),
+  // A capitalised word that is not a pronoun ("We decided to use Kafka…" opens a design question).
+  new RegExp(`\\b(?!(?:We|They|He|She|It|I|You|This|That|There|So|And|But|Then|If|When)\\b)[A-Z][a-z]+ ${SPEECH_VERB}\\b`),
   new RegExp(`\\bthe (interviewer|client|customer|recruiter|professor|manager|panel) ${SPEECH_VERB}\\b`, 'i'),
 ];
 // The turn asks the user for their own answer, opinion or experience.
 const ADDRESSES_THE_USER_RE = /\b(you|your|yours|yourself)\b/i;
+// A loose shape counts only inside a recall question (what, which, who, when, where, did, remind me) and never in a
+// task put to the user: "Tell me about a time the client asked for something out of scope", "Describe a situation
+// where the customer wanted a refund", "Netflix said they use chaos engineering, how does that work" (review
+// 2026-12-13: these went to the transcript search and came back as a meeting summary).
+const RECALL_FRAME_RE = /\b(what|which|who|whom|when|where|did|remind me|recall|repeat)\b/i;
+const TASK_OPENER_RE = /\b(tell (me|us) about|describe|walk (me|us) through|how (would|does|do|could|can|should|will|is|are|might)|explain|give (me|us) an? (example|instance|story)|share an? (example|time|story)|why (would|does|do|is|are|should))\b/i;
 
 export function spokenTurnAsksAboutMeeting(question) {
   const trimmed = typeof question === 'string' ? question.trim() : '';
   if (!trimmed) return false;
   if (ABOUT_THE_MEETING_RES.some((re) => re.test(trimmed))) return true;
-  return !ADDRESSES_THE_USER_RE.test(trimmed) && LOOSE_RECALL_RES.some((re) => re.test(trimmed));
+  return !ADDRESSES_THE_USER_RE.test(trimmed) && RECALL_FRAME_RE.test(trimmed) && !TASK_OPENER_RE.test(trimmed)
+    && LOOSE_RECALL_RES.some((re) => re.test(trimmed));
 }
