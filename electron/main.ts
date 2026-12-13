@@ -1848,7 +1848,7 @@ export class AppState {
     // the first meeting after the trial or a purchase. No UI; a meeting cancels it.
     this.scheduleAutoAnswerModelInstall('launch', 15_000);
     // A trial already running (an update, a restart): Auto Answer on unless the user chose.
-    setTimeout(() => { this.maybeTurnOnAutoAnswerForTrial('launch'); }, 3_000);
+    setTimeout(() => { this.standDownTrialAutoAnswer('launch'); this.maybeTurnOnAutoAnswerForTrial('launch'); }, 3_000);
     console.log('[AutoAnswer] engine=simple (stoppage + judge)');
     console.log(`[AppState] Initialized with isUndetectable=${this.isUndetectable}, disguiseMode=${this.disguiseMode}, verboseLogging=${this._verboseLogging}, ambientChatEnabled=${this._ambientChatEnabled}, autoAnswerEnabled=${this._autoAnswerEnabled}`);
 
@@ -4113,13 +4113,18 @@ export class AppState {
       release: os.release(),
       apiBase: nativelyApiBase(),
       credential: () => {
+        // A key or licence is sent only while it still counts as paid (review 2026-12-14): a refused
+        // key or a lapsed licence would get 401/403 from the server, which never tries the install
+        // token, so a free sharer with a dead key saved would never get the model. Not yet accepted
+        // (a fresh key, a failed first check): the install token below still fetches it.
         try {
           const key = require('./services/CredentialsManager').CredentialsManager.getInstance().getNativelyApiKey();
-          if (typeof key === 'string' && key.trim() && key !== TRIAL_SENTINEL_KEY) return { kind: 'api_key', key: key.trim() };
+          if (typeof key === 'string' && key.trim() && key !== TRIAL_SENTINEL_KEY && this.acceptedNativelyKeyPresent()) return { kind: 'api_key', key: key.trim() };
         } catch { /* no credentials store */ }
         try {
+          const { isLicencePremium } = require('./services/proAccess') as typeof import('./services/proAccess');
           const { LicenseManager } = require('../premium/electron/services/LicenseManager');
-          const lic = LicenseManager.getInstance().getProLicenceForDownload?.();
+          const lic = isLicencePremium() ? LicenseManager.getInstance().getProLicenceForDownload?.() : null;
           if (lic) return { kind: 'pro', key: lic.key, provider: lic.provider };
         } catch { /* open-source build: no premium module */ }
         try {
@@ -8324,7 +8329,9 @@ export class AppState {
     // is false) and the overlay asks once, at the start of this meeting, to
     // share or upgrade. Nothing is uploaded unless the user agrees.
     try {
-      // Not for Auto Answer the trial switched on: after the trial the own-keys card asks instead (autoAnswerOffer.ts).
+      // Switched on only by a trial that is over, with nothing allowing it: back to off, no prompt.
+      this.standDownTrialAutoAnswer('meeting_start');
+      // Not for Auto Answer the trial switched on (the trial still runs): after the trial the own-keys card asks instead.
       if (this._autoAnswerEnabled && !SettingsManager.getInstance().get('autoAnswerOnByTrial') && !this.getAutoAnswerAccess().allowed) {
         setTimeout(() => this._broadcastToAllWindows('auto-answer:access-required', { reason: 'meeting_start' }), 1500);
       }
@@ -11103,6 +11110,7 @@ export class AppState {
         available: this.isAutoAnswerAvailable(),
         autoAnswerEnabled: this.getAutoAnswerEnabled(),
         access: this.getAutoAnswerAccess(),
+        paid: this.paidForAutoAnswer(),
       });
       if (st.moot && pending != null) sm.set('autoAnswerOfferPending', null);
       return st.show;
@@ -11138,11 +11146,11 @@ export class AppState {
   /** A Natively API key the server accepted, still saved: paid for Auto Answer, whatever the plan (Evin 2026-12-13). */
   public rememberAcceptedNativelyKey(key: string): void {
     try {
-      const { keyFingerprint } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
+      const { withAcceptedKey, acceptedFingerprints, keyFingerprint } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
       const sm = SettingsManager.getInstance();
-      const fp = keyFingerprint(key);
-      if (sm.get('autoAnswerAcceptedKeyFingerprint') === fp) return;
-      sm.set('autoAnswerAcceptedKeyFingerprint', fp);
+      const marker = sm.get('autoAnswerAcceptedKeyFingerprint');
+      if (acceptedFingerprints(marker).includes(keyFingerprint(key))) return;
+      sm.set('autoAnswerAcceptedKeyFingerprint', withAcceptedKey(marker, key));
       // A paid user now: the model downloads in the background (Evin 2026-12-13).
       this.scheduleAutoAnswerModelInstall('key_accepted', 5_000);
       // A paid card waiting for this (a key whose first check failed): the launcher looks again.
@@ -11153,9 +11161,10 @@ export class AppState {
   /** The server refused this key (401/403: cancelled, switched off): it no longer counts as paid for Auto Answer. */
   public forgetAcceptedNativelyKey(key: string): void {
     try {
-      const { keyFingerprint } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
+      const { withoutAcceptedKey, acceptedFingerprints, keyFingerprint } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
       const sm = SettingsManager.getInstance();
-      if (sm.get('autoAnswerAcceptedKeyFingerprint') === keyFingerprint(key)) sm.set('autoAnswerAcceptedKeyFingerprint', null);
+      const marker = sm.get('autoAnswerAcceptedKeyFingerprint');
+      if (acceptedFingerprints(marker).includes(keyFingerprint(key))) sm.set('autoAnswerAcceptedKeyFingerprint', withoutAcceptedKey(marker, key));
     } catch { /* settings degraded */ }
   }
 
@@ -11164,7 +11173,37 @@ export class AppState {
       const { acceptedKeyCounts } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
-      return acceptedKeyCounts(SettingsManager.getInstance().get('autoAnswerAcceptedKeyFingerprint'), [cm.getMainNativelyApiKey?.(), cm.getNativelyPackApiKey?.()]);
+      // The key IN USE only (review 2026-12-14): an ended pack held beside it no longer counts.
+      return acceptedKeyCounts(SettingsManager.getInstance().get('autoAnswerAcceptedKeyFingerprint'), cm.getNativelyApiKey?.());
+    } catch { return false; }
+  }
+
+  /** Paid for real (review 2026-12-14): a Pro licence, or the accepted Natively key in use. Not a trial, not sharing. */
+  private paidForAutoAnswer(): boolean {
+    try {
+      const { isLicencePremium } = require('./services/proAccess') as typeof import('./services/proAccess');
+      if (isLicencePremium()) return true;
+    } catch { /* no licence module */ }
+    return this.acceptedNativelyKeyPresent();
+  }
+
+  /** Auto Answer the trial switched on, after the trial, with nothing allowing it: back to off (autoAnswerTrialDefault.ts). */
+  private standDownTrialAutoAnswer(reason: string): boolean {
+    try {
+      // A credential store that exists but could not be read hides the trial and the key: never
+      // switch a paying user's Auto Answer off on that.
+      if (require('./services/CredentialsManager').CredentialsManager.getInstance().wasExistingStoreUnreadable?.() === true) return false;
+      const { trialAutoAnswerStandsDown } = require('./services/autoAnswerTrialDefault') as typeof import('./services/autoAnswerTrialDefault');
+      const { trialTimeIsUp } = require('./services/proAccess') as typeof import('./services/proAccess');
+      const down = trialAutoAnswerStandsDown({
+        enabled: this.getAutoAnswerEnabled(),
+        onByTrial: SettingsManager.getInstance().get('autoAnswerOnByTrial') === true,
+        trialActive: !trialTimeIsUp(),
+        allowed: this.getAutoAnswerAccess().allowed,
+      });
+      if (!down || !this.setAutoAnswerEnabled(false)) return false;
+      console.log(`[AutoAnswer] trial over: Auto Answer the trial switched on is off again (${reason})`);
+      return true;
     } catch { return false; }
   }
 

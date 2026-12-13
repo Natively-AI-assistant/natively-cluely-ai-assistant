@@ -301,3 +301,10 @@ describe('who gets the background download (Evin 2026-12-13, second rule)', () =
         assert.match(main, /if \(cm\.getNativelyApiKey\(\) === TRIAL_SENTINEL_KEY && !trialTimeIsUp\(\)\) \{/);
     });
 });
+
+
+test('the installer sends a key or licence only while it counts as paid, else the install token (review 2026-12-14)', () => {
+    const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+    assert.match(main, /key !== TRIAL_SENTINEL_KEY && this\.acceptedNativelyKeyPresent\(\)\) return \{ kind: 'api_key'/, 'a refused key falls through');
+    assert.match(main, /const lic = isLicencePremium\(\) \? LicenseManager\.getInstance\(\)\.getProLicenceForDownload\?\.\(\) : null;/, 'a lapsed licence falls through');
+});

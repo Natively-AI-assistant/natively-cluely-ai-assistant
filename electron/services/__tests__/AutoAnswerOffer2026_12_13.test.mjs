@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const { offerForEvent, offerState, acceptPlan, keyFingerprint, acceptedKeyCounts } = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/autoAnswerOffer.js')).href);
+const { offerForEvent, offerState, acceptPlan, keyFingerprint, acceptedKeyCounts, acceptedFingerprints, withAcceptedKey, withoutAcceptedKey } = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/autoAnswerOffer.js')).href);
 const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
 const ipc = fs.readFileSync(path.join(root, 'electron/ipcHandlers.ts'), 'utf8');
 
@@ -15,7 +15,7 @@ const PRO = { allowed: true, basis: 'pro', uploads: false };
 const PRO_SHARING = { allowed: true, basis: 'pro', uploads: true };
 const NONE = { allowed: false, basis: 'none', uploads: false };
 const SHARING = { allowed: true, basis: 'sharing', uploads: true };
-const st = (over) => offerState({ pending: null, available: true, autoAnswerEnabled: false, access: NONE, ...over });
+const st = (over) => offerState({ pending: null, available: true, autoAnswerEnabled: false, access: NONE, paid: true, ...over });
 const method = (sig) => { const at = main.indexOf(sig); assert.ok(at > 0, sig); return main.slice(at, main.indexOf('\n  }\n', at)); };
 
 describe('which card', () => {
@@ -37,6 +37,16 @@ describe('which card', () => {
   test('paid: moot once on and sharing; waits while paid access is not confirmed yet', () => {
     assert.deepEqual(st({ pending: 'paid', access: PRO_SHARING, autoAnswerEnabled: true }), { show: null, moot: true });
     assert.deepEqual(st({ pending: 'paid', access: NONE }), { show: null, moot: false }, 'never the sharing card for a buyer');
+  });
+
+  test('paid card only for a paying user: a trial or sharing alone waits (review 2026-12-14)', () => {
+    assert.deepEqual(st({ pending: 'paid', access: PRO, paid: false }), { show: null, moot: false }, 'a key saved offline during a trial: wait for the server');
+    assert.deepEqual(st({ pending: 'paid', access: SHARING, paid: false }), { show: null, moot: false }, 'a cancelled key, then sharing: no paid card');
+    const offer = method('public getAutoAnswerOffer(): import');
+    assert.match(offer, /paid: this\.paidForAutoAnswer\(\),/);
+    const paid = method('private paidForAutoAnswer(): boolean {');
+    assert.match(paid, /if \(isLicencePremium\(\)\) return true;[\s\S]*return this\.acceptedNativelyKeyPresent\(\);/);
+    assert.doesNotMatch(paid, /isProOrTrialActive|Consent/, 'never the trial, never sharing');
   });
 
   test('free: shown until Auto Answer is allowed, then moot', () => {
@@ -89,16 +99,31 @@ describe('consent: only the main button of the card the user saw; paid only with
 });
 
 describe('any accepted Natively API key counts as paid for Auto Answer', () => {
-  test('the fingerprint counts only while that key is still saved', () => {
+  test('counts only for the key IN USE, accepted and not refused since (review 2026-12-14)', () => {
     const fp = keyFingerprint('natively_sk_abc');
     assert.equal(fp.length, 24);
     assert.ok(!fp.includes('abc'));
-    assert.equal(acceptedKeyCounts(fp, ['natively_sk_abc', undefined]), true);
-    assert.equal(acceptedKeyCounts(fp, [undefined, 'natively_sk_abc']), true, 'held as the pack key');
-    assert.equal(acceptedKeyCounts(fp, ['natively_sk_other']), false, 'replaced');
-    assert.equal(acceptedKeyCounts(fp, [undefined, '']), false, 'removed');
-    assert.equal(acceptedKeyCounts(null, ['natively_sk_abc']), false);
-    assert.equal(acceptedKeyCounts('x', ['natively_sk_abc']), false);
+    assert.equal(acceptedKeyCounts(fp, 'natively_sk_abc'), true, 'the old single-string marker still reads');
+    assert.equal(acceptedKeyCounts([fp], 'natively_sk_abc'), true);
+    assert.equal(acceptedKeyCounts([fp], 'natively_sk_other'), false, 'another key in use');
+    assert.equal(acceptedKeyCounts([fp], undefined), false, 'no key');
+    assert.equal(acceptedKeyCounts([fp], ''), false);
+    assert.equal(acceptedKeyCounts(null, 'natively_sk_abc'), false);
+    assert.equal(acceptedKeyCounts(['x'], 'natively_sk_abc'), false);
+    // Pack B in use and accepted, main A accepted earlier; B ends (back to A, which is then refused):
+    let m = withAcceptedKey(null, 'A');
+    m = withAcceptedKey(m, 'B');
+    assert.equal(acceptedKeyCounts(m, 'B'), true);
+    m = withoutAcceptedKey(m, 'A');
+    assert.equal(acceptedKeyCounts(m, 'A'), false, 'A refused: not paid, though ended pack B is still saved as held');
+    assert.deepEqual(acceptedFingerprints(m), [keyFingerprint('B')], 'B kept for when it is in use again');
+    assert.deepEqual(withAcceptedKey(withAcceptedKey(m, 'B'), 'B'), [keyFingerprint('B')], 'no duplicates');
+    let many = null;
+    for (const k of ['k1', 'k2', 'k3', 'k4', 'k5']) many = withAcceptedKey(many, k);
+    assert.equal(many.length, 4);
+    assert.equal(acceptedKeyCounts(many, 'k1'), false, 'oldest dropped');
+    assert.equal(acceptedKeyCounts(many, 'k5'), true);
+    assert.match(method('private acceptedNativelyKeyPresent(): boolean {'), /acceptedKeyCounts\(SettingsManager\.getInstance\(\)\.get\('autoAnswerAcceptedKeyFingerprint'\), cm\.getNativelyApiKey\?\.\(\)\);/);
   });
 
   test('remembered only for a key the server accepted, not the trial sentinel; read by the access check', () => {
@@ -126,7 +151,8 @@ describe('the key check keeps the fingerprint in step with the server', () => {
     assert.equal([...usage.matchAll(/rememberAcceptedNativelyKey/g)].length, 1);
   });
   test('forget clears only the fingerprint of the refused key', () => {
-    assert.match(method('public forgetAcceptedNativelyKey(key: string): void {'), /if \(sm\.get\('autoAnswerAcceptedKeyFingerprint'\) === keyFingerprint\(key\)\) sm\.set\('autoAnswerAcceptedKeyFingerprint', null\);/);
+    assert.match(method('public forgetAcceptedNativelyKey(key: string): void {'), /sm\.set\('autoAnswerAcceptedKeyFingerprint', withoutAcceptedKey\(marker, key\)\);/);
+    assert.match(method('public rememberAcceptedNativelyKey(key: string): void {'), /sm\.set\('autoAnswerAcceptedKeyFingerprint', withAcceptedKey\(marker, key\)\);/);
   });
 });
 
@@ -149,4 +175,11 @@ describe('the card in the renderer: only the main button accepts', () => {
   test('the share box starts ticked (Evin 2026-12-13)', () => {
     assert.match(card, /const \[share, setShare\] = useState\(true\);/);
   });
+});
+
+test('paid card with Auto Answer already on: sharing starts unticked; the button waits for the state (Evin 2026-12-14)', () => {
+  const card = fs.readFileSync(path.join(root, 'premium/src/AutoAnswerOfferCard.tsx'), 'utf8');
+  assert.match(card, /if \(a\?\.enabled\) setShare\(false\);\s*setReady\(true\);/);
+  assert.match(card, /\.catch\(\(\) => \{ if \(live\) \{ setShare\(false\); setReady\(true\); \} \}\);/, 'a failed read never defaults to sharing');
+  assert.match(card, /if \(busy \|\| !ready\) return;/);
 });

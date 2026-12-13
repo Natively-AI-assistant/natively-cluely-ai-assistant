@@ -65,7 +65,8 @@ export interface AppSettings {
     /** The Auto Answer offer card waiting to show (autoAnswerOffer.ts): 'paid' after a key or licence, 'free' after choosing own keys. */
     autoAnswerOfferPending?: 'paid' | 'free' | null;
     /** Fingerprint of the last Natively API key the server accepted: any plan counts as paid for Auto Answer (autoAnswerOffer.ts). */
-    autoAnswerAcceptedKeyFingerprint?: string | null;
+    /** Fingerprints of accepted Natively keys (autoAnswerOffer.ts); a single string before 2026-12-14. */
+    autoAnswerAcceptedKeyFingerprint?: string | string[] | null;
     /** Auto Answer was switched on by the free trial, not by the user (autoAnswerTrialDefault.ts). */
     autoAnswerOnByTrial?: boolean;
     // Agreement to share the transcripts of meetings where Auto Answer runs, for

@@ -21,3 +21,13 @@ export interface TrialDefaultInput {
 export function trialTurnsAutoAnswerOn(input: TrialDefaultInput): boolean {
     return input.available && input.trialActive && input.stored === undefined;
 }
+
+/**
+ * The trial is over (or a later key or licence lapsed) and Auto Answer is still on only because the
+ * trial switched it on, with nothing that allows it now (review 2026-12-14). It goes back to off:
+ * the user never chose it, Settings must not read "on" while nothing answers, and no share-or-upgrade
+ * prompt follows them into every meeting for a switch they never touched. Paid or sharing: stays on.
+ */
+export function trialAutoAnswerStandsDown(s: { enabled: boolean; onByTrial: boolean; trialActive: boolean; allowed: boolean }): boolean {
+    return s.enabled === true && s.onByTrial === true && s.trialActive !== true && s.allowed !== true;
+}
