@@ -80,12 +80,79 @@ export function extractJsonObject(raw: string): unknown | null {
     const first = candidate.indexOf('{');
     const last = candidate.lastIndexOf('}');
     if (first >= 0 && last > first) {
-      try { return JSON.parse(candidate.slice(first, last + 1)); } catch { /* fall through */ }
+      const object = candidate.slice(first, last + 1);
+      try { return JSON.parse(object); } catch { /* fall through */ }
+      // The object is there but its punctuation is off: a model writing a long
+      // reply loses count of its closing brackets, or leaves a comma before one.
+      // Measured 2026-12-13 on the benchmark corpus: 3-7% of extraction replies,
+      // each costing a repair call that writes the whole reply again. Putting the
+      // brackets right changes no value, so it is done here instead. Not for a
+      // reply that goes on after its last "}" (it was cut off mid-item, and what
+      // is missing cannot be put back): that still fails and is repaired or
+      // dropped as before.
+      if (/^[\s\]},]*$/.test(candidate.slice(last + 1))) {
+        try { return JSON.parse(repairJsonStructure(object)); } catch { /* fall through */ }
+      }
     }
     return null;
   }
 }
 
+/**
+ * JSON text with its brackets and commas put right. Strings are not touched.
+ *   - a closer closes back to the nearest bracket of its own kind, closing on
+ *     the way what the model left open ("[1,2}" ends the list, then the object);
+ *   - a closer with no bracket of its kind open is dropped, and so is one that
+ *     would end the whole object while more of it follows (closed early);
+ *   - a key met inside a list ends the list first (the model forgot its "]");
+ *   - a comma before a closer is dropped;
+ *   - one bracket still open at the end is closed (the model stopped a closer
+ *     short); more than one open means the reply was cut off, and it is
+ *     returned as it came.
+ * A reply cut off, or wrong in any other way, still fails to parse and goes to
+ * the repair call as before.
+ */
+export function repairJsonStructure(json: string): string {
+  let out = '';
+  const open: string[] = [];
+  const close = () => { out = out.replace(/,\s*$/, '') + (open.pop() === '{' ? '}' : ']'); };
+  /** The index after the string that starts at `from`, or -1 when it never ends. */
+  const stringEnd = (from: number): number => {
+    for (let j = from + 1; j < json.length; j++) {
+      if (json[j] === '\\') j++;
+      else if (json[j] === '"') return j + 1;
+    }
+    return -1;
+  };
+  for (let i = 0; i < json.length; i++) {
+    const ch = json[i];
+    if (ch === '"') {
+      const end = stringEnd(i);
+      if (end === -1) return json;
+      // "key": inside a list: the list was never closed.
+      if (/^\s*:/.test(json.slice(end, end + 8))) {
+        const hadComma = /,\s*$/.test(out);
+        while (open.length > 1 && open[open.length - 1] === '[') close();
+        if (hadComma && !/[,{]\s*$/.test(out)) out += ',';
+      }
+      out += json.slice(i, end);
+      i = end - 1;
+      continue;
+    }
+    if (ch === '{' || ch === '[') { open.push(ch); out += ch; continue; }
+    if (ch === '}' || ch === ']') {
+      const at = open.lastIndexOf(ch === '}' ? '{' : '[');
+      if (at === -1) continue;
+      if (at === 0 && /[^\s}\]]/.test(json.slice(i + 1))) continue;
+      while (open.length > at) close();
+      continue;
+    }
+    out += ch;
+  }
+  if (open.length > 1) return json;
+  while (open.length > 0) close();
+  return out;
+}
 function buildPrompt(systemPrompt: string, jsonShapeHint: string): string {
   return `${systemPrompt}
 
@@ -112,7 +179,10 @@ export async function generateStructured<T>(opts: GenerateStructuredOptions<T>):
   }
 
   // Attempt 2: one repair retry — show the model its own (bad) output + the errors.
-  if (!opts.disableRepairRetry) {
+  // Not when nothing came back (every provider failed or timed out): the repair
+  // prompt carries neither the transcript nor the notes, so with no output to
+  // correct the model could only return nothing or make something up.
+  if (!opts.disableRepairRetry && raw.trim()) {
     const repairSystem = `You returned JSON that failed validation for "${opts.schemaName}".
 Fix it and return ONLY corrected JSON matching the required shape. No prose, no fences.
 

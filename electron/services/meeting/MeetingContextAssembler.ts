@@ -58,6 +58,17 @@ export interface AssembleSummaryParams {
   vocabulary?: string[];
   /** screenShareNotes.formatSharedScreensBlock: what others shared on screen. */
   sharedScreensBlock?: string;
+  // ── Fewer calls and tokens for the same notes (2026-12-13, discussion #840). ──
+  /** Ask each chunk for the lean reply (ChunkSummaryGenerator.buildChunkPrompt). */
+  leanExtraction?: boolean;
+  /** One call writes the overview, the Summary and the title (SummaryPolisher.finish). */
+  mergedPolish?: boolean;
+  /**
+   * Tokens of transcript per extraction call. Unset: the chunker's standard
+   * 3,000. The caller raises it only when the model that will write the notes
+   * can take a larger chunk (LLMHelper.notesChunkTargetTokens).
+   */
+  chunkTargetTokens?: number;
 }
 
 /** The NotesPromptContext for these params, or null when they carry none. */
@@ -128,7 +139,10 @@ export class MeetingContextAssembler {
       const notesContext = notesContextFromParams(params);
       const noteSections = sectionsWithUserHeadings(params.modeNoteSections || [], notesContext?.userNotes);
 
-      const chunks = this.chunker.chunk(normalized);
+      const chunker = params.chunkTargetTokens && params.chunkTargetTokens > 0
+        ? new TranscriptChunker({ chunkTargetTokens: params.chunkTargetTokens })
+        : this.chunker;
+      const chunks = chunker.chunk(normalized);
       chunkCount = chunks.length;
       strategy = chunks.length > 1 ? 'map_reduce' : 'direct';
 
@@ -141,6 +155,8 @@ export class MeetingContextAssembler {
         modeContextBlock: params.modeContextBlock,
         notesContext,
         meetingTotalChars: normalized.totalChars,
+        lean: params.leanExtraction,
+        chunkTargetTokens: params.chunkTargetTokens,
       }));
       const validAtoms = atoms.filter((atom): atom is ChunkMeetingAtoms => atom !== null);
       const droppedChunks = chunks.length - validAtoms.length;
@@ -193,16 +209,25 @@ export class MeetingContextAssembler {
             sections: summary.sections,
             mode: params.modeTemplateType,
           };
-          // Run the bullet-summary polish and the whole-meeting overview polish in parallel.
           const briefs = validAtoms.map(a => a.brief).filter(Boolean);
           const topics = summary.topics || [];
-          const [polished, polishedOverview] = await Promise.all([
-            summary.tldr.length > 0 ? polisher.polish(baseInputs) : Promise.resolve(null),
-            polisher.polishOverview({ ...baseInputs, briefs, topics, totalTokensEstimate: normalized.totalTokensEstimate, notesContext }),
-          ]);
-          if (polished && polished.length > 0) summary.tldr = polished;
-          if (polishedOverview.overview) summary.overview = polishedOverview.overview;
-          if (polishedOverview.title) proposedTitle = polishedOverview.title;
+          const overviewInputs = { ...baseInputs, briefs, topics, totalTokensEstimate: normalized.totalTokensEstimate, notesContext };
+          if (params.mergedPolish) {
+            // One call for the Summary, the overview and the title.
+            const finished = await polisher.finish(overviewInputs);
+            if (finished.summary) summary.tldr = finished.summary;
+            if (finished.overview) summary.overview = finished.overview;
+            if (finished.title) proposedTitle = finished.title;
+          } else {
+            // Run the bullet-summary polish and the whole-meeting overview polish in parallel.
+            const [polished, polishedOverview] = await Promise.all([
+              summary.tldr.length > 0 ? polisher.polish(baseInputs) : Promise.resolve(null),
+              polisher.polishOverview(overviewInputs),
+            ]);
+            if (polished && polished.length > 0) summary.tldr = polished;
+            if (polishedOverview.overview) summary.overview = polishedOverview.overview;
+            if (polishedOverview.title) proposedTitle = polishedOverview.title;
+          }
         } catch (e) {
           console.warn('[MeetingContextAssembler] summary polish failed (non-fatal):', (e as Error)?.message);
         }

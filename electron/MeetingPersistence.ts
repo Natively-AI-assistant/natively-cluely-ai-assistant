@@ -799,6 +799,21 @@ export class MeetingPersistence {
         }
     }
 
+    /**
+     * How the notes are asked for (2026-12-13, discussion #840): the lean
+     * extraction reply, one finishing call, and a larger chunk when the user's
+     * own capable model will write the notes. Each has an env kill-switch
+     * (intelligenceFlags.ts).
+     */
+    protected notesEfficiencyParams(): Pick<import('./services/meeting/MeetingContextAssembler').AssembleSummaryParams, 'leanExtraction' | 'mergedPolish' | 'chunkTargetTokens'> {
+        const chunkTargetTokens = isIntelligenceFlagEnabled('meetingNotesLargeChunks') ? this.llmHelper.notesChunkTargetTokens() : undefined;
+        return {
+            leanExtraction: isIntelligenceFlagEnabled('meetingNotesLeanExtraction'),
+            mergedPolish: isIntelligenceFlagEnabled('meetingNotesMergedPolish'),
+            ...(chunkTargetTokens ? { chunkTargetTokens } : {}),
+        };
+    }
+
     /** `afterOrganised` runs once the folder rules have placed the meeting, whether or not they did anything. */
     protected organiseAfterSave(input: Omit<import('./services/organise/organiseService').AfterSaveInput, 'call'>, afterOrganised?: () => void): void {
         try {
@@ -1673,6 +1688,7 @@ export class MeetingPersistence {
                     // clicks Generate on the notes (regenerateFollowUpDraft below).
                     // #1 — constrained LLM Summary polish (note-content-only, gated, safe fallback).
                     polishSummary: isIntelligenceFlagEnabled('meetingSummaryLlmPolish'),
+                    ...this.notesEfficiencyParams(),
                     onStatusUpdate: status => { if (!superseded()) db.updateSummaryStatus(meetingId, status); },
                     ...notesContextParams,
                 });
@@ -2569,6 +2585,7 @@ export class MeetingPersistence {
                 startedAtMs: startedMs,
                 startedAtIso: new Date(startedMs).toISOString(),
                 polishSummary: isIntelligenceFlagEnabled('meetingSummaryLlmPolish'),
+                ...this.notesEfficiencyParams(),
                 onStatusUpdate: status => { if (!resumedSince()) db.updateSummaryStatus(meetingId, status); },
                 meetingContextBlock: regenInputs?.meetingContextBlock,
                 lastTimeBlock: regenInputs?.lastTimeBlock,

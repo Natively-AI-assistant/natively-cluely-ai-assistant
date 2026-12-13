@@ -56,7 +56,7 @@ const ALL_FLAG_KEYS = [
   'trace', 'durableMemoryWindow', 'profileTreeV2', 'contextRouterV2',
   'liveTranscriptBrain', 'promptAssemblerV2', 'answerDiversityGuard', 'meetingMemoryV2',
   'meetingSummaryV3', 'meetingModeAutoDetect', 'followUpDraftV2', 'speakerLabelsV1',
-  'meetingSummaryLlmPolish', 'speakerDiarizationV1',
+  'meetingSummaryLlmPolish', 'meetingNotesLeanExtraction', 'meetingNotesMergedPolish', 'meetingNotesLargeChunks', 'speakerDiarizationV1',
   'globalSearchV2', 'inMeetingSearchV2', 'conversationMemoryV2',
   'chatHistoryMultiTurn', 'lectureIntelligenceV2', 'diagramIntelligence', 'systemDesignDiagrams',
   'hindsightMemory', 'hindsightLiveRecall', 'hindsightPostMeetingRetain',
@@ -138,6 +138,8 @@ const DEFAULT_ON_KEYS = new Set([
   'followUpDraftV2',
   'speakerLabelsV1',
   'meetingSummaryLlmPolish',
+  'meetingNotesLeanExtraction',
+  'meetingNotesMergedPolish',
   // Safety isolation gates default ON. okf*/okfProfile* dev/test-default flags
   // resolve to isInternalDevTestContext() = FALSE under this bare node harness.
   'docGroundedStrictIsolation',

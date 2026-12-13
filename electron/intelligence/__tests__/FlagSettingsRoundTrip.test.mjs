@@ -65,6 +65,9 @@ const EXPECTED_KEYS = [
   'followUpDraftV2',
   'speakerLabelsV1',
   'meetingSummaryLlmPolish',
+  'meetingNotesLeanExtraction',
+  'meetingNotesMergedPolish',
+  'meetingNotesLargeChunks',
   'speakerDiarizationV1',
   'globalSearchV2',
   'inMeetingSearchV2',
@@ -181,6 +184,9 @@ const DEFAULT_ON_KEYS = new Set([
   'followUpDraftV2',
   'speakerLabelsV1',
   'meetingSummaryLlmPolish',
+  // Fewer calls for the same notes (2026-12-13): on by default, env kill-switch only.
+  'meetingNotesLeanExtraction',
+  'meetingNotesMergedPolish',
   // Safety isolation gates — ON everywhere by default. (The okf*/okfProfile* dev/
   // test-default flags resolve to isInternalDevTestContext(), which is FALSE when
   // NODE_ENV is unset as it is under this bare `node --test` harness, so they are

@@ -60,6 +60,9 @@ export type IntelligenceFlagKey =
   | 'followUpDraftV2'              // Meeting Notes V3 — LLM-based follow-up draft generator
   | 'speakerLabelsV1'             // Meeting Notes V3 — editable speaker labels
   | 'meetingSummaryLlmPolish'      // Meeting Notes V3 — constrained LLM polish of the Summary
+  | 'meetingNotesLeanExtraction'   // Meeting Notes V3 — lean extraction reply (fewer output tokens)
+  | 'meetingNotesMergedPolish'     // Meeting Notes V3 — overview + Summary + title in one call
+  | 'meetingNotesLargeChunks'      // Meeting Notes V3 — larger chunks when the user's own capable model writes the notes
   | 'speakerDiarizationV1'         // Meeting Notes V3 — provider (Deepgram) diarization, opt-in
   | 'globalSearchV2'               // Phase 11
   | 'inMeetingSearchV2'            // Phase 12
@@ -550,6 +553,26 @@ const FLAGS: Record<IntelligenceFlagKey, FlagSpec> = {
   // default — it can only improve readability and always falls back to the deterministic
   // summary, so it never hallucinates or blocks.
   meetingSummaryLlmPolish: { env: 'NATIVELY_MEETING_SUMMARY_LLM_POLISH', setting: 'meetingSummaryLlmPolishEnabled', default: true },
+  // Fewer calls and tokens for the same notes (2026-12-13, GitHub discussion #840). Each
+  // is an env kill-switch only (no settings toggle), so one can be turned off without a
+  // release if a provider's model handles it badly. Off, the prompt and the calls of that
+  // part are what they were. Not behind a flag, because they change no prompt: no repair
+  // call for an empty reply, and a reply whose brackets or commas are off is put right in
+  // code (generateStructured.repairJsonStructure) instead of going to a repair call.
+  //   Lean extraction: the chunk reply cites evidence as {"t","q"} with the speaker read
+  //     from the transcript line, leaves out fields nothing reads or the code fills in,
+  //     and is minified. About a quarter fewer output tokens for the same findings.
+  //   Merged polish: one call writes the overview, the Summary and the title, where two
+  //     calls each sent the notes. Same checks on each part.
+  //   Large chunks (OFF): when the user's own capable model will write the notes, a chunk
+  //     is LLMHelper.notesChunkTargetTokens() instead of 3,000 tokens: about half the
+  //     calls on a long meeting, and a correction made later in the meeting is more often
+  //     in the same chunk as what it corrects. Off because the notes come out shorter
+  //     (fewer minor details kept, measured 2026-12-13). Natively-led notes always keep
+  //     the standard chunk.
+  meetingNotesLeanExtraction: { env: 'NATIVELY_NOTES_LEAN_EXTRACTION', setting: 'meetingNotesLeanExtractionEnabled', settingIgnored: true, default: true },
+  meetingNotesMergedPolish: { env: 'NATIVELY_NOTES_MERGED_POLISH', setting: 'meetingNotesMergedPolishEnabled', settingIgnored: true, default: true },
+  meetingNotesLargeChunks: { env: 'NATIVELY_NOTES_LARGE_CHUNKS', setting: 'meetingNotesLargeChunksEnabled', settingIgnored: true, default: false },
   // Provider diarization (Deepgram) — opt-in; touches the realtime STT path so default OFF.
   speakerDiarizationV1: { env: 'NATIVELY_SPEAKER_DIARIZATION_V1', setting: 'speakerDiarizationV1Enabled', default: false },
   globalSearchV2: { env: 'NATIVELY_GLOBAL_SEARCH_V2', setting: 'globalSearchV2Enabled', default: false },

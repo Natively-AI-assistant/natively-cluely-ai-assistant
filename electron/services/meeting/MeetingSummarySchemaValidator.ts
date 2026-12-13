@@ -36,9 +36,12 @@ export class MeetingSummarySchemaValidator {
     }
   }
 
-  validateAndRepairAtoms(value: unknown, fallbackChunkIndex: number, opts?: { allowedSectionTitles?: string[]; chunkText?: string }): ChunkMeetingAtoms | null {
+  validateAndRepairAtoms(value: unknown, fallbackChunkIndex: number, opts?: { allowedSectionTitles?: string[]; chunkText?: string; maxPerList?: number }): ChunkMeetingAtoms | null {
     if (!value || typeof value !== 'object') return null;
     const raw = value as any;
+    // Per-chunk caps were sized for a standard chunk; a larger chunk is asked for,
+    // and may keep, proportionally more (ChunkSummaryGenerator passes the scaled cap).
+    const cap = Math.max(20, Math.floor(opts?.maxPerList ?? 20));
     // Accept both new (timeRange.startMs/endMs) and legacy (start/end) keys.
     const startMs = num(raw.timeRange?.startMs) ?? num(raw.timeRange?.start);
     const endMs = num(raw.timeRange?.endMs) ?? num(raw.timeRange?.end);
@@ -50,11 +53,11 @@ export class MeetingSummarySchemaValidator {
       },
       brief: cleanNoteText(raw.brief, 500),
       topics: sanitizeStringArray(raw.topics, 20),
-      decisions: sanitizeDecisions(raw.decisions, 20),
-      actionItems: sanitizeActions(raw.actionItems, 20),
-      openQuestions: sanitizeQuestions(raw.openQuestions, 20),
-      risks: sanitizeRisks(raw.risks, 20),
-      deadlines: sanitizeActions(raw.deadlines, 20),
+      decisions: sanitizeDecisions(raw.decisions, cap),
+      actionItems: sanitizeActions(raw.actionItems, cap),
+      openQuestions: sanitizeQuestions(raw.openQuestions, cap),
+      risks: sanitizeRisks(raw.risks, cap),
+      deadlines: sanitizeActions(raw.deadlines, cap),
       people: Array.isArray(raw.people)
         ? raw.people.map((p: any) => ({
             name: cleanString(p?.name),
@@ -64,7 +67,7 @@ export class MeetingSummarySchemaValidator {
           })).filter((p: any) => p.name).slice(0, 20)
         : [],
       importantQuotes: sanitizeEvidenceArray(raw.importantQuotes, 12),
-      modeSpecificFindings: sanitizeFindings(raw.modeSpecificFindings, opts?.allowedSectionTitles),
+      modeSpecificFindings: sanitizeFindings(raw.modeSpecificFindings, opts?.allowedSectionTitles, cap),
       sourceQualityWarnings: sanitizeStringArray(raw.sourceQualityWarnings, 12),
     };
     return atoms;
@@ -132,7 +135,7 @@ function num(value: unknown): number | undefined {
 // object-finding shape AND a bare string (legacy/loose) coerced to { text }. When an
 // allowed-title set is provided, keys not matching a real mode section are DROPPED — the
 // model cannot invent new sections (matched case/space-insensitively to the canonical title).
-function sanitizeFindings(value: unknown, allowedTitles?: string[]): Record<string, import('./types').ModeSectionFinding[]> {
+function sanitizeFindings(value: unknown, allowedTitles?: string[], maxPerSection: number = 20): Record<string, import('./types').ModeSectionFinding[]> {
   if (!value || typeof value !== 'object') return {};
   const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
   const allowed = allowedTitles && allowedTitles.length
@@ -168,7 +171,7 @@ function sanitizeFindings(value: unknown, allowedTitles?: string[]): Record<stri
         if ((item as any).fromUserNotes === true) finding.fromUserNotes = true;
       }
       findings.push(finding);
-      if (findings.length >= 20) break;
+      if (findings.length >= maxPerSection) break;
     }
     if (findings.length) out[title] = findings;
   }

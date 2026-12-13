@@ -22,6 +22,8 @@ const DEFAULT_ON_KEYS = new Set([
   'followUpDraftV2',
   'speakerLabelsV1',
   'meetingSummaryLlmPolish',
+  'meetingNotesLeanExtraction',
+  'meetingNotesMergedPolish',
   // Safety isolation gates default ON. okf*/okfProfile* dev/test-default flags
   // resolve to isInternalDevTestContext() = FALSE under this bare node harness.
   'docGroundedStrictIsolation',

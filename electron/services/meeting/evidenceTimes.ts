@@ -55,6 +55,14 @@ function readChunkClock(chunk: TranscriptChunk): ChunkClock | null {
   return { lines, meetingStartMs: lines[0].segment.timestamp - lines[0].elapsedMs, firstElapsedMs, lastElapsedMs };
 }
 
+/**
+ * True when the chunk has lines stamped with a time. Only then can a citation
+ * be tied to a line, and with it the speaker the lean reply leaves out.
+ */
+export function chunkHasStampedLines(chunk: TranscriptChunk): boolean {
+  return readChunkClock(chunk) !== null;
+}
+
 /** A model-cited time as elapsed milliseconds, or undefined when it fits no reading. */
 function citedElapsedMs(value: unknown, clock: ChunkClock): number | undefined {
   // 0 is the placeholder in the JSON shape the model is shown, and models copy
@@ -98,13 +106,29 @@ function lineForQuote(evidence: EvidenceRef, cited: number | undefined, clock: C
   return matches[0];
 }
 
+/**
+ * The line printed with this time label, when the label names one speaker.
+ * Two people can speak inside the same second; then the time alone does not
+ * say who, and no speaker is given.
+ */
+function lineAtLabel(cited: number, clock: ChunkClock): StampedLine | undefined {
+  const matches = clock.lines.filter(line => Math.floor(line.elapsedMs / 1000) * 1000 === cited);
+  if (matches.length === 0) return undefined;
+  return matches.every(line => line.speaker === matches[0].speaker) ? matches[0] : undefined;
+}
+
 function anchorEvidence(evidence: EvidenceRef, clock: ChunkClock): EvidenceRef {
   const cited = citedElapsedMs(evidence.timestampMs, clock);
   const line = lineForQuote(evidence, cited, clock);
   const { timestampMs: _cited, ...rest } = evidence;
-  if (line) return { ...rest, timestampMs: line.segment.timestamp };
-  if (cited !== undefined) return { ...rest, timestampMs: clock.meetingStartMs + cited };
-  return rest;
+  // The lean extraction reply cites a line by its time and quote and leaves the
+  // speaker out: it is the speaker of that line, read here instead of written
+  // by the model. A speaker the model did write is kept as it is.
+  const spokenBy = rest.speakerName ? undefined : (line ?? (cited !== undefined ? lineAtLabel(cited, clock) : undefined))?.segment.speaker;
+  const withSpeaker = spokenBy ? { ...rest, speakerName: spokenBy } : rest;
+  if (line) return { ...withSpeaker, timestampMs: line.segment.timestamp };
+  if (cited !== undefined) return { ...withSpeaker, timestampMs: clock.meetingStartMs + cited };
+  return withSpeaker;
 }
 
 function anchorEvidenceList(list: EvidenceRef[] | undefined, clock: ChunkClock): EvidenceRef[] | undefined {

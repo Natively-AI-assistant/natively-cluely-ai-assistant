@@ -490,16 +490,37 @@ export const SHORT_MEETING_CHARS = 3500;
  * call cannot honestly support 5-12 findings per section, and asking for them
  * is how short meetings came back padded.
  */
-export function chunkDensityTarget(totalChars: number | undefined): { range: string; short: boolean } {
-  if (totalChars === undefined || !Number.isFinite(totalChars)) return { range: '5-12', short: false };
+export function chunkDensityTarget(totalChars: number | undefined, chunkTokens?: number): { range: string; short: boolean } {
+  const scale = densityScaleForChunk(chunkTokens);
+  if (totalChars === undefined || !Number.isFinite(totalChars)) return { range: scaledRange(5, 12, scale), short: false };
   // Only a call too short to have much in it is "short" (2026-10-31): a six-minute meeting
   // (~5,500 characters) was, and got one bullet per heading where Granola's notes of the
   // same meeting had five to nine (the 21-meeting benchmark).
   if (totalChars < SHORT_MEETING_CHARS) return { range: '1-4', short: true };
   const budget = headingBudgetForTranscript(totalChars);
-  if (budget <= 4) return { range: '3-8', short: false };
-  if (budget === 5) return { range: '3-8', short: false };
-  return { range: '5-12', short: false };
+  if (budget <= 4) return { range: scaledRange(3, 8, scale), short: false };
+  if (budget === 5) return { range: scaledRange(3, 8, scale), short: false };
+  return { range: scaledRange(5, 12, scale), short: false };
+}
+
+/** The chunk size the per-chunk targets and caps were written for (TranscriptChunker's default). */
+export const STANDARD_CHUNK_TOKENS = 3000;
+
+/**
+ * How much more one chunk should yield than a standard one. The targets
+ * ("5-12 findings per section per chunk") and the validator's per-chunk caps
+ * assume a chunk of about STANDARD_CHUNK_TOKENS; a chunk that covers twice the
+ * conversation has to be asked for, and allowed, twice the findings, or fewer
+ * larger chunks would mean thinner notes. 1 for a standard chunk or smaller.
+ */
+export function densityScaleForChunk(chunkTokens: number | undefined): number {
+  if (chunkTokens === undefined || !Number.isFinite(chunkTokens)) return 1;
+  const scale = chunkTokens / STANDARD_CHUNK_TOKENS;
+  return scale > 1.2 ? Math.min(scale, 6) : 1;
+}
+
+function scaledRange(low: number, high: number, scale: number): string {
+  return scale === 1 ? `${low}-${high}` : `${Math.round(low * scale)}-${Math.round(high * scale)}`;
 }
 
 /** Everything the notes prompts can carry besides the transcript. All optional. */

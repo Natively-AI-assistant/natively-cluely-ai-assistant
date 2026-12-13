@@ -852,13 +852,18 @@ export function sanitizeEvidenceArray(value: unknown, max: number): EvidenceRef[
   return arr(value)
     .map((item: any) => {
       // Accept both new (timestampMs, speakerId/speakerName) and legacy (timestamp, speaker).
-      const ts = num(item?.timestampMs) ?? num(item?.timestamp);
-      const speakerName = item?.speakerName ?? item?.speaker;
+      // Also the lean extraction reply's short keys (ChunkSummaryGenerator): "t" is
+      // the line's [125s] label in seconds, "q" the quote. The speaker is not
+      // written there; evidenceTimes reads it from the transcript line.
+      const leanSeconds = num(item?.t);
+      const ts = num(item?.timestampMs) ?? num(item?.timestamp) ?? (leanSeconds !== undefined && leanSeconds >= 0 ? leanSeconds * 1000 : undefined);
+      const speakerName = item?.speakerName ?? item?.speaker ?? item?.s;
+      const quote = item?.quote ?? item?.q;
       const ref: EvidenceRef = {
         ...(item?.speakerId ? { speakerId: cleanString(item.speakerId).slice(0, 80) } : {}),
         ...(speakerName ? { speakerName: cleanString(speakerName).slice(0, 80) } : {}),
         ...(ts !== undefined ? { timestampMs: ts } : {}),
-        ...(item?.quote ? { quote: cleanString(item.quote).slice(0, 220) } : {}),
+        ...(quote ? { quote: cleanString(quote).slice(0, 220) } : {}),
         ...(item?.segmentId ? { segmentId: cleanString(item.segmentId).slice(0, 80) } : {}),
       };
       return ref;

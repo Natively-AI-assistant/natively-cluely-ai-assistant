@@ -482,6 +482,12 @@ type ReasoningEffortValue = NonNullable<OpenAI.ChatCompletionCreateParams['reaso
 const MAX_OUTPUT_TOKENS = 65536
 /** How long a failed notes rung waits behind Natively (generateMeetingSummary). */
 const NOTES_RUNG_FAILURE_MEMORY_MS = 10 * 60_000
+/**
+ * Transcript tokens per extraction call when the user's own capable model
+ * writes the notes (notesChunkTargetTokens), behind the meetingNotesLargeChunks
+ * flag. Twice the standard chunk: half the extraction calls on a long meeting.
+ */
+export const NOTES_OWN_MODEL_CHUNK_TOKENS = 6000
 /** How long an answer spare that failed waits behind the healthy ones. */
 const SPARE_FAILURE_DEMOTE_MS = 5 * 60_000
 /**
@@ -17712,6 +17718,42 @@ let isMultimodal = !!(imagePaths?.length);
     if (this.openaiClient) calls.push({ name: 'OpenAI', run: (u, sys) => this.generateWithOpenai(u, sys) });
     if (this.claudeClient) calls.push({ name: 'Claude', run: (u, sys) => this.generateWithClaude(u, sys) });
     return calls;
+  }
+
+  /**
+   * Tokens of transcript one notes extraction call should carry, or undefined
+   * for the chunker's standard size (2026-12-13, discussion #840).
+   *
+   * A larger chunk only when one of the user's own models that can take a long
+   * meeting will run ahead of Natively (the first group orderNotesRungs makes):
+   * then a typical meeting is two extraction calls instead of three. Natively-led
+   * notes keep the standard chunk, because the Natively API routes an extraction
+   * request by its size and its routing was measured at that size; so do the
+   * small and unknown models (Ollama, a custom endpoint, Groq).
+   *
+   * The rungs listed here are the ones generateMeetingSummary gives limits to;
+   * a new qualifying rung there needs a line here (pinned by
+   * NotesFewerCalls2026_12_13.test.mjs).
+   */
+  public notesChunkTargetTokens(): number | undefined {
+    if (this.hasNatively() && this.nativelyIsActiveModel()) return undefined;
+    const now = Date.now();
+    const selected = this.selectedModelTextCall();
+    const ownCapable: Array<{ name: string; limits: ModelLimits | null }> = [];
+    if (this.isCodexAvailable()) ownCapable.push({ name: 'Codex CLI', limits: resolveModelLimits(this.getSelectedCodexCliModel()) });
+    const antigravityModel = this.antigravityFallbackModel();
+    if (antigravityModel) ownCapable.push({ name: `Antigravity (${antigravityModel})`, limits: resolveModelLimits(antigravityModel) });
+    if (selected) ownCapable.push({ name: selected.name, limits: this.notesModelLimitsFor(this.currentModelId) });
+    else if (this.isOpencodeModel(this.currentModelId) && this.hasOpencodeCredential()) ownCapable.push({ name: 'OpenCode', limits: this.notesModelLimitsFor(this.currentModelId) });
+    if (this.client) ownCapable.push({ name: 'Gemini', limits: resolveModelLimits(GEMINI_FLASH_LITE_MODEL) });
+    for (const call of this.keyTextCalls()) {
+      if (call.name !== selected?.name) ownCapable.push({ name: call.name, limits: this.notesModelLimitsFor(this.keyTextCallModel(call.name)) });
+    }
+    const leads = ownCapable.some((rung) => {
+      const failedAt = this.notesFailures().get(rung.name);
+      return qualifiesForNotes(rung.limits) && !(failedAt !== undefined && now - failedAt < NOTES_RUNG_FAILURE_MEMORY_MS);
+    });
+    return leads ? NOTES_OWN_MODEL_CHUNK_TOKENS : undefined;
   }
 
   public async generateMeetingSummary(systemPrompt: string, context: string, groqSystemPrompt?: string, opts?: MeetingSummaryCallOpts): Promise<string> {

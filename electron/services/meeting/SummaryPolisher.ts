@@ -98,17 +98,9 @@ NOTES: the context that follows.`;
       // polish (a writing task), not the benchmarked structured-extraction route.
       callOpts: { timeoutMs: NOTE_CALL_TIMEOUT_MS },
       validate: (raw) => {
-        const arr = (raw && typeof raw === 'object' && Array.isArray((raw as any).summary)) ? (raw as any).summary : null;
-        if (!arr) return { ok: false, errors: ['missing summary array'], repaired: false };
-        const lines = arr.map((s: any) => String(s || '').replace(/\s+/g, ' ').trim()).filter((s: string) => !isEmptyListPlaceholder(s)).slice(0, 5);
-        // Nothing to say is the answer the prompt asks for, not a failure: a repair
-        // retry (which sees neither the notes nor that rule) would push the model to
-        // write filler. "empty summary array." counts as nothing (GitHub #662).
-        if (lines.length === 0) return { ok: true, data: { summary: [] }, errors: [], repaired: false };
-        // HARD GATE: no new significant tokens vs the grounded input.
-        const offending = newSignificantTokens(lines.join(' '), grounded);
-        if (offending.length > 0) return { ok: false, errors: [`introduced new tokens: ${offending.slice(0, 5).join(', ')}`], repaired: false };
-        return { ok: true, data: { summary: lines }, errors: [], repaired: false };
+        const checked = checkSummaryReply(raw, grounded);
+        if (!checked.ok) return { ok: false, errors: [checked.error], repaired: false };
+        return { ok: true, data: { summary: checked.lines }, errors: [], repaired: false };
       },
     });
 
@@ -200,41 +192,12 @@ NOTES: the context that follows.`;
       // polish (a writing task), not the benchmarked structured-extraction route.
       callOpts: { timeoutMs: NOTE_CALL_TIMEOUT_MS },
       validate: (raw) => {
-        const reply = raw && typeof raw === 'object' ? raw as { title?: unknown; overview?: unknown } : null;
-        const proposed = typeof reply?.title === 'string' ? reply.title.replace(/\s+/g, ' ').trim() : '';
-        const hasTitle = proposed !== '' && !isEmptySessionTitle(proposed);
-        // Collapse only HORIZONTAL whitespace and normalize runs of blank lines to a single
-        // paragraph break (\n\n) — a plain `\s+ -> ' '` collapse (used elsewhere in this file
-        // for single-line fields) would flatten every paragraph break the medium/long bands
-        // just asked the model for, making that instruction a no-op.
-        const text = reply
-          ? String(reply.overview || '').replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
-          : '';
-        const keepTitle = (inventions: string[]) => {
-          const clean = hasTitle && inventedTitleFacts(proposed, reference, inventions).length === 0 ? proposed : null;
-          if (title === null) title = clean;
-          return clean;
-        };
-        // An empty overview is the answer the prompt asks for when there is nothing
-        // to say; accepted as is, so no repair retry pushes the model into filler.
-        if (typeof reply?.overview === 'string' && isEmptyPlaceholder(text)) {
-          acceptedTitle = keepTitle([]);
-          return { ok: true, data: { overview: '' }, errors: [], repaired: false };
-        }
-        if (!text || text.length < 20) {
-          keepTitle([]);
-          return { ok: false, errors: ['missing/short overview'], repaired: false };
-        }
-        const words = text.split(/\s+/);
-        // Over the band: end on the last whole sentence (2026-10-31), not mid-clause.
-        const clipped = words.length > band.maxWords ? capAtSentence(words.slice(0, band.maxWords).join(' ')) : text;
-        const offending = newSignificantTokens(clipped, reference);
-        if (offending.length > 0) {
-          keepTitle(offending);
-          return { ok: false, errors: [`introduced new tokens: ${offending.slice(0, 5).join(', ')}`], repaired: false };
-        }
-        acceptedTitle = keepTitle([]);
-        return { ok: true, data: { overview: clipped }, errors: [], repaired: false };
+        const checked = checkOverviewReply(raw, reference, band);
+        // The first clean title is kept whatever the overview's verdict.
+        if (title === null) title = checked.title;
+        if (checked.status === 'rejected') return { ok: false, errors: [checked.error], repaired: false };
+        acceptedTitle = checked.title;
+        return { ok: true, data: { overview: checked.status === 'accepted' ? checked.overview : '' }, errors: [], repaired: false };
       },
     });
 
@@ -247,6 +210,120 @@ NOTES: the context that follows.`;
     // overview. That failure was invisible for the entire life of this feature — log it.
     console.warn(`[SummaryPolisher] Overview polish rejected, keeping deterministic version: ${result.errors.join('; ') || 'unknown'}`);
     return { overview: null, title };
+  }
+
+  // The overview, the Summary and the title in ONE call (2026-12-13, discussion #840).
+  // polish() and polishOverview() each sent the notes and ran side by side; this
+  // sends them once and asks for all three. Each part passes its own call's
+  // check (checkSummaryReply, checkOverviewReply), and a part that passed is
+  // kept when the other is rejected and the reply is repaired. A part that
+  // never passes keeps its deterministic version, as before.
+  //
+  // The Summary's check reads the notes WITHOUT the Action items block while
+  // INCLUDE_NEXT_STEPS is false, as polish() does: here the model can see the
+  // action items (the overview needs them), so the prompt says to leave them
+  // out of the Summary and the check rejects one that leans on them. One
+  // difference from polish(): the model also sees the chronological highlights
+  // and topics here, so the Summary may use their words too. They are the
+  // extraction's own grounded lines, the same ones the overview is held to.
+  // Measured on the benchmark corpus (2026-12-13): the Summary lines are no
+  // more forward-looking than the separate call's (15% of lines against 24%).
+  async finish(p: PolishSummaryParams & { briefs?: string[]; topics?: string[]; totalTokensEstimate?: number; notesContext?: NotesPromptContext | null }): Promise<{ summary: string[] | null; overview: string | null; title: string | null }> {
+    // No deterministic Summary to rewrite: only the overview and title are asked for.
+    if (p.deterministicSummary.length === 0) {
+      const only = await this.polishOverview(p);
+      return { summary: null, overview: only.overview, title: only.title };
+    }
+    const timeline = (p.briefs || []).filter(Boolean);
+    const topics = (p.topics || []).filter(Boolean);
+    const lead: string[] = [];
+    if (timeline.length) lead.push(`Chronological highlights:\n${timeline.map(b => `- ${b}`).join('\n')}`);
+    if (topics.length) lead.push(`Topics:\n${topics.map(t => `- ${t}`).join('\n')}`);
+    const grounded = [...lead, this.buildGroundedNotes(p)].filter(Boolean).join('\n\n');
+    if (!grounded.trim()) return { summary: null, overview: null, title: null };
+    const summaryReference = [...lead, this.buildGroundedNotes(p, INCLUDE_NEXT_STEPS)].filter(Boolean).join('\n\n');
+    const contextText = renderNotesPromptContext(p.notesContext, { includeLastTime: false });
+    const reference = contextText ? `${grounded}\n\n${contextText}` : grounded;
+
+    const band = getOverviewBand(p.totalTokensEstimate ?? 0);
+    const paragraphInstruction = band.paragraphs === 'one paragraph'
+      ? 'Flowing prose, ONE paragraph (no headings, no bullets).'
+      : `Flowing prose in ${band.paragraphs}, with a genuine paragraph break (a blank line) between each paragraph — no headings, no bullets, no bullet markup inside paragraphs.`;
+    const summaryTask = INCLUDE_NEXT_STEPS
+      ? `Rewrite the "Summary points" of the NOTES into 3-5 short, clear sentences. Lead with the outcome, not chronology: sentence 1 = the meeting's purpose/topic, then the key decisions or conclusions, then the single most important next step.`
+      : `Rewrite the "Summary points" of the NOTES into 3-5 short, clear sentences. Lead with the outcome, not chronology: sentence 1 = the meeting's purpose/topic, then the key decisions or conclusions.`;
+    const nextStepsRule = INCLUDE_NEXT_STEPS
+      ? ''
+      : '\n- The "summary" must NOT contain a next-steps / action-item sentence and must NOT mention what happens next: that is deliberately omitted, the reader tracks it elsewhere. Write the "summary" from everything in the NOTES except the "Action items" block.';
+
+    const systemPrompt = `Finish these meeting notes. Write three things, all from the grounded NOTES below:
+
+1. "overview": an overview of the ENTIRE meeting — a quick read that tells someone who missed it what happened, compressed without losing anything important. Target for THIS meeting: about ${band.targetWords} words (roughly ${band.minWords}-${band.maxWords} words). ${paragraphInstruction} Cover the meeting's purpose, the arc of what was discussed, the key decisions/outcomes, and where things landed.
+2. "summary": ${summaryTask} Plain, professional prose, one sentence per array entry. No headings, no bullet markup inside sentences.
+3. "title": the meeting's name.
+
+STRICT RULES:
+- Use ONLY the facts in the NOTES below. Introduce NO new information, name, number, date, company, or owner that is not already present in the notes.
+- No filler ("productive discussion", "the team aligned", "great meeting"), and do not restate an agenda. Every sentence must carry a real fact — writing more paragraphs is not licence to pad; only expand if the notes actually contain that much grounded content.${nextStepsRule}
+- ${MEETING_TITLE_RULE}. Only what the notes say, like the overview.
+- If the notes contain no concrete outcome, return an empty "summary" array. If they contain no substance, return an empty "overview" string and an empty "title".${contextText ? `
+- The context below is background for naming people, organisations and the meeting correctly. Name someone only where the NOTES tie them to what happened; never say who attended from the invite. When the user's own notes are present, lead with what they marked as important.
+
+${contextText}` : ''}
+
+NOTES: the context that follows.`;
+
+    const jsonShapeHint = `{ "title": "the meeting's name", "overview": "one flowing paragraph summarizing the whole meeting", "summary": ["sentence 1", "sentence 2", "sentence 3"] }`;
+
+    // Each part's verdict is kept across the first reply and the repair: a part
+    // that passed once is not asked to pass again.
+    let summary: string[] | undefined;
+    let overview: string | undefined;
+    let title: string | null = null;
+    let acceptedTitle: string | null = null;
+    let summaryError = '';
+    let overviewError = '';
+    await generateStructured<{ done: true }>({
+      schemaName: 'MeetingNotesFinish',
+      systemPrompt,
+      jsonShapeHint,
+      userContent: grounded,
+      llmHelper: this.llmHelper,
+      // Timeout only — deliberately NOT routed to purpose:'extraction'. This is a
+      // writing task, not the benchmarked structured-extraction route.
+      callOpts: { timeoutMs: NOTE_CALL_TIMEOUT_MS },
+      validate: (raw) => {
+        if (summary === undefined) {
+          const checked = checkSummaryReply(raw, summaryReference);
+          if (checked.ok) summary = checked.lines;
+          else summaryError = checked.error;
+        }
+        if (overview === undefined) {
+          const checked = checkOverviewReply(raw, reference, band);
+          if (title === null) title = checked.title;
+          if (checked.status === 'rejected') overviewError = checked.error;
+          else {
+            acceptedTitle = checked.title;
+            overview = checked.status === 'accepted' ? checked.overview : '';
+          }
+        }
+        const errors = [
+          ...(summary === undefined ? [`"summary": ${summaryError}`] : []),
+          ...(overview === undefined ? [`"overview": ${overviewError}`] : []),
+        ];
+        return errors.length === 0 ? { ok: true, data: { done: true }, errors: [], repaired: false } : { ok: false, errors, repaired: false };
+      },
+    });
+
+    if (summary === undefined) console.warn(`[SummaryPolisher] Summary polish rejected, keeping deterministic version: ${summaryError || 'unknown'}`);
+    else if (summary.length === 0) console.log('[SummaryPolisher] Summary polish found nothing to say; keeping deterministic version');
+    if (overview === undefined) console.warn(`[SummaryPolisher] Overview polish rejected, keeping deterministic version: ${overviewError || 'unknown'}`);
+    else if (!overview) console.log('[SummaryPolisher] Overview polish found nothing to say; keeping deterministic version');
+    return {
+      summary: summary && summary.length > 0 ? summary : null,
+      overview: overview || null,
+      title: overview === undefined ? title : (acceptedTitle ?? (overview ? title : null)),
+    };
   }
 
   // The meeting's name alone, for when the overview polish is switched off
@@ -296,6 +373,57 @@ NOTES: the context that follows.`;
     });
     return title;
   }
+}
+
+/**
+ * A reply's "summary" checked against the notes it may draw on: the lines to
+ * keep (none when the model had nothing to say), or why it is rejected.
+ */
+export function checkSummaryReply(raw: unknown, grounded: string): { ok: true; lines: string[] } | { ok: false; error: string } {
+  const arr = (raw && typeof raw === 'object' && Array.isArray((raw as any).summary)) ? (raw as any).summary : null;
+  if (!arr) return { ok: false, error: 'missing summary array' };
+  const lines: string[] = arr.map((s: any) => String(s || '').replace(/\s+/g, ' ').trim()).filter((s: string) => !isEmptyListPlaceholder(s)).slice(0, 5);
+  // Nothing to say is the answer the prompt asks for, not a failure: a repair
+  // retry (which sees neither the notes nor that rule) would push the model to
+  // write filler. "empty summary array." counts as nothing (GitHub #662).
+  if (lines.length === 0) return { ok: true, lines: [] };
+  // HARD GATE: no new significant tokens vs the grounded input.
+  const offending = newSignificantTokens(lines.join(' '), grounded);
+  if (offending.length > 0) return { ok: false, error: `introduced new tokens: ${offending.slice(0, 5).join(', ')}` };
+  return { ok: true, lines };
+}
+
+/**
+ * A reply's "overview" and "title" checked against the notes plus the meeting's
+ * context. The title is judged apart from the overview: a paragraph rejected as
+ * too short says nothing about its name, and a name that carries a fact the
+ * notes never mention is dropped (inventedTitleFacts).
+ */
+export function checkOverviewReply(raw: unknown, reference: string, band: { maxWords: number }):
+  | { status: 'accepted'; overview: string; title: string | null }
+  | { status: 'empty'; title: string | null }
+  | { status: 'rejected'; error: string; title: string | null } {
+  const reply = raw && typeof raw === 'object' ? raw as { title?: unknown; overview?: unknown } : null;
+  const proposed = typeof reply?.title === 'string' ? reply.title.replace(/\s+/g, ' ').trim() : '';
+  const hasTitle = proposed !== '' && !isEmptySessionTitle(proposed);
+  const cleanTitle = (inventions: string[]) => (hasTitle && inventedTitleFacts(proposed, reference, inventions).length === 0 ? proposed : null);
+  // Collapse only HORIZONTAL whitespace and normalize runs of blank lines to a single
+  // paragraph break (\n\n) — a plain `\s+ -> ' '` collapse (used elsewhere in this file
+  // for single-line fields) would flatten every paragraph break the medium/long bands
+  // just asked the model for, making that instruction a no-op.
+  const text = reply
+    ? String(reply.overview || '').replace(/\r\n/g, '\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+    : '';
+  // An empty overview is the answer the prompt asks for when there is nothing
+  // to say; accepted as is, so no repair retry pushes the model into filler.
+  if (typeof reply?.overview === 'string' && isEmptyPlaceholder(text)) return { status: 'empty', title: cleanTitle([]) };
+  if (!text || text.length < 20) return { status: 'rejected', error: 'missing/short overview', title: cleanTitle([]) };
+  const words = text.split(/\s+/);
+  // Over the band: end on the last whole sentence (2026-10-31), not mid-clause.
+  const clipped = words.length > band.maxWords ? capAtSentence(words.slice(0, band.maxWords).join(' ')) : text;
+  const offending = newSignificantTokens(clipped, reference);
+  if (offending.length > 0) return { status: 'rejected', error: `introduced new tokens: ${offending.slice(0, 5).join(', ')}`, title: cleanTitle(offending) };
+  return { status: 'accepted', overview: clipped, title: cleanTitle([]) };
 }
 
 /**
