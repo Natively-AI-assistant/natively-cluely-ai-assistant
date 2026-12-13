@@ -245,6 +245,23 @@ describe('global shortcut scoping (#517)', () => {
     assert.deepEqual(chordIds, ['general:toggle-visibility'], 'the Windows hook chord table must follow the same switch');
   });
 
+  // Issue #845: with the switch off, the click-through button still turned
+  // click-through on, and its exit key (Cmd/Ctrl+Shift+B) was not registered.
+  // The overlay then ignored the mouse and could not get focus back, so no key
+  // reached it either: a force quit was the only way out.
+  test('with global shortcuts off, the click-through exit key is OS-wide only while click-through is on', () => {
+    km.setMode('overlay');
+    try {
+      km.setClickThroughActive(true);
+      assert.deepEqual([...registered].sort(), ['CommandOrControl+B', 'CommandOrControl+Shift+B'].sort(), 'click-through on: show or hide, and its way out');
+      assert.deepEqual(km.getGlobalChordTable().map((c) => c.id).sort(), ['general:toggle-mouse-passthrough', 'general:toggle-visibility'], 'the same two on the Windows path');
+    } finally {
+      km.setClickThroughActive(false);
+    }
+    assert.deepEqual([...registered], ['CommandOrControl+B'], 'click-through off: the key goes back to other apps');
+    assert.deepEqual(km.getGlobalChordTable().map((c) => c.id), ['general:toggle-visibility'], 'and leaves the Windows path too');
+  });
+
   test('the switch persists in settings.json', () => {
     const settings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
     assert.equal(settings.globalShortcutsEnabled, false);

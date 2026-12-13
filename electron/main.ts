@@ -10778,6 +10778,13 @@ export class AppState {
     console.log(`[Overlay] setOverlayMousePassthrough(${state}) called`);
 
     this.overlayMousePassthrough = state;
+    // Before the window starts ignoring the mouse: with global shortcuts off,
+    // this is what registers the exit key (issue #845).
+    try {
+      KeybindManager.getInstance().setClickThroughActive(state);
+    } catch (err) {
+      console.error('[Main] setClickThroughActive on passthrough toggle threw:', err);
+    }
     this.windowHelper.syncOverlayInteractionPolicy();
 
     // Immediately revalidate global shortcuts after the window interaction-policy

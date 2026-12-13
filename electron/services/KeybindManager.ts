@@ -89,6 +89,10 @@ export class KeybindManager {
     private onUpdateCallbacks: (() => void)[] = [];
     private onShortcutTriggeredCallbacks: ((actionId: string) => void)[] = [];
     private activeMode: 'launcher' | 'overlay' = 'launcher';
+    // The overlay is ignoring the mouse (AppState.setOverlayMousePassthrough).
+    // Nothing on it can be clicked then, so its exit shortcut must be OS-wide
+    // even with global shortcuts off (shouldRegister).
+    private clickThroughActive = false;
     private healthCheckTimer: NodeJS.Timeout | null = null;
     // Ids whose globalShortcut.register() call did not take. Kept as state
     // rather than fire-and-forget IPC because the first registration pass runs
@@ -112,6 +116,19 @@ export class KeybindManager {
         if (this.activeMode === mode) return;
         this.activeMode = mode;
         console.log(`[KeybindManager] Mode changed to: ${mode}. Refreshing global shortcuts.`);
+        this.registerGlobalShortcuts();
+        this.notifyChordsChanged();
+    }
+
+    /**
+     * Click-through turned on or off. With global shortcuts on, its exit key is
+     * already registered and nothing changes. With them off, the key is taken
+     * from other apps only while click-through is on, then given back.
+     */
+    public setClickThroughActive(active: boolean): void {
+        if (this.clickThroughActive === active) return;
+        this.clickThroughActive = active;
+        if (this.getGlobalShortcutsEnabled()) return;
         this.registerGlobalShortcuts();
         this.notifyChordsChanged();
     }
@@ -143,7 +160,15 @@ export class KeybindManager {
         // Issue #517: with global shortcuts off, only Toggle Visibility stays
         // OS-wide. Without it a hidden stealth window (no Dock/taskbar icon)
         // has no way back short of the tray or a relaunch.
-        if (!this.getGlobalShortcutsEnabled()) return actionId === 'general:toggle-visibility';
+        //
+        // Issue #845: the click-through exit key too, but only while
+        // click-through is on. The overlay ignores the mouse then and is shown
+        // without focus, so a focused-window keydown can never reach it: without
+        // this, turning click-through on left no way out short of a force quit.
+        if (!this.getGlobalShortcutsEnabled()) {
+            return actionId === 'general:toggle-visibility'
+                || (actionId === 'general:toggle-mouse-passthrough' && this.clickThroughActive);
+        }
         // Dictation's key is taken from other apps only while dictation is on,
         // in both modes (in a meeting a press says why it is refused).
         if (actionId === 'dictation:toggle') return SettingsManager.getInstance().get('dictationEnabled') === true;
