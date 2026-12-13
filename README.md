@@ -7,7 +7,7 @@
 
 **Natively is a desktop AI interview copilot and meeting note taker for macOS and Windows.** It listens to your call, answers questions live in an overlay that is hidden from screen shares, and writes the notes, action items and follow-up email when the call ends, with no bot joining Zoom, Google Meet or Teams.
 
-It is built for job seekers in live interviews (behavioral, coding and system design rounds) and for anyone who wants private meeting notes. Natively is **source-available, not open source**: the code is public under the [Natively Personal Use Source License v1.0](LICENSE), free for personal, educational, research and non-commercial use, and any commercial use needs a written license.
+It is built for job seekers in live interviews (behavioral, coding and system design rounds) and for anyone who wants private meeting notes. Natively is **source-available**: the code is public under the [Natively Personal Use Source License v1.0](LICENSE), free for personal, educational, research and non-commercial use, and any commercial use needs a written license.
 
 | How you run it | Price | What you get |
 | :-- | :-- | :-- |
@@ -141,9 +141,9 @@ Natively is free for personal use with no time limit when it runs on your own AP
 
 Looking for something narrower? See the [free AI interview assistant](https://heynatively.com/free-ai-interview-assistant) guide, Natively as a [local interview copilot for live coding help](https://heynatively.com/interview-copilot), or [every comparison on the site](https://heynatively.com/compare).
 
-### Is Natively open source?
+### What license is Natively under?
 
-No. Natively is source-available under the [Natively Personal Use Source License v1.0](LICENSE): you may read, fork, modify and run the code for personal, educational, research and non-commercial use, but selling it, hosting it as a service or building it into a commercial product needs written permission from Natively AI Private Limited. The repository started under Apache-2.0 in January 2026 and moved to AGPL-3.0 in February 2026; since June 2026 it uses the personal-use license, so pages that still call Natively "free and open source" describe the old terms.
+Natively is source-available under the [Natively Personal Use Source License v1.0](LICENSE): you may read, fork, modify and run the code for personal, educational, research and non-commercial use, but selling it, hosting it as a service or building it into a commercial product needs written permission from Natively AI Private Limited. The repository started under Apache-2.0 in January 2026 and moved to AGPL-3.0 in February 2026; since June 2026 it uses the personal-use license.
 
 Forks and copies must say they are based on Natively. The [forks and license guide](https://heynatively.com/blog/forks-and-alternatives) lists known forks and explains what the license allows.
 
@@ -219,9 +219,9 @@ While other tools act as simple API wrappers, Natively is a complete, native int
 ## 4 things you should know before choosing an interview AI
 
 1. **Cluely** had a data breach in mid-2025 that exposed 83,000 users' personal info, transcripts, and screenshots. Natively keeps your transcripts, screenshots and keys on your machine and has never had a breach.
-2. **Final Round AI** costs $149/month and its taskbar icon is visible to proctoring software. Natively is free for personal/non-commercial use, source-available, and includes its full stealth feature set at no cost.
-3. **LockedIn AI** charges $55 to $70 a month and locks you into their cloud LLM with no local option. Natively lets you use any model (GPT, Claude, Gemini, Llama), go fully offline with Ollama, or skip setup entirely with a Natively plan.
-4. **Interview Coder** is a paid tool for the coding round only. Natively disguises its process on macOS and Windows, keeps tooltips, dialogs and notifications out of screen shares, covers behavioral and system design rounds too, and is free for personal use.
+2. **Final Round AI** starts at $25 a month for Pro, its free plan covers preparation only with no free live sessions, and its taskbar icon is visible to proctoring software. Natively is free for personal/non-commercial use, source-available, and includes its full stealth feature set at no cost.
+3. **LockedIn AI** charges $49.99 a month billed quarterly, or $69.99 billed monthly, and locks you into their cloud LLM with no local option. Natively lets you use any model (GPT, Claude, Gemini, Llama), go fully offline with Ollama, or skip setup entirely with a Natively plan.
+4. **Interview Coder** costs $299 a month or $799 lifetime, and every AI feature needs that subscription. Natively disguises its process on macOS and Windows, keeps tooltips, dialogs and notifications out of screen shares, and is free for personal use.
 
 ---
 
@@ -229,7 +229,7 @@ While other tools act as simple API wrappers, Natively is a complete, native int
 
 ### ⭐ Star this repo — it matters
 
-Every star pushes Natively higher in GitHub search, helping developers and job seekers find a free, private alternative instead of paying $149/month for tools that store their data on someone else's server.
+Every star pushes Natively higher in GitHub search, helping developers and job seekers find a free, private alternative instead of paying up to $299 a month for tools that store their data on someone else's server.
 
 [![Star Natively](https://img.shields.io/github/stars/evinjohnn/natively-cluely-ai-assistant?style=for-the-badge&color=gold&label=Star%20on%20GitHub)](https://github.com/Natively-AI-assistant/natively-cluely-ai-assistant)
 
@@ -314,7 +314,7 @@ Natively 3.0 added a notepad and the tools that carry your notes out of the meet
 
 ### 6. Free where the others charge, and ready when you don't want to set anything up
 
-Final Round AI is $149 a month. LockedIn AI is $55 to $70 a month. Cluely starts at $20 a month and sells screen-share invisibility as a separate, higher-priced tier. Interview Coder is paid. Natively is free for personal use with your own keys, and every stealth feature above is included. If you would rather not manage keys at all, Natively plans start at $8 a month, or $5 for a one-time pack, with AI, transcription and web search ready the moment you paste the key.
+Final Round AI starts at $25 a month. LockedIn AI is $49.99 a month billed quarterly, or $69.99 billed monthly. Cluely Pro is $24.99 a month billed yearly, and hiding from screen sharing is a separate plan at $79.99 a month billed yearly. Interview Coder is $299 a month. (Vendor prices read on 9 and 10 December 2026.) Natively is free for personal use with your own keys, and every stealth feature above is included. If you would rather not manage keys at all, Natively plans start at $8 a month, or $5 for a one-time pack, with AI, transcription and web search ready the moment you paste the key.
 
 ---
 
@@ -322,7 +322,7 @@ Final Round AI is $149 a month. LockedIn AI is $55 to $70 a month. Cluely starts
 
 | Feature                   | Natively                   | Cluely               | Pluely     | LockedIn AI      | Final Round AI         |
 | :------------------------ | :------------------------- | :------------------- | :--------- | :--------------- | :--------------------- |
-| **Price**                 | ✅ Free (BYOK) or from $8/mo | ⚠️ $20/mo          | ✅ Free    | ❌ $55–70/mo     | ❌ $149/mo             |
+| **Price**                 | ✅ Free (BYOK) or from $8/mo | ⚠️ $24.99/mo (yearly) | ✅ Free | ❌ $49.99–69.99/mo | ⚠️ From $25/mo     |
 | **Ready to use, no API keys** | ✅ Free trial + Natively plans | ✅ Yes        | ⚠️         | ✅ Yes           | ✅ Yes                 |
 | **Source license**         | Personal-use source license | ❌                   | ✅         | ❌               | ❌                     |
 | **Local data / private**  | ✅ Yes                     | ❌ Cloud servers     | ✅ Yes     | ❌ Cloud servers | ❌ Cloud servers       |
@@ -374,7 +374,7 @@ Final Round AI is $149 a month. LockedIn AI is $55 to $70 a month. Cluely starts
 
 The UI is intentionally familiar — if you've used Cluely, there's zero learning curve.
 
-Cluely's mid-2025 data breach exposed personal information, full interview transcripts, and screenshots of 83,000 users. Every word spoken during an interview was stored on their servers — and then leaked. They charge $20/month for this privilege.
+Cluely's mid-2025 data breach exposed personal information, full interview transcripts, and screenshots of 83,000 users. Every word spoken during an interview was stored on their servers — and then leaked. Cluely Pro costs $24.99 a month billed yearly, and hiding from screen sharing is a separate $79.99-a-month plan.
 
 By default, Natively stores your transcripts, API keys and screenshots on your local machine, and they never leave it when you use your own keys. The app reports feature-usage statistics that never contain what you say, see or type, and you can switch them off. The codebase is source-available under the Natively Personal Use Source License v1.0 and auditable. Zero breaches. That is the only acceptable standard for a tool that listens to your interviews.
 
@@ -382,15 +382,15 @@ Unlike Cluely's rigid interface, Natively also gives you complete control over t
 
 Cluely also sells its screen-share invisibility as a separate, higher-priced tier. In Natively, Undetectable mode is part of the free app.
 
-### vs LockedIn AI — $70/month for cloud lock-in
+### vs LockedIn AI — up to $69.99/month for cloud lock-in
 
-LockedIn AI is the most expensive tool in the category at $55–70/month. It locks you into a single cloud LLM with no option for local inference. Every transcript and response passes through their servers.
+LockedIn AI costs $49.99 a month billed quarterly, or $69.99 billed monthly. It locks you into a single cloud LLM with no option for local inference. Every transcript and response passes through their servers.
 
 Natively supports every major model (Gemini, GPT, Claude, Groq) via bring-your-own-key, offers 100% offline mode through Ollama, and has its own ready-to-use plans from $8/month ($80/year) for anyone who doesn't want to manage keys. Use your own keys and pay only for the tokens you use, run Llama locally for nothing, or pick a plan. No lock-in either way.
 
-### vs Final Round AI — $149/month and visible to proctors
+### vs Final Round AI — no free live help, and visible to proctors
 
-Final Round AI is the most expensive option at $149/month, optimized for pre-interview prep and mock interviews but with the slowest live latency in the category. Critically, its taskbar icon is visible to proctoring software, making it detectable during monitored interviews.
+Final Round AI starts at $25 a month for Pro, and its free plan covers preparation only, with no free live sessions. It is optimized for pre-interview prep and mock interviews but with the slowest live latency in the category. Critically, its taskbar icon is visible to proctoring software, making it detectable during monitored interviews.
 
 Natively delivers <500ms end-to-end latency using Rust-based native audio capture with Zero-Copy ABI Transfers. Its Undetectable mode hides the app from screen shares, the Dock and the taskbar, disguises its processes, and has been hardened release after release.
 
@@ -1349,7 +1349,7 @@ No — it's optional. It adds one thing: pressing **⌘/Ctrl+Y** hands the page 
 
 #### How does Natively compare to Cluely?
 
-Cluely is a $20/month cloud-based tool that stores all data on their servers. In mid-2025, Cluely suffered a data breach that exposed personal information, transcripts, and screenshots of 83,000 users. Natively is free for personal/non-commercial use with your own keys, ready to use with no keys from $8/month, source-available, and stores your meetings on your device. It supports any LLM (not just one vendor), offers local AI via Ollama, and has battle-tested stealth mode. Natively has never had a data breach, and your transcripts are not kept on our servers to be breached (unless you choose to share them to improve Auto Answer).
+Cluely is a cloud-based tool (Pro $24.99 a month billed yearly) that stores all data on their servers. In mid-2025, Cluely suffered a data breach that exposed personal information, transcripts, and screenshots of 83,000 users. Natively is free for personal/non-commercial use with your own keys, ready to use with no keys from $8/month, source-available, and stores your meetings on your device. It supports any LLM (not just one vendor), offers local AI via Ollama, and has battle-tested stealth mode. Natively has never had a data breach, and your transcripts are not kept on our servers to be breached (unless you choose to share them to improve Auto Answer).
 
 #### Is stealth mode actually undetectable?
 
@@ -1403,9 +1403,9 @@ Natively is a free-for-personal-use, source-available alternative to:
 
 | Tool                | What Natively replaces                                                              |
 | :------------------ | :---------------------------------------------------------------------------------- |
-| **Cluely**          | Real-time AI meeting copilot — without the $20/mo fee or data breach risk           |
-| **Final Round AI**  | Live AI interview copilot — without the $149/mo fee or proctor-visible taskbar icon |
-| **LockedIn AI**     | Real-time interview assistant — without cloud lock-in or $70/mo                     |
+| **Cluely**          | Real-time AI meeting copilot — without the $24.99/mo fee or data breach risk        |
+| **Final Round AI**  | Live AI interview copilot — without a paid plan for live help or a proctor-visible taskbar icon |
+| **LockedIn AI**     | Real-time interview assistant — without cloud lock-in or $69.99/mo                  |
 | **Interview Coder** | AI coding interview helper, with matching process-level stealth, Visual Answers and the full interview loop, for free |
 | **Parakeet AI**     | Live meeting assistant — with local RAG memory and full history dashboard           |
 | **Metaview**        | Automated meeting notes — source-available and locally stored                       |
