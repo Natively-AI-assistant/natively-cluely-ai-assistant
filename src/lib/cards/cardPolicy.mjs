@@ -36,6 +36,12 @@ export const CARDS = Object.freeze({
   // "Where did you find us?" in an install's first days (2026-12-06,
   // src/lib/cards/foundUs.mjs): 2 days after "Not now", 2 times at most.
   found_us: Object.freeze({ cls: 'survey', priority: null, gapMs: 2 * DAY_MS, maxShows: 2 }),
+  // The Auto Answer offer after a purchase (paid) or the own-keys choice (free)
+  // (2026-12-13, electron/services/autoAnswerOffer.ts). Answers something the
+  // user just did, so it waits for neither day one nor the promo budget: 3 days
+  // after "Not now", 3 times at most. Two ids, so retiring one keeps the other.
+  auto_answer_paid: Object.freeze({ cls: 'survey', priority: null, gapMs: 3 * DAY_MS, maxShows: 3 }),
+  auto_answer_free: Object.freeze({ cls: 'survey', priority: null, gapMs: 3 * DAY_MS, maxShows: 3 }),
 });
 
 export const OUTCOMES = Object.freeze(['shown', 'acted', 'later', 'never', 'interrupted']);

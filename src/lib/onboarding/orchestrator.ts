@@ -67,7 +67,9 @@ export type ToasterId =
   | 'max_ultra'
   | 'demo_video'
   | 'purchase_reason'
-  | 'found_us';
+  | 'found_us'
+  | 'auto_answer_paid'
+  | 'auto_answer_free';
 
 export interface OrchestratorState {
   version: string;
@@ -129,6 +131,8 @@ export interface UserState {
   nativelyQuotaResetsAt: number | null;
   /** The last checkout this install opened (main remembers it); null when none. For the purchase survey card. */
   lastCheckout: LastCheckout | null;
+  /** The Auto Answer offer card waiting to show (main: auto-answer:offer); null when none. */
+  autoAnswerOffer: 'paid' | 'free' | null;
   /**
    * The premium ad components are in this build (src/premium/index.tsx). An
    * ad stage without its component would hold the single card slot while
@@ -273,6 +277,7 @@ export const DEFAULT_USER_STATE: UserState = {
   nativelyQuotaPct: 0,
   nativelyQuotaResetsAt: null,
   lastCheckout: null,
+  autoAnswerOffer: null,
   adsAvailable: false,
   trialClaimed: false,
   cardLedger: null,

@@ -1326,6 +1326,10 @@ interface ElectronAPI {
   setAutoAnswerEnabled: (enabled: boolean) => Promise<{ success: boolean; error?: string; message?: string }>;
   getAutoAnswerAccess: () => Promise<{ available: boolean; allowed: boolean; basis: 'pro' | 'sharing' | 'none'; uploads: boolean; consent: { version: number; grantedAt: string } | null; enabled: boolean }>;
   setAutoAnswerTrainingConsent: (granted: boolean) => Promise<{ success: boolean; error?: string }>;
+  getAutoAnswerOffer: () => Promise<'paid' | 'free' | null>;
+  acceptAutoAnswerOffer: (shown: 'paid' | 'free', share: boolean) => Promise<{ success: boolean; error?: string }>;
+  closeAutoAnswerOffer: (never: boolean) => Promise<{ success: boolean }>;
+  onAutoAnswerOfferChanged: (callback: (offer: 'paid' | 'free' | null) => void) => () => void;
   onAutoAnswerAccessRequired: (callback: (info: { reason: string }) => void) => () => void;
   /** A Pro mode switched off, or trial data removed, without Pro (services/proStandDownNotice.ts); null when it is gone. */
   onProStandDownNotice: (callback: (notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => void) => () => void;
@@ -3686,6 +3690,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setAutoAnswerEnabled: (enabled: boolean) => ipcRenderer.invoke('set-auto-answer-enabled', enabled),
   getAutoAnswerAccess: () => ipcRenderer.invoke('auto-answer:get-access'),
   setAutoAnswerTrainingConsent: (granted: boolean) => ipcRenderer.invoke('auto-answer:set-training-consent', granted),
+  getAutoAnswerOffer: () => ipcRenderer.invoke('auto-answer:offer'),
+  acceptAutoAnswerOffer: (shown: 'paid' | 'free', share: boolean) => ipcRenderer.invoke('auto-answer:offer-accept', shown, share === true),
+  closeAutoAnswerOffer: (never: boolean) => ipcRenderer.invoke('auto-answer:offer-close', never === true),
+  onAutoAnswerOfferChanged: (callback: (offer: 'paid' | 'free' | null) => void) => {
+    const subscription = (_: unknown, info: { offer?: 'paid' | 'free' | null }) => callback(info?.offer ?? null);
+    ipcRenderer.on('auto-answer:offer-changed', subscription);
+    return () => { ipcRenderer.removeListener('auto-answer:offer-changed', subscription); };
+  },
   onMirrorNotice: (callback: (kind: 'shown-after-mirror' | 'shown-while-mirrored') => void) => {
     const subscription = (_: unknown, kind: 'shown-after-mirror' | 'shown-while-mirrored') => callback(kind);
     ipcRenderer.on('stealth:mirror-notice', subscription);

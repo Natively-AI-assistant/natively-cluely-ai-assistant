@@ -32,6 +32,8 @@ test('card classes and priorities match the spec', () => {
       support: ['promo', 6],
       purchase_reason: ['survey', null],
       found_us: ['survey', null],
+      auto_answer_paid: ['survey', null],
+      auto_answer_free: ['survey', null],
     },
   );
 });

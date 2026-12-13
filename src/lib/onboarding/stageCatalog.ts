@@ -89,6 +89,8 @@ const promoAudience = (s: UserState) => !s.hasTrialToken && s.planTier !== 'max'
 
 export const STAGE_ORDER: ToasterId[] = [
   'permissions',
+  'auto_answer_paid',
+  'auto_answer_free',
   'plans',
   'demo_video',
   'natively_api_new',
@@ -124,6 +126,29 @@ export const STAGES: StageConfig[] = [
     // A meeting that could not start for a missing permission: this card is
     // the way out, even after this launch's one card.
     bypassesLaunchCap: (s) => s.permissionsRecoveryRequested,
+  },
+
+  // ── The Auto Answer offer (2026-12-13) ─────────────────────────
+  // Right after a Natively API key or Pro licence (paid: turn on, sharing
+  // ticked) or the own-keys choice (free: sharing is the way in). Main decides
+  // which card waits (electron/services/autoAnswerOffer.ts); it answers what
+  // the user just did, so it may pass this launch's one card. Never during a
+  // meeting.
+  {
+    id: 'auto_answer_paid',
+    order: 1.2,
+    card: 'auto_answer_paid',
+    triggers: home(2_500),
+    customPredicate: (ctx) => ctx.userState.autoAnswerOffer === 'paid' && !ctx.meetingActive,
+    bypassesLaunchCap: (s) => s.autoAnswerOffer === 'paid',
+  },
+  {
+    id: 'auto_answer_free',
+    order: 1.4,
+    card: 'auto_answer_free',
+    triggers: home(2_500),
+    customPredicate: (ctx) => ctx.userState.autoAnswerOffer === 'free' && !ctx.meetingActive,
+    bypassesLaunchCap: (s) => s.autoAnswerOffer === 'free',
   },
 
   // ── Onboarding (day 1 allowed, one per launch) ────────────────

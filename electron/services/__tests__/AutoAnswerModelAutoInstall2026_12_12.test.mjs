@@ -14,18 +14,18 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '../../..');
-const { AutoAnswerModelAutoInstall, autoInstallSwitchedOff, removedByUserNow } = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/autoAnswerModelAutoInstall.js')).href);
+const { AutoAnswerModelAutoInstall, autoInstallSwitchedOff, autoInstallForcedOn, removedByUserNow } = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/autoAnswerModelAutoInstall.js')).href);
 
 const settle = () => new Promise((r) => setImmediate(r));
 
 function rig(over = {}) {
     const calls = [];
     const logs = [];
-    const world = { active: true, meeting: false, removed: false, state: { state: 'available' }, ...over };
+    const world = { dev: false, meeting: false, removed: false, state: { state: 'available' }, ...over };
     let finish = null;
     const deps = {
         env: world.env || {},
-        autoAnswerActive: () => world.active,
+        devBuild: () => world.dev,
         meetingActive: () => world.meeting,
         removedByUser: () => world.removed,
         status: () => world.state,
@@ -43,7 +43,7 @@ function rig(over = {}) {
 }
 
 describe('when it starts', () => {
-    test('entitled, Auto Answer on, no meeting, model available: it starts once', async () => {
+    test('model available, no meeting: it starts once, Auto Answer on or not (first launch, Evin 2026-12-13)', async () => {
         const r = rig();
         assert.equal(r.ai.maybeStart('launch'), true);
         assert.equal(r.ai.maybeStart('meeting_ended'), false, 'one run at a time');
@@ -57,7 +57,7 @@ describe('when it starts', () => {
 
     for (const [name, over, why] of [
         ['during a meeting', { meeting: true }, 'meeting_active'],
-        ['with Auto Answer off', { active: false }, 'auto_answer_off'],
+        ['in a development run', { dev: true }, 'dev_build'],
         ['after the user removed it', { removed: true }, 'removed_by_user'],
         ['when not entitled (trial, no key)', { state: { state: 'not_entitled' } }, 'state_not_entitled'],
         ['on a machine with no graph', { state: { state: 'unsupported' } }, 'state_unsupported'],
@@ -79,15 +79,23 @@ describe('when it starts', () => {
 
     test('a dependency that throws reads as "do not start"', () => {
         const ai = new AutoAnswerModelAutoInstall({
-            env: {}, autoAnswerActive: () => true, meetingActive: () => { throw new Error('x'); },
+            env: {}, meetingActive: () => { throw new Error('x'); },
             removedByUser: () => false, status: () => ({ state: 'available' }), install: () => Promise.resolve({ state: 'installed' }), log: () => {},
         });
         assert.equal(ai.blockedBy(), 'meeting_active');
         const ai2 = new AutoAnswerModelAutoInstall({
-            env: {}, autoAnswerActive: () => true, meetingActive: () => false,
+            env: {}, meetingActive: () => false,
             removedByUser: () => { throw new Error('store'); }, status: () => ({ state: 'available' }), install: () => Promise.resolve({ state: 'installed' }), log: () => {},
         });
         assert.equal(ai2.blockedBy(), 'removed_by_user');
+    });
+
+    test('a development run starts it only when switched on', () => {
+        const r = rig({ dev: true, env: { NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL: 'on' } });
+        assert.equal(r.ai.blockedBy(), null);
+        assert.equal(autoInstallForcedOn({ NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL: ' ON ' }), true);
+        assert.equal(autoInstallForcedOn({}), false);
+        assert.equal(rig({ dev: true, env: { NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL: 'off' } }).ai.blockedBy(), 'switched_off');
     });
 
     test('the switch: only "off" turns it off', () => {
@@ -164,7 +172,9 @@ describe('main wiring', () => {
     const ipc = fs.readFileSync(path.join(root, 'electron/ipcHandlers.ts'), 'utf8');
 
     test('quiet moments start it; a meeting start cancels it', () => {
-        assert.match(main, /this\.scheduleAutoAnswerModelInstall\('launch', 90_000\)/);
+        assert.match(main, /this\.scheduleAutoAnswerModelInstall\('launch', 15_000\)/);
+        assert.match(main, /devBuild: \(\) => !app\.isPackaged/);
+        assert.doesNotMatch(main, /autoAnswerActive: \(\) => this\.isAutoAnswerActive\(\)/, 'Auto Answer need not be on');
         assert.match(main, /this\.isMeetingActive = false;\s*this\._meetingGeneration\+\+;\s*this\._isDraining = true;[\s\S]{0,120}this\.scheduleAutoAnswerModelInstall\('meeting_ended', 30_000\)/);
         assert.match(main, /this\.isMeetingActive = true;[\s\S]{0,160}this\._modelAutoInstall\?\.onMeetingStart\(\)/);
         assert.match(main, /else this\.scheduleAutoAnswerModelInstall\('auto_answer_enabled', 5_000\)/);
@@ -235,5 +245,15 @@ describe('trial users get the model too (Evin 2026-12-13)', () => {
     const trial = block.indexOf("return { kind: 'trial', key: token.trim() }");
     assert.ok(key > 0 && pro > key && trial > pro, 'order: API key, then Pro licence, then trial');
     assert.match(block, /getNativelyApiKey\(\) === TRIAL_SENTINEL_KEY[\s\S]{0,80}getTrialToken\(\)/);
+  });
+
+  test('any install comes last: install id now, signed install token at download time (Evin 2026-12-13)', () => {
+    const src = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+    const at = src.indexOf('public deciderInstaller(): AutoAnswerModelInstaller {');
+    const block = src.slice(at, at + 3600);
+    const trial = block.indexOf("return { kind: 'trial', key: token.trim() }");
+    const install = block.indexOf("kind: 'install',");
+    assert.ok(trial > 0 && install > trial, 'install after trial');
+    assert.match(block, /getOrCreateInstallId\(\)[\s\S]{0,200}kind: 'install',\s*installId,\s*token: \(\) => require\('\.\/services\/FunnelTelemetry'\)\.funnelTelemetry\.installToken\(installId\)/);
   });
 });

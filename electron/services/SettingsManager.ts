@@ -62,6 +62,12 @@ export interface AppSettings {
     // produced only by the What-to-Answer hotkey, exactly as before. The
     // trigger itself lives in AppState.scheduleAutoAnswer().
     autoAnswerEnabled?: boolean;
+    /** The Auto Answer offer card waiting to show (autoAnswerOffer.ts): 'paid' after a key or licence, 'free' after choosing own keys. */
+    autoAnswerOfferPending?: 'paid' | 'free' | null;
+    /** Fingerprint of the last Natively API key the server accepted: any plan counts as paid for Auto Answer (autoAnswerOffer.ts). */
+    autoAnswerAcceptedKeyFingerprint?: string | null;
+    /** Auto Answer was switched on by the free trial, not by the user (autoAnswerTrialDefault.ts). */
+    autoAnswerOnByTrial?: boolean;
     // Agreement to share the transcripts of meetings where Auto Answer runs, for
     // training the Auto Answer decider (autoAnswerAccess.ts; Evin 2026-11-13).
     // Free users need it to run Auto Answer; for Pro/trial it is an opt-in.

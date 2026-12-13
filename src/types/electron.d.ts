@@ -1366,6 +1366,10 @@ export interface ElectronAPI {
   setAutoAnswerEnabled: (enabled: boolean) => Promise<{ success: boolean; error?: string; message?: string }>;
   getAutoAnswerAccess: () => Promise<{ available?: boolean; allowed: boolean; basis: 'pro' | 'sharing' | 'none'; uploads: boolean; consent: { version: number; grantedAt: string } | null; enabled: boolean }>;
   setAutoAnswerTrainingConsent: (granted: boolean) => Promise<{ success: boolean; error?: string }>;
+  getAutoAnswerOffer: () => Promise<'paid' | 'free' | null>;
+  acceptAutoAnswerOffer: (shown: 'paid' | 'free', share: boolean) => Promise<{ success: boolean; error?: string }>;
+  closeAutoAnswerOffer: (never: boolean) => Promise<{ success: boolean }>;
+  onAutoAnswerOfferChanged: (callback: (offer: 'paid' | 'free' | null) => void) => () => void;
   onAutoAnswerAccessRequired: (callback: (info: { reason: string }) => void) => () => void;
   /** A Pro mode switched off, or trial data removed, without Pro (services/proStandDownNotice.ts); null when it is gone. */
   onProStandDownNotice: (callback: (notice: { modeName: string | null; pack: 'ai' | 'stt' | 'both' | null; removedResume: boolean; removedJd: boolean; at: number } | null) => void) => () => void;

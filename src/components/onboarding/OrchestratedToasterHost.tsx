@@ -28,6 +28,7 @@ import {
   ProfileFeatureToaster,
   JDAwarenessToaster,
   MaxUltraUpgradeToaster,
+  AutoAnswerOfferCard,
 } from '../../premium';
 import { CARDS, DAY_MS } from '../../lib/cards/cardPolicy.mjs';
 import { createShowingRecorder } from '../../lib/cards/outcomeLatch.mjs';
@@ -332,6 +333,20 @@ export const OrchestratedToasterHost: React.FC<HostProps> = ({ onOpenSettings, o
 
     case 'purchase_reason':
       return <PurchaseReasonToaster isOpen={true} onClose={closePurchaseReason} />;
+
+    // The Auto Answer offer (2026-12-13): the card records consent in main, only from its main
+    // button; here only the ledger outcome. A forced (dev) showing still calls main, which
+    // refuses unless an offer is really waiting.
+    case 'auto_answer_paid':
+    case 'auto_answer_free':
+      return (
+        <AutoAnswerOfferCard
+          key={activeId}
+          kind={activeId === 'auto_answer_paid' ? 'paid' : 'free'}
+          onClose={closeWith(activeId)}
+          onUpgrade={() => openSettings('plans')}
+        />
+      );
 
     case 'found_us':
       return <FoundUsToaster isOpen={true} onChoice={chooseFoundUs} onClose={onDismiss('found_us')} />;

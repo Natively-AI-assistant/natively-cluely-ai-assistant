@@ -593,11 +593,15 @@ const App: React.FC = () => {
         api?.funnelLastCheckout?.().catch(() => undefined),
         api?.funnelEnabled?.().catch(() => undefined),
       ]);
+      // The Auto Answer offer card (2026-12-13): main decides which card waits; read with the rest,
+      // so a licence or key change (still being confirmed, or moot now) is seen here too.
+      const autoAnswerOffer = await api?.getAutoAnswerOffer?.().catch(() => null);
       const usage = creds?.hasNativelyKey ? await api?.getNativelyUsage?.().catch(() => undefined) : undefined;
       if (disposed || mine !== refreshSeq) return;
       setOrchestratorUserState({
         ...cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage, lastCheckout, funnelEnabled }),
         adsAvailable: PREMIUM_ADS_AVAILABLE,
+        autoAnswerOffer: autoAnswerOffer === 'paid' || autoAnswerOffer === 'free' ? autoAnswerOffer : null,
       });
     };
     refreshCardInputsRef.current = () => { void refresh(); };
@@ -624,6 +628,7 @@ const App: React.FC = () => {
       // (syncNativelyModelRuntime), so they need no subscription of their own.
       api?.onLicenseStatusChanged?.(() => { void refresh(); }),
       api?.onPhoneMirrorStatus?.(() => { void refresh(); }),
+      api?.onAutoAnswerOfferChanged?.(() => { void refresh(); }),
     ];
     // Quota climbs during the day: re-read on focus, at most every 5 minutes,
     // so Max/Ultra can meet a Pro user who crossed 80 % without a relaunch.

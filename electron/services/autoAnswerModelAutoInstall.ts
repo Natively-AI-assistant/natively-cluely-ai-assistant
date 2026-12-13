@@ -1,7 +1,9 @@
 // electron/services/autoAnswerModelAutoInstall.ts
 //
 // Installs the Auto Answer model (the on-device decider, ~151 MB) in the
-// background for users entitled to it, between meetings (2026-12-12).
+// background, between meetings (2026-12-12). Since 2026-12-13 (Evin) it runs
+// for every install from the first launch, with no UI and whether or not
+// Auto Answer is on: the model is ready the moment Auto Answer is used.
 //
 // Why: Auto Answer now decides first and then generates (draftAheadGuard.ts,
 // autoAnswerDraftsAhead), so the decider's time is answer time. On-device it
@@ -11,9 +13,12 @@
 // for the decision cost about 0.2 s with the model and about 0.8 s without.
 //
 // Rules:
-//  - Only when the installer says the model is available to this user (an API
-//    key, a Pro licence or a live free trial; unsupported machines never get
-//    here) and Auto Answer is on.
+//  - Only when the installer says the model is available (an API key, a Pro
+//    licence, a live free trial, or the install's signed token; unsupported
+//    machines never get here). Auto Answer need not be on.
+//  - Not in a development run (an unpackaged app), so a test profile does not
+//    pull 151 MB from production; NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL=on
+//    allows it there.
 //  - Never during a meeting. A meeting that starts mid-download cancels it, so
 //    the meeting keeps the bandwidth. The installer keeps no partial file, so
 //    the next quiet moment starts the download again from the beginning; after
@@ -31,7 +36,8 @@ export interface AutoInstallState { state: string; retryable?: boolean }
 
 export interface AutoAnswerModelAutoInstallDeps {
     env: Record<string, string | undefined>;
-    autoAnswerActive(): boolean;
+    /** True in an unpackaged (development) run. */
+    devBuild?(): boolean;
     meetingActive(): boolean;
     removedByUser(): boolean;
     status(): AutoInstallState;
@@ -44,6 +50,11 @@ export const AUTO_INSTALL_MAX_CANCELS = 2;
 
 export function autoInstallSwitchedOff(env: Record<string, string | undefined>): boolean {
     return (env.NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL || '').trim().toLowerCase() === 'off';
+}
+
+/** NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL=on: also in a development run. */
+export function autoInstallForcedOn(env: Record<string, string | undefined>): boolean {
+    return (env.NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL || '').trim().toLowerCase() === 'on';
 }
 
 export class AutoAnswerModelAutoInstall {
@@ -62,15 +73,15 @@ export class AutoAnswerModelAutoInstall {
     blockedBy(): string | null {
         const d = this.deps;
         if (autoInstallSwitchedOff(d.env)) return 'switched_off';
+        let dev = false;
+        try { dev = d.devBuild?.() === true; } catch { dev = false; }
+        if (dev && !autoInstallForcedOn(d.env)) return 'dev_build';
         if (this.controller) return 'running';
         if (this.failures >= this.maxAttempts) return 'gave_up';
         if (this.cancels >= this.maxCancels) return 'cancelled_too_often';
         let removed = false;
         try { removed = d.removedByUser() === true; } catch { removed = true; }
         if (removed) return 'removed_by_user';
-        let active = false;
-        try { active = d.autoAnswerActive() === true; } catch { active = false; }
-        if (!active) return 'auto_answer_off';
         let inMeeting = true;
         try { inMeeting = d.meetingActive() !== false; } catch { inMeeting = true; }
         if (inMeeting) return 'meeting_active';

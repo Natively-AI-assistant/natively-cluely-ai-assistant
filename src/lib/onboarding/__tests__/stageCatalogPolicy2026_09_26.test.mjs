@@ -31,6 +31,8 @@ test('catalog order and card links', () => {
     [...STAGES].sort((a, b) => a.order - b.order).map((s) => [s.id, s.order, s.card ?? null]),
     [
       ['permissions', 1, null],
+      ['auto_answer_paid', 1.2, 'auto_answer_paid'],
+      ['auto_answer_free', 1.4, 'auto_answer_free'],
       ['plans', 2, 'plans'],
       ['demo_video', 3, 'demo_video'],
       ['natively_api_new', 4, 'natively_api_new'],
@@ -190,4 +192,15 @@ test('ad cards need the premium module; without it they never schedule', () => {
 
 test('ads default to unavailable until the app says otherwise', () => {
   assert.equal(DEFAULT_USER_STATE.adsAvailable, false);
+});
+
+test('the Auto Answer offer cards (2026-12-13): shown for the offer main says waits, day one included', () => {
+  for (const [id, kind, other] of [['auto_answer_paid', 'paid', 'free'], ['auto_answer_free', 'free', 'paid']]) {
+    assert.equal(eligible(id, { autoAnswerOffer: kind }), true, id);
+    assert.equal(eligible(id, { autoAnswerOffer: other }), false, id);
+    assert.equal(eligible(id, { autoAnswerOffer: null }), false, id);
+    assert.equal(byId[id].customPredicate({ ...ctx({ autoAnswerOffer: kind }), meetingActive: true }), false, `${id}: never in a meeting`);
+    assert.equal(byId[id].triggers.requiresMeetingInactive, true, id);
+    assert.equal(byId[id].requiresStages, undefined, id);
+  }
 });

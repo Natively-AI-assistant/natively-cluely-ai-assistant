@@ -1592,6 +1592,8 @@ export function initializeIpcHandlers(appState: AppState): void {
         // A licence supersedes an EXPIRED trial (a running one keeps going: the
         // licence is the Pro app, not AI access).
         settleExpiredTrial('licence activated');
+        // The Auto Answer offer card (Evin 2026-12-13): only when the licence that holds now is Pro.
+        if (isPremiumNow) { try { appState.noteAutoAnswerOffer?.('pro_licence_activated'); } catch { /* no offer card */ } }
       }
       return result;
     } catch (err: any) {
@@ -8654,6 +8656,11 @@ export function initializeIpcHandlers(appState: AppState): void {
     return autoAnswerModelState();
   });
 
+  // The Auto Answer offer card after a purchase or the own-keys choice (services/autoAnswerOffer.ts).
+  safeHandle('auto-answer:offer', async () => appState.getAutoAnswerOffer());
+  safeHandle('auto-answer:offer-accept', async (_, shown: unknown, share: unknown) => appState.acceptAutoAnswerOffer(shown, share === true));
+  safeHandle('auto-answer:offer-close', async (_, never: unknown) => { appState.closeAutoAnswerOffer(never === true); return { success: true }; });
+
   safeHandle('set-auto-answer-enabled', async (_, enabled: boolean) => {
     // Auto Answer is Pro or trial, or free with training-data sharing
     // (premium/electron/autoAnswer/autoAnswerAccess.ts). Switching off is always free.
@@ -13494,6 +13501,9 @@ export function initializeIpcHandlers(appState: AppState): void {
     // confirmed right now. The save still succeeds; the UI is told so it can say
     // "still activating Pro" instead of silently showing a plan with no Pro.
     let proPending: { error?: string } | null = null;
+    // The server vouched for the key: a Pro verdict, or "plan has no Pro" (it still authenticates).
+    // A network or 5xx verdict says nothing about it. Auto Answer counts only a vouched key.
+    let keyAuthenticated = false;
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
@@ -13572,6 +13582,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         try {
           const { LicenseManager } = require('../premium/electron/services/LicenseManager');
           const result = await LicenseManager.getInstance().activateWithApiKey(apiKey);
+          keyAuthenticated = !!result.success || (!result.keyRejected && /does not include Natively Pro/i.test(result.error || ''));
           if (result.success) {
             console.log('[IPC] set-natively-api-key: Pro auto-activated via API plan.');
             // Notify all windows so the license UI refreshes immediately. A Pro
@@ -13744,6 +13755,15 @@ export function initializeIpcHandlers(appState: AppState): void {
       // (services/packs/packNativelySwitch.ts).
       if (apiKey && !keyRejection) reconcilePackSwitchNow({ entered: true });
 
+      // A Natively API key accepted: the Auto Answer offer card (Evin 2026-12-13, services/autoAnswerOffer.ts).
+      if (apiKey && !keyRejection && apiKey !== TRIAL_SENTINEL_KEY) {
+        // Never a blocker for the key save.
+        try {
+          if (keyAuthenticated) appState.rememberAcceptedNativelyKey?.(apiKey);
+          appState.noteAutoAnswerOffer?.('natively_key_activated');
+        } catch { /* no offer card */ }
+      }
+
       return keyRejection
         ? { success: false, error: keyRejection.error }
         : proPending
@@ -13879,7 +13899,11 @@ export function initializeIpcHandlers(appState: AppState): void {
         // The key is refused: the last good answer no longer describes it. Left
         // cached, the catch below would serve it on the next network error and
         // put back an ended pack's "4 h 57 min left".
-        if (res.status === 401 || res.status === 403) _usageCache.delete(key);
+        if (res.status === 401 || res.status === 403) {
+          _usageCache.delete(key);
+          // No longer paid for Auto Answer (services/autoAnswerOffer.ts). Never a blocker.
+          try { appState.forgetAcceptedNativelyKey?.(key); } catch { /* settings degraded */ }
+        }
         // A finished pack is refused like any switched-off key, and the server
         // says which (reason 'pack_ended', its pack block, why it ended) so the
         // Plans card can show "Hours used up" instead of its last numbers.
@@ -13894,6 +13918,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       }
       const data = (await res.json()) as any;
       askLicenceIf({ ok: true, plan: data?.plan });
+      // The server answered for this key: any plan counts as paid for Auto Answer (Evin 2026-12-13),
+      // so keys saved before this update, or whose first check failed, count from here. Never a blocker.
+      try { appState.rememberAcceptedNativelyKey?.(key); } catch { /* settings degraded */ }
       const result = { ok: true, ...data };
       // A held pack that was over is live again: a new pack landed on its key.
       // It is used first, so look now rather than at the slow watch.
@@ -14302,6 +14329,10 @@ export function initializeIpcHandlers(appState: AppState): void {
             });
           }
         });
+
+        // Auto Answer on for the trial, unless the user switched it (Evin 2026-12-13).
+        // Never a blocker for the trial start (an older app state, a settings fault).
+    try { appState.maybeTurnOnAutoAnswerForTrial?.('trial_started'); } catch { /* Auto Answer stays as it was */ }
 
         // Now transcription. The trial already answers and every window knows;
         // this is still awaited so that a caller who waits for the start (the
@@ -14864,6 +14895,8 @@ export function initializeIpcHandlers(appState: AppState): void {
           win.webContents.send('trial-ended', { choice: 'byok' });
         }
       });
+      // Own keys chosen: the Auto Answer offer card asks for sharing (Evin 2026-12-13, services/autoAnswerOffer.ts).
+      try { appState.noteAutoAnswerOffer?.('own_keys_chosen'); } catch { /* no offer card */ }
 
       return { success: true, wipeIncomplete: !wiped.success };
     } catch (error: any) {

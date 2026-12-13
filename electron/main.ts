@@ -1842,8 +1842,11 @@ export class AppState {
     // Send any shared Auto Answer meeting left over from an earlier run (quit
     // or offline at meeting end). A minute in, off the start-up path.
     setTimeout(() => { try { this.trainingUploader().start(); } catch { /* sharing is never a blocker */ } }, 60_000);
-    // The Auto Answer model, in the background, off the start-up path.
-    this.scheduleAutoAnswerModelInstall('launch', 90_000);
+    // The Auto Answer model, in the background, from the first launch (Evin 2026-12-13): soon
+    // after start-up, so it is ready by the first meeting. No UI; a meeting cancels it.
+    this.scheduleAutoAnswerModelInstall('launch', 15_000);
+    // A trial already running (an update, a restart): Auto Answer on unless the user chose.
+    setTimeout(() => { this.maybeTurnOnAutoAnswerForTrial('launch'); }, 3_000);
     console.log('[AutoAnswer] engine=simple (stoppage + judge)');
     console.log(`[AppState] Initialized with isUndetectable=${this.isUndetectable}, disguiseMode=${this.disguiseMode}, verboseLogging=${this._verboseLogging}, ambientChatEnabled=${this._ambientChatEnabled}, autoAnswerEnabled=${this._autoAnswerEnabled}`);
 
@@ -4091,8 +4094,9 @@ export class AppState {
   private _deciderInstaller: AutoAnswerModelInstaller | null = null;
   /**
    * The Auto Answer model download (Evin 2026-11-13): private, for any Natively API key, a
-   * standalone Pro licence, or a live free trial (Evin 2026-12-13: trials too, so their Auto Answer
-   * is not ~0.8 s slower; the server validates the trial token and caps it at 3 links a day). Which graph comes from deciderRuntime.ts
+   * standalone Pro licence, a live free trial, or any install with a signed install token
+   * (Evin 2026-12-13: it downloads in the background at first launch; the server caps trial and
+   * install links at 3 a day). Which graph comes from deciderRuntime.ts
    * (int8 on onnxruntime 1.24.3 in a utility process; 4-bit on Intel Macs and macOS 13).
    */
   public deciderInstaller(): AutoAnswerModelInstaller {
@@ -4123,6 +4127,19 @@ export class AppState {
             if (typeof token === 'string' && token.trim()) return { kind: 'trial', key: token.trim() };
           }
         } catch { /* no credentials store */ }
+        // Any install (Evin 2026-12-13): the model downloads at first launch, before a trial,
+        // key or licence exists. The signed install token is fetched when the download starts;
+        // it registers the install only, so it works with Usage statistics off.
+        try {
+          const installId = require('./services/InstallPingManager').getOrCreateInstallId();
+          if (typeof installId === 'string' && installId) {
+            return {
+              kind: 'install',
+              installId,
+              token: () => require('./services/FunnelTelemetry').funnelTelemetry.installToken(installId),
+            };
+          }
+        } catch { /* no install id */ }
         return null;
       },
       log: { info: (m) => console.log(m), warn: (m) => console.warn(m) },
@@ -4161,8 +4178,9 @@ export class AppState {
 
   private _modelAutoInstall: AutoAnswerModelAutoInstall | null = null;
   /**
-   * The background install of the Auto Answer model (2026-12-12): entitled
-   * users with Auto Answer on, between meetings, never after a Remove.
+   * The background install of the Auto Answer model (2026-12-12): every install
+   * from the first launch (Evin 2026-12-13), Auto Answer on or not, between
+   * meetings, never after a Remove, never in a development run.
    * Auto Answer decides first now, so the on-device decider (~0.06 s) instead
    * of the cloud judge (~0.85 s) is answer time. See autoAnswerModelAutoInstall.ts.
    */
@@ -4170,7 +4188,7 @@ export class AppState {
     if (this._modelAutoInstall) return this._modelAutoInstall;
     this._modelAutoInstall = new AutoAnswerModelAutoInstall({
       env: process.env,
-      autoAnswerActive: () => this.isAutoAnswerActive(),
+      devBuild: () => !app.isPackaged,
       meetingActive: () => this.isMeetingActive,
       removedByUser: () => {
         const settings = SettingsManager.getInstance();
@@ -8283,7 +8301,8 @@ export class AppState {
     // is false) and the overlay asks once, at the start of this meeting, to
     // share or upgrade. Nothing is uploaded unless the user agrees.
     try {
-      if (this._autoAnswerEnabled && !this.getAutoAnswerAccess().allowed) {
+      // Not for Auto Answer the trial switched on: after the trial the own-keys card asks instead (autoAnswerOffer.ts).
+      if (this._autoAnswerEnabled && !SettingsManager.getInstance().get('autoAnswerOnByTrial') && !this.getAutoAnswerAccess().allowed) {
         setTimeout(() => this._broadcastToAllWindows('auto-answer:access-required', { reason: 'meeting_start' }), 1500);
       }
     } catch { /* a prompt, never a blocker */ }
@@ -10948,6 +10967,8 @@ export class AppState {
       const { isProOrTrialActive } = require('./services/proAccess') as typeof import('./services/proAccess');
       proOrTrial = isProOrTrialActive();
     } catch { /* no licence module: treated as free */ }
+    // Any accepted Natively API key counts as paid for Auto Answer (Evin 2026-12-13).
+    if (!proOrTrial) proOrTrial = this.acceptedNativelyKeyPresent();
     return autoAnswerAccess({ proOrTrial, consent: SettingsManager.getInstance().get('autoAnswerTrainingConsent') });
   }
 
@@ -10985,6 +11006,119 @@ export class AppState {
     return true;
   }
 
+  /**
+   * The Auto Answer offer card (autoAnswerOffer.ts, Evin 2026-12-13): remembered after a key or
+   * licence is activated ('paid') or own keys are chosen ('free'), shown by the launcher.
+   */
+  public noteAutoAnswerOffer(event: import('./services/autoAnswerOffer').AutoAnswerOfferEvent): void {
+    try {
+      const { offerForEvent } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
+      const kind = offerForEvent(event);
+      // The trial is over and its own switch-on no longer runs (free needs sharing): back to off, so
+      // Settings does not read "on" while nothing answers. The free card switches it on again.
+      if (event === 'own_keys_chosen' && SettingsManager.getInstance().get('autoAnswerOnByTrial') && !this.getAutoAnswerAccess().allowed) {
+        this.setAutoAnswerEnabled(false);
+      }
+      if (!SettingsManager.getInstance().set('autoAnswerOfferPending', kind)) return;
+      console.log(`[AutoAnswer] offer card queued: ${kind} (${event})`);
+      this._broadcastToAllWindows('auto-answer:offer-changed', { offer: this.getAutoAnswerOffer() });
+    } catch { /* an offer, never a blocker */ }
+  }
+
+  /** The offer card to show now, or null. A moot offer (nothing left to offer) is forgotten here. */
+  public getAutoAnswerOffer(): import('./services/autoAnswerOffer').AutoAnswerOfferKind | null {
+    try {
+      const { offerState } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
+      const sm = SettingsManager.getInstance();
+      const pending = sm.get('autoAnswerOfferPending');
+      const st = offerState({
+        pending,
+        available: this.isAutoAnswerAvailable(),
+        autoAnswerEnabled: this.getAutoAnswerEnabled(),
+        access: this.getAutoAnswerAccess(),
+      });
+      if (st.moot && pending != null) sm.set('autoAnswerOfferPending', null);
+      return st.show;
+    } catch { return null; }
+  }
+
+  /**
+   * The offer card's main button. `shown` is the card the user saw: when it is no longer the card
+   * to show, nothing is recorded. Paid: Auto Answer on, sharing only if the box stayed ticked.
+   * Free: the button is "share and turn on". The ONLY place the card records consent.
+   */
+  public acceptAutoAnswerOffer(shown: unknown, share: unknown): { success: boolean; error?: string } {
+    const { acceptPlan } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
+    const plan = acceptPlan(shown, this.getAutoAnswerOffer(), share);
+    if (!plan.ok) return { success: false, error: plan.error };
+    if (plan.recordConsent && !this.setAutoAnswerTrainingConsent(true)) return { success: false, error: 'settings_unavailable' };
+    if (!this.getAutoAnswerAccess().allowed) return { success: false, error: 'not_allowed' };
+    if (plan.turnOn && !this.setAutoAnswerEnabled(true)) return { success: false, error: 'settings_unavailable' };
+    this.clearAutoAnswerOffer();
+    return { success: true };
+  }
+
+  /** "Never": the card is done. "Not now" keeps it for the ledger to bring back. Records nothing. */
+  public closeAutoAnswerOffer(never: boolean): void {
+    if (never) this.clearAutoAnswerOffer();
+  }
+
+  private clearAutoAnswerOffer(): void {
+    try { SettingsManager.getInstance().set('autoAnswerOfferPending', null); } catch { /* settings degraded */ }
+    this._broadcastToAllWindows('auto-answer:offer-changed', { offer: null });
+  }
+
+  /** A Natively API key the server accepted, still saved: paid for Auto Answer, whatever the plan (Evin 2026-12-13). */
+  public rememberAcceptedNativelyKey(key: string): void {
+    try {
+      const { keyFingerprint } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
+      const sm = SettingsManager.getInstance();
+      const fp = keyFingerprint(key);
+      if (sm.get('autoAnswerAcceptedKeyFingerprint') === fp) return;
+      sm.set('autoAnswerAcceptedKeyFingerprint', fp);
+      // A paid card waiting for this (a key whose first check failed): the launcher looks again.
+      this._broadcastToAllWindows('auto-answer:offer-changed', { offer: this.getAutoAnswerOffer() });
+    } catch { /* settings degraded: the key still works, Auto Answer falls back to Pro-or-sharing */ }
+  }
+
+  /** The server refused this key (401/403: cancelled, switched off): it no longer counts as paid for Auto Answer. */
+  public forgetAcceptedNativelyKey(key: string): void {
+    try {
+      const { keyFingerprint } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
+      const sm = SettingsManager.getInstance();
+      if (sm.get('autoAnswerAcceptedKeyFingerprint') === keyFingerprint(key)) sm.set('autoAnswerAcceptedKeyFingerprint', null);
+    } catch { /* settings degraded */ }
+  }
+
+  private acceptedNativelyKeyPresent(): boolean {
+    try {
+      const { acceptedKeyCounts } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
+      const { CredentialsManager } = require('./services/CredentialsManager');
+      const cm = CredentialsManager.getInstance();
+      return acceptedKeyCounts(SettingsManager.getInstance().get('autoAnswerAcceptedKeyFingerprint'), [cm.getMainNativelyApiKey?.(), cm.getNativelyPackApiKey?.()]);
+    } catch { return false; }
+  }
+
+  /**
+   * During the free trial Auto Answer is on (Evin 2026-12-13) unless the user switched it
+   * themselves (autoAnswerTrialDefault.ts). Asked at launch and when a trial starts.
+   */
+  public maybeTurnOnAutoAnswerForTrial(reason: string): boolean {
+    try {
+      const { trialTurnsAutoAnswerOn } = require('./services/autoAnswerTrialDefault') as typeof import('./services/autoAnswerTrialDefault');
+      const { trialTimeIsUp } = require('./services/proAccess') as typeof import('./services/proAccess');
+      const on = trialTurnsAutoAnswerOn({
+        stored: SettingsManager.getInstance().get('autoAnswerEnabled'),
+        trialActive: !trialTimeIsUp(),
+        available: this.isAutoAnswerAvailable(),
+      });
+      if (!on || !this.setAutoAnswerEnabled(true)) return false;
+      SettingsManager.getInstance().set('autoAnswerOnByTrial', true);
+      console.log(`[AutoAnswer] switched on for the free trial (${reason})`);
+      return true;
+    } catch { return false; }
+  }
+
   public setAutoAnswerEnabled(enabled: boolean): boolean {
     const persisted = SettingsManager.getInstance().set('autoAnswerEnabled', enabled);
     if (!persisted) {
@@ -10992,6 +11126,8 @@ export class AppState {
       return false;
     }
     this._autoAnswerEnabled = enabled;
+    // Any switch but the trial's own (which marks itself right after) is the user's choice.
+    try { if (SettingsManager.getInstance().get('autoAnswerOnByTrial')) SettingsManager.getInstance().set('autoAnswerOnByTrial', false); } catch { /* settings degraded */ }
     // Drop anything already armed: turning the toggle off mid-meeting must not
     // let one more auto-answer land a second later.
     if (!enabled) this.cancelAutoAnswer();
