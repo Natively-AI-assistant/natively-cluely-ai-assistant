@@ -262,6 +262,48 @@ describe('global shortcut scoping (#517)', () => {
     assert.deepEqual(km.getGlobalChordTable().map((c) => c.id), ['general:toggle-visibility'], 'and leaves the Windows path too');
   });
 
+  // Issue #845, the other half: main asks this before turning click-through
+  // on, and refuses when the exit key is held by another app.
+  test('isActionHotkeyRegistered reports whether the click-through exit key is really held', () => {
+    km.setMode('overlay');
+    km.setClickThroughActive(true);
+    try {
+      assert.equal(km.isActionHotkeyRegistered('general:toggle-mouse-passthrough'), true);
+      refused.add('CommandOrControl+Shift+B');
+      km.setClickThroughActive(false);
+      km.setClickThroughActive(true);
+      assert.equal(km.isActionHotkeyRegistered('general:toggle-mouse-passthrough'), false, 'another app holds Cmd/Ctrl+Shift+B');
+    } finally {
+      refused.delete('CommandOrControl+Shift+B');
+      km.setClickThroughActive(false);
+    }
+    assert.equal(km.isActionHotkeyRegistered('general:reset-cancel'), false, 'a focused-only action never holds a hot key');
+    assert.equal(km.isActionHotkeyRegistered('no:such-action'), false);
+  });
+
+  // A hot key the OS dropped (the health check restores it within 10 s) must
+  // not read as "held by another app": that would refuse a click and blame an
+  // app that is not there. Global shortcuts on, the default.
+  test('arming the exit key restores a dropped hot key and refuses only one another app holds', async () => {
+    await invoke('keybinds:set-global-enabled', true);
+    km.setMode('overlay');
+    try {
+      registered.delete('CommandOrControl+Shift+B'); // the OS dropped it
+      assert.equal(km.armClickThroughExitHotkey(), true, 'a dropped key is re-registered, not refused');
+      assert.ok(registered.has('CommandOrControl+Shift+B'));
+      km.setClickThroughActive(false);
+
+      registered.delete('CommandOrControl+Shift+B');
+      refused.add('CommandOrControl+Shift+B'); // another app took it
+      assert.equal(km.armClickThroughExitHotkey(), false);
+    } finally {
+      refused.delete('CommandOrControl+Shift+B');
+      km.setClickThroughActive(false);
+      km.registerGlobalShortcuts();
+      await invoke('keybinds:set-global-enabled', false);
+    }
+  });
+
   test('the switch persists in settings.json', () => {
     const settings = JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8'));
     assert.equal(settings.globalShortcutsEnabled, false);

@@ -909,7 +909,7 @@ interface ElectronAPI {
   onToggleExpand: (callback: () => void) => () => void;
   openSettingsTab: (tab: string) => Promise<void>;
   onOpenSettingsTab: (callback: (tab: string) => void) => () => void;
-  setOverlayMousePassthrough: (enabled: boolean) => Promise<{ success: boolean }>;
+  setOverlayMousePassthrough: (enabled: boolean) => Promise<{ success: boolean; enabled: boolean }>;
   toggleOverlayMousePassthrough: () => Promise<{ success: boolean; enabled: boolean }>;
   getOverlayMousePassthrough: () => Promise<boolean>;
   onOverlayMousePassthroughChanged: (callback: (enabled: boolean) => void) => () => void;

@@ -3070,16 +3070,35 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
   // Mouse Passthrough State
   const [isMousePassthrough, setIsMousePassthrough] = useState(false);
+  // Main refused click-through because its exit shortcut cannot fire, most
+  // likely held by another app (issue #845); a banner says so.
+  const [clickThroughRefused, setClickThroughRefused] = useState(false);
   useEffect(() => {
     window.electronAPI
       ?.getOverlayMousePassthrough?.()
       .then(setIsMousePassthrough)
       .catch(() => {});
-    const unsub = window.electronAPI?.onOverlayMousePassthroughChanged?.((v) =>
-      setIsMousePassthrough(v),
-    );
+    const unsub = window.electronAPI?.onOverlayMousePassthroughChanged?.((v) => {
+      setIsMousePassthrough(v);
+      // Turned on after all (the hotkey, or Settings): the refusal is old news.
+      if (v) setClickThroughRefused(false);
+    });
     return () => unsub?.();
   }, []);
+  // Every click-through request from this window: the button and the focused
+  // keydown. Off shows at once. On waits for main, which can refuse it, so
+  // the exit-key pill never opens for a mode that did not start.
+  const requestMousePassthrough = (next: boolean) => {
+    if (next) setClickThroughRefused(false);
+    else setIsMousePassthrough(false);
+    window.electronAPI?.setOverlayMousePassthrough?.(next)
+      .then((result) => {
+        if (typeof result?.enabled !== 'boolean') return;
+        setIsMousePassthrough(result.enabled);
+        if (next && !result.enabled) setClickThroughRefused(true);
+      })
+      .catch(() => {});
+  };
 
   // Audio capture / screen-recording warning banner. Two distinct IPC
   // events feed the same banner surface but require different title and
@@ -11604,11 +11623,7 @@ Provide only the answer, nothing else.`;
         setInputValue('');
       }
     },
-    toggleMousePassthrough: () => {
-      const newState = !isMousePassthrough;
-      setIsMousePassthrough(newState);
-      window.electronAPI?.setOverlayMousePassthrough?.(newState);
-    },
+    toggleMousePassthrough: () => requestMousePassthrough(!isMousePassthrough),
     takeScreenshot: async () => {
       try {
         const data = await pendingShotsRef.current.track(
@@ -11648,11 +11663,7 @@ Provide only the answer, nothing else.`;
         setInputValue('');
       }
     },
-    toggleMousePassthrough: () => {
-      const newState = !isMousePassthrough;
-      setIsMousePassthrough(newState);
-      window.electronAPI?.setOverlayMousePassthrough?.(newState);
-    },
+    toggleMousePassthrough: () => requestMousePassthrough(!isMousePassthrough),
     takeScreenshot: async () => {
       try {
         const data = await pendingShotsRef.current.track(
@@ -12485,6 +12496,7 @@ Provide only the answer, nothing else.`;
     'refusal-retry': !!refusalRetryNotice,
     'stealth-permission': (isMac || isWindows) && stealthPermissionMissing,
     'hotkey-conflict': !!stealthHotkeyConflict,
+    'click-through-refused': clickThroughRefused,
   });
   const audioWarningSlotted = !!systemAudioWarning && bannerSlots.has(audioBannerSlotId);
   // Whether the vision chip will render (mirrors the IIFE's early-return guard).
@@ -13247,6 +13259,42 @@ Provide only the answer, nothing else.`;
                     dismissedHotkeyConflictRef.current = stealthHotkeyConflict;
                     setStealthHotkeyConflict(null);
                   }}
+                  dismissLabel={t('Dismiss')}
+                  dismissButtonProps={{ 'data-stealth-ignore': 'true' }}
+                  actions={
+                    <OverlayBannerButton
+                      variant="primary"
+                      onClick={() => window.electronAPI.openSettingsTab('keybinds')}
+                      data-stealth-ignore="true"
+                    >
+                      {t('Rebind')}
+                    </OverlayBannerButton>
+                  }
+                />
+              )}
+              </ChromeFold>
+
+              {/* Click-through refused (issue #845): once on, nothing on the
+                  overlay can be clicked and its shortcut is the only way back,
+                  so main will not turn it on while that shortcut cannot fire. */}
+              <ChromeFold show={clickThroughRefused && bannerSlots.has('click-through-refused')} overlayVisible={isExpanded} requestHeightMotion={requestChromeHeightMotion} innerClassName="pt-3 pb-1" testId="fold-click-through-refused">
+              {clickThroughRefused && (
+                <OverlayBanner
+                  className="mx-4"
+                  data-stealth-ignore="true"
+                  icon={<Keyboard strokeWidth={2.2} />}
+                  message={
+                    <>
+                      {t('Click-through stays off: its shortcut')}{' '}
+                      <span className="ov-banner-keys">
+                        {(shortcuts.toggleMousePassthrough || [getModifierSymbol('cmd'), 'Shift', 'B']).map((key, i) => (
+                          <kbd key={i}>{key}</kbd>
+                        ))}
+                      </span>{' '}
+                      {t('is in use by another app, so there would be no way back. Rebind it in Settings.')}
+                    </>
+                  }
+                  onDismiss={() => setClickThroughRefused(false)}
                   dismissLabel={t('Dismiss')}
                   dismissButtonProps={{ 'data-stealth-ignore': 'true' }}
                   actions={
@@ -14257,11 +14305,7 @@ Provide only the answer, nothing else.`;
                     <div className="relative">
                       <ClickThroughToggle
                         on={isMousePassthrough}
-                        onToggle={() => {
-                          const newState = !isMousePassthrough;
-                          setIsMousePassthrough(newState);
-                          window.electronAPI?.setOverlayMousePassthrough?.(newState);
-                        }}
+                        onToggle={() => requestMousePassthrough(!isMousePassthrough)}
                         keys={shortcuts.toggleMousePassthrough || [getModifierSymbol('cmd'), 'Shift', 'B']}
                         exitLabel={t('to exit')}
                         ariaLabel={t('Toggle Mouse Passthrough')}

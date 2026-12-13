@@ -14,6 +14,7 @@ export type OverlayBannerId =
   | 'last-time'
   | 'capture-fallback'
   | 'refusal-retry'
+  | 'click-through-refused'
   | 'mirror-notice'
   | 'stealth-permission'
   | 'hotkey-conflict'

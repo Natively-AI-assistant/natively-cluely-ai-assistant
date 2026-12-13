@@ -742,6 +742,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     );
     const [isUndetectable, setIsUndetectable] = useState(false);
     const [isMousePassthrough, setIsMousePassthrough] = useState(false);
+    // Main refused click-through: its exit shortcut cannot fire (issue #845).
+    const [mousePassthroughRefused, setMousePassthroughRefused] = useState(false);
     const [disguiseMode, setDisguiseMode] = useState<'terminal' | 'settings' | 'activity' | 'none'>('none');
     const [openOnLogin, setOpenOnLogin] = useState(false);
     const [quitOnCloseInUndetectableMode, setQuitOnCloseInUndetectableMode] = useState<boolean | null>(null);
@@ -924,6 +926,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         if (window.electronAPI?.onOverlayMousePassthroughChanged) {
             const unsubscribe = window.electronAPI.onOverlayMousePassthroughChanged((enabled: boolean) => {
                 setIsMousePassthrough(enabled);
+                if (enabled) setMousePassthroughRefused(false);
             });
             return () => unsubscribe();
         }
@@ -3158,7 +3161,9 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             <div>
                                                                 <h3 className="settings-title text-text-primary">{t('Mouse Passthrough')}</h3>
                                                                 <p className="text-xs text-text-secondary mt-0.5">
-                                                                    {t('Pass all mouse clicks through to the app beneath.')}
+                                                                    {mousePassthroughRefused
+                                                                        ? t('Its shortcut is in use by another app, so there would be no way back. Rebind Toggle Mouse Passthrough under Keybinds first.')
+                                                                        : t('Pass all mouse clicks through to the app beneath.')}
                                                                 </p>
                                                             </div>
                                                         </div>
@@ -3167,8 +3172,16 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             label={t('Mouse Passthrough')}
                                                             onChange={() => {
                                                                 const newState = !isMousePassthrough;
-                                                                setIsMousePassthrough(newState);
-                                                                window.electronAPI?.setOverlayMousePassthrough(newState);
+                                                                // On waits for main, which can refuse it (issue #845).
+                                                                if (newState) setMousePassthroughRefused(false);
+                                                                else setIsMousePassthrough(false);
+                                                                window.electronAPI?.setOverlayMousePassthrough(newState)
+                                                                    .then((result) => {
+                                                                        if (typeof result?.enabled !== 'boolean') return;
+                                                                        setIsMousePassthrough(result.enabled);
+                                                                        if (newState && !result.enabled) setMousePassthroughRefused(true);
+                                                                    })
+                                                                    .catch(() => { });
                                                             }}
                                                             className={isMousePassthrough ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
                                                         />

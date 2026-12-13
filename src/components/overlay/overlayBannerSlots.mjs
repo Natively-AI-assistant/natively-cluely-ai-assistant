@@ -23,6 +23,7 @@
 //   stt-not-configured nothing transcribes: no provider
 //   audio-stuck        a channel is silent while main keeps retrying
 //   stt-warning        reconnecting, on a backup provider, or falling behind
+//   click-through-refused  the click just made did nothing: its exit shortcut cannot fire
 //   ambient-mic        Ambient AI Chat: this meeting is not heard on purpose
 //   trial              the free trial started / is ending / ended / could not start
 //   auto-answer-access Auto Answer is paused: Pro, or free with transcript sharing
@@ -48,6 +49,7 @@ export const OVERLAY_BANNER_PRIORITY = Object.freeze([
   'stt-not-configured',
   'audio-stuck',
   'stt-warning',
+  'click-through-refused',
   'ambient-mic',
   'guide',
   'trial',

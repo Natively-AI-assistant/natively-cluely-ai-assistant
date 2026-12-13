@@ -497,6 +497,17 @@ export class StealthKeyboardManager {
         else this.stopGuard();
     }
 
+    /**
+     * Windows: whether the running shortcut-guard swallows this app action's
+     * chord and fires it, even when another app holds the OS hot key. False
+     * elsewhere, and while full stealth typing owns the tap (its chord table
+     * was fixed when it started).
+     */
+    public guardSwallowsAppChord(actionId: string): boolean {
+        if (process.platform !== 'win32' || !this.guardRunning || this.active) return false;
+        return this.getAppChordTable().some(c => c.id === actionId);
+    }
+
     /** Re-arm the guard with the current chord table (call after a rebind). */
     public refreshShortcutGuard(): void {
         if (!this.guardRunning) return;

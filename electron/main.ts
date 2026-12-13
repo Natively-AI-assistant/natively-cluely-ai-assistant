@@ -1341,6 +1341,7 @@ import { LiveNotesSession } from "./services/meeting/liveNotesSession"
 import { CropperWindowHelper } from "./CropperWindowHelper"
 import { ScreenshotHelper } from "./ScreenshotHelper"
 import { KeybindManager } from "./services/KeybindManager"
+import { clickThroughExitLive } from "./utils/clickThroughExit"
 import { ProcessingHelper } from "./ProcessingHelper"
 
 import { IntelligenceManager } from "./IntelligenceManager"
@@ -10799,13 +10800,20 @@ export class AppState {
 
     console.log(`[Overlay] setOverlayMousePassthrough(${state}) called`);
 
+    // Click-through is refused when its exit shortcut cannot fire (issue #845):
+    // the overlay could then be neither clicked nor reached by a key.
+    if (state && !this.armClickThroughExit()) {
+      this._broadcastToAllWindows('overlay-mouse-passthrough-changed', false);
+      return;
+    }
+
     this.overlayMousePassthrough = state;
-    // Before the window starts ignoring the mouse: with global shortcuts off,
-    // this is what registers the exit key (issue #845).
-    try {
-      KeybindManager.getInstance().setClickThroughActive(state);
-    } catch (err) {
-      console.error('[Main] setClickThroughActive on passthrough toggle threw:', err);
+    if (!state) {
+      try {
+        KeybindManager.getInstance().setClickThroughActive(false);
+      } catch (err) {
+        console.error('[Main] setClickThroughActive(false) on passthrough toggle threw:', err);
+      }
     }
     this.windowHelper.syncOverlayInteractionPolicy();
 
@@ -10826,10 +10834,36 @@ export class AppState {
     this._broadcastToAllWindows('overlay-mouse-passthrough-changed', state);
   }
 
+  // Readies the click-through exit shortcut (with global shortcuts off it is
+  // registered only while click-through is on; a dropped hot key is restored)
+  // and says whether it can fire. If not, the registration is given back and the caller refuses.
+  // A check that throws allows click-through, as before this check existed.
+  private armClickThroughExit(): boolean {
+    const exitId = 'general:toggle-mouse-passthrough';
+    try {
+      const keybinds = KeybindManager.getInstance();
+      const hotkeyRegistered = keybinds.armClickThroughExitHotkey();
+      const { StealthKeyboardManager } = require('./services/StealthKeyboardManager');
+      const live = clickThroughExitLive({
+        platform: process.platform,
+        hotkeyRegistered,
+        hookSwallowsChord: StealthKeyboardManager.getInstance().guardSwallowsAppChord(exitId),
+      });
+      if (!live) {
+        keybinds.setClickThroughActive(false);
+        console.warn(`[Overlay] Click-through refused: its exit shortcut (${keybinds.getKeybind(exitId) || 'unbound'}) cannot fire, likely held by another app.`);
+      }
+      return live;
+    } catch (err) {
+      console.error('[Main] click-through exit check threw; allowing click-through:', err);
+      return true;
+    }
+  }
+
   public toggleOverlayMousePassthrough(): boolean {
-    const next = !this.overlayMousePassthrough;
-    this.setOverlayMousePassthrough(next);
-    return next;
+    this.setOverlayMousePassthrough(!this.overlayMousePassthrough);
+    // The state it ended in: turning on can be refused (armClickThroughExit).
+    return this.overlayMousePassthrough;
   }
 
   public getOverlayMousePassthrough(): boolean {

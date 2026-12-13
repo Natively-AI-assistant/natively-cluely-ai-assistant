@@ -305,7 +305,7 @@ export interface ElectronAPI {
   }>
   setUndetectable: (state: boolean) => Promise<{ success: boolean; error?: string }>
   getUndetectable: () => Promise<boolean>
-  setOverlayMousePassthrough: (enabled: boolean) => Promise<{ success: boolean }>
+  setOverlayMousePassthrough: (enabled: boolean) => Promise<{ success: boolean; enabled: boolean }>
   toggleOverlayMousePassthrough: () => Promise<{ success: boolean; enabled: boolean }>
   getOverlayMousePassthrough: () => Promise<boolean>
   onOverlayMousePassthroughChanged: (callback: (enabled: boolean) => void) => () => void

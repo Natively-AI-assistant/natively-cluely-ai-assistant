@@ -134,6 +134,29 @@ export class KeybindManager {
     }
 
     /**
+     * Click-through is about to turn on: make its exit hot key ready and say
+     * whether this app holds it. A key the OS dropped (the health check would
+     * restore it within 10 s) is re-registered here first, so a passing drop
+     * is not mistaken for another app holding the key. On false the caller
+     * refuses and calls setClickThroughActive(false).
+     */
+    public armClickThroughExitHotkey(): boolean {
+        const exitId = 'general:toggle-mouse-passthrough';
+        this.setClickThroughActive(true);
+        if (this.isActionHotkeyRegistered(exitId)) return true;
+        this.revalidateShortcuts();
+        return this.isActionHotkeyRegistered(exitId);
+    }
+
+    /** Whether this app holds the OS hot key of a global action right now. */
+    public isActionHotkeyRegistered(actionId: string): boolean {
+        const kb = this.keybinds.get(actionId);
+        const acc = kb?.accelerator?.trim();
+        if (!kb?.isGlobal || !acc) return false;
+        return probeAccelerator(acc, a => globalShortcut.isRegistered(a)) === 'alive';
+    }
+
+    /**
      * A setting that decides whether some shortcut is registered changed
      * (Settings › Audio › Dictation): re-register and re-arm the Windows guard.
      */
