@@ -223,3 +223,17 @@ describe('a Remove made before the app recorded removals', () => {
     assert.match(block, /if \(r\.seed\)[\s\S]{0,80}set\('autoAnswerModelRemovedByUser', true\)/);
   });
 });
+
+describe('trial users get the model too (Evin 2026-12-13)', () => {
+  test('main.ts hands the installer the trial token, after an API key and a Pro licence', () => {
+    const src = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+    const at = src.indexOf('public deciderInstaller(): AutoAnswerModelInstaller {');
+    assert.ok(at > 0);
+    const block = src.slice(at, at + 2600);
+    const key = block.indexOf("return { kind: 'api_key'");
+    const pro = block.indexOf("return { kind: 'pro'");
+    const trial = block.indexOf("return { kind: 'trial', key: token.trim() }");
+    assert.ok(key > 0 && pro > key && trial > pro, 'order: API key, then Pro licence, then trial');
+    assert.match(block, /getNativelyApiKey\(\) === TRIAL_SENTINEL_KEY[\s\S]{0,80}getTrialToken\(\)/);
+  });
+});

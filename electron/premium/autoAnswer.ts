@@ -144,7 +144,8 @@ export interface AutoAnswerDecider {
 
 export type AutoAnswerModelCredential =
     | { kind: 'api_key'; key: string }
-    | { kind: 'pro'; key: string; provider: 'dodo' | 'gumroad' };
+    | { kind: 'pro'; key: string; provider: 'dodo' | 'gumroad' }
+    | { kind: 'trial'; key: string };
 
 /** The Settings card's install state (mirrored for the renderer in src/types/electron.d.ts). */
 export type AutoAnswerModelInstall =

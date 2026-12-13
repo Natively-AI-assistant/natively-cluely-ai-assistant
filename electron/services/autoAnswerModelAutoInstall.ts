@@ -12,8 +12,8 @@
 //
 // Rules:
 //  - Only when the installer says the model is available to this user (an API
-//    key or a Pro licence; trial and unsupported machines never get here) and
-//    Auto Answer is on.
+//    key, a Pro licence or a live free trial; unsupported machines never get
+//    here) and Auto Answer is on.
 //  - Never during a meeting. A meeting that starts mid-download cancels it, so
 //    the meeting keeps the bandwidth. The installer keeps no partial file, so
 //    the next quiet moment starts the download again from the beginning; after

@@ -4090,8 +4090,9 @@ export class AppState {
   }
   private _deciderInstaller: AutoAnswerModelInstaller | null = null;
   /**
-   * The Auto Answer model download (Evin 2026-11-13): paid, private, for any Natively API key
-   * (not the trial sentinel) or a standalone Pro licence. Which graph comes from deciderRuntime.ts
+   * The Auto Answer model download (Evin 2026-11-13): private, for any Natively API key, a
+   * standalone Pro licence, or a live free trial (Evin 2026-12-13: trials too, so their Auto Answer
+   * is not ~0.8 s slower; the server validates the trial token and caps it at 3 links a day). Which graph comes from deciderRuntime.ts
    * (int8 on onnxruntime 1.24.3 in a utility process; 4-bit on Intel Macs and macOS 13).
    */
   public deciderInstaller(): AutoAnswerModelInstaller {
@@ -4115,6 +4116,13 @@ export class AppState {
           const lic = LicenseManager.getInstance().getProLicenceForDownload?.();
           if (lic) return { kind: 'pro', key: lic.key, provider: lic.provider };
         } catch { /* open-source build: no premium module */ }
+        try {
+          const cm = require('./services/CredentialsManager').CredentialsManager.getInstance();
+          if (cm.getNativelyApiKey() === TRIAL_SENTINEL_KEY) {
+            const token = cm.getTrialToken();
+            if (typeof token === 'string' && token.trim()) return { kind: 'trial', key: token.trim() };
+          }
+        } catch { /* no credentials store */ }
         return null;
       },
       log: { info: (m) => console.log(m), warn: (m) => console.warn(m) },
