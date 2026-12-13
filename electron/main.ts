@@ -8842,9 +8842,9 @@ export class AppState {
     this.isMeetingActive = false;
     this._meetingGeneration++;
     this._isDraining = true;
+    this.sttGap.endMeeting();
     // After the meeting's save and summary have had their turn.
     this.scheduleAutoAnswerModelInstall('meeting_ended', 30_000);
-    this.sttGap.endMeeting();
     try { void this.packMeetingClock().meetingEnded(); } catch (e) { console.warn('[Main] pack clock not stopped:', (e as Error)?.message); }
     this.broadcastMeetingState();
 
