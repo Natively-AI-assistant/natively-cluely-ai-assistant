@@ -6,6 +6,10 @@
 
 - **Switch report** — when the Natively key switch moves your settings to Natively API, puts them back, or holds back (a meeting is running, the key was refused, no answer), the app now sends one anonymous count of that decision with yes/no flags for which settings moved. No setting value, key or provider name is sent.
 
+### Fixed
+
+- **Codex models with a ChatGPT sign-in** — the Codex model list now comes live from ChatGPT when you are signed in through Natively (or through `codex login` with Codex turned on), instead of the four built-in presets for anyone without the Codex CLI. It falls back to the CLI's cached list, then to the presets (#837).
+
 ## [3.3.1] - 2026-12-07
 
 Pro on your own keys: Project Intel with a Pro licence, Profile Intelligence on every AI provider, the Unlimited plan, and Keep running when closed. Full notes: [v3.3.1](docs/releases/v3.3.1.md).

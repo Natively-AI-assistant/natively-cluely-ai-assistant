@@ -4797,8 +4797,8 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
         }
     };
 
-    // Re-reads the installed Codex CLI's catalogue (main reads its models cache
-    // on every call), picking up models the CLI has learned since Settings opened.
+    // Re-reads the Codex catalogue (main asks the backend live when signed in,
+    // else reads the CLI's models cache), picking up models added since Settings opened.
     const handleRefreshCodexModels = async () => {
         setCodexModelsRefreshing(true);
         try {

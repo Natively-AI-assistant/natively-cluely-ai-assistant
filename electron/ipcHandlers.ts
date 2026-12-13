@@ -16819,9 +16819,13 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   // Codex model catalogue for the pickers: live backend fetch when signed in,
   // falling back to the local CLI models_cache.json, or 'unavailable' for presets.
+  // The `codex login` session is sent only once the user has enabled Codex here;
+  // Natively's own ChatGPT sign-in is consent enough on its own.
   safeHandle('codex-cli:models', async () => {
     const { discoverCodexModelCatalog } = require('./services/CodexModelCatalog') as typeof import('./services/CodexModelCatalog');
-    return discoverCodexModelCatalog();
+    let codexEnabled = false;
+    try { codexEnabled = !!appState.processingHelper.getLLMHelper().getCodexCliConfig().enabled; } catch { /* treat as disabled */ }
+    return discoverCodexModelCatalog({ allowCodexCliCredential: codexEnabled });
   });
 
   safeHandle('set-codex-cli-config', (_, config: any) => {
