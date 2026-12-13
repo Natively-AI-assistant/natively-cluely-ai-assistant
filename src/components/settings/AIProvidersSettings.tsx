@@ -4576,6 +4576,9 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                         window.electronAPI?.setCodexCliConfig?.(next);
                         return next;
                     });
+                    window.electronAPI?.getCodexCliModels?.().then((catalog) => {
+                        if (catalog) setCodexModelCatalog(catalog);
+                    }).catch(() => {});
                 }));
             }
             if (api?.onCodexLoginFailed) {
@@ -4794,8 +4797,8 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
         }
     };
 
-    // Re-reads the installed Codex CLI's catalogue (main reads its models cache
-    // on every call), picking up models the CLI has learned since Settings opened.
+    // Re-reads the Codex catalogue (main asks the backend live when signed in,
+    // else reads the CLI's models cache), picking up models added since Settings opened.
     const handleRefreshCodexModels = async () => {
         setCodexModelsRefreshing(true);
         try {
@@ -4857,6 +4860,9 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                     setCodexAuthStatus('success');
                     setCodexAuthMessage(`${t('Signed in to ChatGPT')}${result.email ? ` ${t('as')} ${result.email}` : ''}.`);
                     setCodexOauthStatus({ signedIn: true, email: result.email, expiresAt: result.expiresAt });
+                    window.electronAPI?.getCodexCliModels?.().then((catalog) => {
+                        if (catalog) setCodexModelCatalog(catalog);
+                    }).catch(() => {});
                 } else {
                     setCodexAuthStatus('error');
                     setCodexAuthMessage(result?.error || t('Codex sign-in failed.'));
