@@ -1295,7 +1295,7 @@ Licensed under the [Natively Personal Use Source License v1.0](LICENSE).
 
 ### License Notice
 
-Natively is source-available, not open-source.
+Natively is source-available under the Natively Personal Use Source License v1.0.
 
 You are allowed to view, fork, modify, and run this code for personal, educational, research, and non-commercial use.
 
