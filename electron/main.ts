@@ -1842,8 +1842,9 @@ export class AppState {
     // Send any shared Auto Answer meeting left over from an earlier run (quit
     // or offline at meeting end). A minute in, off the start-up path.
     setTimeout(() => { try { this.trainingUploader().start(); } catch { /* sharing is never a blocker */ } }, 60_000);
-    // The Auto Answer model, in the background, from the first launch (Evin 2026-12-13): soon
-    // after start-up, so it is ready by the first meeting. No UI; a meeting cancels it.
+    // The Auto Answer model, in the background, for a paid user or a free sharer, never during a
+    // trial (Evin 2026-12-13, autoAnswerModelEligibility): soon after start-up, so it is ready by
+    // the first meeting after the trial or a purchase. No UI; a meeting cancels it.
     this.scheduleAutoAnswerModelInstall('launch', 15_000);
     // A trial already running (an update, a restart): Auto Answer on unless the user chose.
     setTimeout(() => { this.maybeTurnOnAutoAnswerForTrial('launch'); }, 3_000);
@@ -4122,14 +4123,15 @@ export class AppState {
         } catch { /* open-source build: no premium module */ }
         try {
           const cm = require('./services/CredentialsManager').CredentialsManager.getInstance();
-          if (cm.getNativelyApiKey() === TRIAL_SENTINEL_KEY) {
+          const { trialTimeIsUp } = require('./services/proAccess') as typeof import('./services/proAccess');
+          if (cm.getNativelyApiKey() === TRIAL_SENTINEL_KEY && !trialTimeIsUp()) {
             const token = cm.getTrialToken();
             if (typeof token === 'string' && token.trim()) return { kind: 'trial', key: token.trim() };
           }
         } catch { /* no credentials store */ }
-        // Any install (Evin 2026-12-13): the model downloads at first launch, before a trial,
-        // key or licence exists. The signed install token is fetched when the download starts;
-        // it registers the install only, so it works with Usage statistics off.
+        // Any install (Evin 2026-12-13): a free user who shares transcripts has no key, licence or
+        // trial, and an ended trial's token is refused. The signed install token is fetched when the
+        // download starts; it registers the install only, so it works with Usage statistics off.
         try {
           const installId = require('./services/InstallPingManager').getOrCreateInstallId();
           if (typeof installId === 'string' && installId) {
@@ -4189,6 +4191,7 @@ export class AppState {
     this._modelAutoInstall = new AutoAnswerModelAutoInstall({
       env: process.env,
       devBuild: () => !app.isPackaged,
+      eligibility: () => this.autoAnswerModelEligibility(),
       meetingActive: () => this.isMeetingActive,
       removedByUser: () => {
         const settings = SettingsManager.getInstance();
@@ -4207,6 +4210,25 @@ export class AppState {
       log: (line) => console.log(line),
     });
     return this._modelAutoInstall;
+  }
+
+  /**
+   * Who gets the model in the background (Evin 2026-12-13): a Pro licence or a Natively API key the
+   * server accepted; a free user who shares transcripts; never during a free trial.
+   */
+  private autoAnswerModelEligibility(): import('./services/autoAnswerModelAutoInstall').BackgroundDownloadEligibility {
+    const { backgroundDownloadEligibility } = require('./services/autoAnswerModelAutoInstall') as typeof import('./services/autoAnswerModelAutoInstall');
+    let paid = false;
+    let trialActive = false;
+    try {
+      const { isLicencePremium, trialTimeIsUp } = require('./services/proAccess') as typeof import('./services/proAccess');
+      paid = isLicencePremium();
+      trialActive = !trialTimeIsUp();
+    } catch { /* no licence module: free */ }
+    if (!paid) paid = this.acceptedNativelyKeyPresent();
+    let sharing = false;
+    try { sharing = this.getAutoAnswerAccess().uploads === true; } catch { sharing = false; }
+    return backgroundDownloadEligibility({ paid, trialActive, sharing });
   }
 
   /** A quiet moment for the background install, re-checked when the timer fires. */
@@ -11010,6 +11032,8 @@ export class AppState {
     if (!granted && !this.getAutoAnswerAccess().allowed) this.cancelAutoAnswer();
     try { if (!granted) this.trainingUploader().withdraw(); else void this.trainingUploader().flush(); } catch { /* best effort */ }
     console.log(`[AppState] autoAnswerTrainingConsent ${granted ? 'granted' : 'withdrawn'}`);
+    // A free user who now shares may have the model (Evin 2026-12-13); withdrawn, the file stays.
+    if (granted) this.scheduleAutoAnswerModelInstall('sharing_on', 5_000);
     return true;
   }
 
@@ -11028,6 +11052,8 @@ export class AppState {
       }
       if (!SettingsManager.getInstance().set('autoAnswerOfferPending', kind)) return;
       console.log(`[AutoAnswer] offer card queued: ${kind} (${event})`);
+      // A purchase: the model downloads in the background (Evin 2026-12-13; skipped unless eligible).
+      if (kind === 'paid') this.scheduleAutoAnswerModelInstall('purchase', 5_000);
       this._broadcastToAllWindows('auto-answer:offer-changed', { offer: this.getAutoAnswerOffer() });
     } catch { /* an offer, never a blocker */ }
   }
@@ -11083,6 +11109,8 @@ export class AppState {
       const fp = keyFingerprint(key);
       if (sm.get('autoAnswerAcceptedKeyFingerprint') === fp) return;
       sm.set('autoAnswerAcceptedKeyFingerprint', fp);
+      // A paid user now: the model downloads in the background (Evin 2026-12-13).
+      this.scheduleAutoAnswerModelInstall('key_accepted', 5_000);
       // A paid card waiting for this (a key whose first check failed): the launcher looks again.
       this._broadcastToAllWindows('auto-answer:offer-changed', { offer: this.getAutoAnswerOffer() });
     } catch { /* settings degraded: the key still works, Auto Answer falls back to Pro-or-sharing */ }

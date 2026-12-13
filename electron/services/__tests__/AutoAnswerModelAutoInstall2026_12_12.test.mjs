@@ -14,18 +14,19 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '../../..');
-const { AutoAnswerModelAutoInstall, autoInstallSwitchedOff, autoInstallForcedOn, removedByUserNow } = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/autoAnswerModelAutoInstall.js')).href);
+const { AutoAnswerModelAutoInstall, autoInstallSwitchedOff, autoInstallForcedOn, removedByUserNow, backgroundDownloadEligibility } = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/autoAnswerModelAutoInstall.js')).href);
 
 const settle = () => new Promise((r) => setImmediate(r));
 
 function rig(over = {}) {
     const calls = [];
     const logs = [];
-    const world = { dev: false, meeting: false, removed: false, state: { state: 'available' }, ...over };
+    const world = { dev: false, eligibility: 'ok', meeting: false, removed: false, state: { state: 'available' }, ...over };
     let finish = null;
     const deps = {
         env: world.env || {},
         devBuild: () => world.dev,
+        eligibility: () => world.eligibility,
         meetingActive: () => world.meeting,
         removedByUser: () => world.removed,
         status: () => world.state,
@@ -39,7 +40,7 @@ function rig(over = {}) {
         log: (l) => logs.push(l),
     };
     const ai = new AutoAnswerModelAutoInstall(deps, 2, world.maxCancels ?? 2);
-    return { ai, calls, logs, world, done: (s) => finish(s) };
+    return { ai, deps, calls, logs, world, done: (s) => finish(s) };
 }
 
 describe('when it starts', () => {
@@ -79,12 +80,12 @@ describe('when it starts', () => {
 
     test('a dependency that throws reads as "do not start"', () => {
         const ai = new AutoAnswerModelAutoInstall({
-            env: {}, meetingActive: () => { throw new Error('x'); },
+            env: {}, eligibility: () => 'ok', meetingActive: () => { throw new Error('x'); },
             removedByUser: () => false, status: () => ({ state: 'available' }), install: () => Promise.resolve({ state: 'installed' }), log: () => {},
         });
         assert.equal(ai.blockedBy(), 'meeting_active');
         const ai2 = new AutoAnswerModelAutoInstall({
-            env: {}, meetingActive: () => false,
+            env: {}, eligibility: () => 'ok', meetingActive: () => false,
             removedByUser: () => { throw new Error('store'); }, status: () => ({ state: 'available' }), install: () => Promise.resolve({ state: 'installed' }), log: () => {},
         });
         assert.equal(ai2.blockedBy(), 'removed_by_user');
@@ -256,4 +257,47 @@ describe('trial users get the model too (Evin 2026-12-13)', () => {
     assert.ok(trial > 0 && install > trial, 'install after trial');
     assert.match(block, /getOrCreateInstallId\(\)[\s\S]{0,200}kind: 'install',\s*installId,\s*token: \(\) => require\('\.\/services\/FunnelTelemetry'\)\.funnelTelemetry\.installToken\(installId\)/);
   });
+});
+
+
+describe('who gets the background download (Evin 2026-12-13, second rule)', () => {
+    test('paid, or a free sharer; never during a trial', () => {
+        const e = (paid, trialActive, sharing) => backgroundDownloadEligibility({ paid, trialActive, sharing });
+        assert.equal(e(true, false, false), 'ok', 'a licence or an accepted Natively key');
+        assert.equal(e(true, true, false), 'ok', 'paid during a trial: paid wins');
+        assert.equal(e(false, true, false), 'in_trial');
+        assert.equal(e(false, true, true), 'in_trial', 'sharing during a trial still waits for the trial to end');
+        assert.equal(e(false, false, true), 'ok', 'a free user who shares');
+        assert.equal(e(false, false, false), 'not_entitled', 'free, not sharing: no model');
+    });
+
+    test('the installer starts only when eligible; missing or throwing means not entitled', async () => {
+        for (const [eligibility, blocked] of [['in_trial', 'in_trial'], ['not_entitled', 'not_entitled'], ['ok', null]]) {
+            const r = rig({ eligibility });
+            assert.equal(r.ai.blockedBy(), blocked, eligibility);
+        }
+        const r = rig();
+        r.deps.eligibility = () => { throw new Error('no licence store'); };
+        assert.equal(r.ai.blockedBy(), 'not_entitled');
+        delete r.deps.eligibility;
+        assert.equal(r.ai.blockedBy(), 'not_entitled');
+    });
+
+    test('main wires it: licence or accepted key, trial clock, sharing; triggers after sharing, a key, a purchase', () => {
+        const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+        assert.match(main, /eligibility: \(\) => this\.autoAnswerModelEligibility\(\),/);
+        const at = main.indexOf('private autoAnswerModelEligibility()');
+        const body = main.slice(at, main.indexOf('\n  }\n', at));
+        assert.match(body, /paid = isLicencePremium\(\);\s*trialActive = !trialTimeIsUp\(\);/);
+        assert.match(body, /if \(!paid\) paid = this\.acceptedNativelyKeyPresent\(\);/);
+        assert.match(body, /sharing = this\.getAutoAnswerAccess\(\)\.uploads === true;/);
+        assert.match(main, /if \(granted\) this\.scheduleAutoAnswerModelInstall\('sharing_on', 5_000\);/);
+        assert.match(main, /this\.scheduleAutoAnswerModelInstall\('key_accepted', 5_000\);/);
+        assert.match(main, /if \(kind === 'paid'\) this\.scheduleAutoAnswerModelInstall\('purchase', 5_000\);/);
+    });
+
+    test('the trial credential only while the trial runs, so an ended trial falls through to the install token', () => {
+        const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+        assert.match(main, /if \(cm\.getNativelyApiKey\(\) === TRIAL_SENTINEL_KEY && !trialTimeIsUp\(\)\) \{/);
+    });
 });

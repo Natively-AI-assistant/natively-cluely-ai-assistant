@@ -1,9 +1,15 @@
 // electron/services/autoAnswerModelAutoInstall.ts
 //
 // Installs the Auto Answer model (the on-device decider, ~151 MB) in the
-// background, between meetings (2026-12-12). Since 2026-12-13 (Evin) it runs
-// for every install from the first launch, with no UI and whether or not
-// Auto Answer is on: the model is ready the moment Auto Answer is used.
+// background, between meetings (2026-12-12), with no UI and whether or not
+// Auto Answer is on, for the users who may use it (Evin 2026-12-13, second
+// rule; the first, every install from the first launch, was dropped the same
+// day):
+//   - a paid user: a Pro licence, or a Natively API key the server accepted;
+//   - a free user who shares transcripts (free Auto Answer needs sharing);
+//   - never during a free trial: a trial user gets it once the trial is over
+//     (and they pay or share), or by clicking Download in Settings.
+// Sharing switched off later stops Auto Answer but keeps the file.
 //
 // Why: Auto Answer now decides first and then generates (draftAheadGuard.ts,
 // autoAnswerDraftsAhead), so the decider's time is answer time. On-device it
@@ -13,9 +19,9 @@
 // for the decision cost about 0.2 s with the model and about 0.8 s without.
 //
 // Rules:
-//  - Only when the installer says the model is available (an API key, a Pro
-//    licence, a live free trial, or the install's signed token; unsupported
-//    machines never get here). Auto Answer need not be on.
+//  - Only for the users above (backgroundDownloadEligibility), and only when
+//    the installer says the model is available (unsupported machines never
+//    get here). Auto Answer need not be on.
 //  - Not in a development run (an unpackaged app), so a test profile does not
 //    pull 151 MB from production; NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL=on
 //    allows it there.
@@ -34,8 +40,20 @@
 
 export interface AutoInstallState { state: string; retryable?: boolean }
 
+/** Who gets the background download (Evin 2026-12-13): paid, or a free sharer; never during a trial. */
+export type BackgroundDownloadEligibility = 'ok' | 'in_trial' | 'not_entitled';
+
+export function backgroundDownloadEligibility(s: { paid: boolean; trialActive: boolean; sharing: boolean }): BackgroundDownloadEligibility {
+    if (s.paid === true) return 'ok';
+    if (s.trialActive === true) return 'in_trial';
+    if (s.sharing === true) return 'ok';
+    return 'not_entitled';
+}
+
 export interface AutoAnswerModelAutoInstallDeps {
     env: Record<string, string | undefined>;
+    /** backgroundDownloadEligibility for this user now. Missing or throwing: not entitled. */
+    eligibility?(): BackgroundDownloadEligibility;
     /** True in an unpackaged (development) run. */
     devBuild?(): boolean;
     meetingActive(): boolean;
@@ -76,6 +94,9 @@ export class AutoAnswerModelAutoInstall {
         let dev = false;
         try { dev = d.devBuild?.() === true; } catch { dev = false; }
         if (dev && !autoInstallForcedOn(d.env)) return 'dev_build';
+        let eligible: BackgroundDownloadEligibility = 'not_entitled';
+        try { eligible = d.eligibility?.() ?? 'not_entitled'; } catch { eligible = 'not_entitled'; }
+        if (eligible !== 'ok') return eligible;
         if (this.controller) return 'running';
         if (this.failures >= this.maxAttempts) return 'gave_up';
         if (this.cancels >= this.maxCancels) return 'cancelled_too_often';
