@@ -112,6 +112,7 @@ import { isDefaultOpenAiSttBase } from '../../electron/audio/openaiSttBaseUrl';
 import { isRecognitionLanguageOffered, PARAKEET_ONLY_LANGUAGE_KEYS, sttProviderRejectsLanguage } from '../../electron/config/languages';
 import { SettingsGuide } from './guide/SettingsGuide';
 import { dispatchGuide } from './guide/useGuide';
+import { clickThroughRefusedCopy } from './overlay/clickThroughRefusedCopy.mjs';
 
 // ---------------------------------------------------------------------------
 // StarRating — renders filled/empty stars for culture ratings
@@ -3153,8 +3154,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                     </div>
 
                                                     {/* Mouse Passthrough Toggle — Adapted from public PR #113 */}
-                                                    <div className="flex items-center justify-between px-4 py-3">
-                                                        <div className="flex items-center gap-4">
+                                                    <div className="flex items-center justify-between gap-4 px-4 py-3">
+                                                        <div className="flex items-center gap-4 min-w-0">
                                                             <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
                                                                 <PointerOff size={20} />
                                                             </div>
@@ -3162,7 +3163,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                 <h3 className="settings-title text-text-primary">{t('Mouse Passthrough')}</h3>
                                                                 <p className="text-xs text-text-secondary mt-0.5">
                                                                     {mousePassthroughRefused
-                                                                        ? t('Its shortcut is in use by another app, so there would be no way back. Rebind Toggle Mouse Passthrough under Keybinds first.')
+                                                                        ? clickThroughRefusedCopy(window.electronAPI?.platform, t).settings
                                                                         : t('Pass all mouse clicks through to the app beneath.')}
                                                                 </p>
                                                             </div>

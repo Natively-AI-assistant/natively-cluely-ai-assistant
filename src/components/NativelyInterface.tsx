@@ -506,6 +506,7 @@ import { audioBannerId, pickOverlayBanners } from './overlay/overlayBannerSlots.
 import { MarkdownImage } from './MarkdownImage';
 import { proStandDownCopy } from './overlay/proStandDownCopy.mjs';
 import { ownKeyRefusedCopy } from './overlay/ownKeyRefusedCopy.mjs';
+import { clickThroughRefusedCopy } from './overlay/clickThroughRefusedCopy.mjs';
 import { forgetSettledSttOutages, sttReconnectingKey, sttStoppedKey } from './overlay/sttBannerKeys.mjs';
 
 // ── Streaming-height headroom buffer (native OS window resize during token
@@ -12478,6 +12479,7 @@ Provide only the answer, nothing else.`;
   const audioBannerSlotId = audioBannerId(audioWarningSeverity(systemAudioWarning), audioFailureBannerActive && sttFailed);
   const proStandDownBanner = proStandDownCopy(proStandDown, t);
   const ownKeyRefusedBanner = ownKeyRefusedCopy(ownKeyRefused, t);
+  const clickThroughRefusedText = clickThroughRefusedCopy(window.electronAPI?.platform, t);
   const bannerSlots = pickOverlayBanners({
     [audioBannerSlotId]: !!systemAudioWarning,
     'stt-error': sttStatusBannerOpen && sttStatusBanner?.tone === 'error',
@@ -13285,13 +13287,13 @@ Provide only the answer, nothing else.`;
                   icon={<Keyboard strokeWidth={2.2} />}
                   message={
                     <>
-                      {t('Click-through stays off: its shortcut')}{' '}
+                      {clickThroughRefusedText.bannerLead}{' '}
                       <span className="ov-banner-keys">
                         {(shortcuts.toggleMousePassthrough || [getModifierSymbol('cmd'), 'Shift', 'B']).map((key, i) => (
                           <kbd key={i}>{key}</kbd>
                         ))}
                       </span>{' '}
-                      {t('is in use by another app, so there would be no way back. Rebind it in Settings.')}
+                      {clickThroughRefusedText.bannerTail}
                     </>
                   }
                   onDismiss={() => setClickThroughRefused(false)}

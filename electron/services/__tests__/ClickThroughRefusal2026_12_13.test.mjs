@@ -56,6 +56,13 @@ test('the overlay waits for main before showing click-through on, and shows the 
   assert.match(overlay, /testId="fold-click-through-refused"/);
 });
 
+test('the banner takes its words from the platform-aware copy, not a fixed string', () => {
+  assert.match(overlay, /clickThroughRefusedCopy\(window\.electronAPI\?\.platform, t\)/);
+  assert.match(overlay, /\{clickThroughRefusedText\.bannerLead\}/);
+  assert.match(overlay, /\{clickThroughRefusedText\.bannerTail\}/);
+  assert.doesNotMatch(overlay, /t\('is in use by another app, so there would be no way back/);
+});
+
 test('a refusal is cleared once click-through does turn on', () => {
   assert.match(overlay, /setIsMousePassthrough\(v\);\s*\/\/[^\n]*\n\s*if \(v\) setClickThroughRefused\(false\);/);
 });
@@ -63,6 +70,6 @@ test('a refusal is cleared once click-through does turn on', () => {
 test('the Settings switch also waits for main and says why it stayed off', () => {
   const settings = read('src/components/SettingsOverlay.tsx');
   assert.match(settings, /if \(newState && !result\.enabled\) setMousePassthroughRefused\(true\)/);
-  assert.match(settings, /mousePassthroughRefused\s*\?\s*t\('Its shortcut is in use by another app/);
+  assert.match(settings, /mousePassthroughRefused\s*\?\s*clickThroughRefusedCopy\(window\.electronAPI\?\.platform, t\)\.settings/);
   assert.match(settings, /if \(enabled\) setMousePassthroughRefused\(false\)/);
 });
