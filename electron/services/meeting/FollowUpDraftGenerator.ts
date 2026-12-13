@@ -532,8 +532,7 @@ ${hasSubject ? `SUBJECT LINE (the "subject" key):
 - No closing punctuation, no quotes, no emoji.${INCLUDE_NEXT_STEPS ? '' : `
 - Do not promise "next steps" or "action items" in the subject: this email does not list them.`}` : 'No "subject" key — this draft is not an email.'}
 
-MEETING NOTES:
-${inputs}`;
+MEETING NOTES: the context that follows.`;
 
     const jsonShapeHint = hasSubject
       ? `{"subject": "the subject line, written per SUBJECT LINE above", "body": "the follow-up email text"}`
@@ -543,6 +542,8 @@ ${inputs}`;
       schemaName: 'FollowUpDraft',
       systemPrompt,
       jsonShapeHint,
+      // The notes travel only here, never also in systemPrompt: the context is sent
+      // after the system prompt on every provider (discussion #840).
       userContent: inputs,
       llmHelper: this.llmHelper,
       // Timeout only — deliberately NOT routed to purpose:'extraction'. Drafting a

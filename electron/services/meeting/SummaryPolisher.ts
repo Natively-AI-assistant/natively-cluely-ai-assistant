@@ -40,6 +40,10 @@ export class SummaryPolisher {
   // string as its reference set) never has an action item to catch. Leaving the block in
   // and only prohibiting it in the prompt risks the model mentioning one anyway and being
   // silently rejected by the gate, discarding the whole rewrite — a real bug on this branch.
+  //
+  // The corpus is the call's context (userContent) and is not repeated in the system
+  // prompt: generateMeetingSummary sends the context after the system prompt on every
+  // provider, so a copy in both paid for the notes twice per call (discussion #840).
   private buildGroundedNotes(p: PolishSummaryParams, includeActionItems: boolean = true): string {
     const parts: string[] = [];
     if (p.deterministicSummary.length) parts.push(`Summary points:\n${p.deterministicSummary.map(s => `- ${s}`).join('\n')}`);
@@ -80,8 +84,7 @@ export class SummaryPolisher {
 STRICT RULES:${nextStepsRule}
 ${sharedRules}
 
-NOTES:
-${grounded}`;
+NOTES: the context that follows.`;
 
     const jsonShapeHint = `{ "summary": ["sentence 1", "sentence 2", "sentence 3"] }`;
 
@@ -177,8 +180,7 @@ STRICT RULES:
 
 ${contextText}` : ''}
 
-NOTES:
-${grounded}`;
+NOTES: the context that follows.`;
 
     const jsonShapeHint = `{ "title": "the meeting's name", "overview": "one flowing paragraph summarizing the whole meeting" }`;
 
@@ -270,8 +272,7 @@ ${grounded}`;
 
 ${contextText}` : ''}
 
-NOTES:
-${grounded}`;
+NOTES: the context that follows.`;
 
     let title: string | null = null;
     await generateStructured<{ title: string }>({

@@ -414,10 +414,12 @@ test('SummaryPolisher.polish(): prompt does not ask for a next step and withhold
     'polish()\'s user content must withhold the Action items block');
 
   await polisher.polishOverview(params);
-  assert.match(captured.systemPrompt, /Action items:/,
-    'polishOverview() must keep the Action items block — it is a whole-meeting prose paragraph, not the Summary next-step slot');
+  // The corpus travels in the user content only, never also in the system prompt
+  // (discussion #840: it was sent twice per call).
   assert.match(captured.userContent, /Action items:/,
-    'polishOverview()\'s user content must keep the Action items block');
+    'polishOverview() must keep the Action items block — it is a whole-meeting prose paragraph, not the Summary next-step slot');
+  assert.doesNotMatch(captured.systemPrompt, /Action items:/,
+    'polishOverview()\'s system prompt must not repeat the corpus');
 });
 
 // ── Overview scales with meeting length (2026-08-25, product decision) ────────
@@ -477,7 +479,7 @@ test('polishOverview(): prompt states a concrete word/paragraph target that diff
     'the long-meeting prompt must ask for genuine paragraph breaks');
 });
 
-test('polishOverview(): both the short-band and long-band prompts still carry the full STRICT RULES and NOTES block (regression guard for the truncated-branch trap)', async () => {
+test('polishOverview(): both the short-band and long-band prompts still carry the full STRICT RULES and the NOTES pointer (regression guard for the truncated-branch trap)', async () => {
   const captured = {};
   const llm = {
     generateMeetingSummary: async (systemPrompt, userContent) => {
@@ -515,10 +517,13 @@ test('polishOverview(): both the short-band and long-band prompts still carry th
       `totalTokensEstimate=${totalTokensEstimate}: prompt is missing the no-filler rule`);
     assert.match(prompt, /return an empty "overview" string/,
       `totalTokensEstimate=${totalTokensEstimate}: prompt is missing the empty-overview escape hatch`);
-    assert.match(prompt, /NOTES:\n/,
-      `totalTokensEstimate=${totalTokensEstimate}: prompt is missing the NOTES: block`);
-    assert.match(prompt, /Adopt PostHog for analytics/,
-      `totalTokensEstimate=${totalTokensEstimate}: the NOTES: block must actually carry the grounded content`);
+    assert.match(prompt, /NOTES: the context that follows/,
+      `totalTokensEstimate=${totalTokensEstimate}: prompt is missing the pointer to the NOTES`);
+    // The grounded content is the call's context, sent once (discussion #840).
+    assert.match(captured.userContent, /Adopt PostHog for analytics/,
+      `totalTokensEstimate=${totalTokensEstimate}: the context must actually carry the grounded content`);
+    assert.doesNotMatch(prompt, /Adopt PostHog for analytics/,
+      `totalTokensEstimate=${totalTokensEstimate}: the system prompt must not repeat the grounded content`);
   }
 });
 
