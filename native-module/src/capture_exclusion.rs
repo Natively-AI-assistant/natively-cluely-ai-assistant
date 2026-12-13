@@ -22,6 +22,10 @@
 //!   Windows — `SetWindowDisplayAffinity` WDA_EXCLUDEFROMCAPTURE / WDA_NONE on
 //!             each top-level window EnumWindows reports for this process.
 //!             Before Windows 10 2004 the exclusion shows as a black box.
+//!             The restore skips hidden windows: WDA_NONE on Chromium's hidden
+//!             framed helper window (Chrome_WidgetWin_0) makes DWM paint it as
+//!             a blank white, click-through window until the process exits
+//!             (reproduced 2026-12-13 on 10.0.26300, a user report and here).
 
 use napi::bindgen_prelude::*;
 
@@ -100,13 +104,41 @@ mod imp {
     }
 }
 
+/// What a Windows sweep does to one window. Pure, so it is tested on every OS.
+#[derive(Debug, PartialEq)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+enum Step {
+    Exclude,
+    Restore,
+    Leave,
+}
+
+/// `current_none`: the window's display affinity is WDA_NONE.
+///
+/// Excluding covers hidden windows on purpose: a dialog or tooltip is marked
+/// before its first composited frame. Restoring does not: WDA_NONE on a hidden
+/// window can make DWM paint it (see the module docs), and a hidden window has
+/// nothing to show in a capture anyway.
+// Known limit: a reused hidden window (a tooltip) stays excluded after
+// Undetectable turns off, so it is missing from captures in normal mode;
+// restore it on its next show if that ever matters.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn step(excluded: bool, visible: bool, current_none: bool) -> Step {
+    match (excluded, current_none) {
+        (true, true) => Step::Exclude,
+        (false, false) if visible => Step::Restore,
+        _ => Step::Leave,
+    }
+}
+
 #[cfg(target_os = "windows")]
 mod imp {
+    use super::{step, Step};
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows::Win32::System::Threading::GetCurrentProcessId;
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowDisplayAffinity, GetWindowThreadProcessId, SetWindowDisplayAffinity,
-        WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR, WDA_NONE,
+        EnumWindows, GetWindowDisplayAffinity, GetWindowThreadProcessId, IsWindowVisible,
+        SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR, WDA_NONE,
     };
 
     struct Sweep<'a> {
@@ -125,8 +157,9 @@ mod imp {
         }
         let mut current = 0u32;
         let _ = GetWindowDisplayAffinity(hwnd, &mut current);
-        if sweep.excluded {
-            if current == WDA_NONE.0 {
+        let visible = IsWindowVisible(hwnd).as_bool();
+        match step(sweep.excluded, visible, current == WDA_NONE.0) {
+            Step::Exclude => {
                 // Before Windows 10 2004, WDA_EXCLUDEFROMCAPTURE is accepted
                 // but behaves as WDA_MONITOR (a black box in the capture). The
                 // WDA_MONITOR retry only matters if a build rejects the call.
@@ -136,8 +169,12 @@ mod imp {
                     sweep.changed += 1;
                 }
             }
-        } else if current != WDA_NONE.0 && SetWindowDisplayAffinity(hwnd, WDA_NONE).is_ok() {
-            sweep.changed += 1;
+            Step::Restore => {
+                if SetWindowDisplayAffinity(hwnd, WDA_NONE).is_ok() {
+                    sweep.changed += 1;
+                }
+            }
+            Step::Leave => {}
         }
         BOOL(1)
     }
@@ -157,5 +194,35 @@ mod imp {
 mod imp {
     pub fn sweep(_excluded: bool, _own: &[usize]) -> u32 {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{step, Step};
+
+    #[test]
+    fn excludes_unprotected_windows_visible_or_not() {
+        assert_eq!(step(true, true, true), Step::Exclude);
+        assert_eq!(step(true, false, true), Step::Exclude);
+    }
+
+    #[test]
+    fn leaves_already_excluded_windows_alone_while_on() {
+        assert_eq!(step(true, true, false), Step::Leave);
+        assert_eq!(step(true, false, false), Step::Leave);
+    }
+
+    #[test]
+    fn restores_only_visible_windows() {
+        assert_eq!(step(false, true, false), Step::Restore);
+        // The white-window bug: WDA_NONE on a hidden window makes DWM paint it.
+        assert_eq!(step(false, false, false), Step::Leave);
+    }
+
+    #[test]
+    fn nothing_to_restore_on_unprotected_windows() {
+        assert_eq!(step(false, true, true), Step::Leave);
+        assert_eq!(step(false, false, true), Step::Leave);
     }
 }
