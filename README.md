@@ -18,6 +18,8 @@ It is built for job seekers in live interviews (behavioral, coding and system de
 
 **On heynatively.com:** [Pricing](https://heynatively.com/pricing) · [How Natively compares](https://heynatively.com/compare) · [Security and data flow](https://heynatively.com/security) · [Forks and license guide](https://heynatively.com/blog/forks-and-alternatives) · [Download](https://github.com/Natively-AI-assistant/natively-cluely-ai-assistant/releases/latest)
 
+**Official repository and website:** this repository, [github.com/Natively-AI-assistant/natively-cluely-ai-assistant](https://github.com/Natively-AI-assistant/natively-cluely-ai-assistant), is the only official source of Natively, and [heynatively.com](https://heynatively.com) is its only website. Current prices are always on [heynatively.com/pricing](https://heynatively.com/pricing); copies of this README on other sites and in forks can be out of date.
+
 <div align="center">
 
 **A free-for-personal-use alternative to Cluely, Final Round AI, LockedIn AI and Interview Coder, with the same overlay workflow as Cluely.**
@@ -132,9 +134,9 @@ Natively is free for personal use with no time limit when it runs on your own AP
 
 | Tool | Free option | Paid price | Platforms | Source |
 | :-- | :-- | :-- | :-- | :-- |
-| **Natively** | Free for personal use on your own keys or Ollama, no time limit; 30-minute free trial on Natively's AI | Pro license $30 a year or $60 lifetime; Natively API plans from $8 a month | macOS and Windows desktop | [heynatively.com/pricing](https://heynatively.com/pricing) |
+| **Natively** | Free for personal use on your own keys or Ollama, no time limit; 30-minute free trial on Natively's AI | Pro license $30 a year or $60 lifetime; Natively API plans from $8 a month | macOS 12+ (Apple Silicon and Intel) and Windows 10/11 desktop | [heynatively.com/pricing](https://heynatively.com/pricing) |
 | **Cluely** | Starter plan; its limits are not published | Pro $24.99 a month billed yearly ($299.88). Hiding from screen sharing is a separate Pro + Undetectability plan at $79.99 a month billed yearly (holiday-sale prices) | macOS, Windows, iOS | [cluely.com/pricing](https://cluely.com/pricing) |
-| **Final Round AI** | Preparation tools only; no free live sessions and no trial | Pro from $25 a month | macOS 14.4+ and Windows desktop | [finalroundai.com/pricing](https://www.finalroundai.com/pricing) |
+| **Final Round AI** | Preparation tools only; no free live sessions and no trial | Pro $150 a month, $83.33 a month billed quarterly, or $25 a month billed yearly ($300), read 13 December 2026 | macOS 14.4+ and Windows desktop | [finalroundai.com/subscription](https://www.finalroundai.com/subscription) |
 | **LockedIn AI** | Free plan with no card; its site states the limit two different ways | $49.99 a month billed quarterly (half-price offer), or $69.99 billed monthly | Windows, macOS, iOS, Android, web | [lockedinai.com/pricing](https://www.lockedinai.com/pricing) |
 | **Verve AI** | 3 copilot sessions a month, 15 minutes each | Standard $44.99 a month ($16.99 a month billed annually) | Web, macOS, Windows, mobile | [vervecopilot.com/pricing](https://www.vervecopilot.com/pricing) |
 | **Interview Coder** | None: the download is free, every AI feature needs a subscription | $299 a month (1,000 credits) or $799 lifetime | macOS and Windows desktop | [interviewcoder.co](https://www.interviewcoder.co/#pricing) |
