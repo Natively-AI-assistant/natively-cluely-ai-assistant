@@ -75,6 +75,8 @@ export interface AnswerRequest {
   /** Estimated tokens of the mode's attached text (mode-retrieval-port referenceCorpusTokens).
    *  Set by the engine bridge; absent/null = unknown = no whole-corpus handling. */
   attachedCorpusTokens?: number | null;
+  /** A reference explicitly attached to this request, independent of the saved mode/profile. */
+  turnReferenceAttached?: boolean;
   /** Size and count of the profile documents the profile port hands over whole this turn
    *  (profile-retrieval-port profileWholeInfo). Set by the engine bridge; absent/null = retrieval as before. */
   profileWhole?: { tokens: number; docs: number } | null;
@@ -322,7 +324,7 @@ export function decide(req: AnswerRequest): Readonly<TurnDecision> {
   const packFits = typeof req.attachedCorpusTokens === 'number'
     && req.attachedCorpusTokens > 0 && req.attachedCorpusTokens <= WHOLE_PACK_MAX_TOKENS;
   const sourcePrimaryTurn = cls.path === 'FAST' && !cls.shouldRetrieve
-    && (policy.attachedMaterialIsPrimary === true || smallCorpus || packFits)
+    && (policy.attachedMaterialIsPrimary === true || smallCorpus || packFits || req.turnReferenceAttached === true)
     && req.hasAttachedDocuments === true && req.profileOnlyDocuments !== true
     && !cls.questionTypes.includes('META_REQUEST')
     && policy.retrievalPolicy.enabled

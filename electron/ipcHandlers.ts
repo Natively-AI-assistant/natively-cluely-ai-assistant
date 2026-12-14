@@ -40,6 +40,7 @@ import { buildRerankProbe } from './services/reranking/rerankProbe';
 import { ProviderStatusRegistry } from './services/ProviderStatusRegistry';
 import { SkillsManager } from './services/SkillsManager';
 import { SAFE_DOCUMENT_EXTENSIONS } from './services/SafeDocumentTextExtractor';
+import { readChatResumeAttachment } from './services/ChatResumeAttachment';
 import { DEFAULT_BUILTIN_SKILL_IDS, type SkillUploadPayload } from './services/skills/SkillValidator';
 
 import { TRIAL_SENTINEL_KEY, DOM_CONTEXT_MAX_CHARS } from './config/constants';
@@ -1762,7 +1763,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       message: string,
       imagePaths?: string[],
       context?: string,
-      options?: { skipSystemPrompt?: boolean; ignoreKnowledgeMode?: boolean; surface?: 'live' | 'chat'; liveQuestion?: boolean },
+      options?: { skipSystemPrompt?: boolean; ignoreKnowledgeMode?: boolean; surface?: 'live' | 'chat'; liveQuestion?: boolean; referenceContext?: string },
     ): Promise<null> => {
       let myController: AbortController | null = null;
       let _manualFgToken: string | null = null;
@@ -1798,6 +1799,15 @@ export function initializeIpcHandlers(appState: AppState): void {
           try { return appState.getWindowHelper?.()?.getOverlayWindow?.()?.webContents?.id === senderId ? 'live' : 'chat'; } catch { return 'chat'; }
         })();
         const myStreamId = ++_chatStreamId;
+        // Request-local DATA only: never append to message, history, or a stored profile.
+        const { validateTurnReferenceContext, turnReferenceShouldGovern } = require('./context-intelligence/retrieval/turn-reference') as typeof import('./context-intelligence/retrieval/turn-reference');
+        let referenceContext: string | undefined;
+        try {
+          referenceContext = validateTurnReferenceContext(options?.referenceContext);
+        } catch (error) {
+          event.sender.send('gemini-stream-error', (error as Error).message, { streamId: myStreamId });
+          return null;
+        }
         const priorStream = _chatStreamsBySender.get(senderId);
         if (priorStream) {
           try { priorStream.controller.abort(); } catch { /* noop */ }
@@ -2245,6 +2255,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               pathTag: 'ipc',
               queryRewriter: require('./context-intelligence/retrieval/rewriter-binding').bindQueryRewriter(llmHelper),
               question: v3Question,
+              referenceContext,
               // PR #429 Bug 002: omitted entirely, so it defaulted to false even
               // when the user attached screenshots — the V3 classifier then never
               // added SCREEN_SPECIFIC / SCREEN_FACT and the image was not treated
@@ -2886,7 +2897,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             const orchProbe = llmHelper.getKnowledgeOrchestrator?.();
             probeProfileReady = profileFactsReady((orchProbe as any)?.activeResume?.structured_data ?? null);
           } catch { /* no profile — assistant reply stands */ }
-          const probe = resolveIdentityProbe(message, probeProfileReady);
+          const probe = resolveIdentityProbe(message, probeProfileReady || Boolean(referenceContext));
           // candidate_fast_path → fall through; the fast-path block below owns it.
           if (probe.kind === 'assistant_reply') {
             const identityHit = probe.reply;
@@ -3064,6 +3075,10 @@ export function initializeIpcHandlers(appState: AppState): void {
           speakerPerspective: 'user',
           activeMode: manualActiveMode,
         });
+        // A persistent attachment supplements ordinary and screen questions;
+        // only candidate-factual asks select it as the governing source.
+        const turnReferenceOwnsAnswer = Boolean(referenceContext)
+          && turnReferenceShouldGovern(message, answerPlan.profileContextPolicy, Boolean(imagePaths?.length));
 
         // Custom-Mode Source Disambiguation (2026-07-06): build the
         // CustomModeExecutionContract ONCE and resolve the turn's SOURCE
@@ -3092,7 +3107,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           const { resolveTurnSourceDecision } = require('./llm/turnSourceDecision') as typeof import('./llm/turnSourceDecision');
           const { resolveSourceOwnership } = require('./llm/sourceOwnership');
           const _docGrounded = manualActiveMode?.documentGroundedCustomModeActive === true;
-          const _hasRefFiles = Boolean((manualActiveMode && (manualActiveMode as any).hasReferenceFiles) ?? false);
+          const _hasRefFiles = Boolean(referenceContext) || Boolean((manualActiveMode && (manualActiveMode as any).hasReferenceFiles) ?? false);
           const _hasCustomPrompt = Boolean((manualActiveMode && (manualActiveMode as any).hasCustomPrompt) ?? false);
           const _hasLiveTranscript = Boolean(intelligenceManager.getFormattedContext(100)?.trim());
           const _hasProfileFacts = _hasProfileFactsForTurn;
@@ -3129,6 +3144,17 @@ export function initializeIpcHandlers(appState: AppState): void {
                 },
               })
             : null;
+          if (turnReferenceOwnsAnswer) {
+            // A candidate-factual ask selects this request's reference, not
+            // the saved profile's résumé. Keep one decision for admission,
+            // generation and validation; never initialize or change a profile.
+            _userExplicitSource = 'reference_files';
+            manualTurnSourceDecision = resolveTurnSourceDecision({
+              sourceContract: { sourceAuthority: 'reference_files_only', defaultOwner: 'reference_files', allowedExplicitSwitches: [] },
+              explicitRequest: 'reference_files',
+              availability: { hasReferenceFiles: true, hasProfileFacts: false, hasJobDescription: false, hasLiveTranscript: _hasLiveTranscript, hasMeetingRag: false },
+            });
+          }
 
           // CONTEXT INTELLIGENCE V3 — legacy trace emission (Layer B: manual chat).
           //
@@ -3171,7 +3197,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             // docs/context-os/real-custom-mode-repair/06_ROOT_CAUSE_REPORT.md.
             // Replaces the live regex-heuristic chain above (still used as
             // fallback when no mode is active / arbiter threw).
-            persistedSourceAuthority: manualActiveMode?.sourceContract?.sourceAuthority ?? null,
+            persistedSourceAuthority: turnReferenceOwnsAnswer ? 'reference_files_only' : manualActiveMode?.sourceContract?.sourceAuthority ?? null,
             userExplicitSource: _userExplicitSource,
             turnSourceDecision: manualTurnSourceDecision,
           });
@@ -3235,7 +3261,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               sourceAuthority: manualSourceContract.sourceAuthority,
               answerType: answerPlan.answerType,
               plannerVoicePerspective: answerPlan.voicePerspective,
-              hasReferenceFiles: Boolean((manualActiveMode as any)?.hasReferenceFiles),
+              hasReferenceFiles: Boolean(referenceContext) || Boolean((manualActiveMode as any)?.hasReferenceFiles),
               hasProfileFacts: _hasProfileFactsForTurn,
               hasLiveTranscript: Boolean(intelligenceManager.getFormattedContext(100)?.trim()),
               // Evidence-execution-repair (2026-07-11): same explicit switch
@@ -3615,7 +3641,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         }
         // An attached screenshot IS the context (2026-09-07): "this" / "explain"
         // with an image must reach the vision path, not the clarification.
-        if (!context && !autoContextSnapshot && !imagePaths?.length && isBareFollowUp(message)) {
+        if (!context && !autoContextSnapshot && !imagePaths?.length && !referenceContext && isBareFollowUp(message)) {
           let clarSurface: 'manual' | 'lecture' | 'sales' = 'manual';
           try {
             const { ModesManager } = require('./services/ModesManager');
@@ -3914,7 +3940,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         const coordinatorReachableForThisTurn = coordinatorWouldHandleMixedTurn
           && isIntelligenceFlagEnabled('contextOsEvidencePackEnabled')
           && isIntelligenceFlagEnabled('contextOsMultiFamilyEvidenceEnabled');
-        const profileEvidenceEligible = !imagePaths?.length && !isCodingChat
+        const profileEvidenceEligible = !referenceContext && !imagePaths?.length && !isCodingChat
           && !isAssistantIdentityQuestion(message)
           && !isStealthChat
           && answerPlan.answerType !== 'ethical_usage_answer'
@@ -4466,9 +4492,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         const coordinatorInScopeKinds = Boolean(manualTurnSourceDecision)
           && manualTurnSourceDecision!.requiredEvidenceKinds.length > 0
           && manualTurnSourceDecision!.requiredEvidenceKinds.every((k) => KNOWN_COORDINATOR_KINDS.has(k))
-          && manualTurnSourceDecision!.requiredEvidenceKinds.some((k) => (
+          && (turnReferenceOwnsAnswer || manualTurnSourceDecision!.requiredEvidenceKinds.some((k) => (
             k === 'profile_resume' || k === 'projects' || k === 'profile_jd'
-          ));
+          )));
         let coordinatorGovernedProfileEvidence = false;
         if (!isCodingChat
             && !selectedProfileEvidence
@@ -4477,7 +4503,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             && turnContract
             && manualTurnSourceDecision
             && coordinatorInScopeKinds
-            && ownershipAllowsProfileEvidence
+            && (ownershipAllowsProfileEvidence || turnReferenceOwnsAnswer)
             && isIntelligenceFlagEnabled('contextOsEvidencePackEnabled')
             && isIntelligenceFlagEnabled('contextOsMultiFamilyEvidenceEnabled')) {
           try {
@@ -4624,6 +4650,19 @@ export function initializeIpcHandlers(appState: AppState): void {
             manualContextOsGeneration = null;
             console.warn('[CONTEXT-OS] TurnEvidenceCoordinator skipped (non-fatal):', coordinatorErr?.message || coordinatorErr);
           }
+        }
+
+        if (turnReferenceOwnsAnswer && referenceContext && turnContract && isIntelligenceFlagEnabled('contextOsEvidencePackEnabled')) {
+          const { buildTurnReferencePack } = require('./context-intelligence/retrieval/turn-reference') as typeof import('./context-intelligence/retrieval/turn-reference');
+          manualContextOsGeneration = {
+            contract: turnContract,
+            turnQuestion: message,
+            evidencePack: buildTurnReferencePack(referenceContext, message, turnContract, manualContextOsGeneration?.evidencePack),
+            modeSnapshot: { modeId: manualActiveMode?.id ?? null, modeName: manualActiveMode?.name ?? null, sourceAuthority: 'reference_files_only' },
+            turnSourceDecision: manualTurnSourceDecision,
+            govern: true,
+          };
+          coordinatorGovernedProfileEvidence = true;
         }
 
         // Mutual exclusion with the JIT profile route: when selectManualProfileEvidence
@@ -4811,6 +4850,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             // never added to the model-visible prompt (the doc-grounded prompt
             // still strips prior assistant turns), so anti-contamination holds.
             {
+              referenceContext,
               answerType: answerPlan.answerType,
               forbiddenContextLayers: answerPlan.forbiddenContextLayers,
               // F-502: the t0-pinned mode. streamContextPolicy documents this as
@@ -5347,7 +5387,9 @@ export function initializeIpcHandlers(appState: AppState): void {
             } catch (completenessErr: any) {
               console.warn('[IPC] code completeness check skipped:', completenessErr?.message);
             }
-          } else {
+          } else if (!turnReferenceOwnsAnswer) {
+            // Saved-profile validation and repair cannot judge a reference-owned
+            // answer. Its governing evidence pack is validated below.
             // Spec §7 / §12.9: validate PROFILE answers post-generation. Detects
             // the assistant-identity leak ("I am Natively"), false "no access" /
             // "no experience" refusals when the profile exists, wrong perspective,
@@ -8101,6 +8143,13 @@ export function initializeIpcHandlers(appState: AppState): void {
       }
     } catch (error) {
       console.warn('[direct-assist] reference files unavailable, proceeding without them:', (error as Error)?.message);
+    }
+
+    if (request.referenceContext?.trim()) {
+      referenceFiles.unshift({
+        fileName: 'Current chat resume',
+        content: request.referenceContext,
+      });
     }
 
     let meetingTranscript = '';
@@ -17185,6 +17234,23 @@ export function initializeIpcHandlers(appState: AppState): void {
     } catch (error: any) {
       console.error('[IPC] profile:get-company-dossier error:', error);
       return null;
+    }
+  });
+
+  safeHandle('chat:select-resume', async () => {
+    try {
+      const result = await dialog.showOpenDialog({
+        title: 'Attach resume to current chat',
+        properties: ['openFile'],
+        filters: [{ name: 'Resume (TXT, DOCX, text PDF)', extensions: ['txt', 'docx', 'pdf'] }],
+      });
+      if (result.canceled || result.filePaths.length === 0) {
+        return { success: false, cancelled: true };
+      }
+      const attachment = await readChatResumeAttachment(result.filePaths[0]);
+      return { success: true, attachment };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Could not read the selected resume.' };
     }
   });
 

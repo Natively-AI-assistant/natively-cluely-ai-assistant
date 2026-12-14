@@ -389,15 +389,19 @@ function permanentRules(readingSurface: boolean, modeId?: string): string {
   return rules.join('\n- ');
 }
 
-function authorityRules(d: Readonly<TurnDecision>): string {
+function authorityRules(d: Readonly<TurnDecision>, evidence: readonly EvidenceItem[]): string {
   const lines: string[] = [];
+  const personalReference = evidence.some((e) => e.sourceId === 'turn-resume' && e.sourceType === 'REFERENCE_FILE'
+    && e.acceptedFor.some((claim) => claim.startsWith('USER_')));
   // Spoken self-statements count (2026-09-24, owner decision): in a live
   // interview the user describes their own work OUT LOUD, and the interviewer
   // follows up on it later; refusing it ("I don't have the specifics of that
   // project") contradicts what the interviewer already heard. What the user
   // only TYPED about their own experience still needs the résumé — the same
   // line the Real-time prompt draws for self-claimed experience.
-  if (d.personalClaimsRequireEvidence) lines.push('Personal claims require RESUME or verified profile evidence, or the user\'s own SPOKEN words in the '
+  if (d.personalClaimsRequireEvidence) lines.push('Personal claims require RESUME or verified profile evidence'
+    + (personalReference ? ', or authorized REFERENCE_FILE evidence stating those personal facts' : '')
+    + ', or the user\'s own SPOKEN words in the '
     + 'CURRENT meeting transcript (lines labelled ME:). A THEM line is the other party and never evidences the user\'s experience; '
     + 'a line labelled "ME (typed to the assistant)" or a User line in the conversation does not evidence the user\'s own experience either.');
   if (d.jobClaimsRequireJdEvidence) lines.push('Job-requirement claims require JOB_DESCRIPTION evidence.');
@@ -1432,7 +1436,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
         + 'and repeating it would be indistinguishable to the user from revealing your own.')
       : '',
     push('permanent_rules', `# Rules\n- ${permanentRules(input.readingSurface === true, policy.id)}`),
-    push('source_authority', authorityRules(d) ? `# Source authority\n${authorityRules(d)}` : ''),
+    push('source_authority', authorityRules(d, input.evidence) ? `# Source authority\n${authorityRules(d, input.evidence)}` : ''),
     push('mode', `# Mode\n${policy.name} — ${policy.purpose}`),
     // A disclosure-strict mode (Seminar) with NOTHING attached, on a turn that
     // never retrieves. The grounding line below presupposes a document ("label it

@@ -15,6 +15,7 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  Paperclip,
   Pencil,
   PointerOff,
   RefreshCw,
@@ -373,7 +374,7 @@ import 'katex/dist/katex.min.css';
 import DOMPurify from 'dompurify';
 import { normalizeFinalizedMarkdownMath, renderStreamingMarkdown } from '../lib/streamingMarkdown';
 import ReactMarkdown from 'react-markdown';
-import { useT } from '../i18n';
+import { useLanguage, useT } from '../i18n';
 // System-design diagram artifacts: a ```mermaid block in an answer is drawn as
 // a diagram card. Mermaid itself is loaded on demand inside mermaidRenderer —
 // none of these imports pull it into this chunk.
@@ -424,6 +425,10 @@ import { ChatHintLine, ChatNoteLine, DirectAssistNotice } from './ui/DirectAssis
 import RollingTranscript from './ui/RollingTranscript';
 import SwapText from './ui/SwapText';
 import ScreenshotTray from './overlay/ScreenshotTray';
+import {
+  createChatResumeAttachment,
+  EMPTY_CHAT_RESUME_STATE,
+} from './overlay/chatResumeAttachment';
 import ChromeFold from './overlay/ChromeFold';
 import { useOverlayTrial } from './overlay/useOverlayTrial';
 import { TrialChip, TrialNoticeBanner } from './overlay/TrialNotice';
@@ -1411,7 +1416,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const isGlassTheme = interfaceTheme === 'liquid-glass';
   const isModernTheme = interfaceTheme === 'modern';
   const shellRef = React.useRef<HTMLDivElement>(null);
-  const t = useT();
+  const { lang, t } = useLanguage();
+  const resumeText = (english: string, chinese: string) => lang === 'zh' ? chinese : t(english);
+  const [resumeState, setResumeState] = useState(EMPTY_CHAT_RESUME_STATE);
+  const [chatResume] = useState(() => createChatResumeAttachment(setResumeState));
+  useEffect(() => () => chatResume.dispose(), [chatResume]);
   const [isExpanded, setIsExpanded] = useState(true);
   // The free trial that starts by itself with a meeting: what to say about it.
   const trial = useOverlayTrial();
@@ -5459,6 +5468,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     if (!window.electronAPI?.onSessionReset) return;
     const unsubscribe = window.electronAPI.onSessionReset(() => {
       console.log('[NativelyInterface] Resetting session state...');
+      chatResume.clear();
       window.electronAPI?.cancelChatStream?.();
       chatStreamIdRef.current = null;
       chatStreamSourceRef.current = null;
@@ -5558,7 +5568,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       analytics.trackConversationStarted();
     });
     return () => unsubscribe();
-  }, []);
+  }, [chatResume]);
 
   const handleScreenshotAttach = (data: { path: string; preview: string }) => {
     setIsExpanded(true);
@@ -7166,6 +7176,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     pageContext: directPageContext,
     transcript,
     userMessageId,
+    referenceContext,
   }: {
     source: DirectAssistSource;
     currentRequest: string;
@@ -7173,6 +7184,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     pageContext?: { dom?: string; ocr?: string; url?: string; title?: string };
     transcript?: string;
     userMessageId?: string;
+    referenceContext?: string;
   }) => {
     legacyIntelligenceTombstonedRef.current = true;
     liveAnswerGenIdRef.current = Number.MAX_SAFE_INTEGER;
@@ -7239,6 +7251,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         ...(directPageContext ? { pageContext: directPageContext } : {}),
         ...(imagePaths && imagePaths.length > 0 ? { imagePaths } : {}),
         ...(transcript ? { transcript } : {}),
+        ...(referenceContext !== undefined ? { referenceContext } : {}),
       });
       if (activeDirectAssistRef.current?.requestId !== requestId) return;
       if (!response.accepted || response.requestId !== requestId) {
@@ -7307,6 +7320,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   }, [flushToken, settleDirectAssistIncomplete]);
 
   const resetChatState = useCallback(() => {
+    chatResume.clear();
     cancelActiveChatStream();
     diagramRepairBlockedRef.current.clear();
     previousDiagramRef.current = null;
@@ -7316,7 +7330,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     lastManualSubmitRef.current = null;
     manualSubmitInFlightRef.current = false;
     directAssistHistoryRef.current = [];
-  }, [cancelActiveChatStream]);
+  }, [cancelActiveChatStream, chatResume]);
 
   const finalizeStreamingByIntent = useCallback(
     (intent: string, text: string) => {
@@ -9374,6 +9388,10 @@ Provide only the answer, nothing else.`;
     analytics.trackChatQuestionSent();
 
     const currentAttachments = attachedContext;
+    // Snapshot before dispatch: replacement/removal affects only future requests.
+    // Main wraps this raw text as factual, untrusted reference data. Adding a
+    // renderer wrapper here would exceed the accepted document limit at its edge.
+    const resumeReferenceContext = chatResume.getSnapshot().attachment?.content;
 
     // Clear inputs immediately
     setInputValue('');
@@ -9441,6 +9459,7 @@ Provide only the answer, nothing else.`;
           imagePaths: currentAttachments.map((attachment) => attachment.path),
           pageContext: directPageContext,
           userMessageId,
+          ...(resumeReferenceContext !== undefined ? { referenceContext: resumeReferenceContext } : {}),
         });
       } finally {
         manualSubmitInFlightRef.current = false;
@@ -9504,6 +9523,7 @@ Provide only the answer, nothing else.`;
         userText || 'Analyze this screenshot',
         currentAttachments.length > 0 ? currentAttachments.map((s) => s.path) : undefined,
         conversationContextForSubmit, // Pass freshly-derived context so "answer this" works
+        resumeReferenceContext !== undefined ? { referenceContext: resumeReferenceContext } : undefined,
       );
     } catch (err) {
       // R-17: release the claim taken above — see the note at the other call site.
@@ -12316,6 +12336,55 @@ Provide only the answer, nothing else.`;
                   isLightTheme={isLightTheme}
                   t={t}
                 />
+
+                <div className="mb-2 space-y-1" data-testid="chat-resume-attachment">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      disabled={resumeState.loading}
+                      onClick={() => void chatResume.select(() => window.electronAPI.chatSelectResume())}
+                      aria-describedby="chat-resume-help"
+                      className={`flex shrink-0 items-center gap-1.5 px-2 h-7 border rounded-[9px] text-[11px] font-medium interaction-base interaction-press disabled:opacity-50 disabled:cursor-wait ${controlSurfaceClass}`}
+                      style={appearance.controlStyle}
+                    >
+                      {resumeState.loading
+                        ? <RefreshCw className="w-3 h-3 animate-spin" aria-hidden="true" />
+                        : <Paperclip className="w-3 h-3" aria-hidden="true" />}
+                      {resumeState.loading
+                        ? resumeText('Reading resume…', '正在读取简历…')
+                        : resumeState.attachment
+                          ? resumeText('Replace resume', '替换简历')
+                          : resumeText('Attach resume', '上传简历')}
+                    </button>
+                    <span className="min-w-0 flex-1 truncate text-[11px] overlay-text-secondary" aria-live="polite">
+                      {resumeState.attachment?.fileName}
+                    </span>
+                    {(resumeState.attachment || resumeState.loading) && (
+                      <button
+                        type="button"
+                        onClick={chatResume.clear}
+                        aria-label={resumeText('Remove resume from future requests', '从后续请求中移除简历')}
+                        className="w-7 h-7 shrink-0 rounded-[9px] flex items-center justify-center interaction-base interaction-press overlay-bare-icon"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                  <p id="chat-resume-help" className="text-[10px] leading-relaxed overlay-text-muted">
+                    {resumeText(
+                      'TXT, DOCX, or text-based PDF. Parsed locally; sent to the selected model with typed questions in this chat. Removal affects future requests.',
+                      '支持 TXT、DOCX、文字型 PDF。本地解析，文字提问时发给当前所选模型；移除仅影响后续请求。',
+                    )}
+                  </p>
+                  {resumeState.error && (
+                    <p role="alert" className="text-[11px] leading-relaxed text-red-400 break-words">
+                      {resumeState.error.message || resumeText('Could not read this resume.', '无法读取此简历。')}
+                      {resumeState.error.previousRetained && (
+                        <> {resumeText('Your previous resume is still attached.', '原简历仍保留。')}</>
+                      )}
+                    </p>
+                  )}
+                </div>
 
                 {/* data-stealth-engage marks this subtree as
                                     the ONLY clickable region that engages the

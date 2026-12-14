@@ -25,6 +25,7 @@ import {
 import { gatewaySeatReadsImages, readsImages, resolveVision, resolveVisionAuto, type VisionFacts, type VisionModelState, type VisionVerdict } from "./llm/visionResolver"
 import { forgetBreakersOfOtherSelections, orderVisionCandidates } from "./llm/visionOrdering"
 import { hasOnDeviceScreenText, ON_DEVICE_SCREEN_REFUSED_MESSAGE } from "./context-intelligence/question/on-device-screen"
+import { validateTurnReferenceContext, selectTurnReference, renderTurnReference, withTurnReferencePrompt, buildTurnReferencePack } from "./context-intelligence/retrieval/turn-reference"
 import { getVisionCapabilityStore, normalizeVisionBaseURL, storedVisionAnswer, storedVisionOverride, storedVisionTest, visionWireModel } from "./llm/visionCapabilityStore"
 import { VisionProbe, VISION_PROBE_QUESTION, VISION_PROBE_SYSTEM } from "./llm/visionProbe"
 import { parseOpenRouterVision } from "./llm/providerVisionData"
@@ -9766,7 +9767,9 @@ let isMultimodal = !!(imagePaths?.length);
     // buildDocumentGroundedUserContent as `priorContext`, explicitly labeled
     // "for pronoun resolution only" so it can never be mistaken for document
     // evidence.
-    const callerSuppliedContextForPriorResolution = context;
+    let callerSuppliedContextForPriorResolution = context;
+    const turnReference = validateTurnReferenceContext(routeOptions?.referenceContext);
+    const turnReferenceBlock = turnReference ? renderTurnReference(selectTurnReference(turnReference, message)) : '';
 
     // RC1 FIX (Profile Intelligence production-fix round 2, 2026-07-05): capture
     // whether the CALLER originally passed CHAT_MODE_PROMPT (manual chat's
@@ -9921,7 +9924,7 @@ let isMultimodal = !!(imagePaths?.length);
     }
     // PI gate (2026-09-30): last, so the mode lookup is paid only when the
     // intercept would otherwise run. See isProfileIntelligenceAllowedForTurn.
-    const shouldRunKnowledge = !ignoreKnowledgeMode &&
+    const shouldRunKnowledge = !ignoreKnowledgeMode && !turnReference &&
       !documentGroundedCustomModeActive &&
       this.knowledgeOrchestrator?.isKnowledgeMode() &&
       this.isProfileIntelligenceAllowedForTurn(routeOptions?.pinnedModeId);
@@ -10506,6 +10509,7 @@ let isMultimodal = !!(imagePaths?.length);
     // (extraDataScopes) or the payload's own markup discloses.
     const contextScopes = [
       ...extraDataScopes,
+      ...(turnReference ? ['reference_files' as ProviderDataScope] : []),
       ...(context?.trim() ? ['transcript' as ProviderDataScope] : []),
       ...this.inferContextScopes(context),
       ...this.inferEmbeddedMessageScopes(message),
@@ -10516,16 +10520,20 @@ let isMultimodal = !!(imagePaths?.length);
       for (const scope of deniedOutboundScopes) {
         this.logScopeFallback(scope, ollamaAvailable ? 'routing' : 'omitting');
       }
-      if (deniedOutboundScopes.includes('reference_files') && forceDocumentGrounding && !ollamaAvailable) {
+      if (deniedOutboundScopes.includes('reference_files') && (forceDocumentGrounding || turnReference) && !ollamaAvailable) {
         yield DOCUMENT_GROUNDING_SCOPE_DENIED_MESSAGE;
         return;
       }
       if (ollamaAvailable) {
         const ollamaScopePrompt = this.resolveLocalSystemPrompt(this.injectLanguageInstruction(systemPromptOverride || HARD_SYSTEM_PROMPT));
-        yield* this.streamWithOllama(message, context, ollamaScopePrompt, imagePaths, abortSignal, this.localVisionOverride(imagePaths));
+        const localMessage = turnReferenceBlock ? withTurnReferencePrompt(message, turnReferenceBlock) : message;
+        yield* this.streamWithOllama(localMessage, context, ollamaScopePrompt, imagePaths, abortSignal, this.localVisionOverride(imagePaths));
         return;
       }
-      if (deniedOutboundScopes.includes('transcript')) context = undefined;
+      if (deniedOutboundScopes.includes('transcript')) {
+        context = undefined;
+        if (turnReference) callerSuppliedContextForPriorResolution = undefined;
+      }
       if (deniedOutboundScopes.includes('reference_files')) context = undefined;
       if (deniedOutboundScopes.includes('profile_history')) context = undefined;
       if (deniedOutboundScopes.includes('post_call_summary')) context = undefined;
@@ -10561,7 +10569,8 @@ let isMultimodal = !!(imagePaths?.length);
           const endpointPrompt = this.injectLanguageInstruction(systemPromptOverride || HARD_SYSTEM_PROMPT);
           let emitted = false;
           try {
-            for await (const piece of this.streamWithCustom(message, context, imagePaths, endpointPrompt, abortSignal)) {
+            const localMessage = turnReferenceBlock ? withTurnReferencePrompt(message, turnReferenceBlock) : message;
+            for await (const piece of this.streamWithCustom(localMessage, context, imagePaths, endpointPrompt, abortSignal)) {
               emitted = true;
               yield piece;
             }
@@ -10583,7 +10592,8 @@ let isMultimodal = !!(imagePaths?.length);
         if (localVisionAvailable) {
           console.warn(`[VisionPolicy] routing screenshot to local vision: ${visionDecision.reason}`);
           const localVisionPrompt = this.resolveLocalSystemPrompt(this.injectLanguageInstruction(systemPromptOverride || HARD_SYSTEM_PROMPT));
-          yield* this.streamWithOllama(message, context, localVisionPrompt, imagePaths, abortSignal, this.localVisionOverride(imagePaths));
+          const localMessage = turnReferenceBlock ? withTurnReferencePrompt(message, turnReferenceBlock) : message;
+          yield* this.streamWithOllama(localMessage, context, localVisionPrompt, imagePaths, abortSignal, this.localVisionOverride(imagePaths));
           return;
         }
         if (visionDecision.whenLocalUnavailable === 'block') {
@@ -10710,6 +10720,8 @@ let isMultimodal = !!(imagePaths?.length);
       }
     }
 
+    if (turnReferenceBlock) evidenceBlockForPrompt = [turnReferenceBlock, evidenceBlockForPrompt].filter(Boolean).join('\n\n');
+
     // ── OKF Phase 0/3 structured document-grounded telemetry ────────────
     // Observe-only: makes the retrieval pipeline (chunks AND OKF cards)
     // measurable. No behavior change — purely descriptive of what was
@@ -10796,6 +10808,13 @@ let isMultimodal = !!(imagePaths?.length);
       // pack while V3's composed user prompt was silently discarded.
       if (_cog && _cog.govern && !v3OwnedTurn && (forceDocumentGrounding || callerPreResolvedPack) && isIntelligenceFlagEnabled('contextOsEvidencePackEnabled')) {
         const { renderGoverningFactualBlock } = require('./intelligence/context-os') as typeof import('./intelligence/context-os');
+        if (turnReference && _cog.contract.sourceOwner === 'reference_files'
+            && _cog.evidencePack?.packId !== `${_cog.contract.turnId}:turn-reference`
+            && !_cog.evidencePack?.items.some((item) => item.sourceId === 'turn-resume')) {
+          // Preserve an existing strict reference mode, adding this turn's file
+          // to the same authorized pack rather than changing the mode policy.
+          _cog.evidencePack = buildTurnReferencePack(turnReference, message, _cog.contract, _cog.evidencePack);
+        }
         const pack = _cog.evidencePack;
         if (!pack) throw new Error('governed turn missing canonical EvidencePack');
         // Current-screen evidence outranks a TEXT-evidence decline
@@ -10850,7 +10869,7 @@ let isMultimodal = !!(imagePaths?.length);
       }
     } catch (cogErr: any) {
       const governedContext = routeOptions?.contextOsGeneration as import('./intelligence/context-os').ContextOsGenerationContext | undefined;
-      if (governedContext?.govern && forceDocumentGrounding) throw cogErr;
+      if (governedContext?.govern && (forceDocumentGrounding || turnReference)) throw cogErr;
       console.warn('[LLMHelper] Context OS evidence-pack governance skipped (non-fatal):', cogErr?.message);
     }
 
@@ -10859,7 +10878,7 @@ let isMultimodal = !!(imagePaths?.length);
       // Typed pack is the factual authority. Question-first/last framing (same
       // shape buildDocumentGroundedUserContent uses) around the typed block.
       // priorContext (referent-only) is preserved for pronoun resolution.
-      const referent = callerSuppliedContextForPriorResolution
+      const referent = callerSuppliedContextForPriorResolution && !(turnReference && deniedOutboundScopes.includes('transcript'))
         ? `\n\n## RECENT CONVERSATION (for pronoun resolution only — not a source of facts)\n${callerSuppliedContextForPriorResolution}`
         : '';
       const governedQuestion = (routeOptions?.contextOsGeneration as import('./intelligence/context-os').ContextOsGenerationContext | undefined)?.turnQuestion?.trim()
@@ -10950,11 +10969,16 @@ let isMultimodal = !!(imagePaths?.length);
       }
     }
 
+    if (turnReferenceBlock) {
+      const alreadyFactual = Boolean(contextOsGoverningBlock) || (forceDocumentGrounding && evidenceBlockForPrompt.includes(turnReferenceBlock));
+      userContent = withTurnReferencePrompt(userContent, alreadyFactual ? '' : turnReferenceBlock);
+    }
+
     // Some legacy transports construct their request from `message`/`context`
     // rather than `userContent`. Once a typed pack governs, normalize all
     // transports to the same sole factual payload so Ollama/custom providers
     // cannot receive a competing raw retrieval or transcript channel.
-    if (contextOsGoverningBlock) {
+    if (contextOsGoverningBlock || turnReferenceBlock) {
       message = userContent;
       context = undefined;
       combinedContext = '';

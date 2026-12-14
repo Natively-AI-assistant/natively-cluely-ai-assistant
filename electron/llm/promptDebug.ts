@@ -14,7 +14,10 @@
 //
 // Off unless NATIVELY_PROMPT_DEBUG=1, and never in a packaged build. It never
 // records request headers (credentials live there) or URL query strings
-// (Gemini REST can carry ?key=), and it scrubs base64 image bytes.
+// (Gemini REST can carry ?key=), and it scrubs base64 image bytes. Document
+// reference blocks are omitted from both composition and wire records, including
+// nested debug metadata. Responses to document-bearing requests are omitted too:
+// a provider may quote the document without retaining its reference framing.
 //
 // NATIVELY_PROMPT_DEBUG_BLOCK_HOSTS=api.openai.com,api.anthropic.com records
 // the request and answers it locally with a 401 instead of sending it, so a
@@ -54,7 +57,8 @@ interface WireRecord {
     system: string;
     systemSha: string;
     messages: Array<{ role: string; text: string }>;
-    note: (Omit<PromptCompositionNote, 'system' | 'user'> & { seq: number; systemSha: string; userSha: string; systemMatchesWire: boolean; userMatchesWire: boolean }) | null;
+    note: (Omit<CompositionRecord, 'system' | 'user'> & { systemMatchesWire: boolean; userMatchesWire: boolean }) | null;
+    documentContentOmitted?: boolean;
     status?: number;
     response?: string;
     responseChars?: number;
@@ -65,7 +69,15 @@ let installed = false;
 let seq = 0;
 let noteSeq = 0;
 
-function state(): { records: WireRecord[]; notes: Array<PromptCompositionNote & { seq: number; ts: number }> } {
+type CompositionRecord = PromptCompositionNote & {
+    seq: number;
+    ts: number;
+    systemSha: string;
+    userSha: string;
+    documentContentOmitted?: boolean;
+};
+
+function state(): { records: WireRecord[]; notes: CompositionRecord[] } {
     const g = globalThis as any;
     return (g.__nativelyPromptDebug ||= { records: [], notes: [] });
 }
@@ -84,10 +96,104 @@ export function isPromptDebugEnabled(): boolean {
 
 const sha = (s: string): string => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
 
-function scrub(value: string): string {
-    return value
+const DOCUMENT_OMITTED = '[reference document omitted]';
+const DOCUMENT_SOURCES = /^(?:REFERENCE_FILE|RESUME|JOB_DESCRIPTION|PROJECT_FILE|CANDIDATE_FILE|CODING_SAMPLE)$/i;
+const DOCUMENT_FIELDS = /^(?:reference_?files?|reference_?context|resume_?(?:text|content)|document_?(?:text|content)|attachment_?(?:text|content))$/i;
+interface Redaction { documents: boolean }
+
+// Match closing delimiters in the SAME encoding as the opener. Decoding a
+// whole string first would let a differently escaped fake closing tag in the
+// document expose the rest of that document to the logger.
+const DOCUMENT_BLOCKS = [
+    ['<', '>'],
+    ['&lt;', '&gt;'],
+    ['&#(?:0*60|x0*3c);', '&#(?:0*62|x0*3e);'],
+    [String.raw`\\u003c`, String.raw`\\u003e`],
+].map(([open, end]) => {
+    const attributes = `(?:(?!${end})[\\s\\S])*?`;
+    const referenceTag = '(reference_file|active_mode_retrieved_context|candidate_resume)';
+    const truncated = '[^\\S\\r\\n]*\\r?\\n[\\s\\S]*$';
+    return {
+        reference: new RegExp(`${open}${referenceTag}\\b${attributes}${end}[\\s\\S]*?${open}/\\1\\s*${end}`, 'gi'),
+        evidence: new RegExp(`${open}evidence\\b(${attributes})${end}[\\s\\S]*?${open}/evidence\\s*${end}`, 'gi'),
+        truncatedReference: new RegExp(`${open}${referenceTag}\\b${attributes}${end}${truncated}`, 'gi'),
+        truncatedEvidence: new RegExp(`${open}evidence\\b(${attributes})${end}${truncated}`, 'gi'),
+    };
+});
+
+/** Decode one layer at a time, AFTER removing raw blocks. Otherwise an escaped
+ * closing tag inside untrusted document text could terminate its outer block. */
+function decodeMarkup(value: string): string {
+    return value.replace(/&(?:amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);|\\u00(?:3c|3e|22|26|27)/gi, (entity) => {
+        const named: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'" };
+        const lower = entity.toLowerCase();
+        if (named[lower]) return named[lower];
+        const code = lower.startsWith('\\u') ? parseInt(lower.slice(2), 16)
+            : lower.startsWith('&#x') ? parseInt(lower.slice(3, -1), 16) : parseInt(lower.slice(2, -1), 10);
+        return [34, 38, 39, 60, 62].includes(code) ? String.fromCharCode(code) : entity;
+    });
+}
+
+function scrub(value: string, redaction: Redaction, depth = 0): string {
+    // Debug extras sometimes contain JSON.stringify(evidence/route options),
+    // including JSON inside JSON. Traverse those with the same object policy.
+    if (/^\s*[\[{"]/.test(value)) {
+        try {
+            const parsed: unknown = JSON.parse(value);
+            return JSON.stringify(scrubValue(parsed, redaction, depth + 1));
+        } catch { /* ordinary prompt text */ }
+    }
+    let text = value;
+    let omitted = false;
+    for (let i = 0; i < 8; i++) {
+        const omit = () => { omitted = true; redaction.documents = true; return DOCUMENT_OMITTED; };
+        const evidence = (block: string, attributes: string) => {
+            const source = /\bsource_type\s*=\s*["']([\w]+)["']/i.exec(decodeMarkup(attributes))?.[1];
+            return source && DOCUMENT_SOURCES.test(source) ? omit() : block;
+        };
+        for (const pattern of DOCUMENT_BLOCKS) {
+            text = text.replace(pattern.reference, omit).replace(pattern.evidence, evidence);
+            // Local trimming can cut a block before its closing tag. Actual
+            // blocks have a newline after the opener; retain inline mentions
+            // in system instructions ("If <reference_file> appears ...").
+            text = text.replace(pattern.truncatedReference, omit).replace(pattern.truncatedEvidence, evidence);
+        }
+        const decoded = decodeMarkup(text);
+        if (decoded === text) break;
+        if (i === 7) {
+            redaction.documents = true;
+            return '[debug value omitted: encoding limit]';
+        }
+        text = decoded;
+    }
+    return (omitted ? text : value)
         .replace(/(data:[\w.+-]+\/[\w.+-]+;base64,)[A-Za-z0-9+/]{64,}={0,2}/g, '$1[binary omitted]')
         .replace(/[A-Za-z0-9+/]{512,}={0,2}/g, '[binary omitted]');
+}
+
+/** Only sanitized copies enter the ring or disk; never mutate provider data. */
+function scrubValue(value: unknown, redaction: Redaction, depth = 0): any {
+    if (depth > 20) {
+        redaction.documents = true;
+        return '[debug value omitted: nesting limit]';
+    }
+    if (typeof value === 'string') return scrub(value, redaction, depth);
+    if (Array.isArray(value)) return value.map((item) => scrubValue(item, redaction, depth + 1));
+    if (!value || typeof value !== 'object') return value;
+    const obj = value as Record<string, unknown>;
+    const source = obj.sourceType ?? obj.source_type ?? obj.kind;
+    if (typeof source === 'string' && DOCUMENT_SOURCES.test(source)) {
+        redaction.documents = true;
+        // Section, title, metadata and even IDs may be derived from the file.
+        return { sourceType: source, content: DOCUMENT_OMITTED };
+    }
+    return Object.fromEntries(Object.entries(obj).map(([key, item]) => {
+        if (DOCUMENT_FIELDS.test(key) && item != null) {
+            redaction.documents = true;
+            return [key, DOCUMENT_OMITTED];
+        }
+        return [key, scrubValue(item, redaction, depth + 1)];
+    }));
 }
 
 function providerFor(host: string): string {
@@ -181,20 +287,24 @@ function persist(line: unknown): void {
 
 function matchNote(system: string, messages: Array<{ role: string; text: string }>): WireRecord['note'] {
     const notes = state().notes;
-    const userText = messages.map((m) => m.text).join('\n');
+    const redaction = { documents: false };
+    const safeSystem = scrub(system, redaction);
+    const userText = messages.map((m) => scrub(m.text, redaction)).join('\n');
+    const systemSha = sha(system);
+    const userSha = messages.length ? sha(messages[messages.length - 1].text) : null;
     for (let i = notes.length - 1; i >= 0; i--) {
         const n = notes[i];
         if (Date.now() - n.ts > 120_000) break;
         const head = n.system.slice(0, 200);
         const qHead = n.user.slice(0, 200);
-        if ((head && system.includes(head)) || (qHead && userText.includes(qHead))) {
-            const { system: ns, user: nu, ...rest } = n;
+        if (n.systemSha === systemSha || n.userSha === userSha
+            || (head && head !== DOCUMENT_OMITTED && safeSystem.includes(head))
+            || (qHead && qHead !== DOCUMENT_OMITTED && userText.includes(qHead))) {
+            const { system: _system, user: _user, ...rest } = n;
             return {
                 ...rest,
-                systemSha: sha(ns),
-                userSha: sha(nu),
-                systemMatchesWire: ns === system,
-                userMatchesWire: messages.length > 0 && nu === messages[messages.length - 1].text,
+                systemMatchesWire: n.systemSha === systemSha,
+                userMatchesWire: n.userSha === userSha,
             };
         }
     }
@@ -223,10 +333,19 @@ export function notePromptComposition(note: PromptCompositionNote): void {
     const st = state();
     const facts = turnFacts && Date.now() - turnFacts.ts < 30_000 ? turnFacts.facts : undefined;
     turnFacts = null;
-    const entry = { ...note, extra: { ...(note.extra ?? {}), ...(facts ? { turnFacts: facts } : {}) }, seq: ++noteSeq, ts: Date.now() };
+    const redaction = { documents: false };
+    const entry: CompositionRecord = {
+        ...scrubValue({ ...note, extra: { ...(note.extra ?? {}), ...(facts ? { turnFacts: facts } : {}) } }, redaction),
+        seq: ++noteSeq,
+        ts: Date.now(),
+        // Compare originals by digest without retaining the document in notes.
+        systemSha: sha(note.system),
+        userSha: sha(note.user),
+        ...(redaction.documents ? { documentContentOmitted: true } : {}),
+    };
     st.notes.push(entry);
     if (st.notes.length > 50) st.notes.shift();
-    persist({ kind: 'composition', ...entry, systemSha: sha(note.system), userSha: sha(note.user) });
+    persist({ kind: 'composition', ...entry });
 }
 
 export function getPromptDebugState(): { records: WireRecord[]; notes: unknown[] } {
@@ -264,7 +383,8 @@ export function installPromptDebug(): void {
                     const u = new URL(url);
                     const host = u.host.toLowerCase();
                     const modelFromPath = /models\/([^:/]+)/.exec(u.pathname)?.[1] ?? null;
-                    record = {
+                    const redaction = { documents: false };
+                    const captured: WireRecord = scrubValue({
                         seq: ++seq,
                         ts: new Date().toISOString(),
                         provider: providerFor(host),
@@ -274,13 +394,16 @@ export function installPromptDebug(): void {
                         stream: parsed.stream === true || /stream/i.test(u.pathname),
                         blocked: blocked.has(host),
                         params: paramsOf(parsed),
-                        system: scrub(norm.system),
+                        system: norm.system,
                         systemSha: sha(norm.system),
-                        messages: norm.messages.map((m) => ({ role: m.role, text: scrub(m.text) })),
+                        messages: norm.messages,
                         note: matchNote(norm.system, norm.messages),
-                    };
+                    }, redaction);
+                    if (redaction.documents || (captured.note?.documentContentOmitted
+                        && captured.note.systemMatchesWire && captured.note.userMatchesWire)) captured.documentContentOmitted = true;
+                    record = captured;
                     const st = state();
-                    st.records.push(record);
+                    st.records.push(captured);
                     if (st.records.length > RING_MAX) st.records.shift();
                 }
             }
@@ -300,14 +423,21 @@ export function installPromptDebug(): void {
         if (record) {
             const rec = record;
             rec.status = response.status;
-            // clone() tees the body, so the SDK reads its own copy unchanged.
-            try {
-                response.clone().text().then((text) => {
-                    rec.response = scrub(text).slice(0, 200_000);
-                    rec.responseChars = text.length;
-                    persist({ kind: 'wire', ...rec });
-                }, () => persist({ kind: 'wire', ...rec }));
-            } catch { persist({ kind: 'wire', ...rec }); }
+            if (rec.documentContentOmitted) {
+                // The model may repeat document prose without any XML markers.
+                // Do not even clone that response into the debug recorder.
+                rec.response = '[response omitted: request contains reference documents]';
+                persist({ kind: 'wire', ...rec });
+            } else {
+                // clone() tees the body, so the SDK reads its own copy unchanged.
+                try {
+                    response.clone().text().then((text) => {
+                        rec.response = scrub(text, { documents: false }).slice(0, 200_000);
+                        rec.responseChars = text.length;
+                        persist({ kind: 'wire', ...rec });
+                    }, () => persist({ kind: 'wire', ...rec }));
+                } catch { persist({ kind: 'wire', ...rec }); }
+            }
         }
         return response;
     } as typeof fetch;

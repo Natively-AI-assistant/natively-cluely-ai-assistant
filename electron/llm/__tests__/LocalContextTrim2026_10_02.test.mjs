@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dist = (rel) => pathToFileURL(path.resolve(here, '../../../dist-electron/electron', rel)).href;
-const { trimUserContentToFit, userContentRoomChars, DESIGN_OMITTED_NOTE } = await import(dist('llm/localContextTrim.js'));
+const { trimUserContentToFit, userContentRoomChars, DESIGN_OMITTED_NOTE, REFERENCE_OMITTED_NOTE } = await import(dist('llm/localContextTrim.js'));
 
 /** What the guard did before: lines off the top until it fits, one line always left. */
 function oldTrim(text, maxChars) {
@@ -149,6 +149,55 @@ describe('what was said in the meeting keeps its wrapper while any of it is left
     assert.ok(out.includes(DESIGN), 'the design is whole');
     assert.ok(out.includes('[Me]: point 80'), 'and the most recent speech is still there');
     assert.ok(!out.includes('[Me]: point 1\n'));
+  });
+});
+
+describe('reference documents retain their privacy and source framing', () => {
+  const secret = 'SYNTHETIC_PRIVATE_RESUME: Shipped Juniper Payments; reduced latency by 37%.';
+  const question = '\n\nUSER:\nDescribe my recent work.';
+  const wrappers = [
+    ['reference_file source="turn-resume"', 'reference_file'],
+    ['evidence source_type="REFERENCE_FILE" source_id="turn-resume"', 'evidence'],
+    ['evidence id="turn-resume:0" source_kind="mode_reference_chunk"', 'evidence'],
+    ['evidence id="saved-reference" source_kind="mode_reference_file"', 'evidence'],
+    ['evidence id="saved-document" source_kind="okf_document_card"', 'evidence'],
+  ];
+
+  for (const [opener, closer] of wrappers) {
+    test(`${closer}: a reference that fits survives older conversation trimming intact`, () => {
+      const reference = `<${opener}>\n${secret}\n</${closer}>`;
+      const text = `${transcript(60)}\n\n${reference}${question}`;
+      const max = reference.length + question.length + 100;
+      const out = trimUserContentToFit(text, max);
+      assert.ok(out.length <= max);
+      assert.ok(out.includes(reference));
+      assert.ok(out.endsWith(question));
+      assert.ok(!out.includes('line 1 of the meeting'));
+    });
+
+    test(`${closer}: a reference that cannot fit is omitted whole, never logged as bare document prose`, () => {
+      const body = Array.from({ length: 40 }, () => secret).join('\n');
+      const reference = `<${opener}>\n${body}\n</${closer}>`;
+      const text = `${reference}${question}`;
+      const before = oldTrim(text, 1800);
+      assert.ok(before.includes(secret) && !before.includes(`<${opener}>`), 'reproduce the old unframed-body leak');
+      const out = trimUserContentToFit(text, 1800);
+      assert.ok(out.length <= 1800);
+      assert.ok(!out.includes(secret));
+      assert.ok(!out.includes(`</${closer}>`));
+      assert.ok(out.includes(REFERENCE_OMITTED_NOTE));
+      assert.ok(out.endsWith(question));
+    });
+  }
+
+  test('a single-line document also goes whole while following evidence stays intact', () => {
+    const large = `<reference_file source="turn-resume">${secret.repeat(40)}</reference_file>`;
+    const small = '<evidence source_type="REFERENCE_FILE">\nA second attached document.\n</evidence>';
+    const out = trimUserContentToFit(`${large}\n${small}${question}`, 400);
+    assert.ok(!out.includes(secret));
+    assert.ok(out.includes(small));
+    assert.ok(out.endsWith(question));
+    assert.ok(out.length <= 400);
   });
 });
 

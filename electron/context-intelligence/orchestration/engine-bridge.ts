@@ -37,6 +37,8 @@ import type { ProviderDataScope } from '../../llm/ProviderRouter';
 import { describeUserInstructionDelivery } from '../../llm/userInstructionContract';
 import { readSelectionStaysOnDevice } from '../../llm/activeCustomProvider';
 import { SPEECH_WINDOW_HISTORY_CHARGE_MAX } from '../../llm/conversationHistoryPolicy';
+import { createTurnReferencePort, validateTurnReferenceContext } from '../retrieval/turn-reference';
+import { combineRetrievalPorts } from '../retrieval/meeting-retrieval-port';
 
 /**
  * Credential-scrub a [V3] trace payload before stringifying. Keeps every
@@ -80,6 +82,8 @@ export interface BridgeInput {
    *  question's "we" is the user's side, not the other speaker's. */
   questionSpeaker?: 'other' | 'user';
   question: string;
+  /** Explicit current-turn attachment; never conversation history or a saved profile. */
+  referenceContext?: string;
   /** Raw templateType from ModesManager; unknown ids fall back rather than throw. */
   modeTemplateType?: string | null;
   /** The mode's UNIQUE id (mode_<uuid>) when one exists. Keys the per-mode
@@ -295,6 +299,10 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       userAnswerPolicy = getStoredAnswerPolicy(input.modeUniqueId ?? modeId);
     } catch { /* store unavailable — mode default applies */ }
     const policy = resolveModePolicy(modeId);
+    const referenceContext = validateTurnReferenceContext(input.referenceContext);
+    const attachedSourceCount = referenceContext
+      ? (input.attachedSourceCount ?? 0) + 1
+      : input.attachedSourceCount;
 
     const req: AnswerRequest = {
       requestId: input.requestId ?? `v3-${input.surface}-${Date.now()}`,
@@ -315,12 +323,12 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       hasScreenContext: input.hasScreenContext,
       inLiveMeeting: input.inLiveMeeting,
       // Definite value lookups ground only where documents exist (deep-test D2).
-      hasAttachedDocuments: (input.attachedSourceCount ?? 0) > 0
-        || (input.profileSourceCount ?? 0) > 0,
+      hasAttachedDocuments: (attachedSourceCount ?? 0) > 0 || (input.profileSourceCount ?? 0) > 0,
+      turnReferenceAttached: Boolean(referenceContext),
       // Both counts are known here and nowhere downstream: a document lookup on a
       // turn whose only documents are the résumé / job description looks IN them.
-      profileOnlyDocuments: (input.attachedSourceCount ?? 0) === 0 && (input.profileSourceCount ?? 0) > 0,
-      attachedSourceCount: input.attachedSourceCount,
+      profileOnlyDocuments: (attachedSourceCount ?? 0) === 0 && (input.profileSourceCount ?? 0) > 0,
+      attachedSourceCount,
       attachedCorpusTokens: input.attachedCorpusTokens ?? null,
       profileWhole: input.profileWhole ?? null,
       queryRewriter: input.queryRewriter,
@@ -522,7 +530,11 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       } catch { /* continuity must never break a turn */ }
     }
 
-    const result = await orchestrate(req, input.retrieval);
+    const referencePort = referenceContext ? createTurnReferencePort(referenceContext, req.scope) : null;
+    const retrieval = referencePort
+      ? (input.retrieval ? combineRetrievalPorts([referencePort, input.retrieval]) : referencePort)
+      : input.retrieval;
+    const result = await orchestrate(req, retrieval);
 
     // ── Outbound provider-data-scope filter ─────────────────────────────────
     // Settings > AI Providers > Privacy. Applied HERE — after retrieval, before
@@ -612,7 +624,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       // history — so a withheld `screenshots` scope cannot make the composer
       // treat an observation as available.
       conversationHasScreenObservation: historyCarriesScreenText && Boolean(convoSummary),
-      attachedSourceCount: input.attachedSourceCount,
+      attachedSourceCount,
       profileSourceCount: input.profileSourceCount,
       // Defect D (2026-08-01): the CLARIFICATION verdict was computed and then
       // dropped here — the composer is the only place it can act.
@@ -664,7 +676,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
         }),
         sections: composed.sections,
         systemPrompt: composed.system,
-        userPrompt: composed.user,
+        userPrompt: referenceContext ? '[omitted: turn reference attachment]' : composed.user,
       });
     } catch { /* diagnostics must never break a turn */ }
 
@@ -756,7 +768,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     try {
       const { getContextDebugLevel, getContentInclusionEnabled } = require('../debug/debug-config');
       const level = getContextDebugLevel();
-      if (level !== 'off') {
+      if (level !== 'off' && !referenceContext) {
         const { beginTurnCollector } = require('../debug/turn-collector');
         const collector = beginTurnCollector({
           sessionId: req.sessionId,

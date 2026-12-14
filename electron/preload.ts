@@ -823,12 +823,17 @@ interface ElectronAPI {
   getOverlayMousePassthrough: () => Promise<boolean>;
   onOverlayMousePassthroughChanged: (callback: (enabled: boolean) => void) => () => void;
 
+  chatSelectResume: () => Promise<
+    | { success: true; attachment: { fileName: string; content: string } }
+    | { success: false; cancelled?: boolean; error?: string }
+  >;
+
   // Streaming listeners
   streamGeminiChat: (
     message: string,
     imagePaths?: string[],
     context?: string,
-    options?: { skipSystemPrompt?: boolean; ignoreKnowledgeMode?: boolean; liveQuestion?: boolean },
+    options?: { skipSystemPrompt?: boolean; ignoreKnowledgeMode?: boolean; liveQuestion?: boolean; referenceContext?: string },
   ) => Promise<void>;
   onGeminiStreamToken: (callback: (token: string, meta?: { streamId?: number }) => void) => () => void;
   onGeminiStreamDone: (callback: (data?: { finalText?: string; streamId?: number; incomplete?: boolean; incompleteReason?: string }) => void) => () => void;
@@ -2478,12 +2483,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     };
   },
 
+  chatSelectResume: () => ipcRenderer.invoke('chat:select-resume'),
+
   // Streaming Chat
   streamGeminiChat: (
     message: string,
     imagePaths?: string[],
     context?: string,
-    options?: { skipSystemPrompt?: boolean; ignoreKnowledgeMode?: boolean; liveQuestion?: boolean },
+    options?: { skipSystemPrompt?: boolean; ignoreKnowledgeMode?: boolean; liveQuestion?: boolean; referenceContext?: string },
   ) => ipcRenderer.invoke('gemini-chat-stream', message, imagePaths, context, options),
 
   onGeminiStreamToken: (callback: (token: string, meta?: { streamId?: number }) => void) => {

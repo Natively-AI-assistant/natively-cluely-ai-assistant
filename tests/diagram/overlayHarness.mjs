@@ -34,7 +34,7 @@ export function installStub(options) {
           getDefaultModel: () => Promise.resolve({ model: options.model }),
         }
       : {}),
-    platform: 'darwin',
+    platform: options.platform || 'darwin',
     // A test sets window.__repairWith to the source a "model" answers with.
     repairDiagram: (payload) => {
       window.__calls.push('repairDiagram');
@@ -108,7 +108,7 @@ export function snapshot() {
  * overlay page and `close()` to tear everything down. Exits the process with
  * code 2 when the machine has no Chromium for Playwright.
  */
-export async function startOverlayHarness({ root = process.cwd() } = {}) {
+export async function startOverlayHarness({ root = process.cwd(), cdpPort = 0 } = {}) {
   const cacheDir = mkdtempSync(join(tmpdir(), 'natively-overlay-check-'));
   const server = await createServer({
     root,
@@ -127,7 +127,11 @@ export async function startOverlayHarness({ root = process.cwd() } = {}) {
   let launchError = null;
   for (const options of [{ channel: 'chromium' }, {}, { channel: 'chrome' }]) {
     try {
-      browser = await chromium.launch({ headless: true, ...options });
+      browser = await chromium.launch({
+        headless: true,
+        ...(cdpPort ? { args: [`--remote-debugging-port=${cdpPort}`, '--remote-debugging-address=127.0.0.1'] } : {}),
+        ...options,
+      });
       break;
     } catch (err) {
       launchError = err;
@@ -141,7 +145,7 @@ export async function startOverlayHarness({ root = process.cwd() } = {}) {
   }
 
   /** A fresh overlay page. */
-  async function openOverlay({ diagramsEnabled = true, width = 760, height = 900, recordVideoDir = '', deviceScaleFactor = 1, model = '' } = {}) {
+  async function openOverlay({ diagramsEnabled = true, width = 760, height = 900, recordVideoDir = '', deviceScaleFactor = 1, model = '', platform = 'darwin', setupContext } = {}) {
     const context = await browser.newContext({
       viewport: { width, height },
       deviceScaleFactor,
@@ -151,7 +155,8 @@ export async function startOverlayHarness({ root = process.cwd() } = {}) {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(String(e.message || e)));
-    await page.addInitScript(installStub, { diagramsEnabled, model });
+    await page.addInitScript(installStub, { diagramsEnabled, model, platform });
+    if (setupContext) await setupContext(context);
     await page.goto(`${base}/?window=overlay`, { waitUntil: 'load' });
     // The overlay has subscribed once the answer-token listener exists.
     await page.waitForFunction(() => (window.__cbs?.onIntelligenceSuggestedAnswerToken || []).length > 0, null, { timeout: 60_000 });
