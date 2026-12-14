@@ -14,7 +14,10 @@
 //   - the moment the app activates or a window gains focus: macOS resets a
 //     window's sharing state on an activation change (measured: ~3 captured
 //     frames of a picker), so the native side re-applies unconditionally;
-//   - once with `false` when Undetectable turns off, restoring them.
+//   - once with `false` when Undetectable turns off, restoring them. macOS
+//     restores every window; Windows restores the visible ones only and
+//     leaves hidden ones excluded, because resetting a hidden window there
+//     makes it paint as a blank white window (capture_exclusion.rs).
 // BrowserWindows are always passed as `own` and left to Electron. With
 // Undetectable off nothing is touched. An older native binary without the
 // function makes every call a no-op.
@@ -58,7 +61,11 @@ export function createForeignWindowCaptureGuard(deps: ForeignWindowGuardDeps) {
   return {
     sweep,
 
-    /** Follow Undetectable: start the idle sweep when on, stop and restore when off. */
+    /**
+     * Follow Undetectable: start the idle sweep when on, stop and restore when
+     * off. The restore runs once, so a window Windows skipped because it was
+     * hidden stays excluded until the next toggle.
+     */
     sync(undetectable: boolean): void {
       if (undetectable) {
         sweep();

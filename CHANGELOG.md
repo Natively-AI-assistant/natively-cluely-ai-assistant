@@ -9,6 +9,7 @@
 ### Fixed
 
 - **Codex models with a ChatGPT sign-in** — the Codex model list now comes live from ChatGPT when you are signed in through Natively (or through `codex login` with Codex turned on), instead of the four built-in presets for anyone without the Codex CLI. It falls back to the CLI's cached list, then to the presets (#837).
+- **White window after leaving Undetectable (Windows)** — switching from Undetectable back to Detectable no longer leaves a blank white window on screen that could not be clicked, moved or closed (#847).
 
 ## [3.3.1] - 2026-12-07
 
