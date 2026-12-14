@@ -98,7 +98,7 @@ export interface CurlProvider {
  * and setter build the key by concatenation, so adding a name here without the
  * field would silently read and write `undefined`.
  */
-export type PreferredModelProvider = 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'litellm' | 'ninerouter' | 'opencode';
+export type PreferredModelProvider = 'gemini' | 'groq' | 'openai' | 'claude' | 'deepseek' | 'nvidia_nim' | 'openrouter' | 'fluxion' | 'agentrouter' | 'litellm' | 'ninerouter' | 'opencode' | 'opendesign';
 
 export interface StoredCredentials {
     geminiApiKey?: string;
@@ -216,6 +216,8 @@ export interface StoredCredentials {
      * runs.
      */
     opencodeApiKey?: string;
+    /** OpenDesign Go gateway key (OpenAI-compatible chat & vision). */
+    opendesignApiKey?: string;
     /**
      * Per-model routing metadata, as `/inference/v1/models` reported it.
      *
@@ -252,6 +254,7 @@ export interface StoredCredentials {
      * compare against.
      */
     opencodePreferredModel?: string;
+    opendesignPreferredModel?: string;
     jinaApiKey?: string;
     /** Voyage AI key, used for EMBEDDINGS (Voyage is embeddings-only here). */
     voyageApiKey?: string;
@@ -1381,6 +1384,18 @@ export class CredentialsManager {
     public setAgentRouterApiKey(key: string): boolean {
         if (this.refuseWriteWhileDegraded('set agentrouter api key')) return false;
         this.credentials.agentrouterApiKey = key.trim() || undefined;
+        this.saveCredentials();
+        return true;
+    }
+
+    public getOpendesignApiKey(): string | undefined {
+        return this.credentials.opendesignApiKey;
+    }
+
+    /** No activateHostedRetrieval call: OpenDesign Go backs chat/vision only. */
+    public setOpendesignApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set opendesign api key')) return false;
+        this.credentials.opendesignApiKey = key.trim() || undefined;
         this.saveCredentials();
         return true;
     }

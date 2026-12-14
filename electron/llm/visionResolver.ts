@@ -146,6 +146,14 @@ export function resolveVisionAuto(q: VisionQuery, facts: VisionFacts = {}): Visi
       if (reported !== undefined) return answer(reported, 'provider');
       return fromTestThenNames(q, facts);
     }
+    // OpenDesign Go publishes architecture.input_modalities per model on
+    // GET /v1/models, so its catalogue answer is trusted just like OpenRouter.
+    case 'opendesign': {
+      const reported = facts.providerReportsVision?.('opendesign', model);
+      if (reported === true && failedTest(q, facts)) return answer(false, 'test');
+      if (reported !== undefined) return answer(reported, 'provider');
+      return fromTestThenNames(q, facts);
+    }
     // LiteLLM's /model/info can say `supports_vision: true`; nothing there means "no".
     case 'litellm': {
       if (facts.providerReportsVision?.('litellm', model) === true) return failedTest(q, facts) ? answer(false, 'test') : answer(true, 'provider');
@@ -169,7 +177,7 @@ export function readsImages(v: VisionVerdict, unknownMeans: boolean): boolean {
  * and LiteLLM, NVIDIA NIM and Fluxion in phase 3, where a saved test result can
  * say "no" for them. Unknown still seats them, as it always has.
  */
-const SEAT_ON_UNKNOWN = { ninerouter: true, openrouter: true, litellm: true, nvidia_nim: true, fluxion: true, agentrouter: false, opencode: true } as const;
+const SEAT_ON_UNKNOWN = { ninerouter: true, openrouter: true, litellm: true, nvidia_nim: true, fluxion: true, agentrouter: false, opencode: true, opendesign: true } as const;
 
 /**
  * Whether a selected gateway model is seated for a screenshot. One function for

@@ -42,6 +42,7 @@ const GROUP_LABELS: Record<string, string> = {
     fluxion: 'Sidrune',
     agentrouter: 'AgentRouter',
     opencode: 'OpenCode',
+    opendesign: 'OpenDesign Go',
     antigravity: 'Antigravity',
     'codex-cli': 'OpenAI Codex',
     litellm: 'LiteLLM',
@@ -63,6 +64,7 @@ const SUFFIX_TAGS: Record<string, string[]> = {
     ninerouter: ['9Router'],
     agentrouter: ['AgentRouter'],
     opencode: ['OpenCode'],
+    opendesign: ['OpenDesign Go'],
 };
 
 /** Host names the built-in lists prefix, e.g. "Groq Qwen 3.8". */

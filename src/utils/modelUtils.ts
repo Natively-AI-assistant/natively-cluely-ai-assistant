@@ -3,7 +3,7 @@ export const STANDARD_CLOUD_MODELS: Record<string, {
     ids: string[];
     names: string[];
     descs: string[];
-    pmKey: 'geminiPreferredModel' | 'openaiPreferredModel' | 'claudePreferredModel' | 'groqPreferredModel' | 'deepseekPreferredModel' | 'nvidia_nimPreferredModel' | 'openrouterPreferredModel' | 'fluxionPreferredModel' | 'agentrouterPreferredModel' | 'opencodePreferredModel';
+    pmKey: 'geminiPreferredModel' | 'openaiPreferredModel' | 'claudePreferredModel' | 'groqPreferredModel' | 'deepseekPreferredModel' | 'nvidia_nimPreferredModel' | 'openrouterPreferredModel' | 'fluxionPreferredModel' | 'agentrouterPreferredModel' | 'opencodePreferredModel' | 'opendesignPreferredModel';
 }> = {
     gemini: {
         hasKeyCheck: (creds) => !!creds?.hasGeminiKey,
@@ -199,6 +199,27 @@ export const STANDARD_CLOUD_MODELS: Record<string, {
             'Coding • Text',
         ],
         pmKey: 'opencodePreferredModel'
+    },
+    opendesign: {
+        hasKeyCheck: (creds) => !!creds?.hasOpendesignKey,
+        // Curated OpenAI-compatible gateway presets; Refresh loads the live
+        // catalogue from GET https://amr-link.open-design.ai/v1/models.
+        ids: [
+            'opendesign/deepseek-v4.1-flash',
+            'opendesign/claude-haiku-5.5',
+            'opendesign/gpt-6-luna',
+        ],
+        names: [
+            'DeepSeek V4.1 Flash (OpenDesign Go)',
+            'Claude Haiku 5.5 (OpenDesign Go)',
+            'GPT-6 Luna (OpenDesign Go)',
+        ],
+        descs: [
+            'Default • Multimodal',
+            'Fast • Multimodal',
+            'Balanced • Multimodal',
+        ],
+        pmKey: 'opendesignPreferredModel'
     },
 };
 
@@ -571,6 +592,6 @@ export const NINEROUTER_THINKING_LEVELS = [
 
 export const gatewayModelLabel = (id: string): string => {
     if (!id) return '';
-    const segments = id.replace(/^(?:litellm|ninerouter|openrouter|nvidia_nim|fluxion|agentrouter|opencode)\//, '').split('/').filter(Boolean);
+    const segments = id.replace(/^(?:litellm|ninerouter|openrouter|nvidia_nim|fluxion|agentrouter|opencode|opendesign)\//, '').split('/').filter(Boolean);
     return segments.length ? segments[segments.length - 1] : id;
 };

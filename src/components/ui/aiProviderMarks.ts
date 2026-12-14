@@ -48,6 +48,7 @@ import agentrouterMark from '../../assets/provider-logos/agentrouter.png';
 // recoloured to currentColor like the other inlined monochrome SVGs. See the
 // README's provenance note.
 import opencodeMark from '../../assets/provider-logos/opencode.svg?raw';
+import opendesignMark from '../../assets/provider-logos/opendesign.svg?raw';
 // Our own app icon, for the Natively API row. Raster and full-colour, so it is a
 // URL rendered with <img> for the same reason as litellm.
 import nativelyIcon from '../../../assets/icon-512.png';
@@ -86,6 +87,7 @@ export const AI_PROVIDER_BRANDS: Record<string, { mono: string; brand: string }>
     // disc's pink half.
     agentrouter: { mono: 'AR', brand: '#F868B8' },
     opencode: { mono: 'OC', brand: '#14B8A6' },
+    opendesign: { mono: 'OD', brand: '#3B82F6' },
     voyage:   { mono: 'VY', brand: '#012E33' },
     // Jina's teal, taken from their own favicon (dominant non-neutral pixel,
     // 5758 of them) and confirmed against api.jina.ai's docs theme. NOT
@@ -144,6 +146,7 @@ export const AI_PROVIDER_MARKS: Record<string, string> = {
     jina: jinaMark,
     fluxion: sidruneMark,
     opencode: opencodeMark,
+    opendesign: opendesignMark,
 };
 
 /** True when this provider resolves to a real mark rather than a fallback. */

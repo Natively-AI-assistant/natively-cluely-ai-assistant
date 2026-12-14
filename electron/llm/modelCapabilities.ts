@@ -105,7 +105,7 @@ export function ollamaRequestContext(modelId: string, env: NodeJS.ProcessEnv = p
 // slash-free vendor id behind the prefix, so the single strip below already
 // leaves the id the predicates know. Its ids are the REAL vendors' own, which
 // is why it must be in this list at all.
-const ROUTING_PREFIX_RE = /^(?:litellm|nvidia_nim|openrouter|fluxion|ninerouter|agentrouter|opencode)\//i;
+const ROUTING_PREFIX_RE = /^(?:litellm|nvidia_nim|openrouter|fluxion|ninerouter|agentrouter|opencode|opendesign)\//i;
 export function stripProviderRoutingPrefix(id: string): string {
   if (!ROUTING_PREFIX_RE.test(id)) return id;
   const withoutProvider = id.replace(ROUTING_PREFIX_RE, '');
