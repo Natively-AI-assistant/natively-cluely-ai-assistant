@@ -13741,6 +13741,15 @@ export function initializeIpcHandlers(appState: AppState): void {
       // a refused key may have restored the trial above, a purchase cleared it.
       refreshNativelyEmbeddings('Natively key saved');
 
+      // Speech-to-text, likewise once the key is final. The rebuilds above run
+      // only when the speech PROVIDER changed, and trial → bought key keeps it
+      // on 'natively': the live providers kept the trial sentinel, the purchase
+      // cleared the trial token, and every connection then went out with no key
+      // (auth_required) until a restart. A refused key restoring the trial is
+      // the same case in reverse. Rebuild whenever they hold other credentials.
+      try { await appState.rebuildSttIfCredentialsChanged('Natively key saved'); }
+      catch (e: any) { console.warn('[IPC] set-natively-api-key: STT rebuild failed:', e?.message ?? e); }
+
       // A cleared key is not a key entered; the trial sentinel never comes
       // through this handler (trial:start writes it directly).
       if (apiKey) funnelTelemetry.keyEntered('api_key', keyRejection ? 'invalid' : 'ok');
@@ -14339,6 +14348,12 @@ export function initializeIpcHandlers(appState: AppState): void {
         // automatic one, before it tells the overlay it has settled) gets
         // working transcription with it.
         if (sttProviderChanged) await appState.reconfigureSttProvider();
+        // The provider can already be 'natively' with no key (pre-warmed, or a
+        // key cleared): it then stays keyless unless rebuilt for the trial.
+        else {
+          try { await appState.rebuildSttIfCredentialsChanged('Free trial started'); }
+          catch (e: any) { console.warn('[IPC] trial:start: STT rebuild failed:', e?.message ?? e); }
+        }
       }
 
       // The server says this device's trial has already run out. Remember it:

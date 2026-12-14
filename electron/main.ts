@@ -1371,6 +1371,7 @@ import { QwenRealtimeSTT } from "./audio/QwenRealtimeSTT"
 import { ElevenLabsStreamingSTT } from "./audio/ElevenLabsStreamingSTT"
 import { OpenAIStreamingSTT } from "./audio/OpenAIStreamingSTT"
 import { NativelyProSTT } from "./audio/NativelyProSTT"
+import { sttCredentialSignature, hasStaleSttProvider } from "./audio/sttCredentialSignature"
 import { NvidiaNimStreamingSTT } from "./audio/NvidiaNimStreamingSTT"
 import { AppleSpeechSTT } from "./audio/AppleSpeechSTT"
 import { punctuationSourceFor } from "./llm/punctuationProvenance"
@@ -3868,6 +3869,10 @@ export class AppState {
   private _audioTestStarting = false;               // P2-12: in-flight guard against concurrent calls
   private googleSTT: STTProvider | null = null; // Interviewer
   private googleSTT_User: STTProvider | null = null; // User
+  // The credentials each live STT provider was built with (sttCredentialSignature).
+  // Providers keep the key they were built with for the whole app run, so a key
+  // saved without a provider change (trial → bought key) must rebuild them.
+  private readonly _sttBuiltFor = new WeakMap<object, string>();
 
   /**
    * Transcript gap recovery (audio/sttGapRecovery.ts): the last 120 s of each
@@ -5213,7 +5218,57 @@ export class AppState {
       channel: speaker,
     } as SttStatusPayload);
 
+    this._sttBuiltFor.set(stt as object, this.currentSttCredentialSignature());
     return stt;
+  }
+
+  /** The stored STT credentials as a signature: the provider and, for Natively, the key in use. */
+  private currentSttCredentialSignature(): string {
+    const { CredentialsManager } = require('./services/CredentialsManager');
+    const cm = CredentialsManager.getInstance();
+    return sttCredentialSignature(cm.getSttProvider(), cm.getNativelyApiKey());
+  }
+
+  /** True when a live STT provider was built for credentials that are no longer the stored ones. */
+  private hasStaleSttProviders(): boolean {
+    const live = [this.googleSTT, this.googleSTT_User].filter((s): s is STTProvider => !!s);
+    if (live.length === 0) return false;
+    try {
+      return hasStaleSttProvider(live.map((s) => this._sttBuiltFor.get(s as object)), this.currentSttCredentialSignature());
+    } catch (e: any) {
+      console.warn('[Main] STT credential check failed:', e?.message ?? e);
+      return false;
+    }
+  }
+
+  /**
+   * Rebuild the STT providers when the stored credentials changed under them
+   * (sttCredentialSignature.ts). For callers that change a key without changing
+   * the provider: the Natively key save, a trial ending into a purchase.
+   * In a meeting this rebuilds the live streams; outside one it drops the
+   * providers and the next meeting builds them with the current key.
+   */
+  public async rebuildSttIfCredentialsChanged(reason: string): Promise<boolean> {
+    if (!this.hasStaleSttProviders()) return false;
+    console.log(`[Main] ${reason}: STT providers were built for other credentials, rebuilding`);
+    await this.reconfigureSttProvider();
+    return true;
+  }
+
+  /**
+   * At meeting start, before any stream opens: drop providers built for other
+   * credentials, so the setup below builds them with the current key. The
+   * safety net for every path that saves a key without rebuilding.
+   */
+  private dropStaleSttProviders(reason: string): void {
+    if (!this.hasStaleSttProviders()) return;
+    console.log(`[Main] ${reason}: STT providers were built for other credentials, rebuilding them`);
+    for (const stt of [this.googleSTT, this.googleSTT_User]) {
+      if (!stt) continue;
+      try { stt.stop(); stt.removeAllListeners(); } catch (e) { console.warn('[Main] Stale STT teardown threw:', e); }
+    }
+    this.googleSTT = null;
+    this.googleSTT_User = null;
   }
 
   /**
@@ -8543,6 +8598,12 @@ export class AppState {
         }
         this.setMeetingWithoutAudio(this._ambientChatEnabled);
         if (!this._ambientChatEnabled) {
+          // A key saved since these providers were built (trial → bought key
+          // keeps the provider, so nothing rebuilt them) would leave them
+          // dialling with the old credentials: drop them before any stream opens.
+          this.dropStaleSttProviders('Meeting start');
+          systemSttOwnedByInit = this.googleSTT;
+          userSttOwnedByInit = this.googleSTT_User;
           // Voice labels follow Settings › Audio as it is NOW, not as it was
           // when these (reused) providers were built (applyVoiceLabels). FIRST,
           // before anything below can start a stream: the meeting is already
