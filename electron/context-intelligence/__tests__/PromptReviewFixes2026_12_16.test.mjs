@@ -448,6 +448,33 @@ describe('Technical Interview: the interviewer\'s reply to the clarifying questi
 // natively-api reads the mode of a request from this tag (lib/flashModelPicker.js INTERVIEW_MODE_RE: a live interview
 // turn never gets MiniMax-M3 first). Its own tests run on a saved copy of these prompts, so a change here would not
 // fail there. This is the check that does: rename the tag and the server stops recognising the two interview modes.
+// natively-api (lib/queryClassifier.js) labels a request by two things in the app's text: the mode tag in the system
+// prompt, and the question on the line under "# Question" in the user message. The server keeps a saved copy of both,
+// so only a test on this side can notice a rename.
+describe('what the server reads', () => {
+  test('every mode carries one mode tag, on both tiers and after composing', () => {
+    for (const mode of MODES) {
+      for (const tier of ['cloud', 'local']) {
+        const persona = v2.buildSystemPromptV2({ mode, action: 'what_to_say', tier, surface: 'live' });
+        assert.equal((persona.match(/<active_mode name="[a-z_]+">/g) ?? []).length, 1, `${mode} ${tier}`);
+        const p = compose('Can you walk me through that?', mode, { personaBase: persona });
+        assert.equal((p.system.match(/<active_mode name="[a-z_]+">/g) ?? []).length, 1, `${mode} ${tier} composed`);
+      }
+    }
+  });
+
+  test('the user message has one "# Question" heading with the question on the next line', () => {
+    for (const mode of MODES) {
+      for (const q of ['Can you walk me through that?', 'Write a function that reverses a linked list.']) {
+        const p = compose(q, mode, { conversationSummary: `THEM: Thanks for joining.\nME: Happy to be here.\nTHEM: ${q}` });
+        assert.equal((p.user.match(/(?:^|\n)# Question\n/g) ?? []).length, 1, mode);
+        const line = (p.user.match(/(?:^|\n)# Question\n([^\n]+)/) ?? [])[1] ?? '';
+        assert.ok(line.startsWith(q), `${mode}: ${line}`);
+      }
+    }
+  });
+});
+
 describe('the mode tag the server reads', () => {
   for (const [mode, tag] of [['looking-for-work', '<active_mode name="looking_for_work">'], ['technical-interview', '<active_mode name="technical_interview">']]) {
     test(`${mode} carries ${tag} once, on both tiers and after composing`, () => {
