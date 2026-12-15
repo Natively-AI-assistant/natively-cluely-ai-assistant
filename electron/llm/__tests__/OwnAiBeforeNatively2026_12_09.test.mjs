@@ -299,6 +299,18 @@ describe('meeting notes: own models with >= 64k in and out first, Natively next,
     assert.equal(await alone.h.generateMeetingSummary('sys', 'transcript'), 'OpenCode summary.', 'still writes them when it is all there is');
   });
 
+  test('a stale OpenCode id behind a custom / cURL / Ollama pick seats no OpenCode rung', async () => {
+    // setModel leaves currentModelId alone for these picks, so a user who
+    // moved off a big OpenCode model still has it there. It must not write
+    // the notes ahead of the endpoint they chose.
+    for (const pick of [{ customProvider: {} }, { activeCurlProvider: {} }, { useOllama: true }]) {
+      const x = summaryHelper({ currentModelId: 'opencode/claude-sonnet-5-5', hasOpencodeCredential: () => true, ...pick });
+      x.h.generateWithOpencode = async () => { x.calls.push('opencode'); return 'OpenCode summary.'; };
+      assert.equal(await x.h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.', JSON.stringify(pick));
+      assert.deepEqual(x.calls, ['natively'], JSON.stringify(pick));
+    }
+  });
+
   test('Sidrune: judged by the model behind it (fluxion/claude-opus-5 qualifies)', async () => {
     const { h, calls } = summaryHelper({
       currentModelId: 'fluxion/claude-opus-5',
@@ -452,6 +464,20 @@ describe('notes model limits (notesModelLimits.ts)', () => {
       'a failed big model waits behind Natively, still ahead of the small ones');
     assert.deepEqual(names(m.orderNotesRungs([failed, small, big], null, false)), ['big', 'failed', 'small'],
       'with no Natively, it only moves to the end of the big group');
+  });
+});
+
+describe('structured ladder: selected-model rung', () => {
+  test('a stale OpenCode or Groq id behind a custom / cURL / Ollama pick seats no rung', () => {
+    for (const id of ['opencode/claude-sonnet-5-5', 'qwen/qwen3.8-27b']) {
+      const base = { currentModelId: id, hasOpencodeCredential: () => true, _groqClient: {} };
+      const control = helper(base);
+      assert.notEqual(control.structuredSelectedModelRung('m', []), null, `${id}: seated when it is the selection`);
+      for (const pick of [{ customProvider: {} }, { activeCurlProvider: {} }, { useOllama: true }]) {
+        const h = helper({ ...base, ...pick });
+        assert.equal(h.structuredSelectedModelRung('m', []), null, `${id} ${JSON.stringify(pick)}`);
+      }
+    }
   });
 });
 
