@@ -86,7 +86,11 @@ describe('bounded ONNX slot acquisition', () => {
 
   test('source: the Nemotron shared-worker cold start is bounded too', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '../../audio/whisper/nemotron/sharedWorkerRegistry.ts'), 'utf8');
-    assert.match(src, /acquireOnnxSlotWithin\('high', 1, 20_000, 'sharedWorkerRegistry\/nemotron'\)/);
+    // The registry serves any family that shares a worker (Cohere Transcribe
+    // since 2026-12-16), so the slot's label comes from the family. The bound
+    // is the same for all of them, and Nemotron's label is what it was.
+    assert.match(src, /acquireOnnxSlotWithin\('high', 1, 20_000, family\.slotLabel\)/);
+    assert.match(src, /slotLabel: 'sharedWorkerRegistry\/nemotron'/);
     assert.doesNotMatch(src, /await acquireOnnxSlot\(/, 'the bare unbounded await must be gone (prose mentions in comments are fine)');
   });
 });

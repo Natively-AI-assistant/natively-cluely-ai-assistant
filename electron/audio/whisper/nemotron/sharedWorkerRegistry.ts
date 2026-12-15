@@ -12,6 +12,13 @@
  * caller can just join the existing one, and when the worker actually dies
  * (only once every channel has released it).
  *
+ * Since 2026-12-16 the same lifecycle serves Cohere Transcribe when its two
+ * channels share a worker (cohere/sharedWorker.ts). Everything below is
+ * written for a `SharedWorkerFamily`: which globalThis key holds the state,
+ * which worker init the channel sends, and the name used in logs and errors.
+ * Nemotron's family is the default everywhere, its state key and its exports
+ * are what they were, and a family never sees another family's worker.
+ *
  * State lives on globalThis, NOT at module scope — matching
  * electron/utils/onnxThreadConfig.ts's own established precedent (that
  * file's own comment explains why: this module is inlined into multiple
@@ -22,6 +29,25 @@
 import { Worker } from 'worker_threads';
 import { acquireOnnxSlotWithin } from '../../../utils/onnxThreadConfig';
 import { retireOnnxWorker, trackOnnxWorker } from '../../../utils/onnxWorkerShutdown';
+
+/** One kind of model whose channels share a worker. See the file comment. */
+export interface SharedWorkerFamily {
+  /** The globalThis key of this family's state. Different keys never share a worker. */
+  stateKey: string;
+  /** In logs and error text, e.g. "Nemotron". */
+  label: string;
+  /** The `sessionLayout` of the worker's init message. */
+  sessionLayout: string;
+  /** Names the ONNX slot acquisition in the gate's own logs. */
+  slotLabel: string;
+}
+
+const NEMOTRON_FAMILY: SharedWorkerFamily = {
+  stateKey: '__nativelySharedNemotronWorkerV1__',
+  label: 'Nemotron',
+  sessionLayout: 'nemotron-rnnt',
+  slotLabel: 'sharedWorkerRegistry/nemotron',
+};
 
 interface PendingReady {
   resolve: () => void;
@@ -44,10 +70,11 @@ interface SharedNemotronWorkerState {
   acquireLock: Promise<void>;
 }
 
-function getState(): SharedNemotronWorkerState {
+function getState(family: SharedWorkerFamily = NEMOTRON_FAMILY): SharedNemotronWorkerState {
   const g = globalThis as unknown as Record<string, SharedNemotronWorkerState | undefined>;
-  if (!g.__nativelySharedNemotronWorkerV1__) {
-    g.__nativelySharedNemotronWorkerV1__ = {
+  const key = family.stateKey;
+  if (!g[key]) {
+    g[key] = {
       worker: null,
       modelId: null,
       refCount: 0,
@@ -59,10 +86,11 @@ function getState(): SharedNemotronWorkerState {
   // Defensive: a state object created by an older bundle generation (before
   // this field existed) would otherwise leave `acquireLock` undefined here —
   // the same multi-bundle skew the doc comment above exists to survive.
-  if (!g.__nativelySharedNemotronWorkerV1__.acquireLock) {
-    g.__nativelySharedNemotronWorkerV1__.acquireLock = Promise.resolve();
+  const state = g[key]!;
+  if (!state.acquireLock) {
+    state.acquireLock = Promise.resolve();
   }
-  return g.__nativelySharedNemotronWorkerV1__;
+  return state;
 }
 
 /**
@@ -73,18 +101,18 @@ function getState(): SharedNemotronWorkerState {
  * caller currently inside `acquireSharedNemotronWorker` for this worker
  * generation gets unblocked.
  */
-function resetState(state: SharedNemotronWorkerState): void {
+function resetState(state: SharedNemotronWorkerState, family: SharedWorkerFamily = NEMOTRON_FAMILY): void {
   state.worker = null;
   state.modelId = null;
   state.refCount = 0;
   state.slotRelease = null;
   for (const pending of state.pendingReady.values()) {
-    pending.reject(new Error('Shared Nemotron worker died before this channel became ready'));
+    pending.reject(new Error(`Shared ${family.label} worker died before this channel became ready`));
   }
   state.pendingReady.clear();
 }
 
-function attachRegistryListeners(state: SharedNemotronWorkerState, worker: Worker): void {
+function attachRegistryListeners(state: SharedNemotronWorkerState, worker: Worker, family: SharedWorkerFamily): void {
   worker.on('message', (msg: any) => {
     if (!msg || typeof msg !== 'object' || !msg.channelId) return;
     if (msg.type === 'ready') {
@@ -103,7 +131,7 @@ function attachRegistryListeners(state: SharedNemotronWorkerState, worker: Worke
       const pending = state.pendingReady.get(msg.channelId);
       if (pending) {
         state.pendingReady.delete(msg.channelId);
-        pending.reject(new Error(msg.message ?? 'Nemotron worker init failed'));
+        pending.reject(new Error(msg.message ?? `${family.label} worker init failed`));
       }
     }
   });
@@ -122,14 +150,14 @@ function attachRegistryListeners(state: SharedNemotronWorkerState, worker: Worke
   worker.on('error', () => {
     if (state.worker !== worker) return;
     const slotRelease = state.slotRelease;
-    resetState(state);
+    resetState(state, family);
     if (slotRelease) slotRelease();
   });
 
   worker.on('exit', () => {
     if (state.worker !== worker) return;
     const slotRelease = state.slotRelease;
-    resetState(state);
+    resetState(state, family);
     if (slotRelease) slotRelease();
   });
 }
@@ -169,14 +197,35 @@ function attachRegistryListeners(state: SharedNemotronWorkerState, worker: Worke
  * when it's done with this channel (typically from
  * LocalWhisperSTT.beginWorkerTermination).
  */
-export async function acquireSharedNemotronWorker(
+export function acquireSharedNemotronWorker(
   modelId: string,
   channelId: string,
   executionProviders: string[],
   cacheDir: string,
   workerPath: string,
 ): Promise<{ worker: Worker; channelId: string; release: () => void }> {
-  const state = getState();
+  return acquireSharedWorker(NEMOTRON_FAMILY, modelId, channelId, executionProviders, cacheDir, workerPath);
+}
+
+/** True while `family` has a worker, loaded or still loading. A channel that starts now joins it. */
+export function sharedWorkerIsRunning(family: SharedWorkerFamily, modelId: string): boolean {
+  const state = getState(family);
+  return state.worker !== null && state.modelId === modelId;
+}
+
+/**
+ * acquireSharedNemotronWorker for any family: the same cold-start-or-join,
+ * the same wait for this channel's own `ready`, the same `release()`.
+ */
+export async function acquireSharedWorker(
+  family: SharedWorkerFamily,
+  modelId: string,
+  channelId: string,
+  executionProviders: string[],
+  cacheDir: string,
+  workerPath: string,
+): Promise<{ worker: Worker; channelId: string; release: () => void }> {
+  const state = getState(family);
 
   let capturedWorker!: Worker;
   const myTurn = state.acquireLock;
@@ -186,8 +235,8 @@ export async function acquireSharedNemotronWorker(
   try {
     if (state.worker && state.modelId !== modelId) {
       throw new Error(
-        `[sharedWorkerRegistry] A shared Nemotron worker is already running model "${state.modelId}" — ` +
-        `cannot also load "${modelId}". Only one Nemotron model is supported concurrently.`,
+        `[sharedWorkerRegistry] A shared ${family.label} worker is already running model "${state.modelId}" — ` +
+        `cannot also load "${modelId}". Only one ${family.label} model is supported concurrently.`,
       );
     }
     if (state.worker) {
@@ -232,14 +281,14 @@ export async function acquireSharedNemotronWorker(
       // a silent dead channel with no log. The rejection propagates to
       // LocalWhisperSTT.start()'s spawnWorker catch, which tears the instance
       // down and emits 'error'.
-      const slotRelease = await acquireOnnxSlotWithin('high', 1, 20_000, 'sharedWorkerRegistry/nemotron');
+      const slotRelease = await acquireOnnxSlotWithin('high', 1, 20_000, family.slotLabel);
       console.log(`[sharedWorkerRegistry] ONNX slot acquired after ${Date.now() - slotWaitStartedAt}ms — spawning worker for ${modelId}`);
       capturedWorker = trackOnnxWorker(new Worker(workerPath));
       state.worker = capturedWorker;
       state.modelId = modelId;
       state.refCount = 1;
       state.slotRelease = slotRelease;
-      attachRegistryListeners(state, capturedWorker);
+      attachRegistryListeners(state, capturedWorker, family);
     }
   } finally {
     releaseTurn();
@@ -251,7 +300,7 @@ export async function acquireSharedNemotronWorker(
 
   capturedWorker.postMessage({
     type: 'init',
-    sessionLayout: 'nemotron-rnnt',
+    sessionLayout: family.sessionLayout,
     modelId,
     cacheDir,
     executionProviders,
@@ -269,7 +318,7 @@ export async function acquireSharedNemotronWorker(
       state.refCount = Math.max(0, state.refCount - 1);
       if (state.refCount === 0) {
         const slotRelease = state.slotRelease;
-        resetState(state);
+        resetState(state, family);
         // Asked to exit, never terminated: an init that failed for THIS
         // channel says nothing about whether the worker thread is idle — it
         // can still be inside a native session load for the first channel.
@@ -284,13 +333,13 @@ export async function acquireSharedNemotronWorker(
   const release = (): void => {
     if (released) return;
     released = true;
-    releaseChannel(state, capturedWorker, channelId);
+    releaseChannel(state, capturedWorker, channelId, family);
   };
 
   return { worker: capturedWorker, channelId, release };
 }
 
-function releaseChannel(state: SharedNemotronWorkerState, capturedWorker: Worker, channelId: string): void {
+function releaseChannel(state: SharedNemotronWorkerState, capturedWorker: Worker, channelId: string, family: SharedWorkerFamily): void {
   if (state.worker !== capturedWorker) {
     // The shared worker has already been reset/replaced — either it crashed
     // (attachRegistryListeners already reset state) or an entirely new
@@ -308,7 +357,7 @@ function releaseChannel(state: SharedNemotronWorkerState, capturedWorker: Worker
   if (state.refCount > 0) return;
   // Last channel — tear the whole worker down.
   const slotRelease = state.slotRelease;
-  resetState(state);
+  resetState(state, family);
   // COOPERATIVE STOP, never terminate() — see utils/onnxWorkerShutdown.ts.
   //
   // This first called terminate() synchronously, on the reasoning that
@@ -340,8 +389,13 @@ function releaseChannel(state: SharedNemotronWorkerState, capturedWorker: Worker
  * scratch. Not exported in the main barrel — only for the test suite.
  */
 export function __resetSharedNemotronWorkerForTests(): void {
-  const state = getState();
-  resetState(state);
+  __resetSharedWorkerForTests(NEMOTRON_FAMILY);
+}
+
+/** Test-only, for any family. See __resetSharedNemotronWorkerForTests. */
+export function __resetSharedWorkerForTests(family: SharedWorkerFamily): void {
+  const state = getState(family);
+  resetState(state, family);
   // NOT done by resetState() itself — see acquireLock's own doc comment
   // above (a concurrent in-flight acquire must not have its lock reset out
   // from under it). This test-only helper runs strictly BETWEEN tests, with
