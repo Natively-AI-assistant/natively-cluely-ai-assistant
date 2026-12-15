@@ -14,6 +14,14 @@
  * worth running, so an older one waiting is answered as skipped. When a final
  * waited longer than `behindAfterMs`, `behind` is called (at most once per
  * `behindAfterMs`) so the host can tell the user to pick a lighter model.
+ *
+ * A worker that serves two audio channels with one loaded model (Cohere
+ * Transcribe when its channels share a worker) gives `channelOf`. The queue is
+ * still one pass at a time and finals first, from either channel, but each
+ * channel keeps its own waiting partial: one channel's newer partial or final
+ * must not throw away the other channel's. Waiting partials run oldest first,
+ * so two channels talking at once take turns. Without `channelOf` every task
+ * is one channel, which is the behaviour described above.
  */
 export interface WhisperQueueTask {
   taskId: string;
@@ -23,6 +31,8 @@ export interface WhisperQueueTask {
 export interface WhisperTaskQueueOptions<T extends WhisperQueueTask> {
   run: (task: T) => Promise<void>;
   skip: (task: T) => void;
+  /** The channel a task belongs to. Unset: all tasks are one channel. */
+  channelOf?: (task: T) => string;
   behind?: (waitedMs: number) => void;
   now?: () => number;
   behindAfterMs?: number;
@@ -32,16 +42,13 @@ export function createWhisperTaskQueue<T extends WhisperQueueTask>(opts: Whisper
   const now = opts.now ?? (() => Date.now());
   const behindAfterMs = opts.behindAfterMs ?? 30_000;
   const finals: Array<{ task: T; at: number }> = [];
-  let partial: T | null = null;
+  const channelOf = opts.channelOf ?? (() => '');
+  // A Map keeps the order its keys were first set in, so the first entry is
+  // the channel that has waited longest. A channel's newer partial replaces
+  // its waiting one in place and keeps that turn.
+  const partials = new Map<string, T>();
   let running = false;
   let lastBehindAt = Number.NEGATIVE_INFINITY;
-
-  const dropPartial = () => {
-    if (!partial) return;
-    const old = partial;
-    partial = null;
-    opts.skip(old);
-  };
 
   const drain = async () => {
     if (running) return;
@@ -57,9 +64,10 @@ export function createWhisperTaskQueue<T extends WhisperQueueTask>(opts: Whisper
             opts.behind?.(waited);
           }
           task = final.task;
-        } else if (partial) {
-          task = partial;
-          partial = null;
+        } else if (partials.size > 0) {
+          const [channel, oldest] = partials.entries().next().value as [string, T];
+          partials.delete(channel);
+          task = oldest;
         } else {
           break;
         }
@@ -75,15 +83,22 @@ export function createWhisperTaskQueue<T extends WhisperQueueTask>(opts: Whisper
   return {
     push(task: T): void {
       // A newer partial covers more audio than a waiting one; a final closes
-      // the segment the waiting partial was a preview of.
-      dropPartial();
-      if (task.streaming) partial = task;
-      else finals.push({ task, at: now() });
+      // the segment the waiting partial was a preview of. Both are about the
+      // task's own channel only.
+      const channel = channelOf(task);
+      const waiting = partials.get(channel);
+      if (waiting !== undefined) opts.skip(waiting);
+      if (task.streaming) {
+        partials.set(channel, task);
+      } else {
+        partials.delete(channel);
+        finals.push({ task, at: now() });
+      }
       void drain();
     },
     /** Tasks waiting, not counting the one running. */
     get waiting(): number {
-      return finals.length + (partial ? 1 : 0);
+      return finals.length + partials.size;
     },
   };
 }

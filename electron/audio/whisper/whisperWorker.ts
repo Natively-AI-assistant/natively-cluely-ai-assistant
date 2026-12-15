@@ -302,23 +302,50 @@ async function initParakeetChannel(msg: any, channelId: string): Promise<void> {
 }
 
 // ── Cohere Transcribe 2 and Transcribe 2 Nano (2026-12-16) ─────────────
-// One engine per worker: LocalWhisperSTT gives each channel its own worker for
-// every model but Nemotron. The engine keeps nothing between calls except the
-// language it last heard in auto mode (see CohereTranscribeEngine.transcribe).
-let cohereEngine: import('./cohere/cohereTranscribeEngine').CohereTranscribeEngine | null = null;
+// One loaded model per worker, one engine per channel on it.
+//
+// By default LocalWhisperSTT gives each channel its own worker, and that
+// worker has the one channel 'default'. When the channels share a worker
+// (cohere/sharedWorker.ts) both send their own channelId to this one: the
+// first init loads the two sessions, the second gets an engine on the same
+// sessions and loads nothing. An engine keeps one thing between calls, the
+// language it last heard in auto mode (CohereTranscribeEngine.transcribe),
+// which is why each channel has its own: the microphone and the call can be
+// in different languages.
+type CohereEngine = import('./cohere/cohereTranscribeEngine').CohereTranscribeEngine;
+const cohereChannels = new Map<string, CohereEngine>();
+let cohereSharedResources: import('./cohere/cohereTranscribeEngine').CohereSharedResources | null = null;
+let cohereModelDir: string | null = null;
 let cohereInitChain: Promise<void> = Promise.resolve();
+const COHERE_DEFAULT_CHANNEL = 'default';
+
+/** The engine a message is for. A message that names a channel never gets another channel's engine. */
+function cohereEngineFor(msg: any): CohereEngine | undefined {
+  return cohereChannels.get(msg?.channelId || COHERE_DEFAULT_CHANNEL);
+}
 
 async function initCohere(msg: any): Promise<void> {
   try {
-    if (!cohereEngine) {
+    const modelId = String(msg.modelId);
+    if (cohereSharedResources && loadedModelId !== modelId) {
+      // The registry keeps one worker per model id, so this is a caller bug.
+      throw new Error(`this worker already holds ${loadedModelId} and cannot also load ${modelId}`);
+    }
+    const { CohereTranscribeEngine } = require('./cohere/cohereTranscribeEngine');
+    const channel = msg.channelId || COHERE_DEFAULT_CHANNEL;
+    if (!cohereSharedResources) {
       const { downloadCohereFiles } = require('./cohere/downloadFiles');
-      const { CohereTranscribeEngine } = require('./cohere/cohereTranscribeEngine');
       // Fetches only what is missing; a complete install returns at once.
-      const modelDir: string = await downloadCohereFiles(String(msg.cacheDir), String(msg.modelId), (pct: number) => {
+      cohereModelDir = await downloadCohereFiles(String(msg.cacheDir), modelId, (pct: number) => {
         parentPort!.postMessage({ type: 'progress', modelId: msg.modelId, progress: pct, channelId: msg.channelId });
       });
-      console.log(`[WhisperWorker] Loading ${msg.modelId} | providers=cpu | threads=${getBoundedOnnxSessionOptions('cohere-transcribe').intraOpNumThreads}`);
-      cohereEngine = await CohereTranscribeEngine.create(modelDir, String(msg.modelId));
+      console.log(`[WhisperWorker] Loading ${modelId} | providers=cpu | threads=${getBoundedOnnxSessionOptions('cohere-transcribe').intraOpNumThreads}`);
+      const engine: CohereEngine = await CohereTranscribeEngine.create(cohereModelDir, modelId);
+      cohereSharedResources = engine.getSharedResources();
+      cohereChannels.set(channel, engine);
+    } else if (!cohereChannels.has(channel)) {
+      cohereChannels.set(channel, await CohereTranscribeEngine.create(cohereModelDir, modelId, cohereSharedResources));
+      console.log(`[WhisperWorker] ${modelId}: channel "${channel}" joined the loaded model (${cohereChannels.size} channels)`);
     }
     loadedModelId = msg.modelId;
     parentPort!.postMessage({ type: 'ready', channelId: msg.channelId });
@@ -331,16 +358,23 @@ async function initCohere(msg: any): Promise<void> {
 
 async function runCohereTranscribe(msg: any): Promise<void> {
   try {
+    const engine = cohereEngineFor(msg);
+    if (!engine) {
+      // The channel closed while this task waited its turn. Its host has
+      // stopped listening; answering keeps the rule that every task is answered.
+      throw new Error(`no Cohere Transcribe channel "${msg.channelId || COHERE_DEFAULT_CHANNEL}" in this worker`);
+    }
     const { resolveCohereLanguage } = require('./cohere/languages');
     // A language the model was not trained on resolves to undefined. Settings
     // does not offer one and the host has already reported it and gone to
     // auto (LocalWhisperSTT.resolveAndApplyCohereLanguage); auto here too.
     const language = resolveCohereLanguage(msg.language) ?? null;
-    const before = cohereEngine!.autoLanguage;
-    const res = await cohereEngine!.transcribe(msg.audio, language);
-    const after = cohereEngine!.autoLanguage;
+    const before = engine.autoLanguage;
+    const res = await engine.transcribe(msg.audio, language);
+    const after = engine.autoLanguage;
     if (after && after !== before) {
-      console.log(`[WhisperWorker] Auto Detect: ${after} (was ${before ?? 'none'}, ${loadedModelId})`);
+      const where = msg.channelId ? `, ${msg.channelId}` : '';
+      console.log(`[WhisperWorker] Auto Detect: ${after} (was ${before ?? 'none'}, ${loadedModelId}${where})`);
     }
     parentPort!.postMessage({
       type: msg.streaming ? 'partial' : 'result',
@@ -608,6 +642,9 @@ parentPort.on('message', async (msg: any) => {
       nemotronSegmentTokens.delete(msg.channelId);
       parakeetChannels.delete(msg.channelId);
       parakeetChains.delete(msg.channelId);
+      // Cohere Transcribe sharing a worker: the same. The sessions stay for
+      // the other channel; a pass of this channel already running finishes.
+      cohereChannels.delete(msg.channelId);
     }
     return;
   } else if (msg.type === 'setPrompt') {
@@ -741,7 +778,7 @@ parentPort.on('message', async (msg: any) => {
       }));
       return;
     }
-    if (cohereEngine) {
+    if (cohereSharedResources) {
       cohereQueue.push(msg);
       return;
     }
@@ -758,8 +795,15 @@ parentPort.on('message', async (msg: any) => {
 // open segment again, and the 2B model takes seconds a pass on a laptop CPU
 // (2.6-3.9 s for a 10 s clip on an Apple M4), so passes started as they
 // arrived would pile up behind each other.
+//
+// When two channels share this worker the queue is still one: two passes on
+// one pair of sessions take as long together as one after the other
+// (measured: Nano 1229 vs 1227 ms, 2B 4084 vs 4175 ms), so running them in
+// turn gets the first one out in half the time. Each channel keeps its own
+// waiting partial (channelOf).
 const cohereQueue = createWhisperTaskQueue<any>({
   run: runCohereTranscribe,
+  channelOf: (msg) => msg.channelId || COHERE_DEFAULT_CHANNEL,
   skip: (msg) => parentPort!.postMessage({ type: 'partial', taskId: msg.taskId, channelId: msg.channelId, text: '', skipped: true }),
   behind: (waitedMs) => parentPort!.postMessage({ type: 'behind', waitedMs }),
 });
