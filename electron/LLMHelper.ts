@@ -59,6 +59,7 @@ import {
   opencodeRejectsReasoning,
 } from './llm/opencode/errors'
 import { filterOllamaGenerationModels } from "./llm/ollamaGenerationModels"
+import { isProviderErrorProse } from "./llm/streamFallbackEngine"
 import {
   runStreamingVisionFallback,
   DEFAULT_VISION_FALLBACK_CONFIG,
@@ -17857,6 +17858,13 @@ let isMultimodal = !!(imagePaths?.length);
               return result;
             };
             const text = await this.withTimeout(collectChunks(), callerBudgetMs ?? 60000, 'Custom Provider Summary');
+            // The stream turns a failed endpoint into a chat sentence ("Error:
+            // Custom Provider returned HTTP 503") rather than throwing. Taken as
+            // notes it became the meeting's summary and title; it is a failure.
+            if (isProviderErrorProse(text)) {
+              const status = Number(/HTTP (\d{3})/.exec(text)?.[1]) || undefined;
+              throw Object.assign(new Error(status ? `Custom Provider HTTP ${status}` : text.trim().slice(0, 120)), { status });
+            }
             if (outcome.truncated) {
               // Do not persist an incomplete summary as the meeting's summary, and
               // do not silently swap the user's chosen provider either — fall to

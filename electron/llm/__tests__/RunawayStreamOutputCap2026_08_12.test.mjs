@@ -276,10 +276,11 @@ describe('the output ceiling is scoped to the surface it was sized for', () => {
 
   test('a truncated summary is not persisted as a complete one', () => {
     const start = src.indexOf('ATTEMPT 0: Custom Provider');
-    const body = src.slice(start, start + 2400);
+    const body = src.slice(start, start + 3600);
     const truncCheck = body.indexOf('outcome.truncated');
     const returnIdx = body.indexOf('return this.processResponse(text)');
     assert.ok(truncCheck > 0, 'the summary path must observe the truncation outcome');
+    assert.ok(returnIdx > 0, 'the success return was not found in the custom attempt (window too small?)');
     assert.ok(
       truncCheck < returnIdx,
       'the truncation check must precede the success return, or a partial summary is saved',

@@ -229,6 +229,32 @@ describe('meeting notes: own models with >= 64k in and out first, Natively next,
     assert.deepEqual(fallback.calls, ['custom']);
   });
 
+  // A failed custom endpoint is turned into a chat sentence by the stream
+  // ("Error: Custom Provider returned HTTP 503"). Read as notes, it became the
+  // meeting's summary or title (seen live 2026-12-15).
+  const customSays = (text) => ({
+    customProvider: {}, ...nativelyFails,
+    streamChatLongForm: () => ({ stream: (async function* () { yield text; })(), outcome: { truncated: false } }),
+  });
+
+  test('a custom endpoint that answers with its own failure sentence is a failed attempt, not the notes', async () => {
+    for (const sentence of ['Error: Custom Provider returned HTTP 503', 'Error streaming from custom provider.']) {
+      const { h } = summaryHelper(customSays(sentence));
+      await assert.rejects(h.generateMeetingSummary('sys', 'transcript'), /Failed to generate summary after all fallback attempts/, sentence);
+    }
+  });
+
+  test('the next attempt writes the notes after a custom endpoint failure sentence', async () => {
+    const { h, calls } = summaryHelper({ ...customSays('Error: Custom Provider returned HTTP 500'), groqClient: {} });
+    assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Groq summary.');
+    assert.ok(calls.includes('groq'), JSON.stringify(calls));
+  });
+
+  test('real notes that start with the word "Error" are still kept', async () => {
+    const { h } = summaryHelper(customSays('Error handling in the payments service was the main topic.'));
+    assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Error handling in the payments service was the main topic.');
+  });
+
   test('Natively switched off and only Ollama: Ollama still writes the notes', async () => {
     const { h, calls } = summaryHelper({ useOllama: true, isProviderDisabled: off('natively') });
     assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Ollama summary.');
