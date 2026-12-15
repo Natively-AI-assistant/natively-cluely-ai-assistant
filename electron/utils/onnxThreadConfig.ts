@@ -111,6 +111,20 @@ function readBoolEnv(name: string, fallback: boolean): boolean {
  *   every setting:
  *
  *     1 thread 1425 ms    2 threads 784 ms    4 threads 494 ms
+ *
+ *   A meeting runs two of these workers (microphone and system audio), each
+ *   with its own thread pool. Both transcribing at the same moment, same
+ *   machine, one 10 s clip each, mean of 3 runs, time per clip:
+ *
+ *                      Nano                       2B
+ *     4 threads each    959 ms (alone  556 ms)    3283 ms (alone 1975 ms)
+ *     2 threads each   1170 ms (alone  784 ms)    4754 ms (alone 3883 ms)
+ *
+ *   Halving the count for the second worker is slower in both columns, so
+ *   it is not done. Process memory with both workers loaded: Nano about
+ *   1.1 GB (peak 1.4 GB), 2B about 2.0 GB (peak 2.3 GB). The memory gate
+ *   asks for 2 GB free before each worker loads, which covers either. Not
+ *   measured on a Windows PC, or on any machine with fewer than 4 fast cores.
  */
 export type OnnxWorkload = 'default' | 'rnnt-decode' | 'whisper-encode' | 'cohere-transcribe';
 

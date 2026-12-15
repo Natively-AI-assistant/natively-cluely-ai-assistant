@@ -26,6 +26,7 @@ export type LocalModelLoadFailureKind =
     | 'missing-windows-runtime'  // Visual C++ runtime DLLs absent
     | 'out-of-memory'
     | 'download-failed'          // network, proxy, HTTP status, short read
+    | 'source-unavailable'       // the publisher removed or replaced the files this version downloads
     | 'corrupt-files'            // the bytes on disk are not a usable model
     | 'unknown';
 
@@ -80,6 +81,14 @@ export function classifyLocalModelLoadFailure(
 
     if (/bad[ _]alloc|out of memory|failed to allocate|allocation failed|not enough memory|err_worker_out_of_memory/.test(m)) {
         return 'out-of-memory';
+    }
+
+    // The files are gone from where this version fetches them, or were
+    // replaced by different ones (cohere/downloadFiles.ts). Trying again
+    // cannot work, so it is not reported as a connection problem. Checked
+    // before 'download-failed': the cause also names an HTTP status.
+    if (m.includes('model files are no longer published')) {
+        return 'source-unavailable';
     }
 
     // Checked BEFORE the corrupt-file markers: a short read is reported by the
@@ -153,6 +162,10 @@ export function describeLocalModelLoadFailure(
                 + 'Close other apps, choose a smaller local model in Settings → Audio, or use a cloud STT provider.';
         case 'download-failed':
             return 'The local model could not be downloaded. Check the internet connection, then install it again in Settings → Audio. '
+                + `(${shortCause(message)})`;
+        case 'source-unavailable':
+            return 'This model can no longer be downloaded by this version of Natively: its publisher removed or replaced the files. '
+                + 'Update Natively, or choose another local model in Settings → Audio. '
                 + `(${shortCause(message)})`;
         case 'corrupt-files':
             if (ctx.reinstallReplacesDamaged) {

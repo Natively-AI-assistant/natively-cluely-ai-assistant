@@ -17,7 +17,8 @@
  * transformers.js write there directly.
  *
  * Small files (config, tokenizer) are left to transformers.js. A file the repo
- * does not have (404) is skipped and left to transformers.js too, so a wrong
+ * does not have (404) is skipped and left to transformers.js too (unless the
+ * caller pinned a revision: then a 404 is an error), so a wrong
  * guess here never fails a download that would otherwise work.
  *
  * Plain fetch + node:fs, the same on macOS and Windows. The worker's fetch
@@ -120,7 +121,14 @@ async function downloadOneFile(opts: ResumableDownloadOptions, file: string): Pr
   while (total < 0) {
     try {
       const head = await fetchImpl(url, { method: 'HEAD', signal: AbortSignal.timeout(idleTimeoutMs) });
-      if (head.status === 404) return; // not in this repo: transformers.js decides
+      if (head.status === 404) {
+        // Unpinned (the transformers.js models): not in this repo, and
+        // transformers.js decides what that means. Pinned: the caller named
+        // this file at this commit, so its absence is the failure. Returning
+        // quietly left the caller to report a file that "was truncated".
+        if (opts.revision) throw new PermanentDownloadError(`HTTP 404 for ${file} at ${opts.revision}`);
+        return;
+      }
       if (!head.ok) {
         const msg = `HTTP ${head.status} for ${file}`;
         if (!isRetryableStatus(head.status)) throw new PermanentDownloadError(msg);

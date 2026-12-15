@@ -44,7 +44,13 @@ const {
   firstIncompleteCohereFile,
   isCohereModelCached,
 } = await import(dist('audio/whisper/cohere/modelFiles.js'));
-const { cohereModelDir, downloadCohereFiles } = await import(dist('audio/whisper/cohere/downloadFiles.js'));
+const {
+  COHERE_SOURCE_UNAVAILABLE,
+  cohereModelDir,
+  downloadCohereFiles,
+  resolveCohereDownloadRevision,
+} = await import(dist('audio/whisper/cohere/downloadFiles.js'));
+const { classifyLocalModelLoadFailure, describeLocalModelLoadFailure } = await import(dist('audio/whisper/loadFailure.js'));
 const {
   COHERE_MAX_CLIP_SECONDS,
   cohereMaxNewTokens,
@@ -274,6 +280,29 @@ test('the install check reads real files', () => {
 
 // ── Download ────────────────────────────────────────────────────────────────
 
+/** Hugging Face's answer to a HEAD on a file of a commit it has: a redirect to the CDN. */
+const pinnedCommitExists = async () => new Response(null, { status: 302 });
+
+/**
+ * A Hugging Face that no longer has the pinned commits. `main` answers with
+ * each file's pinned hash, except the paths in `changed` (another hash) and in
+ * `gone` (404).
+ */
+function hubWithoutPinnedCommit({ changed = [], gone = [], quoteStyle = (etag) => `"${etag}"` } = {}) {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    const m = /huggingface\.co\/(.+?)\/resolve\/([^/]+)\/(.+)$/.exec(String(url));
+    const [repo, revision, file] = [m[1], decodeURIComponent(m[2]), m[3]];
+    calls.push({ repo, revision, file, method: init?.method, redirect: init?.redirect });
+    if (revision !== 'main') return new Response(null, { status: 404 });
+    if (gone.includes(file)) return new Response(null, { status: 404 });
+    const pinned = cohereModelFileSet(repo).files.find((f) => f.path === file);
+    const etag = changed.includes(file) ? 'f'.repeat(pinned.etag.length) : pinned.etag;
+    return new Response(null, { status: 302, headers: { 'x-linked-etag': quoteStyle(etag) } });
+  };
+  return { fetchImpl, calls };
+}
+
 test('a complete install downloads nothing', async () => {
   const calls = [];
   const pcts = [];
@@ -296,6 +325,7 @@ test('a download fetches the pinned commit: JSON files whole, ONNX files resumab
     const seen = {};
     const pcts = [];
     await downloadCohereFiles('cache', id, (p) => pcts.push(p), {
+      fetchImpl: pinnedCommitExists,
       sizeOf: (p) => onDisk.get(p) ?? -1,
       downloadSmallFiles: async (destDir, fileSet) => {
         seen.small = { destDir, fileSet };
@@ -328,6 +358,7 @@ test('a download fetches the pinned commit: JSON files whole, ONNX files resumab
 test('a file that did not arrive whole fails as a download failure, which keeps the part files', async () => {
   await assert.rejects(
     downloadCohereFiles('cache', COHERE_TRANSCRIBE_2_ID, () => {}, {
+      fetchImpl: pinnedCommitExists,
       sizeOf: () => -1,
       downloadSmallFiles: async () => {},
       downloadLargeFiles: async () => {},
@@ -337,26 +368,151 @@ test('a file that did not arrive whole fails as a download failure, which keeps 
   );
 });
 
-test('the resumable downloader asks for the pinned commit when one is given', async () => {
+test('the resumable downloader asks for the pinned commit, and a file missing there is an error', async () => {
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cohere-rev-'));
+  const run = (revision, urls) => downloadModelFilesResumable({
+    cacheDir,
+    repo: 'onnx-community/cohere-transcribe-2.0-nano-ONNX',
+    revision,
+    files: ['onnx/encoder_model_q4.onnx'],
+    fetchImpl: async (url) => { urls.push(String(url)); return new Response(null, { status: 404 }); },
+    sleep: async () => {},
+  });
   try {
-    for (const [revision, expected] of [['0123abc', '/resolve/0123abc/'], [undefined, '/resolve/main/']]) {
-      const urls = [];
-      await downloadModelFilesResumable({
-        cacheDir,
-        repo: 'onnx-community/cohere-transcribe-2.0-nano-ONNX',
-        revision,
-        files: ['onnx/encoder_model_q4.onnx'],
-        // 404: "not in this repo", the downloader returns without writing.
-        fetchImpl: async (url) => { urls.push(String(url)); return new Response(null, { status: 404 }); },
-        sleep: async () => {},
-      });
-      assert.equal(urls.length, 1);
-      assert.ok(urls[0].includes(expected), urls[0]);
-      assert.ok(urls[0].endsWith('/onnx/encoder_model_q4.onnx'));
-    }
+    // Unpinned, as the transformers.js models call it: a 404 is "not in this
+    // repo" and the downloader returns without writing or failing.
+    const unpinned = [];
+    await run(undefined, unpinned);
+    assert.equal(unpinned.length, 1);
+    assert.ok(unpinned[0].includes('/resolve/main/') && unpinned[0].endsWith('/onnx/encoder_model_q4.onnx'), unpinned[0]);
+
+    // Pinned: the caller named this file at this commit. It used to return
+    // quietly here too, and the caller then reported a "truncated" file.
+    const pinned = [];
+    await assert.rejects(run('0123abc', pinned), /HTTP 404 for onnx\/encoder_model_q4\.onnx at 0123abc/);
+    assert.equal(pinned.length, 1, 'not retried: asking again cannot help');
+    assert.ok(pinned[0].includes('/resolve/0123abc/'), pinned[0]);
   } finally {
     fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+});
+
+test('every pinned file carries the content hash Hugging Face reports for it', () => {
+  for (const id of BOTH) {
+    for (const f of cohereModelFileSet(id).files) {
+      // SHA-256 for the ONNX files (stored through LFS), git blob SHA-1 for the JSON files.
+      assert.match(f.etag, f.path.startsWith('onnx/') ? /^[0-9a-f]{64}$/ : /^[0-9a-f]{40}$/, `${id}: ${f.path}`);
+    }
+  }
+  // Both models use one tokenizer.
+  const tok = (id) => cohereModelFileSet(id).files.find((f) => f.path === 'tokenizer.json').etag;
+  assert.equal(tok(COHERE_TRANSCRIBE_2_NANO_ID), tok(COHERE_TRANSCRIBE_2_ID));
+});
+
+test('the pinned commit is used while Hugging Face has it: one HEAD, redirect not followed', async () => {
+  for (const id of BOTH) {
+    const set = cohereModelFileSet(id);
+    const calls = [];
+    const revision = await resolveCohereDownloadRevision(set, set.files, async (url, init) => {
+      calls.push({ url: String(url), init });
+      return new Response(null, { status: 302 });
+    });
+    assert.equal(revision, set.revision);
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].url.includes(`/${id}/resolve/${set.revision}/`), calls[0].url);
+    assert.equal(calls[0].init.method, 'HEAD');
+    assert.equal(calls[0].init.redirect, 'manual', "Hugging Face's own answer is wanted, not the CDN's");
+  }
+});
+
+test('a connection problem while checking leaves the pinned commit, for the downloaders to retry', async () => {
+  const set = cohereModelFileSet(COHERE_TRANSCRIBE_2_NANO_ID);
+  assert.equal(await resolveCohereDownloadRevision(set, set.files, async () => { throw new TypeError('fetch failed'); }), set.revision);
+  assert.equal(await resolveCohereDownloadRevision(set, set.files, async () => new Response(null, { status: 503 })), set.revision);
+  assert.equal(await resolveCohereDownloadRevision(set, [], async () => { throw new Error('must not be asked'); }), set.revision);
+});
+
+test('pinned commit gone, main holds the same bytes: the download moves to main', async () => {
+  for (const id of BOTH) {
+    const set = cohereModelFileSet(id);
+    for (const quoteStyle of [(e) => `"${e}"`, (e) => `W/"${e}"`, (e) => e]) {
+      const hub = hubWithoutPinnedCommit({ quoteStyle });
+      assert.equal(await resolveCohereDownloadRevision(set, set.files, hub.fetchImpl), 'main');
+      assert.deepEqual(hub.calls.filter((c) => c.revision === 'main').map((c) => c.file), set.files.map((f) => f.path),
+        'every file still to fetch is checked, not only the first');
+      assert.ok(hub.calls.every((c) => c.method === 'HEAD' && c.redirect === 'manual'));
+    }
+  }
+});
+
+test('pinned commit gone with the small files already on disk: the ONNX files are fetched from main, not skipped', async () => {
+  // The state an interrupted download leaves. Before, every ONNX file was
+  // skipped on its 404 and the user was told a file "was truncated".
+  const id = COHERE_TRANSCRIBE_2_ID;
+  const set = cohereModelFileSet(id);
+  const modelDir = cohereModelDir('cache', id);
+  const onDisk = new Map(set.files.filter((f) => !f.path.startsWith('onnx/')).map((f) => [path.join(modelDir, ...f.path.split('/')), f.bytes]));
+  const hub = hubWithoutPinnedCommit();
+  const seen = {};
+  await downloadCohereFiles('cache', id, () => {}, {
+    fetchImpl: hub.fetchImpl,
+    sizeOf: (p) => onDisk.get(p) ?? -1,
+    downloadSmallFiles: async (_dir, fileSet) => { seen.small = fileSet.revision; },
+    downloadLargeFiles: async (opts) => {
+      seen.large = opts.revision;
+      for (const file of opts.files) onDisk.set(path.join(modelDir, ...file.split('/')), set.files.find((f) => f.path === file).bytes);
+    },
+  });
+  assert.equal(seen.large, 'main');
+  assert.equal(seen.small, 'main');
+  assert.deepEqual(hub.calls.filter((c) => c.revision === 'main').map((c) => c.file), set.files.filter((f) => f.path.startsWith('onnx/')).map((f) => f.path),
+    'only the files still missing are checked');
+});
+
+test('pinned commit gone and main holds other files: no download, and the user is told to update, on macOS and Windows', async () => {
+  const id = COHERE_TRANSCRIBE_2_NANO_ID;
+  const set = cohereModelFileSet(id);
+  const cases = [
+    hubWithoutPinnedCommit({ changed: ['onnx/decoder_model_merged.onnx_data'] }), // a new export of the same size
+    hubWithoutPinnedCommit({ gone: ['onnx/encoder_model_q4.onnx'] }),             // the file was removed
+    { fetchImpl: async () => new Response(null, { status: 401 }), calls: [] },    // the repo is deleted or private
+    { fetchImpl: async () => new Response(null, { status: 403 }), calls: [] },    // the repo is gated
+  ];
+  for (const hub of cases) {
+    const downloads = [];
+    let error;
+    try {
+      await downloadCohereFiles('cache', id, () => {}, {
+        fetchImpl: hub.fetchImpl,
+        sizeOf: () => -1,
+        downloadSmallFiles: async () => { downloads.push('small'); },
+        downloadLargeFiles: async () => { downloads.push('large'); },
+      });
+    } catch (e) {
+      error = e;
+    }
+    assert.ok(error, 'the download must fail');
+    assert.ok(error.message.startsWith(COHERE_SOURCE_UNAVAILABLE), error.message);
+    assert.deepEqual(downloads, [], 'not one byte of an unchecked file is fetched');
+    // As the worker reports it.
+    const reported = `Failed to load model: ${error.message}`;
+    for (const platform of ['darwin', 'win32']) {
+      assert.equal(classifyLocalModelLoadFailure(reported, { platform }), 'source-unavailable', platform);
+      const sentence = describeLocalModelLoadFailure(reported, { platform, reinstallReplacesDamaged: true });
+      assert.match(sentence, /Update Natively/);
+      assert.doesNotMatch(sentence, /internet connection/, 'trying again cannot work, so it is not blamed on the connection');
+    }
+  }
+  assert.ok(set.files.length > 0);
+});
+
+test('a busy server while checking main is an ordinary download failure, which can be tried again', async () => {
+  const set = cohereModelFileSet(COHERE_TRANSCRIBE_2_NANO_ID);
+  const fetchImpl = async (url) => new Response(null, { status: String(url).includes('/resolve/main/') ? 503 : 404 });
+  await assert.rejects(resolveCohereDownloadRevision(set, set.files, fetchImpl), /^Error: HTTP 503 for config\.json$/);
+  for (const platform of ['darwin', 'win32']) {
+    assert.equal(classifyLocalModelLoadFailure('Failed to load model: HTTP 503 for config.json', { platform }), 'download-failed');
+    assert.equal(classifyLocalModelLoadFailure('Failed to load model: HTTP 404 for onnx/encoder_model_q4.onnx at 0123abc', { platform }), 'download-failed');
   }
 });
 

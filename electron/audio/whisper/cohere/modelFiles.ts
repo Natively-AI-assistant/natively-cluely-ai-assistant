@@ -31,8 +31,8 @@
 //
 // The commit is pinned so the sizes below stay true: a file on disk of any
 // other size is an unfinished or damaged download, and the model does not
-// count as installed. To move to a newer export, change the revision and the
-// sizes together.
+// count as installed. To move to a newer export, change the revision, the
+// sizes and the hashes together, and run the real-model test again.
 //
 // Pure module: fs and path only. modelManager.ts imports it for the install
 // check; the worker imports it through downloadFiles.ts.
@@ -47,6 +47,15 @@ export interface CohereModelFile {
   /** Path inside the repo, and under the model's folder. */
   path: string;
   bytes: number;
+  /**
+   * The content hash Hugging Face reports for the file (`x-linked-etag`): the
+   * SHA-256 of an ONNX file, the git blob SHA-1 of a JSON file. Checked on
+   * 2026-12-16 against the copies the measurements above were made with. It is
+   * what lets a download fall back to the repo's `main` branch if the pinned
+   * commit is ever gone (see resolveCohereDownloadRevision in downloadFiles.ts):
+   * same hash, same bytes.
+   */
+  etag: string;
 }
 
 export interface CohereModelFileSet {
@@ -72,12 +81,12 @@ export const COHERE_TRANSCRIBE_MODELS: Readonly<Record<string, CohereModelFileSe
     encoder: ENCODER_Q4,
     decoder: DECODER_FULL,
     files: [
-      { path: COHERE_CONFIG_FILE, bytes: 2_312 },
-      { path: COHERE_TOKENIZER_FILE, bytes: 1_816_684 },
-      { path: DECODER_FULL, bytes: 221_153 },
-      { path: `${DECODER_FULL}_data`, bytes: 402_706_432 },
-      { path: ENCODER_Q4, bytes: 963_817 },
-      { path: `${ENCODER_Q4}_data`, bytes: 423_022_036 },
+      { path: COHERE_CONFIG_FILE, bytes: 2_312, etag: 'c4e70bb4092cbad2c05e6ea941b561a016a6ecb3' },
+      { path: COHERE_TOKENIZER_FILE, bytes: 1_816_684, etag: '16371a71ddd4380f565fff11ee3faed9a746fc43' },
+      { path: DECODER_FULL, bytes: 221_153, etag: '552be5e31f910f9b3e1390a51d8ba2725270d1929bbd0309a8056bcf911f620d' },
+      { path: `${DECODER_FULL}_data`, bytes: 402_706_432, etag: 'fd946804c6e097b9d5119455544b58a571d1257e6307b285312d681aedf1675f' },
+      { path: ENCODER_Q4, bytes: 963_817, etag: '785079b9d128be0c60875457f9d532d54a3877f9872a508618951c5806341030' },
+      { path: `${ENCODER_Q4}_data`, bytes: 423_022_036, etag: '455bd3e0856f847048a851f46bdbd1ae1b4e270ba2b1f0e9268bfc94a5e4cfaa' },
     ],
   },
   [COHERE_TRANSCRIBE_2_ID]: {
@@ -86,13 +95,13 @@ export const COHERE_TRANSCRIBE_MODELS: Readonly<Record<string, CohereModelFileSe
     encoder: ENCODER_Q4,
     decoder: DECODER_Q4,
     files: [
-      { path: COHERE_CONFIG_FILE, bytes: 2_314 },
-      { path: COHERE_TOKENIZER_FILE, bytes: 1_816_684 },
-      { path: DECODER_Q4, bytes: 455_346 },
-      { path: `${DECODER_Q4}_data`, bytes: 161_583_104 },
-      { path: ENCODER_Q4, bytes: 2_067_265 },
-      { path: `${ENCODER_Q4}_data`, bytes: 1_073_694_164 },
-      { path: `${ENCODER_Q4}_data_1`, bytes: 1_047_756_800 },
+      { path: COHERE_CONFIG_FILE, bytes: 2_314, etag: '8f1b5c6e8008494ae7e635071870427661fc6831' },
+      { path: COHERE_TOKENIZER_FILE, bytes: 1_816_684, etag: '16371a71ddd4380f565fff11ee3faed9a746fc43' },
+      { path: DECODER_Q4, bytes: 455_346, etag: '3feaf38843453f8d214ebfa74fe71fae1f2e34bdbc1a42a4568f53ff6599fb7d' },
+      { path: `${DECODER_Q4}_data`, bytes: 161_583_104, etag: '02df5f34e56c9df9731cb07df306f28893d20eeb0f6a605296be9084b0792e3c' },
+      { path: ENCODER_Q4, bytes: 2_067_265, etag: '34dbbc4dff74a1cf1e419f65494bad993953e125fa385cf9f32cf12a008773bf' },
+      { path: `${ENCODER_Q4}_data`, bytes: 1_073_694_164, etag: '6e94aa110c11a693595ddbd338454807fb67af1b7c7d4f3113008b278bd3422f' },
+      { path: `${ENCODER_Q4}_data_1`, bytes: 1_047_756_800, etag: '8b083a54bbb5f4acdb043a2465b09b1c3a9fa11807f6bf5d629ba82eeb06f5e7' },
     ],
   },
 };
@@ -115,6 +124,15 @@ function fileSize(filePath: string): number {
   } catch {
     return -1;
   }
+}
+
+/** Every file that is missing or not its exact size. */
+export function incompleteCohereFiles(
+  modelDir: string,
+  modelId: string,
+  sizeOf: (filePath: string) => number = fileSize,
+): CohereModelFile[] {
+  return cohereModelFileSet(modelId).files.filter((file) => sizeOf(path.join(modelDir, ...file.path.split('/'))) !== file.bytes);
 }
 
 /**

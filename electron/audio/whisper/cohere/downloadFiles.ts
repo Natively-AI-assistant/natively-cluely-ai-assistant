@@ -10,19 +10,102 @@
 // size. Both write to a temporary name and rename, so a file under its real
 // name is complete.
 //
+// Where from: the pinned commit. Should that commit ever be gone from the repo
+// (its history rewritten), the repo's `main` branch is used instead, but only
+// if every file still to fetch has the pinned content hash there, so the
+// bytes are the ones this engine was measured with. Otherwise the download
+// stops with a sentence that says so (COHERE_SOURCE_UNAVAILABLE, which
+// loadFailure.ts turns into "update Natively"), not with a retry that cannot
+// work. A repo that is deleted or made private has no fallback here.
+//
 // Plain fetch + node:fs, the same on macOS and Windows.
 
 import path from 'path';
 import { downloadParakeetFiles } from '../parakeet/downloadFiles';
 import { downloadModelFilesResumable, type ResumableDownloadOptions } from '../resumableDownload';
 import { WhisperProgressAggregator } from '../whisperProgressAggregator';
-import { cohereModelBytes, cohereModelFileSet, firstIncompleteCohereFile } from './modelFiles';
+import {
+  cohereModelBytes,
+  cohereModelFileSet,
+  firstIncompleteCohereFile,
+  incompleteCohereFiles,
+  type CohereModelFile,
+  type CohereModelFileSet,
+} from './modelFiles';
+
+/** Start of the error for files that cannot be fetched from where this version looks (see loadFailure.ts). */
+export const COHERE_SOURCE_UNAVAILABLE = 'model files are no longer published';
+
+const FALLBACK_REVISION = 'main';
+const HEAD_TIMEOUT_MS = 30_000;
+
+function resolveUrl(repo: string, revision: string, file: string): string {
+  return `https://huggingface.co/${repo}/resolve/${encodeURIComponent(revision)}/${file.split('/').map(encodeURIComponent).join('/')}`;
+}
+
+/** The content hash in a Hugging Face `resolve` answer, without quotes or the weak-validator mark. */
+function reportedEtag(res: Response): string | null {
+  const raw = res.headers.get('x-linked-etag') ?? res.headers.get('etag');
+  return raw ? raw.replace(/^W\//, '').replace(/"/g, '') : null;
+}
+
+/**
+ * The revision to download `missing` from: the pinned commit, or `main` when
+ * the commit is gone and `main` holds the same bytes.
+ *
+ * One HEAD at the pinned commit decides. Redirects are not followed: the
+ * answer wanted is Hugging Face's own (status and hash), not the CDN's.
+ *   - 404: the commit is gone. Each missing file is then asked for on `main`
+ *     and must report its pinned hash.
+ *   - 401 / 403: the repo itself is gone, private or gated.
+ *   - anything else, a network failure included: the pinned commit, and the
+ *     downloaders report or retry whatever is wrong.
+ */
+export async function resolveCohereDownloadRevision(
+  set: CohereModelFileSet,
+  missing: readonly CohereModelFile[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+  if (missing.length === 0) return set.revision;
+  const head = (revision: string, file: CohereModelFile) => fetchImpl(resolveUrl(set.repo, revision, file.path), {
+    method: 'HEAD',
+    redirect: 'manual',
+    signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
+  });
+
+  let pinnedStatus: number;
+  try {
+    pinnedStatus = (await head(set.revision, missing[0])).status;
+  } catch {
+    return set.revision;
+  }
+  if (pinnedStatus === 401 || pinnedStatus === 403) {
+    throw new Error(`${COHERE_SOURCE_UNAVAILABLE}: ${set.repo} answered HTTP ${pinnedStatus}`);
+  }
+  if (pinnedStatus !== 404) return set.revision;
+
+  for (const file of missing) {
+    // A network failure here is a download failure like any other: it throws
+    // as fetch's own error and the user can try again.
+    const res = await head(FALLBACK_REVISION, file);
+    if (res.status === 429 || res.status >= 500) throw new Error(`HTTP ${res.status} for ${file.path}`);
+    if (reportedEtag(res) !== file.etag) {
+      throw new Error(
+        `${COHERE_SOURCE_UNAVAILABLE}: ${set.repo} no longer has commit ${set.revision.slice(0, 7)}, ` +
+        `and ${file.path} on its main branch is a different file (HTTP ${res.status})`,
+      );
+    }
+  }
+  return FALLBACK_REVISION;
+}
 
 export interface CohereDownloadDeps {
   downloadSmallFiles?: typeof downloadParakeetFiles;
   downloadLargeFiles?: (opts: ResumableDownloadOptions) => Promise<void>;
   /** Size of a file on disk, -1 when missing (see firstIncompleteCohereFile). */
   sizeOf?: (filePath: string) => number;
+  /** For the one check of where to download from (resolveCohereDownloadRevision). */
+  fetchImpl?: typeof fetch;
 }
 
 const isOnnxFile = (file: string): boolean => /\.onnx(_data(_\d+)?)?$/.test(file);
@@ -45,10 +128,12 @@ export async function downloadCohereFiles(
 ): Promise<string> {
   const set = cohereModelFileSet(modelId);
   const modelDir = cohereModelDir(cacheDir, modelId);
-  if (firstIncompleteCohereFile(modelDir, modelId, deps.sizeOf) === null) {
+  const missing = incompleteCohereFiles(modelDir, modelId, deps.sizeOf);
+  if (missing.length === 0) {
     onProgress(100);
     return modelDir;
   }
+  const revision = await resolveCohereDownloadRevision(set, missing, deps.fetchImpl);
 
   const small = set.files.filter((f) => !isOnnxFile(f.path));
   const large = set.files.filter((f) => isOnnxFile(f.path));
@@ -59,7 +144,7 @@ export async function downloadCohereFiles(
     modelDir,
     {
       repo: set.repo,
-      revision: set.revision,
+      revision,
       files: small.map((f) => ({ path: f.path, approxBytes: f.bytes, bytes: f.bytes })),
     },
     () => { /* under 2 MB of a 0.8-2.2 GB download: not worth a progress step */ },
@@ -70,7 +155,7 @@ export async function downloadCohereFiles(
   await (deps.downloadLargeFiles ?? downloadModelFilesResumable)({
     cacheDir,
     repo: set.repo,
-    revision: set.revision,
+    revision,
     files: large.map((f) => f.path),
     onProgress: (event) => {
       const { pct } = aggregator.update(event);
