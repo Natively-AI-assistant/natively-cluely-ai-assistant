@@ -393,6 +393,10 @@ describe('Technical Interview: the interviewer\'s reply to the clarifying questi
     assert.equal(isReply(q, { asked: null }), false);
     for (const mode of ['looking-for-work', 'general', null, undefined]) assert.equal(isReply(q, { modeTemplateType: mode }), false, String(mode));
     assert.equal(isReply(q, { activeProblem: 'Reverse a linked list.' }), false);
+    // The session appends a reply that follows the problem with no pause: still the same problem.
+    assert.equal(isReply(q, { activeProblem: `${PROBLEM} ${q}` }), true);
+    assert.equal(isReply(PROBLEM, { activeProblem: `${PROBLEM} ${q}` }), true);
+    assert.equal(isReply(q, { activeProblem: `${PROBLEM}s and more` }), false, 'a longer word is not the same problem');
     assert.equal(isReply(q, { activeProblem: '' }), false);
     assert.equal(isReply(q, { now: T0 + followup.CLARIFICATION_REPLY_WINDOW_MS }), true);
     assert.equal(isReply(q, { now: T0 + followup.CLARIFICATION_REPLY_WINDOW_MS + 1 }), false);
@@ -429,8 +433,11 @@ describe('Technical Interview: the interviewer\'s reply to the clarifying questi
     const engine = src('electron/IntelligenceEngine.ts');
     assert.match(engine, /private clarifyingQuestionsAsked: \{ problem: string; at: number \} \| null = null;/);
     // Set only from an answer the user saw, on a coding turn, in Technical Interview; any other coding answer clears it.
-    assert.match(engine, /if \(!isSpeculative && isCodingAnswerType\(answerPlan\.answerType\)\) \{\s*const askedClarifying = snapshotModeInfo\?\.templateType === CLARIFYING_QUESTIONS_MODE && isClarifyingQuestionsAnswer\(fullAnswer\);/);
+    assert.match(engine, /private noteShownCodingAnswer\([^)]*\): void \{\s*if \(!answerType \|\| !isCodingAnswerType\(answerType\)\) return;\s*const askedClarifying = modeTemplateType === CLARIFYING_QUESTIONS_MODE && isClarifyingQuestionsAnswer\(text\);/);
     assert.match(engine, /this\.clarifyingQuestionsAsked = activeProblem \? \{ problem: activeProblem, at: Date\.now\(\) \} : null;/);
+    // Both ways an answer reaches the screen record it: a press, and a draft prepared ahead that was adopted.
+    assert.match(engine, /if \(!isSpeculative\) this\.noteShownCodingAnswer\(answerPlan\.answerType, fullAnswer, snapshotModeInfo\?\.templateType \?\? null\);/);
+    assert.match(engine, /this\.noteShownCodingAnswer\(finished\.answerType, text, this\.getActiveModeInfo\(\)\?\.templateType \?\? null\);/);
     // Read at the active-coding-problem step, for heard turns only, judged on the turn alone.
     assert.match(engine, /const repliesToClarification = !isContinuation && !question && [^\n]*\n\s*&& isClarificationReply\(\{\s*asked: this\.clarifyingQuestionsAsked,/);
     assert.match(engine, /bareAnswerType: planAnswer\(\{ question: latestAsk, source: 'what_to_answer' \}\)\.answerType,/);

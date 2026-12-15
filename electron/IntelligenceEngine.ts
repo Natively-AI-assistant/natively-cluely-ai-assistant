@@ -323,6 +323,20 @@ export class IntelligenceEngine extends EventEmitter {
      */
     private clarifyingQuestionsAsked: { problem: string; at: number } | null = null;
 
+    /**
+     * Called with every coding answer the user is shown on the live path: the one a press generated, and the one
+     * prepared ahead and then adopted (revealSpeculativeAnswer). Questions only, in Technical Interview, about the
+     * session's active coding problem: remembered. Any other coding answer ends it.
+     */
+    private noteShownCodingAnswer(answerType: AnswerType | undefined, text: string, modeTemplateType: string | null | undefined): void {
+        if (!answerType || !isCodingAnswerType(answerType)) return;
+        const askedClarifying = modeTemplateType === CLARIFYING_QUESTIONS_MODE && isClarifyingQuestionsAnswer(text);
+        const activeProblem = askedClarifying
+            ? (this.session.getActiveCodingProblem(IntelligenceEngine.ACTIVE_CODING_PROBLEM_MAX_AGE_MS)?.question.trim() ?? '')
+            : '';
+        this.clarifyingQuestionsAsked = activeProblem ? { problem: activeProblem, at: Date.now() } : null;
+    }
+
     // Keep reference to LLMHelper for client access
     private llmHelper: LLMHelper;
 
@@ -2012,6 +2026,10 @@ export class IntelligenceEngine extends EventEmitter {
             if (streamed?.emitted) this.emit('suggested_answer_discard', 'empty_after_strip', finished.generationId);
             return;
         }
+        // This answer is now what the user sees (Technical Interview clarifying questions, 2026-12-16).
+        try {
+            this.noteShownCodingAnswer(finished.answerType, text, this.getActiveModeInfo()?.templateType ?? null);
+        } catch { /* never blocks the reveal */ }
         // "Repetition guard" covers THIS path too. An adopted prefetch (the most
         // common Auto Answer path) returned before runWhatShouldISayInner's guard,
         // so it was neither checked against earlier answers nor recorded — the next
@@ -6250,15 +6268,9 @@ export class IntelligenceEngine extends EventEmitter {
                 snapshotModeInfo?.templateType ?? null,
             );
             // Remember that the answer to this coding problem was the clarifying questions, so the interviewer's
-            // reply is tied back to the problem on the next turn (see the active-coding-problem block above). Any
-            // other coding answer ends it. A speculative run is not what the user saw, so it records nothing.
-            if (!isSpeculative && isCodingAnswerType(answerPlan.answerType)) {
-                const askedClarifying = snapshotModeInfo?.templateType === CLARIFYING_QUESTIONS_MODE && isClarifyingQuestionsAnswer(fullAnswer);
-                const activeProblem = askedClarifying
-                    ? (this.session.getActiveCodingProblem(IntelligenceEngine.ACTIVE_CODING_PROBLEM_MAX_AGE_MS)?.question.trim() ?? '')
-                    : '';
-                this.clarifyingQuestionsAsked = activeProblem ? { problem: activeProblem, at: Date.now() } : null;
-            }
+            // reply is tied back to the problem on the next turn (see the active-coding-problem block above). A
+            // speculative run is not shown yet: if it is adopted, revealSpeculativeAnswer records it.
+            if (!isSpeculative) this.noteShownCodingAnswer(answerPlan.answerType, fullAnswer, snapshotModeInfo?.templateType ?? null);
             // The OUTPUT half of the [UserInstructions] trace (the bridge logs
             // what was delivered): which coding format bound this turn and what
             // the repair layer did with the answer. Enums/booleans only.

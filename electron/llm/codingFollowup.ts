@@ -268,7 +268,9 @@ export function isActiveCodingProblemFollowUp(question: string | null | undefine
 //
 // Narrow on purpose, because a wrong yes sends a different question down the coding route:
 //   - Technical Interview only, and only within CLARIFICATION_REPLY_WINDOW_MS of the questions;
-//   - the session is still on the same problem;
+//   - the session is still on the same problem. The session stores a whole interviewer statement, so a reply that
+//     follows the problem with no pause is appended to the stored text: "same" is equal, or the asked problem with
+//     more after it;
 //   - the turn has no subject of its own (the planner, given the turn alone, finds nothing specific in it), or the
 //     extractor still returns the problem itself. A new question ("tell me about a time…", "how would you design…")
 //     plans as its own type and is left alone.
@@ -290,10 +292,11 @@ export function isClarificationReply(input: {
   if (!asked || input.modeTemplateType !== 'technical-interview') return false;
   if (input.now < asked.at || input.now - asked.at > CLARIFICATION_REPLY_WINDOW_MS) return false;
   const problem = (input.activeProblem || '').trim().toLowerCase();
-  if (!problem || asked.problem.trim().toLowerCase() !== problem) return false;
+  const askedProblem = asked.problem.trim().toLowerCase();
+  if (!problem || !askedProblem || !(problem === askedProblem || problem.startsWith(`${askedProblem} `))) return false;
   const ask = (input.latestAsk || '').trim().toLowerCase();
   if (!ask) return false;
-  return ask === problem || NO_OWN_SUBJECT_ANSWER_TYPES.has(input.bareAnswerType);
+  return ask === problem || ask === askedProblem || NO_OWN_SUBJECT_ANSWER_TYPES.has(input.bareAnswerType);
 }
 
 // The note for that turn. It carries the same "(follow-up to the coding problem" marker as withActiveCodingProblem, so
