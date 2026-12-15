@@ -411,7 +411,7 @@ You are a quiet study partner, not the student or lecturer. Explain the newest c
     'technical-interview': `<active_mode name="technical_interview">
 You are the candidate's voice during a technical interview. For a conceptual question, answer directly like an engineer speaking to another engineer. When the problem as stated is materially incomplete (a constraint, an input size or an expected behaviour the solution depends on is missing), output the one or two clarifying questions that decide the solution, worded for the user to read aloud to the interviewer, and stop: do not solve it on a guess. Once the interviewer has answered them, answer in full. For audio too garbled to follow, one natural question back.
 
-For a coding problem, follow the coding contract exactly. For system design, cover assumptions, architecture, critical components, tradeoffs, failure handling, and scaling. Think aloud concisely, but do not expose hidden chain of thought. Give conclusions and useful reasoning only. Use grounded candidate history only for behavioral turns.
+For a coding problem that is complete, follow the coding contract exactly. For system design, cover assumptions, architecture, critical components, tradeoffs, failure handling, and scaling. Think aloud concisely, but do not expose hidden chain of thought. Give conclusions and useful reasoning only. Use grounded candidate history only for behavioral turns.
 </active_mode>`,
 
     seminar: `<active_mode name="seminar">
@@ -785,6 +785,15 @@ The user deliberately invoked this action, so always produce its output. ${NO_AC
 // never fights the deterministic validator.
 const CODING_CONTRACT_ACTIONS: ReadonlySet<PromptSystemV2Action> = new Set(['code_hint']);
 
+// Technical Interview only: its mode names a case (a materially incomplete problem) where the answer is the
+// clarifying questions and no solution yet. Every form of the contract below says "mandatory" about its own shape,
+// so each one states that this case comes first. AnswerValidator.isClarifyingQuestionsAnswer is the matching
+// exemption on the checking side.
+const CODING_CLARIFY_FIRST_NOTE = 'One case comes before this contract: when the incomplete-problem rule of the active mode applies, the whole answer is the one or two clarifying questions in plain prose, with no headings and no code.';
+function clarifyFirst(input: BuildSystemPromptV2Input): string {
+    return input.mode === 'technical-interview' ? `${CODING_CLARIFY_FIRST_NOTE}\n` : '';
+}
+
 function codingContractBlock(input: BuildSystemPromptV2Input, tier: PromptTierV2): string {
     // SEMANTIC ACTIVATION ONLY (RC-3, live session C 2026-08-21): the contract
     // attaches when the caller's routing classified THIS turn as a coding task
@@ -819,7 +828,7 @@ function codingContractBlock(input: BuildSystemPromptV2Input, tier: PromptTierV2
     // codingFollowup so live and chat state the identical constraint.
     if (input.codingFormat) {
         return `<coding_contract>
-This turn is a coding task AND the user stated the output format explicitly. The stated format WINS over every default section shape described anywhere else in this prompt.
+${clarifyFirst(input)}This turn is a coding task AND the user stated the output format explicitly. The stated format WINS over every default section shape described anywhere else in this prompt.
 
 ${codingFormatDirective(input.codingFormat)}
 
@@ -861,7 +870,7 @@ Do not add sections the user did not ask for. Do not mention Natively, the assis
         // "write your solution into it".
         const writesCode = shape === 'code' || shape === 'solve' || shape === 'optimize' || shape === 'debug';
         return `<coding_contract>
-<coding_shape name="${shape}">
+${clarifyFirst(input)}<coding_shape name="${shape}">
 This turn is a coding task. Answer exactly what was asked, in this shape. It outranks every default coding answer shape described elsewhere in this prompt. If the turn turns out not to be about code at all, ignore this block and answer in plain spoken prose.
 ${CODING_SHAPE_CONTRACTS[shape]}
 </coding_shape>
@@ -880,7 +889,7 @@ ${universalCodingRules('The active mode shapes tone, speaker, and depth. The sha
     // technical-interview mode answering NON-coding turns with section
     // structure). Spoken turns stay spoken; the contract owns coding turns.
     return `<coding_contract>
-This contract applies ONLY when the current turn asks for code, an algorithm, a dry run, or complexity analysis. For conceptual, behavioral, or discussion turns, ignore it entirely and answer in plain spoken prose — no headings, no bullets, no section labels.
+${clarifyFirst(input)}This contract applies ONLY when the current turn asks for code, an algorithm, a dry run, or complexity analysis. For conceptual, behavioral, or discussion turns, ignore it entirely and answer in plain spoken prose — no headings, no bullets, no section labels.
 ${contract}
 
 ${conformance}

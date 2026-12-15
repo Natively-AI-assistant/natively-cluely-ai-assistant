@@ -29,6 +29,7 @@ const { decide } = await import(pathToFileURL(path.join(ci, 'orchestration/orche
 const { MODE_POLICIES } = await import(pathToFileURL(path.join(ci, 'policies/mode-policy-registry.js')).href);
 const v2 = await import(pathToFileURL(path.join(base, 'llm/promptSystemV2.js')).href);
 const xp = await import(pathToFileURL(path.join(base, 'llm/experienceQuestion.js')).href);
+const av = await import(pathToFileURL(path.join(base, 'llm/AnswerValidator.js')).href);
 const src = (rel) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
 
 const heard = (q, modeId) => decide({
@@ -282,5 +283,81 @@ describe('the two fixed fallback sentences', () => {
     const lines = [...engine.matchAll(/"(I don't have enough context[^"]*|Could you give me a bit more to go on\?|The model [^"]*so I won't guess from your profile[^"]*)"/g)].map((m) => m[1]);
     assert.ok(lines.length >= 4, `expected the fallback lines, found ${lines.length}`);
     for (const l of lines) assert.doesNotMatch(l, /[—–;]/, l);
+  });
+});
+
+// The clarifying questions and the coding answer format. The mode says "ask, and stop"; the coding contract says all
+// six sections are mandatory, and the check behind it rebuilt any answer without them into a scaffold whose code block
+// reads "The model did not return code". Both sides now know the case.
+describe('Technical Interview: the clarifying questions survive a coding turn', () => {
+  const NOTE = /One case comes before this contract: when the incomplete-problem rule of the active mode applies, the whole answer is the one or two clarifying questions in plain prose, with no headings and no code\./;
+  const contractOf = (p) => p.slice(p.indexOf('<coding_contract>'), p.indexOf('</coding_contract>'));
+  const TWO = 'Is the input array already sorted? And how large can it get, are we talking thousands or millions of elements?';
+
+  test('every form of the coding contract says the case comes first, on both tiers', () => {
+    const forms = [{}, { codingShape: 'code' }, { codingShape: 'explain' }, { codingFormat: 'code_only' }, { codingTaskKind: 'impl' }];
+    for (const tier of ['cloud', 'local']) {
+      for (const extra of forms) {
+        const p = v2.buildSystemPromptV2({ mode: 'technical-interview', action: 'answer', tier, surface: 'live', codingTask: true, ...extra });
+        assert.ok(p.includes('<coding_contract>'), `${tier} ${JSON.stringify(extra)}: no contract rendered`);
+        assert.match(contractOf(p), NOTE, `${tier} ${JSON.stringify(extra)}`);
+        assert.ok(contractOf(p).indexOf('One case comes before') < 40, 'it opens the contract');
+      }
+    }
+  });
+  test('the mode no longer says "follow the coding contract exactly" about an incomplete problem', () => {
+    const p = v2.buildSystemPromptV2({ mode: 'technical-interview', action: 'answer', tier: 'cloud', surface: 'live', codingTask: true });
+    assert.match(p, /For a coding problem that is complete, follow the coding contract exactly\./);
+  });
+  test('no other mode carries it', () => {
+    for (const mode of MODES.filter((m) => m !== 'technical-interview')) {
+      const p = v2.buildSystemPromptV2({ mode, action: 'answer', tier: 'cloud', surface: 'live', codingTask: true });
+      assert.doesNotMatch(p, /One case comes before this contract/, mode);
+    }
+  });
+
+  test('what counts as a clarifying-questions answer', () => {
+    for (const a of [TWO, 'Can I assume the list fits in memory?', '1. Is the array sorted?\n2. Can values repeat?',
+      `${TWO}\n[[GIST]] ask about order and size`, '"Should the function return indexes or the values themselves?"']) {
+      assert.equal(av.isClarifyingQuestionsAnswer(a), true, a);
+    }
+    for (const a of ['', 'I would use a hash map here.', '## Approach\n- Use two pointers. Is that okay?',
+      'Is it sorted?\n```python\nprint(1)\n```\nDoes that work?', 'Is it sorted? If so I would binary search, otherwise I would hash it.',
+      'A? B? C? D?', `${'Why would that be the case, and '.repeat(25)}is it sorted?`]) {
+      assert.equal(av.isClarifyingQuestionsAnswer(a), false, a.slice(0, 60));
+    }
+  });
+  test('in Technical Interview the check leaves the questions as they are, for every coding shape', () => {
+    for (const type of ['dsa_question_answer', 'coding_question_answer']) {
+      for (const [contract, shape] of [[null, undefined], [null, 'full'], [null, 'code'], ['code_only', undefined]]) {
+        const r = av.validateAnswerStructure(type, TWO, contract, shape, 'technical-interview');
+        assert.equal(r.ok, true, `${type} ${contract} ${shape}`);
+        assert.equal(r.repaired, undefined, `${type} ${contract} ${shape}: nothing is rebuilt`);
+      }
+    }
+  });
+  test('in any other mode, and with no mode known, the check is what it was', () => {
+    for (const mode of ['looking-for-work', 'general', null, undefined]) {
+      const r = av.validateAnswerStructure('dsa_question_answer', TWO, null, 'full', mode);
+      assert.equal(r.ok, false, String(mode));
+      assert.ok(r.repaired, String(mode));
+    }
+    assert.deepEqual(av.validateAnswerStructure('dsa_question_answer', TWO, null, 'full'), av.validateAnswerStructure('dsa_question_answer', TWO, null, 'full', 'sales'));
+  });
+  test('an answer that started the sections and broke off is still repaired in Technical Interview', () => {
+    const partial = '## Approach\n- Use a hash map to count each value.\n\n## Code\n```python\ndef f(a):\n    return a\n```';
+    const r = av.validateAnswerStructure('dsa_question_answer', partial, null, 'full', 'technical-interview');
+    assert.equal(r.ok, false);
+    assert.ok(r.repaired);
+    const prose = av.validateAnswerStructure('dsa_question_answer', 'I would sort it and then walk it once.', null, 'full', 'technical-interview');
+    assert.equal(prose.ok, false);
+  });
+  test('all three places the check runs pass the active mode\'s type', () => {
+    const engine = src('electron/IntelligenceEngine.ts');
+    const ipc = src('electron/ipcHandlers.ts');
+    assert.match(engine, /liveExplicitCodingContract, liveCodingShape,\s*snapshotModeInfo\?\.templateType \?\? null,\s*\);/);
+    assert.match(engine, /_manualSignals\.codingShape,\s*\(activeModeInfo as any\)\?\.templateType \?\? null,\s*\);/);
+    assert.match(ipc, /validateAnswerStructure\(validationType, fullResponse, explicitCodingContract, manualCodingShape, chatModeTemplateType\)/);
+    assert.equal((`${engine}\n${ipc}`.match(/validateAnswerStructure\(/g) ?? []).length, 3, 'a new call site must pass the mode too');
   });
 });

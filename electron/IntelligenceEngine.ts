@@ -6225,6 +6225,7 @@ export class IntelligenceEngine extends EventEmitter {
             const liveCodingShape = (require('./llm/codingShape') as typeof import('./llm/codingShape')).detectCodingShape(answerPlan.question);
             const structureValidation = validateAnswerStructure(
                 answerPlan.answerType, fullAnswer, liveExplicitCodingContract, liveCodingShape,
+                snapshotModeInfo?.templateType ?? null,
             );
             // The OUTPUT half of the [UserInstructions] trace (the bridge logs
             // what was delivered): which coding format bound this turn and what
@@ -9461,6 +9462,7 @@ export class IntelligenceEngine extends EventEmitter {
                 _manualSignals.codingFormat ?? null,
                 // Same question AnswerLLM resolved its contract from.
                 _manualSignals.codingShape,
+                (activeModeInfo as any)?.templateType ?? null,
             );
             if (!structureValidation.ok && structureValidation.repaired) {
                 console.warn('[IntelligenceEngine] Repaired manual answer structure', {

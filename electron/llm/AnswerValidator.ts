@@ -809,6 +809,25 @@ export const isScaffoldRegenerationEligible = (answerType: AnswerType, answer: s
   return true;
 };
 
+/**
+ * Technical Interview, incomplete problem (owner decision 2026-12-16): the answer is the one or two clarifying
+ * questions for the user to read aloud to the interviewer, and no solution yet. By design it has no code and none of
+ * the six sections, so the structure check must leave it alone. Without this the repair replaced it with a scaffold
+ * whose code block reads "The model did not return code" and whose complexity reads "O(?)".
+ *
+ * Deliberately narrow: short, no code fence, no heading, one to three questions, and it ends on one. An answer that
+ * started the sections and broke off, or that explains instead of asking, still gets the normal check.
+ */
+export const CLARIFYING_QUESTIONS_MODE = 'technical-interview';
+export const isClarifyingQuestionsAnswer = (answer: string): boolean => {
+  const text = (answer || '').replace(/\n?\[\[GIST\]\][^\n]*\s*$/i, '').trim();
+  if (!text || text.length > 600) return false;
+  if (/```/.test(text) || /^\s{0,3}#{1,6}\s/m.test(text)) return false;
+  const questions = (text.match(/\?/g) ?? []).length;
+  if (questions < 1 || questions > 3) return false;
+  return /\?[\s"'”’)*]*$/.test(text);
+};
+
 export const validateAnswerStructure = (
   answerType: AnswerType,
   answer: string,
@@ -827,6 +846,9 @@ export const validateAnswerStructure = (
   // "// The model did not return code. Regenerate for a complete solution."
   // and whose complexity read "O(?)".
   codingShape?: CodingShape,
+  // The active mode's TYPE ('technical-interview', 'sales', …). Only Technical Interview has a case where a coding
+  // turn is rightly answered with questions and no code (isClarifyingQuestionsAnswer).
+  modeTemplateType?: string | null,
 ): AnswerValidationResult => {
   if (!isCodingType(answerType)) {
     return {
@@ -835,6 +857,11 @@ export const validateAnswerStructure = (
       hasCodeBlock: hasCodeBlock(answer),
       hasComplexity: hasComplexity(answer),
     };
+  }
+
+  // Before every shape: the mode's incomplete-problem rule comes before the coding contract in the prompt too.
+  if (modeTemplateType === CLARIFYING_QUESTIONS_MODE && isClarifyingQuestionsAnswer(answer)) {
+    return { ok: true, missingSections: [], hasCodeBlock: false, hasComplexity: false };
   }
 
   if (explicitContract) {

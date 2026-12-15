@@ -222,7 +222,8 @@ describe('universal coding contract — every surface resolves its signals throu
     // "code only" answer. Manual chat has always passed it; the live path did not.
     // 2026-09-29: plus the coding SHAPE, from the same question the persona's
     // contract read, so the repair never demands sections the prompt left out.
-    assert.match(engineSrc, /validateAnswerStructure\(\s*answerPlan\.answerType, fullAnswer, liveExplicitCodingContract, liveCodingShape,?\s*\)/);
+    // 2026-12-16: plus the active mode's type, so Technical Interview's clarifying questions are not rebuilt.
+    assert.match(engineSrc, /validateAnswerStructure\(\s*answerPlan\.answerType, fullAnswer, liveExplicitCodingContract, liveCodingShape,\s*snapshotModeInfo\?\.templateType \?\? null,?\s*\)/);
     // Resolved through the SHARED resolver, not detectExplicitCodingContract
     // directly, so the repair layer stands down on exactly the formats the prompt
     // asked for (the continuation-only ones are gated on a prior coding turn).

@@ -337,7 +337,8 @@ describe('wiring: every surface hands the same shape to its prompt and its valid
 
   test('the Cmd+Enter post-stream validator reads the shape from the same question as the persona', () => {
     assert.match(engine, /const liveCodingShape = \(require\('\.\/llm\/codingShape'\)[^;]*\.detectCodingShape\(answerPlan\.question\);/);
-    assert.match(engine, /validateAnswerStructure\(\s*answerPlan\.answerType, fullAnswer, liveExplicitCodingContract, liveCodingShape,?\s*\)/);
+    // 2026-12-16: plus the active mode's type, so Technical Interview's clarifying questions are not rebuilt.
+    assert.match(engine, /validateAnswerStructure\(\s*answerPlan\.answerType, fullAnswer, liveExplicitCodingContract, liveCodingShape,\s*snapshotModeInfo\?\.templateType \?\? null,?\s*\)/);
     assert.match(engine, /_manualSignals\.codingShape,/);
   });
 
@@ -347,7 +348,7 @@ describe('wiring: every surface hands the same shape to its prompt and its valid
     assert.match(ipc, /codingShape: codingSignals\.codingShape\s*\n?\s*\?\?/);
     assert.match(ipc, /formatAnswerPlanForPrompt\(answerPlan, isCodeVerificationEnabled\(\), manualCodingShape\)/);
     assert.match(ipc, /codingShape: manualCodingShape,/);
-    assert.match(ipc, /validateAnswerStructure\(validationType, fullResponse, explicitCodingContract, manualCodingShape\)/);
+    assert.match(ipc, /validateAnswerStructure\(validationType, fullResponse, explicitCodingContract, manualCodingShape, chatModeTemplateType\)/);
   });
 
   test('WTA and AnswerLLM hand the shape to the planner contract', () => {
