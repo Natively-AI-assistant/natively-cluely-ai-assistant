@@ -127,6 +127,19 @@ export const ANSWER_FAILURE_CAUSES = Object.freeze([
 ])
 
 /**
+ * Why live transcription stopped, as one word (speech_failed, 2026-12-15).
+ * Never the provider's message, a status number or a model name.
+ *   auth               the speech service refused the key or sign-in (or there was none)
+ *   quota              the plan's speech minutes or the provider's credits ran out
+ *   gave_up            it kept failing and the app stopped retrying
+ *   local_unavailable  an on-device model could not start
+ */
+export const SPEECH_FAILURE_CAUSES = Object.freeze(['auth', 'quota', 'gave_up', 'local_unavailable'])
+
+/** Whose transcription it was: Natively's, a provider key of the user's own, an on-device model. */
+export const SPEECH_ROUTES = Object.freeze(['natively', 'own', 'local', 'none'])
+
+/**
  * What a meeting opens (Settings › Overlay's switcher, electron/utils/meetingSurface.ts):
  * the overlay, or the notepad (the Granola-style notes window).
  */
@@ -289,6 +302,10 @@ export const FUNNEL_CATALOG = Object.freeze({
     aa_on_device_answer: INT,  // the on-device model decided alone: answer
     aa_on_device_quiet: INT,   // the on-device model decided alone: silent or wait
     aa_escalated: INT,         // passed to the judge
+    // Lines of transcript the meeting produced (finals, both channels; added
+    // 2026-12-15). A count, never the text: 0 in a long meeting is a meeting
+    // the speech-to-text never worked in.
+    transcripts: INT,
   },
 
   // A meeting the app never saw end: it was closed or it crashed while one was
@@ -388,6 +405,16 @@ export const FUNNEL_CATALOG = Object.freeze({
   answer_failed: {
     cause: ANSWER_FAILURE_CAUSES,
     ai: ['natively', 'own', 'none'],
+    in_meeting: BOOL,
+  },
+
+  // Live transcription stopped (2026-12-15). At most once per cause per local
+  // day per install, like answer_failed. channel: the other side of the call
+  // (system) or the user's microphone (mic).
+  speech_failed: {
+    cause: SPEECH_FAILURE_CAUSES,
+    stt: SPEECH_ROUTES,
+    channel: ['system', 'mic'],
     in_meeting: BOOL,
   },
 

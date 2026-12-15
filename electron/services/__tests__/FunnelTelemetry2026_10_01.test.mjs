@@ -208,7 +208,7 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     const events = h.queue().map((e) => [e.event_type, e.props]);
     assert.deepEqual(events, [
       ['meeting_started', { first: true, ai: 'own', surface: 'overlay' }],
-      ['meeting_ended', { minutes: 0, first: true, surface: 'overlay', notepad_open: false, notes_typed: false, asks: 0, recipes: 0 }],
+      ['meeting_ended', { minutes: 0, first: true, surface: 'overlay', notepad_open: false, notes_typed: false, asks: 0, recipes: 0, transcripts: 0 }],
       ['meeting_started', { first: false, ai: 'own', surface: 'overlay' }],
     ]);
     assert.equal(h.state().meetings, 2);
@@ -225,9 +225,9 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     const events = h.queue().map((e) => [e.event_type, e.props]);
     assert.deepEqual(events, [
       ['meeting_started', { first: false, ai: 'own', surface: 'notepad', resumed: true }],
-      ['meeting_ended', { minutes: 0, first: false, resumed: true, surface: 'notepad', notepad_open: true, notes_typed: false, asks: 0, recipes: 0 }],
+      ['meeting_ended', { minutes: 0, first: false, resumed: true, surface: 'notepad', notepad_open: true, notes_typed: false, asks: 0, recipes: 0, transcripts: 0 }],
       ['meeting_started', { first: true, ai: 'own', surface: 'notepad' }],
-      ['meeting_ended', { minutes: 0, first: true, surface: 'notepad', notepad_open: true, notes_typed: false, asks: 0, recipes: 0 }],
+      ['meeting_ended', { minutes: 0, first: true, surface: 'notepad', notepad_open: true, notes_typed: false, asks: 0, recipes: 0, transcripts: 0 }],
     ], 'resumed only on the resume, so other meetings send what they always did');
     assert.equal(h.state().meetings, 1, 'the resume continued a meeting; only the new one counts');
   });
@@ -418,7 +418,7 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     const started = h.queue().find((e) => e.event_type === 'meeting_started');
     const ended = h.queue().find((e) => e.event_type === 'meeting_ended');
     assert.equal(started.props.surface, 'notepad');
-    assert.deepEqual(ended.props, { minutes: 0, first: false, answers: 0, surface: 'notepad', notepad_open: true, notes_typed: true, asks: 2, recipes: 1 });
+    assert.deepEqual(ended.props, { minutes: 0, first: false, answers: 0, surface: 'notepad', notepad_open: true, notes_typed: true, asks: 2, recipes: 1, transcripts: 0 });
     // Once per action, recipe and phase a day; the recipe goes as its id with "_".
     const used = h.queue().filter((e) => e.event_type === 'notepad_used').map((e) => e.props);
     assert.deepEqual(used, [

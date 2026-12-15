@@ -8,6 +8,7 @@
 // ============================================================================
 import './nativeArchGate';
 import { summarizeRunEnd } from '../src/lib/funnel/runEnd.mjs';
+import { speechFailureCause } from '../src/lib/funnel/speechFailure.mjs';
 // Dev-only prompt recorder: must wrap fetch before any SDK client exists (inert unless NATIVELY_PROMPT_DEBUG=1, never when packaged).
 import './llm/promptDebug';
 // Pin the packaged userData to the historical "Natively" folder BEFORE any
@@ -2770,6 +2771,8 @@ export class AppState {
     }
 
     if (payload.final) {
+      // meeting_ended.transcripts: a count, never the text.
+      try { require('./services/FunnelTelemetry').funnelTelemetry.transcriptFinal(); } catch { /* analytics never blocks a transcript */ }
       // Cancel any pending partial — the final supersedes it — then send now.
       if (state.timer) { clearTimeout(state.timer); state.timer = null; }
       state.pending = null;
@@ -3942,6 +3945,8 @@ export class AppState {
       punctuationSource: punctuationSourceFor(seg.transcriberId, true),
     });
     if (!inserted) return;
+    // A recovered line is transcript the meeting has too (meeting_ended.transcripts).
+    try { require('./services/FunnelTelemetry').funnelTelemetry.transcriptFinal(); } catch { /* analytics never blocks a transcript */ }
     if (this.ragManager) {
       this.ragManager.feedLiveTranscript([{ speaker, text: seg.text, timestamp: seg.timestamp }]);
     }
@@ -4927,6 +4932,7 @@ export class AppState {
           });
         } else if (st.reason === 'exhausted') {
           _lastState = 'failed';
+          reportSpeechFailed({ kind: 'gave_up', quota: failoverCause === 'quota' });
           this.sendSttStatus({ state: 'failed', provider: sttProvider, channel: speaker, error: 'No other transcription provider could take over.' } as SttStatusPayload);
         } else if (st.reason === 'recovered') {
           // Back on the user's own provider: the notice goes.
@@ -4995,6 +5001,15 @@ export class AppState {
     // A local model slower than speech is said once per meeting: stop() (every
     // meeting end) resets it.
     let _behindReported = false;
+    // speech_failed (funnel, at most once per cause per day): every place below
+    // that tells the overlay "failed" says why, as one word. Ids and verdicts
+    // only, never the error message (src/lib/funnel/speechFailure.mjs).
+    const reportSpeechFailed = (stop: { kind?: string; quota?: boolean }) => {
+      try {
+        require('./services/FunnelTelemetry').funnelTelemetry.speechFailed(
+          speechFailureCause(stop), effectiveSttId, speaker === 'user' ? 'mic' : 'system');
+      } catch { /* analytics never blocks a meeting */ }
+    };
 
     stt.on('error', (raw: unknown) => {
       // Every check below reads err.message; a provider that emits a bare
@@ -5029,6 +5044,7 @@ export class AppState {
         _consecutiveErrors = 0;
         reconnectNotice.settle();
         _lastState = 'failed';
+        reportSpeechFailed({ kind: verdict.kind });
         this.sendSttStatus( {
           state: 'failed',
           provider: sttProvider,
@@ -5072,6 +5088,7 @@ export class AppState {
         failoverCause = isQuotaError ? 'quota' : 'other';
         if (failover.engage()) return;
         _lastState = 'failed';
+        reportSpeechFailed({ kind: 'gave_up', quota: isQuotaError });
         this.sendSttStatus( {
           state: 'failed',
           provider: sttProvider,

@@ -40,6 +40,7 @@ import {
 import { ANSWER_FAILURE_CAUSES, type FunnelProps, type FunnelEntitlement } from '../../src/lib/funnel/funnelCatalog.mjs';
 import { tagCheckoutUrl, viaWebsiteCheckout } from '../../src/lib/funnel/checkoutLinks.mjs';
 import { answerPressProps, type AnswerPressKind } from '../../src/lib/funnel/answerPress.mjs';
+import { speechRoute, isSpeechFailureCause } from '../../src/lib/funnel/speechFailure.mjs';
 import { AutoAnswerMeeting } from '../../src/lib/funnel/autoAnswerMeeting.mjs';
 import { createInstallRegistrar, INSTALL_MEETING_REST_MS, type InstallRegistrar } from '../../src/lib/funnel/funnelInstall.mjs';
 import { getAppSessionId, usageFlagEnabled } from './UsageOutbox';
@@ -621,6 +622,7 @@ export class FunnelTelemetry {
             }
             Object.assign(props, answerPressProps(this.meetingPresses, [...this.pressesWaiting.values()], Date.now()));
             Object.assign(props, this.autoAnswer.props());
+            props.transcripts = this.meetingTranscripts;
             this.resetPresses();
             this.track('meeting_ended', props);
         } catch { /* never into a meeting */ }
@@ -628,6 +630,7 @@ export class FunnelTelemetry {
 
     private resetPresses(): void {
         this.meetingEpoch += 1;
+        this.meetingTranscripts = 0;
         this.meetingPresses = { answered: 0, message: 0, empty: 0, failed: 0 };
         this.pressesWaiting.clear();
         this.autoAnswer.reset();
@@ -780,6 +783,42 @@ export class FunnelTelemetry {
                 in_meeting: this.meetingStartedAt !== null,
             });
             if (result === 'queued') { st.failuresReported.push(cause); this.saveState(); }
+            return result;
+        } catch {
+            return 'error';
+        }
+    }
+
+    /** Lines of transcript in the running meeting (meeting_ended.transcripts). A count, never the text. */
+    private meetingTranscripts = 0;
+
+    /** One final line of transcript was shown. Outside a meeting nothing counts. Never throws. */
+    public transcriptFinal(): void {
+        if (this.meetingStartedAt !== null) this.meetingTranscripts += 1;
+    }
+
+    /**
+     * Live transcription stopped. Reported at most once per cause per local day,
+     * like answerFailed (and sharing its once-a-day list, under "stt:" keys, so
+     * the two never collide). The caller passes the provider id and channel;
+     * only the route (natively / own / local) leaves.
+     */
+    public speechFailed(cause: string, provider: string, channel: 'system' | 'mic'): FunnelTrackResult {
+        try {
+            if (!this.isEnabled()) return 'disabled';
+            if (!isSpeechFailureCause(cause)) return 'invalid';
+            const st = this.loadState();
+            const day = localDay(Date.now());
+            if (st.failuresDay !== day) { st.failuresDay = day; st.failuresReported = []; }
+            const key = `stt:${cause}`;
+            if (st.failuresReported.includes(key)) return 'duplicate';
+            const result = this.track('speech_failed', {
+                cause,
+                stt: speechRoute(provider),
+                channel: channel === 'mic' ? 'mic' : 'system',
+                in_meeting: this.meetingStartedAt !== null,
+            });
+            if (result === 'queued') { st.failuresReported.push(key); this.saveState(); }
             return result;
         } catch {
             return 'error';
