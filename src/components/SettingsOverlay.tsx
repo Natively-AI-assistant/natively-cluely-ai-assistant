@@ -10,7 +10,7 @@ import {
     Camera, RotateCcw, Eye, Layout, MessageSquare, Crop,
     ChevronDown, ChevronUp, Check, BadgeCheck, Power, Palette, Calendar, Ghost, Sun, Moon, RefreshCw, Info, Globe, FlaskConical, Terminal, Download, Settings, Activity, ExternalLink, Trash2,
     Sparkles, Pencil, Briefcase, Building2, Search, MapPin, CheckCircle, HelpCircle, Zap, SlidersHorizontal, PointerOff,
-    Star, AlertCircle, Gift, Smartphone, Cpu, Shield, Code2, Boxes, Languages, Volume2, KeyRound, Loader2, CornerDownRight, PanelBottomClose, Maximize2, TriangleAlert, MicOff,
+    Star, AlertCircle, Gift, Smartphone, Cpu, Shield, Code2, Boxes, Languages, Volume2, KeyRound, Loader2, CornerDownRight, PanelBottomClose, PanelBottomDashed, Maximize2, TriangleAlert, MicOff,
     Plug, AppWindow, HardDriveDownload, Share2
 } from 'lucide-react';
 import { AutoAnswerIcon } from './AutoAnswerIcon';
@@ -2808,43 +2808,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                     />
                                                 </div>
 
-                                                {/* Hide Dock icon — macOS only (#786). Windows has no Dock, and
-                                                    its taskbar button already follows the window, so there is
-                                                    no toggle to show there. */}
-                                                {isMac && (
-                                                    <div className="flex items-center justify-between px-4 py-3">
-                                                        <div className="flex items-center gap-4">
-                                                            <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
-                                                                <PanelBottomClose size={20} />
-                                                            </div>
-                                                            <div>
-                                                                <h3 className="settings-title text-text-primary">{t('Hide Dock icon')}</h3>
-                                                                <p className="text-xs text-text-secondary mt-0.5">{t('Natively stays in the menu bar. Nothing else changes.')}</p>
-                                                            </div>
-                                                        </div>
-                                                        <SettingsToggle
-                                                            checked={hideDockIcon}
-                                                            label={t('Hide Dock icon')}
-                                                            onChange={async () => {
-                                                                const previous = hideDockIcon;
-                                                                const newState = !previous;
-                                                                setHideDockIcon(newState); // Optimistic
-                                                                try {
-                                                                    const result = await window.electronAPI?.setHideDockIcon?.(newState);
-                                                                    if (result && !result.success) {
-                                                                        setHideDockIcon(previous);
-                                                                        console.error('[Settings] Failed to set Hide Dock icon:', result.error);
-                                                                    }
-                                                                } catch (err) {
-                                                                    setHideDockIcon(previous);
-                                                                    console.error('[Settings] Exception setting Hide Dock icon:', err);
-                                                                }
-                                                            }}
-                                                            className={hideDockIcon ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
-                                                        />
-                                                    </div>
-                                                )}
-
                                                 {/* Shortcut guard — Windows only. The macOS build has no
                                                     equivalent: RegisterHotKey is the Windows API that silently
                                                     drops registrations, so there is nothing to guard against on
@@ -3215,6 +3178,43 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             className={isMousePassthrough ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
                                                         />
                                                     </div>
+
+                                                    {/* Hide Dock icon — macOS only (#786). Windows has no Dock, and
+                                                        its taskbar button already follows the window, so there is
+                                                        no toggle to show there. */}
+                                                    {isMac && (
+                                                        <div className="flex items-center justify-between px-4 py-3">
+                                                            <div className="flex items-center gap-4">
+                                                                <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
+                                                                    <PanelBottomDashed size={20} />
+                                                                </div>
+                                                                <div>
+                                                                    <h3 className="settings-title text-text-primary">{t('Hide Dock icon')}</h3>
+                                                                    <p className="text-xs text-text-secondary mt-0.5">{t('Natively stays in the menu bar. Nothing else changes.')}</p>
+                                                                </div>
+                                                            </div>
+                                                            <SettingsToggle
+                                                                checked={hideDockIcon}
+                                                                label={t('Hide Dock icon')}
+                                                                onChange={async () => {
+                                                                    const previous = hideDockIcon;
+                                                                    const newState = !previous;
+                                                                    setHideDockIcon(newState); // Optimistic
+                                                                    try {
+                                                                        const result = await window.electronAPI?.setHideDockIcon?.(newState);
+                                                                        if (result && !result.success) {
+                                                                            setHideDockIcon(previous);
+                                                                            console.error('[Settings] Failed to set Hide Dock icon:', result.error);
+                                                                        }
+                                                                    } catch (err) {
+                                                                        setHideDockIcon(previous);
+                                                                        console.error('[Settings] Exception setting Hide Dock icon:', err);
+                                                                    }
+                                                                }}
+                                                                className={hideDockIcon ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
+                                                            />
+                                                        </div>
+                                                    )}
 
                                                     {/* Genie animation — off uses the plain fade and keeps no pictures of popups */}
                                                     <div className="flex items-center justify-between px-4 py-3">
