@@ -114,6 +114,7 @@ import curl2Json from "@bany/curl-to-json";
 import { CustomProvider, CurlProvider } from './services/CredentialsManager';
 import { TRIAL_SENTINEL_KEY } from './config/constants';
 import { emitNativelyPlanLimit, nativelyLimitErrorMessage } from './llm/nativelyPlanLimitEvents';
+import { NativelyQuotaBlock } from './llm/nativelyQuotaBlock';
 import { interactiveSeedFor } from './llm/interactiveSeed';
 import { GeminiStreamCutError, isGeminiSdkStreamCut } from './llm/geminiStreamCut';
 import axios from 'axios';
@@ -2653,7 +2654,7 @@ export class LLMHelper {
     // answer at once, not after the trial's refusal stops being remembered.
     // Clearing the key (a trial that ended) keeps it, so later answers still
     // say why there is nothing to answer them.
-    if (key && key !== this.nativelyKey) { this.nativelyQuotaBlockedUntil = 0; this.nativelyLimit = null; }
+    if (key && key !== this.nativelyKey) this.nativelyQuota.clear();
     this.nativelyKey = key || null;
     this.visionHealth.delete('natively'); // fresh key → its selection leads again at once
     console.log(`[LLMHelper] Natively key ${key ? 'set' : 'cleared'}`);
@@ -4587,15 +4588,21 @@ export class LLMHelper {
   // plan limit is the month's allowance, not a saturated model. withRetry treated it
   // like any 429 (400/800/1600 ms backoff) and the background loops kept calling:
   // 4,137 refused requests in 33 h from one key. Remember the server's Retry-After
-  // and fail fast, locally, until then — bounded so a plan upgrade is noticed.
-  private nativelyQuotaBlockedUntil = 0;
-  // What the last plan-limit refusal was, while it holds (2026-11-03): an
+  // and fail fast, locally, until then. 2026-12-16: no longer blind — one request
+  // a minute still asks the server, an answered request or a usage read showing
+  // allowance clears it, so an upgrade on the SAME key works at once
+  // (llm/nativelyQuotaBlock.ts has the case that made this necessary).
+  // What the last plan-limit refusal was is kept there too (2026-11-03): an
   // answer nothing else could give fails with it, instead of falling through
   // to "No AI provider configured… add at least one API key", which the
   // overlay and the funnel read as a rejected key.
-  private nativelyLimit: { code: string; onTrial: boolean } | null = null;
-  private static readonly NATIVELY_QUOTA_BLOCK_MIN_MS = 60_000;
-  private static readonly NATIVELY_QUOTA_BLOCK_MAX_MS = 6 * 60 * 60_000;
+  // Lazily materialised, like callBudget(): suites drive this class on
+  // Object.create(LLMHelper.prototype) instances that never run initialisers.
+  private _nativelyQuota?: NativelyQuotaBlock;
+  private get nativelyQuota(): NativelyQuotaBlock {
+    if (!this._nativelyQuota) this._nativelyQuota = new NativelyQuotaBlock();
+    return this._nativelyQuota;
+  }
   private static readonly PLAN_LIMIT_RE = /\b(?:[a-z]+_)?(?:quota_exceeded|plan_limit|limit_exceeded|lifetime_exceeded)\b/;
 
   /** Records a plan-limit 429 from the Natively API. Returns true when it was one. */
@@ -4616,13 +4623,32 @@ export class LLMHelper {
     const bodySec = Number(errData?.retry_after);
     const headerSec = Number(headers?.get?.('retry-after'));
     const sec = Number.isFinite(bodySec) && bodySec > 0 ? bodySec : (Number.isFinite(headerSec) && headerSec > 0 ? headerSec : 0);
-    const ms = Math.min(LLMHelper.NATIVELY_QUOTA_BLOCK_MAX_MS, Math.max(LLMHelper.NATIVELY_QUOTA_BLOCK_MIN_MS, sec * 1000));
-    this.nativelyQuotaBlockedUntil = Date.now() + ms;
-    this.nativelyLimit = { code: (/^[a-z_]{1,64}$/.test(code) ? code : 'ai_quota_exceeded'), onTrial };
+    const limit = { code: (/^[a-z_]{1,64}$/.test(code) ? code : 'ai_quota_exceeded'), onTrial };
+    const ms = this.nativelyQuota.note(limit, sec);
     // A free trial's AI allowance ends the trial (ipcHandlers.ts listens).
-    emitNativelyPlanLimit(this.nativelyLimit);
-    console.warn(`[NativelyAPI] plan allowance exhausted (${code}) — not calling the Natively API again for ${Math.round(ms / 60000)} min${errData?.resets_at ? ` (resets ${errData.resets_at})` : ''}`);
+    emitNativelyPlanLimit(limit);
+    console.warn(`[NativelyAPI] plan allowance exhausted (${code}) — holding Natively API requests for up to ${Math.round(ms / 60000)} min, asking again once a minute${errData?.resets_at ? ` (resets ${errData.resets_at})` : ''}`);
     return true;
+  }
+
+  /** A Natively request was answered: whatever allowance block held is over. */
+  private noteNativelyAnswered(): void {
+    if (this.nativelyQuota.clear()) {
+      console.log('[NativelyAPI] plan allowance available again — Natively API requests resume');
+    }
+  }
+
+  /**
+   * A usage read says the key `key` has AI allowance left (an upgrade, a new
+   * pack on the same key, a monthly reset). Clears the local block when `key`
+   * is the key this helper sends; any other key says nothing about it.
+   * Returns true when a block was cleared.
+   */
+  public noteNativelyAllowanceAvailable(key: string | null | undefined): boolean {
+    if (!key || key !== this.nativelyKey) return false;
+    const cleared = this.nativelyQuota.clear();
+    if (cleared) console.log('[NativelyAPI] usage shows AI allowance left — Natively API requests resume');
+    return cleared;
   }
 
   /** The error for an answer nothing could give: the Natively limit while it
@@ -4633,8 +4659,9 @@ export class LLMHelper {
    *  failed (an outage, a DNS failure) ended here as "No AI provider
    *  configured", and the user — keys and all — was told to add one. */
   private exhaustedChainError(lastProviderError?: unknown): Error {
-    if (this.nativelyLimit && this.nativelyQuotaBlockedUntil > Date.now()) {
-      return new Error(nativelyLimitErrorMessage(this.nativelyLimit));
+    const activeLimit = this.nativelyQuota.activeLimit();
+    if (activeLimit) {
+      return new Error(nativelyLimitErrorMessage(activeLimit));
     }
     if (lastProviderError != null) {
       const err: any = new Error('All configured AI providers failed to answer.');
@@ -4648,16 +4675,19 @@ export class LLMHelper {
 
   /** Throws the same quota error the server would, without a network round trip. */
   private assertNativelyNotBlocked(requestId: string): void {
-    const until = this.nativelyQuotaBlockedUntil;
-    if (until > Date.now()) {
-      throw this.withNativelyLimit(new Error(`Natively API HTTP 429 requestId=${requestId}: ai_quota_exceeded (plan allowance exhausted; next check ${new Date(until).toISOString()})`));
+    const admission = this.nativelyQuota.admit();
+    if (admission === 'open') return;
+    if (admission === 'probe') {
+      console.log(`[NativelyAPI] plan allowance was used up — asking the server again (requestId=${requestId})`);
+      return;
     }
+    throw this.withNativelyLimit(new Error(`Natively API HTTP 429 requestId=${requestId}: ai_quota_exceeded (plan allowance exhausted; next check within a minute)`));
   }
 
   /** Marks a refusal as Natively's own trial or plan limit, so Direct Assist
    *  (direct-assist/errors.ts) says that instead of "rate limited". */
   private withNativelyLimit<E extends Error>(error: E): E & { nativelyLimit?: { code: string; onTrial: boolean } } {
-    const limit = this.nativelyLimit ?? { code: 'ai_quota_exceeded', onTrial: false };
+    const limit = this.nativelyQuota.lastLimit() ?? { code: 'ai_quota_exceeded', onTrial: false };
     return Object.assign(error, { nativelyLimit: { ...limit } });
   }
   private static readonly CIRCUIT_429_THRESHOLD = 2;      // open after N consecutive 429s
@@ -7938,6 +7968,8 @@ let isMultimodal = !!(imagePaths?.length);
         });
         throw new Error(`Natively API HTTP ${response.status} requestId=${requestId} serverRequestId=${serverRequestId || 'n/a'} endpoint=${endpointUrl}: ${errData.error || errText.slice(0, 300) || 'unknown'}`);
       }
+      // Answered: an allowance block (a refused request, then an upgrade) is over.
+      this.noteNativelyAnswered();
 
       let data: any;
       try {
@@ -14152,6 +14184,8 @@ let isMultimodal = !!(imagePaths?.length);
       }
       throw new Error(`Natively API stream HTTP ${response.status} requestId=${requestId} serverRequestId=${serverRequestId || 'n/a'} endpoint=${endpointUrl}: ${errData.error || errText.slice(0, 300) || 'unknown'}`);
     }
+    // Answered: an allowance block (a refused request, then an upgrade) is over.
+    this.noteNativelyAnswered();
 
     if (!response.body) {
       abortSignal?.removeEventListener('abort', onCallerAbort);

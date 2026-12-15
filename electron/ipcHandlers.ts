@@ -13995,6 +13995,14 @@ export function initializeIpcHandlers(appState: AppState): void {
       }
       const data = (await res.json()) as any;
       askLicenceIf({ ok: true, plan: data?.plan });
+      // AI allowance left on this key (an upgrade, a new pack, a monthly reset):
+      // answers resume now. LLMHelper held them back after the last refusal, and
+      // an upgrade keeps the same key, so nothing else tells it (2026-12-16,
+      // llm/nativelyQuotaBlock.ts). LLMHelper ignores a key it does not send.
+      try {
+        const { usageShowsAiAllowance } = require('./llm/nativelyQuotaBlock') as typeof import('./llm/nativelyQuotaBlock');
+        if (usageShowsAiAllowance(data)) appState.processingHelper?.getLLMHelper?.()?.noteNativelyAllowanceAvailable(key);
+      } catch { /* never let this change the usage answer */ }
       // The server answered for this key: any plan counts as paid for Auto Answer (Evin 2026-12-13),
       // so keys saved before this update, or whose first check failed, count from here. Never a blocker.
       try { appState.rememberAcceptedNativelyKey?.(key); } catch { /* settings degraded */ }

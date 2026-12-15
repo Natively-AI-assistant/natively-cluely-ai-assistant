@@ -36,21 +36,23 @@ test('the streamed answer that nothing could give fails with the Natively limit 
   assert.ok(inner.includes('throw this.exhaustedChainError(lastProviderError);'), 'the last line of the chain');
   assert.ok(!inner.includes('throw new Error(this.noProviderAvailableMessage());'), 'not the bare no-provider sentence');
   const helper = sliceOf('private exhaustedChainError(lastProviderError?: unknown): Error {', 400);
-  assert.match(helper, /this\.nativelyLimit && this\.nativelyQuotaBlockedUntil > Date\.now\(\)/);
-  assert.match(helper, /nativelyLimitErrorMessage\(this\.nativelyLimit\)/);
+  // The limit only while the block holds (llm/nativelyQuotaBlock.ts activeLimit).
+  assert.match(helper, /const activeLimit = this\.nativelyQuota\.activeLimit\(\);/);
+  assert.match(helper, /nativelyLimitErrorMessage\(activeLimit\)/);
 });
 
 test('a plan-limit refusal is remembered with whether it was the trial, and announced', () => {
   const note = sliceOf('private noteNativelyPlanLimit(', 1600);
   assert.match(note, /onTrial = false\): boolean/);
-  assert.match(note, /this\.nativelyLimit = \{/);
-  assert.match(note, /emitNativelyPlanLimit\(this\.nativelyLimit\)/);
+  assert.match(note, /const limit = \{ code: .*onTrial \};/);
+  assert.match(note, /this\.nativelyQuota\.note\(limit, sec\)/);
+  assert.match(note, /emitNativelyPlanLimit\(limit\)/);
 });
 
 test('a new Natively key is a new allowance; clearing the key keeps the reason', () => {
   const set = sliceOf('public setNativelyKey(key: string | null): void {', 700);
-  assert.match(set, /if \(key && key !== this\.nativelyKey\) \{ this\.nativelyQuotaBlockedUntil = 0; this\.nativelyLimit = null; \}/);
-  assert.ok(set.indexOf('this.nativelyQuotaBlockedUntil = 0') < set.indexOf('this.nativelyKey = key || null'), 'compared with the old key, before it is replaced');
+  assert.match(set, /if \(key && key !== this\.nativelyKey\) this\.nativelyQuota\.clear\(\);/);
+  assert.ok(set.indexOf('this.nativelyQuota.clear()') < set.indexOf('this.nativelyKey = key || null'), 'compared with the old key, before it is replaced');
 });
 
 test('What to Answer says the account or setup line before testing for a provider failure', () => {

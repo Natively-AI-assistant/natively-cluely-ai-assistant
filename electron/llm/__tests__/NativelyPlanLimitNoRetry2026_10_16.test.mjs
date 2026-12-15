@@ -45,8 +45,14 @@ test('the plan-limit pattern matches the server shapes and not a plain rate limi
 });
 
 test('the local block is bounded so a plan upgrade is noticed', () => {
-  const max = /NATIVELY_QUOTA_BLOCK_MAX_MS = ([\d_ *]+);/.exec(src);
+  // Moved to llm/nativelyQuotaBlock.ts on 2026-12-16 (behaviour tested in
+  // NativelyQuotaBlockUpgrade2026_12_16.test.mjs).
+  const blockSrc = readFileSync(path.resolve(__dirname, '../nativelyQuotaBlock.ts'), 'utf8');
+  const max = /NATIVELY_QUOTA_BLOCK_MAX_MS = ([\d_ *]+);/.exec(blockSrc);
   assert.ok(max);
   const ms = eval(max[1].replace(/_/g, ''));
   assert.ok(ms <= 12 * 60 * 60_000, 'at most 12 h between re-checks');
+  const probe = /NATIVELY_QUOTA_PROBE_EVERY_MS = ([\d_ *]+);/.exec(blockSrc);
+  assert.ok(probe);
+  assert.ok(eval(probe[1].replace(/_/g, '')) <= 2 * 60_000, 'the server is asked again within 2 minutes');
 });
