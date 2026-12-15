@@ -789,6 +789,11 @@ export class FunnelTelemetry {
         }
     }
 
+    /** Whether a meeting is running (the telemetry relay holds its sends until it ends). */
+    public meetingRunning(): boolean {
+        return this.meetingStartedAt !== null;
+    }
+
     /** Lines of transcript in the running meeting (meeting_ended.transcripts). A count, never the text. */
     private meetingTranscripts = 0;
 

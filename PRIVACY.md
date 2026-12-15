@@ -30,6 +30,7 @@ We've designed Natively to keep as much of your data on your device as possible.
 - For **paid products** (Natively Pro, Natively API), we **do** store a small amount of operational data on our servers — your license key, hardware identifier, plan, billing email, and quota counters. We need this to make billing and licensing actually work. We do not store the content you generate.
 - For the **Free Trial**, we additionally store anti-abuse signals (rate-limited IP, trial tokens, basic usage counters). The trial **starts by itself** the first time you start a meeting with no AI of your own set up, and the meeting overlay tells you when it does. It then runs for 30 minutes on the clock, across meetings. While it runs, your meetings' audio and your questions are processed through the Natively API (§4.4).
 - **Every installation**, paid or not, reports **product-usage events** to our own servers: that the app was opened on a given day, that a meeting was held, which features were used, that a trial was started, that a plan page was opened, and the like. They are **linked to your device and, if you have one, your trial or account**. They cannot contain anything you say, see or type. You can turn them off. See §3.2.1.
+- Installed copies also send **diagnostics** (timings, errors, which provider and model ran) to our servers, which pass them to our log, error-tracking and analytics services (Axiom, Sentry, PostHog). They never contain anything you say, see or type, or any key. The same switch turns them off. See §3.2.2.
 - We **do not sell** your data. We **do not use your content to train AI models**, except the meeting transcripts you choose to share to improve Auto Answer (§3.7). The desktop app also sends anonymous usage events to **Google Analytics**: that the app was opened or closed, which feature or AI model was used, and how long a session lasted. These events never contain anything you say, see or type, and IP addresses are anonymised. We don't use advertising or marketing trackers inside the desktop app.
 
 The rest of this document explains those flows in detail.
@@ -98,7 +99,8 @@ systems executed and measured.
 The desktop app reports product-usage events to our own servers, whether or not you have bought
 anything. We use them to follow how people move through the product: who installs it, who holds a
 first meeting, who tries it, who pays, where the others stop, and who comes back. They go to us
-only, not to an analytics company.
+only, not to an analytics company. (The diagnostics in §3.2.2 are separate events, and are
+passed on to the services named there.)
 
 **These events are linked to you, not anonymous.** Each one is tied to your device, and, when you
 have a trial or an account, to that trial or account.
@@ -202,6 +204,37 @@ delete the events already reported for your device and account.
 The switch does not change the records described in §3.2 for paid products and the Free Trial
 (the usage ledger, licence activity and the feature activity a licensed app reports). Billing and
 dispute handling depend on those, so they continue while you hold a licence or a plan.
+
+### 3.2.2 Diagnostics from the desktop app
+
+Installed copies of the app also send **diagnostic events** to our own servers, whether or not you
+have bought anything, so we can see when something breaks or is slow and fix it, often before anyone
+reports it.
+
+- **What they contain:** which part of the app ran and how long each step took (for example how long
+  the first words of an answer took to appear); which AI, speech-to-text or search provider and model
+  were used; errors and the kind of error (for example a key was refused, a connection dropped, or a
+  fault in the app itself, with its type, its code and the file and line in our code where it
+  happened, never its message);
+  counts and sizes (how many documents were consulted, how many tokens a request used); the app
+  version, the operating system, the random installation identifier, and the country your connection
+  comes from (worked out from the address, which is not kept).
+- **What they never contain:** anything you say, see or type: no audio, transcript, prompt, answer,
+  note, document, résumé, screenshot or clipboard content, and no API key, password or licence key.
+  The app removes these before sending, and our server removes them again before passing anything on.
+- **Where they go:** to our server, which passes them to the services we use to run Natively:
+  **Axiom** (log storage, every event), **Sentry** (error tracking, error events only) and **PostHog**
+  (product analytics, a short list of events such as the app starting, a meeting starting or ending,
+  and errors). Sentry and PostHog receive the installation identifier only in a one-way hashed form;
+  Axiom stores it so we can match a support request to the right installation. The app itself holds
+  no key for any of these services.
+- **How long:** at most 13 months (Axiom and Sentry keep them for much less).
+- **When:** in batches about every 30 seconds; while a meeting runs they wait and are sent after it.
+  Anything not yet sent when the app quits or crashes is kept in the app's folder and sent at the
+  next launch.
+- **Turning it off:** the same **Usage statistics** switch (Settings › General › Advanced) stops them
+  and discards any not yet sent. They go to our own server, the one the app already uses, so they are
+  also sent while the app is in Undetectable mode.
 
 ### 3.3 What payment processors handle
 

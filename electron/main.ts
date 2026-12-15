@@ -187,6 +187,10 @@ function canAutoInstall(): boolean {
 process.stdout?.on?.('error', () => { });
 process.stderr?.on?.('error', () => { });
 
+// Set once TelemetryService is configured (userData path, sinks): a crash
+// before that has nowhere to go but the crash log and the funnel's run-end.
+let mainTelemetryConfigured = false;
+
 process.on('uncaughtException', (err) => {
   const reportPath = isNativeArchGateCrash(err)
     ? null
@@ -197,6 +201,9 @@ process.on('uncaughtException', (err) => {
     skippedReport: isNativeArchGateCrash(err) ? 'native-arch-gate' : undefined,
   });
   emergencyCloseDatabase('uncaughtException');
+  // main_error → our server → Sentry/Axiom (desktopRelay.ts): recorded and
+  // saved to disk synchronously, sent at the next launch (the exit is near).
+  if (mainTelemetryConfigured) { try { require('./services/telemetry/desktopRelay').reportMainError('uncaught_exception', err); } catch { /* never from a crash handler */ } }
 
   // First-line handler for the native-arch gate (thrown synchronously at
   // module-load above) and any other uncaught errors. The arch gate's
@@ -288,6 +295,7 @@ const UNHANDLED_REJECTION_MAX = 5;            // max unhandled rejections ...
 const UNHANDLED_REJECTION_WINDOW_MS = 60_000; // ... within this rolling window before treating it as terminal
 
 process.on('unhandledRejection', (reason, promise) => {
+  if (mainTelemetryConfigured) { try { require('./services/telemetry/desktopRelay').reportMainError('unhandled_rejection', reason); } catch { /* never from a crash handler */ } }
   logCrashEvent('unhandledRejection', {
     reason: formatCrashError(reason),
     promise: String(promise),
@@ -308,6 +316,7 @@ process.on('unhandledRejection', (reason, promise) => {
       rejectionsInWindow: unhandledRejectionHistory.length,
       windowMs: UNHANDLED_REJECTION_WINDOW_MS,
     });
+    if (mainTelemetryConfigured) { try { require('./services/telemetry/desktopRelay').saveDesktopRelaySync(); } catch { /* never from a crash handler */ } }
     terminateAfterFatalError('unhandledRejection-loop-giveup', 1, reason);
   }
 });
@@ -1577,6 +1586,8 @@ function telemetrySinkDeps() {
     getVersion: () => app.getVersion(),
     getSetting: (key: string) => sm.get(key),
     setSetting: (key: string, value: unknown) => sm.set(key, value),
+    // Installed copies send to our own server (desktopRelay.ts), which forwards with its keys.
+    relay: require('./services/telemetry/desktopRelay').desktopRelayEnabled(),
   };
 }
 
@@ -3539,6 +3550,13 @@ export class AppState {
     })
 
     autoUpdater.on("error", (err) => {
+      // update_error → our server (desktopRelay.ts): the type and code, not the message.
+      try {
+        require('./services/telemetry/TelemetryService').telemetryService.track({
+          name: 'update_error', status: 'error',
+          properties: { error_type: (err as any)?.name || 'Error', code: String((err as any)?.code ?? '').slice(0, 40), platform: process.platform },
+        });
+      } catch { /* telemetry never blocks the updater */ }
       console.error("[AutoUpdater] Error:", err)
       this.updateDownloadState = this.updateAvailable ? 'available' : 'idle'
       this.updateDownloadPromise = null
@@ -5030,6 +5048,17 @@ export class AppState {
       }
 
       console.error(`[Main] STT (${speaker}) Error:`, err);
+      // stt_error → our server → Axiom/Sentry (desktopRelay.ts): the verdict,
+      // never the message. Once per streak for a retryable drop (it reconnects
+      // every few seconds), every time for the verdicts that stop it.
+      if (verdict.kind !== 'retry' || _consecutiveErrors === 0) {
+        try {
+          require('./services/telemetry/TelemetryService').telemetryService.track({
+            name: 'stt_error', provider: effectiveSttId, status: 'error',
+            properties: { kind: verdict.kind, http_status: verdict.httpStatus || 0, channel: speaker === 'user' ? 'mic' : 'system', code: typeof (err as any)?.code === 'string' || typeof (err as any)?.code === 'number' ? String((err as any).code).slice(0, 40) : '', streak: _consecutiveErrors },
+          });
+        } catch { /* telemetry never blocks a meeting */ }
+      }
 
       const errorMessage = verdict.errorMessage;
       const isQuotaError = verdict.kind === 'quota';
@@ -11991,6 +12020,8 @@ async function initializeApp() {
     const release = (typeof app.getVersion === 'function' ? app.getVersion() : undefined) || process.env.APP_VERSION || 'unknown';
     const isUndetectable = SettingsManager.getInstance().get('isUndetectable') ?? false;
     const sinks = buildTelemetrySinks(isUndetectable, telemetrySinkDeps());
+    require('./services/telemetry/desktopRelay').startDesktopRelay();
+    mainTelemetryConfigured = true;
 
     telemetryService.configure({
       userDataPath,
@@ -13538,6 +13569,9 @@ if (process.env.THINKING_MATRIX === '1') {
     // typically) and writes any pending WAL frames to the main .db
     // before exit. Idempotent and safe to call even when db is null.
     checkpointDatabase('before-quit');
+    // Diagnostics still queued for our server: saved for the next launch (a
+    // quit does not wait for the network), then one last send is tried.
+    try { const r = require('./services/telemetry/desktopRelay'); r.saveDesktopRelaySync(); r.flushDesktopRelay(); } catch { /* best effort */ }
 
     // Stop an app-managed Hindsight server SYNCHRONOUSLY (kills the detached process group
     // → no orphaned Python/Postgres). No-op unless we spawned one. Must be sync: the app

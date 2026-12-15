@@ -76,9 +76,13 @@ export type TelemetryEventName =
   | 'ui_render_completed'
   | 'cost_estimated'
   | 'tokens_used'
-  | 'degraded_context';
+  | 'degraded_context'
+  // A main-process error that did not take the app down, or one that did
+  // (sent before exit). Error type, a short scrubbed reason, bundle frames.
+  | 'main_error'
+  | 'update_error';
 
-export type TelemetrySinkName = 'local-jsonl' | 'posthog' | 'axiom' | 'sentry';
+export type TelemetrySinkName = 'local-jsonl' | 'posthog' | 'axiom' | 'sentry' | 'natively';
 
 export interface TelemetrySinkConfig {
   name: TelemetrySinkName;
@@ -231,6 +235,16 @@ export class TelemetryService {
   private logFilePath: string;
   private sinks: TelemetrySinkConfig[];
   private debugMetadata: Record<string, unknown> | null;
+  /**
+   * The 'natively' sink: records go to our own server, which forwards them to
+   * Axiom / Sentry / PostHog with its keys (desktopRelayCore.mjs). Set by
+   * main.ts in packaged builds; null = the sink is a no-op.
+   */
+  private relay: ((record: TelemetryRecord) => void) | null = null;
+
+  setRelay(relay: ((record: TelemetryRecord) => void) | null): void {
+    this.relay = relay;
+  }
 
   constructor(config: TelemetryConfig = {}) {
     this.enabled = config.enabled !== false;
@@ -362,6 +376,12 @@ export class TelemetryService {
           // never throw
         }
       };
+
+      if (sink.name === 'natively') {
+        // Our own server: no key in the app. The relay queues and batches.
+        this.relay?.(record);
+        return;
+      }
 
       if (sink.name === 'posthog') {
         const apiKey = sink.apiKey;
