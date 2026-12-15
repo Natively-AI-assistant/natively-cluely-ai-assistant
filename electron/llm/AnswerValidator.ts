@@ -1,5 +1,5 @@
 import type { AnswerType } from './AnswerPlanner';
-import { CODING_SECTIONS as CANONICAL_CODING_SECTIONS, type CodingShape } from './codingContract';
+import { CODING_SECTIONS as CANONICAL_CODING_SECTIONS, stripVerificationSpec, type CodingShape } from './codingContract';
 import type { ExplicitCodingContract } from './codingFollowup';
 
 export interface CodingAnswer {
@@ -820,7 +820,8 @@ export const isScaffoldRegenerationEligible = (answerType: AnswerType, answer: s
  */
 export const CLARIFYING_QUESTIONS_MODE = 'technical-interview';
 export const isClarifyingQuestionsAnswer = (answer: string): boolean => {
-  const text = (answer || '').replace(/\n?\[\[GIST\]\][^\n]*\s*$/i, '').trim();
+  // The hidden test block a coding prompt asks for is still attached when the live path runs this check.
+  const text = stripVerificationSpec(answer || '').replace(/\n?\[\[GIST\]\][^\n]*\s*$/i, '').trim();
   if (!text || text.length > 600) return false;
   if (/```/.test(text) || /^\s{0,3}#{1,6}\s/m.test(text)) return false;
   const questions = (text.match(/\?/g) ?? []).length;

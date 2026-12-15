@@ -30,6 +30,8 @@ const { MODE_POLICIES } = await import(pathToFileURL(path.join(ci, 'policies/mod
 const v2 = await import(pathToFileURL(path.join(base, 'llm/promptSystemV2.js')).href);
 const xp = await import(pathToFileURL(path.join(base, 'llm/experienceQuestion.js')).href);
 const av = await import(pathToFileURL(path.join(base, 'llm/AnswerValidator.js')).href);
+const followup = await import(pathToFileURL(path.join(base, 'llm/codingFollowup.js')).href);
+const planner = await import(pathToFileURL(path.join(base, 'llm/AnswerPlanner.js')).href);
 const src = (rel) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
 
 const heard = (q, modeId) => decide({
@@ -360,4 +362,96 @@ describe('Technical Interview: the clarifying questions survive a coding turn', 
     assert.match(ipc, /validateAnswerStructure\(validationType, fullResponse, explicitCodingContract, manualCodingShape, chatModeTemplateType\)/);
     assert.equal((`${engine}\n${ipc}`.match(/validateAnswerStructure\(/g) ?? []).length, 3, 'a new call site must pass the mode too');
   });
+});
+
+// The second half of that decision: once the interviewer has answered the questions, the full answer comes. Their reply
+// has no coding words, so on its own it is planned as general talk and the solution never came. The engine remembers
+// that it asked, and the reply is tied back to the problem.
+describe('Technical Interview: the interviewer\'s reply to the clarifying questions brings the full answer', () => {
+  const PROBLEM = 'Write a function that finds a target value in an array of numbers.';
+  const T0 = 1_800_000_000_000;
+  const asked = { problem: PROBLEM, at: T0 };
+  const bare = (q) => planner.planAnswer({ question: q, source: 'what_to_answer' }).answerType;
+  const isReply = (q, over = {}) => followup.isClarificationReply({
+    asked, activeProblem: PROBLEM, latestAsk: q, bareAnswerType: bare(q), modeTemplateType: 'technical-interview', now: T0 + 20_000, ...over,
+  });
+  const REPLIES = ['Yes, it is sorted, and it can be up to a million elements.', 'Assume no duplicates and the values fit in a 32 bit integer.',
+    'It can be empty. Return minus one in that case.', 'Yeah sorted ascending, size up to ten to the five.', 'No, it is not sorted.',
+    'Good question. You can assume the input is valid.', 'Okay great, thanks.'];
+  const NEW_QUESTIONS = ['Tell me about a time you disagreed with your manager.', 'Why do you want to work here?', 'Have you used Kafka?',
+    'What is the difference between a process and a thread?', 'Okay, let us move on. How would you design a rate limiter?', 'What are your salary expectations?'];
+
+  test('a reply with no subject of its own is tied back', () => {
+    for (const q of REPLIES) assert.equal(isReply(q), true, q);
+    assert.equal(isReply(PROBLEM), true, 'the extractor still returning the problem itself counts too');
+  });
+  test('a new question keeps its own route', () => {
+    for (const q of NEW_QUESTIONS) assert.equal(isReply(q), false, `${q} → ${bare(q)}`);
+  });
+  test('only after the questions were shown, only in Technical Interview, only for the same problem, only for three minutes', () => {
+    const q = REPLIES[0];
+    assert.equal(isReply(q, { asked: null }), false);
+    for (const mode of ['looking-for-work', 'general', null, undefined]) assert.equal(isReply(q, { modeTemplateType: mode }), false, String(mode));
+    assert.equal(isReply(q, { activeProblem: 'Reverse a linked list.' }), false);
+    assert.equal(isReply(q, { activeProblem: '' }), false);
+    assert.equal(isReply(q, { now: T0 + followup.CLARIFICATION_REPLY_WINDOW_MS }), true);
+    assert.equal(isReply(q, { now: T0 + followup.CLARIFICATION_REPLY_WINDOW_MS + 1 }), false);
+    assert.equal(isReply(q, { now: T0 - 1 }), false);
+    assert.equal(isReply('', {}), false);
+    assert.equal(followup.CLARIFICATION_REPLY_WINDOW_MS, 3 * 60 * 1000);
+  });
+  test('the note routes the turn as coding and says the questions are answered', () => {
+    for (const q of REPLIES) {
+      const note = followup.withAnsweredClarification(q, PROBLEM, [q]);
+      assert.ok(note.startsWith(q));
+      assert.equal(followup.isActiveCodingProblemFollowUp(note), true, q);
+      assert.match(note, /The interviewer has now replied to the clarifying questions: "/);
+      assert.match(note, /Solve the problem in full with what they said\. Do not ask again: state any detail still missing as an assumption\.\)$/);
+      assert.ok(note.includes(`"${PROBLEM}"`));
+      const type = planner.planAnswer({ question: note, source: 'what_to_answer' }).answerType;
+      assert.ok(type === 'coding_question_answer' || type === 'dsa_question_answer', `${q} → ${type}`);
+    }
+  });
+  test('when the extractor returns the problem itself, the note does not repeat it as the reply', () => {
+    const note = followup.withAnsweredClarification(PROBLEM, PROBLEM, []);
+    assert.ok(note.startsWith('The interviewer replied to the clarifying questions. (follow-up to the coding problem: '));
+    assert.equal(note.split(PROBLEM).length - 1, 1);
+    assert.equal(followup.isActiveCodingProblemFollowUp(note), true);
+    const withSaid = followup.withAnsweredClarification(PROBLEM, PROBLEM, ['Yes, sorted.', 'Up to a million.']);
+    assert.match(withSaid, /clarifying questions: "Yes, sorted\. Up to a million\."/);
+  });
+  test('a questions-only answer is still recognised with the hidden test block attached', () => {
+    const a = 'Is the array sorted? And can values repeat?\n<verification_spec>{"cases":[]}</verification_spec>';
+    assert.equal(av.isClarifyingQuestionsAnswer(a), true);
+    assert.equal(av.validateAnswerStructure('dsa_question_answer', a, null, 'full', 'technical-interview').ok, true);
+  });
+  test('the engine remembers that it asked, and uses it on the next heard turn', () => {
+    const engine = src('electron/IntelligenceEngine.ts');
+    assert.match(engine, /private clarifyingQuestionsAsked: \{ problem: string; at: number \} \| null = null;/);
+    // Set only from an answer the user saw, on a coding turn, in Technical Interview; any other coding answer clears it.
+    assert.match(engine, /if \(!isSpeculative && isCodingAnswerType\(answerPlan\.answerType\)\) \{\s*const askedClarifying = snapshotModeInfo\?\.templateType === CLARIFYING_QUESTIONS_MODE && isClarifyingQuestionsAnswer\(fullAnswer\);/);
+    assert.match(engine, /this\.clarifyingQuestionsAsked = activeProblem \? \{ problem: activeProblem, at: Date\.now\(\) \} : null;/);
+    // Read at the active-coding-problem step, for heard turns only, judged on the turn alone.
+    assert.match(engine, /const repliesToClarification = !isContinuation && !question && [^\n]*\n\s*&& isClarificationReply\(\{\s*asked: this\.clarifyingQuestionsAsked,/);
+    assert.match(engine, /bareAnswerType: planAnswer\(\{ question: latestAsk, source: 'what_to_answer' \}\)\.answerType,/);
+    assert.match(engine, /\? withAnsweredClarification\(latestAsk, problem, activeCoding\.saidAfter\)\s*: withActiveCodingProblem\(latestAsk, problem, activeCoding\.saidAfter\);/);
+  });
+});
+
+// natively-api reads the mode of a request from this tag (lib/flashModelPicker.js INTERVIEW_MODE_RE: a live interview
+// turn never gets MiniMax-M3 first). Its own tests run on a saved copy of these prompts, so a change here would not
+// fail there. This is the check that does: rename the tag and the server stops recognising the two interview modes.
+describe('the mode tag the server reads', () => {
+  for (const [mode, tag] of [['looking-for-work', '<active_mode name="looking_for_work">'], ['technical-interview', '<active_mode name="technical_interview">']]) {
+    test(`${mode} carries ${tag} once, on both tiers and after composing`, () => {
+      for (const tier of ['cloud', 'local']) {
+        const persona = v2.buildSystemPromptV2({ mode, action: 'what_to_say', tier, surface: 'live' });
+        assert.equal(persona.split(tag).length - 1, 1, tier);
+        assert.equal((persona.match(/<active_mode name="/g) ?? []).length, 1, tier);
+        const p = compose('Can you walk me through that?', mode, { personaBase: persona });
+        assert.equal(p.system.split(tag).length - 1, 1, `${tier} composed`);
+        assert.equal((p.system.match(/<active_mode name="/g) ?? []).length, 1, `${tier} composed`);
+      }
+    });
+  }
 });

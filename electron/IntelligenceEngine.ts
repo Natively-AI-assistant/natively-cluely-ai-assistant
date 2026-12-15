@@ -20,7 +20,7 @@ import {
     FollowUpQuestionsLLM, WhatToAnswerLLM,
     prepareTranscriptForWhatToAnswer, buildTemporalContext,
     AssistantResponse as LLMAssistantResponse, classifyIntent, hasQuestionSignal, planNextAssistantAction, PlannerDecision,
-    extractLatestQuestion, isEchoOfOtherPartyQuestion, otherPartyLinesBefore, toCandidateFraming, planAnswer, validateAnswerStructure, isCompleteShortAnswer, detectExplicitCodingContract, isCodingContinuation, withActiveCodingProblem, detectAndExtractScaffoldMisfire, hasUnrecoveredScaffoldContamination, isScaffoldRegenerationEligible, isCodingAnswerType, isJdFactualLookupNotNegotiationAdvice, resolveFollowUp, resolveFollowUpOrClarify,
+    extractLatestQuestion, isEchoOfOtherPartyQuestion, otherPartyLinesBefore, toCandidateFraming, planAnswer, validateAnswerStructure, isClarifyingQuestionsAnswer, CLARIFYING_QUESTIONS_MODE, isClarificationReply, withAnsweredClarification, isCompleteShortAnswer, detectExplicitCodingContract, isCodingContinuation, withActiveCodingProblem, detectAndExtractScaffoldMisfire, hasUnrecoveredScaffoldContamination, isScaffoldRegenerationEligible, isCodingAnswerType, isJdFactualLookupNotNegotiationAdvice, resolveFollowUp, resolveFollowUpOrClarify,
     isLiveSessionMemoryEnabled, resolveLiveFollowup, toMemoryMode, toSurface, effectiveMemoryMode,
     resolveLiveSessionMemoryConfig, piTelemetry, ageBucket,
     buildContextRoute, summarizeContextRoute, shouldThrottleTrigger,
@@ -316,6 +316,12 @@ export class IntelligenceEngine extends EventEmitter {
      * still cancel after the foreground controller has been released. */
     private readonly whatToAnswerBackgroundCancellationTokens = new Set<AbortController>();
     private currentGenerationId: number = 0;
+    /**
+     * Technical Interview (2026-12-16): set when the live answer to the active coding problem was the clarifying
+     * questions, so the interviewer's reply on the next turn is tied back to that problem
+     * (codingFollowup.isClarificationReply). Cleared by the next coding answer that is not questions.
+     */
+    private clarifyingQuestionsAsked: { problem: string; at: number } | null = null;
 
     // Keep reference to LLMHelper for client access
     private llmHelper: LLMHelper;
@@ -3381,15 +3387,31 @@ export class IntelligenceEngine extends EventEmitter {
                 const activeCoding = this.session.getActiveCodingProblem(IntelligenceEngine.ACTIVE_CODING_PROBLEM_MAX_AGE_MS);
                 const problem = activeCoding?.question.trim() ?? '';
                 const latestAsk = (question || extractedQuestion.latestQuestion || '').trim();
-                if (activeCoding && problem && latestAsk && latestAsk.toLowerCase() !== problem.toLowerCase() && isCodingContinuation(latestAsk)) {
+                const isContinuation = Boolean(activeCoding && problem && latestAsk && latestAsk.toLowerCase() !== problem.toLowerCase() && isCodingContinuation(latestAsk));
+                // The interviewer's reply to clarifying questions Natively showed for this problem (Technical
+                // Interview, 2026-12-16). A reply has no coding words, so the continuation test above does not see
+                // it; without this the turn after the questions was planned as general talk and the solution never
+                // came. Heard turns only: a typed question is the user's own ask.
+                const repliesToClarification = !isContinuation && !question && Boolean(this.clarifyingQuestionsAsked && activeCoding && problem && latestAsk)
+                    && isClarificationReply({
+                        asked: this.clarifyingQuestionsAsked,
+                        activeProblem: problem,
+                        latestAsk,
+                        bareAnswerType: planAnswer({ question: latestAsk, source: 'what_to_answer' }).answerType,
+                        modeTemplateType: snapshotModeInfo?.templateType ?? null,
+                        now: Date.now(),
+                    });
+                if (activeCoding && (isContinuation || repliesToClarification)) {
                     const inWindow = preparedTranscript.toLowerCase().includes(problem.slice(0, 60).toLowerCase());
                     if (!inWindow) preparedTranscript = `[INTERVIEWER]: ${problem}\n${preparedTranscript}`;
                     if (!question) {
                         askAsHeard = latestAsk;
-                        extractedQuestion.latestQuestion = withActiveCodingProblem(latestAsk, problem, activeCoding.saidAfter);
+                        extractedQuestion.latestQuestion = repliesToClarification
+                            ? withAnsweredClarification(latestAsk, problem, activeCoding.saidAfter)
+                            : withActiveCodingProblem(latestAsk, problem, activeCoding.saidAfter);
                         extractedQuestion.isFollowUp = true;
                     }
-                    trace.mark('repair_used', { reason: 'active_coding_problem', spliced: !inWindow, source: activeCoding.source });
+                    trace.mark('repair_used', { reason: repliesToClarification ? 'clarification_answered' : 'active_coding_problem', spliced: !inWindow, source: activeCoding.source });
                     console.log('[IntelligenceEngine] coding continuation resolved against the active coding problem', { spliced: !inWindow, source: activeCoding.source, ageMs: Date.now() - activeCoding.setAt, saidAfterStatements: activeCoding.saidAfter.length });
                 }
             } catch { /* keep extractor result */ }
@@ -6227,6 +6249,16 @@ export class IntelligenceEngine extends EventEmitter {
                 answerPlan.answerType, fullAnswer, liveExplicitCodingContract, liveCodingShape,
                 snapshotModeInfo?.templateType ?? null,
             );
+            // Remember that the answer to this coding problem was the clarifying questions, so the interviewer's
+            // reply is tied back to the problem on the next turn (see the active-coding-problem block above). Any
+            // other coding answer ends it. A speculative run is not what the user saw, so it records nothing.
+            if (!isSpeculative && isCodingAnswerType(answerPlan.answerType)) {
+                const askedClarifying = snapshotModeInfo?.templateType === CLARIFYING_QUESTIONS_MODE && isClarifyingQuestionsAnswer(fullAnswer);
+                const activeProblem = askedClarifying
+                    ? (this.session.getActiveCodingProblem(IntelligenceEngine.ACTIVE_CODING_PROBLEM_MAX_AGE_MS)?.question.trim() ?? '')
+                    : '';
+                this.clarifyingQuestionsAsked = activeProblem ? { problem: activeProblem, at: Date.now() } : null;
+            }
             // The OUTPUT half of the [UserInstructions] trace (the bridge logs
             // what was delivered): which coding format bound this turn and what
             // the repair layer did with the answer. Enums/booleans only.

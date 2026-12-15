@@ -260,6 +260,53 @@ export function isActiveCodingProblemFollowUp(question: string | null | undefine
   return ACTIVE_CODING_PROBLEM_NOTE_RE.test(question || '');
 }
 
+// TECHNICAL INTERVIEW, AFTER THE CLARIFYING QUESTIONS (owner decision 2026-12-16).
+// For a materially incomplete problem Natively shows one or two questions for the user to read aloud. The interviewer's
+// reply ("yes, it's sorted, up to a million items") has no coding words and no subject of its own: on its own the
+// planner labels it general talk, so the next answer would be a line of small talk instead of the solution. The engine
+// remembers that it asked, and for the next heard turn this decides whether that turn is the reply.
+//
+// Narrow on purpose, because a wrong yes sends a different question down the coding route:
+//   - Technical Interview only, and only within CLARIFICATION_REPLY_WINDOW_MS of the questions;
+//   - the session is still on the same problem;
+//   - the turn has no subject of its own (the planner, given the turn alone, finds nothing specific in it), or the
+//     extractor still returns the problem itself. A new question ("tell me about a time…", "how would you design…")
+//     plans as its own type and is left alone.
+export const CLARIFICATION_REPLY_WINDOW_MS = 3 * 60 * 1000;
+const NO_OWN_SUBJECT_ANSWER_TYPES: ReadonlySet<string> = new Set(['general_meeting_answer', 'unknown_answer']);
+export function isClarificationReply(input: {
+  /** Set by the engine when its answer to the problem was the clarifying questions; null otherwise. */
+  asked: { problem: string; at: number } | null;
+  /** The coding problem the session is on now. */
+  activeProblem: string;
+  latestAsk: string;
+  /** How the planner labels the latest turn ON ITS OWN, without the problem. */
+  bareAnswerType: string;
+  /** The active mode's TYPE ('technical-interview', …). */
+  modeTemplateType: string | null | undefined;
+  now: number;
+}): boolean {
+  const { asked } = input;
+  if (!asked || input.modeTemplateType !== 'technical-interview') return false;
+  if (input.now < asked.at || input.now - asked.at > CLARIFICATION_REPLY_WINDOW_MS) return false;
+  const problem = (input.activeProblem || '').trim().toLowerCase();
+  if (!problem || asked.problem.trim().toLowerCase() !== problem) return false;
+  const ask = (input.latestAsk || '').trim().toLowerCase();
+  if (!ask) return false;
+  return ask === problem || NO_OWN_SUBJECT_ANSWER_TYPES.has(input.bareAnswerType);
+}
+
+// The note for that turn. It carries the same "(follow-up to the coding problem" marker as withActiveCodingProblem, so
+// the planner routes it as a coding turn, and it settles the one thing the mode's own rule would leave open: the
+// questions were asked already, so this answer is the solution.
+export function withAnsweredClarification(reply: string, problem: string, saidAfter: readonly string[] = []): string {
+  const sameAsProblem = reply.trim().toLowerCase() === problem.trim().toLowerCase();
+  const said = saidAfter.length > 0 ? saidAfter.join(' ') : (sameAsProblem ? '' : reply);
+  const lead = sameAsProblem ? 'The interviewer replied to the clarifying questions.' : reply;
+  const quoted = said ? `: "${said}"` : '';
+  return `${lead} (follow-up to the coding problem: "${problem}". The interviewer has now replied to the clarifying questions${quoted}. Solve the problem in full with what they said. Do not ask again: state any detail still missing as an assumption.)`;
+}
+
 export function isCodingContinuation(question: string): boolean {
   const q = lc(question);
   if (!q) return false;
