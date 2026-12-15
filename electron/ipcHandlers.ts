@@ -15716,6 +15716,11 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const persisted = CredentialsManager.getInstance().setGroqSttApiKey(apiKey);
+      // Rebuild the live speech providers, as every other speech key does: a
+      // provider keeps the key it was built with, so without this a key added
+      // (or fixed) after picking this provider stayed unused, the placeholder
+      // "no key" provider kept running, until a restart (2026-12-15).
+      await appState.reconfigureSttProvider();
       BrowserWindow.getAllWindows().forEach((win) => {
         if (!win.isDestroyed()) win.webContents.send('credentials-changed');
       });
@@ -15730,6 +15735,11 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const persisted = CredentialsManager.getInstance().setOpenAiSttApiKey(apiKey);
+      // Rebuild the live speech providers, as every other speech key does: a
+      // provider keeps the key it was built with, so without this a key added
+      // (or fixed) after picking this provider stayed unused, the placeholder
+      // "no key" provider kept running, until a restart (2026-12-15).
+      await appState.reconfigureSttProvider();
       BrowserWindow.getAllWindows().forEach((win) => {
         if (!win.isDestroyed()) win.webContents.send('credentials-changed');
       });
