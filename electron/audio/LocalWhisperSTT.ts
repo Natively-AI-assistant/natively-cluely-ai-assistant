@@ -125,6 +125,7 @@ function localSttMemoryRefusal(check: ModelMemoryCheck): Error {
 }
 import { NEMOTRON_AUTO_LANG_ID, resolveNemotronLangId } from './whisper/nemotron/languageTable';
 import { acquireSharedNemotronWorker } from './whisper/nemotron/sharedWorkerRegistry';
+import { acquireSharedCohereWorker, cohereChannelsShareWorker, isSharedCohereWorkerRunning } from './whisper/cohere/sharedWorker';
 // The engine's fixed audio window. Imported rather than duplicated as a local
 // literal so the streaming gate can never drift out of sync with the value
 // NemotronEngine.pushAudio() actually buffers against. melFrontend has no
@@ -216,6 +217,20 @@ export class LocalWhisperSTT extends EventEmitter {
     private readonly isNemotronModel: boolean;
     private readonly isParakeetModel: boolean;
     private readonly isCohereModel: boolean;
+    /**
+     * This instance's worker comes from the shared-worker registry and may be
+     * serving the other audio channel too: always for Nemotron, and for Cohere
+     * Transcribe when its channels share a worker (cohere/sharedWorker.ts).
+     *
+     * It decides four things and nothing else: how the worker is acquired,
+     * that worker messages are filtered by channel, that only this instance's
+     * own listeners are ever removed, and that stopping releases the channel
+     * instead of stopping the worker. The `nemotron*` fields below that carry
+     * the channel id, the release and the handler references serve both.
+     * Everything else that asks `isNemotronModel` is about how Nemotron
+     * streams audio, and does not apply to Cohere.
+     */
+    private readonly sharesWorker: boolean;
 
     // Dual-channel Nemotron only. The channel identity this instance
     // registered with the shared worker (see
@@ -320,6 +335,7 @@ export class LocalWhisperSTT extends EventEmitter {
         this.isNemotronModel = LocalWhisperSTT.isNemotronModelId(modelId);
         this.isParakeetModel = LocalWhisperSTT.isParakeetModelId(modelId);
         this.isCohereModel = LocalWhisperSTT.isCohereModelId(modelId);
+        this.sharesWorker = this.isNemotronModel || (this.isCohereModel && cohereChannelsShareWorker());
         configureTransformersCache();
 
         // Tune the streaming loop for this specific model's characteristics.
@@ -1293,7 +1309,7 @@ export class LocalWhisperSTT extends EventEmitter {
             if (generation !== this.spawnGeneration || !this.isActive) return;
         }
 
-        if (this.isNemotronModel) {
+        if (this.sharesWorker) {
             // Dual-channel Nemotron: route through the shared-worker registry
             // instead of the warm-preload / cold-spawn / direct acquireOnnxSlot
             // path below. The registry decides cold-start vs join and owns
@@ -1303,16 +1319,27 @@ export class LocalWhisperSTT extends EventEmitter {
             // warm-worker path is also skipped entirely for Nemotron (see
             // modelPreloader.preload's own Nemotron guard) so there is never
             // a warm worker to take here in the first place.
-            const memory = checkMemoryForModelSize(modelSizeMb);
-            if (!memory.ok) throw localSttMemoryRefusal(memory);
-            const channelId = this.channelLabel || `nemotron-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+            //
+            // Cohere Transcribe with shared channels takes the same route (see
+            // `sharesWorker`), with one difference: a channel that joins a
+            // worker which already exists loads nothing, so it is not asked for
+            // free memory of its own. Not needing a second 2 GB is the point of
+            // sharing. Nemotron keeps its check on every channel, as before.
+            const joinsLoadedModel = this.isCohereModel && isSharedCohereWorkerRunning(this.modelId);
+            if (!joinsLoadedModel) {
+                const memory = checkMemoryForModelSize(modelSizeMb);
+                if (!memory.ok) throw localSttMemoryRefusal(memory);
+            }
+            const family = this.isCohereModel ? 'Cohere Transcribe' : 'Nemotron';
+            const channelId = this.channelLabel || `${this.isCohereModel ? 'cohere' : 'nemotron'}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
             this.nemotronChannelId = channelId;
             const initMsg = buildWorkerInitMessage(this.modelId);
             const workerPath = resolveWhisperWorkerPath();
-            console.log(`[LocalWhisperSTT] Acquiring shared Nemotron worker for channel "${channelId}"`);
+            console.log(`[LocalWhisperSTT] Acquiring shared ${family} worker for channel "${channelId}"`);
             writeLoadSentinel(this.modelId);
             this.workerSpawnedAt = Date.now();
-            const acquiring = acquireSharedNemotronWorker(
+            const acquireShared = this.isCohereModel ? acquireSharedCohereWorker : acquireSharedNemotronWorker;
+            const acquiring = acquireShared(
                 this.modelId,
                 channelId,
                 initMsg.executionProviders ?? ['cpu'],
@@ -1553,7 +1580,7 @@ export class LocalWhisperSTT extends EventEmitter {
             // unchanged, as its own correct check) — not a replacement for
             // it. Messages with no channelId at all (every non-Nemotron
             // model's messages) pass through untouched.
-            if (this.isNemotronModel) {
+            if (this.sharesWorker) {
                 const msgChannelId = (msg as any).channelId;
                 if (msgChannelId !== undefined && msgChannelId !== this.nemotronChannelId) {
                     return;
@@ -1830,7 +1857,7 @@ export class LocalWhisperSTT extends EventEmitter {
         // sharedWorkerRegistry.ts's own listener, all attached to the same
         // object. Non-Nemotron workers are never shared, so they don't need
         // this bookkeeping.
-        if (this.isNemotronModel) {
+        if (this.sharesWorker) {
             this.nemotronMessageHandler = messageHandler;
             this.nemotronErrorHandler = errorHandler;
             this.nemotronExitHandler = exitHandler;
@@ -1871,7 +1898,7 @@ export class LocalWhisperSTT extends EventEmitter {
         // whatever this instance last resolved — must re-push on next ready.
         this.nemotronLangIdSentToWorker = null;
 
-        if (this.isNemotronModel) {
+        if (this.sharesWorker) {
             // The shared worker may OUTLIVE this instance — the other channel
             // can still be actively using it (see sharedWorkerRegistry.ts's
             // refcount), and sharedWorkerRegistry.ts's OWN listener is also

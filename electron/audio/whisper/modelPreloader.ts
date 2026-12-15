@@ -22,6 +22,7 @@ import path from 'path';
 import { buildWorkerInitMessage } from './inferenceConfig';
 import { resolveWhisperWorkerPath } from './workerPathResolver';
 import { acquireSharedNemotronWorker } from './nemotron/sharedWorkerRegistry';
+import { acquireSharedCohereWorker, cohereChannelsShareWorker } from './cohere/sharedWorker';
 import { retireOnnxWorker, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
 
 // Stable channelId for the preloader's warm hold. Distinct from LocalWhisperSTT's
@@ -143,7 +144,13 @@ class ModelPreloader {
      * load). A failure here is non-fatal — LocalWhisperSTT still cold-starts
      * through the registry exactly as before, just slowly.
      */
-    private preloadNemotronViaRegistry(modelId: string): void {
+    private preloadNemotronViaRegistry(
+        modelId: string,
+        // Cohere Transcribe with shared channels is warmed the same way (see
+        // preload()). The `nemotronWarm*` fields hold whichever of the two
+        // is warm; there is one selected model, so never both.
+        family: { label: string; acquire: typeof acquireSharedNemotronWorker } = { label: 'Nemotron', acquire: acquireSharedNemotronWorker },
+    ): void {
         if (this.nemotronWarmModelId === modelId && this.nemotronWarmRelease) return;
         if (this.nemotronWarmLoading) return;
         // A different Nemotron build was warm — let it go before warming this one.
@@ -152,7 +159,7 @@ class ModelPreloader {
         // that just crashed the process must not be re-warmed on every launch.
         const failureExpiry = this.recentFailures.get(modelId);
         if (failureExpiry && failureExpiry > Date.now()) {
-            console.warn(`[ModelPreloader] Skipping Nemotron warm for ${modelId} — recent failure cooldown until ${new Date(failureExpiry).toISOString()}`);
+            console.warn(`[ModelPreloader] Skipping ${family.label} warm for ${modelId} — recent failure cooldown until ${new Date(failureExpiry).toISOString()}`);
             return;
         }
         const workerPath = resolveWhisperWorkerPath();
@@ -163,18 +170,18 @@ class ModelPreloader {
         }
         const memory = checkMemoryForModelSize(getModelSizeMb(modelId));
         if (!memory.ok) {
-            console.warn(`[ModelPreloader] Skipping Nemotron warm — ${describeModelMemoryShortfall(memory)} (measured by ${memory.source})`);
+            console.warn(`[ModelPreloader] Skipping ${family.label} warm — ${describeModelMemoryShortfall(memory)} (measured by ${memory.source})`);
             return;
         }
         const initMsg = buildWorkerInitMessage(modelId);
         this.nemotronWarmLoading = true;
-        console.log(`[ModelPreloader] Warming Nemotron via sharedWorkerRegistry for ${modelId}...`);
+        console.log(`[ModelPreloader] Warming ${family.label} via sharedWorkerRegistry for ${modelId}...`);
         const startedAt = Date.now();
         // Same crash sentinel every other preloaded model gets: a NATIVE abort
         // during session load kills the process before any catch runs, and the
         // sentinel is what makes the next launch treat the model as poisoned.
         writeLoadSentinel(modelId);
-        acquireSharedNemotronWorker(modelId, NEMOTRON_WARM_CHANNEL_ID, initMsg.executionProviders ?? ['cpu'], initMsg.cacheDir, workerPath)
+        family.acquire(modelId, NEMOTRON_WARM_CHANNEL_ID, initMsg.executionProviders ?? ['cpu'], initMsg.cacheDir, workerPath)
             .then(({ release }) => {
                 clearLoadSentinel(modelId);
                 this.nemotronWarmLoading = false;
@@ -183,20 +190,20 @@ class ModelPreloader {
                 if (this.pendingModelId && this.pendingModelId !== modelId) { release(); return; }
                 this.nemotronWarmRelease = release;
                 this.nemotronWarmModelId = modelId;
-                console.log(`[ModelPreloader] Nemotron warm for ${modelId} (${Date.now() - startedAt}ms) — channels will join, not cold start`);
+                console.log(`[ModelPreloader] ${family.label} warm for ${modelId} (${Date.now() - startedAt}ms) — channels will join, not cold start`);
             })
             .catch((err: unknown) => {
                 clearLoadSentinel(modelId);
                 this.nemotronWarmLoading = false;
                 this.recordFailure(modelId);
-                console.warn(`[ModelPreloader] Nemotron warm failed for ${modelId}:`, (err as Error)?.message ?? err);
+                console.warn(`[ModelPreloader] ${family.label} warm failed for ${modelId}:`, (err as Error)?.message ?? err);
             });
     }
 
     /** Drops the Nemotron warm hold, if any. Safe to call unconditionally. */
     private releaseNemotronWarmHold(): void {
         if (!this.nemotronWarmRelease) return;
-        console.log(`[ModelPreloader] Releasing Nemotron warm hold for ${this.nemotronWarmModelId}`);
+        console.log(`[ModelPreloader] Releasing shared-worker warm hold for ${this.nemotronWarmModelId}`);
         try { this.nemotronWarmRelease(); } catch { /* registry already torn down */ }
         this.nemotronWarmRelease = null;
         this.nemotronWarmModelId = null;
@@ -226,6 +233,16 @@ class ModelPreloader {
         // returns without loading anything.
         if (modelId.toLowerCase().includes('nemotron')) {
             this.preloadNemotronViaRegistry(modelId);
+            return;
+        }
+        // Cohere Transcribe whose channels share a worker (cohere/
+        // sharedWorker.ts): the same, and for the same reason. A warm worker
+        // of this class's own would never be picked up (LocalWhisperSTT asks
+        // the registry), so it would be one more loaded copy of the model
+        // beside the shared one. With sharing off this is skipped and the
+        // model is warmed below like Whisper.
+        if (modelId.toLowerCase().includes('cohere-transcribe') && cohereChannelsShareWorker()) {
+            this.preloadNemotronViaRegistry(modelId, { label: 'Cohere Transcribe', acquire: acquireSharedCohereWorker });
             return;
         }
         // Switching AWAY from Nemotron — drop the warm hold so the registry can

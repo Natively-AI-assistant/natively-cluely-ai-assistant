@@ -1,0 +1,410 @@
+// electron/audio/__tests__/CohereSharedWorker2026_12_16.test.mjs
+//
+// Cohere Transcribe with one loaded model for both audio channels
+// (whisper/cohere/sharedWorker.ts), against the default of one worker each.
+//
+// EXECUTED, not grepped: two real LocalWhisperSTT instances (microphone and
+// system audio) go through their real start(), the real shared-worker
+// registry and the real model preloader, against a stand-in Worker. No model
+// is loaded. What the worker itself does with two channels is covered with the
+// real models in whisper/cohere/__tests__/sharedWorker.integration.test.mjs.
+//
+// Nothing here depends on the operating system: worker_threads messaging and
+// timers. Not executed on Windows.
+//
+// Run: npm run build:electron && npm test
+
+import { test, beforeEach, after } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'path';
+import fs from 'fs';
+import os from 'os';
+import Module from 'module';
+import { EventEmitter } from 'events';
+import { fileURLToPath, pathToFileURL } from 'url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+const SWITCH = 'NATIVELY_COHERE_SHARED_WORKER';
+const MEM = 'NATIVELY_ONNX_AVAILABLE_MEM_GB';
+process.env[MEM] = '64';
+
+class FakeWorker extends EventEmitter {
+  constructor(file) {
+    super();
+    this.file = file;
+    this.posted = [];
+    this.terminated = 0;
+    FakeWorker.instances.push(this);
+  }
+  postMessage(msg) { this.posted.push(msg); }
+  terminate() { this.terminated++; return Promise.resolve(1); }
+  of(type) { return this.posted.filter((m) => m?.type === type); }
+}
+FakeWorker.instances = [];
+
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cohere-shared-'));
+const origLoad = Module._load;
+Module._load = function patched(request) {
+  if (request === 'electron') {
+    return {
+      app: { getPath: (k) => (k === 'userData' ? userData : os.tmpdir()), isReady: () => true },
+      BrowserWindow: { getAllWindows: () => [] },
+    };
+  }
+  if (request === 'worker_threads') return { ...origLoad.apply(this, arguments), Worker: FakeWorker };
+  return origLoad.apply(this, arguments);
+};
+
+const dist = path.resolve(__dirname, '../../../dist-electron/electron');
+const load = (rel) => import(pathToFileURL(path.join(dist, rel)).href);
+const { LocalWhisperSTT } = await load('audio/LocalWhisperSTT.js');
+const { LocalModelDownloadService } = await load('services/LocalModelDownloadService.js');
+const { modelPreloader } = await load('audio/whisper/modelPreloader.js');
+const shared = await load('audio/whisper/cohere/sharedWorker.js');
+const registry = await load('audio/whisper/nemotron/sharedWorkerRegistry.js');
+const gate = await load('utils/onnxThreadConfig.js');
+const { createWhisperTaskQueue } = await load('audio/whisper/whisperTaskQueue.js');
+
+const NANO = 'onnx-community/cohere-transcribe-2.0-nano-ONNX';
+const BIG = 'onnx-community/cohere-transcribe-2.0-ONNX';
+const NEMOTRON = 'onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4';
+const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+const speech = () => new Float32Array(16000);
+
+const live = [];
+beforeEach(() => {
+  for (const lws of live.splice(0)) { try { lws.stop(); } catch { /* already stopped */ } }
+  modelPreloader.dispose?.();
+  FakeWorker.instances = [];
+  shared.__resetSharedCohereWorkerForTests(NANO);
+  shared.__resetSharedCohereWorkerForTests(BIG);
+  registry.__resetSharedNemotronWorkerForTests();
+  gate.__resetOnnxGateForTests();
+  LocalModelDownloadService.__resetForTests();
+  process.env[SWITCH] = '1';
+  process.env[MEM] = '64';
+});
+after(() => { delete process.env[SWITCH]; });
+
+function begin(modelId, channel) {
+  const lws = new LocalWhisperSTT(modelId);
+  lws.setChannel(channel);
+  const errors = [];
+  const transcripts = [];
+  lws.on('error', (e) => errors.push(e));
+  lws.on('transcript', (t) => transcripts.push(t));
+  lws.start();
+  live.push(lws);
+  return { lws, errors, transcripts };
+}
+
+/** Starts both channels on `modelId` and answers each channel's init. */
+async function bothReady(modelId = NANO) {
+  const mic = begin(modelId, 'mic');
+  const system = begin(modelId, 'system');
+  await tick();
+  const w = FakeWorker.instances.at(-1);
+  w.emit('message', { type: 'ready', channelId: 'mic' });
+  w.emit('message', { type: 'ready', channelId: 'system' });
+  await tick();
+  return { mic, system, w };
+}
+
+// ── The switch ──────────────────────────────────────────────────────────────
+
+test('the switch: off unless asked for, and read from the environment it is given', () => {
+  assert.equal(shared.cohereChannelsShareWorker({}), false, 'default: one worker per channel, as before the option existed');
+  for (const on of ['1', 'true', 'TRUE', ' on ']) assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: on }), true, on);
+  for (const off of ['0', 'false', 'off', '', 'maybe']) assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: off }), false, off);
+});
+
+test('each model id is its own family: the two Cohere models never share a worker with each other or with Nemotron', () => {
+  const nano = shared.cohereSharedWorkerFamily(NANO);
+  const big = shared.cohereSharedWorkerFamily(BIG);
+  assert.notEqual(nano.stateKey, big.stateKey);
+  assert.equal(nano.sessionLayout, 'cohere-transcribe');
+  assert.ok(!nano.stateKey.includes('Nemotron') && !big.stateKey.includes('Nemotron'));
+});
+
+// ── Sharing on ──────────────────────────────────────────────────────────────
+
+test('sharing on: the second channel joins the first one\'s worker; one model is loaded', async () => {
+  const mic = begin(NANO, 'mic');
+  await tick();
+  assert.equal(FakeWorker.instances.length, 1);
+  const w = FakeWorker.instances[0];
+  const system = begin(NANO, 'system');
+  await tick();
+  assert.equal(FakeWorker.instances.length, 1, 'BUG: the second channel started its own worker and a second copy of the model');
+  assert.deepEqual(w.of('init').map((m) => [m.sessionLayout, m.modelId, m.channelId]), [
+    ['cohere-transcribe', NANO, 'mic'],
+    ['cohere-transcribe', NANO, 'system'],
+  ]);
+  assert.equal(mic.lws['worker'], null, 'not usable until its own ready arrives');
+
+  w.emit('message', { type: 'ready', channelId: 'mic' });
+  await tick();
+  assert.strictEqual(mic.lws['worker'], w);
+  assert.equal(system.lws['worker'], null, 'one channel\'s ready does not make the other ready');
+  w.emit('message', { type: 'ready', channelId: 'system' });
+  await tick();
+  assert.strictEqual(system.lws['worker'], w);
+  assert.deepEqual([...mic.errors, ...system.errors], []);
+});
+
+test('sharing on: both channels number their tasks from t1, and each gets only its own text', async () => {
+  const { mic, system, w } = await bothReady();
+  mic.lws['dispatchFinal'](speech());
+  system.lws['dispatchFinal'](speech());
+  const sent = w.of('transcribe');
+  assert.deepEqual(sent.map((m) => [m.taskId, m.channelId, m.streaming]), [['t1', 'mic', false], ['t1', 'system', false]],
+    'fixture: the ids collide, so only the channel tells the two apart');
+  assert.ok(sent.every((m) => m.nemotronReset === false), 'Cohere is not sent in Nemotron\'s incremental way');
+
+  w.emit('message', { type: 'result', taskId: 't1', channelId: 'system', text: 'The other side of the call said this.' });
+  w.emit('message', { type: 'result', taskId: 't1', channelId: 'mic', text: 'I said this into the microphone.' });
+  await tick();
+  assert.deepEqual(mic.transcripts.map((t) => t.text), ['I said this into the microphone.']);
+  assert.deepEqual(system.transcripts.map((t) => t.text), ['The other side of the call said this.']);
+  assert.ok(mic.transcripts[0].isFinal && system.transcripts[0].isFinal);
+});
+
+test('sharing on: an error for one channel\'s task is not reported by the other channel', async () => {
+  const { mic, system, w } = await bothReady();
+  mic.lws['dispatchFinal'](speech());
+  system.lws['dispatchFinal'](speech());
+  w.emit('message', { type: 'error', taskId: 't1', channelId: 'mic', message: 'decoder failed' });
+  await tick();
+  assert.equal(mic.errors.length, 1);
+  assert.equal(system.errors.length, 0, 'BUG: the other channel reacted to an error that was not its own');
+});
+
+test('sharing on: stopping one channel leaves the worker, the model and the other channel\'s listeners in place', async () => {
+  const { mic, system, w } = await bothReady();
+  const listeners = () => ['message', 'error', 'exit'].map((e) => w.listenerCount(e));
+  const before = listeners();
+  mic.lws.stop();
+  await tick();
+  assert.deepEqual(w.of('closeChannel').map((m) => m.channelId), ['mic']);
+  assert.equal(w.of('shutdown').length, 0, 'BUG: stopping one channel stopped the worker the other channel is using');
+  assert.deepEqual(listeners(), before.map((n) => n - 1), 'only the stopped channel\'s own three listeners are removed');
+
+  system.lws['dispatchFinal'](speech());
+  w.emit('message', { type: 'result', taskId: 't1', channelId: 'system', text: 'Still being transcribed after the microphone stopped.' });
+  await tick();
+  assert.deepEqual(system.transcripts.map((t) => t.text), ['Still being transcribed after the microphone stopped.']);
+
+  system.lws.stop();
+  await tick();
+  assert.equal(w.of('shutdown').length, 1, 'the last channel out asks the worker to exit');
+  assert.equal(w.terminated, 0, 'asked, never terminated: it may be inside a native run');
+  assert.equal(shared.isSharedCohereWorkerRunning(NANO), false);
+});
+
+test('sharing on: after both channels stopped, the next meeting starts a fresh worker', async () => {
+  const first = await bothReady();
+  first.mic.lws.stop();
+  first.system.lws.stop();
+  await tick();
+  const again = begin(NANO, 'mic');
+  await tick();
+  assert.equal(FakeWorker.instances.length, 2);
+  assert.notStrictEqual(FakeWorker.instances[1], first.w);
+  assert.deepEqual(again.errors, []);
+});
+
+test('sharing on: a different Cohere model on each channel gets a worker each, and neither is refused', async () => {
+  const mic = begin(NANO, 'mic');
+  const system = begin(BIG, 'system');
+  await tick();
+  assert.equal(FakeWorker.instances.length, 2);
+  assert.deepEqual(FakeWorker.instances.map((w) => w.of('init').map((m) => [m.modelId, m.channelId])), [[[NANO, 'mic']], [[BIG, 'system']]]);
+  FakeWorker.instances[0].emit('message', { type: 'ready', channelId: 'mic' });
+  FakeWorker.instances[1].emit('message', { type: 'ready', channelId: 'system' });
+  await tick();
+  assert.deepEqual([...mic.errors, ...system.errors], []);
+  assert.notStrictEqual(mic.lws['worker'], system.lws['worker']);
+});
+
+test('sharing on: a channel that joins a loaded model is not asked for free memory of its own', async () => {
+  const mic = begin(NANO, 'mic');
+  await tick();
+  const w = FakeWorker.instances[0];
+  w.emit('message', { type: 'ready', channelId: 'mic' });
+  await tick();
+  // The model is in memory now, and the machine has little left.
+  process.env[MEM] = '0.4';
+  const system = begin(NANO, 'system');
+  await tick();
+  assert.deepEqual(system.errors, [], 'BUG: the joining channel was refused for memory it does not need');
+  assert.equal(w.of('init').length, 2);
+  assert.deepEqual(mic.errors, []);
+});
+
+test('sharing on: the first channel is still refused when there is no room for the model', async () => {
+  process.env[MEM] = '0.4';
+  const mic = begin(NANO, 'mic');
+  await tick();
+  assert.equal(FakeWorker.instances.length, 0, 'nothing is loaded into memory that is not there');
+  assert.equal(mic.errors.length, 1);
+  assert.match(mic.errors[0].message, /memory/i);
+});
+
+test('sharing on: a load that fails is reported with the same sentence as with a worker of its own', async () => {
+  const mic = begin(NANO, 'mic');
+  await tick();
+  const w = FakeWorker.instances[0];
+  w.emit('message', {
+    type: 'error',
+    channelId: 'mic',
+    message: 'Failed to load model: model files are no longer published: onnx-community/cohere-transcribe-2.0-nano-ONNX answered HTTP 401',
+  });
+  await tick();
+  assert.equal(mic.errors.length, 1);
+  assert.match(mic.errors[0].message, /can no longer be downloaded by this version of Natively/);
+  assert.equal(shared.isSharedCohereWorkerRunning(NANO), false, 'the failed worker is not kept for the next start to join');
+  assert.equal(w.of('shutdown').length, 1);
+});
+
+test('sharing on: the warm-up before a meeting holds the shared worker, and the channels join it', async () => {
+  modelPreloader.preload(NANO);
+  await tick();
+  assert.equal(FakeWorker.instances.length, 1);
+  const w = FakeWorker.instances[0];
+  assert.deepEqual(w.of('init').map((m) => [m.sessionLayout, m.channelId]), [['cohere-transcribe', 'preload-warm']]);
+  w.emit('message', { type: 'ready', channelId: 'preload-warm' });
+  await tick();
+
+  const mic = begin(NANO, 'mic');
+  const system = begin(NANO, 'system');
+  await tick();
+  assert.equal(FakeWorker.instances.length, 1, 'BUG: a warm copy plus a shared copy is the memory sharing was meant to save');
+  w.emit('message', { type: 'ready', channelId: 'mic' });
+  w.emit('message', { type: 'ready', channelId: 'system' });
+  await tick();
+  mic.lws.stop();
+  system.lws.stop();
+  await tick();
+  assert.equal(w.of('shutdown').length, 0, 'the warm hold keeps the model loaded between meetings');
+  assert.deepEqual([...mic.errors, ...system.errors], []);
+});
+
+// ── Sharing off (the default) ───────────────────────────────────────────────
+
+test('sharing off: each channel has its own worker and no channel id, exactly as before', async () => {
+  process.env[SWITCH] = '0';
+  const mic = begin(NANO, 'mic');
+  const system = begin(NANO, 'system');
+  await tick(60);
+  assert.equal(FakeWorker.instances.length, 2);
+  for (const w of FakeWorker.instances) {
+    const init = w.of('init');
+    assert.equal(init.length, 1);
+    assert.equal(init[0].sessionLayout, 'cohere-transcribe');
+    assert.equal(init[0].channelId, undefined);
+    w.emit('message', { type: 'ready' });
+  }
+  await tick();
+  mic.lws['dispatchFinal'](speech());
+  const own = mic.lws['worker'];
+  assert.ok(own && own !== system.lws['worker']);
+  assert.equal(own.of('transcribe')[0].channelId, null);
+  own.emit('message', { type: 'result', taskId: 't1', text: 'Two workers, as before.' });
+  await tick();
+  assert.deepEqual(mic.transcripts.map((t) => t.text), ['Two workers, as before.']);
+  mic.lws.stop();
+  await tick();
+  assert.equal(own.of('shutdown').length, 1, 'its own worker stops with it');
+  assert.equal(shared.isSharedCohereWorkerRunning(NANO), false);
+  assert.deepEqual([...mic.errors, ...system.errors], []);
+});
+
+test('sharing off: the warm-up loads a worker of its own, as for Whisper', async () => {
+  process.env[SWITCH] = '0';
+  modelPreloader.preload(NANO);
+  await tick(60);
+  assert.equal(FakeWorker.instances.length, 1);
+  assert.equal(FakeWorker.instances[0].of('init')[0].channelId, undefined);
+  assert.equal(shared.isSharedCohereWorkerRunning(NANO), false);
+});
+
+test('the switch does not touch Nemotron: it shares its worker either way', async () => {
+  for (const value of ['0', '1']) {
+    process.env[SWITCH] = value;
+    FakeWorker.instances = [];
+    registry.__resetSharedNemotronWorkerForTests();
+    gate.__resetOnnxGateForTests();
+    const mic = begin(NEMOTRON, 'mic');
+    const system = begin(NEMOTRON, 'system');
+    await tick();
+    assert.equal(FakeWorker.instances.length, 1, `switch=${value}`);
+    assert.deepEqual(FakeWorker.instances[0].of('init').map((m) => [m.sessionLayout, m.channelId]), [['nemotron-rnnt', 'mic'], ['nemotron-rnnt', 'system']]);
+    mic.lws.stop();
+    system.lws.stop();
+    await tick();
+  }
+});
+
+// ── The worker's queue with two channels ────────────────────────────────────
+
+function queueHarness() {
+  const log = [];
+  const gates = [];
+  const q = createWhisperTaskQueue({
+    channelOf: (t) => t.channelId,
+    run: (t) => new Promise((resolve) => { log.push(`run ${t.channelId}:${t.taskId}`); gates.push(resolve); }),
+    skip: (t) => log.push(`skip ${t.channelId}:${t.taskId}`),
+  });
+  const finish = async () => { gates.shift()(); await tick(1); };
+  const task = (channelId, taskId) => ({ channelId, taskId, streaming: taskId.startsWith('s') });
+  return { q, log, finish, task };
+}
+
+test('queue: one channel\'s newer partial or final does not throw away the other channel\'s waiting partial', async () => {
+  const { q, log, finish, task } = queueHarness();
+  q.push(task('mic', 's1'));       // runs
+  q.push(task('system', 's1'));    // waits
+  q.push(task('mic', 's2'));       // waits; replaces nothing of system's
+  q.push(task('mic', 's3'));       // replaces mic's own s2
+  assert.deepEqual(log, ['run mic:s1', 'skip mic:s2']);
+  q.push(task('mic', 't1'));       // mic's final closes mic's waiting partial only
+  assert.deepEqual(log, ['run mic:s1', 'skip mic:s2', 'skip mic:s3']);
+  assert.equal(q.waiting, 2);
+  await finish();
+  assert.equal(log.at(-1), 'run mic:t1', 'finals first, from either channel');
+  await finish();
+  assert.equal(log.at(-1), 'run system:s1', 'BUG: the other channel\'s interim text was lost');
+  await finish();
+  assert.equal(q.waiting, 0);
+});
+
+test('queue: two channels that both keep talking take turns', async () => {
+  const { q, log, finish, task } = queueHarness();
+  q.push(task('mic', 's1'));
+  q.push(task('system', 's1'));
+  for (let i = 2; i <= 4; i++) {
+    await finish();                     // the running pass ends,
+    const justRan = log.filter((l) => l.startsWith('run')).at(-2).split(' ')[1].split(':')[0];
+    q.push(task(justRan, `s${i}`));     // and its channel sends its next one, as the host does
+  }
+  const order = log.filter((l) => l.startsWith('run')).map((l) => l.split(' ')[1].split(':')[0]);
+  assert.deepEqual(order.slice(0, 4), ['mic', 'system', 'mic', 'system']);
+  assert.equal(log.some((l) => l.startsWith('skip')), false);
+});
+
+test('queue: without channelOf it is one channel, as Whisper uses it', async () => {
+  const log = [];
+  const gates = [];
+  const q = createWhisperTaskQueue({
+    run: (t) => new Promise((resolve) => { log.push(`run ${t.taskId}`); gates.push(resolve); }),
+    skip: (t) => log.push(`skip ${t.taskId}`),
+  });
+  q.push({ taskId: 's1', streaming: true });
+  q.push({ taskId: 's2', streaming: true, channelId: 'mic' });
+  q.push({ taskId: 's3', streaming: true, channelId: 'system' });
+  assert.deepEqual(log, ['run s1', 'skip s2'], 'the newest partial replaces the waiting one whatever its channel');
+  gates.shift()();
+  await tick(1);
+  assert.equal(log.at(-1), 'run s3');
+});
