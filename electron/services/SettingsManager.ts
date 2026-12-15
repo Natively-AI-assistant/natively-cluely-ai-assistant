@@ -20,6 +20,10 @@ export interface AppSettings {
     // In the future, other non-secret data like 'language' or 'theme'
     // can be moved here from CredentialsManager to allow early boot access.
     isUndetectable?: boolean;
+    // macOS only (issue #786): hide the Dock tile while keeping the menu-bar
+    // icon and normal (detectable) behaviour. Unset = false. No effect on
+    // Windows, which has no Dock.
+    hideDockIcon?: boolean;
     // Windows/Linux, Undetectable mode only: what the launcher's X does.
     // Unset or true quits (the 2026-09-12 no-tray rule); false hides, while
     // Toggle Visibility can bring the launcher back (launcherCloseDecision.mjs).

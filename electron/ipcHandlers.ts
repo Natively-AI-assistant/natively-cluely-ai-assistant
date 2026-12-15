@@ -8449,6 +8449,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       } else {
         launcherWin.show();
         launcherWin.focus();
+        // "Hide Dock icon" (#786): this show bypasses switchToLauncher too.
+        appState.reassertDockPolicy();
       }
     }
   });
@@ -8622,6 +8624,19 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle('get-stealth-shortcut-guard', async () => {
     return appState.getStealthShortcutGuardEnabled();
+  });
+
+  // macOS "Hide Dock icon" (#786). Windows has no Dock: the getter reports
+  // false there and the setter refuses rather than saving a setting that
+  // would do nothing.
+  safeHandle('get-hide-dock-icon', async () => {
+    return appState.getHideDockIcon();
+  });
+
+  safeHandle('set-hide-dock-icon', async (_, enabled: unknown) => {
+    if (typeof enabled !== 'boolean') return { success: false, error: 'invalid_argument' };
+    if (!appState.setHideDockIcon(enabled)) return { success: false, error: 'unsupported_platform' };
+    return { success: true };
   });
 
   safeHandle('set-stealth-shortcut-guard', async (_, enabled: boolean) => {
@@ -19463,6 +19478,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     } else {
       launcherWin.show();
       launcherWin.focus();
+      appState.reassertDockPolicy(); // "Hide Dock icon" (#786); no-op otherwise
     }
     return { success: true };
   });

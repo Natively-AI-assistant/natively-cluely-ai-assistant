@@ -56,20 +56,40 @@ export function setVisibleOnAllWorkspacesKeepingDock(
 }
 
 /**
+ * Whether the macOS Dock tile must stay hidden (issue #786).
+ *
+ * Two settings hide it: Undetectable mode, and "Hide Dock icon", which hides
+ * ONLY the tile — the menu-bar icon, content protection and everything else
+ * Undetectable changes stay as they are. The tray is not decided here: it
+ * follows Undetectable alone (see AppState._enforceDockState).
+ *
+ * Windows has no Dock (its taskbar follows skipTaskbar), so this is false
+ * there whatever the settings say.
+ */
+export function dockMustStayHidden(
+  platform: NodeJS.Platform,
+  undetectable: boolean,
+  hideDockIcon: boolean,
+): boolean {
+  return platform === 'darwin' && (undetectable || hideDockIcon);
+}
+
+/**
  * Whether startup must promote the app to the 'regular' activation policy.
  *
  * Only to ADD a missing tile, once: the dev Electron.app is patched to
  * LSUIElement=1 (scripts/patch-electron-plist.js) and is born without one.
  * A packaged bundle is born 'regular', so promoting again is pure churn.
- * Undetectable mode must never gain a tile, and Windows has no activation
- * policy (its taskbar follows skipTaskbar).
+ * Undetectable mode and "Hide Dock icon" must never gain a tile, and Windows
+ * has no activation policy (its taskbar follows skipTaskbar).
  */
 export function shouldPromoteToRegularAtStartup(
   platform: NodeJS.Platform,
   undetectable: boolean,
   dockVisible: boolean,
+  hideDockIcon: boolean = false,
 ): boolean {
-  return platform === 'darwin' && !undetectable && !dockVisible;
+  return platform === 'darwin' && !dockMustStayHidden(platform, undetectable, hideDockIcon) && !dockVisible;
 }
 
 export interface DisguiseTitlePlan {
@@ -83,6 +103,10 @@ export interface DisguiseTitlePlan {
 
 /**
  * How _applyDisguise may write process.title.
+ *
+ * "Hide Dock icon" (#786) keeps the tile hidden outside undetectable mode too,
+ * so it gets the same plan: the title write still happens, the re-asserts that
+ * would unhide the tile do not.
  *
  * The write itself stays — the disguise name is what Activity Monitor shows,
  * and undetectable mode is when the disguise matters. On macOS with the Dock
@@ -98,12 +122,13 @@ export interface DisguiseTitlePlan {
 export function planDisguiseTitleWrites(
   platform: NodeJS.Platform,
   undetectable: boolean,
+  hideDockIcon: boolean = false,
 ): DisguiseTitlePlan {
-  const dockMustStayHidden = platform === 'darwin' && undetectable;
+  const hidden = dockMustStayHidden(platform, undetectable, hideDockIcon);
   return {
-    scheduleReasserts: !dockMustStayHidden,
-    skipUnchangedWrite: dockMustStayHidden,
-    reassertStealthAfterWrite: dockMustStayHidden,
+    scheduleReasserts: !hidden,
+    skipUnchangedWrite: hidden,
+    reassertStealthAfterWrite: hidden,
   };
 }
 

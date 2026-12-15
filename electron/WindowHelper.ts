@@ -3023,6 +3023,10 @@ export class WindowHelper {
     // idempotent, and guards against macOS revealing the tile on a bare show.
     if (process.platform === 'darwin' && this.appState.getUndetectable()) {
       this.appState.reassertUndetectableStealth();
+    } else if (process.platform === 'darwin' && this.appState.getHideDockIcon()) {
+      // "Hide Dock icon" (#786): the launcher show above reveals the tile in
+      // exactly the same way; re-hide it (the tray stays — not undetectable).
+      this.appState.reassertDockPolicy();
     }
   }
 
