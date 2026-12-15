@@ -20,11 +20,14 @@
 //   Nano  full encoder + 4-bit decoder   1.5 GB   differs 8.20%
 //   2B    4-bit, both graphs             2.2 GB   differs 0.55%   <- used
 //
-// The first row is the check that the engine itself is exact. In Nano it is
-// the 4-bit DECODER that changes words; the full-precision one costs 270 MB
-// more and ran at the same speed. The 2B model's 4-bit decoder does not have
-// the problem, and its full-precision encoder is 8 GB. The q4f16 files were
-// not tried: they need float16 kernels the CPU provider lacks or runs slowly.
+// The first row is the check that the engine itself is exact. Nano uses the
+// combination that stayed closest to the reference without the 1.5 GB
+// full-precision encoder; it ran at the same speed as the all-4-bit files and
+// costs 270 MB more. This is 28 clips, about a thousand words: the rows differ
+// by a handful of words and one Chinese proper name, so they rank the choices
+// and do not measure accuracy. The fourth row was not looked into further.
+// The 2B model's full-precision encoder is 8 GB, so only its 4-bit files were
+// run. The q4f16 files were not tried on either model.
 //
 // The commit is pinned so the sizes below stay true: a file on disk of any
 // other size is an unfinished or damaged download, and the model does not
