@@ -33,7 +33,14 @@ export type WhisperModelId =
   // @huggingface/transformers' pipeline() entirely — see
   // electron/audio/whisper/nemotron/ for the raw onnxruntime-node engine that
   // drives its three graphs (encoder/decoder/joint) directly.
-  | 'onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4';
+  | 'onnx-community/nemotron-3.5-asr-streaming-0.6b-onnx-int4'
+  // Cohere Transcribe 2 (2B) and Transcribe 2 Nano (450M) — Conformer
+  // encoder-decoder, 14 languages, Apache-2.0. 4-bit ONNX exports via
+  // onnx-community, for a transformers.js model type (`cohere_asr_v2`) the
+  // pinned 3.8.1 does not have: see electron/audio/whisper/cohere/ for the raw
+  // onnxruntime-node engine that drives the encoder and merged decoder.
+  | 'onnx-community/cohere-transcribe-2.0-nano-ONNX'
+  | 'onnx-community/cohere-transcribe-2.0-ONNX';
 
 export type WhisperModelStatus = 'available' | 'missing' | 'downloading' | 'error';
 
@@ -73,8 +80,10 @@ export interface WhisperModelInfo {
    * `'single'` is a one-session CTC model.
    * `'nemotron-rnnt'` is NVIDIA FastConformer-RNNT.
    * `'parakeet-tdt'` is NVIDIA FastConformer-TDT multilingual.
+   * `'cohere-transcribe'` is Cohere Transcribe 2: also an encoder and a merged
+   * decoder, but run by its own engine (cohere/), not transformers.js.
    */
-  sessionLayout?: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt';
+  sessionLayout?: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | 'cohere-transcribe';
   /**
    * Set when this catalog entry is not yet functional and must not be
    * surfaced in any user-facing model picker. Everything else about the
@@ -147,8 +156,8 @@ export interface WorkerInitMessage {
   useExternalDataFormat?: boolean | Record<string, boolean>;
   // Routes the worker between the transformers.js pipeline() path (undefined /
   // 'encoder-decoder' / 'single') and the raw-ONNX engines
-  // ('nemotron-rnnt', 'parakeet-tdt'). See WhisperModelInfo.sessionLayout for the source of truth.
-  sessionLayout?: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt';
+  // ('nemotron-rnnt', 'parakeet-tdt', 'cohere-transcribe'). See WhisperModelInfo.sessionLayout for the source of truth.
+  sessionLayout?: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | 'cohere-transcribe';
   // parakeet-tdt only: which engine runs it, decided on the main process by
   // parakeet/aneBackend.ts resolveParakeetBackend(). 'coreml-ane' (Apple
   // Silicon with the helper built) also carries the helper's path, which the

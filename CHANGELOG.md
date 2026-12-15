@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Cohere Transcribe 2 and Transcribe 2 Nano, on this computer** — two new local speech models in Settings › Audio. Both cover 14 languages (Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish, Vietnamese) and detect the language when it is set to Auto Detect. Nano is a 790 MB download and transcribes a 10 second clip in under a second on an Apple M4; Transcribe 2 is 2.2 GB, slower, and the more accurate of the two. Interim text in Japanese and Chinese from the local models is now shown up to the last character two passes agree on; before, one differing character held the whole line back.
+
 ## [3.3.2] - 2026-12-17
 
 Answers that wait for the question: Auto Answer that decides first, earlier answers that stay, your own AI first, WeChat Pay in China, and Hide Dock icon. Full notes: [v3.3.2](docs/releases/v3.3.2.md).

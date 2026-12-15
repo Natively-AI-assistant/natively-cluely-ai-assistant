@@ -59,14 +59,14 @@ describe('local models', () => {
     for (const [key, [label]] of Object.entries(NEW)) {
       assert.equal(M.resolveWhisperLanguage(key), label.toLowerCase(), key);
     }
-    const whisper = MODEL_CATALOG.find((m) => m.multilingual && !/parakeet|nemotron/i.test(m.id));
+    const whisper = MODEL_CATALOG.find((m) => m.multilingual && !/parakeet|nemotron|cohere/i.test(m.id));
     assert.ok(whisper, 'catalog has a multilingual Whisper model');
     const allowed = M.getLocalModelLanguageSupport(whisper.id).allowedLanguageKeys;
     for (const key of Object.keys(NEW)) assert.ok(allowed.includes(key), `${whisper.id} offers ${key}`);
   });
 
-  test('Parakeet and Nemotron, which have none of them, do not offer them', () => {
-    for (const m of MODEL_CATALOG.filter((x) => /parakeet|nemotron/i.test(x.id))) {
+  test('Parakeet, Nemotron and Cohere Transcribe, which have none of them, do not offer them', () => {
+    for (const m of MODEL_CATALOG.filter((x) => /parakeet|nemotron|cohere/i.test(x.id))) {
       const allowed = M.getLocalModelLanguageSupport(m.id).allowedLanguageKeys;
       for (const key of Object.keys(NEW)) assert.equal(allowed.includes(key), false, `${m.id} must not offer ${key}`);
     }

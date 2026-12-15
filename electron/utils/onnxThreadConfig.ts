@@ -103,8 +103,16 @@ function readBoolEnv(name: string, fallback: boolean): boolean {
  *
  *   Moonshine is NOT in this group: its encoder sizes to the clip, and more
  *   threads measured no faster (174 ms on one thread).
+ *
+ * 'cohere-transcribe' — Cohere Transcribe 2 and Nano (cohere/
+ *   cohereTranscribeEngine.ts): a FastConformer encoder pass sized to the
+ *   clip, then one decoder run per token. Measured on an Apple M4
+ *   (4 performance cores), Nano q4, 10 s clip, 2026-12-16, same transcript at
+ *   every setting:
+ *
+ *     1 thread 1425 ms    2 threads 784 ms    4 threads 494 ms
  */
-export type OnnxWorkload = 'default' | 'rnnt-decode' | 'whisper-encode';
+export type OnnxWorkload = 'default' | 'rnnt-decode' | 'whisper-encode' | 'cohere-transcribe';
 
 /**
  * Intra-op default for the transducer decode loop and the Whisper encoder.

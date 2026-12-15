@@ -34,6 +34,11 @@
 //                              conditioning distinguishes regional variants
 //                              (en-US vs en-GB, pt-BR vs pt-PT, ...). No
 //                              auto-detect mode.
+//   Cohere Transcribe 2 /    — the 14 languages in ./cohere/languages.ts
+//   Transcribe 2 Nano          (model cards, huggingface.co/CohereLabs/
+//                              cohere-transcribe-2.0 and -nano), plus 'auto':
+//                              the model detects the language itself. One
+//                              language token, no regional variant.
 //
 // Consumed by:
 //   - whisperWorker.ts       — English-only guard + language-tag resolution
@@ -49,6 +54,7 @@
 import { MODEL_CATALOG } from './modelManager';
 import { RECOGNITION_LANGUAGES, ENGLISH_VARIANTS, PARAKEET_ONLY_LANGUAGE_KEYS } from '../../config/languages';
 import { resolveNemotronLangId } from './nemotron/languageTable';
+import { COHERE_TRANSCRIBE_SUPPORTED_ISO639 } from './cohere/languages';
 
 export interface LocalModelLanguageSupport {
   /**
@@ -209,6 +215,10 @@ function isNemotronModel(modelId: string): boolean {
   return MODEL_CATALOG.find((x) => x.id === modelId)?.sessionLayout === 'nemotron-rnnt';
 }
 
+export function isCohereTranscribeModel(modelId: string): boolean {
+  return MODEL_CATALOG.find((x) => x.id === modelId)?.sessionLayout === 'cohere-transcribe';
+}
+
 /**
  * Language capability of one local model. Derivations:
  *  - Nemotron: every RECOGNITION_LANGUAGES key whose BCP-47 locale resolves
@@ -219,6 +229,9 @@ function isNemotronModel(modelId: string): boolean {
  *  - Parakeet TDT v3: the 25 European languages in its training vocabulary +
  *    auto. The only model offered PARAKEET_ONLY_LANGUAGE_KEYS. (v2 is
  *    English-only and takes the last branch.)
+ *  - Cohere Transcribe 2 and Nano: the 14 languages they were trained on +
+ *    auto. Every regional variant of a language (the five English ones) maps
+ *    to its one language token, so the accent select stays off.
  *  - Multilingual Whisper family: everything except PARAKEET_ONLY_LANGUAGE_KEYS,
  *    including 'auto'.
  *  - English-only models: the English variants only, language locked.
@@ -242,6 +255,12 @@ export function getLocalModelLanguageSupport(modelId: string): LocalModelLanguag
       accentSelectable: false,
       allowedLanguageKeys: allowed,
     };
+  }
+  if (isCohereTranscribeModel(modelId)) {
+    const allowed = Object.entries(RECOGNITION_LANGUAGES)
+      .filter(([key, lang]) => key === 'auto' || COHERE_TRANSCRIBE_SUPPORTED_ISO639.has(lang.iso639))
+      .map(([key]) => key);
+    return { languageSelectable: true, accentSelectable: false, allowedLanguageKeys: allowed };
   }
   if (!isEnglishOnlyLocalModel(modelId)) {
     return {

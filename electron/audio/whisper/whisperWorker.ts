@@ -301,6 +301,58 @@ async function initParakeetChannel(msg: any, channelId: string): Promise<void> {
   }
 }
 
+// ── Cohere Transcribe 2 and Transcribe 2 Nano (2026-12-16) ─────────────
+// One engine per worker: LocalWhisperSTT gives each channel its own worker for
+// every model but Nemotron. The engine keeps nothing between calls except the
+// language it last heard in auto mode (see CohereTranscribeEngine.transcribe).
+let cohereEngine: import('./cohere/cohereTranscribeEngine').CohereTranscribeEngine | null = null;
+let cohereInitChain: Promise<void> = Promise.resolve();
+
+async function initCohere(msg: any): Promise<void> {
+  try {
+    if (!cohereEngine) {
+      const { downloadCohereFiles } = require('./cohere/downloadFiles');
+      const { CohereTranscribeEngine } = require('./cohere/cohereTranscribeEngine');
+      // Fetches only what is missing; a complete install returns at once.
+      const modelDir: string = await downloadCohereFiles(String(msg.cacheDir), String(msg.modelId), (pct: number) => {
+        parentPort!.postMessage({ type: 'progress', modelId: msg.modelId, progress: pct, channelId: msg.channelId });
+      });
+      console.log(`[WhisperWorker] Loading ${msg.modelId} | providers=cpu | threads=${getBoundedOnnxSessionOptions('cohere-transcribe').intraOpNumThreads}`);
+      cohereEngine = await CohereTranscribeEngine.create(modelDir, String(msg.modelId));
+    }
+    loadedModelId = msg.modelId;
+    parentPort!.postMessage({ type: 'ready', channelId: msg.channelId });
+  } catch (e: any) {
+    // The same prefix as every other init failure: LocalWhisperSTT only
+    // surfaces (and classifies) errors that carry it.
+    parentPort!.postMessage({ type: 'error', channelId: msg.channelId, message: `Failed to load model: ${e?.message ?? String(e)}` });
+  }
+}
+
+async function runCohereTranscribe(msg: any): Promise<void> {
+  try {
+    const { resolveCohereLanguage } = require('./cohere/languages');
+    // A language the model was not trained on resolves to undefined. Settings
+    // does not offer one and the host has already reported it and gone to
+    // auto (LocalWhisperSTT.resolveAndApplyCohereLanguage); auto here too.
+    const language = resolveCohereLanguage(msg.language) ?? null;
+    const before = cohereEngine!.autoLanguage;
+    const res = await cohereEngine!.transcribe(msg.audio, language);
+    const after = cohereEngine!.autoLanguage;
+    if (after && after !== before) {
+      console.log(`[WhisperWorker] Auto Detect: ${after} (was ${before ?? 'none'}, ${loadedModelId})`);
+    }
+    parentPort!.postMessage({
+      type: msg.streaming ? 'partial' : 'result',
+      taskId: msg.taskId,
+      channelId: msg.channelId,
+      text: res.text,
+    });
+  } catch (e: any) {
+    parentPort!.postMessage({ type: 'error', taskId: msg.taskId, channelId: msg.channelId, message: e?.message ?? String(e) });
+  }
+}
+
 parentPort.on('message', async (msg: any) => {
   if (msg.type === 'shutdown') {
     // Cooperative stop — see electron/utils/onnxWorkerShutdown.ts. The host
@@ -355,6 +407,12 @@ parentPort.on('message', async (msg: any) => {
       const channelId: string = msg.channelId || 'default';
       parakeetInitChain = parakeetInitChain.then(() => initParakeetChannel(msg, channelId)).catch((chainErr) => {
         console.error('[WhisperWorker] parakeet init chain error (should be unreachable):', chainErr);
+      });
+      return;
+    }
+    if (msg.sessionLayout === 'cohere-transcribe') {
+      cohereInitChain = cohereInitChain.then(() => initCohere(msg)).catch((chainErr) => {
+        console.error('[WhisperWorker] cohere init chain error (should be unreachable):', chainErr);
       });
       return;
     }
@@ -683,12 +741,27 @@ parentPort.on('message', async (msg: any) => {
       }));
       return;
     }
+    if (cohereEngine) {
+      cohereQueue.push(msg);
+      return;
+    }
     if (!pipe) {
       parentPort!.postMessage({ type: 'error', message: 'Model not loaded' });
       return;
     }
     whisperQueue.push(msg);
   }
+});
+
+// Cohere Transcribe: one pass at a time, finals first, the same queue as
+// Whisper and for the same reason. Every interim pass transcribes the whole
+// open segment again, and the 2B model takes seconds a pass on a laptop CPU
+// (2.6-3.9 s for a 10 s clip on an Apple M4), so passes started as they
+// arrived would pile up behind each other.
+const cohereQueue = createWhisperTaskQueue<any>({
+  run: runCohereTranscribe,
+  skip: (msg) => parentPort!.postMessage({ type: 'partial', taskId: msg.taskId, channelId: msg.channelId, text: '', skipped: true }),
+  behind: (waitedMs) => parentPort!.postMessage({ type: 'behind', waitedMs }),
 });
 
 // Whisper / Moonshine: one pass at a time, finals first (whisperTaskQueue.ts).

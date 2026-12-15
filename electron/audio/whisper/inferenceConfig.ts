@@ -149,11 +149,11 @@ export function buildWorkerInitMessage(
     } catch {
         useExternalDataFormat = undefined;
     }
-    // Routes the worker to raw-ONNX engines (Nemotron, Parakeet TDT) instead of
+    // Routes the worker to raw-ONNX engines (Nemotron, Parakeet TDT, Cohere Transcribe) instead of
     // the transformers.js pipeline() path. Best-effort like the lookups above —
     // a failure here must never prevent the worker from starting; it just
     // means the worker falls back to the default pipeline() path.
-    let sessionLayout: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | undefined;
+    let sessionLayout: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | 'cohere-transcribe' | undefined;
     try {
         const { MODEL_CATALOG } = require('./modelManager');
         sessionLayout = MODEL_CATALOG.find((m: any) => m.id === modelId)?.sessionLayout;
@@ -194,7 +194,9 @@ export function buildWorkerInitMessage(
             ? resolveNemotronExecutionProviders(executionProviders)
             : sessionLayout === 'parakeet-tdt'
                 ? resolveParakeetExecutionProviders(executionProviders)
-                : executionProviders,
+                : sessionLayout === 'cohere-transcribe'
+                    ? resolveCohereExecutionProviders(executionProviders)
+                    : executionProviders,
         dtype,
         expectedBytes,
         useExternalDataFormat,
@@ -209,7 +211,7 @@ export function buildWorkerInitMessage(
  */
 export function isWhisperEncoderModel(
     modelId: string,
-    sessionLayout?: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt',
+    sessionLayout?: 'encoder-decoder' | 'single' | 'nemotron-rnnt' | 'parakeet-tdt' | 'cohere-transcribe',
 ): boolean {
     if (sessionLayout && sessionLayout !== 'encoder-decoder') return false;
     return /(^|\/)(distil-)?whisper[-/]/i.test(modelId);
@@ -259,6 +261,17 @@ export function resolveNemotronExecutionProviders(platformProviders: string[]): 
  * CPU path too rather than an untested accelerator.
  */
 export function resolveParakeetExecutionProviders(platformProviders: string[]): string[] {
+    return resolveNemotronExecutionProviders(platformProviders);
+}
+
+/**
+ * Cohere Transcribe 2 (sessionLayout 'cohere-transcribe') runs CPU-only on
+ * every platform. Its decoder runs once per token, the pattern that made
+ * CoreML a loss for the two transducers above, and neither CoreML nor
+ * DirectML was measured for these exports. The engine loads its
+ * sessions on the CPU itself; this keeps the init message saying the same.
+ */
+export function resolveCohereExecutionProviders(platformProviders: string[]): string[] {
     return resolveNemotronExecutionProviders(platformProviders);
 }
 

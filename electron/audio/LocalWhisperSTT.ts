@@ -19,6 +19,9 @@
  *       inferences agree (longest common prefix). Stabilizes flicker.
  *     - First interim emit ~1.5–2.5s after speech starts.
  *
+ *   Cohere Transcribe 2 path (encoder-decoder, not streaming): the Whisper
+ *     path with its own tick, 750ms for Nano and 1500ms for the 2B model.
+ *
  *   Moonshine path (streaming-native, deterministic, ~100ms inference):
  *     - Tick every 750ms after just 400ms of audio
  *     - Skip LA-2 — the model's output is already stable; emit each
@@ -44,6 +47,7 @@ import { Worker } from 'worker_threads';
 import { resampleToF32 } from './whisper/audioResampler';
 import { VadProcessor } from './whisper/vadProcessor';
 import { filterHallucination } from './whisper/hallucinationFilter';
+import { agreedPrefix } from './whisper/agreementPrefix';
 import { isGlossaryEcho } from './sttContextTerms';
 import { configureTransformersCache, getModelSizeMb, purgeCorruptModel } from './whisper/modelManager';
 import { clearLoadSentinel, modelPreloader, writeLoadSentinel } from './whisper/modelPreloader';
@@ -211,6 +215,7 @@ export class LocalWhisperSTT extends EventEmitter {
     private nemotronSentSamples = 0;
     private readonly isNemotronModel: boolean;
     private readonly isParakeetModel: boolean;
+    private readonly isCohereModel: boolean;
 
     // Dual-channel Nemotron only. The channel identity this instance
     // registered with the shared worker (see
@@ -314,6 +319,7 @@ export class LocalWhisperSTT extends EventEmitter {
         this.modelId = modelId;
         this.isNemotronModel = LocalWhisperSTT.isNemotronModelId(modelId);
         this.isParakeetModel = LocalWhisperSTT.isParakeetModelId(modelId);
+        this.isCohereModel = LocalWhisperSTT.isCohereModelId(modelId);
         configureTransformersCache();
 
         // Tune the streaming loop for this specific model's characteristics.
@@ -337,6 +343,10 @@ export class LocalWhisperSTT extends EventEmitter {
 
     private static isParakeetModelId(modelId: string): boolean {
         return modelId.toLowerCase().includes('parakeet');
+    }
+
+    private static isCohereModelId(modelId: string): boolean {
+        return modelId.toLowerCase().includes('cohere-transcribe');
     }
 
     /**
@@ -388,6 +398,25 @@ export class LocalWhisperSTT extends EventEmitter {
         if (LocalWhisperSTT.isParakeetModelId(modelId)) {
             return { intervalMs: 500, minAudioMs: 400, skipAgreement: true };
         }
+        // Cohere Transcribe 2 (cohere/cohereTranscribeEngine.ts) is not
+        // streaming: like Whisper, every interim pass transcribes the whole
+        // open segment again, so the interval is set by what a pass costs.
+        // Measured on an Apple M4, 4 threads (2026-12-16): Nano 0.2 s for 3 s
+        // of audio and 0.5-1 s for 10 s; the 2B model about five times that
+        // (1 s for 3 s, 2.6-3.9 s for 10 s). A pass still running when the next
+        // tick comes is not doubled up (streamingTaskInFlight), and the worker
+        // runs finals first.
+        //
+        // LocalAgreement-2 stays on, as for Whisper. On audio cut mid-sentence
+        // the decoder finishes the sentence itself: Nano, on the first 2 s of
+        // "Congress began funding the Obscenity Initiative in fiscal 2005",
+        // returned "Congress began funding the upstairs." Only the words two
+        // passes in a row agree on are shown.
+        if (LocalWhisperSTT.isCohereModelId(modelId)) {
+            return modelId.toLowerCase().includes('nano')
+                ? { intervalMs: 750, minAudioMs: 500, skipAgreement: false }
+                : { intervalMs: 1500, minAudioMs: 800, skipAgreement: false };
+        }
         return { intervalMs: 1500, minAudioMs: 800, skipAgreement: false };
     }
 
@@ -397,6 +426,7 @@ export class LocalWhisperSTT extends EventEmitter {
         this.language = key || 'auto';
         if (this.isNemotronModel) this.resolveAndApplyNemotronLanguage();
         if (this.isParakeetModel) this.resolveAndApplyParakeetLanguage();
+        if (this.isCohereModel) this.resolveAndApplyCohereLanguage();
     }
     setCredentials(_credPath: string): void {}
 
@@ -502,6 +532,26 @@ export class LocalWhisperSTT extends EventEmitter {
         if (this.nemotronLangId === this.nemotronLangIdSentToWorker) return;
         this.worker.postMessage({ type: 'setLanguage', langId: this.nemotronLangId, channelId: this.nemotronChannelId });
         this.nemotronLangIdSentToWorker = this.nemotronLangId;
+    }
+
+    /**
+     * Cohere Transcribe 2 only: a recognition language outside the 14 the
+     * model was trained on (cohere/languages.ts) is reported and replaced by
+     * 'auto', the model's own detection. Settings offers only the 14, so this
+     * is a setting saved for another model. The language itself travels with
+     * every transcribe message; there is nothing to push to the worker.
+     */
+    private resolveAndApplyCohereLanguage(): void {
+        const attemptedKey = this.language;
+        const { resolveCohereLanguage } = require('./whisper/cohere/languages');
+        if (resolveCohereLanguage(attemptedKey) !== undefined) return;
+        setImmediate(() => {
+            this.emit('error', new Error(
+                `Cohere Transcribe STT: recognition language "${attemptedKey}"` +
+                ' is not one of the 14 languages this model supports. Using automatic language detection instead.',
+            ));
+        });
+        this.language = 'auto';
     }
 
     private resolveAndApplyParakeetLanguage(): void {
@@ -1035,17 +1085,7 @@ export class LocalWhisperSTT extends EventEmitter {
     }
 
     private longestCommonPrefix(a: string, b: string): string {
-        if (!a || !b) return '';
-        const len = Math.min(a.length, b.length);
-        let i = 0;
-        while (i < len && a[i] === b[i]) i++;
-        // Snap back to a word boundary ONLY when we've split mid-word — i.e.
-        // both sides of position i are non-whitespace. Without this guard the
-        // snap-back walked through the entire prefix and produced ''.
-        if (i < a.length && /\S/.test(a[i]) && i > 0 && /\S/.test(a[i - 1])) {
-            while (i > 0 && /\S/.test(a[i - 1])) i--;
-        }
-        return a.slice(0, i);
+        return agreedPrefix(a, b);
     }
 
     private resetAgreementState(): void {

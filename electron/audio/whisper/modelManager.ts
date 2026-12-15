@@ -3,6 +3,7 @@ import { ONNX_MAC_UNSUPPORTED_MESSAGE, onnxRuntimeSupportedOnThisMac } from './o
 import fs from 'fs';
 import type { WhisperModelId, WhisperModelInfo } from './types';
 import { isCorruptModelFailure } from './loadFailure';
+import { COHERE_TRANSCRIBE_2_ID, COHERE_TRANSCRIBE_2_NANO_ID, isCohereModelCached } from './cohere/modelFiles';
 
 // env is configured lazily via configureTransformersCache()
 // We import the type only here; the actual require() happens at runtime.
@@ -40,6 +41,42 @@ export const MODEL_CATALOG: WhisperModelInfo[] = [
     multilingual: true,
     status: 'missing',
     sessionLayout: 'parakeet-tdt',
+  },
+
+  // ── Cohere Transcribe 2 Nano (450M) and Cohere Transcribe 2 (2B) — Conformer
+  //     encoder-decoder, 14 languages (ar de el en es fr it ja ko nl pl pt vi
+  //     zh), the model detects the language when none is set. Apache-2.0.
+  //     onnx-community's exports, run by the engine in cohere/ (their
+  //     transformers.js model type is newer than the pinned 3.8.1). Not
+  //     streaming: like Whisper and Parakeet, the open segment is transcribed
+  //     again for each interim line.
+  //
+  //     Sizes are the exact download; which files, and what the 4-bit ones
+  //     cost in accuracy, is in cohere/modelFiles.ts. Measured on an Apple M4
+  //     (4 performance cores), 4 threads, 2026-12-16, over Cohere's 28
+  //     reference clips (488 s, clips of 5-30 s): Nano transcribes at 0.07-0.10
+  //     of real time (a 10 s clip in 0.5-1 s), the 2B model at 0.36 (10 s in
+  //     2.6-3.9 s). Process memory at its peak in those runs: Nano 1.3-1.4 GB,
+  //     2B 1.9 GB.
+  {
+    id: COHERE_TRANSCRIBE_2_NANO_ID,
+    name: 'Cohere Transcribe 2 Nano',
+    sizeMb: 790,
+    speed: 'fast',
+    accuracy: 'very-high',
+    multilingual: true,
+    status: 'missing',
+    sessionLayout: 'cohere-transcribe',
+  },
+  {
+    id: COHERE_TRANSCRIBE_2_ID,
+    name: 'Cohere Transcribe 2',
+    sizeMb: 2181,
+    speed: 'slow',
+    accuracy: 'very-high',
+    multilingual: true,
+    status: 'missing',
+    sessionLayout: 'cohere-transcribe',
   },
 
   // ── Nemotron 3.5 ASR Streaming — NVIDIA cache-aware FastConformer-RNNT.
@@ -511,6 +548,7 @@ function isRepoCached(
   const sessionLayout = catalogEntry(modelId)?.sessionLayout;
   if (sessionLayout === 'nemotron-rnnt') return isNemotronModelCached(modelDir);
   if (sessionLayout === 'parakeet-tdt') return isParakeetModelCached(modelDir, modelId, repo);
+  if (sessionLayout === 'cohere-transcribe') return isCohereModelCached(modelDir, modelId);
 
   if (!dtype) {
     try { return fs.readdirSync(modelDir).length > 0; } catch { return false; }
@@ -538,12 +576,13 @@ function isRepoCached(
  * The large ONNX files a download of this model fetches, as paths inside its
  * repo, for the worker's resumable downloader: the encoder and the merged
  * decoder transformers.js loads, with their external-data companions. Empty
- * for models that download through their own engine (Nemotron, Parakeet).
+ * for models that download through their own engine (Nemotron, Parakeet,
+ * Cohere Transcribe, which resumes its own large files: cohere/downloadFiles.ts).
  */
 export function getResumableDownloadFiles(modelId: string, dtype: string | Record<string, string>): string[] {
   const m = catalogEntry(modelId);
   const layout = m?.sessionLayout;
-  if (!m || layout === 'nemotron-rnnt' || layout === 'parakeet-tdt' || layout === 'single') return [];
+  if (!m || layout === 'nemotron-rnnt' || layout === 'parakeet-tdt' || layout === 'cohere-transcribe' || layout === 'single') return [];
   return loadedOnnxFiles(dtype, m.externalDataFormat, layout).map(f => `onnx/${f}`);
 }
 

@@ -40,6 +40,8 @@ export interface ResumableProgressEvent {
 export interface ResumableDownloadOptions {
   cacheDir: string;
   repo: string;
+  /** Commit to download from, for a file set pinned to exact sizes. Unset = `main`. */
+  revision?: string;
   /** Paths inside the repo, e.g. `onnx/encoder_model.onnx`. */
   files: string[];
   onProgress?: (event: ResumableProgressEvent) => void;
@@ -53,8 +55,8 @@ export interface ResumableDownloadOptions {
 
 class PermanentDownloadError extends Error {}
 
-function fileUrl(repo: string, file: string): string {
-  return `${HF_HOST}/${repo}/resolve/main/${file.split('/').map(encodeURIComponent).join('/')}`;
+function fileUrl(repo: string, file: string, revision: string = 'main'): string {
+  return `${HF_HOST}/${repo}/resolve/${encodeURIComponent(revision)}/${file.split('/').map(encodeURIComponent).join('/')}`;
 }
 
 function sizeOf(p: string): number {
@@ -96,7 +98,7 @@ async function downloadOneFile(opts: ResumableDownloadOptions, file: string): Pr
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
   const maxStalled = opts.maxStalledAttempts ?? 6;
   const idleTimeoutMs = opts.idleTimeoutMs ?? 60_000;
-  const url = fileUrl(opts.repo, file);
+  const url = fileUrl(opts.repo, file, opts.revision);
   const dest = path.join(opts.cacheDir, ...opts.repo.split('/'), ...file.split('/'));
   const part = dest + PART_FILE_SUFFIX;
   const report = (status: 'progress' | 'done', loaded: number, total: number) => {
