@@ -6705,7 +6705,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               // ("who are you", "tell me about yourself"). Running it on a coding / system-
               // design / debugging answer trips `needsFallback` on a short, correct, NON-
               // candidate answer and ships the literal safe-string "The model produced an
-              // invalid assistant-identity answer…", which is meaningless for a content
+              // answer that was not usable…", which is meaningless for a content
               // answer. Use `isCodingChat` (set true at line 1258 and again at 1312 for
               // follow-ups promoted from follow_up_answer / unknown_answer) so covered:
               //   - all native coding planAnswer types (isCodingAnswerType)
@@ -6743,7 +6743,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                   // assistant-meta, do NOT repair with deterministic profile prose.
                   // Emit a transparent source-safe failure and keep it out of
                   // SessionTracker as authoritative conversation memory.
-                  const safe = "The model produced an invalid assistant-identity answer, so I won't guess from your profile. Please try again.";
+                  const safe = "The model produced an answer that was not usable, so I won't guess from your profile. Please try again.";
                   fullResponse = safe;
                   finalText = safe;
                   finalGenerationMode = 'provider_error_no_answer';
@@ -6802,7 +6802,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 const honest = (answerPlan.answerType === 'general_meeting_answer' || answerPlan.answerType === 'lecture_answer')
                   ? "I don't have enough context from the conversation to answer that yet."
                   : answerPlan.answerType === 'sales_answer'
-                    ? "I don't have enough context on that yet — could you share a bit more?"
+                    ? "I don't have enough context on that yet. Could you share a bit more?"
                     : "Could you give me a bit more to go on?";
                 // ALWAYS ANSWER (2026-09-07): regenerate once before the honest
                 // line — mirrors IntelligenceEngine.regenerateUsableAnswer.

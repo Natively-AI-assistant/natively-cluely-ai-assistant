@@ -7157,7 +7157,7 @@ export class IntelligenceEngine extends EventEmitter {
                             // fullAnswer as-is; the doc-grounded validators downstream
                             // own this surface, not the profile sanitizer.
                         } else {
-                            fullAnswer = "The model produced an invalid assistant-identity answer, so I won't guess from your profile. Please try again.";
+                            fullAnswer = "The model produced an answer that was not usable, so I won't guess from your profile. Please try again.";
                             streamedAnswerReplaced = true;
                         }
                     }
@@ -7206,7 +7206,7 @@ export class IntelligenceEngine extends EventEmitter {
                         fullAnswer = regenerated ?? ((answerPlan.answerType === 'general_meeting_answer' || answerPlan.answerType === 'lecture_answer')
                             ? "I don't have enough context from the conversation to answer that yet."
                             : answerPlan.answerType === 'sales_answer'
-                                ? "I don't have enough context on that yet — could you share a bit more?"
+                                ? "I don't have enough context on that yet. Could you share a bit more?"
                                 : 'Could you give me a bit more to go on?');
                         streamedAnswerReplaced = true;
                         trace.mark('repair_used', { reason: 'assistant_voice_misfire', misfireReason: mis.reason, regenerated: Boolean(regenerated) });

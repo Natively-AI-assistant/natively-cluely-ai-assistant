@@ -61,7 +61,7 @@ async function makeEngineWithAnswer(chunks, { question } = {}) {
   return { engine, session };
 }
 
-const DETERMINISTIC_FALLBACK = "The model produced an invalid assistant-identity answer, so I won't guess from your profile. Please try again.";
+const DETERMINISTIC_FALLBACK = "The model produced an answer that was not usable, so I won't guess from your profile. Please try again.";
 
 test('a bare stock refusal on a candidate-voice answer gets a deterministic fallback, not shipped raw (A9 repro)', async () => {
   const { engine, session } = await makeEngineWithAnswer(["I can't share that information."]);
