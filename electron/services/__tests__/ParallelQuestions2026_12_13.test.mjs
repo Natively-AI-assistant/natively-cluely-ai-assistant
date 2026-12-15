@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '../../..');
 const src = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
-const reg = await import(path.join(ROOT, 'dist-electron/electron/services/chatStreamRegistry.js'));
+const reg = await import(pathToFileURL(path.join(ROOT, 'dist-electron/electron/services/chatStreamRegistry.js')).href);
 const pc = await import(pathToFileURL(path.join(ROOT, 'src/lib/parallelChatAnswers.mjs')).href);
 const q = await import(pathToFileURL(path.join(ROOT, 'src/lib/streamingTokenQueue.mjs')).href);
 

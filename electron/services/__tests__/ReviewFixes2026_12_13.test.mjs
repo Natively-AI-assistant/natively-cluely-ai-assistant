@@ -114,8 +114,9 @@ describe('7. behavioural questions are not meeting searches', async () => {
 });
 
 // ── 8: diagram size on the phone mirror ─────────────────────────────────────────
-const broker = await import(dist('services/diagram/PhoneDiagramBroker.js'));
-const md = await import(dist('services/phoneMirrorMarkdown.js'));
+// import() needs a file:// URL: a bare D:\ path fails on Windows (ERR_UNSUPPORTED_ESM_URL_SCHEME).
+const broker = await import(pathToFileURL(dist('services/diagram/PhoneDiagramBroker.js')).href);
+const md = await import(pathToFileURL(dist('services/phoneMirrorMarkdown.js')).href);
 const { DIAGRAM_SVG_MAX_CHARS } = await import(pathToFileURL(path.join(ROOT, 'src/lib/diagram/diagramPolicy.mjs')).href);
 
 describe('8. large diagrams on the phone', () => {

@@ -98,7 +98,7 @@ test('pack-ended reaches the windows only with the server\'s reason', async () =
 test('a refused usage read drops the cached good answer', async () => {
   const { readFile } = await import('node:fs/promises');
   const ipc = await readFile(new URL('../../../electron/ipcHandlers.ts', import.meta.url), 'utf8');
-  assert.match(ipc, /if \(res\.status === 401 \|\| res\.status === 403\) _usageCache\.delete\(key\);/);
+  assert.match(ipc, /if \(res\.status === 401 \|\| res\.status === 403\) \{?\s*_usageCache\.delete\(key\);/);
 });
 
 // A top-up mid-meeting: the clock asks whether the key is live again, and the

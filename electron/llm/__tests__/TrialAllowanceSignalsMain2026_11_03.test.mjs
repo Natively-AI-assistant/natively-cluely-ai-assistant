@@ -74,8 +74,9 @@ test('the overlay turns the broadcast into the warning, and says why', () => {
 
 test('trial_expired says whether the clock or the allowance ended the trial', () => {
   const src = read('electron/ipcHandlers.ts');
-  assert.match(src, /const endExpiredTrialRuntime = async \(reason: string, endedBy: 'clock' \| 'allowance' = 'clock'\)/);
-  assert.match(src, /funnelTelemetry\.track\('trial_expired', \{ reason: endedBy \}\);/);
+  assert.match(src, /const endExpiredTrialRuntime = async \(reason: string, endedBy: 'clock' \| 'allowance' = 'clock'(?:, opts: \{ orphan\?: boolean \} = \{\})?\)/);
+  // An orphan stand-down (216a102bd: sentinel left with no token) is a heal, not a trial ending, so it reports nothing.
+  assert.match(src, /if \(!opts\.orphan\) funnelTelemetry\.track\('trial_expired', \{ reason: endedBy \}\);/);
   assert.match(src, /await endExpiredTrialRuntime\('Trial AI allowance used', 'allowance'\);/);
   assert.equal((src.match(/funnelTelemetry\.track\('trial_expired'/g) ?? []).length, 1, 'one place reports it');
 });
