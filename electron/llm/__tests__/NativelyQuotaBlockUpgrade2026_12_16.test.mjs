@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = (p) => path.resolve(process.cwd(), 'dist-electron/electron', p);
-const { NativelyQuotaBlock, usageShowsAiAllowance, NATIVELY_QUOTA_PROBE_EVERY_MS } = require(dist('llm/nativelyQuotaBlock.js'));
+const { NativelyQuotaBlock, usageShowsAiAllowance, NATIVELY_QUOTA_PROBE_EVERY_MS, NATIVELY_QUOTA_PROBE_LOST_MS } = require(dist('llm/nativelyQuotaBlock.js'));
 const llm = readFileSync(path.resolve(__dirname, '../../LLMHelper.ts'), 'utf8');
 const ipc = readFileSync(path.resolve(__dirname, '../../ipcHandlers.ts'), 'utf8');
 
@@ -63,6 +63,44 @@ test('really used up: at most one refused request a minute, never a burst', () =
     c.advance(6_000);
   }
   assert.ok(outgoing <= 60 && outgoing >= 55, `about one a minute, got ${outgoing}`);
+});
+
+test('a probe with no HTTP answer is handed out again (review 2026-12-16)', () => {
+  const c = clock();
+  const block = new NativelyQuotaBlock({ now: c.now });
+  block.note(PLAN, DAY_SEC);
+  c.advance(60_000);
+  assert.equal(block.admit(), 'probe');
+  // The probe was a background request, cancelled before headers.
+  block.releaseProbe();
+  assert.equal(block.admit(), 'probe', 'released: the next request asks at once');
+  // This one is never reported (a path that does not report): lost after probeLostMs.
+  c.advance(NATIVELY_QUOTA_PROBE_LOST_MS - 1);
+  assert.equal(block.admit(), 'blocked');
+  c.advance(1);
+  assert.equal(block.admit(), 'probe', 'an unanswered probe is taken as lost');
+  assert.ok(NATIVELY_QUOTA_PROBE_LOST_MS < NATIVELY_QUOTA_PROBE_EVERY_MS);
+});
+
+test('a probe the server answered with something else (500, 401) waits the normal interval', () => {
+  const c = clock();
+  const block = new NativelyQuotaBlock({ now: c.now });
+  block.note(PLAN, DAY_SEC);
+  c.advance(60_000);
+  assert.equal(block.admit(), 'probe');
+  block.settleProbe();
+  c.advance(NATIVELY_QUOTA_PROBE_LOST_MS + 1_000);
+  assert.equal(block.admit(), 'blocked', 'not lost: it reached the server');
+  c.advance(60_000);
+  assert.equal(block.admit(), 'probe');
+});
+
+test('releasing when no probe is out changes nothing', () => {
+  const c = clock();
+  const block = new NativelyQuotaBlock({ now: c.now });
+  block.note(PLAN, DAY_SEC);
+  block.releaseProbe();
+  assert.equal(block.admit(), 'blocked');
 });
 
 test('the block is bounded: min 60 s, max 6 h, and lapses on its own', () => {
@@ -130,6 +168,59 @@ test('LLMHelper: both Natively paths ask the block, and an answered request clea
   assert.ok(answered < stream.indexOf('const reader = response.body!.getReader();'));
 });
 
+test('LLMHelper: when the block clears, Natively leads the vision and text races again', () => {
+  const reset = llm.slice(llm.indexOf('private resetNativelyRouteHealth(): void {'), llm.indexOf('private resetNativelyRouteHealth(): void {') + 500);
+  for (const id of ["'natively'", "'natively#hedge'"]) assert.ok(reset.includes(id), id);
+  assert.match(reset, /this\.visionHealth\?\.delete\(id\)/);
+  assert.match(reset, /this\.textHealth\?\.delete\(id\)/);
+  assert.match(reset, /this\.providerBreakerFor\(\)\.recordSuccess\(id\)/);
+  const answered = llm.slice(llm.indexOf('private noteNativelyAnswered(): void {'), llm.indexOf('private noteNativelyAnswered(): void {') + 600);
+  assert.match(answered, /if \(cleared \|\| hadLimit\) this\.resetNativelyRouteHealth\(\);/);
+  const usage = llm.slice(llm.indexOf('public noteNativelyAllowanceAvailable('), llm.indexOf('public noteNativelyAllowanceAvailable(') + 600);
+  assert.match(usage, /if \(cleared \|\| hadLimit\) this\.resetNativelyRouteHealth\(\);/);
+  const set = llm.slice(llm.indexOf('public setNativelyKey(key: string | null): void {'), llm.indexOf('public setNativelyKey(key: string | null): void {') + 800);
+  assert.match(set, /this\.resetNativelyRouteHealth\(\);/);
+});
+
+test('LLMHelper: route health resets after an upgrade even when the block had already lapsed (review 2026-12-16)', () => {
+  const { LLMHelper } = require(dist('LLMHelper.js'));
+  let t = 1_000_000;
+  const h = Object.create(LLMHelper.prototype);
+  h.nativelyKey = 'nat_key';
+  h._nativelyQuota = new NativelyQuotaBlock({ now: () => t });
+  h.visionHealth = new Map([['natively', { failures: 3 }]]);
+  h.textHealth = new Map([['natively#hedge', { failures: 1 }]]);
+  h.providerBreakerFor = () => ({ recordSuccess() {} });
+  h._nativelyQuota.note({ code: 'ai_quota_exceeded' }, null);   // 60 s block
+  t += 10 * 60_000;                                              // lapsed: nothing re-armed it
+  assert.equal(h._nativelyQuota.isBlocked(), false);
+  assert.equal(h.noteNativelyAllowanceAvailable('nat_key'), false, 'no block was holding');
+  assert.equal(h.visionHealth.has('natively'), false, 'Natively no longer parked in the vision race');
+  assert.equal(h.textHealth.has('natively#hedge'), false);
+  // Once reset, an ordinary answer does not reset again.
+  h.visionHealth.set('natively', { failures: 1 });
+  h.noteNativelyAnswered();
+  assert.equal(h.visionHealth.has('natively'), true, 'no limit recorded since: health left as it is');
+});
+
+test('LLMHelper: the probe is settled by any HTTP answer and released by none', () => {
+  const note = llm.slice(llm.indexOf('private noteNativelyPlanLimit('), llm.indexOf('private noteNativelyPlanLimit(') + 1500);
+  assert.ok(note.indexOf('this.nativelyQuota.settleProbe();') < note.indexOf('if (status !== 429) return false;'), 'settled before the status filter');
+  assert.equal((llm.match(/const nativelyProbe = this\.assertNativelyNotBlocked\(requestId\);/g) || []).length, 2);
+  // JSON path: the trial-token throw and the pre-response failure.
+  const jsonAt = llm.indexOf("makeRequestId('nat_json')");
+  const json = llm.slice(jsonAt, llm.indexOf('\n  private ', jsonAt));
+  assert.match(json, /if \(!trialToken\) \{ this\.noteNativelyNoAnswer\(nativelyProbe, false\);/, 'never left: released');
+  assert.match(json, /this\.noteNativelyNoAnswer\(nativelyProbe, true\);\s*throw new Error\(`Natively API request failed before response/, 'may have reached the server: settled');
+  // Stream path: trial-token throw, early abort, and no response after the connect loop.
+  const streamAt = llm.indexOf("makeRequestId('nat_stream')");
+  const stream = llm.slice(streamAt, llm.indexOf('const planLimit = this.noteNativelyPlanLimit(', streamAt));
+  assert.match(stream, /if \(abortSignal\?\.aborted\) \{ this\.noteNativelyNoAnswer\(nativelyProbe, false\); return; \}/);
+  assert.match(stream, /if \(!response\) this\.noteNativelyNoAnswer\(nativelyProbe, true\);/, 'a cancelled or superseded stream keeps the interval');
+  const no = llm.slice(llm.indexOf('private noteNativelyNoAnswer('), llm.indexOf('private noteNativelyNoAnswer(') + 300);
+  assert.match(no, /if \(sent\) this\.nativelyQuota\.settleProbe\(\);\s*else this\.nativelyQuota\.releaseProbe\(\);/);
+});
+
 test('LLMHelper: a usage read clears the block only for the key it sends', () => {
   const fn = llm.slice(llm.indexOf('public noteNativelyAllowanceAvailable('), llm.indexOf('public noteNativelyAllowanceAvailable(') + 500);
   assert.match(fn, /if \(!key \|\| key !== this\.nativelyKey\) return false;/);
@@ -144,4 +235,36 @@ test('ipcHandlers: get-natively-usage tells LLMHelper when the key has AI allowa
   assert.ok(read > 0 && call > read, 'after a successful usage read');
   assert.match(h, /if \(usageShowsAiAllowance\(data\)\)/);
   assert.ok(call < h.indexOf('_usageCache.set(key'), 'on the fresh answer, not a cached one');
+});
+
+// ── The same "used up survives an upgrade" class, elsewhere (review sweep 2026-12-16) ──
+
+test('Fast Response ranking: a Natively plan limit is the account, not a provider failure', () => {
+  const fn = llm.slice(llm.indexOf('private noteFastPickFailure('), llm.indexOf('private fastPickProviderId('));
+  const skip = fn.indexOf('if (this.isNativelyPlanLimitFailure(error)) return;');
+  assert.ok(skip > 0 && skip < fn.indexOf('recordStreamObservation('), 'skipped before it is recorded');
+  const is = llm.slice(llm.indexOf('private isNativelyPlanLimitFailure('), llm.indexOf('private isNativelyPlanLimitFailure(') + 500);
+  assert.match(is, /e\.nativelyLimit/);
+  assert.match(is, /LLMHelper\.PLAN_LIMIT_RE\.test\(msg\)/);
+});
+
+test('pack fallback: a plan read with allowance while the pack stands in looks again now', () => {
+  const h = ipc.slice(ipc.indexOf("safeHandle('get-natively-usage'"), ipc.indexOf("safeHandle('get-natively-upgrade-link'"));
+  assert.match(h, /const cameBack = !!prev && \[\.\.\.prev\]\.some\(\(r\) => !out\.has\(r\)\);/);
+  assert.match(h, /void fb\.check\('plan allowance back'\);/);
+  assert.match(h, /if \(cameBack\) \{ leftRecheckAt\.clear\(\); reconcilePackSwitchNow\(\); \}/);
+});
+
+test('pack switch host: an entered key skips the quiet period; finishing asks at most every 15 minutes', () => {
+  const ks = ipc.slice(ipc.indexOf('keyState: async (keyId, ask) => {'), ipc.indexOf('keyState: async (keyId, ask) => {') + 1800);
+  assert.match(ks, /const quiet = ask\?\.entered \? undefined : keyStateQuietUntil\.get\(keyId\);/);
+  assert.match(ks, /leftRecheckAt\.set\(keyId, Date\.now\(\) \+ 15 \* 60_000\)/);
+  assert.match(ks, /keyStateQuietUntil\.delete\(keyId\)/);
+});
+
+test('quota banner: while up, a return to the window can close it after an upgrade', () => {
+  const banner = readFileSync(path.resolve(__dirname, '../../../src/components/NativelyQuotaBanner.tsx'), 'utf8');
+  assert.match(banner, /export function nearLimitFromUsage\(/);
+  assert.match(banner, /window\.addEventListener\('focus', recheck\)/);
+  assert.match(banner, /if \(near && near\.length === 0\) setVisible\(false\);/);
 });

@@ -165,7 +165,7 @@ function fakeDeps(state, over = {}) {
     applyModel: () => calls.push(['applyModel']),
     fastFamilyNow: () => (state.defaultModel === 'natively' && state.fastMode ? state.fastOn : null),
     applyStt: async () => { calls.push(['applyStt']); },
-    keyState: async () => { calls.push(['keyState']); return state.keyState === undefined ? { live: true, usedUp: new Set() } : state.keyState; },
+    keyState: async (_keyId, ask) => { calls.push(['keyState', ask]); return state.keyState === undefined ? { live: true, usedUp: new Set() } : state.keyState; },
     meetingActive: () => !!state.meeting,
     // Tests confirm a gone pack at once unless they say otherwise.
     goneConfirmed: (gone) => gone && state.goneConfirmed !== false,
@@ -278,6 +278,97 @@ test('an allowance already run out stays where it is, and is not remembered', as
   assert.equal(state.reranker, 'jina');
   assert.deepEqual(state.embedding, EMB);
   assert.deepEqual(state.memory.prev, { defaultModel: 'gpt-5' });
+});
+
+test('a part left for a used-up allowance moves once the allowance is back (same-key upgrade, 2026-12-16)', async () => {
+  const state = { plan: true, defaultModel: 'gpt-5', sttProvider: 'deepgram', fastMode: false, reranker: 'jina', embedding: EMB, memory: null,
+    keyState: { live: true, usedUp: new Set(['voice', 'knowledge']) } };
+  const { deps, calls } = fakeDeps(state);
+  assert.equal(await reconcilePackSwitch(deps), 'switched');
+  assert.equal(state.sttProvider, 'deepgram');
+  assert.deepEqual(state.memory.left, { stt: 'deepgram', reranker: 'jina', embedding: EMB }, 'remembered with the setting each had');
+
+  assert.deepEqual(calls.filter((c) => c[0] === 'keyState').at(-1)[1], { entered: false, finishing: false });
+  // Still used up: asked again, nothing moves and nothing is saved.
+  const writes = () => calls.filter((c) => c[0] === 'write').length;
+  const before = writes();
+  assert.equal(await reconcilePackSwitch(deps), null);
+  assert.deepEqual(calls.filter((c) => c[0] === 'keyState').at(-1)[1], { entered: false, finishing: true }, 'the host throttles finishing asks');
+  assert.equal(writes(), before, 'no save while still used up');
+  assert.equal(state.sttProvider, 'deepgram');
+
+  // Upgraded: voice back, knowledge still out.
+  state.keyState = { live: true, usedUp: new Set(['knowledge']) };
+  assert.equal(await reconcilePackSwitch(deps), 'switched');
+  assert.equal(state.sttProvider, 'natively');
+  assert.equal(state.reranker, 'jina');
+  assert.deepEqual(state.memory.left, { reranker: 'jina', embedding: EMB });
+  assert.equal(state.memory.prev.sttProvider, 'deepgram', 'what speech-to-text was before is remembered for a put-back');
+  assert.equal(state.memory.prev.defaultModel, 'gpt-5', 'the earlier AI move is still remembered');
+
+  // Knowledge back too: all done, nothing left.
+  state.keyState = { live: true, usedUp: new Set() };
+  assert.equal(await reconcilePackSwitch(deps), 'switched');
+  assert.equal(state.reranker, 'natively');
+  assert.deepEqual(state.embedding, { mode: 'auto' });
+  assert.equal(state.memory.left, undefined);
+  assert.equal(await reconcilePackSwitch(deps), null, 'nothing more to do');
+});
+
+test('a left part the user changed since is not moved, and is forgotten', async () => {
+  const state = { plan: true, defaultModel: 'gpt-5', sttProvider: 'deepgram', fastMode: false, reranker: 'natively', embedding: { mode: 'auto' }, memory: null,
+    keyState: { live: true, usedUp: new Set(['ai', 'voice']) } };
+  const { deps } = fakeDeps(state);
+  assert.equal(await reconcilePackSwitch(deps), 'switched');
+  assert.deepEqual(state.memory.left, { ai: 'gpt-5', stt: 'deepgram' });
+  state.sttProvider = 'soniox';                     // the user's own choice since
+  state.keyState = { live: true, usedUp: new Set() };
+  assert.equal(await reconcilePackSwitch(deps), 'switched');
+  assert.equal(state.defaultModel, 'natively', 'the AI, untouched since, moves');
+  assert.equal(state.sttProvider, 'soniox', 'speech-to-text the user changed stays');
+  assert.equal(state.memory.left, undefined);
+});
+
+test('a changed left part is forgotten even while nothing can move; picking it again later stays the user\'s choice (review 2026-12-16)', async () => {
+  const state = { plan: true, defaultModel: 'gpt-5', sttProvider: 'deepgram', fastMode: false, memory: null,
+    keyState: { live: true, usedUp: new Set(['voice']) } };
+  const { deps } = fakeDeps(state);
+  assert.equal(await reconcilePackSwitch(deps), 'switched');
+  assert.deepEqual(state.memory.left, { stt: 'deepgram' });
+  state.sttProvider = 'soniox';
+  assert.equal(await reconcilePackSwitch(deps), null);
+  assert.equal(state.memory.left, undefined, 'forgotten at once');
+  assert.equal(state.memory.prev.defaultModel, 'gpt-5', 'the rest of the memory is kept');
+  state.sttProvider = 'deepgram';                   // their own pick now
+  state.keyState = { live: true, usedUp: new Set() };
+  assert.equal(await reconcilePackSwitch(deps), null);
+  assert.equal(state.sttProvider, 'deepgram');
+});
+
+test('one left part changed, another still used up: the changed one is forgotten, the other kept', async () => {
+  const state = { plan: true, defaultModel: 'gpt-5', sttProvider: 'deepgram', fastMode: false, reranker: 'jina', memory: null,
+    keyState: { live: true, usedUp: new Set(['voice', 'knowledge']) } };
+  const { deps } = fakeDeps(state);
+  assert.equal(await reconcilePackSwitch(deps), 'switched');
+  assert.deepEqual(state.memory.left, { stt: 'deepgram', reranker: 'jina' });
+  state.reranker = 'voyage';
+  assert.equal(await reconcilePackSwitch(deps), null, 'speech-to-text still used up');
+  assert.deepEqual(state.memory.left, { stt: 'deepgram' });
+});
+
+test('finishing a left part waits for a running meeting to end', async () => {
+  const state = { plan: true, defaultModel: 'gpt-5', sttProvider: 'natively', fastMode: false, memory: null,
+    keyState: { live: true, usedUp: new Set(['ai']) } };
+  const { deps } = fakeDeps(state);
+  assert.equal(await reconcilePackSwitch(deps), 'switched');
+  assert.deepEqual(state.memory.left, { ai: 'gpt-5' });
+  state.keyState = { live: true, usedUp: new Set() };
+  state.meeting = true;
+  assert.equal(await reconcilePackSwitch(deps), null);
+  assert.equal(state.defaultModel, 'gpt-5');
+  state.meeting = false;
+  assert.equal(await reconcilePackSwitch(deps), 'switched');
+  assert.equal(state.defaultModel, 'natively');
 });
 
 test('Fast Response off, or answering on Natively API: left as it is', async () => {

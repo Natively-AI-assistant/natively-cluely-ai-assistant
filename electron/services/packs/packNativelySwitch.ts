@@ -63,6 +63,23 @@ export interface PackSwitchMemory {
   pack?: boolean;
   /** A pack that ran out and was put back: not switched again until a new pack lands on the key. */
   ended?: boolean;
+  /**
+   * Parts left where they were because their allowance was used up when the
+   * switch ran, each with the setting it had then (2026-12-16). They move
+   * later, once the server says the allowance is back (an upgrade on the same
+   * key, a monthly reset), unless the user has changed that setting since.
+   * Before this they stayed on the user's own provider until the key was
+   * entered again.
+   */
+  left?: PackSwitchLeft;
+}
+
+/** What a switch left behind for a used-up allowance: the setting each part had then. */
+export interface PackSwitchLeft {
+  ai?: string;
+  stt?: string;
+  reranker?: string;
+  embedding?: EmbeddingChoice | null;
 }
 
 /** Allowances a key has used up (nativelyPackFallback.ts usedUp). */
@@ -111,11 +128,30 @@ export type PackSwitchPlan =
    * `liveCheck`: ask the server about the key first (every key but a pack
    * licence's, which the server already vouched for).
    */
-  | { kind: 'switch'; keyId: string; pack: boolean; liveCheck: boolean; ai: boolean; stt: boolean; reranker: boolean; embedding: boolean; prev: PackSwitchPrev }
+  | { kind: 'switch'; keyId: string; pack: boolean; liveCheck: boolean; ai: boolean; stt: boolean; reranker: boolean; embedding: boolean; prev: PackSwitchPrev;
+      /** Only parts an earlier switch left for a used-up allowance (PackSwitchMemory.left). */
+      finishing?: boolean;
+      /** The memory without the left parts the user changed since, saved even when nothing moves. */
+      pruned?: PackSwitchMemory }
+  /** Only forget left parts the user changed since; nothing moves. */
+  | { kind: 'prune'; memory: PackSwitchMemory }
   /** The pack is over: put back what is still on Natively API. */
   | { kind: 'restore'; keyId: string; prev: PackSwitchPrev }
   /** The pack is over but a plan carries on: keep Natively API, drop the pack's memory. */
   | { kind: 'forget' };
+
+/** The same setting, compared by value (an embedding choice is an object). */
+function sameSetting(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+/** What a left part's setting is compared with: the value now, never undefined. */
+export function leftSnapshot(f: Pick<PackSwitchFacts, 'savedModel' | 'sttProvider' | 'rerankerProvider' | 'embedding'>, part: keyof PackSwitchLeft): string | EmbeddingChoice | null {
+  if (part === 'ai') return f.savedModel ?? '';
+  if (part === 'stt') return f.sttProvider ?? '';
+  if (part === 'reranker') return f.rerankerProvider ?? '';
+  return f.embedding ? { ...f.embedding } : null;
+}
 
 const NATIVELY = 'natively';
 
@@ -137,14 +173,37 @@ export function planPackSwitch(f: PackSwitchFacts): PackSwitchPlan {
   }
 
   if (!f.keyId || !f.aiReady) return { kind: 'none' };
+  let ai = f.savedModel !== NATIVELY || f.liveModel !== NATIVELY;
+  let stt = f.sttProvider !== NATIVELY;
+  let reranker = !f.proOnly && !f.documentsStayLocal && f.rerankerProvider !== NATIVELY;
+  let embedding = !f.proOnly && !f.documentsStayLocal && embeddingPinnedElsewhere(f.embedding);
+  let finishing = false;
+  let finishPruned: PackSwitchMemory | undefined;
   // Done for this key already: whatever the user chose since stands. A new
   // pack on a key whose pack ran out, or the key entered again, switches again.
-  if (m?.keyId === f.keyId && !f.entered && !(m.ended && pack)) return { kind: 'none' };
-
-  const ai = f.savedModel !== NATIVELY || f.liveModel !== NATIVELY;
-  const stt = f.sttProvider !== NATIVELY;
-  const reranker = !f.proOnly && !f.documentsStayLocal && f.rerankerProvider !== NATIVELY;
-  const embedding = !f.proOnly && !f.documentsStayLocal && embeddingPinnedElsewhere(f.embedding);
+  if (m?.keyId === f.keyId && !f.entered && !(m.ended && pack)) {
+    // Except the parts left for a used-up allowance, still as they were then:
+    // they move once the allowance is back (the run asks the server first).
+    const l = m.left;
+    if (!l) return { kind: 'none' };
+    ai = ai && l.ai !== undefined && sameSetting(l.ai, leftSnapshot(f, 'ai'));
+    stt = stt && l.stt !== undefined && sameSetting(l.stt, leftSnapshot(f, 'stt'));
+    reranker = reranker && l.reranker !== undefined && sameSetting(l.reranker, leftSnapshot(f, 'reranker'));
+    embedding = embedding && l.embedding !== undefined && sameSetting(l.embedding, leftSnapshot(f, 'embedding'));
+    // A left part the user changed since is forgotten for good, so picking the
+    // old value again later is their own choice and is never moved (review 2026-12-16).
+    const kept: PackSwitchLeft = {};
+    if (ai) kept.ai = l.ai;
+    if (stt) kept.stt = l.stt;
+    if (reranker) kept.reranker = l.reranker;
+    if (embedding) kept.embedding = l.embedding;
+    const stale = Object.keys(l).filter((k) => (l as Record<string, unknown>)[k] !== undefined).length > Object.keys(kept).length;
+    const { left: _drop, ...rest } = m;
+    const pruned: PackSwitchMemory | undefined = stale ? { ...rest, ...(Object.keys(kept).length ? { left: kept } : {}) } : undefined;
+    if (!ai && !stt && !reranker && !embedding) return pruned ? { kind: 'prune', memory: pruned } : { kind: 'none' };
+    finishing = true;
+    finishPruned = pruned;
+  }
 
   // Settings still on Natively API from an earlier switch keep the values from
   // before it.
@@ -160,7 +219,12 @@ export function planPackSwitch(f: PackSwitchFacts): PackSwitchPlan {
   if (embedding && f.embedding) prev.embedding = { ...f.embedding };
   else if (carry.embedding !== undefined) prev.embedding = carry.embedding;
 
-  return { kind: 'switch', keyId: f.keyId, pack, liveCheck: !pack, ai, stt, reranker, embedding, prev };
+  // Finishing a switch always asks the server: that is how it knows the allowance is back.
+  return {
+    kind: 'switch', keyId: f.keyId, pack: finishing ? !!m?.pack : pack, liveCheck: finishing || !pack, ai, stt, reranker, embedding, prev,
+    ...(finishing ? { finishing: true } : {}),
+    ...(finishPruned ? { pruned: finishPruned } : {}),
+  };
 }
 
 /** The values to put back: only settings still on Natively API, so a choice made since stands. */
@@ -207,7 +271,7 @@ export interface PackSwitchDeps {
    * live (refused, or a pack that is over), or null (no answer now; asked
    * again later).
    */
-  keyState(keyId: string): Promise<{ live: true; usedUp: UsedUp } | { live: false } | null>;
+  keyState(keyId: string, ask?: { entered: boolean; finishing: boolean }): Promise<{ live: true; usedUp: UsedUp } | { live: false } | null>;
   /** A meeting is running: a background switch of a plan key waits for it to end. */
   meetingActive(): boolean;
   /**
@@ -300,6 +364,7 @@ export async function reconcilePackSwitch(d: PackSwitchDeps): Promise<PackSwitch
     let plan = planPackSwitch(first);
     const confirmed = d.goneConfirmed(plan.kind === 'restore');
     if (plan.kind === 'none') return null;
+    if (plan.kind === 'prune') { d.write({}, plan.memory); return null; }
 
     if (plan.kind === 'forget') {
       if (!d.write({}, null)) return null;
@@ -351,7 +416,7 @@ export async function reconcilePackSwitch(d: PackSwitchDeps): Promise<PackSwitch
         return null;
       }
       const keyId = plan.keyId;
-      const state = await d.keyState(keyId);
+      const state = await d.keyState(keyId, { entered: !!first.entered, finishing: !!plan.finishing });
       if (!state || !state.live) {
         say(d, { keyId, outcome: 'held', key: 'plan', trigger, heldWhy: state ? 'refused' : 'no_answer' });
         return null;
@@ -376,11 +441,34 @@ export async function reconcilePackSwitch(d: PackSwitchDeps): Promise<PackSwitch
     if (!reranker && d.rerankerProvider() !== NATIVELY) delete prev.rerankerProvider;
     if (!embedding && embeddingPinnedElsewhere(d.embedding())) delete prev.embedding;
 
+    // Still used up, and only left parts were asked about: nothing to do, and
+    // nothing to save (the memory already says what is left).
+    if (plan.finishing && !ai && !stt && !reranker && !embedding) {
+      if (plan.pruned) d.write({}, plan.pruned);
+      return null;
+    }
+
+    // Parts left for a used-up allowance, with their setting now, so a later
+    // run can finish them once the allowance is back (planPackSwitch). A left
+    // part this run did not ask about was changed by the user since: dropped.
+    const snap = d.facts();
+    const left: PackSwitchLeft = {};
+    const settle = (part: keyof PackSwitchLeft, asked: boolean, moving: boolean) => {
+      if (asked && !moving) (left as Record<string, unknown>)[part] = leftSnapshot(snap, part);
+    };
+    settle('ai', plan.ai, ai);
+    settle('stt', plan.stt, stt);
+    settle('reranker', plan.reranker, reranker);
+    settle('embedding', plan.embedding, embedding);
+
     const change: PackSwitchPrev = {};
     if (ai) change.defaultModel = NATIVELY;
     if (stt) change.sttProvider = NATIVELY;
     d.beforeChange();
-    const memory: PackSwitchMemory = { keyId: plan.keyId, prev, ...(plan.pack ? { pack: true } : {}) };
+    const memory: PackSwitchMemory = {
+      keyId: plan.keyId, prev, ...(plan.pack ? { pack: true } : {}),
+      ...(Object.keys(left).length ? { left } : {}),
+    };
     if (!d.write({ defaultModel: change.defaultModel, sttProvider: change.sttProvider }, memory)) return null;
     if (ai) d.applyModel();
     // Fast Response is read from the running AI, so only after it moved: on

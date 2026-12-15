@@ -446,6 +446,13 @@ type NativelySwitchMemory = {
     };
     pack?: boolean;
     ended?: boolean;
+    /** Parts left for a used-up allowance, with the setting each had (packNativelySwitch.ts PackSwitchLeft). */
+    left?: {
+        ai?: string;
+        stt?: string;
+        reranker?: string;
+        embedding?: { mode?: string; provider?: string; model?: string; dimensions?: number } | null;
+    };
 };
 
 export class CredentialsManager {

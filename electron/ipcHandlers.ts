@@ -1807,6 +1807,12 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Keys the server said are not live (refused, a pack that is over), and keys
   // it did not answer for: asked again only after a while, not every 30 s.
   const keyStateQuietUntil = new Map<string, number>();
+  // When a run finishing parts left for a used-up allowance may ask again.
+  // Rare on its own (15 min): a usage read that shows the allowance back
+  // clears it and runs the switch at once (get-natively-usage).
+  const leftRecheckAt = new Map<string, number>();
+  // What each key had used up at its last usage read, to see an allowance come back.
+  const lastUsedUpByKey = new Map<string, Set<string>>();
   // natively_switch reports, de-duplicated per key for the whole run.
   let switchReporter: ((r: import('./services/packs/packNativelySwitch').PackSwitchReport) => void) | null = null;
   // An entered key (or the paywalls' "Use Natively API") waiting behind a run
@@ -1890,16 +1896,26 @@ export function initializeIpcHandlers(appState: AppState): void {
           const res = await Promise.resolve(handler({}, choice)).catch(() => null);
           return !!res?.success;
         },
-        keyState: async (keyId) => {
+        keyState: async (keyId, ask) => {
           // fetchKeyUsage is declared further down this function: wait for it.
           await null;
-          const quiet = keyStateQuietUntil.get(keyId);
+          // A key the user has just entered is asked about now: it may be the
+          // renewal of one refused an hour ago (2026-12-16).
+          const quiet = ask?.entered ? undefined : keyStateQuietUntil.get(keyId);
           if (quiet && Date.now() < quiet) return null;
+          // Finishing parts left for a used-up allowance asks at most every
+          // 15 minutes, not on every 30 s watch; a usage read showing the
+          // allowance back clears this and asks at once.
+          if (ask?.finishing && !ask.entered) {
+            const due = leftRecheckAt.get(keyId) ?? 0;
+            if (Date.now() < due) return null;
+            leftRecheckAt.set(keyId, Date.now() + 15 * 60_000);
+          }
           const key = keyById.get(keyId);
           if (!key) return null;
           const { usedUp, packIsOver } = require('./services/packs/nativelyPackFallback') as typeof import('./services/packs/nativelyPackFallback');
           const usage = await fetchKeyUsage(key);
-          if (usage.ok && !usage.pack?.ended) return { live: true, usedUp: usedUp(usage) ?? new Set() };
+          if (usage.ok && !usage.pack?.ended) { keyStateQuietUntil.delete(keyId); return { live: true, usedUp: usedUp(usage) ?? new Set() }; }
           // Refused or over: asked again in 6 h (a renewal, a new pack). No
           // answer at all (offline, a 5xx): in 10 minutes.
           keyStateQuietUntil.set(keyId, Date.now() + (packIsOver(usage) ? 6 * 3_600_000 : 10 * 60_000));
@@ -14015,6 +14031,29 @@ export function initializeIpcHandlers(appState: AppState): void {
           const fb = currentNativelyPackFallback();
           const st = fb?.state();
           if (fb && st?.held && !st.inUse && !st.stoppedEarly) void fb.check('held pack live again');
+        } catch { /* not wired */ }
+      }
+      // An allowance came back on this key (an upgrade on the same key, a
+      // monthly reset): something the last read of it counted as used up is
+      // available now (2026-12-16). Only then, so an ordinary read costs nothing.
+      if (opts?.which !== 'pack') {
+        try {
+          const { currentNativelyPackFallback, usedUp } = require('./services/packs/nativelyPackFallback') as typeof import('./services/packs/nativelyPackFallback');
+          const out: Set<string> = usedUp(result) ?? new Set();
+          const prev = lastUsedUpByKey.get(key);
+          lastUsedUpByKey.set(key, new Set(out));
+          const cameBack = !!prev && [...prev].some((r) => !out.has(r));
+          // A pack standing in for the plan: look now, so the plan takes back
+          // what the pack has used up, instead of at the next refusal or the
+          // 30-minute watch. First read of the plan this run counts too (the
+          // app may have started with the pack already in use).
+          const fb = currentNativelyPackFallback();
+          if (opts?.which === 'main' && fb?.state()?.inUse && (cameBack || (!prev && !(out.has('ai') && out.has('voice'))))) {
+            void fb.check('plan allowance back');
+          }
+          // Settings an earlier switch left on the user's own provider for a
+          // used-up allowance move now (packNativelySwitch.ts PackSwitchLeft).
+          if (cameBack) { leftRecheckAt.clear(); reconcilePackSwitchNow(); }
         } catch { /* not wired */ }
       }
 

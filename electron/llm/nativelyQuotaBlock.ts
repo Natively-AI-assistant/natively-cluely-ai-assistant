@@ -18,6 +18,11 @@
 //   1. probe: while blocked, one request is let through every probeEveryMs.
 //      Refused again, the block is re-armed; answered, the block is cleared.
 //   2. success: any answered Natively request clears the block.
+//      A probe that never left (no trial token, cancelled before fetch) hands
+//      its slot out again at once (releaseProbe). One that may have reached
+//      the server but got no HTTP answer (cancelled, a timeout, a lost hedge
+//      race) keeps the normal interval (settleProbe): the server counted it.
+//      One still out after probeLostMs is taken as hung, and another goes.
 //   3. usage: a usage read for the key in use that shows AI allowance left
 //      clears the block (ipcHandlers get-natively-usage; the Plans tab re-reads
 //      usage when the app gets focus back after a checkout).
@@ -36,6 +41,7 @@ export interface NativelyQuotaBlockOptions {
   minMs?: number;
   maxMs?: number;
   probeEveryMs?: number;
+  probeLostMs?: number;
   now?: () => number;
 }
 
@@ -47,20 +53,27 @@ export const NATIVELY_QUOTA_BLOCK_MAX_MS = 6 * 60 * 60_000;
 // One refused request a minute at most while the allowance is really used up,
 // and an upgrade made anywhere is picked up within a minute.
 export const NATIVELY_QUOTA_PROBE_EVERY_MS = 60_000;
+// A probe with no HTTP answer by then is taken as lost and handed out again.
+// Headers arrive in well under this on a live request (they are what settles it).
+export const NATIVELY_QUOTA_PROBE_LOST_MS = 15_000;
 
 export class NativelyQuotaBlock {
   private until = 0;
   private nextProbeAt = 0;
   private info: NativelyLimitInfo | null = null;
+  // When the probe now out was handed out; 0 when none is out.
+  private probeOutAt = 0;
   private readonly minMs: number;
   private readonly maxMs: number;
   private readonly probeEveryMs: number;
+  private readonly probeLostMs: number;
   private readonly now: () => number;
 
   constructor(opts: NativelyQuotaBlockOptions = {}) {
     this.minMs = opts.minMs ?? NATIVELY_QUOTA_BLOCK_MIN_MS;
     this.maxMs = opts.maxMs ?? NATIVELY_QUOTA_BLOCK_MAX_MS;
     this.probeEveryMs = opts.probeEveryMs ?? NATIVELY_QUOTA_PROBE_EVERY_MS;
+    this.probeLostMs = opts.probeLostMs ?? NATIVELY_QUOTA_PROBE_LOST_MS;
     this.now = opts.now ?? Date.now;
   }
 
@@ -71,6 +84,7 @@ export class NativelyQuotaBlock {
     const t = this.now();
     this.until = t + ms;
     this.nextProbeAt = t + Math.min(ms, this.probeEveryMs);
+    this.probeOutAt = 0;
     this.info = { code: limit.code, onTrial: limit.onTrial === true };
     return ms;
   }
@@ -103,11 +117,30 @@ export class NativelyQuotaBlock {
   admit(): NativelyQuotaAdmission {
     const t = this.now();
     if (this.until <= t) return 'open';
-    if (t >= this.nextProbeAt) {
+    const probeLost = this.probeOutAt > 0 && t - this.probeOutAt >= this.probeLostMs;
+    if (t >= this.nextProbeAt || probeLost) {
       this.nextProbeAt = t + this.probeEveryMs;
+      this.probeOutAt = t;
       return 'probe';
     }
     return 'blocked';
+  }
+
+  /**
+   * The server answered a request with something other than a plan-limit
+   * refusal or success (a 500, a 401): the probe out reached it, so it is not
+   * lost, and the next one waits the normal interval.
+   */
+  settleProbe(): void {
+    this.probeOutAt = 0;
+  }
+
+  /** A probe ended with no HTTP answer: hand its slot out again at once. */
+  releaseProbe(): void {
+    if (this.probeOutAt > 0) {
+      this.probeOutAt = 0;
+      this.nextProbeAt = 0;
+    }
   }
 
   /** The allowance is back. Returns true when a block was holding. */
@@ -115,6 +148,7 @@ export class NativelyQuotaBlock {
     const was = this.isBlocked();
     this.until = 0;
     this.nextProbeAt = 0;
+    this.probeOutAt = 0;
     this.info = null;
     return was;
   }

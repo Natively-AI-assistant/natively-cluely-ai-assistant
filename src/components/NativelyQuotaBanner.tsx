@@ -47,6 +47,48 @@ export function quotaBannerOffer(plan: string | undefined, billingPeriod: string
     return { kind: 'plans' };
 }
 
+/**
+ * The near-limit lines for a usage answer that has a quota; null when it has
+ * none this card can read (refused, a trial, an unknown shape).
+ */
+export function nearLimitFromUsage(result: any): NearLimitBucket[] | null {
+    if (!result?.ok || !result.quota || result.plan === 'trial') return null;
+    const quota = normalizeQuota(result.quota);
+    if (!quota) return null;
+    // The FIVE metered resources, named the way the product names them.
+    // Knowledge is split here rather than shown as one line: a warning exists
+    // to tell someone what to do next, and "Knowledge Usage 94%" does not
+    // distinguish "stop indexing" from "stop retrieving".
+    //
+    // The server already computed each percentage — including ones above 100 —
+    // so this does not recompute them. Recomputing is how the banner and the
+    // settings panel end up disagreeing by a rounding step about whether
+    // someone is at their limit.
+    const candidates: Array<{ label: string; meter: UsageMeter | undefined }> = [
+        { label: 'AI Usage',   meter: quota.ai },
+        { label: 'Embeddings', meter: quota.knowledge?.embedding },
+        { label: 'Reranking',  meter: quota.knowledge?.reranker },
+        { label: 'Voice Usage', meter: quota.voice },
+        { label: 'Research',   meter: quota.research },
+    ];
+    // A pack is sold in meeting hours, so those usually run out first.
+    const meeting = result.billing_period === 'pack' || isPackPlan(result.plan)
+        ? packMeetingBucket(result.pack, THRESHOLD_PCT)
+        : null;
+    const near: NearLimitBucket[] = candidates
+        // `limit == null` is UNMETERED, not exhausted — warning on it would nag
+        // every customer whose plan does not yet meter a resource.
+        .filter((c): c is { label: string; meter: UsageMeter } =>
+            !!c.meter && c.meter.limit != null && c.meter.percent >= THRESHOLD_PCT)
+        .map(({ label, meter }) => ({
+            label,
+            detail: formatMeter(meter),
+            pct: Math.round(meter.percent),
+        }));
+    if (meeting) near.unshift(meeting);
+    return near;
+}
+
 export const NativelyQuotaBanner: React.FC = () => {
     const [nearLimitBuckets, setNearLimitBuckets] = useState<NearLimitBucket[]>([]);
     const [visible, setVisible] = useState(false);
@@ -97,48 +139,11 @@ export const NativelyQuotaBanner: React.FC = () => {
                 // reset on a billing date a trial does not have.
                 if (result.plan === 'trial') return;
 
-                const quota = normalizeQuota(result.quota);
-                if (!quota) {
+                const near = nearLimitFromUsage(result);
+                if (!near) {
                     console.log('[NativelyQuotaBanner] unrecognised quota shape — skipping');
                     return;
                 }
-
-                // The FIVE metered resources, named the way the product names
-                // them. Knowledge is split here rather than shown as one line:
-                // a warning exists to tell someone what to do next, and
-                // "Knowledge Usage 94%" does not distinguish "stop indexing"
-                // from "stop retrieving".
-                //
-                // The server already computed each percentage — including ones
-                // above 100 — so this does not recompute them. Recomputing is
-                // how the banner and the settings panel end up disagreeing by a
-                // rounding step about whether someone is at their limit.
-                const candidates: Array<{ label: string; meter: UsageMeter | undefined }> = [
-                    { label: 'AI Usage',   meter: quota.ai },
-                    { label: 'Embeddings', meter: quota.knowledge?.embedding },
-                    { label: 'Reranking',  meter: quota.knowledge?.reranker },
-                    { label: 'Voice Usage', meter: quota.voice },
-                    { label: 'Research',   meter: quota.research },
-                ];
-
-                // A pack is sold in meeting hours, so those usually run out first.
-                const meeting = result.billing_period === 'pack' || isPackPlan(result.plan)
-                    ? packMeetingBucket(result.pack, THRESHOLD_PCT)
-                    : null;
-
-                const near: NearLimitBucket[] = candidates
-                    // `limit == null` is UNMETERED, not exhausted — warning on
-                    // it would nag every customer whose plan does not yet meter
-                    // a resource.
-                    .filter((c): c is { label: string; meter: UsageMeter } =>
-                        !!c.meter && c.meter.limit != null && c.meter.percent >= THRESHOLD_PCT)
-                    .map(({ label, meter }) => ({
-                        label,
-                        detail: formatMeter(meter),
-                        pct: Math.round(meter.percent),
-                    }));
-                if (meeting) near.unshift(meeting);
-
                 console.log('[NativelyQuotaBanner] near-limit:', near);
 
                 if (near.length === 0) return;
@@ -155,6 +160,26 @@ export const NativelyQuotaBanner: React.FC = () => {
         check();
         return () => { cancelled = true; };
     }, []);
+
+    // While the card is up, a return to the window reads usage again: after an
+    // upgrade (or a new pack) it no longer says "used up" (2026-12-16). It
+    // only ever closes the card here, never opens or refills it.
+    useEffect(() => {
+        if (!visible) return;
+        let cancelled = false;
+        const recheck = async () => {
+            try {
+                const result = await window.electronAPI?.getNativelyUsage?.(true);
+                if (cancelled || !result?.ok) return;
+                // An ended pack is refused; an answer at all means hours again.
+                if (packEnded) { setVisible(false); return; }
+                const near = nearLimitFromUsage(result);
+                if (near && near.length === 0) setVisible(false);
+            } catch { /* keep the card as it is */ }
+        };
+        window.addEventListener('focus', recheck);
+        return () => { cancelled = true; window.removeEventListener('focus', recheck); };
+    }, [visible, packEnded]);
 
     // The bottom-right corner shows one notice at a time (src/lib/cornerSlot.mjs).
     const corner = useCornerSlot('quota', visible);

@@ -2656,7 +2656,7 @@ export class LLMHelper {
     // say why there is nothing to answer them.
     if (key && key !== this.nativelyKey) this.nativelyQuota.clear();
     this.nativelyKey = key || null;
-    this.visionHealth.delete('natively'); // fresh key → its selection leads again at once
+    this.resetNativelyRouteHealth(); // fresh key → its selection leads again at once
     console.log(`[LLMHelper] Natively key ${key ? 'set' : 'cleared'}`);
   }
 
@@ -4617,6 +4617,8 @@ export class LLMHelper {
           .nudgeNativelyPackFallback(String(errData?.error ?? 'key_refused'));
       } catch { /* not wired */ }
     }
+    // The server answered: a probe out reached it, so it was not lost.
+    this.nativelyQuota.settleProbe();
     if (status !== 429) return false;
     const code = String(errData?.error ?? errData?.code ?? '');
     if (!LLMHelper.PLAN_LIMIT_RE.test(code)) return false;
@@ -4633,9 +4635,38 @@ export class LLMHelper {
 
   /** A Natively request was answered: whatever allowance block held is over. */
   private noteNativelyAnswered(): void {
-    if (this.nativelyQuota.clear()) {
-      console.log('[NativelyAPI] plan allowance available again — Natively API requests resume');
+    // A limit recorded at all (even one whose block has lapsed) may have left
+    // Natively parked in the races: reset that too, not only a block that holds.
+    const hadLimit = this.nativelyQuota.lastLimit() !== null;
+    const cleared = this.nativelyQuota.clear();
+    if (cleared || hadLimit) this.resetNativelyRouteHealth();
+    if (cleared) console.log('[NativelyAPI] plan allowance available again — Natively API requests resume');
+  }
+
+  /**
+   * Natively leads its races again at once. While its allowance was used up,
+   * every refused request (and every one held back locally, whose message also
+   * names the quota) counted as an auth failure: the vision and text races'
+   * breakers parked 'natively' for 5 minutes per failure, and the per-family
+   * breaker could open too. Once the allowance is back that would still put
+   * Natively last for up to 5 minutes (2026-12-16).
+   */
+  private resetNativelyRouteHealth(): void {
+    for (const id of ['natively', 'natively#hedge']) {
+      this.visionHealth?.delete(id);
+      this.textHealth?.delete(id);
+      try { this.providerBreakerFor().recordSuccess(id); } catch { /* breaker not built */ }
     }
+  }
+
+  /** A Natively request ended with no HTTP answer. `sent`: fetch() had
+   *  started, so the server may have received (and counted) it; the next probe
+   *  then waits the normal interval. Not sent (no trial token, cancelled
+   *  first): the probe's slot goes out again at once. */
+  private noteNativelyNoAnswer(wasProbe: boolean, sent: boolean): void {
+    if (!wasProbe) return;
+    if (sent) this.nativelyQuota.settleProbe();
+    else this.nativelyQuota.releaseProbe();
   }
 
   /**
@@ -4646,7 +4677,9 @@ export class LLMHelper {
    */
   public noteNativelyAllowanceAvailable(key: string | null | undefined): boolean {
     if (!key || key !== this.nativelyKey) return false;
+    const hadLimit = this.nativelyQuota.lastLimit() !== null;
     const cleared = this.nativelyQuota.clear();
+    if (cleared || hadLimit) this.resetNativelyRouteHealth();
     if (cleared) console.log('[NativelyAPI] usage shows AI allowance left — Natively API requests resume');
     return cleared;
   }
@@ -4674,12 +4707,14 @@ export class LLMHelper {
   }
 
   /** Throws the same quota error the server would, without a network round trip. */
-  private assertNativelyNotBlocked(requestId: string): void {
+  /** Returns true when this request is the block's probe (it must report a
+   *  lost probe through noteNativelyNoAnswer(true)). */
+  private assertNativelyNotBlocked(requestId: string): boolean {
     const admission = this.nativelyQuota.admit();
-    if (admission === 'open') return;
+    if (admission === 'open') return false;
     if (admission === 'probe') {
       console.log(`[NativelyAPI] plan allowance was used up — asking the server again (requestId=${requestId})`);
-      return;
+      return true;
     }
     throw this.withNativelyLimit(new Error(`Natively API HTTP 429 requestId=${requestId}: ai_quota_exceeded (plan allowance exhausted; next check within a minute)`));
   }
@@ -6757,6 +6792,11 @@ let isMultimodal = !!(imagePaths?.length);
     // Record the failure itself, or Auto's "unreliable goes last" could never
     // learn from a real one. An unclassifiable failure before any token still
     // counts as one, so it is filed as a server error, never as 'unknown'.
+    // Not a used-up Natively allowance, refused by the server or held back
+    // here: that is the account, not the provider. Filed as a failure it put
+    // Natively last in Auto for weeks after an upgrade (the record lasts 30
+    // days and only fresh successes outweigh it) (2026-12-16).
+    if (this.isNativelyPlanLimitFailure(error)) return;
     try {
       const { isIntelligenceFlagEnabled } = require('./intelligence/intelligenceFlags');
       if (!isIntelligenceFlagEnabled('providerPerformanceProfile')) return;
@@ -6773,6 +6813,14 @@ let isMultimodal = !!(imagePaths?.length);
           inputTokens: 0, outputTokens: 0, hasImages: false, startedAt: Date.now(), coldStart: false, userCancelled: false, errorClass },
       );
     } catch { /* bookkeeping never breaks the fallback */ }
+  }
+
+  /** A failure that is a Natively plan or trial limit (llm/nativelyQuotaBlock.ts). */
+  private isNativelyPlanLimitFailure(error: unknown): boolean {
+    const e = error as { nativelyLimit?: unknown; message?: unknown; cause?: { message?: unknown } } | null | undefined;
+    if (e && typeof e === 'object' && e.nativelyLimit && typeof e.nativelyLimit === 'object') return true;
+    const msg = `${e?.message ?? ''} ${e?.cause?.message ?? ''}`;
+    return /\bNatively API\b/i.test(msg) && LLMHelper.PLAN_LIMIT_RE.test(msg);
   }
 
   /** performanceIdentity()'s provider id for a fast pick — getCurrentProvider()'s coarse vocabulary. */
@@ -7785,7 +7833,7 @@ let isMultimodal = !!(imagePaths?.length);
 
     const endpointUrl = `${NATIVELY_API_URL}/v1/chat`;
     const requestId = makeRequestId('nat_json');
-    this.assertNativelyNotBlocked(requestId);
+    const nativelyProbe = this.assertNativelyNotBlocked(requestId);
     const requestStartedAt = nowMs();
     // When the key is the trial sentinel, authenticate with the real trial token
     // instead — the server validates x-trial-token, not __trial__ as an API key.
@@ -7795,7 +7843,7 @@ let isMultimodal = !!(imagePaths?.length);
     } else if (nativelyKey === TRIAL_SENTINEL_KEY) {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const trialToken = CredentialsManager.getInstance().getTrialToken();
-      if (!trialToken) throw new Error('Trial token not found');
+      if (!trialToken) { this.noteNativelyNoAnswer(nativelyProbe, false); throw new Error('Trial token not found'); }
       headers['x-trial-token'] = trialToken;
     } else {
       headers['x-natively-key'] = nativelyKey;
@@ -7939,6 +7987,7 @@ let isMultimodal = !!(imagePaths?.length);
         durationMs,
         error: summarizeFetchError(fetchErr),
       });
+      this.noteNativelyNoAnswer(nativelyProbe, true);
       throw new Error(`Natively API request failed before response requestId=${requestId} endpoint=${endpointUrl} method=POST timeoutMs=${timeoutMs} durationMs=${durationMs} ${formatFetchError(fetchErr)}`);
     }
 
@@ -13982,7 +14031,7 @@ let isMultimodal = !!(imagePaths?.length);
 
     const endpointUrl = `${NATIVELY_API_URL}/v1/chat`;
     const requestId = makeRequestId('nat_stream');
-    this.assertNativelyNotBlocked(requestId);
+    const nativelyProbe = this.assertNativelyNotBlocked(requestId);
     const streamStartedAt = nowMs();
     let responseStartedAt = 0;
     let firstTokenAt = 0;
@@ -14003,7 +14052,7 @@ let isMultimodal = !!(imagePaths?.length);
     } else if (nativelyKey === TRIAL_SENTINEL_KEY) {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const trialToken = CredentialsManager.getInstance().getTrialToken();
-      if (!trialToken) throw new Error('Trial token not found');
+      if (!trialToken) { this.noteNativelyNoAnswer(nativelyProbe, false); throw new Error('Trial token not found'); }
       streamHeaders['x-trial-token'] = trialToken;
     } else {
       // Non-null: this `else` implies `e2eLocalToken` is falsy, and the guard above
@@ -14013,7 +14062,7 @@ let isMultimodal = !!(imagePaths?.length);
 
     // Early-bail if the caller has already aborted (e.g., user superseded
     // the request before we even built the body). Saves an HTTP roundtrip.
-    if (abortSignal?.aborted) return;
+    if (abortSignal?.aborted) { this.noteNativelyNoAnswer(nativelyProbe, false); return; }
 
     // Single controller for the entire stream lifetime. Both phases (connect
     // and read) honor it. We multiplex two abort sources into it:
@@ -14155,6 +14204,9 @@ let isMultimodal = !!(imagePaths?.length);
       // The stream body will now be read without any timeout (until/unless
       // the caller's abortSignal fires, in which case fetch's reader throws).
       if (connectTimer) { clearTimeout(connectTimer); connectTimer = null; }
+      // No response at all (cancelled, timed out, network): the request may
+      // have reached the server, so a probe it held keeps the normal interval.
+      if (!response) this.noteNativelyNoAnswer(nativelyProbe, true);
     }
 
     if (!response.ok) {
