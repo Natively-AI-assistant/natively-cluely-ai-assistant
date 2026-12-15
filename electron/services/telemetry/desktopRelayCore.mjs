@@ -21,6 +21,9 @@ export const RELAY_DEFAULTS = Object.freeze({ maxQueue: 1000, batchSize: 100, fl
 export function createDesktopRelay(deps) {
   const {
     endpoint, getInstallId, getToken, fetchImpl, isEnabled = () => true,
+    // A 401 means the server no longer accepts this install's token: forget it,
+    // so the next try registers again (the funnel client does the same).
+    invalidateToken = () => {},
     // Nothing leaves while a meeting runs (the funnel does the same): the
     // records wait and go after it. Keeps the network quiet mid-call.
     shouldPause = () => false,
@@ -31,12 +34,14 @@ export function createDesktopRelay(deps) {
   const cfg = { ...RELAY_DEFAULTS, ...(deps.config || {}) }
   let queue = []
   let attempts = 0
+  let stopped = false
   let inflight = false
   let timer = null
   let pausedUntil = 0
   const stats = { queued: 0, sent: 0, dropped: 0, failed: 0, refused: 0 }
 
   function schedule(ms = cfg.flushMs) {
+    if (stopped) return
     if (timer) return
     timer = setTimer(() => { timer = null; void flush() }, ms)
   }
@@ -52,6 +57,7 @@ export function createDesktopRelay(deps) {
   }
 
   async function flush() {
+    if (stopped) return 'stopped'
     if (inflight || queue.length === 0) return 'idle'
     if (now() < pausedUntil) { schedule(Math.max(1000, pausedUntil - now())); return 'paused' }
     if (!isEnabled()) { queue = []; return 'disabled' }
@@ -81,6 +87,9 @@ export function createDesktopRelay(deps) {
         pausedUntil = now() + retry * 1000; outcome = 'paused'
       } else if (status >= 400 && status < 500 && status !== 401) {
         queue.splice(0, batch.length); attempts = 0; stats.refused += batch.length; outcome = 'refused'
+      } else if (status === 401) {
+        try { await invalidateToken(installId) } catch { /* best effort */ }
+        if (++attempts >= cfg.maxAttempts) { queue.splice(0, batch.length); attempts = 0; stats.failed += batch.length; outcome = 'gave_up' }
       } else if (++attempts >= cfg.maxAttempts) {
         queue.splice(0, batch.length); attempts = 0; stats.failed += batch.length; outcome = 'gave_up'
       }
@@ -98,7 +107,8 @@ export function createDesktopRelay(deps) {
     flush,
     /** Send what is queued now (quit, fatal error). Fire-and-forget. */
     flushNow() { if (timer) { clearTimer(timer); timer = null } return flush() },
-    stop() { if (timer) { clearTimer(timer); timer = null } },
+    // Final: no timer and no send after this (quit saves what is left).
+    stop() { stopped = true; if (timer) { clearTimer(timer); timer = null } },
     /** Everything queued, for a synchronous save to disk at quit or crash (sent at the next launch). */
     snapshot: () => queue.slice(),
     /** Records saved by an earlier run, back in front of the queue (the server takes them up to 7 days old). */

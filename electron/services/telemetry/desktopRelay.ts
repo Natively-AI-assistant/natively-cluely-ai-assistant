@@ -44,6 +44,7 @@ export function startDesktopRelay(): Relay | null {
       shouldPause: () => { try { return require('../FunnelTelemetry').funnelTelemetry.meetingRunning(); } catch { return false; } },
       // The funnel's signed install token (registering first if needed).
       getToken: (installId: string) => require('../FunnelTelemetry').funnelTelemetry.installToken(installId),
+      invalidateToken: (installId: string) => require('../FunnelTelemetry').funnelTelemetry.invalidateInstallToken(installId),
     });
     const { telemetryService } = require('./TelemetryService');
     telemetryService.setRelay((record: unknown) => relay?.enqueue(record));
@@ -67,18 +68,6 @@ function outboxFile(): string {
   return path.join(app.getPath('userData'), 'telemetry_outbox.json');
 }
 
-export function flushDesktopRelay(): void {
-  try {
-    const r = relay;
-    if (!r) return;
-    // A send that got everything out makes the saved copy redundant: delete it,
-    // or the next launch would send the same events again.
-    void Promise.resolve(r.flushNow()).then((outcome) => {
-      if (outcome === 'sent' && r.size() === 0) { try { fs.rmSync(outboxFile(), { force: true }); } catch { /* ignore */ } }
-    }).catch(() => {});
-  } catch { /* best effort */ }
-}
-
 /**
  * Save what is still queued, synchronously, for the next launch: a quit does
  * not wait for a network send, and a crash exits before one could finish.
@@ -88,9 +77,19 @@ export function saveDesktopRelaySync(): void {
   try {
     if (!relay) return;
     const events = relay.snapshot();
-    if (!events.length) return;
+    // Nothing left: no saved copy either (an older one would be sent again).
+    if (!events.length) { fs.rmSync(outboxFile(), { force: true }); return; }
     fs.writeFileSync(outboxFile(), JSON.stringify({ v: 1, events }), 'utf8');
   } catch { /* best effort: never from a crash or quit path */ }
+}
+
+/**
+ * At quit: no more sends (the relay's timer could fire after the save, and
+ * that batch would go again from the saved copy), then save what is left.
+ */
+export function stopAndSaveDesktopRelaySync(): void {
+  try { relay?.stop(); } catch { /* best effort */ }
+  saveDesktopRelaySync();
 }
 
 export function reportMainError(kind: 'uncaught_exception' | 'unhandled_rejection', err: unknown): void {

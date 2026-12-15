@@ -13569,9 +13569,10 @@ if (process.env.THINKING_MATRIX === '1') {
     // typically) and writes any pending WAL frames to the main .db
     // before exit. Idempotent and safe to call even when db is null.
     checkpointDatabase('before-quit');
-    // Diagnostics still queued for our server: saved for the next launch (a
-    // quit does not wait for the network), then one last send is tried.
-    try { const r = require('./services/telemetry/desktopRelay'); r.saveDesktopRelaySync(); r.flushDesktopRelay(); } catch { /* best effort */ }
+    // Diagnostics still queued for our server: saved for the next launch. No
+    // last send here: a quit does not wait for it, and a send that got out
+    // after the save would go again from the saved copy at the next launch.
+    try { require('./services/telemetry/desktopRelay').stopAndSaveDesktopRelaySync(); } catch { /* best effort */ }
 
     // Stop an app-managed Hindsight server SYNCHRONOUSLY (kills the detached process group
     // → no orphaned Python/Postgres). No-op unless we spawned one. Must be sync: the app

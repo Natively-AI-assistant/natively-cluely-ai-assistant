@@ -789,6 +789,11 @@ export class FunnelTelemetry {
         }
     }
 
+    /** The server refused this install's token (401 from the telemetry relay): forget it, so the next ask registers again. Never throws. */
+    public invalidateInstallToken(installId: string): void {
+        try { this.getRegistrar().invalidate(installId); } catch { /* best effort */ }
+    }
+
     /** Whether a meeting is running (the telemetry relay holds its sends until it ends). */
     public meetingRunning(): boolean {
         return this.meetingStartedAt !== null;

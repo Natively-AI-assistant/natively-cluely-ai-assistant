@@ -22,6 +22,7 @@ const INSTALL = '3f1c2a9e-1111-4222-8333-444455556666';
 
 function harness({ statuses = [], token = 'fit1.tok.sig', installId = INSTALL, enabled = () => true, config = {}, throwFetch = false } = {}) {
   const posts = [];
+  const invalidated = [];
   const timers = [];
   let t = Date.parse('2026-12-15T03:00:00Z');
   const relay = createDesktopRelay({
@@ -30,6 +31,7 @@ function harness({ statuses = [], token = 'fit1.tok.sig', installId = INSTALL, e
     isEnabled: enabled,
     getInstallId: () => installId,
     getToken: async () => token,
+    invalidateToken: (id) => { invalidated.push(id); },
     now: () => t,
     setTimer: (fn, ms) => { const h = { fn, ms }; timers.push(h); return h; },
     clearTimer: (h) => { const i = timers.indexOf(h); if (i >= 0) timers.splice(i, 1); },
@@ -41,7 +43,7 @@ function harness({ statuses = [], token = 'fit1.tok.sig', installId = INSTALL, e
     },
     config,
   });
-  return { relay, posts, timers, advance: (ms) => { t += ms; } };
+  return { relay, posts, timers, invalidated, advance: (ms) => { t += ms; } };
 }
 const rec = (name = 'stt_error', extra = {}) => ({ name, timestamp: new Date('2026-12-15T02:59:00Z').toISOString(), status: 'error', properties: { kind: 'auth' }, ...extra });
 
@@ -68,6 +70,30 @@ describe('desktopRelayCore', () => {
     assert.equal(h.timers.at(-1).ms, 30_000);
     h.relay.enqueue(rec());
     assert.equal(h.timers.at(-1).ms, 0, 'a full batch flushes now');
+  });
+
+  test('stop() is final: no flush, no timer, and the queue is still there to save', async () => {
+    const h = harness();
+    h.relay.enqueue(rec());
+    h.relay.stop();
+    assert.equal(h.timers.length, 0);
+    assert.equal(await h.relay.flush(), 'stopped');
+    h.relay.enqueue(rec('app_start'));
+    assert.equal(h.timers.length, 0, 'enqueue after stop schedules nothing');
+    assert.equal(h.posts.length, 0);
+    assert.equal(h.relay.snapshot().length, 2);
+  });
+
+  test('a 401 forgets the install token, so the next try registers again; a 5xx does not', async () => {
+    const h = harness({ statuses: [401, 200] });
+    h.relay.enqueue(rec());
+    assert.equal(await h.relay.flush(), 'kept');
+    assert.deepEqual(h.invalidated, [INSTALL]);
+    assert.equal(await h.relay.flush(), 'sent');
+    const h2 = harness({ statuses: [503] });
+    h2.relay.enqueue(rec());
+    await h2.relay.flush();
+    assert.deepEqual(h2.invalidated, []);
   });
 
   test('401, 5xx and network errors keep the batch and try again, at most 3 times', async () => {
@@ -244,6 +270,7 @@ describe('the natively sink', { skip: HAVE_BUILD ? false : 'run `npm run build:e
   });
 });
 
+const relaySrcT0 = () => fs.readFileSync(path.join(ROOT, 'electron/services/telemetry/desktopRelay.ts'), 'utf8');
 describe('main.ts wiring', () => {
   const src = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
   test('the relay starts with telemetry, both crash handlers report, quit flushes, the sink flag rides on every sink build', () => {
@@ -251,7 +278,13 @@ describe('main.ts wiring', () => {
     assert.match(src, /process\.on\('uncaughtException', \(err\) => \{[\s\S]{0,600}emergencyCloseDatabase\('uncaughtException'\);[\s\S]{0,300}reportMainError\('uncaught_exception', err\)/, 'after the database is closed');
     assert.match(src, /saveDesktopRelaySync\(\); \} catch \{[^}]*\} \}\n\s+terminateAfterFatalError\('unhandledRejection-loop-giveup'/);
     assert.match(src, /process\.on\('unhandledRejection', \(reason, promise\) => \{\s+if \(mainTelemetryConfigured\) \{ try \{ require\('\.\/services\/telemetry\/desktopRelay'\)\.reportMainError\('unhandled_rejection', reason\)/);
-    assert.match(src, /checkpointDatabase\('before-quit'\);\s+\/\/ Diagnostics still queued[^\n]*\n[^\n]*\n\s+try \{ const r = require\('\.\/services\/telemetry\/desktopRelay'\); r\.saveDesktopRelaySync\(\); r\.flushDesktopRelay\(\);/);
+    assert.match(src, /checkpointDatabase\('before-quit'\);\s+\/\/ Diagnostics still queued[^\n]*\n(?:\s+\/\/[^\n]*\n)+\s+try \{ require\('\.\/services\/telemetry\/desktopRelay'\)\.stopAndSaveDesktopRelaySync\(\); \}/);
+    assert.match(relaySrcT0(), /if \(!events\.length\) \{ fs\.rmSync\(outboxFile\(\), \{ force: true \}\); return; \}/);
+    // No send at quit: one that got out after the save would go again from
+    // the saved copy at the next launch (review 2026-12-15).
+    assert.doesNotMatch(src, /flushDesktopRelay/);
+    const relaySrcT = fs.readFileSync(path.join(ROOT, 'electron/services/telemetry/desktopRelay.ts'), 'utf8');
+    assert.match(relaySrcT, /invalidateToken: \(installId: string\) => require\('\.\.\/FunnelTelemetry'\)\.funnelTelemetry\.invalidateInstallToken\(installId\)/);
     assert.match(src, /name: 'stt_error', provider: effectiveSttId, status: 'error',\s+properties: \{ kind: verdict\.kind,/);
     assert.ok(!/name: 'stt_error'[\s\S]{0,400}errorMessage/.test(src.slice(src.indexOf("name: 'stt_error'"), src.indexOf("name: 'stt_error'") + 500)), 'never the message');
     assert.match(src, /relay: require\('\.\/services\/telemetry\/desktopRelay'\)\.desktopRelayEnabled\(\),/);
