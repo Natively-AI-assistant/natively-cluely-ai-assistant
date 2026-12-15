@@ -50,16 +50,30 @@ function reportedEtag(res: Response): string | null {
 }
 
 /**
+ * True when an answer is Hugging Face's own, by the headers it puts on every
+ * `resolve` answer (seen 2026-12-16: `x-repo-commit` on a found or missing
+ * file, `x-error-code: EntryNotFound` on a missing file or commit,
+ * `x-error-message` on the 401 of a missing repo). A company web filter, a
+ * captive portal or a proxy answering 403 or 404 in its place has none of
+ * them, and must not be read as "the publisher removed the files".
+ */
+function isHubAnswer(res: Response): boolean {
+  return ['x-repo-commit', 'x-error-code', 'x-error-message', 'x-linked-etag'].some((name) => res.headers.has(name));
+}
+
+/**
  * The revision to download `missing` from: the pinned commit, or `main` when
  * the commit is gone and `main` holds the same bytes.
  *
  * One HEAD at the pinned commit decides. Redirects are not followed: the
  * answer wanted is Hugging Face's own (status and hash), not the CDN's.
- *   - 404: the commit is gone. Each missing file is then asked for on `main`
- *     and must report its pinned hash.
- *   - 401 / 403: the repo itself is gone, private or gated.
- *   - anything else, a network failure included: the pinned commit, and the
- *     downloaders report or retry whatever is wrong.
+ *   - Hugging Face's 404: the commit is gone. Each missing file is then asked
+ *     for on `main` and must report its pinned hash.
+ *   - Hugging Face's 401 / 403: the repo itself is gone, private or gated.
+ *   - anything else: the pinned commit, and the downloaders report or retry
+ *     whatever is wrong. That covers a network failure, a busy server, and a
+ *     401 / 403 / 404 that something between this computer and Hugging Face
+ *     sent (see isHubAnswer), which stays a connection problem.
  */
 export async function resolveCohereDownloadRevision(
   set: CohereModelFileSet,
@@ -73,22 +87,23 @@ export async function resolveCohereDownloadRevision(
     signal: AbortSignal.timeout(HEAD_TIMEOUT_MS),
   });
 
-  let pinnedStatus: number;
+  let pinned: Response;
   try {
-    pinnedStatus = (await head(set.revision, missing[0])).status;
+    pinned = await head(set.revision, missing[0]);
   } catch {
     return set.revision;
   }
-  if (pinnedStatus === 401 || pinnedStatus === 403) {
-    throw new Error(`${COHERE_SOURCE_UNAVAILABLE}: ${set.repo} answered HTTP ${pinnedStatus}`);
+  if (!isHubAnswer(pinned)) return set.revision;
+  if (pinned.status === 401 || pinned.status === 403) {
+    throw new Error(`${COHERE_SOURCE_UNAVAILABLE}: ${set.repo} answered HTTP ${pinned.status}`);
   }
-  if (pinnedStatus !== 404) return set.revision;
+  if (pinned.status !== 404) return set.revision;
 
   for (const file of missing) {
     // A network failure here is a download failure like any other: it throws
     // as fetch's own error and the user can try again.
     const res = await head(FALLBACK_REVISION, file);
-    if (res.status === 429 || res.status >= 500) throw new Error(`HTTP ${res.status} for ${file.path}`);
+    if (res.status === 429 || res.status >= 500 || !isHubAnswer(res)) throw new Error(`HTTP ${res.status} for ${file.path}`);
     if (reportedEtag(res) !== file.etag) {
       throw new Error(
         `${COHERE_SOURCE_UNAVAILABLE}: ${set.repo} no longer has commit ${set.revision.slice(0, 7)}, ` +

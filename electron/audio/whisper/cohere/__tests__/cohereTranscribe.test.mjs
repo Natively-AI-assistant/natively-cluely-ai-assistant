@@ -281,7 +281,11 @@ test('the install check reads real files', () => {
 // ── Download ────────────────────────────────────────────────────────────────
 
 /** Hugging Face's answer to a HEAD on a file of a commit it has: a redirect to the CDN. */
-const pinnedCommitExists = async () => new Response(null, { status: 302 });
+const pinnedCommitExists = async () => new Response(null, { status: 302, headers: { 'x-repo-commit': 'abc' } });
+
+/** Hugging Face's own error answers carry these headers; a proxy's or a web filter's do not. */
+const HUB_NOT_FOUND = { 'x-error-code': 'EntryNotFound', 'x-error-message': 'Entry not found' };
+const HUB_NO_SUCH_REPO = { 'x-error-message': 'Invalid username or password.' };
 
 /**
  * A Hugging Face that no longer has the pinned commits. `main` answers with
@@ -294,8 +298,8 @@ function hubWithoutPinnedCommit({ changed = [], gone = [], quoteStyle = (etag) =
     const m = /huggingface\.co\/(.+?)\/resolve\/([^/]+)\/(.+)$/.exec(String(url));
     const [repo, revision, file] = [m[1], decodeURIComponent(m[2]), m[3]];
     calls.push({ repo, revision, file, method: init?.method, redirect: init?.redirect });
-    if (revision !== 'main') return new Response(null, { status: 404 });
-    if (gone.includes(file)) return new Response(null, { status: 404 });
+    if (revision !== 'main') return new Response(null, { status: 404, headers: HUB_NOT_FOUND });
+    if (gone.includes(file)) return new Response(null, { status: 404, headers: HUB_NOT_FOUND });
     const pinned = cohereModelFileSet(repo).files.find((f) => f.path === file);
     const etag = changed.includes(file) ? 'f'.repeat(pinned.etag.length) : pinned.etag;
     return new Response(null, { status: 302, headers: { 'x-linked-etag': quoteStyle(etag) } });
@@ -475,8 +479,8 @@ test('pinned commit gone and main holds other files: no download, and the user i
   const cases = [
     hubWithoutPinnedCommit({ changed: ['onnx/decoder_model_merged.onnx_data'] }), // a new export of the same size
     hubWithoutPinnedCommit({ gone: ['onnx/encoder_model_q4.onnx'] }),             // the file was removed
-    { fetchImpl: async () => new Response(null, { status: 401 }), calls: [] },    // the repo is deleted or private
-    { fetchImpl: async () => new Response(null, { status: 403 }), calls: [] },    // the repo is gated
+    { fetchImpl: async () => new Response(null, { status: 401, headers: HUB_NO_SUCH_REPO }), calls: [] },             // the repo is deleted or private
+    { fetchImpl: async () => new Response(null, { status: 403, headers: { 'x-error-code': 'GatedRepo' } }), calls: [] }, // the repo is gated
   ];
   for (const hub of cases) {
     const downloads = [];
@@ -506,9 +510,55 @@ test('pinned commit gone and main holds other files: no download, and the user i
   assert.ok(set.files.length > 0);
 });
 
+test('a 401, 403 or 404 that is not Hugging Face\'s own stays a connection problem, on macOS and Windows', async () => {
+  // A company web filter or a captive portal answers in Hugging Face's place.
+  // It must not be reported as "the publisher removed the files".
+  const id = COHERE_TRANSCRIBE_2_NANO_ID;
+  const set = cohereModelFileSet(id);
+  for (const status of [401, 403, 404]) {
+    const blocked = async () => new Response('<html>Blocked by policy</html>', { status });
+    assert.equal(await resolveCohereDownloadRevision(set, set.files, blocked), set.revision, `HTTP ${status}`);
+
+    // Through the whole download, with the real resumable downloader: the
+    // failure names the status and is classified as a download failure.
+    const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cohere-blocked-'));
+    try {
+      let error;
+      try {
+        await downloadCohereFiles(cacheDir, id, () => {}, {
+          fetchImpl: blocked,
+          downloadSmallFiles: async () => {},
+          downloadLargeFiles: (opts) => downloadModelFilesResumable({ ...opts, fetchImpl: blocked, sleep: async () => {} }),
+        });
+      } catch (e) {
+        error = e;
+      }
+      assert.ok(error, `HTTP ${status} must fail the download`);
+      assert.ok(!error.message.includes(COHERE_SOURCE_UNAVAILABLE), error.message);
+      assert.match(error.message, new RegExp(`HTTP ${status}`));
+      for (const platform of ['darwin', 'win32']) {
+        const reported = `Failed to load model: ${error.message}`;
+        assert.equal(classifyLocalModelLoadFailure(reported, { platform }), 'download-failed', `${platform} HTTP ${status}`);
+        assert.match(describeLocalModelLoadFailure(reported, { platform, reinstallReplacesDamaged: true }), /internet connection/);
+      }
+    } finally {
+      fs.rmSync(cacheDir, { recursive: true, force: true });
+    }
+  }
+
+  // The pinned commit really is gone, but the answers for `main` come from
+  // something else: still a download failure, not "removed".
+  const mixed = async (url) => (String(url).includes('/resolve/main/')
+    ? new Response(null, { status: 403 })
+    : new Response(null, { status: 404, headers: HUB_NOT_FOUND }));
+  await assert.rejects(resolveCohereDownloadRevision(set, set.files, mixed), /^Error: HTTP 403 for config\.json$/);
+});
+
 test('a busy server while checking main is an ordinary download failure, which can be tried again', async () => {
   const set = cohereModelFileSet(COHERE_TRANSCRIBE_2_NANO_ID);
-  const fetchImpl = async (url) => new Response(null, { status: String(url).includes('/resolve/main/') ? 503 : 404 });
+  const fetchImpl = async (url) => (String(url).includes('/resolve/main/')
+    ? new Response(null, { status: 503 })
+    : new Response(null, { status: 404, headers: HUB_NOT_FOUND }));
   await assert.rejects(resolveCohereDownloadRevision(set, set.files, fetchImpl), /^Error: HTTP 503 for config\.json$/);
   for (const platform of ['darwin', 'win32']) {
     assert.equal(classifyLocalModelLoadFailure('Failed to load model: HTTP 503 for config.json', { platform }), 'download-failed');

@@ -49,8 +49,9 @@ export interface CohereModelFile {
   bytes: number;
   /**
    * The content hash Hugging Face reports for the file (`x-linked-etag`): the
-   * SHA-256 of an ONNX file, the git blob SHA-1 of a JSON file. Checked on
-   * 2026-12-16 against the copies the measurements above were made with. It is
+   * SHA-256 of an ONNX file, the git blob SHA-1 of a JSON file. All 13 were
+   * checked on 2026-12-16 against the copies the measurements above were made
+   * with (shasum -a 256, git hash-object). It is
    * what lets a download fall back to the repo's `main` branch if the pinned
    * commit is ever gone (see resolveCohereDownloadRevision in downloadFiles.ts):
    * same hash, same bytes.
