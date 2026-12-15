@@ -596,6 +596,40 @@ export function initializeIpcHandlers(appState: AppState): void {
   // when the settings store cannot write it (degraded) or a step failed.
   const expiryWipeAttempted = new Set<string>();
 
+  // endExpiredTrialRuntime, once defined below (settleExpiredTrial is defined
+  // first and can run during set-up, before that const exists).
+  let standDownTrialRoute: ((reason: string, opts?: { orphan?: boolean }) => Promise<boolean>) | null = null;
+  // Standing down broadcasts a credentials change, which settles and heals
+  // again. If the key write is refused (credential store degraded) the sentinel
+  // is still there on that pass: without this guard it would recurse forever.
+  let standingDownTrialRoute = false;
+  const standDownTrialRouteOnce = (reason: string, opts?: { orphan?: boolean }): boolean => {
+    if (standingDownTrialRoute || !standDownTrialRoute) return false;
+    standingDownTrialRoute = true;
+    try { void standDownTrialRoute(reason, opts); } finally { standingDownTrialRoute = false; }
+    return true;
+  };
+
+  /**
+   * The trial sentinel stored with no trial token left behind it: what
+   * clearing the token without standing the route down left (2026-12-15).
+   * Speech-to-text then dialled with the sentinel and nothing to authenticate
+   * it (auth_required, refused for good) and the AI routes stayed on Natively,
+   * on every launch, because nothing else ever clears the sentinel: one macOS
+   * 3.3.1 user on their own AI keys had a 12-hour meeting with no transcript.
+   * Stands the route down as an ended trial does. Cheap and idempotent.
+   */
+  const healOrphanedTrialSentinel = (reason: string): void => {
+    try {
+      const { CredentialsManager } = require('./services/CredentialsManager');
+      const cm = CredentialsManager.getInstance();
+      if (cm.getNativelyApiKey() !== TRIAL_SENTINEL_KEY || cm.getTrialToken()) return;
+      standDownTrialRouteOnce(`Orphaned trial sentinel (${reason})`, { orphan: true });
+    } catch (e: any) {
+      console.warn('[IPC] healOrphanedTrialSentinel failed:', e?.message || e);
+    }
+  };
+
   /**
    * Settle an EXPIRED trial token in one place (toaster policy Phase 0,
    * src/lib/trialPolicy.mjs). Called from every path where the answer can
@@ -672,6 +706,14 @@ export function initializeIpcHandlers(appState: AppState): void {
         }
       }
       if (decision.clearToken) {
+        // Stand the trial's route down BEFORE the token goes: endExpiredTrialRuntime
+        // needs the token to act, so clearing it first stranded the sentinel for
+        // good (healOrphanedTrialSentinel). Its synchronous part reverts the key,
+        // the model and the STT provider now; it broadcasts a credentials change,
+        // which settles this same trial, so stop here if that already cleared it.
+        if (cm.getNativelyApiKey() === TRIAL_SENTINEL_KEY && standDownTrialRouteOnce(`Trial superseded (${reason})`)) {
+          if (!cm.getTrialToken()) return decision;
+        }
         cm.clearTrialToken();
         // clearTrialToken refuses while the credential store is degraded; only
         // announce an end that actually happened.
@@ -717,6 +759,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     // A key saved while an expired trial token lingers supersedes that trial:
     // settle it now so an open "Trial ended" card closes at once.
     settleExpiredTrial('credentials changed');
+    healOrphanedTrialSentinel('credentials changed');
   };
 
   // Separate from credentials-changed: a refreshed catalogue is not a credential
@@ -1401,7 +1444,9 @@ export function initializeIpcHandlers(appState: AppState): void {
    */
   // `endedBy` says what ended it, for the funnel: its 30 minutes, or its AI
   // allowance before them (endTrialForUsedAllowance below).
-  const endExpiredTrialRuntime = async (reason: string, endedBy: 'clock' | 'allowance' = 'clock'): Promise<boolean> => {
+  // `orphan`: the sentinel is stored with no token behind it (healOrphanedTrialSentinel);
+  // that trial ended long ago, so it is not reported as ending now.
+  const endExpiredTrialRuntime = async (reason: string, endedBy: 'clock' | 'allowance' = 'clock', opts: { orphan?: boolean } = {}): Promise<boolean> => {
     let sttNeedsRebuild = false;
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
@@ -1409,12 +1454,19 @@ export function initializeIpcHandlers(appState: AppState): void {
       // No trial, or the user has since stored a real key (or this already ran):
       // either way the sentinel is not what the app is holding, so there is
       // nothing here to stand down.
-      if (!cm.getTrialToken()) return false;
+      if (!opts.orphan && !cm.getTrialToken()) return false;
+      if (opts.orphan && cm.getTrialToken()) return false;
       if (cm.getNativelyApiKey() !== TRIAL_SENTINEL_KEY) return false;
 
       console.log(`[IPC] ${reason} — reverting the trial's managed-route defaults`);
       sttNeedsRebuild = cm.getSttProvider() === 'natively';
       cm.setNativelyApiKey('');
+      // A degraded credential store refuses the write: stop, rather than tear
+      // the AI route and the active mode down around a key that is still stored.
+      if (cm.getNativelyApiKey() === TRIAL_SENTINEL_KEY) {
+        console.warn(`[IPC] ${reason} — the key write was refused; leaving the trial route as it is`);
+        return false;
+      }
       const llmHelper = appState.processingHelper?.getLLMHelper?.();
       if (llmHelper) llmHelper.setNativelyKey(null);
       syncNativelyModelRuntime();
@@ -1428,7 +1480,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         premium = LicenseManager.getInstance().isPremium();
       } catch { /* premium module absent — treat as not premium */ }
       if (!premium) clearActiveModeOnLicenseLoss();
-      funnelTelemetry.track('trial_expired', { reason: endedBy });
+      if (!opts.orphan) funnelTelemetry.track('trial_expired', { reason: endedBy });
     } catch (e: any) {
       console.warn('[IPC] endExpiredTrialRuntime failed:', e?.message);
       return false;
@@ -1442,6 +1494,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
     return true;
   };
+  standDownTrialRoute = (reason, opts) => endExpiredTrialRuntime(reason, 'clock', opts);
 
   // ── The trial ends when its AI allowance does (2026-11-03) ────────────────
   // A trial's 60,000 AI tokens ran out after eight or nine meeting answers,
@@ -14529,7 +14582,12 @@ export function initializeIpcHandlers(appState: AppState): void {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
       const token = cm.getTrialToken();
-      if (!token) return { hasToken: false, trialClaimed: cm.getTrialClaimed() };
+      if (!token) {
+        // An install left holding the sentinel with no token (an older build
+        // cleared the token first) is healed at launch, not kept off for good.
+        healOrphanedTrialSentinel('startup read');
+        return { hasToken: false, trialClaimed: cm.getTrialClaimed() };
+      }
       const expired = cm.getTrialExpiresAt() ? trialTimeIsUp() : false;
       // Launching after the trial lapsed reaches here and nothing else — the
       // poll never starts, because the renderer returns early on an expired
