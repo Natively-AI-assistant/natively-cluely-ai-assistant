@@ -180,9 +180,24 @@ export class CohereTranscribeEngine {
    * Loads the two sessions of `modelId` from `modelDir` (the model's folder,
    * with `onnx/` inside), or wraps sessions another engine already loaded.
    *
-   * CPU only, on every platform. Neither CoreML nor DirectML was measured for
-   * these exports, and the decoder runs once per token: the pattern that made
-   * CoreML slower than the CPU for Parakeet and Nemotron (inferenceConfig.ts).
+   * CPU only, on every platform.
+   *
+   * CoreML was measured for the encoder alone (the decoder kept on the CPU,
+   * since it runs once per token), Apple M4, Nano, 10 s clip, 2026-12-16:
+   *
+   *                          encoder    process memory
+   *     CPU, 4-bit file    304-388 ms       0.5 GB
+   *     CoreML, 4-bit file    871 ms        2.6 GB
+   *     CoreML, fp32 file     707 ms        3.7 GB
+   *
+   * with the first run after loading at 1.6 to 2.9 s. DirectML has
+   * not been measured: Windows uses the CPU because nothing says otherwise,
+   * not because DirectML lost.
+   *
+   * Where the time goes on the CPU (same machine, 10 s clip): Nano encoder
+   * about 60%, decoder about 35% at 5 to 6 ms a token; the 2B model encoder
+   * about 87%. The fp32 Nano encoder was no faster than the 4-bit one, so the
+   * 4-bit weights are not what the encoder's time is spent on.
    */
   public static async create(modelDir: string, modelId: string, existingShared?: CohereSharedResources): Promise<CohereTranscribeEngine> {
     if (existingShared) return new CohereTranscribeEngine(existingShared);

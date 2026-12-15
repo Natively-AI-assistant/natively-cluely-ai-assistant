@@ -125,6 +125,25 @@ function readBoolEnv(name: string, fallback: boolean): boolean {
  *   1.1 GB (peak 1.4 GB), 2B about 2.0 GB (peak 2.3 GB). The memory gate
  *   asks for 2 GB free before each worker loads, which covers either. Not
  *   measured on a Windows PC, or on any machine with fewer than 4 fast cores.
+ *
+ *   Tried on the same machine and left alone, because none moved a 10 s Nano
+ *   clip by more than run-to-run noise (about 30% on a Mac doing other work):
+ *   fewer threads for the decoder only (5.9 / 5.3 / 5.3 ms a token on
+ *   1 / 2 / 4), the memory arena, and threads that sleep instead of spinning
+ *   when idle (`allow_spinning` 0; five interleaved rounds, two workers).
+ *
+ *   One loaded model for both channels (as Nemotron has, sharedWorkerRegistry
+ *   .ts) was measured and not built. Two engines on one pair of sessions
+ *   against two workers, 10 s clips, same hour:
+ *
+ *                          Nano                 2B
+ *     peak memory          0.75 / 1.33 GB       1.25 / 2.34 GB
+ *     one channel speaks   557 / 589 ms         1994 / 2081 ms
+ *     both speak at once   1212 / 968 ms        3996 / 3231 ms
+ *
+ *   It saves memory and costs time under crosstalk. The memory is real, not
+ *   one mapped file counted twice: the system's own figure (footprint) is
+ *   517 MB for one Nano worker and 1069 MB for two.
  */
 export type OnnxWorkload = 'default' | 'rnnt-decode' | 'whisper-encode' | 'cohere-transcribe';
 
