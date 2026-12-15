@@ -308,7 +308,12 @@ describe('meeting notes: own models with >= 64k in and out first, Natively next,
       x.h.generateWithOpencode = async () => { x.calls.push('opencode'); return 'OpenCode summary.'; };
       assert.equal(await x.h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.', JSON.stringify(pick));
       assert.deepEqual(x.calls, ['natively'], JSON.stringify(pick));
+      // notesChunkTargetTokens mirrors these rungs: no larger chunk for a rung
+      // that is not seated.
+      assert.equal(x.h.notesChunkTargetTokens(), undefined, `chunk ${JSON.stringify(pick)}`);
     }
+    const real = summaryHelper({ currentModelId: 'opencode/claude-sonnet-5-5', hasOpencodeCredential: () => true });
+    assert.notEqual(real.h.notesChunkTargetTokens(), undefined, 'the real OpenCode selection still gets the larger chunk');
   });
 
   test('Sidrune: judged by the model behind it (fluxion/claude-opus-5 qualifies)', async () => {
@@ -564,5 +569,154 @@ describe('Antigravity catalogue warm-up', () => {
     h._antigravityWarmAt = Date.now() - 61_000;
     h.warmAntigravityCatalog(service);
     assert.equal(asked, 2);
+  });
+});
+
+// The same stale id on the two other paths that read it directly (2026-12-14).
+describe('a stale gateway id behind a custom / cURL / Ollama pick: screenshots and the non-streaming chat path', () => {
+  const VISION_TIERS = ['openai', 'claude', 'gemini_flash', 'gemini_pro', 'groq'].map((family) => ({ family, tier1: 'x', tier2: 'x', tier3: 'x' }));
+  function visionHelper(state) {
+    const h = Object.create(LLMHelper.prototype);
+    Object.assign(h, {
+      useOllama: false, customProvider: null, activeCurlProvider: null, currentModelId: '', ollamaModel: '', ollamaVisionModel: null,
+      ollamaVisionCache: new Map(), ninerouterVisionModels: new Set(), configuredCustomProviders: [],
+      isLocalOnlyMode: false, isProviderDisabled: () => false, deepseekPermanentlyDead: false,
+      client: null, openaiClient: null, claudeClient: null, groqClient: null, deepseekClient: null,
+      openrouterClient: {}, litellmClient: {}, nvidiaNimClient: {}, ninerouterClient: {},
+      litellmBaseURL: 'http://localhost:4000/v1', ninerouterBaseURL: 'http://localhost:20128/v1',
+      visionHealth: new Map(), modelVersionManager: { getAllVisionTiers: () => VISION_TIERS },
+      codexCliConfig: { enabled: false, model: 'gpt-5.5' }, isCodexAvailable: () => false, antigravityFallbackModel: () => null,
+      hasNatively: () => false, hasFluxionCredential: () => true, hasAgentRouterCredential: () => true,
+      hasOpencodeCredential: () => true, opencodeModelSupportsVision: () => true, opencodeWireModel: (m) => String(m).replace('opencode/', ''), opencodeModelMeta: {},
+      maybeProbeSelectedVision: () => {}, refreshOpenRouterVisionData: async () => {},
+      ...state,
+    });
+    return h;
+  }
+  const REQ = { userContent: 'u', message: 'm', imagePaths: ['/tmp/x.png'], systemPrompt: 's' };
+  const GATEWAYS = {
+    'opencode/claude-sonnet-5': 'opencode', 'litellm/internal-model': 'litellm',
+    'nvidia_nim/meta/llama-3.2-90b-vision-instruct': 'nvidia_nim', 'openrouter/openai/gpt-4o': 'openrouter',
+    'fluxion/claude-opus-5': 'fluxion', 'agentrouter/gpt-6-astra': 'agentrouter', 'ninerouter/openai/gpt-5': 'ninerouter',
+  };
+  const localCustom = { customProvider: { id: 'c1', name: 'Mine', curlCommand: 'curl http://localhost:1234/v1 -d \'{"image":"{{IMAGE_BASE64}}"}\'' } };
+
+  test('screenshots: a gateway seats only when it is the selection, never behind a custom pick', async () => {
+    for (const [id, rung] of Object.entries(GATEWAYS)) {
+      const selected = (await visionHelper({ currentModelId: id }).buildVisionChain(REQ)).map((p) => p.id);
+      assert.ok(selected.includes(rung), `${id}: seated when selected (${selected.join(' > ')})`);
+      const stale = (await visionHelper({ currentModelId: id, ...localCustom }).buildVisionChain(REQ)).map((p) => p.id);
+      assert.ok(!stale.includes(rung), `${id}: the screenshot must not go to a gateway the user moved off (${stale.join(' > ')})`);
+    }
+  });
+
+  function chatHelper(state) {
+    const calls = [];
+    const h = Object.create(LLMHelper.prototype);
+    Object.assign(h, {
+      useOllama: false, customProvider: null, activeCurlProvider: null, isLocalOnlyMode: false, isProviderDisabled: () => false,
+      currentModelId: 'opencode/claude-sonnet-5-5', hasOpencodeCredential: () => true, hasNatively: () => true,
+      ensureOllamaModelSelected: async () => false, checkOllamaAvailable: async () => false,
+      getActiveModeGroundingInfo: () => null, assertOutboundScopes: () => {}, pickConfiguredCustomProviderForFallback: () => null,
+      textHealth: new Map(), answerLatency: new Map(), rateLimiters: new Proxy({}, { get: () => ({ acquire: async () => {} }) }),
+      openFastModelStream: () => null, codexCliConfig: { enabled: false, model: 'm' }, isCodexAvailable: () => false,
+      modelVersionManager: { getTextTieredModels: () => ({ tier1: 'x', tier2: 'x', tier3: 'x' }) },
+      _client: null, _groqClient: null, _openaiClient: null, _claudeClient: null, _deepseekClient: null,
+      ...state,
+    });
+    for (const k of Object.getOwnPropertyNames(LLMHelper.prototype)) {
+      if (/^generateWith/.test(k)) h[k] = async () => { calls.push(k); return `answer from ${k}`; };
+    }
+    return { h, calls };
+  }
+
+  test('chatWithGemini: the stale id gets no direct route when the own pick cannot answer', async () => {
+    const real = chatHelper({});
+    await real.h.chatWithGemini('hello', undefined, undefined, true);
+    assert.deepEqual(real.calls, ['generateWithOpencode'], 'the real OpenCode selection still answers directly');
+    for (const pick of [
+      { useOllama: true }, // Ollama picked but not running
+      { customProvider: { id: 'c', name: 'Mine', curlCommand: 'curl x' }, isProviderDisabled: (f) => f === 'custom' },
+      { activeCurlProvider: { id: 'k', name: 'Mine', curlCommand: 'curl x' }, isProviderDisabled: (f) => f === 'custom' },
+    ]) {
+      const x = chatHelper(pick);
+      await x.h.chatWithGemini('hello', undefined, undefined, true);
+      assert.ok(!x.calls.includes('generateWithOpencode'), `${JSON.stringify(Object.keys(pick))}: ${x.calls.join(', ')}`);
+      assert.deepEqual(x.calls, ['generateWithNatively'], 'the fallback list answers');
+    }
+  });
+});
+
+// The remaining readers of the stale id (2026-12-14), and the timer a failed
+// notes rung left armed for 120 s.
+describe('the rest of the stale-id readers behind a custom / cURL / Ollama pick', () => {
+  const OWN = [{ useOllama: true }, { customProvider: { id: 'c' } }, { activeCurlProvider: { id: 'k' } }];
+  const mk = (state) => {
+    const h = Object.create(LLMHelper.prototype);
+    Object.assign(h, { useOllama: false, customProvider: null, activeCurlProvider: null, isLocalOnlyMode: false, ...state });
+    return h;
+  };
+
+  test('a fallback rung uses its vendor default, not the old selection (keyTextCallModel mirrors generateWith*)', () => {
+    assert.equal(mk({ currentModelId: 'gpt-5.5' }).keyTextCallModel('OpenAI'), 'gpt-5.5', 'the real selection');
+    for (const pick of OWN) {
+      assert.notEqual(mk({ currentModelId: 'gpt-5.5', ...pick }).keyTextCallModel('OpenAI'), 'gpt-5.5', JSON.stringify(pick));
+      assert.notEqual(mk({ currentModelId: 'claude-opus-5', ...pick }).keyTextCallModel('Claude'), 'claude-opus-5', JSON.stringify(pick));
+    }
+  });
+
+  test('getCurrentProvider does not report an old Codex pick', () => {
+    assert.equal(mk({ currentModelId: 'codex-cli:gpt-5.5' }).getCurrentProvider(), 'codex-cli');
+    assert.deepEqual(OWN.map((pick) => mk({ currentModelId: 'codex-cli:gpt-5.5', ...pick }).getCurrentProvider()), ['ollama', 'custom', 'gemini']);
+  });
+
+  test('an Ollama pick is not timed as the old gateway', () => {
+    assert.equal(mk({ currentModelId: 'litellm/x' }).activeModelIsUserEndpoint(), true);
+    assert.equal(mk({ currentModelId: 'litellm/x' }).activeAnswerLatencyKey(), 'model:litellm/x');
+    assert.equal(mk({ currentModelId: 'litellm/x', useOllama: true }).activeModelIsUserEndpoint(), false);
+    assert.equal(mk({ currentModelId: 'litellm/x', useOllama: true }).activeAnswerLatencyKey(), null);
+  });
+
+  test('prompt-cache warm-up sends nothing to the old cloud model', async () => {
+    for (const pick of [{}, ...OWN]) {
+      const calls = [];
+      const h = mk({
+        currentModelId: 'claude-sonnet-4-6',
+        _claudeClient: { messages: { create: async () => { calls.push('claude'); return {}; } } },
+        rateLimiters: { claude: { acquire: async () => {} } },
+        _prewarmedKeys: new Set(), getPromptTier: () => 'standard', resolveLocalSystemPrompt: (p) => p, injectLanguageInstruction: (p) => p,
+        ollamaKeepAlive: -1, ollamaModel: 'llama3', ensureOllamaModelSelected: async () => false,
+        streamWithClaude: async function* () { calls.push('claude'); yield 'x'; },
+        callOllama: async () => { calls.push('ollama'); return ''; },
+        ...pick,
+      });
+      await h.prewarmPromptCache();
+      assert.deepEqual(calls.filter((c) => c === 'claude'), Object.keys(pick).length ? [] : ['claude'], JSON.stringify(pick));
+    }
+  });
+
+  test('withTimeout clears its timer when the call fails, not only when it succeeds', async () => {
+    const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
+    const before = timers();
+    await assert.rejects(mk({}).withTimeout(Promise.reject(new Error('rung failed')), 60_000, 'op'), /rung failed/);
+    assert.equal(timers(), before, 'no 60 s timer left behind');
+    assert.equal(await mk({}).withTimeout(Promise.resolve('ok'), 60_000, 'op'), 'ok');
+    assert.equal(timers(), before);
+  });
+});
+
+describe('withTimeout outcomes (19 callers, 2026-12-15)', () => {
+  const h = Object.create(LLMHelper.prototype);
+  const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
+  test('a call slower than the budget rejects with the timeout error, and the timer is gone', async () => {
+    const before = timers();
+    await assert.rejects(h.withTimeout(new Promise(() => {}), 20, 'Slow op'), /Slow op timed out after 20ms/);
+    assert.equal(timers(), before);
+  });
+  test('the call\'s own error and value pass through unchanged', async () => {
+    const err = new Error('HTTP 429');
+    await assert.rejects(h.withTimeout(Promise.reject(err), 60_000, 'op'), (e) => e === err);
+    const value = { text: 'notes' };
+    assert.equal(await h.withTimeout(Promise.resolve(value), 60_000, 'op'), value);
   });
 });

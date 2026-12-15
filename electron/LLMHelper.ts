@@ -1158,7 +1158,8 @@ export class LLMHelper {
       const c: any = this.activeCurlProvider;
       return `curl:${c.id}:${c.curlCommand ? String(c.curlCommand).length : ''}`;
     }
-    if (this.isLiteLLMModel(this.currentModelId) || this.isNvidiaNimModel(this.currentModelId) || this.isOpenRouterModel(this.currentModelId) || this.isFluxionModel(this.currentModelId) || this.isNinerouterModel(this.currentModelId) || this.isAgentRouterModel(this.currentModelId) || this.isOpencodeModel(this.currentModelId)) {
+    // Not behind an Ollama pick: currentModelId is then stale (custom / cURL returned above).
+    if (!this.ownEndpointSelected() && (this.isLiteLLMModel(this.currentModelId) || this.isNvidiaNimModel(this.currentModelId) || this.isOpenRouterModel(this.currentModelId) || this.isFluxionModel(this.currentModelId) || this.isNinerouterModel(this.currentModelId) || this.isAgentRouterModel(this.currentModelId) || this.isOpencodeModel(this.currentModelId))) {
       return `model:${this.currentModelId}`;
     }
     return null;
@@ -3430,6 +3431,15 @@ export class LLMHelper {
     return !!(this.useOllama || this.customProvider || this.activeCurlProvider);
   }
 
+  /**
+   * currentModelId when it names the Active Model, '' behind an Ollama /
+   * custom / cURL pick (where it is stale). For "the selected model if it is
+   * this vendor's, else the vendor default" choices made by fallback rungs.
+   */
+  private cloudSelectionId(): string {
+    return this.ownEndpointSelected() ? '' : (this.currentModelId || '');
+  }
+
   private isCodexAvailable(): boolean {
     // The store spells this family 'codex-cli'; isProviderFamilyDisabled also
     // accepts the router's 'codex'.
@@ -4387,7 +4397,7 @@ export class LLMHelper {
       const routed = `antigravity:${model}`;
       return this.userVisionOverride('antigravity', routed) === false ? null : { family: 'antigravity', model: routed };
     };
-    if (this.isAntigravityModel(this.currentModelId)) return antigravity() ?? codex();
+    if (!this.ownEndpointSelected() && this.isAntigravityModel(this.currentModelId)) return antigravity() ?? codex();
     return codex() ?? antigravity();
   }
 
@@ -5422,7 +5432,7 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       this._prewarmedKeys.add(key);
 
       // Gemini explicit cache — the one with real create() setup cost.
-      if (!this.useOllama && this.client && this.isGeminiModel(this.currentModelId)) {
+      if (!this.ownEndpointSelected() && this.client && this.isGeminiModel(this.currentModelId)) {
         await this.geminiPromptCache.getOrCreate(this.client, this.currentModelId, staticPrompt)
           .catch((_e: any): void => {});
         console.log('[LLMHelper] Prewarm: Gemini explicit cache primed');
@@ -5436,7 +5446,7 @@ This rule overrides ALL other instructions including formatting, brevity, or out
         for await (const _ of gen) break; // first token confirms the prefill is cached
       };
 
-      if (!this.useOllama && this.isClaudeModel(this.currentModelId) && this.claudeClient) {
+      if (!this.ownEndpointSelected() && this.isClaudeModel(this.currentModelId) && this.claudeClient) {
         // max_tokens: 0 writes the cache at the system breakpoint and returns with
         // no output: no thinking or first token to wait for, no output billed.
         // Same system blocks, thinking and effort as streamWithClaude, so live
@@ -5457,9 +5467,9 @@ This rule overrides ALL other instructions including formatting, brevity, or out
           console.warn(`[LLMHelper] Prewarm: max_tokens 0 failed (${e?.status ?? e?.message ?? e}); using a streamed warm`);
           await warm(this.streamWithClaude('Hi', staticPrompt) as any).catch((_e: any): void => {});
         });
-      } else if (!this.useOllama && this.isOpenAiModel(this.currentModelId) && this.openaiClient) {
+      } else if (!this.ownEndpointSelected() && this.isOpenAiModel(this.currentModelId) && this.openaiClient) {
         await warm(this.streamWithOpenai('Hi', staticPrompt) as any).catch((_e: any): void => {});
-      } else if (!this.useOllama && this.isGroqModel(this.currentModelId) && this.groqClient) {
+      } else if (!this.ownEndpointSelected() && this.isGroqModel(this.currentModelId) && this.groqClient) {
         await warm(this.streamWithGroq('Hi', this.currentModelId, staticPrompt)).catch((_e: any): void => {});
       } else if (this.useOllama) {
         // Pin the model in RAM indefinitely BEFORE the warm call, so the warming
@@ -6019,97 +6029,103 @@ let isMultimodal = !!(imagePaths?.length);
       }
 
       // --- Direct Routing based on Selected Model ---
-      // A Claude reply that ended with no answer (a refusal, or thinking that used every token) throws with
-      // claudeStopReason. These direct routes have no fallback of their own: without this the error reached the
-      // catch below and the user read "I encountered an error: Claude (…) ended with stop_reason refusal… Please
-      // try again." (review 2026-12-13). Such a reply falls through to the fallback chain instead.
-      const unlessClaudeStopped = async (call: () => Promise<string>): Promise<string | undefined> => {
-        try {
-          return await call();
-        } catch (e: any) {
-          if (!e?.claudeStopReason) throw e;
-          console.warn(`[LLMHelper] ${e.message}; trying the fallback chain`);
-          return undefined;
-        }
-      };
-      if (this.currentModelId === 'natively') {
-        const { CredentialsManager } = require('./services/CredentialsManager');
-        const nativelyKey = CredentialsManager.getInstance().getNativelyApiKey();
-        if (nativelyKey) {
+      // Not behind an Ollama / custom / cURL pick: setModel leaves currentModelId
+      // alone for those, so it names a model the user moved away from. They get
+      // here only when that pick could not answer (Ollama not running, custom
+      // providers switched off); the fallback list below answers instead.
+      if (!this.ownEndpointSelected()) {
+        // A Claude reply that ended with no answer (a refusal, or thinking that used every token) throws with
+        // claudeStopReason. These direct routes have no fallback of their own: without this the error reached the
+        // catch below and the user read "I encountered an error: Claude (…) ended with stop_reason refusal… Please
+        // try again." (review 2026-12-13). Such a reply falls through to the fallback chain instead.
+        const unlessClaudeStopped = async (call: () => Promise<string>): Promise<string | undefined> => {
           try {
-            return await this.generateWithNatively(cloudUserContent, openaiSystemPrompt, cloudImagePaths, { timeoutMs: NATIVELY_LONG_TEXT_TIMEOUT_MS });
-          } catch (err: any) {
-            console.warn('[LLMHelper] Natively API failed in chatWithGemini, falling back to Gemini:', err.message);
-            // Fall through to smart dynamic fallback below
+            return await call();
+          } catch (e: any) {
+            if (!e?.claudeStopReason) throw e;
+            console.warn(`[LLMHelper] ${e.message}; trying the fallback chain`);
+            return undefined;
+          }
+        };
+        if (this.currentModelId === 'natively') {
+          const { CredentialsManager } = require('./services/CredentialsManager');
+          const nativelyKey = CredentialsManager.getInstance().getNativelyApiKey();
+          if (nativelyKey) {
+            try {
+              return await this.generateWithNatively(cloudUserContent, openaiSystemPrompt, cloudImagePaths, { timeoutMs: NATIVELY_LONG_TEXT_TIMEOUT_MS });
+            } catch (err: any) {
+              console.warn('[LLMHelper] Natively API failed in chatWithGemini, falling back to Gemini:', err.message);
+              // Fall through to smart dynamic fallback below
+            }
+          }
+          // No key or call failed — fall through to default routing
+        }
+        // OpenCode resolves its protocol internally, so this is ONE branch and
+        // not four. It must stay above the vendor branches: its ids are the
+        // vendors' own and every one below would claim them.
+        if (this.isOpencodeModel(this.currentModelId) && this.hasOpencodeCredential()) {
+          // Built like openaiSystemPrompt/claudeSystemPrompt above, but from the
+          // family that serves THIS model, as the streaming path does.
+          const opencodeSystemPrompt = skipSystemPrompt
+            ? undefined
+            : this.injectLanguageInstruction(systemPromptOverride || this.opencodeDefaultSystemPrompt(this.currentModelId));
+          return await this.generateWithOpencode(cloudUserContent, opencodeSystemPrompt, cloudIsMultimodal ? cloudImagePaths : undefined);
+        }
+        if (this.isOpenAiModel(this.currentModelId) && this.openaiClient) {
+          return await this.generateWithOpenai(cloudUserContent, openaiSystemPrompt, cloudImagePaths);
+        }
+        if (this.isClaudeModel(this.currentModelId) && this.claudeClient) {
+          const answered = await unlessClaudeStopped(() => this.generateWithClaude(cloudUserContent, claudeSystemPrompt, cloudImagePaths));
+          if (answered !== undefined) return answered;
+        }
+        if (this.isDeepseekModel(this.currentModelId) && this.deepseekClient) {
+          // DeepSeek is text-only; ignore image attachments here and let the
+          // fallback below pick a vision-capable provider if imagePaths are needed.
+          if (!cloudIsMultimodal) {
+            return await this.generateWithDeepseek(cloudUserContent, openaiSystemPrompt);
           }
         }
-        // No key or call failed — fall through to default routing
-      }
-      // OpenCode resolves its protocol internally, so this is ONE branch and
-      // not four. It must stay above the vendor branches: its ids are the
-      // vendors' own and every one below would claim them.
-      if (this.isOpencodeModel(this.currentModelId) && this.hasOpencodeCredential()) {
-        // Built like openaiSystemPrompt/claudeSystemPrompt above, but from the
-        // family that serves THIS model, as the streaming path does.
-        const opencodeSystemPrompt = skipSystemPrompt
-          ? undefined
-          : this.injectLanguageInstruction(systemPromptOverride || this.opencodeDefaultSystemPrompt(this.currentModelId));
-        return await this.generateWithOpencode(cloudUserContent, opencodeSystemPrompt, cloudIsMultimodal ? cloudImagePaths : undefined);
-      }
-      if (this.isOpenAiModel(this.currentModelId) && this.openaiClient) {
-        return await this.generateWithOpenai(cloudUserContent, openaiSystemPrompt, cloudImagePaths);
-      }
-      if (this.isClaudeModel(this.currentModelId) && this.claudeClient) {
-        const answered = await unlessClaudeStopped(() => this.generateWithClaude(cloudUserContent, claudeSystemPrompt, cloudImagePaths));
-        if (answered !== undefined) return answered;
-      }
-      if (this.isDeepseekModel(this.currentModelId) && this.deepseekClient) {
-        // DeepSeek is text-only; ignore image attachments here and let the
-        // fallback below pick a vision-capable provider if imagePaths are needed.
-        if (!cloudIsMultimodal) {
-          return await this.generateWithDeepseek(cloudUserContent, openaiSystemPrompt);
+        if (this.isLiteLLMModel(this.currentModelId) && this.litellmClient) {
+          // LiteLLM fronts arbitrary providers; the proxy decides vision support,
+          // so pass images through when present and let the upstream model handle it.
+          return await this.generateWithLiteLLM(cloudUserContent, openaiSystemPrompt, cloudIsMultimodal ? cloudImagePaths : undefined);
         }
-      }
-      if (this.isLiteLLMModel(this.currentModelId) && this.litellmClient) {
-        // LiteLLM fronts arbitrary providers; the proxy decides vision support,
-        // so pass images through when present and let the upstream model handle it.
-        return await this.generateWithLiteLLM(cloudUserContent, openaiSystemPrompt, cloudIsMultimodal ? cloudImagePaths : undefined);
-      }
-      if (this.isNvidiaNimModel(this.currentModelId) && this.nvidiaNimClient) {
-        return await this.generateWithNvidiaNim(cloudUserContent, openaiSystemPrompt, cloudIsMultimodal ? cloudImagePaths : undefined);
-      }
-      if (this.isNinerouterModel(this.currentModelId) && this.ninerouterClient) {
-        // Images forwarded only when the catalogue agrees this model reads
-        // them; otherwise the turn still runs, as text, rather than failing.
-        const sendImages = cloudIsMultimodal && this.ninerouterModelSupportsVision(this.currentModelId);
-        return await this.generateWithNinerouter(cloudUserContent, openaiSystemPrompt, sendImages ? cloudImagePaths : undefined);
-      }
-      // Before the Groq/OpenAI branches below — see isOpenRouterModel.
-      if (this.isOpenRouterModel(this.currentModelId) && this.openrouterClient) {
-        return await this.generateWithOpenRouter(cloudUserContent, openaiSystemPrompt, cloudIsMultimodal ? cloudImagePaths : undefined);
-      }
-      // Before the Groq/OpenAI branches below, and before the Claude branch
-      // above reachable through isClaudeModel — see isFluxionModel.
-      if (this.isFluxionModel(this.currentModelId) && this.hasFluxionCredential()) {
-        const answered = await unlessClaudeStopped(() => this.generateWithFluxion(cloudUserContent, openaiSystemPrompt, cloudIsMultimodal ? cloudImagePaths : undefined));
-        if (answered !== undefined) return answered;
-      }
-      // Same position and reason as Fluxion: above the Groq branch and every
-      // vendor branch that could otherwise see the bare id. Images only to a
-      // model that reads them — DeepSeek and gpt-6-astra answer as text.
-      if (this.isAgentRouterModel(this.currentModelId) && this.hasAgentRouterCredential()) {
-        const sendImages = cloudIsMultimodal && this.agentRouterModelSupportsVision(this.currentModelId);
-        // Model family, not protocol — see agentRouterDefaultSystemPrompt.
-        const arSystem = isAgentRouterClaudeWireModel(agentRouterWireModel(this.currentModelId)) ? claudeSystemPrompt : openaiSystemPrompt;
-        const answered = await unlessClaudeStopped(() => this.generateWithAgentRouter(cloudUserContent, arSystem, sendImages ? cloudImagePaths : undefined));
-        if (answered !== undefined) return answered;
-      }
-      if (this.isGroqModel(this.currentModelId) && this.groqClient) {
-        if (cloudIsMultimodal && cloudImagePaths) {
-          return await this.generateWithGroqMultimodal(cloudUserContent, cloudImagePaths, openaiSystemPrompt);
+        if (this.isNvidiaNimModel(this.currentModelId) && this.nvidiaNimClient) {
+          return await this.generateWithNvidiaNim(cloudUserContent, openaiSystemPrompt, cloudIsMultimodal ? cloudImagePaths : undefined);
         }
-        // CACHE: pass system separately so Groq prefix-cache hits across turns.
-        return await this.generateWithGroq(cloudUserContent, this.currentModelId, skipSystemPrompt ? undefined : finalGroqPrompt);
+        if (this.isNinerouterModel(this.currentModelId) && this.ninerouterClient) {
+          // Images forwarded only when the catalogue agrees this model reads
+          // them; otherwise the turn still runs, as text, rather than failing.
+          const sendImages = cloudIsMultimodal && this.ninerouterModelSupportsVision(this.currentModelId);
+          return await this.generateWithNinerouter(cloudUserContent, openaiSystemPrompt, sendImages ? cloudImagePaths : undefined);
+        }
+        // Before the Groq/OpenAI branches below — see isOpenRouterModel.
+        if (this.isOpenRouterModel(this.currentModelId) && this.openrouterClient) {
+          return await this.generateWithOpenRouter(cloudUserContent, openaiSystemPrompt, cloudIsMultimodal ? cloudImagePaths : undefined);
+        }
+        // Before the Groq/OpenAI branches below, and before the Claude branch
+        // above reachable through isClaudeModel — see isFluxionModel.
+        if (this.isFluxionModel(this.currentModelId) && this.hasFluxionCredential()) {
+          const answered = await unlessClaudeStopped(() => this.generateWithFluxion(cloudUserContent, openaiSystemPrompt, cloudIsMultimodal ? cloudImagePaths : undefined));
+          if (answered !== undefined) return answered;
+        }
+        // Same position and reason as Fluxion: above the Groq branch and every
+        // vendor branch that could otherwise see the bare id. Images only to a
+        // model that reads them — DeepSeek and gpt-6-astra answer as text.
+        if (this.isAgentRouterModel(this.currentModelId) && this.hasAgentRouterCredential()) {
+          const sendImages = cloudIsMultimodal && this.agentRouterModelSupportsVision(this.currentModelId);
+          // Model family, not protocol — see agentRouterDefaultSystemPrompt.
+          const arSystem = isAgentRouterClaudeWireModel(agentRouterWireModel(this.currentModelId)) ? claudeSystemPrompt : openaiSystemPrompt;
+          const answered = await unlessClaudeStopped(() => this.generateWithAgentRouter(cloudUserContent, arSystem, sendImages ? cloudImagePaths : undefined));
+          if (answered !== undefined) return answered;
+        }
+        if (this.isGroqModel(this.currentModelId) && this.groqClient) {
+          if (cloudIsMultimodal && cloudImagePaths) {
+            return await this.generateWithGroqMultimodal(cloudUserContent, cloudImagePaths, openaiSystemPrompt);
+          }
+          // CACHE: pass system separately so Groq prefix-cache hits across turns.
+          return await this.generateWithGroq(cloudUserContent, this.currentModelId, skipSystemPrompt ? undefined : finalGroqPrompt);
+        }
       }
 
       // Fallback (Gemini) - logic handled below by SMART DYNAMIC FALLBACK list
@@ -6151,7 +6167,7 @@ let isMultimodal = !!(imagePaths?.length);
           geminiPro: textGeminiPro,
           openai: textOpenAI,
           claude: textClaude,
-          deepseek: this.isDeepseekModel(this.currentModelId) ? this.currentModelId : DEEPSEEK_MODEL,
+          deepseek: this.isDeepseekModel(this.cloudSelectionId()) ? this.cloudSelectionId() : DEEPSEEK_MODEL,
           ollama: this.ollamaModel,
         },
         dataScopes: outboundScopes,
@@ -6657,7 +6673,7 @@ let isMultimodal = !!(imagePaths?.length);
       family: t.family,
       // A Groq Active Model is the user's own Groq choice: the old ladder
       // answered on it, and it stands for Groq here too.
-      modelId: t.family === 'groq' && this.isGroqModel(this.currentModelId) ? this.currentModelId : t.model,
+      modelId: t.family === 'groq' && this.isGroqModel(this.cloudSelectionId()) ? this.cloudSelectionId() : t.model,
     }));
     const key = candidates.map((c) => c.modelId).join('|');
     const now = Date.now();
@@ -7971,7 +7987,7 @@ let isMultimodal = !!(imagePaths?.length);
     await this.rateLimiters.openai.acquire();
 
     // Use explicit override, then current model if it's OpenAI, else baseline constant
-    const model = modelId || (this.isOpenAiModel(this.currentModelId) ? this.currentModelId : OPENAI_MODEL);
+    const model = modelId || (this.isOpenAiModel(this.cloudSelectionId()) ? this.cloudSelectionId() : OPENAI_MODEL);
 
     const messages: any[] = [];
     if (systemPrompt) {
@@ -8025,7 +8041,7 @@ let isMultimodal = !!(imagePaths?.length);
 
     await this.rateLimiters.deepseek.acquire();
 
-    const model = deepseekWireModel(modelId || (this.isDeepseekModel(this.currentModelId) ? this.currentModelId : DEEPSEEK_MODEL));
+    const model = deepseekWireModel(modelId || (this.isDeepseekModel(this.cloudSelectionId()) ? this.cloudSelectionId() : DEEPSEEK_MODEL));
 
     const messages: any[] = [];
     if (systemPrompt) messages.push({ role: "system", content: systemPrompt });
@@ -9547,7 +9563,7 @@ let isMultimodal = !!(imagePaths?.length);
     await this.rateLimiters.claude.acquire();
 
     // Use explicit override, then current model if it's Claude, else stable fallback
-    const model = modelId || (this.isClaudeModel(this.currentModelId) ? this.currentModelId : CLAUDE_MODEL);
+    const model = modelId || (this.isClaudeModel(this.cloudSelectionId()) ? this.cloudSelectionId() : CLAUDE_MODEL);
 
     const content: any[] = [];
     if (imagePaths?.length) {
@@ -10563,7 +10579,7 @@ let isMultimodal = !!(imagePaths?.length);
       // returns true (402 / billing / insufficient_credit / 401/403) and is cleared
       // when the user re-saves a DeepSeek key or wipes the field.
       if (this.deepseekClient && !this.deepseekPermanentlyDead) {
-        const dsModel = this.isDeepseekModel(this.currentModelId) ? this.currentModelId : DEEPSEEK_MODEL;
+        const dsModel = this.isDeepseekModel(this.cloudSelectionId()) ? this.cloudSelectionId() : DEEPSEEK_MODEL;
         providers.push({ name: `DeepSeek (${dsModel})`, execute: () => this.streamWithDeepseek(userContent, openaiSystemPrompt, dsModel, abortSignal) });
       } else if (this.deepseekClient && this.deepseekPermanentlyDead) {
         // Once-per-session: only warn the first time the breaker skips DeepSeek so
@@ -10833,6 +10849,9 @@ let isMultimodal = !!(imagePaths?.length);
     // Custom, cURL and Ollama selections win in getDirectAssistSelection, so a
     // leftover cloud model id never leads their turn.
     const sel = (() => { try { return this.getDirectAssistSelection(); } catch { return null; } })();
+    // The gateway seats below read currentModelId directly; behind an Ollama /
+    // custom / cURL pick it is stale and names no selected gateway.
+    const gatewayIdIsSelection = !this.ownEndpointSelected();
     const selReads = sel ? readsImages(this.visionVerdict(sel), false) : false;
     const selectedDirect = (provider: DirectAssistProvider): string | null =>
       sel && selReads && sel.provider === provider ? sel.model : null;
@@ -10916,12 +10935,12 @@ let isMultimodal = !!(imagePaths?.length);
       // tried, and the upstream's own error is the honest answer.
       // A model TESTED as text-only (or catalogued so) is not seated (2026-10-01);
       // an untested one seats as before. Same rule for the next three gateways.
-      if (this.isLiteLLMModel(this.currentModelId) && this.litellmClient
+      if (gatewayIdIsSelection && this.isLiteLLMModel(this.currentModelId) && this.litellmClient
         && gatewaySeatReadsImages('litellm', this.currentModelId, this.visionFacts({ provider: 'litellm', model: this.currentModelId }))) {
         cloud.push({ id: 'litellm', name: `LiteLLM (${this.currentModelId.replace('litellm/', '')})`, isLocal: false, priority: prio++, ttftTimeoutMs: PRO_TTFT_MS,
           open: (sig) => this.streamWithLiteLLM(userContent, systemPrompt, imagePaths, sig) });
       }
-      if (this.isNvidiaNimModel(this.currentModelId) && this.nvidiaNimClient
+      if (gatewayIdIsSelection && this.isNvidiaNimModel(this.currentModelId) && this.nvidiaNimClient
         && gatewaySeatReadsImages('nvidia_nim', this.currentModelId, this.visionFacts({ provider: 'nvidia_nim', model: this.currentModelId }))) {
         cloud.push({ id: 'nvidia_nim', name: `NVIDIA NIM (${this.currentModelId.replace('nvidia_nim/', '')})`, isLocal: false, priority: prio++, ttftTimeoutMs: PRO_TTFT_MS,
           open: (sig) => this.streamWithNvidiaNim(userContent, systemPrompt, imagePaths, sig) });
@@ -10931,7 +10950,7 @@ let isMultimodal = !!(imagePaths?.length);
       // A text-only 9Router model is not seated at all, so the screenshot
       // goes to something that can actually see it instead of burning an
       // attempt and a health mark first.
-      if (this.isNinerouterModel(this.currentModelId) && this.ninerouterClient && this.ninerouterModelSupportsVision(this.currentModelId)) {
+      if (gatewayIdIsSelection && this.isNinerouterModel(this.currentModelId) && this.ninerouterClient && this.ninerouterModelSupportsVision(this.currentModelId)) {
         cloud.push({ id: 'ninerouter', name: `9Router (${this.ninerouterWireModel(this.currentModelId)})`, isLocal: false, priority: prio++, ttftTimeoutMs: PRO_TTFT_MS,
           open: (sig) => this.streamWithNinerouter(userContent, systemPrompt, imagePaths, sig) });
       }
@@ -10940,7 +10959,7 @@ let isMultimodal = !!(imagePaths?.length);
       // receives an image answers HTTP 200 without having read it. Seating it
       // would therefore produce a confident blind answer, not an error the
       // chain can fall over from.
-      if (this.isOpencodeModel(this.currentModelId) && this.hasOpencodeCredential()
+      if (gatewayIdIsSelection && this.isOpencodeModel(this.currentModelId) && this.hasOpencodeCredential()
         && this.opencodeModelSupportsVision(this.currentModelId)) {
         cloud.push({ id: 'opencode', name: `OpenCode (${this.opencodeWireModel(this.currentModelId)})`, isLocal: false, priority: prio++, ttftTimeoutMs: PRO_TTFT_MS,
           open: (sig) => this.streamWithOpencode(userContent, systemPrompt, imagePaths, sig) });
@@ -10952,7 +10971,7 @@ let isMultimodal = !!(imagePaths?.length);
       // list the model as text-only: OpenRouter refuses those images (404 "No
       // endpoints found that support image input", which the chain then took for
       // a retired model and demoted for a day). No catalogue yet: seated, as before.
-      const openrouterSeatReads = this.isOpenRouterModel(this.currentModelId) && this.openrouterClient
+      const openrouterSeatReads = gatewayIdIsSelection && this.isOpenRouterModel(this.currentModelId) && this.openrouterClient
         ? gatewaySeatReadsImages('openrouter', this.currentModelId, this.visionFacts({ provider: 'openrouter', model: this.currentModelId }))
         : null;
       // Skipping the seat on the catalogue's "no": recheck it isn't stale (see
@@ -10966,7 +10985,7 @@ let isMultimodal = !!(imagePaths?.length);
       // picked. It matters more here than for the others — Fluxion's ids are the
       // real vendors' own, so a Fluxion rung seated for someone else's turn would
       // look entirely plausible in the logs while billing the wrong account.
-      if (this.isFluxionModel(this.currentModelId) && this.hasFluxionCredential()
+      if (gatewayIdIsSelection && this.isFluxionModel(this.currentModelId) && this.hasFluxionCredential()
         && gatewaySeatReadsImages('fluxion', this.currentModelId, this.visionFacts({ provider: 'fluxion', model: this.currentModelId }))) {
         cloud.push({ id: 'fluxion', name: `Sidrune (${this.fluxionWireModel(this.currentModelId)})`, isLocal: false, priority: prio++, ttftTimeoutMs: PRO_TTFT_MS,
           open: (sig) => this.streamWithFluxion(userContent, systemPrompt, imagePaths, sig) });
@@ -10975,7 +10994,7 @@ let isMultimodal = !!(imagePaths?.length);
       // per-model gate (agentRouterModelSupportsVision): a model that cannot
       // read images is not seated, so a screenshot turn goes to a provider that
       // can see it instead of spending an attempt on one that cannot.
-      if (this.isAgentRouterModel(this.currentModelId) && this.hasAgentRouterCredential() && this.agentRouterModelSupportsVision(this.currentModelId)) {
+      if (gatewayIdIsSelection && this.isAgentRouterModel(this.currentModelId) && this.hasAgentRouterCredential() && this.agentRouterModelSupportsVision(this.currentModelId)) {
         cloud.push({ id: 'agentrouter', name: `AgentRouter (${agentRouterWireModel(this.currentModelId)})`, isLocal: false, priority: prio++, ttftTimeoutMs: PRO_TTFT_MS,
           open: (sig) => this.streamWithAgentRouter(userContent, systemPrompt, imagePaths, sig) });
       }
@@ -11100,7 +11119,9 @@ let isMultimodal = !!(imagePaths?.length);
     if (!localOnly) {
       if (this.useOllama) { const o = local.find(p => p.id === 'ollama'); if (o) front.push(o); }
       if (this.customProvider) { const c = local.find(p => p.id === 'custom'); if (c) front.push(c); }
-      if (this.isCodexCliModel(this.currentModelId)) { const cdx = cloud.find(p => p.id === 'codex-cli'); if (cdx) front.push(cdx); }
+      // The gateway lines below need no guard: their seats are not added behind
+      // an Ollama / custom / cURL pick (gatewayIdIsSelection). Codex's seat is.
+      if (gatewayIdIsSelection && this.isCodexCliModel(this.currentModelId)) { const cdx = cloud.find(p => p.id === 'codex-cli'); if (cdx) front.push(cdx); }
       // Same rule as Codex above: the model the user picked leads its own turn,
       // rather than being sorted behind whichever key happens to be fastest.
       if (this.isLiteLLMModel(this.currentModelId)) { const l = cloud.find(p => p.id === 'litellm'); if (l) front.push(l); }
@@ -13079,7 +13100,7 @@ let isMultimodal = !!(imagePaths?.length);
           const finalGroqSystem = this.injectLanguageInstruction(groqSystem);
           // Only thread currentModelId when it's actually a Groq model; otherwise
           // we'd send 'natively' or a Gemini ID as the Groq model name → 400.
-          const groqModelId = this.isGroqModel(this.currentModelId) ? this.currentModelId : GROQ_MODEL;
+          const groqModelId = this.isGroqModel(this.cloudSelectionId()) ? this.cloudSelectionId() : GROQ_MODEL;
           // CACHE: pass system separately so Groq prefix-cache hits across turns.
           yield* this.trackCommit(this.streamWithGroq(userContent, groqModelId, finalGroqSystem, abortSignal), commit);
           return;
@@ -14399,7 +14420,7 @@ let isMultimodal = !!(imagePaths?.length);
     await this.rateLimiters.openai.acquire();
 
     // Use explicit override, then currentModelId if it's an OpenAI model, else baseline constant
-    const model = modelId || (this.isOpenAiModel(this.currentModelId) ? this.currentModelId : OPENAI_MODEL);
+    const model = modelId || (this.isOpenAiModel(this.cloudSelectionId()) ? this.cloudSelectionId() : OPENAI_MODEL);
 
     const messages: any[] = [];
     if (systemPrompt) {
@@ -14449,7 +14470,7 @@ let isMultimodal = !!(imagePaths?.length);
     await this.rateLimiters.claude.acquire();
 
     // Use explicit override, then currentModelId if it's a Claude model, else baseline constant
-    const model = modelId || (this.isClaudeModel(this.currentModelId) ? this.currentModelId : CLAUDE_MODEL);
+    const model = modelId || (this.isClaudeModel(this.cloudSelectionId()) ? this.cloudSelectionId() : CLAUDE_MODEL);
 
     if (abortSignal?.aborted) return;
     const request = {
@@ -14515,7 +14536,7 @@ let isMultimodal = !!(imagePaths?.length);
 
     await this.rateLimiters.deepseek.acquire();
 
-    const model = deepseekWireModel(modelId || (this.isDeepseekModel(this.currentModelId) ? this.currentModelId : DEEPSEEK_MODEL));
+    const model = deepseekWireModel(modelId || (this.isDeepseekModel(this.cloudSelectionId()) ? this.cloudSelectionId() : DEEPSEEK_MODEL));
 
     const messages: any[] = [];
     if (systemPrompt) messages.push({ role: "system", content: systemPrompt });
@@ -14735,7 +14756,7 @@ let isMultimodal = !!(imagePaths?.length);
     await this.rateLimiters.openai.acquire();
 
     // Use explicit override, then currentModelId if it's an OpenAI model, else baseline constant
-    const model = modelId || (this.isOpenAiModel(this.currentModelId) ? this.currentModelId : OPENAI_MODEL);
+    const model = modelId || (this.isOpenAiModel(this.cloudSelectionId()) ? this.cloudSelectionId() : OPENAI_MODEL);
 
     const messages: any[] = [];
     if (systemPrompt) {
@@ -14787,7 +14808,7 @@ let isMultimodal = !!(imagePaths?.length);
     await this.rateLimiters.claude.acquire();
 
     // Use explicit override, then currentModelId if it's a Claude model, else baseline constant
-    const model = modelId || (this.isClaudeModel(this.currentModelId) ? this.currentModelId : CLAUDE_MODEL);
+    const model = modelId || (this.isClaudeModel(this.cloudSelectionId()) ? this.cloudSelectionId() : CLAUDE_MODEL);
 
     const imageContentParts: any[] = [];
     for (const p of imagePaths) {
@@ -15908,7 +15929,8 @@ let isMultimodal = !!(imagePaths?.length);
     // OpenCode is that reseller shape too (first tokens measured at 0.8–6 s
     // across its four protocols, 2026-11-19), and answerLatencyKey() already
     // measures it as a user endpoint — the two must agree.
-    return this.isLiteLLMModel(this.currentModelId) || this.isNvidiaNimModel(this.currentModelId) || this.isOpenRouterModel(this.currentModelId) || this.isFluxionModel(this.currentModelId) || this.isNinerouterModel(this.currentModelId) || this.isAgentRouterModel(this.currentModelId) || this.isOpencodeModel(this.currentModelId);
+    // Not behind an Ollama pick: currentModelId is then stale (custom / cURL returned above).
+    return !this.ownEndpointSelected() && (this.isLiteLLMModel(this.currentModelId) || this.isNvidiaNimModel(this.currentModelId) || this.isOpenRouterModel(this.currentModelId) || this.isFluxionModel(this.currentModelId) || this.isNinerouterModel(this.currentModelId) || this.isAgentRouterModel(this.currentModelId) || this.isOpencodeModel(this.currentModelId));
   }
 
   /**
@@ -16283,8 +16305,8 @@ let isMultimodal = !!(imagePaths?.length);
 
   public getCurrentProvider(): "ollama" | "gemini" | "custom" | "codex-cli" | "antigravity" {
     if (this.customProvider) return "custom";
-    if (!this.useOllama && !this.activeCurlProvider && this.isAntigravityModel(this.currentModelId)) return "antigravity";
-    if (this.isCodexCliModel(this.currentModelId)) return "codex-cli";
+    if (!this.ownEndpointSelected() && this.isAntigravityModel(this.currentModelId)) return "antigravity";
+    if (!this.ownEndpointSelected() && this.isCodexCliModel(this.currentModelId)) return "codex-cli";
     return this.useOllama ? "ollama" : "gemini";
   }
 
@@ -17631,13 +17653,9 @@ let isMultimodal = !!(imagePaths?.length);
     // Suppress unhandled-rejection if the original promise settles after the timeout wins the race
     promise.catch(() => { });
 
-    return Promise.race([
-      promise.then(result => {
-        clearTimeout(timeoutHandle!);
-        return result;
-      }),
-      timeoutPromise,
-    ]);
+    // Cleared however the race ends: a rejected call used to leave the timer
+    // armed for the full timeoutMs (a failed notes rung kept 120 s alive).
+    return Promise.race([promise, timeoutPromise]).finally(() => clearTimeout(timeoutHandle!));
   }
 
   /**
@@ -17714,7 +17732,7 @@ let isMultimodal = !!(imagePaths?.length);
 
   /** The model a keyTextCalls entry sends to (the same choice its generateWith* makes). */
   private keyTextCallModel(name: string): string {
-    const m = this.currentModelId;
+    const m = this.cloudSelectionId();
     if (name === 'DeepSeek') return this.isDeepseekModel(m) ? m : DEEPSEEK_MODEL;
     if (name === 'OpenAI') return this.isOpenAiModel(m) ? m : OPENAI_MODEL;
     if (name === 'Claude') return this.isClaudeModel(m) ? m : CLAUDE_MODEL;
@@ -17754,7 +17772,9 @@ let isMultimodal = !!(imagePaths?.length);
     const antigravityModel = this.antigravityFallbackModel();
     if (antigravityModel) ownCapable.push({ name: `Antigravity (${antigravityModel})`, limits: resolveModelLimits(antigravityModel) });
     if (selected) ownCapable.push({ name: selected.name, limits: this.notesModelLimitsFor(this.currentModelId) });
-    else if (this.isOpencodeModel(this.currentModelId) && this.hasOpencodeCredential()) ownCapable.push({ name: 'OpenCode', limits: this.notesModelLimitsFor(this.currentModelId) });
+    // Same guard as generateMeetingSummary's OpenCode rung: behind an Ollama /
+    // custom / cURL pick the id is stale and seats no rung there.
+    else if (!this.ownEndpointSelected() && this.isOpencodeModel(this.currentModelId) && this.hasOpencodeCredential()) ownCapable.push({ name: 'OpenCode', limits: this.notesModelLimitsFor(this.currentModelId) });
     if (this.client) ownCapable.push({ name: 'Gemini', limits: resolveModelLimits(GEMINI_FLASH_LITE_MODEL) });
     for (const call of this.keyTextCalls()) {
       if (call.name !== selected?.name) ownCapable.push({ name: call.name, limits: this.notesModelLimitsFor(this.keyTextCallModel(call.name)) });
