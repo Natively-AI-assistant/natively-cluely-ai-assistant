@@ -53,11 +53,9 @@ describe('protected invariants still hold', () => {
       assert.ok(tiny[name].includes('IDENTITY GUARD'), `${name} lost the identity guard`);
     }
   });
-  test('SALES confidential-pricing template stays near the end', () => {
-    const p = tiny.TINY_MODE_SALES_PROMPT;
-    const idx = p.indexOf('CONFIDENTIAL-PRICING TEMPLATE');
-    assert.ok(idx > 0);
-    assert.ok(p.length - idx < 900, `pricing template drifted: ${p.length - idx} chars from end`);
+  test('SALES has no confidential-pricing template since 2026-12-16', () => {
+    assert.ok(!tiny.TINY_MODE_SALES_PROMPT.includes('CONFIDENTIAL-PRICING TEMPLATE'));
+    assert.ok(!/Never name walkaway/.test(tiny.TINY_MODE_LOOKING_FOR_WORK_PROMPT ?? ''));
   });
   test('conditional coding format rule still present', () => {
     assert.match(tiny.TINY_ANSWER_PROMPT, /If the user says code only/i);

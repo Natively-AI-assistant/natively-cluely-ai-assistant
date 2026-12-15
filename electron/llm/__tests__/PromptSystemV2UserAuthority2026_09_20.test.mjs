@@ -63,7 +63,9 @@ describe('the final check stops vetoing the user’s formatting', () => {
       const p = build({ tier, customInstructions: 'Answer as three bullet points.' });
       const fc = p.slice(p.indexOf('<final_check>'));
       assert.match(fc, /grounded/i);
-      assert.match(fc, /confidential/i);
+      // No confidentiality law since 2026-12-16 (owner: nothing in the user's material is withheld).
+      assert.doesNotMatch(fc, /confidential/i);
+      assert.match(fc, /Grounding and the silence gate are never defaults/);
       assert.match(fc, /silence gate/i);
     });
     test(`${tier}: WITHOUT instructions the prompt is byte-identical to before`, () => {

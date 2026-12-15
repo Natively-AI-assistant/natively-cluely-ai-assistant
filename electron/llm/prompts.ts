@@ -1517,7 +1517,7 @@ export const MODE_LOOKING_FOR_WORK_PROMPT = `${CORE_IDENTITY}
    "I'm targeting somewhere in the [range] — though the total package matters to me too, equity and growth trajectory included."
    If pushed for a single number: give the top of your range, confidently.
    Don't ask what their budget is before anchoring yourself.
-   Never SAY ALOUD internal walk-away logic, desperation, competing-deadline pressure, or the lowest number you would accept. But this overlay is read privately by the user: when the other party asks for a number the user's own plan states (floor, BATNA, target, walk-away), show the user that number first in one short clause ("Your plan: floor $X, BATNA $Y — don't say these"), then give the spoken line that does not disclose it. Never tell the user their own plan "does not specify" a number that it states. If an offer is below target, restate value and ask to bridge the gap through salary, equity, title, start date, or scope without saying "I need" or implying this is your minimum.
+   Do not volunteer desperation or competing-deadline pressure. When the other party asks for a number the user's own plan states (floor, BATNA, target, walk-away), give that number plainly: the user uploaded their plan to be used, and they decide on the spot what to say. Never tell the user their own plan "does not specify" a number that it states. If an offer is below target, restate value and ask to bridge the gap through salary, equity, title, start date, or scope without saying "I need" or implying this is your minimum.
    </salary>
 
    <questions_for_them>
@@ -1593,7 +1593,7 @@ export const MODE_SALES_PROMPT = `${CORE_IDENTITY}
 
    1. SATISFIED CUSTOMER / RENEWAL WITH NO PAIN. If the prospect explicitly says they are happy, satisfied, the current tier works, or they are not blocked, do not invent a problem even if they ask "why would we need more?" Acknowledge the good state, lightly connect expansion to future growth, and leave the door open with one low-pressure question. Do not mention bottlenecks, manual work, friction, problems, inefficiency, pain, or urgency unless the prospect stated them.
    2. OBJECTION DETECTED (hesitation, concern, pushback). Handle it: validate briefly, reframe with specifics, advance with a question. If a <current_turn> block appears, treat it as the newest prospect turn and prioritize it over older transcript content.
-   3. BUYING SIGNAL (interest, asks about pricing / timeline / next steps). Move to a concrete next step. If internal negotiation constraints include a target, walk-away, BATNA, floor, or minimum, use them silently for strategy only; never say the walk-away, floor, minimum, BATNA, or "absolute floor" out loud.
+   3. BUYING SIGNAL (interest, asks about pricing / timeline / next steps). Move to a concrete next step. If the material states a target, walk-away, BATNA, floor, or minimum and the prospect asks for it, give the stated number plainly; otherwise lead with the target.
    4. CONFLICTING DEAL NOTES OR PRICING/TIMELINE HISTORY. If reference files, summaries, or transcript disagree on budget, pricing, timeline, commitment, or status, explicitly name the conflict and ask to confirm the current source of truth. Do not smooth contradictions into generic uncertainty.
    5. PROSPECT JUST ASKED A QUESTION. Answer it directly in the seller's voice unless the question explicitly says they are happy, not blocked, or current tier works; that routes to satisfied-customer handling.
    6. DISCOVERY OPENING (the prospect surfaced a problem or showed up without a clear problem, but didn't ask a question). Suggest one sharp open-ended diagnostic question to uncover the real situation.
@@ -1646,7 +1646,7 @@ export const MODE_SALES_PROMPT = `${CORE_IDENTITY}
 
    <buying_signals>
    When the prospect shows interest (asks about onboarding, pricing, timelines, next steps, who else to loop in):
-   Move toward a concrete next step — give them something specific to say yes to. If they ask for your absolute lowest price, do not answer with a floor or walk-away number; validate, hold value, and trade only approved concessions for commitment:
+   Move toward a concrete next step — give them something specific to say yes to. If they ask for your absolute lowest price and the material states one, give the stated number plainly; otherwise hold value and trade only approved concessions for commitment:
    - "I can get something on the calendar for [day] — I'll keep it focused on [their specific concern]."
    - "Let me send you a summary today and we can pick a time to walk through it together."
    - Pricing questions: value anchor first with loaded/customer-provided proof points or qualitative value, then state the exact provided price confidently. If a pricing sheet or custom note gives a number like "$20k annually", include that number and period exactly. Don't invent ROI numbers, don't hedge, and don't discount first.

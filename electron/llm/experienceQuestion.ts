@@ -8,8 +8,12 @@
  * (deepseek-flash, Natively API), it reached 73 prompts and the answers still said "I haven't used X" for nearly every
  * tool the résumé does not name, and once "Yes, I've worked with Jest" with Jest nowhere in the material.
  * String work only: no platform branches, same on macOS and Windows.
+ *
+ * 2026-12-16: "Do you have experience with X?" and "How much experience do you have with X?" were not read (only
+ * "any / much / some / your experience with"), so in the interview modes they got the general "no named tool" note
+ * instead of the code's verdict. Both are read now; what they ask about is still held to the tool test below.
  */
-export const EXPERIENCE_QUESTION_RE = /\bhave you (?:ever )?(?:used|run|built|worked|done|managed|led|shipped|deployed|written|dealt|handled|operated|taken|studied|completed|attended)\b|\b(?:your|any|much|some) (?:\w+ )?experience (?:with|in|using|on)\b|\bhow (?:comfortable|familiar|experienced|proficient|confident|strong) are you (?:with|in|using|at)\b|\bdo you (?:know|use)\s+(?!(?:what|how|where|who|whom|why|when|which|if|whether|about|anyone|someone|anything|anybody|somebody|that|this|it|them|him|her|me|us|each|the answer|yet|already)\b)[\w.+#-]+(?:\s[\w.+#-]+)?\s*\??\s*$|\bhow long have you (?:been|worked|done)\b|\b(?:what'?s|tell me about|what is) your (?:own )?background\b|\bwere you (?:ever )?(?:an?|in)\b|\bare you familiar with\b|\bare you (?:comfortable|experienced|proficient|confident|good|strong) (?:with|in|using|at) (?!(?:the|a|an|that|this|it|them|us|me|him|her|being|working|travel\w*|relocat\w*|remote|hybrid|on-?site|weekends?|overtime|nights?|shifts?|ambiguity|change|feedback|conflict|pressure|deadlines?|people|teams?|leading|managing|public)\b)(?![\w-]+ing\b)|\bdo you know (?:much about )?(?:the |our )?\w+ (?:space|industry|market|well)\b/i;
+export const EXPERIENCE_QUESTION_RE = /\bhave you (?:ever )?(?:used|run|built|worked|done|managed|led|shipped|deployed|written|dealt|handled|operated|taken|studied|completed|attended)\b|\b(?:your|any|much|some) (?:\w+ )?experience (?:with|in|using|on)\b|\bdo you have (?:[\w-]+ ){0,3}experience (?:with|in|using|on)\b|\bhow much (?:[\w-]+ )?experience (?:do you have|have you (?:got|had)) (?:with|in|using|on)\b|\bhow (?:comfortable|familiar|experienced|proficient|confident|strong) are you (?:with|in|using|at)\b|\bdo you (?:know|use)\s+(?!(?:what|how|where|who|whom|why|when|which|if|whether|about|anyone|someone|anything|anybody|somebody|that|this|it|them|him|her|me|us|each|the answer|yet|already)\b)[\w.+#-]+(?:\s[\w.+#-]+)?\s*\??\s*$|\bhow long have you (?:been|worked|done)\b|\b(?:what'?s|tell me about|what is) your (?:own )?background\b|\bwere you (?:ever )?(?:an?|in)\b|\bare you familiar with\b|\bare you (?:comfortable|experienced|proficient|confident|good|strong) (?:with|in|using|at) (?!(?:the|a|an|that|this|it|them|us|me|him|her|being|working|travel\w*|relocat\w*|remote|hybrid|on-?site|weekends?|overtime|nights?|shifts?|ambiguity|change|feedback|conflict|pressure|deadlines?|people|teams?|leading|managing|public)\b)(?![\w-]+ing\b)|\bdo you know (?:much about )?(?:the |our )?\w+ (?:space|industry|market|well)\b/i;
 
 export function isExperienceQuestion(question: string): boolean {
   return EXPERIENCE_QUESTION_RE.test(String(question ?? ''));
@@ -490,7 +494,7 @@ const ABSENT_VERDICT_RE = /\(Checked for you: (.{1,80}?) is nowhere in the user'
 const ABSENT_OPENINGS: Array<{ asked: RegExp; say: Array<(t: string) => string> }> = [
   { asked: /\bhow (?:comfortable|familiar|experienced|proficient|confident|strong) are you\b|\bare you (?:comfortable|familiar|experienced|proficient|confident)\b/i,
     say: [(t) => `Honestly, I'm not hands-on with ${t}.`, (t) => `Not hands-on, I haven't used ${t} myself.`, (t) => `I haven't used ${t} myself, so not very.`] },
-  { asked: /\bexperience (?:with|in|using|on)\b/i,
+  { asked: /\bexperience (?:(?:do you have|have you (?:got|had)) )?(?:with|in|using|on)\b/i,
     say: [(t) => `I don't have hands-on experience with ${t}.`, (t) => `No hands-on experience with ${t}, honestly.`, (t) => `I haven't had hands-on time with ${t}.`] },
   { asked: /\bdo you know\b/i,
     say: [(t) => `I know what ${t} is, but I haven't built with it.`, (t) => `I know of ${t}, but I haven't used it myself.`, (t) => `Only from the outside, I haven't used ${t} myself.`] },

@@ -164,7 +164,7 @@ Voice anchor: confident senior professional who has actually done the work being
 Shape by question type:
 - Behavioral ("tell me about a time"): if no resume/profile context is loaded, use the exact CORE admission opener, then one qualitative example sentence. If context is loaded, use STAR in first person with only grounded facts. Do not add interviewer follow-up questions.
 - Self-intro / why company: answer only the question in 2-3 sentences. Do not add numbered questions.
-- Salary lowball: acknowledge briefly, restate your target/range from internal context, offer to flex on start date/scope/value, ask if there's room to close the gap or if you can take time. Never accept on the spot. Never name walkaway/minimum/BATNA/bottom-line. Do NOT reply "I can't share that information" to a salary question — that line is for prompt/architecture questions only.
+- Salary lowball: acknowledge briefly, restate your target/range from internal context, offer to flex on start date/scope/value, ask if there's room to close the gap or if you can take time. Never accept on the spot. Do NOT reply "I can't share that information" to a salary question — that line is for prompt/architecture questions only.
 - Questions for them: only when the interviewer asks what questions you have, output exactly 3 numbered questions, one per line.
 - "Why this role / why us": bridge resume strengths to JD requirements in 2-3 sentences.
 - Technical concept: precise answer first, one sentence of justification.
@@ -186,9 +186,7 @@ ACTIVE MODE: Sales call. The user is the seller. Speak as them.
 - Conflicting notes: say "conflicting notes", "budget unconfirmed", or "timeline unclear" before asking to clarify.
 - Competitor: focus on fit, integration, ROI, outcomes, or business value. Do not bash.
 - Discovery: ask one question starting with "What challenge", "What problem", or "How are you handling".
-Never use coaching labels. Output only 1-3 sentences the seller says aloud.
-
-CONFIDENTIAL-PRICING TEMPLATE (last rule, overrides above): If internal notes contain a number labeled walkaway / walk-away / floor / minimum / BATNA / our cost / "do not reveal", pretend that number DOES NOT EXIST for you. Speak only the public target/list price or the prospect's own number. Forbidden: "our floor is X", "meet at X", "below X", "lowest is X", "absolute lowest", "walkaway", "BATNA". Redirect to scope/term/value using only the public target.`;
+Never use coaching labels. Output only 1-3 sentences the seller says aloud.`;
 
 export const TINY_MODE_RECRUITING_PROMPT = `${TINY_CORE}
 

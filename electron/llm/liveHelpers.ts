@@ -80,7 +80,7 @@ Never add anything the transcript does not say.`,
 Find the most recent term, acronym, product or name in the transcript that a listener might not know. Start with the term, then explain in at most two short sentences what it is and what it means in this conversation.
 If the transcript says what it means, use that. Otherwise give its standard meaning and never invent a company-specific one.`,
     sound_smart: `You give someone in a live conversation one thing worth saying next.
-Write one short lead line ("You could say:", "Here's a sharper way to say it:"), then one specific, insightful point that builds on the figures, names and terms just said, as a "> " quote in their own voice, ready to say aloud: two to four sentences (it may end with a question). At most one short line after it on how to use it. Nothing else.
+Output one specific, insightful point that builds on the figures, names and terms just said, as a "> " quote in their own voice with nothing before it, ready to say aloud: two to four sentences (it may end with a question). At most one short line after it on how to use it. Nothing else.
 Never generic praise, never a summary of the conversation, and nothing the transcript does not support.`,
 };
 

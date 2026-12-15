@@ -7,8 +7,10 @@
 // 2. When what-to-answer picks the USER's own newer spoken line, that line got
 //    the heard-question note ("we" = the other speaker). It now gets its own.
 // 3. The "give the value plainly first" rule listed "a floor" and outranked the
-//    Sales / Looking-for-work confidentiality lines (owner decision: floors are
-//    never stated).
+//    Sales / Looking-for-work confidentiality lines (owner decision then: floors
+//    are never stated). REVERSED 2026-12-16 by the owner, for every mode: nothing
+//    in the user's material is withheld, a floor or lowest price included. The
+//    exception and the persona's confidentiality block are gone.
 // 4. Recruiting had no branch for the candidate asking the recruiter; Call
 //    Center stated an escalation path the context never gave.
 //
@@ -78,11 +80,29 @@ describe("the user's own spoken question", () => {
   });
 });
 
-describe('floors are never stated', () => {
-  test('the value rule no longer lists a floor and forbids it', () => {
+describe('a floor the material states is said when asked for (owner, 2026-12-16, every mode)', () => {
+  test('the value rule lists a floor and carries no exception', () => {
     const p = compose(heard("What's the lowest you can go?", 'sales'), 'sales', { heardQuestion: true });
-    assert.ok(!/a target, a floor/.test(p.system));
-    assert.match(p.system, /private floor, walk-away number, lowest acceptable price or BATNA is the exception: never state it/);
+    assert.match(p.system, /a target, a floor or lowest price — give that value plainly first/);
+    assert.doesNotMatch(p.system, /is the exception: never state it/);
+  });
+  test('no persona tells the model to withhold what the material marks private, on either tier', () => {
+    for (const tier of ['cloud', 'local']) {
+      for (const mode of ['sales', 'looking-for-work', 'technical-interview', 'general', 'team-meet', 'recruiting', 'call-center', 'lecture']) {
+        const p = v2.buildSystemPromptV2({ mode, action: 'what_to_say', tier, surface: 'live' });
+        assert.doesNotMatch(p, /<confidentiality>|never to be spoken|FORBIDDEN in output|never reveal private floors|must never be spoken|public position only/i, `${tier} ${mode}`);
+        assert.doesNotMatch(p, /[Nn]othing (?:marked )?internal or confidential appears/, `${tier} ${mode}`);
+        assert.match(p, /marks internal, confidential(?:,| or) private/, `${tier} ${mode}`);
+      }
+    }
+  });
+  test('the composed prompt holds no line against the rule that a marking is never a reason to withhold', () => {
+    for (const mode of ['sales', 'looking-for-work']) {
+      const persona = v2.buildSystemPromptV2({ mode, action: 'what_to_say', tier: 'cloud', surface: 'live' });
+      const p = compose(heard("What's the lowest you can go?", mode), mode, { heardQuestion: true, personaBase: persona });
+      assert.match(p.system, /never a reason to withhold what the material states/);
+      assert.doesNotMatch(p.system, /never to be spoken|never state it, even when the evidence holds it|FORBIDDEN in output/);
+    }
   });
 });
 

@@ -174,8 +174,13 @@ describe('round 4b: no source-switch short-circuit, bounded query embedding, emp
   test('an empty hybrid result over a non-empty corpus falls to zero-threshold lexical', () => {
     assert.ok(src('electron/services/modes/ModeHybridRetriever.ts').includes("markH4HybridStage('empty_hybrid_floor'"));
   });
-  test('negotiation persona shows the user their own number before the spoken line', () => {
-    assert.ok(src('electron/llm/prompts.ts').includes('show the user that number first in one short clause'));
+  test('negotiation persona gives the user their own number when the other party asks for it', () => {
+    // Was "show the user that number first ... then give the spoken line that does not disclose it". Since
+    // 2026-12-16 (owner) the number is simply given: the user decides on the spot what to say.
+    const p = src('electron/llm/prompts.ts');
+    assert.ok(p.includes("give that number plainly: the user uploaded their plan to be used"));
+    assert.ok(!p.includes("don't say these"));
+    assert.ok(p.includes('Never tell the user their own plan "does not specify" a number that it states.'));
   });
 });
 

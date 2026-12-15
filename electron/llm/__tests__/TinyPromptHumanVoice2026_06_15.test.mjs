@@ -89,11 +89,11 @@ describe('protected invariants still hold after the tiny edits', () => {
     }
   });
 
-  test('SALES confidential-pricing template is still the recency-anchored last rule', () => {
+  test('SALES carries no confidential-pricing template (owner 2026-12-16: nothing in the material is withheld)', () => {
     const p = tiny.TINY_MODE_SALES_PROMPT;
-    const idx = p.indexOf('CONFIDENTIAL-PRICING TEMPLATE');
-    assert.ok(idx > 0, 'confidential-pricing template must be present');
-    assert.ok(p.length - idx < 800, `pricing template must stay near the end (now ${p.length - idx} chars from end)`);
+    assert.ok(!p.includes('CONFIDENTIAL-PRICING TEMPLATE'));
+    assert.ok(!/pretend that number DOES NOT EXIST/.test(p));
+    assert.ok(p.trimEnd().endsWith('Output only 1-3 sentences the seller says aloud.'), 'the spoken-output rule is the last line again');
   });
 
   test('the human-voice rule fragment does not encode any profile fact (style-only)', () => {

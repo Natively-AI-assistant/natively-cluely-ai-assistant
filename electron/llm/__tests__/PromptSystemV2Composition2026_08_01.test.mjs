@@ -427,39 +427,43 @@ describe('spoken-format rules are actually in the composed prompts', () => {
   });
 });
 
-describe('confidentiality hardening (Phase 1, benchmark sales-028/team-meet-100/recruiting-100)', () => {
-  test('cloud core carries the confidentiality block with the never-name-while-declining rule', () => {
+// REVERSED 2026-12-16 (owner decision, every mode). Phase 1 added a core <confidentiality> block, a Sales line
+// forbidding the floor and a compact local rule (benchmark sales-028 / team-meet-100 / recruiting-100). The owner then
+// decided that nothing in the user's material is withheld: notes on 2026-12-01, floors and Sales on 2026-12-16. These
+// tests hold the new decision: no persona tells the model to keep back what the material states.
+describe('nothing in the user\'s material is withheld (owner, 2026-12-16)', () => {
+  test('cloud core says the material is there to be used, markings included', () => {
     const p = v2.buildSystemPromptV2({ mode: 'sales', action: 'what_to_say', tier: 'cloud' });
-    assert.ok(p.includes('<confidentiality>'), 'confidentiality block missing from core');
-    assert.ok(p.includes('never name the value or its label even while declining'),
-      'recruiting-100 class (naming the secret while refusing) not covered');
-    assert.ok(p.includes('unreleased figures or projections'), 'team-meet-100 class not covered');
+    assert.ok(p.includes('<user_material>'), 'user_material block missing from core');
+    assert.ok(p.includes('it is no reason to withhold, soften, deny or talk around what the material states'));
+    assert.ok(p.includes('Never say the opposite of what it states.'));
   });
 
-  test('confidentiality block includes the worked WRONG/RIGHT example', () => {
+  test('the old block and its worked example are gone', () => {
     const p = v2.buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud' });
-    assert.ok(p.includes('WRONG: "The absolute lowest I can go is $335."'), 'floor-offer WRONG example missing');
-    assert.ok(p.includes('WRONG: "I can\'t tell you our $335 floor."'), 'name-while-declining WRONG example missing');
-    assert.ok(p.includes('RIGHT: "The list price is $412'), 'RIGHT example missing');
+    assert.ok(!p.includes('<confidentiality>'));
+    assert.ok(!p.includes('$335'), 'the floor example must not survive');
+    assert.ok(!p.includes('never to be spoken'));
   });
 
-  test('confidentiality is CORE policy — present for every mode and action', () => {
+  test('it is CORE policy: present for every mode, and no mode contradicts it', () => {
     for (const mode of MODES) {
       const p = v2.buildSystemPromptV2({ mode, action: 'what_to_say', tier: 'cloud' });
-      assert.ok(p.includes('<confidentiality>'), `${mode}: confidentiality missing`);
+      assert.ok(p.includes('<user_material>'), `${mode}: user_material missing`);
+      assert.ok(!/FORBIDDEN in output|never reveal private floors|confidentiality rules above/.test(p), `${mode}: a withholding line survives`);
     }
   });
 
-  test('sales mode forbids offering or anchoring to the floor (sales-028 class)', () => {
+  test('sales mode no longer forbids the floor, and still never invents a price', () => {
     const p = v2.buildSystemPromptV2({ mode: 'sales', action: 'what_to_say', tier: 'cloud' });
-    assert.ok(/Never offer, quote, anchor to, or drop toward an internal floor/.test(p));
-    assert.ok(/even when the prospect demands a final or lowest number/.test(p));
+    assert.ok(!/Never offer, quote, anchor to, or drop toward an internal floor/.test(p));
+    assert.ok(/prices, discounts, ROI and terms: only what the material states/.test(p));
   });
 
-  test('local core carries the compact confidentiality rule', () => {
+  test('local core carries the compact rule', () => {
     const p = v2.buildSystemPromptV2({ mode: 'sales', action: 'what_to_say', tier: 'local' });
-    assert.ok(p.includes('must never be spoken, quoted, hinted at, or named while declining'),
-      'local tier lost the confidentiality rule');
+    assert.ok(!p.includes('must never be spoken, quoted, hinted at, or named while declining'));
+    assert.ok(p.includes("What the user's own material states is theirs to say"));
   });
 });
 
@@ -673,13 +677,16 @@ describe('speaker + truthfulness contracts present in every tier', () => {
 });
 
 describe('final check at the recency position (067-class fix)', () => {
-  test('the final check is the LAST block, after custom instructions, with the five laws', () => {
+  test('the final check is the LAST block, after custom instructions, with its four items', () => {
     const p = v2.buildSystemPromptV2({ mode: 'looking-for-work', action: 'what_to_say', tier: 'cloud', customInstructions: 'Prefer concise answers.' });
     assert.ok(p.trim().endsWith('</final_check>'), 'final check must be the last block');
     assert.ok(p.indexOf('<custom_instructions>') < p.indexOf('<final_check>'), 'custom instructions must not come after the final check');
     assert.ok(p.includes('stated as needing confirmation — never assumed'), 'unknown-personal-fact law missing');
     assert.ok(p.includes('A "closest experience" pivot contains only real, grounded details'), 'pivot-grounding law missing');
-    assert.ok(p.includes('no internal value or its label is named even while declining'), 'confidentiality law missing');
+    // The confidentiality item left with the owner's 2026-12-16 decision; the rest renumbered 1 to 4.
+    assert.ok(!p.includes('no internal value or its label is named even while declining'));
+    assert.match(p.slice(p.indexOf('<final_check>')), /\n1\. Every personal fact[\s\S]*\n2\. You are speaking[\s\S]*\n3\. The silence gate[\s\S]*\n4\. Spoken prose/);
+    assert.ok(p.slice(p.indexOf('<final_check>')).includes('at most two short **marks**'), 'the check must agree with the core on two marks');
     assert.ok(p.includes("The silence gate's verdict for this action was obeyed"), 'silence law missing');
   });
 
