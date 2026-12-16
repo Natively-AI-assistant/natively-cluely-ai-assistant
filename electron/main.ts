@@ -2055,20 +2055,17 @@ export class AppState {
 
           // Collect every model ID the user has selected (global + per-channel)
           // so we can auto-repair each one that's missing or corrupt.
-          const { selectedLocalModelIds } = require('./audio/whisper/modelManager');
+          const { selectedLocalModelIds, localSttWarmupModelId } = require('./audio/whisper/modelManager');
           const modelIds = new Set<string>([modelId, ...selectedLocalModelIds((key: string) => settingsManager.get(key as any))]);
 
           // Which model to warm: mic-channel > global (mic is the user's own
           // voice — most latency-critical). The preloader is single-slot so we
-          // pick the highest-priority cached candidate.
-          const micOverride = settingsManager.get('localWhisperPerChannelEnabled')
-            ? (settingsManager.get('localWhisperModelMic') ?? '')
-            : '';
-          const preloadPriority = [
-            micOverride && MODEL_CATALOG_IDS.has(micOverride) ? micOverride : '',
-            modelId,
-          ].filter(Boolean);
-          const primaryPreloadId = preloadPriority.find(id => isModelCached(id, dtype)) ?? '';
+          // pick the highest-priority cached candidate. The same rule re-aims
+          // the warm-up when the selection changes in Settings (ipcHandlers).
+          const primaryPreloadId: string = localSttWarmupModelId(
+            (key: string) => settingsManager.get(key as any),
+            (id: string) => isModelCached(id, dtype),
+          ) ?? '';
 
           const { LocalModelDownloadService, resolveLocalModelProviderName } = require('./services/LocalModelDownloadService');
           for (const id of modelIds) {

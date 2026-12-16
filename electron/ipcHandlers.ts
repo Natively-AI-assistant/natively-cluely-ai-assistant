@@ -16425,8 +16425,28 @@ export function initializeIpcHandlers(appState: AppState): void {
     if (effectiveLocalSttModels() === before) return;
     const { CredentialsManager } = require('./services/CredentialsManager');
     if (CredentialsManager.getInstance().getSttProvider() !== 'local-whisper') return;
+    retargetLocalSttWarmup();
     try { await appState.reconfigureSttProvider(); }
     catch (e: any) { console.warn('[IPC] Local STT rebuild after a model change failed:', e?.message); }
+  };
+  // The model warmed at launch is the one that was selected then. After a
+  // change it is re-aimed here, before the rebuild: the old one is let go (it
+  // stayed loaded until the app was restarted: 785 MB of Cohere Nano beside
+  // the 2B that replaced it, macOS 2026-12-16) and the new one is warmed by
+  // the launch rule. During a meeting the old one is only let go: the rebuilt
+  // channels load their own copies, and a warm one would be a third.
+  const retargetLocalSttWarmup = (): void => {
+    try {
+      const { isModelCached, localSttWarmupModelId } = require('./audio/whisper/modelManager');
+      const { modelPreloader } = require('./audio/whisper/modelPreloader');
+      const { resolveInferenceConfig } = require('./audio/whisper/inferenceConfig');
+      const { dtype } = resolveInferenceConfig();
+      const sm = SettingsManager.getInstance();
+      const target = localSttWarmupModelId((key: string) => sm.get(key as any), (id: string) => isModelCached(id, dtype));
+      modelPreloader.retarget(target, { warm: appState.getIsMeetingActive?.() !== true });
+    } catch (e: any) {
+      console.warn('[IPC] Local STT warm-up was not re-aimed after a model change:', e?.message);
+    }
   };
 
   safeHandle('local-whisper-set-model', async (_, modelId: string) => {

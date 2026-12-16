@@ -619,6 +619,21 @@ export function selectedLocalModelIds(get: (key: string) => unknown): string[] {
   return [...new Set(ids.filter((id): id is string => typeof id === 'string' && MODEL_CATALOG_IDS.has(id)))];
 }
 
+/**
+ * The one local speech model to keep warm between meetings, or null for none.
+ * The microphone's own model when the channels are split (the user's voice is
+ * the one that must not start late), else the model both use; the first of
+ * those that is installed. One rule for the launch warm-up and for a change
+ * in Settings, so what is warm after a switch is what a restart would warm.
+ */
+export function localSttWarmupModelId(get: (key: string) => unknown, isInstalled: (modelId: string) => boolean): string | null {
+  const valid = (id: unknown): id is string => typeof id === 'string' && MODEL_CATALOG_IDS.has(id);
+  const candidates: unknown[] = [];
+  if (get('localWhisperPerChannelEnabled')) candidates.push(get('localWhisperModelMic'));
+  candidates.push(get('localWhisperModel') ?? 'Xenova/whisper-tiny.en');
+  return candidates.filter(valid).find((id) => isInstalled(id)) ?? null;
+}
+
 /** The `onnx/` folder of one repo's copy in the models cache. */
 export function onnxDirFor(cacheDir: string, repo: string): string {
   return path.join(repoDir(cacheDir, repo), 'onnx');

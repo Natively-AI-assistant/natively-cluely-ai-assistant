@@ -108,6 +108,16 @@ export function clearLoadSentinel(modelId?: string): void {
     clearOnnxLoadSentinel('whisper', modelId);
 }
 
+/**
+ * Whether `modelId` is warmed by holding a channel of the shared-worker
+ * registry (Nemotron always; Cohere Transcribe while its channels share a
+ * worker) instead of through a warm worker of the preloader's own.
+ */
+function usesRegistryWarmup(modelId: string): boolean {
+    const id = modelId.toLowerCase();
+    return id.includes('nemotron') || (id.includes('cohere-transcribe') && cohereChannelsShareWorker());
+}
+
 class ModelPreloader {
     private warmWorker: Worker | null = null;
     private warmModelId: string | null = null;
@@ -118,6 +128,12 @@ class ModelPreloader {
     private nemotronWarmRelease: (() => void) | null = null;
     private nemotronWarmModelId: string | null = null;
     private nemotronWarmLoading = false;
+    /**
+     * The model the registry warm-up is wanted for now, or null for none. A
+     * load in flight cannot be cancelled, so a request for another model while
+     * one loads is recorded here and acted on when that load returns.
+     */
+    private registryWarmWantedId: string | null = null;
     private loadingWorker: Worker | null = null;
     private pendingModelId: string | null = null;
     private loading = false;
@@ -151,10 +167,14 @@ class ModelPreloader {
         // is warm; there is one selected model, so never both.
         family: { label: string; acquire: typeof acquireSharedNemotronWorker } = { label: 'Nemotron', acquire: acquireSharedNemotronWorker },
     ): void {
+        this.registryWarmWantedId = modelId;
         if (this.nemotronWarmModelId === modelId && this.nemotronWarmRelease) return;
+        // A load in flight is left to finish (it cannot be cancelled); when it
+        // returns it looks at registryWarmWantedId and loads this one.
         if (this.nemotronWarmLoading) return;
         // A different Nemotron build was warm — let it go before warming this one.
         this.releaseNemotronWarmHold();
+        this.registryWarmWantedId = modelId;
         // Same persisted cooldown the normal preload path honours — a model
         // that just crashed the process must not be re-warmed on every launch.
         const failureExpiry = this.recentFailures.get(modelId);
@@ -188,6 +208,16 @@ class ModelPreloader {
                 // Model changed while we were loading — don't strand a hold on
                 // a worker nobody wants.
                 if (this.pendingModelId && this.pendingModelId !== modelId) { release(); return; }
+                // Another model, or none, was asked for while this one loaded
+                // (a second pick in Settings before the first was up). Without
+                // this the first stayed loaded for the rest of the app session
+                // and the one that was chosen was never warmed.
+                if (this.registryWarmWantedId !== modelId) {
+                    release();
+                    const wanted = this.registryWarmWantedId;
+                    if (wanted) this.preload(wanted);
+                    return;
+                }
                 this.nemotronWarmRelease = release;
                 this.nemotronWarmModelId = modelId;
                 console.log(`[ModelPreloader] ${family.label} warm for ${modelId} (${Date.now() - startedAt}ms) — channels will join, not cold start`);
@@ -202,11 +232,62 @@ class ModelPreloader {
 
     /** Drops the Nemotron warm hold, if any. Safe to call unconditionally. */
     private releaseNemotronWarmHold(): void {
+        this.registryWarmWantedId = null;
         if (!this.nemotronWarmRelease) return;
         console.log(`[ModelPreloader] Releasing shared-worker warm hold for ${this.nemotronWarmModelId}`);
         try { this.nemotronWarmRelease(); } catch { /* registry already torn down */ }
         this.nemotronWarmRelease = null;
         this.nemotronWarmModelId = null;
+    }
+
+    /**
+     * Stops this class's own warm or loading worker, if any. A model warmed
+     * through the registry has no use for one: its channels ask the registry,
+     * so a worker left here is one more loaded copy nobody will pick up.
+     */
+    private dropOwnWorkers(): void {
+        if (this.loadingWorker) {
+            this.retireWorker(this.loadingWorker);
+            this.loadingWorker = null;
+            this.unwantedLoadingWorker = null;
+            this.pendingModelId = null;
+            this.loading = false;
+        }
+        if (this.warmWorker) {
+            console.log(`[ModelPreloader] Dropping the warm worker for ${this.warmModelId}`);
+            this.retireWorker(this.warmWorker);
+            this.warmWorker = null;
+            this.warmModelId = null;
+        }
+    }
+
+    /**
+     * The selection changed: another model in Settings, or the same Cohere
+     * model with its channels now sharing a worker or no longer sharing one.
+     * Makes what is warm match it.
+     *
+     * Nothing did this before, so the model warmed at launch stayed loaded
+     * after the user picked another: 785 MB of Cohere Nano beside the 2B they
+     * had switched to (macOS, 2026-12-16), until the app was restarted. The
+     * one case that was handled, giving the idle worker's slot back when a
+     * meeting is starved of one (yieldUnclaimedWorkerIfStarving), never ran
+     * for a model held through the registry.
+     *
+     * Everything warm or loading for anything else is dropped, in both
+     * schemes. `modelId` is then warmed as at launch, unless `warm` is false:
+     * during a meeting the channels load their own copies, and a warm one
+     * beside them would be a third. null drops everything.
+     *
+     * Platform-neutral: worker threads and the registry, no OS call.
+     */
+    retarget(modelId: string | null, opts: { warm: boolean }): void {
+        const viaRegistry = modelId !== null && usesRegistryWarmup(modelId);
+        if (!viaRegistry || (this.nemotronWarmModelId !== modelId && this.registryWarmWantedId !== modelId)) {
+            this.releaseNemotronWarmHold();
+        }
+        const ownIsForThisModel = modelId !== null && !viaRegistry && (this.warmModelId === modelId || this.pendingModelId === modelId);
+        if (!ownIsForThisModel) this.dropOwnWorkers();
+        if (modelId !== null && opts.warm) this.preload(modelId);
     }
 
     preload(modelId: string): void {
@@ -232,6 +313,7 @@ class ModelPreloader {
         // — their NemotronEngine.create() reuses nemotronSharedResources and
         // returns without loading anything.
         if (modelId.toLowerCase().includes('nemotron')) {
+            this.dropOwnWorkers();
             this.preloadNemotronViaRegistry(modelId);
             return;
         }
@@ -242,6 +324,7 @@ class ModelPreloader {
         // beside the shared one. With sharing off this is skipped and the
         // model is warmed below like Whisper.
         if (modelId.toLowerCase().includes('cohere-transcribe') && cohereChannelsShareWorker()) {
+            this.dropOwnWorkers();
             this.preloadNemotronViaRegistry(modelId, { label: 'Cohere Transcribe', acquire: acquireSharedCohereWorker });
             return;
         }
