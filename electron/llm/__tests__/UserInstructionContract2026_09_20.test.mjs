@@ -206,3 +206,53 @@ describe('the rendered block: authoritative on presentation, powerless on ground
     assert.match(block, /Answer in 100 words\./);
   });
 });
+
+describe('warnings about excessive brevity', () => {
+  for (const text of [
+    'Avoid superficial, generic or unnecessarily short answers.',
+    'Avoid generic, unnecessarily short replies.',
+    'Avoid overly brief responses.',
+    'Avoid overly-brief or vague answers.',
+    "Don't be too brief.",
+    'Avoid answers that are too short.',
+    'Do not be excessively terse.',
+    'Avoid being overly brief.',
+    "Don't make answers too short.",
+    'Don’t be too brief.',
+  ]) {
+    test(text, () => {
+      const analysis = analyzeUserInstructions(text);
+      assert.equal(analysis.qualitativeLength, null);
+      assert.equal(userInstructionsOverrideAppLength(analysis), false);
+      const block = renderUserInstructionBlock(text);
+      assert.ok(block.includes(text));
+      assert.doesNotMatch(block, /LENGTH is set by the user/);
+    });
+  }
+
+  test('explicit instructions still win', () => {
+    for (const text of [
+      'Give overly brief responses.',
+      'Keep answers short.',
+      'Avoid jargon, be brief.',
+      'Avoid jargon, keep it too brief.',
+      "Don't ramble, overly brief answers.",
+      'Avoid rambling or overly brief answers.',
+      "Don't be verbose, overly brief answers are fine.",
+      'Avoid overly brief or verbose answers.',
+      'Avoid overly brief responses, but be concise.',
+    ]) assert.equal(analyzeUserInstructions(text).qualitativeLength, 'short', text);
+    for (const text of [
+      'Avoid brief responses.',
+      'Avoid brief, overly terse responses.',
+      'Give detailed answers.',
+      'Avoid overly brief answers and elaborate.',
+      'Avoid overly brief responses and explain more.',
+      'Avoid overly brief responses. Give detailed answers.',
+    ]) assert.equal(analyzeUserInstructions(text).qualitativeLength, 'long', text);
+    assert.equal(analyzeUserInstructions('No jargon, too brief is fine.').qualitativeLength, null);
+    const numeric = analyzeUserInstructions('Answer in 100 words. Avoid overly brief responses.');
+    assert.equal(numeric.length?.count, 100);
+    assert.equal(userInstructionsOverrideAppLength(numeric), true);
+  });
+});

@@ -466,9 +466,24 @@ const SHORT_RE = new RegExp(String.raw`\b(?:${SHORT_SRC})\b`, 'i');
 const NEGATED_LONG_RE = new RegExp(String.raw`${NEGATOR_SRC}(?:${LONG_SRC})\b`, 'i');
 const NEGATED_SHORT_RE = new RegExp(String.raw`${NEGATOR_SRC}(?:${SHORT_SRC})\b`, 'i');
 
+// "Avoid overly brief answers" cautions against an extreme without asking
+// for long answers. Match the warning before comma splitting so "avoid" can
+// also govern a list of adjectives. Keep independent directives intact.
+const WARNING_PREFIX = String.raw`\b(?:avoid|never|do not|don['\u2019]?t|not|no)\s+(?:(?:be|being|giving|give|writing|write|make|keep)\s+)?`;
+const WARNING_SUBJECT = String.raw`(?:(?:answers?|responses?|replies|explanations?)\s+(?:that\s+are\s+)?)?`;
+const WARNING_LIST = String.raw`(?:[\w-]+,\s+){0,4}(?:[\w-]+\s+or\s+|or\s+)?`;
+const EXCESS_MODIFIER = String.raw`(?:too|unnecessarily|overly|excessively)[- ]+`;
+const BREVITY_TERM = String.raw`(?:short|brief|terse|concise|succinct)\b(?!\s+(?:is|are)\b)`;
+const BREVITY_WARNING_RE = new RegExp(
+  `(${WARNING_PREFIX}${WARNING_SUBJECT}${WARNING_LIST}${EXCESS_MODIFIER})${BREVITY_TERM}`, 'gi',
+);
+
 const detectQualitativeLength = (sentences: string[]): 'short' | 'long' | null => {
   for (const s of sentences) {
-    for (const c of splitInstructionClauses(s)) {
+    // Mask only the adjective. Keeping the modifier preserves the distance
+    // to later cues for NEGATOR_SRC. Rendering still uses the original text.
+    const normalized = s.replace(BREVITY_WARNING_RE, '$1incomplete');
+    for (const c of splitInstructionClauses(normalized)) {
       if (isFirstPersonFact(c) || !acceptsInstructionClause(c) || /\b(?:our|my|their)\b/i.test(c)) continue;
       if (LONG_RE.test(c)) return NEGATED_LONG_RE.test(c) ? 'short' : 'long';
       if (SHORT_RE.test(c)) return NEGATED_SHORT_RE.test(c) ? 'long' : 'short';
