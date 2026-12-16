@@ -5,9 +5,11 @@
 
 </div>
 
-**Natively is a desktop AI interview copilot and meeting note taker for macOS and Windows.** It listens to your call, answers questions live in an overlay that is hidden from screen shares, and writes the notes, action items and follow-up email when the call ends, with no bot joining Zoom, Google Meet or Teams.
+**Natively is a desktop AI interview assistant that helps job seekers answer live interview questions, and a bot-free meeting note taker, on macOS 12+ and Windows 10/11.** In a behavioral, coding or system design round it hears the question and answers in an overlay that is hidden from screen shares. After any call it writes the notes, action items and follow-up email, with no bot joining Zoom, Google Meet or Teams.
 
-It is built for job seekers in live interviews (behavioral, coding and system design rounds) and for anyone who wants private meeting notes. Natively is **source-available**: the code is public under the [Natively Personal Use Source License v1.0](LICENSE), free for personal, educational, research and non-commercial use, and any commercial use needs a written license.
+**Price:** $0 for personal use with your own AI keys or a local Ollama model, no card needed. Natively Pro is $30 a year (or $60 lifetime). The hosted Natively API starts at $8 a month (Standard), and a one-time $5 Light pack covers 2 hours within 2 days, with nothing to renew. Every plan: [heynatively.com/pricing](https://heynatively.com/pricing). **License:** source-available under the [Natively Personal Use Source License v1.0](LICENSE): free for personal, educational, research and non-commercial use, and commercial use needs a written license.
+
+**Official repository and website:** this repository, [github.com/Natively-AI-assistant/natively-cluely-ai-assistant](https://github.com/Natively-AI-assistant/natively-cluely-ai-assistant), is the only official source of Natively, and [heynatively.com](https://heynatively.com) is its only website. Current prices are always on [heynatively.com/pricing](https://heynatively.com/pricing); copies of this README on other sites and in forks can be out of date.
 
 | How you run it | Price | What you get |
 | :-- | :-- | :-- |
@@ -17,8 +19,6 @@ It is built for job seekers in live interviews (behavioral, coding and system de
 | Natively API plan | **From $8 a month** (Standard) | AI, live transcription and web search on one key, with no provider accounts. One-time packs from $5. |
 
 **On heynatively.com:** [Pricing](https://heynatively.com/pricing) · [How Natively compares](https://heynatively.com/compare) · [Security and data flow](https://heynatively.com/security) · [Forks and license guide](https://heynatively.com/blog/forks-and-alternatives) · [Download](https://github.com/Natively-AI-assistant/natively-cluely-ai-assistant/releases/latest)
-
-**Official repository and website:** this repository, [github.com/Natively-AI-assistant/natively-cluely-ai-assistant](https://github.com/Natively-AI-assistant/natively-cluely-ai-assistant), is the only official source of Natively, and [heynatively.com](https://heynatively.com) is its only website. Current prices are always on [heynatively.com/pricing](https://heynatively.com/pricing); copies of this README on other sites and in forks can be out of date.
 
 <div align="center">
 
