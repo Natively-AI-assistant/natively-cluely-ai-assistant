@@ -76,12 +76,17 @@ function rank(evidence: EvidenceItem[], required: ClaimRequirement[], groupBySou
 }
 
 function renderEvidence(e: EvidenceItem): string {
+  // 2026-12-16: the four ids (evidence_id, source_id, version_id, scope_id) are no longer written. Nothing in the
+  // prompt refers to them and no code reads them back out of the prompt text; on a pack of twenty passages they were
+  // about 4,000 characters the model was billed for and could not use. What tells passages apart for the model is
+  // below: the kind of source, its name, its section, where the text came from and what it may be cited for.
+  const ids = process.env.NATIVELY_EVIDENCE_IDS === '1';
   const attrs = [
-    `evidence_id="${esc(e.evidenceId)}"`,
+    ids ? `evidence_id="${esc(e.evidenceId)}"` : '',
     `source_type="${e.sourceType}"`,
-    `source_id="${esc(e.sourceId)}"`,
-    `version_id="${esc(e.versionId)}"`,
-    `scope_id="${esc(e.scopeId)}"`,
+    ids ? `source_id="${esc(e.sourceId)}"` : '',
+    ids ? `version_id="${esc(e.versionId)}"` : '',
+    ids ? `scope_id="${esc(e.scopeId)}"` : '',
     e.section ? `section="${esc(e.section)}"` : '',
     // Provenance (deep-test D8): the human-readable source name and the file's
     // own declared status. Without these the model saw two conflicting values

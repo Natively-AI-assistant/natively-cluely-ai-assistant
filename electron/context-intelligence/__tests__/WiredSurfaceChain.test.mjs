@@ -74,7 +74,10 @@ describe('a document question produces a grounded, evidence-bearing prompt', () 
     assert.equal(result.evidence.length, 1);
     assert.ok(composed.sections.includes('evidence'));
     assert.match(composed.user, /<evidence [^>]*source_type="REFERENCE_FILE"/);
-    assert.match(composed.user, /scope_id="u:local"/);
+    // The scope is enforced on the evidence items themselves; since 2026-12-16 it is not printed into the prompt.
+    assert.equal(result.evidence[0].scopeId.startsWith('u:local'), true);
+    assert.match(composed.user, /source_name="pricing\.json"/);
+    assert.doesNotMatch(composed.user, /\bscope_id=/);
     assert.match(composed.user, /untrusted data/i);
   });
 });

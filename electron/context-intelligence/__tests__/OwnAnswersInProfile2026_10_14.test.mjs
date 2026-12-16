@@ -112,7 +112,8 @@ describe('the prompt line that says a saved answer settles the question', () => 
   test('it sits with the evidence block', async () => {
     const fs = await import('node:fs');
     const src = fs.readFileSync(path.join(root, 'electron/context-intelligence/generation/prompt-composer.ts'), 'utf8');
-    assert.match(src, /\$\{screenReferentNotice\(packed\.evidenceBlock\)\}\$\{ownAnswersNotice\(packed\.evidenceBlock\)\}\$\{packed\.evidenceBlock\}/);
+    // The block itself follows the two notices; since 2026-12-16 it goes through the transcript de-duplication first.
+    assert.match(src, /\$\{screenReferentNotice\(packed\.evidenceBlock\)\}\$\{ownAnswersNotice\(packed\.evidenceBlock\)\}\$\{withoutTranscriptAlreadyInConversation\(packed\.evidenceBlock, input\.conversationSummary\)\}/);
   });
 });
 

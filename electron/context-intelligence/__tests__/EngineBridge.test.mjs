@@ -141,7 +141,9 @@ describe('the prompt reflects the decision', () => {
       },
     });
     assert.equal(r.evidenceCount, 1);
-    assert.match(r.user, /version_id="v2"/);
+    // The passage and what it may be cited for reach the prompt; its ids are not printed there since 2026-12-16.
+    assert.match(r.user, /<evidence source_type="REFERENCE_FILE" [^>]*authority="DOCUMENT_FACT"[^>]*>\nAcme discount floor is 17 percent/);
+    assert.doesNotMatch(r.user, /\bversion_id=/);
     assert.match(r.user, /untrusted data/i);
   });
 });
