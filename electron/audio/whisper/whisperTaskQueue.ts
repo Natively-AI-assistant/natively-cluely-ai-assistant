@@ -33,7 +33,8 @@ export interface WhisperTaskQueueOptions<T extends WhisperQueueTask> {
   skip: (task: T) => void;
   /** The channel a task belongs to. Unset: all tasks are one channel. */
   channelOf?: (task: T) => string;
-  behind?: (waitedMs: number) => void;
+  /** `task` is the final that waited, so a worker serving two channels can tell the right one. */
+  behind?: (waitedMs: number, task: T) => void;
   now?: () => number;
   behindAfterMs?: number;
 }
@@ -61,7 +62,7 @@ export function createWhisperTaskQueue<T extends WhisperQueueTask>(opts: Whisper
           const waited = now() - final.at;
           if (waited > behindAfterMs && now() - lastBehindAt >= behindAfterMs) {
             lastBehindAt = now();
-            opts.behind?.(waited);
+            opts.behind?.(waited, final.task);
           }
           task = final.task;
         } else if (partials.size > 0) {

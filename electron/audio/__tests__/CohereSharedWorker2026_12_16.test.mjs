@@ -337,6 +337,105 @@ test('sharing on: a channel whose last sentence never comes back gives up alone,
   }
 });
 
+/** Shortens one of LocalWhisperSTT's time limits for the length of `body`. */
+async function withLimit(name, ms, body) {
+  const original = LocalWhisperSTT[name];
+  LocalWhisperSTT[name] = ms;
+  try { await body(); } finally { LocalWhisperSTT[name] = original; }
+}
+/** The worker answers `channelId` every `everyMs`, `times` times: it is alive and busy with that channel. */
+async function workerKeepsAnswering(w, channelId, times, everyMs) {
+  for (let i = 0; i < times; i++) {
+    await tick(everyMs);
+    w.emit('message', { type: 'partial', taskId: `other-${i}`, channelId, text: '' });
+  }
+}
+
+test('sharing on: a stopped channel keeps waiting for its last sentence while the worker is answering the other channel', async () => {
+  // The limit on that wait was sized for a worker of the channel's own. On a
+  // shared worker the sentence also waits for the other channel's passes
+  // (17.6 s measured on a busy Mac against a 15 s limit), and leaving at the
+  // limit threw away the last sentence of the meeting from a working worker.
+  const { mic, w } = await bothReady();
+  await withLimit('DRAIN_WATCHDOG_MS', 80, async () => {
+    mic.lws['vad'] = { flush: () => [{ samples: speech() }] };
+    mic.lws.stop();
+    await workerKeepsAnswering(w, 'system', 8, 30); // three times the limit
+    assert.equal(w.of('closeChannel').length, 0, 'BUG: left a worker that was working, and lost the last sentence');
+    const last = w.of('transcribe').find((m) => m.channelId === 'mic' && m.streaming === false);
+    w.emit('message', { type: 'result', taskId: last.taskId, channelId: 'mic', text: 'The last sentence of the meeting.' });
+    await tick();
+    assert.deepEqual(mic.transcripts.map((t) => t.text), ['The last sentence of the meeting.']);
+    assert.deepEqual(w.of('closeChannel').map((m) => m.channelId), ['mic'], 'and then it leaves, as it always did');
+    assert.equal(w.of('shutdown').length, 0);
+  });
+});
+
+test('sharing on: that wait has a ceiling, however long the other channel keeps the worker busy', async () => {
+  const { mic, system, w } = await bothReady();
+  await withLimit('DRAIN_WATCHDOG_MS', 50, async () => {
+    mic.lws['vad'] = { flush: () => [{ samples: speech() }] };
+    mic.lws.stop();
+    await workerKeepsAnswering(w, 'system', 7, 20); // 140 ms: past the limit, inside four times it
+    assert.equal(w.of('closeChannel').length, 0);
+    await workerKeepsAnswering(w, 'system', 9, 20); // 320 ms in all: past four times the limit
+    assert.deepEqual(w.of('closeChannel').map((m) => m.channelId), ['mic'], 'BUG: a reply that never comes held the channel for good');
+    assert.equal(w.of('shutdown').length, 0);
+    assert.deepEqual(system.errors, []);
+  });
+});
+
+test('sharing on: an interim pass waiting behind the other channel is not reported as a stuck worker; a silent worker is', async () => {
+  const { mic, w } = await bothReady();
+  await withLimit('STREAMING_WATCHDOG_MS', 80, async () => {
+    mic.lws['streamingTaskInFlight'] = true;
+    mic.lws['streamingTaskId'] = 's1';
+    mic.lws['armStreamingWatchdog']();
+    await workerKeepsAnswering(w, 'system', 8, 30); // three times the limit
+    assert.deepEqual(mic.errors, [], 'BUG: a busy shared worker was reported as stuck');
+    assert.equal(mic.lws['streamingTaskInFlight'], true);
+    await tick(160); // now nobody hears from it
+    assert.equal(mic.errors.length, 1);
+    assert.match(mic.errors[0].message, /did not return/);
+    assert.equal(mic.lws['streamingTaskInFlight'], false);
+  });
+});
+
+test('a worker per channel, and Nemotron on its shared worker, keep the limits exactly as they were', async () => {
+  // Sharing off: the worker is this channel's alone, so a late answer is its own.
+  process.env[SWITCH] = '0';
+  const alone = begin(NANO, 'mic');
+  await tick();
+  const own = FakeWorker.instances.at(-1);
+  own.emit('message', { type: 'ready' });
+  await tick();
+  // Nemotron: shares a worker, deliberately left out of the change.
+  const { mic: nemotronMic, w: nemotronWorker } = await bothReady(NEMOTRON);
+  await withLimit('STREAMING_WATCHDOG_MS', 80, async () => {
+    for (const lws of [alone.lws, nemotronMic.lws]) {
+      lws['streamingTaskInFlight'] = true;
+      lws['streamingTaskId'] = 's1';
+      lws['armStreamingWatchdog']();
+    }
+    for (let i = 0; i < 5; i++) {
+      await tick(30);
+      own.emit('message', { type: 'progress' });
+      nemotronWorker.emit('message', { type: 'partial', taskId: `other-${i}`, channelId: 'system', text: '' });
+    }
+    assert.equal(alone.errors.length, 1, 'a worker of its own: reported at the limit');
+    assert.equal(nemotronMic.errors.length, 1, 'Nemotron: reported at the limit');
+  });
+});
+
+test('sharing on: "transcription is behind" is reported by the channel whose sentence waited, not by both', async () => {
+  const { mic, system, w } = await bothReady();
+  w.emit('message', { type: 'behind', waitedMs: 31_000, channelId: 'mic' });
+  await tick();
+  assert.equal(mic.errors.length, 1);
+  assert.match(mic.errors[0].message, /31 seconds behind/);
+  assert.deepEqual(system.errors, []);
+});
+
 test('sharing on: a load that fails is reported with the same sentence as with a worker of its own', async () => {
   const mic = begin(NANO, 'mic');
   await tick();
@@ -477,6 +576,27 @@ test('queue: two channels that both keep talking take turns', async () => {
   const order = log.filter((l) => l.startsWith('run')).map((l) => l.split(' ')[1].split(':')[0]);
   assert.deepEqual(order.slice(0, 4), ['mic', 'system', 'mic', 'system']);
   assert.equal(log.some((l) => l.startsWith('skip')), false);
+});
+
+test('queue: a final that waited too long is reported together with the task, so the worker can name its channel', async () => {
+  let clock = 0;
+  const late = [];
+  const gates = [];
+  const q = createWhisperTaskQueue({
+    channelOf: (t) => t.channelId,
+    run: () => new Promise((resolve) => gates.push(resolve)),
+    skip: () => {},
+    now: () => clock,
+    behindAfterMs: 30_000,
+    behind: (waitedMs, t) => late.push([waitedMs, t.channelId, t.taskId]),
+  });
+  q.push({ channelId: 'system', taskId: 't1', streaming: false }); // runs
+  q.push({ channelId: 'mic', taskId: 't1', streaming: false });    // waits
+  clock = 31_000;
+  gates.shift()();
+  await tick(1);
+  assert.deepEqual(late, [[31_000, 'mic', 't1']]);
+  gates.shift()();
 });
 
 test('queue: without channelOf it is one channel, as Whisper uses it', async () => {

@@ -805,7 +805,9 @@ const cohereQueue = createWhisperTaskQueue<any>({
   run: runCohereTranscribe,
   channelOf: (msg) => msg.channelId || COHERE_DEFAULT_CHANNEL,
   skip: (msg) => parentPort!.postMessage({ type: 'partial', taskId: msg.taskId, channelId: msg.channelId, text: '', skipped: true }),
-  behind: (waitedMs) => parentPort!.postMessage({ type: 'behind', waitedMs }),
+  // To the channel whose sentence waited. Without the channel id both
+  // channels of a shared worker would each report one late sentence.
+  behind: (waitedMs, msg) => parentPort!.postMessage({ type: 'behind', waitedMs, channelId: msg.channelId }),
 });
 
 // Whisper / Moonshine: one pass at a time, finals first (whisperTaskQueue.ts).

@@ -318,6 +318,31 @@ export class LocalWhisperSTT extends EventEmitter {
     private streamingWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
     private static readonly STREAMING_WATCHDOG_MS = 30000;
 
+    // Cohere Transcribe on a worker shared with the other audio channel
+    // (cohere/sharedWorker.ts). The two time limits above (the streaming
+    // watchdog and the drain after stop()) were sized for a worker of this
+    // channel's own, where a late answer can only mean a slow or wedged run
+    // of ITS task. On a shared worker a task also waits for the other
+    // channel's passes, and on a busy computer that wait alone passed 15 s
+    // (17.6 s measured, 2026-12-16), which would have dropped the last
+    // sentence of a meeting from a worker that was working.
+    //
+    // So for such a channel the limits measure the WORKER's silence, not this
+    // task's wait: when a limit comes up and the worker has posted anything,
+    // to either channel, within the limit, the limit runs on from that
+    // message. A wedged worker is silent to everyone, so it is still caught
+    // after the same 15 s / 30 s of silence. The wait is capped at
+    // SHARED_WAIT_CEILING_FACTOR times the limit, so a reply that never
+    // comes cannot hold the channel (and through it the worker and its ONNX
+    // slot) for good. The factor is a choice, not a measurement.
+    //
+    // Nemotron shares a worker too and is left as it was: its passes are a
+    // fraction of a second and its limits have never been reported short.
+    private readonly waitsBehindOtherChannel: boolean;
+    /** When the shared worker last posted a message, to any channel. */
+    private sharedWorkerHeardAt = 0;
+    private static readonly SHARED_WAIT_CEILING_FACTOR = 4;
+
     // LocalAgreement-2 state. We hold the last partial transcript, and when
     // the next partial arrives we emit the longest common prefix as the
     // "stable" interim. The lastEmittedText is what we've already shown.
@@ -336,6 +361,7 @@ export class LocalWhisperSTT extends EventEmitter {
         this.isParakeetModel = LocalWhisperSTT.isParakeetModelId(modelId);
         this.isCohereModel = LocalWhisperSTT.isCohereModelId(modelId);
         this.sharesWorker = this.isNemotronModel || (this.isCohereModel && cohereChannelsShareWorker());
+        this.waitsBehindOtherChannel = this.isCohereModel && this.sharesWorker;
         configureTransformersCache();
 
         // Tune the streaming loop for this specific model's characteristics.
@@ -679,17 +705,30 @@ export class LocalWhisperSTT extends EventEmitter {
                 // no banner, taking the local embedder/reranker/intent
                 // classifier down with it.
                 if (this.drainWatchdogTimer) clearTimeout(this.drainWatchdogTimer);
-                const dt = setTimeout(() => {
+                const drainingSince = Date.now();
+                const onLimit = () => {
                     this.drainWatchdogTimer = null;
                     if (this.worker !== w) return; // drain completed normally
+                    const graceMs = this.sharedWorkerGraceMs(LocalWhisperSTT.DRAIN_WATCHDOG_MS, drainingSince);
+                    if (graceMs > 0) {
+                        // A shared Cohere worker that is still answering the
+                        // other channel: the last sentence is waiting its
+                        // turn. Leaving now would throw it away.
+                        armDrainWatchdog(graceMs);
+                        return;
+                    }
                     console.warn(
                         `[LocalWhisperSTT] Final drain did not complete within ${LocalWhisperSTT.DRAIN_WATCHDOG_MS}ms — ` +
                         `terminating the worker and releasing the shared ONNX slot.`,
                     );
                     this.beginWorkerTermination(w);
-                }, LocalWhisperSTT.DRAIN_WATCHDOG_MS);
-                (dt as any).unref?.();
-                this.drainWatchdogTimer = dt;
+                };
+                const armDrainWatchdog = (ms: number) => {
+                    const dt = setTimeout(onLimit, ms);
+                    (dt as any).unref?.();
+                    this.drainWatchdogTimer = dt;
+                };
+                armDrainWatchdog(LocalWhisperSTT.DRAIN_WATCHDOG_MS);
                 return;
             }
             this.beginWorkerTermination(w);
@@ -806,11 +845,32 @@ export class LocalWhisperSTT extends EventEmitter {
         this.streamingNextDelayMs = this.streamingIntervalBaseMs;
     }
 
+    /**
+     * For a channel on a shared Cohere worker: how much longer a time limit
+     * that has just come up should run, or 0 to act on it now. See
+     * `waitsBehindOtherChannel`. Always 0 for every other model.
+     */
+    private sharedWorkerGraceMs(limitMs: number, waitingSince: number): number {
+        if (!this.waitsBehindOtherChannel) return 0;
+        const now = Date.now();
+        if (now - this.sharedWorkerHeardAt >= limitMs) return 0; // silent to everyone: stuck
+        const ceilingAt = waitingSince + limitMs * LocalWhisperSTT.SHARED_WAIT_CEILING_FACTOR;
+        return Math.max(0, Math.min(this.sharedWorkerHeardAt + limitMs, ceilingAt) - now);
+    }
+
     private armStreamingWatchdog(): void {
         this.clearStreamingWatchdog();
-        this.streamingWatchdogTimer = setTimeout(() => {
+        const waitingSince = Date.now();
+        const onLimit = () => {
             this.streamingWatchdogTimer = null;
             if (!this.streamingTaskInFlight) return;
+            const graceMs = this.sharedWorkerGraceMs(LocalWhisperSTT.STREAMING_WATCHDOG_MS, waitingSince);
+            if (graceMs > 0) {
+                // The shared worker is answering the other channel: this task
+                // is waiting its turn, not stuck.
+                this.streamingWatchdogTimer = setTimeout(onLimit, graceMs);
+                return;
+            }
             console.warn(`[LocalWhisperSTT] Streaming watchdog fired after ${LocalWhisperSTT.STREAMING_WATCHDOG_MS}ms — worker is stuck, force-clearing in-flight task`);
             const stuckTaskId = this.streamingTaskId;
             this.streamingTaskInFlight = false;
@@ -829,7 +889,8 @@ export class LocalWhisperSTT extends EventEmitter {
             this.emit('error', new Error(
                 `Local Whisper streaming task ${stuckTaskId ?? '?'} did not return within ${LocalWhisperSTT.STREAMING_WATCHDOG_MS}ms — worker likely stuck, unblocking next tick.`
             ));
-        }, LocalWhisperSTT.STREAMING_WATCHDOG_MS);
+        };
+        this.streamingWatchdogTimer = setTimeout(onLimit, LocalWhisperSTT.STREAMING_WATCHDOG_MS);
     }
 
     private clearStreamingWatchdog(): void {
@@ -1580,6 +1641,9 @@ export class LocalWhisperSTT extends EventEmitter {
             // unchanged, as its own correct check) — not a replacement for
             // it. Messages with no channelId at all (every non-Nemotron
             // model's messages) pass through untouched.
+            // Before the filter: a message for the OTHER channel is still
+            // proof that the shared worker is alive (see `waitsBehindOtherChannel`).
+            if (this.waitsBehindOtherChannel) this.sharedWorkerHeardAt = Date.now();
             if (this.sharesWorker) {
                 const msgChannelId = (msg as any).channelId;
                 if (msgChannelId !== undefined && msgChannelId !== this.nemotronChannelId) {
