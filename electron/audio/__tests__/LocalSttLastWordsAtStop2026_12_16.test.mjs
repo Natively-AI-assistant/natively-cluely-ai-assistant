@@ -158,8 +158,18 @@ test('the wait: a provider that cannot say, or throws, is not waited for', async
 // ── A real channel, through the calls endMeeting() makes ────────────────────
 
 test('a local channel says how long the meeting may wait for it: the limit its own drain uses', () => {
-  const c = new LocalWhisperSTT(BIG);
-  assert.equal(c.meetingEndWaitMs, 15_000);
+  assert.equal(new LocalWhisperSTT(BIG).meetingEndWaitMs, 15_000);
+  assert.equal(new LocalWhisperSTT('Xenova/whisper-tiny.en').meetingEndWaitMs, 15_000);
+});
+
+test('on a shared Cohere worker the limit is two passes: this channel\'s last pass runs after the other channel\'s', () => {
+  process.env.NATIVELY_COHERE_SHARED_WORKER = '1';
+  try {
+    assert.equal(new LocalWhisperSTT(BIG).meetingEndWaitMs, 30_000);
+    assert.equal(new LocalWhisperSTT('Xenova/whisper-tiny.en').meetingEndWaitMs, 15_000, 'only where two channels take turns on one model');
+  } finally {
+    process.env.NATIVELY_COHERE_SHARED_WORKER = '0';
+  }
 });
 
 test('before: saved 250 ms after Stop, the sentence being transcribed is lost and its worker is ended mid-pass', async () => {

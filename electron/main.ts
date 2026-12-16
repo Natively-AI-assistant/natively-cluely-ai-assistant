@@ -9153,7 +9153,8 @@ export class AppState {
         //     sentence was lost, and stop() below ended the worker with the
         //     pass in flight (Cohere 2B: the last 12 s spoken, 2026-12-16).
         //     Each channel is waited for while it reports work on its way, up
-        //     to its own limit (LocalWhisperSTT.meetingEndWaitMs, 15 s); no
+        //     to its own limit (LocalWhisperSTT.meetingEndWaitMs: 15 s, 30 s
+        //     on a shared Cohere worker); no
         //     wait at all when nothing is pending. A new meeting started
         //     meanwhile waits for this teardown, so it can start that much later.
         const localLastWords = await waitForPendingWork(

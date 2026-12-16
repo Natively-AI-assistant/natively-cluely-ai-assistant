@@ -13,8 +13,9 @@
 // every local model; Cohere Nano is used because it is the model it was found with.
 //
 // Nothing here depends on the operating system except the voice detector's
-// tuning, which differs per platform in thresholds only; the tone used is far
-// above both. Not executed on Windows.
+// tuning, which differs per platform. The channel tests run with this
+// computer's tuning; the last test puts the same tone through the detector
+// with the macOS and the Windows tuning. Not executed on Windows.
 //
 // Run: npm run build:electron && npm test
 
@@ -58,6 +59,8 @@ const load = (rel) => import(pathToFileURL(path.join(dist, rel)).href);
 const { LocalWhisperSTT } = await load('audio/LocalWhisperSTT.js');
 const { LocalModelDownloadService } = await load('services/LocalModelDownloadService.js');
 const gate = await load('utils/onnxThreadConfig.js');
+const { VadProcessor } = await load('audio/whisper/vadProcessor.js');
+const { localSttTuningFor } = await load('audio/whisper/localSttTuning.js');
 
 const NANO = 'onnx-community/cohere-transcribe-2.0-nano-ONNX';
 const BASE_MS = 750; // Cohere Nano's streaming profile
@@ -169,4 +172,36 @@ test('silence after speech backs off again, and the next sentence wakes it again
   for (let i = 0; i < 9; i++) { lws.write(tone(100)); await tick(100); }
   await tick(BASE_MS);
   assert.ok(w.interims.length > before, 'the second sentence gets interim passes too');
+});
+
+test('a model that took long to load: the loop is woken when its worker is ready', async () => {
+  lws = new LocalWhisperSTT(NANO);
+  lws.setChannel('mic');
+  lws.setSampleRate(16000);
+  lws.on('error', () => {});
+  lws.start();
+  await tick(60);
+  const w = FakeWorker.instances.at(-1);
+  lws.write(tone(400)); // the person is already talking while the model loads
+  backOffAsAfterSilence(); // every tick during the load was a stall
+  const readyAt = Date.now();
+  w.emit('message', { type: 'ready' });
+  await tick();
+  assert.equal(lws['streamingNextDelayMs'], BASE_MS, 'ready puts the loop back on its base interval');
+  for (let i = 0; i < 9; i++) { lws.write(tone(100)); await tick(100); }
+  assert.ok(w.interims.length >= 1, 'BUG: after a slow load the first interim pass waited for the backed-off timer');
+  assert.ok(w.interims[0].at - readyAt < BASE_MS + 400);
+});
+
+test('the tone used here is speech to the voice detector with the macOS tuning and with the Windows tuning', () => {
+  for (const platform of ['darwin', 'win32']) {
+    const vad = new VadProcessor(localSttTuningFor(platform).vad);
+    const pcm = tone(600);
+    const f32 = new Float32Array(pcm.length / 2);
+    for (let i = 0; i < f32.length; i++) f32[i] = pcm.readInt16LE(i * 2) / 32768;
+    const before = vad.currentSegmentId();
+    vad.push(f32);
+    assert.equal(vad.isInSpeech(), true, `${platform}: a segment is open`);
+    assert.equal(vad.currentSegmentId(), before + 1, `${platform}: and it is a new one, which is what wakes the loop`);
+  }
 });

@@ -301,8 +301,14 @@ export class LocalWhisperSTT extends EventEmitter {
      * ended the worker with that pass in flight: the last sentence was in
      * no transcript (Cohere 2B lost the last 12 s spoken, macOS 2026-12-16;
      * with Nano only the interviewer's last interim hid the same loss).
+     *
+     * Twice as long on a shared Cohere worker: this channel's last pass runs
+     * after the other channel's, so it can take two passes to arrive (2B on a
+     * busy machine: 7.8 s a pass).
      */
-    readonly meetingEndWaitMs: number = LocalWhisperSTT.DRAIN_WATCHDOG_MS;
+    get meetingEndWaitMs(): number {
+        return LocalWhisperSTT.DRAIN_WATCHDOG_MS * (this.waitsBehindOtherChannel ? 2 : 1);
+    }
 
     // Streaming inference loop state.
     // Self-chaining setTimeout (not setInterval) so the delay can adapt at
@@ -882,6 +888,9 @@ export class LocalWhisperSTT extends EventEmitter {
      * A loop that is not backed off is left alone, so this costs nothing
      * while people talk. The back-off itself is unchanged: it still spares
      * ticks through silence and while a slow model is busy.
+     *
+     * Also called when the worker becomes ready (flushPending): a model that
+     * took seconds to load leaves the loop backed off the same way.
      */
     private wakeStreamingLoop(): void {
         this.streamingStallCount = 0;
@@ -1990,6 +1999,10 @@ export class LocalWhisperSTT extends EventEmitter {
     }
 
     private flushPending(): void {
+        // The worker has just become usable. While it loaded, every interim
+        // tick was a stall, so after a slow load (or a download) the loop is
+        // backed off like after a long silence: put it back, as speech does.
+        this.wakeStreamingLoop();
         // Push the cached prompt AND (nemotron-rnnt only) the resolved
         // lang_id to the worker FIRST so the queued transcribes see both on
         // their initial run (worker honors the latest cached prompt / lang_id
