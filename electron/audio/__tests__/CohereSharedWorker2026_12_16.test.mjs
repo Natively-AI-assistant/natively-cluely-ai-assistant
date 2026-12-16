@@ -436,6 +436,39 @@ test('sharing on: "transcription is behind" is reported by the channel whose sen
   assert.deepEqual(system.errors, []);
 });
 
+test('a channel restarted while its last sentence is still awaited keeps its place on the shared worker (Cohere and Nemotron)', async () => {
+  // stop() keeps the worker for the sentence in flight and arms a limit on
+  // that wait. A start() before the sentence came back used to join the
+  // worker a second time and leave the old wait running: when its limit came
+  // up it closed the channel the NEW meeting was using, and the first hold
+  // was never given back, so the worker outlived every meeting.
+  for (const modelId of [NANO, NEMOTRON]) {
+    FakeWorker.instances = [];
+    const { mic, system, w } = await bothReady(modelId);
+    await withLimit('DRAIN_WATCHDOG_MS', 60, async () => {
+      mic.lws['vad'] = { flush: () => [{ samples: speech() }] };
+      mic.lws.stop();
+      await tick();
+      assert.equal(w.of('closeChannel').length, 0, `${modelId}: waiting for its last sentence`);
+      mic.lws.start();
+      await tick();
+      w.emit('message', { type: 'ready', channelId: 'mic' });
+      await tick(200); // the old limit comes up, on a worker that says nothing more
+
+      const forMic = w.posted.filter((m) => m.channelId === 'mic' && (m.type === 'init' || m.type === 'closeChannel')).map((m) => m.type);
+      assert.deepEqual(forMic, ['init', 'closeChannel', 'init'], `${modelId}: BUG: the old wait closed the restarted channel, or its hold was never given back`);
+      assert.deepEqual(mic.errors, [], modelId);
+    });
+    // The restarted channel works, and the worker is let go when both have stopped.
+    assert.equal(mic.lws['worker'], w, modelId);
+    mic.lws.stop();
+    system.lws.stop();
+    await tick();
+    assert.equal(w.of('shutdown').length, 1, `${modelId}: BUG: a hold was left on the worker`);
+    assert.equal(w.terminated, 0);
+  }
+});
+
 test('sharing on: a load that fails is reported with the same sentence as with a worker of its own', async () => {
   const mic = begin(NANO, 'mic');
   await tick();
