@@ -133,17 +133,55 @@ function readBoolEnv(name: string, fallback: boolean): boolean {
  *   when idle (`allow_spinning` 0; five interleaved rounds, two workers).
  *
  *   One loaded model for both channels (as Nemotron has, sharedWorkerRegistry
- *   .ts) was measured and not built. Two engines on one pair of sessions
- *   against two workers, 10 s clips, same hour:
+ *   .ts) is built as an option, off by default: cohere/sharedWorker.ts,
+ *   NATIVELY_COHERE_SHARED_WORKER=1. The two arrangements were compared on
+ *   one build through the compiled worker's own messages, each run in a
+ *   fresh process, alternating, on the same M4 with no other heavy work
+ *   running (2026-12-16; a 10 s English clip on one channel and a 10 s
+ *   German clip on the other; transcripts identical in every run). Medians
+ *   of 3 runs each for Nano, and of 4 and 3 for 2B. Each cell is one worker
+ *   per channel / one shared worker:
  *
- *                          Nano                 2B
- *     peak memory          0.75 / 1.33 GB       1.25 / 2.34 GB
- *     one channel speaks   557 / 589 ms         1994 / 2081 ms
- *     both speak at once   1212 / 968 ms        3996 / 3231 ms
+ *                                         Nano               2B
+ *     memory, both channels loaded        1261 / 705 MB      2188 / 1203 MB
+ *     memory, peak                        1553 / 858 MB      2410 / 1294 MB
+ *     both channels ready, files cached   1039 / 614 ms      3576 / 1614 ms
+ *     one channel speaks, final           537 / 529 ms       2088 / 2156 ms
+ *     both end a sentence together:
+ *       first result                      835 / 559 ms       3130 / 2132 ms
+ *       second result                     984 / 1224 ms      3317 / 4540 ms
+ *     a sentence ends while the other
+ *       channel's interim pass runs       882 / 1188 ms      3154 / 4868 ms
+ *     live, one channel speaking:
+ *       final after speech ends           833 / 836 ms       1975 / 2382 ms
+ *       interim updates in 10 s           13 / 13            5 / 5
+ *     live, both speaking the whole time:
+ *       slower channel's final            1060 / 1756 ms     4174 / 5506 ms
+ *       faster channel's final            933 / 1011 ms      3904 / 3090 ms
+ *       interim updates each              12 / 11            5 / 4
  *
- *   It saves memory and costs time under crosstalk. The memory is real, not
- *   one mapped file counted twice: the system's own figure (footprint) is
- *   517 MB for one Nano worker and 1069 MB for two.
+ *   ("Live" feeds the clip at speaking speed with an interim pass every
+ *   750 ms, one in flight per channel, as LocalWhisperSTT does. The 2B live
+ *   rows vary most between runs: one speaker 1.9 to 2.1 s against 2.0 to
+ *   2.7 s, both speaking 3.2 to 6.0 s against 5.3 to 6.2 s.)
+ *
+ *   Sharing roughly halves the memory and the load time and changes nothing
+ *   while one side speaks, which is most of a meeting. When both speak at
+ *   once the two channels take turns on one model, so the second result
+ *   waits for the first: 0.2 to 0.7 s later on Nano, 1.2 to 1.7 s later on
+ *   2B. The memory is real, not one mapped file counted twice: these are
+ *   the system's own footprint figures.
+ *
+ *   On a busy machine everything is slower and sharing is hit harder. With
+ *   an Xcode build running beside it (load 8 to 18), a final took up to 10 s
+ *   with a worker per channel and up to 17.6 s with one shared worker. A
+ *   channel that has stopped waits 15 s for its last sentence
+ *   (DRAIN_WATCHDOG_MS in LocalWhisperSTT), so a shared 2B on a machine
+ *   that loaded can lose the last sentence of a meeting; an interim pass
+ *   that waits 30 s is reported as a stuck worker (STREAMING_WATCHDOG_MS).
+ *   Neither limit was changed for sharing. Not measured on a Windows PC, or
+ *   on any machine with fewer than 4 fast cores, and not yet run inside the
+ *   app.
  */
 export type OnnxWorkload = 'default' | 'rnnt-decode' | 'whisper-encode' | 'cohere-transcribe';
 

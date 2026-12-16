@@ -10,9 +10,13 @@
 //
 // What that trades, measured on an Apple M4 on 2026-12-16 (10 s clips; the
 // full comparison is in the comment on 'cohere-transcribe' in
-// utils/onnxThreadConfig.ts): about half the memory, the same speed while one
-// channel speaks, and slower results while both speak at once, because the
-// two channels then take turns on one model instead of running side by side.
+// utils/onnxThreadConfig.ts): a little over half the memory (Nano 1.26 GB to
+// 0.71 GB, 2B 2.19 GB to 1.20 GB) and about half the load time, the same
+// speed while one channel speaks, and a later second result while both speak
+// at once (Nano 0.2 to 0.7 s later, 2B 1.2 to 1.7 s), because the two
+// channels then take turns on one model instead of running side by side. On
+// a machine busy with other work the wait grows, and the time limits in
+// LocalWhisperSTT were sized for a worker per channel; see that comment.
 //
 // Main process only (the registry spawns the worker). Nothing here depends on
 // the operating system.
