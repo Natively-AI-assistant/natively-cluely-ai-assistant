@@ -15,8 +15,10 @@
 // speed while one channel speaks, and a later second result while both speak
 // at once (Nano 0.2 to 0.7 s later, 2B 1.2 to 1.7 s), because the two
 // channels then take turns on one model instead of running side by side. On
-// a machine busy with other work the wait grows, and the time limits in
-// LocalWhisperSTT were sized for a worker per channel; see that comment.
+// a machine busy with other work the wait grows, so on a shared worker the
+// time limits in LocalWhisperSTT follow the worker's silence, not one task's
+// wait (`waitsBehindOtherChannel`). `npm run bench:cohere-sharing` repeats
+// the comparison on the machine it is run on.
 //
 // Main process only (the registry spawns the worker). Nothing here depends on
 // the operating system.

@@ -174,14 +174,21 @@ function readBoolEnv(name: string, fallback: boolean): boolean {
  *
  *   On a busy machine everything is slower and sharing is hit harder. With
  *   an Xcode build running beside it (load 8 to 18), a final took up to 10 s
- *   with a worker per channel and up to 17.6 s with one shared worker. A
- *   channel that has stopped waits 15 s for its last sentence
- *   (DRAIN_WATCHDOG_MS in LocalWhisperSTT), so a shared 2B on a machine
- *   that loaded can lose the last sentence of a meeting; an interim pass
- *   that waits 30 s is reported as a stuck worker (STREAMING_WATCHDOG_MS).
- *   Neither limit was changed for sharing. Not measured on a Windows PC, or
- *   on any machine with fewer than 4 fast cores, and not yet run inside the
- *   app.
+ *   with a worker per channel and up to 17.6 s with one shared worker. That
+ *   is past the 15 s a stopped channel waits for its last sentence
+ *   (DRAIN_WATCHDOG_MS in LocalWhisperSTT), and an interim pass that waits
+ *   30 s is reported as a stuck worker (STREAMING_WATCHDOG_MS). Both limits
+ *   were sized for a worker of the channel's own, so on a shared Cohere
+ *   worker they now measure the worker's silence instead: while it is still
+ *   answering either channel the wait runs on, up to four times the limit
+ *   (see `waitsBehindOtherChannel` there). Four is a choice, not a
+ *   measurement.
+ *
+ *   Not measured on a Windows PC, or on any machine with fewer than 4 fast
+ *   cores, and not yet run inside the app. `npm run bench:cohere-sharing`
+ *   (scripts/bench-cohere-sharing.mjs) repeats this comparison on the
+ *   machine it is run on, with clips from the repository. It is Node only
+ *   and written to run on Windows; it has not been run there.
  */
 export type OnnxWorkload = 'default' | 'rnnt-decode' | 'whisper-encode' | 'cohere-transcribe';
 
