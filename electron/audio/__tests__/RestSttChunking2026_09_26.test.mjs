@@ -49,7 +49,7 @@ https.request = function (opts, ...rest) {
   return realHttpsRequest.call(this, opts, ...rest);
 };
 
-const { RestSTT, whisperTextWithoutHallucinations } = require(path.join(distDir, 'RestSTT.js'));
+const { RestSTT, whisperTextWithoutHallucinations, describeEmptyWhisperResponse } = require(path.join(distDir, 'RestSTT.js'));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BYTES_PER_MS = 32; // 16 kHz mono int16
@@ -190,5 +190,38 @@ describe('Whisper silence hallucinations', () => {
     assert.equal(whisperTextWithoutHallucinations({ text: 'hello' }), 'hello');
     assert.equal(whisperTextWithoutHallucinations('hello'), 'hello');
     assert.equal(whisperTextWithoutHallucinations({ text: 'hello', segments: [] }), 'hello');
+  });
+});
+
+// Why a Groq/OpenAI reply came to no text (2026-12-11). A held speech end
+// uploaded and nothing came back, and the log could not say whether the
+// audio was skipped as silent or Whisper's segments were all dropped as no
+// speech. The reason is logged as counts and scores, never the words.
+describe('Why a Whisper reply came to no text', () => {
+  const seg = (text, no_speech_prob, avg_logprob = -0.3) => ({ text, no_speech_prob, avg_logprob });
+
+  test('every segment dropped as no speech: says how many and the scores', () => {
+    const data = { text: ' Thank you.', segments: [seg(' Thank you.', 0.87, -0.4), seg(' mumble', 0.71, -1.35)] };
+    assert.equal(whisperTextWithoutHallucinations(data), '');
+    assert.equal(
+      describeEmptyWhisperResponse(data),
+      '2 of 2 segment(s) dropped as no speech (no_speech_prob up to 0.87 > 0.6, avg_logprob down to -1.35)',
+    );
+  });
+
+  test('no segments: the provider sent no text', () => {
+    assert.equal(describeEmptyWhisperResponse({ text: '' }), 'provider returned no text');
+    assert.equal(describeEmptyWhisperResponse({ text: '', segments: [] }), 'provider returned no text');
+    assert.equal(describeEmptyWhisperResponse(''), 'provider returned no text');
+    assert.equal(describeEmptyWhisperResponse(undefined), 'provider returned no text');
+  });
+
+  test('segments kept but blank', () => {
+    assert.equal(describeEmptyWhisperResponse({ text: ' ', segments: [seg(' ', 0.1)] }), 'provider returned 1 blank segment(s)');
+  });
+
+  test('never carries what was said', () => {
+    const data = { text: ' my card number is 4111', segments: [seg(' my card number is 4111', 0.9, -1.5)] };
+    assert.ok(!describeEmptyWhisperResponse(data).includes('card'));
   });
 });
