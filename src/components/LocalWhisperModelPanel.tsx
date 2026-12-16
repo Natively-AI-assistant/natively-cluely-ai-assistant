@@ -788,7 +788,7 @@ export function LocalWhisperModelPanel({ onModelConfigChanged }: LocalWhisperMod
                 {/* The same row every settings card uses for a switch (AI Providers,
                     Screenshots): title, one line of what it costs and saves, switch. */}
                 {showCohereShared && (
-                    <div className="flex items-center justify-between gap-3 pt-3 border-t" style={{ borderColor: 'var(--aip-divider)' }}>
+                    <div className="flex items-center justify-between gap-3 pt-1">
                         <div className="flex flex-col min-w-0">
                             <span className="text-xs aip-hero font-semibold">{t('One copy for both channels')}</span>
                             <span className="aip-meta leading-snug mt-0.5">
