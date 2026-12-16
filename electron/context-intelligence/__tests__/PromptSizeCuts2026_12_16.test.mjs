@@ -1,8 +1,15 @@
-// Three cuts to the part of the prompt that follows the documents (2026-12-16). That part changes every turn, so no
+// Cuts to the part of the prompt that follows the documents (2026-12-16). That part changes every turn, so no
 // provider cache covers it and every character is billed in full. Each cut removes text the model had no use for; none
 // rewords an instruction. Measured on 312 scripted requests, deepseek-v4.1-flash, both answers to each read blind by a
 // second model: the unchanged prompt was judged better on 46, the reduced one on 55, equal on 211; 40 and 39 answers
 // had a serious defect. Full-price input tokens down 19%, billed cost per call down 16%.
+//
+//
+// A fourth change moves the fixed text of the "only the user knows" section (2,700 characters on most interview turns)
+// from the end of the user message into the system prompt, which the provider caches. Tested apart on 122 story,
+// only-the-user-knows and look-alike requests against the three cuts: the judge preferred the answer with the move
+// on 30, without it on 18, equal on 74; 27 and 26 answers had a serious defect. On interview turns the billed cost
+// per call went from 1.93 to 1.13 cents.
 //
 // String work only: no platform branch, the same on macOS and Windows.
 
@@ -12,7 +19,10 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const base = path.resolve(process.cwd(), 'dist-electron/electron/context-intelligence');
-const { conversationHeader, withoutTranscriptAlreadyInConversation } = await import(pathToFileURL(path.join(base, 'generation/prompt-composer.js')).href);
+const { conversationHeader, withoutTranscriptAlreadyInConversation, composePrompt } = await import(pathToFileURL(path.join(base, 'generation/prompt-composer.js')).href);
+const { MODE_POLICIES } = await import(pathToFileURL(path.join(base, 'policies/mode-policy-registry.js')).href);
+const { decide } = await import(pathToFileURL(path.join(base, 'orchestration/orchestrator.js')).href);
+const own = await import(pathToFileURL(path.join(base, 'generation/ownAnswerShape.js')).href);
 
 const withEnv = (name, value, fn) => {
   const before = process.env[name];
@@ -111,5 +121,67 @@ describe('a transcript passage the conversation block already holds is sent once
   test('NATIVELY_TRANSCRIPT_DEDUPE=0 sends both', () => {
     const block = `${resume}\n\n${transcript(['THEM: Thanks for joining.'])}`;
     withEnv('NATIVELY_TRANSCRIPT_DEDUPE', '0', () => assert.equal(withoutTranscriptAlreadyInConversation(block, conversation), block));
+  });
+});
+
+describe('the fixed text of the "only the user knows" section rides in the system prompt', () => {
+  const compose = (modeId, q, extra = {}) => composePrompt({
+    decision: decide({ requestId: 'r', requestSequence: 1, surface: 'what_to_answer', modeId, scope: { userId: 'u1' }, sessionId: 's', manualQuestion: q, hasAttachedDocuments: false, attachedFileNames: [] }),
+    policy: MODE_POLICIES[modeId], evidence: [], heardQuestion: true, ...extra,
+  });
+  const Q = 'Are you interviewing anywhere else right now?';
+  const count = (text, part) => text.split(part).length - 1;
+
+  test('a heard job-mode turn: the text is in the system prompt once, the user message keeps the heading and a pointer', () => {
+    for (const mode of ['looking-for-work', 'technical-interview']) {
+      const c = compose(mode, Q);
+      assert.equal(count(c.system, own.OWN_ANSWER_SHAPE_FOR_SYSTEM), 1, mode);
+      assert.ok(c.user.includes(own.OWN_ANSWER_SHAPE_POINTER), mode);
+      assert.ok(!c.user.includes('Skip this section and answer normally unless BOTH are true'), mode);
+      // Before the parts of the system prompt that change with the question.
+      assert.ok(c.system.indexOf(own.OWN_ANSWER_SHAPE_HEADING) < c.system.indexOf('# Mode\n'), mode);
+    }
+  });
+  test('in the system prompt the documents come after it, so it says "this turn\'s material", not "above"', () => {
+    assert.match(own.OWN_ANSWER_SHAPE_FOR_SYSTEM, /nothing in this turn's material states their answer/);
+    assert.doesNotMatch(own.OWN_ANSWER_SHAPE_FOR_SYSTEM, /nothing above states their answer/);
+    // Nothing else differs from the text that was measured in the user message.
+    assert.equal(own.OWN_ANSWER_SHAPE_FOR_SYSTEM.replace("nothing in this turn's material states their answer", 'nothing above states their answer'), own.OWN_ANSWER_SHAPE);
+  });
+  test('it does not depend on the question, so the cached system prompt does not change between two heard questions', () => {
+    const a = compose('looking-for-work', Q), b = compose('looking-for-work', 'Would you be open to relocating to Denver?');
+    assert.equal(count(a.system, own.OWN_ANSWER_SHAPE_FOR_SYSTEM), 1);
+    assert.equal(count(b.system, own.OWN_ANSWER_SHAPE_FOR_SYSTEM), 1);
+    assert.equal(own.ownAnswerShapeSystemSection({ modeId: 'looking-for-work', heard: true, env: {} }), own.OWN_ANSWER_SHAPE_FOR_SYSTEM);
+  });
+  test('the turn-specific lines stay in the user message, after the pointer', () => {
+    const c = compose('looking-for-work', Q);
+    const tail = c.user.slice(c.user.indexOf(own.OWN_ANSWER_SHAPE_POINTER) + own.OWN_ANSWER_SHAPE_POINTER.length);
+    assert.match(tail, /This question was read in code/);
+  });
+  test('the guards that read the composed user message still find the heading', () => {
+    assert.ok(compose('looking-for-work', Q).user.includes(own.OWN_ANSWER_SHAPE_HEADING));
+  });
+  test('not in a mode that is not a job interview, and not on a typed question', () => {
+    assert.ok(!compose('sales', 'Are you talking to other vendors?').system.includes(own.OWN_ANSWER_SHAPE_HEADING));
+    assert.ok(!compose('general', Q).system.includes(own.OWN_ANSWER_SHAPE_HEADING));
+    const typed = compose('looking-for-work', Q, { heardQuestion: false });
+    assert.ok(!typed.system.includes(own.OWN_ANSWER_SHAPE_HEADING));
+    assert.ok(!typed.user.includes(own.OWN_ANSWER_SHAPE_HEADING));
+  });
+  test('NATIVELY_OWN_ANSWER_SHAPE_IN_SYSTEM=0 puts the whole section back in the user message', () => {
+    withEnv('NATIVELY_OWN_ANSWER_SHAPE_IN_SYSTEM', '0', () => {
+      const c = compose('looking-for-work', Q);
+      assert.ok(!c.system.includes(own.OWN_ANSWER_SHAPE_HEADING));
+      assert.ok(c.user.includes(own.OWN_ANSWER_SHAPE));
+      assert.ok(!c.user.includes(own.OWN_ANSWER_SHAPE_POINTER));
+    });
+  });
+  test('NATIVELY_OWN_ANSWER_SHAPE=0 still removes the section from both', () => {
+    withEnv('NATIVELY_OWN_ANSWER_SHAPE', '0', () => {
+      const c = compose('looking-for-work', Q);
+      assert.ok(!c.system.includes(own.OWN_ANSWER_SHAPE_HEADING));
+      assert.ok(!c.user.includes(own.OWN_ANSWER_SHAPE_HEADING));
+    });
   });
 });

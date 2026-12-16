@@ -120,6 +120,25 @@ export const OWN_ANSWER_SHAPE = `${OWN_ANSWER_SHAPE_HEADING}\n`
   + 'own and does not call a stated range fine, workable, high or low. It ends by asking the one thing the answer depends on (for pay, the range set for '
   + 'the role). A range the other side stated is theirs: it may be repeated as theirs, never as what the user earns or wants.';
 
+/**
+ * WHERE THE SECTION RIDES (2026-12-16). The section above is the same 2,700 characters on every heard question of the
+ * two job modes that says "you", and it sat at the end of the user message, after the transcript, where no provider
+ * cache reaches: billed in full on every such turn. Its text does not depend on the turn, so it rides in the system
+ * prompt of those turns (the same text on every turn of the meeting, so the provider caches it), and the user message
+ * keeps the heading, a pointer to it, and the lines that do depend on the turn (what was read in code, what the user's
+ * own material settles, what they said aloud). "Nothing above" becomes "nothing in this turn's material": in the system
+ * prompt the evidence is below, not above. NATIVELY_OWN_ANSWER_SHAPE_IN_SYSTEM=0 puts the whole section back in the
+ * user message.
+ */
+export const OWN_ANSWER_SHAPE_FOR_SYSTEM = OWN_ANSWER_SHAPE
+  .replace('nothing above states their answer', "nothing in this turn's material states their answer");
+export const OWN_ANSWER_SHAPE_POINTER = `${OWN_ANSWER_SHAPE_HEADING}\n`
+  + 'The section with this heading in your instructions says when a question is that case and what to write then: two labelled options for a '
+  + 'yes-or-no about their situation, or one sentence with no figure or date of theirs. Check this question against it. Otherwise answer normally.';
+export function ownAnswerShapeInSystem(env: Record<string, string | undefined> = process.env): boolean {
+  return env.NATIVELY_OWN_ANSWER_SHAPE_IN_SYSTEM !== '0';
+}
+
 /** Added when the user's own material speaks to some of the topics: those are settled, never options. */
 export function ownAnswerSettledLine(labels: readonly string[]): string {
   return `\nThe user's own notes or their own words above already speak to: ${labels.join('; ')}. A question on any of those is NOT this case: `
@@ -320,7 +339,19 @@ export function ownAnswerShapeSection(input: OwnAnswerShapeInput): string {
   const settled = settledOwnTopics(input);
   // Everything is on record: there is nothing left for the section to protect, and the saved answers need no competition.
   if (settled.length === OWN_ANSWER_TOPICS.length) return '';
-  return OWN_ANSWER_SHAPE + ownAnswerDecidedLine(decidedTopics(input, settled)) + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidOwnLines(input));
+  const body = ownAnswerShapeInSystem(input.env ?? process.env) ? OWN_ANSWER_SHAPE_POINTER : OWN_ANSWER_SHAPE;
+  return body + ownAnswerDecidedLine(decidedTopics(input, settled)) + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidOwnLines(input));
+}
+
+/**
+ * The static section for the SYSTEM prompt of a heard job-mode turn, or '' (see OWN_ANSWER_SHAPE_FOR_SYSTEM). It does
+ * not look at the question: the system prompt has to stay the same from one turn of the meeting to the next.
+ */
+export function ownAnswerShapeSystemSection(input: Pick<OwnAnswerShapeInput, 'modeId' | 'heard' | 'env'>): string {
+  const env = input.env ?? process.env;
+  if (env.NATIVELY_OWN_ANSWER_SHAPE === '0' || !ownAnswerShapeInSystem(env)) return '';
+  if (!input.heard || !input.modeId || !JOB_MODES.has(input.modeId)) return '';
+  return OWN_ANSWER_SHAPE_FOR_SYSTEM;
 }
 
 /** A line-leading bold label with its line after it, on the same line or the next (the model writes both). */

@@ -20,9 +20,12 @@ const load = (p) => import(pathToFileURL(path.join(base, p)).href);
 const { MODE_POLICIES } = await load('policies/mode-policy-registry.js');
 const { decide } = await load('orchestration/orchestrator.js');
 const { composePrompt } = await load('generation/prompt-composer.js');
-const { ownAnswerShapeSection, settledOwnTopics, userSideEvidence, OWN_ANSWER_SHAPE, OWN_ANSWER_TOPICS, ownAnswerDecidedLine } = await load('generation/ownAnswerShape.js');
+const { ownAnswerShapeSection, settledOwnTopics, userSideEvidence, OWN_ANSWER_SHAPE, OWN_ANSWER_SHAPE_POINTER, OWN_ANSWER_TOPICS, ownAnswerDecidedLine } = await load('generation/ownAnswerShape.js');
+// Since 2026-12-16 the section's fixed text rides in the system prompt and the user message carries the heading and a
+// pointer to it (PromptSizeCuts2026_12_16.test.mjs). IN_USER is what the user message holds.
+const IN_USER = OWN_ANSWER_SHAPE_POINTER;
 // The section for a question whose wording the code also reads ("are you interviewing anywhere else"): the same text plus one line.
-const DECIDED = OWN_ANSWER_SHAPE + ownAnswerDecidedLine(['other interviews or offers']);
+const DECIDED = IN_USER + ownAnswerDecidedLine(['other interviews or offers']);
 
 const ev = (type, text) => `<evidence evidence_id="e-${type}" source_type="${type}">\n${text}\n</evidence>`;
 const RESUME = ev('RESUME', 'TESSA LINDQVIST\nFrontend Engineer | Portland, OR\nBrindle Ticketing, Chicago, IL (hybrid) - Backend Engineer II, 2022 - Present');
@@ -37,7 +40,7 @@ describe('when the section rides', () => {
     assert.equal(section(), DECIDED);
     assert.equal(section({ modeId: 'technical-interview' }), DECIDED);
     // The model decides what the question is: there is no keyword gate, so an unusual phrasing still carries it.
-    assert.equal(section({ question: 'Where does this one sit for you against whatever else you have going?' }), OWN_ANSWER_SHAPE);
+    assert.equal(section({ question: 'Where does this one sit for you against whatever else you have going?' }), IN_USER);
   });
   test('no other mode, no typed turn, no question that is not addressed to the candidate', () => {
     for (const modeId of ['general', 'sales', 'recruiting', 'team-meet', 'lecture', 'seminar', 'call-center', undefined]) assert.equal(section({ modeId }), '', String(modeId));
@@ -65,7 +68,7 @@ describe("what the user already said is settled, deterministically", () => {
     // answer wrongly called open could be split into options.
     assert.ok(settledOwnTopics({ evidenceBlock: file('Notice: three weeks from a signed offer.') }).includes('other interviews or offers'));
     const s = section({ evidenceBlock: file('Relocation: Denver only, not before June 2027.') });
-    assert.ok(s.startsWith(OWN_ANSWER_SHAPE));
+    assert.ok(s.startsWith(IN_USER));
     assert.match(s, /already speak to: relocating\. A question on any of those is NOT this case: say what they state once, as written/);
   });
   test('About you, mode notes, always-on skills, and what the user typed to the assistant count', () => {

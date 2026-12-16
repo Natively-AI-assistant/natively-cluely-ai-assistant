@@ -18,7 +18,7 @@
 
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
 import { EXPERIENCE_QUESTION_RE, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool, asksAboutPerson } from '../../llm/experienceQuestion';
-import { ownAnswerShapeSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE } from './ownAnswerShape';
+import { ownAnswerShapeSection, ownAnswerShapeSystemSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE } from './ownAnswerShape';
 import { privateTypedNote } from './privateFacts';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
@@ -2178,6 +2178,10 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
         + 'and repeating it would be indistinguishable to the user from revealing your own.')
       : '',
     push('permanent_rules', `# Rules\n- ${permanentRules(input.readingSurface === true, policy.id)}`),
+    // The static "only the user knows" section of a heard job-mode turn (ownAnswerShape.ts): the same text on every
+    // such turn, so it rides here, before anything that changes with the question, in the part a provider caches. The
+    // user message keeps a pointer to it.
+    push('own_answer_shape_rules', ownAnswerShapeSystemSection({ modeId: policy.id, heard: Boolean(input.heardQuestion) })),
     push('source_authority', authorityRules(d) ? `# Source authority\n${authorityRules(d)}` : ''),
     push('mode', `# Mode\n${policy.name} — ${policy.purpose}`),
     // A disclosure-strict mode (Seminar) with NOTHING attached, on a turn that

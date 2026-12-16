@@ -85,7 +85,9 @@ describe('question forms read in code', () => {
   test('a question the code does not read keeps the general note and the plain section', () => {
     const c = compose('looking-for-work', 'Where does this one sit for you against whatever else you have going?');
     assert.ok(c.user.includes('You may say what is typical'));
-    assert.ok(c.user.trimEnd().endsWith(own.OWN_ANSWER_SHAPE));
+    // The fixed text is in the system prompt since 2026-12-16; the user message ends with the heading and the pointer.
+    assert.ok(c.user.trimEnd().endsWith(own.OWN_ANSWER_SHAPE_POINTER));
+    assert.ok(c.system.includes(own.OWN_ANSWER_SHAPE_FOR_SYSTEM));
     // …and is asked, at the question, to decide which kind it is (in-app on a fresh set: 6 → 20 of 24 with it).
     assert.ok(c.user.includes(`${own.OWN_ANSWER_QUESTION_NOTE}\n\n`));
     assert.ok(c.user.indexOf(own.OWN_ANSWER_QUESTION_NOTE) > c.user.indexOf('# Question'));
