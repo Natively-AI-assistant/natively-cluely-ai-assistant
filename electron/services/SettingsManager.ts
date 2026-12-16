@@ -221,6 +221,11 @@ export interface AppSettings {
     localWhisperPerChannelEnabled?: boolean;
     localWhisperModelMic?: string;
     localWhisperModelSystem?: string;
+    /** Cohere Transcribe only: microphone and system audio share one loaded
+     *  copy of the model instead of one each (audio/whisper/cohere/
+     *  sharedWorker.ts). About half the memory; while both channels speak at
+     *  once the second transcript comes later. Off by default. */
+    localCohereSharedWorker?: boolean;
     /** Tell apart people sharing the microphone (a room): diarize the mic
      *  channel and split its voices at save (meeting/roomSpeakers.ts). Off by
      *  default; needs a provider with diarization (Deepgram). */

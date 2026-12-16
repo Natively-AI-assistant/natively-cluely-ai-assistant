@@ -229,6 +229,10 @@ export interface ElectronAPI {
     micModelId: string
     systemModelId: string
     globalModelId: string
+    /** Cohere Transcribe: one loaded copy of the model for both channels. */
+    cohereShared?: boolean
+    /** The environment variable decides `cohereShared`; the switch cannot change it. */
+    cohereSharedForced?: boolean
   }>
   getScreenshots: () => Promise<Array<{ path: string; preview: string }>>
   deleteScreenshot: (

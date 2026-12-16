@@ -16408,12 +16408,15 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
-  // The models the two local STT channels load, as createSTTProvider picks them.
+  // The models the two local STT channels load, as createSTTProvider picks
+  // them, and whether Cohere Transcribe's channels share one worker: a channel
+  // reads that once, when it is built, so a change needs the same rebuild.
   const effectiveLocalSttModels = (): string => {
     const sm = SettingsManager.getInstance();
     const global = sm.get('localWhisperModel') ?? 'Xenova/whisper-tiny.en';
     const perChannel = !!sm.get('localWhisperPerChannelEnabled');
-    return `${(perChannel && sm.get('localWhisperModelSystem')) || global}|${(perChannel && sm.get('localWhisperModelMic')) || global}`;
+    const { cohereChannelsShareWorker } = require('./audio/whisper/cohere/sharedWorker');
+    return `${(perChannel && sm.get('localWhisperModelSystem')) || global}|${(perChannel && sm.get('localWhisperModelMic')) || global}|${cohereChannelsShareWorker() ? 'shared' : 'own'}`;
   };
   // The STT instances are built once (pre-warmed at launch) and kept across
   // meetings, so a saved model change alone never reached them: the old model
@@ -16599,17 +16602,23 @@ export function initializeIpcHandlers(appState: AppState): void {
   // fall back to localWhisperModel (the existing global setting).
   safeHandle('local-whisper-get-channel-config', async () => {
     const sm = SettingsManager.getInstance();
+    // Cohere Transcribe: one loaded copy for both channels. `cohereShared` is
+    // what is in effect; `cohereSharedForced` says the environment variable
+    // decided it, so the switch shows the truth and does not pretend to work.
+    const { cohereChannelsShareWorker, cohereSharedWorkerEnvOverride } = require('./audio/whisper/cohere/sharedWorker');
     return {
       enabled: !!sm.get('localWhisperPerChannelEnabled'),
       micModelId: sm.get('localWhisperModelMic') ?? '',
       systemModelId: sm.get('localWhisperModelSystem') ?? '',
       globalModelId: sm.get('localWhisperModel') ?? '',
+      cohereShared: cohereChannelsShareWorker(),
+      cohereSharedForced: cohereSharedWorkerEnvOverride() !== null,
     };
   });
 
   safeHandle(
     'local-whisper-set-channel-config',
-    async (_, cfg: { enabled?: boolean; micModelId?: string; systemModelId?: string }) => {
+    async (_, cfg: { enabled?: boolean; micModelId?: string; systemModelId?: string; cohereShared?: boolean }) => {
       try {
         const sm = SettingsManager.getInstance();
         const { MODEL_CATALOG_IDS } = require('./audio/whisper/modelManager');
@@ -16620,6 +16629,11 @@ export function initializeIpcHandlers(appState: AppState): void {
           return { success: false, error: `Unknown local Whisper system model: ${cfg.systemModelId}` };
         }
         const before = effectiveLocalSttModels();
+        if (typeof cfg?.cohereShared === 'boolean') {
+          if (!sm.set('localCohereSharedWorker', cfg.cohereShared)) return { success: false, error: 'settings_store_degraded' };
+          // The running process reads the choice from here, not from disk.
+          require('./audio/whisper/cohere/sharedWorker').setCohereSharedWorkerChoice(cfg.cohereShared);
+        }
         if (typeof cfg?.enabled === 'boolean') sm.set('localWhisperPerChannelEnabled', cfg.enabled);
         if (typeof cfg?.micModelId === 'string') sm.set('localWhisperModelMic', cfg.micModelId);
         if (typeof cfg?.systemModelId === 'string')

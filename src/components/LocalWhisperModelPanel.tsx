@@ -46,6 +46,10 @@ export interface ChannelConfig {
     micModelId: string;
     systemModelId: string;
     globalModelId: string;
+    /** Cohere Transcribe: one loaded copy of the model for both channels. */
+    cohereShared?: boolean;
+    /** The NATIVELY_COHERE_SHARED_WORKER variable decides it; the switch cannot. */
+    cohereSharedForced?: boolean;
 }
 
 interface RecoveryNotice {
@@ -371,7 +375,14 @@ export function LocalWhisperModelPanel({ onModelConfigChanged }: LocalWhisperMod
 
                     if (needsUpdate) {
                         setConfig(newCfg);
-                        electronAPI?.localWhisperSetChannelConfig?.(newCfg);
+                        // Only the fields this path fills in. The whole object
+                        // also carries `cohereShared` as it is in effect, and
+                        // sending that back would save a choice nobody made.
+                        electronAPI?.localWhisperSetChannelConfig?.({
+                            enabled: newCfg.enabled,
+                            micModelId: newCfg.micModelId,
+                            systemModelId: newCfg.systemModelId,
+                        });
                     }
                 }
             }
@@ -511,6 +522,16 @@ export function LocalWhisperModelPanel({ onModelConfigChanged }: LocalWhisperMod
         await electronAPI?.localWhisperSetChannelConfig?.({ systemModelId: modelId });
     };
 
+    // Cohere Transcribe: one loaded copy of the model for both channels, or one
+    // each. Put back if the main process could not save it, so the switch never
+    // shows a choice that is not in effect.
+    const toggleCohereShared = async (next: boolean) => {
+        if (config.cohereSharedForced) return;
+        setConfig(prev => ({ ...prev, cohereShared: next }));
+        const res = await electronAPI?.localWhisperSetChannelConfig?.({ cohereShared: next });
+        if (res && res.success === false) setConfig(prev => ({ ...prev, cohereShared: !next }));
+    };
+
     if (loading) {
         // Carries its own scope + sheet: this returns before the main tree, so
         // without them --aip-tertiary and .aip-spinner resolve to nothing.
@@ -541,6 +562,14 @@ export function LocalWhisperModelPanel({ onModelConfigChanged }: LocalWhisperMod
      * channels collapses to one row.
      */
     const installedIds = new Set(availableModels.map((m) => m.id));
+    /* The sharing row is for the one case it changes anything: both channels on
+     * the same Cohere Transcribe model. Two different models are two loaded
+     * models either way, and no other family has the choice (Whisper, Parakeet
+     * and Moonshine load one copy per channel; Nemotron always shares). */
+    const micModelInUse = config.enabled ? config.micModelId : config.globalModelId;
+    const systemModelInUse = config.enabled ? config.systemModelId : config.globalModelId;
+    const showCohereShared = micModelInUse !== '' && micModelInUse === systemModelInUse
+        && /cohere-transcribe/i.test(micModelInUse) && installedIds.has(micModelInUse);
     const inUseLabels = new Map<string, string>();
     if (config.enabled) {
         if (installedIds.has(config.micModelId)) inUseLabels.set(config.micModelId, t('Mic'));
@@ -755,6 +784,26 @@ export function LocalWhisperModelPanel({ onModelConfigChanged }: LocalWhisperMod
                         )}
                     </AnimatePresence>
                 </div>
+
+                {/* The same row every settings card uses for a switch (AI Providers,
+                    Screenshots): title, one line of what it costs and saves, switch. */}
+                {showCohereShared && (
+                    <div className="flex items-center justify-between gap-3 pt-3 border-t" style={{ borderColor: 'var(--aip-divider)' }}>
+                        <div className="flex flex-col min-w-0">
+                            <span className="text-xs aip-hero font-semibold">{t('One copy for both channels')}</span>
+                            <span className="aip-meta leading-snug mt-0.5">
+                                {t('Microphone and system audio share one loaded copy of this model, which saves about 0.5 GB of memory with Nano and 1 GB with the larger model. When both sides talk at once, the second transcript arrives later.')}
+                            </span>
+                        </div>
+                        <AipSwitch
+                            checked={config.cohereShared === true}
+                            disabled={config.cohereSharedForced === true}
+                            onChange={(next) => toggleCohereShared(next)}
+                            label={t('One copy for both channels')}
+                            title={config.cohereSharedForced ? t('Set by the NATIVELY_COHERE_SHARED_WORKER environment variable') : undefined}
+                        />
+                    </div>
+                )}
             </div>
 
             <div className="aip-card aip-provider">

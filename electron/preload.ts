@@ -445,12 +445,17 @@ interface ElectronAPI {
     micModelId: string;
     systemModelId: string;
     globalModelId: string;
+    /** Cohere Transcribe: one loaded copy of the model for both channels. */
+    cohereShared: boolean;
+    /** The environment variable decides `cohereShared`; the switch cannot change it. */
+    cohereSharedForced: boolean;
   }>;
   localWhisperSetChannelConfig: (cfg: {
     enabled?: boolean;
     micModelId?: string;
     systemModelId?: string;
     globalModelId?: string;
+    cohereShared?: boolean;
   }) => Promise<{ success: boolean; error?: string }>;
   localWhisperDeleteModel: (modelId: string) => Promise<{ success: boolean; error?: string }>;
   localWhisperStartDownload: (modelId: string) => Promise<{ success: boolean; error?: string }>;
@@ -2207,6 +2212,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     micModelId?: string;
     systemModelId?: string;
     globalModelId?: string;
+    cohereShared?: boolean;
   }) => ipcRenderer.invoke('local-whisper-set-channel-config', cfg),
   localWhisperDeleteModel: (modelId: string) =>
     ipcRenderer.invoke('local-whisper-delete-model', modelId),

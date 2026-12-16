@@ -1,6 +1,8 @@
 // electron/audio/whisper/cohere/sharedWorker.ts
 //
 // One loaded Cohere Transcribe model for both audio channels, as an option.
+// The user turns it on in Settings > Audio > Local Models ("One copy for both
+// channels", setting `localCohereSharedWorker`).
 //
 // By default each channel (microphone, system audio) has its own worker and
 // its own copy of the model, like Whisper and Parakeet. With sharing on, the
@@ -35,18 +37,51 @@ import {
 export const COHERE_SHARED_WORKER_ENV = 'NATIVELY_COHERE_SHARED_WORKER';
 
 /**
- * Off: every channel has its own worker, as before this option existed.
- * The environment variable overrides it either way, which is how the two
- * arrangements are compared on one build.
+ * Off: every channel has its own worker, as before this option existed. The
+ * user's choice in Settings replaces it, and the environment variable
+ * overrides both, which is how the two arrangements are compared on one build.
  */
 const COHERE_SHARED_WORKER_DEFAULT = false;
 
-/** Whether the channels of a Cohere Transcribe model share one worker. */
-export function cohereChannelsShareWorker(env: Record<string, string | undefined> = process.env): boolean {
+/**
+ * What the user chose in Settings, or null when nothing has been chosen.
+ * Pushed in by the main process (at launch and on every change), so this
+ * module reads no settings file and the tests can set it directly.
+ *
+ * Kept on globalThis, like the shared-worker registry's own state: the build
+ * gives several output files their own copy of this module (main.js,
+ * audio/LocalWhisperSTT.js, ...), and a module-level variable set through one
+ * copy was never seen by the channels, which read another.
+ */
+const CHOICE_KEY = '__nativelyCohereSharedWorkerChoiceV1__';
+
+function userChoice(): boolean | null {
+  const value = (globalThis as unknown as Record<string, unknown>)[CHOICE_KEY];
+  return typeof value === 'boolean' ? value : null;
+}
+
+/** Records the user's choice from Settings; anything but a boolean forgets it (the default applies). */
+export function setCohereSharedWorkerChoice(choice: boolean | null | undefined): void {
+  (globalThis as unknown as Record<string, unknown>)[CHOICE_KEY] = typeof choice === 'boolean' ? choice : null;
+}
+
+/** The environment variable's verdict, or null when it is unset or not a recognised value. */
+export function cohereSharedWorkerEnvOverride(env: Record<string, string | undefined> = process.env): boolean | null {
   const raw = (env[COHERE_SHARED_WORKER_ENV] ?? '').trim().toLowerCase();
   if (raw === '1' || raw === 'true' || raw === 'on') return true;
   if (raw === '0' || raw === 'false' || raw === 'off') return false;
-  return COHERE_SHARED_WORKER_DEFAULT;
+  return null;
+}
+
+/**
+ * Whether the channels of a Cohere Transcribe model share one worker:
+ * the environment variable if it says, else the user's choice, else off.
+ */
+export function cohereChannelsShareWorker(
+  env: Record<string, string | undefined> = process.env,
+  choice: boolean | null = userChoice(),
+): boolean {
+  return cohereSharedWorkerEnvOverride(env) ?? choice ?? COHERE_SHARED_WORKER_DEFAULT;
 }
 
 /**

@@ -88,8 +88,9 @@ beforeEach(() => {
   LocalModelDownloadService.__resetForTests();
   process.env[SWITCH] = '1';
   process.env[MEM] = '64';
+  shared.setCohereSharedWorkerChoice(null);
 });
-after(() => { delete process.env[SWITCH]; });
+after(() => { delete process.env[SWITCH]; shared.setCohereSharedWorkerChoice(null); });
 
 function begin(modelId, channel) {
   const lws = new LocalWhisperSTT(modelId);
@@ -646,4 +647,98 @@ test('queue: without channelOf it is one channel, as Whisper uses it', async () 
   gates.shift()();
   await tick(1);
   assert.equal(log.at(-1), 'run s3');
+});
+
+// ── The choice in Settings ──────────────────────────────────────────────────
+//
+// Settings > Audio > Local Models, "One copy for both channels" (setting
+// `localCohereSharedWorker`). The main process pushes the saved choice into
+// sharedWorker.ts at launch and on every change; the environment variable
+// still overrides it.
+
+test('the setting: the user\'s choice decides when the environment variable is unset, and the variable wins when it is set', () => {
+  assert.equal(shared.cohereChannelsShareWorker({}, null), false, 'nothing chosen: one worker per channel');
+  assert.equal(shared.cohereChannelsShareWorker({}, true), true);
+  assert.equal(shared.cohereChannelsShareWorker({}, false), false);
+  assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: '0' }, true), false, 'the variable overrides a choice of on');
+  assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: '1' }, false), true, 'and a choice of off');
+  assert.equal(shared.cohereChannelsShareWorker({ [SWITCH]: 'maybe' }, true), true, 'a value that says nothing leaves the choice in charge');
+  assert.equal(shared.cohereSharedWorkerEnvOverride({}), null);
+  assert.equal(shared.cohereSharedWorkerEnvOverride({ [SWITCH]: 'on' }), true);
+  assert.equal(shared.cohereSharedWorkerEnvOverride({ [SWITCH]: 'off' }), false);
+});
+
+test('the setting: what is pushed in is what the default arguments read, and anything but a boolean forgets it', () => {
+  delete process.env[SWITCH];
+  shared.setCohereSharedWorkerChoice(true);
+  assert.equal(shared.cohereChannelsShareWorker(), true);
+  shared.setCohereSharedWorkerChoice(false);
+  assert.equal(shared.cohereChannelsShareWorker(), false);
+  shared.setCohereSharedWorkerChoice(true);
+  shared.setCohereSharedWorkerChoice(undefined);
+  assert.equal(shared.cohereChannelsShareWorker(), false, 'a settings file without the key is the default, not the last value');
+});
+
+test('the setting on, no environment variable: the two channels of a meeting load one model between them', async () => {
+  delete process.env[SWITCH];
+  shared.setCohereSharedWorkerChoice(true);
+  const { mic, system, w } = await bothReady(NANO);
+  assert.equal(FakeWorker.instances.length, 1);
+  assert.strictEqual(mic.lws['worker'], w);
+  assert.strictEqual(system.lws['worker'], w);
+  assert.deepEqual([...mic.errors, ...system.errors], []);
+});
+
+test('the setting off, no environment variable: each channel loads its own copy, as before the option existed', async () => {
+  delete process.env[SWITCH];
+  shared.setCohereSharedWorkerChoice(false);
+  begin(NANO, 'mic');
+  begin(NANO, 'system');
+  await tick(60);
+  assert.equal(FakeWorker.instances.length, 2);
+  assert.equal(shared.isSharedCohereWorkerRunning(NANO), false);
+});
+
+test('the setting: a channel keeps the arrangement it was built with; the change reaches the next one built', async () => {
+  delete process.env[SWITCH];
+  shared.setCohereSharedWorkerChoice(false);
+  const before = new LocalWhisperSTT(NANO);
+  shared.setCohereSharedWorkerChoice(true);
+  const afterChange = new LocalWhisperSTT(NANO);
+  assert.equal(before['sharesWorker'], false, 'which is why a change in Settings rebuilds the channels');
+  assert.equal(afterChange['sharesWorker'], true);
+});
+
+test('the setting, wiring: saved, pushed to the running process, and part of what makes a change rebuild the channels', () => {
+  const repoRoot = path.resolve(__dirname, '../../..');
+  const ipc = fs.readFileSync(path.join(repoRoot, 'electron/ipcHandlers.ts'), 'utf8');
+  const effective = ipc.slice(ipc.indexOf('const effectiveLocalSttModels'), ipc.indexOf('const applyLocalSttModelChange'));
+  assert.match(effective, /cohereChannelsShareWorker\(\) \? 'shared' : 'own'/, 'a flip alone changes the key, so the channels are rebuilt and the warm-up re-aimed');
+  const set = ipc.slice(ipc.indexOf("'local-whisper-set-channel-config'"), ipc.indexOf("safeHandle('local-whisper-delete-model'"));
+  assert.match(set, /sm\.set\('localCohereSharedWorker', cfg\.cohereShared\)/);
+  assert.match(set, /setCohereSharedWorkerChoice\(cfg\.cohereShared\)/);
+  assert.ok(set.indexOf('setCohereSharedWorkerChoice(cfg.cohereShared)') < set.indexOf('applyLocalSttModelChange(before)'), 'pushed before the rebuild reads it');
+  assert.ok(set.indexOf('const before = effectiveLocalSttModels()') < set.indexOf("sm.set('localCohereSharedWorker'"), 'the "before" key is taken before the choice changes');
+  const get = ipc.slice(ipc.indexOf("safeHandle('local-whisper-get-channel-config'"), ipc.indexOf("'local-whisper-set-channel-config'"));
+  assert.match(get, /cohereShared: cohereChannelsShareWorker\(\)/, 'the panel shows what is in effect');
+  assert.match(get, /cohereSharedForced: cohereSharedWorkerEnvOverride\(\) !== null/);
+
+  const main = fs.readFileSync(path.join(repoRoot, 'electron/main.ts'), 'utf8');
+  const ctor = main.slice(main.indexOf('  constructor() {\n    // 1. Load boot-critical settings first'));
+  const pushed = ctor.indexOf("setCohereSharedWorkerChoice(settingsManager.get('localCohereSharedWorker'))");
+  assert.ok(pushed > 0 && pushed < 2000, 'pushed at the top of the app state constructor, before any channel is built or warmed');
+
+  const preload = fs.readFileSync(path.join(repoRoot, 'electron/preload.ts'), 'utf8');
+  assert.equal(preload.match(/cohereShared\?: boolean;/g)?.length, 2, 'the bridge type and its implementation both carry the field');
+});
+
+test('the setting, panel: the row is for both channels on one Cohere model, and opening the panel saves no choice', () => {
+  const repoRoot = path.resolve(__dirname, '../../..');
+  const panel = fs.readFileSync(path.join(repoRoot, 'src/components/LocalWhisperModelPanel.tsx'), 'utf8');
+  assert.match(panel, /micModelInUse === systemModelInUse\s*\n?\s*&& \/cohere-transcribe\/i\.test\(micModelInUse\)/);
+  assert.match(panel, /\{showCohereShared && \(/);
+  assert.match(panel, /disabled=\{config\.cohereSharedForced === true\}/, 'a choice the environment variable overrides is shown as unavailable');
+  const autoSelect = panel.slice(panel.indexOf('if (needsUpdate) {'), panel.indexOf('} finally {'));
+  assert.ok(!/localWhisperSetChannelConfig\?\.\(newCfg\)/.test(autoSelect), 'the whole config, with the arrangement in effect, is not sent back');
+  assert.ok(!autoSelect.includes('cohereShared:'), 'filling in default models does not touch the arrangement');
 });

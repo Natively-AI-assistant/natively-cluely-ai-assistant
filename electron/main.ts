@@ -1499,6 +1499,7 @@ import { wireLiveAnswersToPhone } from "./services/phoneMirrorLiveAnswers"
 import { describeFormulaImage, describePageCaptureFallback, describeDoubleCaptureFailure, describeUnreadableFormulas, PAGE_CAPTURE_FALLBACK_CHANNEL, PAGE_CAPTURE_STARTED_CHANNEL } from "./services/pageCaptureFallback"
 import { AUTO_FORMULA_IMAGE_MAX_AGE_MS, FormulaScreenshotHandoff, markMissingFormulas, type FormulaShot } from "./services/formulaScreenshotHandoff"
 import { setVerboseLoggingFlag } from "./verboseLog"
+import { setCohereSharedWorkerChoice } from "./audio/whisper/cohere/sharedWorker"
 import { ReleaseNotesManager } from "./update/ReleaseNotesManager"
 import { OllamaManager } from './services/OllamaManager'
 import { linkSessionToCalendar, cancelSessionCalendarLink } from './services/calendar/SessionCalendarLinker'
@@ -1857,6 +1858,9 @@ export class AppState {
     // unconditional. See verboseLog.ts.
     this._verboseLogging = settingsManager.get('verboseLogging') ?? false;
     setVerboseLoggingFlag(this._verboseLogging);
+    // Before any local speech channel is built or warmed: both read it once,
+    // when they are created (Settings > Audio > Local Models).
+    setCohereSharedWorkerChoice(settingsManager.get('localCohereSharedWorker'));
     this._ambientChatEnabled = settingsManager.get('ambientChatEnabled') ?? false;
     this._autoAnswerEnabled = settingsManager.get('autoAnswerEnabled') ?? false;
     // Send any shared Auto Answer meeting left over from an earlier run (quit
