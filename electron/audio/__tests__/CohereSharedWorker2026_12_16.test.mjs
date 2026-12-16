@@ -75,7 +75,11 @@ const speech = () => new Float32Array(16000);
 const live = [];
 beforeEach(() => {
   for (const lws of live.splice(0)) { try { lws.stop(); } catch { /* already stopped */ } }
-  modelPreloader.dispose?.();
+  modelPreloader.terminate();
+  // terminate() leaves a warm hold taken through the registry; drop it so
+  // every test starts with nothing warm.
+  modelPreloader['releaseNemotronWarmHold']();
+  modelPreloader['nemotronWarmLoading'] = false;
   FakeWorker.instances = [];
   shared.__resetSharedCohereWorkerForTests(NANO);
   shared.__resetSharedCohereWorkerForTests(BIG);
@@ -249,6 +253,88 @@ test('sharing on: the first channel is still refused when there is no room for t
   assert.equal(FakeWorker.instances.length, 0, 'nothing is loaded into memory that is not there');
   assert.equal(mic.errors.length, 1);
   assert.match(mic.errors[0].message, /memory/i);
+});
+
+test('sharing on: both channels starting in the same moment with no room are both refused, and nothing is loaded', async () => {
+  // Neither has a worker yet, so each is asked for memory: the same question
+  // with the same answer, since nothing has been loaded in between.
+  process.env[MEM] = '0.4';
+  const mic = begin(NANO, 'mic');
+  const system = begin(NANO, 'system');
+  await tick();
+  assert.equal(FakeWorker.instances.length, 0);
+  assert.equal(mic.errors.length, 1);
+  assert.equal(system.errors.length, 1);
+  assert.match(system.errors[0].message, /memory/i);
+});
+
+test('sharing on: a channel that arrives while the model is still loading joins it, however little memory is left', async () => {
+  // How a meeting really starts: the second channel a moment after the first,
+  // while the first one's model is going into memory and free memory is dropping.
+  const mic = begin(NANO, 'mic');
+  await tick();
+  const w = FakeWorker.instances[0];
+  assert.equal(w.of('init').length, 1, 'the microphone\'s load is under way and has not finished');
+  process.env[MEM] = '0.4';
+  const system = begin(NANO, 'system');
+  await tick();
+  assert.deepEqual(system.errors, [], 'BUG: refused for memory while joining a load that is already paid for');
+  assert.equal(FakeWorker.instances.length, 1);
+  assert.deepEqual(w.of('init').map((m) => m.channelId), ['mic', 'system']);
+  w.emit('message', { type: 'ready', channelId: 'mic' });
+  w.emit('message', { type: 'ready', channelId: 'system' });
+  await tick();
+  system.lws['dispatchFinal'](speech());
+  w.emit('message', { type: 'result', taskId: 't1', channelId: 'system', text: 'Joined during the load.' });
+  await tick();
+  assert.deepEqual(system.transcripts.map((t) => t.text), ['Joined during the load.']);
+  assert.deepEqual(mic.errors, []);
+});
+
+test('sharing on: both channels join a warm-up that is still loading, however little memory is left', async () => {
+  modelPreloader.preload(NANO);
+  await tick();
+  const w = FakeWorker.instances[0];
+  assert.deepEqual(w.of('init').map((m) => m.channelId), ['preload-warm']);
+  process.env[MEM] = '0.4';
+  const mic = begin(NANO, 'mic');
+  const system = begin(NANO, 'system');
+  await tick();
+  assert.deepEqual([...mic.errors, ...system.errors], []);
+  assert.equal(FakeWorker.instances.length, 1);
+  assert.deepEqual(w.of('init').map((m) => m.channelId), ['preload-warm', 'mic', 'system']);
+  // The load finishes for all three (and the warm-up is no longer "loading" for the next test).
+  for (const channelId of ['preload-warm', 'mic', 'system']) w.emit('message', { type: 'ready', channelId });
+  await tick();
+  assert.deepEqual([...mic.errors, ...system.errors], []);
+});
+
+test('sharing on: a channel whose last sentence never comes back gives up alone, and the other keeps the worker', async () => {
+  // After stop() a channel waits for its last sentence, for a bounded time.
+  // On a shared worker that wait includes the other channel's passes. When
+  // the time runs out the channel leaves; the worker and the other channel stay.
+  const { mic, system, w } = await bothReady();
+  const original = LocalWhisperSTT.DRAIN_WATCHDOG_MS;
+  LocalWhisperSTT.DRAIN_WATCHDOG_MS = 60;
+  try {
+    mic.lws['vad'] = { flush: () => [{ samples: speech() }] };
+    mic.lws.stop();
+    await tick();
+    assert.equal(w.of('transcribe').filter((m) => m.channelId === 'mic' && m.streaming === false).length, 1, 'the last sentence was sent');
+    assert.equal(w.of('closeChannel').length, 0, 'the channel is still waiting for it');
+    await tick(200);
+    assert.deepEqual(w.of('closeChannel').map((m) => m.channelId), ['mic']);
+    assert.equal(w.of('shutdown').length, 0, 'BUG: one channel running out of time stopped the worker the other is using');
+    assert.equal(w.terminated, 0);
+
+    system.lws['dispatchFinal'](speech());
+    w.emit('message', { type: 'result', taskId: 't1', channelId: 'system', text: 'Unaffected.' });
+    await tick();
+    assert.deepEqual(system.transcripts.map((t) => t.text), ['Unaffected.']);
+    assert.deepEqual(system.errors, []);
+  } finally {
+    LocalWhisperSTT.DRAIN_WATCHDOG_MS = original;
+  }
 });
 
 test('sharing on: a load that fails is reported with the same sentence as with a worker of its own', async () => {
