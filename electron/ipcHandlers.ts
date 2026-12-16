@@ -218,7 +218,16 @@ import { proRefusal } from './services/proGate';
 import { createIpCountryLookup } from '../src/lib/ipCountry.mjs';
 
 // One lookup for the app's life: a country found is kept, a failure is retried.
-const lookupIpCountry = createIpCountryLookup();
+// NATIVELY_IP_COUNTRY_URL points it elsewhere in a development build only (a
+// local /geo for checks); a packaged app always asks heynatively.com/geo.
+let ipCountryLookup: (() => Promise<string | null>) | null = null;
+const lookupIpCountry = (): Promise<string | null> => {
+  if (!ipCountryLookup) {
+    const devUrl = !app.isPackaged ? process.env.NATIVELY_IP_COUNTRY_URL : undefined;
+    ipCountryLookup = createIpCountryLookup(devUrl ? { url: devUrl } : {});
+  }
+  return ipCountryLookup();
+};
 
 /**
  * The one export of the private premium licenseVerifyPolicy that this file
