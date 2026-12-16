@@ -23,6 +23,8 @@ Please do not submit contributions unless you have the legal right to do so.
 - [Development Workflow](#development-workflow)
   - [Prerequisites](#prerequisites)
   - [Local Development](#local-development)
+  - [Building Without Premium Access](#building-without-premium-access)
+  - [Without Rust](#without-rust)
   - [Architecture Overview](#architecture-overview)
 - [Styleguides](#styleguides)
   - [Git Commit Messages](#git-commit-messages)
@@ -71,7 +73,7 @@ Enhancement suggestions are tracked as GitHub issues. When you are creating an e
 
 - Node.js (v20+ recommended)
 - Git
-- Rust (required for native audio capture compilation)
+- Rust (required for native audio capture compilation; see [Without Rust](#without-rust) to run without it)
 - Xcode 26+ with the macOS 26 SDK (required only for Apple Speech helper and macOS package builds)
 
 ### Local Development
@@ -101,6 +103,50 @@ Without it, Parakeet runs on the ONNX Runtime CPU engine, which is also what Win
 If you've added code that should be tested, add tests.
 If you've changed APIs, update the documentation.
 Ensure the test suite passes.
+
+### Building Without Premium Access
+
+`premium/` is a private git submodule. Without access to it the folder stays empty, and `npm start` stops in `build:electron` with errors like:
+
+```text
+✘ [ERROR] Could not resolve "../../premium/electron/services/LicenseManager"
+```
+
+Set `NATIVELY_CORE_SMOKE=1` to build without it. This is the mode CI uses for pull requests from forks: imports from `premium/` are left unresolved in the bundle, and the app runs without the features whose code lives there (Auto Answer, for example, logs `premium module not available` at startup).
+
+```bash
+# macOS and Linux
+NATIVELY_CORE_SMOKE=1 npm start
+
+# Any shell, including Windows PowerShell and Command Prompt
+npx cross-env NATIVELY_CORE_SMOKE=1 npm start
+```
+
+Every command that runs `build:electron` needs the variable, and `.env` does not set it: `scripts/build-electron.js` reads it from the environment only. Never package an installer from such a build.
+
+Use `npm start`, not `npm run electron:dev` on its own: in development every window loads from the Vite dev server on port 5180, which only `npm start` launches. Without it, the windows stay black.
+
+### Without Rust
+
+The native audio module (`native-module/`) is Rust. Without a Rust toolchain, `npm run build:native` fails with `cargo metadata failed to run`. You can use the module from an installed copy of Natively instead, as long as the release was built from the same Rust source as your checkout:
+
+1. Check that `native-module/` has not changed since the release you have installed. Nothing printed means it matches:
+
+   ```bash
+   git diff --stat v<installed version> -- native-module/src native-module/Cargo.toml native-module/Cargo.lock
+   ```
+
+2. Copy the binary for your platform into `native-module/` in your checkout:
+
+   | Platform | File | Where an installed copy keeps it |
+   | --- | --- | --- |
+   | macOS, Apple Silicon | `index.darwin-arm64.node` | `/Applications/Natively.app/Contents/Resources/app.asar.unpacked/native-module/` |
+   | macOS, Intel | `index.darwin-x64.node` | same folder |
+   | Windows x64 | `index.win32-x64-msvc.node` | `resources\app.asar.unpacked\native-module\` in the folder you installed Natively into |
+
+   On macOS you can also take the file from the `.zip` on the [releases page](https://github.com/Natively-AI-assistant/natively-cluely-ai-assistant/releases), at the same path inside `Natively.app`, without installing the app. `.gitignore` already excludes `native-module/*.node`.
+
+Once someone changes `native-module/src`, the copy is stale: exports added after the release are missing until you build with Rust or copy from a newer release.
 
 ### Architecture Overview
 
