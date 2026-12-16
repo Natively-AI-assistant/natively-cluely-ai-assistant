@@ -44,7 +44,8 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ArrowLeft, ArrowUpRight, Check, ChevronRight, X } from 'lucide-react';
 import { PLANS } from '../settings/NativelyApiSettings';
 import { CHECKOUT_URLS, PRICING_PAGE_URL } from '../../config/urls';
-import { detectWeChatBuyer, oneTimeLinkLabel } from '../../lib/wechatCheckout.mjs';
+import { oneTimeLinkLabel } from '../../lib/wechatCheckout.mjs';
+import { useWeChatBuyer } from '../../hooks/useWeChatBuyer';
 import { YEARLY_LIST, YEARLY_SALE, YEARLY_PCT_OFF, yearlySaleLabel } from '../../lib/lifetimeSale.mjs';
 import { PRO_PACKS } from '../../lib/apiPlans.mjs';
 import LenticularGlass from '../glass/LenticularGlass';
@@ -357,7 +358,7 @@ export function UnlockProPlans({
   const [opened, setOpened] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   // Read once: the clock and the languages do not change mid-visit.
-  const [wechatBuyer] = useState(() => detectWeChatBuyer());
+  const wechatBuyer = useWeChatBuyer();
   const [hoveredBtn, setHoveredBtn] = useState<string | null>(null);
   const [hoveredCard, setHoveredCard] = useState<string | null>(null);
   // The pill under the pointer (or key) right now: it gives a little, so the

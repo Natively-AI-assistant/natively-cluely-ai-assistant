@@ -15,7 +15,8 @@ import { SwapLabel } from './SettingsRow';
 import { StaticPrice } from '../ui/StaticPrice';
 import { LIFETIME_LIST, LIFETIME_SALE, YEARLY_LIST, YEARLY_SALE, lifetimeSaleLabel, yearlySaleLabel } from '../../lib/lifetimeSale.mjs';
 import { CHECKOUT_URLS } from '../../config/urls';
-import { detectWeChatBuyer, oneTimeLinkLabel } from '../../lib/wechatCheckout.mjs';
+import { oneTimeLinkLabel } from '../../lib/wechatCheckout.mjs';
+import { useWeChatBuyer } from '../../hooks/useWeChatBuyer';
 
 // ─── Strong cubic-bezier easings (per emil-design-eng) ───────
 // Never use the weak default `ease` / `ease-in` for UI motion.
@@ -455,7 +456,7 @@ export const NativelyProSettings: React.FC<NativelyProSettingsProps> = ({
     const [pricingOpen, setPricingOpen] = useState(false);
     // Mainland China buyers also get Pro for one year paid once, under Pro
     // Yearly (WeChat Pay / Alipay are one-time only at Dodo). src/lib/wechatCheckout.mjs.
-    const [wechatBuyer] = useState(() => detectWeChatBuyer());
+    const wechatBuyer = useWeChatBuyer();
     // The teaser row: opening the grid scrolls it into view, never past this.
     const teaserRef = useRef<HTMLButtonElement>(null);
 

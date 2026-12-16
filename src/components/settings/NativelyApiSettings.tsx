@@ -28,7 +28,8 @@ import { Presence, SettingsMotionReady, SwapLabel } from './SettingsRow';
 import { isTrialClaimedLocally, markTrialClaimedLocally } from '../../lib/trialCampaign.mjs';
 import { trialRefusal } from '../../lib/trial/trialStart.mjs';
 import { CHECKOUT_URLS, ONE_TIME_URLS } from '../../config/urls';
-import { detectWeChatBuyer, oneTimeLinkLabel } from '../../lib/wechatCheckout.mjs';
+import { oneTimeLinkLabel } from '../../lib/wechatCheckout.mjs';
+import { useWeChatBuyer } from '../../hooks/useWeChatBuyer';
 import { KeyResendHelp, KeyResendLink } from './KeyResendHelp';
 import { BillingCycleSwitch, PLANS_VIEWS, type PlansView } from '../ui/BillingCycleSwitch';
 import { StaticPrice } from '../ui/StaticPrice';
@@ -1185,7 +1186,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   // A buyer who looks like they are in mainland China also gets a one-time
   // month under each monthly plan (WeChat Pay / Alipay are one-time only at
   // Dodo). Read once: the clock and the languages do not change mid-visit.
-  const [wechatBuyer] = useState(() => detectWeChatBuyer());
+  const wechatBuyer = useWeChatBuyer();
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(
     () => (usageCache?.billing_period === 'yearly' ? 'yearly' : 'monthly'),
   );

@@ -1879,6 +1879,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     };
   },
   openExternal: (url: string, opts?: { surface?: string }) => ipcRenderer.invoke('open-external', url, opts),
+  // Two-letter country of this computer's internet address, or null (src/lib/ipCountry.mjs).
+  getIpCountry: (): Promise<string | null> => ipcRenderer.invoke('ip-country'),
   // Genie snapshots (electron/genieSnapshots.ts): pictures of popup cards the
   // genie warps. capture reads this window's own compositor output.
   genieSnapshotCapture: (rect: { x: number; y: number; width: number; height: number }) =>

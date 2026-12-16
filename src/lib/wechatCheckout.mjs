@@ -15,7 +15,12 @@
  * VPN in Japan, Singapore, Hong Kong, Taiwan or Australia. A wrong guess costs
  * nothing: that buyer sees one more link.
  *
- * Pure apart from detectWeChatBuyer(), which only reads the environment.
+ * Third signal (Evin, 2026-12-16): the internet address is in China
+ * (src/lib/ipCountry.mjs, asked only when the first two say no). It only adds
+ * the link; the override 'off' still wins.
+ *
+ * Pure apart from detectWeChatBuyer() and resolveWeChatBuyer(), which read
+ * the environment.
  */
 
 /** Mainland China IANA zones, current and legacy aliases. */
@@ -27,12 +32,13 @@ export const MAINLAND_CHINA_TIME_ZONES = Object.freeze([
 const SIMPLIFIED_CHINESE = /^zh(-hans)?(-cn)?$/i;
 
 /**
- * @param {{ timeZone?: string | null, languages?: ReadonlyArray<string> | null, override?: string | null }} env
+ * @param {{ timeZone?: string | null, languages?: ReadonlyArray<string> | null, override?: string | null, ipCountry?: string | null }} env
  * @returns {boolean}
  */
-export function looksLikeMainlandChina({ timeZone = null, languages = null, override = null } = {}) {
+export function looksLikeMainlandChina({ timeZone = null, languages = null, override = null, ipCountry = null } = {}) {
   if (override === 'on') return true;
   if (override === 'off') return false;
+  if (ipCountry === 'CN') return true;
   if (typeof timeZone === 'string' && MAINLAND_CHINA_TIME_ZONES.includes(timeZone)) return true;
   if (Array.isArray(languages)) {
     for (const lang of languages) {
@@ -58,8 +64,31 @@ export function detectWeChatBuyer() {
         : (navigator.language ? [navigator.language] : null);
     }
   } catch { /* no navigator */ }
-  try { override = typeof localStorage !== 'undefined' ? localStorage.getItem(WECHAT_OVERRIDE_KEY) : null; } catch { /* storage blocked */ }
+  override = readWeChatOverride();
   return looksLikeMainlandChina({ timeZone, languages, override });
+}
+
+/** The stored 'on' / 'off' override, or null. Never throws. */
+export function readWeChatOverride() {
+  try { return typeof localStorage !== 'undefined' ? localStorage.getItem(WECHAT_OVERRIDE_KEY) : null; } catch { return null; }
+}
+
+/**
+ * The full answer: time zone and language first; only when they say no (and
+ * the override is not 'off') is the internet address asked. getIpCountry
+ * resolves to a two-letter country or null and may reject; a failure is a no.
+ * @param {() => Promise<string | null | undefined> | string | null | undefined} getIpCountry
+ * @returns {Promise<boolean>}
+ */
+export async function resolveWeChatBuyer(getIpCountry) {
+  if (detectWeChatBuyer()) return true;
+  if (readWeChatOverride() === 'off') return false;
+  try {
+    const ipCountry = typeof getIpCountry === 'function' ? await getIpCountry() : null;
+    return looksLikeMainlandChina({ ipCountry: ipCountry ?? null });
+  } catch {
+    return false;
+  }
 }
 
 /** The words under a plan's button. One place, so every surface says the same. */

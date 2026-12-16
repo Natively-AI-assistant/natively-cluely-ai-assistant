@@ -215,6 +215,10 @@ import {
 import { nativelyApiBase } from './services/nativelyApiBase';
 import { startPhonePress, PHONE_LABELS, liveHelperLabel } from './services/phoneMirrorLiveAnswers';
 import { proRefusal } from './services/proGate';
+import { createIpCountryLookup } from '../src/lib/ipCountry.mjs';
+
+// One lookup for the app's life: a country found is kept, a failure is retried.
+const lookupIpCountry = createIpCountryLookup();
 
 /**
  * The one export of the private premium licenseVerifyPolicy that this file
@@ -18014,6 +18018,13 @@ export function initializeIpcHandlers(appState: AppState): void {
           ),
     };
   });
+
+  // The country of this computer's internet address, for one thing: offering
+  // the one-time WeChat Pay / Alipay plans in mainland China
+  // (src/lib/ipCountry.mjs). Asked of heynatively.com/geo from here because
+  // the renderer's content security policy does not allow that host. Same on
+  // macOS and Windows.
+  safeHandle('ip-country', async (): Promise<string | null> => lookupIpCountry());
 
   // Answers whether the page actually opened, so a card can say so when it
   // did not (toaster policy §6 row 9). Existing callers ignore the answer.

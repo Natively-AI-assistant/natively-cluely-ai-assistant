@@ -288,6 +288,8 @@ export interface ElectronAPI {
   onWindowMaximizedChanged: (callback: (isMaximized: boolean) => void) => () => void
   onEnsureExpanded: (callback: () => void) => () => void
   openExternal: (url: string, opts?: { surface?: string }) => Promise<{ ok: boolean }>
+  /** Two-letter country of this computer's internet address, or null. Only for the WeChat Pay plans (src/lib/ipCountry.mjs). */
+  getIpCountry?: () => Promise<string | null>
   // Genie snapshots (electron/genieSnapshots.ts): pictures of popup cards the genie warps.
   genieSnapshotCapture?: (rect: { x: number; y: number; width: number; height: number }) => Promise<{ png: Uint8Array; width: number; height: number } | null>
   genieSnapshotSave?: (key: string, png: Uint8Array) => Promise<boolean>
