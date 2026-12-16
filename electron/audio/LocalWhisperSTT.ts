@@ -290,6 +290,20 @@ export class LocalWhisperSTT extends EventEmitter {
      *  whisper pass; this exists only to catch a wedged worker. */
     private static readonly DRAIN_WATCHDOG_MS = 15_000;
 
+    /**
+     * Meeting end: how long the meeting waits for this channel's last sentence
+     * (hasPendingWork) before it stops the channel and saves the transcript.
+     * The same limit the drain above gives a final pass.
+     *
+     * A local model answers only when its pass has run, which for the last
+     * sentence is seconds after Stop, not the 250 ms a streaming provider
+     * needs. Without the wait the meeting was saved first and stop() then
+     * ended the worker with that pass in flight: the last sentence was in
+     * no transcript (Cohere 2B lost the last 12 s spoken, macOS 2026-12-16;
+     * with Nano only the interviewer's last interim hid the same loss).
+     */
+    readonly meetingEndWaitMs: number = LocalWhisperSTT.DRAIN_WATCHDOG_MS;
+
     // Streaming inference loop state.
     // Self-chaining setTimeout (not setInterval) so the delay can adapt at
     // each tick — the worker can be slower than STREAMING_INTERVAL_MS for

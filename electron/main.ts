@@ -1375,6 +1375,7 @@ import { currentWhisperGlossaryPrompt, nameTerms, setSttContextTerms, setSttDict
 import { getUserDictionary } from "./audio/userDictionary"
 import { LOCAL_STT_PROVIDERS, SttGapRecoveryCoordinator, recoveredLineMayBeAnswered, type RecoveredSegment, type SttSource } from "./audio/sttGapRecovery"
 import { SttFailover, failoverNotice, type FailoverCause, type FailoverStatus } from "./audio/sttFailover"
+import { waitForPendingWork } from "./audio/sttTailTiming"
 import { resolveAutoAnswerThresholds } from "./context-intelligence/policies/mode-policy-registry"
 import type { SpeechEdge } from "./audio/speechEdge"
 import { SonioxStreamingSTT } from "./audio/SonioxStreamingSTT"
@@ -9146,6 +9147,25 @@ export class AppState {
         const restStts = [this.googleSTT, this.googleSTT_User].filter((s): s is RestSTT | NativelyProSTT => s instanceof RestSTT || s instanceof NativelyProSTT);
         for (const deadline = Date.now() + 5_000; Date.now() < deadline && restStts.some((s) => s.hasPendingWork());) {
           await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        // 1a'. A local model answers only when its pass has run: seconds
+        //     after Stop for the last sentence. Saved before that, the
+        //     sentence was lost, and stop() below ended the worker with the
+        //     pass in flight (Cohere 2B: the last 12 s spoken, 2026-12-16).
+        //     Each channel is waited for while it reports work on its way, up
+        //     to its own limit (LocalWhisperSTT.meetingEndWaitMs, 15 s); no
+        //     wait at all when nothing is pending. A new meeting started
+        //     meanwhile waits for this teardown, so it can start that much later.
+        const localLastWords = await waitForPendingWork(
+          [this.googleSTT, this.googleSTT_User].flatMap((s) => {
+            const limitMs = (s as { meetingEndWaitMs?: unknown } | null)?.meetingEndWaitMs;
+            return s && typeof limitMs === 'number' ? [{ stt: s, limitMs }] : [];
+          }),
+        );
+        if (localLastWords.timedOut) {
+          console.warn(`[Main] The local model had not finished the last sentence after ${localLastWords.waitedMs} ms; the meeting is saved without it`);
+        } else if (localLastWords.waitedMs > 0) {
+          console.log(`[Main] Waited ${localLastWords.waitedMs} ms for the local model's last sentence`);
         }
         // 1b. A stand-in's last words (no wait when none was running).
         await standInDrain;
