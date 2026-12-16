@@ -35,6 +35,8 @@ export const CHECKOUT_PRODUCTS = Object.freeze([
   'pack_light', 'pack_heavy',
   // 2026-12-04: Unlimited ($45 a month, $450 a year).
   'api_unlimited', 'api_unlimited_yearly',
+  // 2026-12-16: one-time months and the one-time Pro year (WeChat Pay / Alipay).
+  'api_standard_once', 'api_pro_once', 'api_max_once', 'api_ultra_once', 'api_unlimited_once', 'pro_year_once',
 ])
 
 /** Every place in the app that can open a checkout page or offer a trial. */

@@ -44,6 +44,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ArrowLeft, ArrowUpRight, Check, ChevronRight, X } from 'lucide-react';
 import { PLANS } from '../settings/NativelyApiSettings';
 import { CHECKOUT_URLS, PRICING_PAGE_URL } from '../../config/urls';
+import { detectWeChatBuyer, oneTimeLinkLabel } from '../../lib/wechatCheckout.mjs';
 import { YEARLY_LIST, YEARLY_SALE, YEARLY_PCT_OFF, yearlySaleLabel } from '../../lib/lifetimeSale.mjs';
 import { PRO_PACKS } from '../../lib/apiPlans.mjs';
 import LenticularGlass from '../glass/LenticularGlass';
@@ -248,6 +249,10 @@ interface Tier {
   features: readonly string[];
   cta: string;
   url: string;
+  /** The one-time version, shown under the button to mainland China buyers
+   *  only (WeChat Pay / Alipay are one-time only at Dodo; 2026-12-16). */
+  onceUrl?: string;
+  onceSpan?: 'month' | 'year';
   featured: boolean;
   mesh: Mesh;
   pattern: Pattern;
@@ -274,6 +279,7 @@ function buildTiers(now: Date): Tier[] {
       price: apiPro.price, was: null, period: '/mo', note: 'Cancel anytime', noteAccent: false,
       features: apiPro.features.slice(0, 3),
       cta: `Get API ${apiPro.name}`, url: apiPro.url,
+      onceUrl: CHECKOUT_URLS.apiProOnce, onceSpan: 'month',
       featured: true, mesh: 'pro', pattern: 'rings',
     },
     {
@@ -284,6 +290,7 @@ function buildTiers(now: Date): Tier[] {
       note: `$${(YEARLY_SALE / 12).toFixed(2)} a month`, noteAccent: true,
       features: ['Resume & JD context awareness', '9 expert modes', 'Your own AI keys'],
       cta: 'Get Yearly', url: CHECKOUT_URLS.proYearly,
+      onceUrl: CHECKOUT_URLS.proYearOnce, onceSpan: 'year',
       featured: false, mesh: 'ultra', pattern: 'grid',
     },
   ];
@@ -349,6 +356,8 @@ export function UnlockProPlans({
   const [opening, setOpening] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  // Read once: the clock and the languages do not change mid-visit.
+  const [wechatBuyer] = useState(() => detectWeChatBuyer());
   const [hoveredBtn, setHoveredBtn] = useState<string | null>(null);
   const [hoveredCard, setHoveredCard] = useState<string | null>(null);
   // The pill under the pointer (or key) right now: it gives a little, so the
@@ -633,6 +642,23 @@ export function UnlockProPlans({
                           </AnimatePresence>
                         </span>
                       </button>
+                      {/* Beside the subscription, never instead of it. */}
+                      {wechatBuyer && tier.onceUrl && (
+                        <button
+                          type="button"
+                          data-once={tier.id}
+                          onClick={() => choose(`${tier.id}_once`, tier.onceUrl!)}
+                          disabled={!!opening}
+                          style={{
+                            margin: '8px auto 0', display: 'block', padding: '2px 4px', border: 0, background: 'none',
+                            fontFamily: FONT, fontSize: 11, fontWeight: 500, lineHeight: 1.4, textAlign: 'center',
+                            color: T.inkFaint, cursor: opening ? 'progress' : 'pointer', outline: 'none',
+                            textDecoration: 'underline', textDecorationColor: 'transparent', textUnderlineOffset: 2,
+                          }}
+                        >
+                          {oneTimeLinkLabel(tier.onceSpan ?? 'month')}
+                        </button>
+                      )}
                     </div>
 
                     {/* The recessed tray. */}

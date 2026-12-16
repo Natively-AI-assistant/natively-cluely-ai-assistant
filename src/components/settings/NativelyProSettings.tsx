@@ -15,6 +15,7 @@ import { SwapLabel } from './SettingsRow';
 import { StaticPrice } from '../ui/StaticPrice';
 import { LIFETIME_LIST, LIFETIME_SALE, YEARLY_LIST, YEARLY_SALE, lifetimeSaleLabel, yearlySaleLabel } from '../../lib/lifetimeSale.mjs';
 import { CHECKOUT_URLS } from '../../config/urls';
+import { detectWeChatBuyer, oneTimeLinkLabel } from '../../lib/wechatCheckout.mjs';
 
 // ─── Strong cubic-bezier easings (per emil-design-eng) ───────
 // Never use the weak default `ease` / `ease-in` for UI motion.
@@ -452,6 +453,9 @@ export const NativelyProSettings: React.FC<NativelyProSettingsProps> = ({
     // Whether the Yearly/Lifetime grid is revealed. Only consulted when
     // `collapsePricing` is set; otherwise the grid is always shown.
     const [pricingOpen, setPricingOpen] = useState(false);
+    // Mainland China buyers also get Pro for one year paid once, under Pro
+    // Yearly (WeChat Pay / Alipay are one-time only at Dodo). src/lib/wechatCheckout.mjs.
+    const [wechatBuyer] = useState(() => detectWeChatBuyer());
     // The teaser row: opening the grid scrolls it into view, never past this.
     const teaserRef = useRef<HTMLButtonElement>(null);
 
@@ -1044,6 +1048,17 @@ export const NativelyProSettings: React.FC<NativelyProSettingsProps> = ({
                                         >
                                             {c.cta} <ArrowUpRight size={14} strokeWidth={1.75} aria-hidden="true" />
                                         </button>
+                                        {/* Beside Pro Yearly, never instead of it. */}
+                                        {wechatBuyer && c.id === 'yearly' && (
+                                            <button
+                                                type="button"
+                                                className="api-tier-once"
+                                                data-once="pro_year"
+                                                onClick={() => openExternal(CHECKOUT_URLS.proYearOnce)}
+                                            >
+                                                {oneTimeLinkLabel('year')}
+                                            </button>
+                                        )}
                                     </div>
                                     {/* Both plans ship the same Pro features, named as the app names them.
                                         Auto Answer, with its fine-tuned decision model (Evin, 2026-11-16): a Pro

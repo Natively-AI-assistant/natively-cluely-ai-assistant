@@ -1,0 +1,9 @@
+export const MAINLAND_CHINA_TIME_ZONES: ReadonlyArray<string>;
+export const WECHAT_OVERRIDE_KEY: string;
+export function looksLikeMainlandChina(env?: {
+  timeZone?: string | null;
+  languages?: ReadonlyArray<string> | null;
+  override?: string | null;
+}): boolean;
+export function detectWeChatBuyer(): boolean;
+export function oneTimeLinkLabel(span: 'month' | 'year'): string;

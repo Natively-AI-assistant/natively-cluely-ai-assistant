@@ -408,6 +408,31 @@
 }
 .api-tier[data-tier='pro'] .api-tier-cta { color: var(--tier-lav-ink); background: var(--tier-sheen), var(--tier-lav); }
 
+/* The one-time link under the button (WeChat Pay / Alipay buyers, 2026-12-16):
+   quiet text, the button stays the main action. */
+.api-tier-once {
+  margin: 8px auto 0;
+  display: block;
+  padding: 2px 4px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--tier-muted);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  outline: none;
+  transition: color 150ms ease-out, text-decoration-color 150ms ease-out;
+}
+@media (hover: hover) and (pointer: fine) {
+  .api-tier-once:hover { color: var(--tier-ink, currentColor); text-decoration-color: currentColor; }
+}
+
 /* Your current plan, or a yearly key's locked row: the button's place, flat and inert. */
 .api-tier-cta[data-state='active'],
 .api-tier-cta[data-state='locked'] {

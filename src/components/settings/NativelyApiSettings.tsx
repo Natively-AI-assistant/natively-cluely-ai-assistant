@@ -27,7 +27,8 @@ import { BEAT, EASE_ENTER, EASE_LEAVE, INK, SETTLE } from '../../lib/plansMotion
 import { Presence, SettingsMotionReady, SwapLabel } from './SettingsRow';
 import { isTrialClaimedLocally, markTrialClaimedLocally } from '../../lib/trialCampaign.mjs';
 import { trialRefusal } from '../../lib/trial/trialStart.mjs';
-import { CHECKOUT_URLS } from '../../config/urls';
+import { CHECKOUT_URLS, ONE_TIME_URLS } from '../../config/urls';
+import { detectWeChatBuyer, oneTimeLinkLabel } from '../../lib/wechatCheckout.mjs';
 import { KeyResendHelp, KeyResendLink } from './KeyResendHelp';
 import { BillingCycleSwitch, PLANS_VIEWS, type PlansView } from '../ui/BillingCycleSwitch';
 import { StaticPrice } from '../ui/StaticPrice';
@@ -1181,6 +1182,10 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
 
   // Monthly / Yearly on the tier card. Monthly by default; a yearly subscriber
   // opens on Yearly so their own plan reads as the active one.
+  // A buyer who looks like they are in mainland China also gets a one-time
+  // month under each monthly plan (WeChat Pay / Alipay are one-time only at
+  // Dodo). Read once: the clock and the languages do not change mid-visit.
+  const [wechatBuyer] = useState(() => detectWeChatBuyer());
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(
     () => (usageCache?.billing_period === 'yearly' ? 'yearly' : 'monthly'),
   );
@@ -2087,6 +2092,20 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
                     className="api-tier-cta"
                   >
                     Get {plan.name} <ArrowUpRight size={14} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                )}
+                {/* Beside the subscription, never instead of it: card payers
+                    in China keep auto-renew. Also on the plan they hold, where
+                    it adds 30 days to a one-time key. Monthly view only: no
+                    yearly API plan is sold once. */}
+                {wechatBuyer && !yearly && ONE_TIME_URLS[plan.planKey] && (
+                  <button
+                    type="button"
+                    className="api-tier-once"
+                    data-once={plan.planKey}
+                    onClick={() => { openExternal(ONE_TIME_URLS[plan.planKey]); }}
+                  >
+                    {oneTimeLinkLabel('month')}
                   </button>
                 )}
               </div>

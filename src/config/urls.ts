@@ -45,7 +45,32 @@ export const CHECKOUT_URLS = {
     packLight: 'https://checkout.dodopayments.com/buy/pdt_0NrMWztmLVYzyt4L9SQJd',
     /** Heavy pack — $10, 5 hours of meetings within 5 days */
     packHeavy: 'https://checkout.dodopayments.com/buy/pdt_0NrMX0EGK6xaJYhsWRIla',
+    // One-time (2026-12-16): the monthly tier paid once for 30 days, and Pro
+    // Yearly paid once for a year. Never renew. Shown only to buyers who look
+    // like they are in mainland China (src/lib/wechatCheckout.mjs), because
+    // Dodo offers WeChat Pay and Alipay for one-time payments only.
+    /** Natively API Standard, 1 month one-time ($8) */
+    apiStandardOnce: 'https://checkout.dodopayments.com/buy/pdt_0NuAq09jluspVCetnRaVf',
+    /** Natively API Pro, 1 month one-time ($15) */
+    apiProOnce: 'https://checkout.dodopayments.com/buy/pdt_0NuAq7KBY4h3FcuSoCZAn',
+    /** Natively API Max, 1 month one-time ($25) */
+    apiMaxOnce: 'https://checkout.dodopayments.com/buy/pdt_0NuAq7MhxcJpiKte0hDfa',
+    /** Natively API Ultra, 1 month one-time ($35) */
+    apiUltraOnce: 'https://checkout.dodopayments.com/buy/pdt_0NuAq7PWRLOFBXuPoeDhg',
+    /** Natively API Unlimited, 1 month one-time ($45) */
+    apiUnlimitedOnce: 'https://checkout.dodopayments.com/buy/pdt_0NuAq7SIiS6ZiIzVDKRCX',
+    /** Natively Pro (own keys), 1 year one-time (same price as Pro Yearly) */
+    proYearOnce: 'https://checkout.dodopayments.com/buy/pdt_0NuAq7WeQ23g6fQiZrndo',
 } as const;
+
+/** The one-time month for each monthly API tier (WeChat Pay / Alipay buyers). */
+export const ONE_TIME_URLS: Readonly<Record<string, string>> = {
+    standard: CHECKOUT_URLS.apiStandardOnce,
+    pro: CHECKOUT_URLS.apiProOnce,
+    max: CHECKOUT_URLS.apiMaxOnce,
+    ultra: CHECKOUT_URLS.apiUltraOnce,
+    unlimited: CHECKOUT_URLS.apiUnlimitedOnce,
+};
 
 /** The website's pricing page, every plan side by side. */
 export const PRICING_PAGE_URL = 'https://heynatively.com/pricing';

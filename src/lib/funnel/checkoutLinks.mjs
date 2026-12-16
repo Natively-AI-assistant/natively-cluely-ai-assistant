@@ -33,6 +33,13 @@ export const CHECKOUT_PRODUCT_BY_DODO_ID = Object.freeze({
   pdt_0NrMX0EGK6xaJYhsWRIla: 'pack_heavy',
   pdt_0NtIl4rC1vZobRVHwTyl2: 'api_unlimited',
   pdt_0NtIl4uSV1Y2lelM73ie2: 'api_unlimited_yearly',
+  // 2026-12-16: one-time (WeChat Pay / Alipay buyers, src/lib/wechatCheckout.mjs).
+  pdt_0NuAq09jluspVCetnRaVf: 'api_standard_once',
+  pdt_0NuAq7KBY4h3FcuSoCZAn: 'api_pro_once',
+  pdt_0NuAq7MhxcJpiKte0hDfa: 'api_max_once',
+  pdt_0NuAq7PWRLOFBXuPoeDhg: 'api_ultra_once',
+  pdt_0NuAq7SIiS6ZiIzVDKRCX: 'api_unlimited_once',
+  pdt_0NuAq7WeQ23g6fQiZrndo: 'pro_year_once',
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
