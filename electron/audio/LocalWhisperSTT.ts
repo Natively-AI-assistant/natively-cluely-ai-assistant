@@ -763,10 +763,16 @@ export class LocalWhisperSTT extends EventEmitter {
         // Soft-commit: if a segment has grown past MAX_SEGMENT_MS, force a
         // final pass and start a new (tail-keep) segment. The softCommit
         // bumps the segment id, so the boundary check below picks it up.
+        let continuesSpeech = false;
         const open = this.vad.peekOpenSegment();
         if (open && open.durationMs >= LocalWhisperSTT.MAX_SEGMENT_MS) {
             const committed = this.vad.softCommit();
-            if (committed) this.dispatchFinal(committed.samples);
+            if (committed) {
+                this.dispatchFinal(committed.samples);
+                // The segment that opens now is the same speech carrying on,
+                // not speech starting after a pause.
+                continuesSpeech = true;
+            }
         }
 
         // Telemetry: re-stamp segmentOpenedAt whenever the open VAD segment
@@ -780,6 +786,7 @@ export class LocalWhisperSTT extends EventEmitter {
                 this.trackedSegmentId = id;
                 this.segmentOpenedAt = performance.now();
                 this.firstPartialEmittedForSegment = 0;
+                if (!continuesSpeech) this.wakeStreamingLoop();
             }
         }
 
@@ -843,6 +850,33 @@ export class LocalWhisperSTT extends EventEmitter {
             }
             this.scheduleNextStreamingTick();
         }, this.streamingNextDelayMs);
+    }
+
+    /**
+     * Speech has started after a pause: put the interim loop back on its base
+     * interval, and re-arm the tick that is already waiting.
+     *
+     * Silence counts as a stall, so a pause of a few seconds backs the loop
+     * off to STREAMING_INTERVAL_MAX_MS. Nothing undid that when speech came
+     * back: the back-off was reset only by a dispatch, and the next dispatch
+     * could not happen before the 12 s timer that was already armed. Interim
+     * text then started up to 12 s into the sentence, or not at all for a
+     * sentence that ended sooner. Found live on macOS on 2026-12-16 with
+     * Cohere Nano: 12 interim updates in a meeting whose playback began in
+     * the wrong phase of that timer, 33 to 37 in the same meeting otherwise.
+     *
+     * A loop that is not backed off is left alone, so this costs nothing
+     * while people talk. The back-off itself is unchanged: it still spares
+     * ticks through silence and while a slow model is busy.
+     */
+    private wakeStreamingLoop(): void {
+        this.streamingStallCount = 0;
+        if (this.streamingNextDelayMs <= this.streamingIntervalBaseMs) return;
+        this.streamingNextDelayMs = this.streamingIntervalBaseMs;
+        if (!this.streamingTimer) return;
+        clearTimeout(this.streamingTimer);
+        this.streamingTimer = null;
+        this.scheduleNextStreamingTick();
     }
 
     private stopStreamingLoop(): void {
@@ -1029,8 +1063,9 @@ export class LocalWhisperSTT extends EventEmitter {
     private recordStreamingStall(): void {
         this.streamingStallCount++;
         // After 3 consecutive stalls, exponentially back off so we stop
-        // spinning while the worker is processing a slow model. Reset only
-        // happens on a real dispatch.
+        // spinning while the worker is processing a slow model. Reset happens
+        // on a real dispatch, and when speech starts after a pause
+        // (wakeStreamingLoop).
         if (this.streamingStallCount >= 3) {
             this.streamingNextDelayMs = Math.min(
                 LocalWhisperSTT.STREAMING_INTERVAL_MAX_MS,
