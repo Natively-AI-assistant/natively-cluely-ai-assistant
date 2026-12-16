@@ -134,7 +134,9 @@ function readBoolEnv(name: string, fallback: boolean): boolean {
  *
  *   One loaded model for both channels (as Nemotron has, sharedWorkerRegistry
  *   .ts) is built as an option, off by default: cohere/sharedWorker.ts,
- *   NATIVELY_COHERE_SHARED_WORKER=1. The two arrangements were compared on
+ *   turned on in Settings > Audio > Local Models ("One copy for both
+ *   channels") or forced either way with NATIVELY_COHERE_SHARED_WORKER. The
+ *   two arrangements were compared on
  *   one build through the compiled worker's own messages, each run in a
  *   fresh process, alternating, on the same M4 with no other heavy work
  *   running (2026-12-16; a 10 s English clip on one channel and a 10 s

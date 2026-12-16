@@ -1,7 +1,7 @@
 // Cohere Transcribe: one worker per audio channel against one shared worker.
 //
-// Measures the two arrangements the app can run (cohere/sharedWorker.ts,
-// NATIVELY_COHERE_SHARED_WORKER) on THIS computer, through the compiled
+// Measures the two arrangements the app can run (cohere/sharedWorker.ts; the
+// user picks one in Settings > Audio > Local Models) on THIS computer, through the compiled
 // speech worker and its own messages, so the figures in the comment on
 // 'cohere-transcribe' in electron/utils/onnxThreadConfig.ts can be checked
 // on a machine other than the one they were taken on. Those figures are from
