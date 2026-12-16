@@ -114,7 +114,8 @@ function parseArgs(argv) {
  * macOS: the system's own footprint figure. Elsewhere: working set (rss).
  */
 function memoryMb() {
-  if (process.platform === 'darwin') {
+  // BENCH_WORKING_SET=1 takes the figure every other platform gets, to compare like with like.
+  if (process.platform === 'darwin' && !process.env.BENCH_WORKING_SET) {
     try {
       const out = execFileSync('footprint', [String(process.pid)], { encoding: 'utf8' });
       const now = Number(/phys_footprint: (\d+) MB/.exec(out)?.[1]);
@@ -302,7 +303,7 @@ async function main() {
   console.log(`${modelId}`);
   console.log(`${os.platform()} ${os.arch()}, ${cores.length} logical cores (${cores[0]?.model?.trim() ?? 'unknown'}), ${Math.round(os.totalmem() / 1073741824)} GB memory`);
   if (process.platform === 'win32') console.log('Windows reports no load average: close other heavy programs, this script cannot tell that the machine is busy.');
-  console.log(`clips: ${opts.clipA ?? 'built-in, about 10 s'} (${opts.langA}) and ${opts.clipB ?? 'built-in, about 8 s'} (${opts.langB}); ${opts.rounds} rounds\n`);
+  console.log(`clips: ${opts.clipA ?? 'built-in, about 10 s'} (${opts.langA}) and ${opts.clipB ?? 'built-in, about 8 s'} (${opts.langB}); ${opts.rounds} round${opts.rounds === 1 ? '' : 's'}\n`);
 
   const results = { two: [], shared: [] };
   for (let round = 0; round < opts.rounds; round++) {
@@ -329,7 +330,7 @@ async function main() {
   };
   const row = (label, pick, unit = 'ms') => console.log(`${label.padEnd(46)}${cell(results.two, pick, unit)}${cell(results.shared, pick, unit)}`);
   const metric = results.two[0].memoryMetric;
-  console.log(`\nmedian (lowest to highest) of ${opts.rounds} rounds`);
+  console.log(`\nmedian (lowest to highest) of ${opts.rounds} round${opts.rounds === 1 ? '' : 's'}`);
   console.log(`${''.padEnd(46)}${'a worker per channel'.padEnd(28)}one shared worker`);
   row(`memory, both channels loaded (${metric})`, (r) => r.loadedMb, 'MB');
   row(`memory, peak (${metric})`, (r) => r.peakMb, 'MB');
