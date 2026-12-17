@@ -142,7 +142,7 @@ import { stripEmbeddedAnswerContract } from './llm/stripEmbeddedAnswerContract';
 import { isCodeVerificationEnabled } from './llm/codeVerification/verificationEnabled';
 import { CodingStreamGate } from './llm/codingStreamGate';
 import { PiLatencyTrace, tracerNow } from './services/telemetry/PiLatencyTracer';
-import { answerModeId, answerTracer, directAssistAi, directAssistEnding, directAssistReached, failedEnding, leaveOutTypedNames, nameAnsweringAi, refusedAnswer, settleAnswer, streamEnding, type AnswerEnding, type AnswerRef } from './services/telemetry/answerTrace';
+import { answerModeId, answerTracer, directAssistAi, directAssistEnding, directAssistReached, failedEnding, nameAnsweringAi, refusedAnswer, settleAnswer, streamEnding, type AnswerEnding, type AnswerRef } from './services/telemetry/answerTrace';
 import { beginTrace, commitTrace } from './intelligence/IntelligenceTrace';
 import { ProfileTreeService } from './intelligence/ProfileTreeService';
 import { isIntelligenceFlagEnabled, getSourceOwnerEnforcementStage } from './intelligence/intelligenceFlags';
@@ -9749,7 +9749,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           });
         }
       } finally {
-        try { leaveOutTypedNames(answerId, appState.processingHelper.getLLMHelper()); } catch { /* diagnostics only */ }
+        try { answerTracer.ownAis(answerId, appState.processingHelper.getLLMHelper().ownAis()); } catch { /* diagnostics only */ }
         answerTracer.finished(answerId);
         event.sender.removeListener?.('destroyed', onSenderDestroyed);
         if (activeDirectAssistBySurface.get(surfaceKey) === active) {

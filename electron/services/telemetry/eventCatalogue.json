@@ -507,7 +507,7 @@
         },
         "model": {
           "type": "string",
-          "meaning": "Model id the request was sent to."
+          "meaning": "Model id the request was sent to. 'custom' for an AI the user runs or set up themselves (a saved endpoint, a cURL provider, LiteLLM, NVIDIA NIM, 9Router, Ollama); an Ollama model is named only when it is one the app itself suggests."
         },
         "route": {
           "type": "string",
@@ -550,7 +550,7 @@
         },
         "model": {
           "type": "string",
-          "meaning": "Model id the request was sent to."
+          "meaning": "Model id the request was sent to. 'custom' for an AI the user runs or set up themselves (a saved endpoint, a cURL provider, LiteLLM, NVIDIA NIM, 9Router, Ollama); an Ollama model is named only when it is one the app itself suggests."
         },
         "route": {
           "type": "string",
@@ -604,7 +604,7 @@
         },
         "model": {
           "type": "string",
-          "meaning": "Model id the request was sent to."
+          "meaning": "Model id the request was sent to. 'custom' for an AI the user runs or set up themselves (a saved endpoint, a cURL provider, LiteLLM, NVIDIA NIM, 9Router, Ollama); an Ollama model is named only when it is one the app itself suggests."
         },
         "route": {
           "type": "string",
@@ -816,7 +816,7 @@
         },
         "model": {
           "type": "string",
-          "meaning": "Reranker model id."
+          "meaning": "Reranker model id; 'custom' for a reranker at an address the user typed in."
         },
         "requestLatencyMs": {
           "type": "number",
@@ -854,7 +854,7 @@
         },
         "rerankerId": {
           "type": "string",
-          "meaning": "Id of the reranker that was used."
+          "meaning": "Id of the reranker that was used; 'custom' for an extension the user installed from a folder of their own."
         },
         "candidateCount": {
           "type": "number",
@@ -886,11 +886,11 @@
         },
         "error_code": {
           "type": "string",
-          "meaning": "The error's own code when it has one (for example 'ECONNREFUSED', 'ENOENT')."
+          "meaning": "The error's own code when it has one (for example 'ECONNREFUSED', 'ENOENT'). For a reranker the user runs, only a code the app knows."
         },
         "error_message": {
           "type": "string",
-          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters."
+          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters. For a reranker the user runs or made themselves nothing it said is sent: only 'custom: error' or 'extension: error', with the HTTP status."
         },
         "error_where": {
           "type": "string",
@@ -1216,7 +1216,7 @@
         },
         "model": {
           "type": "string",
-          "meaning": "Model id that gave the answer ('natively' when Natively's server chose it); 'custom' for an endpoint the user typed in."
+          "meaning": "Model id that gave the answer ('natively' when Natively's server chose it). 'custom' for an AI the user runs or set up themselves (a saved endpoint, a cURL provider, LiteLLM, NVIDIA NIM, 9Router, Ollama); an Ollama model is named only when it is one the app itself suggests."
         },
         "first_word_ms": {
           "type": "number",
@@ -1289,11 +1289,11 @@
         },
         "error_code": {
           "type": "string",
-          "meaning": "The error's own code when it has one (for example 'ECONNREFUSED', 'ENOENT')."
+          "meaning": "The error's own code when it has one (for example 'ECONNREFUSED', 'ENOENT'). For an AI the user runs, only a code the app knows."
         },
         "error_message": {
           "type": "string",
-          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters. A name the user typed for an AI of their own (a saved endpoint, a gateway's model) is left out or reads 'Custom'."
+          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters. For an AI the user runs or set up themselves (a saved endpoint, a cURL provider, LiteLLM, NVIDIA NIM, 9Router, Ollama) nothing it said is sent: only a fixed sentence with the provider kind, the kind of error and the HTTP status, for example 'litellm: rejected (HTTP 400)'."
         },
         "error_where": {
           "type": "string",
@@ -1305,7 +1305,7 @@
         },
         "provider_code": {
           "type": "string",
-          "meaning": "The provider's own error code when it gave one (for example 'invalid_api_key', 'insufficient_quota')."
+          "meaning": "The provider's own error code when it gave one (for example 'invalid_api_key', 'insufficient_quota'). For an AI the user runs, only a code the app knows."
         }
       }
     },
@@ -2390,11 +2390,11 @@
         },
         "error_code": {
           "type": "string",
-          "meaning": "The error's own code when it has one (for example 'ECONNREFUSED', 'ENOENT')."
+          "meaning": "The error's own code when it has one (for example 'ECONNREFUSED', 'ENOENT'). For an AI the user runs, only a code the app knows."
         },
         "error_message": {
           "type": "string",
-          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters."
+          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters. For an AI the user runs or set up themselves (a saved endpoint, a cURL provider, LiteLLM, NVIDIA NIM, 9Router, Ollama) nothing it said is sent: only a fixed sentence with the provider kind, the kind of error and the HTTP status, for example 'litellm: rejected (HTTP 400)'."
         },
         "error_where": {
           "type": "string",
@@ -2446,11 +2446,11 @@
         },
         "error_code": {
           "type": "string",
-          "meaning": "The error's own code when it has one (for example 'ECONNREFUSED', 'ENOENT')."
+          "meaning": "The error's own code when it has one (for example 'ECONNREFUSED', 'ENOENT'). For an AI the user runs, only a code the app knows."
         },
         "error_message": {
           "type": "string",
-          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters."
+          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters. For an AI the user runs or set up themselves (a saved endpoint, a cURL provider, LiteLLM, NVIDIA NIM, 9Router, Ollama) nothing it said is sent: only a fixed sentence with the provider kind, the kind of error and the HTTP status, for example 'litellm: rejected (HTTP 400)'."
         },
         "error_where": {
           "type": "string",

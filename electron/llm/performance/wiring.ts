@@ -35,7 +35,7 @@ import { workloadTooSlowFor } from './deadlines';
 /** Minimal surface this module needs from LLMHelper — keeps it mockable. */
 export interface PerformanceIdentitySource {
   performanceIdentity(hasImages?: boolean): {
-    providerId: string; modelId: string; route: RouteKind; isOllama?: boolean;
+    providerId: string; modelId: string; route: RouteKind; isOllama?: boolean; userRunAi?: string;
   };
   /**
    * Who ANSWERED, known only once the turn has run — LLMHelper.textTurn()'s
@@ -43,7 +43,7 @@ export interface PerformanceIdentitySource {
    * rescued by the fallback). Absent: the identity read at the start stands.
    */
   answeredIdentity?(hasImages?: boolean): {
-    identity: { providerId: string; modelId: string; route: RouteKind; isOllama?: boolean };
+    identity: { providerId: string; modelId: string; route: RouteKind; isOllama?: boolean; userRunAi?: string };
     hasImages: boolean;
   } | null;
 }
@@ -170,7 +170,7 @@ export function performanceHooks(opts: PerformanceHookOptions): PerformanceHooks
   if (!opts.llmHelper || typeof opts.llmHelper.performanceIdentity !== 'function') return shipped;
   if (!flagOn('providerPerformanceProfile')) return shipped;
 
-  let identity: { providerId: string; modelId: string; route: RouteKind; isOllama?: boolean };
+  let identity: { providerId: string; modelId: string; route: RouteKind; isOllama?: boolean; userRunAi?: string };
   try {
     identity = opts.llmHelper.performanceIdentity(opts.hasImages);
   } catch {
@@ -258,7 +258,7 @@ export function performanceHooks(opts: PerformanceHookOptions): PerformanceHooks
       });
     }
 
-    if (sample) emitTelemetry(sample, network.interfaceClass);
+    if (sample) emitTelemetry(sample, network.interfaceClass, answered?.identity.userRunAi);
 
     try {
       const shown = answered?.identity ?? identity;
@@ -295,11 +295,11 @@ export function performanceHooks(opts: PerformanceHookOptions): PerformanceHooks
  * outright. The class ('wifi' | 'ethernet' | …) is enough to tell a hotspot from
  * fibre in aggregate and identifies nobody.
  */
-function emitTelemetry(sample: Parameters<typeof telemetryFor>[0], interfaceClass: string): void {
+function emitTelemetry(sample: Parameters<typeof telemetryFor>[0], interfaceClass: string, userRun?: string): void {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { telemetryService } = require('../../services/telemetry/TelemetryService');
-    const { name, properties } = telemetryFor(sample);
+    const { name, properties } = telemetryFor(sample, userRun);
     telemetryService.record(name, { ...properties, interface_class: interfaceClass });
   } catch { /* telemetry is best-effort by contract */ }
 }

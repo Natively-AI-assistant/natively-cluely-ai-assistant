@@ -15,6 +15,7 @@
 // A plain constant module — no singletons, so this is safe as a top-level
 // import despite the note above about esbuild inlining a second copy of each.
 import { TRIAL_SENTINEL_KEY } from '../../config/constants';
+import { modelToSend } from '../telemetry/userRunAi.mjs';
 
 export type RerankerProvider = 'local' | 'natively' | 'openrouter' | 'jina' | 'voyage' | 'custom';
 
@@ -439,7 +440,7 @@ export function buildHostedRerankPort(): RerankSeamPort | null {
             name: 'rerank_request',
             properties: {
               provider: 'custom',
-              model: stats.model,
+              model: modelToSend('custom', stats.model),
               requestLatencyMs: stats.requestLatencyMs,
               candidateCount: stats.candidateCount,
               ok: stats.ok,

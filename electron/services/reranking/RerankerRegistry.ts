@@ -39,7 +39,7 @@
 
 import { processSingleton, resetProcessSingleton, setProcessSingleton } from '../extensions/singleton';
 import type { RankedCandidate, RerankCandidate } from '../extensions/types';
-import { errorFields } from '../telemetry/scrubCore.mjs';
+import { aiErrorFields } from '../telemetry/userRunAi.mjs';
 
 /** Default per-call ceiling. Matches the Phase 2 host `rerank` timeout. */
 export const EXTENSION_RERANK_TIMEOUT_MS = 10_000;
@@ -69,6 +69,8 @@ export interface RerankSeamPort {
    * rank"; Settings activation reads this to say which.
    */
   readonly lastFailure?: string | null;
+  /** The kind of this reranker when the user runs it themselves (userRunAi.mjs). For telemetry only. */
+  readonly userRunAi?: string;
 }
 
 /** Why the caller kept its existing ordering (or used the fallback): every case this registry has. */
@@ -92,20 +94,22 @@ export interface RerankOutcome {
   reason?: string;
   /** The reason as a code: what telemetry sends. */
   reasonCode?: RerankFallbackReason;
-  /** What was thrown, when reasonCode is 'error'. Sent only through errorFields. */
+  /** What was thrown, when reasonCode is 'error'. Sent only through aiErrorFields. */
   error?: unknown;
+  /** The kind of the reranker when the user runs it or made it themselves: neither its id nor its own words are sent. */
+  userRunAi?: string;
 }
 
-/** The properties of one `extension_rerank` event: a reason code, and on a throw the scrubbed error fields. */
+/** The properties of one `extension_rerank` event: a reason code, and on a throw the error fields, by whose reranker it is (userRunAi.mjs). */
 export function rerankTelemetryProps(outcome: RerankOutcome): Record<string, unknown> {
   return {
     provider: outcome.provider,
-    rerankerId: outcome.rerankerId,
+    rerankerId: outcome.provider === 'extension' && outcome.userRunAi ? 'custom' : outcome.rerankerId,
     candidateCount: outcome.candidateCount,
     latencyMs: outcome.latencyMs,
     fallback: outcome.fallback,
     reason: outcome.reasonCode,
-    ...(outcome.reasonCode === 'error' ? errorFields(outcome.error) : {}),
+    ...(outcome.reasonCode === 'error' ? aiErrorFields(outcome.error, { provider: outcome.userRunAi, errorKind: 'error' }) : {}),
   };
 }
 
@@ -114,7 +118,8 @@ export function rerankTelemetryProps(outcome: RerankOutcome): Record<string, unk
  * the retrieval path never imports the extension subsystem directly.
  */
 export interface ExtensionRerankerSource {
-  list(): Array<{ id: string; enabled: boolean; manifest: { type: string } }>;
+  /** `source` starts with "local:" for one the user installed from a folder of their own. */
+  list(): Array<{ id: string; enabled: boolean; manifest: { type: string }; source?: string }>;
   running(): string[];
   load(id: string): Promise<unknown>;
   rerank(
@@ -320,6 +325,7 @@ export class RerankerRegistry {
               candidateCount: passages.length,
               latencyMs: now() - startedAt,
               fallback: true,
+              userRunAi: hosted.userRunAi,
               ...cause,
             });
             return local;
@@ -334,11 +340,21 @@ export class RerankerRegistry {
           candidateCount: passages.length,
           latencyMs: now() - startedAt,
           fallback: true,
+          userRunAi: hosted.userRunAi,
           ...cause,
         });
         return null;
       },
     };
+  }
+
+  /** An extension the user installed from a folder of their own: its id and its errors are their words. */
+  private isOwnExtension(extensionId: string): boolean {
+    try {
+      return this.options.source?.list().some((r) => r.id === extensionId && r.source?.startsWith('local:')) ?? false;
+    } catch {
+      return true; // Cannot tell whose it is: send nothing of its own.
+    }
   }
 
   private async rerankVia(
@@ -360,6 +376,7 @@ export class RerankerRegistry {
         reason,
         reasonCode,
         error,
+        userRunAi: this.isOwnExtension(extensionId) ? 'extension' : undefined,
       });
     };
 

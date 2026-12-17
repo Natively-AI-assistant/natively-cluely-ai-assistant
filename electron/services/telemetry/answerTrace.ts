@@ -8,10 +8,11 @@ import { randomUUID } from 'crypto';
 import {
   answeringAi,
   createAnswerTracer,
-  typedModel,
   type AnswerEnding,
   type AnsweringAi,
+  type OwnAis,
 } from './answerTraceCore.mjs';
+import { aiErrorFields, refusedAi } from './userRunAi.mjs';
 import { tracerNow } from './PiLatencyTracer';
 import { telemetryService } from './TelemetryService';
 import {
@@ -22,7 +23,7 @@ import {
 } from '../../llm/providerErrorClassifier';
 import { PROVIDER_CIRCUIT_OPEN_CODE, TURN_CALL_BUDGET_EXHAUSTED_CODE } from '../../llm/providerCallBudget';
 
-export type { AnswerEnding, AnsweringAi };
+export type { AnswerEnding, AnsweringAi, OwnAis };
 
 export const answerTracer = createAnswerTracer({
   now: tracerNow,
@@ -66,7 +67,7 @@ function answeredBy(llmHelper: unknown, signal: AbortSignal | undefined | null, 
     const { ai } = tried.find((t) => !t.end.unreached) ?? tried.find((t) => t.end.errorKind !== 'held_back') ?? tried[0];
     // Natively's own limit is said in full only by what the answer ended with (a trial, or a plan).
     const own = ai.provider === 'natively' && accountOrSetupKind(ended);
-    return { ...ai, error: own ? ended : ai.failed, typed: tried.flatMap((t) => t.ai.typed ?? []) };
+    return { ...ai, error: own ? ended : ai.failed, own: { selected: last.own?.selected, labels: tried.flatMap((t) => t.ai.own?.labels ?? []) } };
   } catch { return null; }
 }
 
@@ -145,7 +146,8 @@ export interface AnswerStreamEnd {
 
 /** How a stream that ran to its end left the answer. `who`: what nameAnsweringAi gave for it. */
 export function streamEnding(who: AnsweringAi | null, end?: AnswerStreamEnd | null): AnswerEnding {
-  if (end?.error && end.errorAfterText) return { outcome: 'answered', errorKind: 'cut_off', error: end.error };
+  // `who.error` is the named AI's own error; `end.error` is the same one, unless another AI was asked after it.
+  if (end?.error && end.errorAfterText) return { outcome: 'answered', errorKind: 'cut_off', error: who?.error ?? end.error };
   if (who?.error) return failedEnding(who.error);
   if (end?.error) return failedEnding(end.error);
   if (end?.empty) return { outcome: 'empty', errorKind: end.timedOut ? 'timeout' : 'no_text' };
@@ -159,18 +161,31 @@ export function streamEnding(who: AnsweringAi | null, end?: AnswerStreamEnd | nu
 export function nameAnsweringAi(requestId: string, llmHelper: unknown, signal: AbortSignal | undefined | null, threw?: unknown): AnsweringAi | null {
   const who = answeredBy(llmHelper, signal, threw);
   if (who?.provider) answerTracer.providerStarted(requestId, who);
+  else answerTracer.ownAis(requestId, who?.own);
   return who;
 }
 
+/** The AIs the user runs themselves, as LLMHelper has them now (userRunAi.mjs). */
+function ownAisOf(llmHelper: unknown): OwnAis | undefined {
+  try { return (llmHelper as { ownAis?: () => OwnAis } | null | undefined)?.ownAis?.(); } catch { return undefined; }
+}
+
 /**
- * The names the user typed for their own AIs never leave the app, whatever an error says (controller ruling AR12): the
- * event is built without them. Called just before it is; the ones this request was sent to are known since then.
+ * The error fields for an event about a call the app made under `signal` after the answer (a correction of its code).
+ * The same rule as for the answer: an AI the user runs never sends its own error text (controller ruling AR13).
  */
-export function leaveOutTypedNames(requestId: string, llmHelper: unknown): void {
+export function callErrorFields(llmHelper: unknown, signal: AbortSignal | undefined | null, err: unknown): Record<string, unknown> {
   try {
-    const names = (llmHelper as { typedNames?: () => unknown } | null | undefined)?.typedNames?.();
-    if (Array.isArray(names)) answerTracer.typed(requestId, names);
-  } catch { /* diagnostics never break an answer */ }
+    const who = answeredBy(llmHelper, signal, err);
+    const error = who?.error ?? err;
+    const { errorKind } = failedEnding(error);
+    const now = ownAisOf(llmHelper);
+    return aiErrorFields(error, {
+      provider: who?.provider ?? refusedAi(who?.own?.selected ?? now?.selected, errorKind),
+      errorKind,
+      labels: [...(who?.own?.labels ?? []), ...(now?.labels ?? [])],
+    });
+  } catch { return { error_type: 'unknown', error_message: '' }; }
 }
 
 /**
@@ -184,7 +199,7 @@ export function leaveOutTypedNames(requestId: string, llmHelper: unknown): void 
 export function settleAnswer(requestId: string | undefined, llmHelper: unknown, signal: AbortSignal | undefined | null, stop?: string | AnswerEnding | null): void {
   try {
     if (!requestId) return;
-    leaveOutTypedNames(requestId, llmHelper);
+    answerTracer.ownAis(requestId, ownAisOf(llmHelper));
     const ending = typeof stop === 'string' ? { errorKind: stop } : stop ?? undefined;
     if (!answerTracer.knowsWho(requestId)) {
       const canTell = Boolean(signal) && typeof (llmHelper as AnsweringHelper)?.answeredBy === 'function';
@@ -199,14 +214,14 @@ export function refusedAnswer(asked: { trigger: 'press' | 'typed'; mode?: string
   try {
     const id = `refused_${randomUUID()}`;
     answerTracer.submitted(id, asked);
-    leaveOutTypedNames(id, llmHelper);
+    answerTracer.ownAis(id, ownAisOf(llmHelper));
     answerTracer.finished(id, ending);
   } catch { /* diagnostics never break an answer */ }
 }
 
 /** Who a Direct Assist rung is. `local`: the selected endpoint is on this computer or its network. */
 export function directAssistAi(rung: { provider: string; model: string }, local: boolean): AnsweringAi {
-  return { ...answeringAi(rung.provider, { model: rung.model, local: local && (rung.provider === 'custom' || rung.provider === 'curl') }), typed: typedModel(rung.model) };
+  return answeringAi(rung.provider, { model: rung.model, local: local && (rung.provider === 'custom' || rung.provider === 'curl') });
 }
 
 /** Direct Assist's error codes (direct-assist/types.ts) as ANSWER_ERROR_KINDS. */

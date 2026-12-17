@@ -60,7 +60,7 @@ import { DynamicAction } from './services/dynamic-actions/DynamicAction';
 import { ScreenContext } from './services/screen/ScreenContextService';
 import { buildPreparedTranscriptContext as assemblePreparedTranscriptContext } from './utils/preparedTranscriptContext';
 import { PiLatencyTrace } from './services/telemetry/PiLatencyTracer';
-import { adoptDraftAnswer, answerModeId, answerTracer, failedEnding, nameAnsweringAi, settleAnswer, streamEnding, type AnswerEnding, type AnswerRef } from './services/telemetry/answerTrace';
+import { adoptDraftAnswer, answerModeId, answerTracer, callErrorFields, failedEnding, nameAnsweringAi, settleAnswer, streamEnding, type AnswerEnding, type AnswerRef } from './services/telemetry/answerTrace';
 import { beginTrace, commitTrace } from './intelligence/IntelligenceTrace';
 // Context OS — statically imported (PR #427 §3.3). Previously pulled in via
 // 10 synchronous require() calls on the hot answer path, which bypassed the
@@ -8405,6 +8405,7 @@ export class IntelligenceEngine extends EventEmitter {
                     return fixed;
                 },
                 onEvent: (name, props) => { try { trace.mark(name as any, props); } catch { /* telemetry never breaks verify */ } },
+                errorFieldsOf: (error) => callErrorFields(this.llmHelper, abortSignal, error),
             });
 
             if (superseded()) return; // a newer answer took over — don't badge/correct the stale one

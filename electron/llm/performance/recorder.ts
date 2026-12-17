@@ -13,6 +13,7 @@
 import type { StreamObservation } from '../liveDeadlines';
 import { summarizeGaps, generationRateTps } from './estimators';
 import { getRuntimeSignals, type RuntimeSignals } from './runtimeSignals';
+import { modelToSend } from '../../services/telemetry/userRunAi.mjs';
 import { getProviderPerformanceStore, type ProviderPerformanceStore } from './ProviderPerformanceStore';
 import {
   classifyWorkload,
@@ -415,14 +416,18 @@ export function recordStreamObservation(
  * carry a prompt even by accident. The NETWORK ID is deliberately omitted — a
  * per-network identifier leaving the device is a location beacon; only the
  * coarse interface class is safe, and the caller supplies that.
+ *
+ * `userRun`: the kind of the AI when the user runs it themselves. The sample's
+ * own provider id cannot say so (a gateway reads 'gemini'), and its model id is
+ * then a name they typed: the event says 'custom' (userRunAi.mjs).
  */
-export function telemetryFor(sample: PerformanceSample): {
+export function telemetryFor(sample: PerformanceSample, userRun?: string): {
   name: 'llm_first_token_latency' | 'llm_completed' | 'provider_error';
   properties: Record<string, string | number | boolean>;
 } {
   const base = {
     provider: sample.providerId,
-    model: sample.modelId,
+    model: modelToSend(userRun ?? sample.providerId, sample.modelId),
     route: sample.route,
     workload: sample.workload,
     sample_class: sample.sampleClass,

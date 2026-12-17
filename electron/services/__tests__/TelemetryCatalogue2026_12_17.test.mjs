@@ -16,6 +16,7 @@
 // NativeOomTrace test's pattern), so no `npm run build:electron` is needed.
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
+import { errorFields } from '../telemetry/scrubCore.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -451,20 +452,57 @@ describe('failure events say why', () => {
     const answer = (lang, code, spec) => `## Code\n\n\`\`\`${lang}\n${code}\n\`\`\`\n\n<verification_spec>\n${JSON.stringify(spec)}\n</verification_spec>`
     const python = answer('python', 'def f(x): return x+1', { entry: 'f', language: 'python', cases: [{ input: [2], expected: 4 }] })
     const correct = async () => { throw Object.assign(new TypeError(`no reply ${PRIVATE}`), { status: 503 }) }
+    // The engine says whose error it is (answerTrace.ts callErrorFields): here, the app's own or a built-in AI's.
+    const errorFieldsOf = (e) => errorFields(e)
 
-    const viaCode = (await run({ answer: python, correct, runCase: async (_l, _c, _e, tc) => ({ case: tc, status: 'fail', stdout: '', actual: 3, ms: 1 }) })).filter((r) => r.name === 'code_correction_error')
+    const viaCode = (await run({ answer: python, correct, errorFieldsOf, runCase: async (_l, _c, _e, tc) => ({ case: tc, status: 'fail', stdout: '', actual: 3, ms: 1 }) })).filter((r) => r.name === 'code_correction_error')
     assert.equal(viaCode.length, 1)
     assertCause(viaCode[0], 'TypeError')
     assert.equal(viaCode[0].properties.http_status, 503)
 
     const sql = answer('sql', 'SELECT 1', { language: 'sql', sql: { schema: ['CREATE TABLE t (a INT);'], seeds: ['INSERT INTO t VALUES (1);'], expected: [{ a: 2 }] } })
-    const viaSql = (await run({ answer: sql, correct, runSql: async () => ({ case: { input: [], expected: [{ a: 2 }] }, status: 'fail', stdout: '', actual: [{ a: 1 }], ms: 1 }) })).filter((r) => r.name === 'code_correction_error')
+    const viaSql = (await run({ answer: sql, correct, errorFieldsOf, runSql: async () => ({ case: { input: [], expected: [{ a: 2 }] }, status: 'fail', stdout: '', actual: [{ a: 1 }], ms: 1 }) })).filter((r) => r.name === 'code_correction_error')
     assert.equal(viaSql.length, 1)
     assertCause(viaSql[0], 'TypeError')
 
-    const failed = (await run({ answer: python, runCase: async () => { throw new RangeError(`runner broke ${PRIVATE}`) } })).filter((r) => r.name === 'code_verify_error')
+    const failed = (await run({ answer: python, errorFieldsOf, runCase: async () => { throw new RangeError(`runner broke ${PRIVATE}`) } })).filter((r) => r.name === 'code_verify_error')
     assert.equal(failed.length, 1)
     assertCause(failed[0], 'RangeError')
+
+    // A caller that does not say whose error it is: the AI may be one the user runs, so none of its words go out.
+    const unsaid = (await run({ answer: python, correct, runCase: async (_l, _c, _e, tc) => ({ case: tc, status: 'fail', stdout: '', actual: 3, ms: 1 }) })).filter((r) => r.name === 'code_correction_error')
+    assert.equal(unsaid[0].properties.error_message, 'unknown: other (HTTP 503)')
+    assert.match(read('electron/IntelligenceEngine.ts'), /errorFieldsOf: \(error\) => callErrorFields\(this\.llmHelper, abortSignal, error\)/)
+  })
+
+  test('a reranker the user runs or made: neither its id nor its own words', async () => {
+    const { RerankerRegistry, rerankTelemetryProps } = await loadSource('electron/services/reranking/RerankerRegistry.ts')
+    const { OpenRouterReranker } = await loadSource('electron/services/reranking/OpenRouterReranker.ts')
+    const sent = async (options) => {
+      const outcomes = []
+      await new RerankerRegistry({ isEnabled: () => true, source: null, timeoutMs: 20, onOutcome: (o) => outcomes.push(o), ...options }).resolvePort().rerank('q', ['a', 'b'])
+      const h = harness()
+      h.svc.track({ name: 'extension_rerank', properties: rerankTelemetryProps(outcomes.at(-1)) })
+      return h.relay.snapshot()[0].properties
+    }
+    const boom = async () => { throw Object.assign(new TypeError('acme-rerank-v2 is not on rerank.globex.example'), { status: 404, code: 'acme_gone' }) }
+    const own = { batchSize: 1, rerank: boom, userRunAi: new OpenRouterReranker({ providerId: 'custom' }).userRunAi }
+    const from = (source) => ({ list: () => [{ id: 'com.acme.rerank', enabled: true, manifest: { type: 'reranker' }, source }], running: () => ['com.acme.rerank'], load: async () => {}, rerank: boom })
+    for (const [options, rerankerId, message] of [
+      [{ hostedPort: () => own }, 'openrouter', 'custom: error (HTTP 404)'],
+      [{ hostedPort: () => own, hostedFallbackPort: () => ({ rerank: async () => [] }) }, 'openrouter->local', 'custom: error (HTTP 404)'],
+      [{ source: from('local:C:\\Users\\Ann Lee\\acme') }, 'custom', 'extension: error (HTTP 404)'],
+    ]) {
+      const p = await sent(options)
+      assert.deepEqual([p.rerankerId, p.error_message, p.error_code, p.http_status, p.error_type], [rerankerId, message, undefined, 404, 'TypeError'])
+      assert.doesNotMatch(JSON.stringify(p), /acme|globex|Ann/i)
+    }
+    // One of Natively's own, and a hosted one: as they were.
+    const listed = await sent({ source: from('registry:com.acme.rerank') })
+    assert.deepEqual([listed.rerankerId, listed.error_code], ['com.acme.rerank', 'acme_gone'])
+    assert.match(listed.error_message, /^acme-rerank-v2 is not on/)
+    assert.equal(new OpenRouterReranker({ providerId: 'jina' }).userRunAi, undefined)
+    assert.match(read('electron/services/reranking/rerankerConfig.ts'), /provider: 'custom',\s+model: modelToSend\('custom', stats\.model\)/)
   })
 
   test('extension_rerank carries a reason code for every way it falls back, and the error fields on a throw', async () => {

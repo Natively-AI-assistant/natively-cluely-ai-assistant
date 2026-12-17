@@ -17,7 +17,7 @@ import { isLocallyRunnable, smokeCase } from './drivers';
 import { runCase as defaultRunCase, localLanguageAvailable as defaultLangAvailable, runSqlCase as defaultRunSql } from './localRunner';
 import { renderValue } from './judge';
 import type { CodingShape } from '../codingContract';
-import { errorFields } from '../../services/telemetry/scrubCore.mjs';
+import { UNKNOWN_AI, aiErrorFields } from '../../services/telemetry/userRunAi.mjs';
 
 /** Injected model-correction: given a repair prompt, return the corrected full answer. */
 export type CorrectionFn = (repairPrompt: string) => Promise<string>;
@@ -47,6 +47,9 @@ export interface VerifyCodingOptions {
   languageAvailable?: (lang: VerifyLanguage) => Promise<boolean>;
   /** Telemetry sink (metadata only — never raw code/answer). */
   onEvent?: (name: string, props?: Record<string, unknown>) => void;
+  /** The error fields of an event, from the caller, who knows which AI was asked (answerTrace.ts callErrorFields).
+   *  Without it the AI may be one the user runs, so nothing of the error's own words is sent. */
+  errorFieldsOf?: (error: unknown) => Record<string, unknown>;
   /** The turn's coding shape (codingShape.ts). A correction keeps the answer's
    *  own shape; only a 'full' turn is told to keep the six sections. */
   codingShape?: CodingShape | null;
@@ -136,6 +139,7 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
   const runSql = opts.runSql ?? defaultRunSql;
   const langAvailable = opts.languageAvailable ?? defaultLangAvailable;
   const emit = opts.onEvent ?? (() => { /* noop */ });
+  const errorFieldsOf = opts.errorFieldsOf ?? ((e: unknown) => aiErrorFields(e, { provider: UNKNOWN_AI }));
 
   try {
     emit('code_verify_started');
@@ -204,7 +208,7 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
       const sqlRepair = buildSqlRepairPrompt(opts.question, codeBlock.code, spec.sql.expected, sqlResult.actual, opts.codingShape);
       let correctedSqlAnswer = '';
       try { correctedSqlAnswer = await opts.correct(sqlRepair); }
-      catch (e: any) { emit('code_correction_error', errorFields(e)); return { verdict: sqlVerdict }; }
+      catch (e: any) { emit('code_correction_error', errorFieldsOf(e)); return { verdict: sqlVerdict }; }
       if (!correctedSqlAnswer.trim()) return { verdict: sqlVerdict };
       const reCode = extractCodeBlock(correctedSqlAnswer);
       const reSpec = extractVerificationSpec(correctedSqlAnswer).spec;
@@ -283,7 +287,7 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
     try {
       correctedAnswer = await opts.correct(repairPrompt);
     } catch (e: any) {
-      emit('code_correction_error', errorFields(e));
+      emit('code_correction_error', errorFieldsOf(e));
       return { verdict };
     }
     if (!correctedAnswer || !correctedAnswer.trim()) return { verdict };
@@ -308,7 +312,7 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
 
     return { verdict, corrected: { answer: correctedAnswer, reVerifiedPassed, note } };
   } catch (e: any) {
-    emit('code_verify_error', errorFields(e));
+    emit('code_verify_error', errorFieldsOf(e));
     return { verdict: emptyVerdict('no_spec') };
   }
 };

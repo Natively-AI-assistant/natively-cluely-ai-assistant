@@ -38,6 +38,7 @@
 
 import { e2eLocalTestHeaderFor } from '../../rag/e2eLocalTest';
 import { nativelyIdentityHeaders } from '../nativelyIdentity';
+import { userRunAi } from '../telemetry/userRunAi.mjs';
 import type { RerankSeamPort } from './RerankerRegistry';
 
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
@@ -165,6 +166,11 @@ export class OpenRouterReranker implements RerankSeamPort {
 
   constructor(options: OpenRouterRerankerOptions) {
     this.options = options;
+  }
+
+  /** Set when this is the endpoint the user typed ('custom'): its errors are then never sent as text. */
+  get userRunAi(): string | undefined {
+    return userRunAi(this.options.providerId);
   }
 
   /**

@@ -1,0 +1,121 @@
+// The AIs the user runs or sets up themselves, and what an event may say about
+// one (2026-12-17, controller ruling AR13).
+//
+// A saved endpoint, a cURL provider, a LiteLLM, NVIDIA NIM or 9Router gateway and
+// Ollama are known by names and addresses the user typed, and their errors repeat
+// them in any form: cut off, in capitals, beside the other models of a gateway.
+// Taking known names out of free text missed one form after another and damaged
+// good text, so nothing such an AI says is sent at all: the event gets a sentence
+// made here from fixed parts, and its model is 'custom'.
+//
+// Every other AI keeps its own scrubbed words (scrubCore.mjs): it was never told a
+// typed name. The one way in is a label the app builds itself ("Custom (<name>)")
+// in a sentence that sums a chain up, and that label is taken out whole.
+//
+// Pure: no electron, no fs.
+
+import { errorFields, scrubErrorMessage } from './scrubCore.mjs'
+
+/** Gateways at the user's own address or with a model id they typed. The app's id for such a model is "<gateway>/<model>". */
+const GATEWAYS = ['litellm', 'nvidia_nim', 'ninerouter']
+/** An AI was asked and nothing says which: it may be one of theirs. */
+export const UNKNOWN_AI = 'unknown'
+/** 'extension': a reranker extension the user installed from a folder of their own (RerankerRegistry.ts says so only for those). */
+const USER_RUN = new Set(['custom', 'curl', ...GATEWAYS, 'ollama', 'extension', UNKNOWN_AI])
+
+/**
+ * Does the user run this AI? Its fixed kind ('custom', 'curl', 'litellm', 'nvidia_nim', 'ninerouter', 'ollama') when
+ * they do. `model`: the app's id for it, for a caller that has no exact provider id.
+ * @param {unknown} provider @param {unknown} [model] @returns {string | undefined}
+ */
+export function userRunAi(provider, model) {
+  if (typeof provider === 'string' && USER_RUN.has(provider)) return provider
+  return typeof model === 'string' ? GATEWAYS.find((g) => model.startsWith(`${g}/`)) : undefined
+}
+
+/** The Ollama models the app itself names to the user (LLMHelper.ts, AIProvidersSettings.tsx, HelpSettings.tsx). Any other name can be one they made up. */
+export const OLLAMA_MODELS = Object.freeze(['gemma3', 'llama3', 'llama3.2-vision', 'qwen2.5:3b', 'qwen2.5:4b', 'qwen2.5vl'])
+
+/**
+ * The model an event names: 'custom' for an AI the user runs, except an Ollama model from the list above (Ollama itself
+ * writes "llama3" as "llama3:latest"). Any other AI's model is returned as it is.
+ * @template T @param {unknown} provider @param {T} model @returns {T | string}
+ */
+export function modelToSend(provider, model) {
+  const kind = userRunAi(provider, model)
+  if (!kind) return model
+  return (kind === 'ollama' && OLLAMA_MODELS.find((m) => m === model || `${m}:latest` === model)) || 'custom'
+}
+
+/**
+ * Codes that may be sent for an AI the user runs: the app's own, the system's, and the vendors' that the code already
+ * looks for. A gateway can put anything else in this place, also in `err.code` (the SDKs copy it there).
+ */
+const FIXED_CODES = new Set([
+  // providerCallBudget.ts, providerErrorClassifier.ts, direct-assist/types.ts
+  'PROVIDER_CIRCUIT_OPEN', 'TURN_CALL_BUDGET_EXHAUSTED', 'PROVIDERS_EXHAUSTED',
+  'INVALID_REQUEST', 'NO_PROVIDER_CONFIGURED', 'MODEL_UNAVAILABLE', 'MODEL_DOES_NOT_SUPPORT_IMAGES',
+  'SCREENSHOT_BLOCKED_BY_PRIVACY', 'TRANSCRIPT_BLOCKED_BY_PRIVACY', 'INVALID_ATTACHMENT', 'CONTEXT_TOO_LARGE',
+  'AUTH_FAILED', 'RATE_LIMITED', 'QUOTA_EXHAUSTED', 'TRIAL_ENDED', 'PLAN_LIMIT', 'CONNECT_TIMEOUT',
+  'STREAM_IDLE_TIMEOUT', 'INCOMPLETE_STREAM', 'PROVIDER_ERROR', 'CANCELLED', 'INTERNAL_ERROR',
+  'DIRECT_ASSIST_DISABLED', 'DIRECT_ASSIST_KILLED', 'SKILL_NOT_FOUND', 'SKILL_DISABLED',
+  // Node, undici and TLS
+  'ECONNREFUSED', 'ECONNRESET', 'ECONNABORTED', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'EHOSTUNREACH', 'EHOSTDOWN',
+  'ENETUNREACH', 'ENETDOWN', 'EADDRNOTAVAIL', 'EPIPE', 'EPROTO', 'ENOENT', 'EACCES', 'EPERM', 'ABORT_ERR', 'ERR_INVALID_URL',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'UND_ERR_ABORTED',
+  'CERT_HAS_EXPIRED', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'ERR_TLS_CERT_ALTNAME_INVALID',
+  // The vendors', as the provider code reads them
+  'invalid_api_key', 'insufficient_quota', 'rate_limit_exceeded', 'model_not_found', 'invalid_model', 'server_error',
+  'api_error', 'authentication_error', 'permission_error', 'invalid_request_error',
+  'PERMISSION_DENIED', 'RESOURCE_EXHAUSTED', 'UNAVAILABLE', 'UNAUTHENTICATED', 'INVALID_ARGUMENT',
+])
+const fixedCode = (code) => FIXED_CODES.has(code) || /^[1-5]\d\d$/.test(code)
+
+/** The app's own words for such an AI's HTTP answer, which carry the status when the error does not (LLMHelper.ts). */
+const STATUS_IN_WORDS = /^(?:Ollama \/api\/chat|Custom Provider(?: returned)? HTTP) ([1-5]\d\d)\b/
+
+function wordsOf(err) {
+  try { const m = typeof err === 'string' ? err : err?.message; return typeof m === 'string' ? m : '' } catch { return '' }
+}
+
+/** The text without the labels the app builds for the user's own AIs: "Custom (Acme (staging))" reads "Custom". The exact labels, and nothing else. */
+function withoutLabels(text, labels) {
+  let s = text
+  for (const label of [...labels].sort((a, b) => b.length - a.length)) s = s.split(label).join(label.slice(0, label.indexOf(' (')))
+  return s
+}
+
+/**
+ * Whose error it is when no AI was named for it: the app stopped the request before one was opened. A refusal, or
+ * anything that reads as an AI's error, is about the AI picked in Settings; the rest is our own code's error.
+ * @param {string | undefined} selected the picked AI's kind, when the user runs it @param {string | undefined} errorKind
+ */
+export function refusedAi(selected, errorKind) {
+  return errorKind && errorKind !== 'other' && errorKind !== 'internal' ? selected : undefined
+}
+
+/**
+ * The error fields of an event (errorFields), by whose error it is.
+ * An AI the user runs: `error_message` is "<kind>: <errorKind> (HTTP <status>)" and only fixed codes are sent.
+ * Any other, or the app itself: its own words, scrubbed, without the labels of the user's AIs.
+ *
+ * @param {unknown} err
+ * @param {{ provider?: string, errorKind?: string, labels?: Iterable<string> }} about `provider`: whose error it is.
+ * `errorKind`: a fixed word of ours for it. `labels`: "Custom (<name>)" and the like, exactly as LLMHelper builds them.
+ * @returns {Record<string, unknown>}
+ */
+export function aiErrorFields(err, { provider, errorKind = 'other', labels }) {
+  const fields = errorFields(err, { provider })
+  const words = wordsOf(err)
+  const kind = userRunAi(provider)
+  if (kind) {
+    const status = fields.http_status ?? STATUS_IN_WORDS.exec(words)?.[1]
+    fields.error_message = `${kind}: ${errorKind}${status ? ` (HTTP ${status})` : ''}`
+    for (const code of ['error_code', 'provider_code']) if (code in fields && !fixedCode(fields[code])) delete fields[code]
+    return fields
+  }
+  const clean = labels ? withoutLabels(words, labels) : words
+  if (clean !== words) fields.error_message = scrubErrorMessage(clean)
+  return fields
+}

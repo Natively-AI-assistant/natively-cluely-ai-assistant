@@ -18,6 +18,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { errorFields } from '../telemetry/scrubCore.mjs'
 
 const require = createRequire(import.meta.url)
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -754,27 +755,60 @@ describe('Direct Assist', () => {
     assert.deepEqual(finished().map((p) => p.error_kind), ['user_stopped', 'superseded', undefined])
   })
 
-  test('what the user typed to name their own AI stays out of the event', async () => {
-    await on()
-    const { listDirectAssistRungs, getDirectAssistSelection } = llmHelper
-    Object.assign(llmHelper, {
-      typedNames: () => ['Acme (staging)'],
-      getDirectAssistSelection: () => ({ provider: 'litellm', model: 'litellm/acme-prod-gpt' }),
-      listDirectAssistRungs: () => [{ provider: 'litellm', model: 'litellm/acme-prod-gpt', priority: 0, isFallback: false }],
-    })
-    try {
-      directStream = async function* () { throw Object.assign(new Error('400 Acme (staging): Invalid model name passed in model=acme-prod-gpt'), { status: 400 }) }
-      const r = await ask()
-      assert.equal(r.reply.accepted, true, JSON.stringify(r.reply))
-      await settle()
-      const e = only()
-      assert.deepEqual([e.outcome, e.who], ['failed', 'own/litellm/custom'])
-      assert.doesNotMatch(JSON.stringify(finished()), /acme|staging/i)
-      assert.match(finished()[0].error_message, /Custom: Invalid model name passed in model=Custom/)
-    } finally {
-      delete llmHelper.typedNames
-      Object.assign(llmHelper, { listDirectAssistRungs, getDirectAssistSelection })
+  describe('an AI the user runs never sends its own words (AR13)', () => {
+    /** `rung` is picked and throws `error`, and so does each of `spares` with its own: the event, and what the window was told. */
+    const failing = async (rung, error, spares = []) => {
+      await on()
+      fs.rmSync(LOG, { force: true })
+      const { listDirectAssistRungs, getDirectAssistSelection } = llmHelper
+      Object.assign(llmHelper, { getDirectAssistSelection: () => rung, listDirectAssistRungs: () => [rung, ...spares.map((x) => x.rung)].map((r, i) => ({ ...r, priority: i, isFallback: i > 0 })) })
+      try {
+        directStream = async function* (_r, _s, at) { throw spares.find((x) => x.rung.provider === at.provider)?.error ?? error }
+        const r = await ask()
+        assert.equal(r.reply.accepted, true, JSON.stringify(r.reply))
+        await settle()
+        only()
+        return { event: finished()[0], told: r.sent.map(([, e]) => e).find((e) => e?.type === 'error') }
+      } finally { Object.assign(llmHelper, { listDirectAssistRungs, getDirectAssistSelection }) }
     }
+
+    test('a gateway model name that the 240 characters cut off', async () => {
+      const { event, told } = await failing({ provider: 'litellm', model: 'litellm/acme-finance-prod-gpt-4o-mini' }, Object.assign(new Error(
+        '400 litellm.BadRequestError: AzureException - The API deployment for this resource does not exist. If you created the deployment within the last 5 minutes, please wait a moment and try again. See docs. Received Model Group=acme-finance-prod-gpt-4o-mini Available Model Group Fallbacks=None'), { status: 400 }))
+      assert.match(told.error.detail, /Model Group=acme-finance[a-z0-9-]*…?$/, 'the window is told what it was told before')
+      assert.ok(!told.error.detail.includes('acme-finance-prod-gpt-4o-mini'), 'the name is cut off')
+      assert.doesNotMatch(JSON.stringify(event), /acme|finance/i)
+      assert.deepEqual([event.provider, event.model, event.error_message, event.error_code, event.http_status], ['litellm', 'custom', `litellm: ${event.error_kind} (HTTP 400)`, 'PROVIDER_ERROR', 400])
+    })
+
+    test('a saved endpoint whose host cannot be found', async () => {
+      const { event, told } = await failing({ provider: 'custom', model: 'acme-7b' }, Object.assign(new Error('getaddrinfo ENOTFOUND llm.globex.example'), { code: 'ENOTFOUND' }))
+      assert.equal(told.error.detail, 'llm.globex.example')
+      assert.doesNotMatch(JSON.stringify(event), /globex|acme/i)
+      assert.deepEqual([event.error_kind, event.error_message], ['network', 'custom: network'])
+    })
+
+    test('a gateway error that lists the other models on it', async () => {
+      const { event } = await failing({ provider: 'ninerouter', model: 'ninerouter/acme/gpt' }, Object.assign(new Error("key can only access models=['northwind-llm', 'initech-70b']. Tried acme/gpt"), { status: 403 }))
+      assert.doesNotMatch(JSON.stringify(event), /northwind|initech|acme/i)
+      assert.deepEqual([event.error_kind, event.error_message], ['auth', 'ninerouter: auth (HTTP 403)'])
+    })
+
+    test('two AIs were tried and only one of them is theirs: the error and the name are the same AI\'s', async () => {
+      const notFound = Object.assign(new Error('getaddrinfo ENOTFOUND llm.globex.example'), { code: 'ENOTFOUND' })
+      const first = await failing({ provider: 'custom', model: 'acme-7b' }, notFound, [{ rung: { provider: 'openai', model: 'gpt-5.5' }, error: Object.assign(new Error('401 no'), { status: 401 }) }])
+      assert.equal(first.told.error.attempts.length, 2)
+      assert.deepEqual([first.event.provider, first.event.model, first.event.error_message], ['custom', 'custom', 'custom: network'])
+      // The picked one is switched off, so the first that was sent the request is Ollama, with a model of their own.
+      const then = await failing({ provider: 'gemini', model: 'gemini-3.1-flash-lite' }, OFF(), [{ rung: { provider: 'ollama', model: 'acme-support-7b' }, error: Object.assign(new Error("Ollama /api/chat 500: acme-support-7b crashed"), { status: 500 }) }])
+      assert.deepEqual([then.event.provider, then.event.model, then.event.error_message], ['ollama', 'custom', 'ollama: server_error (HTTP 500)'])
+      assert.doesNotMatch(JSON.stringify([first.event, then.event]), /acme|globex/i)
+    })
+
+    test('a built-in AI keeps its scrubbed words', async () => {
+      const { event } = await failing({ provider: 'openai', model: 'gpt-5.5' }, Object.assign(new Error('400 The requested model cannot be used with this endpoint.'), { status: 400 }))
+      assert.deepEqual([event.model, event.error_message], ['gpt-5.5', 'The requested model cannot be used with this endpoint.'])
+    })
   })
 
   test('cut off after its first words', async () => {
@@ -1193,7 +1227,7 @@ describe('who answered, through the real dispatch', () => {
           ['failed', 'no_provider', NOBODY], ['failed', 'no_provider', NOBODY],
           ['failed', 'held_back', NOBODY], ['failed', 'held_back', NOBODY],
         ])
-        assert.match(presses[1].raw.error_message, /switched off in Settings/)
+        assert.deepEqual(presses.map((p) => p.raw.error_message), ['custom: no_provider', 'custom: no_provider', 'custom: held_back (HTTP 503)', 'custom: held_back (HTTP 503)'])
         assert.deepEqual(presses.map((p) => p.shown), [
           ['Error streaming from custom provider.'], ...Array(3).fill(['Error: Custom Provider returned HTTP 503']),
         ])
@@ -1234,116 +1268,230 @@ describe('who answered, through the real dispatch', () => {
       })
     })
 
-    describe('what the user typed to name their own AI stays out of the event (AR12)', () => {
+    describe('an AI the user runs never sends its own words (AR13)', () => {
       const t = require(compiled('services/telemetry/answerTrace.js'))
-      const NAME = 'Acme (staging)'
-      const saved = (name = NAME) => ({ id: 'mine', name, curlCommand: 'curl https://gateway.example/v1/chat/completions -d {{TEXT}}' })
-      const PRIVATE = /acme|staging/i
+      const HOST = 'llm.globex.example'
+      const saved = (name) => ({ id: 'mine', name, curlCommand: `curl https://${HOST}/v1/chat/completions -d {{TEXT}}` })
       /** The saved endpoint is the only AI, and each call to it ends in `error`. */
-      const onlyAcme = (error, name = NAME) => {
+      const onlyMine = (name, error) => {
         const { h, called } = realHelper({ model: 'custom', natively: false })
         const endpoint = saved(name)
         Object.assign(h, { customProvider: endpoint, configuredCustomProviders: [endpoint], buildTextSpareRungs: () => [], streamWithCustom: fails(called, 'custom', error) })
         return { h, called }
       }
-      /** The one event of each press, whole, with nothing of the name in it. */
+      /** A gateway of theirs is the only AI. */
+      const onlyGateway = (model, client, streamer, error) => {
+        const { h, called } = realHelper({ model, natively: false })
+        Object.assign(h, { [`${client}Client`]: {}, ninerouterModelInputCaps: new Map(), ninerouterModelBudgets: new Map(), litellmModelInputCaps: new Map(), litellmModelBudgets: new Map(), buildTextSpareRungs: () => [] })
+        h[streamer] = fails(called, client, error)
+        return { h, called }
+      }
+      const onlyOllama = (model, error) => {
+        const { h, called } = realHelper({ model: 'gpt-5.5', natively: false })
+        Object.assign(h, { useOllama: true, ollamaModel: model, streamWithOllama: fails(called, 'ollama', error) })
+        return { h, called }
+      }
+      /** The one event of each press, whole. */
       const presses = async (h, times = 1) => {
         const engine = new IntelligenceEngine(h, new SessionTracker())
         engine.whatToAnswerLLM = new WhatToAnswerLLM(h)
         engine.on('error', noop)
-        const events = []
+        const all = []
         for (let n = 0; n < times; n++) {
           fs.rmSync(LOG, { force: true })
           engine.lastTriggerTime = 0
           await press(engine)
           only()
-          const event = finished()[0]
-          assert.doesNotMatch(JSON.stringify(event), PRIVATE)
-          events.push(event)
+          all.push(finished()[0])
         }
-        return events
+        return all
       }
 
-      test('refused by the breaker', async () => {
-        const { h } = onlyAcme(() => Object.assign(new Error('Custom Provider HTTP 500'), { status: 500 }))
-        const events = await presses(h, 3)
-        assert.deepEqual(events.map((e) => e.error_kind), ['server_error', 'server_error', 'held_back'])
-        assert.match(events[2].error_message, /^Custom \(parallel retry\) failed repeatedly \(503 unavailable\); not calling it again for \d+s$/)
-        // The error itself, which the local log and the user's line are made from, says it as before.
-        const signal = new AbortController().signal
-        assert.equal(await thrown(h, signal), undefined, 'the app puts it into words')
-        assert.match(h.answeredBy(signal).error.message, /^Custom \(Acme \(staging\)\) \(parallel retry\) failed repeatedly/)
-      })
+      for (const name of ['Acme (staging)', 'AI', 'Open', 'Groq', 'Authorization: Bearer']) {
+        test(`a saved endpoint named "${name}", failing and then held back`, async () => {
+          const { h } = onlyMine(name, () => Object.assign(new Error(`${name} at ${HOST} says no: Authorization: Bearer abcdefgh12345678`), { status: 500, code: 'ECONNRESET', error: { code: `${name.slice(0, 4)}_gone` } }))
+          const all = await presses(h, 3)
+          assert.deepEqual(all.map((e) => [e.outcome, e.error_kind, e.error_message]), [
+            ['failed', 'server_error', 'custom: server_error (HTTP 500)'], ['failed', 'server_error', 'custom: server_error (HTTP 500)'],
+            ['failed', 'held_back', 'custom: held_back (HTTP 503)'],
+          ])
+          assert.deepEqual(all.map((e) => e.error_code), ['ECONNRESET', 'ECONNRESET', 'PROVIDER_CIRCUIT_OPEN'])
+          for (const event of all) {
+            const json = JSON.stringify(event)
+            for (const typed of [name, HOST, 'globex', 'abcdefgh']) assert.ok(!json.includes(typed), `${typed}: ${json}`)
+            assert.equal(event.provider_code, undefined)
+          }
+          // The error itself, which the local log and the user's line are made from, says it as before.
+          const signal = new AbortController().signal
+          assert.equal(await thrown(h, signal), undefined, 'the app puts it into words')
+          assert.ok(h.answeredBy(signal).error.message.startsWith(`Custom (${name}) (parallel retry) failed repeatedly`))
+        })
+      }
 
-      test('timed out, and out of attempts for this turn', async () => {
-        const { turnBudgetExhaustedError } = require(compiled('llm/providerCallBudget.js'))
-        for (const [error, kind, message] of [
-          [() => new Error(`Custom Provider (${NAME}) timed out after 60000ms`), 'timeout', 'Custom Provider timed out after 60000ms'],
-          [() => turnBudgetExhaustedError(`Custom (${NAME}) (parallel retry)`), 'held_back', 'Custom (parallel retry): this turn already used its 3 provider attempts (503 unavailable)'],
+      test('a saved endpoint whose host cannot be found', async () => {
+        for (const error of [
+          () => Object.assign(new Error(`getaddrinfo ENOTFOUND ${HOST}`), { code: 'ENOTFOUND' }),
+          () => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error(`getaddrinfo ENOTFOUND ${HOST}`), { code: 'ENOTFOUND', hostname: HOST }) }),
         ]) {
-          const [event] = await presses(onlyAcme(error).h)
-          assert.deepEqual([event.error_kind, event.error_message], [kind, message])
+          const [event] = await presses(onlyMine('Acme', error).h)
+          assert.deepEqual([event.error_kind, event.error_message], ['network', 'custom: network'])
+          assert.doesNotMatch(JSON.stringify(event), /globex|acme/i)
         }
       })
 
-      test('a real time-out in the fallback chain, in the sentence that sums the chain up', async () => {
-        const { runStreamingFallback } = require(compiled('llm/streamFallbackEngine.js'))
-        const hangs = { open: async function* (signal) { await new Promise((_, no) => signal.addEventListener('abort', () => no(new Error('aborted')))); yield '' }, isLocal: false, maxAttempts: 1, ttftTimeoutMs: 20 }
-        const cfg = { logPrefix: 'Test', maxAttempts: 1, ttftTimeoutMs: 20, interChunkTimeoutMs: 20, authCooldownMs: 1, transientCooldownMs: 1, incompatibleCooldownMs: 1, backoffInitialMs: 1, backoffMaxMs: 1, cleanupTimeoutMs: 5 }
-        let error
-        try { for await (const _ of runStreamingFallback([{ ...hangs, id: 'custom', name: `Custom (${NAME})`, priority: 0 }, { ...hangs, id: 'groq', name: 'Groq', priority: 1 }], cfg, new Map())); } catch (e) { error = e }
-        assert.match(error.message, /Custom \(Acme \(staging\)\) attempt 1\/1: timeout \| Groq attempt 1\/1: timeout/)
-        fs.rmSync(LOG, { force: true })
-        t.refusedAnswer({ trigger: 'press' }, { outcome: 'failed', errorKind: 'timeout', error }, onlyAcme(OFF).h)
-        assert.match(finished()[0].error_message, /: Custom attempt 1\/1: timeout \| Groq attempt 1\/1: timeout$/)
-        assert.doesNotMatch(JSON.stringify(finished()), PRIVATE)
+      test('every gateway: its model, and the other models its error lists', async () => {
+        for (const [model, client, streamer, kind] of [
+          ['litellm/acme-prod-gpt', 'litellm', 'streamWithLiteLLM', 'litellm'],
+          ['nvidia_nim/acme/staging-70b', 'nvidiaNim', 'streamWithNvidiaNim', 'nvidia_nim'],
+          ['ninerouter/acme/staging-70b', 'ninerouter', 'streamWithNinerouter', 'ninerouter'],
+        ]) {
+          const { h } = onlyGateway(model, client, streamer, () => Object.assign(new Error(`key can only access models=['northwind-llm'], not ${model}`), { status: 403, code: 'northwind-llm', error: { type: 'northwind-llm' } }))
+          const all = await presses(h, 3)
+          assert.deepEqual([all[0].provider, all[0].model, all[0].error_kind, all[0].error_message], [kind, 'custom', 'auth', `${kind}: auth (HTTP 403)`])
+          assert.deepEqual([all[2].route, all[2].error_message, all[2].error_code], ['none', `${kind}: held_back (HTTP 503)`, 'PROVIDER_CIRCUIT_OPEN'])
+          assert.doesNotMatch(JSON.stringify(all), /acme|staging|northwind/i)
+        }
       })
 
-      test('its own error repeats its name', async () => {
-        const { h } = onlyAcme(() => Object.assign(new Error('Acme (staging) says: no seats left for ACME (Staging), see "Acme (staging)".'), { status: 429 }))
-        const [event] = await presses(h)
-        assert.deepEqual([event.error_kind, event.http_status, event.provider], ['rate_limit', 429, 'custom'])
-        assert.equal(event.error_message, 'Custom says: no seats left for Custom, see "Custom".')
+      test('Ollama: a model the app lists, and one the user made', async () => {
+        for (const [model, sent] of [['qwen2.5:4b', 'qwen2.5:4b'], ['acme-support-7b', 'custom'], ['acme/qwen2.5:4b', 'custom']]) {
+          const [event] = await presses(onlyOllama(model, () => new Error(`Ollama /api/chat 404: model '${model}' not found, only northwind-llm is`)).h)
+          assert.deepEqual([event.route, event.provider, event.model], ['local', 'ollama', sent])
+          assert.equal(event.error_message, `ollama: ${event.error_kind} (HTTP 404)`)
+          assert.doesNotMatch(JSON.stringify(event), /acme|northwind/i)
+        }
       })
 
       test('the endpoint is deleted, and another AI picked, while its answer is on the way', async () => {
-        const { h } = onlyAcme(OFF)
+        const { h } = onlyMine('Acme', OFF)
         h.streamWithCustom = async function* () {
           Object.assign(h, { customProvider: null, configuredCustomProviders: [], currentModelId: 'gpt-5.5' })
-          throw new Error('Acme (staging) is gone')
+          throw new Error('Acme is gone')
         }
         const [event] = await presses(h)
-        assert.equal(event.error_message, 'Custom is gone')
+        assert.equal(event.error_message, 'custom: other')
       })
 
-      test('the model a gateway of theirs is asked for', async () => {
-        for (const [model, client, streamer, label, said] of [
-          ['litellm/acme-prod-gpt', 'litellm', 'streamWithLiteLLM', 'LiteLLM', 'Invalid model name passed in model=acme-prod-gpt'],
-          ['nvidia_nim/acme/staging-70b', 'nvidiaNim', 'streamWithNvidiaNim', 'NVIDIA NIM', 'no such model: acme/staging-70b'],
-          ['ninerouter/acme/staging-70b', 'ninerouter', 'streamWithNinerouter', '9Router', 'staging-70b did not produce an answer.'],
-        ]) {
-          const { h, called } = realHelper({ model, natively: false })
-          Object.assign(h, { [`${client}Client`]: {}, ninerouterModelInputCaps: new Map(), ninerouterModelBudgets: new Map(), litellmModelInputCaps: new Map(), litellmModelBudgets: new Map() })
-          h.buildTextSpareRungs = () => []
-          h[streamer] = fails(called, label, () => Object.assign(new Error(said), { status: 500 }))
-          const events = await presses(h, 3)
-          assert.equal(events[0].model, 'custom', label)
-          assert.match(events[0].error_message, /^(?:Invalid model name passed in model=Custom|no such model: Custom|Custom did not produce an answer\.)$/)
-          assert.ok(events[2].error_message.startsWith(`${label} (parallel retry) failed repeatedly`), events[2].error_message)
+      test('stopped by the app before any AI was named: a refusal is about the AI picked in Settings, a fault of ours keeps its words', () => {
+        const sent = (h, ending) => { fs.rmSync(LOG, { force: true }); t.refusedAnswer({ trigger: 'press' }, { outcome: 'failed', ...ending }, h); return finished()[0] }
+        const gateway = onlyGateway('litellm/acme-prod-gpt', 'litellm', 'streamWithLiteLLM', OFF).h
+        // What buildVisionChain throws when "Reads images" is off for the selected model.
+        const off = new Error('No vision-capable provider configured. "Reads images" is switched off for the selected model (acme-prod-gpt) in Settings › AI Providers.')
+        const refused = sent(gateway, t.failedEnding(off))
+        assert.deepEqual([refused.route, refused.error_kind, refused.error_message], ['none', 'no_provider', 'litellm: no_provider'])
+        // The same, noted by LLMHelper with no AI opened.
+        const signal = new AbortController().signal
+        gateway.noteAnswerError(signal, off)
+        fs.rmSync(LOG, { force: true })
+        t.answerTracer.submitted('noted', { trigger: 'press' })
+        const who = t.nameAnsweringAi('noted', gateway, signal)
+        t.answerTracer.ending('noted', t.streamEnding(who, {}))
+        Object.assign(gateway, { currentModelId: 'gpt-5.5' })
+        t.settleAnswer('noted', gateway, signal)
+        assert.deepEqual([finished()[0].route, finished()[0].error_message], ['none', 'litellm: no_provider'], 'another AI was picked since')
+        assert.equal(sent(onlyMine('Acme', OFF).h, t.failedEnding(new TypeError('x is not a function'))).error_message, 'x is not a function')
+        assert.equal(sent(realHelper({ model: 'gpt-5.5' }).h, t.failedEnding(new Error('No AI provider is available'))).error_message, 'No AI provider is available')
+      })
+
+      test('a chain summary for a built-in AI: the label the app built is left out whole, and nothing else', async () => {
+        const { runStreamingFallback } = require(compiled('llm/streamFallbackEngine.js'))
+        const hangs = { open: async function* (signal) { await new Promise((_, no) => signal.addEventListener('abort', () => no(new Error('aborted')))); yield '' }, isLocal: false, maxAttempts: 1, ttftTimeoutMs: 20 }
+        const cfg = { logPrefix: 'Test', maxAttempts: 1, ttftTimeoutMs: 20, interChunkTimeoutMs: 20, authCooldownMs: 1, transientCooldownMs: 1, incompatibleCooldownMs: 1, backoffInitialMs: 1, backoffMaxMs: 1, cleanupTimeoutMs: 5 }
+        for (const name of ['Acme (staging)', 'Groq', 'timeout', 'a']) {
+          const { h } = onlyMine(name, OFF)
+          const chain = [
+            { ...hangs, id: 'custom', name: `Custom (${name})`, priority: 0 }, { ...hangs, id: 'ollama', name: 'Ollama (acme-7b)', priority: 1 },
+            { ...hangs, id: 'litellm', name: 'LiteLLM (acme-prod)', priority: 2 }, { ...hangs, id: 'groq', name: 'Groq', priority: 3 },
+          ]
+          Object.assign(h, { ollamaModel: 'acme-7b', currentModelId: 'litellm/acme-prod' })
+          let error
+          try { for await (const _ of runStreamingFallback(chain, cfg, new Map())); } catch (e) { error = e }
+          assert.ok(error.message.includes(`Custom (${name}) attempt 1/1: timeout`), error.message)
+          fs.rmSync(LOG, { force: true })
+          const signal = new AbortController().signal
+          h.noteAnsweringAi(signal, 'groq', 'llama-3.3-70b-versatile')
+          t.answerTracer.submitted('sum', { trigger: 'press' })
+          const who = t.nameAnsweringAi('sum', h, signal, error)
+          t.answerTracer.finished('sum', t.streamEnding(who, { error }))
+          assert.match(finished()[0].error_message, /: Custom attempt 1\/1: timeout \| Ollama attempt 1\/1: timeout \| LiteLLM attempt 1\/1: timeout \| Groq attempt 1\/1: timeout$/)
+          assert.equal(finished()[0].provider, 'groq')
         }
       })
 
-      test('a built-in AI\'s message is as it was, with that endpoint saved, and with one saved under the AI\'s own name', async () => {
-        for (const name of [NAME, 'OpenAI', 'Error', 'a']) {
-          const { h, called } = realHelper({ model: 'gpt-5.5', keys: ['openai'], natively: false })
-          Object.assign(h, { configuredCustomProviders: [saved(name)], buildTextSpareRungs: () => [] })
-          const said = '429 Rate limit reached for gpt-5.5 in OpenAI organization org-1 (a limit): try again in 20s.'
-          h.streamWithOpenai = fails(called, 'openai', () => Object.assign(new Error(said), { status: 429 }))
-          const events = await presses(h, 3)
-          assert.equal(events[0].error_message, said, name)
-          assert.match(events[2].error_message, /^OpenAI \(parallel retry\) failed repeatedly \(503 unavailable\)/, name)
-          assert.equal(events[2].error_code, 'PROVIDER_CIRCUIT_OPEN')
+      test('a built-in AI\'s fields are what they were before (0a1941524), with an endpoint saved under any name', async () => {
+        for (const name of ['Acme (staging)', 'Groq', 'GPT', 'Error', 'a']) {
+          for (const [model, key, streamer, provider, said, extra] of [
+            ['llama-3.3-70b-versatile', 'groq', 'streamWithGroq', 'groq', '429 Rate limit reached for llama-3.3-70b in Groq organization org-1 (a limit): try again in 20s.', { status: 429, code: 'rate_limit_exceeded' }],
+            ['gpt-5.5', 'openai', 'streamWithOpenai', 'openai', 'GPT-5.5 is overloaded, see /Users/jo/x.txt or jo@example.com', { status: 503, error: { code: 'server_overloaded' } }],
+          ]) {
+            const { h, called } = realHelper({ model, keys: [key], natively: false })
+            Object.assign(h, { configuredCustomProviders: [saved(name)], buildTextSpareRungs: () => [] })
+            const error = Object.assign(new Error(said), extra)
+            h[streamer] = fails(called, key, () => error)
+            const [event] = await presses(h)
+            const before = errorFields(error, { provider })
+            for (const [field, value] of Object.entries(before)) assert.equal(event[field], value, `${name}: ${field}`)
+            assert.match(event.error_message, key === 'groq' ? /in Groq organization/ : /^GPT-5\.5 is overloaded/)
+          }
         }
+      })
+
+      test('the timing events of a user-run AI: never its model', async () => {
+        const perf = require(compiled('llm/performance/wiring.js'))
+        const before = process.env.NATIVELY_PROVIDER_PERFORMANCE_PROFILE
+        process.env.NATIVELY_PROVIDER_PERFORMANCE_PROFILE = '1'
+        try {
+          const never = () => new Error('not called')
+          const gateway = (model, client) => onlyGateway(model, client, 'streamWithLiteLLM', never).h
+          const builtIn = realHelper({ model: 'gpt-5.5', keys: ['openai'] }).h
+          for (const [h, sent] of [
+            [gateway('litellm/acme-prod-gpt', 'litellm'), 'custom'], [gateway('nvidia_nim/acme/70b', 'nvidiaNim'), 'custom'], [gateway('ninerouter/acme/70b', 'ninerouter'), 'custom'],
+            [Object.assign(onlyMine('Acme', never).h, { customProvider: { ...saved('Acme'), model: 'acme-7b' } }), 'custom'],
+            [onlyOllama('acme-7b', never).h, 'custom'], [builtIn, 'gpt-5.5'],
+          ]) {
+            for (const [reason, name] of [['first_useful_timeout', 'provider_error'], ['done', 'llm_completed']]) {
+              fs.rmSync(LOG, { force: true })
+              perf.performanceHooks({ llmHelper: h, hasImages: false, inputTokens: 2000 }).observe({
+                ttftMs: 900, totalMs: 4000, interChunkGapsMs: [30, 40, 50], chunkCount: 4, reason, firstUsefulBudgetMs: 15000, interTokenStallMs: 8000, speculative: false,
+              })
+              const e = events().filter((x) => /^(?:provider_error|llm_)/.test(x.name))
+              assert.equal(e.length, 1, JSON.stringify(events()))
+              assert.deepEqual([e[0].name, e[0].properties.model], [name, sent])
+              assert.doesNotMatch(JSON.stringify(e), /acme/i)
+            }
+          }
+        } finally { if (before === undefined) delete process.env.NATIVELY_PROVIDER_PERFORMANCE_PROFILE; else process.env.NATIVELY_PROVIDER_PERFORMANCE_PROFILE = before }
+      })
+
+      test('code_correction_error and code_verify_error, from the engine', async () => {
+        const code = ['## Code', '', '```javascript', 'function f(x) { return x + 1 }', '```', '', '<verification_spec>', JSON.stringify({ entry: 'f', language: 'javascript', cases: [{ input: [2], expected: 4 }] }), '</verification_spec>'].join('\n')
+        const corrected = async (h) => {
+          fs.rmSync(LOG, { force: true })
+          h.answerCallByTurn = new WeakMap()
+          const engine = new IntelligenceEngine(h, new SessionTracker())
+          const trace = new (require(compiled('services/telemetry/PiLatencyTracer.js')).PiLatencyTrace)({ source: 'what_to_answer' })
+          await engine.maybeVerifyCoding(code, 'Write f', undefined, trace, engine.currentGenerationId, new AbortController().signal)
+          const all = events().filter((e) => e.name === 'code_correction_error')
+          assert.equal(all.length, 1, JSON.stringify(events()))
+          return all[0].properties
+        }
+        const said = () => Object.assign(new Error(`Invalid model name passed in model=acme-prod-gpt at ${HOST}`), { status: 400 })
+        const own = await corrected(onlyGateway('litellm/acme-prod-gpt', 'litellm', 'streamWithLiteLLM', said).h)
+        assert.match(own.error_message, /^litellm: [a-z_]+ \(HTTP 400\)$/)
+        assert.doesNotMatch(JSON.stringify(own), /acme|globex/i)
+        const { h, called } = realHelper({ model: 'gpt-5.5', keys: ['openai'], natively: false })
+        h.buildTextSpareRungs = () => []
+        h.streamWithOpenai = fails(called, 'openai', () => Object.assign(new Error('Unsupported parameter: temperature'), { status: 400 }))
+        assert.equal((await corrected(h)).error_message, 'Unsupported parameter: temperature')
+
+        // code_verify_error is the app's own fault: no AI was asked yet, so its words stay, whatever AI is picked.
+        const crash = t.callErrorFields(onlyMine('Acme', OFF).h, new AbortController().signal, new RangeError('runner broke'))
+        assert.deepEqual([crash.error_type, crash.error_message], ['RangeError', 'runner broke'])
+        // After the correction was asked for, it cannot be told apart from the AI's: the fixed sentence.
+        const { h: mine } = onlyMine('Acme', OFF)
+        const signal = new AbortController().signal
+        mine.noteAnsweringAi(signal, 'custom')
+        assert.equal(t.callErrorFields(mine, signal, new Error('Acme said no')).error_message, 'custom: other')
       })
     })
 

@@ -77,7 +77,8 @@ import {
 import { isPermanentKeyError, PROVIDERS_EXHAUSTED_CODE } from "./llm/providerErrorClassifier"
 import { guardProviderOpen, ProviderCircuitBreaker, sdkRetryOptions, TurnCallBudget } from "./llm/providerCallBudget"
 import { telemetryService } from "./services/telemetry/TelemetryService"
-import { answeringAi, typedModel, type AnsweringAi } from "./services/telemetry/answerTraceCore.mjs"
+import { answeringAi, type AnsweringAi, type OwnAis } from "./services/telemetry/answerTraceCore.mjs"
+import { userRunAi } from "./services/telemetry/userRunAi.mjs"
 import {
   ollamaVisionFromShow,
   resolveOllamaVision,
@@ -6595,8 +6596,7 @@ let isMultimodal = !!(imagePaths?.length);
       const endpoint = rungId === 'custom' ? this.customProvider : rungId === 'curl' ? this.activeCurlProvider : null;
       const notes = (this._answeringAi ??= new WeakMap());
       const before = notes.get(signal);
-      const typed = [...(endpoint?.name ? [endpoint.name] : []), ...typedModel(model)];
-      notes.set(signal, { ...answeringAi(rungId, { model, local: endpoint ? customProviderIsLocal(endpoint) : false }), ...(typed.length ? { typed } : {}), ...(before?.failed ? { before } : {}) });
+      notes.set(signal, { ...answeringAi(rungId, { model, local: endpoint ? customProviderIsLocal(endpoint) : false }), own: this.ownAis(), ...(before?.failed ? { before } : {}) });
     } catch { /* diagnostics only */ }
   }
 
@@ -6613,7 +6613,7 @@ let isMultimodal = !!(imagePaths?.length);
     if (!signal || signal.aborted) return;
     try {
       const notes = (this._answeringAi ??= new WeakMap());
-      notes.set(signal, { ...(notes.get(signal) ?? {}), error });
+      notes.set(signal, { ...(notes.get(signal) ?? { own: this.ownAis() }), error });
     } catch { /* diagnostics only */ }
   }
 
@@ -6627,10 +6627,25 @@ let isMultimodal = !!(imagePaths?.length);
     return signal ? this._answeringAi?.get(signal) ?? null : null;
   }
 
-  /** What the user typed to name their own AIs: the saved endpoints, and the model the selected gateway is asked for. Read by the diagnostics, which leave it out of every event. */
-  public typedNames(): string[] {
+  /**
+   * The AIs the user runs themselves (userRunAi.mjs), for the diagnostics: the
+   * kind of the one picked in Settings, and the labels this class builds for
+   * them. A label must be written here exactly as where it is built: the
+   * diagnostics take it out of the app's own sentences by that exact text.
+   */
+  public ownAis(): OwnAis {
     const endpoints = [...(this.configuredCustomProviders ?? []), this.customProvider, this.activeCurlProvider];
-    return [...endpoints.flatMap((p) => (p?.name ? [p.name] : [])), ...typedModel(this.currentModelId)];
+    const model = this.currentModelId ?? '';
+    return {
+      selected: this.customProvider ? 'custom' : this.activeCurlProvider ? 'curl' : this.useOllama ? 'ollama' : userRunAi(undefined, model),
+      labels: [
+        ...endpoints.flatMap((p) => (p?.name ? [`Custom (${p.name})`, `Custom Provider (${p.name})`, `cURL Provider (${p.name})`] : [])),
+        ...(this.isLiteLLMModel(model) ? [`LiteLLM (${model.replace('litellm/', '')})`] : []),
+        ...(this.isNvidiaNimModel(model) ? [`NVIDIA NIM (${model.replace('nvidia_nim/', '')})`] : []),
+        ...(this.isNinerouterModel(model) ? [`9Router (${this.ninerouterWireModel(model)})`] : []),
+        ...[this.ollamaModel, this.ollamaVisionModel].flatMap((m) => (m ? [`Ollama (${m})`] : [])),
+      ],
+    };
   }
 
   /** The model behind a rung of the screenshot chain, as buildVisionChain seats it. */
@@ -16267,6 +16282,8 @@ let isMultimodal = !!(imagePaths?.length);
      * `supportsImages: false`.
      */
     isOllama: boolean;
+    /** The kind of this AI when the user runs it themselves (userRunAi.mjs): `providerId` is too coarse to say. For the diagnostics only. */
+    userRunAi?: string;
   } {
     // A Custom Provider's model is NOT `currentModelId`. That field holds the
     // selected-model id, which for a custom provider is whatever was selected
@@ -16295,7 +16312,8 @@ let isMultimodal = !!(imagePaths?.length);
       if (this.activeModelIsUserEndpoint()) return 'user_endpoint' as const;
       return 'default_provider' as const;
     })();
-    return { providerId, modelId, route, isOllama: this.isUsingOllama() };
+    const ownKind = pick ? userRunAi(pick.family, pick.modelId) : this.ownAis().selected;
+    return { providerId, modelId, route, isOllama: this.isUsingOllama(), ...(ownKind ? { userRunAi: ownKind } : {}) };
   }
 
   public async getOllamaModels(): Promise<string[]> {

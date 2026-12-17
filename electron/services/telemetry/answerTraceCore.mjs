@@ -32,7 +32,8 @@
 //
 // Pure: no electron, no fs.
 
-import { errorFields, scrubDiagnosticText } from './scrubCore.mjs'
+import { scrubDiagnosticText } from './scrubCore.mjs'
+import { UNKNOWN_AI, aiErrorFields, modelToSend, refusedAi } from './userRunAi.mjs'
 
 /** What asked: the What to answer press, Auto Answer, the chat window, a question typed in the overlay (or on the phone). */
 export const ANSWER_TRIGGERS = Object.freeze(['press', 'auto_answer', 'chat', 'typed'])
@@ -76,23 +77,14 @@ const modeId = (mode) => (typeof mode === 'string' && mode ? (oneOf(ANSWER_MODES
  * `error`: what the AI's call threw, when that was shown as the answer's text.
  * `failed`: its own error, when it gave no word. `before`: the one that failed before it was opened.
  * `unreached`: the app stopped the request itself, whichever AI was named for it.
- * `typed`: what the user typed to name it, to be left out of the event (scrubCore.mjs).
- * @typedef {{ route?: string, provider?: string, model?: string, error?: unknown, failed?: unknown, before?: AnsweringAi, typed?: string[] }} AnsweringAi
+ * `own`: the AIs the user runs themselves, as they were set up when it was opened.
+ * @typedef {{ route?: string, provider?: string, model?: string, error?: unknown, failed?: unknown, before?: AnsweringAi, own?: OwnAis }} AnsweringAi
+ *
+ * What an event must know about the AIs the user runs themselves (userRunAi.mjs). `selected`: the kind of the one picked in Settings, when
+ * it is one of those. `labels`: the labels the app builds for them ("Custom (<name>)"), exactly, so they can be taken out of its own sentences.
+ * @typedef {{ selected?: string, labels?: readonly string[] }} OwnAis
  * @typedef {{ outcome?: string, errorKind?: string, error?: unknown, unreached?: boolean }} AnswerEnding
  */
-
-/** Endpoints at an address the user typed: their model names are the user's own words. */
-const USER_ENDPOINTS = new Set(['custom', 'curl', 'litellm', 'nvidia_nim', 'ninerouter'])
-
-/**
- * The model a gateway of the user's is asked for, as its errors write it: from the app's id for it ("litellm/acme-gpt",
- * "ninerouter/acme/gpt": with and without its vendor). Empty for any other AI.
- * @param {unknown} modelId @returns {string[]}
- */
-export function typedModel(modelId) {
-  const typed = /^(?:litellm|nvidia_nim|ninerouter)\/(.+)$/.exec(typeof modelId === 'string' ? modelId : '')?.[1]
-  return typed ? [typed, typed.slice(typed.lastIndexOf('/') + 1)] : []
-}
 
 /**
  * Who a rung of LLMHelper's dispatch is: its id there (`gemini_flash`,
@@ -112,7 +104,7 @@ export function answeringAi(rungId, { model, local } = {}) {
   return {
     route: id === 'natively' ? 'natively' : id === 'ollama' || local === true ? 'local' : 'own',
     provider: id,
-    model: id === 'natively' ? 'natively' : USER_ENDPOINTS.has(id) ? 'custom' : model || undefined,
+    model: id === 'natively' ? 'natively' : modelToSend(id, model || undefined),
   }
 }
 
@@ -141,7 +133,8 @@ export function createAnswerTracer({ now, emit, waitingAfterMs = 15000 }) {
 
   const finishedEvent = (id, r) => {
     const { outcome: said, errorKind: kind, error, unreached, at } = r.ending ?? {}
-    const known = [r.who.provider, r.who.model]
+    // Whose error it is, also when the app stopped the request before that AI was asked.
+    const owner = r.who.provider || (r.who.route === 'none' ? refusedAi(r.selected, kind) : UNKNOWN_AI)
     if (said === 'failed' && unreached) r.who = { route: 'none' }
     const errorKind = r.who.route === 'none' && !BEFORE_ANY_AI.has(kind) ? 'internal' : kind
     const stopped = ANSWER_STOP_KINDS.includes(errorKind)
@@ -154,7 +147,7 @@ export function createAnswerTracer({ now, emit, waitingAfterMs = 15000 }) {
     set('route', oneOf(ANSWER_ROUTES, r.who.route))
     const provider = r.who.provider
     if (typeof provider === 'string' && provider) p.provider = PROVIDER_SHAPE.test(provider) ? provider : 'other'
-    set('model', modelId(r.who.model))
+    set('model', modelId(modelToSend(provider, r.who.model)))
     // Only the AI's own words count: not the line shown in place of them.
     if (outcome === 'answered') p.first_word_ms = r.firstAt !== undefined ? Math.min(total, Math.max(0, Math.round(r.firstAt - r.at))) : total
     else if (outcome === 'failed' && r.firstAt !== undefined) p.first_word_ms = Math.min(total, Math.max(0, Math.round(r.firstAt - r.at)))
@@ -164,8 +157,13 @@ export function createAnswerTracer({ now, emit, waitingAfterMs = 15000 }) {
     else if (outcome === 'failed') p.error_kind = 'other'
     else if (outcome === 'empty') p.error_kind = 'no_text'
     set('mode', r.mode)
-    if (error && !stopped) Object.assign(p, errorFields(error, { provider: p.provider, typed: [...r.typed], known }))
+    if (error && !stopped) Object.assign(p, aiErrorFields(error, { provider: owner, errorKind: p.error_kind, labels: r.labels }))
     return p
+  }
+
+  const noteOwn = (r, own) => {
+    r.selected ??= own?.selected
+    for (const label of own?.labels ?? []) r.labels.add(label)
   }
 
   /** Runs one step and swallows whatever goes wrong in it. */
@@ -184,7 +182,7 @@ export function createAnswerTracer({ now, emit, waitingAfterMs = 15000 }) {
           at: asked,
           trigger: oneOf(ANSWER_TRIGGERS, trigger),
           mode: modeId(mode),
-          who: undefined, firstAt: undefined, ending: undefined, timer: undefined, typed: new Set(),
+          who: undefined, firstAt: undefined, ending: undefined, timer: undefined, selected: undefined, labels: new Set(),
         }
         if (requests.size >= MAX_OPEN) {
           const [oldest, old] = requests.entries().next().value
@@ -211,15 +209,14 @@ export function createAnswerTracer({ now, emit, waitingAfterMs = 15000 }) {
         const r = requests.get(requestId)
         if (!r) return
         const provider = who?.provider
-        for (const name of who?.typed ?? []) r.typed.add(name)
+        noteOwn(r, who?.own)
         r.who = provider ? { route: who.route, provider, model: who.model } : (r.who ?? {})
       })
     },
 
-    /** What the user typed to name their own AIs, to be left out of its event. Adds to what is known already.
-     * @param {string} requestId @param {readonly unknown[]} names */
-    typed(requestId, names) {
-      safely(() => { const r = requests.get(requestId); if (r) for (const name of names) r.typed.add(name) })
+    /** The AIs the user runs themselves. Adds to what is known already. @param {string} requestId @param {OwnAis | null} [own] */
+    ownAis(requestId, own) {
+      safely(() => { const r = requests.get(requestId); if (r) noteOwn(r, own) })
     },
 
     /** The AI's first words are on screen. @param {string} requestId */
