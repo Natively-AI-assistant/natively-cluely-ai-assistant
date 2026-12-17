@@ -1664,6 +1664,14 @@ export function heardQuestionAnswerSide(question: string, heard: boolean, commit
  * Figures in the question, the conversation and every other kind of evidence (a price sheet, a rate card, notes, the
  * meeting's transcript) count as before, spoken numbers included: on the benchmark's 32 arithmetic turns the notice
  * fires exactly where it did.
+ *
+ * TWO CASES THAT WERE LOST (code review 2026-12-17):
+ * - a pay question about the record ("With the bonus, what's the total comp for this role?" against "Base $160,000,
+ *   15% bonus") is a sum: when the question is about pay, the record's money amounts count, and a job description's
+ *   percentages (its years, phone number and team sizes still do not, nor a résumé's "cut latency by 40%"). Asking
+ *   what the user expects or wants to be paid is not a sum: the record stays out;
+ * - "the difference between" with a price, plan or period cue ("the difference between the annual and monthly plan
+ *   over a year") compares amounts, not concepts, so the concept guard yields and the figures come from the evidence.
  */
 const QUANT_ASK_RE = /\b(?:how much|how many|totals?|owes?|owed|split|ballpark|costs?|prices?|priced|pricing|budget|percent(?:age)?|discounts?|payback|margin|multiplier|difference|average|sum|adds? up|comes? to|come out to|run (?:us|me|you|them)|work (?:it |that |this )?out|calculate|compute|figure out|charged?|charges|bill(?:ed|ing)?|refund(?:ed)?|deposit|break[- ]even|savings|per (?:month|year|seat|user|person|head|day|week|night|unit|hour))\b|%/i;
 const QUANT_CODE_RE = /\b(?:complexity|big[- ]?o|O\(|algorithm|code|function|implement|array|linked list|recursion|runtime|sql|query|regex|leetcode)\b/i;
@@ -1678,7 +1686,18 @@ export const CALCULATION_NOTICE = '# Calculation\n'
   + 'Skip it for a direct lookup of one stated figure.';
 
 /** A quantity word used for a concept, not a sum: "the difference between TCP and UDP", "average case", "how much experience". */
-const QUANT_CONCEPT_RE = /\bdifferences? between\b|\b(?:average|worst|best)[- ]case\b|\bhow (?:much|many) (?:years of |more |prior |relevant )?experience\b|\bhow much do you (?:know|like|enjoy|care|want)\b|\bcost of (?:a |an |the )?(?:context switch|cache miss|page fault|function call|system call|syscall|lock|join|abstraction)\b/i;
+const QUANT_CONCEPT_RE = /\b(?:average|worst|best)[- ]case\b|\bhow (?:much|many) (?:years of |more |prior |relevant )?experience\b|\bhow much do you (?:know|like|enjoy|care|want)\b|\bcost of (?:a |an |the )?(?:context switch|cache miss|page fault|function call|system call|syscall|lock|join|abstraction)\b/i;
+const DIFFERENCE_BETWEEN_RE = /\bdifferences? between\b/i;
+/** "The difference between" comparing amounts: a price, a plan, a pay figure or a period. */
+const AMOUNT_COMPARISON_CUE_RE = /[$€£₹]|\b(?:plans?|prices?|pricing|costs?|fees?|paying|payments?|bill(?:ed|ing)?|annual(?:ly)?|monthly|yearly|quarterly|per (?:month|year|seat|user|week|day|unit|hour)|a (?:month|year)|over (?:a|the|one) (?:year|month)|subscriptions?|tiers?|quotes?|offers?|salary|salaries|savings?|spend(?:ing)?|budgets?)\b/i;
+/** A question about pay, where the record's money amounts and percentages are the figures of the sum. */
+const PAY_ASK_RE = /\b(?:comp|compensation|total comp|salary|salaries|pay|bonus(?:es)?|equity|rsus?|stock|base|offer|package|ctc|stipend|band|raise|hike|increment|take[- ]home|on[- ]target)\b/i;
+/** What the user expects or wants to be paid: a negotiation stance, not a sum. */
+const PAY_EXPECTATION_RE = /\b(?:expect(?:ing|ed|ations?)?|looking for|asking for|hoping for|want(?:ing)? to (?:make|earn|be paid))\b/i;
+/** Money amounts only: "$160,000", "160k", "₹24 lakh". Never years, phone numbers or counts. */
+const MONEY_AMOUNT_RE = /[$€£₹]\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|lakhs?|crores?)\b)?|\b\d[\d,]*(?:\.\d+)?\s?(?:k|lakhs?|crores?|usd|eur|gbp|inr)\b/gi;
+const PERCENT_RE = /\b\d+(?:\.\d+)?\s?%/g;
+const JOB_DESCRIPTION_SOURCE_RE = /\bsource_type="JOB_DESCRIPTION"/;
 const EVIDENCE_BLOCK_RE = /<evidence\b([^>]*)>([\s\S]*?)<\/evidence>/g;
 const RECORD_SOURCE_RE = /\bsource_type="(?:RESUME|PROFILE_FACT|JOB_DESCRIPTION)"/;
 /** Number tokens that are figures: digits and number words, never the bare word "one". */
@@ -1691,11 +1710,23 @@ export function calculationNotice(question: string, ...context: Array<string | u
   if (!q.trim() || !QUANT_ASK_RE.test(q) || QUANT_CODE_RE.test(q)) return '';
   const inQuestion = figureCount(q);
   if (inQuestion === 0 && QUANT_CONCEPT_RE.test(q)) return '';
+  if (inQuestion === 0 && DIFFERENCE_BETWEEN_RE.test(q) && !AMOUNT_COMPARISON_CUE_RE.test(q)) return '';
+  const payAsk = PAY_ASK_RE.test(q) && !PAY_EXPECTATION_RE.test(q);
   let figures = inQuestion;
   for (const c of context) {
     const text = String(c ?? '');
-    // The user's record (résumé, profile, job description) holds years and percentages, never the figures of a sum.
-    figures += figureCount(text.replace(EVIDENCE_BLOCK_RE, (block, attrs) => (RECORD_SOURCE_RE.test(attrs) ? ' ' : block)));
+    // The user's record (résumé, profile, job description) holds years, team sizes and phone numbers, not the
+    // figures of a sum. Asked about pay, its money amounts and percentages are.
+    let recordMoney = 0;
+    const rest = text.replace(EVIDENCE_BLOCK_RE, (block, attrs, body) => {
+      if (!RECORD_SOURCE_RE.test(attrs)) return block;
+      if (payAsk) {
+        recordMoney += (String(body).match(MONEY_AMOUNT_RE) ?? []).length;
+        if (JOB_DESCRIPTION_SOURCE_RE.test(attrs)) recordMoney += (String(body).match(PERCENT_RE) ?? []).length;
+      }
+      return ' ';
+    });
+    figures += figureCount(rest) + recordMoney;
     if (figures >= 2) return CALCULATION_NOTICE;
   }
   return figures >= 2 ? CALCULATION_NOTICE : '';

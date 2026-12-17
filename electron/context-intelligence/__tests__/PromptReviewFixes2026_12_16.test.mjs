@@ -191,7 +191,7 @@ describe('the arithmetic notice: which figures are in play', () => {
     assert.equal(composer.calculationNotice('How much is one of these?', 'THEM: One moment.'), '');
     assert.equal(composer.calculationNotice('How much is one of these if we take twelve?', 'THEM: They are nine dollars each.'), composer.CALCULATION_NOTICE);
   });
-  test('a résumé, profile fact or job description never supplies the figures', () => {
+  test('a résumé, profile fact or job description never supplies the figures, unless the question is about pay', () => {
     const q = 'How much would that be?';
     assert.equal(composer.calculationNotice(q, '', resume), '');
     assert.equal(composer.calculationNotice(q, '', jd), '');
@@ -373,7 +373,7 @@ describe('Technical Interview: the interviewer\'s reply to the clarifying questi
   const asked = { problem: PROBLEM, at: T0 };
   const bare = (q) => planner.planAnswer({ question: q, source: 'what_to_answer' }).answerType;
   const isReply = (q, over = {}) => followup.isClarificationReply({
-    asked, activeProblem: PROBLEM, latestAsk: q, bareAnswerType: bare(q), modeTemplateType: 'technical-interview', now: T0 + 20_000, ...over,
+    asked, heardSinceAsked: q, activeProblem: PROBLEM, latestAsk: q, bareAnswerType: bare(q), modeTemplateType: 'technical-interview', now: T0 + 20_000, ...over,
   });
   const REPLIES = ['Yes, it is sorted, and it can be up to a million elements.', 'Assume no duplicates and the values fit in a 32 bit integer.',
     'It can be empty. Return minus one in that case.', 'Yeah sorted ascending, size up to ten to the five.', 'No, it is not sorted.',
@@ -383,7 +383,7 @@ describe('Technical Interview: the interviewer\'s reply to the clarifying questi
 
   test('a reply with no subject of its own is tied back', () => {
     for (const q of REPLIES) assert.equal(isReply(q), true, q);
-    assert.equal(isReply(PROBLEM), true, 'the extractor still returning the problem itself counts too');
+    assert.equal(isReply(PROBLEM, { heardSinceAsked: REPLIES[0] }), true, 'the extractor still returning the problem itself counts too');
   });
   test('a new question keeps its own route', () => {
     for (const q of NEW_QUESTIONS) assert.equal(isReply(q), false, `${q} → ${bare(q)}`);
@@ -395,7 +395,7 @@ describe('Technical Interview: the interviewer\'s reply to the clarifying questi
     assert.equal(isReply(q, { activeProblem: 'Reverse a linked list.' }), false);
     // The session appends a reply that follows the problem with no pause: still the same problem.
     assert.equal(isReply(q, { activeProblem: `${PROBLEM} ${q}` }), true);
-    assert.equal(isReply(PROBLEM, { activeProblem: `${PROBLEM} ${q}` }), true);
+    assert.equal(isReply(PROBLEM, { activeProblem: `${PROBLEM} ${q}`, heardSinceAsked: q }), true);
     assert.equal(isReply(q, { activeProblem: `${PROBLEM}s and more` }), false, 'a longer word is not the same problem');
     assert.equal(isReply(q, { activeProblem: '' }), false);
     assert.equal(isReply(q, { now: T0 + followup.CLARIFICATION_REPLY_WINDOW_MS }), true);
@@ -406,7 +406,7 @@ describe('Technical Interview: the interviewer\'s reply to the clarifying questi
   });
   test('the note routes the turn as coding and says the questions are answered', () => {
     for (const q of REPLIES) {
-      const note = followup.withAnsweredClarification(q, PROBLEM, [q]);
+      const note = followup.withAnsweredClarification(q, PROBLEM, q);
       assert.ok(note.startsWith(q));
       assert.equal(followup.isActiveCodingProblemFollowUp(note), true, q);
       assert.match(note, /The interviewer has now replied to the clarifying questions: "/);
@@ -417,11 +417,11 @@ describe('Technical Interview: the interviewer\'s reply to the clarifying questi
     }
   });
   test('when the extractor returns the problem itself, the note does not repeat it as the reply', () => {
-    const note = followup.withAnsweredClarification(PROBLEM, PROBLEM, []);
+    const note = followup.withAnsweredClarification(PROBLEM, PROBLEM, '');
     assert.ok(note.startsWith('The interviewer replied to the clarifying questions. (follow-up to the coding problem: '));
     assert.equal(note.split(PROBLEM).length - 1, 1);
     assert.equal(followup.isActiveCodingProblemFollowUp(note), true);
-    const withSaid = followup.withAnsweredClarification(PROBLEM, PROBLEM, ['Yes, sorted.', 'Up to a million.']);
+    const withSaid = followup.withAnsweredClarification(PROBLEM, PROBLEM, 'Yes, sorted. Up to a million.');
     assert.match(withSaid, /clarifying questions: "Yes, sorted\. Up to a million\."/);
   });
   test('a questions-only answer is still recognised with the hidden test block attached', () => {
@@ -431,17 +431,17 @@ describe('Technical Interview: the interviewer\'s reply to the clarifying questi
   });
   test('the engine remembers that it asked, and uses it on the next heard turn', () => {
     const engine = src('electron/IntelligenceEngine.ts');
-    assert.match(engine, /private clarifyingQuestionsAsked: \{ problem: string; at: number \} \| null = null;/);
+    assert.match(engine, /private clarifyingQuestionsAsked: \{ problem: string; at: number; questions: string \} \| null = null;/);
     // Set only from an answer the user saw, on a coding turn, in Technical Interview; any other coding answer clears it.
-    assert.match(engine, /private noteShownCodingAnswer\([^)]*\): void \{\s*if \(!answerType \|\| !isCodingAnswerType\(answerType\)\) return;\s*const askedClarifying = modeTemplateType === CLARIFYING_QUESTIONS_MODE && isClarifyingQuestionsAnswer\(text\);/);
-    assert.match(engine, /this\.clarifyingQuestionsAsked = activeProblem \? \{ problem: activeProblem, at: Date\.now\(\) \} : null;/);
+    assert.match(engine, /private noteShownCodingAnswer\(answerType: AnswerType \| undefined, text: string, modeTemplateType: string \| null \| undefined, shownAt: number = Date\.now\(\)\): void \{\s*if \(!answerType \|\| !isCodingAnswerType\(answerType\)\) return;\s*const askedClarifying = modeTemplateType === CLARIFYING_QUESTIONS_MODE && isClarifyingQuestionsAnswer\(text\);/);
+    assert.match(engine, /this\.clarifyingQuestionsAsked = activeProblem \? \{ problem: activeProblem, at: shownAt, questions: text \} : null;/);
     // Both ways an answer reaches the screen record it: a press, and a draft prepared ahead that was adopted.
-    assert.match(engine, /if \(!isSpeculative\) this\.noteShownCodingAnswer\(answerPlan\.answerType, fullAnswer, snapshotModeInfo\?\.templateType \?\? null\);/);
+    assert.match(engine, /if \(!isSpeculative\) \{\s*try \{ this\.noteShownCodingAnswer\(answerPlan\.answerType, finalWtaAnswer, snapshotModeInfo\?\.templateType \?\? null, firstPaintAt \?\? undefined\); \}/);
     assert.match(engine, /this\.noteShownCodingAnswer\(finished\.answerType, text, this\.getActiveModeInfo\(\)\?\.templateType \?\? null\);/);
     // Read at the active-coding-problem step, for heard turns only, judged on the turn alone.
     assert.match(engine, /const repliesToClarification = !isContinuation && !question && [^\n]*\n\s*&& isClarificationReply\(\{\s*asked: this\.clarifyingQuestionsAsked,/);
     assert.match(engine, /bareAnswerType: planAnswer\(\{ question: latestAsk, source: 'what_to_answer' \}\)\.answerType,/);
-    assert.match(engine, /\? withAnsweredClarification\(latestAsk, problem, activeCoding\.saidAfter\)\s*: withActiveCodingProblem\(latestAsk, problem, activeCoding\.saidAfter\);/);
+    assert.match(engine, /\? withAnsweredClarification\(latestAsk, problem, heardSinceAsked\)\s*: withActiveCodingProblem\(latestAsk, problem, activeCoding\.saidAfter\);/);
   });
 });
 
