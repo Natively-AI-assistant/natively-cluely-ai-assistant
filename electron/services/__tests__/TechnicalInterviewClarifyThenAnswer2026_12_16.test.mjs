@@ -164,6 +164,24 @@ describe('Technical Interview: clarifying questions, then the full answer', () =
     assert.doesNotMatch(second.prompt, /<coding_contract>/);
   });
 
+  // Code review 2026-12-17: the reply is what the interviewer says AFTER the questions are on screen.
+  test('a second press with nothing said since the questions is not tied back', async () => {
+    const t = setup({ replies: [QUESTIONS, QUESTIONS] });
+    t.say('interviewer', PROBLEM, 6);
+    await t.press();
+    const second = await t.press();
+    assert.doesNotMatch(questionLine(second.prompt), /replied to the clarifying questions/);
+  });
+
+  test('small talk after the questions is not tied back', async () => {
+    const t = setup({ replies: [QUESTIONS, 'Pretty good, thanks.'] });
+    t.say('interviewer', PROBLEM, 6);
+    await t.press();
+    t.say('interviewer', "By the way, how's your week going?");
+    const second = await t.press();
+    assert.doesNotMatch(questionLine(second.prompt), /replied to the clarifying questions/);
+  });
+
   // (What the format check does with such an answer in another mode is covered in PromptReviewFixes2026_12_16: for
   // this wording the turn asks for code only, a shape that was never rebuilt.)
   test('outside Technical Interview nothing is remembered: the reply is not tied back', async () => {

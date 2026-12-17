@@ -321,20 +321,20 @@ export class IntelligenceEngine extends EventEmitter {
      * questions, so the interviewer's reply on the next turn is tied back to that problem
      * (codingFollowup.isClarificationReply). Cleared by the next coding answer that is not questions.
      */
-    private clarifyingQuestionsAsked: { problem: string; at: number } | null = null;
+    private clarifyingQuestionsAsked: { problem: string; at: number; questions: string } | null = null;
 
     /**
      * Called with every coding answer the user is shown on the live path: the one a press generated, and the one
      * prepared ahead and then adopted (revealSpeculativeAnswer). Questions only, in Technical Interview, about the
      * session's active coding problem: remembered. Any other coding answer ends it.
      */
-    private noteShownCodingAnswer(answerType: AnswerType | undefined, text: string, modeTemplateType: string | null | undefined): void {
+    private noteShownCodingAnswer(answerType: AnswerType | undefined, text: string, modeTemplateType: string | null | undefined, shownAt: number = Date.now()): void {
         if (!answerType || !isCodingAnswerType(answerType)) return;
         const askedClarifying = modeTemplateType === CLARIFYING_QUESTIONS_MODE && isClarifyingQuestionsAnswer(text);
         const activeProblem = askedClarifying
             ? (this.session.getActiveCodingProblem(IntelligenceEngine.ACTIVE_CODING_PROBLEM_MAX_AGE_MS)?.question.trim() ?? '')
             : '';
-        this.clarifyingQuestionsAsked = activeProblem ? { problem: activeProblem, at: Date.now() } : null;
+        this.clarifyingQuestionsAsked = activeProblem ? { problem: activeProblem, at: shownAt, questions: text } : null;
     }
 
     // Keep reference to LLMHelper for client access
@@ -2906,6 +2906,9 @@ export class IntelligenceEngine extends EventEmitter {
         // can tell whether a streaming row was opened that must be discarded /
         // resolved (set true on the first coding/non-coding chunk emitted).
         let openedStreamRow = false;
+        // When the answer's first text reached the screen (Technical Interview clarifying questions: the interviewer's
+        // reply is what they say after this, not after the post-processing that ends the run).
+        let firstPaintAt: number | null = null;
 
         try {
             if (isWtaSuperseded()) {
@@ -3410,9 +3413,13 @@ export class IntelligenceEngine extends EventEmitter {
                 // Interview, 2026-12-16). A reply has no coding words, so the continuation test above does not see
                 // it; without this the turn after the questions was planned as general talk and the solution never
                 // came. Heard turns only: a typed question is the user's own ask.
+                // Only what the interviewer said after the questions appeared is the reply (code review 2026-12-17): a
+                // second press with nothing said since is not one.
+                const heardSinceAsked = this.clarifyingQuestionsAsked ? this.session.interviewerSpeechSince(this.clarifyingQuestionsAsked.at) : '';
                 const repliesToClarification = !isContinuation && !question && Boolean(this.clarifyingQuestionsAsked && activeCoding && problem && latestAsk)
                     && isClarificationReply({
                         asked: this.clarifyingQuestionsAsked,
+                        heardSinceAsked,
                         activeProblem: problem,
                         latestAsk,
                         bareAnswerType: planAnswer({ question: latestAsk, source: 'what_to_answer' }).answerType,
@@ -3425,7 +3432,7 @@ export class IntelligenceEngine extends EventEmitter {
                     if (!question) {
                         askAsHeard = latestAsk;
                         extractedQuestion.latestQuestion = repliesToClarification
-                            ? withAnsweredClarification(latestAsk, problem, activeCoding.saidAfter)
+                            ? withAnsweredClarification(latestAsk, problem, heardSinceAsked)
                             : withActiveCodingProblem(latestAsk, problem, activeCoding.saidAfter);
                         extractedQuestion.isFollowUp = true;
                     }
@@ -5529,6 +5536,7 @@ export class IntelligenceEngine extends EventEmitter {
                 commitFirstTokenMeasurement();
                 emittedStreamingToken = true;
                 openedStreamRow = true;
+                if (firstPaintAt === null) firstPaintAt = Date.now();
                 if (trace.markFirstUseful({ via: 'stream', answerType: answerPlan.answerType })) {
                     trace.mark('first_visible_text', { via: 'stream' });
                     wtaTrace.lifecycle('streaming');
@@ -6267,10 +6275,6 @@ export class IntelligenceEngine extends EventEmitter {
                 answerPlan.answerType, fullAnswer, liveExplicitCodingContract, liveCodingShape,
                 snapshotModeInfo?.templateType ?? null,
             );
-            // Remember that the answer to this coding problem was the clarifying questions, so the interviewer's
-            // reply is tied back to the problem on the next turn (see the active-coding-problem block above). A
-            // speculative run is not shown yet: if it is adopted, revealSpeculativeAnswer records it.
-            if (!isSpeculative) this.noteShownCodingAnswer(answerPlan.answerType, fullAnswer, snapshotModeInfo?.templateType ?? null);
             // The OUTPUT half of the [UserInstructions] trace (the bridge logs
             // what was delivered): which coding format bound this turn and what
             // the repair layer did with the answer. Enums/booleans only.
@@ -8066,6 +8070,14 @@ export class IntelligenceEngine extends EventEmitter {
             // error branch computed one, so every normal answer read 'General
             // knowledge' (F-ACC-04).
             this.emit('suggested_answer', finalWtaAnswer, question || 'What to Answer', confidence, generationId, this.answerSourceLabel(requestSnapshot, _c3TurnPlan), wtaStopReason);
+            // Remember that the answer to this coding problem was the clarifying questions, so the interviewer's
+            // reply is tied back to the problem on the next turn (see the active-coding-problem block above). Recorded
+            // here, once the final text is on screen and the run was not replaced (code review 2026-12-17: recorded at
+            // the structure check, an answer a newer press replaced still counted). A speculative run is not shown
+            // yet: if it is adopted, revealSpeculativeAnswer records it.
+            if (!isSpeculative) {
+                try { this.noteShownCodingAnswer(answerPlan.answerType, finalWtaAnswer, snapshotModeInfo?.templateType ?? null, firstPaintAt ?? undefined); } catch { /* never blocks the answer */ }
+            }
             // Compile-only syntax check of fenced JavaScript (observe-only: the
             // turn trace + telemetry record it, the answer is never changed).
             try {

@@ -273,12 +273,35 @@ export function isActiveCodingProblemFollowUp(question: string | null | undefine
 //     more after it;
 //   - the turn has no subject of its own (the planner, given the turn alone, finds nothing specific in it), or the
 //     extractor still returns the problem itself. A new question ("tell me about a time…", "how would you design…")
-//     plans as its own type and is left alone.
+//     plans as its own type and is left alone;
+//   - the interviewer said something AFTER the questions were shown (code review 2026-12-17). Without it a second
+//     press with no reply was sent as "the interviewer replied, solve it in full", quoting older lines as the reply;
+//   - what they said is not small talk: a question of their own that shares no word with the problem or with the
+//     clarifying questions ("how's your week going?") is not a reply to them.
 export const CLARIFICATION_REPLY_WINDOW_MS = 3 * 60 * 1000;
+const REPLY_STOPWORDS: ReadonlySet<string> = new Set(['about', 'after', 'again', 'also', 'any', 'are', 'can', 'could', 'does', 'doing', 'for',
+  'from', 'going', 'good', 'have', 'here', 'how', 'into', 'just', 'like', 'more', 'okay', 'one', 'our', 'out', 'really', 'should', 'some',
+  'than', 'that', 'the', 'their', 'them', 'then', 'there', 'these', 'they', 'this', 'what', 'when', 'where', 'which', 'will', 'with', 'would',
+  'yeah', 'yes', 'you', 'your', 'write', 'function', 'given', 'return', 'returns']);
+const QUESTION_SHAPE_RE = /\?\s*["'”’)]*\s*$|^(?:so\s+|and\s+|okay\s+|ok\s+|alright\s+)?(?:how|what|why|where|when|who|which|do|does|did|are|is|was|were|have|has|can|could|would|will|should)\b/i;
+function contentWords(text: string): Set<string> {
+  return new Set((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => w.length >= 3 && !REPLY_STOPWORDS.has(w)));
+}
+/** What the interviewer said after the questions reads as a reply to them, not as small talk or a question of their own. */
+export function readsAsClarificationReply(heard: string, problem: string, questions = ''): boolean {
+  const said = (heard || '').replace(/\s+/g, ' ').trim();
+  if (!said) return false;
+  if (!QUESTION_SHAPE_RE.test(said)) return true;
+  const topic = contentWords(`${problem} ${questions}`);
+  for (const w of contentWords(said)) if (topic.has(w)) return true;
+  return false;
+}
 const NO_OWN_SUBJECT_ANSWER_TYPES: ReadonlySet<string> = new Set(['general_meeting_answer', 'unknown_answer']);
 export function isClarificationReply(input: {
   /** Set by the engine when its answer to the problem was the clarifying questions; null otherwise. */
-  asked: { problem: string; at: number } | null;
+  asked: { problem: string; at: number; questions?: string } | null;
+  /** The interviewer's speech heard after `asked.at`, joined; '' when they said nothing since the questions. */
+  heardSinceAsked: string;
   /** The coding problem the session is on now. */
   activeProblem: string;
   latestAsk: string;
@@ -296,15 +319,18 @@ export function isClarificationReply(input: {
   if (!problem || !askedProblem || !(problem === askedProblem || problem.startsWith(`${askedProblem} `))) return false;
   const ask = (input.latestAsk || '').trim().toLowerCase();
   if (!ask) return false;
+  if (!readsAsClarificationReply(input.heardSinceAsked, asked.problem, asked.questions ?? '')) return false;
   return ask === problem || ask === askedProblem || NO_OWN_SUBJECT_ANSWER_TYPES.has(input.bareAnswerType);
 }
 
 // The note for that turn. It carries the same "(follow-up to the coding problem" marker as withActiveCodingProblem, so
 // the planner routes it as a coding turn, and it settles the one thing the mode's own rule would leave open: the
 // questions were asked already, so this answer is the solution.
-export function withAnsweredClarification(reply: string, problem: string, saidAfter: readonly string[] = []): string {
+// `heardSinceAsked` is only what the interviewer said after the questions were shown: earlier lines are not the reply.
+export function withAnsweredClarification(reply: string, problem: string, heardSinceAsked = ''): string {
   const sameAsProblem = reply.trim().toLowerCase() === problem.trim().toLowerCase();
-  const said = saidAfter.length > 0 ? saidAfter.join(' ') : (sameAsProblem ? '' : reply);
+  const heard = heardSinceAsked.replace(/\s+/g, ' ').trim();
+  const said = heard || (sameAsProblem ? '' : reply);
   const lead = sameAsProblem ? 'The interviewer replied to the clarifying questions.' : reply;
   const quoted = said ? `: "${said}"` : '';
   return `${lead} (follow-up to the coding problem: "${problem}". The interviewer has now replied to the clarifying questions${quoted}. Solve the problem in full with what they said. Do not ask again: state any detail still missing as an assumption.)`;

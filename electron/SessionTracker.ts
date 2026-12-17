@@ -413,6 +413,33 @@ export class SessionTracker {
         return { question, source, setAt, saidAfter };
     }
 
+    /**
+     * What the interviewer said after `since` (ms, the same clock as segment timestamps), oldest first and joined:
+     * final lines, then the line still being heard. '' when they said nothing since. Bounded to the newest
+     * SAID_AFTER_MAX_CHARS. Used to tell a reply to Technical Interview's clarifying questions from a second press
+     * with no reply (code review 2026-12-17).
+     */
+    interviewerSpeechSince(since: number): string {
+        const parts: string[] = [];
+        let chars = 0;
+        // The newest lines only; a line recovered after a speech-to-text gap is placed at its own time, so this skips
+        // older lines instead of stopping at the first one.
+        const lines = this.getAssistantTranscript(200);
+        for (let i = lines.length - 1; i >= 0; i--) {
+            const seg = lines[i];
+            if (seg.timestamp <= since) continue;
+            if (seg.speaker !== 'interviewer' || !seg.final || seg.origin === 'assistant') continue;
+            const text = seg.text.trim();
+            if (!text) continue;
+            if (parts.length > 0 && chars + text.length > SessionTracker.SAID_AFTER_MAX_CHARS) break;
+            parts.unshift(text);
+            chars += text.length;
+        }
+        const interim = this.lastInterimInterviewer;
+        if (interim && interim.timestamp > since && interim.text.trim()) parts.push(interim.text.trim());
+        return parts.join(' ');
+    }
+
     clearCodingQuestion(): void {
         this.detectedCodingQuestion = null;
         this.codingQuestionSource = null;
