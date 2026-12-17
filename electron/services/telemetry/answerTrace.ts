@@ -49,27 +49,23 @@ export interface AnswerRef {
 /** Anything that can say who answered (LLMHelper; the fakes in tests may not). */
 type AnsweringHelper = { answeredBy?: (signal: AbortSignal | undefined | null) => AnsweringAi | null } | null | undefined;
 
-/** The app held this AI back at the last moment (switched off, not set up, skipped after repeated failures): it never saw the request. */
-function heldBack(err: unknown): boolean {
-  const code = (err as { code?: unknown } | null | undefined)?.code;
-  return code === PROVIDER_CIRCUIT_OPEN_CODE || code === TURN_CALL_BUDGET_EXHAUSTED_CODE || failedEnding(err).unreached === true;
-}
-
 /**
  * Who an answer is down to. When it ended in an error (`threw`, or one shown as its text), that is the last AI that
- * was really asked, with its own error: not one the app held back after it, and not the first error of the chain.
+ * was really asked, with its own error: not one the app held back after it (switched off, not set up, skipped after
+ * repeated failures), and not the first error of the chain. When none was asked, a setting, the set-up or a privacy
+ * rule is the cause wherever it sits: the breaker and the call limit only say that something had failed before.
  */
 function answeredBy(llmHelper: unknown, signal: AbortSignal | undefined | null, threw?: unknown): AnsweringAi | null {
   try {
     const last = (llmHelper as AnsweringHelper)?.answeredBy?.(signal) ?? null;
     const ended = last?.error ?? threw;
     if (!last || !ended) return last;
-    let asked: AnsweringAi | undefined = { ...last, failed: last.failed ?? ended };
-    while (asked && heldBack(asked.failed)) asked = asked.before;
-    const ai = asked ?? last;
+    const tried: { ai: AnsweringAi; end: AnswerEnding }[] = [];
+    for (let ai: AnsweringAi | undefined = { ...last, failed: last.failed ?? ended }; ai; ai = ai.before) tried.push({ ai, end: failedEnding(ai.failed) });
+    const { ai } = tried.find((t) => !t.end.unreached) ?? tried.find((t) => t.end.errorKind !== 'held_back') ?? tried[0];
     // Natively's own limit is said in full only by what the answer ended with (a trial, or a plan).
     const own = ai.provider === 'natively' && accountOrSetupKind(ended);
-    return { ...ai, error: own ? ended : ai.failed ?? ended };
+    return { ...ai, error: own ? ended : ai.failed };
   } catch { return null; }
 }
 
@@ -94,6 +90,9 @@ const TOO_LARGE_RE = /\b413\b|request too large|context[_ ]length|maximum contex
 
 /** Why an AI call failed, as one of ANSWER_ERROR_KINDS. The same sorts the app words its notices by (providerErrorClassifier.ts). */
 export function answerErrorKind(err: unknown): string {
+  // The app's own refusal to call an AI that keeps failing. It is worded like an AI's 503 (providerCallBudget.ts).
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  if (code === PROVIDER_CIRCUIT_OPEN_CODE || code === TURN_CALL_BUDGET_EXHAUSTED_CODE) return 'held_back';
   const own = accountOrSetupKind(err);
   if (own) return own;
   if (NO_USABLE_AI_RE.test(String((err as { message?: unknown })?.message ?? ''))) return 'no_provider';
@@ -118,12 +117,15 @@ export function answerErrorKind(err: unknown): string {
   return 'other';
 }
 
+/** The kinds the app gives before an AI is sent anything, whichever AI was named. */
+const UNREACHED_KINDS = new Set(['no_provider', 'not_sent', 'held_back']);
+
 /** It ended in an error: the AI's, when no other AI answered, or one from before any AI was reached. */
 export function failedEnding(err: unknown): AnswerEnding {
   try {
     const error = rootError(err);
     const errorKind = answerErrorKind(error);
-    return { outcome: 'failed', errorKind, error, ...(errorKind === 'no_provider' || errorKind === 'not_sent' ? { unreached: true } : {}) };
+    return { outcome: 'failed', errorKind, error, ...(UNREACHED_KINDS.has(errorKind) ? { unreached: true } : {}) };
   } catch { return { outcome: 'failed', error: err }; }
 }
 

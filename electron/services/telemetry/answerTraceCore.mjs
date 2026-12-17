@@ -48,10 +48,10 @@ export const ANSWER_ERROR_KINDS = Object.freeze([
   ...ANSWER_STOP_KINDS,
   'timeout', 'cut_off', 'declined', 'unusable', 'no_text',
   'no_provider', 'trial_ended', 'plan_limit', 'plan_expired',
-  'rate_limit', 'auth', 'overloaded', 'server_error', 'network', 'rejected', 'too_large', 'not_sent', 'internal', 'other',
+  'rate_limit', 'auth', 'overloaded', 'server_error', 'network', 'rejected', 'too_large', 'not_sent', 'held_back', 'internal', 'other',
 ])
 /** What can stop a request before an AI is reached. Any other error there is our own code's: 'internal'. */
-const BEFORE_ANY_AI = new Set(['no_provider', 'trial_ended', 'plan_limit', 'plan_expired', 'too_large', 'not_sent'])
+const BEFORE_ANY_AI = new Set(['no_provider', 'trial_ended', 'plan_limit', 'plan_expired', 'too_large', 'not_sent', 'held_back'])
 
 /** The built-in modes (ModesManager's ModeTemplateType), and 'custom' for a mode the user made. Never a mode's name. */
 export const ANSWER_MODES = Object.freeze([

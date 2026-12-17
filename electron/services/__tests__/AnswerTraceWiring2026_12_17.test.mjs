@@ -1107,6 +1107,110 @@ describe('who answered, through the real dispatch', () => {
       assert.deepEqual(won, { told: [], text: ANSWER, error: undefined })
     })
 
+    describe('pressed again and again while it keeps failing', () => {
+      const AGAIN = "No answer came back this time. Press again and I'll take another run at it."
+      /** Four presses in a row in one session: for each, the calls that went out, its one event, and the line the user saw. */
+      const four = async (h, called) => {
+        const engine = new IntelligenceEngine(h, new SessionTracker())
+        engine.whatToAnswerLLM = new WhatToAnswerLLM(h)
+        let shown = []
+        engine.on('suggested_answer', (a) => shown.push(a))
+        engine.on('error', noop)
+        const presses = []
+        for (let n = 0; n < 4; n++) {
+          fs.rmSync(LOG, { force: true })
+          called.length = 0
+          shown = []
+          engine.lastTriggerTime = 0
+          await press(engine)
+          const e = only()
+          presses.push({ calls: called.length, event: [e.outcome, e.error_kind, e.who], shown, raw: finished()[0] })
+        }
+        return presses
+      }
+      const onlyOpenAi = (error) => {
+        const { h, called } = realHelper({ model: 'gpt-5.5', keys: ['openai'], natively: false })
+        h.buildTextSpareRungs = () => []
+        h.streamWithOpenai = fails(called, 'openai', error)
+        return { h, called }
+      }
+      const NOBODY = 'none/undefined/undefined'
+
+      for (const [what, error, kind] of [
+        ['a wrong key', () => Object.assign(new Error('Incorrect API key provided'), { status: 401 }), 'auth'],
+        ['a 429', () => Object.assign(new Error('429 Rate limit reached for requests'), { status: 429 }), 'rate_limit'],
+      ]) {
+        test(`${what}, and no other AI: named while it is asked, held back once the breaker is open`, async () => {
+          const { h, called } = onlyOpenAi(error)
+          const presses = await four(h, called)
+          assert.deepEqual(presses.map((p) => p.calls), [2, 1, 0, 0])
+          assert.deepEqual(presses.map((p) => p.event), [
+            ['failed', kind, 'own/openai/gpt-5.5'], ['failed', kind, 'own/openai/gpt-5.5'],
+            ['failed', 'held_back', NOBODY], ['failed', 'held_back', NOBODY],
+          ])
+          for (const { raw } of presses.slice(2)) {
+            assert.equal(raw.error_code, 'PROVIDER_CIRCUIT_OPEN')
+            assert.match(raw.error_message, /failed repeatedly \(503 unavailable\)/)
+          }
+          // The user's line is the one they got before this event had a name for it.
+          assert.match(presses[0].shown[0], /^I couldn't reach the AI provider/)
+          assert.deepEqual(presses.slice(1).map((p) => p.shown), [[AGAIN], [AGAIN], [AGAIN]])
+        })
+      }
+
+      test('the only AI is the saved endpoint, switched off in Settings: never reached, never "overloaded"', async () => {
+        const { h, called } = realHelper({ model: 'custom', natively: false })
+        withSwitchedOffEndpoint(h)
+        h.customProvider = h.configuredCustomProviders[0]
+        h.buildTextSpareRungs = () => []
+        const presses = await four(h, called)
+        // Each refusal by the switch counts as a failed call. The third one, on press 2, opens the breaker: that press
+        // still met the switch. Presses 3 and 4 meet only the breaker.
+        assert.deepEqual(presses.map((p) => p.event), [
+          ['failed', 'no_provider', NOBODY], ['failed', 'no_provider', NOBODY],
+          ['failed', 'held_back', NOBODY], ['failed', 'held_back', NOBODY],
+        ])
+        assert.match(presses[1].raw.error_message, /switched off in Settings/)
+        assert.deepEqual(presses.map((p) => p.shown), [
+          ['Error streaming from custom provider.'], ...Array(3).fill(['Error: Custom Provider returned HTTP 503']),
+        ])
+      })
+
+      test('one AI is switched off and the other held back by the breaker, in both orders: the switch is the cause', async () => {
+        const BREAKER = () => Object.assign(new Error('OpenAI failed repeatedly (503 unavailable); not calling it again for 9s'), { status: 503, code: 'PROVIDER_CIRCUIT_OPEN' })
+        const BUDGET = () => Object.assign(new Error('OpenAI: this turn already used its 3 provider attempts (503 unavailable)'), { status: 503, code: 'TURN_CALL_BUDGET_EXHAUSTED' })
+        const PRIVATE = () => Object.assign(new Error('blocked'), { name: 'ProviderScopeError' })
+        for (const [first, second, kind] of [
+          [OFF, BREAKER, 'no_provider'], [BREAKER, OFF, 'no_provider'],
+          [OFF, BUDGET, 'no_provider'], [BUDGET, OFF, 'no_provider'],
+          [PRIVATE, BREAKER, 'not_sent'], [BREAKER, PRIVATE, 'not_sent'],
+          [BREAKER, BUDGET, 'held_back'], [BUDGET, BREAKER, 'held_back'],
+        ]) {
+          fs.rmSync(LOG, { force: true })
+          const { h } = realHelper({ model: 'gpt-5.5', keys: ['openai'], natively: false })
+          h.streamWithOpenai = async function* () { throw first() }
+          h.buildTextSpareRungs = () => [{ id: 'groq', name: 'Groq', isLocal: false, priority: 1, maxAttempts: 1, open: async function* () { throw second() } }]
+          const { event, message } = await pressed(h)
+          assert.deepEqual([event.outcome, event.error_kind, event.who], ['failed', kind, NOBODY], `${first().message}, then ${second().message}`)
+          assert.equal(/503 unavailable/.test(message), kind === 'held_back', message)
+        }
+      })
+
+      test('one AI is asked and fails, the next is held back by its own open breaker: the one that was asked', async () => {
+        const { h, called } = realHelper({ model: 'gpt-5.5', keys: ['openai'], natively: false })
+        h.streamWithOpenai = fails(called, 'openai', TOO_MANY)
+        h.buildTextSpareRungs = () => [{ id: 'groq', name: 'Groq', isLocal: false, priority: 1, maxAttempts: 1, open: fails(called, 'groq', () => new Error('not expected')) }]
+        // Opened between the choice of spares and the call, as by another answer that runs at the same time.
+        const breaker = h.providerBreakerFor()
+        const admit = breaker.admit.bind(breaker)
+        breaker.admit = (family) => (family === 'groq' ? 'open' : admit(family))
+        const { event, message } = await pressed(h)
+        assert.ok(called.length > 0 && !called.includes('groq'), JSON.stringify(called))
+        assert.deepEqual([event.outcome, event.error_kind, event.who], ['failed', 'rate_limit', 'own/openai/gpt-5.5'])
+        assert.match(message, /429/)
+      })
+    })
+
     test('a trial that used up its answers keeps its own words', async () => {
       const { h, called } = realHelper({ model: 'natively' })
       withSwitchedOffEndpoint(h)
@@ -1228,6 +1332,9 @@ describe('how an ending is read', () => {
       ['No vision-capable provider configured. Add one.', {}, 'no_provider'], ['Cloud providers are disabled in local-only mode.', {}, 'no_provider'],
       ['Not signed in to ChatGPT. Sign in from Settings.', {}, 'no_provider'],
       ['blocked', { name: 'VisionPolicyError' }, 'not_sent'], ['blocked', { name: 'ProviderScopeError' }, 'not_sent'],
+      ['OpenAI failed repeatedly (503 unavailable); not calling it again for 9s', { status: 503, code: 'PROVIDER_CIRCUIT_OPEN' }, 'held_back'],
+      ['OpenAI: this turn already used its 3 provider attempts (503 unavailable)', { status: 503, code: 'TURN_CALL_BUDGET_EXHAUSTED' }, 'held_back'],
+      ['503 Service Unavailable', { status: 503 }, 'overloaded'],
     ]
     for (const [message, extra, kind] of kinds) assert.equal(t.answerErrorKind(Object.assign(new Error(message), extra)), kind, message)
     for (const v of [null, undefined, 0, 'x', {}]) assert.equal(typeof t.answerErrorKind(v), 'string')

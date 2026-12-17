@@ -89,12 +89,12 @@ describe('one answer_finished per request', () => {
 
   test('an error before any AI was reached: what stopped it, or Natively\'s own error', () => {
     const r = rig()
-    const kinds = ['no_provider', 'trial_ended', 'plan_limit', 'plan_expired', 'too_large', 'not_sent', 'rate_limit', 'server_error', 'other', undefined]
+    const kinds = ['no_provider', 'trial_ended', 'plan_limit', 'plan_expired', 'too_large', 'not_sent', 'held_back', 'rate_limit', 'server_error', 'other', undefined]
     kinds.forEach((errorKind, i) => {
       r.tracer.submitted(`r${i}`, { trigger: 'press' })
       r.tracer.finished(`r${i}`, { outcome: 'failed', errorKind, error: new TypeError('x is not a function') })
     })
-    assert.deepEqual(r.finished().map((p) => p.error_kind), [...kinds.slice(0, 6), 'internal', 'internal', 'internal', 'internal'])
+    assert.deepEqual(r.finished().map((p) => p.error_kind), [...kinds.slice(0, 7), 'internal', 'internal', 'internal', 'internal'])
     for (const p of r.finished()) {
       assert.deepEqual([p.route, p.outcome, p.provider, p.model, p.error_type], ['none', 'failed', undefined, undefined, 'TypeError'])
     }
