@@ -12566,6 +12566,7 @@ let isMultimodal = !!(imagePaths?.length);
         this.logScopeFallback(scope, ollamaAvailable ? 'routing' : 'omitting');
       }
       if (deniedOutboundScopes.includes('reference_files') && forceDocumentGrounding && !ollamaAvailable) {
+        this.noteAnswerError(abortSignal, Object.assign(new Error('The attached documents are switched off for cloud providers.'), { name: 'ProviderScopeError' }));
         yield DOCUMENT_GROUNDING_SCOPE_DENIED_MESSAGE;
         return;
       }
@@ -12598,6 +12599,7 @@ let isMultimodal = !!(imagePaths?.length);
         await this.resolveOutboundVisionDecision(imagePaths, !deniedOutboundScopes.includes('screenshots'));
       if (visionDecision.action === 'block') {
         console.warn(`[VisionPolicy] blocked: ${visionDecision.reason}`);
+        this.noteAnswerError(abortSignal, new Error(`No vision-capable provider configured (${visionDecision.reason}).`));
         yield visionDecision.message ?? PRIVATE_VISION_NO_LOCAL_MESSAGE;
         return;
       }
@@ -12619,7 +12621,7 @@ let isMultimodal = !!(imagePaths?.length);
           } catch (e: any) {
             if (abortSignal?.aborted) return;
             const refusal = this.describePrivacyRefusal(e);
-            if (refusal) { yield refusal; return; }
+            if (refusal) { this.noteAnswerError(abortSignal, e); yield refusal; return; }
             if (emitted) {
               console.warn(`[LLMHelper] Local endpoint failed AFTER first token — ending stream: ${e?.message || e}`);
               yield LLMHelper.TRUNCATION_SENTINEL;
@@ -12641,6 +12643,7 @@ let isMultimodal = !!(imagePaths?.length);
         }
         if (visionDecision.whenLocalUnavailable === 'block') {
           console.warn(`[VisionPolicy] blocked (no local vision): ${visionDecision.reason}`);
+          this.noteAnswerError(abortSignal, new Error(`No vision-capable provider configured (${visionDecision.reason}).`));
           yield visionDecision.message ?? PRIVATE_VISION_NO_LOCAL_MESSAGE;
           return;
         }

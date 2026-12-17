@@ -66,7 +66,7 @@ describe('one answer_finished per request', () => {
     assert.equal(r.events.length, 1)
   })
 
-  test('a request that never reached an AI is not an answer', () => {
+  test('a request that needed no AI is not an answer', () => {
     const r = rig()
     r.tracer.submitted('r1', { trigger: 'chat' })
     r.tracer.finished('r1', { outcome: 'message' })
@@ -74,7 +74,7 @@ describe('one answer_finished per request', () => {
     assert.equal(r.tracer.open(), 0)
   })
 
-  test('no AI was opened after all: nothing is sent, unless it ended in an error', () => {
+  test('no AI was opened after all: nothing is sent, unless it ended in an error, which says no AI was reached', () => {
     const r = rig()
     for (const [id, ending] of [['r1', undefined], ['r2', { outcome: 'answered' }], ['r3', { outcome: 'failed', errorKind: 'no_provider' }]]) {
       r.tracer.submitted(id, { trigger: 'chat' })
@@ -83,8 +83,45 @@ describe('one answer_finished per request', () => {
       r.tracer.unsent(id)
       r.tracer.finished(id)
     }
-    assert.deepEqual(r.finished().map((p) => [p.request_id, p.error_kind]), [['r3', 'no_provider']])
+    assert.deepEqual(r.finished(), [{ request_id: 'r3', trigger: 'chat', route: 'none', total_ms: 0, outcome: 'failed', error_kind: 'no_provider' }])
     assert.equal(r.tracer.open(), 0)
+  })
+
+  test('an error before any AI was reached: what stopped it, or Natively\'s own error', () => {
+    const r = rig()
+    const kinds = ['no_provider', 'trial_ended', 'plan_limit', 'plan_expired', 'too_large', 'not_sent', 'rate_limit', 'server_error', 'other', undefined]
+    kinds.forEach((errorKind, i) => {
+      r.tracer.submitted(`r${i}`, { trigger: 'press' })
+      r.tracer.finished(`r${i}`, { outcome: 'failed', errorKind, error: new TypeError('x is not a function') })
+    })
+    assert.deepEqual(r.finished().map((p) => p.error_kind), [...kinds.slice(0, 6), 'internal', 'internal', 'internal', 'internal'])
+    for (const p of r.finished()) {
+      assert.deepEqual([p.route, p.outcome, p.provider, p.model, p.error_type], ['none', 'failed', undefined, undefined, 'TypeError'])
+    }
+  })
+
+  test('the app stopped it after its AI was named: no AI was reached', () => {
+    const r = rig()
+    run(r, { outcome: 'failed', errorKind: 'no_provider', unreached: true })
+    const [p] = r.finished()
+    assert.deepEqual([p.route, p.provider, p.model, p.error_kind], ['none', undefined, undefined, 'no_provider'])
+  })
+
+  test('an error from an AI nobody could name is not called Natively\'s own', () => {
+    const r = rig()
+    r.tracer.submitted('r1', { trigger: 'press' })
+    r.tracer.providerStarted('r1', null)
+    r.tracer.finished('r1', { outcome: 'failed', errorKind: 'server_error' })
+    assert.deepEqual([r.finished()[0].route, r.finished()[0].error_kind], [undefined, 'server_error'])
+  })
+
+  test('stopped or replaced before any AI was reached: nothing is sent', () => {
+    const r = rig()
+    for (const errorKind of ['user_stopped', 'superseded', 'mode_changed', 'session_ended', 'user_spoke']) {
+      r.tracer.submitted(errorKind, { trigger: 'chat' })
+      r.tracer.finished(errorKind, { errorKind })
+    }
+    assert.deepEqual(r.events, [])
   })
 
   test('the AI that answered is the last one named, not the first one tried', () => {

@@ -2986,14 +2986,15 @@ export class IntelligenceEngine extends EventEmitter {
                     // hanging forever — a silent dead-end. Emit so the message is
                     // actually shown. (Speculative runs have no placeholder.)
                     if (!isSpeculative) this.emit('suggested_answer', noKeyMsg, question || 'inferred', confidence, generationId);
+                    answerTracer.ending(trace.requestId, { outcome: 'failed', errorKind: 'no_provider' });
                     return noKeyMsg;
                 }
                 const context = this.recentSpeechForPrompt();
                 // AnswerLLM takes no signal, so who answered stays unknown here.
                 answerRef.sent = true;
                 answerTracer.providerStarted(trace.requestId, null);
-                const answer = await this.answerLLM.generate(question || '', context);
                 answerRef.signal = undefined;
+                const answer = await this.answerLLM.generate(question || '', context);
                 if (isWtaSuperseded()) {
                     recordWtaCancellation();
                     return null;

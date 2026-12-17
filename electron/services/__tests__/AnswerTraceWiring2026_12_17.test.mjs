@@ -107,6 +107,9 @@ function makeEngine(stream, { who = NATIVELY } = {}) {
 }
 const says = (text) => async function* () { yield text }
 const press = (engine, question = QUESTION, opts = {}) => engine.runWhatShouldISay(question, 0.9, undefined, { skipCooldown: true, ...opts })
+const NO_AI = 'No AI provider configured. Please add at least one API key in Settings.'
+/** The user saw an error and no AI was ever reached. */
+const failedBeforeAi = (trigger, kind) => ({ trigger, outcome: 'failed', error_kind: kind, who: 'none/undefined/undefined' })
 
 describe('What to answer: one event for each way it ends', () => {
   test('a whole answer', async () => {
@@ -242,12 +245,51 @@ describe('What to answer: one event for each way it ends', () => {
     assert.ok(answerRef.id && answerRef.signal)
   })
 
-  test('no AI set up, and a throttled trigger: not an answer, nothing sent', async () => {
+  test('no AI set up (no key at all): a failed answer', async () => {
     const { engine, shown } = makeEngine(says(ANSWER))
     engine.whatToAnswerLLM = null
     engine.answerLLM = null
     await press(engine)
     assert.equal(shown.length, 1, 'the set-up line')
+    assert.deepEqual(only(), failedBeforeAi('typed', 'no_provider'))
+  })
+
+  test('no AI set up, as the dispatch says it', async () => {
+    await press(makeEngine(boom(NO_AI), { who: null }).engine)
+    assert.deepEqual(only(), failedBeforeAi('typed', 'no_provider'))
+  })
+
+  test('a screenshot and no AI that reads one: the app says so in place of an answer', async () => {
+    const { engine, shown } = makeEngine(says("I can't read screenshots with the current setup. Add an API key (OpenAI, Claude, Gemini, or Groq) or enable a vision-capable Ollama model in Settings."),
+      { who: { error: new Error('No vision-capable provider configured. Add an API key (OpenAI, Claude, Gemini, or Groq).') } })
+    await press(engine)
+    assert.equal(shown.length, 1)
+    assert.deepEqual(only(), failedBeforeAi('typed', 'no_provider'))
+  })
+
+  test('Natively\'s own error before any AI was opened', async () => {
+    const { engine } = makeEngine(says(ANSWER))
+    const context = engine.session.getContext.bind(engine.session)
+    let threw = 0
+    engine.session.getContext = (s) => { if (s === 180) { threw++; throw new TypeError('x is not a function') } return context(s) }
+    await press(engine)
+    assert.ok(threw > 0)
+    assert.deepEqual(only(), failedBeforeAi('typed', 'internal'))
+    assert.equal(finished()[0].error_type, 'TypeError')
+    fs.rmSync(LOG, { force: true })
+    await press(makeEngine(boom('Cannot read properties of undefined'), { who: null }).engine)
+    assert.deepEqual(only(), failedBeforeAi('typed', 'internal'))
+  })
+
+  test('the older single-call path gives an error: who answered is unknown, not "none"', async () => {
+    const { engine } = makeEngine(says(ANSWER))
+    engine.whatToAnswerLLM = null
+    engine.answerLLM = { generate: async () => { throw Object.assign(new Error('said no'), { status: 502 }) } }
+    await press(engine)
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'failed', error_kind: 'server_error' })
+  })
+
+  test('a throttled trigger is not an answer: nothing sent', async () => {
     const other = makeEngine(says(ANSWER)).engine
     other.lastTriggerTime = Date.now()
     await other.runWhatShouldISay(QUESTION, 0.9, undefined, {})
@@ -273,8 +315,8 @@ describe('What to answer: one event for each way it ends', () => {
     assert.deepEqual(only(), { trigger: 'typed', outcome: 'answered' })
   })
 
-  test('every word came from the app (no AI was opened): nothing sent', async () => {
-    const { engine } = makeEngine(says('Screenshots are switched off for cloud providers in Settings, so nothing was sent.'), { who: null })
+  test('every word came from the app and none was an error: nothing sent', async () => {
+    const { engine } = makeEngine(says('Which source should I use here: your résumé or the attached documents?'), { who: null })
     await press(engine)
     assert.deepEqual(finished(), [])
   })
@@ -466,6 +508,65 @@ for (const v3 of [true, false]) {
       assert.equal(finished()[0].error_code, 'ECONNRESET')
     })
 
+    test('no AI is set up, or the only one is switched off', async () => {
+      whoNow = null
+      for (const message of [NO_AI, 'No AI provider is available: OpenAI is switched off in Settings > AI Providers. Switch one back on, or add another provider key.']) {
+        fs.rmSync(LOG, { force: true })
+        ai = boom(message)
+        const a = ask()
+        await a.run.catch(noop)
+        assert.ok(a.sent.some(([c]) => c === 'gemini-stream-error'), 'the user saw an error')
+        assert.deepEqual(only(), failedBeforeAi('chat', 'no_provider'))
+      }
+    })
+
+    test('a screenshot and no AI that reads one: the app says so in place of an answer', async () => {
+      whoNow = { error: new Error('No vision-capable provider configured. Please add an API key.') }
+      ai = says('Error: no AI that can read screenshots is set up.')
+      await ask().run
+      assert.deepEqual(only(), failedBeforeAi('chat', 'no_provider'))
+    })
+
+    test('Natively\'s own error, and a used-up plan, before any AI was asked', async () => {
+      whoNow = null
+      for (const [message, kind] of [['Cannot read properties of undefined', 'internal'], ['Natively API HTTP 429 requestId=1: ai_quota_exceeded', 'plan_limit']]) {
+        fs.rmSync(LOG, { force: true })
+        ai = boom(message)
+        await ask().run.catch(noop)
+        assert.deepEqual(only(), failedBeforeAi('chat', kind))
+      }
+    })
+
+    test('Codex is selected and signed out', async () => {
+      const real = llmHelper.getCodexSelectionAuthError
+      llmHelper.getCodexSelectionAuthError = () => 'Not signed in to ChatGPT. Sign in from Settings → AI Providers → OpenAI Codex, or run `codex login` in your terminal.'
+      const a = ask()
+      try { await a.run } finally { llmHelper.getCodexSelectionAuthError = real }
+      assert.ok(a.sent.some(([c]) => c === 'gemini-stream-error'))
+      assert.deepEqual(only(), failedBeforeAi('chat', 'no_provider'))
+    })
+
+    test('a skill that does not exist', async () => {
+      const s = senderOf(++id)
+      await handlers.get('gemini-chat-stream')(s.event, '/no-such-skill hello', undefined, undefined, {})
+      assert.match(s.sent.find(([c]) => c === 'gemini-stream-error')[1], /not found/)
+      assert.deepEqual(only(), failedBeforeAi('chat', 'not_sent'))
+    })
+
+    test('stopped before any AI was reached: nothing sent', async () => {
+      whoNow = null
+      const gate = gateOf()
+      let asked = false
+      ai = async function* () { asked = true; await gate.p; throw new Error('late') }
+      const first = ask()
+      for (let i = 0; i < 200 && !asked; i++) await sleep(10)
+      assert.ok(asked)
+      listeners.get('gemini-chat-stream-stop')(first.event)
+      gate.open()
+      await first.run.catch(noop)
+      assert.deepEqual(finished(), [])
+    })
+
     test('nothing came back', async () => {
       ai = async function* () {}
       await ask().run
@@ -514,6 +615,18 @@ describe('the What to answer handler', () => {
     await handlers.get('generate-what-to-say')(senderOf(400).event, undefined, undefined, {})
     assert.equal(answerRefs.length, 1)
     assert.equal(typeof answerRefs[0], 'object')
+    assert.deepEqual(finished(), [], 'the engine, replaced here, never said it was a request')
+  })
+
+  test('a press that ended in an error before the engine ran', async () => {
+    const r = await handlers.get('generate-what-to-say')(senderOf(401).event, undefined, [''], {})
+    assert.equal(r.error, 'Invalid image path payload')
+    assert.deepEqual(only(), failedBeforeAi('press', 'not_sent'))
+    fs.rmSync(LOG, { force: true })
+    const real = wta
+    wta = async () => { throw new TypeError('x is not a function') }
+    try { await handlers.get('generate-what-to-say')(senderOf(402).event, undefined, undefined, {}) } finally { wta = real }
+    assert.deepEqual(only(), failedBeforeAi('press', 'internal'))
   })
 })
 
@@ -531,6 +644,15 @@ describe('a question from the phone', () => {
     ai = boom('fetch failed', { code: 'ECONNRESET' })
     await ask()
     assert.deepEqual(only(), { trigger: 'typed', outcome: 'failed', error_kind: 'network', who: N })
+  })
+  test('no AI is set up, and Natively\'s own error before any AI', async () => {
+    whoNow = null
+    for (const [message, kind] of [[NO_AI, 'no_provider'], ['Cannot read properties of undefined', 'internal']]) {
+      fs.rmSync(LOG, { force: true })
+      ai = boom(message)
+      await ask()
+      assert.deepEqual(only(), failedBeforeAi('typed', kind))
+    }
   })
   test('nothing came back', async () => {
     ai = async function* () {}
@@ -613,12 +735,64 @@ describe('Direct Assist', () => {
     assert.deepEqual(only(), { trigger: 'typed', outcome: 'answered', error_kind: 'cut_off', who: G })
   })
 
-  test('a request that is refused before an AI sees it sends nothing', async () => {
+  test('a request refused before an AI sees it: the user saw an error, so it is a failed answer', async () => {
     await on()
     const r = await ask({ currentRequest: '' })
     assert.equal(r.reply.accepted, false)
+    assert.deepEqual(only(), failedBeforeAi('typed', 'not_sent'))
+  })
+
+  test('no AI is selected', async () => {
+    await on()
+    const real = llmHelper.getDirectAssistSelection
+    llmHelper.getDirectAssistSelection = () => null
+    try { assert.equal((await ask({ source: 'screenshot' })).reply.accepted, false) } finally { llmHelper.getDirectAssistSelection = real }
+    assert.deepEqual(only(), failedBeforeAi('press', 'no_provider'))
+  })
+
+  const oneAi = async (run) => {
+    const real = llmHelper.listDirectAssistRungs
+    llmHelper.listDirectAssistRungs = () => [{ provider: 'gemini', model: 'gemini-3.1-flash-lite', priority: 0, isFallback: false }]
+    try { await run() } finally { llmHelper.listDirectAssistRungs = real }
+  }
+  const switchedOff = () => Object.assign(new Error('Provider gemini is switched off in Settings > AI Providers'), { name: 'ProviderDisabledError' })
+  for (const [what, error] of [
+    ['not set up', new Error('Codex CLI provider not configured')],
+    ['switched off', switchedOff()],
+    ['signed out', new Error('Not signed in to ChatGPT. Sign in from Settings → AI Providers → OpenAI Codex, or run `codex login` in your terminal.')],
+  ]) {
+    test(`the only AI is ${what}: no AI was reached, though one was named`, async () => {
+      await on()
+      directStream = async function* () { throw error }
+      await oneAi(async () => { await ask(); await settle() })
+      assert.deepEqual(only(), failedBeforeAi('typed', 'no_provider'))
+    })
+  }
+
+  test('the selected AI cannot take it and the fallback gives an error: the fallback\'s error, under its name', async () => {
+    await on()
+    directStream = async function* (_r, _s, rung) {
+      throw rung.provider === 'gemini'
+        ? switchedOff()
+        : Object.assign(new Error('401 invalid api key'), { status: 401 })
+    }
+    await ask()
+    await settle()
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'failed', error_kind: 'auth', who: N })
+  })
+
+  test('the same request sent twice is one answer', async () => {
+    await on()
+    const gate = gateOf()
+    directStream = async function* () { await gate.p; yield 'The plan is to ship first.' }
+    const s = senderOf(901)
+    const first = await ask({}, s)
+    const again = await handlers.get('direct-assist-stream')(s.event, { requestId: first.requestId, source: 'typed', currentRequest: 'Summarise the plan.' })
+    assert.equal(again.accepted, false)
+    gate.open()
+    await settle()
     await sleep(30)
-    assert.deepEqual(finished(), [])
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'answered', who: G })
   })
 })
 
@@ -690,7 +864,7 @@ describe('who answered, as LLMHelper knows it', () => {
 describe('who answered, through the real dispatch', () => {
   const { LLMHelper } = require(compiled('LLMHelper.js'))
   const { WhatToAnswerLLM } = require(compiled('llm/WhatToAnswerLLM.js'))
-  function realHelper({ model, keys = [] }) {
+  function realHelper({ model, keys = [], natively = true }) {
     const called = []
     const h = Object.create(LLMHelper.prototype)
     Object.assign(h, {
@@ -698,8 +872,9 @@ describe('who answered, through the real dispatch', () => {
       currentModelId: model, pickConfiguredCustomProviderForFallback: () => null, getActiveModeGroundingInfo: () => null,
       isLocalOnlyMode: false, customProvider: null, activeCurlProvider: null, configuredCustomProviders: [],
       textHealth: new Map(), visionHealth: new Map(), answerLatency: new Map(), rateLimiters: {},
-      assertOutboundScopes: noop, isProviderDisabled: () => false, hasNatively: () => true,
+      assertOutboundScopes: noop, isProviderDisabled: () => false, hasNatively: () => natively,
       antigravityFallbackModel: () => null, isCodexAvailable: () => false, setNegotiationCoachingHandler: noop,
+      modelVersionManager: { getAllVisionTiers: () => [] }, codexCliConfig: { enabled: false, model: '' },
     })
     for (const k of keys) h[`_${k}Client`] = {}
     if (keys.includes('gemini')) h._client = {}
@@ -734,6 +909,49 @@ describe('who answered, through the real dispatch', () => {
     })
   }
 
+  test('nothing is set up: What to answer, engine to dispatch', async () => {
+    const { h, called } = realHelper({ model: 'gpt-5.5', natively: false })
+    const engine = new IntelligenceEngine(h, new SessionTracker())
+    engine.lastTriggerTime = 0
+    engine.whatToAnswerLLM = new WhatToAnswerLLM(h)
+    engine.on('error', noop)
+    await press(engine)
+    assert.deepEqual(called, [])
+    assert.deepEqual(only(), failedBeforeAi('typed', 'no_provider'))
+  })
+
+  describe('a screenshot that no AI can read', () => {
+    const shot = path.join(userData, 'shot.png')
+    fs.writeFileSync(shot, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'))
+    /** How the chat box reads what the dispatch did. */
+    const ends = async (h) => {
+      const signal = new AbortController().signal
+      const { stream } = h.streamChatWithOutcome('what is on the screen?', [shot], undefined, 'SYS', true, true, [], signal, 0, { v3Owned: true })
+      let text = ''
+      let error
+      try { for await (const t of stream) text += t } catch (e) { error = e }
+      assert.ok(text, 'the user is told')
+      const { outcome: how, errorKind, unreached } = require(compiled('services/telemetry/answerTrace.js')).streamEnding(h.answeredBy(signal), { error })
+      return [how, errorKind, unreached]
+    }
+    test('none is set up', async () => {
+      const { h, called } = realHelper({ model: 'gpt-5.5', natively: false })
+      assert.deepEqual(await ends(h), ['failed', 'no_provider', true])
+      assert.deepEqual(called, [])
+    })
+    test('screenshots must stay on this computer, or need a vision AI, and there is none', async () => {
+      const { h, called } = realHelper({ model: 'gpt-5.5', keys: ['openai'] })
+      for (const decision of [
+        { action: 'block', whenLocalUnavailable: 'block', reason: 'vision_only_no_provider', message: 'Nothing was sent.' },
+        { action: 'local_only', whenLocalUnavailable: 'block', reason: 'private_vision', message: 'Nothing was sent.' },
+      ]) {
+        h.resolveOutboundVisionDecision = async () => ({ decision, localAvailable: false, localTarget: null })
+        assert.deepEqual(await ends(h), ['failed', 'no_provider', true], decision.reason)
+      }
+      assert.deepEqual(called, [])
+    })
+  })
+
   test('What to answer, engine to dispatch: the answer is found under the turn\'s own signal', async () => {
     const { h, called } = realHelper({ model: 'gpt-5.5', keys: ['openai'] })
     const engine = new IntelligenceEngine(h, new SessionTracker())
@@ -757,6 +975,9 @@ describe('how an ending is read', () => {
       ['429 rate limit', { status: 429 }, 'rate_limit'], ['invalid api key', { status: 401 }, 'auth'],
       ['fetch failed', { code: 'ECONNREFUSED' }, 'network'], ['Request too large', { status: 413 }, 'too_large'],
       ['something odd', {}, 'other'],
+      [NO_AI, {}, 'no_provider'], ['No AI provider is available: OpenAI, Claude are switched off in Settings > AI Providers.', {}, 'no_provider'],
+      ['No vision-capable provider configured. Add one.', {}, 'no_provider'], ['Cloud providers are disabled in local-only mode.', {}, 'no_provider'],
+      ['blocked', { name: 'VisionPolicyError' }, 'not_sent'], ['blocked', { name: 'ProviderScopeError' }, 'not_sent'],
     ]
     for (const [message, extra, kind] of kinds) assert.equal(t.answerErrorKind(Object.assign(new Error(message), extra)), kind, message)
     for (const v of [null, undefined, 0, 'x', {}]) assert.equal(typeof t.answerErrorKind(v), 'string')
@@ -766,6 +987,22 @@ describe('how an ending is read', () => {
     for (const m of ['trial_expired', 'No AI providers configured', 'anything else']) {
       assert.equal(c.accountOrSetupKind(new Error(m)) === null, c.accountOrSetupUserMessage(new Error(m)) === null, m)
     }
+  })
+  test('Direct Assist\'s own checks: no AI was reached, whichever one was named', () => {
+    const of = (error, partial = false) => { const e = t.directAssistEnding(error, partial); return [e.outcome, e.errorKind, e.unreached] }
+    for (const code of ['NO_PROVIDER_CONFIGURED', 'MODEL_DOES_NOT_SUPPORT_IMAGES']) assert.deepEqual(of({ code }), ['failed', 'no_provider', true])
+    for (const code of ['SCREENSHOT_BLOCKED_BY_PRIVACY', 'TRANSCRIPT_BLOCKED_BY_PRIVACY', 'INVALID_ATTACHMENT', 'INVALID_REQUEST', 'DIRECT_ASSIST_DISABLED', 'DIRECT_ASSIST_KILLED']) assert.deepEqual(of({ code }), ['failed', 'not_sent', true])
+    assert.deepEqual(of({ code: 'CONTEXT_TOO_LARGE' }), ['failed', 'too_large', true])
+    assert.deepEqual(of({ code: 'PROVIDER_ERROR', detail: 'Cloud providers are disabled in local-only mode.' }), ['failed', 'no_provider', true])
+    assert.deepEqual(of({ code: 'PROVIDER_ERROR', status: 503 }), ['failed', 'server_error', undefined])
+    assert.deepEqual(of({ code: 'INTERNAL_ERROR' }), ['failed', 'other', undefined])
+    assert.deepEqual(of({ code: 'NO_PROVIDER_CONFIGURED' }, true), ['answered', 'cut_off', undefined])
+    const tried = (...reasons) => ({ code: reasons[0], attempts: reasons.map((reason, i) => ({ provider: `p${i}`, model: 'm', reason })) })
+    assert.deepEqual(of(tried('MODEL_DOES_NOT_SUPPORT_IMAGES', 'NO_PROVIDER_CONFIGURED')), ['failed', 'no_provider', true])
+    assert.deepEqual(of(tried('MODEL_DOES_NOT_SUPPORT_IMAGES', 'AUTH_FAILED')), ['failed', 'auth', undefined])
+    assert.deepEqual(of(tried('AUTH_FAILED', 'MODEL_DOES_NOT_SUPPORT_IMAGES')), ['failed', 'auth', undefined])
+    assert.equal(t.directAssistReached(tried('MODEL_DOES_NOT_SUPPORT_IMAGES', 'AUTH_FAILED')).provider, 'p1')
+    for (const none of [undefined, { code: 'AUTH_FAILED' }, tried('AUTH_FAILED', 'RATE_LIMITED')]) assert.equal(t.directAssistReached(none), undefined)
   })
   test('a stream that ended', () => {
     assert.deepEqual(t.streamEnding(null, {}), { outcome: 'answered' })

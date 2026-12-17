@@ -11,15 +11,19 @@
 //   ending           how it ended, as far as this line of code knows; the last
 //                    one said wins, and its time is the end of the answer
 //   finished         the request is over: sends the one `answer_finished`
-//   abandon, unsent  the request is over and was not an answer: sends nothing
+//   unsent           no AI was opened for it
+//   abandon          the request is over and was not an answer: sends nothing
 //
 // What `finished` is told counts only when no `ending` was said: in a `finally` it
 // is the guess ("it was stopped"), and the code that ended the answer knew better.
 // `finished` belongs in a `finally`, so every way out of an answer sends exactly
-// one event. A request that never went to an AI (a clarifying question, a missing
-// key, a decider that stayed quiet) is not an answer and sends nothing. Every call
-// with an unknown id does nothing, so an unadopted Auto Answer draft may call the
-// same lines as an answer.
+// one event. A request that ended in an error before any AI was reached (no AI is
+// set up, a setting stopped it, our own code threw) is a failed answer with route
+// 'none': the user saw an error where an answer belonged. Any other request that
+// went to no AI (a clarifying question, a decider that stayed quiet, one replaced
+// before it ran) is not an answer and sends nothing. Every call with an unknown id
+// does nothing, so an unadopted Auto Answer draft may call the same lines as an
+// answer.
 //
 // `answer_waiting` goes once when no words came for 15 seconds.
 //
@@ -32,9 +36,9 @@ import { errorFields, scrubDiagnosticText } from './scrubCore.mjs'
 
 /** What asked: the What to answer press, Auto Answer, the chat window, a question typed in the overlay (or on the phone). */
 export const ANSWER_TRIGGERS = Object.freeze(['press', 'auto_answer', 'chat', 'typed'])
-/** Who served it: Natively's server, the user's own key or account, an AI on this computer. */
-export const ANSWER_ROUTES = Object.freeze(['natively', 'own', 'local'])
-/** answered: an AI's answer was shown. message: a fixed Natively line was shown instead. empty: nothing. failed: the AI gave an error. */
+/** Who served it: Natively's server, the user's own key or account, an AI on this computer. none: it failed before any AI was reached. */
+export const ANSWER_ROUTES = Object.freeze(['natively', 'own', 'local', 'none'])
+/** answered: an AI's answer was shown. message: a fixed Natively line was shown instead. empty: nothing. failed: an error, from the AI or before one was reached. */
 export const ANSWER_OUTCOMES = Object.freeze(['answered', 'message', 'empty', 'failed'])
 
 /** Someone or something ended it early. Not errors: they carry no error fields. */
@@ -44,8 +48,10 @@ export const ANSWER_ERROR_KINDS = Object.freeze([
   ...ANSWER_STOP_KINDS,
   'timeout', 'cut_off', 'declined', 'unusable', 'no_text',
   'no_provider', 'trial_ended', 'plan_limit', 'plan_expired',
-  'rate_limit', 'auth', 'overloaded', 'server_error', 'network', 'rejected', 'too_large', 'not_sent', 'other',
+  'rate_limit', 'auth', 'overloaded', 'server_error', 'network', 'rejected', 'too_large', 'not_sent', 'internal', 'other',
 ])
+/** What can stop a request before an AI is reached. Any other error there is our own code's: 'internal'. */
+const BEFORE_ANY_AI = new Set(['no_provider', 'trial_ended', 'plan_limit', 'plan_expired', 'too_large', 'not_sent'])
 
 /** The built-in modes (ModesManager's ModeTemplateType), and 'custom' for a mode the user made. Never a mode's name. */
 export const ANSWER_MODES = Object.freeze([
@@ -68,8 +74,9 @@ const modeId = (mode) => (typeof mode === 'string' && mode ? (oneOf(ANSWER_MODES
 
 /**
  * `error`: what the AI's call threw, when that was shown as the answer's text.
+ * `unreached`: the app stopped the request itself, whichever AI was named for it.
  * @typedef {{ route?: string, provider?: string, model?: string, error?: unknown }} AnsweringAi
- * @typedef {{ outcome?: string, errorKind?: string, error?: unknown }} AnswerEnding
+ * @typedef {{ outcome?: string, errorKind?: string, error?: unknown, unreached?: boolean }} AnswerEnding
  */
 
 /** Endpoints at an address the user typed: their model names are the user's own words. */
@@ -116,12 +123,14 @@ export function createAnswerTracer({ now, emit, waitingAfterMs = 15000 }) {
 
   const note = (r, ending) => {
     if (!ending) return
-    const { outcome, errorKind, error } = ending
-    r.ending = { outcome, errorKind, error, at: now() }
+    const { outcome, errorKind, error, unreached } = ending
+    r.ending = { outcome, errorKind, error, unreached, at: now() }
   }
 
   const finishedEvent = (id, r) => {
-    const { outcome: said, errorKind, error, at } = r.ending ?? {}
+    const { outcome: said, errorKind: kind, error, unreached, at } = r.ending ?? {}
+    if (said === 'failed' && unreached) r.who = { route: 'none' }
+    const errorKind = r.who.route === 'none' && !BEFORE_ANY_AI.has(kind) ? 'internal' : kind
     const stopped = ANSWER_STOP_KINDS.includes(errorKind)
     const outcome = (stopped ? undefined : oneOf(ANSWER_OUTCOMES, said)) ?? (r.firstAt !== undefined ? 'answered' : 'empty')
     const total = Math.max(0, Math.round((at ?? now()) - r.at))
@@ -209,21 +218,29 @@ export function createAnswerTracer({ now, emit, waitingAfterMs = 15000 }) {
       safely(() => { const r = requests.get(requestId); if (r) note(r, ending) })
     },
 
-    /** The request is over: one `answer_finished`, unless it never went to an AI. @param {string} requestId @param {AnswerEnding} [ending] */
+    /** The request is over: one `answer_finished`, unless it went to no AI and did not fail either. @param {string} requestId @param {AnswerEnding} [ending] */
     finished(requestId, ending) {
       safely(() => {
         const r = requests.get(requestId)
         if (!r) return
         drop(requestId, r)
-        if (!r.who) return
         if (!r.ending) note(r, ending)
+        if (!r.who && r.ending?.outcome === 'failed') r.who = { route: 'none' }
+        if (!r.who) return
         send('answer_finished', finishedEvent(requestId, r))
       })
     },
 
-    /** No AI was opened for it after all: it ends without an event, unless it ended in an error. @param {string} requestId */
-    unsent(requestId) {
-      safely(() => { const r = requests.get(requestId); if (r && r.ending?.outcome !== 'failed') drop(requestId, r) })
+    /** No AI was opened for it after all: it ends without an event, unless it failed. `ending` as for `finished`.
+     * @param {string} requestId @param {AnswerEnding} [ending] */
+    unsent(requestId, ending) {
+      safely(() => {
+        const r = requests.get(requestId)
+        if (!r) return
+        if (!r.ending) note(r, ending)
+        if (r.ending?.outcome === 'failed') r.who = { route: 'none' }
+        else drop(requestId, r)
+      })
     },
 
     /** The request is over and was not an answer. @param {string} requestId */

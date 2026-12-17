@@ -1184,7 +1184,7 @@
     },
     {
       "name": "answer_finished",
-      "tells": "One per answer, when it is over: who answered, how fast and how it ended. Start here when a customer says the AI did not answer, was slow, or was not Natively. Not sent for a request that never went to an AI (Natively asked a clarifying question or decided not to answer).",
+      "tells": "One per answer, when it is over: who answered, how fast and how it ended. Start here when a customer says the AI did not answer, was slow, or was not Natively. A request that ended in an error before any AI was reached is here too, with route 'none'. Not sent when no answer was needed or the question was not asked of an AI (Natively judged that nothing needed an answer, asked a clarifying question, or a newer question replaced this one first).",
       "fields": {
         "request_id": {
           "type": "string",
@@ -1202,16 +1202,17 @@
         },
         "route": {
           "type": "string",
-          "meaning": "Who served the answer, after any fallback: 'natively' (Natively's server), 'own' (the user's own key, account or endpoint) or 'local' (an AI on this computer).",
+          "meaning": "Who served the answer, after any fallback: 'natively' (Natively's server), 'own' (the user's own key, account or endpoint), 'local' (an AI on this computer) or 'none' (it ended in an error before any AI was reached: error_kind says why).",
           "values": [
             "natively",
             "own",
-            "local"
+            "local",
+            "none"
           ]
         },
         "provider": {
           "type": "string",
-          "meaning": "AI provider id that gave the answer, or the last one tried when none did (for example natively, gemini, openai, claude, groq, codex-cli, ollama, custom)."
+          "meaning": "AI provider id that gave the answer, or the last one tried when none did (for example natively, gemini, openai, claude, groq, codex-cli, ollama, custom). Absent, like model, when no AI was reached."
         },
         "model": {
           "type": "string",
@@ -1227,7 +1228,7 @@
         },
         "outcome": {
           "type": "string",
-          "meaning": "'answered' (an AI's answer was shown, whole or in part), 'message' (a fixed Natively line was shown in place of an answer), 'empty' (nothing was shown) or 'failed' (the AI gave an error and no other AI answered).",
+          "meaning": "'answered' (an AI's answer was shown, whole or in part), 'message' (a fixed Natively line was shown in place of an answer), 'empty' (nothing was shown) or 'failed' (an error: the AI gave one and no other AI answered, or the request failed before any AI was reached, route 'none').",
           "values": [
             "answered",
             "message",
@@ -1237,7 +1238,7 @@
         },
         "error_kind": {
           "type": "string",
-          "meaning": "Why it was not a plain, whole answer; absent when it was one. Ended early, not an error: 'user_stopped' (the user pressed stop), 'superseded' (a newer question took over), 'mode_changed' (the mode was switched), 'session_ended' (the meeting ended, was reset, or the AI keys were changed), 'user_spoke' (Auto Answer gave way because the user began to speak). What came back: 'timeout' (no useful words by the deadline), 'cut_off' (it began, then stopped early: a length limit, a repeating or stalled stream, a lost connection), 'declined' (the AI judged that nothing needed an answer), 'unusable' (the AI's text could not be shown, so a fixed line was), 'no_text' (nothing came back). Not set up, or used up: 'no_provider' (no AI is set up), 'trial_ended', 'plan_limit', 'plan_expired' (the Natively trial or plan). The AI's own error: 'rate_limit', 'auth' (a wrong or refused key), 'overloaded', 'server_error', 'network' (it could not be reached), 'rejected' (it refuses this model or request for good), 'too_large' (the request is too long), 'not_sent' (a setting or the attachment stopped the request), 'other' (read error_message).",
+          "meaning": "Why it was not a plain, whole answer; absent when it was one. Ended early, not an error: 'user_stopped' (the user pressed stop), 'superseded' (a newer question took over), 'mode_changed' (the mode was switched), 'session_ended' (the meeting ended, was reset, or the AI keys were changed), 'user_spoke' (Auto Answer gave way because the user began to speak). What came back: 'timeout' (no useful words by the deadline), 'cut_off' (it began, then stopped early: a length limit, a repeating or stalled stream, a lost connection), 'declined' (the AI judged that nothing needed an answer), 'unusable' (the AI's text could not be shown, so a fixed line was), 'no_text' (nothing came back). Not set up, or used up: 'no_provider' (no AI that can take the request is set up, signed in or switched on, or none that reads a screenshot), 'trial_ended', 'plan_limit', 'plan_expired' (the Natively trial or plan). The AI's own error: 'rate_limit', 'auth' (a wrong or refused key), 'overloaded', 'server_error', 'network' (it could not be reached), 'rejected' (it refuses this model or request for good), 'too_large' (the request is too long), 'not_sent' (a setting, the attachment or the request itself stopped it before it was sent), 'other' (read error_message). Natively's own error: 'internal' (Natively itself failed before any AI was reached; read error_message).",
           "values": [
             "user_stopped",
             "superseded",
@@ -1261,6 +1262,7 @@
             "rejected",
             "too_large",
             "not_sent",
+            "internal",
             "other"
           ]
         },
@@ -1308,7 +1310,7 @@
     },
     {
       "name": "answer_waiting",
-      "tells": "No answer text had come 15 seconds after the press: the user was left waiting. Sent once for a request; answer_finished with the same request_id says how it ended, and when there is none the request never went to an AI.",
+      "tells": "No answer text had come 15 seconds after the press: the user was left waiting. Sent once for a request; answer_finished with the same request_id says how it ended, and when there is none no answer was needed or a newer question replaced it first.",
       "fields": {
         "request_id": {
           "type": "string",

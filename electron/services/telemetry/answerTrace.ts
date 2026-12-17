@@ -4,6 +4,7 @@
 //
 // Nothing here awaits, throws, or reads a word of a question or an answer.
 
+import { randomUUID } from 'crypto';
 import {
   answeringAi,
   createAnswerTracer,
@@ -64,12 +65,17 @@ function rootError(err: unknown): unknown {
 }
 
 const NETWORK_CODE_RE = /^(?:ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE|UND_ERR)/;
+/** The app's own words for "no AI can take this": none set up or switched on, or none that reads the screenshot. */
+const NO_USABLE_AI_RE = /^No vision-capable provider configured\b|\bNo AI provider is available\b|\bswitched off in Settings > AI Providers|\bdisabled in local-only mode\b|\bNot signed in to ChatGPT\b|\bCodex session expired\b|\bCodex CLI login has expired\b/;
 const TOO_LARGE_RE = /\b413\b|request too large|context[_ ]length|maximum context|prompt is too long/i;
 
 /** Why an AI call failed, as one of ANSWER_ERROR_KINDS. The same sorts the app words its notices by (providerErrorClassifier.ts). */
 export function answerErrorKind(err: unknown): string {
   const own = accountOrSetupKind(err);
   if (own) return own;
+  if (NO_USABLE_AI_RE.test(String((err as { message?: unknown })?.message ?? ''))) return 'no_provider';
+  // A privacy setting held it back (visionPolicy.ts, ProviderRouter.ts; by name, as each bundle has its own class).
+  if (/^(?:VisionPolicyError|ProviderScopeError)$/.test(String((err as { name?: unknown })?.name ?? ''))) return 'not_sent';
   if (TOO_LARGE_RE.test(String((err as { message?: unknown })?.message ?? err ?? ''))) return 'too_large';
   if (providerRejectionUserMessage(err)) return 'rejected';
   const c = classifyProviderError(err);
@@ -88,11 +94,12 @@ export function answerErrorKind(err: unknown): string {
   return 'other';
 }
 
-/** The AI gave an error and no other AI answered. */
+/** It ended in an error: the AI's, when no other AI answered, or one from before any AI was reached. */
 export function failedEnding(err: unknown): AnswerEnding {
   try {
     const error = rootError(err);
-    return { outcome: 'failed', errorKind: answerErrorKind(error), error };
+    const errorKind = answerErrorKind(error);
+    return { outcome: 'failed', errorKind, error, ...(errorKind === 'no_provider' || errorKind === 'not_sent' ? { unreached: true } : {}) };
   } catch { return { outcome: 'failed', error: err }; }
 }
 
@@ -127,19 +134,30 @@ export function nameAnsweringAi(requestId: string, llmHelper: unknown, signal: A
 
 /**
  * The request is over, however it ended; for a `finally`. `stop` is what ended it
- * early, used only when the code that ran said nothing about the ending.
+ * early (a stop kind, or the error that got out), used only when the code that ran
+ * said nothing about the ending.
  *
- * A request whose every word came from the app (a privacy setting kept it on this
- * computer, a source had to be chosen) went to no AI, so it sends nothing.
+ * A request whose every word came from the app (a source had to be chosen) went to
+ * no AI, so it sends nothing, unless those words were an error.
  */
-export function settleAnswer(requestId: string | undefined, llmHelper: unknown, signal: AbortSignal | undefined | null, stop?: string | null): void {
+export function settleAnswer(requestId: string | undefined, llmHelper: unknown, signal: AbortSignal | undefined | null, stop?: string | AnswerEnding | null): void {
   try {
     if (!requestId) return;
+    const ending = typeof stop === 'string' ? { errorKind: stop } : stop ?? undefined;
     if (!answerTracer.knowsWho(requestId)) {
       const canTell = Boolean(signal) && typeof (llmHelper as AnsweringHelper)?.answeredBy === 'function';
-      if (!nameAnsweringAi(requestId, llmHelper, signal) && canTell) answerTracer.unsent(requestId);
+      if (!nameAnsweringAi(requestId, llmHelper, signal)?.provider && canTell) answerTracer.unsent(requestId, ending);
     }
-    answerTracer.finished(requestId, stop ? { errorKind: stop } : undefined);
+    answerTracer.finished(requestId, ending);
+  } catch { /* diagnostics never break an answer */ }
+}
+
+/** A question that was refused with an error before it became an answer request: its one event. */
+export function refusedAnswer(asked: { trigger: 'press' | 'typed'; mode?: string; at?: number }, ending: AnswerEnding): void {
+  try {
+    const id = `refused_${randomUUID()}`;
+    answerTracer.submitted(id, asked);
+    answerTracer.finished(id, ending);
   } catch { /* diagnostics never break an answer */ }
 }
 
@@ -153,7 +171,9 @@ const DIRECT_ASSIST_KINDS: Record<string, string> = {
   NO_PROVIDER_CONFIGURED: 'no_provider',
   MODEL_UNAVAILABLE: 'rejected',
   INVALID_REQUEST: 'not_sent',
-  MODEL_DOES_NOT_SUPPORT_IMAGES: 'not_sent',
+  DIRECT_ASSIST_DISABLED: 'not_sent',
+  DIRECT_ASSIST_KILLED: 'not_sent',
+  MODEL_DOES_NOT_SUPPORT_IMAGES: 'no_provider',
   SCREENSHOT_BLOCKED_BY_PRIVACY: 'not_sent',
   TRANSCRIPT_BLOCKED_BY_PRIVACY: 'not_sent',
   INVALID_ATTACHMENT: 'not_sent',
@@ -168,16 +188,35 @@ const DIRECT_ASSIST_KINDS: Record<string, string> = {
   INCOMPLETE_STREAM: 'no_text',
 };
 
+/** The checks Direct Assist makes before it sends: no AI saw the request, though its `start` named one. */
+const DIRECT_ASSIST_UNREACHED = new Set(['no_provider', 'not_sent', 'too_large']);
+
+type DirectAssistFailure = { code?: string; message?: string; detail?: string; status?: number; unreachable?: boolean };
+type DirectAssistAttempt = DirectAssistFailure & { provider: string; model: string; reason: string };
+type DirectAssistTold = DirectAssistFailure & { attempts?: readonly DirectAssistAttempt[] };
+
+function directAssistKind(e: DirectAssistFailure | undefined): string {
+  return DIRECT_ASSIST_KINDS[e?.code ?? '']
+    ?? (NO_USABLE_AI_RE.test(e?.detail ?? '') || NO_USABLE_AI_RE.test(e?.message ?? '') ? 'no_provider' : undefined)
+    ?? (e?.unreachable ? 'network' : e?.code === 'PROVIDER_ERROR' && typeof e.status === 'number' && e.status >= 500 ? 'server_error' : 'other');
+}
+
+/** The first AI that was sent the request, when the selected one never was (it cannot read the screenshot, it is switched off). */
+export function directAssistReached(told: DirectAssistTold | undefined): DirectAssistAttempt | undefined {
+  const tried = (told?.attempts ?? []).map((a) => ({ ...a, code: a.reason }));
+  const reached = tried.findIndex((a) => !DIRECT_ASSIST_UNREACHED.has(directAssistKind(a)));
+  return reached > 0 ? tried[reached] : undefined;
+}
+
 /** How a Direct Assist stream that ended in its error event ended. `partial`: words of the answer are on screen. */
-export function directAssistEnding(error: { code?: string; message?: string; detail?: string; status?: number; unreachable?: boolean } | undefined, partial: boolean): AnswerEnding {
-  const code = error?.code ?? '';
-  const status = error?.status;
-  const kind = DIRECT_ASSIST_KINDS[code]
-    ?? (error?.unreachable ? 'network' : code === 'PROVIDER_ERROR' && typeof status === 'number' && status >= 500 ? 'server_error' : 'other');
+export function directAssistEnding(told: DirectAssistTold | undefined, partial: boolean): AnswerEnding {
+  const error = directAssistReached(told) ?? told;
+  const kind = directAssistKind(error);
   return {
     outcome: partial ? 'answered' : 'failed',
     errorKind: partial ? 'cut_off' : kind,
-    error: { name: 'DirectAssistError', code, status, message: error?.detail || error?.message || '' },
+    ...(!partial && DIRECT_ASSIST_UNREACHED.has(kind) ? { unreached: true } : {}),
+    error: { name: 'DirectAssistError', code: error?.code ?? '', status: error?.status, message: error?.detail || error?.message || '' },
   };
 }
 

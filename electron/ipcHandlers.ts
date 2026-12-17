@@ -142,7 +142,7 @@ import { stripEmbeddedAnswerContract } from './llm/stripEmbeddedAnswerContract';
 import { isCodeVerificationEnabled } from './llm/codeVerification/verificationEnabled';
 import { CodingStreamGate } from './llm/codingStreamGate';
 import { PiLatencyTrace, tracerNow } from './services/telemetry/PiLatencyTracer';
-import { answerModeId, answerTracer, directAssistAi, directAssistEnding, failedEnding, nameAnsweringAi, settleAnswer, streamEnding, type AnswerRef } from './services/telemetry/answerTrace';
+import { answerModeId, answerTracer, directAssistAi, directAssistEnding, directAssistReached, failedEnding, nameAnsweringAi, refusedAnswer, settleAnswer, streamEnding, type AnswerEnding, type AnswerRef } from './services/telemetry/answerTrace';
 import { beginTrace, commitTrace } from './intelligence/IntelligenceTrace';
 import { ProfileTreeService } from './intelligence/ProfileTreeService';
 import { isIntelligenceFlagEnabled, getSourceOwnerEnforcementStage } from './intelligence/intelligenceFlags';
@@ -2849,6 +2849,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         const codexAuthError = llmHelper.getCodexSelectionAuthError();
         if (codexAuthError) {
           event.sender.send('gemini-stream-error', codexAuthError, { streamId: myStreamId });
+          answerTracer.ending(chatTrace.requestId, failedEnding(new Error(codexAuthError)));
           return null;
         }
 
@@ -2894,6 +2895,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                   `Skill "/${skill.id}" is disabled. Enable it in Settings → Skills.`,
                   { streamId: myStreamId },
                 );
+                answerTracer.ending(chatTrace.requestId, { outcome: 'failed', errorKind: 'not_sent' });
                 return null;  // sibling error paths return null; handler is typed `| null`
               }
               skillPromptBlock = SkillsManager.getInstance().buildPromptBlock(skill);
@@ -2916,11 +2918,13 @@ export function initializeIpcHandlers(appState: AppState): void {
                 `Skill "/${candidateId}" not found. Available: ${available}`,
                 { streamId: myStreamId },
               );
+              answerTracer.ending(chatTrace.requestId, { outcome: 'failed', errorKind: 'not_sent' });
               return null;  // sibling error paths return null; handler is typed `| null`
             }
           } catch (skillErr: any) {
             console.warn('[IPC] Skill lookup failed:', skillErr?.message || skillErr);
             event.sender.send('gemini-stream-error', `Skill lookup failed: ${skillErr?.message || 'unknown error'}`, { streamId: myStreamId });
+            answerTracer.ending(chatTrace.requestId, failedEnding(skillErr));
             return null;  // sibling error paths return null; handler is typed `| null`
           }
         }
@@ -8340,7 +8344,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         return null; // Return null as data is sent via events
       } catch (error: any) {
         console.error('[IPC] Error in gemini-chat-stream setup:', error);
-        answerTracer.ending(chatTrace.requestId, failedEnding(error));
+        if (!_chatStreams.stoppedBy(myController)) answerTracer.ending(chatTrace.requestId, failedEnding(error));
         try {
           iTrace.setCorrelation({ errorCategory: error?.name || 'handler_error' })
             .noteError(error?.name || 'handler_error')
@@ -9377,10 +9381,15 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle('direct-assist-stream', async (event, rawRequest: unknown) => {
     const askedAt = tracerNow();
+    // A request turned away here still shows its error in place of an answer: one diagnostic event (answerTrace.ts).
+    const refuse = (requestId: string, error: DirectAssistIpcError): ReturnType<typeof rejectDirectAssist> => {
+      const typed = (rawRequest as { source?: unknown } | null | undefined)?.source === 'typed';
+      refusedAnswer({ trigger: typed ? 'typed' : 'press', at: askedAt }, directAssistEnding(error, false));
+      return rejectDirectAssist(event.sender, requestId, error);
+    };
     const normalized = normalizeDirectAssistRequest(await withPageFormulaScreenshot(rawRequest));
     if (normalized.error || !normalized.request) {
-      return rejectDirectAssist(
-        event.sender,
+      return refuse(
         normalized.requestId,
         normalized.error ?? directAssistError('INVALID_REQUEST', 'Direct Assist request is invalid.'),
       );
@@ -9388,8 +9397,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     const request = normalized.request;
     const settings = SettingsManager.getInstance();
     if (!settings.getDirectAssistEnabled()) {
-      return rejectDirectAssist(
-        event.sender,
+      return refuse(
         request.requestId,
         directAssistError(
           settings.isDirectAssistKilledByOperator() ? 'DIRECT_ASSIST_KILLED' : 'DIRECT_ASSIST_DISABLED',
@@ -9402,8 +9410,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
     const resolvedSkill = resolveDirectAssistSkill(request);
     if (resolvedSkill.error || !resolvedSkill.currentRequest) {
-      return rejectDirectAssist(
-        event.sender,
+      return refuse(
         request.requestId,
         resolvedSkill.error ?? directAssistError('INVALID_REQUEST', 'Direct Assist request is invalid.'),
       );
@@ -9439,8 +9446,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       contextWindowTokens = llmHelper.getDirectAssistContextWindowTokens(selection);
       service = new DirectAssistService(llmHelper);
     } catch {
-      return rejectDirectAssist(
-        event.sender,
+      return refuse(
         request.requestId,
         directAssistError('NO_PROVIDER_CONFIGURED', 'No usable Direct Assist provider is configured.'),
       );
@@ -9616,6 +9622,8 @@ export function initializeIpcHandlers(appState: AppState): void {
           answeredByRung(payload);
           answerTracer.ending(answerId, { outcome: 'answered' });
         } else if (payload.type === 'error') {
+          const reached = directAssistReached(payload.error);
+          if (reached) answeredByRung(reached);
           answerTracer.ending(answerId, directAssistEnding(payload.error, payload.partial === true));
         } else if (payload.type === 'cancel') {
           answerTracer.ending(answerId, { errorKind: active.stoppedBy ?? 'user_stopped' });
@@ -18343,6 +18351,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       let autoAnswerPress = 0;
       // One diagnostic event for this press, both runs of it when a screenshot is asked again cropped (answerTrace.ts).
       const answerRef: AnswerRef = {};
+      // The error that press was answered with instead, for when the engine never got to report one.
+      let pressFailure: AnswerEnding | undefined;
       try {
         pressResult = await _tracked(async () => {
       // The press answers the interviewer speech heard so far: Auto Answer must
@@ -18383,6 +18393,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             )
           ) {
             console.warn('[IPC] generate-what-to-say: malformed image path payload rejected');
+            pressFailure = { outcome: 'failed', errorKind: 'not_sent' };
             return {
               answer: null,
               question: question || 'unknown',
@@ -18401,6 +18412,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               console.warn(
                 `[IPC] generate-what-to-say: invalid image path rejected: ${validation.reason}`,
               );
+              pressFailure = { outcome: 'failed', errorKind: 'not_sent' };
               return {
                 answer: null,
                 question: question || 'unknown',
@@ -18682,6 +18694,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         };
       } catch (error: any) {
         console.error('[IPC] generate-what-to-say error:', error);
+        pressFailure = failedEnding(error);
         // Returns an error object rather than throwing. runTracked's default
         // predicate reads the truthy `error` field and records this as FAILED —
         // a dispute report must never imply service was delivered when it was
@@ -18696,9 +18709,13 @@ export function initializeIpcHandlers(appState: AppState): void {
       });
       } catch (e) {
         pressThrew = true;
+        pressFailure ??= failedEnding(e);
         throw e;
       } finally {
-        try { settleAnswer(answerRef.id, appState.processingHelper.getLLMHelper(), answerRef.signal); } catch { /* diagnostics only */ }
+        try {
+          if (answerRef.id) settleAnswer(answerRef.id, appState.processingHelper.getLLMHelper(), answerRef.signal, pressFailure);
+          else if (pressFailure) refusedAnswer({ trigger: 'press', at: pressedAt }, pressFailure);
+        } catch { /* diagnostics only */ }
         let pressKind: ReturnType<typeof classifyAnswerPress> | null = null;
         try {
           pressKind = classifyAnswerPress({
