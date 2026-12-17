@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: December 15th 2026_
+_Last updated: December 17th 2026_
 
 This policy describes how **Natively** — the desktop application, the **Natively Pro** licensed features, and the **Natively API** managed service — handles your data. We've tried to write it like a person, not a lawyer.
 
@@ -24,13 +24,13 @@ If you're using Natively on behalf of an organisation (under a bulk or team lice
 
 We've designed Natively to keep as much of your data on your device as possible. In practice that means:
 
-- **Audio you capture, screen content, transcripts, notes, and meeting history are stored locally on your device** in a SQLite database. They are **not** uploaded to a Natively-operated server, unless you choose to share meeting transcripts to improve Auto Answer (§3.7).
+- **Audio you capture, screen content, transcripts, notes, and meeting history are stored locally on your device** in a SQLite database. They are **not** uploaded to a Natively-operated server, unless you choose to share meeting transcripts to improve Auto Answer (§3.7). When you use Natively speech-to-text (the Natively API or the Free Trial), our server's own log keeps short excerpts of the transcript for up to 30 days (§4.4).
 - When **Apple Speech** is selected, microphone and system audio are transcribed by Apple's on-device speech framework. The audio is not sent to Natively or a cloud speech provider. macOS may contact Apple to download the selected language's speech asset.
 - When you use a cloud AI, speech-to-text, or search feature, **the relevant text or audio leaves your device only to be processed by the provider you've chosen** (e.g., OpenAI, Anthropic, Google, Groq, Deepgram, ElevenLabs, Azure, IBM, Soniox, Alibaba Cloud (Qwen ASR), Tavily). The result comes back to your device.
-- For **paid products** (Natively Pro, Natively API), we **do** store a small amount of operational data on our servers — your license key, hardware identifier, plan, billing email, and quota counters. We need this to make billing and licensing actually work. We do not store the content you generate.
+- For **paid products** (Natively Pro, Natively API), we **do** store a small amount of operational data on our servers — your license key, hardware identifier, plan, billing email, and quota counters. We need this to make billing and licensing actually work. We do not store the content you generate, apart from the short transcript excerpts in our server log described in §4.4.
 - For the **Free Trial**, we additionally store anti-abuse signals (rate-limited IP, trial tokens, basic usage counters). The trial **starts by itself** the first time you start a meeting with no AI of your own set up, and the meeting overlay tells you when it does. It then runs for 30 minutes on the clock, across meetings. While it runs, your meetings' audio and your questions are processed through the Natively API (§4.4).
-- **Every installation**, paid or not, reports **product-usage events** to our own servers: that the app was opened on a given day, that a meeting was held, which features were used, that a trial was started, that a plan page was opened, and the like. They are **linked to your device and, if you have one, your trial or account**. They cannot contain anything you say, see or type. You can turn them off. See §3.2.1.
-- Installed copies also send **diagnostics** (timings, errors, which provider and model ran) to our servers, which pass them to our log, error-tracking and analytics services (Axiom, Sentry, PostHog). They never contain anything you say, see or type, or any key. The same switch turns them off. See §3.2.2.
+- **Every installation**, paid or not, reports **product-usage events** to our own servers: that the app was opened on a given day, that a meeting was held, which features were used, that a trial was started, that a plan page was opened, and the like. They are **linked to your device and, if you have one, your trial, Natively key or Pro licence**. They cannot contain anything you say, see or type. They are on by default, and you can turn them off. See §3.2.1.
+- Installed copies also send **diagnostics** to our servers: timings, errors, which provider and model answered, how much sound each audio channel picked up in a meeting, and which settings were changed. They are **linked to your device and account**, so we can find them when you contact us, and our server passes them to our log and error-tracking services (Axiom, Sentry; PostHog too while Usage statistics is on). They never contain anything you say, see or type, or any key. Diagnostics are part of running the service, so they are sent whether or not Usage statistics is on. See §3.2.2.
 - We **do not sell** your data. We **do not use your content to train AI models**, except the meeting transcripts you choose to share to improve Auto Answer (§3.7). The desktop app also sends anonymous usage events to **Google Analytics**: that the app was opened or closed, which feature or AI model was used, and how long a session lasted. These events never contain anything you say, see or type, and IP addresses are anonymised. We don't use advertising or marketing trackers inside the desktop app.
 
 The rest of this document explains those flows in detail.
@@ -61,12 +61,15 @@ For Natively Pro, the Natively API, and the Free Trial we maintain a small opera
 | Data | Purpose | Retained for |
 |---|---|---|
 | License key | Activate &amp; validate your Pro license | Duration of the licence + tax-record retention period (typically 7 years under Indian GST &amp; income-tax rules) |
-| Hardware identifier (device fingerprint) | Bind a Pro licence to your device(s); enforce per-licence device limit | Same as license key |
+| Hardware identifier (device fingerprint) | Bind a Pro licence to your device(s); enforce per-licence device limit; tell which device a request, a diagnostic or a review came from | Same as license key |
 | Plan / product / order ID | Operate billing, refunds, and support | Same as above |
 | Billing email | Send order confirmations, renewal notices, security &amp; terms updates, and support | Until you ask us to delete the account, plus any period required by tax law |
 | Quota counters (AI / STT / search) | Enforce plan limits and bill correctly | Rolling — counters reset per cycle; aggregate history kept for accounting |
 | Usage ledger — a record of each AI, search and speech-to-text request we run for you: timestamp, endpoint, provider and model name, token and duration counts, and whether it succeeded or failed | Bill correctly, investigate billing disputes and refunds, diagnose failures, and meet statutory accounting-record obligations | 8 years from the date of the event (Companies Act 2013 record-keeping; GST records for 72 months from annual-return filing) |
 | Licence activity — a timestamped record, at most once every 6 hours, that your licensed application contacted our servers to check its entitlement | Confirm a licence was in active use, investigate billing disputes, detect licence sharing | Same as above |
+| Pro licence link — a one-way hash of your Pro licence key (bought through Dodo Payments or Gumroad), matched to your purchase. For a licence bought on Gumroad, the app sends the key itself to our server once so we can look the purchase up with Gumroad; we then keep only the hash | Know which customer an event, a diagnostic or a review comes from, as we already can for a Natively key | Same as license key |
+| Devices on your account — which devices and installations have used your Natively key or Pro licence, and when first and last | Join a device's history, including the time before you entered your key or licence, to your account, so we can answer a support question | 13 months |
+| Request log — one line for each request your app makes to the Natively API (AI, speech-to-text, search, documents, key and licence checks): the time, the endpoint, the result code, how long it took, which provider served it, which Natively account or trial it was for, and your device | Diagnose failed or slow requests and answer support questions about a particular customer | 90 days |
 | Feature activity reported by the app — which built-in feature ran (for example Technical Interview or Meeting Copilot), whether it completed, failed or was cancelled, how long it took, and a category for any error | Understand which features are used, diagnose failures, and evidence usage in a billing dispute where the work ran on your own device and our servers therefore never saw it | Same as above |
 | App context — application version, operating system, and a random installation identifier generated on your device | Tell one installation of your licence apart from another, and reproduce version-specific bugs | Same as above |
 | Diagnostics — timings and counts from the answer pipeline (how long a step took, how many documents were consulted, whether re-ranking ran) | Diagnose slow or failing behaviour | 45 days |
@@ -74,7 +77,7 @@ For Natively Pro, the Natively API, and the Free Trial we maintain a small opera
 | Anti-abuse signals (rate-limited IP, multi-account heuristics) | Prevent trial farming, refund-rebuy abuse, license sharing | Up to 12 months from last signal |
 | Support correspondence | Answer your questions and keep a record of what we agreed | Up to 3 years from the last message in the thread |
 
-We do **not** store the audio you capture, the screen content you capture, your transcripts, your prompts, or your generated outputs on our servers, except the meeting transcripts you choose to share to improve Auto Answer (§3.7).
+We do **not** store the audio you capture, the screen content you capture, your transcripts, your prompts, or your generated outputs on our servers, except the meeting transcripts you choose to share to improve Auto Answer (§3.7) and the short transcript excerpts our server logs when you use Natively speech-to-text (§4.4).
 
 This applies to the usage ledger too. The ledger records **that** something happened — when,
 through which endpoint, on which model, whether it succeeded, and how much of your quota it
@@ -82,6 +85,11 @@ used. It never records **what** it was about. No prompt text, answer text, résu
 job-description content, meeting transcript, document content, clipboard content, keystroke
 or screenshot is written to it, and neither is any provider API key: your Natively key
 appears only as a one-way hash that cannot be reversed back into the key.
+
+**Reviews.** When you rate Natively in the app, we store the rating and anything you write, the
+app version and operating system, your device identifier, and your Natively account or Pro licence
+if you have one. If you have neither and choose to add your email to the review, we use that email
+only to reply to you about your review.
 
 The installation identifier is a random value generated on your device the first time the app
 runs. It is not derived from your hardware, and we do not collect a hardware fingerprint for
@@ -108,7 +116,7 @@ have a trial or an account, to that trial or account.
 | Data | Purpose | Retained for |
 |---|---|---|
 | Hardware identifier (the same device fingerprint used for trials and licences) and a random installation identifier | Recognise the same device across launches and reinstalls, and tell installations apart | 13 months |
-| Your trial or your Natively account, worked out by our server from the trial token or Natively key the app sends with the request (through the account: your billing email and plan) | Know which trial or customer an event belongs to | 13 months |
+| Your trial or your Natively account, worked out by our server from the trial token, Natively key or Pro licence (a one-way hash of it) the app sends with the request (through the account: your billing email and plan) | Know which trial or customer an event belongs to | 13 months |
 | Usage events — the app was opened for the first time; the app was used on a given day; a getting-started step was shown or completed; a meeting started or ended (including one cut short because the app was closed), how many whole minutes it lasted, how many answers it produced and how many lines of transcript (a count, never the text); when Auto Answer ran in it, counts of the questions it considered, answered by itself, stayed silent on while you pressed for an answer, and had replaced by your own press, how many it decided on your device, which built-in mode type was active (or that it was one of your own modes) and which on-device model build was installed, never the questions or the answers; an answer could not be given, and the kind of reason, chosen from a fixed list (for example: no AI is set up, a key was refused, the request timed out) and never the provider's message; live transcription stopped, and the kind of reason, chosen from a fixed list (the speech service refused the key, the speech minutes or credits ran out, it kept failing, or an on-device model could not start), never the provider's message; which features you used that day; a card or a locked feature was shown, and what you chose; a free trial was started, or could not be and why; a checkout page was opened, and from which screen; on Settings › Plans & Billing, which plan cards a mouse or pen rested on and for how many whole seconds, and how many times Monthly / Yearly was switched; your answer to the card *What's stopping you?*, one of eight fixed choices, or that you closed it or chose *Don't ask again*; your answer to the card *Where did you find us?*, one of twelve fixed choices, or that you closed it or chose *Don't ask again*; a licence key or API key was entered, and whether it was accepted | Understand how the product is used, where people give up, and what leads to a purchase | 13 months |
 | The state of the installation at that moment, as yes/no values — whether it is on a trial, has a plan, has a Pro licence, or uses its own AI keys — with the application version and operating system | Compare those groups | 13 months |
 | Country — a two-letter country code that our server works out from the network address the request arrives from | See roughly where in the world the app is in use, and show it per country on our website (see below) | 13 months |
@@ -187,7 +195,9 @@ exists to stop made-up installations being reported to us; it sends nothing abou
 
 **What gets linked.** Events from one device are joined into one history, so we can see the steps
 one person took. When you start a free trial or use a Natively key, those events are linked to that
-trial or account. When you open a checkout page from the app, the link carries your installation
+trial or account, and the same happens when the app holds a Pro licence. Once a key or licence has
+been used on a device, that device's earlier events, from before you entered it, are linked to the
+account too, including when you bought on our website and not in the app. When you open a checkout page from the app, the link carries your installation
 identifier and the screen you came from, and Dodo Payments returns both to us with the purchase, so
 a purchase is linked to the installation it started from. Your purchase history is part of the same
 record: the purchase, each renewal, a cancellation, a failed renewal payment, and any refund or
@@ -198,42 +208,56 @@ need to, for example to answer a support question.
 
 **Turning it off.** Open **Settings › General › Advanced** and turn off **Usage statistics**. That
 stops these events, discards any that had not been sent yet, and stops the identifier being added
-to checkout links. It is on by default. If you email **privacy@heynatively.com**, we will also
+to checkout links. It is on by default. It does not stop the diagnostics in §3.2.2, or the request
+log, device links and Pro licence link in §3.2: those are part of running the service. If you email **privacy@heynatively.com**, we will also
 delete the events already reported for your device and account.
 
-The switch does not change the records described in §3.2 for paid products and the Free Trial
-(the usage ledger, licence activity and the feature activity a licensed app reports). Billing and
-dispute handling depend on those, so they continue while you hold a licence or a plan.
+The switch does not change the records described in §3.2 (the usage ledger, licence activity, the
+feature activity a licensed app reports, the request log, the devices on your account and the Pro
+licence link). Billing, support and dispute handling depend on those, so they continue whatever the
+switch says.
 
 ### 3.2.2 Diagnostics from the desktop app
 
 Installed copies of the app also send **diagnostic events** to our own servers, whether or not you
 have bought anything, so we can see when something breaks or is slow and fix it, often before anyone
-reports it.
+reports it, and so we can see what happened when you contact us. They are linked to your device and,
+when you have one, your trial, Natively key or Pro licence.
 
 - **What they contain:** which part of the app ran and how long each step took (for example how long
   the first words of an answer took to appear); which AI, speech-to-text or search provider and model
   were used; errors and the kind of error (for example a key was refused, a connection dropped, or a
   fault in the app itself, with its type, its code and the file and line in our code where it
   happened, never its message);
-  counts and sizes (how many documents were consulted, how many tokens a request used); the app
-  version, the operating system, the random installation identifier, and the country your connection
-  comes from (worked out from the address, which is not kept).
+  counts and sizes (how many documents were consulted, how many tokens a request used); for each
+  answer, what started it (your press, Auto Answer or a chat message), whether Natively, your own key
+  or a model on your computer answered, how long the first words and the whole answer took, and how it
+  ended (answered, nothing to answer, or the kind of error); for each meeting and each audio channel
+  (your microphone and your computer's sound), how many seconds were captured, how many had sound in
+  them, how many transcript lines came out (a count, never the text), which speech service was used
+  and the kind of audio device; when a setting changes, which one (the AI or speech service, Auto
+  Answer, the mode, Undetectable) and what it changed to, never a key; the app version, the operating
+  system, the random installation identifier, your hardware identifier, and the country your
+  connection comes from (worked out from the address, which is not kept).
 - **What they never contain:** anything you say, see or type: no audio, transcript, prompt, answer,
-  note, document, résumé, screenshot or clipboard content, and no API key, password or licence key.
+  note, document, résumé, screenshot or clipboard content, and no API key, password or licence key
+  (only the one-way licence hash described in §3.2).
   The app removes these before sending, and our server removes them again before passing anything on.
 - **Where they go:** to our server, which passes them to the services we use to run Natively:
   **Axiom** (log storage, every event), **Sentry** (error tracking, error events only) and **PostHog**
   (product analytics, a short list of events such as the app starting, a meeting starting or ending,
-  and errors). Sentry and PostHog receive the installation identifier only in a one-way hashed form;
-  Axiom stores it so we can match a support request to the right installation. The app itself holds
-  no key for any of these services.
+  and errors; only while Usage statistics is on). Sentry and PostHog receive the installation
+  identifier only in a one-way hashed form; Axiom stores it, with your hardware identifier and which
+  Natively account, trial or Pro licence it belongs to, so we can match a support request to the right
+  person and installation. The app itself holds no key for any of these services.
 - **How long:** at most 13 months (Axiom and Sentry keep them for much less).
 - **When:** in batches about every 30 seconds; while a meeting runs they wait and are sent after it.
   Anything not yet sent when the app quits or crashes is kept in the app's folder and sent at the
   next launch.
-- **Turning it off:** the same **Usage statistics** switch (Settings › General › Advanced) stops them
-  and discards any not yet sent. They go to our own server, the one the app already uses, so they are
+- **Usage statistics:** diagnostics are part of running the service, so they are sent whether or not
+  **Usage statistics** (Settings › General › Advanced) is on. That switch stops the product-usage
+  events in §3.2.1 and our passing of events to PostHog. To have your diagnostics deleted, email
+  **privacy@heynatively.com**. They go to our own server, the one the app already uses, so they are
   also sent while the app is in Undetectable mode.
 
 ### 3.3 What payment processors handle
@@ -334,7 +358,7 @@ The search feature (where enabled) calls **Tavily** or, where you've configured 
 
 ### 4.4 Natively-managed services
 
-When you use the **Natively API** (instead of BYOK), your inputs flow through our infrastructure to one or more of the providers listed above, and the response flows back. We do **not** persist the content of these requests. We do log request metadata (timestamp, plan, quota usage, status) for billing, abuse prevention, and quality monitoring; that metadata is retained for up to 90 days. When one of our servers fails a request, the failure is recorded with our error-tracking service, Sentry: which endpoint, the status, a request id, and the error's own technical message and where in our code it happened, with anything that looks like a key or an email address removed. The request and the response themselves are never sent.
+When you use the **Natively API** (instead of BYOK), your inputs flow through our infrastructure to one or more of the providers listed above, and the response flows back. We do **not** persist the content of these requests, with one exception: when you use Natively speech-to-text, our server writes short excerpts of the transcript to its own log (up to 100 characters per log line, including lines still being transcribed), tagged with a one-way hash of your key. Our hosting provider, Railway, keeps that log for up to 30 days. It is used only to diagnose transcription problems and is not passed to Axiom, Sentry or PostHog. We do log request metadata (timestamp, endpoint, status, duration, provider, plan, quota usage, and which account and device it came from) for billing, support, abuse prevention and quality monitoring; that metadata is retained for up to 90 days (see the request log in §3.2). When one of our servers fails a request, the failure is recorded with our error-tracking service, Sentry: which endpoint, the status, a request id, and the error's own technical message and where in our code it happened, with anything that looks like a key or an email address removed. The request and the response themselves are never sent.
 
 The **free trial** uses the Natively API in the same way. It starts by itself when you start a meeting and have no AI of your own set up (no provider key, no local model, no Natively key), and lasts 30 minutes from that moment, whether that is one meeting or several. The welcome screen says this before your first meeting, and the meeting overlay says it again at the moment the trial starts, with a button that opens AI Providers so you can use your own keys instead. If you have set up your own AI, no trial is started.
 
