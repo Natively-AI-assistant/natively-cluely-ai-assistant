@@ -8429,6 +8429,9 @@ export class AppState {
 
     const meetingGeneration = ++this._meetingGeneration;
     this.isMeetingActive = true;
+    // A shared Cohere speech model waiting out its minute after the last
+    // meeting stays loaded for this one (modelPreloader.meetingEnded()).
+    this.tellSpeechPreloader('meetingStarted');
     this.autoAnswerUsage.meetingStarted();
     // The meeting keeps the bandwidth: a background model download waits for the next quiet moment.
     try { this._modelAutoInstall?.onMeetingStart(); } catch { /* none running */ }
@@ -8901,6 +8904,21 @@ export class AppState {
     meetingMuteSync.setMeetingActive(false);
   }
 
+  /**
+   * Tells the local speech model preloader that a meeting started or ended.
+   * Never lets a fault there reach the meeting: the worst outcome of a missed
+   * call is a model that stays loaded, or is loaded again, between meetings.
+   * No OS call on either platform.
+   */
+  private tellSpeechPreloader(event: 'meetingStarted' | 'meetingEnded'): void {
+    try {
+      const { modelPreloader } = require('./audio/whisper/modelPreloader');
+      modelPreloader[event]();
+    } catch (e: any) {
+      console.warn(`[Main] Speech model preloader ${event} failed:`, e?.message ?? e);
+    }
+  }
+
   private async endMeetingTransition(): Promise<void> {
     cancelSessionCalendarLink();
     // No more speaking reports once Stop is pressed; the save closes what was open.
@@ -9004,6 +9022,9 @@ export class AppState {
     // "Meeting ongoing" pill reverts to "Start Natively" immediately;
     // trailing transcript finals are still accepted via `_isDraining`.
     this.isMeetingActive = false;
+    // The shared Cohere speech model is kept for a minute, then given back.
+    // Told here, while this meeting's channels still have it loaded.
+    this.tellSpeechPreloader('meetingEnded');
     this._meetingGeneration++;
     this._isDraining = true;
     this.sttGap.endMeeting();

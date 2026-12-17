@@ -184,3 +184,61 @@ for (const model of MODELS) {
     assert.equal(exited, 0, 'the worker thread ended on its own, with a clean exit');
   });
 }
+
+// The copy kept for a minute after a meeting (ModelPreloader.meetingEnded):
+// a hold with no channel open. What makes the quick restart instant is that
+// the worker still has the model when every channel has closed, so this is
+// run against the real worker and the real model. Nano only: the 2B model
+// goes through the same lines and costs 2 GB more to load here.
+{
+  const id = built ? files.COHERE_TRANSCRIBE_2_NANO_ID : '';
+  const modelDir = built ? path.join(cacheDir, ...id.split('/')) : '';
+  const skip = !built
+    ? 'dist-electron is not built'
+    : (!files.isCohereModelCached(modelDir, id)
+      ? `${id} is not installed at ${modelDir}`
+      : (!fs.existsSync(KNOWN_PHRASE_WAV) ? 'the known-phrase fixture is missing' : false));
+
+  test('Cohere Transcribe 2 Nano: held with no channel open, the model stays loaded for the next meeting', { skip, timeout: 240_000 }, async () => {
+    shared.__resetSharedCohereWorkerForTests(id);
+    gate.__resetOnnxGateForTests();
+    const phrase = readPcm16Mono(KNOWN_PHRASE_WAV);
+
+    // A meeting: both channels on the worker.
+    const t0 = Date.now();
+    const mic = await shared.acquireSharedCohereWorker(id, 'mic', ['cpu'], cacheDir, workerPath);
+    const loadMs = Date.now() - t0;
+    const system = await shared.acquireSharedCohereWorker(id, 'system', ['cpu'], cacheDir, workerPath);
+    let exited = null;
+    mic.worker.on('exit', (code) => { exited = code; });
+
+    // Stop: the hold is taken, then both channels leave.
+    const letGo = shared.retainSharedCohereWorker(id);
+    assert.equal(typeof letGo, 'function');
+    mic.release();
+    system.release();
+    await new Promise((r) => setTimeout(r, 1500));
+    assert.equal(shared.isSharedCohereWorkerRunning(id), true, 'kept with no channel open');
+    assert.equal(exited, null);
+
+    // The next meeting inside the minute joins the loaded model and is heard.
+    const t1 = Date.now();
+    const mic2 = await shared.acquireSharedCohereWorker(id, 'mic', ['cpu'], cacheDir, workerPath);
+    const joinMs = Date.now() - t1;
+    assert.strictEqual(mic2.worker, mic.worker);
+    assert.ok(joinMs < Math.max(250, loadMs / 3), `the model was loaded again? first load ${loadMs} ms, this join ${joinMs} ms`);
+    const ch = channelOn(mic2.worker, 'mic');
+    ch.send('t1', phrase, false);
+    assert.ok(saysTheKnownPhrase((await ch.answerTo('t1')).text));
+    console.log(`[held-with-no-channel] first load ${loadMs} ms, join after every channel had closed ${joinMs} ms`);
+
+    // That meeting ends and the minute runs out: the worker goes.
+    ch.off();
+    mic2.release();
+    assert.equal(shared.isSharedCohereWorkerRunning(id), true, 'still held');
+    letGo();
+    assert.equal(shared.isSharedCohereWorkerRunning(id), false);
+    for (let i = 0; i < 100 && exited === null; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(exited, 0, 'the worker thread ended on its own, with a clean exit');
+  });
+}

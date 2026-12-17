@@ -22,7 +22,7 @@ import path from 'path';
 import { buildWorkerInitMessage } from './inferenceConfig';
 import { resolveWhisperWorkerPath } from './workerPathResolver';
 import { acquireSharedNemotronWorker } from './nemotron/sharedWorkerRegistry';
-import { acquireSharedCohereWorker, cohereChannelsShareWorker } from './cohere/sharedWorker';
+import { acquireSharedCohereWorker, cohereChannelsShareWorker, retainSharedCohereWorker } from './cohere/sharedWorker';
 import { retireOnnxWorker, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
 
 // Stable channelId for the preloader's warm hold. Distinct from LocalWhisperSTT's
@@ -115,8 +115,27 @@ export function clearLoadSentinel(modelId?: string): void {
  */
 function usesRegistryWarmup(modelId: string): boolean {
     const id = modelId.toLowerCase();
-    return id.includes('nemotron') || (id.includes('cohere-transcribe') && cohereChannelsShareWorker());
+    return id.includes('nemotron') || isSharedCohereModel(modelId);
 }
+
+/** A Cohere Transcribe model whose channels share one worker right now (Settings or the environment variable). */
+function isSharedCohereModel(modelId: string): boolean {
+    return modelId.toLowerCase().includes('cohere-transcribe') && cohereChannelsShareWorker();
+}
+
+/**
+ * How long the shared Cohere Transcribe copy stays loaded after a meeting
+ * ends. Until this existed it stayed for the rest of the app session: about
+ * 0.8 GB with Nano and 1.3 GB with the 2B model held by an app nobody was
+ * using (macOS, 2026-12-16), where one copy per channel falls back to about
+ * 0.3 GB when its meeting ends. A meeting started again inside the minute
+ * still joins the loaded copy in about 20 ms; after it, the next meeting
+ * loads the model once, as it does with one copy per channel.
+ *
+ * Cohere only. Nemotron's copy is held between meetings on purpose (see
+ * preload()), and that is not changed here.
+ */
+export const SHARED_COHERE_IDLE_RELEASE_MS = 60_000;
 
 class ModelPreloader {
     private warmWorker: Worker | null = null;
@@ -125,6 +144,8 @@ class ModelPreloader {
     // refcount hold that keeps its shared worker (and the three loaded ONNX
     // sessions) alive between meetings, so mic/system JOIN instead of cold
     // starting. Released when the selected model changes away from Nemotron.
+    // Also the hold on a shared Cohere Transcribe worker, which unlike
+    // Nemotron's is given back a minute after a meeting (meetingEnded()).
     private nemotronWarmRelease: (() => void) | null = null;
     private nemotronWarmModelId: string | null = null;
     private nemotronWarmLoading = false;
@@ -134,6 +155,17 @@ class ModelPreloader {
      * one loads is recorded here and acted on when that load returns.
      */
     private registryWarmWantedId: string | null = null;
+    /**
+     * The selected model while it is a Cohere Transcribe model with shared
+     * channels, else null. Its copy is given back a while after a meeting
+     * (meetingEnded()). Kept apart from registryWarmWantedId, which is null
+     * whenever no hold is wanted: this one says which model the NEXT
+     * meeting's copy belongs to after the hold has been given back.
+     */
+    private sharedCohereModelId: string | null = null;
+    private sharedCohereIdleTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Between meetingStarted() and meetingEnded(). */
+    private meetingActive = false;
     private loadingWorker: Worker | null = null;
     private pendingModelId: string | null = null;
     private loading = false;
@@ -233,6 +265,7 @@ class ModelPreloader {
     /** Drops the Nemotron warm hold, if any. Safe to call unconditionally. */
     private releaseNemotronWarmHold(): void {
         this.registryWarmWantedId = null;
+        this.cancelSharedCohereIdleRelease();
         if (!this.nemotronWarmRelease) return;
         console.log(`[ModelPreloader] Releasing shared-worker warm hold for ${this.nemotronWarmModelId}`);
         try { this.nemotronWarmRelease(); } catch { /* registry already torn down */ }
@@ -281,6 +314,7 @@ class ModelPreloader {
      * Platform-neutral: worker threads and the registry, no OS call.
      */
     retarget(modelId: string | null, opts: { warm: boolean }): void {
+        this.noteSelectedModel(modelId);
         const viaRegistry = modelId !== null && usesRegistryWarmup(modelId);
         if (!viaRegistry || (this.nemotronWarmModelId !== modelId && this.registryWarmWantedId !== modelId)) {
             this.releaseNemotronWarmHold();
@@ -290,7 +324,98 @@ class ModelPreloader {
         if (modelId !== null && opts.warm) this.preload(modelId);
     }
 
+    /**
+     * Records whether the selected model is a Cohere Transcribe model with
+     * shared channels. A change of model, or of the sharing choice, ends any
+     * wait that was running for the previous one.
+     */
+    private noteSelectedModel(modelId: string | null): void {
+        const shared = modelId !== null && isSharedCohereModel(modelId) ? modelId : null;
+        if (shared === this.sharedCohereModelId) return;
+        this.cancelSharedCohereIdleRelease();
+        this.sharedCohereModelId = shared;
+    }
+
+    private cancelSharedCohereIdleRelease(): void {
+        if (!this.sharedCohereIdleTimer) return;
+        clearTimeout(this.sharedCohereIdleTimer);
+        this.sharedCohereIdleTimer = null;
+    }
+
+    /**
+     * A meeting is starting. A shared Cohere copy that was waiting out its
+     * time after the previous meeting stays loaded, and this meeting's
+     * channels join it.
+     *
+     * Called from the main process where the meeting flag is set. No OS call.
+     */
+    meetingStarted(): void {
+        this.meetingActive = true;
+        this.cancelSharedCohereIdleRelease();
+    }
+
+    /**
+     * A meeting has ended (Stop was pressed; its channels may still be
+     * finishing their last sentence). The shared Cohere Transcribe copy is
+     * kept for `delayMs` more, so a meeting started again straight away does
+     * not load the model again, and is then given back.
+     *
+     * The copy the preloader warmed at launch is the one given back after the
+     * first meeting. After that the preloader holds nothing, and a later
+     * meeting's copy would go the moment its channels stopped, so a hold is
+     * taken here while that copy still exists. It is a count on the worker
+     * that is there (retainSharedCohereWorker): no channel, no load, no wait,
+     * so it needs no free memory and cannot start a worker of its own.
+     *
+     * Giving the hold back cannot cut a transcript short. The worker ends
+     * only when its last channel has left, and the meeting's channels leave
+     * when they have finished (main.ts waits for their last sentence first).
+     *
+     * Nemotron's hold and a Cohere model with one copy per channel are not
+     * touched. Platform-neutral: a timer and the worker registry.
+     */
+    meetingEnded(delayMs: number = SHARED_COHERE_IDLE_RELEASE_MS): void {
+        this.meetingActive = false;
+        this.cancelSharedCohereIdleRelease();
+        const modelId = this.sharedCohereModelId;
+        // The sharing choice can change without a model change reaching
+        // noteSelectedModel() first, so it is asked again here.
+        if (!modelId || !isSharedCohereModel(modelId)) return;
+        const held = this.nemotronWarmModelId === modelId && this.nemotronWarmRelease !== null;
+        const taking = this.nemotronWarmLoading && this.registryWarmWantedId === modelId;
+        if (!held && !taking) {
+            const release = retainSharedCohereWorker(modelId);
+            // Nothing to keep: the meeting's worker is already gone (its
+            // channels failed or have left), and loading the model again only
+            // to drop it a minute later would be a load for nothing.
+            if (!release) return;
+            this.nemotronWarmRelease = release;
+            this.nemotronWarmModelId = modelId;
+            this.registryWarmWantedId = modelId;
+        }
+        const timer = setTimeout(() => {
+            if (this.sharedCohereIdleTimer !== timer) return;
+            this.sharedCohereIdleTimer = null;
+            this.releaseSharedCohereAfterIdle(modelId, delayMs);
+        }, Math.max(0, delayMs));
+        // Never the reason the app stays open at quit.
+        (timer as { unref?: () => void }).unref?.();
+        this.sharedCohereIdleTimer = timer;
+    }
+
+    private releaseSharedCohereAfterIdle(modelId: string, waitedMs: number): void {
+        if (this.meetingActive || this.sharedCohereModelId !== modelId) return;
+        const held = this.nemotronWarmModelId === modelId && this.nemotronWarmRelease !== null;
+        // A hold still being taken is given back when it arrives: with no
+        // model wanted, preloadNemotronViaRegistry() releases it on return.
+        const taking = this.nemotronWarmLoading && this.registryWarmWantedId === modelId;
+        if (!held && !taking) return;
+        console.log(`[ModelPreloader] No meeting for ${Math.round(waitedMs / 1000)} s: giving back the shared Cohere Transcribe copy of ${modelId}`);
+        this.releaseNemotronWarmHold();
+    }
+
     preload(modelId: string): void {
+        this.noteSelectedModel(modelId);
         // Dual-channel Nemotron routes worker acquisition entirely through
         // sharedWorkerRegistry.ts, so it must NOT go through this class's
         // "one warm worker, hand it to whichever channel asks first" scheme —

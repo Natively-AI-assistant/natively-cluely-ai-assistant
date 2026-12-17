@@ -339,7 +339,36 @@ export async function acquireSharedWorker(
   return { worker: capturedWorker, channelId, release };
 }
 
-function releaseChannel(state: SharedNemotronWorkerState, capturedWorker: Worker, channelId: string, family: SharedWorkerFamily): void {
+/**
+ * Keeps `family`'s worker for `modelId` alive without opening a channel on
+ * it: one more count, taken at once, and the function that gives it back.
+ * null when no such worker exists; nothing is started.
+ *
+ * For a caller that wants a loaded model to outlive the channels using it
+ * (the preloader, for a minute after a meeting). acquireSharedWorker() is the
+ * wrong tool for that: it waits its turn first, the channels can leave in the
+ * meantime, and it then starts a new worker and loads the model again. This
+ * cannot: it either counts on the worker that is there or does nothing.
+ *
+ * The worker keeps its loaded sessions with no channel open (closeChannel in
+ * whisperWorker.ts only forgets the channel), so the next channel joins a
+ * loaded model. Giving the hold back ends the worker when it was the last.
+ */
+export function retainSharedWorker(family: SharedWorkerFamily, modelId: string): (() => void) | null {
+  const state = getState(family);
+  const capturedWorker = state.worker;
+  if (!capturedWorker || state.modelId !== modelId) return null;
+  state.refCount++;
+  console.log(`[sharedWorkerRegistry] ${family.label} worker retained with no channel (refCount=${state.refCount})`);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    releaseChannel(state, capturedWorker, null, family);
+  };
+}
+
+function releaseChannel(state: SharedNemotronWorkerState, capturedWorker: Worker, channelId: string | null, family: SharedWorkerFamily): void {
   if (state.worker !== capturedWorker) {
     // The shared worker has already been reset/replaced — either it crashed
     // (attachRegistryListeners already reset state) or an entirely new
@@ -349,10 +378,13 @@ function releaseChannel(state: SharedNemotronWorkerState, capturedWorker: Worker
     return;
   }
   state.refCount = Math.max(0, state.refCount - 1);
-  try {
-    capturedWorker.postMessage({ type: 'closeChannel', channelId });
-  } catch {
-    /* worker may already be gone */
+  // A hold from retainSharedWorker() opened no channel, so it has none to close.
+  if (channelId !== null) {
+    try {
+      capturedWorker.postMessage({ type: 'closeChannel', channelId });
+    } catch {
+      /* worker may already be gone */
+    }
   }
   if (state.refCount > 0) return;
   // Last channel — tear the whole worker down.

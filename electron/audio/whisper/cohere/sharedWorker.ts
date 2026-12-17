@@ -22,12 +22,18 @@
 // wait (`waitsBehindOtherChannel`). `npm run bench:cohere-sharing` repeats
 // the comparison on the machine it is run on.
 //
+// Between meetings: the copy warmed at launch, and the copy of every later
+// meeting, is kept for a minute after the meeting ends and then given back
+// (ModelPreloader.meetingEnded), so an idle app does not hold 0.8 GB (Nano)
+// or 1.3 GB (2B). A meeting started inside the minute joins the loaded copy.
+//
 // Main process only (the registry spawns the worker). Nothing here depends on
 // the operating system.
 
 import type { Worker } from 'worker_threads';
 import {
   acquireSharedWorker,
+  retainSharedWorker,
   sharedWorkerIsRunning,
   __resetSharedWorkerForTests,
   type SharedWorkerFamily,
@@ -116,6 +122,15 @@ export function acquireSharedCohereWorker(
  */
 export function isSharedCohereWorkerRunning(modelId: string): boolean {
   return sharedWorkerIsRunning(cohereSharedWorkerFamily(modelId), modelId);
+}
+
+/**
+ * Keeps the shared worker of `modelId` loaded after its channels leave, and
+ * returns the function that lets it go; null when there is no such worker
+ * (nothing is loaded for this). See retainSharedWorker in the registry.
+ */
+export function retainSharedCohereWorker(modelId: string): (() => void) | null {
+  return retainSharedWorker(cohereSharedWorkerFamily(modelId), modelId);
 }
 
 /** Test-only: forget the shared worker of `modelId`. */
