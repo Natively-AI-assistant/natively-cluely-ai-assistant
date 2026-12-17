@@ -1598,6 +1598,27 @@ export const HEARD_QUESTION_ANSWER_SIDE_GROUNDED = '\n(It asks about the user\'s
 const ADDRESSED_TO_USER_RE = /\b(?:you|your|yours|yourself|yourselves)\b/i;
 
 /**
+ * THE CLOSING SENTENCE (2026-12-17). In General, a heard question is usually answered in one or two sentences, and
+ * the model then rounds the answer off with a sentence of its own: a plan or wish given to the user ("I'd also want
+ * to build in ..."), a verdict ("so the margin held up"), a consequence ("so next year's budget reflects that").
+ * Audited one answer at a time, that closing sentence is where almost every unsupported statement in General sits,
+ * and the edit pass leaves it alone by design (a judgment or a small commitment is not a claim it lists). The system
+ * prompt already says to stop once the question is answered; this says it at the question. General only, and only
+ * when the user has notes or files loaded and the turn draws no table or diagram: no other request changes.
+ * NATIVELY_GENERAL_CLOSING_NOTE=0 turns it off.
+ */
+export const GENERAL_CLOSING_NOTE = '\n(Answer what was asked, a view or a next step included when that is the question, then stop. No closing sentence '
+  + 'of your own after it: no plan, wish or next step the notes do not give, no verdict on how things are going, no reassurance, no consequence '
+  + 'drawn from the facts. Saying that something is not known is fine.)';
+export function generalClosingNote(input: { modeId: string | undefined; heard: boolean; ownMaterial: string; visualTurn?: boolean }): string {
+  if (!input.heard || input.modeId !== 'general') return '';
+  // With nothing of the user's own loaded there are no notes to hold the answer to, and a turn that draws a table or
+  // a diagram has its own closing lines in the diagram contract: both keep the request they had.
+  if (input.visualTurn || !String(input.ownMaterial ?? '').trim()) return '';
+  return process.env.NATIVELY_GENERAL_CLOSING_NOTE === '0' ? '' : GENERAL_CLOSING_NOTE;
+}
+
+/**
  * NOTES ARE SAID (2026-12-01). The user's notes are material for the answer, also a line they marked "do not
  * disclose". The app no longer withholds such a line. The model still follows the marking by itself: on the captured
  * prompts of 20 direct questions about a marked note it said what the note says in about a third of replies, and in
@@ -2137,6 +2158,8 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     modeId: policy.id, heard: Boolean(input.heardQuestion),
     ownMaterial: `${userSideEvidence(packed.evidenceBlock).notes}\n${ownShapeInput.ownWords}`,
   });
+  const generalOwnSide = userSideEvidence(packed.evidenceBlock);
+  const generalOwnMaterial = `${generalOwnSide.notes}${generalOwnSide.resume}${ownShapeInput.ownWords}`;
   // A marker written for the other side must not be turned on the user: a typed question about their own notes is answered to them.
   const privateTyped = input.heardQuestion ? '' : privateTypedNote({
     modeId: policy.id, typedByUser: input.typedByUser === true, question: d.resolvedQuestion, alreadyTold: commitmentNotice === TYPED_COMMITMENT_NOTICE,
@@ -2320,7 +2343,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid : (input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) : (input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,

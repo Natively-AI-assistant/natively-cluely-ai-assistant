@@ -1,0 +1,107 @@
+// The closing sentence in General (2026-12-17).
+//
+// Audited one answer at a time, about 4 in 10 General answers carried a statement the user's notes and the meeting
+// did not support, with the earlier prompt and with the size-cut prompt alike. Almost all of them sat in a closing
+// sentence added after the question was already answered: a plan or wish given to the user, a verdict, a
+// consequence. A heard question in General now carries one line that says to stop there.
+//
+// General only, heard questions only, and only with the user's own notes or files loaded and no table or diagram on
+// the turn: every other request is the one it was before.
+// String work only: no platform branch, the same on macOS and Windows.
+//
+// Run: npm run build:electron && node --test electron/context-intelligence/__tests__/GeneralClosingNote2026_12_17.test.mjs
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const dist = path.resolve(process.cwd(), 'dist-electron/electron');
+const load = (p) => import(pathToFileURL(path.join(dist, p)).href);
+const { MODE_POLICIES } = await load('context-intelligence/policies/mode-policy-registry.js');
+const { decide } = await load('context-intelligence/orchestration/orchestrator.js');
+const { composePrompt, GENERAL_CLOSING_NOTE, generalClosingNote } = await load('context-intelligence/generation/prompt-composer.js');
+
+const SWITCH = 'NATIVELY_GENERAL_CLOSING_NOTE';
+const withEnv = (value, fn) => {
+  const before = process.env[SWITCH];
+  if (value === undefined) delete process.env[SWITCH]; else process.env[SWITCH] = value;
+  try { return fn(); } finally { if (before === undefined) delete process.env[SWITCH]; else process.env[SWITCH] = before; }
+};
+const compose = (modeId, question, over = {}) => composePrompt({
+  decision: decide({ requestId: 'r', requestSequence: 1, surface: 'what_to_answer', modeId, scope: { userId: 'u1' }, sessionId: 's', manualQuestion: question, hasAttachedDocuments: true, attachedFileNames: ['notes.md'] }),
+  policy: MODE_POLICIES[modeId], evidence: [], heardQuestion: true, conversationSummary: `[INTERVIEWER]: ${question}`, ...over,
+});
+const NOTES = '# Notes for the call\n- Cash in the bank on 30 September: $64,300.\n- We have not done a stock count since June.';
+const OTHER_MODES = Object.keys(MODE_POLICIES).filter((m) => m !== 'general');
+
+describe('the closing-sentence note', () => {
+  test('a heard question in General carries it, once, after the question', () => withEnv(undefined, () => {
+    const p = compose('general', 'When did you last do a stock count?', { modeNotes: NOTES });
+    assert.equal(p.user.split(GENERAL_CLOSING_NOTE).length, 2);
+    assert.ok(p.user.indexOf(GENERAL_CLOSING_NOTE) > p.user.indexOf('# Question'));
+  }));
+
+  test('a typed question in General does not', () => withEnv(undefined, () => {
+    const p = compose('general', 'when did we last do a stock count?', { modeNotes: NOTES, heardQuestion: false, typedByUser: true });
+    assert.ok(!p.user.includes(GENERAL_CLOSING_NOTE));
+  }));
+
+  test('General with nothing of the user\'s own loaded keeps the request it had', () => {
+    const on = withEnv(undefined, () => compose('general', 'What would you do about the launch date?'));
+    const off = withEnv('0', () => compose('general', 'What would you do about the launch date?'));
+    assert.ok(!on.user.includes(GENERAL_CLOSING_NOTE));
+    assert.equal(on.user, off.user);
+    assert.equal(on.system, off.system);
+  });
+
+  test('what the user said in the meeting is not "their own material": no files, no note', () => {
+    const spoken = { conversationSummary: '[ME]: Cash in the bank was sixty four thousand at the end of September.\n[INTERVIEWER]: What would you do about the launch date?' };
+    const on = withEnv(undefined, () => compose('general', 'What would you do about the launch date?', spoken));
+    const off = withEnv('0', () => compose('general', 'What would you do about the launch date?', spoken));
+    assert.ok(!on.user.includes(GENERAL_CLOSING_NOTE));
+    assert.equal(on.user, off.user);
+  });
+
+  test('a turn that draws a table or a diagram keeps the request it had', () => {
+    const turn = { diagramTurn: { note: 'The diagram contract in the system prompt applies to this turn.' }, modeNotes: NOTES };
+    const on = withEnv(undefined, () => compose('general', 'How does that compare with last year?', turn));
+    const off = withEnv('0', () => compose('general', 'How does that compare with last year?', turn));
+    assert.ok(!on.user.includes(GENERAL_CLOSING_NOTE));
+    assert.equal(on.user, off.user);
+  });
+
+  test('no other mode carries it, and the off switch changes nothing there', () => {
+    assert.ok(OTHER_MODES.length >= 8, 'the eight other built-in modes are checked');
+    for (const mode of OTHER_MODES) {
+      const on = withEnv(undefined, () => compose(mode, 'When did you last do a stock count?', { modeNotes: NOTES }));
+      const off = withEnv('0', () => compose(mode, 'When did you last do a stock count?', { modeNotes: NOTES }));
+      assert.ok(!on.user.includes(GENERAL_CLOSING_NOTE), mode);
+      assert.equal(on.user, off.user, mode);
+      assert.equal(on.system, off.system, mode);
+    }
+  });
+
+  test('the switch turns it off in General and leaves the rest of the request as it was', () => {
+    const on = withEnv(undefined, () => compose('general', 'When did you last do a stock count?', { modeNotes: NOTES }));
+    const off = withEnv('0', () => compose('general', 'When did you last do a stock count?', { modeNotes: NOTES }));
+    assert.ok(!off.user.includes(GENERAL_CLOSING_NOTE));
+    assert.equal(on.user.split(GENERAL_CLOSING_NOTE).join(''), off.user);
+    assert.equal(on.system, off.system);
+  });
+
+  test('the helper: General and heard only', () => withEnv(undefined, () => {
+    assert.equal(generalClosingNote({ modeId: 'general', heard: true, ownMaterial: NOTES }), GENERAL_CLOSING_NOTE);
+    assert.equal(generalClosingNote({ modeId: 'general', heard: true, ownMaterial: '  ' }), '');
+    assert.equal(generalClosingNote({ modeId: 'general', heard: true, ownMaterial: NOTES, visualTurn: true }), '');
+    assert.equal(generalClosingNote({ modeId: 'general', heard: false, ownMaterial: NOTES }), '');
+    assert.equal(generalClosingNote({ modeId: undefined, heard: true, ownMaterial: NOTES }), '');
+    for (const mode of OTHER_MODES) assert.equal(generalClosingNote({ modeId: mode, heard: true, ownMaterial: NOTES }), '', mode);
+  }));
+
+  test('the note gives no sentence to say, keeps "not known" open and leaves an asked-for view alone', () => {
+    assert.ok(!/["“”]/.test(GENERAL_CLOSING_NOTE), 'no quoted sentence for the model to repeat');
+    assert.match(GENERAL_CLOSING_NOTE, /not known is fine/);
+    assert.match(GENERAL_CLOSING_NOTE, /a view or a next step included when that is the question/);
+    assert.ok(GENERAL_CLOSING_NOTE.length < 400);
+  });
+});
