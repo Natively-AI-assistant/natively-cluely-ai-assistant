@@ -8291,7 +8291,10 @@ export function initializeIpcHandlers(appState: AppState): void {
           console.error('[IPC] Streaming error:', streamError);
           // Not for an answer that was stopped: its abort is not an error, and the stop is said in `finally`.
           if (!_chatStreams.stoppedBy(myController)) {
-            answerTracer.ending(chatTrace.requestId, streamEnding(null, { error: streamError, errorAfterText: Boolean(fullResponse.trim()) }));
+            answerTracer.ending(chatTrace.requestId, streamEnding(
+              nameAnsweringAi(chatTrace.requestId, llmHelper, myController.signal, streamError),
+              { error: streamError, errorAfterText: Boolean(fullResponse.trim()) },
+            ));
           }
           // Classify the provider failure (marker-only telemetry). Full-JIT policy:
           // provider failure must NOT be repaired with deterministic profile prose.
@@ -23628,7 +23631,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         }
       } catch (err: any) {
         console.error('[PhoneMirror] phone-chat stream error:', err);
-        if (_phoneChatLatestId === myPhoneId) answerTracer.ending(phoneAnswerId, failedEnding(err));
+        if (_phoneChatLatestId === myPhoneId) answerTracer.ending(phoneAnswerId, streamEnding(nameAnsweringAi(phoneAnswerId, phoneLlmHelper, phoneSignal, err), { error: err }));
         if (_phoneChatLatestId === myPhoneId) {
           try {
             phoneMirror.publishError(String(myStreamId), err?.message || 'stream error');

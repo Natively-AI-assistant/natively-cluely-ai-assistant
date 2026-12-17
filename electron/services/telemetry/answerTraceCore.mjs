@@ -74,8 +74,9 @@ const modeId = (mode) => (typeof mode === 'string' && mode ? (oneOf(ANSWER_MODES
 
 /**
  * `error`: what the AI's call threw, when that was shown as the answer's text.
+ * `failed`: its own error, when it gave no word. `before`: the one that failed before it was opened.
  * `unreached`: the app stopped the request itself, whichever AI was named for it.
- * @typedef {{ route?: string, provider?: string, model?: string, error?: unknown }} AnsweringAi
+ * @typedef {{ route?: string, provider?: string, model?: string, error?: unknown, failed?: unknown, before?: AnsweringAi }} AnsweringAi
  * @typedef {{ outcome?: string, errorKind?: string, error?: unknown, unreached?: boolean }} AnswerEnding
  */
 

@@ -3891,7 +3891,10 @@ export class LLMHelper {
           hedgeDelayMaxMs: Math.max(loneHedgeMs, Math.round(budgetMs * 0.9)),
           rethrowAfterCommit: true,
         },
-        { onRungOpen: (id) => this.noteAnsweringAi(opts.abortSignal, id, id === opts.id ? this.currentModelId : this.textRungModel(id)) },
+        {
+          onRungOpen: (id) => this.noteAnsweringAi(opts.abortSignal, id, id === opts.id ? this.currentModelId : this.textRungModel(id)),
+          onRungFailed: (_id, err) => this.noteAiFailed(opts.abortSignal, err),
+        },
         opts.abortSignal,
       ), commit);
     } catch (e: any) {
@@ -6580,17 +6583,28 @@ let isMultimodal = !!(imagePaths?.length);
   // ── Who answered (2026-12-17) ────────────────────────────────────────────
   // The AI an answer was last sent to, by the answer's own abort signal. Every
   // dispatch below names it just before it opens, so after a fallback it is the
-  // one that answered. Read once, after the answer, by the diagnostics
-  // (services/telemetry/answerTrace.ts). One map write per AI opened, nothing
-  // per token, and nothing here steers a request.
+  // one that answered. One that failed is kept behind the next (`before`): the
+  // next may be held back by the app itself and never called. Read once, after
+  // the answer, by the diagnostics (services/telemetry/answerTrace.ts). One map
+  // write per AI opened, nothing per token, and nothing here steers a request.
   private _answeringAi?: WeakMap<AbortSignal, AnsweringAi>;
 
   private noteAnsweringAi(signal: AbortSignal | undefined | null, rungId: string, model?: string | null): void {
     if (!signal) return;
     try {
       const endpoint = rungId === 'custom' ? this.customProvider : rungId === 'curl' ? this.activeCurlProvider : null;
-      (this._answeringAi ??= new WeakMap()).set(signal, answeringAi(rungId, { model, local: endpoint ? customProviderIsLocal(endpoint) : false }));
+      const notes = (this._answeringAi ??= new WeakMap());
+      const before = notes.get(signal);
+      notes.set(signal, { ...answeringAi(rungId, { model, local: endpoint ? customProviderIsLocal(endpoint) : false }), ...(before?.failed ? { before } : {}) });
     } catch { /* diagnostics only */ }
+  }
+
+  /** The AI opened last gave no word: keep its own error. Its parallel retry can fail too, with another one. */
+  private noteAiFailed(signal: AbortSignal | undefined | null, error: unknown): void {
+    if (!signal || signal.aborted) return;
+    const note = this._answeringAi?.get(signal);
+    if (!note || note.failed === error) return;
+    this._answeringAi?.set(signal, { ...note, failed: error, ...(note.failed ? { before: note } : {}) });
   }
 
   /** The AI's error was put into words and sent as the answer: keep what it was. */
@@ -6604,8 +6618,9 @@ let isMultimodal = !!(imagePaths?.length);
 
   /**
    * The AI that gave the answer asked for with this signal (or the last one
-   * tried), and its error when that was shown as the answer's text. Null when no
-   * AI was opened: every word came from the app.
+   * tried), and its error when that was shown as the answer's text; `failed` and
+   * `before` are the ones that gave none. Null when no AI was opened: every word
+   * came from the app.
    */
   public answeredBy(signal: AbortSignal | undefined | null): AnsweringAi | null {
     return signal ? this._answeringAi?.get(signal) ?? null : null;
@@ -10965,6 +10980,7 @@ let isMultimodal = !!(imagePaths?.length);
         log: (m) => console.log(m),
         warn: (m) => console.warn(m),
         onRungOpen: (id, attempt) => this.noteAnsweringAi(abortSignal, id, this.visionRungModel(id, attempt)),
+        onRungFailed: (_id, err) => this.noteAiFailed(abortSignal, err),
         // Mirrors the non-streaming vision path's 404 handling (see the
         // onModelError call in generateWithVisionFallback). Without this the
         // LIVE vision path — the one users actually hit — could never tell the
@@ -13263,6 +13279,7 @@ let isMultimodal = !!(imagePaths?.length);
         if (fastTurn) fastTurn.answered = 'rescued';
         this.noteFastPickFailure(fastPick, e);
         fastPickFailed = true;
+        this.noteAiFailed(abortSignal, e);
         console.warn("[LLMHelper] Background Model fast answer failed, falling back:", e?.message);
       }
     }
@@ -13289,6 +13306,7 @@ let isMultimodal = !!(imagePaths?.length);
             yield LLMHelper.TRUNCATION_SENTINEL;
             return;
           }
+          this.noteAiFailed(abortSignal, e);
           console.warn("[LLMHelper] Fast Mode fallback on Codex CLI failed, falling back:", e.message);
         }
       }
@@ -13317,6 +13335,7 @@ let isMultimodal = !!(imagePaths?.length);
             yield LLMHelper.TRUNCATION_SENTINEL;
             return;
           }
+          this.noteAiFailed(abortSignal, e);
           console.warn("[LLMHelper] Fast Mode fallback on Groq failed, falling back:", e.message);
         }
         // Local Groq failed — fall through to Natively if available
@@ -13338,6 +13357,7 @@ let isMultimodal = !!(imagePaths?.length);
             yield LLMHelper.TRUNCATION_SENTINEL;
             return;
           }
+          this.noteAiFailed(abortSignal, e);
           console.warn("[LLMHelper] Natively fast-mode failed, falling back:", e.message);
         }
       }
@@ -13676,6 +13696,7 @@ let isMultimodal = !!(imagePaths?.length);
           this._groqLocalDisabled = true;
           console.warn('[LLMHelper] Local Groq key rejected (401) — disabling local Groq for the rest of this session.');
         }
+        this.noteAiFailed(abortSignal, e);
         if (isOverCapacity) {
           console.warn('[LLMHelper] Groq over capacity (413/429), falling through to Natively/Gemini cascade:', msg.slice(0, 120));
         } else {
@@ -13857,7 +13878,7 @@ let isMultimodal = !!(imagePaths?.length);
             // rethrowAfterCommit: the catch below assumed the engine throws when
             // the committed rung dies, but its default is a silent return — the
             // partial answer then read as complete (forensics 2026-11-13, F-ACC-01).
-            yield* this.trackCommit(runStreamingTextFallback(instrumented, this.textHealth, { ...DEFAULT_TEXT_FALLBACK_CONFIG, rethrowAfterCommit: true }, { onRungOpen: (id) => this.noteAnsweringAi(abortSignal, id, this.textRungModel(id)) }, abortSignal), commit);
+            yield* this.trackCommit(runStreamingTextFallback(instrumented, this.textHealth, { ...DEFAULT_TEXT_FALLBACK_CONFIG, rethrowAfterCommit: true }, { onRungOpen: (id) => this.noteAnsweringAi(abortSignal, id, this.textRungModel(id)), onRungFailed: (_id, err) => this.noteAiFailed(abortSignal, err) }, abortSignal), commit);
             return;
           } catch (raceErr: any) {
             // runStreamingTextFallback is commit-point-safe INTERNALLY (it never
@@ -13960,6 +13981,7 @@ let isMultimodal = !!(imagePaths?.length);
           return;
         }
         lastProviderError = e;
+        this.noteAiFailed(abortSignal, e);
         console.warn('[LLMHelper] Natively last-resort fallback failed:', e.message);
       }
     }
@@ -14006,6 +14028,7 @@ let isMultimodal = !!(imagePaths?.length);
           return;
         }
         lastProviderError = e;
+        this.noteAiFailed(abortSignal, e);
         console.warn(`[LLMHelper] Configured custom last-resort failed: ${e?.message || e}`);
       } finally {
         // Restore — never leave a non-active customProvider on the instance,
@@ -15354,7 +15377,7 @@ let isMultimodal = !!(imagePaths?.length);
       ? [selectedRung, ...healthOrdered.filter((p) => p !== selectedRung)]
       : healthOrdered;
     try {
-      yield* runStreamingTextFallback(ordered, this.textHealth, cfg, { onRungOpen: (id) => this.noteAnsweringAi(abortSignal, id, this.textRungModel(id)) }, abortSignal);
+      yield* runStreamingTextFallback(ordered, this.textHealth, cfg, { onRungOpen: (id) => this.noteAnsweringAi(abortSignal, id, this.textRungModel(id)), onRungFailed: (_id, err) => this.noteAiFailed(abortSignal, err) }, abortSignal);
     } catch (e) {
       // A caller cancel mid-answer ends quietly, as it did before the flag:
       // the engine now rethrows the aborted read, and the caller's catch

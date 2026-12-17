@@ -453,6 +453,15 @@ function senderOf(id) {
   const sent = []
   return { sent, event: { sender: { id, send: (...a) => sent.push(a), isDestroyed: () => false, once: noop, on: noop, removeListener: noop, getURL: () => 'http://127.0.0.1/?window=launcher' } } }
 }
+/** An AI that was asked and refused, and after it one the app held back: the note LLMHelper leaves, and what its dispatch throws. */
+const OFF = () => Object.assign(new Error('Provider custom_provider is switched off in Settings > AI Providers'), { name: 'ProviderDisabledError' })
+const heldBackAfter = (failed) => {
+  const last = OFF()
+  return {
+    note: { route: 'own', provider: 'custom', model: 'custom', failed: last, before: { ...GEMINI, failed } },
+    thrown: ['All configured AI providers failed to answer.', { code: 'PROVIDERS_EXHAUSTED', cause: last, firstProviderError: last }],
+  }
+}
 const boom = (message, extra = {}) => async function* () { throw Object.assign(new Error(message), extra) }
 
 for (const v3 of [true, false]) {
@@ -497,6 +506,17 @@ for (const v3 of [true, false]) {
       assert.equal(e.outcome, 'failed')
       assert.ok(['overloaded', 'server_error'].includes(e.error_kind), e.error_kind)
       assert.equal(e.who, N)
+    })
+
+    test('an AI that was asked and refused, then one that is switched off: the one that was asked, with its error', async () => {
+      const { note, thrown } = heldBackAfter(Object.assign(new Error('429 Too Many Requests'), { status: 429 }))
+      whoNow = note
+      ai = boom(...thrown)
+      const a = ask()
+      await a.run.catch(noop)
+      assert.ok(a.sent.some(([c]) => c === 'gemini-stream-error'), 'the user saw an error')
+      assert.deepEqual(only(), { trigger: 'chat', outcome: 'failed', error_kind: 'rate_limit', who: G })
+      assert.match(finished()[0].error_message, /429/)
     })
 
     test('the AI breaks off after its first words', async () => {
@@ -644,6 +664,13 @@ describe('a question from the phone', () => {
     ai = boom('fetch failed', { code: 'ECONNRESET' })
     await ask()
     assert.deepEqual(only(), { trigger: 'typed', outcome: 'failed', error_kind: 'network', who: N })
+  })
+  test('an AI that was asked and refused, then one that is switched off', async () => {
+    const { note, thrown } = heldBackAfter(Object.assign(new Error('429 Too Many Requests'), { status: 429 }))
+    whoNow = note
+    ai = boom(...thrown)
+    await ask()
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'failed', error_kind: 'rate_limit', who: G })
   })
   test('no AI is set up, and Natively\'s own error before any AI', async () => {
     whoNow = null
@@ -849,7 +876,8 @@ describe('who answered, as LLMHelper knows it', () => {
       userContent: 'q', finalSystemPrompt: 's', thinkingBudget: 0, abortSignal: signal,
     }))
     assert.equal(text, 'Answer.')
-    assert.deepEqual(h.answeredBy(signal), { route: 'natively', provider: 'natively', model: 'natively' })
+    const { route, provider, model } = h.answeredBy(signal)
+    assert.deepEqual({ route, provider, model }, NATIVELY)
     assert.equal(h.answeredBy(new AbortController().signal), null, 'another answer is another signal')
     assert.equal(h.answeredBy(undefined), null)
   })
@@ -936,6 +964,196 @@ describe('who answered, through the real dispatch', () => {
     assert.deepEqual(only(), failedBeforeAi('typed', 'no_provider'))
   })
 
+  describe('every AI failed: the last one that was really asked, with its own error', () => {
+    const TOO_MANY = () => Object.assign(new Error('[429 Too Many Requests] Resource has been exhausted'), { status: 429 })
+    const fails = (called, name, error) => async function* () { called.push(name); throw error() }
+    /** The user's saved endpoint, tried last and switched off in Settings: the real pick, the real call and its real refusal. */
+    const withSwitchedOffEndpoint = (h) => Object.assign(h, {
+      configuredCustomProviders: [{ id: 'mine', name: 'My gateway', curlCommand: 'curl https://gateway.example/v1/chat/completions -d {{TEXT}}' }],
+      pickConfiguredCustomProviderForFallback: LLMHelper.prototype.pickConfiguredCustomProviderForFallback,
+      streamWithCustom: LLMHelper.prototype.streamWithCustom,
+      assertOutboundScopes: LLMHelper.prototype.assertOutboundScopes,
+      isProviderDisabled: (id) => id === 'custom',
+    })
+    /** The press, from the engine to the dispatch: its one event, and the lines the user saw. */
+    const pressed = async (h) => {
+      const engine = new IntelligenceEngine(h, new SessionTracker())
+      engine.lastTriggerTime = 0
+      engine.whatToAnswerLLM = new WhatToAnswerLLM(h)
+      const shown = []
+      engine.on('suggested_answer', (a) => shown.push(a))
+      engine.on('error', noop)
+      await press(engine)
+      return { event: only(), message: finished()[0].error_message, shown }
+    }
+    /** What the dispatch throws at its caller: what the user's line is made from. */
+    const thrown = async (h, signal = new AbortController().signal) => {
+      try { for await (const _ of h.streamChatWithOutcome('hello', undefined, undefined, 'SYS', true, true, [], signal, 0, { v3Owned: true }).stream); } catch (e) { return e }
+      return undefined
+    }
+
+    test('Gemini gives a 429, and the saved endpoint after it is switched off', async () => {
+      const { h, called } = realHelper({ model: 'gemini-3.1-flash-lite', keys: ['gemini'], natively: false })
+      withSwitchedOffEndpoint(h)
+      h.streamWithGeminiModel = fails(called, 'gemini', TOO_MANY)
+      const { event, message, shown } = await pressed(h)
+      assert.ok(called.includes('gemini'))
+      assert.deepEqual([event.outcome, event.error_kind], ['failed', 'rate_limit'])
+      assert.match(event.who, /^own\/gemini\/gemini-/)
+      assert.match(message, /429/)
+      assert.equal(shown.length, 1)
+      // What the user's line is made from is the chain's last error, as before.
+      const e = await thrown(h)
+      assert.deepEqual([e.code, e.cause.name, e.firstProviderError.name], ['PROVIDERS_EXHAUSTED', 'ProviderDisabledError', 'ProviderDisabledError'])
+    })
+
+    test('the selected Groq model gives a 429 and falls through to it', async () => {
+      const { h, called } = realHelper({ model: 'llama-3.3-70b-versatile', keys: ['groq'], natively: false })
+      withSwitchedOffEndpoint(h)
+      h.streamWithGroq = fails(called, 'groq', TOO_MANY)
+      const { event } = await pressed(h)
+      assert.ok(called.includes('groq'))
+      assert.deepEqual([event.outcome, event.error_kind, event.who.split('/')[1]], ['failed', 'rate_limit', 'groq'])
+    })
+
+    test('Natively as the last resort gives an error, and the saved endpoint after it is switched off', async () => {
+      const { h, called } = realHelper({ model: 'gemini-3.1-flash-lite' })
+      withSwitchedOffEndpoint(h)
+      h.streamWithNatively = fails(called, 'natively', () => Object.assign(new Error('Natively API stream HTTP 502 : bad gateway'), { status: 502 }))
+      const { event } = await pressed(h)
+      assert.ok(called.includes('natively'))
+      assert.deepEqual([event.outcome, event.error_kind, event.who], ['failed', 'server_error', N])
+    })
+
+    test('every AI is switched off: none was reached', async () => {
+      const { h, called } = realHelper({ model: 'gemini-3.1-flash-lite', keys: ['gemini'], natively: false })
+      withSwitchedOffEndpoint(h)
+      h.isProviderDisabled = () => true
+      h.streamWithGeminiModel = async function* () { h.assertOutboundScopes('gemini', 'hello') }
+      const { event } = await pressed(h)
+      assert.deepEqual(called, [])
+      assert.deepEqual(event, failedBeforeAi('typed', 'no_provider'))
+    })
+
+    test('two AIs were asked: the second one, and not the first one\'s error under its name', async () => {
+      const { h, called } = realHelper({ model: 'gemini-3.1-flash-lite', keys: ['gemini'] })
+      h.streamWithGeminiModel = fails(called, 'gemini', TOO_MANY)
+      h.streamWithNatively = fails(called, 'natively', () => Object.assign(new Error('Natively API stream HTTP 502 : bad gateway'), { status: 502 }))
+      const { event } = await pressed(h)
+      assert.equal(called.at(-1), 'natively')
+      assert.deepEqual([event.outcome, event.error_kind, event.who], ['failed', 'server_error', N])
+    })
+
+    test('a spare behind the selected AI is held back: the selected one, with its error', async () => {
+      const t = require(compiled('services/telemetry/answerTrace.js'))
+      for (const held of [
+        OFF,
+        () => Object.assign(new Error('blocked'), { name: 'VisionPolicyError' }),
+        () => new Error('Cloud providers disabled in local-only mode'),
+        () => new Error('Groq client not initialized'),
+        () => new Error('Custom provider endpoint refused: 169.254.169.254'),
+        () => Object.assign(new Error('Groq failed repeatedly (503 unavailable); not calling it again for 9s'), { status: 503, code: 'PROVIDER_CIRCUIT_OPEN' }),
+        () => Object.assign(new Error('Groq: this turn already used its 3 provider attempts (503 unavailable)'), { status: 503, code: 'TURN_CALL_BUDGET_EXHAUSTED' }),
+      ]) {
+        const { h } = realHelper({ model: 'gpt-5.5', keys: ['openai'], natively: false })
+        h.streamWithOpenai = async function* () { throw Object.assign(new Error('Incorrect API key provided'), { status: 401 }) }
+        h.buildTextSpareRungs = () => [{ id: 'groq', name: 'Groq', isLocal: false, priority: 1, maxAttempts: 1, open: async function* () { throw held() } }]
+        const signal = new AbortController().signal
+        const error = await thrown(h, signal)
+        assert.ok(error)
+        const ending = t.streamEnding(t.nameAnsweringAi('x', h, signal, error), { error })
+        assert.deepEqual([t.nameAnsweringAi('x', h, signal, error).provider, ending.errorKind, ending.unreached], ['openai', 'auth', undefined], held().message)
+      }
+    })
+
+    test('the only AI fails and its parallel retry is held back by the breaker: its own error, not the breaker\'s', async () => {
+      const t = require(compiled('services/telemetry/answerTrace.js'))
+      const { h, called } = realHelper({ model: 'gpt-5.5', keys: ['openai'], natively: false })
+      h.buildTextSpareRungs = () => []
+      h.streamWithOpenai = fails(called, 'openai', () => Object.assign(new Error('429 Rate limit reached for requests'), { status: 429 }))
+      const kinds = []
+      for (let question = 0; question < 2; question++) {
+        const signal = new AbortController().signal
+        const error = await thrown(h, signal)
+        const who = t.nameAnsweringAi('x', h, signal, error)
+        kinds.push([who.provider, t.streamEnding(who, { error }).errorKind])
+        if (question === 1) assert.equal(error.code, 'PROVIDER_CIRCUIT_OPEN', 'what the dispatch throws is as before')
+      }
+      assert.equal(called.length, 3, 'the breaker stopped the fourth call')
+      assert.deepEqual(kinds, [['openai', 'rate_limit'], ['openai', 'rate_limit']])
+    })
+
+    test('two parallel calls to one AI: each failure is told, and the one that was cancelled is not', async () => {
+      const { runStreamingTextFallback, DEFAULT_TEXT_FALLBACK_CONFIG } = require(compiled('llm/textStreamFallback.js'))
+      const cfg = { ...DEFAULT_TEXT_FALLBACK_CONFIG, maxAttempts: 1, hedgeEnabled: true, hedgeDelayDefaultMs: 5, hedgeDelayMinMs: 5, hedgeDelayMaxMs: 5 }
+      const run = async (primary, partner) => {
+        const told = []
+        let text = ''
+        let error
+        const rung = { id: 'a', name: 'A', isLocal: false, priority: 0, open: primary, hedgeWith: { id: 'a#hedge', name: 'A again', open: partner } }
+        try {
+          for await (const c of runStreamingTextFallback([rung], new Map(), cfg, { onRungFailed: (id, e) => told.push([id, e.message]) })) text += c
+        } catch (e) { error = e.message }
+        await sleep(30)
+        return { told, text, error }
+      }
+      const after = (ms, message) => async function* () { await sleep(ms); throw new Error(message) }
+      // The retry is refused at once while the first call is still out: the chain throws the refusal, as before.
+      const both = await run(after(30, '429'), after(0, 'held back'))
+      assert.equal(both.error, 'held back')
+      assert.deepEqual(both.told, [['a', 'held back'], ['a', '429'], ['a', 'held back']])
+      // The retry answers: the first call is cancelled, which is not a failure.
+      const won = await run(async function* (signal) { await new Promise((r) => signal.addEventListener('abort', r)); throw new Error('aborted') }, says(ANSWER))
+      assert.deepEqual(won, { told: [], text: ANSWER, error: undefined })
+    })
+
+    test('a trial that used up its answers keeps its own words', async () => {
+      const { h, called } = realHelper({ model: 'natively' })
+      withSwitchedOffEndpoint(h)
+      Object.defineProperty(h, 'nativelyQuota', { value: { activeLimit: () => ({ code: 'ai_quota_exceeded', onTrial: true }), admit: () => 'open', lastLimit: () => null } })
+      h.streamWithNatively = fails(called, 'natively', () => Object.assign(new Error('Natively API stream HTTP 429 : ai_quota_exceeded'), { status: 429 }))
+      const { event } = await pressed(h)
+      assert.deepEqual([event.outcome, event.error_kind, event.who], ['failed', 'trial_ended', N])
+    })
+
+    test('a later answer on the same signal forgets what failed before it', async () => {
+      const t = require(compiled('services/telemetry/answerTrace.js'))
+      const { h, called } = realHelper({ model: 'gemini-3.1-flash-lite', keys: ['gemini'], natively: false })
+      const answers = h.streamWithGeminiModel
+      h.streamWithGeminiModel = fails(called, 'gemini', TOO_MANY)
+      const signal = new AbortController().signal
+      assert.ok(await thrown(h, signal))
+      h.streamWithGeminiModel = answers
+      h.textHealth = new Map()
+      assert.equal(await thrown(h, signal), undefined)
+      assert.deepEqual(t.streamEnding(t.nameAnsweringAi('x', h, signal), {}), { outcome: 'answered' })
+    })
+  })
+
+  test('What to answer: the mode answers from its files, and the user keeps files from cloud AIs', async () => {
+    const settings = require(compiled('services/SettingsManager.js')).SettingsManager.getInstance()
+    const before = settings.get('providerDataScopes')
+    settings.set('providerDataScopes', { ...before, reference_files: false })
+    try {
+      const { h, called } = realHelper({ model: 'gpt-5.5', keys: ['openai'] })
+      h.canUseLocalFallback = async () => false
+      const engine = new IntelligenceEngine(h, new SessionTracker())
+      engine.lastTriggerTime = 0
+      engine.whatToAnswerLLM = new WhatToAnswerLLM(h)
+      engine.whatToAnswerLLM.modesManager = stub({
+        getActiveModeDocumentGroundingInfo: () => ({ isCustom: true, modeId: 'm1', documentGroundedCustomModeActive: true, hasReferenceFiles: true, strictDocumentGroundedActive: false }),
+      })
+      const shown = []
+      engine.on('suggested_answer', (a) => shown.push(a))
+      engine.on('error', noop)
+      await press(engine)
+      assert.equal(shown.length, 1)
+      assert.match(shown[0], /^I can't answer that from the uploaded reference files because the selected provider is not allowed/)
+      assert.deepEqual(called, [])
+      assert.deepEqual(only(), failedBeforeAi('typed', 'not_sent'))
+    } finally { settings.set('providerDataScopes', before) }
+  })
+
   describe('a screenshot that no AI can read', () => {
     const shot = path.join(userData, 'shot.png')
     fs.writeFileSync(shot, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'))
@@ -950,6 +1168,21 @@ describe('who answered, through the real dispatch', () => {
       const { outcome: how, errorKind, unreached } = require(compiled('services/telemetry/answerTrace.js')).streamEnding(h.answeredBy(signal), { error })
       return [how, errorKind, unreached]
     }
+    test('one that reads it refuses, and the next is held back: the one that was asked, with its error', async () => {
+      const t = require(compiled('services/telemetry/answerTrace.js'))
+      const { h, called } = realHelper({ model: 'gpt-5.5', keys: ['openai'] })
+      h.streamWithOpenaiMultimodal = async function* () { called.push('openai'); throw Object.assign(new Error('Incorrect API key provided'), { status: 401 }) }
+      h.streamWithNatively = async function* () { called.push('held back'); throw Object.assign(new Error('blocked'), { name: 'VisionPolicyError' }) }
+      const signal = new AbortController().signal
+      let text = ''
+      for await (const c of h.streamChatWithOutcome('what is on the screen?', [shot], undefined, 'SYS', true, true, [], signal, 0, { v3Owned: true }).stream) text += c
+      assert.match(text, /^I couldn't read the screen just now/)
+      assert.equal(called[0], 'openai')
+      assert.equal(called.at(-1), 'held back')
+      const who = t.nameAnsweringAi('x', h, signal)
+      const { outcome: how, errorKind, unreached } = t.streamEnding(who, {})
+      assert.deepEqual([who.provider, how, errorKind, unreached], ['openai', 'failed', 'auth', undefined])
+    })
     test('none is set up', async () => {
       const { h, called } = realHelper({ model: 'gpt-5.5', natively: false })
       assert.deepEqual(await ends(h), ['failed', 'no_provider', true])
@@ -1067,6 +1300,25 @@ describe('the lines a fake cannot reach, read from the source', () => {
     const at = [...engine.matchAll(/streamedAnswerReplaced = true;\n/g)].map((m) => m.index)
     assert.ok(at.length >= 8)
     for (const i of at) assert.match(engine.slice(i, i + 260), /answerRepaired\(\)|answerEnding = /, engine.slice(i - 80, i + 160))
+  })
+  test('every AI the dispatch gives up on says so before it moves to the next', () => {
+    const src = read('electron/LLMHelper.ts')
+    const from = src.indexOf('if (fastTurn) fastTurn.textOnly = !isMultimodal;')
+    assert.ok(from > 0)
+    const chain = src.slice(from, src.indexOf('throw this.exhaustedChainError(lastProviderError)', from))
+    const moves = [...chain.matchAll(/console\.warn\([^\n]*(?:falling back:|falling through:|last-resort fallback failed:|last-resort failed:)/g)]
+    assert.ok(moves.length >= 7, String(moves.length))
+    for (const m of moves) assert.match(chain.slice(Math.max(0, m.index - 1500), m.index), /this\.noteAiFailed\(abortSignal, e\);(?![\s\S]*this\.noteAnsweringAi\()/, m[0])
+    const hooks = (src.match(/onRungOpen:/g) ?? []).length
+    assert.ok(hooks >= 4)
+    assert.equal((src.match(/onRungFailed:/g) ?? []).length, hooks, 'a chain that says what it opens says what failed')
+  })
+  test('the words the app uses for an AI it never called are the ones LLMHelper throws', () => {
+    const src = read('electron/LLMHelper.ts')
+    const t = require(compiled('services/telemetry/answerTrace.js'))
+    const words = [...src.matchAll(/throw new Error\((["'])([^"'\n]*(?:client not initialized|key not set|token not found|local-only mode|is disabled or ChatGPT is signed out\.|provider not configured))\1\)/g)].map((m) => m[2])
+    assert.ok(new Set(words).size >= 12, JSON.stringify([...new Set(words)]))
+    for (const w of new Set(words)) assert.deepEqual([t.failedEnding(new Error(w)).errorKind, t.failedEnding(new Error(w)).unreached], ['no_provider', true], w)
   })
   test('the funnel asks the answer path\'s own routing', () => {
     assert.match(ipc, /servedByNatively = appState\.processingHelper\.getLLMHelper\(\)\.modelServedByNatively\(defaultModel\) === true/)

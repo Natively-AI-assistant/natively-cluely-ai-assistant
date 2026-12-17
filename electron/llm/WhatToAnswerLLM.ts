@@ -665,6 +665,10 @@ The user triggered this action with a coding problem on screen and NO new questi
                         modeContextBlock = modesManager.buildRetrievedActiveModeContextBlock(retrievalQuery, cleanedTranscript, forceDocumentGrounding ? undefined : 1800, answerPlan?.answerType, true, requestSnapshot?.modeUniqueId, retrievalOptions);
                     } else {
                         console.warn('[ScopeFallback] reference_files denied; Ollama unavailable, omitting from context');
+                        // The caller only sees the sentence: tell it that no AI was asked (LLMHelper says the same of its own).
+                        if (forceDocumentGrounding && truncationSink) {
+                            truncationSink.error = Object.assign(new Error('The attached documents are switched off for cloud providers.'), { name: 'ProviderScopeError' });
+                        }
                         if (forceDocumentGrounding) {
                             yield DOCUMENT_GROUNDING_SCOPE_DENIED_MESSAGE;
                             return;

@@ -160,6 +160,10 @@ export interface FallbackHooks {
    *  NEW rung into a provider_switch event) without the engine knowing what an
    *  event is. */
   onRungOpen?: (providerId: string, attempt: number) => void;
+  /** A call failed before its first word, with its own error. For two parallel
+   *  calls each one is told, then the error the attempt ended with. Not a call
+   *  that was cancelled. Notification only. */
+  onRungFailed?: (providerId: string, err: any) => void;
 }
 
 // Image-specific refusals: "this model cannot see images", from a real provider
@@ -406,7 +410,11 @@ export async function* openHedged(
       }
       return { branch, first: res };
     });
-    branch.firstUsable.catch(() => { }); // swallow when this branch loses/fails
+    // Swallow when this branch loses/fails. A failure is told: the other branch's
+    // may be the only one thrown.
+    branch.firstUsable.catch((e) => {
+      if (!ctrl.signal.aborted) { try { hooks.onRungFailed?.(primary.id, e); } catch { /* notification only */ } }
+    });
     return branch;
   };
 
@@ -522,6 +530,7 @@ export async function* runStreamingFallback(
   const onModelGone = hooks.onModelGone ?? (() => { });
   const onNoVision = hooks.onNoVision ?? (() => { });
   const onRungOpen = hooks.onRungOpen ?? (() => { });
+  const onRungFailed = hooks.onRungFailed ?? (() => { });
   const sleep = hooks.sleep ?? ((ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
     const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
     const onAbort = () => { clearTimeout(t); resolve(); };
@@ -680,6 +689,7 @@ export async function* runStreamingFallback(
         // error. When the whole chain was ONE rung there is no aggregate worth
         // forming, so that error is rethrown verbatim.
         if (firstError === null) firstError = err;
+        try { onRungFailed(provider.id, err); } catch { /* notification only */ }
 
         // Whole-chain abort: when the remaining providers would fail for the SAME
         // reason (e.g. every sibling shares one expired/no-credit API key), stop

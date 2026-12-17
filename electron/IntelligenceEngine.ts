@@ -5889,7 +5889,7 @@ export class IntelligenceEngine extends EventEmitter {
             trace.mark('response_completed', { chars: fullAnswer.length, coding: isCoding });
             // Who answered, read now: a repair below is another call on the same signal. What is shown in place of
             // the streamed text changes how the answer ended.
-            let answerEnding: AnswerEnding = streamEnding(streamAborted ? null : nameAnsweringAi(trace.requestId, this.llmHelper, whatToAnswerCancellationToken.signal), wtaTruncation);
+            let answerEnding: AnswerEnding = streamEnding(streamAborted ? null : nameAnsweringAi(trace.requestId, this.llmHelper, whatToAnswerCancellationToken.signal, wtaTruncation.error), wtaTruncation);
             const answerRepaired = () => {
                 nameAnsweringAi(trace.requestId, this.llmHelper, whatToAnswerCancellationToken.signal);
                 answerEnding = { outcome: 'answered' };

@@ -19,6 +19,7 @@ import {
   isProvidersExhaustedError,
   providerRejectionUserMessage,
 } from '../../llm/providerErrorClassifier';
+import { PROVIDER_CIRCUIT_OPEN_CODE, TURN_CALL_BUDGET_EXHAUSTED_CODE } from '../../llm/providerCallBudget';
 
 export type { AnswerEnding, AnsweringAi };
 
@@ -48,8 +49,28 @@ export interface AnswerRef {
 /** Anything that can say who answered (LLMHelper; the fakes in tests may not). */
 type AnsweringHelper = { answeredBy?: (signal: AbortSignal | undefined | null) => AnsweringAi | null } | null | undefined;
 
-function answeredBy(llmHelper: unknown, signal: AbortSignal | undefined | null): AnsweringAi | null {
-  try { return (llmHelper as AnsweringHelper)?.answeredBy?.(signal) ?? null; } catch { return null; }
+/** The app held this AI back at the last moment (switched off, not set up, skipped after repeated failures): it never saw the request. */
+function heldBack(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  return code === PROVIDER_CIRCUIT_OPEN_CODE || code === TURN_CALL_BUDGET_EXHAUSTED_CODE || failedEnding(err).unreached === true;
+}
+
+/**
+ * Who an answer is down to. When it ended in an error (`threw`, or one shown as its text), that is the last AI that
+ * was really asked, with its own error: not one the app held back after it, and not the first error of the chain.
+ */
+function answeredBy(llmHelper: unknown, signal: AbortSignal | undefined | null, threw?: unknown): AnsweringAi | null {
+  try {
+    const last = (llmHelper as AnsweringHelper)?.answeredBy?.(signal) ?? null;
+    const ended = last?.error ?? threw;
+    if (!last || !ended) return last;
+    let asked: AnsweringAi | undefined = { ...last, failed: last.failed ?? ended };
+    while (asked && heldBack(asked.failed)) asked = asked.before;
+    const ai = asked ?? last;
+    // Natively's own limit is said in full only by what the answer ended with (a trial, or a plan).
+    const own = ai.provider === 'natively' && accountOrSetupKind(ended);
+    return { ...ai, error: own ? ended : ai.failed ?? ended };
+  } catch { return null; }
 }
 
 /** The active mode as the event names it: a built-in mode's id, or 'custom'. */
@@ -66,7 +87,9 @@ function rootError(err: unknown): unknown {
 
 const NETWORK_CODE_RE = /^(?:ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE|UND_ERR)/;
 /** The app's own words for "no AI can take this": none set up or switched on, or none that reads the screenshot. */
-const NO_USABLE_AI_RE = /^No vision-capable provider configured\b|\bNo AI provider is available\b|\bswitched off in Settings > AI Providers|\bdisabled in local-only mode\b|\bNot signed in to ChatGPT\b/;
+const NO_USABLE_AI_RE = /^No vision-capable provider configured\b|\bNo AI provider is available\b|\bswitched off in Settings > AI Providers|\bdisabled in local-only mode\b|\bNot signed in to ChatGPT\b|\bdisabled or ChatGPT is signed out\b|\bclient not initialized$|^Natively API key not set$|^Trial token not found$|^(?:Custom|cURL) provider not configured$/;
+/** The app's own words for a saved endpoint it will not call (an address inside a cloud's own network). */
+const REFUSED_ENDPOINT_RE = /^Custom provider endpoint refused: /;
 const TOO_LARGE_RE = /\b413\b|request too large|context[_ ]length|maximum context|prompt is too long/i;
 
 /** Why an AI call failed, as one of ANSWER_ERROR_KINDS. The same sorts the app words its notices by (providerErrorClassifier.ts). */
@@ -76,6 +99,7 @@ export function answerErrorKind(err: unknown): string {
   if (NO_USABLE_AI_RE.test(String((err as { message?: unknown })?.message ?? ''))) return 'no_provider';
   // A privacy setting held it back (visionPolicy.ts, ProviderRouter.ts; by name, as each bundle has its own class).
   if (/^(?:VisionPolicyError|ProviderScopeError)$/.test(String((err as { name?: unknown })?.name ?? ''))) return 'not_sent';
+  if (REFUSED_ENDPOINT_RE.test(String((err as { message?: unknown })?.message ?? ''))) return 'not_sent';
   if (TOO_LARGE_RE.test(String((err as { message?: unknown })?.message ?? err ?? ''))) return 'too_large';
   if (providerRejectionUserMessage(err)) return 'rejected';
   const c = classifyProviderError(err);
@@ -118,16 +142,19 @@ export interface AnswerStreamEnd {
 
 /** How a stream that ran to its end left the answer. `who`: what nameAnsweringAi gave for it. */
 export function streamEnding(who: AnsweringAi | null, end?: AnswerStreamEnd | null): AnswerEnding {
+  if (end?.error && end.errorAfterText) return { outcome: 'answered', errorKind: 'cut_off', error: end.error };
   if (who?.error) return failedEnding(who.error);
-  if (end?.error && !end.errorAfterText) return failedEnding(end.error);
-  if (end?.error) return { outcome: 'answered', errorKind: 'cut_off', error: end.error };
+  if (end?.error) return failedEnding(end.error);
   if (end?.empty) return { outcome: 'empty', errorKind: end.timedOut ? 'timeout' : 'no_text' };
   return end?.truncated || end?.timedOut ? { outcome: 'answered', errorKind: 'cut_off' } : { outcome: 'answered' };
 }
 
-/** Names the AI that gave the answer asked for with `signal`. Read it when the answer's stream ends: a later repair on the same signal is another call. */
-export function nameAnsweringAi(requestId: string, llmHelper: unknown, signal: AbortSignal | undefined | null): AnsweringAi | null {
-  const who = answeredBy(llmHelper, signal);
+/**
+ * Names the AI that gave the answer asked for with `signal`. Read it when the answer's stream ends: a later repair on
+ * the same signal is another call. `threw`: the error the stream ended with, when it threw one.
+ */
+export function nameAnsweringAi(requestId: string, llmHelper: unknown, signal: AbortSignal | undefined | null, threw?: unknown): AnsweringAi | null {
+  const who = answeredBy(llmHelper, signal, threw);
   if (who?.provider) answerTracer.providerStarted(requestId, who);
   return who;
 }
