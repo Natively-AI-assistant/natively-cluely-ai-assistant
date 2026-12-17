@@ -1227,8 +1227,9 @@ describe('main.ts wiring', () => {
     assert.doesNotMatch(src, /flushDesktopRelay/);
     const relaySrcT = fs.readFileSync(path.join(ROOT, 'electron/services/telemetry/desktopRelay.ts'), 'utf8');
     assert.match(relaySrcT, /invalidateToken: \(installId: string\) => require\('\.\.\/FunnelTelemetry'\)\.funnelTelemetry\.invalidateInstallToken\(installId\)/);
-    assert.match(src, /name: 'stt_error', provider: effectiveSttId, status: 'error',\s+properties: \{ kind: verdict\.kind,/);
-    assert.ok(!/name: 'stt_error'[\s\S]{0,400}errorMessage/.test(src.slice(src.indexOf("name: 'stt_error'"), src.indexOf("name: 'stt_error'") + 500)), 'never the message');
+    assert.match(src, /name: 'stt_error', provider, status: 'error',\s+properties: \{ kind: verdict\.kind,/);
+    const sttErrorAt = src.indexOf("name: 'stt_error'");
+    assert.doesNotMatch(src.slice(sttErrorAt, src.indexOf('});', sttErrorAt)), /message/i, 'never the message');
     assert.match(src, /relay: require\('\.\/services\/telemetry\/desktopRelay'\)\.desktopRelayEnabled\(\),/);
   });
   test('the relay is on only in packaged builds (or a dev build pointed at its own server)', () => {

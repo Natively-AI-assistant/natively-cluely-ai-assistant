@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { OLLAMA_MODELS, UNKNOWN_AI, aiErrorFields, modelToSend, refusedAi, userRunAi } from '../telemetry/userRunAi.mjs'
+import { OLLAMA_MODELS, UNKNOWN_AI, aiErrorFields, modelToSend, refusedAi, speechCodeToSend, speechProviderToSend, userRunAi } from '../telemetry/userRunAi.mjs'
 import { errorFields } from '../telemetry/scrubCore.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -93,4 +93,29 @@ test('LLMHelper: the labels taken out are written as they are where the app buil
   const prefix = /`(Custom|Custom Provider|cURL Provider|LiteLLM|NVIDIA NIM|9Router|Ollama) \(\$\{/g
   const built = (text) => new Set([...text.matchAll(prefix)].map((m) => m[1]))
   assert.deepEqual([...built(own)].sort(), [...built(src.replace(own, ''))].sort())
+})
+
+test('the speech-to-text an event names: the app\'s own ids, "custom" for a server of the user\'s, "unknown" for the rest', () => {
+  // Every provider the app can be set to has a name here, so a new one cannot go out as 'unknown' unseen.
+  const ids = /getSttProvider\(\): ([^{]+)\{/.exec(read('electron/services/CredentialsManager.ts'))[1].match(/'([^']+)'/g).map((q) => q.slice(1, -1))
+  assert.ok(ids.length >= 10, String(ids))
+  for (const id of ids) assert.equal(speechProviderToSend(id), id)
+  assert.equal(speechProviderToSend('openai', { ownServer: true }), 'custom')
+  assert.equal(speechProviderToSend('deepgram', { ownServer: true }), 'deepgram')
+  for (const id of ['stt.acme.example', 'my-whisper', '', null, undefined, 7, {}]) assert.equal(speechProviderToSend(id), UNKNOWN_AI, String(id))
+  for (const id of ['local-whisper', 'apple-speech', 'custom', 'nvidia_nim', UNKNOWN_AI]) assert.equal(userRunAi(id), id)
+  for (const id of ['natively', 'deepgram', 'soniox', 'none']) assert.equal(userRunAi(id), undefined, id)
+})
+
+test('the code of a speech error: any for a hosted provider, a fixed one for speech the user runs', () => {
+  assert.equal(speechCodeToSend('deepgram', 'NET-0001'), 'NET-0001')
+  assert.equal(speechCodeToSend('natively', 1006), '1006')
+  assert.equal(speechCodeToSend('deepgram', 'x'.repeat(100)).length, 40)
+  for (const p of ['custom', 'local-whisper', 'nvidia_nim', UNKNOWN_AI]) {
+    assert.equal(speechCodeToSend(p, 'acme-whisper-large'), '')
+    assert.equal(speechCodeToSend(p, 503), '503')
+    assert.equal(speechCodeToSend(p, 'ECONNREFUSED'), 'ECONNREFUSED')
+  }
+  assert.equal(speechCodeToSend('local-whisper', 'local_stt_unavailable'), 'local_stt_unavailable')
+  for (const none of [undefined, null, {}, new Error('x')]) assert.equal(speechCodeToSend('deepgram', none), '')
 })

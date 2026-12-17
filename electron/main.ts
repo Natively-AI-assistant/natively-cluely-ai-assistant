@@ -1376,6 +1376,9 @@ import { getUserDictionary } from "./audio/userDictionary"
 import { LOCAL_STT_PROVIDERS, SttGapRecoveryCoordinator, recoveredLineMayBeAnswered, type RecoveredSegment, type SttSource } from "./audio/sttGapRecovery"
 import { SttFailover, failoverNotice, type FailoverCause, type FailoverStatus } from "./audio/sttFailover"
 import { waitForPendingWork } from "./audio/sttTailTiming"
+import { createMeetingAudio } from "./audio/meetingAudio"
+import { rendererCaptureFallbackHere } from "./audio/fallback/fallbackPolicy"
+import { speechCodeToSend, speechProviderToSend } from "./services/telemetry/userRunAi.mjs"
 import { resolveAutoAnswerThresholds } from "./context-intelligence/policies/mode-policy-registry"
 import type { SpeechEdge } from "./audio/speechEdge"
 import { SonioxStreamingSTT } from "./audio/SonioxStreamingSTT"
@@ -1704,6 +1707,30 @@ export class AppState {
     if (!this.notesWindowHelper?.isVisible()) return;
     this.sendToWindow(this.notesWindowHelper.getWindow(), 'meeting-audio-level', value);
   });
+  // What each meeting says about its sound: meeting_audio, and the events of its
+  // captures and speech connections (audio/meetingAudio.ts). It only listens:
+  // none of its methods throws, returns anything or changes the audio.
+  private readonly meetingAudio = createMeetingAudio({
+    fallback: (() => {
+      const native = loadNativeModule();
+      return { mic: rendererCaptureFallbackHere(!!native?.MicrophoneCapture), system: rendererCaptureFallbackHere(!!native?.SystemAudioCapture) };
+    })(),
+    ownSpeechServer: () => this.usesOwnSpeechServer(),
+    countDevices: () => {
+      const real = (devices: Array<{ id: string }>) => devices.filter((d) => d.id !== 'default').length;
+      // The speaker may be another kind of device now; its name is read here anyway.
+      this.noteSpeakerDevice(this.systemAudioCapture);
+      return { inputs: real(AudioDevices.getInputDevices()), outputs: real(AudioDevices.getOutputDevices()) };
+    },
+  });
+  /** The user typed an address for OpenAI's speech: a server of their own. */
+  private usesOwnSpeechServer(): boolean {
+    return !!require('./services/CredentialsManager').CredentialsManager.getInstance().getOpenAiSttBaseUrl();
+  }
+  /** The app quits: a meeting still running sends its meeting_audio now, to be saved with the events not sent yet. */
+  public endMeetingAudioForQuit(): void {
+    this.meetingAudio.end();
+  }
   // Serializes start/stop so two transitions can never interleave. This is the
   // ONLY mutual-exclusion layer: _meetingGeneration, the _audioInitPromise
   // abort-and-await and _pendingTeardown each guard a hazard INSIDE a
@@ -2831,6 +2858,7 @@ export class AppState {
     // carries real audio (noteCaptureAudio, audio/captureRecoveryLatch.mjs).
     this._captureRecovery.noteWarning(payload);
     this.sendToMeetingSurfaces('audio-capture-failed', payload);
+    if (payload?.permission && payload.channel === 'system') this.meetingAudio.permissionDenied();
   }
 
   // Recovery for the overlay's audio banner (2026-11-09). A "stuck" or
@@ -2853,6 +2881,7 @@ export class AppState {
   // renderer bundle still on the one-argument callback signature.
   public sendSystemAudioPermissionDenied(message: string, titleKey?: string): void {
     this.sendToMeetingSurfaces('system-audio-permission-denied', message, titleKey);
+    this.meetingAudio.permissionDenied();
   }
 
   public broadcast(channel: string, ...args: any[]): void {
@@ -3971,6 +4000,7 @@ export class AppState {
     if (!inserted) return;
     // A recovered line is transcript the meeting has too (meeting_ended.transcripts).
     try { require('./services/FunnelTelemetry').funnelTelemetry.transcriptFinal(); } catch { /* analytics never blocks a transcript */ }
+    this.meetingAudio.finalLine(seg.source);
     if (this.ragManager) {
       this.ragManager.feedLiveTranscript([{ speaker, text: seg.text, timestamp: seg.timestamp }]);
     }
@@ -4638,6 +4668,7 @@ export class AppState {
     // Return null so the pipeline skips STT without falling back to Google.
     if (sttProvider === 'none') {
       console.log(`[Main] STT provider is 'none' — audio capture will proceed but transcription is disabled.`);
+      this.meetingAudio.sttBuilt(speaker === 'interviewer' ? 'system' : 'mic', 'none');
       return null;
     }
 
@@ -4820,6 +4851,8 @@ export class AppState {
       streaming: ['deepgram', 'soniox', 'qwen', 'elevenlabs', 'natively', 'nvidia_nim', 'google'].includes(effectiveSttId)
         || (effectiveSttId === 'openai' && !CredentialsManager.getInstance().getOpenAiSttBaseUrl()),
     };
+    // 'none' here is a provider without a saved key (MissingKeySTT).
+    this.meetingAudio.sttBuilt(gapSource, effectiveSttId, { streaming: this._sttGapProvider[gapSource].streaming, noKey: effectiveSttId === 'none' });
     // Local Whisper: the user's dictionary as its prompt (sttContextTerms.ts).
     // Empty without a dictionary, which leaves the model exactly as before.
     if (sttProvider === 'local-whisper' && typeof (stt as any).setContext === 'function') {
@@ -4851,6 +4884,7 @@ export class AppState {
       if (!this.isMeetingActive && !this._isDraining) {
         return;
       }
+      if (segment.isFinal && segment.text?.trim()) this.meetingAudio.finalLine(gapSource);
 
       // Mic voice ids carry the provider connection they came from: voice
       // numbers restart on a reconnect (sttDiarization.withVoiceEpoch). The
@@ -5001,6 +5035,7 @@ export class AppState {
           this.sendSttStatus({ state: 'connected', provider: sttProvider, channel: speaker } as SttStatusPayload);
         }
       },
+      onSwitch: (change) => this.meetingAudio.sttSwitched(gapSource, change),
       // The probe: a fresh connection for a primary that latched off. Not
       // through stt.stop(), which also ends the stand-in.
       restartPrimary: () => {
@@ -5019,8 +5054,16 @@ export class AppState {
       // "reconnecting" shown or waiting, and the once-only "behind", end here.
       reconnectNotice.settle();
       _behindReported = false;
+      this.meetingAudio.sttStopped(gapSource);
       return rawStop();
     };
+    // How long a connection takes, for the diagnostics: from every start, also the provider's own.
+    const rawStart = stt.start.bind(stt);
+    (stt as any).start = () => {
+      this.meetingAudio.sttStarted(gapSource);
+      return rawStart();
+    };
+    stt.on('connected', () => this.meetingAudio.sttConnected(gapSource));
     stt.on('transcript', (segment: { text: string, isFinal: boolean, confidence: number, speakerId?: string, voiceEpoch?: number }) => {
       // While a stand-in leads, the primary's partials wait; its first final
       // means it is back (and is dropped when the stand-in already said it).
@@ -5095,9 +5138,10 @@ export class AppState {
       // every few seconds), every time for the verdicts that stop it.
       if (verdict.kind !== 'retry' || _consecutiveErrors === 0) {
         try {
+          const provider = speechProviderToSend(effectiveSttId, { ownServer: this.usesOwnSpeechServer() });
           require('./services/telemetry/TelemetryService').telemetryService.track({
-            name: 'stt_error', provider: effectiveSttId, status: 'error',
-            properties: { kind: verdict.kind, http_status: verdict.httpStatus || 0, channel: speaker === 'user' ? 'mic' : 'system', code: typeof (err as any)?.code === 'string' || typeof (err as any)?.code === 'number' ? String((err as any).code).slice(0, 40) : '', streak: _consecutiveErrors },
+            name: 'stt_error', provider, status: 'error',
+            properties: { kind: verdict.kind, http_status: verdict.httpStatus || 0, channel: speaker === 'user' ? 'mic' : 'system', code: speechCodeToSend(provider, (err as any)?.code), streak: _consecutiveErrors },
           });
         } catch { /* telemetry never blocks a meeting */ }
       }
@@ -5149,6 +5193,7 @@ export class AppState {
       // Retryable: network drop, timeout, 5xx, 400, 429, WS drop. The audio
       // from here until text comes back is kept for recovery (sttGapRecovery.ts).
       this.sttGap.onProviderError(gapSource);
+      if (verdict.kind === 'retry') this.meetingAudio.sttRetry(gapSource, err, verdict.httpStatus);
       _consecutiveErrors++;
       const maxErrors = 5;
 
@@ -5157,7 +5202,7 @@ export class AppState {
         // when the user has one set up (it reports its own status).
         reconnectNotice.settle();
         failoverCause = isQuotaError ? 'quota' : 'other';
-        if (failover.engage()) return;
+        if (failover.engage(isQuotaError ? 'quota' : 'errors')) return;
         _lastState = 'failed';
         reportSpeechFailed({ kind: 'gave_up', quota: isQuotaError });
         this.sendSttStatus( {
@@ -5384,6 +5429,7 @@ export class AppState {
     let chunkCount = 0;
     // Rate of the PCM this capture emits, for gap recovery (read once, then on change).
     let gapRate = 0;
+    const countHeard = this.listenForMeetingAudio('system', capture, () => capture.getActiveBackend());
     let firstChunkAtMs = 0;
     // Callers assign this.systemAudioCapture before wiring; the old capture's
     // quiet time must not be read as this one's (route-mismatch watcher).
@@ -5618,6 +5664,7 @@ export class AppState {
       // interleaved with the owner's audio it garbles the interviewer
       // transcript (F-102).
       if (this.systemAudioCapture === capture) {
+        const captured = chunk;
         // Paused from the notepad: silence of the same length (transcriptionPause.ts).
         chunk = this.transcriptionPause.gate(chunk);
         this.audioLevelMeter.note('system', this.transcriptionPause.isPaused() ? 0 : audioLevel(chunk));
@@ -5631,6 +5678,8 @@ export class AppState {
         this._sttFailover.system?.write(chunk);
         // Smart Turn ring buffer (256 KB, interviewer channel only). Cheap
         // int16 copy; skipped entirely while Auto Answer is off.
+        // Counted last, when this chunk is on its way (meetingAudio.ts).
+        countHeard(captured, chunk === captured && !!this.googleSTT);
       }
     });
     capture.on('sample_rate_changed', (rate: number) => {
@@ -5687,11 +5736,46 @@ export class AppState {
     this.setupAudioRecoveryHandler();
   }
 
+  /**
+   * Tells the diagnostics (audio/meetingAudio.ts) when a capture starts, stops
+   * and fails, and returns what counts its chunks. Called first when a capture
+   * is wired, so an error is told before a recovery replaces the capture.
+   */
+  private listenForMeetingAudio(channel: SttSource, capture: SystemAudioCapture | MicrophoneCapture, backend: () => string): (chunk: Buffer, sentToStt: boolean) => void {
+    const handle = { backend };
+    // Asked of the capture once per start, at its first chunk: every later chunk has the same rate, or says so.
+    let rate = 0;
+    capture.on('start', () => {
+      rate = 0;
+      this.meetingAudio.captureOpened(channel, handle);
+      if (channel === 'mic') this.noteMicDevice();
+    });
+    capture.on('stop', () => this.meetingAudio.captureStopped(channel, handle));
+    capture.on('error', (err: Error) => this.meetingAudio.captureFailed(channel, err, handle));
+    capture.on('sample_rate_changed', (changed: number) => { rate = changed; });
+    return (chunk, sentToStt) => {
+      if (!rate) { try { rate = capture.getSampleRate(); } catch { /* counted at the usual rate */ } }
+      this.meetingAudio.audio(channel, chunk, rate, sentToStt, handle);
+    };
+  }
+
+  /** The microphone in use: the one the meeting asked for, else the system's default. Only its kind is kept. */
+  private noteMicDevice(): void {
+    this.meetingAudio.device('mic', this._lastRequestedInputDeviceId || this._lastObservedDefaultInputId);
+  }
+
+  /** The speaker `capture` listens to, asked of the system. Only its kind is kept. Never throws: a meeting is saved right after it. */
+  private noteSpeakerDevice(capture: SystemAudioCapture | null): void {
+    if (!capture) return;
+    try { this.meetingAudio.device('system', this.getEffectiveOutputDeviceName(capture.getRequestedDeviceId() ?? undefined)); } catch { /* its kind stays as it was */ }
+  }
+
   private wireMicCapture(capture: MicrophoneCapture, label: string = ''): void {
     const prefix = label ? `[Main] ${label} ` : '[Main] ';
     let chunkCount = 0;
     // Rate of the PCM this capture emits, for gap recovery (read once, then on change).
     let gapRate = 0;
+    const countHeard = this.listenForMeetingAudio('mic', capture, () => '');
     // Mirror of the system-audio stuck watchdog: if the cpal callback never
     // produces samples within STUCK_WATCHDOG_MS of start (USB mic that
     // disappears on open, exclusive-mode contention with another app,
@@ -5894,6 +5978,8 @@ export class AppState {
         }
         // A stand-in while the provider is down (sttFailover.ts); nothing otherwise.
         this._sttFailover.mic?.write(heard);
+        // The chunk as it was captured, counted last (meetingAudio.ts).
+        countHeard(chunk, heard === chunk && !!this.googleSTT_User);
       }
     });
     capture.on('sample_rate_changed', (rate: number) => {
@@ -6219,6 +6305,7 @@ export class AppState {
       this.microphoneCapture.start();
     } catch (err) {
       console.error('[Main] Resume: failed to restart mic capture:', err);
+      this.meetingAudio.captureFailed('mic', err);
       this.sendAudioCaptureFailed( {
         channel: 'mic',
         message: 'Microphone did not restart after wake. Close other apps using the mic, then restart the meeting.',
@@ -6267,6 +6354,7 @@ export class AppState {
       }
     } catch (err) {
       console.error('[Main] Resume: failed to restart system capture:', err);
+      this.meetingAudio.captureFailed('system', err);
       this.sendAudioCaptureFailed( {
         channel: 'system',
         message: 'System audio capture failed to restart after wake. End and restart the meeting to recover.',
@@ -6617,6 +6705,7 @@ export class AppState {
         const inputIsExplicitBt = !!explicitName && this.isBluetoothInputName(explicitName);
 
         const outputName = this.getEffectiveOutputDeviceName(wantedOutput);
+        this.meetingAudio.device('system', outputName);
         const outputIsBt = !!outputName && this.isBluetoothInputName(outputName);
         const outputResolutionUnknown = !!wantedOutput && !outputName;
         const inputIsDefault = !wantedInput;
@@ -7277,6 +7366,8 @@ export class AppState {
    */
   private _defaultOutputWatcherInterval: NodeJS.Timeout | null = null;
   private _lastObservedDefaultOutputId: string | null = null;
+  /** The default the diagnostics were told of: a change is seen again at each tick until the capture has moved. */
+  private _toldDefaultOutputId = '';
   // F2 (code-review 2026-08-14): rebuild-failure budget for the route-change
   // handler. A throw mid-rebuild rolls back the observation so the next tick
   // retries — but a DETERMINISTIC failure (e.g. native module missing, F-107)
@@ -7321,6 +7412,10 @@ export class AppState {
       if (currentId === this._lastObservedDefaultOutputId) return;
 
       console.warn(`[DefaultOutputWatcher] Default output changed: ${this._lastObservedDefaultOutputId} → ${currentId}. Rebinding CoreAudio Tap.`);
+      if (this._toldDefaultOutputId !== currentId) {
+        this._toldDefaultOutputId = currentId;
+        this.meetingAudio.deviceChanged('output');
+      }
       // The observation is committed INSIDE handleDefaultOutputChanged, after
       // its bail-outs. Advancing it here made any bail (in practice: the
       // recovery mutex) swallow the route change permanently — this equality
@@ -7338,6 +7433,7 @@ export class AppState {
       this._defaultOutputWatcherInterval = null;
     }
     this._lastObservedDefaultOutputId = null;
+    this._toldDefaultOutputId = '';
     this.stopOutputRouteMismatchWatcher();
   }
 
@@ -7465,6 +7561,7 @@ export class AppState {
       try { return NativeModule.getDefaultInputDeviceId() || ''; } catch { return ''; }
     };
     this._lastObservedDefaultInputId = read();
+    this.noteMicDevice();
     console.log(`[DefaultInputWatcher] Started. Initial default input: ${this._lastObservedDefaultInputId || '(none)'}`);
 
     this._defaultInputWatcherInterval = setInterval(() => {
@@ -7495,6 +7592,7 @@ export class AppState {
       if (decision === 'skip') return;
       const previous = this._lastObservedDefaultInputId;
       this._lastObservedDefaultInputId = current;
+      this.meetingAudio.deviceChanged('input');
       if (decision === 'observe') {
         console.log(`[DefaultInputWatcher] Default input changed: ${previous || '(none)'} → ${current}; staying on the current mic.`);
         return;
@@ -8262,12 +8360,16 @@ export class AppState {
    */
   private startCaptureChannels(context: string): CaptureChannelStartResult {
     const started = { mic: false, system: false };
+    // Whether the capture itself is what failed: after it the speech provider starts.
+    let captureStarted = false;
     try {
       this.microphoneCapture?.start();
+      captureStarted = true;
       this.googleSTT_User?.start();
       started.mic = true;
     } catch (err) {
       console.error(`[Main] ${context}: mic channel failed to start:`, err);
+      if (!captureStarted) this.meetingAudio.captureFailed('mic', err);
       this.sendAudioCaptureFailed({
         channel: 'mic',
         // The cause is in the log line above.
@@ -8278,12 +8380,15 @@ export class AppState {
         stuck: false,
       });
     }
+    captureStarted = false;
     try {
       this.systemAudioCapture?.start();
+      captureStarted = true;
       this.googleSTT?.start();
       started.system = true;
     } catch (err) {
       console.error(`[Main] ${context}: system channel failed to start:`, err);
+      if (!captureStarted) this.meetingAudio.captureFailed('system', err);
       this.sendAudioCaptureFailed({
         channel: 'system',
         // The cause is in the log line above.
@@ -8525,6 +8630,8 @@ export class AppState {
     } catch (e) { console.warn('[Main] notes window not reopened:', (e as Error)?.message); }
     this.transcriptionPause.setPaused(false);
     this.audioLevelMeter.reset();
+    // Before any capture starts, and with the meeting's id set (beginLiveMeeting above).
+    this.meetingAudio.begin({ audioOff: this._ambientChatEnabled });
     this.meetingAutoStop.start({ ambientChat: this._ambientChatEnabled, undetectable: this.isUndetectable });
     // A "meeting detected" offer still up (panel, notification, countdown) is answered.
     try { require('./services/meetingDetection/wireMeetingDetection').getMeetingOffers()?.clear('meeting started'); } catch { /* nothing offered */ }
@@ -9142,6 +9249,7 @@ export class AppState {
     // destroy() = disablePreWarm + (deferred) stop + removeAllListeners + null
     // monitor. It returns within ~1ms (the native teardown is on setImmediate);
     // we do NOT await it here — endMeeting still returns instantly.
+    this.meetingAudio.capturesClosing();
     const dyingSystemCapture = this.systemAudioCapture;
     const dyingMicrophoneCapture = this.microphoneCapture;
     this.systemAudioCapture = null;
@@ -9254,6 +9362,12 @@ export class AppState {
         this.googleSTT?.stop();
         this.googleSTT_User?.stop();
 
+        // 2b. What the meeting heard (audio/meetingAudio.ts): after the last
+        //     lines, before stopMeeting() lets go of the meeting's id. The
+        //     captures are closed, so reading the speaker's name costs no audio.
+        this.noteSpeakerDevice(dyingSystemCapture);
+        this.meetingAudio.end();
+
         // 3. Snapshot transcript + persist placeholder + queue title/summary LLM.
         //    intelligenceManager.stopMeeting itself runs LLM in background.
         const stopResult = await this.intelligenceManager.stopMeeting();
@@ -9293,6 +9407,8 @@ export class AppState {
       } catch (err) {
         console.error('[Main] Background meeting teardown failed:', err);
       } finally {
+        // Sends nothing when it was sent above.
+        this.meetingAudio.end();
         // stopMeeting does this; here for a teardown that failed before it.
         try { require('./services/telemetry/TelemetryService').telemetryService.setMeetingId(null); } catch { /* diagnostics only */ }
         this._isDraining = false;
@@ -13671,6 +13787,8 @@ if (process.env.THINKING_MATRIX === '1') {
     // and sent at the next launch. Does nothing when no meeting is running.
     // (Its transcript is written for recovery by registerQuitFlush, above.)
     try { require('./services/FunnelTelemetry').funnelTelemetry.meetingEnded(appState.getIntelligenceManager().getAnswerCount()); } catch { /* analytics never blocks a quit */ }
+    // What it heard, into the queue that stopAndSaveDesktopRelaySync() writes below.
+    appState.endMeetingAudioForQuit();
 
     // 2026-07-08: TRUNCATE the SQLite WAL file early in shutdown.
     // On a force-quit (e.g. user ⌘Q during a meeting, macOS sending

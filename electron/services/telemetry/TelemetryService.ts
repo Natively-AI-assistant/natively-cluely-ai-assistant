@@ -106,7 +106,18 @@ export type TelemetryEventName =
   | 'code_correction_used'
   | 'code_correction_error'
   | 'code_correction_reverified'
-  | 'code_verify_error';
+  | 'code_verify_error'
+  // One meeting's audio, captures and speech connections (electron/audio/meetingAudio.ts)
+  | 'meeting_audio'
+  | 'capture_started'
+  | 'capture_stopped'
+  | 'capture_failed'
+  | 'capture_fallback'
+  | 'audio_devices_changed'
+  | 'stt_connected'
+  | 'stt_reconnect'
+  | 'stt_failover'
+  | 'stt_no_text';
 
 export type TelemetrySinkName = 'local-jsonl' | 'posthog' | 'axiom' | 'sentry' | 'natively';
 

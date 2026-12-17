@@ -71,6 +71,18 @@ export interface FailoverStatus {
     reason?: 'recovered' | 'exhausted';
 }
 
+/**
+ * One change of who transcribes a channel, for the diagnostics (meetingAudio.ts).
+ * To a stand-in: 'errors' (the one before kept failing), 'quota' (it refused the
+ * key for credit) or 'refused' (it refused the key, or could not start). Back to
+ * the channel's own provider: 'recovered'. 'exhausted': no stand-in is left, `to` is 'none'.
+ */
+export interface FailoverSwitch {
+    from: string;
+    to: string;
+    reason: 'errors' | 'quota' | 'refused' | 'recovered' | 'exhausted';
+}
+
 export interface SttFailoverDeps {
     source: SttSource;
     /** The provider actually running for this channel (main's effectiveSttId). */
@@ -82,6 +94,8 @@ export interface SttFailoverDeps {
     /** A stand-in's segment, into the live transcript handler. */
     onTranscript: (seg: LiveSegment, providerId: string) => void;
     onStatus: (status: FailoverStatus) => void;
+    /** Told after each change has been made. Not when the channel is torn down. */
+    onSwitch?: (change: FailoverSwitch) => void;
     /** Reconnects the primary from scratch (stop, then start). */
     restartPrimary: () => void;
     /** The last-words wait for a stand-in at the meeting's end (default sttTailTimingFor). */
@@ -223,12 +237,12 @@ export class SttFailover {
      * The primary is down past the reconnect policy: switch to a stand-in.
      * True when one is running (already, or now); false when none is set up.
      */
-    engage(): boolean {
+    engage(reason: 'errors' | 'quota' = 'errors'): boolean {
         if (this.phase === 'fallback') return true;
         // Every stand-in just failed, or none is set up: not on every error.
         if (this.exhaustedAt !== null && this.now() - this.exhaustedAt < this.retryAfterMs) return false;
         this.tried.clear();
-        if (!this.startNextFallback()) {
+        if (!this.startNextFallback(this.deps.primary, reason)) {
             this.exhaustedAt = this.now();
             return false;
         }
@@ -343,7 +357,12 @@ export class SttFailover {
         return this.recentFinals.map((f) => f.text);
     }
 
-    private startNextFallback(): boolean {
+    private switched(change: FailoverSwitch): void {
+        try { this.deps.onSwitch?.(change); } catch { /* the transcript does not wait for a diagnostic */ }
+    }
+
+    /** `from`: who transcribed until now, and why it no longer does. */
+    private startNextFallback(from: string, reason: FailoverSwitch['reason']): boolean {
         this.handbackUntil = 0;
         let ids: string[] = [];
         try { ids = this.deps.candidates(); } catch { ids = []; }
@@ -369,7 +388,7 @@ export class SttFailover {
                 if (isTerminalSttError(err) || entry.errors >= this.fallbackMaxErrors) {
                     this.deps.log?.(`${this.deps.source}: stand-in ${id} failed (${isTerminalSttError(err) ? 'refused' : `${entry.errors} errors`}), trying the next`);
                     this.dropFallback();
-                    if (!this.startNextFallback()) this.disengage('exhausted');
+                    if (!this.startNextFallback(id, isTerminalSttError(err) ? 'refused' : 'errors')) this.disengage('exhausted', id);
                 }
             });
             try {
@@ -385,6 +404,7 @@ export class SttFailover {
             this.phase = 'fallback';
             this.deps.log?.(`${this.deps.source}: transcribing with ${id} while ${this.deps.primary} is down`);
             this.deps.onStatus({ source: this.deps.source, phase: 'fallback', primary: this.deps.primary, fallback: id });
+            this.switched({ from, to: id, reason });
             return true;
         }
         return false;
@@ -411,7 +431,7 @@ export class SttFailover {
         this.probe = null;
     }
 
-    private disengage(reason: 'recovered' | 'exhausted' | 'stopped'): void {
+    private disengage(reason: 'recovered' | 'exhausted' | 'stopped', from: string = this.fallback?.id ?? 'none'): void {
         const wasActive = this.phase === 'fallback';
         this.dropFallback();
         this.stopProbe();
@@ -421,6 +441,9 @@ export class SttFailover {
         this.exhaustedAt = reason === 'exhausted' ? this.now() : null;
         this.deps.log?.(`${this.deps.source}: back to ${this.deps.primary} (${reason})`);
         // A teardown reports nothing: the channel is going away.
-        if (wasActive && reason !== 'stopped') this.deps.onStatus({ source: this.deps.source, phase: 'primary', primary: this.deps.primary, fallback: null, reason });
+        if (wasActive && reason !== 'stopped') {
+            this.deps.onStatus({ source: this.deps.source, phase: 'primary', primary: this.deps.primary, fallback: null, reason });
+            this.switched({ from, to: reason === 'recovered' ? this.deps.primary : 'none', reason });
+        }
     }
 }

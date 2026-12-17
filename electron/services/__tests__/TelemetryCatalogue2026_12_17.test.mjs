@@ -22,6 +22,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
+import ts from 'typescript'
 import { filterByCatalogue, routeByCatalogue, catalogueEntries } from '../telemetry/catalogueCore.mjs'
 import { createDesktopRelay } from '../telemetry/desktopRelayCore.mjs'
 
@@ -48,44 +49,119 @@ function sourceFiles() {
 }
 const FILES = sourceFiles().map((p) => ({ rel: path.relative(ROOT, p).split(path.sep).join('/'), src: fs.readFileSync(p, 'utf8') }))
 
-/** The text of one argument starting at `i`, up to the comma or closing bracket at depth 0. */
-function argAt(src, i) {
-  let depth = 0
-  let q = null
-  for (let j = i; j < src.length; j++) {
-    const c = src[j]
-    if (q) { if (c === '\\') { j++; continue } if (c === q) q = null; continue }
-    if (c === '"' || c === "'" || c === '`') { q = c; continue }
-    if ('([{'.includes(c)) depth++
-    else if (')]}'.includes(c)) { if (depth === 0) return src.slice(i, j); depth-- } else if (c === ',' && depth === 0) return src.slice(i, j)
-  }
-  return src.slice(i)
+/** The expression under casts, brackets and `!`. */
+function bare(n) {
+  while (n && (ts.isParenthesizedExpression(n) || ts.isAsExpression(n) || ts.isNonNullExpression(n) || ts.isTypeAssertionExpression(n) || ts.isSatisfiesExpression(n) || ts.isAwaitExpression(n))) n = n.expression
+  return n
 }
-const literals = (expr) => [...expr.matchAll(/'([a-z][a-z0-9_]*)'/g)].map((m) => m[1])
+/** `a.b`, `a?.b` and `a['b']`: the name and what it is read from. */
+function member(n) {
+  if (ts.isPropertyAccessExpression(n)) return { of: n.expression, name: n.name.text }
+  if (ts.isElementAccessExpression(n) && ts.isStringLiteralLike(n.argumentExpression)) return { of: n.expression, name: n.argumentExpression.text }
+  return null
+}
+const keyOf = (n) => (n && (ts.isIdentifier(n) || ts.isPrivateIdentifier(n) || ts.isStringLiteralLike(n)) ? n.text : null)
+
+/** The event names an expression can give, and whether it can give one that is not written there (`open`). */
+function namesIn(n) {
+  n = bare(n)
+  if (!n) return { names: [], open: true }
+  if (ts.isStringLiteralLike(n)) return { names: [n.text], open: false }
+  if (ts.isConditionalExpression(n)) {
+    const [a, b] = [namesIn(n.whenTrue), namesIn(n.whenFalse)]
+    return { names: [...a.names, ...b.names], open: a.open || b.open }
+  }
+  return { names: [], open: true }
+}
 
 /**
- * Every place a name reaches TelemetryService, with the expression that names it:
- *   telemetryService.track({ name: <expr>, … })   telemetryService.record(<expr>, …)
+ * Every place a name reaches TelemetryService, read from the syntax tree, with the names it can send:
+ *   <service>.track({ …, name: <expr>, … })   <service>.record(<expr>, …)   <service>.startSpan(<expr>, …)
  *   <trace>.mark(<expr>, …) / markFirstUseful(…)  (PiLatencyTracer, files that import it)
+ * <service> is telemetryService itself, however it is reached (an import, a require, `?.`) and whatever the file
+ * calls it (an alias, a default argument, a class field, a function that returns it). A call whose name is not
+ * written there, and a method taken out of the service, are `open`: each must be one of VARIABLE_SENDERS.
  */
-function nameSites() {
+function nameSites(files = FILES) {
   const sites = []
-  for (const { rel, src } of FILES) {
-    for (const m of src.matchAll(/telemetryService\.track\(\s*\{/g)) {
-      const body = argAt(src, m.index + m[0].length)
-      const nm = /(?:^|[,{\s])name\s*(:\s*)?/.exec(body)
-      sites.push({ rel, kind: 'track', expr: nm ? (nm[1] ? argAt(body, nm.index + nm[0].length) : 'name') : '' })
+  for (const { rel, src } of files) {
+    const marks = /PiLatencyTracer/.test(src) && !rel.endsWith('PiLatencyTracer.ts')
+    if (!marks && !/telemetryService/.test(src)) continue
+    const tree = ts.createSourceFile(rel, src, ts.ScriptTarget.Latest, true, rel.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+    const each = (fn) => { const go = (n) => { fn(n); ts.forEachChild(n, go) }; go(tree) }
+
+    const variables = new Set(['telemetryService'])
+    const fields = new Set(['telemetryService'])
+    const getters = new Set()
+    const isService = (n) => {
+      n = bare(n)
+      if (!n) return false
+      if (ts.isIdentifier(n)) return variables.has(n.text)
+      if (ts.isCallExpression(n)) { const f = bare(n.expression); return getters.has(ts.isIdentifier(f) ? f.text : member(f)?.name) }
+      if (ts.isConditionalExpression(n)) return isService(n.whenTrue) || isService(n.whenFalse)
+      if (ts.isBinaryExpression(n) && /^(\|\||\?\?|&&)$/.test(n.operatorToken.getText())) return isService(n.left) || isService(n.right)
+      const m = member(n)
+      return !!m && fields.has(m.name)
     }
-    for (const m of src.matchAll(/telemetryService\.record\(\s*/g)) sites.push({ rel, kind: 'record', expr: argAt(src, m.index + m[0].length) })
-    if (/PiLatencyTracer/.test(src) && !rel.endsWith('PiLatencyTracer.ts')) {
-      for (const m of src.matchAll(/(\w+(?:\.\w+)*)\.mark\(\s*/g)) {
-        if (/^(performance|diagramTimings)/.test(m[1])) continue
-        sites.push({ rel, kind: 'mark', expr: argAt(src, m.index + m[0].length) })
+    const returnsService = (fn) => {
+      if (!fn?.body) return false
+      if (!ts.isBlock(fn.body)) return isService(fn.body)
+      let yes = false
+      const go = (n) => { if (ts.isReturnStatement(n) && isService(n.expression)) yes = true; if (!ts.isFunctionLike(n)) ts.forEachChild(n, go) }
+      ts.forEachChild(fn.body, go)
+      return yes
+    }
+    // Names given to the service, until no new one turns up (an alias of an alias).
+    for (let size = -1; size !== variables.size + fields.size + getters.size;) {
+      size = variables.size + fields.size + getters.size
+      each((n) => {
+        if (ts.isImportSpecifier(n) && (n.propertyName ?? n.name).text === 'telemetryService') variables.add(n.name.text)
+        else if (ts.isBindingElement(n) && keyOf(n.propertyName ?? n.name) === 'telemetryService' && ts.isIdentifier(n.name)) variables.add(n.name.text)
+        else if ((ts.isVariableDeclaration(n) || ts.isParameter(n) || ts.isPropertyDeclaration(n)) && n.initializer && keyOf(n.name)) {
+          const init = bare(n.initializer)
+          const to = ts.isPropertyDeclaration(n) ? fields : variables
+          if (isService(init)) to.add(keyOf(n.name))
+          else if ((ts.isArrowFunction(init) || ts.isFunctionExpression(init)) && returnsService(init)) getters.add(keyOf(n.name))
+        } else if (ts.isPropertyAssignment(n) && keyOf(n.name) && isService(n.initializer)) fields.add(keyOf(n.name))
+        else if ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isGetAccessorDeclaration(n)) && n.name && returnsService(n)) (ts.isGetAccessorDeclaration(n) ? fields : getters).add(keyOf(n.name))
+        else if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && isService(n.right)) {
+          const left = bare(n.left)
+          if (ts.isIdentifier(left)) variables.add(left.text)
+          else if (member(left)) fields.add(member(left).name)
+        }
+      })
+    }
+
+    const add = (kind, node, found) => sites.push({ rel, kind, at: node.getStart(), end: node.getEnd(), text: node.getText().replace(/\s+/g, ' ').slice(0, 120), ...found })
+    const unread = { names: [], open: true }
+    each((n) => {
+      // A method taken out of the service: whoever calls it, this scan cannot see.
+      if (ts.isVariableDeclaration(n) && ts.isObjectBindingPattern(n.name) && n.initializer && isService(n.initializer)) {
+        for (const e of n.name.elements) if (SENDS.has(keyOf(e.propertyName ?? e.name))) add(keyOf(e.propertyName ?? e.name), n, unread)
       }
-      if (/\.markFirstUseful\(/.test(src)) sites.push({ rel, kind: 'mark', expr: "'first_useful_token'" })
-    }
+      const m = member(n)
+      if (!m) return
+      const call = ts.isCallExpression(n.parent) && n.parent.expression === n ? n.parent : null
+      if (SENDS.has(m.name) && isService(m.of)) {
+        if (!call) return add(m.name, n, unread)
+        const arg = bare(call.arguments[0])
+        if (m.name !== 'track') return add(m.name, call, namesIn(arg))
+        if (!arg || !ts.isObjectLiteralExpression(arg)) return add('track', call, unread)
+        const prop = arg.properties.findLast((p) => keyOf(p.name) === 'name')
+        return add('track', call, prop && ts.isPropertyAssignment(prop) ? namesIn(prop.initializer) : unread)
+      }
+      if (marks && call && m.name === 'mark' && !/^(performance|diagramTimings)/.test(m.of.getText())) add('mark', call, namesIn(call.arguments[0]))
+      if (marks && call && m.name === 'markFirstUseful') add('mark', call, { names: ['first_useful_token'], open: false })
+    })
   }
   return sites
+}
+const SENDS = new Set(['track', 'record', 'startSpan'])
+
+/** The calls whose name is not written there and that are not, at that very place, a sender VARIABLE_SENDERS pins. */
+function unpinned(sites, sourceOf = read) {
+  return sites.filter((s) => s.open && !VARIABLE_SENDERS.some((v) => v.file === s.rel
+    && [...sourceOf(s.rel).matchAll(new RegExp(v.pin, 'g'))].some((m) => m.index < s.end && m.index + m[0].length > s.at)))
 }
 
 // The senders that pass the name in a variable, with every name each can send
@@ -140,13 +216,75 @@ const VARIABLE_SENDERS = [
   },
 ]
 
+// The scan's own test, on sources written for it: a sender it cannot see would
+// leave its events unchecked.
+describe('the scan for senders', () => {
+  const scan = (src, rel = 'electron/x.ts') => nameSites([{ rel, src }])
+  const named = (src) => scan(src).flatMap((s) => s.names).sort()
+
+  test('finds the name wherever it stands in the event, and in every way to write the call', () => {
+    const T = "import { telemetryService } from './telemetry/TelemetryService';\n"
+    for (const [what, src] of [
+      ['first', "telemetryService.track({ name: 'found_it', provider })"],
+      ['after a shorthand', "telemetryService.track({ provider, name: 'found_it' })"],
+      ['after a nested object', "telemetryService.track({ properties: { name: 'not_this', n: f(1, 2) }, name: 'found_it' })"],
+      ['after a spread', "telemetryService.track({ ...base, name: 'found_it' })"],
+      ['with comments and a regex around it', "telemetryService.track({ /* name: 'not_this', */ re: /[{,]/, // name: 'not_this'\n name: 'found_it' })"],
+      ['double quotes and a quoted key', 'telemetryService.track({ ok, "name": "found_it" })'],
+      ['a cast', "telemetryService.track({ ok, name: 'found_it' as any } as any)"],
+      ['?.track', "telemetryService?.track({ provider, name: 'found_it' })"],
+      ['track?.', "telemetryService.track?.({ provider, name: 'found_it' })"],
+      ["['track']", "telemetryService['track']({ name: 'found_it' })"],
+      ['inline require', "require('./telemetry/TelemetryService').telemetryService.track({ ok, name: 'found_it' })"],
+      ['inline require, optional', "require('./telemetry/TelemetryService')?.telemetryService?.track?.({ ok, name: 'found_it' })"],
+      ['an alias', "const t = telemetryService; t.track({ ok, name: 'found_it' })"],
+      ['an alias of an alias', "const t = telemetryService; const u = t; u?.track({ ok, name: 'found_it' })"],
+      ['an alias of a require', "const t = require('./telemetry/TelemetryService').telemetryService as any; t.track({ ok, name: 'found_it' })"],
+      ['a destructured alias', "const { telemetryService: t } = require('./telemetry/TelemetryService'); t.track({ ok, name: 'found_it' })"],
+      ['an import alias', "import { telemetryService as t } from './telemetry/TelemetryService'; t.track({ ok, name: 'found_it' })"],
+      ['an alias set later', "let t; t = telemetryService; t.track({ ok, name: 'found_it' })"],
+      ['a default argument', "function f(t = telemetryService) { t.track({ ok, name: 'found_it' }) }"],
+      ['a field of a class', "class A { private t = telemetryService; f() { this.t.track({ ok, name: 'found_it' }) } }"],
+      ['a getter function', "const svc = () => require('./TelemetryService').telemetryService; svc()?.track({ ok, name: 'found_it' })"],
+      ['record', "telemetryService?.record('found_it', {})"],
+      ['startSpan', "telemetryService.startSpan('found_it', { provider })"],
+    ]) assert.deepEqual(named(T + src), ['found_it'], what)
+    assert.deepEqual(named(T + "telemetryService.track({ ok, name: kind === 'not_this' ? 'one_name' : 'other_name' })"), ['one_name', 'other_name'])
+  })
+
+  test('a name it cannot read is reported, also in a file that has a known variable-name sender', () => {
+    for (const src of [
+      'telemetryService.track({ name })',
+      'telemetryService.track({ ok, name: picked })',
+      "telemetryService.track({ name: ok ? 'one_name' : picked })",
+      'telemetryService.track({ ...event })',
+      'telemetryService.track(event)',
+      'const t = telemetryService; t.record(picked, {})',
+      'const send = telemetryService.track.bind(telemetryService)',
+      'const { track } = telemetryService',
+    ]) {
+      const sites = scan(src, 'electron/main.ts')
+      assert.equal(sites.filter((s) => s.open).length, 1, src)
+      assert.equal(unpinned(sites, () => src).length, 1, src)
+    }
+    const known = "provider; telemetryService.track({ name, provider, properties: { meetingGeneration, ...properties } })"
+    assert.equal(scan(known, 'electron/main.ts').filter((s) => s.open).length, 1)
+    assert.deepEqual(unpinned(scan(known, 'electron/main.ts'), () => known), [], 'the pinned sender itself')
+  })
+
+  test('other things with a track method are not the telemetry service', () => {
+    assert.deepEqual(scan("import { telemetryService } from 'x'; funnelTelemetry.track('speech_failed', {}); posthog.track({ name: 'not_this' }); telemetryService.flush()"), [])
+  })
+})
+
 describe('the catalogue covers what the code sends', () => {
   test('every event name the code sends is in the catalogue', () => {
     const missing = []
-    for (const s of nameSites()) for (const n of literals(s.expr)) if (!NAMES.has(n)) missing.push(`${n} (${s.rel} ${s.kind})`)
+    const sites = nameSites()
+    for (const s of sites) for (const n of s.names) if (!NAMES.has(n)) missing.push(`${n} (${s.rel} ${s.kind})`)
     assert.deepEqual(missing, [], 'add these to eventCatalogue.json')
     // The scan itself still finds the senders it is meant to see.
-    const found = new Set(nameSites().flatMap((s) => literals(s.expr)))
+    const found = new Set(sites.flatMap((s) => s.names))
     for (const n of ['app_start', 'stt_error', 'main_error', 'update_error', 'credential_storage_status', 'rag_hit', 'rag_miss', 'repair_used', 'question_submitted', 'what_to_answer_clicked', 'first_useful_token']) assert.ok(found.has(n), `scan sees ${n}`)
   })
 
@@ -160,9 +298,7 @@ describe('the catalogue covers what the code sends', () => {
   })
 
   test('every telemetry call with a non-literal name is one of the known variable-name senders', () => {
-    const unknown = nameSites().filter((s) => literals(s.expr).length === 0)
-      .filter((s) => !VARIABLE_SENDERS.some((v) => v.file === s.rel || (s.rel === 'electron/IntelligenceEngine.ts' && /name as any/.test(s.expr))))
-    assert.deepEqual(unknown.map((s) => `${s.rel}: ${s.kind}(${s.expr.trim()})`), [])
+    assert.deepEqual(unpinned(nameSites()).map((s) => `${s.rel}: ${s.kind} in ${s.text}`), [])
   })
 
   test('the TelemetryEventName union is exactly the catalogue: no name declared that nothing sends', () => {

@@ -366,7 +366,7 @@
     },
     {
       "name": "stt_error",
-      "tells": "Speech to text failed on one channel. Sent once per streak for a drop the app reconnects from, and every time for an error that stops speech (the key refused, the plan's speech used up, the on-device engine unavailable). The record's provider is the speech provider.",
+      "tells": "Speech to text failed on one channel. Sent once per streak for a drop the app reconnects from, and every time for an error that stops speech (the key refused, the plan's speech used up, the on-device engine unavailable). The record's provider is the speech provider: 'custom' for a server at an address the user typed, 'local-whisper' or 'apple-speech' for a model on this computer, 'unknown' for an id this version does not know. stt_reconnect counts every drop with its reason, stt_failover says who took over.",
       "fields": {
         "kind": {
           "type": "string",
@@ -386,7 +386,7 @@
         },
         "code": {
           "type": "string",
-          "meaning": "The error's code when it has one, else empty."
+          "meaning": "The error's code when it has one, else empty. For speech the user runs themselves (a local model, their own server) only a code from a fixed list is kept."
         },
         "streak": {
           "type": "number",
@@ -2459,6 +2459,400 @@
         "http_status": {
           "type": "number",
           "meaning": "HTTP status the error carried, when it came from a web request."
+        }
+      }
+    },
+    {
+      "name": "meeting_audio",
+      "tells": "What one channel of a meeting heard, and with what. Two per meeting (mic and system), also when a channel got nothing, sent when the last lines are in or when the app quits during the meeting. Read it first when a user says the app did not hear: no seconds_captured is a capture problem, seconds without sound is a muted or wrong device, sound without final_lines is a speech-to-text problem.",
+      "fields": {
+        "channel": {
+          "type": "string",
+          "meaning": "'mic' (the user's microphone) or 'system' (the other side, from the computer's sound).",
+          "values": [
+            "mic",
+            "system"
+          ]
+        },
+        "seconds_captured": {
+          "type": "number",
+          "meaning": "Seconds of audio that arrived from the capture, not how long the meeting ran: in quiet every capture sends about a fifth of the time, so a silent half hour shows about 6 minutes. 0 means nothing ever arrived. It carries on through a rebuilt capture or a fallback."
+        },
+        "seconds_with_sound": {
+          "type": "number",
+          "meaning": "Seconds of it that were louder than about -44 dBFS, measured every tenth of a second on what the capture gave, so also while the user was muted in the call or had transcription paused."
+        },
+        "final_lines": {
+          "type": "number",
+          "meaning": "Finished lines of transcript on this channel, from any provider, with the lines recovered after an outage."
+        },
+        "stt_route": {
+          "type": "string",
+          "meaning": "Who transcribed the channel last: 'natively' (Natively's speech), 'own' (the user's own key or server), 'local' (a model on this computer), 'none' (the user has speech to text switched off), 'no_key' (the chosen provider has no key saved), 'off' (the meeting ran without audio because the user chose it, Ambient AI Chat) or 'unknown' (no provider was set up, for example because the meeting ended while starting).",
+          "values": [
+            "natively",
+            "own",
+            "local",
+            "none",
+            "no_key",
+            "off",
+            "unknown"
+          ]
+        },
+        "capture_backend": {
+          "type": "string",
+          "meaning": "What captured the channel last: 'core_audio_tap' (macOS, the usual way to the computer's sound), 'screencapturekit' (macOS, when the tap could not open or the user picked it), 'wasapi_loopback' (Windows), 'chromium_fallback' (the app's built-in browser captures because the native audio module did not load), 'microphone' (the native microphone capture, both systems) or 'unknown' (the capture did not say), 'none' (no capture was opened: see capture_failed) or 'off' (the user chose a meeting without audio).",
+          "values": [
+            "core_audio_tap",
+            "screencapturekit",
+            "wasapi_loopback",
+            "chromium_fallback",
+            "microphone",
+            "unknown",
+            "none",
+            "off"
+          ]
+        },
+        "device_kind": {
+          "type": "string",
+          "meaning": "Kind of the channel's last device, read from its name, which is never sent: 'builtin' (of this computer), 'usb', 'bluetooth' (a headset used as microphone gives telephone-like sound), 'virtual' (a software device, often silent) or 'unknown' (the name does not say, or there was no device).",
+          "values": [
+            "builtin",
+            "usb",
+            "bluetooth",
+            "virtual",
+            "unknown"
+          ]
+        }
+      }
+    },
+    {
+      "name": "capture_started",
+      "tells": "Audio began to arrive on one channel: sent at the first sound data of a capture, also after one was rebuilt. A channel with neither this nor capture_failed was opened and never gave any data. At most 10 per channel and meeting.",
+      "fields": {
+        "channel": {
+          "type": "string",
+          "meaning": "'mic' (the user's microphone) or 'system' (the other side, from the computer's sound).",
+          "values": [
+            "mic",
+            "system"
+          ]
+        },
+        "capture_backend": {
+          "type": "string",
+          "meaning": "What captures it: 'core_audio_tap' (macOS, the usual way to the computer's sound), 'screencapturekit' (macOS, when the tap could not open or the user picked it), 'wasapi_loopback' (Windows), 'chromium_fallback' (the app's built-in browser captures because the native audio module did not load), 'microphone' (the native microphone capture, both systems) or 'unknown' (the capture did not say).",
+          "values": [
+            "core_audio_tap",
+            "screencapturekit",
+            "wasapi_loopback",
+            "chromium_fallback",
+            "microphone",
+            "unknown"
+          ]
+        }
+      }
+    },
+    {
+      "name": "capture_stopped",
+      "tells": "A capture that had been giving audio was stopped by the app: at the end of the meeting, or to rebuild it (a new device, changed speech settings, the computer waking up). One that broke sends capture_failed instead. At most 10 per channel and meeting.",
+      "fields": {
+        "channel": {
+          "type": "string",
+          "meaning": "'mic' (the user's microphone) or 'system' (the other side, from the computer's sound).",
+          "values": [
+            "mic",
+            "system"
+          ]
+        },
+        "capture_backend": {
+          "type": "string",
+          "meaning": "What had captured it: 'core_audio_tap' (macOS, the usual way to the computer's sound), 'screencapturekit' (macOS, when the tap could not open or the user picked it), 'wasapi_loopback' (Windows), 'chromium_fallback' (the app's built-in browser captures because the native audio module did not load), 'microphone' (the native microphone capture, both systems) or 'unknown' (the capture did not say).",
+          "values": [
+            "core_audio_tap",
+            "screencapturekit",
+            "wasapi_loopback",
+            "chromium_fallback",
+            "microphone",
+            "unknown"
+          ]
+        }
+      }
+    },
+    {
+      "name": "capture_failed",
+      "tells": "A capture could not start, or broke during the meeting; the app then tries to open it again. error_code is the thing to read. With error_code 'permission_denied' the system refuses the computer's sound: expected, and once per meeting. At most 10 others per channel and meeting.",
+      "fields": {
+        "channel": {
+          "type": "string",
+          "meaning": "'mic' (the user's microphone) or 'system' (the other side, from the computer's sound).",
+          "values": [
+            "mic",
+            "system"
+          ]
+        },
+        "capture_backend": {
+          "type": "string",
+          "meaning": "What was capturing, or was to: 'core_audio_tap' (macOS, the usual way to the computer's sound), 'screencapturekit' (macOS, when the tap could not open or the user picked it), 'wasapi_loopback' (Windows), 'chromium_fallback' (the app's built-in browser captures because the native audio module did not load), 'microphone' (the native microphone capture, both systems) or 'unknown' (the capture did not say).",
+          "values": [
+            "core_audio_tap",
+            "screencapturekit",
+            "wasapi_loopback",
+            "chromium_fallback",
+            "microphone",
+            "unknown"
+          ]
+        },
+        "error_type": {
+          "type": "string",
+          "meaning": "Class of the error that was thrown (for example 'TypeError', 'AbortError'), or the JS type when something other than an error was thrown."
+        },
+        "error_code": {
+          "type": "string",
+          "meaning": "Our code for what went wrong, for example 'native_module_missing' (the audio module did not load), 'input_device_not_found' (the chosen microphone is gone), 'output_device_failed', 'wasapi_init_failed', 'wasapi_timeout', 'sck_stopped', 'mic_stream_error', 'chromium_no_track', 'permission_denied', or 'capture_error' for one without a code of its own."
+        },
+        "error_message": {
+          "type": "string",
+          "meaning": "One of our own sentences, at most 300 characters. An error in the words of the system, the driver or the browser can hold a device's name, so it is replaced by a fixed sentence with the code, and the system's error number where it gave one: 'Audio capture failed: the microphone stream broke (mic_stream_error, 0x88890004)'."
+        },
+        "error_where": {
+          "type": "string",
+          "meaning": "Where in our code it was thrown, as file:line. A packaged app names its bundle file (main.js), not the source file."
+        }
+      }
+    },
+    {
+      "name": "capture_fallback",
+      "tells": "The app's built-in browser captures a channel instead of the native audio module. One per channel and meeting, after the capture_failed that says why. Windows; on macOS only in a developer's build. The change from the Core Audio tap to ScreenCaptureKit on macOS is not this event: capture_started names the one in use.",
+      "fields": {
+        "from": {
+          "type": "string",
+          "meaning": "What would have captured it: 'microphone', 'wasapi_loopback' (system sound on Windows) or 'core_audio_tap' (system sound on macOS, where the app tries it first). It says which channel it is.",
+          "values": [
+            "microphone",
+            "wasapi_loopback",
+            "core_audio_tap"
+          ]
+        },
+        "to": {
+          "type": "string",
+          "meaning": "What captures it now: always the built-in browser, 'chromium_fallback'.",
+          "values": [
+            "chromium_fallback"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "'native_module_missing' (the native audio module did not load: a missing Windows runtime, an antivirus that removed it, the wrong processor type) or 'forced' (a developer asked for it).",
+          "values": [
+            "native_module_missing",
+            "forced"
+          ]
+        }
+      }
+    },
+    {
+      "name": "audio_devices_changed",
+      "tells": "The system's default microphone or speaker became another device during a meeting (a headset connected, another one picked). Changes within 5 seconds are one event. Only changes of the default are seen, not every device that is plugged in; the speaker is watched only while the app follows the default one.",
+      "routine": true,
+      "fields": {
+        "inputs": {
+          "type": "number",
+          "meaning": "Number of microphones after the change. Absent when the meeting ended before they were counted."
+        },
+        "outputs": {
+          "type": "number",
+          "meaning": "Number of speakers and headphones after the change. Absent when the meeting ended before they were counted."
+        },
+        "default_input_changed": {
+          "type": "boolean",
+          "meaning": "The default microphone is another device."
+        },
+        "default_output_changed": {
+          "type": "boolean",
+          "meaning": "The default speaker is another device."
+        }
+      }
+    },
+    {
+      "name": "stt_connected",
+      "tells": "A streaming speech-to-text provider opened its connection on one channel and is ready for audio: the first time, and after each drop. Providers without a connection (Groq, Azure, IBM Watson, a local model, a server of the user's) and Google never send it, so its absence says nothing about them. Not sent for a provider that is down while another stands in. At most 11 per channel and meeting.",
+      "fields": {
+        "channel": {
+          "type": "string",
+          "meaning": "'mic' (the user's microphone) or 'system' (the other side, from the computer's sound).",
+          "values": [
+            "mic",
+            "system"
+          ]
+        },
+        "provider": {
+          "type": "string",
+          "meaning": "Speech-to-text provider: 'custom' is a server whose address the user typed, 'local-whisper' and 'apple-speech' run on this computer, 'unknown' is an id this version does not know.",
+          "values": [
+            "natively",
+            "deepgram",
+            "soniox",
+            "qwen",
+            "elevenlabs",
+            "openai",
+            "groq",
+            "azure",
+            "ibmwatson",
+            "google",
+            "nvidia_nim",
+            "custom",
+            "local-whisper",
+            "apple-speech",
+            "unknown"
+          ]
+        },
+        "stt_route": {
+          "type": "string",
+          "meaning": "Whose service it is: 'natively' (Natively's speech), 'own' (the user's own key or server), 'local' (a model on this computer) or 'unknown'.",
+          "values": [
+            "natively",
+            "own",
+            "local",
+            "unknown"
+          ]
+        },
+        "ms": {
+          "type": "number",
+          "meaning": "Milliseconds from starting to connect, or from the error that cut the connection, to being ready. Absent when the provider had closed the connection without an error."
+        }
+      }
+    },
+    {
+      "name": "stt_reconnect",
+      "tells": "A streaming speech-to-text provider lost its connection on one channel and is getting it back: one per failed attempt (stt_error is sent for the first of a row only). At most 10 per channel and meeting, so 10 means a connection that kept dropping.",
+      "fields": {
+        "channel": {
+          "type": "string",
+          "meaning": "'mic' (the user's microphone) or 'system' (the other side, from the computer's sound).",
+          "values": [
+            "mic",
+            "system"
+          ]
+        },
+        "provider": {
+          "type": "string",
+          "meaning": "Speech-to-text provider: 'custom' is a server whose address the user typed, 'local-whisper' and 'apple-speech' run on this computer, 'unknown' is an id this version does not know.",
+          "values": [
+            "natively",
+            "deepgram",
+            "soniox",
+            "qwen",
+            "elevenlabs",
+            "openai",
+            "groq",
+            "azure",
+            "ibmwatson",
+            "google",
+            "nvidia_nim",
+            "custom",
+            "local-whisper",
+            "apple-speech",
+            "unknown"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "Why, as far as the error says: 'network' (no connection, name not found, reset), 'timeout', 'server_error' (HTTP 5xx), 'rate_limit' (HTTP 429), 'closed' (the provider closed it) or 'other'.",
+          "values": [
+            "network",
+            "timeout",
+            "server_error",
+            "rate_limit",
+            "closed",
+            "other"
+          ]
+        }
+      }
+    },
+    {
+      "name": "stt_failover",
+      "tells": "Another provider took over the live transcription of one channel, or it went back to its own. Expected: the transcript goes on. The failure behind it is stt_error.",
+      "expected": true,
+      "fields": {
+        "channel": {
+          "type": "string",
+          "meaning": "'mic' (the user's microphone) or 'system' (the other side, from the computer's sound).",
+          "values": [
+            "mic",
+            "system"
+          ]
+        },
+        "from": {
+          "type": "string",
+          "meaning": "Who transcribed until now. Speech-to-text provider: 'custom' is a server whose address the user typed, 'local-whisper' and 'apple-speech' run on this computer, 'unknown' is an id this version does not know.",
+          "values": [
+            "natively",
+            "deepgram",
+            "soniox",
+            "qwen",
+            "elevenlabs",
+            "openai",
+            "groq",
+            "azure",
+            "ibmwatson",
+            "google",
+            "nvidia_nim",
+            "custom",
+            "local-whisper",
+            "apple-speech",
+            "unknown"
+          ]
+        },
+        "to": {
+          "type": "string",
+          "meaning": "Who transcribes from now on, as in from; 'none' when every stand-in has failed and the channel waits for its own provider again.",
+          "values": [
+            "natively",
+            "deepgram",
+            "soniox",
+            "qwen",
+            "elevenlabs",
+            "openai",
+            "groq",
+            "azure",
+            "ibmwatson",
+            "google",
+            "nvidia_nim",
+            "custom",
+            "local-whisper",
+            "apple-speech",
+            "unknown",
+            "none"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "'errors' (it kept failing), 'quota' (it refused the key for credit or quota), 'refused' (a stand-in's key was refused, or it could not start), 'recovered' (the channel's own provider is back) or 'exhausted' (no stand-in is left).",
+          "values": [
+            "errors",
+            "quota",
+            "refused",
+            "recovered",
+            "exhausted"
+          ]
+        }
+      }
+    },
+    {
+      "name": "stt_no_text",
+      "tells": "30 seconds of sound went to the speech-to-text provider on one channel and not one finished line has come back in this meeting. Once per channel and meeting. The usual causes are music or noise, the wrong speech language, or a provider that is down (then stt_error is near it).",
+      "fields": {
+        "channel": {
+          "type": "string",
+          "meaning": "'mic' (the user's microphone) or 'system' (the other side, from the computer's sound).",
+          "values": [
+            "mic",
+            "system"
+          ]
+        },
+        "seconds_with_sound": {
+          "type": "number",
+          "meaning": "Seconds of sound that were sent to the provider by then; muted and paused time is not in it."
         }
       }
     }

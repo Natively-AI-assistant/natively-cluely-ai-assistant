@@ -1,5 +1,5 @@
-// The AIs the user runs or sets up themselves, and what an event may say about
-// one (2026-12-17, controller ruling AR13).
+// The AIs (and the speech-to-text) the user runs or sets up themselves, and what
+// an event may say about one (2026-12-17, controller ruling AR13).
 //
 // A saved endpoint, a cURL provider, a LiteLLM, NVIDIA NIM or 9Router gateway and
 // Ollama are known by names and addresses the user typed, and their errors repeat
@@ -20,8 +20,10 @@ import { errorFields, scrubErrorMessage } from './scrubCore.mjs'
 const GATEWAYS = ['litellm', 'nvidia_nim', 'ninerouter']
 /** An AI was asked and nothing says which: it may be one of theirs. */
 export const UNKNOWN_AI = 'unknown'
+/** Speech-to-text on this computer. */
+const LOCAL_SPEECH = ['local-whisper', 'apple-speech']
 /** 'extension': a reranker extension the user installed from a folder of their own (RerankerRegistry.ts says so only for those). */
-const USER_RUN = new Set(['custom', 'curl', ...GATEWAYS, 'ollama', 'extension', UNKNOWN_AI])
+const USER_RUN = new Set(['custom', 'curl', ...GATEWAYS, 'ollama', 'extension', ...LOCAL_SPEECH, UNKNOWN_AI])
 
 /**
  * Does the user run this AI? Its fixed kind ('custom', 'curl', 'litellm', 'nvidia_nim', 'ninerouter', 'ollama') when
@@ -69,8 +71,34 @@ const FIXED_CODES = new Set([
   'invalid_api_key', 'insufficient_quota', 'rate_limit_exceeded', 'model_not_found', 'invalid_model', 'server_error',
   'api_error', 'authentication_error', 'permission_error', 'invalid_request_error',
   'PERMISSION_DENIED', 'RESOURCE_EXHAUSTED', 'UNAVAILABLE', 'UNAUTHENTICATED', 'INVALID_ARGUMENT',
+  // Speech-to-text on this computer (LocalWhisperSTT.ts)
+  'local_stt_unavailable', 'local_stt_behind',
 ])
 const fixedCode = (code) => FIXED_CODES.has(code) || /^[1-5]\d\d$/.test(code)
+
+/** The hosted speech-to-text providers: the app's own ids, at the vendor's own address. */
+const HOSTED_SPEECH = new Set(['natively', 'deepgram', 'soniox', 'qwen', 'elevenlabs', 'openai', 'groq', 'azure', 'ibmwatson', 'google'])
+
+/**
+ * The speech-to-text provider an event names. OpenAI at an address the user typed is a server of theirs: 'custom'. An
+ * id the app does not have is 'unknown', which userRunAi counts as one they run. 'none': no provider.
+ * @param {unknown} id the provider id of Settings > Audio @param {{ ownServer?: boolean }} [about] `ownServer`: the user typed an address for OpenAI's speech
+ * @returns {string}
+ */
+export function speechProviderToSend(id, { ownServer = false } = {}) {
+  if (id === 'openai' && ownServer) return 'custom'
+  return typeof id === 'string' && (id === 'none' || id === 'nvidia_nim' || HOSTED_SPEECH.has(id) || LOCAL_SPEECH.includes(id)) ? id : UNKNOWN_AI
+}
+
+/**
+ * The code of a speech-to-text error, as an event may say it: any for a hosted provider, a fixed one for a provider the
+ * user runs. Empty when there is none to say.
+ * @param {string} provider as speechProviderToSend gives it @param {unknown} code @returns {string}
+ */
+export function speechCodeToSend(provider, code) {
+  const text = typeof code === 'string' || typeof code === 'number' ? String(code).slice(0, 40) : ''
+  return userRunAi(provider) && !fixedCode(text) ? '' : text
+}
 
 /** The app's own words for such an AI's HTTP answer, which carry the status when the error does not (LLMHelper.ts). */
 const STATUS_IN_WORDS = /^(?:Ollama \/api\/chat|Custom Provider(?: returned)? HTTP) ([1-5]\d\d)\b/

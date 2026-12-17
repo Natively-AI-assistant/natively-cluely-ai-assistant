@@ -19,29 +19,42 @@ export interface FallbackPolicyInput {
   forceEnv: string | undefined;
 }
 
-export function useRendererCaptureFallback(input: FallbackPolicyInput): boolean {
+/** Why Chromium captures: the native module did not load, or a developer asked for it. */
+export type RendererCaptureFallbackReason = 'native_module_missing' | 'forced';
+
+/** Why this capture goes to Chromium, or null when the native module keeps it. */
+export function rendererCaptureFallbackReason(input: FallbackPolicyInput): RendererCaptureFallbackReason | null {
   switch (input.platform) {
     case 'win32':
-      return !input.nativeAvailable;
+      return input.nativeAvailable ? null : 'native_module_missing';
     case 'darwin':
-      return !input.isPackaged && input.forceEnv === '1';
+      if (input.isPackaged || input.forceEnv !== '1') return null;
+      return input.nativeAvailable ? 'forced' : 'native_module_missing';
     default:
-      return false;
+      return null;
   }
 }
 
+export function useRendererCaptureFallback(input: FallbackPolicyInput): boolean {
+  return rendererCaptureFallbackReason(input) !== null;
+}
+
 /** The policy for this process. Electron's app is read lazily: tests load this file under plain Node. */
-export function rendererCaptureFallbackActive(nativeAvailable: boolean): boolean {
+export function rendererCaptureFallbackHere(nativeAvailable: boolean): RendererCaptureFallbackReason | null {
   let isPackaged = true;
   try {
     isPackaged = (require('electron') as typeof import('electron')).app?.isPackaged ?? true;
   } catch {
     /* not running inside Electron */
   }
-  return useRendererCaptureFallback({
+  return rendererCaptureFallbackReason({
     platform: process.platform,
     nativeAvailable,
     isPackaged,
     forceEnv: process.env.NATIVELY_FORCE_RENDERER_AUDIO,
   });
+}
+
+export function rendererCaptureFallbackActive(nativeAvailable: boolean): boolean {
+  return rendererCaptureFallbackHere(nativeAvailable) !== null;
 }

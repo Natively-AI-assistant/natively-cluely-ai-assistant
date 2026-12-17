@@ -157,7 +157,7 @@ describe('main.ts reports speech stops and counts transcript lines', () => {
   const src = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
   test('every place that tells the overlay "failed" reports speech_failed, with the verdict and never the message', () => {
     assert.match(src, /if \(isAuthError \|\| isLocalSttUnavailable\) \{[\s\S]{0,200}reportSpeechFailed\(\{ kind: verdict\.kind \}\);/);
-    assert.match(src, /if \(failover\.engage\(\)\) return;\s+_lastState = 'failed';\s+reportSpeechFailed\(\{ kind: 'gave_up', quota: isQuotaError \}\);/);
+    assert.match(src, /if \(failover\.engage\(isQuotaError \? 'quota' : 'errors'\)\) return;\s+_lastState = 'failed';\s+reportSpeechFailed\(\{ kind: 'gave_up', quota: isQuotaError \}\);/);
     assert.match(src, /st\.reason === 'exhausted'\) \{\s+_lastState = 'failed';\s+reportSpeechFailed\(\{ kind: 'gave_up', quota: failoverCause === 'quota' \}\);/);
     assert.match(src, /speechFailed\(\s*speechFailureCause\(stop\), effectiveSttId, speaker === 'user' \? 'mic' : 'system'\)/);
     assert.ok(!/speechFailed\([^)]*errorMessage/.test(src), 'no message reaches it');

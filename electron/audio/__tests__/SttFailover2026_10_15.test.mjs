@@ -229,7 +229,7 @@ test('main wires it on both channels, never on an auth error, and keeps gap reco
     const authReturn = handler.indexOf('if (isAuthError || isLocalSttUnavailable) {');
     const activeGuard = handler.indexOf('if (failover.active) return;');
     const gapError = handler.indexOf('this.sttGap.onProviderError(gapSource);');
-    const engage = handler.indexOf('if (failover.engage()) return;');
+    const engage = handler.indexOf("if (failover.engage(isQuotaError ? 'quota' : 'errors')) return;");
     const policy = handler.indexOf('if (_consecutiveErrors >= maxErrors || isQuotaError) {');
     assert.ok(authReturn > 0 && authReturn < activeGuard, 'auth errors are terminal before failover is consulted');
     assert.ok(activeGuard < gapError && gapError < policy && policy < engage, 'gap recovery still opens the outage; failover only past the policy');
@@ -260,5 +260,5 @@ test('a quota stop on the user\'s key says what happened and where to look', () 
 test('main passes the quota cause to the notice, set before engage()', () => {
     const main = fs.readFileSync(path.join(REPO, 'electron/main.ts'), 'utf8');
     assert.match(main, /failoverNotice\(effectiveSttId, st\.fallback, failoverCause\)/);
-    assert.match(main, /failoverCause = isQuotaError \? 'quota' : 'other';\s*\n\s*if \(failover\.engage\(\)\) return;/);
+    assert.match(main, /failoverCause = isQuotaError \? 'quota' : 'other';\s*\n\s*if \(failover\.engage\(isQuotaError \? 'quota' : 'errors'\)\) return;/);
 });
