@@ -143,7 +143,9 @@ describe('triggers', () => {
 describe('the key check keeps the fingerprint in step with the server', () => {
   const usage = ipc.slice(ipc.indexOf("safeHandle('get-natively-usage'"), ipc.indexOf("safeHandle('get-natively-upgrade-link'"));
   test('a usage answer vouches for the key (keys saved before this update count from their next check)', () => {
-    assert.match(usage, /askLicenceIf\(\{ ok: true, plan: data\?\.plan \}\);[\s\S]{0,300}try \{ appState\.rememberAcceptedNativelyKey\?\.\(key\); \} catch/);
+    // The same success branch, after the allowance check c6bd5aa93 put between them (2026-12-16); still before the
+    // answer is built.
+    assert.match(usage, /askLicenceIf\(\{ ok: true, plan: data\?\.plan \}\);[\s\S]{0,900}try \{ appState\.rememberAcceptedNativelyKey\?\.\(key\); \} catch[^\n]*\n\s*const result = \{ ok: true, \.\.\.data \};/);
   });
   test('a 401/403 (refused, lapsed) forgets it; other errors change nothing', () => {
     assert.match(usage, /if \(res\.status === 401 \|\| res\.status === 403\) \{\s*_usageCache\.delete\(key\);[\s\S]{0,150}try \{ appState\.forgetAcceptedNativelyKey\?\.\(key\); \} catch/);
