@@ -30,7 +30,7 @@ We've designed Natively to keep as much of your data on your device as possible.
 - For **paid products** (Natively Pro, Natively API), we **do** store a small amount of operational data on our servers — your license key, hardware identifier, plan, billing email, and quota counters. We need this to make billing and licensing actually work. We do not store the content you generate, apart from the short transcript excerpts in our server log described in §4.4.
 - For the **Free Trial**, we additionally store anti-abuse signals (rate-limited IP, trial tokens, basic usage counters). The trial **starts by itself** the first time you start a meeting with no AI of your own set up, and the meeting overlay tells you when it does. It then runs for 30 minutes on the clock, across meetings. While it runs, your meetings' audio and your questions are processed through the Natively API (§4.4).
 - **Every installation**, paid or not, reports **product-usage events** to our own servers: that the app was opened on a given day, that a meeting was held, which features were used, that a trial was started, that a plan page was opened, and the like. They are **linked to your device and, if you have one, your trial, Natively key or Pro licence**. They cannot contain anything you say, see or type. They are on by default, and you can turn them off. See §3.2.1.
-- Installed copies also send **diagnostics** to our servers: timings, errors, which provider and model answered, how much sound each audio channel picked up in a meeting, and which settings were changed. They are **linked to your device and account**, so we can find them when you contact us, and our server passes them to our log and error-tracking services (Axiom, Sentry; PostHog too while Usage statistics is on). They never contain anything you say, see or type, or any key. Diagnostics are part of running the service, so they are sent whether or not Usage statistics is on. See §3.2.2.
+- Installed copies also send **diagnostics** to our servers: timings, errors, which provider and model answered, how much sound each audio channel picked up in a meeting, and which settings were changed. They are **linked to your device and account**, so we can find them when you contact us, and our server passes them to our log, error-tracking and analytics services (Axiom, Sentry, PostHog). They never contain anything you say, see or type, or any key. They are on by default, and the same switch turns them off. See §3.2.2.
 - We **do not sell** your data. We **do not use your content to train AI models**, except the meeting transcripts you choose to share to improve Auto Answer (§3.7). The desktop app also sends anonymous usage events to **Google Analytics**: that the app was opened or closed, which feature or AI model was used, and how long a session lasted. These events never contain anything you say, see or type, and IP addresses are anonymised. We don't use advertising or marketing trackers inside the desktop app.
 
 The rest of this document explains those flows in detail.
@@ -208,7 +208,7 @@ need to, for example to answer a support question.
 
 **Turning it off.** Open **Settings › General › Advanced** and turn off **Usage statistics**. That
 stops these events, discards any that had not been sent yet, and stops the identifier being added
-to checkout links. It is on by default. It does not stop the diagnostics in §3.2.2, or the request
+to checkout links. It is on by default. It also stops the diagnostics in §3.2.2. It does not stop the request
 log, device links and Pro licence link in §3.2: those are part of running the service. If you email **privacy@heynatively.com**, we will also
 delete the events already reported for your device and account.
 
@@ -246,7 +246,7 @@ when you have one, your trial, Natively key or Pro licence.
 - **Where they go:** to our server, which passes them to the services we use to run Natively:
   **Axiom** (log storage, every event), **Sentry** (error tracking, error events only) and **PostHog**
   (product analytics, a short list of events such as the app starting, a meeting starting or ending,
-  and errors; only while Usage statistics is on). Sentry and PostHog receive the installation
+  and errors). Sentry and PostHog receive the installation
   identifier only in a one-way hashed form; Axiom stores it, with your hardware identifier and which
   Natively account, trial or Pro licence it belongs to, so we can match a support request to the right
   person and installation. The app itself holds no key for any of these services.
@@ -254,10 +254,9 @@ when you have one, your trial, Natively key or Pro licence.
 - **When:** in batches about every 30 seconds; while a meeting runs they wait and are sent after it.
   Anything not yet sent when the app quits or crashes is kept in the app's folder and sent at the
   next launch.
-- **Usage statistics:** diagnostics are part of running the service, so they are sent whether or not
-  **Usage statistics** (Settings › General › Advanced) is on. That switch stops the product-usage
-  events in §3.2.1 and our passing of events to PostHog. To have your diagnostics deleted, email
-  **privacy@heynatively.com**. They go to our own server, the one the app already uses, so they are
+- **Turning it off:** the same **Usage statistics** switch (Settings › General › Advanced), on by
+  default, stops them and discards any not yet sent. It does not stop the request log, device links
+  and Pro licence link in §3.2. They go to our own server, the one the app already uses, so they are
   also sent while the app is in Undetectable mode.
 
 ### 3.3 What payment processors handle
