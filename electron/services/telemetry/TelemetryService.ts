@@ -1,34 +1,34 @@
 import fs from 'fs';
 import path from 'path';
+import eventCatalogue from './eventCatalogue.json';
+import { routeByCatalogue } from './catalogueCore.mjs';
+import { scrubErrorMessage } from './scrubCore.mjs';
 
+// Every event name the app sends: exactly the names in eventCatalogue.json (a
+// test holds the two equal). A new event needs a catalogue entry; until it has
+// one it is still sent, marked uncatalogued.
 export type TelemetryEventName =
+  // ── App, updates, errors. credential_storage_status is metadata only (booleans,
+  // enums, platform), never key contents.
   | 'app_start'
-  // OS secure-storage availability snapshot. Metadata only (booleans/enums/
-  // platform) — NEVER any key contents. Lets us confirm whether a missing
-  // STT-key persistence is the expected Linux-no-keyring case (backend=
-  // basic_text) or a real signing/keyring regression on packaged macOS/Windows.
+  | 'update_error'
+  | 'main_error'
   | 'credential_storage_status'
+  // ── Meetings and their notes
   | 'meeting_start'
   | 'meeting_stop'
-  | 'mode_selected'
+  | 'post_call_summary_started'
+  | 'post_call_summary_skipped'
+  | 'post_call_summary_completed'
+  | 'post_call_summary_failed'
+  // ── Modes and Dynamic Actions
   | 'mode_switched'
   | 'dynamic_action_detected'
-  | 'dynamic_action_shown'
   | 'dynamic_action_accepted'
   | 'dynamic_action_dismissed'
-  | 'dynamic_action_completed'
-  | 'llm_request_started'
-  | 'llm_first_token_latency'
-  | 'llm_completed'
-  | 'provider_fallback'
-  | 'provider_error'
-  | 'stt_started'
-  | 'stt_partial_latency'
-  | 'stt_final_latency'
-  | 'stt_reconnect'
+  // ── Speech. The relay events never carry token, key or transcript text: region,
+  // connection kind, close code, latency bucket.
   | 'stt_error'
-  // ── Regional STT relay (Phase 7/8) — never carry token/key/transcript text.
-  // Properties are metadata only (region, url-kind, close code, latency bucket).
   | 'relay_session_resolved'
   | 'relay_selected'
   | 'relay_connected'
@@ -36,19 +36,33 @@ export type TelemetryEventName =
   | 'relay_fallback_used'
   | 'first_transcript_latency_bucket'
   | 'stt_relay_disabled_flag_off'
+  // ── AI requests (performance recorder, typed-question race)
+  | 'llm_first_token_latency'
+  | 'llm_completed'
+  | 'provider_error'
+  | 'provider_race_started'
+  | 'provider_race_won'
+  // ── Mode files: search and reranking
   | 'rag_query'
   | 'rag_hit'
-  | 'rag_miss'
   | 'rag_lexical_fallback'
-  | 'screen_context_captured'
-  | 'screen_context_error'
-  | 'post_call_summary_started'
-  | 'post_call_summary_completed'
-  | 'post_call_summary_failed'
-  // ── Profile Intelligence live-path latency events (REPORT_TO_CHATGPT §27) ──
-  // The full click→render trace. Every event carries timings/sizes/hashes only,
-  // never raw resume/JD/custom/persona/negotiation/transcript content (the
-  // sanitizer below strips those keys; callers must pass metadata, not content).
+  | 'rag_miss'
+  | 'rag_confidence'
+  | 'rag_rerank_unavailable'
+  | 'rerank_request'
+  | 'extension_rerank'
+  | 'doc_grounded_hybrid_timeout'
+  | 'pi_doc_grounded_retrieval_summary'
+  | 'prompt_injection_neutralized'
+  // ── Auto Answer (sent from main.ts hooks with the name in a variable)
+  | 'auto_answer_candidate'
+  | 'auto_answer_ignored'
+  | 'auto_answer_judged'
+  | 'auto_answer_decision'
+  | 'auto_answer_feedback'
+  | 'auto_answer_decided'
+  // ── Answer milestones (PiLatencyTracer). Timings, sizes and hashes only, never
+  // résumé, job description, transcript or answer text.
   | 'question_submitted'
   | 'what_to_answer_clicked'
   | 'transcript_window_loaded'
@@ -56,31 +70,39 @@ export type TelemetryEventName =
   | 'intent_classified'
   | 'answer_type_selected'
   | 'context_selected'
-  | 'context_build_started'
   | 'context_build_completed'
-  | 'context_layers_used'
-  | 'prompt_built'
+  | 'degraded_context'
   | 'provider_request_started'
-  | 'first_response_byte'
-  | 'first_stream_chunk'
-  | 'first_visible_text'
   | 'first_useful_token'
+  | 'first_visible_text'
+  | 'provider_timeout'
   | 'response_completed'
+  | 'answer_regeneration_started'
+  | 'answer_regeneration_succeeded'
+  | 'answer_regeneration_failed'
+  | 'fallback_answer_used'
   | 'validation_started'
   | 'validation_completed'
   | 'validation_failed'
   | 'repair_used'
-  | 'retry_used'
-  | 'provider_race_started'
-  | 'provider_race_won'
+  | 'claim_verifier_skipped'
+  | 'wta_diversity_guard_checked'
+  | 'code_syntax_checked'
   | 'ui_render_completed'
-  | 'cost_estimated'
-  | 'tokens_used'
-  | 'degraded_context'
-  // A main-process error that did not take the app down, or one that did
-  // (sent before exit). Error type, a short scrubbed reason, bundle frames.
-  | 'main_error'
-  | 'update_error';
+  | 'coding_followup_resolved'
+  | 'profile_evidence_diagnostics'
+  | 'profile_evidence_selected'
+  // ── Code verification after a coding answer (verifyCodingAnswer.ts, through trace.mark)
+  | 'code_verify_started'
+  | 'code_verify_skipped'
+  | 'tests_extracted'
+  | 'code_executed'
+  | 'code_verify_passed'
+  | 'code_verify_failed'
+  | 'code_correction_used'
+  | 'code_correction_error'
+  | 'code_correction_reverified'
+  | 'code_verify_error';
 
 export type TelemetrySinkName = 'local-jsonl' | 'posthog' | 'axiom' | 'sentry' | 'natively';
 
@@ -122,6 +144,11 @@ export interface TelemetryConfig {
    * so it must carry metadata (names/sizes/hashes), never raw content.
    */
   debugMetadata?: Record<string, unknown> | null;
+  /**
+   * The event catalogue to enforce (eventCatalogue.json by default). Tests pass
+   * their own entries to exercise the `relay: false` and `expected: true` flags.
+   */
+  catalogue?: unknown;
 }
 
 export interface TelemetryEventInput {
@@ -146,6 +173,8 @@ export interface TelemetryRecord {
 }
 
 const DEFAULT_FILE_NAME = 'telemetry.jsonl';
+/** The one free-text property an event may carry, scrubbed (see sanitizeObject). */
+const ERROR_MESSAGE_KEY = 'error_message';
 const REDACTED = '[REDACTED]';
 const REMOVED = '[REMOVED]';
 
@@ -241,6 +270,9 @@ export class TelemetryService {
    * main.ts in packaged builds; null = the sink is a no-op.
    */
   private relay: ((record: TelemetryRecord) => void) | null = null;
+  private readonly catalogue: unknown;
+  /** Uncatalogued names already warned about: one console warning per name per launch. */
+  private readonly warnedUncatalogued = new Set<string>();
 
   setRelay(relay: ((record: TelemetryRecord) => void) | null): void {
     this.relay = relay;
@@ -252,6 +284,7 @@ export class TelemetryService {
     this.sinks = config.sinks ?? [];
     this.debugMetadata = config.debugMetadata ?? null;
     this.logFilePath = config.logFilePath ?? path.join(config.userDataPath ?? process.cwd(), 'logs', DEFAULT_FILE_NAME);
+    this.catalogue = config.catalogue ?? eventCatalogue;
   }
 
   /**
@@ -317,20 +350,27 @@ export class TelemetryService {
     // abort the response. So the whole body is guarded; a sanitizer/caller-prop
     // edge can at worst drop the event, never break the app.
     try {
-      // Merge dev/test debug metadata (if set) under a `debug` namespace so it
-      // never collides with caller props. Still sanitized below. Guard the
-      // event-level `debug` so a non-object value can't degrade the spread.
-      const evDebug = (input.properties?.debug && typeof input.properties.debug === 'object' && !Array.isArray(input.properties.debug))
-        ? (input.properties.debug as Record<string, unknown>)
-        : {};
-      const mergedProps: Record<string, unknown> = this.debugMetadata
-        ? { ...(input.properties ?? {}), debug: { ...this.debugMetadata, ...evDebug } }
-        : (input.properties ?? {});
+      const sanitized = sanitizeTelemetryProperties(input.properties ?? {});
+      const { debug: evDebug, ...callerProps } = (sanitized && typeof sanitized === 'object' && !Array.isArray(sanitized)) ? sanitized : {};
+
+      // Dev/test debug metadata (the global snapshot, overridden by an
+      // event-level `debug` object) goes under `debug` in the LOCAL line only:
+      // it is not a catalogued field, so no remote sink sees it. Sanitized.
+      const evDebugObj = (evDebug && typeof evDebug === 'object' && !Array.isArray(evDebug)) ? (evDebug as Record<string, unknown>) : null;
+      const debug = this.debugMetadata
+        ? { ...sanitizeTelemetryProperties(this.debugMetadata), ...(evDebugObj ?? {}) }
+        : evDebugObj;
+
+      // Hold the event to its catalogue entry: only listed fields of the
+      // listed type survive; an unknown name is sent with the sanitized fields
+      // and marked uncatalogued (catalogueCore.mjs).
+      const routed = routeByCatalogue({ name: String(input.name), properties: callerProps }, this.catalogue);
+      if (!routed.known) this.warnUncatalogued(String(input.name));
 
       const record: TelemetryRecord = {
         name: String(input.name),
         timestamp: new Date().toISOString(),
-        properties: sanitizeTelemetryProperties(mergedProps),
+        properties: routed.event.properties,
       };
 
       if (input.sessionId) record.sessionId = String(input.sessionId);
@@ -340,8 +380,11 @@ export class TelemetryService {
       if (input.status) record.status = String(input.status);
 
       if (this.localEnabled) {
-        this.appendLocal(record);
+        this.appendLocal(debug ? { ...record, properties: { ...record.properties, debug } } : record);
       }
+
+      // `relay: false` in the catalogue: the local log only, no remote sink.
+      if (!routed.relay) return;
 
       for (const sink of this.sinks) {
         if (!sink.enabled || sink.name === 'local-jsonl') continue;
@@ -352,6 +395,14 @@ export class TelemetryService {
     } catch {
       // Telemetry must never break app behavior.
     }
+  }
+
+  private warnUncatalogued(name: string): void {
+    if (this.warnedUncatalogued.has(name)) return;
+    this.warnedUncatalogued.add(name);
+    try {
+      console.warn(`[telemetry] "${name}" is not in eventCatalogue.json: sent as uncatalogued. Add an entry for it.`);
+    } catch { /* never throw */ }
   }
 
   /**
@@ -433,6 +484,9 @@ export class TelemetryService {
         const looksError = record.status === 'error' || record.status === 'failed'
           || /error|fail|crash|reject/i.test(record.name);
         if (!looksError) return;
+        // An expected failure (a denied permission, a mistyped key) is not a
+        // bug: the server keeps these out of Sentry too.
+        if (record.properties.expected === true) return;
         const parsed = parseClientSentryDsn(sink.dsn || sink.apiKey);
         if (!parsed) return;
         const eventId = randomClientHex32();
@@ -496,7 +550,12 @@ function sanitizeObject(value: unknown, seen: WeakSet<object>): unknown {
 
     const output: Record<string, unknown> = {};
     for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      if (REMOVE_VALUE_KEY_RE.test(key)) {
+      if (key === ERROR_MESSAGE_KEY) {
+        // The one free-text field: kept only scrubbed (paths, emails, keys,
+        // hosts, queries removed: scrubCore.mjs, the server's rules) and at
+        // most 300 characters. Anything but text is dropped.
+        if (typeof child === 'string' || typeof child === 'number') output[key] = scrubErrorMessage(String(child));
+      } else if (REMOVE_VALUE_KEY_RE.test(key)) {
         output[key] = REMOVED;
       } else if (SENSITIVE_KEY_RE.test(key)) {
         output[key] = REDACTED;

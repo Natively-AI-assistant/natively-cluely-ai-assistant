@@ -22,13 +22,13 @@ test('event append writes JSONL locally when enabled', () => {
   const filePath = path.join(dir, 'telemetry.jsonl');
   const service = new TelemetryService({ enabled: true, logFilePath: filePath });
 
-  service.track({ name: 'app_start', sessionId: 'session-1', properties: { version: '2.6.0' } });
+  service.track({ name: 'app_start', sessionId: 'session-1', properties: { release: '2.6.0' } });
 
   const records = readRecords(filePath);
   assert.equal(records.length, 1);
   assert.equal(records[0].name, 'app_start');
   assert.equal(records[0].sessionId, 'session-1');
-  assert.equal(records[0].properties.version, '2.6.0');
+  assert.equal(records[0].properties.release, '2.6.0');
   assert.match(records[0].timestamp, /^\d{4}-\d{2}-\d{2}T/);
 });
 
@@ -97,7 +97,9 @@ test('dynamic action lifecycle event payload contains no evidence text', () => {
   const [record] = readRecords(filePath);
   assert.equal(record.name, 'dynamic_action_detected');
   assert.equal(record.properties.actionType, 'objection-help');
-  assert.equal(record.properties.evidenceText, '[REMOVED]');
+  // Not a field dynamic_action_detected lists in eventCatalogue.json, so it is
+  // gone entirely (the sanitizer alone would have left '[REMOVED]').
+  assert.equal('evidenceText' in record.properties, false);
   assert.doesNotMatch(JSON.stringify(record), /secret contract/);
 });
 
@@ -112,9 +114,9 @@ test('provider fallback and error events retain safe metadata but no raw body', 
     status: '429',
     durationMs: 321,
     properties: {
-      fallbackProvider: 'groq',
+      sample_class: 'rate_limit',
       errorBody: '{"error":"contains raw request and sk-abcdefghijklmnopqrstuvwxyz123456"}',
-      httpStatus: 429,
+      input_tokens: 429,
     },
   });
 
@@ -122,9 +124,10 @@ test('provider fallback and error events retain safe metadata but no raw body', 
   assert.equal(record.provider, 'openai');
   assert.equal(record.status, '429');
   assert.equal(record.durationMs, 321);
-  assert.equal(record.properties.fallbackProvider, 'groq');
-  assert.equal(record.properties.httpStatus, 429);
-  assert.equal(record.properties.errorBody, '[REMOVED]');
+  assert.equal(record.properties.sample_class, 'rate_limit');
+  assert.equal(record.properties.input_tokens, 429);
+  // Not a listed field of provider_error: dropped by the catalogue.
+  assert.equal('errorBody' in record.properties, false);
   assert.doesNotMatch(JSON.stringify(record), /contains raw request|sk-abcdefghijklmnopqrstuvwxyz123456/);
 });
 
@@ -137,8 +140,11 @@ test('invalid and unserializable properties do not crash', () => {
   circular.fn = () => 'not serializable';
   circular.symbol = Symbol('private');
 
-  assert.doesNotThrow(() => service.track({ name: 'stt_error', properties: circular }));
+  // A name outside eventCatalogue.json keeps the sanitizer's output (marked
+  // uncatalogued), so the sanitizer's handling is what this sees.
+  assert.doesNotThrow(() => service.track({ name: 'unserializable_props_check', properties: circular }));
   const [record] = readRecords(filePath);
+  assert.equal(record.properties.uncatalogued, true);
   assert.equal(record.properties.safe, 'ok');
   assert.equal(record.properties.self, '[Circular]');
   assert.equal('fn' in record.properties, false);

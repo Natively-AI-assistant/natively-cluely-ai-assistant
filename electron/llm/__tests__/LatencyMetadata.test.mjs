@@ -23,12 +23,14 @@ function captureService() {
 test('startSpan emits one event with a non-negative monotonic durationMs', () => {
   const { svc, events } = captureService();
   const span = svc.startSpan('context_build_completed', { sessionId: 's1' });
-  const d = span.end({ layers: 3 });
+  // groundingMs: a field context_build_completed lists in eventCatalogue.json
+  // (an unlisted field would be dropped by the catalogue).
+  const d = span.end({ groundingMs: 3 });
   assert.equal(events.length, 1, 'exactly one event per span close');
   assert.equal(events[0].name, 'context_build_completed');
   assert.ok(typeof d === 'number' && d >= 0, 'duration is a non-negative number');
   assert.equal(events[0].durationMs, d, 'emitted durationMs matches return');
-  assert.equal(events[0].properties.layers, 3);
+  assert.equal(events[0].properties.groundingMs, 3);
 });
 
 test('span close is idempotent (second end is a no-op)', () => {
@@ -42,9 +44,9 @@ test('span close is idempotent (second end is a no-op)', () => {
 
 test('endWith records the status', () => {
   const { svc, events } = captureService();
-  svc.startSpan('provider_request_started').endWith('timeout', { provider: 'natively' });
+  svc.startSpan('provider_request_started').endWith('timeout', { answerType: 'coding_question_answer' });
   assert.equal(events[0].status, 'timeout');
-  assert.equal(events[0].properties.provider, 'natively');
+  assert.equal(events[0].properties.answerType, 'coding_question_answer');
 });
 
 test('elapsedMs does not close the span', () => {

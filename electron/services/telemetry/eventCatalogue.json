@@ -1,0 +1,2222 @@
+{
+  "about": "Every diagnostic event the Natively desktop app sends (TelemetryService.track). This file is the allowlist the app enforces (catalogueCore.mjs) and the reference for reading a customer's timeline: each event says what it tells you, each property its type and meaning. A property not listed here never leaves the app. An event whose name is not listed is still sent, marked uncatalogued: true, with the sanitizer's usual rules.",
+  "record_fields": {
+    "name": "Event name (an entry below).",
+    "timestamp": "When the app recorded it (ISO 8601, the machine clock; the server keeps its own time when the clock is far off).",
+    "sessionId": "Telemetry session: the meeting for meeting events, the answer pipeline session for answer milestones.",
+    "modeId": "Id of the active mode, when the event belongs to one.",
+    "provider": "AI or speech provider the event is about, when there is one.",
+    "durationMs": "How long the thing took, in ms. On answer milestones: time since the press.",
+    "status": "'error' or 'failed' on failures; the server sends error-shaped events to Sentry unless properties.expected is true."
+  },
+  "reserved_fields": {
+    "expected": {
+      "type": "boolean",
+      "meaning": "true: a failure the app expects (a denied permission, a shortcut another app holds, a mistyped key). The server keeps it out of Sentry. Set by an entry flag or by the caller for one event."
+    },
+    "uncatalogued": {
+      "type": "boolean",
+      "meaning": "true: the event name is not in this file, so its properties were not checked against an entry. Add the entry."
+    }
+  },
+  "entry_flags": {
+    "expected": "Every event of this name is an expected failure (properties.expected = true).",
+    "relay": "false: kept in the local log (logs/telemetry.jsonl) only, never sent.",
+    "routine": "A frequent event the relay may drop first when its queue or daily budget is full."
+  },
+  "field_keys": {
+    "type": "'string', 'number' or 'boolean'; a value of another type is dropped.",
+    "meaning": "What the value tells you.",
+    "values": "The only values accepted; any other is dropped.",
+    "list": "true: an array of that type, sent joined with commas (at most 20 items)."
+  },
+  "events": [
+    {
+      "name": "app_start",
+      "tells": "The app started and telemetry was set up: one per launch. A launch with no app_start after it never got this far.",
+      "fields": {
+        "platform": {
+          "type": "string",
+          "meaning": "Operating system: 'darwin' (macOS), 'win32' (Windows) or 'linux'."
+        },
+        "release": {
+          "type": "string",
+          "meaning": "App version of this launch (for example 3.3.2)."
+        }
+      }
+    },
+    {
+      "name": "update_error",
+      "tells": "The auto-updater reported an error while checking for, downloading or installing an update. Type and code only, no message.",
+      "fields": {
+        "error_type": {
+          "type": "string",
+          "meaning": "Error class from electron-updater (for example 'Error', 'HttpError')."
+        },
+        "code": {
+          "type": "string",
+          "meaning": "The error's code when it has one (for example 'ERR_UPDATER_LATEST_VERSION_NOT_FOUND', 'ENOTFOUND'), else empty."
+        },
+        "platform": {
+          "type": "string",
+          "meaning": "Operating system: 'darwin' (macOS), 'win32' (Windows) or 'linux'."
+        }
+      }
+    },
+    {
+      "name": "main_error",
+      "tells": "A main-process error the code did not catch: an uncaught exception (the app exits after it) or an unhandled promise rejection (the app keeps running). Type, code and our stack frames, no message.",
+      "fields": {
+        "kind": {
+          "type": "string",
+          "meaning": "'uncaught_exception' or 'unhandled_rejection'."
+        },
+        "error_type": {
+          "type": "string",
+          "meaning": "Error class (for example 'TypeError'), or the JS type when something other than an Error was thrown."
+        },
+        "code": {
+          "type": "string",
+          "meaning": "The error's code (for example 'ENOENT', 'ERR_...'), else empty."
+        },
+        "frames": {
+          "type": "string",
+          "meaning": "Up to five stack frames as file:line, nearest first, joined by ' < '. A packaged app names its bundle files (main.js), not source files."
+        }
+      }
+    },
+    {
+      "name": "credential_storage_status",
+      "tells": "Whether the OS can keep saved keys (Keychain on macOS, DPAPI on Windows, a keyring on Linux): sent at startup and again when saving a speech key failed. Keys stored in the app's own encrypted file instead mean the OS store was missing or unreadable.",
+      "fields": {
+        "phase": {
+          "type": "string",
+          "meaning": "'startup' or 'stt_save_failed'."
+        },
+        "available": {
+          "type": "boolean",
+          "meaning": "The OS secure storage can encrypt (safeStorage.isEncryptionAvailable)."
+        },
+        "platform": {
+          "type": "string",
+          "meaning": "Operating system: 'darwin' (macOS), 'win32' (Windows) or 'linux'."
+        },
+        "packaged": {
+          "type": "boolean",
+          "meaning": "A packaged build (false for a dev run)."
+        },
+        "mode": {
+          "type": "string",
+          "meaning": "Where keys are actually written: 'keyring' (the OS store) or 'fallback' (the app's own encrypted file)."
+        },
+        "usedFallback": {
+          "type": "boolean",
+          "meaning": "Keys go to the app's encrypted fallback file."
+        },
+        "storesAmbiguous": {
+          "type": "boolean",
+          "meaning": "Both stores hold keys and neither is provably newer."
+        },
+        "keyIdentity": {
+          "type": "string",
+          "meaning": "Whether the OS store's encryption key is the one that wrote the saved keys: 'same', 'different' or 'unknown'."
+        },
+        "keyIdentityMismatch": {
+          "type": "boolean",
+          "meaning": "The OS store handed over a different key than the one that encrypted the saved keys (saved keys cannot be read)."
+        },
+        "keyringUnreadable": {
+          "type": "boolean",
+          "meaning": "The OS store refused to decrypt what it holds."
+        },
+        "backend": {
+          "type": "string",
+          "meaning": "Linux only: the storage backend ('basic_text' means no keyring; 'gnome_libsecret', 'kwallet...' mean one exists)."
+        }
+      }
+    },
+    {
+      "name": "meeting_start",
+      "tells": "A meeting started (Start pressed, or a saved meeting resumed). The record's sessionId is the meeting's telemetry session.",
+      "fields": {
+        "modeTemplateType": {
+          "type": "string",
+          "meaning": "Template the active mode is built on: 'general', 'looking-for-work', 'sales', 'recruiting', 'team-meet', 'lecture', 'technical-interview' or 'seminar' (a custom mode has one too); the mode's own id is the record's modeId."
+        },
+        "hasMetadata": {
+          "type": "boolean",
+          "meaning": "The meeting started with metadata attached (for example a calendar event)."
+        }
+      }
+    },
+    {
+      "name": "meeting_stop",
+      "tells": "A meeting ended. Sent when Stop is pressed, before teardown, so a crash in teardown still leaves it; sent a second time with persisted false when the meeting was not saved.",
+      "fields": {
+        "modeTemplateType": {
+          "type": "string",
+          "meaning": "Template the active mode is built on: 'general', 'looking-for-work', 'sales', 'recruiting', 'team-meet', 'lecture', 'technical-interview' or 'seminar' (a custom mode has one too); the mode's own id is the record's modeId."
+        },
+        "persisted": {
+          "type": "boolean",
+          "meaning": "false: the meeting was not saved (no notes, no history row)."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "Why it was not saved: 'do_not_persist' (the user's retention setting or the meeting's do-not-save toggle)."
+        },
+        "durationMs": {
+          "type": "number",
+          "meaning": "How long the unsaved meeting ran, in ms."
+        }
+      }
+    },
+    {
+      "name": "post_call_summary_started",
+      "tells": "After a meeting, writing its notes (title, summary, action items) started.",
+      "fields": {
+        "modeTemplateType": {
+          "type": "string",
+          "meaning": "Template the active mode is built on: 'general', 'looking-for-work', 'sales', 'recruiting', 'team-meet', 'lecture', 'technical-interview' or 'seminar' (a custom mode has one too); the mode's own id is the record's modeId."
+        },
+        "transcriptSegmentCount": {
+          "type": "number",
+          "meaning": "Transcript lines the notes are written from."
+        },
+        "durationMs": {
+          "type": "number",
+          "meaning": "How long the meeting ran, in ms."
+        }
+      }
+    },
+    {
+      "name": "post_call_summary_skipped",
+      "tells": "After a meeting, no notes were written because no transcript line could be used (for example a meeting that captured no audio). Nothing was sent to the AI.",
+      "fields": {
+        "reason": {
+          "type": "string",
+          "meaning": "'NO_MEMORY_ELIGIBLE_TRANSCRIPT'."
+        },
+        "transcriptSegmentCount": {
+          "type": "number",
+          "meaning": "Transcript lines the meeting had (none usable)."
+        },
+        "meetingSummaryCalls": {
+          "type": "number",
+          "meaning": "AI calls made for notes (0)."
+        },
+        "ragChunks": {
+          "type": "number",
+          "meaning": "Passages indexed for search (0)."
+        },
+        "embeddings": {
+          "type": "number",
+          "meaning": "Embeddings made (0)."
+        },
+        "hindsightQueued": {
+          "type": "boolean",
+          "meaning": "Queued for long-term memory (false)."
+        }
+      }
+    },
+    {
+      "name": "post_call_summary_completed",
+      "tells": "After a meeting, its notes were written. The record's durationMs is how long writing them took.",
+      "fields": {
+        "modeTemplateType": {
+          "type": "string",
+          "meaning": "Template the active mode is built on: 'general', 'looking-for-work', 'sales', 'recruiting', 'team-meet', 'lecture', 'technical-interview' or 'seminar' (a custom mode has one too); the mode's own id is the record's modeId."
+        },
+        "actionItemCount": {
+          "type": "number",
+          "meaning": "Action items in the notes."
+        },
+        "coachingInsightCount": {
+          "type": "number",
+          "meaning": "Coaching insights in the notes."
+        },
+        "sectionsCount": {
+          "type": "number",
+          "meaning": "Sections in the notes."
+        },
+        "schemaVersion": {
+          "type": "number",
+          "meaning": "Version of the notes format."
+        },
+        "v3Used": {
+          "type": "boolean",
+          "meaning": "The newer notes pipeline wrote them."
+        },
+        "chunkCount": {
+          "type": "number",
+          "meaning": "Transcript chunks the pipeline split the meeting into."
+        },
+        "summaryStrategy": {
+          "type": "string",
+          "meaning": "How the notes were written: 'direct', 'map_reduce' (long meetings, in parts), 'long_context' or 'fallback'."
+        },
+        "transcriptCoveragePercent": {
+          "type": "number",
+          "meaning": "Share of the transcript the notes drew on, 0 to 100."
+        }
+      }
+    },
+    {
+      "name": "post_call_summary_failed",
+      "tells": "After a meeting, writing its notes failed. The record's durationMs is how long it ran before failing.",
+      "fields": {
+        "errorClass": {
+          "type": "string",
+          "meaning": "JS class of the error (for example 'Error', 'TypeError', 'AbortError')."
+        }
+      }
+    },
+    {
+      "name": "mode_switched",
+      "tells": "The user changed the active mode or cleared it. The record's modeId is the new mode.",
+      "fields": {
+        "modeTemplateType": {
+          "type": "string",
+          "meaning": "Template the active mode is built on: 'general', 'looking-for-work', 'sales', 'recruiting', 'team-meet', 'lecture', 'technical-interview' or 'seminar' (a custom mode has one too); the mode's own id is the record's modeId."
+        },
+        "cleared": {
+          "type": "boolean",
+          "meaning": "true: no mode is active now."
+        }
+      }
+    },
+    {
+      "name": "dynamic_action_detected",
+      "tells": "A Dynamic Action (a suggested next step, such as answering a pricing objection) was detected in the meeting and shown.",
+      "fields": {
+        "actionId": {
+          "type": "string",
+          "meaning": "Id of the action: joins detected, accepted and dismissed."
+        },
+        "actionType": {
+          "type": "string",
+          "meaning": "Kind of action (for example 'pricing_objection', 'competitor_mention', 'behavioral_question')."
+        },
+        "modeTemplateType": {
+          "type": "string",
+          "meaning": "Template the active mode is built on: 'general', 'looking-for-work', 'sales', 'recruiting', 'team-meet', 'lecture', 'technical-interview' or 'seminar' (a custom mode has one too); the mode's own id is the record's modeId."
+        },
+        "confidence": {
+          "type": "number",
+          "meaning": "How sure the detector was, 0 to 1."
+        },
+        "priority": {
+          "type": "number",
+          "meaning": "Priority the detector gave it (higher shows first)."
+        }
+      }
+    },
+    {
+      "name": "dynamic_action_accepted",
+      "tells": "The user accepted a Dynamic Action; the app then asks the AI with its instruction.",
+      "fields": {
+        "actionId": {
+          "type": "string",
+          "meaning": "Id of the action, as on its detected event."
+        },
+        "actionType": {
+          "type": "string",
+          "meaning": "Kind of action, as on its detected event."
+        },
+        "modeTemplateType": {
+          "type": "string",
+          "meaning": "Template the active mode is built on: 'general', 'looking-for-work', 'sales', 'recruiting', 'team-meet', 'lecture', 'technical-interview' or 'seminar' (a custom mode has one too); the mode's own id is the record's modeId."
+        }
+      }
+    },
+    {
+      "name": "dynamic_action_dismissed",
+      "tells": "The user dismissed a Dynamic Action.",
+      "fields": {
+        "actionId": {
+          "type": "string",
+          "meaning": "Id of the action, as on its detected event."
+        }
+      }
+    },
+    {
+      "name": "stt_error",
+      "tells": "Speech to text failed on one channel. Sent once per streak for a drop the app reconnects from, and every time for an error that stops speech (the key refused, the plan's speech used up, the on-device engine unavailable). The record's provider is the speech provider.",
+      "fields": {
+        "kind": {
+          "type": "string",
+          "meaning": "The app's verdict: 'retry' (a drop it reconnects from), 'auth' (the provider refused the key), 'quota' (speech minutes used up) or 'local_unavailable' (the on-device engine could not start)."
+        },
+        "http_status": {
+          "type": "number",
+          "meaning": "The provider's HTTP status, 0 when there was none."
+        },
+        "channel": {
+          "type": "string",
+          "meaning": "'mic' (the user's microphone) or 'system' (the other side, from system audio).",
+          "values": [
+            "mic",
+            "system"
+          ]
+        },
+        "code": {
+          "type": "string",
+          "meaning": "The error's code when it has one, else empty."
+        },
+        "streak": {
+          "type": "number",
+          "meaning": "Errors in a row on this channel before this one (0 = the first)."
+        }
+      }
+    },
+    {
+      "name": "relay_session_resolved",
+      "tells": "Natively speech: the server picked a regional speech relay for this session.",
+      "fields": {
+        "region": {
+          "type": "string",
+          "meaning": "Region of the speech relay the server picked (for example 'us', 'eu', 'in'), or 'railway' for the main server."
+        },
+        "hadFallback": {
+          "type": "boolean",
+          "meaning": "The session came with a second relay to fall back to."
+        }
+      }
+    },
+    {
+      "name": "relay_selected",
+      "tells": "Natively speech: which speech connection the app will open first.",
+      "fields": {
+        "kind": {
+          "type": "string",
+          "meaning": "Which rung of the speech connection chain: 'relay' (the regional relay), 'alternate' (a second relay) or 'railway' (the main server)."
+        },
+        "region": {
+          "type": "string",
+          "meaning": "Region of the speech relay the server picked (for example 'us', 'eu', 'in'), or 'railway' for the main server."
+        }
+      }
+    },
+    {
+      "name": "relay_connected",
+      "tells": "Natively speech: the speech connection opened and the server accepted it.",
+      "fields": {
+        "kind": {
+          "type": "string",
+          "meaning": "Which rung of the speech connection chain: 'relay' (the regional relay), 'alternate' (a second relay) or 'railway' (the main server)."
+        },
+        "region": {
+          "type": "string",
+          "meaning": "Region of the speech relay the server picked (for example 'us', 'eu', 'in'), or 'railway' for the main server."
+        },
+        "firstConnectMs": {
+          "type": "number",
+          "meaning": "Milliseconds from starting to connect to the connection being accepted."
+        }
+      }
+    },
+    {
+      "name": "relay_failed",
+      "tells": "Natively speech: a speech connection closed, or the relay refused the session token. Two failures on one relay (or one token refusal) move the app to the next rung.",
+      "fields": {
+        "kind": {
+          "type": "string",
+          "meaning": "Which rung of the speech connection chain: 'relay' (the regional relay), 'alternate' (a second relay) or 'railway' (the main server)."
+        },
+        "closeCode": {
+          "type": "number",
+          "meaning": "WebSocket close code (for example 1006 for a dropped connection), when the connection closed."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "'close' (the connection closed) or 'token_fatal' (the relay refused the session token)."
+        }
+      }
+    },
+    {
+      "name": "relay_fallback_used",
+      "tells": "Natively speech: the app moved to the next speech connection after failures.",
+      "fields": {
+        "fromKind": {
+          "type": "string",
+          "meaning": "The rung it left: 'relay', 'alternate' or 'railway'."
+        },
+        "toKind": {
+          "type": "string",
+          "meaning": "The rung it moved to: 'relay', 'alternate' or 'railway'."
+        }
+      }
+    },
+    {
+      "name": "first_transcript_latency_bucket",
+      "tells": "Natively speech: time from opening the speech connection to the first transcript of the session, in buckets.",
+      "fields": {
+        "bucket": {
+          "type": "string",
+          "meaning": "'<500', '<1000', '<2000', '<4000' or '>=4000' (milliseconds)."
+        },
+        "kind": {
+          "type": "string",
+          "meaning": "Which rung of the speech connection chain: 'relay' (the regional relay), 'alternate' (a second relay) or 'railway' (the main server)."
+        }
+      }
+    },
+    {
+      "name": "stt_relay_disabled_flag_off",
+      "tells": "Natively speech: regional relays are off for this key, so the app connected straight to the main server. Once per speech session.",
+      "fields": {
+        "channel": {
+          "type": "string",
+          "meaning": "Which audio: 'mic' (the user's microphone) or 'system' (the other side)."
+        }
+      }
+    },
+    {
+      "name": "llm_first_token_latency",
+      "tells": "An AI stream gave its first token but no end time was recorded (a normal or cold-start sample).",
+      "fields": {
+        "provider": {
+          "type": "string",
+          "meaning": "AI provider id that served the stream (for example natively, gemini, openai, anthropic, groq, ollama, custom)."
+        },
+        "model": {
+          "type": "string",
+          "meaning": "Model id the request was sent to."
+        },
+        "route": {
+          "type": "string",
+          "meaning": "How the request was routed: 'server_cascade' (Natively's server, which rotates providers itself), 'default_provider' (a provider called directly), 'user_endpoint' (Custom, cURL, LiteLLM, NVIDIA NIM), 'local' (Ollama or Codex CLI) or 'vision'."
+        },
+        "workload": {
+          "type": "string",
+          "meaning": "Size class of the input: 'small', 'medium', 'large' or 'vision'."
+        },
+        "sample_class": {
+          "type": "string",
+          "meaning": "What kind of sample this was: 'normal' and 'cold_start' are real latency; 'timeout', 'stall', 'rate_limit', 'server_error', 'client_error', 'connection_failure', 'user_cancelled', 'network_switch', 'app_resumed', 'calibration' and 'unknown' say why it is not."
+        },
+        "input_tokens": {
+          "type": "number",
+          "meaning": "Input tokens the route reported (0 when unknown)."
+        },
+        "output_tokens": {
+          "type": "number",
+          "meaning": "Output tokens the route reported (0 when unknown)."
+        },
+        "ttft_ms": {
+          "type": "number",
+          "meaning": "Milliseconds from sending the request to the first token (-1 when no token came)."
+        },
+        "interface_class": {
+          "type": "string",
+          "meaning": "Network interface class at the time ('wifi', 'ethernet', 'cellular', 'unknown'...), never a network name."
+        }
+      }
+    },
+    {
+      "name": "llm_completed",
+      "tells": "An AI stream finished normally: time to first token and total time.",
+      "fields": {
+        "provider": {
+          "type": "string",
+          "meaning": "AI provider id that served the stream (for example natively, gemini, openai, anthropic, groq, ollama, custom)."
+        },
+        "model": {
+          "type": "string",
+          "meaning": "Model id the request was sent to."
+        },
+        "route": {
+          "type": "string",
+          "meaning": "How the request was routed: 'server_cascade' (Natively's server, which rotates providers itself), 'default_provider' (a provider called directly), 'user_endpoint' (Custom, cURL, LiteLLM, NVIDIA NIM), 'local' (Ollama or Codex CLI) or 'vision'."
+        },
+        "workload": {
+          "type": "string",
+          "meaning": "Size class of the input: 'small', 'medium', 'large' or 'vision'."
+        },
+        "sample_class": {
+          "type": "string",
+          "meaning": "What kind of sample this was: 'normal' and 'cold_start' are real latency; 'timeout', 'stall', 'rate_limit', 'server_error', 'client_error', 'connection_failure', 'user_cancelled', 'network_switch', 'app_resumed', 'calibration' and 'unknown' say why it is not."
+        },
+        "input_tokens": {
+          "type": "number",
+          "meaning": "Input tokens the route reported (0 when unknown)."
+        },
+        "output_tokens": {
+          "type": "number",
+          "meaning": "Output tokens the route reported (0 when unknown)."
+        },
+        "ttft_ms": {
+          "type": "number",
+          "meaning": "Milliseconds from sending the request to the first token (-1 when no token came)."
+        },
+        "interface_class": {
+          "type": "string",
+          "meaning": "Network interface class at the time ('wifi', 'ethernet', 'cellular', 'unknown'...), never a network name."
+        },
+        "total_ms": {
+          "type": "number",
+          "meaning": "Milliseconds from sending the request to the last token."
+        }
+      }
+    },
+    {
+      "name": "provider_error",
+      "tells": "An AI request failed. From the text race: every provider failed (stage 'race_exhausted') and the app fell back to Gemini. From the performance recorder: a stream that ended without a usable answer, and sample_class says how.",
+      "fields": {
+        "path": {
+          "type": "string",
+          "meaning": "'text': the typed-question race."
+        },
+        "stage": {
+          "type": "string",
+          "meaning": "'race_exhausted': every provider in the race failed."
+        },
+        "provider": {
+          "type": "string",
+          "meaning": "AI provider id that served the stream (for example natively, gemini, openai, anthropic, groq, ollama, custom)."
+        },
+        "model": {
+          "type": "string",
+          "meaning": "Model id the request was sent to."
+        },
+        "route": {
+          "type": "string",
+          "meaning": "How the request was routed: 'server_cascade' (Natively's server, which rotates providers itself), 'default_provider' (a provider called directly), 'user_endpoint' (Custom, cURL, LiteLLM, NVIDIA NIM), 'local' (Ollama or Codex CLI) or 'vision'."
+        },
+        "workload": {
+          "type": "string",
+          "meaning": "Size class of the input: 'small', 'medium', 'large' or 'vision'."
+        },
+        "sample_class": {
+          "type": "string",
+          "meaning": "What kind of sample this was: 'normal' and 'cold_start' are real latency; 'timeout', 'stall', 'rate_limit', 'server_error', 'client_error', 'connection_failure', 'user_cancelled', 'network_switch', 'app_resumed', 'calibration' and 'unknown' say why it is not."
+        },
+        "input_tokens": {
+          "type": "number",
+          "meaning": "Input tokens the route reported (0 when unknown)."
+        },
+        "output_tokens": {
+          "type": "number",
+          "meaning": "Output tokens the route reported (0 when unknown)."
+        },
+        "ttft_ms": {
+          "type": "number",
+          "meaning": "Milliseconds from sending the request to the first token (-1 when no token came)."
+        },
+        "interface_class": {
+          "type": "string",
+          "meaning": "Network interface class at the time ('wifi', 'ethernet', 'cellular', 'unknown'...), never a network name."
+        }
+      }
+    },
+    {
+      "name": "provider_race_started",
+      "tells": "A typed question raced several AI providers for the first token.",
+      "fields": {
+        "candidates": {
+          "type": "string",
+          "meaning": "Provider ids in the race, healthiest first.",
+          "list": true
+        },
+        "path": {
+          "type": "string",
+          "meaning": "Which question path raced: 'text' (a typed question)."
+        }
+      }
+    },
+    {
+      "name": "provider_race_won",
+      "tells": "One provider gave the first real token in the race and its answer was used. The record's provider is the winner.",
+      "fields": {
+        "path": {
+          "type": "string",
+          "meaning": "Which question path raced: 'text' (a typed question)."
+        },
+        "ttftMs": {
+          "type": "number",
+          "meaning": "Milliseconds from the race start to the first token."
+        }
+      }
+    },
+    {
+      "name": "rag_query",
+      "tells": "A question searched the active mode's reference files.",
+      "fields": {
+        "modeTemplateType": {
+          "type": "string",
+          "meaning": "Template the active mode is built on: 'general', 'looking-for-work', 'sales', 'recruiting', 'team-meet', 'lecture', 'technical-interview' or 'seminar' (a custom mode has one too); the mode's own id is the record's modeId."
+        },
+        "fileCount": {
+          "type": "number",
+          "meaning": "Reference files in the mode."
+        }
+      }
+    },
+    {
+      "name": "rag_hit",
+      "tells": "The mode's file search found passages by hybrid (vector plus keyword) search.",
+      "fields": {
+        "chunkCount": {
+          "type": "number",
+          "meaning": "Number of passages the search found."
+        },
+        "modeTemplateType": {
+          "type": "string",
+          "meaning": "Template the active mode is built on: 'general', 'looking-for-work', 'sales', 'recruiting', 'team-meet', 'lecture', 'technical-interview' or 'seminar' (a custom mode has one too); the mode's own id is the record's modeId."
+        }
+      }
+    },
+    {
+      "name": "rag_lexical_fallback",
+      "tells": "The mode's file search used keyword search only: vector search was unavailable or failed (reason says which), or hybrid search came back empty. At most once a minute per mode and reason from the retriever.",
+      "fields": {
+        "modeTemplateType": {
+          "type": "string",
+          "meaning": "Template the active mode is built on: 'general', 'looking-for-work', 'sales', 'recruiting', 'team-meet', 'lecture', 'technical-interview' or 'seminar' (a custom mode has one too); the mode's own id is the record's modeId."
+        },
+        "chunkCount": {
+          "type": "number",
+          "meaning": "Passages found by keyword search."
+        },
+        "fileCount": {
+          "type": "number",
+          "meaning": "Reference files in the mode."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "'embedding_unavailable' (the embedding model is not ready), 'hybrid_threw' (vector search failed) or 'db_unavailable'."
+        },
+        "candidateCount": {
+          "type": "number",
+          "meaning": "Passages keyword search considered."
+        },
+        "queryTokenCount": {
+          "type": "number",
+          "meaning": "Words in the search query (a count, never the words)."
+        },
+        "errorClass": {
+          "type": "string",
+          "meaning": "JS class of the error when vector search failed."
+        },
+        "testRunId": {
+          "type": "string",
+          "meaning": "Test runs only (NATIVELY_TELEMETRY_TEST_RUN_ID); never set in production."
+        }
+      }
+    },
+    {
+      "name": "rag_miss",
+      "tells": "The mode's file search found nothing for the question.",
+      "fields": {
+        "modeTemplateType": {
+          "type": "string",
+          "meaning": "Template the active mode is built on: 'general', 'looking-for-work', 'sales', 'recruiting', 'team-meet', 'lecture', 'technical-interview' or 'seminar' (a custom mode has one too); the mode's own id is the record's modeId."
+        },
+        "fileCount": {
+          "type": "number",
+          "meaning": "Reference files in the mode."
+        }
+      }
+    },
+    {
+      "name": "rag_confidence",
+      "tells": "How sure the mode's file search was of its best passages for one question.",
+      "fields": {
+        "lowConfidence": {
+          "type": "boolean",
+          "meaning": "The results were weak."
+        },
+        "reasons": {
+          "type": "string",
+          "meaning": "Why: 'weak_top', 'flat_margin', 'thin_results', 'lexical_degraded', 'no_candidates'.",
+          "list": true
+        },
+        "topScore": {
+          "type": "number",
+          "meaning": "Score of the best passage (rounded to 0.001)."
+        },
+        "margin": {
+          "type": "number",
+          "meaning": "Score gap between the best two passages."
+        },
+        "clearedCount": {
+          "type": "number",
+          "meaning": "Passages above the cut."
+        },
+        "candidateCount": {
+          "type": "number",
+          "meaning": "Passages considered."
+        },
+        "queryTokenCount": {
+          "type": "number",
+          "meaning": "Words in the query (a count)."
+        },
+        "usedFallback": {
+          "type": "boolean",
+          "meaning": "Keyword search only."
+        },
+        "testRunId": {
+          "type": "string",
+          "meaning": "Test runs only (NATIVELY_TELEMETRY_TEST_RUN_ID); never set in production."
+        }
+      }
+    },
+    {
+      "name": "rag_rerank_unavailable",
+      "tells": "The on-device reranker that orders found passages could not run, so passages kept their search order. At most once a minute.",
+      "fields": {
+        "reason": {
+          "type": "string",
+          "meaning": "'not_cached' (the model is not downloaded), 'load_failed' or 'unknown'."
+        },
+        "modeId": {
+          "type": "string",
+          "meaning": "Always 'unknown' here (the retriever does not know the mode)."
+        },
+        "chunkCount": {
+          "type": "number",
+          "meaning": "Passages that were left in search order."
+        }
+      }
+    },
+    {
+      "name": "rerank_request",
+      "tells": "A hosted reranker (a provider set in Settings > Reranker, or a custom endpoint) was called to order found passages.",
+      "fields": {
+        "provider": {
+          "type": "string",
+          "meaning": "Hosted reranker provider id."
+        },
+        "model": {
+          "type": "string",
+          "meaning": "Reranker model id."
+        },
+        "requestLatencyMs": {
+          "type": "number",
+          "meaning": "Milliseconds for the request, network included."
+        },
+        "candidateCount": {
+          "type": "number",
+          "meaning": "Passages sent to be ordered (a count, never their text)."
+        },
+        "ok": {
+          "type": "boolean",
+          "meaning": "The reranker answered with an order."
+        },
+        "failure": {
+          "type": "string",
+          "meaning": "Why it failed: 'no-api-key', 'no-model', 'auth', 'insufficient-credits', 'model-unavailable', 'rate-limited', 'timeout', 'server-error', 'malformed-response' or 'network'."
+        },
+        "costUsd": {
+          "type": "number",
+          "meaning": "Cost the provider reported, in US dollars."
+        },
+        "httpStatus": {
+          "type": "number",
+          "meaning": "The provider's HTTP status."
+        }
+      }
+    },
+    {
+      "name": "extension_rerank",
+      "tells": "The reranker registry ordered found passages with an extension or hosted reranker; fallback true means it fell back to the built-in path.",
+      "fields": {
+        "provider": {
+          "type": "string",
+          "meaning": "Kind of reranker: 'openrouter' (hosted) or 'extension'."
+        },
+        "rerankerId": {
+          "type": "string",
+          "meaning": "Id of the reranker that was used."
+        },
+        "candidateCount": {
+          "type": "number",
+          "meaning": "Number of passages it ordered."
+        },
+        "latencyMs": {
+          "type": "number",
+          "meaning": "Milliseconds the ordering took."
+        },
+        "fallback": {
+          "type": "boolean",
+          "meaning": "The chosen reranker failed and the fallback ordered them."
+        }
+      }
+    },
+    {
+      "name": "doc_grounded_hybrid_timeout",
+      "tells": "A typed question in a mode that answers from its documents: hybrid search of the mode's files ran past its time budget, so the answer used keyword search only.",
+      "fields": {
+        "budgetMs": {
+          "type": "number",
+          "meaning": "The time budget, in ms."
+        },
+        "forceDocumentGrounding": {
+          "type": "boolean",
+          "meaning": "The mode answers only from its documents."
+        }
+      }
+    },
+    {
+      "name": "pi_doc_grounded_retrieval_summary",
+      "tells": "What document search gave a typed question in a mode that answers from its documents: how it searched and how much evidence reached the AI.",
+      "fields": {
+        "documentGroundedCustomModeActive": {
+          "type": "boolean",
+          "meaning": "A custom mode that answers from its documents is active."
+        },
+        "forceDocumentGrounding": {
+          "type": "boolean",
+          "meaning": "The answer may use only the documents."
+        },
+        "retrievalSourceUsed": {
+          "type": "string",
+          "meaning": "'hybrid' or 'lexical' (keyword only)."
+        },
+        "hybridAttempted": {
+          "type": "boolean",
+          "meaning": "Hybrid search was tried."
+        },
+        "topKUsed": {
+          "type": "number",
+          "meaning": "Passages asked for."
+        },
+        "tokenBudgetUsed": {
+          "type": "number",
+          "meaning": "Token budget for the evidence."
+        },
+        "retrievedChunkCount": {
+          "type": "number",
+          "meaning": "Passages that reached the prompt."
+        },
+        "retrievedOkfCardCount": {
+          "type": "number",
+          "meaning": "Knowledge Cards that reached the prompt."
+        },
+        "queryMatchedPages": {
+          "type": "number",
+          "meaning": "Page numbers cited in the evidence given to the AI.",
+          "list": true
+        },
+        "evidencePayloadSize": {
+          "type": "number",
+          "meaning": "Characters of evidence in the prompt (a size)."
+        },
+        "includedHindsightOrProfile": {
+          "type": "boolean",
+          "meaning": "Long-term memory or profile was added (always false here)."
+        }
+      }
+    },
+    {
+      "name": "prompt_injection_neutralized",
+      "tells": "Text about to be given to the AI held a prompt-injection pattern, and the app neutralised it.",
+      "fields": {
+        "blockType": {
+          "type": "string",
+          "meaning": "Where the text came from: 'transcript', 'screen_context', 'dom_context' (a web page) or 'reference_file'."
+        }
+      }
+    },
+    {
+      "name": "auto_answer_candidate",
+      "tells": "Auto Answer heard the other side finish a stretch of speech that may be a question, and started judging it.",
+      "fields": {
+        "meetingGeneration": {
+          "type": "number",
+          "meaning": "Meeting counter within this launch: events with the same value belong to the same meeting."
+        },
+        "questionId": {
+          "type": "string",
+          "meaning": "Id of one heard candidate question within the meeting ('<meeting>-q<n>'), the same on its candidate, judged, decision and feedback events."
+        },
+        "candidateWordCount": {
+          "type": "number",
+          "meaning": "Words in the heard speech (a count, never the words)."
+        },
+        "endpointSource": {
+          "type": "string",
+          "meaning": "What marked the end of the speech: 'quiet_window' (a pause) or 'stt_stall' (speech recognition stopped updating)."
+        }
+      }
+    },
+    {
+      "name": "auto_answer_ignored",
+      "tells": "Auto Answer chose not to answer what it heard; skipReason says why. Normal for most speech in a meeting.",
+      "fields": {
+        "meetingGeneration": {
+          "type": "number",
+          "meaning": "Meeting counter within this launch: events with the same value belong to the same meeting."
+        },
+        "questionId": {
+          "type": "string",
+          "meaning": "Id of one heard candidate question within the meeting ('<meeting>-q<n>'), the same on its candidate, judged, decision and feedback events."
+        },
+        "skipReason": {
+          "type": "string",
+          "meaning": "Why (for example 'not_question', 'incomplete', 'backchannel', 'duplicate', 'low_answerability', 'already_ruled_out', 'engine_busy_or_cooling', 'manual_answer_active', 'social', 'rhetorical')."
+        },
+        "candidateWordCount": {
+          "type": "number",
+          "meaning": "Words in the heard speech (a count)."
+        },
+        "dialogueAct": {
+          "type": "string",
+          "meaning": "What the AI judge took the speech to be: 'answerable_question', 'follow_up_question', 'coding_question', 'behavioral_question', 'technical_question', 'general_question', 'statement', 'backchannel', 'social', 'rhetorical', 'pause_request', 'confirmation' or 'incomplete'."
+        },
+        "answerability": {
+          "type": "number",
+          "meaning": "How answerable the judge rated it, 0 to 1."
+        }
+      }
+    },
+    {
+      "name": "auto_answer_judged",
+      "tells": "The AI judge ruled whether the heard speech is a question for the user, or its ruling could not be used (judgeOutcome says which).",
+      "fields": {
+        "meetingGeneration": {
+          "type": "number",
+          "meaning": "Meeting counter within this launch: events with the same value belong to the same meeting."
+        },
+        "questionId": {
+          "type": "string",
+          "meaning": "Id of one heard candidate question within the meeting ('<meeting>-q<n>'), the same on its candidate, judged, decision and feedback events."
+        },
+        "judgeOutcome": {
+          "type": "string",
+          "meaning": "'verdict' (a ruling), 'held_applied' (an earlier ruling used now), 'stale' (newer speech made it out of date), 'timeout', 'error' or 'unparseable'."
+        },
+        "judgeMs": {
+          "type": "number",
+          "meaning": "Milliseconds the judge took."
+        },
+        "judgeIsAsk": {
+          "type": "boolean",
+          "meaning": "The judge found a question or request."
+        },
+        "judgeDirectedAtUser": {
+          "type": "boolean",
+          "meaning": "The judge found it was meant for the user."
+        },
+        "dialogueAct": {
+          "type": "string",
+          "meaning": "What the AI judge took the speech to be: 'answerable_question', 'follow_up_question', 'coding_question', 'behavioral_question', 'technical_question', 'general_question', 'statement', 'backchannel', 'social', 'rhetorical', 'pause_request', 'confirmation' or 'incomplete'."
+        },
+        "answerability": {
+          "type": "number",
+          "meaning": "How answerable the judge rated it, 0 to 1."
+        },
+        "supersededBy": {
+          "type": "string",
+          "meaning": "For 'stale': what made the ruling out of date ('interim', 'final', 'meeting_reset', 'meeting_ended', 'manual_answer')."
+        }
+      }
+    },
+    {
+      "name": "auto_answer_decision",
+      "tells": "Auto Answer decided to answer automatically.",
+      "fields": {
+        "meetingGeneration": {
+          "type": "number",
+          "meaning": "Meeting counter within this launch: events with the same value belong to the same meeting."
+        },
+        "questionId": {
+          "type": "string",
+          "meaning": "Id of one heard candidate question within the meeting ('<meeting>-q<n>'), the same on its candidate, judged, decision and feedback events."
+        },
+        "action": {
+          "type": "string",
+          "meaning": "What it decided: 'auto' (answer now, automatically)."
+        },
+        "answerability": {
+          "type": "number",
+          "meaning": "How answerable the judge rated it, 0 to 1."
+        }
+      }
+    },
+    {
+      "name": "auto_answer_feedback",
+      "tells": "Whether an automatic answer did the job: 'superseded' when the user pressed What to answer soon after it (it did not), 'kept' when that window passed.",
+      "fields": {
+        "meetingGeneration": {
+          "type": "number",
+          "meaning": "Meeting counter within this launch: events with the same value belong to the same meeting."
+        },
+        "questionId": {
+          "type": "string",
+          "meaning": "Id of one heard candidate question within the meeting ('<meeting>-q<n>'), the same on its candidate, judged, decision and feedback events."
+        },
+        "feedback": {
+          "type": "string",
+          "meaning": "'superseded' (the user pressed What to answer soon after) or 'kept'."
+        },
+        "feedbackMs": {
+          "type": "number",
+          "meaning": "For 'superseded': milliseconds from the automatic answer to the user's press."
+        },
+        "dialogueAct": {
+          "type": "string",
+          "meaning": "What the AI judge took the speech to be: 'answerable_question', 'follow_up_question', 'coding_question', 'behavioral_question', 'technical_question', 'general_question', 'statement', 'backchannel', 'social', 'rhetorical', 'pause_request', 'confirmation' or 'incomplete'."
+        },
+        "answerability": {
+          "type": "number",
+          "meaning": "How answerable the judge rated it, 0 to 1."
+        }
+      }
+    },
+    {
+      "name": "auto_answer_decided",
+      "tells": "The on-device Auto Answer decider (the step before the AI judge) made its call. In shadow mode it only records beside the judge.",
+      "fields": {
+        "questionId": {
+          "type": "string",
+          "meaning": "Id of one heard candidate question within the meeting ('<meeting>-q<n>'), the same on its candidate, judged, decision and feedback events."
+        },
+        "decisionMode": {
+          "type": "string",
+          "meaning": "'shadow' (recorded only, the judge decides) or 'on' (it decides)."
+        },
+        "decisionBackend": {
+          "type": "string",
+          "meaning": "'local' (on-device model), 'hosted' or 'none' (no model available)."
+        },
+        "decisionAction": {
+          "type": "string",
+          "meaning": "'answer', 'silent', 'wait' or 'escalate' (left to the AI judge)."
+        },
+        "decisionChoice": {
+          "type": "string",
+          "meaning": "The model's top choice: 'answer', 'silent' or 'wait'."
+        },
+        "decisionConfidence": {
+          "type": "number",
+          "meaning": "Confidence of the top choice, 0 to 1."
+        },
+        "decisionMs": {
+          "type": "number",
+          "meaning": "Milliseconds the decider took."
+        },
+        "escalated": {
+          "type": "boolean",
+          "meaning": "Left to the AI judge."
+        },
+        "escalateReason": {
+          "type": "string",
+          "meaning": "Why: 'below_threshold', 'truncated', 'backends_failed' or 'no_backend'."
+        },
+        "judgeLabel": {
+          "type": "string",
+          "meaning": "Shadow mode: what the AI judge decided, in the decider's terms: 'answer', 'silent' or 'wait'.",
+          "values": [
+            "answer",
+            "silent",
+            "wait"
+          ]
+        },
+        "shadowAgree": {
+          "type": "boolean",
+          "meaning": "Shadow mode: the decider's choice matched the judge."
+        },
+        "doubtAnswered": {
+          "type": "boolean",
+          "meaning": "On mode: the judge failed after an escalation and the doubt policy answered."
+        }
+      }
+    },
+    {
+      "name": "question_submitted",
+      "tells": "A typed or chat question was sent: the start of that answer. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "hasImages": {
+          "type": "boolean",
+          "meaning": "Screenshots or images were attached."
+        },
+        "speculative": {
+          "type": "boolean",
+          "meaning": "Started early, before the user pressed (a prefetch)."
+        }
+      }
+    },
+    {
+      "name": "what_to_answer_clicked",
+      "tells": "What to answer was pressed, or an automatic answer started: the start of that answer. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "hasImages": {
+          "type": "boolean",
+          "meaning": "Screenshots were attached to the request."
+        },
+        "speculative": {
+          "type": "boolean",
+          "meaning": "Started early, before the press (a prefetch)."
+        }
+      }
+    },
+    {
+      "name": "transcript_window_loaded",
+      "tells": "The recent transcript was read for the answer. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "turns": {
+          "type": "number",
+          "meaning": "Transcript turns in the window."
+        }
+      }
+    },
+    {
+      "name": "latest_question_extracted",
+      "tells": "The question to answer was picked out of the transcript. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "questionType": {
+          "type": "string",
+          "meaning": "Kind of question (for example 'identity', 'profile_detail', 'jd_alignment', 'negotiation', 'behavioral', 'technical')."
+        },
+        "detectedSpeaker": {
+          "type": "string",
+          "meaning": "Who asked it: 'interviewer', 'candidate' or 'unknown'."
+        },
+        "isFollowUp": {
+          "type": "boolean",
+          "meaning": "A follow-up to an earlier question."
+        },
+        "confidence": {
+          "type": "number",
+          "meaning": "How sure the extractor was, 0 to 1."
+        }
+      }
+    },
+    {
+      "name": "intent_classified",
+      "tells": "The question's intent was classified. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "intent": {
+          "type": "string",
+          "meaning": "'coding', 'clarification', 'follow_up', 'deep_dive', 'behavioral', 'example_request', 'summary_probe' or 'general'."
+        },
+        "confidence": {
+          "type": "number",
+          "meaning": "How sure the classifier was, 0 to 1."
+        }
+      }
+    },
+    {
+      "name": "answer_type_selected",
+      "tells": "The answer was planned: its type and voice. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "answerType": {
+          "type": "string",
+          "meaning": "The kind of answer the app planned (for example 'coding_question_answer', 'identity_answer', 'behavioral_interview_answer'); it decides which context and checks apply."
+        },
+        "outputPerspective": {
+          "type": "string",
+          "meaning": "Voice of the answer: 'first_person_candidate', 'second_person_user' or 'assistant_explanation'."
+        },
+        "isCoding": {
+          "type": "boolean",
+          "meaning": "A coding answer."
+        },
+        "forbiddenLayers": {
+          "type": "number",
+          "meaning": "Context layers the plan forbids for this answer."
+        },
+        "canonicalTurnReason": {
+          "type": "string",
+          "meaning": "Reason code of the turn plan (why the turn was read as it was)."
+        }
+      }
+    },
+    {
+      "name": "context_selected",
+      "tells": "Which context layers (résumé, job description, mode files, transcript...) the answer may use. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "answerType": {
+          "type": "string",
+          "meaning": "The kind of answer the app planned (for example 'coding_question_answer', 'identity_answer', 'behavioral_interview_answer'); it decides which context and checks apply."
+        },
+        "selected": {
+          "type": "string",
+          "meaning": "Layer names chosen.",
+          "list": true
+        },
+        "excluded": {
+          "type": "string",
+          "meaning": "Layer names left out.",
+          "list": true
+        },
+        "maxTotalPromptTokens": {
+          "type": "number",
+          "meaning": "Token budget for the whole prompt."
+        },
+        "via": {
+          "type": "string",
+          "meaning": "'context_os_profile_suppressed': the profile was kept out for this turn."
+        },
+        "sourceOwner": {
+          "type": "string",
+          "meaning": "Which source owns the question: 'reference_files', 'profile', 'transcript', 'mixed' or 'unknown'."
+        }
+      }
+    },
+    {
+      "name": "context_build_completed",
+      "tells": "Grounding context for the answer was built. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "groundingMs": {
+          "type": "number",
+          "meaning": "Milliseconds it took."
+        },
+        "grounded": {
+          "type": "boolean",
+          "meaning": "Grounding knowledge was found and added."
+        }
+      }
+    },
+    {
+      "name": "degraded_context",
+      "tells": "The answer went ahead with less context because building it ran out of time. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "Why: 'grounding_timeout' (building context ran past its budget)."
+        },
+        "budgetMs": {
+          "type": "number",
+          "meaning": "The time budget for building context, in ms."
+        }
+      }
+    },
+    {
+      "name": "provider_request_started",
+      "tells": "The request was sent to the AI. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "answerType": {
+          "type": "string",
+          "meaning": "The kind of answer the app planned (for example 'coding_question_answer', 'identity_answer', 'behavioral_interview_answer'); it decides which context and checks apply."
+        },
+        "ignoreKnowledgeMode": {
+          "type": "boolean",
+          "meaning": "Typed question: the user's knowledge (résumé, files) was set to be ignored."
+        }
+      }
+    },
+    {
+      "name": "first_useful_token",
+      "tells": "The first useful text of the answer arrived (what the user perceives as speed). One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "path": {
+          "type": "string",
+          "meaning": "'v3': the newer typed-question path."
+        },
+        "via": {
+          "type": "string",
+          "meaning": "How it arrived: 'stream', 'gated' (held until it was safe to show), or a canned clarification ('context_free_clarification', 'context_os_clarification', 'source_switch_clarification')."
+        },
+        "answerType": {
+          "type": "string",
+          "meaning": "The kind of answer the app planned (for example 'coding_question_answer', 'identity_answer', 'behavioral_interview_answer'); it decides which context and checks apply."
+        }
+      }
+    },
+    {
+      "name": "first_visible_text",
+      "tells": "The first answer text was shown to the user. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "via": {
+          "type": "string",
+          "meaning": "How the text arrived: 'stream' (streamed from the AI)."
+        }
+      }
+    },
+    {
+      "name": "provider_timeout",
+      "tells": "The AI took too long: no useful text by the deadline, or the stream stalled mid-answer. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "'first_useful' (nothing useful by the deadline) or 'inter_token_stall' (the stream went quiet); absent on the first deadline of What to answer, which sends budgetMs."
+        },
+        "budgetMs": {
+          "type": "number",
+          "meaning": "The first-text deadline, in ms."
+        },
+        "answerType": {
+          "type": "string",
+          "meaning": "The kind of answer the app planned (for example 'coding_question_answer', 'identity_answer', 'behavioral_interview_answer'); it decides which context and checks apply."
+        }
+      }
+    },
+    {
+      "name": "response_completed",
+      "tells": "The answer finished streaming. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "chars": {
+          "type": "number",
+          "meaning": "Characters in the answer (a size, never the text)."
+        },
+        "coding": {
+          "type": "boolean",
+          "meaning": "A coding answer."
+        },
+        "path": {
+          "type": "string",
+          "meaning": "'v3': the newer typed-question path."
+        },
+        "incomplete": {
+          "type": "boolean",
+          "meaning": "The answer was cut short."
+        },
+        "deterministic": {
+          "type": "boolean",
+          "meaning": "A canned reply, not written by the AI."
+        },
+        "finalGenerationMode": {
+          "type": "string",
+          "meaning": "How the final answer text was produced (for example 'jit_llm' from the AI, 'source_safe_refusal', 'provider_error_no_answer', 'nonanswer_sentinel_fallback')."
+        },
+        "repaired": {
+          "type": "boolean",
+          "meaning": "A repair replaced the streamed text."
+        }
+      }
+    },
+    {
+      "name": "answer_regeneration_started",
+      "tells": "No answer came in time, so the same request was sent again. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "budgetMs": {
+          "type": "number",
+          "meaning": "Time allowed for the second try, in ms."
+        },
+        "answerType": {
+          "type": "string",
+          "meaning": "The kind of answer the app planned (for example 'coding_question_answer', 'identity_answer', 'behavioral_interview_answer'); it decides which context and checks apply."
+        }
+      }
+    },
+    {
+      "name": "answer_regeneration_succeeded",
+      "tells": "The second try produced an answer. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "chars": {
+          "type": "number",
+          "meaning": "Characters in the answer."
+        },
+        "answerType": {
+          "type": "string",
+          "meaning": "The kind of answer the app planned (for example 'coding_question_answer', 'identity_answer', 'behavioral_interview_answer'); it decides which context and checks apply."
+        }
+      }
+    },
+    {
+      "name": "answer_regeneration_failed",
+      "tells": "The second try produced no answer either. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "attempted": {
+          "type": "boolean",
+          "meaning": "A second try was actually made (false when no time was left)."
+        },
+        "answerType": {
+          "type": "string",
+          "meaning": "The kind of answer the app planned (for example 'coding_question_answer', 'identity_answer', 'behavioral_interview_answer'); it decides which context and checks apply."
+        }
+      }
+    },
+    {
+      "name": "fallback_answer_used",
+      "tells": "No usable AI answer, so a fallback message was shown instead. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "answerType": {
+          "type": "string",
+          "meaning": "The kind of answer the app planned (for example 'coding_question_answer', 'identity_answer', 'behavioral_interview_answer'); it decides which context and checks apply."
+        },
+        "finalGenerationMode": {
+          "type": "string",
+          "meaning": "How the final answer text was produced (for example 'jit_llm' from the AI, 'source_safe_refusal', 'provider_error_no_answer', 'nonanswer_sentinel_fallback')."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "Why (for example 'provider_transport_error', 'leaked_schema_stub', 'leaked_internal_tag_block', 'no_action_sentinel')."
+        }
+      }
+    },
+    {
+      "name": "validation_started",
+      "tells": "Checks on the finished answer started. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "answerType": {
+          "type": "string",
+          "meaning": "The kind of answer the app planned (for example 'coding_question_answer', 'identity_answer', 'behavioral_interview_answer'); it decides which context and checks apply."
+        }
+      }
+    },
+    {
+      "name": "validation_completed",
+      "tells": "A check on the answer finished, or a repair it asked for was rejected. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "Why the check ended as it did (for example 'clause_coverage', 'answer_relevance_observe_only', 'doc_grounded_kept_original_over_refusal', 'profile_repair_rejected', 'scaffold_contamination_repair_empty', 'structure_repair_skipped_deadline_truncated'); absent when only ok is sent."
+        },
+        "ok": {
+          "type": "boolean",
+          "meaning": "Structure check: the answer had every section its answer type needs."
+        },
+        "rewrite": {
+          "type": "string",
+          "meaning": "Document-grounded rescue: how the question was rewritten for the second search ('targeted_exact_lookup' or 'targeted_positional')."
+        },
+        "coverage": {
+          "type": "string",
+          "meaning": "Document-grounded check: the evidence-coverage verdict that kept the original answer (a reason code)."
+        },
+        "originalReason": {
+          "type": "string",
+          "meaning": "Document-grounded repair rejected: why the first answer had failed (a reason code)."
+        },
+        "code": {
+          "type": "string",
+          "meaning": "Profile check: the violation the rejected repair was for."
+        },
+        "rejection": {
+          "type": "string",
+          "meaning": "Why a repaired answer was not used: 'too_short', 'leaked_artifact', 'length_downgrade' or 'still_invalid'."
+        },
+        "incomplete": {
+          "type": "boolean",
+          "meaning": "Clause coverage: the answer missed part of a multi-part question."
+        },
+        "missing": {
+          "type": "number",
+          "meaning": "Clause coverage: how many parts were missing."
+        },
+        "confidence": {
+          "type": "number",
+          "meaning": "Answer relevance (observe only): how sure the check was that the answer was off-topic, 0 to 1."
+        }
+      }
+    },
+    {
+      "name": "validation_failed",
+      "tells": "The answer failed a check. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "missingSections": {
+          "type": "number",
+          "meaning": "Structure check: sections the answer was missing."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "Document-grounded check: why it failed (a reason code such as false_refusal_evidence_exists, incomplete_list_answer)."
+        },
+        "action": {
+          "type": "string",
+          "meaning": "Document-grounded check: what it asked for, 'retry', 'ship' or 'refuse'."
+        }
+      }
+    },
+    {
+      "name": "repair_used",
+      "tells": "The answer, or the question it answers, was repaired; reason says which repair. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "For 'active_coding_problem' and 'clarification_answered': where the coding problem came from, 'transcript' or 'screenshot'. Otherwise what started the answer, as on every milestone."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "Which repair ran (for example 'claim_verifier', 'followup_resolved', 'scaffold_misfire_extracted', 'candidate_sanitizer', 'profile', 'answer_relevance', 'clause_coverage_appended', 'assistant_voice_misfire'); absent on the structure repair after a failed section check."
+        },
+        "answerType": {
+          "type": "string",
+          "meaning": "The kind of answer the app planned (for example 'coding_question_answer', 'identity_answer', 'behavioral_interview_answer'); it decides which context and checks apply."
+        },
+        "outcome": {
+          "type": "string",
+          "meaning": "Claim verifier: how its run ended (for example 'edited', 'kept', 'timeout', 'error')."
+        },
+        "changed": {
+          "type": "boolean",
+          "meaning": "Claim verifier: it changed the answer."
+        },
+        "ms": {
+          "type": "number",
+          "meaning": "Claim verifier: how long it ran, in ms."
+        },
+        "draftWords": {
+          "type": "number",
+          "meaning": "Claim verifier: words in the answer before its edit."
+        },
+        "editWords": {
+          "type": "number",
+          "meaning": "Claim verifier: words after its edit."
+        },
+        "partsMissingDraft": {
+          "type": "number",
+          "meaning": "Claim verifier: parts of a multi-part question the draft left out."
+        },
+        "partsMissingEdit": {
+          "type": "number",
+          "meaning": "Claim verifier: parts still left out after the edit."
+        },
+        "role": {
+          "type": "string",
+          "meaning": "'question_from_any_speaker': who said the line taken as the question ('interviewer' or 'user')."
+        },
+        "resolved": {
+          "type": "string",
+          "meaning": "Follow-up resolution: how the follow-up was tied to an earlier question (a reason code)."
+        },
+        "matchCount": {
+          "type": "number",
+          "meaning": "Long-range recall: earlier transcript lines that matched."
+        },
+        "spliced": {
+          "type": "boolean",
+          "meaning": "The active coding problem was outside the transcript window and was added back."
+        },
+        "evidenceItems": {
+          "type": "number",
+          "meaning": "Profile evidence items given to the AI."
+        },
+        "promptChars": {
+          "type": "number",
+          "meaning": "Characters of the evidence prompt (a size, never the text)."
+        },
+        "originalReason": {
+          "type": "string",
+          "meaning": "Document-grounded repair: why the first answer failed its check (a reason code)."
+        },
+        "code": {
+          "type": "string",
+          "meaning": "Profile check: the violation that triggered the repair (a code such as an unsupported claim)."
+        },
+        "removedSentences": {
+          "type": "number",
+          "meaning": "Planning preamble: sentences removed from the start of the answer."
+        },
+        "markers": {
+          "type": "number",
+          "meaning": "Candidate sanitizer: assistant-voice markers removed."
+        },
+        "misfireReason": {
+          "type": "string",
+          "meaning": "Assistant-voice misfire: which pattern fired, 'identity', 'refusal' or 'repeat_request'."
+        },
+        "regenerated": {
+          "type": "boolean",
+          "meaning": "Assistant-voice misfire: the answer was written again."
+        },
+        "missing": {
+          "type": "number",
+          "meaning": "Clause coverage: parts of the question the answer had left out."
+        },
+        "confidence": {
+          "type": "number",
+          "meaning": "Answer relevance: how sure the relevance check was, 0 to 1."
+        }
+      }
+    },
+    {
+      "name": "claim_verifier_skipped",
+      "tells": "The claim verifier did not run. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "'no_documents': nothing to check claims against."
+        }
+      }
+    },
+    {
+      "name": "wta_diversity_guard_checked",
+      "tells": "What to answer: the check that an answer does not repeat an earlier one ran. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "repeated": {
+          "type": "boolean",
+          "meaning": "The answer repeated an earlier one."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "How it repeated ('same_first_sentence', 'same_scaffold', 'near_duplicate', 'same_opening_window', 'same_skeleton', 'same_corporate_cluster', 'same_project_reused')."
+        },
+        "repaired": {
+          "type": "boolean",
+          "meaning": "The repetition was repaired."
+        }
+      }
+    },
+    {
+      "name": "code_syntax_checked",
+      "tells": "What to answer: the JavaScript code blocks in the answer were syntax-checked (observe only). One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "blocks": {
+          "type": "number",
+          "meaning": "Code blocks found in the answer."
+        },
+        "valid": {
+          "type": "number",
+          "meaning": "Code blocks that parse."
+        },
+        "invalid": {
+          "type": "number",
+          "meaning": "Code blocks that do not parse."
+        },
+        "skipped": {
+          "type": "number",
+          "meaning": "Code blocks not checked (another language)."
+        }
+      }
+    },
+    {
+      "name": "ui_render_completed",
+      "tells": "The finished answer was handed to the overlay. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "chars": {
+          "type": "number",
+          "meaning": "Characters in the answer."
+        }
+      }
+    },
+    {
+      "name": "coding_followup_resolved",
+      "tells": "Typed question: a coding follow-up was tied to the active coding problem. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "explicitContract": {
+          "type": "string",
+          "meaning": "What the user asked for: 'code_only', 'complexity_only', 'dry_run_only', 'explain_only', 'custom_format' or 'none'."
+        }
+      }
+    },
+    {
+      "name": "profile_evidence_diagnostics",
+      "tells": "Typed question: which profile evidence (résumé, job description) actually reached the AI. Ids and counts only. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "activeResumeHash": {
+          "type": "string",
+          "meaning": "Hash of the active résumé's parsed content: the same résumé gives the same hash, never its text."
+        },
+        "activeJDHash": {
+          "type": "string",
+          "meaning": "Hash of the active job description's parsed content."
+        },
+        "answerType": {
+          "type": "string",
+          "meaning": "The kind of answer the app planned (for example 'coding_question_answer', 'identity_answer', 'behavioral_interview_answer'); it decides which context and checks apply."
+        },
+        "sourceOwner": {
+          "type": "string",
+          "meaning": "Which source owns the question: 'reference_files', 'profile', 'transcript', 'mixed' or 'unknown'."
+        },
+        "jdEvidenceCount": {
+          "type": "number",
+          "meaning": "Job description evidence items given to the AI."
+        },
+        "resumeEvidenceCount": {
+          "type": "number",
+          "meaning": "Résumé evidence items given to the AI."
+        },
+        "hasProfileJDBlock": {
+          "type": "boolean",
+          "meaning": "Job description evidence was in the prompt."
+        },
+        "hasProfileResumeBlock": {
+          "type": "boolean",
+          "meaning": "Résumé evidence was in the prompt."
+        },
+        "renderedEvidenceSourceTypes": {
+          "type": "string",
+          "meaning": "Source kinds of the evidence in the prompt.",
+          "list": true
+        },
+        "selectedContextLayers": {
+          "type": "string",
+          "meaning": "Context layers chosen.",
+          "list": true
+        },
+        "excludedContextLayers": {
+          "type": "string",
+          "meaning": "Context layers left out.",
+          "list": true
+        },
+        "exactQuestionIncluded": {
+          "type": "boolean",
+          "meaning": "The user's exact question was in the prompt."
+        },
+        "finalGenerationMode": {
+          "type": "string",
+          "meaning": "How the final answer text was produced (for example 'jit_llm' from the AI, 'source_safe_refusal', 'provider_error_no_answer', 'nonanswer_sentinel_fallback')."
+        },
+        "providerActuallyDispatched": {
+          "type": "boolean",
+          "meaning": "The request reached the AI."
+        }
+      }
+    },
+    {
+      "name": "profile_evidence_selected",
+      "tells": "Typed question: profile evidence was selected for the answer. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "answerType": {
+          "type": "string",
+          "meaning": "The kind of answer the app planned (for example 'coding_question_answer', 'identity_answer', 'behavioral_interview_answer'); it decides which context and checks apply."
+        },
+        "evidenceItems": {
+          "type": "number",
+          "meaning": "Evidence items selected."
+        },
+        "promptChars": {
+          "type": "number",
+          "meaning": "Characters of the evidence prompt (a size)."
+        },
+        "finalGenerationMode": {
+          "type": "string",
+          "meaning": "How the final answer text was produced (for example 'jit_llm' from the AI, 'source_safe_refusal', 'provider_error_no_answer', 'nonanswer_sentinel_fallback')."
+        }
+      }
+    },
+    {
+      "name": "code_verify_started",
+      "tells": "Checking the coding answer's code by running it started (in the background, after the answer). One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        }
+      }
+    },
+    {
+      "name": "code_verify_skipped",
+      "tells": "The code was not run; reason says why. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "'no_code', 'unsupported_language', 'unknown_language', 'no_sql_spec', 'runtime_unavailable' (no local runtime for the language), 'cloud_language_pending', 'no_entry' or 'unverifiable'."
+        },
+        "language": {
+          "type": "string",
+          "meaning": "Language of the code being verified: 'python', 'javascript', 'typescript', 'java', 'cpp', 'c', 'go' or 'sql'."
+        }
+      }
+    },
+    {
+      "name": "tests_extracted",
+      "tells": "Test cases for the code were gathered. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "count": {
+          "type": "number",
+          "meaning": "Number of test cases gathered."
+        },
+        "rows": {
+          "type": "number",
+          "meaning": "SQL only: rows in the expected result."
+        },
+        "problem": {
+          "type": "number",
+          "meaning": "Test cases taken from the problem statement."
+        },
+        "model": {
+          "type": "number",
+          "meaning": "Test cases the AI proposed."
+        },
+        "language": {
+          "type": "string",
+          "meaning": "Language of the code being verified: 'python', 'javascript', 'typescript', 'java', 'cpp', 'c', 'go' or 'sql'."
+        }
+      }
+    },
+    {
+      "name": "code_executed",
+      "tells": "The code was run locally against the tests. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "language": {
+          "type": "string",
+          "meaning": "Language of the code being verified: 'python', 'javascript', 'typescript', 'java', 'cpp', 'c', 'go' or 'sql'."
+        },
+        "backend": {
+          "type": "string",
+          "meaning": "Where the code ran: 'local' (on this computer)."
+        },
+        "ms": {
+          "type": "number",
+          "meaning": "Milliseconds the run took."
+        },
+        "status": {
+          "type": "string",
+          "meaning": "SQL only: the query's result, 'pass', 'fail' or 'error'."
+        },
+        "total": {
+          "type": "number",
+          "meaning": "Number of tests that were run."
+        },
+        "passed": {
+          "type": "number",
+          "meaning": "Number of tests that passed."
+        }
+      }
+    },
+    {
+      "name": "code_verify_passed",
+      "tells": "The code passed its tests. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "language": {
+          "type": "string",
+          "meaning": "Language of the code being verified: 'python', 'javascript', 'typescript', 'java', 'cpp', 'c', 'go' or 'sql'."
+        },
+        "total": {
+          "type": "number",
+          "meaning": "Number of tests that were run (all passed)."
+        }
+      }
+    },
+    {
+      "name": "code_verify_failed",
+      "tells": "The code failed a test. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "language": {
+          "type": "string",
+          "meaning": "Language of the code being verified: 'python', 'javascript', 'typescript', 'java', 'cpp', 'c', 'go' or 'sql'."
+        },
+        "firstFailureStatus": {
+          "type": "string",
+          "meaning": "Result of the first failing test: 'fail' or 'error'."
+        }
+      }
+    },
+    {
+      "name": "code_correction_used",
+      "tells": "A corrected version of the code was asked for after a failed test. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "language": {
+          "type": "string",
+          "meaning": "Language of the code being verified: 'python', 'javascript', 'typescript', 'java', 'cpp', 'c', 'go' or 'sql'."
+        }
+      }
+    },
+    {
+      "name": "code_correction_error",
+      "tells": "Asking for a corrected version of the code failed. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        }
+      }
+    },
+    {
+      "name": "code_correction_reverified",
+      "tells": "The corrected code was run again. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "passed": {
+          "type": "boolean",
+          "meaning": "The corrected code passed every test."
+        },
+        "total": {
+          "type": "number",
+          "meaning": "Number of tests that were run."
+        }
+      }
+    },
+    {
+      "name": "code_verify_error",
+      "tells": "Verifying the code failed with an error. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "What started the answer: 'manual' (a typed or chat question), 'what_to_answer' (the What to answer press, or an automatic answer) or 'system'."
+        },
+        "requestId": {
+          "type": "string",
+          "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        }
+      }
+    }
+  ]
+}

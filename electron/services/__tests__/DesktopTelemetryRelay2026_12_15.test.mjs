@@ -263,10 +263,11 @@ describe('the natively sink', { skip: HAVE_BUILD ? false : 'run `npm run build:e
     const svc = new TelemetryService({ userDataPath: dir, sinks: [{ name: 'natively', enabled: true }] });
     const got = [];
     svc.setRelay((r) => got.push(r));
-    svc.track({ name: 'provider_error', provider: 'openai', status: 'error', properties: { apiKey: 'sk-abcdefghijklmnopqrstuvwxyz', rawTranscript: 'hello there', attempt: 2 } });
+    svc.track({ name: 'provider_error', provider: 'openai', status: 'error', properties: { apiKey: 'sk-abcdefghijklmnopqrstuvwxyz', rawTranscript: 'hello there', stage: 'race_exhausted' } });
     assert.equal(got.length, 1);
     assert.equal(got[0].name, 'provider_error');
-    assert.equal(got[0].properties.attempt, 2);
+    // stage: a field provider_error lists in eventCatalogue.json (an unlisted one is dropped).
+    assert.equal(got[0].properties.stage, 'race_exhausted');
     assert.ok(!JSON.stringify(got[0]).includes('sk-abcdefghij'));
     assert.ok(!JSON.stringify(got[0]).includes('hello there'));
     svc.setRelay(null);
