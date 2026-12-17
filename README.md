@@ -622,16 +622,16 @@ While Natively is **free for personal, educational, research, and non-commercial
   </a>
 </p>
 
-### What's New in v3.3.1 (Latest Release)
+### What's New in v3.3.2 (Latest Release)
 
-**Answers that know your projects, now on your own keys.** Project Intel and Profile Intelligence with just a Pro licence, a better Auto Answer model, your GitHub repos as interview sources, Natively hidden on mirrored screens, and run results in page capture.
+**Answers that wait for the question.** Auto Answer that decides before it writes, Project Intel and Profile Intelligence with just a Pro licence, your GitHub repos as interview sources, Natively hidden on mirrored screens, and run results in page capture.
 
 #### New
 
 | Feature | What it does |
 | :------ | :----------- |
 | **Pro on your own keys** | **Project Intel** needs only a Pro licence, no Natively key, and **Profile Intelligence** runs on every AI provider, including OpenRouter, NVIDIA NIM, LiteLLM, OpenCode and Groq. New in v3.3.1. |
-| **Better Auto Answer model** | A new on-device model decides more accurately which questions are meant for you, so Auto Answer answers those and stays quiet for the rest. In **Settings → Intelligence**. |
+| **Auto Answer decides first** | Auto Answer decides a question is meant for you before it starts writing, so an answer never starts from half a question, and the on-device model that decides installs in the background. In **Settings → Intelligence**. New in v3.3.2. |
 | **Your projects in interviews** | Add your public GitHub repositories in **Profile Intelligence → Project Intel**. Natively reads each one before your interview, so answers about your code name its real functions and files. |
 | **Hidden on shared screens** | With Undetectable on, Natively hides while your screen is mirrored to a projector or TV (AirPlay, Miracast, Win+P Duplicate) and comes back when the mirror ends. |
 | **Run results in page capture** | On HackerRank and LeetCode, **⌘/Ctrl+Y** also brings your code's run result: the status, compiler and runtime errors, your output and the expected output. |
@@ -699,7 +699,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 - [AI Coding Assistant](#free-ai-coding-interview-assistant-undetectable-on-leetcode-hackerrank--coderpad)
 - [Natively Plans (no API keys)](#natively-plans-ready-to-use-no-api-keys)
 - [Natively Pro](#natively-pro)
-- [What's New in v3.3.1](#whats-new-in-v331-latest-release)
+- [What's New in v3.3.2](#whats-new-in-v332-latest-release)
 - [Privacy & Security](#privacy--security-core-design-principle)
 - [Get started in a minute](#get-started-in-a-minute)
 - [Installation](#installation-developers--contributors)

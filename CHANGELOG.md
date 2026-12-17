@@ -1,15 +1,51 @@
 # Changelog
 
-## [Unreleased]
+## [3.3.2] - 2026-12-17
+
+Answers that wait for the question: Auto Answer that decides first, earlier answers that stay, your own AI first, WeChat Pay in China, and Hide Dock icon. Full notes: [v3.3.2](docs/releases/v3.3.2.md).
 
 ### Added
 
+- **Auto Answer decides first** — Auto Answer no longer drafts an answer while the decider is still ruling or on interim speech; it starts the answer when a "yes" verdict is held to the end of the turn. Replayed on 8 recorded interviews and calls (89 questions): as many answers shown, and none written from an unfinished question.
+- **Auto Answer model in the background** — the on-device decider (~151 MB) installs in the background for a Pro licence or an accepted Natively API key, never during a meeting, and stops after two meeting cancels in a run; a free trial can install it from Settings. A Remove made before 2026-12-12 is respected.
+- **Earlier answers stay** — a question asked in the overlay while an earlier one is still being answered no longer aborts it; both stream, and the overlay keeps following the newest answer when earlier content changes height.
+- **Natively AI as backup** — a switch in AI Providers. Off, Natively's own AI never answers for you; on, it answers only when your own AI cannot. Your other own providers back up a slow or failing Active Model before Natively, for answers, screenshots, Codex and Antigravity.
+- **Meeting notes on your own model** — your own provider writes meeting notes when it takes at least 64k tokens of input and output, OpenCode included; a failing own model waits behind Natively for 10 minutes instead of stalling the notes.
+- **One-time WeChat Pay plans** — for buyers who look like they are in mainland China (time zone, Simplified Chinese, or a China internet address from heynatively.com/geo), each monthly plan offers a one-time 30 days and Pro Yearly a one-time year, beside the subscription. Dodo offers WeChat Pay for one-time payments only.
+- **Hide Dock icon (macOS)** — hides the Dock tile alone, without Undetectable. Settings → General → Show advanced settings (#786).
+- **Português (Brasil)** — Brazilian Portuguese in the language picker.
+- **Crash and speech reports** — process_gone when a renderer, GPU or helper process dies, speech_failed when live transcription stops (fixed causes only, never the provider's message), and Auto Answer and transcript line counts on meeting_ended. Only while Usage statistics is on.
+- **Diagnostics through our server** — installed copies send error diagnostics (error type, code and bundle file:line, never the message) to natively-api, which forwards them to Axiom, Sentry and PostHog; only while Usage statistics is on, held during meetings, kept at most 13 months. PRIVACY.md §3.2.2.
 - **Switch report** — when the Natively key switch moves your settings to Natively API, puts them back, or holds back (a meeting is running, the key was refused, no answer), the app now sends one anonymous count of that decision with yes/no flags for which settings moved. No setting value, key or provider name is sent.
+
+### Changed
+
+- **Technical Interview** — on a problem missing a detail, the answer is one or two clarifying questions; the interviewer's reply then brings the full solution, tied back to the problem. A reply is only what the interviewer says after the questions appear.
+- **Prompt size** — the part of the prompt that changes every turn is about 30% smaller, and the "only the user knows" section rides in the cached system prompt.
+- **Auto Answer drafts** — no drafting ahead after a run nobody saw, no drafts on interim speech while Auto Answer is off, and a draft's claim check runs only if it is adopted.
+- **General mode** — an answer to a heard question stops once it has answered.
+
+### Improved
+
+- **Meeting notes** — 5.6 model calls for a typical meeting instead of 6.6, with 21% fewer input and 26% fewer output tokens; the notes are sent once in the polish, title and follow-up calls.
+- **Antigravity** — Gemini 4 and Gemini 3.8 Flash listed, safe catalog aliases, and account verification in the app.
+- **macOS installer** — the disk image opens on a "drag Natively to Applications" window.
 
 ### Fixed
 
 - **Codex models with a ChatGPT sign-in** — the Codex model list now comes live from ChatGPT when you are signed in through Natively (or through `codex login` with Codex turned on), instead of the four built-in presets for anyone without the Codex CLI. It falls back to the CLI's cached list, then to the presets (#837).
 - **White window after leaving Undetectable (Windows)** — switching from Undetectable back to Detectable no longer leaves a blank white window on screen that could not be clicked, moved or closed (#847).
+- **Click-through** — the exit key stays live with global shortcuts off, and click-through is refused when its exit shortcut cannot fire; the refusal names another app only on Windows.
+- **Overlay** — concurrent answers, diagrams of any size, voice Stop and spoken-question routing.
+- **Speech-to-text** — rebuilt when the Natively key changes, and when a Groq or OpenAI speech key is saved; an ended trial no longer leaves speech dialling with no credentials.
+- **Natively plans** — an upgrade on the same key ends the "no credit" block at once; a paused Pro pack says why, and Fast Response no longer pauses it.
+- **Claude** — a reply that ends with no answer (refusal, or thinking that used up max_tokens) falls back instead of returning empty.
+- **Stale model id** — every reader of a leftover model id behind an Ollama, custom or cURL pick now follows the selection.
+- **Meeting notes** — a failed custom endpoint's error sentence is never saved as the notes.
+- **Calculation notice** — kept for pay sums from the job description and price comparisons from an uploaded sheet.
+- **Typed chat** — a typed coding answer is checked against the mode its prompt was built with.
+- **Technical Interview, two code reviews** — the end of the problem heard just after the questions appear is not read as the reply; "Do you want me to return the indices or the values?" and a sentence naming the options being weighed count as clarifying questions; a regenerated answer after a non-answer ends the questions state; an adopted Auto Answer draft records the questions from its first paint, in the mode it was built in.
+- **Checkout link** — the one-time link names WeChat Pay only; Dodo offers Alipay (AlipayHK) only for Hong Kong.
 
 ## [3.3.1] - 2026-12-07
 

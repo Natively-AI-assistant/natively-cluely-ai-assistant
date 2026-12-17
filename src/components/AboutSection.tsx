@@ -94,9 +94,12 @@ interface AboutItem { title: string; body: string; badge?: string; Icon: AboutIc
 // Project Intel on a Pro licence (79b00015b) and Profile Intelligence on every
 // own-key provider (5e432e4a2) lead, replacing "Show and hide from your phone"
 // to keep five.
+// 3.3.2 (2026-12-17), a patch row for the same heading: Auto Answer decides
+// first (062eeef3f) replaces "Better Auto Answer model", the model
+// it builds on, to keep five.
 const WHATS_NEW: AboutItem[] = [
     { title: 'Pro on your own keys', body: 'Project Intel needs only a Pro licence, and Profile Intelligence runs on any AI provider.', Icon: KeyRound },
-    { title: 'Better Auto Answer model', body: 'A new on-device model decides more accurately which questions to answer. In Intelligence.', Icon: AutoAnswerIcon },
+    { title: 'Auto Answer decides first', body: 'It decides a question is for you before it writes, so no answer starts from half a question. In Intelligence.', Icon: AutoAnswerIcon },
     { title: 'Your projects in interviews', body: 'Add your GitHub repos and answers draw on your real work. In Profile Intelligence › Project Intel.', Icon: FolderGit2 },
     { title: 'Hidden on shared screens', body: 'In Undetectable mode, Natively hides while your screen is mirrored to a projector or TV, and comes back after.', Icon: MonitorOff },
     { title: 'Run results in page capture', body: "On HackerRank and LeetCode, the capture also includes your code's run result and errors.", Icon: SquareTerminal },
