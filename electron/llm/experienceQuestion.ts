@@ -392,8 +392,23 @@ function locateInRecord(named: RegExp, text: string): { listed: boolean; where: 
   for (const raw of text.split(/\n+/)) {
     if (/^\s*#{1,6}\s/.test(raw)) { heading = plain(raw); if (!named.test(raw)) continue; }
     const parts = isListLine(raw) ? [raw] : raw.split(/(?<=[.!?])\s+/);
-    for (const part of parts) {
+    // A bare list inside a line of work ("2023 to now: Tern Logistics. Python, PostgreSQL, RabbitMQ. Built the tracking
+    // API.") is that job's stack, not the skills list (2026-12-17: "Have you worked with RabbitMQ?" was told "no job
+    // or project names it" and the answer left the employer out, in every recording). Read that way only when the
+    // line is plainly a line of work: it opens with something that is neither a list nor a skills label, no sentence
+    // before the list is a skills sentence ("Skills: Python, SQL. Also Terraform, AWS, Kafka." stays a skills list),
+    // and the opening carries a year or the line also has a sentence that says what was done.
+    const isSkills = (p: string) => isListLine(p) || SKILLS_SENTENCE_RE.test(p);
+    const opening = parts.length > 1 && !isSkills(parts[0]) && !SKILLS_SENTENCE_RE.test(raw) ? plain(parts[0]).replace(/[.!?]+$/, '') : '';
+    const saysWork = (p: string) => !isSkills(p) && plain(p).split(/\s+/).length >= 4;
+    const entryOpening = opening && (/\b(?:19|20)\d{2}\b/.test(opening) || parts.slice(1).some(saysWork)) ? opening : '';
+    for (const [index, part] of parts.entries()) {
       if (!named.test(part)) continue;
+      if (entryOpening && index > 0 && isListLine(part) && !SKILLS_SENTENCE_RE.test(part) && !parts.slice(0, index).some((p) => SKILLS_SENTENCE_RE.test(p))) {
+        const entry = `${entryOpening}: ${plain(part)}`.slice(0, 220);
+        if (where.length < 2 && !where.includes(entry)) where.push(entry);
+        continue;
+      }
       if ((isListLine(part) || SKILLS_SENTENCE_RE.test(part)) && !PROJECT_LIST_RE.test(part)) { listed = true; continue; }
       const line = plain(part).slice(0, 220);
       const entry = heading && heading !== line ? `${heading}: ${line}` : line;
