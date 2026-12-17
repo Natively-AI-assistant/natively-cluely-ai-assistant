@@ -27,6 +27,8 @@
  *     never logged here.
  */
 
+import { nativelyIdentityHeaders } from '../services/nativelyIdentity';
+
 // ── Public types ──────────────────────────────────────────────────────────
 
 export type RelayRegion = 'us' | 'asia' | 'railway';
@@ -138,7 +140,7 @@ export async function resolveRelaySession(
     try {
         res = await fetchImpl(url, {
             method: 'POST',
-            headers: { 'content-type': 'application/json' },
+            headers: { 'content-type': 'application/json', ...nativelyIdentityHeaders(url) },
             body: JSON.stringify(body),
             signal: controller.signal,
         });

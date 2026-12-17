@@ -7,6 +7,8 @@
 // The server reads the repository from GitHub and writes the brief; the app
 // never clones anything. Injectable fetch so tests run without a network.
 
+import { nativelyIdentityHeaders } from '../nativelyIdentity';
+
 export interface RepoBriefIndexSymbol {
   name: string;
   qualified?: string;
@@ -115,6 +117,7 @@ export function createRepoBriefClient({ baseUrl, getKey, getLicence, getTrialTok
     // Both when both exist: the server takes the API key first and falls back
     // to the licence (an API plan that lapsed still has Pro).
     const auth: Record<string, string> = {
+      ...nativelyIdentityHeaders(base),
       ...(key ? { 'x-natively-key': key } : {}),
       ...(licence ? { 'x-natively-pro-license': licence.key, 'x-natively-pro-provider': licence.provider } : {}),
       ...(trialToken ? { 'x-trial-token': trialToken } : {}),

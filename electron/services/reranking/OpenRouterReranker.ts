@@ -37,6 +37,7 @@
  */
 
 import { e2eLocalTestHeaderFor } from '../../rag/e2eLocalTest';
+import { nativelyIdentityHeaders } from '../nativelyIdentity';
 import type { RerankSeamPort } from './RerankerRegistry';
 
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
@@ -236,6 +237,8 @@ export class OpenRouterReranker implements RerankSeamPort {
             'X-Title': 'Natively',
             // Only when `base` IS the natively API, and only under the E2E gate.
             ...e2eLocalTestHeaderFor(base),
+            // Our server only: empty for OpenRouter, Jina, Voyage or a custom one.
+            ...nativelyIdentityHeaders(base),
           },
           // ONLY the query and the candidate text. No file paths, no chunk ids,
           // no metadata — the mapping back to candidates is done locally, by index.

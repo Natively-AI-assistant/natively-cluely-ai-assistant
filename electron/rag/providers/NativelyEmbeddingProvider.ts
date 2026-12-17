@@ -4,6 +4,7 @@ import { IEmbeddingProvider } from './IEmbeddingProvider';
 import { embeddingSpaceKey } from '../embeddingSpace';
 import { TRIAL_SENTINEL_KEY } from '../../config/constants';
 import { nativelyApiBase } from '../../services/nativelyApiBase';
+import { nativelyIdentityHeaders } from '../../services/nativelyIdentity';
 
 /**
  * Natively-managed embeddings via POST /v1/embed.
@@ -121,7 +122,7 @@ export class NativelyEmbeddingProvider implements IEmbeddingProvider {
 
   /** Auth headers. A trial's "key" is a sentinel, never a credential. */
   private headers(): Record<string, string> {
-    const h: Record<string, string> = { 'Content-Type': 'application/json' };
+    const h: Record<string, string> = { 'Content-Type': 'application/json', ...nativelyIdentityHeaders(this.baseUrl) };
     if (this.apiKey === TRIAL_SENTINEL_KEY) {
       if (!this.trialToken) throw new Error('Natively trial token not available for embeddings');
       h['x-trial-token'] = this.trialToken;

@@ -13,6 +13,7 @@ import { randomBytes } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { TRIAL_SENTINEL_KEY } from '../../config/constants';
 import { nativelyApiBase } from '../nativelyApiBase';
+import { nativelyIdentityHeaders } from '../nativelyIdentity';
 import { createPackMeetingClock, type TickAnswer, type TickBody } from './PackMeetingClock';
 
 const API_BASE = nativelyApiBase();
@@ -32,7 +33,7 @@ function broadcast(channel: string, payload: unknown): void {
 async function postTick(key: string, body: TickBody): Promise<TickAnswer> {
   const res = await fetch(`${API_BASE}/v1/pack/meeting-tick`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-natively-key': key },
+    headers: { 'Content-Type': 'application/json', ...nativelyIdentityHeaders(), 'x-natively-key': key },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(10_000),
   });
@@ -48,7 +49,7 @@ async function postTick(key: string, body: TickBody): Promise<TickAnswer> {
 async function isKeyLive(key: string): Promise<boolean> {
   try {
     const res = await fetch(`${API_BASE}/v1/usage`, {
-      headers: { 'x-natively-key': key },
+      headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
       signal: AbortSignal.timeout(10_000),
     });
     return res.status === 200;

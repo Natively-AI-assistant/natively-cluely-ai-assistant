@@ -18,6 +18,7 @@
 import * as path from 'path';
 import * as fs from 'fs';
 import type { NotesDocument } from './notesDocument';
+import { nativelyIdentityHeaders } from '../nativelyIdentity';
 import { ConnectionError, httpRequest, type FetchLike } from './httpRequest';
 import { readTextFileSync, writeFileAtomicSync, type AtomicFileDeps } from './atomicFile';
 import type { MeetingDeleteHandle, MeetingDeleteTarget } from '../../db/meetingDeleteObservers';
@@ -328,7 +329,7 @@ export async function createShareLink(payload: SharePayload, opts: ShareApiOptio
         const res = await httpRequest(`${opts.apiBase}/v1/share`, {
             method: 'POST',
             json: { notes: payload },
-            headers: callerHeaders(opts),
+            headers: { ...nativelyIdentityHeaders(opts.apiBase), ...callerHeaders(opts) },
             timeoutMs: opts.timeoutMs ?? 20_000,
             fetchImpl: opts.fetchImpl,
         });

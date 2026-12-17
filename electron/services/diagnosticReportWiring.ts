@@ -11,6 +11,7 @@
 import { app } from 'electron';
 import fs from 'node:fs';
 import { nativelyApiBase } from './nativelyApiBase';
+import { nativelyIdentityHeaders } from './nativelyIdentity';
 import { buildDiagnosticReport, sendDiagnosticReport, createReportSession, type SendOutcome } from './diagnosticReport';
 import { getLastDiagnosis } from './connectivityWiring';
 import { connectivityState } from './connectivityState';
@@ -87,7 +88,7 @@ function reportSession() {
         // The install token first: a revoked or mistyped key must not stop someone reporting exactly that.
         headers: async () => {
           const token = await funnelTelemetry.installToken(payload.install_id);
-          return { 'x-install-id': payload.install_id, ...(token ? { 'x-install-token': token } : {}) };
+          return { ...nativelyIdentityHeaders(), 'x-install-id': payload.install_id, ...(token ? { 'x-install-token': token } : {}) };
         },
       });
     },

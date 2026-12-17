@@ -4475,6 +4475,7 @@ export class AppState {
     if (this._trainingUploader) return this._trainingUploader;
     const T = loadAutoAnswerPremium();
     const { nativelyApiBase } = require('./services/nativelyApiBase');
+    const { nativelyIdentityHeaders } = require('./services/nativelyIdentity') as typeof import('./services/nativelyIdentity');
     const up = T.createTrainingUploader({
       dir: path.join(app.getPath('userData'), 'training-outbox'),
       apiBase: () => nativelyApiBase(),
@@ -4485,14 +4486,14 @@ export class AppState {
         try {
           const cm = require('./services/CredentialsManager').CredentialsManager.getInstance();
           const key = cm.getNativelyApiKey();
-          if (key) return { 'x-natively-key': key };
+          if (key) return { ...nativelyIdentityHeaders(), 'x-natively-key': key };
           const trial = cm.getTrialToken?.();
-          if (trial) return { 'x-trial-token': trial };
+          if (trial) return { ...nativelyIdentityHeaders(), 'x-trial-token': trial };
         } catch { /* fall through to the install token */ }
         const id = (() => { try { return require('./services/InstallPingManager').getOrCreateInstallId(); } catch { return undefined; } })();
         if (!id) return {};
         const token = await require('./services/FunnelTelemetry').funnelTelemetry.installToken(id);
-        return token ? { 'x-install-token': token } : {};
+        return token ? { ...nativelyIdentityHeaders(), 'x-install-token': token } : {};
       },
       appVersion: app.getVersion(),
       platform: process.platform,
@@ -12145,6 +12146,11 @@ async function initializeApp() {
     logStartupPhase('telemetry-configure:complete', { release, remoteSinks: remote, undetectable: isUndetectable });
   } catch (err) {
     console.warn('[Init] TelemetryService configure threw (non-fatal):', err);
+  }
+  // Which device and Pro licence our requests come from. Whether Usage statistics
+  // is on or off; it reads a little later, so nothing here waits for it.
+  try { require('./services/nativelyIdentityWiring').startNativelyIdentity(); } catch (err) {
+    console.warn('[Init] identity headers not started (non-fatal):', (err as Error)?.message);
   }
 
   // Initialize CredentialsManager and load keys explicitly

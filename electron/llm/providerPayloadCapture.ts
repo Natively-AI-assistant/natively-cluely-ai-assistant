@@ -58,7 +58,7 @@ function sanitize(value: unknown, key = ''): unknown {
   if (!value || typeof value !== 'object') return value;
   return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([childKey, child]) => [
     childKey,
-    /^(authorization|x-natively-key|x-trial-token|api[_-]?key)$/i.test(childKey)
+    /^(authorization|x-natively-(key|device|licence)|x-trial-token|api[_-]?key)$/i.test(childKey)
       ? '[credential omitted]'
       : /^(data|images?)$/i.test(childKey) && typeof child === 'string'
         ? '[binary omitted]'

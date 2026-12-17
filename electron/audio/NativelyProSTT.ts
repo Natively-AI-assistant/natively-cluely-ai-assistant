@@ -4,6 +4,7 @@ import WebSocket from 'ws';
 import { RECOGNITION_LANGUAGES, EnglishVariant } from '../config/languages';
 import { TRIAL_SENTINEL_KEY } from '../config/constants';
 import { emitNativelyPlanLimit } from '../llm/nativelyPlanLimitEvents';
+import { nativelyIdentityHeaders } from '../services/nativelyIdentity';
 import { streamingStttWsOptions } from './dnsHelpers';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { nextVoiceEpoch, voiceIdFromLabel } from './sttDiarization';
@@ -649,8 +650,9 @@ export class NativelyProSTT extends EventEmitter {
 
         // streamingStttWsOptions sidesteps Node's macOS dual-stack DNS bug for
         // IPv4-only CNAME chains and caps the TLS+upgrade handshake at 15s.
-        // See dnsHelpers.ts for the full why.
-        const ws = new WebSocket(connectUrl, streamingStttWsOptions() as any);
+        // See dnsHelpers.ts for the full why. The identity headers go to our own
+        // address only: a regional relay knows the call by its session token.
+        const ws = new WebSocket(connectUrl, streamingStttWsOptions({ headers: nativelyIdentityHeaders(connectUrl) }) as any);
         // Voice numbers restart on a new socket, as on the relay's own upstream
         // reconnects: this socket's lines carry its own window number.
         const socketEpoch = nextVoiceEpoch();

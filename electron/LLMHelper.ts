@@ -1,4 +1,5 @@
 import { nativelyApiBase } from './services/nativelyApiBase'
+import { nativelyIdentityHeaders } from './services/nativelyIdentity'
 import { GoogleGenAI, ThinkingLevel } from "@google/genai"
 import Groq from "groq-sdk"
 import OpenAI from "openai"
@@ -7837,7 +7838,7 @@ let isMultimodal = !!(imagePaths?.length);
     const requestStartedAt = nowMs();
     // When the key is the trial sentinel, authenticate with the real trial token
     // instead — the server validates x-trial-token, not __trial__ as an API key.
-    const headers: any = { 'Content-Type': 'application/json', 'X-Request-Id': requestId };
+    const headers: any = { 'Content-Type': 'application/json', 'X-Request-Id': requestId, ...nativelyIdentityHeaders() };
     if (e2eLocalToken) {
       headers['x-natively-local-test'] = e2eLocalToken;
     } else if (nativelyKey === TRIAL_SENTINEL_KEY) {
@@ -14046,6 +14047,7 @@ let isMultimodal = !!(imagePaths?.length);
       'Content-Type': 'application/json',
       'Accept': 'text/event-stream',
       'X-Request-Id': requestId,
+      ...nativelyIdentityHeaders(),
     };
     if (e2eLocalToken) {
       streamHeaders['x-natively-local-test'] = e2eLocalToken;

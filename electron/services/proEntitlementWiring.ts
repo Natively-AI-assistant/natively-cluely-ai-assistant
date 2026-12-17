@@ -9,6 +9,7 @@
 import { BrowserWindow } from 'electron';
 import { TRIAL_SENTINEL_KEY } from '../config/constants';
 import { nativelyApiBase } from './nativelyApiBase';
+import { nativelyIdentityHeaders } from './nativelyIdentity';
 import { getAppConnectivityWatcher } from './connectivityWiring';
 import type { FailureReason } from './connectivityWatcher';
 import {
@@ -44,7 +45,7 @@ function broadcast(channel: string, payload: unknown): void {
 
 async function fetchPlan(key: string): Promise<PlanAnswer> {
   const res = await fetch(`${API_BASE}/v1/usage`, {
-    headers: { 'x-natively-key': key },
+    headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
     signal: AbortSignal.timeout(8000),
   });
   if (res.status >= 200 && res.status < 300) {

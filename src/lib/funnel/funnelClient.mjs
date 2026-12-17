@@ -251,12 +251,15 @@ export function createFunnelClient(deps) {
       }
       let credentials;
       try { credentials = deps.getCredentials?.(); } catch { credentials = undefined; }
+      // Which device and Pro licence (electron/services/nativelyIdentity.ts).
+      const identityHeaders = () => { try { return deps.identityHeaders?.() ?? {}; } catch { return {}; } };
       let res;
       try {
         res = await deps.fetchImpl(deps.endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            ...identityHeaders(),
             ...funnelIdentityHeaders(credentials),
             ...(installToken ? { 'x-install-token': installToken } : {}),
           },

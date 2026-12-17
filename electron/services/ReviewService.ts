@@ -20,6 +20,7 @@ import fs from "fs"
 import path from "path"
 import { loadNativeModule } from "../audio/nativeModuleLoader"
 import { nativelyApiBase } from "./nativelyApiBase"
+import { nativelyIdentityHeaders } from "./nativelyIdentity"
 
 const NATIVELY_API_URL = nativelyApiBase()
 const REVIEW_STATE_FILE = "review-state.json"
@@ -242,7 +243,7 @@ export class ReviewService {
      *  on app launch so a "Don't show again" from another install sticks. */
     async syncWithBackend(apiKey: string | null, hardwareId: string | null): Promise<void> {
         try {
-            const headers: Record<string, string> = {}
+            const headers: Record<string, string> = nativelyIdentityHeaders()
             if (apiKey) headers["x-natively-key"] = apiKey
             const params = new URLSearchParams()
             if (hardwareId) params.set("hwid", hardwareId)
@@ -280,7 +281,7 @@ export class ReviewService {
     /** Fire-and-forget usage sync after a session ends. */
     async reportUsage(apiKey: string | null, hardwareId: string | null, usageMs: number): Promise<void> {
         try {
-            const headers: Record<string, string> = { "Content-Type": "application/json" }
+            const headers: Record<string, string> = { "Content-Type": "application/json", ...nativelyIdentityHeaders() }
             if (apiKey) headers["x-natively-key"] = apiKey
             await fetch(`${NATIVELY_API_URL}/api/reviews/prompt-state`, {
                 method: "POST",
@@ -300,7 +301,7 @@ export class ReviewService {
 
     async reportEvent(apiKey: string | null, hardwareId: string | null, event: Record<string, unknown>): Promise<void> {
         try {
-            const headers: Record<string, string> = { "Content-Type": "application/json" }
+            const headers: Record<string, string> = { "Content-Type": "application/json", ...nativelyIdentityHeaders() }
             if (apiKey) headers["x-natively-key"] = apiKey
             await fetch(`${NATIVELY_API_URL}/api/reviews/prompt-state`, {
                 method: "POST",
@@ -324,7 +325,7 @@ export class ReviewService {
         email: string | null
     }): Promise<{ ok: boolean; id?: string; error?: string; status?: number }> {
         try {
-            const headers: Record<string, string> = { "Content-Type": "application/json" }
+            const headers: Record<string, string> = { "Content-Type": "application/json", ...nativelyIdentityHeaders() }
             if (apiKey) headers["x-natively-key"] = apiKey
             const body = JSON.stringify({ ...payload, hardware_id: hardwareId })
             const res = await this.fetchWithRetry(`${NATIVELY_API_URL}/api/reviews`, {
@@ -352,7 +353,7 @@ export class ReviewService {
         display_name_publicly: boolean
     }): Promise<{ ok: boolean; error?: string; status?: number }> {
         try {
-            const headers: Record<string, string> = { "Content-Type": "application/json" }
+            const headers: Record<string, string> = { "Content-Type": "application/json", ...nativelyIdentityHeaders() }
             if (apiKey) headers["x-natively-key"] = apiKey
             const body = JSON.stringify({ ...payload, hardware_id: hardwareId })
             const res = await this.fetchWithRetry(`${NATIVELY_API_URL}/api/reviews/${reviewId}/testimonial-details`, {
@@ -374,7 +375,7 @@ export class ReviewService {
 
     async getPromptState(apiKey: string | null, hardwareId: string | null): Promise<{ ok: boolean; state?: ReviewPromptLocalState; eligible?: boolean; reason?: string }> {
         try {
-            const headers: Record<string, string> = {}
+            const headers: Record<string, string> = nativelyIdentityHeaders()
             if (apiKey) headers["x-natively-key"] = apiKey
             const params = new URLSearchParams()
             if (hardwareId) params.set("hwid", hardwareId)

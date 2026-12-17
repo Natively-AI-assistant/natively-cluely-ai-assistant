@@ -44,6 +44,7 @@ import { app } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { DatabaseManager } from '../db/DatabaseManager';
 import { nativelyApiBase } from './nativelyApiBase';
+import { nativelyIdentityHeaders } from './nativelyIdentity';
 
 /**
  * Install id, resolved lazily.
@@ -309,7 +310,7 @@ export class UsageOutbox {
             try {
                 res = await fetch(`${NATIVELY_API_URL}/v1/usage/audit`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'x-natively-key': apiKey },
+                    headers: { 'Content-Type': 'application/json', ...nativelyIdentityHeaders(), 'x-natively-key': apiKey },
                     body: JSON.stringify({ events: live.map((b) => b.payload) }),
                     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
                 });

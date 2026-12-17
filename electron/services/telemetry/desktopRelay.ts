@@ -19,6 +19,7 @@ import { createDesktopRelay, mainErrorProps } from './desktopRelayCore.mjs';
 import eventCatalogue from './eventCatalogue.json';
 import { createDailyBudget, createJsonFile } from './relayFiles.mjs';
 import { nativelyApiBase } from '../nativelyApiBase';
+import { nativelyIdentityHeaders } from '../nativelyIdentity';
 import { SettingsManager } from '../SettingsManager';
 import { getAppSessionId } from '../UsageOutbox';
 
@@ -61,6 +62,8 @@ export function startDesktopRelay(): Relay | null {
       store: outbox,
       reportDropped: (properties: Record<string, unknown>) => telemetryService.track({ name: 'diagnostics_dropped', properties }),
       fetchImpl: (...args: Parameters<typeof fetch>) => fetch(...args),
+      // Which device and Pro licence: not for an endpoint that is not our API.
+      headers: () => nativelyIdentityHeaders(endpoint),
       getInstallId: () => {
         try { return require('../InstallPingManager').getOrCreateInstallId() || undefined; } catch { return undefined; }
       },

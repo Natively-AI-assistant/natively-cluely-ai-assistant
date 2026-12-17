@@ -213,6 +213,7 @@ import {
   type DirectAssistStreamEvent,
 } from './direct-assist';
 import { nativelyApiBase } from './services/nativelyApiBase';
+import { nativelyIdentityHeaders } from './services/nativelyIdentity';
 import { startPhonePress, PHONE_LABELS, liveHelperLabel } from './services/phoneMirrorLiveAnswers';
 import { proRefusal } from './services/proGate';
 import { createIpCountryLookup, fetchCheckoutGeo } from '../src/lib/ipCountry.mjs';
@@ -13997,7 +13998,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       }
 
       const res = await fetch(`${NATIVELY_API_BASE}/v1/usage`, {
-        headers: { 'x-natively-key': key },
+        headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
         signal: AbortSignal.timeout(8000),
       });
       // The plan read says this key's Pro is gone (cancelled, refunded, dropped
@@ -14120,7 +14121,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       const key: string | undefined = (family === 'pack' ? cm.getNativelyPackApiKey() : undefined) ?? cm.getMainNativelyApiKey();
       if (!key) return { ok: false, error: 'no_key' };
       const res = await fetch(`${NATIVELY_API_BASE}/v1/upgrade-link`, {
-        headers: { 'x-natively-key': key },
+        headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
         signal: AbortSignal.timeout(2500),
       });
       const body = (await res.json().catch(() => ({}))) as any;
@@ -14149,7 +14150,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       if (typeof expectedAmount === 'number' && Number.isFinite(expectedAmount)) body.expected_amount = expectedAmount;
       const res = await fetch(`${NATIVELY_API_BASE}/v1/yearly-upgrade`, {
         method: 'POST',
-        headers: { 'x-natively-key': key, 'content-type': 'application/json' },
+        headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key, 'content-type': 'application/json' },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(20_000),
       });
@@ -14177,7 +14178,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   const fetchKeyUsage = async (key: string): Promise<import('./services/packs/nativelyPackFallback').KeyUsage> => {
     try {
       const res = await fetch(`${NATIVELY_API_BASE}/v1/usage`, {
-        headers: { 'x-natively-key': key },
+        headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
         signal: AbortSignal.timeout(8000),
       });
       const body = (await res.json().catch(() => ({}))) as any;
@@ -14562,7 +14563,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       }
 
       const res = await fetch(`${NATIVELY_API_BASE}/v1/trial/status`, {
-        headers: { 'x-trial-token': token },
+        headers: { ...nativelyIdentityHeaders(), 'x-trial-token': token },
         signal: AbortSignal.timeout(8_000),
       });
 
@@ -14808,7 +14809,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
       await fetch(`${NATIVELY_API_BASE}/v1/trial/convert`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-trial-token': token },
+        headers: { ...nativelyIdentityHeaders(), 'Content-Type': 'application/json', 'x-trial-token': token },
         body: JSON.stringify({ choice }),
         signal: AbortSignal.timeout(5_000),
       }).catch(() => {}); // fire-and-forget — don't block local cleanup on network failure
@@ -15042,7 +15043,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       if (token) {
         fetch(`${NATIVELY_API_BASE}/v1/trial/convert`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-trial-token': token },
+          headers: { ...nativelyIdentityHeaders(), 'Content-Type': 'application/json', 'x-trial-token': token },
           body: JSON.stringify({ choice: 'byok' }),
           signal: AbortSignal.timeout(4_000),
         }).catch(() => {});

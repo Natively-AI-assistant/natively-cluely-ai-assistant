@@ -46,6 +46,7 @@ import { createInstallRegistrar, INSTALL_MEETING_REST_MS, type InstallRegistrar 
 import { getAppSessionId, usageFlagEnabled } from './UsageOutbox';
 import { SettingsManager } from './SettingsManager';
 import { nativelyApiBase } from './nativelyApiBase';
+import { nativelyIdentityHeaders } from './nativelyIdentity';
 import { normalizeMeetingSurface, type MeetingSurface } from '../utils/meetingSurface';
 import { NOTEPAD_ACTIONS, NOTE_RECIPE_IDS } from '../../src/lib/funnel/funnelCatalog.mjs';
 import { summarizeRunEnd, processGoneProps } from '../../src/lib/funnel/runEnd.mjs';
@@ -336,6 +337,7 @@ export class FunnelTelemetry {
                     const who = this.identity?.();
                     return who ? { trialToken: who.trialToken, apiKey: who.apiKey } : undefined;
                 },
+                identityHeaders: () => nativelyIdentityHeaders(this.endpoint('funnel')),
                 log: console,
             });
         }
