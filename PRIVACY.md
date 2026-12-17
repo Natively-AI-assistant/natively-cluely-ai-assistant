@@ -30,7 +30,7 @@ We've designed Natively to keep as much of your data on your device as possible.
 - For **paid products** (Natively Pro, Natively API), we **do** store a small amount of operational data on our servers — your license key, hardware identifier, plan, billing email, and quota counters. We need this to make billing and licensing actually work. We do not store the content you generate, apart from the short transcript excerpts in our server log described in §4.4.
 - For the **Free Trial**, we additionally store anti-abuse signals (rate-limited IP, trial tokens, basic usage counters). The trial **starts by itself** the first time you start a meeting with no AI of your own set up, and the meeting overlay tells you when it does. It then runs for 30 minutes on the clock, across meetings. While it runs, your meetings' audio and your questions are processed through the Natively API (§4.4).
 - **Every installation**, paid or not, reports **product-usage events** to our own servers: that the app was opened on a given day, that a meeting was held, which features were used, that a trial was started, that a plan page was opened, and the like. They are **linked to your device and, if you have one, your trial, Natively key or Pro licence**. They cannot contain anything you say, see or type. They are on by default, and you can turn them off. See §3.2.1.
-- Installed copies also send **diagnostics** to our servers: timings, errors, which provider and model answered, how much sound each audio channel picked up in a meeting, and which settings were changed. They are **linked to your device and account**, so we can find them when you contact us, and our server passes them to our log, error-tracking and analytics services (Axiom, Sentry, PostHog). They never contain anything you say, see or type, or any key. They are on by default, and the same switch turns them off. See §3.2.2.
+- Installed copies also send **diagnostics** to our servers: timings, errors, which provider and model answered, how much sound each audio channel picked up in a meeting, and which settings were changed. They are **linked to your device and account**, so we can find them when you contact us, and our server passes them to our log, error-tracking and analytics services (Axiom, Sentry, PostHog). They are built so they don't contain anything you say, see or type, and they never contain a key; error messages are sent with personal details removed. They are on by default, and the same switch turns them off. See §3.2.2.
 - We **do not sell** your data. We **do not use your content to train AI models**, except the meeting transcripts you choose to share to improve Auto Answer (§3.7). The desktop app also sends anonymous usage events to **Google Analytics**: that the app was opened or closed, which feature or AI model was used, and how long a session lasted. These events never contain anything you say, see or type, and IP addresses are anonymised. We don't use advertising or marketing trackers inside the desktop app.
 
 The rest of this document explains those flows in detail.
@@ -227,8 +227,7 @@ when you have one, your trial, Natively key or Pro licence.
 - **What they contain:** which part of the app ran and how long each step took (for example how long
   the first words of an answer took to appear); which AI, speech-to-text or search provider and model
   were used; errors and the kind of error (for example a key was refused, a connection dropped, or a
-  fault in the app itself, with its type, its code and the file and line in our code where it
-  happened, never its message);
+  fault in the app itself, with its type, its code, the file and line in our code where it happened, the provider's status and error code when there is one, and the error's own message with keys, passwords, email addresses, file paths, network addresses and web-address parameters removed, at most 300 characters);
   counts and sizes (how many documents were consulted, how many tokens a request used); for each
   answer, what started it (your press, Auto Answer or a chat message), whether Natively, your own key
   or a model on your computer answered, how long the first words and the whole answer took, and how it
@@ -236,13 +235,11 @@ when you have one, your trial, Natively key or Pro licence.
   (your microphone and your computer's sound), how many seconds were captured, how many had sound in
   them, how many transcript lines came out (a count, never the text), which speech service was used
   and the kind of audio device; when a setting changes, which one (the AI or speech service, Auto
-  Answer, the mode, Undetectable) and what it changed to, never a key; the app version, the operating
-  system, the random installation identifier, your hardware identifier, and the country your
+  Answer, the mode, Undetectable) and what it changed to, never a key; whether the app has permission to use the microphone and to record the screen, and when that changes; the kind of audio devices in use (never their names), when they change, and when capture starts, stops or fails; when app windows open, close, stop responding or crash, and when click-through or Undetectable is turned on or off; whether each keyboard shortcut could be registered; the results of key, licence and update checks; how much memory and processor time the app uses, every 5 minutes and at the end of a meeting; an identifier for each launch of the app and each meeting, and the order of events within a launch; the app version, the operating system and its version, the processor type, the random installation identifier, your hardware identifier, and the country your
   connection comes from (worked out from the address, which is not kept).
 - **What they never contain:** anything you say, see or type: no audio, transcript, prompt, answer,
   note, document, résumé, screenshot or clipboard content, and no API key, password or licence key
-  (only the one-way licence hash described in §3.2).
-  The app removes these before sending, and our server removes them again before passing anything on.
+  (only the one-way licence hash described in §3.2). The app removes these before sending, and our server removes them again before passing anything on. An error message from a provider can occasionally repeat a few words of what was sent to it; we remove what we can recognise and keep at most 300 characters.
 - **Where they go:** to our server, which passes them to the services we use to run Natively:
   **Axiom** (log storage, every event), **Sentry** (error tracking, error events only) and **PostHog**
   (product analytics, a short list of events such as the app starting, a meeting starting or ending,
