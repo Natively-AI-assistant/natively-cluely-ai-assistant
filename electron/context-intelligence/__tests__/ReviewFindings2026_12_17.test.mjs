@@ -57,7 +57,7 @@ describe('1. the reply to the clarifying questions needs something said after th
     const note = followup.withAnsweredClarification(PROBLEM, PROBLEM, 'Yes, sorted.');
     assert.match(note, /clarifying questions: "Yes, sorted\."/);
     const engine = src('electron/IntelligenceEngine.ts');
-    assert.match(engine, /const heardSinceAsked = this\.clarifyingQuestionsAsked \? this\.session\.interviewerSpeechSince\(this\.clarifyingQuestionsAsked\.at\) : '';/);
+    assert.match(engine, /const heardSinceAsked = this\.clarifyingQuestionsAsked \? this\.session\.interviewerSpeechSince\(this\.clarifyingQuestionsAsked\.at, this\.clarifyingQuestionsAsked\.problem\) : '';/);
     assert.match(engine, /asked: this\.clarifyingQuestionsAsked,\s*heardSinceAsked,/);
     assert.doesNotMatch(engine, /withAnsweredClarification\(latestAsk, problem, activeCoding\.saidAfter\)/);
   });
@@ -152,5 +152,66 @@ describe('5. "the difference between" two amounts is a sum', () => {
       'What is the difference between a rate limiter and a load balancer?']) {
       assert.equal(composer.calculationNotice(q, tx, sheet), '', q);
     }
+  });
+});
+
+// Second code review of the same work (2026-12-17).
+describe('second review: the end of the problem is not the reply', () => {
+  test('a problem line that arrived after the questions first painted, but was part of the problem when they were shown, is not the reply', () => {
+    const s = new SessionTracker();
+    const now = Date.now();
+    s.handleTranscript({ speaker: 'interviewer', text: 'Write a function that finds a target value in an array of numbers.', timestamp: now - 3_000, final: true });
+    // The questions first painted at now - 1000; the problem's last line arrived 400 ms later.
+    s.handleTranscript({ speaker: 'interviewer', text: 'It should return the position of the target or minus one.', timestamp: now - 600, final: true });
+    const problemAsShown = s.getDetectedCodingQuestion().question;
+    assert.match(problemAsShown, /minus one/, 'this test needs the last line folded into the stored problem');
+    assert.match(s.interviewerSpeechSince(now - 1_000), /minus one/, 'without the snapshot the last line reads as speech after the questions');
+    assert.equal(s.interviewerSpeechSince(now - 1_000, problemAsShown), '');
+  });
+  test('a reply after the questions still counts, even once it is appended to the stored problem', () => {
+    const s = new SessionTracker();
+    const now = Date.now();
+    s.handleTranscript({ speaker: 'interviewer', text: 'Write a function that finds a target value in an array of numbers.', timestamp: now - 10_000, final: true });
+    const problemAsShown = s.getDetectedCodingQuestion().question;
+    s.handleTranscript({ speaker: 'interviewer', text: 'Yes, it is sorted, and it can be up to a million elements.', timestamp: now - 1_000, final: true });
+    assert.match(s.getDetectedCodingQuestion().question, /million/, 'the session appended the reply to the problem');
+    assert.equal(s.interviewerSpeechSince(now - 5_000, problemAsShown), 'Yes, it is sorted, and it can be up to a million elements.');
+  });
+  test('a short reply whose words occur in the problem still counts', () => {
+    const s = new SessionTracker();
+    const now = Date.now();
+    s.handleTranscript({ speaker: 'interviewer', text: 'Write a function that finds a target value in an array of numbers.', timestamp: now - 10_000, final: true });
+    const problemAsShown = s.getDetectedCodingQuestion().question;
+    assert.ok(problemAsShown, 'this test needs a stored problem');
+    s.handleTranscript({ speaker: 'user', text: 'Are the values whole numbers or decimals, and can they repeat?', timestamp: now - 4_000, final: true });
+    s.handleTranscript({ speaker: 'interviewer', text: 'Numbers.', timestamp: now - 1_000, final: true });
+    assert.equal(s.interviewerSpeechSince(now - 5_000, problemAsShown), 'Numbers.');
+  });
+});
+
+describe('second review: clarifying questions in natural wording', () => {
+  const asks = [
+    'Do you want me to return the indices or the values?',
+    'Would you like me to handle duplicates, or can I assume they are unique?',
+    'Do you want me to optimize for time or memory?',
+    'Is the array sorted? The answer decides between two pointers and a hash map.',
+    'Two things decide whether this is O(n). Is the array sorted? Can values repeat?',
+    'Is the input sorted? Can it contain negatives?',
+  ];
+  const notAsks = [
+    'Use a hash map, one pass, O(n). Want me to write it out?',
+    'Use a hash map, one pass, O(n). Do you want me to write it out?',
+    "I'd use two pointers. Does that make sense?",
+    'Hash map, one pass, O(n). Is the input sorted?',
+    'Either way I would use a hash map. Is the input sorted?',
+    'Want me to go ahead?',
+    'Do you want me to?',
+    'Would you like to see the code?',
+  ];
+  test('questions that ask about the problem count', () => {
+    for (const a of asks) assert.equal(av.isClarifyingQuestionsAnswer(a), true, a);
+  });
+  test('offers to go on, and questions after a stated solution, do not', () => {
+    for (const a of notAsks) assert.equal(av.isClarifyingQuestionsAnswer(a), false, a);
   });
 });

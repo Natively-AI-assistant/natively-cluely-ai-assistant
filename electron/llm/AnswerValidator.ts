@@ -826,19 +826,33 @@ export const isClarifyingQuestionsAnswer = (answer: string): boolean => {
   if (/```/.test(text) || /^\s{0,3}#{1,6}\s/m.test(text)) return false;
   const questions = (text.match(/\?/g) ?? []).length;
   if (questions < 1 || questions > 3) return false;
-  if (!/\?[\s"'”’)*]*$/.test(text)) return false;
   // Code review 2026-12-17: any short answer ending on a question passed, so "Use a hash map, one pass, O(n). Want me
   // to write it out?" counted as the questions, and the next turn was then read as the interviewer's reply. The
   // questions must ask about the problem, not offer to go on, and the text around them must not already solve it.
   const sentences = text.split(/(?<=[.!?])\s+|\n+/).map((x) => x.replace(/^[\s"'“‘(*\-•]*(?:\d+[.)]\s*)?/, '').trim()).filter(Boolean);
   const asks = sentences.filter((x) => /\?[\s"'”’)*]*$/.test(x));
+  // It ends on a question, or on one sentence saying what the questions decide ("Is it sorted? That decides between
+  // two pointers and a hash map."; code review 2026-12-17).
+  const last = sentences[sentences.length - 1] ?? '';
+  if (!asks.includes(last) && !WEIGHING_OPTIONS_RE.test(last)) return false;
   if (!asks.some((x) => !OFFER_QUESTION_RE.test(x))) return false;
-  return !sentences.some((x) => !asks.includes(x) && SOLUTION_STATEMENT_RE.test(x));
+  return !sentences.some((x) => !asks.includes(x) && isSolutionStatement(x));
 };
+/**
+ * A sentence that already gives the approach. Naming the approaches a question decides between is not one (code
+ * review 2026-12-17): "The answer decides between two pointers and a hash map." and "Two things decide whether this
+ * is O(n)." introduce the questions, while "Use a hash map, one pass, O(n)." commits to an answer.
+ */
+const isSolutionStatement = (sentence: string): boolean => SOLUTION_STATEMENT_RE.test(sentence) && !WEIGHING_OPTIONS_RE.test(sentence);
 /** A question that offers to go on rather than asks about the problem: "Want me to write it out?", "Does that make sense?". */
 // Kept narrow on purpose: a real question it wrongly rejects is rebuilt into the "did not return code" scaffold, while
 // one it wrongly accepts is now cheap (the next turn still needs the interviewer to have said something).
-const OFFER_QUESTION_RE = /^(?:(?:so|okay|ok|and|alright)[,\s]+)?(?:(?:do|would)\s+you\s+(?:want|like)\s+(?:me\s+to|to\s+see)|want\s+me\s+to|(?:should|shall|can)\s+i\s+go\s+ahead|any\s+(?:other\s+)?questions|does\s+(?:that|this)\s+(?:make\s+sense|help|work|sound)|make\s+sense|sound\s+good|is\s+that\s+(?:ok|okay|alright|clear|fine))\b/i;
+// "Do you want me to …" / "Want me to …" is an offer only with a verb that goes on with the answer (write it out, walk
+// through, continue); "Do you want me to return the indices or the values?" asks about the problem (code review
+// 2026-12-17). "Do you want me to optimize for time or memory?" asks too, so optimize is not listed.
+const OFFER_QUESTION_RE = /^(?:(?:so|okay|ok|and|alright)[,\s]+)?(?:(?:(?:do|would)\s+you\s+(?:want|like)\s+me\s+to|want\s+me\s+to)(?:(?=\s*\?)|\s+(?:go\s+(?:ahead|on|deeper|further|through)|write|code|show|walk|explain|continue|implement|start|proceed|dive|move\s+on|elaborate|expand|keep\s+going|type|draft|sketch|outline|run\s+through|do\s+(?:that|it|this|so)))|(?:do|would)\s+you\s+(?:want|like)\s+to\s+see|(?:should|shall|can)\s+i\s+go\s+ahead|any\s+(?:other\s+)?questions|does\s+(?:that|this)\s+(?:make\s+sense|help|work|sound)|make\s+sense|sound\s+good|is\s+that\s+(?:ok|okay|alright|clear|fine))\b/i;
+/** Words that weigh options against each other rather than pick one: "decides between", "depends on", "whether". */
+const WEIGHING_OPTIONS_RE = /\b(?:decid(?:e|es|ed|ing)|depend(?:s|ing)?|between|whether|trade-?offs?|choose|choice\s+of|which\s+(?:approach|one|way))\b/i;
 /** A statement that already gives the approach: a complexity, a data structure or a technique. */
 const SOLUTION_STATEMENT_RE = /\bO\(|\b(?:hash\s*maps?|hashmaps?|hash\s*sets?|dictionar(?:y|ies)|two[-\s]pointers?|sliding\s+window|binary\s+search|dynamic\s+programming|memoi[sz]\w*|dfs|bfs|depth[-\s]first|breadth[-\s]first|min[-\s]heap|max[-\s]heap|priority\s+queue|one\s+pass|single\s+pass|i\s+would\s+(?:use|sort|scan|walk|iterate|loop)|i'd\s+(?:use|sort|scan|walk|iterate|loop))\b/i;
 

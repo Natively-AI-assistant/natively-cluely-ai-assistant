@@ -437,7 +437,8 @@ describe('Technical Interview: the interviewer\'s reply to the clarifying questi
     assert.match(engine, /this\.clarifyingQuestionsAsked = activeProblem \? \{ problem: activeProblem, at: shownAt, questions: text \} : null;/);
     // Both ways an answer reaches the screen record it: a press, and a draft prepared ahead that was adopted.
     assert.match(engine, /if \(!isSpeculative\) \{\s*try \{ this\.noteShownCodingAnswer\(answerPlan\.answerType, finalWtaAnswer, snapshotModeInfo\?\.templateType \?\? null, firstPaintAt \?\? undefined\); \}/);
-    assert.match(engine, /this\.noteShownCodingAnswer\(finished\.answerType, text, this\.getActiveModeInfo\(\)\?\.templateType \?\? null\);/);
+    // An adopted draft: from its first paint, in the mode its prompt was built with (second code review 2026-12-17).
+    assert.match(engine, /const modeTemplateType = finished\.modeTemplateType !== undefined \? finished\.modeTemplateType : \(this\.getActiveModeInfo\(\)\?\.templateType \?\? null\);\s*this\.noteShownCodingAnswer\(finished\.answerType, text, modeTemplateType, finished\.firstPaintAt \?\? Date\.now\(\)\);/);
     // Read at the active-coding-problem step, for heard turns only, judged on the turn alone.
     assert.match(engine, /const repliesToClarification = !isContinuation && !question && [^\n]*\n\s*&& isClarificationReply\(\{\s*asked: this\.clarifyingQuestionsAsked,/);
     assert.match(engine, /bareAnswerType: planAnswer\(\{ question: latestAsk, source: 'what_to_answer' \}\)\.answerType,/);

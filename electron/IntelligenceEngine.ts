@@ -271,6 +271,13 @@ interface SpeculativeAnswer {
      * remembered under (LLMHelper.replayAnswerCall), never the check's signal.
      */
     deferredClaimCheck?: DeferredClaimCheck;
+    /**
+     * When an adopted stream first painted, and the mode its prompt was built with (code review 2026-12-17). The
+     * reveal records the clarifying questions from these, as the live path does: a reply heard while the draft
+     * was already on screen counts, and a mode switched after the draft was written does not relabel it.
+     */
+    firstPaintAt?: number;
+    modeTemplateType?: string | null;
 }
 
 interface DeferredClaimCheck {
@@ -1919,7 +1926,7 @@ export class IntelligenceEngine extends EventEmitter {
         generationId: number, question: string | undefined, confidence: number, text: string,
         writeDecision: SessionWriteDecision | undefined,
         streamed?: SpeculativeStreamed,
-        plan?: { answerType?: AnswerType; answerStyle?: string; stopReason?: string; sourceLabel?: string },
+        plan?: { answerType?: AnswerType; answerStyle?: string; stopReason?: string; sourceLabel?: string; firstPaintAt?: number; modeTemplateType?: string | null },
         deferredClaimCheck?: DeferredClaimCheck,
     ): string {
         const finished: SpeculativeAnswer = {
@@ -1929,6 +1936,8 @@ export class IntelligenceEngine extends EventEmitter {
             ...(plan?.answerStyle ? { answerStyle: plan.answerStyle } : {}),
             ...(plan?.stopReason ? { stopReason: plan.stopReason } : {}),
             ...(plan?.sourceLabel ? { sourceLabel: plan.sourceLabel } : {}),
+            ...(typeof plan?.firstPaintAt === 'number' ? { firstPaintAt: plan.firstPaintAt } : {}),
+            ...(plan && plan.modeTemplateType !== undefined ? { modeTemplateType: plan.modeTemplateType } : {}),
         };
         const adoptedInFlight = this.speculativeAdoptedGenerationId === generationId && this.currentGenerationId === generationId;
         if (this.speculativeAdoptedGenerationId === generationId) this.speculativeAdoptedGenerationId = null;
@@ -2028,7 +2037,8 @@ export class IntelligenceEngine extends EventEmitter {
         }
         // This answer is now what the user sees (Technical Interview clarifying questions, 2026-12-16).
         try {
-            this.noteShownCodingAnswer(finished.answerType, text, this.getActiveModeInfo()?.templateType ?? null);
+            const modeTemplateType = finished.modeTemplateType !== undefined ? finished.modeTemplateType : (this.getActiveModeInfo()?.templateType ?? null);
+            this.noteShownCodingAnswer(finished.answerType, text, modeTemplateType, finished.firstPaintAt ?? Date.now());
         } catch { /* never blocks the reveal */ }
         // "Repetition guard" covers THIS path too. An adopted prefetch (the most
         // common Auto Answer path) returned before runWhatShouldISayInner's guard,
@@ -3415,7 +3425,7 @@ export class IntelligenceEngine extends EventEmitter {
                 // came. Heard turns only: a typed question is the user's own ask.
                 // Only what the interviewer said after the questions appeared is the reply (code review 2026-12-17): a
                 // second press with nothing said since is not one.
-                const heardSinceAsked = this.clarifyingQuestionsAsked ? this.session.interviewerSpeechSince(this.clarifyingQuestionsAsked.at) : '';
+                const heardSinceAsked = this.clarifyingQuestionsAsked ? this.session.interviewerSpeechSince(this.clarifyingQuestionsAsked.at, this.clarifyingQuestionsAsked.problem) : '';
                 const repliesToClarification = !isContinuation && !question && Boolean(this.clarifyingQuestionsAsked && activeCoding && problem && latestAsk)
                     && isClarificationReply({
                         asked: this.clarifyingQuestionsAsked,
@@ -7481,6 +7491,12 @@ export class IntelligenceEngine extends EventEmitter {
                         emitChunk(honestFallback);
                     }
                     this.session.addAssistantMessage(honestFallback, undefined, 'what_to_answer');
+                    // A regenerated answer is what the user now sees, so it ends (or sets) the clarifying-questions
+                    // state like any shown coding answer; this path returns before the call at the final emit (code
+                    // review 2026-12-17). The canned line is not an answer and leaves the state alone.
+                    if (regenerated) {
+                        try { this.noteShownCodingAnswer(answerPlan?.answerType, honestFallback, snapshotModeInfo?.templateType ?? null, firstPaintAt ?? undefined); } catch { /* never blocks the answer */ }
+                    }
                     // Phase 4 defense-in-depth (forensic-report §6b): carry generationId.
                     this.emit('suggested_answer', honestFallback, question || extractedQuestion.latestQuestion || 'inferred', 0.9, generationId);
                     this.setMode('idle');
@@ -7856,6 +7872,9 @@ export class IntelligenceEngine extends EventEmitter {
                     stopReason: wtaTruncation.truncated && !streamedAnswerReplaced ? wtaTruncation.reason : undefined,
                     // The badge rides with the held answer so its reveal is labelled too (F-ACC-04).
                     sourceLabel: this.answerSourceLabel(requestSnapshot, _c3TurnPlan),
+                    // An adopted stream was on screen from its first paint (code review 2026-12-17).
+                    firstPaintAt: firstPaintAt ?? undefined,
+                    modeTemplateType: snapshotModeInfo?.templateType ?? null,
                 }, deferredClaimCheck);
             }
 

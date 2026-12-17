@@ -418,8 +418,19 @@ export class SessionTracker {
      * final lines, then the line still being heard. '' when they said nothing since. Bounded to the newest
      * SAID_AFTER_MAX_CHARS. Used to tell a reply to Technical Interview's clarifying questions from a second press
      * with no reply (code review 2026-12-17).
+     *
+     * `problemAsShown` is the problem as it stood when the questions were shown. A line already part of it is the
+     * interviewer finishing the problem, not a reply, even when it arrived after the questions first painted (second
+     * code review 2026-12-17). A reply said after the questions may still be appended to the stored problem later;
+     * it is not in this snapshot, so it still counts.
      */
-    interviewerSpeechSince(since: number): string {
+    interviewerSpeechSince(since: number, problemAsShown: string = ''): string {
+        const shown = problemAsShown.replace(/\s+/g, ' ').trim().toLowerCase();
+        // Three words at least: a short reply ("Integers.", "Yes, sorted.") can occur inside the problem's own words.
+        const partOfProblem = (text: string) => {
+            const line = text.replace(/\s+/g, ' ').trim().toLowerCase();
+            return shown.length > 0 && line.split(' ').length >= 3 && shown.includes(line);
+        };
         const parts: string[] = [];
         let chars = 0;
         // The newest lines only; a line recovered after a speech-to-text gap is placed at its own time, so this skips
@@ -430,13 +441,13 @@ export class SessionTracker {
             if (seg.timestamp <= since) continue;
             if (seg.speaker !== 'interviewer' || !seg.final || seg.origin === 'assistant') continue;
             const text = seg.text.trim();
-            if (!text) continue;
+            if (!text || partOfProblem(text)) continue;
             if (parts.length > 0 && chars + text.length > SessionTracker.SAID_AFTER_MAX_CHARS) break;
             parts.unshift(text);
             chars += text.length;
         }
         const interim = this.lastInterimInterviewer;
-        if (interim && interim.timestamp > since && interim.text.trim()) parts.push(interim.text.trim());
+        if (interim && interim.timestamp > since && interim.text.trim() && !partOfProblem(interim.text)) parts.push(interim.text.trim());
         return parts.join(' ');
     }
 
