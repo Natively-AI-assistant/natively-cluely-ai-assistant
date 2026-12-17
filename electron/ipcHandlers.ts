@@ -6436,13 +6436,11 @@ export function initializeIpcHandlers(appState: AppState): void {
             const validationType = isCodingAnswerType(answerPlan.answerType)
               ? answerPlan.answerType
               : 'dsa_question_answer';
-            // The active mode's type, for the one case a coding turn is rightly answered with questions
-            // (Technical Interview, incomplete problem). Unknown mode: the normal check.
-            let chatModeTemplateType: string | null = null;
-            try {
-              const { ModesManager } = require('./services/ModesManager') as typeof import('./services/ModesManager');
-              chatModeTemplateType = ModesManager.getInstance().getActiveMode?.()?.templateType ?? null;
-            } catch { /* normal check */ }
+            // The mode's type, for the one case a coding turn is rightly answered with questions (Technical
+            // Interview, incomplete problem). The mode this turn's prompt was built with, read once at the start of
+            // the turn: re-read here, a mode switched while the answer streamed judged it by the wrong mode (code
+            // review 2026-12-17). Unknown mode: the normal check.
+            const chatModeTemplateType: string | null = manualActiveMode?.templateType ?? null;
             const structureValidation = validateAnswerStructure(validationType, fullResponse, explicitCodingContract, manualCodingShape, chatModeTemplateType);
             if (!structureValidation.ok && structureValidation.repaired) {
               console.warn('[IPC] Repaired coding chat answer structure', {
