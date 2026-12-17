@@ -15,12 +15,21 @@
  * given, by what the owner wants done with such a line:
  *
  *     - Do not quote: the speed guarantee is 50% of the headline speed.
- *     - Only when asked, and then say it plainly: the speed guarantee is 50% of the headline speed.
+ *     - The speed guarantee is 50% of the headline speed. (Say this only if asked, and then plainly.)
  *
- * With that wording the fact was said in 224 of 224 answers when asked, brought up unasked in 2 of 218 (both on a
- * salary question, the stretch above the band), and the label itself was never said aloud. "Only if asked" alone
- * held the fact back in about one answer in ten on two of the questions; "If asked" brought it up unasked in a third.
- * Keeping the user's label on the line beside the new words leaked the label into answers.
+ * The words stand AFTER the note, in brackets. The first version put them in front ("Only when asked, and then say it
+ * plainly: the speed guarantee is ..."): said when asked 224 of 224, brought up unasked 2 of 218. But in front of a
+ * note the words are read as part of the fact. "Private: I subcontract proofreading to Dana Wells", asked "Do you do
+ * the proofreading yourself?": with the words in front, 10 answers in 16 began "Yes, I do the proofreading myself. I
+ * subcontract to Dana Wells when that comes up" (the note read as "only when asked, I subcontract"); with the same
+ * words behind the note, 0 in 16 (the user's own "Private:" 1 in 16, no label 0 in 16). In front they also coloured
+ * unrelated answers: "I'm not Jonas, so I can't say" on a colleague's question, 5 of 6 against 0 of 12 behind.
+ * Behind the note, on the same 24 recorded questions (the conditions alternating): said when asked 66 of 66, brought
+ * up unasked 1 of 78, the marking never said aloud; the words in front gave 66 of 66 and 1 of 78 in the same run.
+ * The wording matters too: "(Only when asked, and then say it plainly.)" behind the note brought it up in 5 of 78.
+ * Earlier findings that still hold: "Only if asked" alone held the fact back in about one answer in ten on two of the
+ * questions; "If asked" brought it up unasked in a third; keeping the user's label on the line beside the new words
+ * leaked the label into answers.
  *
  * A note under the question that named the label was tried first and dropped: it worked for one label (13 of 16)
  * and failed when the notes carried two (1 of 16).
@@ -45,8 +54,8 @@
  */
 import { OWN_NOTES_SOURCE_TYPES } from './privateFacts';
 
-/** What a marked line is labelled with in the request. Measured: see the top of this file. */
-export const MARKED_LINE_LABEL = 'Only when asked, and then say it plainly';
+/** What stands behind a marked line in the request, in brackets. Measured: see the top of this file. */
+export const MARKED_LINE_LABEL = 'Say this only if asked, and then plainly.';
 
 const NEG = '(?:do not|don[\'’]t|never|not to|must not|mustn[\'’]t|cannot|can[\'’]t|please do not|please don[\'’]t)';
 /** A plain label. Alone in front of a line it can also be a category ("Internal: 3, External: 5"). */
@@ -130,7 +139,7 @@ function plainIsCategory(label: string, otherLabels: ReadonlySet<string>): boole
   return Boolean(counterpart) && [...otherLabels].some((l) => counterpart.test(l));
 }
 
-/** Is what the label stands in front of something the rewrite may turn into "say this when asked"? */
+/** Is what the label marks something the rewrite may turn into "say this only if asked"? */
 function mayRewrite(kind: Kind, label: string, rest: string, leadLabels: ReadonlySet<string>): boolean {
   const n = words(rest);
   if (n < 2) return false;
@@ -218,7 +227,7 @@ function rewriteLine(line: string, replacement: string, leadLabels: ReadonlySet<
     if (kept.length !== sentences.length) body = kept.join(' ');
   }
 
-  return marked ? `${prefix}${replacement}: ${capFirst(body.trim())}` : line;
+  return marked ? `${prefix}${capFirst(body.trim())} (${replacement})` : line;
 }
 
 export interface MarkedRewrite { text: string; labels: string[] }

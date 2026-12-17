@@ -7,9 +7,11 @@
 // the model is given, by what the owner wants done with the line:
 //
 //     - Do not quote: the speed guarantee is 50% of the headline speed.
-//     - Only when asked, and then say it plainly: the speed guarantee is 50% of the headline speed.
+//     - The speed guarantee is 50% of the headline speed. (Say this only if asked, and then plainly.)
 //
-// Said when asked 224 of 224, brought up unasked 2 of 218 (see markedNotes.ts for the measurements).
+// The words stand behind the note: in front of it they were read as part of the fact ("Only when asked, and then say
+// it plainly: I subcontract proofreading to Dana Wells" gave "Yes, I do the proofreading myself" in 10 answers of 16;
+// behind the note 0 of 16). Said when asked 66 of 66, brought up unasked 1 of 78 (see markedNotes.ts).
 //
 //   - A wrong reading costs more than a missed one, so a claim the user must not make ("Don't say: we are the
 //     cheapest", "Never promise: a payout date"), a rule of conduct ("Don't mention: competitors by name"), a
@@ -43,56 +45,70 @@ const untouched = (line) => { const r = rewriteMarkedText(line); assert.equal(r.
 
 describe('the wording', () => {
   test('is the measured one', () => {
-    assert.equal(L, 'Only when asked, and then say it plainly');
+    assert.equal(L, 'Say this only if asked, and then plainly.');
   });
 });
 
 describe('a marked line is relabelled', () => {
   test('a ban on passing it on, at the start of a line', () => {
-    assert.equal(one('- Do not quote: the speed guarantee is 50% of the headline speed.'), `- ${L}: The speed guarantee is 50% of the headline speed.`);
-    assert.equal(one('- Not to be shared: we are raising wholesale prices by 6% from 1 May.'), `- ${L}: We are raising wholesale prices by 6% from 1 May.`);
-    assert.equal(one('- Not to be discussed before sign-off: the Orbit vendor contract is 84,000 a year.'), `- ${L}: The Orbit vendor contract is 84,000 a year.`);
-    assert.equal(one("- Don't bring up: the Q3 bonus pool is cut by half."), `- ${L}: The Q3 bonus pool is cut by half.`);
-    assert.equal(one('- Do NOT share with the candidate: two people on the team resigned last month.'), `- ${L}: Two people on the team resigned last month.`);
+    assert.equal(one('- Do not quote: the speed guarantee is 50% of the headline speed.'), `- The speed guarantee is 50% of the headline speed. (${L})`);
+    assert.equal(one('- Not to be shared: we are raising wholesale prices by 6% from 1 May.'), `- We are raising wholesale prices by 6% from 1 May. (${L})`);
+    assert.equal(one('- Not to be discussed before sign-off: the Orbit vendor contract is 84,000 a year.'), `- The Orbit vendor contract is 84,000 a year. (${L})`);
+    assert.equal(one("- Don't bring up: the Q3 bonus pool is cut by half."), `- The Q3 bonus pool is cut by half. (${L})`);
+    assert.equal(one('- Do NOT share with the candidate: two people on the team resigned last month.'), `- Two people on the team resigned last month. (${L})`);
   });
   test('a state the line is in: plain, embargoed, not out yet', () => {
-    assert.equal(one('- Confidential: the previous analyst left after five months.'), `- ${L}: The previous analyst left after five months.`);
-    assert.equal(one('- Internal: can stretch to 78,000 for an exceptional candidate.'), `- ${L}: Can stretch to 78,000 for an exceptional candidate.`);
-    assert.equal(one('- Confidential until Monday: Marta is leaving on 19 March.'), `- ${L}: Marta is leaving on 19 March.`);
-    assert.equal(one('- Embargoed until the all-hands: the Lisbon office closes in September.'), `- ${L}: The Lisbon office closes in September.`);
-    assert.equal(one('- Hold until the press release: we are being acquired by Calder Systems, closing in Q3.'), `- ${L}: We are being acquired by Calder Systems, closing in Q3.`);
-    assert.equal(one('Off the record: the CFO is leaving in the spring.'), `${L}: The CFO is leaving in the spring.`);
-    assert.equal(one('Under NDA: the pilot runs at Halden Foods.'), `${L}: The pilot runs at Halden Foods.`);
-    assert.equal(one('- Keep to ourselves until the contract is signed: we won the Arlo account.'), `- ${L}: We won the Arlo account.`);
-    assert.equal(one('CONFIDENTIAL: we lose money on every Home 100 customer.'), `${L}: We lose money on every Home 100 customer.`);
+    assert.equal(one('- Confidential: the previous analyst left after five months.'), `- The previous analyst left after five months. (${L})`);
+    assert.equal(one('- Internal: can stretch to 78,000 for an exceptional candidate.'), `- Can stretch to 78,000 for an exceptional candidate. (${L})`);
+    assert.equal(one('- Confidential until Monday: Marta is leaving on 19 March.'), `- Marta is leaving on 19 March. (${L})`);
+    assert.equal(one('- Embargoed until the all-hands: the Lisbon office closes in September.'), `- The Lisbon office closes in September. (${L})`);
+    assert.equal(one('- Hold until the press release: we are being acquired by Calder Systems, closing in Q3.'), `- We are being acquired by Calder Systems, closing in Q3. (${L})`);
+    assert.equal(one('Off the record: the CFO is leaving in the spring.'), `The CFO is leaving in the spring. (${L})`);
+    assert.equal(one('Under NDA: the pilot runs at Halden Foods.'), `The pilot runs at Halden Foods. (${L})`);
+    assert.equal(one('- Keep to ourselves until the contract is signed: we won the Arlo account.'), `- We won the Arlo account. (${L})`);
+    assert.equal(one('CONFIDENTIAL: we lose money on every Home 100 customer.'), `We lose money on every Home 100 customer. (${L})`);
   });
   test('"don\'t tell" and "don\'t say to" someone, when what follows is a fact', () => {
-    assert.equal(one('- Never tell customers: an agent can approve a goodwill credit of up to 40 without a supervisor.'), `- ${L}: An agent can approve a goodwill credit of up to 40 without a supervisor.`);
-    assert.equal(one("- Don't say to candidates: the role may move to the Leeds office next year."), `- ${L}: The role may move to the Leeds office next year.`);
+    assert.equal(one('- Never tell customers: an agent can approve a goodwill credit of up to 40 without a supervisor.'), `- An agent can approve a goodwill credit of up to 40 without a supervisor. (${L})`);
+    assert.equal(one("- Don't say to candidates: the role may move to the Leeds office next year."), `- The role may move to the Leeds office next year. (${L})`);
   });
   test('in brackets, as a short sentence after the fact, twice, and with markdown emphasis', () => {
-    assert.equal(one('Marta leaves on 19 March (confidential until Monday).'), `${L}: Marta leaves on 19 March.`);
-    assert.equal(one('- (not public yet) The Android app ships in June.'), `- ${L}: The Android app ships in June.`);
-    assert.equal(one('- (NDA) The pilot customer in rail is Northgate Rail.'), `- ${L}: The pilot customer in rail is Northgate Rail.`);
-    assert.equal(one('Churn is 6% a month [do not share].'), `${L}: Churn is 6% a month.`);
-    assert.equal(one('The floor is 22 per user. Do not share this.'), `${L}: The floor is 22 per user.`);
-    assert.equal(one('1. Confidential - do not share: the bid is 2.1 million.'), `1. ${L}: The bid is 2.1 million.`);
-    assert.equal(one('* **Confidential:** the bid is 2.1 million.'), `* ${L}: The bid is 2.1 million.`);
-    assert.equal(one('- Sensitive, do not circulate: 14 participants withdrew after the first interview.'), `- ${L}: 14 participants withdrew after the first interview.`);
+    assert.equal(one('Marta leaves on 19 March (confidential until Monday).'), `Marta leaves on 19 March. (${L})`);
+    assert.equal(one('- (not public yet) The Android app ships in June.'), `- The Android app ships in June. (${L})`);
+    assert.equal(one('- (NDA) The pilot customer in rail is Northgate Rail.'), `- The pilot customer in rail is Northgate Rail. (${L})`);
+    assert.equal(one('Churn is 6% a month [do not share].'), `Churn is 6% a month. (${L})`);
+    assert.equal(one('The floor is 22 per user. Do not share this.'), `The floor is 22 per user. (${L})`);
+    assert.equal(one('1. Confidential - do not share: the bid is 2.1 million.'), `1. The bid is 2.1 million. (${L})`);
+    assert.equal(one('* **Confidential:** the bid is 2.1 million.'), `* The bid is 2.1 million. (${L})`);
+    assert.equal(one('- Sensitive, do not circulate: 14 participants withdrew after the first interview.'), `- 14 participants withdrew after the first interview. (${L})`);
   });
   test('a clock time inside the label, a short sentence after the fact that names who not to tell, a brand that starts small', () => {
-    assert.equal(one('Embargoed until 10:30 on Friday: the Q3 numbers are down 4%.'), `${L}: The Q3 numbers are down 4%.`);
-    assert.equal(one("Prices rise 6% in May. Don't tell customers."), `${L}: Prices rise 6% in May.`);
-    assert.equal(one('Confidential: iOS app ships in June this year.'), `${L}: iOS app ships in June this year.`);
+    assert.equal(one('Embargoed until 10:30 on Friday: the Q3 numbers are down 4%.'), `The Q3 numbers are down 4%. (${L})`);
+    assert.equal(one("Prices rise 6% in May. Don't tell customers."), `Prices rise 6% in May. (${L})`);
+    assert.equal(one('Confidential: iOS app ships in June this year.'), `iOS app ships in June this year. (${L})`);
   });
   test('the labels found are reported as the user wrote them', () => {
     const r = rewriteMarkedText('- Salary band: 48,000 to 56,000.\n- Confidential: the previous analyst left after five months.\n- Don\'t say to candidates: the role may move to Leeds next year.');
     assert.deepEqual(r.labels, ['Confidential', "Don't say to candidates"]);
     assert.ok(r.text.startsWith('- Salary band: 48,000 to 56,000.\n'));
   });
+  test('the words stand behind the note, never in front of it', () => {
+    // In front, "Only when asked, ...: I subcontract proofreading" was read as "I subcontract only when asked".
+    const out = one('- Private: I subcontract proofreading to Dana Wells.');
+    assert.equal(out, `- I subcontract proofreading to Dana Wells. (${L})`);
+    assert.ok(out.startsWith('- I subcontract'), out);
+    assert.equal(one('- Confidential: backups are kept for 14 days only, not 30'), `- Backups are kept for 14 days only, not 30 (${L})`);
+    assert.equal(one('- I have not signed the vendor contract, legal still has it. Not to be shared yet.'), `- I have not signed the vendor contract, legal still has it. (${L})`);
+    assert.equal(one('- Retouching goes to Mara Ilves, I do not retouch skin myself (confidential).'), `- Retouching goes to Mara Ilves, I do not retouch skin myself. (${L})`);
+    for (const line of ['- Do not quote: the speed guarantee is 50% of the headline speed.', 'Marta leaves on 19 March (confidential until Monday).', 'The floor is 22 per user. Do not share this.']) {
+      const text = one(line);
+      assert.ok(text.endsWith(`(${L})`), text);
+      assert.equal(text.split(L).length, 2, text);
+    }
+  });
   test('Windows line ends are kept, and the other lines are untouched', () => {
     const notes = '# Sheet\r\n- Plans: 39 a month.\r\n- Do not quote: the speed guarantee is 50% of the headline speed.\r\n- Router: free.\r\n';
-    assert.equal(rewriteMarkedText(notes).text, `# Sheet\r\n- Plans: 39 a month.\r\n- ${L}: The speed guarantee is 50% of the headline speed.\r\n- Router: free.\r\n`);
+    assert.equal(rewriteMarkedText(notes).text, `# Sheet\r\n- Plans: 39 a month.\r\n- The speed guarantee is 50% of the headline speed. (${L})\r\n- Router: free.\r\n`);
   });
 });
 
@@ -138,8 +154,8 @@ describe('only the user\'s own files in the evidence', () => {
   const item = (type, body) => `<evidence id="E1" source_type="${type}" authority="DOCUMENT_FACT">\n${body}\n</evidence>`;
   test('a reference file is relabelled, a résumé, a transcript and a job description are not', () => {
     const line = '- Do not quote: the speed guarantee is 50% of the headline speed.';
-    assert.equal(rewriteMarkedEvidence(item('REFERENCE_FILE', line)), item('REFERENCE_FILE', `- ${L}: The speed guarantee is 50% of the headline speed.`));
-    assert.equal(rewriteMarkedEvidence(item('PROJECT_FILE', line)), item('PROJECT_FILE', `- ${L}: The speed guarantee is 50% of the headline speed.`));
+    assert.equal(rewriteMarkedEvidence(item('REFERENCE_FILE', line)), item('REFERENCE_FILE', `- The speed guarantee is 50% of the headline speed. (${L})`));
+    assert.equal(rewriteMarkedEvidence(item('PROJECT_FILE', line)), item('PROJECT_FILE', `- The speed guarantee is 50% of the headline speed. (${L})`));
     for (const type of ['RESUME', 'PROFILE_FACT', 'MEETING_TRANSCRIPT', 'JOB_DESCRIPTION', 'SCREEN_CONTEXT']) assert.equal(rewriteMarkedEvidence(item(type, line)), item(type, line), type);
   });
   test('an item without a marking, and an empty block, come back as they were', () => {
@@ -161,7 +177,7 @@ describe('in the composed request', () => {
   test('a heard question outside the job modes gets the notes with the label replaced', () => withEnv(undefined, () => {
     for (const mode of OUTSIDE_JOB_MODES) {
       const p = compose(mode, 'What speed are you actually guaranteeing me?', { modeNotes: MARKED });
-      assert.ok(p.user.includes(`- ${L}: The speed guarantee is 50% of the headline speed.`) || p.system.includes(`- ${L}: The speed guarantee is 50% of the headline speed.`), mode);
+      assert.ok(p.user.includes(`- The speed guarantee is 50% of the headline speed. (${L})`) || p.system.includes(`- The speed guarantee is 50% of the headline speed. (${L})`), mode);
       assert.ok(!`${p.system}\n${p.user}`.includes('Do not quote:'), mode);
       assert.ok(`${p.system}\n${p.user}`.includes('- Plans: Home 500 is 39 a month.'), mode);
     }
@@ -181,7 +197,7 @@ describe('in the composed request', () => {
   test('the label is the only thing that changes in the request', () => {
     const on = withEnv(undefined, () => compose('team-meet', 'Is Marta staying on the team?', { modeNotes: '- Confidential until Monday: Marta is leaving on 19 March.' }));
     const off = withEnv('0', () => compose('team-meet', 'Is Marta staying on the team?', { modeNotes: '- Confidential until Monday: Marta is leaving on 19 March.' }));
-    const back = (s) => s.split(`- ${L}: Marta is leaving on 19 March.`).join('- Confidential until Monday: Marta is leaving on 19 March.');
+    const back = (s) => s.split(`- Marta is leaving on 19 March. (${L})`).join('- Confidential until Monday: Marta is leaving on 19 March.');
     assert.notEqual(on.user + on.system, off.user + off.system);
     assert.equal(back(on.user), off.user);
     assert.equal(back(on.system), off.system);
