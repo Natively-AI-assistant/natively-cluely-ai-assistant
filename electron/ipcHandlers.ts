@@ -219,6 +219,7 @@ import { proRefusal } from './services/proGate';
 import { createIpCountryLookup, fetchCheckoutGeo } from '../src/lib/ipCountry.mjs';
 import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
 import { savedKeyKinds } from './services/savedNativelyKey';
+import { normalizeContactEmail } from '../src/lib/reviewContactEmail.mjs';
 
 // One lookup for the app's life: a country found is kept, a failure is retried.
 // NATIVELY_IP_COUNTRY_URL points it elsewhere in a development build only (a
@@ -14923,9 +14924,22 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
+  // Whether the review card asks for an optional email: only for a person with
+  // neither a Natively API key nor a Pro licence. null when this cannot be read
+  // (the card then shows no field).
+  safeHandle('review:get-identity-kind', async () => {
+    try {
+      const { getReviewIdentityKind } = require('./services/ReviewService');
+      return getReviewIdentityKind();
+    } catch {
+      return null;
+    }
+  });
+
   safeHandle('review:submit', async (_event, payload: {
     rating: number
     review_text: string | null
+    contactEmail?: string
   }) => {
     try {
       const { ReviewService, getReviewApiKey, getReviewHardwareId, getReviewAppVersion, getReviewPlatform } = require('./services/ReviewService');
@@ -14955,7 +14969,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         app_version: getReviewAppVersion(),
         platform: getReviewPlatform(),
         build_channel: '',
-        email: null,
+        // The optional address from the card, for a reply. Only into this
+        // request: never into a log line, an event or a file.
+        contact_email: normalizeContactEmail(payload?.contactEmail),
       });
       if (result.ok && result.id) {
         svc.markReviewed(result.id);

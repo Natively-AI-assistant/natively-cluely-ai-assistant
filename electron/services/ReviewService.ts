@@ -30,7 +30,9 @@ const REVIEW_STATE_FILE = "review-state.json"
 // private copies; three were never read, and the fourth silently duplicated the
 // redisplay delay used to stamp next_eligible_at. Import instead, so a change
 // to the policy cannot leave this file writing cooldowns on the old schedule.
-import { shouldShowPromptLocal, REVIEW_PROMPT_CONSTANTS } from "./ReviewPromptLogic"
+import { shouldShowPromptLocal, REVIEW_PROMPT_CONSTANTS, resolveReviewIdentityKind } from "./ReviewPromptLogic"
+import type { ReviewIdentityKind } from "./ReviewPromptLogic"
+import { normalizeContactEmail } from "../../src/lib/reviewContactEmail.mjs"
 export { shouldShowPromptLocal }
 
 const { PROMPT_REDISPLAY_DELAY_MS } = REVIEW_PROMPT_CONSTANTS
@@ -322,12 +324,19 @@ export class ReviewService {
         app_version: string
         platform: string
         build_channel: string
-        email: string | null
+        /** What the reviewer typed in the card's optional email line. Sent as
+         *  `contact_email`, trimmed; left out when empty or not an address. */
+        contact_email?: string | null
     }): Promise<{ ok: boolean; id?: string; error?: string; status?: number }> {
         try {
             const headers: Record<string, string> = { "Content-Type": "application/json", ...nativelyIdentityHeaders() }
             if (apiKey) headers["x-natively-key"] = apiKey
-            const body = JSON.stringify({ ...payload, hardware_id: hardwareId })
+            // `email` (the account address, which the server keeps as it is) is
+            // never sent from here, whatever a caller passes: this request's
+            // only address is the one the reviewer typed. It is in no log line.
+            const { contact_email, email: _accountEmail, ...rest } = payload as typeof payload & { email?: unknown }
+            const contactEmail = normalizeContactEmail(contact_email)
+            const body = JSON.stringify({ ...rest, ...(contactEmail ? { contact_email: contactEmail } : {}), hardware_id: hardwareId })
             const res = await this.fetchWithRetry(`${NATIVELY_API_URL}/api/reviews`, {
                 method: "POST",
                 headers,
@@ -432,18 +441,48 @@ export async function getReviewHardwareId(): Promise<string | null> {
     return null
 }
 
+/** The stored Natively API key, as it goes in x-natively-key. Throws when the
+ *  credential store cannot be read. */
+function readReviewApiKey(): string | null {
+    const { CredentialsManager } = require("./CredentialsManager")
+    const key = CredentialsManager.getInstance().getNativelyApiKey?.()
+    return key && key.startsWith("natively_sk_") ? key : null
+}
+
 /** Get the natively API key for outbound calls (paid users). Free/trial
- *  users fall back to anonymous HWID-only submission. */
+ *  users fall back to anonymous HWID-only submission (a trial token is sent as
+ *  x-trial-token elsewhere; we don't mix it in here). */
 export function getReviewApiKey(): string | null {
     try {
-        const { CredentialsManager } = require("./CredentialsManager")
-        const cm = CredentialsManager.getInstance()
-        const key = cm.getNativelyApiKey?.()
-        if (key && key.startsWith("natively_sk_")) return key
-        const trial = cm.getTrialToken?.()
-        if (trial) return null  // trial tokens are sent as x-trial-token; we don't mix them in here
-        return null
+        return readReviewApiKey()
     } catch {
         return null
     }
+}
+
+/** True when a Pro licence is stored (Dodo or Gumroad), including one the
+ *  identity header reads but the plan check does not name, or Pro by the
+ *  licence manager. A build without the premium folder has none. Throws when
+ *  the licence cannot be read. */
+function hasStoredProLicence(): boolean {
+    let module: any
+    try {
+        module = require("../../premium/electron/services/LicenseManager")
+    } catch (err: any) {
+        // The premium folder is absent from open-source builds: no licence.
+        // Any other failure to load it is not "no licence".
+        if (err?.code === "MODULE_NOT_FOUND") return false
+        throw err
+    }
+    const manager = module.LicenseManager.getInstance()
+    return !!manager.getLicenceForIdentity?.() || manager.isPremium?.() === true
+}
+
+/**
+ * Whether the review card asks for an email: only for 'none'. From the same
+ * stored key and licence the app already sends with a request. Throws when
+ * either cannot be read; the IPC answers null then, and the card shows no field.
+ */
+export function getReviewIdentityKind(): ReviewIdentityKind {
+    return resolveReviewIdentityKind({ readApiKey: readReviewApiKey, hasLicence: hasStoredProLicence })
 }

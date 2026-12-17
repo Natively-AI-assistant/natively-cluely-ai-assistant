@@ -62,3 +62,22 @@ export const REVIEW_PROMPT_CONSTANTS = {
     PROMPT_REDISPLAY_SESSION_THRESHOLD,
     PROMPT_REDISPLAY_DELAY_MS,
 }
+
+/** What the review card knows about who is reviewing: a Natively API key, a Pro licence, or neither. */
+export type ReviewIdentityKind = 'key' | 'licence' | 'none'
+
+/**
+ * A key first, then a stored Pro licence, else none. The readers are passed in
+ * (ReviewService wires the stored key and the licence manager), so this runs
+ * the same on macOS and Windows. A reader that throws is not "none": it
+ * propagates, and the card then shows nothing extra rather than guessing that
+ * a customer with a key has neither.
+ */
+export function resolveReviewIdentityKind(deps: {
+    readApiKey: () => string | null
+    hasLicence: () => boolean
+}): ReviewIdentityKind {
+    if (deps.readApiKey()) return 'key'
+    if (deps.hasLicence()) return 'licence'
+    return 'none'
+}

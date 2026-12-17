@@ -401,7 +401,8 @@ export interface ElectronAPI {
   reviewMarkShown: () => Promise<{ ok: boolean; error?: string }>
   reviewDismissLater: () => Promise<{ ok: boolean; error?: string }>
   reviewDismissForever: () => Promise<{ ok: boolean; error?: string }>
-  reviewSubmit: (payload: { rating: number; review_text: string | null }) => Promise<{ ok: boolean; id?: string; error?: string; status?: number }>
+  reviewGetIdentityKind: () => Promise<'key' | 'licence' | 'none' | null>
+  reviewSubmit: (payload: { rating: number; review_text: string | null; contactEmail?: string }) => Promise<{ ok: boolean; id?: string; error?: string; status?: number }>
   reviewUpdateTestimonial: (payload: {
     review_id: string;
     name: string | null;

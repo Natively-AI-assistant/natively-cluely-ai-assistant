@@ -268,7 +268,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
         return () => { live = false; };
     }, []);
 
-    const submitReview = useCallback(async (payload: { rating: number; review_text: string | null }) => {
+    const submitReview = useCallback(async (payload: { rating: number; review_text: string | null; contactEmail?: string }) => {
         const res = await window.electronAPI?.reviewSubmit?.(payload);
         if (res?.ok) setHasReviewed(true);
         return res || { ok: false, error: 'no_api' };

@@ -26,6 +26,9 @@ import { Star, X, Lock, Check } from "lucide-react"
 import "./ReviewModal.css"
 import { GenieModal } from "./ui/GenieModal"
 import { useResolvedTheme } from "../hooks/useResolvedTheme"
+import { useReviewIdentityKind } from "../hooks/useReviewIdentityKind"
+import { ReviewContactEmailField } from "./ReviewContactEmailField"
+import { contactEmailForSubmit } from "../lib/reviewContactEmail.mjs"
 
 const MAX_CHARS = 300
 
@@ -86,6 +89,9 @@ export interface ReviewModalProps {
     submitReview: (payload: {
         rating: number
         review_text: string | null
+        /** The optional address for a reply, only from a person with neither a
+         *  Natively API key nor a Pro licence; left out otherwise. */
+        contactEmail?: string
     }) => Promise<{ ok: boolean; id?: string; error?: string }>
     updateTestimonial: (id: string, payload: {
         name: string | null
@@ -181,6 +187,10 @@ const ReviewModal: React.FC<ReviewModalProps> = ({
     const [rating, setRating] = useState<number>(DEFAULT_RATING)
     const [hoverRating, setHoverRating] = useState<number>(0)
     const [text, setText] = useState("")
+    // The optional email line, for a person with neither a key nor a licence.
+    const [email, setEmail] = useState("")
+    const [emailTouched, setEmailTouched] = useState(false)
+    const identityKind = useReviewIdentityKind(isOpen)
     const [submitting, setSubmitting] = useState(false)
     const [submitError, setSubmitError] = useState<string | null>(null)
 
@@ -218,6 +228,8 @@ const ReviewModal: React.FC<ReviewModalProps> = ({
             setRating(DEFAULT_RATING)
             setHoverRating(0)
             setText("")
+            setEmail("")
+            setEmailTouched(false)
             setSubmitting(false)
             setSubmitError(null)
             setReviewId(null)
@@ -343,9 +355,12 @@ const ReviewModal: React.FC<ReviewModalProps> = ({
         setSubmitting(true)
         setSubmitError(null)
         try {
+            // A wrong-looking address is left out and the review still goes.
+            const contactEmail = contactEmailForSubmit(email, identityKind)
             const res = await submitReview({
                 rating,
                 review_text: note.length > 0 ? note : null,
+                ...(contactEmail ? { contactEmail } : {}),
             })
             if (!res.ok) {
                 setSubmitError(errorCopy(res.error, "Couldn't share that. Try again."))
@@ -487,6 +502,11 @@ const ReviewModal: React.FC<ReviewModalProps> = ({
                                     onDismissLater={dismissLaterAndClose}
                                     onDismissForever={dismissForeverAndClose}
                                     textareaRef={textareaRef}
+                                    identityKind={identityKind}
+                                    email={email}
+                                    setEmail={setEmail}
+                                    emailTouched={emailTouched}
+                                    setEmailTouched={setEmailTouched}
                                     suppressStarFocusPreview={suppressStarFocusPreview}
                                     prompted={prompted}
                                     reduced={reduced}
@@ -601,6 +621,12 @@ interface StepReviewProps {
     onDismissLater: () => void
     onDismissForever: () => void
     textareaRef: React.RefObject<HTMLTextAreaElement | null>
+    /** What the app has for this person (null until known): the email line is for "none". */
+    identityKind: "key" | "licence" | "none" | null
+    email: string
+    setEmail: (s: string) => void
+    emailTouched: boolean
+    setEmailTouched: (touched: boolean) => void
     /** True while the open-effect's synthetic `.focus()` is in flight, so
      *  landing focus on a star does not paint a rating the user never chose. */
     suppressStarFocusPreview: React.RefObject<boolean>
@@ -613,6 +639,7 @@ const StepReview: React.FC<StepReviewProps> = ({
     rating, shownRating, ratingWord, setRating, setHoverRating,
     text, setText, maxChars, submitting, error,
     onSubmit, onDismissLater, onDismissForever, textareaRef,
+    identityKind, email, setEmail, emailTouched, setEmailTouched,
     suppressStarFocusPreview, prompted, reduced,
 }) => {
     const remaining = maxChars - text.length
@@ -732,6 +759,14 @@ const StepReview: React.FC<StepReviewProps> = ({
                         )}
                     </AnimatePresence>
                 </div>
+                <ReviewContactEmailField
+                    identityKind={identityKind}
+                    value={email}
+                    onChange={setEmail}
+                    touched={emailTouched}
+                    onBlur={() => setEmailTouched(true)}
+                    disabled={submitting}
+                />
                 </div>
 
                 <ReviewError error={error} />

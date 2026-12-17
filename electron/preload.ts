@@ -278,7 +278,8 @@ interface ElectronAPI {
   reviewMarkShown: () => Promise<{ ok: boolean; error?: string }>;
   reviewDismissLater: () => Promise<{ ok: boolean; error?: string }>;
   reviewDismissForever: () => Promise<{ ok: boolean; error?: string }>;
-  reviewSubmit: (payload: { rating: number; review_text: string | null }) => Promise<{ ok: boolean; id?: string; error?: string; status?: number }>;
+  reviewGetIdentityKind: () => Promise<'key' | 'licence' | 'none' | null>;
+  reviewSubmit: (payload: { rating: number; review_text: string | null; contactEmail?: string }) => Promise<{ ok: boolean; id?: string; error?: string; status?: number }>;
   reviewUpdateTestimonial: (payload: {
     review_id: string;
     name: string | null;
@@ -2068,7 +2069,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   reviewMarkShown: () => ipcRenderer.invoke('review:mark-shown'),
   reviewDismissLater: () => ipcRenderer.invoke('review:dismiss-later'),
   reviewDismissForever: () => ipcRenderer.invoke('review:dismiss-forever'),
-  reviewSubmit: (payload: { rating: number; review_text: string | null }) => ipcRenderer.invoke('review:submit', payload),
+  reviewGetIdentityKind: () => ipcRenderer.invoke('review:get-identity-kind'),
+  reviewSubmit: (payload: { rating: number; review_text: string | null; contactEmail?: string }) => ipcRenderer.invoke('review:submit', payload),
   reviewUpdateTestimonial: (payload: {
     review_id: string;
     name: string | null;

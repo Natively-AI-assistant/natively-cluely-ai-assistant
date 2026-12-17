@@ -242,7 +242,7 @@ const ReviewPromptHost: React.FC<ReviewPromptHostProps> = ({ paused, isOpen: isO
         }
     }, [onOutcome])
 
-    const handleSubmit = useCallback(async (payload: { rating: number; review_text: string | null }) => {
+    const handleSubmit = useCallback(async (payload: { rating: number; review_text: string | null; contactEmail?: string }) => {
         const res = await window.electronAPI?.reviewSubmit?.(payload)
         // A saved rating retires the prompt for good; a failed one is not a decision.
         if (res?.ok) onOutcome?.('acted')
