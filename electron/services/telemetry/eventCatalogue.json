@@ -1293,7 +1293,7 @@
         },
         "error_message": {
           "type": "string",
-          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters."
+          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters. A name the user typed for an AI of their own (a saved endpoint, a gateway's model) is left out or reads 'Custom'."
         },
         "error_where": {
           "type": "string",

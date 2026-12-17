@@ -77,7 +77,7 @@ import {
 import { isPermanentKeyError, PROVIDERS_EXHAUSTED_CODE } from "./llm/providerErrorClassifier"
 import { guardProviderOpen, ProviderCircuitBreaker, sdkRetryOptions, TurnCallBudget } from "./llm/providerCallBudget"
 import { telemetryService } from "./services/telemetry/TelemetryService"
-import { answeringAi, type AnsweringAi } from "./services/telemetry/answerTraceCore.mjs"
+import { answeringAi, typedModel, type AnsweringAi } from "./services/telemetry/answerTraceCore.mjs"
 import {
   ollamaVisionFromShow,
   resolveOllamaVision,
@@ -6595,7 +6595,8 @@ let isMultimodal = !!(imagePaths?.length);
       const endpoint = rungId === 'custom' ? this.customProvider : rungId === 'curl' ? this.activeCurlProvider : null;
       const notes = (this._answeringAi ??= new WeakMap());
       const before = notes.get(signal);
-      notes.set(signal, { ...answeringAi(rungId, { model, local: endpoint ? customProviderIsLocal(endpoint) : false }), ...(before?.failed ? { before } : {}) });
+      const typed = [...(endpoint?.name ? [endpoint.name] : []), ...typedModel(model)];
+      notes.set(signal, { ...answeringAi(rungId, { model, local: endpoint ? customProviderIsLocal(endpoint) : false }), ...(typed.length ? { typed } : {}), ...(before?.failed ? { before } : {}) });
     } catch { /* diagnostics only */ }
   }
 
@@ -6624,6 +6625,12 @@ let isMultimodal = !!(imagePaths?.length);
    */
   public answeredBy(signal: AbortSignal | undefined | null): AnsweringAi | null {
     return signal ? this._answeringAi?.get(signal) ?? null : null;
+  }
+
+  /** What the user typed to name their own AIs: the saved endpoints, and the model the selected gateway is asked for. Read by the diagnostics, which leave it out of every event. */
+  public typedNames(): string[] {
+    const endpoints = [...(this.configuredCustomProviders ?? []), this.customProvider, this.activeCurlProvider];
+    return [...endpoints.flatMap((p) => (p?.name ? [p.name] : [])), ...typedModel(this.currentModelId)];
   }
 
   /** The model behind a rung of the screenshot chain, as buildVisionChain seats it. */

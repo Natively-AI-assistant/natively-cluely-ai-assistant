@@ -212,6 +212,53 @@ export function scrubErrorMessage(text) {
   return scrubDiagnosticText(text, ERROR_MESSAGE_MAX - 1)
 }
 
+// ── What the user typed to name their own AIs (controller ruling AR12) ───────
+//
+// A saved endpoint's name, or the model a gateway of theirs is asked for, can be
+// a company or a person. An error repeats it: the app's own display names do
+// ("Custom (Acme (staging)) failed repeatedly"), and a gateway's answer can. The
+// app knows the exact words, so those are taken out, never whatever happens to
+// stand between brackets.
+
+/** The app's labels for such an AI, as LLMHelper writes them: "Custom (<name>)". The label says it all without the name. */
+const TYPED_LABEL = String.raw`\b(Custom(?: Provider)?|cURL Provider|LiteLLM|9Router|NVIDIA NIM)\s*\(\s*`
+/** Shorter than this, a name is taken out of the labels only: "AI" or "x" is a word or a letter of any sentence. */
+const TYPED_MIN = 3
+/** From this length on it is also taken out of the middle of a longer word. */
+const TYPED_ANYWHERE = 5
+
+const cased = (c) => typeof c === 'string' && c.toLowerCase() !== c.toUpperCase()
+/** Two neighbouring characters of one word ("la|test"). Not where a new one starts ("Acme|Cloud", "gpt|4", "acme|_prod"), nor in a script without capitals, which may set no spaces. */
+const joined = (a, b) => (cased(a) && cased(b) && !(a === a.toLowerCase() && b === b.toUpperCase())) || (/^\d$/.test(a) && /^\d$/.test(b))
+
+/**
+ * How an event's texts are cleared of the names the user typed, or null when there are none.
+ * `known`: what the event says anyway (its provider and model). A name that is the same word stays in the AI's own words.
+ */
+function typedNames(typed, known) {
+  const names = [...new Set((Array.isArray(typed) ? typed : []).map((n) => (typeof n === 'string' ? n.trim() : '')).filter(Boolean))]
+    .sort((a, b) => b.length - a.length)
+  if (!names.length) return null
+  const anyOf = (list) => `(?:${list.map((n) => n.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&').replace(/\s+/g, '\\s+')).join('|')})`
+  const said = new Set((Array.isArray(known) ? known : []).filter((k) => typeof k === 'string').map((k) => k.toLowerCase()))
+  const words = names.filter((n) => n.length >= TYPED_MIN && !said.has(n.toLowerCase()))
+  const word = words.length ? new RegExp(anyOf(words), 'giu') : null
+  const replaceWords = (s, anywhere) => s.replace(word, (m, at) => ((m.length >= anywhere || !(joined(s[at - 1], m[0]) || joined(m[m.length - 1], s[at + m.length]))) ? 'Custom' : m))
+  // Several words on their own: before the scrubber, which takes capitalised words after a path and would leave the rest of the name.
+  const phrases = words.filter((n) => /\s/.test(n))
+  const phrase = phrases.length ? new RegExp(`(?<=^|[\\s"'\`([{<>,;:])${anyOf(phrases)}(?=$|[\\s"'\`)\\]}<>,;:.!?])`, 'giu') : null
+  return {
+    code: (code) => (word ? replaceWords(code, Infinity) : code),
+    message: (text) => {
+      let s = text.replace(new RegExp(`${TYPED_LABEL}${anyOf(names)}\\s*\\)`, 'giu'), '$1')
+      if (!word || s.search(word) < 0) return s
+      if (phrase) s = s.replace(phrase, 'Custom')
+      // Scrubbed first: a name such as "key" or "Users" must not take away what a key or a path is known by.
+      return replaceWords(scrubDiagnosticText(s, ERROR_MESSAGE_MAX * 3), TYPED_ANYWHERE)
+    },
+  }
+}
+
 const CODE_SHAPE = /^[A-Za-z0-9_.:-]{1,40}$/
 const PROVIDER_CODE_SHAPE = /^[A-Za-z0-9_.:-]{1,60}$/
 
@@ -302,15 +349,17 @@ function firstOwnFrame(stack, message) {
  *   http_status    the provider's HTTP status (given, or err.status / statusCode / response.status)
  *   provider_code  the provider's own error code (given, or err.error.code / type / status when a provider is named)
  * Absent fields are left out. Never throws, whatever either argument is.
+ * `typed`: names the user typed for their own AIs, left out of the message and the codes (typedNames).
  *
  * @param {unknown} err
- * @param {{ provider?: unknown, httpStatus?: unknown, providerCode?: unknown } | null} [opts]
+ * @param {{ provider?: unknown, httpStatus?: unknown, providerCode?: unknown, typed?: unknown, known?: unknown } | null} [opts]
  */
 export function errorFields(err, opts) {
   try {
     const provider = prop(opts, 'provider')
     const httpStatus = prop(opts, 'httpStatus')
     const providerCode = prop(opts, 'providerCode')
+    const names = typedNames(prop(opts, 'typed'), prop(opts, 'known'))
     const isObj = err !== null && typeof err === 'object'
     const out = {}
     if (isObj) {
@@ -321,9 +370,9 @@ export function errorFields(err, opts) {
       out.error_type = err === null ? 'null' : typeof err
     }
     const code = isObj ? prop(err, 'code') : undefined
-    if ((typeof code === 'string' || typeof code === 'number') && CODE_SHAPE.test(String(code))) out.error_code = String(code)
+    if ((typeof code === 'string' || typeof code === 'number') && CODE_SHAPE.test(String(code))) out.error_code = names ? names.code(String(code)) : String(code)
     const message = isObj ? prop(err, 'message') : (typeof err === 'string' ? err : undefined)
-    out.error_message = typeof message === 'string' ? scrubErrorMessage(message) : ''
+    out.error_message = typeof message === 'string' ? scrubErrorMessage(names ? names.message(message) : message) : ''
     const where = isObj ? firstOwnFrame(prop(err, 'stack'), message) : undefined
     if (where) out.error_where = where
     const status = httpStatusOf(httpStatus) ?? (isObj ? (httpStatusOf(prop(err, 'status')) ?? httpStatusOf(prop(err, 'statusCode')) ?? httpStatusOf(prop(prop(err, 'response'), 'status'))) : undefined)
@@ -333,7 +382,7 @@ export function errorFields(err, opts) {
       const inner = prop(err, 'error')
       pcode = [prop(inner, 'code'), prop(inner, 'type'), prop(inner, 'status')].find((v) => typeof v === 'string' && v)
     }
-    if (typeof pcode === 'string' && PROVIDER_CODE_SHAPE.test(pcode)) out.provider_code = pcode
+    if (typeof pcode === 'string' && PROVIDER_CODE_SHAPE.test(pcode)) out.provider_code = names ? names.code(pcode) : pcode
     return out
   } catch {
     return { error_type: 'unknown', error_message: '' }

@@ -8,6 +8,7 @@ import { randomUUID } from 'crypto';
 import {
   answeringAi,
   createAnswerTracer,
+  typedModel,
   type AnswerEnding,
   type AnsweringAi,
 } from './answerTraceCore.mjs';
@@ -65,7 +66,7 @@ function answeredBy(llmHelper: unknown, signal: AbortSignal | undefined | null, 
     const { ai } = tried.find((t) => !t.end.unreached) ?? tried.find((t) => t.end.errorKind !== 'held_back') ?? tried[0];
     // Natively's own limit is said in full only by what the answer ended with (a trial, or a plan).
     const own = ai.provider === 'natively' && accountOrSetupKind(ended);
-    return { ...ai, error: own ? ended : ai.failed };
+    return { ...ai, error: own ? ended : ai.failed, typed: tried.flatMap((t) => t.ai.typed ?? []) };
   } catch { return null; }
 }
 
@@ -162,6 +163,17 @@ export function nameAnsweringAi(requestId: string, llmHelper: unknown, signal: A
 }
 
 /**
+ * The names the user typed for their own AIs never leave the app, whatever an error says (controller ruling AR12): the
+ * event is built without them. Called just before it is; the ones this request was sent to are known since then.
+ */
+export function leaveOutTypedNames(requestId: string, llmHelper: unknown): void {
+  try {
+    const names = (llmHelper as { typedNames?: () => unknown } | null | undefined)?.typedNames?.();
+    if (Array.isArray(names)) answerTracer.typed(requestId, names);
+  } catch { /* diagnostics never break an answer */ }
+}
+
+/**
  * The request is over, however it ended; for a `finally`. `stop` is what ended it
  * early (a stop kind, or the error that got out), used only when the code that ran
  * said nothing about the ending.
@@ -172,6 +184,7 @@ export function nameAnsweringAi(requestId: string, llmHelper: unknown, signal: A
 export function settleAnswer(requestId: string | undefined, llmHelper: unknown, signal: AbortSignal | undefined | null, stop?: string | AnswerEnding | null): void {
   try {
     if (!requestId) return;
+    leaveOutTypedNames(requestId, llmHelper);
     const ending = typeof stop === 'string' ? { errorKind: stop } : stop ?? undefined;
     if (!answerTracer.knowsWho(requestId)) {
       const canTell = Boolean(signal) && typeof (llmHelper as AnsweringHelper)?.answeredBy === 'function';
@@ -182,17 +195,18 @@ export function settleAnswer(requestId: string | undefined, llmHelper: unknown, 
 }
 
 /** A question that was refused with an error before it became an answer request: its one event. */
-export function refusedAnswer(asked: { trigger: 'press' | 'typed'; mode?: string; at?: number }, ending: AnswerEnding): void {
+export function refusedAnswer(asked: { trigger: 'press' | 'typed'; mode?: string; at?: number }, ending: AnswerEnding, llmHelper?: unknown): void {
   try {
     const id = `refused_${randomUUID()}`;
     answerTracer.submitted(id, asked);
+    leaveOutTypedNames(id, llmHelper);
     answerTracer.finished(id, ending);
   } catch { /* diagnostics never break an answer */ }
 }
 
 /** Who a Direct Assist rung is. `local`: the selected endpoint is on this computer or its network. */
 export function directAssistAi(rung: { provider: string; model: string }, local: boolean): AnsweringAi {
-  return answeringAi(rung.provider, { model: rung.model, local: local && (rung.provider === 'custom' || rung.provider === 'curl') });
+  return { ...answeringAi(rung.provider, { model: rung.model, local: local && (rung.provider === 'custom' || rung.provider === 'curl') }), typed: typedModel(rung.model) };
 }
 
 /** Direct Assist's error codes (direct-assist/types.ts) as ANSWER_ERROR_KINDS. */

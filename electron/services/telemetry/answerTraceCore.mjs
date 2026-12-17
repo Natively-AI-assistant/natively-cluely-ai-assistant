@@ -76,12 +76,23 @@ const modeId = (mode) => (typeof mode === 'string' && mode ? (oneOf(ANSWER_MODES
  * `error`: what the AI's call threw, when that was shown as the answer's text.
  * `failed`: its own error, when it gave no word. `before`: the one that failed before it was opened.
  * `unreached`: the app stopped the request itself, whichever AI was named for it.
- * @typedef {{ route?: string, provider?: string, model?: string, error?: unknown, failed?: unknown, before?: AnsweringAi }} AnsweringAi
+ * `typed`: what the user typed to name it, to be left out of the event (scrubCore.mjs).
+ * @typedef {{ route?: string, provider?: string, model?: string, error?: unknown, failed?: unknown, before?: AnsweringAi, typed?: string[] }} AnsweringAi
  * @typedef {{ outcome?: string, errorKind?: string, error?: unknown, unreached?: boolean }} AnswerEnding
  */
 
 /** Endpoints at an address the user typed: their model names are the user's own words. */
 const USER_ENDPOINTS = new Set(['custom', 'curl', 'litellm', 'nvidia_nim', 'ninerouter'])
+
+/**
+ * The model a gateway of the user's is asked for, as its errors write it: from the app's id for it ("litellm/acme-gpt",
+ * "ninerouter/acme/gpt": with and without its vendor). Empty for any other AI.
+ * @param {unknown} modelId @returns {string[]}
+ */
+export function typedModel(modelId) {
+  const typed = /^(?:litellm|nvidia_nim|ninerouter)\/(.+)$/.exec(typeof modelId === 'string' ? modelId : '')?.[1]
+  return typed ? [typed, typed.slice(typed.lastIndexOf('/') + 1)] : []
+}
 
 /**
  * Who a rung of LLMHelper's dispatch is: its id there (`gemini_flash`,
@@ -130,6 +141,7 @@ export function createAnswerTracer({ now, emit, waitingAfterMs = 15000 }) {
 
   const finishedEvent = (id, r) => {
     const { outcome: said, errorKind: kind, error, unreached, at } = r.ending ?? {}
+    const known = [r.who.provider, r.who.model]
     if (said === 'failed' && unreached) r.who = { route: 'none' }
     const errorKind = r.who.route === 'none' && !BEFORE_ANY_AI.has(kind) ? 'internal' : kind
     const stopped = ANSWER_STOP_KINDS.includes(errorKind)
@@ -152,7 +164,7 @@ export function createAnswerTracer({ now, emit, waitingAfterMs = 15000 }) {
     else if (outcome === 'failed') p.error_kind = 'other'
     else if (outcome === 'empty') p.error_kind = 'no_text'
     set('mode', r.mode)
-    if (error && !stopped) Object.assign(p, errorFields(error, { provider: p.provider }))
+    if (error && !stopped) Object.assign(p, errorFields(error, { provider: p.provider, typed: [...r.typed], known }))
     return p
   }
 
@@ -172,7 +184,7 @@ export function createAnswerTracer({ now, emit, waitingAfterMs = 15000 }) {
           at: asked,
           trigger: oneOf(ANSWER_TRIGGERS, trigger),
           mode: modeId(mode),
-          who: undefined, firstAt: undefined, ending: undefined, timer: undefined,
+          who: undefined, firstAt: undefined, ending: undefined, timer: undefined, typed: new Set(),
         }
         if (requests.size >= MAX_OPEN) {
           const [oldest, old] = requests.entries().next().value
@@ -199,8 +211,15 @@ export function createAnswerTracer({ now, emit, waitingAfterMs = 15000 }) {
         const r = requests.get(requestId)
         if (!r) return
         const provider = who?.provider
+        for (const name of who?.typed ?? []) r.typed.add(name)
         r.who = provider ? { route: who.route, provider, model: who.model } : (r.who ?? {})
       })
+    },
+
+    /** What the user typed to name their own AIs, to be left out of its event. Adds to what is known already.
+     * @param {string} requestId @param {readonly unknown[]} names */
+    typed(requestId, names) {
+      safely(() => { const r = requests.get(requestId); if (r) for (const name of names) r.typed.add(name) })
     },
 
     /** The AI's first words are on screen. @param {string} requestId */
