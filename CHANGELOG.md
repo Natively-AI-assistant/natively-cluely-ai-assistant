@@ -1,13 +1,5 @@
 # Changelog
 
-## [Unreleased]
-
-### Added
-
-- **Cohere Transcribe 2 and Transcribe 2 Nano, on this computer** — two new local speech models in Settings › Audio. Both cover 14 languages (Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish, Vietnamese) and detect the language when it is set to Auto Detect. Nano is a 790 MB download and transcribes a 10 second clip in under a second on an Apple M4; Transcribe 2 is 2.2 GB, slower, and the more accurate of the two. Interim text in Japanese and Chinese from the local models is now shown up to the last character two passes agree on; before, one differing character held the whole line back.
-- **One copy for both channels** — a switch in Settings › Audio › Speech Engine, shown when a Cohere Transcribe model is selected and off by default. Microphone and system audio then share one loaded copy of the model, which saves about 0.5 GB of memory with Nano and 1 GB with Transcribe 2. When both sides talk at once, the second transcript arrives later. With the switch on, the copy is given back a minute after a meeting ends, so the memory is free between meetings; a meeting started within that minute uses the copy that is still loaded, and a later one loads the model again.
-- **Cohere Transcribe settings in five more languages** — the new switch and the model family line are translated into Russian, Chinese, Japanese, Spanish and Portuguese.
-
 ## [3.3.2] - 2026-12-17
 
 Answers that wait for the question: Auto Answer that decides first, earlier answers that stay, your own AI first, WeChat Pay in China, and Hide Dock icon. Full notes: [v3.3.2](docs/releases/v3.3.2.md).
@@ -25,6 +17,9 @@ Answers that wait for the question: Auto Answer that decides first, earlier answ
 - **Crash and speech reports** — process_gone when a renderer, GPU or helper process dies, speech_failed when live transcription stops (fixed causes only, never the provider's message), and Auto Answer and transcript line counts on meeting_ended. Only while Usage statistics is on.
 - **Diagnostics through our server** — installed copies send error diagnostics (error type, code and bundle file:line, never the message) to natively-api, which forwards them to Axiom, Sentry and PostHog; only while Usage statistics is on, held during meetings, kept at most 13 months. PRIVACY.md §3.2.2.
 - **Switch report** — when the Natively key switch moves your settings to Natively API, puts them back, or holds back (a meeting is running, the key was refused, no answer), the app now sends one anonymous count of that decision with yes/no flags for which settings moved. No setting value, key or provider name is sent.
+- **Cohere Transcribe 2 and Transcribe 2 Nano, on this computer** — two new local speech models in Settings › Audio. Both cover 14 languages (Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish, Vietnamese) and detect the language when it is set to Auto Detect. Nano is a 790 MB download and transcribes a 10 second clip in under a second on an Apple M4; Transcribe 2 is 2.2 GB, slower, and the more accurate of the two. Interim text in Japanese and Chinese from the local models is now shown up to the last character two passes agree on; before, one differing character held the whole line back.
+- **One copy for both channels** — a switch in Settings › Audio › Speech Engine, shown when both channels use the same Cohere Transcribe model, and off by default. Microphone and system audio then share one loaded copy of the model, which saves about 0.5 GB of memory with Nano and 1 GB with Transcribe 2. When both sides talk at once, the second transcript arrives later. With the switch on, the copy is given back a minute after a meeting ends, so the memory is free between meetings; a meeting started within that minute uses the copy that is still loaded, and a later one loads the model again.
+- **Cohere Transcribe settings in five more languages** — the new switch and the model family line are translated into Russian, Chinese, Japanese, Spanish and Portuguese.
 
 ### Changed
 
