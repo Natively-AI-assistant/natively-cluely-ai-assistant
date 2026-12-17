@@ -124,7 +124,9 @@ describe('What to answer: one event for each way it ends', () => {
     heard()
     await press(engine, '', { pressedAt: performance.now() - 5000 })
     assert.equal(only().trigger, 'press')
-    assert.ok(finished()[0].total_ms >= 5000)
+    const { first_word_ms: first, total_ms: total } = finished()[0]
+    // On the press's own clock (tracerNow): another clock would count from the dispatch, or from 1970.
+    for (const ms of [first, total]) assert.ok(ms >= 5000 && ms < 7000, `${first} ${total}`)
   })
 
   test('a press that starts again from the finished question is one request, answered by the second run', async () => {
@@ -311,21 +313,24 @@ describe('Auto Answer: a draft is an answer only when it is taken', () => {
 
   test('a draft taken while it still streams: one event, when it is on screen', async () => {
     const gate = gateOf()
-    const { engine, shown } = makeEngine(async function* () { yield ANSWER.slice(0, 40); await gate.p; yield ANSWER.slice(40) })
+    const { engine, shown } = makeEngine(async function* () { yield ANSWER.slice(0, 70); await gate.p; yield ANSWER.slice(70) })
     engine.prefetchAutoAnswer('q3', QUESTION)
     await sleep(20)
     await dispatch(engine, 'q3')
     assert.deepEqual(finished(), [])
+    await sleep(120)
     gate.open()
     await untilIdle(engine)
     await sleep(20)
     assert.deepEqual(shown, [ANSWER])
     assert.deepEqual(only(), { trigger: 'auto_answer', outcome: 'answered', who: N })
+    const { first_word_ms: first, total_ms: total } = finished()[0]
+    assert.ok(first < 60 && total >= 120, `the words it had were painted when it was taken: ${first} of ${total}`)
   })
 
   test('a taken draft that a press replaces: both requests, one event each', async () => {
     const gate = gateOf()
-    const { engine } = makeEngine(async function* (_a, n) { if (n === 0) { yield ANSWER.slice(0, 40); await gate.p } yield ANSWER })
+    const { engine } = makeEngine(async function* (_a, n) { if (n === 0) { yield ANSWER.slice(0, 70); await gate.p } yield ANSWER })
     engine.prefetchAutoAnswer('q4', QUESTION)
     await sleep(20)
     await dispatch(engine, 'q4')
@@ -335,7 +340,8 @@ describe('Auto Answer: a draft is an answer only when it is taken', () => {
     await sleep(20)
     const all = finished()
     assert.equal(all.length, 2, JSON.stringify(all))
-    assert.equal(all.find((e) => e.trigger === 'auto_answer').error_kind, 'superseded')
+    const taken = all.find((e) => e.trigger === 'auto_answer')
+    assert.deepEqual([taken.outcome, taken.error_kind], ['answered', 'superseded'], 'its first words were on screen')
   })
 
   test('no draft, answered at once: auto_answer; the user speaks over it: user_spoke', async () => {
@@ -677,6 +683,69 @@ describe('who answered, as LLMHelper knows it', () => {
     assert.equal(helper({ ...plan, useOllama: true }).modelServedByNatively('gemini-3.1-flash-lite'), false)
     assert.equal(helper({ ...plan, hasNatively: () => false }).modelServedByNatively('gemini-3.1-flash-lite'), false)
     assert.equal(helper(plan).modelServedByNatively(''), false)
+  })
+})
+
+// The real routing (_streamChatInner) with only the calls to each AI replaced.
+describe('who answered, through the real dispatch', () => {
+  const { LLMHelper } = require(compiled('LLMHelper.js'))
+  const { WhatToAnswerLLM } = require(compiled('llm/WhatToAnswerLLM.js'))
+  function realHelper({ model, keys = [] }) {
+    const called = []
+    const h = Object.create(LLMHelper.prototype)
+    Object.assign(h, {
+      useOllama: false, checkOllamaAvailable: async () => false, ensureOllamaModelSelected: async () => false,
+      currentModelId: model, pickConfiguredCustomProviderForFallback: () => null, getActiveModeGroundingInfo: () => null,
+      isLocalOnlyMode: false, customProvider: null, activeCurlProvider: null, configuredCustomProviders: [],
+      textHealth: new Map(), visionHealth: new Map(), answerLatency: new Map(), rateLimiters: {},
+      assertOutboundScopes: noop, isProviderDisabled: () => false, hasNatively: () => true,
+      antigravityFallbackModel: () => null, isCodexAvailable: () => false, setNegotiationCoachingHandler: noop,
+    })
+    for (const k of keys) h[`_${k}Client`] = {}
+    if (keys.includes('gemini')) h._client = {}
+    for (const k of Object.getOwnPropertyNames(LLMHelper.prototype)) {
+      if (/^streamWith/.test(k)) h[k] = async function* () { called.push(k); yield ANSWER }
+    }
+    return { h, called }
+  }
+  const cases = [
+    // model, the user's own keys, the AI that is called, as the event names it
+    ['gemini-3.1-flash-lite', [], 'streamWithNatively', 'natively'],
+    ['gemini-3.1-flash-lite', ['openai'], 'streamWithNatively', 'natively'],
+    ['gemini-3.1-flash-lite', ['claude'], 'streamWithNatively', 'natively'],
+    ['gemini-3.1-flash-lite', ['groq'], 'streamWithNatively', 'natively'],
+    ['gemini-3.1-flash-lite', ['gemini'], 'streamWithGeminiModel', 'gemini'],
+    ['gpt-5.5', [], 'streamWithNatively', 'natively'],
+    ['gpt-5.5', ['openai'], 'streamWithOpenai', 'openai'],
+    ['gpt-5.5', ['gemini'], 'streamWithGeminiModel', 'gemini'],
+    ['natively', ['openai', 'gemini'], 'streamWithNatively', 'natively'],
+  ]
+  for (const [model, keys, streamer, provider] of cases) {
+    test(`${model}, own keys: ${keys.join(', ') || 'none'} → ${provider}, and the funnel says the same`, async () => {
+      const { h, called } = realHelper({ model, keys })
+      const signal = new AbortController().signal
+      const { stream } = h.streamChatWithOutcome('hello', undefined, undefined, 'SYS', true, true, [], signal, 0, { v3Owned: true })
+      let text = ''
+      for await (const t of stream) text += t
+      assert.match(text, /PostgreSQL/)
+      assert.deepEqual(called, [streamer])
+      assert.equal(h.answeredBy(signal).provider, provider)
+      assert.equal(h.modelServedByNatively(model), provider === 'natively')
+    })
+  }
+
+  test('What to answer, engine to dispatch: the answer is found under the turn\'s own signal', async () => {
+    const { h, called } = realHelper({ model: 'gpt-5.5', keys: ['openai'] })
+    const engine = new IntelligenceEngine(h, new SessionTracker())
+    engine.lastTriggerTime = 0
+    engine.whatToAnswerLLM = new WhatToAnswerLLM(h)
+    const shown = []
+    engine.on('suggested_answer', (a) => shown.push(a))
+    engine.on('error', noop)
+    await press(engine)
+    assert.ok(called.includes('streamWithOpenai'), JSON.stringify(called))
+    assert.equal(shown.length, 1)
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'answered', who: 'own/openai/gpt-5.5' })
   })
 })
 
