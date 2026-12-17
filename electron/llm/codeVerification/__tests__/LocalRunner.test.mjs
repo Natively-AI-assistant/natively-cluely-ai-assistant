@@ -134,11 +134,24 @@ def f(x):
   maybe('temp dirs are cleaned up after a run (no leak)', async () => {
     const fs = await import('node:fs');
     const os = await import('node:os');
-    const before = fs.readdirSync(os.tmpdir()).filter(d => d.startsWith('natively-verify-')).length;
-    await runCase('python', 'def f(x):\n    return x', 'f', tc([1], 1));
-    await runCase('python', 'def f(x):\n    while True: pass', 'f', tc([1], 1)); // timeout path
-    const after = fs.readdirSync(os.tmpdir()).filter(d => d.startsWith('natively-verify-')).length;
-    assert.ok(after <= before, `temp dirs leaked: before=${before} after=${after}`);
+    const path = await import('node:path');
+    // A temp folder of this test's own. The C++, Go, Java, SQL and orchestrator test files run real code
+    // in parallel and make natively-verify- folders in the shared one: Build Smoke on macOS once counted
+    // theirs (before=0 after=1, 2026-12-17). os.tmpdir() reads TMPDIR on macOS and TEMP/TMP on Windows at
+    // call time, and each test file runs in its own process, so this reaches only the runner below.
+    const own = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-leakcheck-'));
+    const saved = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP };
+    process.env.TMPDIR = own; process.env.TEMP = own; process.env.TMP = own;
+    try {
+      assert.equal(os.tmpdir(), own);
+      await runCase('python', 'def f(x):\n    return x', 'f', tc([1], 1));
+      await runCase('python', 'def f(x):\n    while True: pass', 'f', tc([1], 1)); // timeout path
+      const left = fs.readdirSync(own).filter(d => d.startsWith('natively-verify-'));
+      assert.deepEqual(left, [], `temp dirs leaked: ${left.join(', ')}`);
+    } finally {
+      for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+      fs.rmSync(own, { recursive: true, force: true });
+    }
   });
 });
 
