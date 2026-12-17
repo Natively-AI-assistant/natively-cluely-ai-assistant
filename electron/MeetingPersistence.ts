@@ -1261,6 +1261,7 @@ export class MeetingPersistence {
         try {
             telemetryService.track({
                 name: 'post_call_summary_started',
+                meetingId,
                 modeId: modeSnapshot?.id,
                 properties: {
                     modeTemplateType: modeSnapshot?.templateType,
@@ -1309,6 +1310,7 @@ export class MeetingPersistence {
             try {
                 telemetryService.track({
                     name: 'post_call_summary_skipped',
+                    meetingId,
                     modeId: modeSnapshot?.id,
                     properties: {
                         reason: 'NO_MEMORY_ELIGIBLE_TRANSCRIPT',
@@ -2042,6 +2044,7 @@ export class MeetingPersistence {
                 const enhancements = (summaryData as any) || {};
                 telemetryService.track({
                     name: 'post_call_summary_completed',
+                    meetingId,
                     modeId: modeSnapshot?.id,
                     durationMs: Date.now() - _postCallStart,
                     properties: {
@@ -2103,6 +2106,7 @@ export class MeetingPersistence {
             try {
                 telemetryService.track({
                     name: 'post_call_summary_failed',
+                    meetingId,
                     modeId: modeSnapshot?.id,
                     durationMs: Date.now() - _postCallStart,
                     properties: { errorClass: (error as Error)?.constructor?.name ?? 'Unknown' },

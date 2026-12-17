@@ -19,7 +19,7 @@
 //
 // Entry flags: `expected: true` marks every event of that name; `relay: false`
 // keeps the event in the local log only; `routine: true` marks a high-volume
-// event (returned by routeByCatalogue; nothing acts on it yet, no entry sets it).
+// event, which the relay limits per day and drops first (desktopRelayCore.mjs).
 //
 // Pure: no electron, no fs. Never throws: telemetry must not break a caller.
 

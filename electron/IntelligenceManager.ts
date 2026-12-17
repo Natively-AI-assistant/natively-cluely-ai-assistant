@@ -14,6 +14,7 @@ import type { TurnIdentity } from './llm/turnIdentity';
 import { IntelligenceEngine } from './IntelligenceEngine';
 import { MeetingPersistence } from './MeetingPersistence';
 import { ScreenContext } from './services/screen/ScreenContextService';
+import { telemetryService } from './services/telemetry/TelemetryService';
 
 // Re-export types for backward compatibility
 export type { TranscriptSegment, SuggestionTrigger, ContextItem } from './SessionTracker';
@@ -439,6 +440,7 @@ export class IntelligenceManager extends EventEmitter {
         try {
             return await this.persistence.stopMeeting();
         } finally {
+            telemetryService.setMeetingId(null);
             this.engine.endMeetingConversation();
         }
     }
@@ -467,7 +469,10 @@ export class IntelligenceManager extends EventEmitter {
 
     /** A meeting started: its transcript is kept on disk as it grows (LiveMeetingJournal). */
     beginLiveMeeting(startedAt?: number, opts?: Parameters<MeetingPersistence['beginLiveMeeting']>[1]): string {
-        return this.persistence.beginLiveMeeting(startedAt, opts);
+        const id = this.persistence.beginLiveMeeting(startedAt, opts);
+        // Every diagnostic until stopMeeting has saved the meeting says it is this one's.
+        telemetryService.setMeetingId(id);
+        return id;
     }
 
     /** A saved meeting, read for a resume (MeetingPersistence.loadResumeBase). */

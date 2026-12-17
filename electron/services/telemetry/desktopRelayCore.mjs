@@ -6,17 +6,61 @@
 // can be read, and a packaged app never had the env the direct sinks need, so
 // installed copies used to report nothing.
 //
-// A bounded in-memory queue, sent in batches every `flushMs` or sooner when a
-// batch fills. Proof of install: the funnel's signed install token (the same
-// one the funnel and Auto Answer uploads send). Never throws, never blocks:
-// every send is fire-and-forget behind an in-flight flag.
+// A bounded queue, sent in batches every `flushMs` or sooner when a batch
+// fills. Proof of install: the funnel's signed install token (the same one the
+// funnel and Auto Answer uploads send). Never throws, never blocks: every send
+// is fire-and-forget behind an in-flight flag.
 //
 // Outcomes: 2xx sent · 401 / 5xx / network → kept and tried again, at most
 // 3 times per batch · 429 → kept, paused for Retry-After · other 4xx → the
-// batch can never pass, dropped. A full queue drops its oldest events.
+// batch can never pass, dropped.
+//
+// Which launch (2026-12-17): the server reads the launch id, the app and OS
+// versions and the build from the batch, not from the event. So each event is
+// queued, and saved to disk, with the launch that recorded it, and a batch only
+// holds events of one launch. `seq` starts again at 1 in every launch: an
+// earlier launch's events sent as this one's would be a false order.
+//
+// What is lost, and said: a full queue drops its oldest routine event, then its
+// oldest ordinary one, and a failure only when nothing else is left; `routine`
+// events stop at the daily budget. Both counts go out as diagnostics_dropped
+// with the next batch. Drops alone never cause a send.
+//
+// On disk: nothing is sent while a meeting runs, so the queue is written every
+// `persistMs` then (a force quit loses at most that), and at quit and on a
+// crash. Once written, the file follows the sends: a later crash does not send
+// them twice.
+//
 // No platform branches: the electron wiring passes platform and paths in.
 
-export const RELAY_DEFAULTS = Object.freeze({ maxQueue: 1000, batchSize: 100, flushMs: 30_000, maxAttempts: 3 })
+export const RELAY_DEFAULTS = Object.freeze({ maxQueue: 3000, batchSize: 100, flushMs: 30_000, maxAttempts: 3, persistMs: 60_000 })
+
+const ENVELOPE_FIELDS = ['app_version', 'platform', 'app_session_id', 'os_version', 'arch', 'build']
+const DROP_REASONS = ['queue_full', 'daily_budget']
+const ROUTINE = 0
+const ORDINARY = 1
+const FAILURE = 2
+
+/** An event that reports a failure, as the server judges it (isErrorShaped in lib/desktopTelemetry.js), or one that names an error type. */
+export function isFailureEvent(record) {
+  return /error|fail|crash|reject/.test(record.name) || record.status === 'error' || record.status === 'failed'
+    || Boolean(record.properties && record.properties.error_type)
+}
+
+/** What `headers()` returned, as far as a request can carry it: printable text only, so one bad value cannot fail the send. */
+function usableHeaders(extra) {
+  const out = {}
+  if (!extra || typeof extra !== 'object') return out
+  for (const [k, v] of Object.entries(extra)) if (typeof v === 'string' && /^[\x20-\x7e]+$/.test(v)) out[k] = v
+  return out
+}
+
+/** Saved events by launch: `{ v: 2, launches }`, or a plain list / `{ v: 1, events }` from before launches were recorded. */
+function savedLaunches(saved) {
+  if (Array.isArray(saved)) return [{ events: saved }]
+  if (Array.isArray(saved?.launches)) return saved.launches
+  return Array.isArray(saved?.events) ? [{ events: saved.events }] : []
+}
 
 export function createDesktopRelay(deps) {
   const {
@@ -27,102 +71,248 @@ export function createDesktopRelay(deps) {
     // Nothing leaves while a meeting runs (the funnel does the same): the
     // records wait and go after it. Keeps the network quiet mid-call.
     shouldPause = () => false,
-    appVersion = '', platform = '', now = () => Date.now(),
+    // Added to each request, asked at send time (the identity headers). A throw
+    // or an unusable value means the request goes without them.
+    headers = () => ({}),
+    appVersion = '', platform = '',
+    // This launch, for the batch body: app_session_id, os_version, arch, build.
+    envelope = {},
+    // Whether the catalogue marks a name `routine`, and the day's allowance of those ({ take, saveSync, clear }).
+    isRoutine = () => false, budget = null,
+    // The outbox file ({ save, saveSync, clear }, relayFiles.mjs). None: the queue lives in memory only.
+    store = null,
+    // How a dropped count becomes an event. The app sends it through TelemetryService, which numbers it.
+    reportDropped = (properties) => enqueue({ name: 'diagnostics_dropped', timestamp: new Date(now()).toISOString(), properties }),
+    now = () => Date.now(),
     setTimer = (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t },
     clearTimer = (t) => clearTimeout(t),
   } = deps
   const cfg = { ...RELAY_DEFAULTS, ...(deps.config || {}) }
-  let queue = []
+  const launch = { app_version: appVersion, platform, ...envelope }
+  let queue = [] // { record, rank, launch }, oldest first
+  let sending = [] // the batch on its way, out of the queue until it is known to have gone
+  let dropped = { queue_full: 0, daily_budget: 0 }
   let attempts = 0
   let stopped = false
   let inflight = false
+  let backingOff = false // the last try got nowhere: the next waits for its timer, however full the queue
   let timer = null
+  let persistTimer = null
   let pausedUntil = 0
+  let unsaved = false // the queue changed since it was last written
+  let onDisk = false // the outbox file may hold events
   const stats = { queued: 0, sent: 0, dropped: 0, failed: 0, refused: 0 }
 
+  const size = () => sending.length + queue.length
+  const held = () => { try { return !!shouldPause() } catch { return false } }
+
   function schedule(ms = cfg.flushMs) {
-    if (stopped) return
-    if (timer) return
+    if (stopped || timer) return
     timer = setTimer(() => { timer = null; void flush() }, ms)
+  }
+  function cancelFlush() { if (timer) { clearTimer(timer); timer = null } }
+
+  function entry(record, from) {
+    return { record, rank: isFailureEvent(record) ? FAILURE : isRoutine(record.name) ? ROUTINE : ORDINARY, launch: from }
+  }
+
+  /** Drop events until `extra` more fit: the oldest of the least important kind there is, the rest in order. */
+  function makeRoom(extra = 0) {
+    while (queue.length && size() + extra > cfg.maxQueue) {
+      let at = 0
+      for (let i = 1; i < queue.length && queue[at].rank !== ROUTINE; i++) if (queue[i].rank < queue[at].rank) at = i
+      queue.splice(at, 1)
+      dropped.queue_full++
+      stats.dropped++
+    }
   }
 
   function enqueue(record) {
     try {
       if (!isEnabled() || !record || typeof record.name !== 'string') return
-      queue.push(record)
+      const e = entry(record, launch)
+      if (e.rank === ROUTINE && budget && !budget.take()) { dropped.daily_budget++; stats.dropped++; return }
+      queue.push(e)
       stats.queued++
-      if (queue.length > cfg.maxQueue) { const over = queue.length - cfg.maxQueue; queue.splice(0, over); stats.dropped += over }
-      if (queue.length >= cfg.batchSize && !inflight) { if (timer) { clearTimer(timer); timer = null } schedule(0) } else schedule()
+      unsaved = true
+      makeRoom()
+      if (queue.length >= cfg.batchSize && !inflight && !backingOff) { cancelFlush(); schedule(0) } else schedule()
+      armPersist()
     } catch { /* telemetry never breaks the app */ }
+  }
+
+  /** One diagnostics_dropped event per reason that dropped something since the last one. */
+  function sayDropped() {
+    const reasons = () => DROP_REASONS.filter((r) => dropped[r] > 0)
+    // The reports need room too, and what that pushes out is in their count.
+    makeRoom(reasons().length)
+    makeRoom(reasons().length)
+    const counts = dropped
+    const said = reasons()
+    dropped = { queue_full: 0, daily_budget: 0 }
+    for (const reason of said) reportDropped({ count: counts[reason], reason })
+  }
+
+  // ── The outbox file ──
+  function exportState() {
+    const launches = []
+    let last = null
+    for (const e of [...sending, ...queue]) {
+      if (!last || last.envelope !== e.launch) { last = { envelope: e.launch, events: [] }; launches.push(last) }
+      last.events.push(e.record)
+    }
+    return { v: 2, launches }
+  }
+  function persist() {
+    unsaved = false
+    onDisk = true
+    void store.save(exportState).then((ok) => { if (!ok) unsaved = true })
+  }
+  /** Events left the queue: the file must not keep them. */
+  function followSends() {
+    if (!onDisk) return
+    if (size()) persist()
+    else { store.clear(); onDisk = false }
+  }
+  function armPersist() {
+    if (!store || stopped || persistTimer) return
+    persistTimer = setTimer(() => {
+      persistTimer = null
+      if (stopped || !size()) return
+      if (!isEnabled()) { clear(); return }
+      if (unsaved && held()) persist()
+      armPersist()
+    }, cfg.persistMs)
+  }
+
+  /** Forget everything: the queue, the batch on its way (not put back), the counts and both files. */
+  function clear() {
+    queue = []
+    sending = []
+    dropped = { queue_full: 0, daily_budget: 0 }
+    attempts = 0
+    unsaved = false
+    onDisk = false
+    cancelFlush()
+    if (persistTimer) { clearTimer(persistTimer); persistTimer = null }
+    store?.clear()
+    budget?.clear()
+  }
+
+  /** The front of the queue, as far as it is of one launch. */
+  function takeBatch() {
+    let n = 1
+    while (n < cfg.batchSize && n < queue.length && queue[n].launch === queue[0].launch) n++
+    return queue.splice(0, n)
   }
 
   async function flush() {
     if (stopped) return 'stopped'
     if (inflight || queue.length === 0) return 'idle'
+    if (!isEnabled()) { clear(); return 'disabled' }
+    backingOff = true
     if (now() < pausedUntil) { schedule(Math.max(1000, pausedUntil - now())); return 'paused' }
-    if (!isEnabled()) { queue = []; return 'disabled' }
-    let hold = false
-    try { hold = !!shouldPause() } catch { hold = false }
-    if (hold) { schedule(cfg.flushMs); return 'held' }
+    if (held()) { schedule(); return 'held' }
     inflight = true
-    const batch = queue.slice(0, cfg.batchSize)
     let outcome = 'kept'
+    let gone = false // the batch has left for good: taken, refused, or given up on
+    let batch = []
     try {
+      sayDropped()
+      batch = sending = takeBatch()
       const installId = await getInstallId()
       const token = installId ? await getToken(installId) : undefined
+      // A token can take a registration to get. Meanwhile the app may have quit
+      // (the batch is in the saved copy), the switch gone off or a meeting begun.
+      if (stopped) { outcome = 'stopped'; return outcome }
+      if (!isEnabled()) clear()
+      if (sending !== batch) { outcome = 'disabled'; return outcome }
+      if (held()) { outcome = 'held'; return outcome }
       if (!installId || !token) { outcome = 'no_token'; return outcome }
+      let extra = {}
+      try { extra = usableHeaders(headers()) } catch { extra = {} }
+      for (const k of Object.keys(extra)) if (/^(content-type|x-install-token)$/i.test(k)) delete extra[k]
       let res = null
       try {
         res = await fetchImpl(endpoint, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Install-Token': token },
-          body: JSON.stringify({ install_id: installId, app_version: appVersion, platform, events: batch }),
+          headers: { ...extra, 'Content-Type': 'application/json', 'X-Install-Token': token },
+          body: JSON.stringify({ install_id: installId, ...batch[0].launch, events: batch.map((e) => e.record) }),
         })
       } catch { res = null }
       const status = res ? Number(res.status) : 0
       if (status >= 200 && status < 300) {
-        queue.splice(0, batch.length); attempts = 0; stats.sent += batch.length; outcome = 'sent'
+        gone = true; stats.sent += batch.length; outcome = 'sent'
       } else if (status === 429) {
         const retry = Number(res?.headers?.get?.('retry-after')) || 600
         pausedUntil = now() + retry * 1000; outcome = 'paused'
       } else if (status >= 400 && status < 500 && status !== 401) {
-        queue.splice(0, batch.length); attempts = 0; stats.refused += batch.length; outcome = 'refused'
-      } else if (status === 401) {
-        try { await invalidateToken(installId) } catch { /* best effort */ }
-        if (++attempts >= cfg.maxAttempts) { queue.splice(0, batch.length); attempts = 0; stats.failed += batch.length; outcome = 'gave_up' }
-      } else if (++attempts >= cfg.maxAttempts) {
-        queue.splice(0, batch.length); attempts = 0; stats.failed += batch.length; outcome = 'gave_up'
+        gone = true; stats.refused += batch.length; outcome = 'refused'
+      } else {
+        if (status === 401) { try { await invalidateToken(installId) } catch { /* best effort */ } }
+        if (++attempts >= cfg.maxAttempts) { gone = true; stats.failed += batch.length; outcome = 'gave_up' }
       }
       return outcome
     } catch {
       return 'error'
     } finally {
       inflight = false
-      if (queue.length) schedule(outcome === 'sent' && queue.length >= cfg.batchSize ? 0 : cfg.flushMs)
+      if (sending === batch) { // not cleared meanwhile
+        sending = []
+        if (gone) { attempts = 0; unsaved = true; followSends() } else queue = batch.concat(queue)
+      }
+      backingOff = outcome !== 'sent' && outcome !== 'refused'
+      // Replaces a timer an event set meanwhile, so a long queue drains batch after batch.
+      if (queue.length) { cancelFlush(); schedule(outcome === 'sent' && queue.length >= cfg.batchSize ? 0 : cfg.flushMs) }
     }
   }
 
   return {
     enqueue,
     flush,
-    /** Send what is queued now (quit, fatal error). Fire-and-forget. */
-    flushNow() { if (timer) { clearTimer(timer); timer = null } return flush() },
+    /** Send what is queued now. Fire-and-forget. */
+    flushNow() { cancelFlush(); return flush() },
     // Final: no timer and no send after this (quit saves what is left).
-    stop() { stopped = true; if (timer) { clearTimer(timer); timer = null } },
-    /** Everything queued, for a synchronous save to disk at quit or crash (sent at the next launch). */
-    snapshot: () => queue.slice(),
-    /** Records saved by an earlier run, back in front of the queue (the server takes them up to 7 days old). */
-    restore(records) {
+    stop() { stopped = true; cancelFlush(); if (persistTimer) { clearTimer(persistTimer); persistTimer = null } },
+    /** Usage statistics went off: nothing that was waiting is kept, in memory or on disk. */
+    clear,
+    /** Everything not yet sent, for the next launch, written before returning (quit, crash). */
+    saveSync() {
+      if (!store) return
+      if (!isEnabled()) { clear(); return }
+      sayDropped()
+      // Nothing left: no saved copy either (an older one would be sent again).
+      if (size()) { store.saveSync(exportState()); unsaved = false; onDisk = true } else { store.clear(); onDisk = false }
+      budget?.saveSync()
+    },
+    /** The records not yet sent, oldest first. */
+    snapshot: () => [...sending, ...queue].map((e) => e.record),
+    /**
+     * What an earlier launch saved, back in front of the queue and under that
+     * launch (the server takes events up to 7 days old). The file stays until
+     * they are sent, so a crash before that loses nothing.
+     */
+    restore(saved) {
       try {
-        if (!Array.isArray(records) || !records.length || !isEnabled()) return 0
-        const ok = records.filter((r) => r && typeof r.name === 'string').slice(-cfg.maxQueue)
-        queue = ok.concat(queue).slice(-cfg.maxQueue)
+        if (!isEnabled()) { clear(); return 0 }
+        const back = []
+        for (const l of savedLaunches(saved)) {
+          if (!l || !Array.isArray(l.events)) continue
+          const from = { app_version: appVersion, platform }
+          for (const f of ENVELOPE_FIELDS) if (typeof l.envelope?.[f] === 'string') from[f] = l.envelope[f]
+          for (const r of l.events) if (r && typeof r.name === 'string') back.push(entry(r, from))
+        }
+        if (!back.length) { store?.clear(); return 0 }
+        queue = back.concat(queue)
+        onDisk = Boolean(store)
+        makeRoom()
         schedule()
-        return ok.length
+        armPersist()
+        return back.length
       } catch { return 0 }
     },
-    size: () => queue.length,
-    stats: () => ({ ...stats, queue: queue.length }),
+    size,
+    stats: () => ({ ...stats, queue: size() }),
   }
 }
 

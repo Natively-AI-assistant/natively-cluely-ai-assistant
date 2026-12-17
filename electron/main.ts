@@ -9292,6 +9292,8 @@ export class AppState {
       } catch (err) {
         console.error('[Main] Background meeting teardown failed:', err);
       } finally {
+        // stopMeeting does this; here for a teardown that failed before it.
+        try { require('./services/telemetry/TelemetryService').telemetryService.setMeetingId(null); } catch { /* diagnostics only */ }
         this._isDraining = false;
         this.clearTranscriptThrottle();
       }

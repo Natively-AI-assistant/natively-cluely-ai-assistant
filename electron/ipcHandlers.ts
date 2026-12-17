@@ -8653,6 +8653,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     if (!persisted) return { success: false, error: 'settings_store_degraded' };
     try {
       require('./services/telemetry/TelemetryService').telemetryService.configure({ enabled });
+      // Diagnostics not yet sent are discarded now, in memory and on disk.
+      if (!enabled) require('./services/telemetry/desktopRelay').clearDesktopRelay();
     } catch { /* that service reads the setting again at the next launch */ }
     // Turning it off discards what was queued now, not at the next timer tick.
     if (!enabled) void funnelTelemetry.tick();

@@ -13,6 +13,7 @@ export type TelemetryEventName =
   | 'app_start'
   | 'update_error'
   | 'main_error'
+  | 'diagnostics_dropped'
   | 'credential_storage_status'
   // ── Meetings and their notes
   | 'meeting_start'
@@ -158,6 +159,12 @@ export interface TelemetryEventInput {
   provider?: string;
   durationMs?: number;
   status?: string;
+  /**
+   * The meeting the event is about, when that may not be the running one (the
+   * notes of a meeting are written after it, perhaps during the next). Left
+   * out: the running meeting (setMeetingId).
+   */
+  meetingId?: string;
   properties?: Record<string, unknown>;
 }
 
@@ -169,10 +176,16 @@ export interface TelemetryRecord {
   provider?: string;
   durationMs?: number;
   status?: string;
+  /** The meeting the event belongs to: the id the meeting is saved under. */
+  meeting_id?: string;
+  /** The event's place in this launch, from 1. A number the server never gets is an event that was lost. */
+  seq?: number;
   properties: Record<string, unknown>;
 }
 
 const DEFAULT_FILE_NAME = 'telemetry.jsonl';
+/** crypto.randomUUID's shape: the only meeting id the server keeps. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The one free-text property an event may carry, scrubbed (see sanitizeObject). */
 const ERROR_MESSAGE_KEY = 'error_message';
 const REDACTED = '[REDACTED]';
@@ -270,12 +283,19 @@ export class TelemetryService {
    * main.ts in packaged builds; null = the sink is a no-op.
    */
   private relay: ((record: TelemetryRecord) => void) | null = null;
+  private seq = 0;
+  private meetingId: string | null = null;
   private readonly catalogue: unknown;
   /** Uncatalogued names already warned about: one console warning per name per launch. */
   private readonly warnedUncatalogued = new Set<string>();
 
   setRelay(relay: ((record: TelemetryRecord) => void) | null): void {
     this.relay = relay;
+  }
+
+  /** The running meeting (the id it will be saved under), or null when none runs. Every event carries it until then. */
+  setMeetingId(id: string | null): void {
+    this.meetingId = id;
   }
 
   constructor(config: TelemetryConfig = {}) {
@@ -378,6 +398,11 @@ export class TelemetryService {
       if (input.provider) record.provider = String(input.provider);
       if (typeof input.durationMs === 'number' && Number.isFinite(input.durationMs)) record.durationMs = input.durationMs;
       if (input.status) record.status = String(input.status);
+      const meetingId = input.meetingId ?? this.meetingId;
+      if (meetingId && UUID_RE.test(meetingId)) record.meeting_id = meetingId;
+      // Only what goes to our server is numbered, so a gap there is a loss and
+      // never an event that was not meant to go.
+      if (routed.relay && this.relay && this.sinks.some((s) => s.enabled && s.name === 'natively')) record.seq = ++this.seq;
 
       if (this.localEnabled) {
         this.appendLocal(debug ? { ...record, properties: { ...record.properties, debug } } : record);

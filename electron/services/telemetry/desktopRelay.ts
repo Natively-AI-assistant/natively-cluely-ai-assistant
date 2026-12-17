@@ -10,14 +10,31 @@
 // paths come from Electron, and fetch is Electron's own.
 
 import { app } from 'electron';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { buildKind } from './buildInfo';
+import { catalogueEntry } from './catalogueCore.mjs';
 import { createDesktopRelay, mainErrorProps } from './desktopRelayCore.mjs';
+import eventCatalogue from './eventCatalogue.json';
+import { createDailyBudget, createJsonFile } from './relayFiles.mjs';
 import { nativelyApiBase } from '../nativelyApiBase';
 import { SettingsManager } from '../SettingsManager';
 
 type Relay = ReturnType<typeof createDesktopRelay>;
 let relay: Relay | null = null;
+/** This launch of the app, on every batch it records. */
+const appSessionId = randomUUID();
+
+/** What is queued and not sent: written every minute of a meeting, at quit and on a crash. */
+function outboxFile(): string {
+  return path.join(app.getPath('userData'), 'telemetry_outbox.json');
+}
+/** How many of today's routine events this install has used. */
+function budgetFile(): string {
+  return path.join(app.getPath('userData'), 'telemetry_budget.json');
+}
 
 export function desktopRelayEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return !!env.NATIVELY_TELEMETRY_ENDPOINT || (app?.isPackaged === true);
@@ -32,11 +49,18 @@ export function startDesktopRelay(): Relay | null {
   try {
     if (relay || !desktopRelayEnabled()) return relay;
     const endpoint = process.env.NATIVELY_TELEMETRY_ENDPOINT || `${nativelyApiBase()}/v1/telemetry/desktop`;
+    const outbox = createJsonFile({ file: outboxFile(), fs });
+    const { telemetryService } = require('./TelemetryService');
     relay = createDesktopRelay({
       endpoint,
       appVersion: app.getVersion(),
       platform: process.platform,
+      envelope: { app_session_id: appSessionId, os_version: os.release(), arch: process.arch, build: buildKind() },
       isEnabled: usageStatisticsOn,
+      isRoutine: (name: string) => catalogueEntry(name, eventCatalogue)?.routine === true,
+      budget: createDailyBudget({ file: budgetFile(), fs }),
+      store: outbox,
+      reportDropped: (properties: Record<string, unknown>) => telemetryService.track({ name: 'diagnostics_dropped', properties }),
       fetchImpl: (...args: Parameters<typeof fetch>) => fetch(...args),
       getInstallId: () => {
         try { return require('../InstallPingManager').getOrCreateInstallId() || undefined; } catch { return undefined; }
@@ -46,17 +70,10 @@ export function startDesktopRelay(): Relay | null {
       getToken: (installId: string) => require('../FunnelTelemetry').funnelTelemetry.installToken(installId),
       invalidateToken: (installId: string) => require('../FunnelTelemetry').funnelTelemetry.invalidateInstallToken(installId),
     });
-    const { telemetryService } = require('./TelemetryService');
     telemetryService.setRelay((record: unknown) => relay?.enqueue(record));
-    // What an earlier run saved at quit or crash goes first.
-    try {
-      const file = outboxFile();
-      if (fs.existsSync(file)) {
-        const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-        fs.rmSync(file, { force: true });
-        relay.restore(Array.isArray(saved?.events) ? saved.events : []);
-      }
-    } catch { /* a damaged file is dropped */ try { fs.rmSync(outboxFile(), { force: true }); } catch { /* ignore */ } }
+    // What an earlier launch saved goes first, under that launch.
+    const saved = outbox.load();
+    if (saved) relay.restore(saved);
     return relay;
   } catch (err) {
     console.warn('[Telemetry] desktop relay not started:', (err as Error)?.message);
@@ -64,23 +81,12 @@ export function startDesktopRelay(): Relay | null {
   }
 }
 
-function outboxFile(): string {
-  return path.join(app.getPath('userData'), 'telemetry_outbox.json');
-}
-
 /**
  * Save what is still queued, synchronously, for the next launch: a quit does
  * not wait for a network send, and a crash exits before one could finish.
- * The file is in the app's own userData folder (app.getPath, both platforms).
  */
 export function saveDesktopRelaySync(): void {
-  try {
-    if (!relay) return;
-    const events = relay.snapshot();
-    // Nothing left: no saved copy either (an older one would be sent again).
-    if (!events.length) { fs.rmSync(outboxFile(), { force: true }); return; }
-    fs.writeFileSync(outboxFile(), JSON.stringify({ v: 1, events }), 'utf8');
-  } catch { /* best effort: never from a crash or quit path */ }
+  try { relay?.saveSync(); } catch { /* best effort: never from a crash or quit path */ }
 }
 
 /**
@@ -90,6 +96,17 @@ export function saveDesktopRelaySync(): void {
 export function stopAndSaveDesktopRelaySync(): void {
   try { relay?.stop(); } catch { /* best effort */ }
   saveDesktopRelaySync();
+}
+
+/**
+ * Usage statistics went off: what was waiting is forgotten, and both files are
+ * removed, also in a run whose relay never started.
+ */
+export function clearDesktopRelay(): void {
+  try {
+    if (relay) { relay.clear(); return; }
+    for (const file of [outboxFile(), budgetFile()]) createJsonFile({ file, fs }).clear();
+  } catch { /* best effort */ }
 }
 
 export function reportMainError(kind: 'uncaught_exception' | 'unhandled_rejection', err: unknown): void {

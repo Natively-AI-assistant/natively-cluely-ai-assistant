@@ -348,7 +348,11 @@ describe('funnel telemetry through the real IPC handlers', { skip: HAVE_BUILD ? 
 
   test('turning it off stops events, stops link tagging, and discards what was queued', async () => {
     assert.ok(queue().length > 0, 'precondition: events are waiting');
+    // The diagnostics relay's files (telemetry/desktopRelay.ts) go in the same step, relay running or not.
+    const diagnostics = ['telemetry_outbox.json', 'telemetry_budget.json'].map((f) => path.join(userData, f));
+    for (const f of diagnostics) fs.writeFileSync(f, '{"v":2,"launches":[]}');
     assert.deepEqual(await call('set-usage-statistics', false), { success: true });
+    assert.deepEqual(diagnostics.filter((f) => fs.existsSync(f)), [], 'unsent diagnostics and their budget are gone at once');
     assert.equal(await call('get-usage-statistics'), false);
     await new Promise((r) => setTimeout(r, 50));
     assert.deepEqual(queue(), [], 'the queue was emptied, not kept for later');

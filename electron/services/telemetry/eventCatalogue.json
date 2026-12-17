@@ -7,7 +7,17 @@
     "modeId": "Id of the active mode, when the event belongs to one.",
     "provider": "AI or speech provider the event is about, when there is one.",
     "durationMs": "How long the thing took, in ms. On answer milestones: time since the press.",
-    "status": "'error' or 'failed' on failures; the server sends error-shaped events to Sentry unless properties.expected is true."
+    "status": "'error' or 'failed' on failures; the server sends error-shaped events to Sentry unless properties.expected is true.",
+    "meeting_id": "The meeting that was running when the event was recorded: the id the meeting is saved under (a resumed meeting keeps its id). On post_call_summary_* events, the meeting the notes are for. Absent outside a meeting.",
+    "seq": "The event's place in its launch, starting at 1. Read it with app_session_id. A missing number is an event that was lost (diagnostics_dropped says how many and why, when the app dropped it itself)."
+  },
+  "batch_fields": {
+    "app_session_id": "One launch of the app (a random id made at start). Absent on events saved by a version from before it existed.",
+    "app_version": "Version of the app that recorded the events.",
+    "platform": "Operating system: 'darwin' (macOS), 'win32' (Windows) or 'linux'.",
+    "os_version": "The system's release number as Node reports it: the Darwin kernel version on macOS, '10.0.<build>' on Windows.",
+    "arch": "Processor type the app was built for: 'arm64' or 'x64'.",
+    "build": "'release', or 'dev' for an unpackaged run or a package built with NATIVELY_DEV_BUILD=1 (never a customer)."
   },
   "reserved_fields": {
     "expected": {
@@ -22,7 +32,7 @@
   "entry_flags": {
     "expected": "Every event of this name is an expected failure (properties.expected = true).",
     "relay": "false: kept in the local log (logs/telemetry.jsonl) only, never sent.",
-    "routine": "A frequent event the relay may drop first when its queue or daily budget is full."
+    "routine": "A frequent event: at most 150 a day per install are sent (all routine names together), and it is the first kind dropped when the queue is full. One that reports a failure is not limited."
   },
   "field_keys": {
     "type": "'string', 'number' or 'boolean'; a value of another type is dropped.",
@@ -82,6 +92,21 @@
         "frames": {
           "type": "string",
           "meaning": "Up to five stack frames as file:line, nearest first, joined by ' < '. A packaged app names its bundle files (main.js), not source files."
+        }
+      }
+    },
+    {
+      "name": "diagnostics_dropped",
+      "tells": "The app dropped some of its own diagnostics before sending them, so this customer's timeline has gaps. One event per reason, with the next batch after it happened; the missing seq numbers show where.",
+      "fields": {
+        "count": {
+          "type": "number",
+          "meaning": "How many events were dropped for this reason since the last report."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "'queue_full': more events waited than the app keeps (3,000; a long meeting or a long time offline), routine ones dropped first and failures last. 'daily_budget': this install had already sent its 150 routine events of the day.",
+          "values": ["queue_full", "daily_budget"]
         }
       }
     },

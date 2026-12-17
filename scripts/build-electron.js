@@ -199,10 +199,17 @@ const copyAssets = () => {
   }
 };
 
+// dist-electron/build-info.json, replaced on every build (write-build-info.mjs says why).
+const recordBuildInfo = async () => {
+  const { writeBuildInfo } = await import('./write-build-info.mjs');
+  if (writeBuildInfo({ outDir }).dev) console.log('[build-electron] NATIVELY_DEV_BUILD=1: this build reports itself as a development build');
+};
+
 if (WATCH) {
   context(buildOptions).then(async (ctx) => {
     await ctx.watch();
     copyAssets();
+    await recordBuildInfo();
     // Deliberately no timing here: ctx.watch() returns once the watcher is armed,
     // and esbuild runs the first build asynchronously after that — printing an
     // elapsed time would report context setup, not a completed build.
@@ -212,8 +219,9 @@ if (WATCH) {
   if (CORE_SMOKE) {
     console.log('[build-electron] Core smoke mode: private premium imports are external');
   }
-  build(buildOptions).then(() => {
+  build(buildOptions).then(async () => {
     copyAssets();
+    await recordBuildInfo();
     console.log(`[build-electron] Done in ${Date.now() - start}ms`);
   }).catch(onFailure);
 }
