@@ -202,6 +202,11 @@ describe('desktopRelayCore', () => {
 
 // ── End to end against the real server code ──────────────────────────────────
 function findServerLib() {
+  // NATIVELY_API_DIR points at a natively-api checkout (default: ROOT/natively-api), for a worktree whose
+  // natively-api submodule folder is empty.
+  const apiDir = process.env.NATIVELY_API_DIR ? path.resolve(process.env.NATIVELY_API_DIR) : path.join(ROOT, 'natively-api');
+  const fromEnv = path.join(apiDir, 'lib', 'desktopTelemetry.js');
+  if (fs.existsSync(fromEnv)) return fromEnv;
   const rel = path.join('natively-api', 'lib', 'desktopTelemetry.js');
   if (fs.existsSync(path.join(ROOT, rel))) return path.join(ROOT, rel);
   try {
