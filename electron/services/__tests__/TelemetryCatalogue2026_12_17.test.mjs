@@ -415,3 +415,102 @@ describe('TelemetryService enforces the catalogue', () => {
     }
   })
 })
+
+// ── Failure events say why ───────────────────────────────────────────────────
+// The senders themselves, bundled from source, sending through TelemetryService:
+// each failure carries a cause (a reason code or the error fields) and never the
+// raw `message`.
+
+async function loadSource(rel) {
+  const result = await build({
+    entryPoints: [path.join(ROOT, rel)], bundle: true, format: 'cjs', platform: 'node', packages: 'external',
+    loader: { '.node': 'empty' }, write: false, logLevel: 'silent',
+  })
+  const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'telemetry-sender-')), 'sender.cjs')
+  fs.writeFileSync(out, result.outputFiles[0].text)
+  return import(pathToFileURL(out).href)
+}
+
+const PRIVATE = 'for jo@example.com in C:\\Users\\Ann Lee\\notes.txt'
+function assertCause(rec, type) {
+  const p = rec.properties
+  assert.equal(p.error_type, type, rec.name)
+  assert.ok(p.error_message.length > 0 && p.error_message.length <= 300, `${rec.name}: error_message`)
+  assert.ok(!('message' in p), `${rec.name}: no raw message`)
+  assert.ok(!/jo@example|Ann Lee/.test(JSON.stringify(rec)), `${rec.name}: scrubbed`)
+}
+
+describe('failure events say why', () => {
+  test('code_correction_error (both senders) and code_verify_error carry the error fields', async () => {
+    const { verifyCodingAnswer } = await loadSource('electron/llm/codeVerification/verifyCodingAnswer.ts')
+    const run = async (opts) => {
+      const h = harness()
+      await verifyCodingAnswer({ languageAvailable: async () => true, onEvent: (name, properties) => h.svc.track({ name, properties }), ...opts })
+      return h.relay.snapshot()
+    }
+    const answer = (lang, code, spec) => `## Code\n\n\`\`\`${lang}\n${code}\n\`\`\`\n\n<verification_spec>\n${JSON.stringify(spec)}\n</verification_spec>`
+    const python = answer('python', 'def f(x): return x+1', { entry: 'f', language: 'python', cases: [{ input: [2], expected: 4 }] })
+    const correct = async () => { throw Object.assign(new TypeError(`no reply ${PRIVATE}`), { status: 503 }) }
+
+    const viaCode = (await run({ answer: python, correct, runCase: async (_l, _c, _e, tc) => ({ case: tc, status: 'fail', stdout: '', actual: 3, ms: 1 }) })).filter((r) => r.name === 'code_correction_error')
+    assert.equal(viaCode.length, 1)
+    assertCause(viaCode[0], 'TypeError')
+    assert.equal(viaCode[0].properties.http_status, 503)
+
+    const sql = answer('sql', 'SELECT 1', { language: 'sql', sql: { schema: ['CREATE TABLE t (a INT);'], seeds: ['INSERT INTO t VALUES (1);'], expected: [{ a: 2 }] } })
+    const viaSql = (await run({ answer: sql, correct, runSql: async () => ({ case: { input: [], expected: [{ a: 2 }] }, status: 'fail', stdout: '', actual: [{ a: 1 }], ms: 1 }) })).filter((r) => r.name === 'code_correction_error')
+    assert.equal(viaSql.length, 1)
+    assertCause(viaSql[0], 'TypeError')
+
+    const failed = (await run({ answer: python, runCase: async () => { throw new RangeError(`runner broke ${PRIVATE}`) } })).filter((r) => r.name === 'code_verify_error')
+    assert.equal(failed.length, 1)
+    assertCause(failed[0], 'RangeError')
+  })
+
+  test('extension_rerank carries a reason code for every way it falls back, and the error fields on a throw', async () => {
+    const mod = await loadSource('electron/services/reranking/RerankerRegistry.ts')
+    const REASONS = CATALOGUE.events.find((e) => e.name === 'extension_rerank').fields.reason.values
+    const seen = new Set()
+    const track = (outcome) => {
+      const h = harness()
+      h.svc.track({ name: 'extension_rerank', properties: mod.rerankTelemetryProps(outcome) })
+      const [rec] = h.relay.snapshot()
+      if (rec.properties.reason) seen.add(rec.properties.reason)
+      return rec
+    }
+    const last = async (options, passages = ['a', 'b'], act) => {
+      const outcomes = []
+      const registry = new mod.RerankerRegistry({ isEnabled: () => true, source: null, timeoutMs: 20, onOutcome: (o) => outcomes.push(o), ...options })
+      await (act ? act(registry) : registry.resolvePort().rerank('q', passages))
+      return track(outcomes.at(-1))
+    }
+    const source = (over) => ({ list: () => [{ id: 'x', enabled: true, manifest: { type: 'reranker' } }], running: () => ['x'], load: async () => {}, rerank: async (_i, _q, c) => c.map((y) => ({ id: y.id, score: 1 })), ...over })
+    const boom = async () => { throw new TypeError(`scoring broke ${PRIVATE}`) }
+
+    const ok = await last({ source: source() })
+    assert.equal(ok.properties.fallback, false)
+    assert.ok(!('reason' in ok.properties) && !('error_type' in ok.properties), 'a success has no cause')
+
+    const cases = [
+      ['no_candidates', await last({ source: source() }, [])],
+      ['no_extension_source', await last({}, undefined, (r) => r.rerankVia('x', 'q', ['a']))],
+      ['timeout', await last({ source: source({ rerank: () => new Promise(() => {}) }) })],
+      ['no_ranking', await last({ source: source({ rerank: async () => null }) })],
+      ['invalid_ranking', await last({ source: source({ rerank: async () => [{ id: '0', score: 1 }] }) })],
+      ['error', await last({ source: source({ rerank: boom }) })],
+      ['error', await last({ source: source({ running: () => [], load: boom }) })],
+      ['no_ranking', await last({ hostedPort: () => ({ rerank: async () => null }) })],
+      ['error', await last({ hostedPort: () => ({ rerank: boom }) })],
+      ['error', await last({ hostedPort: () => ({ rerank: boom }), hostedFallbackPort: () => ({ rerank: async () => [] }) })],
+    ]
+    for (const [reason, rec] of cases) {
+      assert.equal(rec.properties.fallback, true)
+      assert.equal(rec.properties.reason, reason)
+      if (reason === 'error') assertCause(rec, 'TypeError')
+      else assert.ok(!('error_type' in rec.properties) && !('error_message' in rec.properties), `${reason}: a code is enough`)
+    }
+    assert.deepEqual([...seen].sort(), [...REASONS].sort(), 'the catalogue lists exactly the reasons the registry has')
+    // The default registry sends exactly these properties.
+    assert.match(read('electron/services/reranking/RerankerRegistry.ts'), /telemetryService\.track\(\{ name: 'extension_rerank', properties: rerankTelemetryProps\(outcome\) \}\)/)
+  })
+})

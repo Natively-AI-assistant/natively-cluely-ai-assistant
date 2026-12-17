@@ -17,6 +17,7 @@ import { isLocallyRunnable, smokeCase } from './drivers';
 import { runCase as defaultRunCase, localLanguageAvailable as defaultLangAvailable, runSqlCase as defaultRunSql } from './localRunner';
 import { renderValue } from './judge';
 import type { CodingShape } from '../codingContract';
+import { errorFields } from '../../services/telemetry/scrubCore.mjs';
 
 /** Injected model-correction: given a repair prompt, return the corrected full answer. */
 export type CorrectionFn = (repairPrompt: string) => Promise<string>;
@@ -203,7 +204,7 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
       const sqlRepair = buildSqlRepairPrompt(opts.question, codeBlock.code, spec.sql.expected, sqlResult.actual, opts.codingShape);
       let correctedSqlAnswer = '';
       try { correctedSqlAnswer = await opts.correct(sqlRepair); }
-      catch (e: any) { emit('code_correction_error', { message: String(e?.message || e).slice(0, 120) }); return { verdict: sqlVerdict }; }
+      catch (e: any) { emit('code_correction_error', errorFields(e)); return { verdict: sqlVerdict }; }
       if (!correctedSqlAnswer.trim()) return { verdict: sqlVerdict };
       const reCode = extractCodeBlock(correctedSqlAnswer);
       const reSpec = extractVerificationSpec(correctedSqlAnswer).spec;
@@ -282,7 +283,7 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
     try {
       correctedAnswer = await opts.correct(repairPrompt);
     } catch (e: any) {
-      emit('code_correction_error', { message: String(e?.message || e).slice(0, 120) });
+      emit('code_correction_error', errorFields(e));
       return { verdict };
     }
     if (!correctedAnswer || !correctedAnswer.trim()) return { verdict };
@@ -307,7 +308,7 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
 
     return { verdict, corrected: { answer: correctedAnswer, reVerifiedPassed, note } };
   } catch (e: any) {
-    emit('code_verify_error', { message: String(e?.message || e).slice(0, 120) });
+    emit('code_verify_error', errorFields(e));
     return { verdict: emptyVerdict('no_spec') };
   }
 };

@@ -347,6 +347,49 @@ test('frames outside our code are skipped: node internals, Electron internals, n
   assert.equal(errorFields(withStack('Error', 'x', ours)).error_where, 'CredentialsManager.ts:900')
 })
 
+test('error_where never reads a line of the message: only frames, and only script files', () => {
+  const real = (message) => new Error(message) // V8 writes the stack: "Error: <message>\n    at …"
+  for (const message of [
+    'parse failed\nat C:\\Users\\ann\\src\\Ann Lee Resume.pdf:3',
+    'x\nat the meeting (notes/electron/secret plan:4)',
+    // A message line that looks exactly like one of our frames.
+    'x\n    at Ann.Lee (/Users/ann/src/AnnLee.ts:3:1)',
+    'x\r\n    at C:\\Users\\ann\\electron\\AnnLee.js:3:1\r\n',
+  ]) {
+    const where = errorFields(real(message)).error_where
+    // The first real frame is this test file (under electron/), never the message's line.
+    assert.match(where ?? '', /^TelemetryScrub2026_12_17\.test\.mjs:\d+$/, JSON.stringify(message))
+    // No frames at all: nothing to report.
+    assert.equal(errorFields({ name: 'Error', message, stack: `Error: ${message}` }).error_where, undefined, JSON.stringify(message))
+  }
+  // The message was changed after the stack was written, so it cannot be found in it.
+  for (const line of ['at C:\\Users\\ann\\src\\Ann Lee Resume.pdf:3', 'at the meeting (notes/electron/secret plan:4)', '    at Ann (/Users/ann/src/AnnLee.ts:3:1)\nand more']) {
+    const err = { name: 'Error', message: 'changed later', stack: `Error: first\n${line}\n    at run (/Users/jo/natively/electron/LLMHelper.ts:9:1)` }
+    assert.equal(errorFields(err).error_where, 'LLMHelper.ts:9', line)
+  }
+  // Text a library puts after the frames (a cause, with its own message) is not read either.
+  const appended = `    at f (node:fs:1:1)\nCaused by: Error: y\n    at Ann (/Users/ann/src/AnnLee.ts:3:1)`
+  assert.equal(errorFields(withStack('Error', 'x', appended)).error_where, undefined)
+  // A frame in our folders whose file is not a script is skipped, not reported.
+  assert.equal(errorFields(withStack('Error', 'x', '    at a (/Users/ann/src/Ann Lee Resume.pdf:3:1)\n    at b (/Users/ann/src/Ann Lee.ts:3:1)')).error_where, undefined)
+})
+
+test('error_where after a multi-line message: the first frame that is ours, on Windows and on macOS', () => {
+  const message = 'bad reply\nat C:\\Users\\ann\\src\\Ann Lee Resume.pdf:3\nat the meeting (notes/electron/secret plan:4)'
+  const win = withStack('Error', message, [
+    '    at a (C:\\Program Files (x86)\\Natively\\resources\\app.asar\\dist-electron\\electron\\main.js:12:3)',
+    '    at b (C:\\Users\\Zoë Müller\\natively\\electron\\LLMHelper.ts:123:9)',
+  ].join('\n'))
+  assert.equal(errorFields(win).error_where, 'main.js:12')
+  const mac = withStack('Error', message, [
+    '    at async LLMHelper.streamChat (/Users/jo/natively/electron/LLMHelper.ts:123:9)',
+    '    at b (/Applications/Natively.app/Contents/Resources/app.asar/dist-electron/electron/main.js:4567:12)',
+  ].join('\n'))
+  assert.equal(errorFields(mac).error_where, 'LLMHelper.ts:123')
+  // A message of more lines than any stack has does not hide the frames.
+  assert.equal(errorFields(withStack('Error', 'line\n'.repeat(500), '    at b (/Users/jo/natively/electron/main.ts:7:1)')).error_where, 'main.ts:7')
+})
+
 test('errorFields: code, provider status and code, scrubbed message; never throws on odd input', () => {
   const err = withStack('Error', 'connect ECONNREFUSED 10.0.0.12:443 for jo@example.com', '    at x (/Users/jo/natively/electron/main.ts:1:1)', { code: 'ECONNREFUSED' })
   const f = errorFields(err, { provider: 'openai', httpStatus: 503, providerCode: 'server_error' })

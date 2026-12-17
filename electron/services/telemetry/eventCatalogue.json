@@ -819,7 +819,7 @@
     },
     {
       "name": "extension_rerank",
-      "tells": "The reranker registry ordered found passages with an extension or hosted reranker; fallback true means it fell back to the built-in path.",
+      "tells": "The reranker registry ordered found passages with an extension or hosted reranker; fallback true means it gave no usable order, and reason says why.",
       "fields": {
         "provider": {
           "type": "string",
@@ -839,7 +839,39 @@
         },
         "fallback": {
           "type": "boolean",
-          "meaning": "The chosen reranker failed and the fallback ordered them."
+          "meaning": "The chosen reranker gave no usable order, so its order was not used; reason says why."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "Why, on a fallback: 'no_candidates' (nothing to order), 'no_extension_source' (the extension system was not available), 'timeout' (no answer in time), 'no_ranking' (it answered without an order), 'invalid_ranking' (its order was incomplete or malformed) or 'error' (it failed, or could not be loaded: see the error fields).",
+          "values": [
+            "no_candidates",
+            "no_extension_source",
+            "timeout",
+            "no_ranking",
+            "invalid_ranking",
+            "error"
+          ]
+        },
+        "error_type": {
+          "type": "string",
+          "meaning": "Class of the error that was thrown (for example 'TypeError', 'AbortError'), or the JS type when something other than an error was thrown."
+        },
+        "error_code": {
+          "type": "string",
+          "meaning": "The error's own code when it has one (for example 'ECONNREFUSED', 'ENOENT')."
+        },
+        "error_message": {
+          "type": "string",
+          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters."
+        },
+        "error_where": {
+          "type": "string",
+          "meaning": "Where in our code it was thrown, as file:line. A packaged app names its bundle file (main.js), not the source file."
+        },
+        "http_status": {
+          "type": "number",
+          "meaning": "HTTP status the error carried, when it came from a web request."
         }
       }
     },
@@ -2170,7 +2202,7 @@
     },
     {
       "name": "code_correction_error",
-      "tells": "Asking for a corrected version of the code failed. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "tells": "Asking the AI for a corrected version of the code failed; the error fields say why. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
       "fields": {
         "source": {
           "type": "string",
@@ -2179,6 +2211,26 @@
         "requestId": {
           "type": "string",
           "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "error_type": {
+          "type": "string",
+          "meaning": "Class of the error that was thrown (for example 'TypeError', 'AbortError'), or the JS type when something other than an error was thrown."
+        },
+        "error_code": {
+          "type": "string",
+          "meaning": "The error's own code when it has one (for example 'ECONNREFUSED', 'ENOENT')."
+        },
+        "error_message": {
+          "type": "string",
+          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters."
+        },
+        "error_where": {
+          "type": "string",
+          "meaning": "Where in our code it was thrown, as file:line. A packaged app names its bundle file (main.js), not the source file."
+        },
+        "http_status": {
+          "type": "number",
+          "meaning": "HTTP status the error carried, when it came from a web request."
         }
       }
     },
@@ -2206,7 +2258,7 @@
     },
     {
       "name": "code_verify_error",
-      "tells": "Verifying the code failed with an error. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "tells": "Checking the code stopped with an error of its own (not a failed test); the error fields say why. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
       "fields": {
         "source": {
           "type": "string",
@@ -2215,6 +2267,26 @@
         "requestId": {
           "type": "string",
           "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
+        },
+        "error_type": {
+          "type": "string",
+          "meaning": "Class of the error that was thrown (for example 'TypeError', 'AbortError'), or the JS type when something other than an error was thrown."
+        },
+        "error_code": {
+          "type": "string",
+          "meaning": "The error's own code when it has one (for example 'ECONNREFUSED', 'ENOENT')."
+        },
+        "error_message": {
+          "type": "string",
+          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters."
+        },
+        "error_where": {
+          "type": "string",
+          "meaning": "Where in our code it was thrown, as file:line. A packaged app names its bundle file (main.js), not the source file."
+        },
+        "http_status": {
+          "type": "number",
+          "meaning": "HTTP status the error carried, when it came from a web request."
         }
       }
     }

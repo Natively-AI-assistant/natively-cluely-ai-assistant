@@ -39,6 +39,7 @@
 
 import { processSingleton, resetProcessSingleton, setProcessSingleton } from '../extensions/singleton';
 import type { RankedCandidate, RerankCandidate } from '../extensions/types';
+import { errorFields } from '../telemetry/scrubCore.mjs';
 
 /** Default per-call ceiling. Matches the Phase 2 host `rerank` timeout. */
 export const EXTENSION_RERANK_TIMEOUT_MS = 10_000;
@@ -70,6 +71,15 @@ export interface RerankSeamPort {
   readonly lastFailure?: string | null;
 }
 
+/** Why the caller kept its existing ordering (or used the fallback): every case this registry has. */
+export type RerankFallbackReason =
+  | 'no_candidates'
+  | 'no_extension_source'
+  | 'timeout'
+  | 'no_ranking'
+  | 'invalid_ranking'
+  | 'error';
+
 export interface RerankOutcome {
   /** Which kind of reranker ran, so telemetry can tell hosted from local. */
   provider?: 'openrouter' | 'extension';
@@ -78,7 +88,25 @@ export interface RerankOutcome {
   latencyMs: number;
   /** True when the caller must keep its existing ordering. */
   fallback: boolean;
+  /** The reason in words, for local logs. May be an error's own text: never sent. */
   reason?: string;
+  /** The reason as a code: what telemetry sends. */
+  reasonCode?: RerankFallbackReason;
+  /** What was thrown, when reasonCode is 'error'. Sent only through errorFields. */
+  error?: unknown;
+}
+
+/** The properties of one `extension_rerank` event: a reason code, and on a throw the scrubbed error fields. */
+export function rerankTelemetryProps(outcome: RerankOutcome): Record<string, unknown> {
+  return {
+    provider: outcome.provider,
+    rerankerId: outcome.rerankerId,
+    candidateCount: outcome.candidateCount,
+    latencyMs: outcome.latencyMs,
+    fallback: outcome.fallback,
+    reason: outcome.reasonCode,
+    ...(outcome.reasonCode === 'error' ? errorFields(outcome.error) : {}),
+  };
 }
 
 /**
@@ -254,14 +282,14 @@ export class RerankerRegistry {
       async rerank(query, passages) {
         const startedAt = now();
         let result: Array<{ index: number; score: number }> | null = null;
-        let reason: string | undefined;
+        let cause: Pick<RerankOutcome, 'reason' | 'reasonCode' | 'error'> = {};
 
         try {
           result = await hosted.rerank(query, passages);
-          if (!result) reason = 'hosted reranker returned no ranking';
+          if (!result) cause = { reason: 'hosted reranker returned no ranking', reasonCode: 'no_ranking' };
         } catch (error) {
           // A hosted reranker must not be able to throw into retrieval.
-          reason = error instanceof Error ? error.message : String(error);
+          cause = { reason: error instanceof Error ? error.message : String(error), reasonCode: 'error', error };
         }
 
         if (result) {
@@ -281,7 +309,7 @@ export class RerankerRegistry {
         const fallbackPort = registry.options.hostedFallbackPort?.() ?? null;
         if (fallbackPort) {
           registry.options.logger?.warn(
-            `[reranking] OpenRouter reranker unavailable (${reason ?? 'unknown'}); ` +
+            `[reranking] OpenRouter reranker unavailable (${cause.reason ?? 'unknown'}); ` +
             'using the local reranker for this request.',
           );
           try {
@@ -292,7 +320,7 @@ export class RerankerRegistry {
               candidateCount: passages.length,
               latencyMs: now() - startedAt,
               fallback: true,
-              reason,
+              ...cause,
             });
             return local;
           } catch {
@@ -306,7 +334,7 @@ export class RerankerRegistry {
           candidateCount: passages.length,
           latencyMs: now() - startedAt,
           fallback: true,
-          reason,
+          ...cause,
         });
         return null;
       },
@@ -322,7 +350,7 @@ export class RerankerRegistry {
     const startedAt = now();
     const timeoutMs = this.options.timeoutMs ?? EXTENSION_RERANK_TIMEOUT_MS;
 
-    const report = (fallback: boolean, reason?: string): void => {
+    const report = (fallback: boolean, reason?: string, reasonCode?: RerankFallbackReason, error?: unknown): void => {
       this.options.onOutcome?.({
         provider: 'extension',
         rerankerId: extensionId,
@@ -330,17 +358,19 @@ export class RerankerRegistry {
         latencyMs: now() - startedAt,
         fallback,
         reason,
+        reasonCode,
+        error,
       });
     };
 
     if (passages.length === 0) {
-      report(true, 'no candidates');
+      report(true, 'no candidates', 'no_candidates');
       return null;
     }
 
     const source = this.options.source;
     if (!source) {
-      report(true, 'no extension source');
+      report(true, 'no extension source', 'no_extension_source');
       return null;
     }
 
@@ -379,24 +409,24 @@ export class RerankerRegistry {
 
       if (result === 'timeout') {
         controller.abort();
-        report(true, `timed out after ${timeoutMs}ms`);
+        report(true, `timed out after ${timeoutMs}ms`, 'timeout');
         return null;
       }
       if (!result) {
-        report(true, 'reranker returned no ranking');
+        report(true, 'reranker returned no ranking', 'no_ranking');
         return null;
       }
 
       const mapped = this.toSeamResults(result, passages.length);
       if (!mapped) {
-        report(true, 'reranker returned an incomplete or invalid ranking');
+        report(true, 'reranker returned an incomplete or invalid ranking', 'invalid_ranking');
         return null;
       }
 
       report(false);
       return mapped;
     } catch (error) {
-      report(true, error instanceof Error ? error.message : String(error));
+      report(true, error instanceof Error ? error.message : String(error), 'error', error);
       return null;
     } finally {
       if (timer) clearTimeout(timer);
@@ -526,17 +556,7 @@ function defaultOptions(): RerankerRegistryOptions {
       try {
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         const { telemetryService } = require('../telemetry/TelemetryService');
-        telemetryService.track({
-          name: 'extension_rerank',
-          properties: {
-            provider: outcome.provider,
-            rerankerId: outcome.rerankerId,
-            candidateCount: outcome.candidateCount,
-            latencyMs: outcome.latencyMs,
-            fallback: outcome.fallback,
-            reason: outcome.reason,
-          },
-        });
+        telemetryService.track({ name: 'extension_rerank', properties: rerankTelemetryProps(outcome) });
       } catch {
         /* telemetry never blocks retrieval */
       }

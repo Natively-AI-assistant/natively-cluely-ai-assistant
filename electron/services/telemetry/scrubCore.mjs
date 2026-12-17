@@ -230,19 +230,48 @@ function httpStatusOf(v) {
 // frame names the bundle: …/app.asar/dist-electron/electron/main.js).
 const OWN_SEGMENTS = new Set(['electron', 'premium', 'src', 'dist-electron', 'app.asar', 'app.asar.unpacked'])
 
+/** A script's file name: the only kind of name error_where may carry. */
+const SCRIPT_FILE = /^[\w.$-]{1,120}\.(?:[mc]?js|[mc]?ts|tsx|jsx)$/
+const FRAME_LINE = /^\s+at /
+const STACK_TAIL = 16_384
+
+/**
+ * The frame lines of a V8 stack: one unbroken run of indented "at " lines. The
+ * header before them holds the message, whose own lines can read like frames
+ * ("at C:\…\Resume.pdf:3"), so when the stack still has the message the run is
+ * the one right behind it. When it does not (the message was changed after the
+ * throw) the run is the one that ends the stack.
+ */
+function frameLines(stack, message) {
+  if (typeof message === 'string' && message) {
+    const at = stack.indexOf(message)
+    if (at >= 0 && !stack.slice(0, at).includes('\n')) {
+      const [behind, ...lines] = stack.slice(at + message.length).split('\n', 61)
+      if (behind.trim() === '') {
+        const end = lines.findIndex((l) => !FRAME_LINE.test(l))
+        return end < 0 ? lines : lines.slice(0, end)
+      }
+    }
+  }
+  const lines = stack.slice(-STACK_TAIL).trimEnd().split('\n')
+  let first = lines.length
+  while (first > 0 && FRAME_LINE.test(lines[first - 1])) first--
+  return lines.slice(first)
+}
+
 /**
  * `<basename>:<line>` of the first stack frame inside our code, or undefined.
+ * Reads frames only, never a line of the message (frameLines), and reports
+ * only a script's file name (SCRIPT_FILE).
  * Skips Node and Electron internals (node:…, electron/js2c/…), node_modules
  * (also inside app.asar) and frames with no file. V8 frames only (main
  * process and Chromium renderer): "at fn (location:line:col)" or "at location:line:col".
  * The same parse reads Windows (C:\…, \\?\…), POSIX, file:// and http:// locations.
  */
-function firstOwnFrame(stack) {
+function firstOwnFrame(stack, message) {
   if (typeof stack !== 'string') return undefined
-  for (const raw of stack.split('\n', 60)) {
-    const line = raw.trim()
-    if (!line.startsWith('at ')) continue
-    let loc = line.slice(3)
+  for (const raw of frameLines(stack, message)) {
+    let loc = raw.trim().slice(3)
     // "fn (location)": the location starts after the first " (" and runs to the
     // final ")". A path may hold parentheses too (C:\Program Files (x86)\…).
     const open = loc.indexOf(' (')
@@ -258,7 +287,7 @@ function firstOwnFrame(stack) {
     if (lower.includes('node_modules')) continue
     if (!lower.some((s) => OWN_SEGMENTS.has(s))) continue
     const base = segs[segs.length - 1]
-    if (!base || base.length > 120) continue
+    if (!SCRIPT_FILE.test(base)) continue
     return `${base}:${m[2]}`
   }
   return undefined
@@ -289,7 +318,7 @@ export function errorFields(err, { provider, httpStatus, providerCode } = {}) {
     if ((typeof code === 'string' || typeof code === 'number') && CODE_SHAPE.test(String(code))) out.error_code = String(code)
     const message = isObj ? prop(err, 'message') : (typeof err === 'string' ? err : undefined)
     out.error_message = typeof message === 'string' ? scrubErrorMessage(message) : ''
-    const where = isObj ? firstOwnFrame(prop(err, 'stack')) : undefined
+    const where = isObj ? firstOwnFrame(prop(err, 'stack'), message) : undefined
     if (where) out.error_where = where
     const status = httpStatusOf(httpStatus) ?? (isObj ? (httpStatusOf(prop(err, 'status')) ?? httpStatusOf(prop(err, 'statusCode')) ?? httpStatusOf(prop(prop(err, 'response'), 'status'))) : undefined)
     if (status !== undefined) out.http_status = status
