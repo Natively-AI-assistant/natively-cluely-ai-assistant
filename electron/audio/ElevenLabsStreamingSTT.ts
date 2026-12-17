@@ -8,6 +8,7 @@ import { RECOGNITION_LANGUAGES } from '../config/languages';
 import { streamingStttWsOptions } from './dnsHelpers';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { ELEVENLABS_RT_MODEL } from './sttModelCatalog';
+import { SttReopenMark, type SttErrorReopen } from './sttReopen';
 
 const ELEVENLABS_WS_URL = 'wss://api.elevenlabs.io/v1/speech-to-text/realtime';
 // Cap reconnect attempts so a flapping network can't drive an indefinite WS
@@ -54,7 +55,9 @@ export function elevenLabsServerError(msg: any): Error {
         : (raw && typeof raw === 'object' && typeof raw.message === 'string' ? raw.message : '');
     const code = typeof (msg?.message_type ?? msg?.type) === 'string' ? (msg.message_type ?? msg.type) : 'error';
     const message = text ? `ElevenLabs ${code}: ${text}` : `ElevenLabs ${code}`;
-    return Object.assign(new Error(message), { code, terminal: ELEVENLABS_TERMINAL_ERRORS.has(code) });
+    // Its own limit on a session's length: a new session is the plan, not a fault.
+    const reopen: SttErrorReopen | undefined = code === 'session_time_limit_exceeded' ? 'planned' : undefined;
+    return Object.assign(new Error(message), { code, terminal: ELEVENLABS_TERMINAL_ERRORS.has(code), ...(reopen ? { reopen } : {}) });
 }
 
 /**
@@ -106,6 +109,8 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
     private reconnectTimer: NodeJS.Timeout | null = null;
     /** When the current socket opened (0: none open). See ELEVENLABS_HEALTHY_SESSION_MS. */
     private sessionOpenedAt = 0;
+    /** Why the next session opens, for the diagnostics (sttReopen.ts). */
+    private readonly reopen = new SttReopenMark();
     private inputSampleRate = 48000; // what the mic/system audio captures at
     private targetSampleRate = 16000; // what ElevenLabs Scribe realtime requires
     
@@ -167,8 +172,7 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
             this.languageCode = newCode;
             if (this.isActive) {
                 console.log('[ElevenLabsStreaming] Restarting session to apply new language...');
-                this.stop();
-                this.start();
+                this.reopen.restart(() => { this.stop(); this.start(); });
             }
         }
     }
@@ -182,6 +186,7 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
         this.isActive = true;          // Set immediately so write() buffers audio during WS handshake
         this.shouldReconnect = true;
         this.reconnectAttempts = 0;
+        this.reopen.clear();
         this.connect();
     }
 
@@ -439,7 +444,7 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
                         }
                         // Session ready for audio: main maps it to awaiting-audio, which
                         // clears "Transcription Reconnecting" after a reconnect (2026-11-09).
-                        try { this.emit('connected'); } catch { /* listeners never break the socket */ }
+                        try { this.emit('connected', this.reopen.opened()); } catch { /* listeners never break the socket */ }
                         break;
 
                     case 'partial_transcript':
@@ -478,6 +483,7 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
             const livedMs = this.sessionOpenedAt ? Date.now() - this.sessionOpenedAt : 0;
             this.sessionOpenedAt = 0;
             if (livedMs >= ELEVENLABS_HEALTHY_SESSION_MS) this.reconnectAttempts = 0;
+            this.reopen.lost(code);
             const action = elevenLabsCloseAction(this.shouldReconnect, code, livedMs);
             if (action === 'stop') this.isActive = false;
             else if (action === 'reconnect') this.scheduleReconnect();
@@ -498,9 +504,11 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
             // user should see as "reconnecting": the close that follows keeps
             // the provider active and the next audio opens a new session.
             console.log('[ElevenLabsStreaming] Server closed an idle session; reconnecting on the next audio.');
+            this.reopen.ending('idle');
             return;
         }
         console.error('[ElevenLabsStreaming] Server error:', msgType, msg.error);
+        if (msgType === 'session_time_limit_exceeded') this.reopen.ending('planned');
         if (action === 'terminal') {
             // Retrying cannot help and would spend credits / spam the server.
             // Clear any queued reconnect (write()'s lazy-connect or a prior

@@ -3,6 +3,7 @@ import { EventEmitter } from 'events';
 import WebSocket from 'ws';
 import { RECOGNITION_LANGUAGES } from '../config/languages';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
+import { SttReopenMark, type SttErrorReopen } from './sttReopen';
 
 const URL = 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime';
 const OUTPUT_RATE = 16_000;
@@ -30,9 +31,12 @@ export function qwenEventError(error: { code?: string; type?: string; message?: 
     const code = String(error?.code || error?.type || '').trim();
     const text = String(error?.message || '').trim() || 'Qwen ASR rejected the request';
     const terminal = QWEN_TERMINAL_ERROR.test(code);
+    // An event on an open connection: if Qwen closes it after this, the close says so.
+    const reopen: SttErrorReopen = 'none';
     return Object.assign(new Error(code ? `Qwen ASR ${code}: ${text}` : text), {
         ...(code ? { code } : {}),
         terminal,
+        reopen,
     });
 }
 
@@ -58,6 +62,8 @@ export class QwenRealtimeSTT extends EventEmitter {
     private reconnectTimer: NodeJS.Timeout | null = null;
     private sequence = 0;
     private terminalFailure = false;
+    /** Why the next session opens, for the diagnostics (sttReopen.ts). */
+    private readonly reopen = new SttReopenMark();
 
     private readonly silenceTail = new RealtimeSilenceTail({
         tailMs: 800,
@@ -89,6 +95,7 @@ export class QwenRealtimeSTT extends EventEmitter {
         this.terminalFailure = false;
         this.reconnectAttempts = 0;
         this.readyAt = 0;
+        this.reopen.clear();
         this.connect();
     }
 
@@ -201,7 +208,7 @@ export class QwenRealtimeSTT extends EventEmitter {
                 for (const chunk of pending) this.appendAudio(ws, chunk);
                 // Session ready for audio: main maps it to awaiting-audio, which
                 // clears "Transcription Reconnecting" after a reconnect (2026-11-09).
-                try { this.emit('connected'); } catch { /* listeners never break the socket */ }
+                try { this.emit('connected', this.reopen.opened()); } catch { /* listeners never break the socket */ }
             } else if (event.type === 'conversation.item.input_audio_transcription.text') {
                 if (!this.active) return;
                 const text = `${event.text ?? ''}${event.stash ?? ''}`.trim();
@@ -229,8 +236,9 @@ export class QwenRealtimeSTT extends EventEmitter {
             if (this.active && !refused) this.emit('error', error);
         });
 
-        ws.on('close', () => {
+        ws.on('close', (code) => {
             if (this.socket !== ws) return;
+            this.reopen.lost(code);
             this.socket = null;
             this.ready = false;
             if (!this.active || this.terminalFailure) return;

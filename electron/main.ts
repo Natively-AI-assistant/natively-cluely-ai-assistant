@@ -1377,6 +1377,7 @@ import { LOCAL_STT_PROVIDERS, SttGapRecoveryCoordinator, recoveredLineMayBeAnswe
 import { SttFailover, failoverNotice, type FailoverCause, type FailoverStatus } from "./audio/sttFailover"
 import { waitForPendingWork } from "./audio/sttTailTiming"
 import { createMeetingAudio } from "./audio/meetingAudio"
+import type { SttReopen } from "./audio/sttReopen"
 import { rendererCaptureFallbackHere } from "./audio/fallback/fallbackPolicy"
 import { speechCodeToSend, speechProviderToSend } from "./services/telemetry/userRunAi.mjs"
 import { resolveAutoAnswerThresholds } from "./context-intelligence/policies/mode-policy-registry"
@@ -1730,6 +1731,11 @@ export class AppState {
   /** The app quits: a meeting still running sends its meeting_audio now, to be saved with the events not sent yet. */
   public endMeetingAudioForQuit(): void {
     this.meetingAudio.end();
+  }
+  /** The process ends without a before-quit (restart-app, Windows ending the session): the same, and what is still queued is saved here. */
+  public saveMeetingAudioForExit(): void {
+    this.endMeetingAudioForQuit();
+    try { require('./services/telemetry/desktopRelay').stopAndSaveDesktopRelaySync(); } catch { /* never in the way of the exit */ }
   }
   // Serializes start/stop so two transitions can never interleave. This is the
   // ONLY mutual-exclusion layer: _meetingGeneration, the _audioInitPromise
@@ -5063,7 +5069,7 @@ export class AppState {
       this.meetingAudio.sttStarted(gapSource);
       return rawStart();
     };
-    stt.on('connected', () => this.meetingAudio.sttConnected(gapSource));
+    stt.on('connected', (about?: { reopen?: SttReopen }) => this.meetingAudio.sttConnected(gapSource, about?.reopen));
     stt.on('transcript', (segment: { text: string, isFinal: boolean, confidence: number, speakerId?: string, voiceEpoch?: number }) => {
       // While a stand-in leads, the primary's partials wait; its first final
       // means it is back (and is dropped when the stand-in already said it).
@@ -13040,6 +13046,7 @@ if (process.env.THINKING_MATRIX === '1') {
       try { appState.getLiveNotes().flushEndedSave(); } catch { /* best effort */ }
       return appState.getIntelligenceManager().flushLiveMeeting(endedBy);
     },
+    onWindowsSessionEnd: () => appState.saveMeetingAudioForExit(),
   });
   meetingDetector.setEnabled(meetingDetectionOn);
 

@@ -253,6 +253,12 @@ export interface QuitFlushDeps {
     existingWindows?: () => Array<{ on(ev: 'session-end', fn: () => void): unknown }>;
     /** Writes the running meeting, if any; returns whether a row was written. */
     flush: (endedBy: 'quit' | 'os_session_end') => boolean;
+    /**
+     * Windows only, once, after the flush: the session ends without the
+     * before-quit that saves the rest. macOS quits the app as usual, and a
+     * shutdown can still be called off there.
+     */
+    onWindowsSessionEnd?: () => void;
     log?: (line: string) => void;
     now?: () => number;
 }
@@ -266,11 +272,11 @@ export function registerQuitFlush(deps: QuitFlushDeps): QuitFlushHook[] {
     const log = deps.log ?? ((l: string) => console.log(l));
     const now = deps.now ?? Date.now;
     let lastSessionEndAt = -Infinity;
-    const run = (endedBy: 'quit' | 'os_session_end', on: string) => {
+    const run = (endedBy: 'quit' | 'os_session_end', on: string): boolean => {
         const t0 = now();
         // Every window hears the same session end; one write is enough.
         if (endedBy === 'os_session_end') {
-            if (t0 - lastSessionEndAt < 2_000) return;
+            if (t0 - lastSessionEndAt < 2_000) return false;
             lastSessionEndAt = t0;
         }
         try {
@@ -279,6 +285,11 @@ export function registerQuitFlush(deps: QuitFlushDeps): QuitFlushHook[] {
         } catch (err) {
             log(`[LiveMeetingJournal] flush on ${on} failed: ${(err as Error)?.message}`);
         }
+        return true;
+    };
+    const windowsSessionEnd = () => {
+        if (!run('os_session_end', 'Windows session end')) return;
+        try { deps.onWindowsSessionEnd?.(); } catch { /* the session ends either way */ }
     };
     const hooks = quitFlushHooks(deps.platform);
     for (const hook of hooks) {
@@ -295,10 +306,10 @@ export function registerQuitFlush(deps: QuitFlushDeps): QuitFlushHook[] {
             case 'window:session-end':
                 // Every window, open now or later: Windows tells each of them.
                 for (const win of deps.existingWindows?.() ?? []) {
-                    win.on('session-end', () => run('os_session_end', 'Windows session end'));
+                    win.on('session-end', windowsSessionEnd);
                 }
                 deps.app.on('browser-window-created', (_e, win) => {
-                    win.on('session-end', () => run('os_session_end', 'Windows session end'));
+                    win.on('session-end', windowsSessionEnd);
                 });
                 break;
         }

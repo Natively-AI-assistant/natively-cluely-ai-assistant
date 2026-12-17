@@ -2464,7 +2464,7 @@
     },
     {
       "name": "meeting_audio",
-      "tells": "What one channel of a meeting heard, and with what. Two per meeting (mic and system), also when a channel got nothing, sent when the last lines are in or when the app quits during the meeting. Read it first when a user says the app did not hear: no seconds_captured is a capture problem, seconds without sound is a muted or wrong device, sound without final_lines is a speech-to-text problem.",
+      "tells": "What one channel of a meeting heard, and with what. Two per meeting (mic and system), also when a channel got nothing, sent when the last lines are in, or when the app quits or restarts or Windows shuts down during the meeting. Read it first when a user says the app did not hear, and read its fields together, because most of them have an innocent cause too. No seconds_captured: the capture gave nothing (see capture_backend and capture_failed). seconds_with_sound without final_lines: sound came in and no text came back, so look at the speech to text (stt_route, stt_no_text, stt_error), unless it was music or noise. No seconds_with_sound: nothing as loud as normal speech came through, which is also what a channel looks like on which nobody spoke. Then final_lines say whether speech was heard all the same, loudest_dbfs whether something quieter was there, and the other channel whether the meeting had speech at all. If that one has lines and this one has nothing, it is a muted or wrong device or somebody who only listened, and these numbers cannot say which.",
       "fields": {
         "channel": {
           "type": "string",
@@ -2480,7 +2480,11 @@
         },
         "seconds_with_sound": {
           "type": "number",
-          "meaning": "Seconds of it that were louder than about -44 dBFS, measured every tenth of a second on what the capture gave, so also while the user was muted in the call or had transcription paused."
+          "meaning": "Seconds of it that were louder than about -44 dBFS, measured every tenth of a second on what the capture gave, so also while the user was muted in the call or had transcription paused. 0 does not mean a fault: nobody may have spoken, or somebody spoke more quietly than that (see loudest_dbfs)."
+        },
+        "loudest_dbfs": {
+          "type": "number",
+          "meaning": "How loud the loudest tenth of a second that arrived was (its RMS), in whole dBFS: 0 is full scale, seconds_with_sound starts at about -44. With no seconds_with_sound it shows that something quieter came through, for example -47: a quiet talker, a low microphone level or noise. Absent when every sample that arrived was zero. The capture turns quiet audio (on a Mac's microphone also sound that is not a voice) into zeros before it is measured, so an absent value cannot tell a muted device from a quiet room."
         },
         "final_lines": {
           "type": "number",
@@ -2675,7 +2679,7 @@
     },
     {
       "name": "stt_connected",
-      "tells": "A streaming speech-to-text provider opened its connection on one channel and is ready for audio: the first time, and after each drop. Providers without a connection (Groq, Azure, IBM Watson, a local model, a server of the user's) and Google never send it, so its absence says nothing about them. Not sent for a provider that is down while another stands in. At most 11 per channel and meeting.",
+      "tells": "A streaming speech-to-text provider opened its connection on one channel and is ready for audio: the first time, and after each drop. A new connection that stt_reconnect does not count as a drop is not sent here either. Providers without a connection (Groq, Azure, IBM Watson, a local model, a server of the user's) and Google never send it, so its absence says nothing about them. Not sent for a provider that is down while another stands in. At most 11 per channel and meeting.",
       "fields": {
         "channel": {
           "type": "string",
@@ -2724,7 +2728,7 @@
     },
     {
       "name": "stt_reconnect",
-      "tells": "A streaming speech-to-text provider lost its connection on one channel and is getting it back: one per failed attempt (stt_error is sent for the first of a row only). At most 10 per channel and meeting, so 10 means a connection that kept dropping.",
+      "tells": "A streaming speech-to-text provider lost its connection on one channel and is getting it back: one per failed attempt (stt_error is sent for the first of a row only). Not a drop, so not sent and not counted: a new connection the app or the provider made on purpose (another language or sample rate, 'Answer Now' with NVIDIA NIM, the provider's limit on a session's length, a restart of our server), one after the provider closed a silent connection, and an error that left the connection open. At most 10 per channel and meeting, so 10 means a connection that kept dropping; if most of them say 'unknown', it may be a provider that keeps ending quiet connections without saying so.",
       "fields": {
         "channel": {
           "type": "string",
@@ -2757,13 +2761,14 @@
         },
         "reason": {
           "type": "string",
-          "meaning": "Why, as far as the error says: 'network' (no connection, name not found, reset), 'timeout', 'server_error' (HTTP 5xx), 'rate_limit' (HTTP 429), 'closed' (the provider closed it) or 'other'.",
+          "meaning": "Why, as far as the error says: 'network' (no connection, name not found, reset), 'timeout', 'server_error' (HTTP 5xx), 'rate_limit' (HTTP 429), 'closed' (it broke off or the provider cut it, with no error of its own), 'unknown' (the provider ended it normally and did not say why: silence, a limit of its own or a fault, the app cannot tell) or 'other' (an error that is none of these).",
           "values": [
             "network",
             "timeout",
             "server_error",
             "rate_limit",
             "closed",
+            "unknown",
             "other"
           ]
         }

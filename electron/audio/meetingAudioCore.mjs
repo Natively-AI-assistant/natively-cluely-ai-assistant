@@ -49,14 +49,17 @@ function energyOf(buffer, from, to) {
  * 16-bit little-endian mono PCM, which is what both platforms' captures and the
  * Chromium fallback hand over, at any rate and in chunks of any length. A frame
  * of `frameMs` is sound when its RMS is at least `soundRms` of full scale
- * (0.006 is about -44 dBFS).
+ * (0.006 is about -44 dBFS). The loudest frame's RMS is kept, for a channel whose
+ * sound never got that loud.
  */
 export function createMeetingAudioMeter({ frameMs = 100, soundRms = 0.006 } = {}) {
   const loud = (soundRms * 32768) ** 2
   /** `filled` and `energy`: the frame that is not full yet, carried from chunk to chunk. */
-  const channels = Object.fromEntries(CHANNELS.map((c) => [c, { rate: 0, size: 0, filled: 0, energy: 0, captured: 0, sound: 0, lines: 0 }]))
+  const channels = Object.fromEntries(CHANNELS.map((c) => [c, { rate: 0, size: 0, filled: 0, energy: 0, captured: 0, sound: 0, loudest: 0, lines: 0 }]))
   const soundOf = (c) => (c.filled > 0 && c.energy >= loud * c.filled ? c.filled / c.rate : 0)
-  const close = (c) => { c.sound += soundOf(c); c.filled = 0; c.energy = 0 }
+  /** Mean square of the loudest frame. One that did not fill up counts as a whole one that ended in silence: a few samples are never the loudest. */
+  const loudestOf = (c) => (c.size > 0 ? Math.max(c.loudest, c.energy / c.size) : 0)
+  const close = (c) => { c.sound += soundOf(c); c.loudest = loudestOf(c); c.filled = 0; c.energy = 0 }
 
   return {
     /** Counts one chunk. Returns the seconds of sound in the frames it completed. */
@@ -93,7 +96,13 @@ export function createMeetingAudioMeter({ frameMs = 100, soundRms = 0.006 } = {}
     summary() {
       return CHANNELS.map((channel) => {
         const c = channels[channel]
-        return { channel, seconds_captured: tenths(c.captured), seconds_with_sound: tenths(c.sound + soundOf(c)), final_lines: c.lines }
+        const loudest = loudestOf(c)
+        return {
+          channel, seconds_captured: tenths(c.captured), seconds_with_sound: tenths(c.sound + soundOf(c)),
+          // Left out when every sample was zero: there is no level to give.
+          ...(loudest > 0 ? { loudest_dbfs: Math.round(10 * Math.log10(loudest / 32768 ** 2)) + 0 } : {}),
+          final_lines: c.lines,
+        }
       })
     },
   }
@@ -225,6 +234,8 @@ const DEVICE_BURST_MS = 5000
 const DENIED_JUST_BEFORE_MS = 15000
 /** main.ts's own signal that the default microphone moved, sent down the capture's error path to rebuild it. Not a failure. */
 const DEFAULT_MIC_MOVED = /^Default microphone changed to /
+/** What a speech class says about a new connection, or an error, that is not a lost connection (sttReopen.ts, ruling AR17). */
+const NOT_A_DROP = new Set(['planned', 'idle', 'none'])
 
 const routeOf = (provider) => (provider === UNKNOWN_AI ? 'unknown' : speechRoute(provider))
 
@@ -284,6 +295,7 @@ export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeech
       fellBack: false,
       denied: false,
       connected: false,
+      toldOpen: false, // connected, and no drop was told since
       waitingSince: null,
       standIn: null,
       sent: {},
@@ -425,7 +437,7 @@ export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeech
       const provider = speechProviderToSend(id, { ownServer })
       speech[channel] = { provider, route: about?.noKey ? 'no_key' : routeOf(provider), streaming: about?.streaming === true }
       const c = channelOf(channel)
-      if (c) Object.assign(c, { standIn: null, connected: false, waitingSince: null })
+      if (c) Object.assign(c, { standIn: null, connected: false, toldOpen: false, waitingSince: null })
     },
     sttStarted(channel) {
       const c = channelOf(channel)
@@ -435,26 +447,33 @@ export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeech
       const c = channelOf(channel)
       if (c) Object.assign(c, { connected: false, waitingSince: null })
     },
-    /** The provider's connection is open. While a stand-in leads, the one that is down opens one every minute: not told. */
-    sttConnected(channel) {
+    /**
+     * The provider's connection is open. `reopen`: why the class opened a new
+     * one, in its own words; without them it is the first one, or the app
+     * stopped and started the class. While a stand-in leads, the one that is
+     * down opens one every minute: not told.
+     */
+    sttConnected(channel, reopen) {
       const c = channelOf(channel)
       const s = speech[channel]
       if (!c || !s) return
-      const dropped = c.connected
-      const ms = !dropped && c.waitingSince !== null ? Math.max(0, Math.round(now() - c.waitingSince)) : undefined
-      c.connected = true
+      const onPurpose = NOT_A_DROP.has(reopen)
+      const unchanged = c.toldOpen && onPurpose
+      const dropped = c.toldOpen && !onPurpose && (c.connected || !!reopen)
+      const ms = !dropped && !c.connected && c.waitingSince !== null ? Math.max(0, Math.round(now() - c.waitingSince)) : undefined
+      c.connected = c.toldOpen = true
       c.waitingSince = null
-      if (c.standIn) return
-      if (dropped) tell('stt_reconnect', c, { provider: s.provider, reason: 'closed' })
+      if (c.standIn || unchanged) return
+      if (dropped) tell('stt_reconnect', c, { provider: s.provider, reason: reopen === 'closed' ? 'closed' : 'unknown' })
       tell('stt_connected', c, { provider: s.provider, stt_route: s.route, ms })
     },
-    /** The provider lost its connection and is getting it back. */
+    /** The provider lost its connection and is getting it back, unless its error says that it lost none. */
     sttRetry(channel, err, httpStatus) {
       const c = channelOf(channel)
       const s = speech[channel]
-      if (!c || !s?.streaming) return
+      if (!c || !s?.streaming || NOT_A_DROP.has(err?.reopen)) return
       if (c.connected || c.waitingSince === null) c.waitingSince = now()
-      c.connected = false
+      c.connected = c.toldOpen = false
       tell('stt_reconnect', c, { provider: s.provider, reason: sttReconnectReason(err, httpStatus) })
     },
     /** Another provider took the channel over (sttFailover.ts), or it went back to its own. */

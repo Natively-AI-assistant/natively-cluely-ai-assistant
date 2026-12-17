@@ -2,6 +2,7 @@ import { EventEmitter } from 'events';
 import { RECOGNITION_LANGUAGES } from '../config/languages';
 import { createNvcfStreamingRecognize } from './rivaProto';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
+import { SttReopenMark } from './sttReopen';
 import {
   DEFAULT_NVIDIA_NIM_STT_MODEL,
   NVIDIA_NIM_STT_MODEL_CONFIG,
@@ -69,6 +70,8 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
   // Bumped on every connect(). Handlers capture their own generation so a dead
   // stream's late 'error'/'end' cannot null out its replacement.
   private generation = 0;
+  /** Why the next stream opens, for the diagnostics (sttReopen.ts). */
+  private readonly reopen = new SttReopenMark();
 
   /**
    * The gRPC stream factory, injectable so the response handling — notably the
@@ -120,6 +123,7 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
     if (this.active) return;
     this.active = true;
     this.reconnectAttempts = 0;
+    this.reopen.clear();
     this.connect();
   }
   stop() {
@@ -166,6 +170,7 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
     const dying = this.stream;
     if (!dying) return;
     this.stream = null;      // no further writes reach the call being closed
+    this.reopen.because('planned');
     this.connect();          // new stream first, so `dying`'s handlers go stale
     try { dying.end(); } catch { /* already gone; the replacement is live */ }
   }
@@ -204,6 +209,7 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
       // rebuild rather than raising an STT error the user cannot act on.
       console.warn('[NvidiaNimSTT] write failed, dropping stream for reconnect:', (e as Error)?.message);
       this.stream = null;
+      this.reopen.because('closed');
       if (this.active) this.scheduleReconnect();
     }
   }
@@ -258,7 +264,7 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
         // after a reconnect (2026-11-09). Once per stream.
         if (gen === this.generation && !announced) {
           announced = true;
-          try { this.emit('connected'); } catch { /* listeners never break the stream */ }
+          try { this.emit('connected', this.reopen.opened()); } catch { /* listeners never break the stream */ }
         }
         for (const result of response?.results || []) {
           const alt = result?.alternatives?.[0];
@@ -275,6 +281,7 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
       this.stream.on('error', (error: Error) => {
         if (gen !== this.generation) return;
         this.stream = null;
+        this.reopen.because('closed');
         if (!this.active) return;
         const err = nvidiaNimStreamError(error);
         if ((err as any).terminal) {
@@ -294,6 +301,8 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
         if (gen !== this.generation) return;
         this.stream = null;
         if (Date.now() - startedAt >= NVIDIA_NIM_HEALTHY_STREAM_MS) this.reconnectAttempts = 0;
+        // An idle end and a limit of NVIDIA's own look the same from here.
+        this.reopen.because('unknown');
         if (this.active) this.scheduleReconnect();
       });
       // Field names are camelCase because the proto loads with keepCase:false.

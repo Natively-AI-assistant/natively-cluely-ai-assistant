@@ -521,6 +521,26 @@ test('quit flush (win32): every window\'s session-end, open now or later, writes
     assert.equal(pm.handlers.shutdown, undefined, 'no powerMonitor hook on Windows');
 });
 
+test('quit flush: what Windows needs at the end of a session runs once, after the write, and on no other way out', () => {
+    for (const platform of ['win32', 'darwin', 'linux']) {
+        const app = fakeEmitter();
+        const pm = fakeEmitter();
+        const windows = [fakeEmitter(), fakeEmitter()];
+        const order = [];
+        registerQuitFlush({
+            platform, app, powerMonitor: pm, existingWindows: () => windows, now: () => 0,
+            flush: (by) => { order.push(by); throw new Error('disk full'); },
+            onWindowsSessionEnd: () => { order.push('rest'); throw new Error('no'); },
+        });
+        app.emit('before-quit');
+        app.emit('will-quit');
+        assert.deepEqual(order.splice(0), ['quit', 'quit']);
+        if (platform === 'darwin') pm.emit('shutdown');
+        assert.doesNotThrow(() => windows.forEach((w) => w.emit('session-end')));
+        assert.deepEqual(order, { win32: ['os_session_end', 'rest'], darwin: ['os_session_end'], linux: [] }[platform]);
+    }
+});
+
 test('quit flush: a throwing flush never throws out of the quit handler', () => {
     const app = fakeEmitter();
     const logs = [];

@@ -8,6 +8,7 @@ import { nativelyIdentityHeaders } from '../services/nativelyIdentity';
 import { streamingStttWsOptions } from './dnsHelpers';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { nextVoiceEpoch, voiceIdFromLabel } from './sttDiarization';
+import { SttReopenMark, type SttReopen } from './sttReopen';
 
 /**
  * Real-time silence guaranteed after the local VAD says speech ended.
@@ -101,6 +102,17 @@ export function nativelyProServerError(msg: any, terminal: boolean): Error {
     const detail = typeof msg?.message === 'string' && msg.message.trim() ? `: ${msg.message.trim()}` : '';
     return Object.assign(new Error(`${code}${detail}`), { code, terminal });
 }
+
+/**
+ * The reasons our own servers put in the close frame when they end a session
+ * themselves (natively-api server.js, services/stt-relay): a restart, the relay's
+ * limit on a session's length, ten minutes in which no audio arrived.
+ */
+const NATIVELY_CLOSE_REASONS: ReadonlyMap<string, SttReopen> = new Map([
+    ['server_restart', 'planned'],
+    ['max_session_duration', 'planned'],
+    ['no_audio_input_abandoned', 'idle'],
+]);
 
 /**
  * NativelyProSTT
@@ -225,6 +237,8 @@ export class NativelyProSTT extends EventEmitter {
     // without one means the link is dead and we reconnect ourselves.
     private lastServerActivityAt = 0;
     private livenessTimer: NodeJS.Timeout | null = null;
+    /** Why the next connection opens, for the diagnostics (sttReopen.ts). */
+    private readonly reopen = new SttReopenMark();
     private static readonly LIVENESS_STALE_MS = 75_000;
     private static readonly LIVENESS_CHECK_MS = 15_000;
     // Server verdicts about the CREDENTIAL, not the network. Reconnecting cannot
@@ -363,6 +377,7 @@ export class NativelyProSTT extends EventEmitter {
             // Same 250ms gap pattern as setRecognitionLanguage to avoid the
             // server's concurrent_session_blocked race.
             if (this.pendingConnectTimer) clearTimeout(this.pendingConnectTimer);
+            this.reopen.because('planned');
             this.pendingConnectTimer = setTimeout(() => {
                 this.pendingConnectTimer = null;
                 if (this.isActive) this.connect();
@@ -386,6 +401,7 @@ export class NativelyProSTT extends EventEmitter {
             this.intentionalClose  = true;
             this.closeUpstream();
             if (this.pendingConnectTimer) clearTimeout(this.pendingConnectTimer);
+            this.reopen.because('planned');
             this.pendingConnectTimer = setTimeout(() => {
                 this.pendingConnectTimer = null;
                 if (this.isActive) this.connect();
@@ -439,6 +455,7 @@ export class NativelyProSTT extends EventEmitter {
             // Small delay so the server processes the old socket's close event before
             // the new connection arrives — prevents concurrent_session_blocked race.
             if (this.pendingConnectTimer) clearTimeout(this.pendingConnectTimer);
+            this.reopen.because('planned');
             this.pendingConnectTimer = setTimeout(() => {
                 this.pendingConnectTimer = null;
                 if (this.isActive) this.connect();
@@ -511,6 +528,7 @@ export class NativelyProSTT extends EventEmitter {
             clearTimeout(this.pendingConnectTimer);
             this.pendingConnectTimer = null;
         }
+        this.reopen.clear();
         this.connect();
     }
 
@@ -776,7 +794,7 @@ export class NativelyProSTT extends EventEmitter {
                         this.target.sameUrlFailures = 0;
                         this.emitTelemetry('relay_connected', { kind, region: this.target.config?.selectedRegion ?? 'railway', firstConnectMs });
                     }
-                    this.emit('connected', { provider: msg.provider, channel: this.channel });
+                    this.emit('connected', { provider: msg.provider, channel: this.channel, ...this.reopen.opened() });
                     // Delay resetting reconnectAttempts: only reset after 5 s of stability.
                     // An immediate reset means every rapid 1006 loop re-uses the minimum
                     // 1500 ms delay, causing an infinite tight reconnect storm.
@@ -807,6 +825,7 @@ export class NativelyProSTT extends EventEmitter {
                         this.intentionalClose = true;
                         this.closeUpstream();
                         if (this.pendingConnectTimer) clearTimeout(this.pendingConnectTimer);
+                        this.reopen.because('planned');
                         this.pendingConnectTimer = setTimeout(() => {
                             this.pendingConnectTimer = null;
                             if (this.isActive) this.connect();
@@ -894,7 +913,7 @@ export class NativelyProSTT extends EventEmitter {
             }
         }));
 
-        ws.on('close', (code: number) => guard(() => {
+        ws.on('close', (code: number, reason: Buffer) => guard(() => {
             this.isConnecting = false;
             this.isConnected  = false;
             this.connectedProvider = null;
@@ -919,6 +938,7 @@ export class NativelyProSTT extends EventEmitter {
                 // Railway url, this is a no-op and scheduleReconnect() behaves
                 // exactly as today. We DO NOT touch scheduleReconnect itself —
                 // it just dials connectUrl() (the advanced url) on its next tick.
+                this.reopen.lost(code, NATIVELY_CLOSE_REASONS.get(String(reason ?? '')));
                 this.maybeAdvanceTarget(connectUrl, code);
                 this.scheduleReconnect();
             }

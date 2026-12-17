@@ -147,12 +147,12 @@ test('main: a provider that reopens maps to awaiting-audio, from reconnecting on
 
 test('the streaming providers announce a session ready for audio', () => {
   const cases = {
-    'DeepgramStreamingSTT.ts': /LiveTranscriptionEvents\.Open[\s\S]*?this\.emit\('connected'\)/,
-    'SonioxStreamingSTT.ts': /console\.log\('\[SonioxStreaming\] Config sent'\);[\s\S]{0,300}this\.emit\('connected'\)/,
-    'OpenAIStreamingSTT.ts': /case 'transcription_session\.created':[\s\S]{0,1000}this\.emit\('connected'\)/,
-    'ElevenLabsStreamingSTT.ts': /case 'session_started':[\s\S]{0,800}this\.emit\('connected'\)/,
-    'QwenRealtimeSTT.ts': /event\.type === 'session\.updated'[\s\S]{0,700}this\.emit\('connected'\)/,
-    'NvidiaNimStreamingSTT.ts': /if \(gen === this\.generation && !announced\) \{\s*announced = true;\s*try \{ this\.emit\('connected'\);/,
+    'DeepgramStreamingSTT.ts': /LiveTranscriptionEvents\.Open[\s\S]*?this\.emit\('connected', this\.reopen\.opened\(\)\)/,
+    'SonioxStreamingSTT.ts': /console\.log\('\[SonioxStreaming\] Config sent'\);[\s\S]{0,300}this\.emit\('connected', this\.reopen\.opened\(\)\)/,
+    'OpenAIStreamingSTT.ts': /case 'transcription_session\.created':[\s\S]{0,1000}this\.emit\('connected', this\.reopen\.opened\(\)\)/,
+    'ElevenLabsStreamingSTT.ts': /case 'session_started':[\s\S]{0,800}this\.emit\('connected', this\.reopen\.opened\(\)\)/,
+    'QwenRealtimeSTT.ts': /event\.type === 'session\.updated'[\s\S]{0,700}this\.emit\('connected', this\.reopen\.opened\(\)\)/,
+    'NvidiaNimStreamingSTT.ts': /if \(gen === this\.generation && !announced\) \{\s*announced = true;\s*try \{ this\.emit\('connected', this\.reopen\.opened\(\)\);/,
   };
   for (const [file, re] of Object.entries(cases)) assert.match(read(`../${file}`), re, file);
 });

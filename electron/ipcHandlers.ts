@@ -8426,6 +8426,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     // app.exit skips before-quit: say it was a restart, or the next launch
     // reads this run as one that vanished (app_run_ended).
     try { require('./utils/lifecycleTracker').LifecycleTracker.getInstance().markRestart('restart-app'); } catch { /* best-effort */ }
+    // So does this: what a running meeting heard, and the diagnostics not sent yet.
+    try { appState.saveMeetingAudioForExit(); } catch { /* never in the way of the restart */ }
     app.relaunch();
     app.exit(0);
   });

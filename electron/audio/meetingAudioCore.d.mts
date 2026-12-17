@@ -1,9 +1,13 @@
+import type { SttReopen } from './sttReopen';
+
 export type MeetingAudioChannel = 'mic' | 'system';
 
 export interface MeetingAudioCounts {
   channel: MeetingAudioChannel;
   seconds_captured: number;
   seconds_with_sound: number;
+  /** RMS of the loudest 100 ms, in whole dBFS. Absent when every sample was zero. */
+  loudest_dbfs?: number;
   final_lines: number;
 }
 
@@ -53,7 +57,7 @@ export interface MeetingAudioRecorder {
   sttBuilt(channel: MeetingAudioChannel, id: string, about?: { streaming?: boolean; noKey?: boolean }): void;
   sttStarted(channel: MeetingAudioChannel): void;
   sttStopped(channel: MeetingAudioChannel): void;
-  sttConnected(channel: MeetingAudioChannel): void;
+  sttConnected(channel: MeetingAudioChannel, reopen?: SttReopen): void;
   sttRetry(channel: MeetingAudioChannel, err: unknown, httpStatus?: number): void;
   sttSwitched(channel: MeetingAudioChannel, change: { from: string; to: string; reason: string }): void;
 }

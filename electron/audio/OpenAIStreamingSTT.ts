@@ -27,6 +27,7 @@ import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { resolveSttModel } from './sttModelCatalog';
 import { isDefaultOpenAiSttBase } from './openaiSttBaseUrl';
 import { currentWhisperGlossaryPrompt, isGlossaryEcho } from './sttContextTerms';
+import { SttReopenMark, type SttErrorReopen } from './sttReopen';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -213,6 +214,8 @@ export class OpenAIStreamingSTT extends EventEmitter {
     private outOfCredits = false;
     /** Process-wide: this account rejected the live model once; don't pay that per meeting. */
     private static liveModelRejected = false;
+    /** Why the next session opens, for the diagnostics (sttReopen.ts). */
+    private readonly reopen = new SttReopenMark();
     private readonly silenceTail = new RealtimeSilenceTail({
         tailMs: OPENAI_SILENCE_TAIL_MS,
         format: () => ({ sampleRate: this.inputSampleRate, channels: this.numChannels }),
@@ -259,6 +262,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         if (changed && this.isActive && this.mode === 'ws') {
             console.log('[OpenAIStreaming] Reconnecting WS to apply new API key');
             this._closeWs(true);
+            this.reopen.because('planned');
             this._connectWs();
         }
     }
@@ -281,6 +285,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         if (key !== prev && this.isActive && this.mode === 'ws') {
             console.log(`[OpenAIStreaming] Language changed to ${key} — restarting WS session`);
             this._closeWs(true);
+            this.reopen.because('planned');
             this._connectWs();
         }
     }
@@ -311,6 +316,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         // after restart isn't surprise-deferred by an orphaned axios promise.
         this.restIsUploading  = false;
         this.restFlushPending = false;
+        this.reopen.clear();
         this.turnCoalescer.reset();
         this.liveItems.reset();
 
@@ -746,6 +752,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         console.log(`[OpenAIStreaming] WS closed (code=${code}, reason=${reason.toString() || 'none'})`);
 
         if (!this.shouldReconnect) return;
+        this.reopen.lost(code);
 
         // Count this as a failure
         this.wsFailures++;
@@ -798,7 +805,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
                 this._flushRingBuffer();
                 // Session ready for audio: main maps it to awaiting-audio, which
                 // clears "Transcription Reconnecting" after a reconnect (2026-11-09).
-                try { this.emit('connected'); } catch { /* listeners never break the socket */ }
+                try { this.emit('connected', this.reopen.opened()); } catch { /* listeners never break the socket */ }
                 break;
 
             case 'conversation.item.input_audio_transcription.delta': {
@@ -924,6 +931,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
                     this.reconnectAttempts = 0;
                     this.liveItems.reset();
                     this._closeWs(false);
+                    this.reopen.because('planned');
                     this._connectWs();
                     break;
                 }
@@ -946,7 +954,13 @@ export class OpenAIStreamingSTT extends EventEmitter {
                     break;
                 }
                 console.error(`[OpenAIStreaming] Server error: ${errMsg}`);
-                this.emit('error', new Error(errMsg));
+                // "Most errors are recoverable and the session will stay open" (OpenAI's
+                // `error` event reference); if it closes after all, the close says so.
+                // A session also ends at OpenAI's own 60 minutes.
+                const expired = msg.error?.code === 'session_expired';
+                if (expired) this.reopen.ending('planned');
+                const reopen: SttErrorReopen = expired ? 'planned' : 'none';
+                this.emit('error', Object.assign(new Error(errMsg), { reopen }));
                 break;
             }
 
@@ -1325,7 +1339,9 @@ export class OpenAIStreamingSTT extends EventEmitter {
                 this.emit('error', Object.assign(err instanceof Error ? err : new Error(String(err)), { terminal: true }));
                 return;
             }
-            this.emit('error', err instanceof Error ? err : new Error(String(err)));
+            // An upload: there is no connection to lose.
+            const reopen: SttErrorReopen = 'none';
+            this.emit('error', Object.assign(err instanceof Error ? err : new Error(String(err)), { reopen }));
         } finally {
             this.restIsUploading = false;
             if (this.restFlushPending) {

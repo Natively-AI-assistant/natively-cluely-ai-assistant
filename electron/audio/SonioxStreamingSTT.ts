@@ -25,6 +25,7 @@ import { streamingStttWsOptions } from './dnsHelpers';
 import { shouldReviveExhaustedReconnect, DEFAULT_REVIVE_COOLDOWN_MS } from './sttReconnectPolicy.mjs';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { nextVoiceEpoch, runsByVoice } from './sttDiarization';
+import { SttReopenMark } from './sttReopen';
 
 const SONIOX_WEBSOCKET_URL = 'wss://stt-rt.soniox.com/transcribe-websocket';
 
@@ -117,6 +118,8 @@ export function sonioxServerError(errorCode: unknown, errorMessage: unknown): Er
         code: `soniox_${status || 'error'}`,
         ...(status ? { httpStatus: status } : {}),
         terminal,
+        // No audio for a while: the next audio opens a new session (sonioxCloseAction 'lazy').
+        ...(status === 408 ? { reopen: 'idle' as const } : {}),
     });
 }
 
@@ -126,6 +129,8 @@ export class SonioxStreamingSTT extends EventEmitter {
     private isActive = false;
     private shouldReconnect = false;
     private configSent = false;
+    /** Why the next session opens, for the diagnostics (sttReopen.ts). */
+    private readonly reopen = new SttReopenMark();
 
     private sampleRate = 16000;
     private numChannels = 1;
@@ -327,8 +332,7 @@ export class SonioxStreamingSTT extends EventEmitter {
             this.pendingRestartTimer = null;
             if (!this.isActive) return;  // a real stop() ran in the window — abort the restart
             const savedBuffer = [...this.buffer];
-            this.stop();
-            this.start();
+            this.reopen.restart(() => { this.stop(); this.start(); });
             if (savedBuffer.length > 0) {
                 this.buffer = [...savedBuffer, ...this.buffer];
             }
@@ -363,6 +367,7 @@ export class SonioxStreamingSTT extends EventEmitter {
         this.shouldReconnect = true;
         this.reconnectAttempts = 0;
         this.reconnectExhaustedAt = null;
+        this.reopen.clear();
         this.connect();
     }
 
@@ -510,7 +515,7 @@ export class SonioxStreamingSTT extends EventEmitter {
                 console.log('[SonioxStreaming] Config sent');
                 // Session ready for audio: main maps it to awaiting-audio, which
                 // clears "Transcription Reconnecting" after a reconnect (2026-11-09).
-                try { this.emit('connected'); } catch { /* listeners never break the socket */ }
+                try { this.emit('connected', this.reopen.opened()); } catch { /* listeners never break the socket */ }
 
                 // Flush buffer after config is sent
                 while (this.buffer.length > 0) {
@@ -535,6 +540,7 @@ export class SonioxStreamingSTT extends EventEmitter {
                 // Error from server
                 if (msg.error_code) {
                     if (ws === this.ws) this.lastServerErrorCode = Number(msg.error_code) || null;
+                    if (ws === this.ws && this.lastServerErrorCode === 408) this.reopen.ending('idle');
                     console.error(`[SonioxStreaming] Server error: ${msg.error_code} - ${msg.error_message}`);
                     this.emit('error', sonioxServerError(msg.error_code, msg.error_message));
                     return;
@@ -640,6 +646,7 @@ export class SonioxStreamingSTT extends EventEmitter {
             this.configSent = false;
             this.clearKeepAlive();
             console.log(`[SonioxStreaming] Closed (code=${code}, reason=${reason.toString()})`);
+            this.reopen.lost(code);
 
             const action = sonioxCloseAction(this.shouldReconnect, code, this.lastServerErrorCode);
             if (action === 'backoff') {
@@ -734,6 +741,7 @@ export class SonioxStreamingSTT extends EventEmitter {
      */
     private closeFinishedSession(): void {
         if (!this.ws) return;
+        this.reopen.because('planned');   // Soniox said it was finished
         this.ws.close();
         this.clearKeepAlive();
         this.ws = null;

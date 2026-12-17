@@ -64,7 +64,7 @@ describe('the meter', () => {
     m.addPcm16('system', pcm(2, TONE), 16000)
     assert.deepEqual(m.summary(), [
       { channel: 'mic', seconds_captured: 2, seconds_with_sound: 0, final_lines: 0 },
-      { channel: 'system', seconds_captured: 2, seconds_with_sound: 2, final_lines: 0 },
+      { channel: 'system', seconds_captured: 2, seconds_with_sound: 2, loudest_dbfs: -20, final_lines: 0 },
     ])
   })
 
@@ -88,7 +88,7 @@ describe('the meter', () => {
         const m = createMeetingAudioMeter()
         const sound = Buffer.concat([pcm(3, { ...TONE, rate }), pcm(2, { rate })])
         for (const p of pieces(sound, ms, rate)) m.addPcm16('mic', p, rate)
-        assert.deepEqual(of(m, 'mic'), { channel: 'mic', seconds_captured: 5, seconds_with_sound: 3, final_lines: 0 }, `${rate} Hz, ${ms} ms`)
+        assert.deepEqual(of(m, 'mic'), { channel: 'mic', seconds_captured: 5, seconds_with_sound: 3, loudest_dbfs: -20, final_lines: 0 }, `${rate} Hz, ${ms} ms`)
       }
     }
   })
@@ -100,7 +100,7 @@ describe('the meter', () => {
     for (let i = 0; i < 1600; i++) quiet.writeInt16LE(100, i * 2)
     for (let i = 0; i < 10; i++) m.addPcm16('mic', Buffer.concat([quiet, Buffer.from([0x64])]), 16000)
     m.addPcm16('mic', Buffer.from([1]), 16000)
-    assert.deepEqual(of(m, 'mic'), { channel: 'mic', seconds_captured: 1, seconds_with_sound: 0, final_lines: 0 })
+    assert.deepEqual(of(m, 'mic'), { channel: 'mic', seconds_captured: 1, seconds_with_sound: 0, loudest_dbfs: -50, final_lines: 0 })
   })
 
   test('a chunk that starts at an odd address reads the same', () => {
@@ -117,7 +117,46 @@ describe('the meter', () => {
     const m = createMeetingAudioMeter()
     m.addPcm16('system', pcm(1.05, { ...TONE, rate: 48000 }), 48000)
     m.addPcm16('system', pcm(1.05, TONE), 16000)
-    assert.deepEqual(of(m, 'system'), { channel: 'system', seconds_captured: 2.1, seconds_with_sound: 2.1, final_lines: 0 })
+    assert.deepEqual(of(m, 'system'), { channel: 'system', seconds_captured: 2.1, seconds_with_sound: 2.1, loudest_dbfs: -20, final_lines: 0 })
+  })
+
+  test('the loudest tenth of a second: a tone, a quiet talker without a second of sound, and nothing for zeros', () => {
+    for (const rate of [16000, 48000]) {
+      const m = createMeetingAudioMeter()
+      // As the capture sends a quiet talker: some speech, and zeros in between.
+      const quiet = Buffer.concat([pcm(1, { rate }), pcm(2, { rate, dbfs: -47 }), pcm(1, { rate })])
+      for (const p of pieces(quiet, 60, rate)) m.addPcm16('mic', p, rate)
+      for (const p of pieces(pcm(30, { rate }), 20, rate)) m.addPcm16('system', p, rate)
+      assert.deepEqual(m.summary(), [
+        { channel: 'mic', seconds_captured: 4, seconds_with_sound: 0, loudest_dbfs: -47, final_lines: 0 },
+        { channel: 'system', seconds_captured: 30, seconds_with_sound: 0, final_lines: 0 },
+      ])
+      m.addPcm16('mic', pcm(0.1, { ...TONE, rate }), rate)
+      m.addPcm16('mic', pcm(5, { rate, dbfs: -47 }), rate)
+      assert.equal(of(m, 'mic').loudest_dbfs, -20, 'the loudest, not the last')
+    }
+  })
+
+  test('the loudest is the same at an odd address, with odd bytes and across a change of rate; a click is not it, and full scale is 0', () => {
+    const level = (...chunks) => { const m = createMeetingAudioMeter(); for (const [b, rate] of chunks) m.addPcm16('mic', b, rate); return of(m, 'mic').loudest_dbfs }
+    const tone = pcm(1, TONE)
+    const odd = Buffer.alloc(tone.length + 1).subarray(1)
+    tone.copy(odd)
+    assert.equal(level([odd, 16000]), -20)
+    assert.equal(level(...pieces(tone, 60).map((p) => [Buffer.concat([p, Buffer.from([0x7f])]), 16000])), -20)
+    assert.equal(level([pcm(1.05, { ...TONE, rate: 48000 }), 48000], [pcm(1.05, { dbfs: -40 }), 16000]), -20)
+    // 16 samples at full scale, then the audio ends or changes its rate: a hundredth of a frame, so -20 and not 0.
+    const click = Buffer.alloc(32)
+    for (let i = 0; i < 16; i++) click.writeInt16LE(32767, i * 2)
+    assert.equal(level([click, 16000]), -20)
+    assert.equal(level([click, 16000], [pcm(1), 48000]), -20)
+    const full = Buffer.alloc(3200)
+    for (let i = 0; i < 1600; i++) full.writeInt16LE(-32768, i * 2)
+    assert.ok(Object.is(level([full, 16000]), 0))
+    // The quietest there is: one sample of 1 in a tenth of a second.
+    const least = Buffer.alloc(3200)
+    least.writeInt16LE(1, 0)
+    assert.equal(level([least, 16000]), -122)
   })
 
   test('it returns the sound a chunk completed, leaves the chunk alone, and reading the summary changes nothing', () => {
@@ -137,7 +176,7 @@ describe('the meter', () => {
       for (const rate of [16000, 0, -1, NaN, Infinity, '16000', null, undefined]) assert.doesNotThrow(() => m.addPcm16('mic', buffer, rate))
     }
     assert.equal(m.addPcm16('nobody', pcm(1, TONE), 16000), 0)
-    assert.deepEqual(m.summary().map((c) => c.seconds_captured), [0, 0])
+    assert.deepEqual(m.summary().map((c) => [c.seconds_captured, 'loudest_dbfs' in c]), [[0, false], [0, false]])
     // A capture that has not said its rate yet: the one the app asks every capture for.
     m.addPcm16('mic', pcm(1, TONE), 0)
     assert.equal(of(m, 'mic').seconds_captured, 1)
@@ -318,7 +357,7 @@ describe('every meeting says what it heard', () => {
       const sent = h.records.filter((r) => r.name === 'meeting_audio')
       assert.deepEqual(sent.map((r) => r.properties), [
         { channel: 'mic', seconds_captured: 0, seconds_with_sound: 0, final_lines: 0, stt_route: 'natively', capture_backend: 'microphone', device_kind: 'bluetooth' },
-        { channel: 'system', seconds_captured: 15, seconds_with_sound: 12, final_lines: 1, stt_route: 'own', capture_backend: want, device_kind: 'unknown' },
+        { channel: 'system', seconds_captured: 15, seconds_with_sound: 12, loudest_dbfs: -20, final_lines: 1, stt_route: 'own', capture_backend: want, device_kind: 'unknown' },
       ])
       assert.deepEqual(sent.map((r) => r.meeting_id), [MEETING, MEETING])
       // The mic opened and never gave a sample: it says so by never having started.
@@ -587,7 +626,7 @@ describe('speech to text', () => {
     assert.deepEqual(h.named('stt_reconnect')[0], { channel: 'mic', provider: 'deepgram', reason: 'network' })
     assert.equal(h.named('stt_connected').length, 11)
     assert.equal(h.named('stt_connected')[1].ms, 1000)
-    // Opened again without an error in between: the provider closed it. How long it was away is not known.
+    // Opened again without an error and without a word from the class: lost, nobody knows why or for how long.
     const quiet = meeting()
     quiet.audio.sttBuilt('system', 'soniox', { streaming: true })
     quiet.audio.sttStarted('system')
@@ -595,7 +634,7 @@ describe('speech to text', () => {
     quiet.clock.now += 90000
     quiet.audio.sttConnected('system')
     quiet.run()
-    assert.deepEqual(quiet.records.map((r) => [r.name, r.properties.reason ?? r.properties.ms]), [['stt_connected', 0], ['stt_reconnect', 'closed'], ['stt_connected', undefined]])
+    assert.deepEqual(quiet.records.map((r) => [r.name, r.properties.reason ?? r.properties.ms]), [['stt_connected', 0], ['stt_reconnect', 'unknown'], ['stt_connected', undefined]])
     // Stopped and started again (a rebuild, a sleeping computer): a new connection, not a drop.
     quiet.audio.sttStopped('system')
     quiet.audio.sttStarted('system')
@@ -604,6 +643,52 @@ describe('speech to text', () => {
     quiet.run()
     assert.deepEqual(quiet.names().slice(3), ['stt_connected'])
     assert.equal(quiet.named('stt_connected')[2].ms, 50)
+  })
+
+  test('what the class says about a new connection decides: on purpose and idle are no drops and use up none of the ten (AR17)', () => {
+    const open = () => {
+      const h = meeting()
+      h.audio.sttBuilt('mic', 'soniox', { streaming: true })
+      h.audio.sttStarted('mic')
+      h.audio.sttConnected('mic')
+      return h
+    }
+    const told = (h) => { h.run(); return h.records.slice(1).map((r) => [r.name, r.properties.reason ?? r.properties.ms]) }
+    const error = (reopen) => Object.assign(new Error('408 Soniox: Request timeout'), { reopen })
+    const h = open()
+    for (let i = 0; i < 15; i++) {
+      for (const why of ['planned', 'idle']) {
+        h.audio.sttConnected('mic', why)
+        // A class that applies a setting with its own stop() and start().
+        h.audio.sttStopped('mic'); h.audio.sttStarted('mic'); h.audio.sttConnected('mic', why)
+        h.audio.sttRetry('mic', error(why), 408)
+      }
+      h.audio.sttRetry('mic', error('none'), 0)
+    }
+    assert.deepEqual(told(h), [])
+    // Ten real ones after all that are still told, with the reason the class gives.
+    h.audio.sttConnected('mic', 'closed')
+    h.audio.sttConnected('mic', 'unknown')
+    assert.deepEqual(told(h), [['stt_reconnect', 'closed'], ['stt_connected', undefined], ['stt_reconnect', 'unknown'], ['stt_connected', undefined]])
+    // Lost, and a setting was applied before it was back: the loss was a loss.
+    const both = open()
+    both.audio.sttStopped('mic'); both.audio.sttStarted('mic'); both.audio.sttConnected('mic', 'closed')
+    assert.deepEqual(told(both), [['stt_reconnect', 'closed'], ['stt_connected', undefined]])
+    // The error told the drop: the return is told too, whatever the class says about it, and no second drop.
+    for (const why of ['planned', 'closed', undefined]) {
+      const after = open()
+      after.audio.sttRetry('mic', new Error('socket hang up'), 0)
+      after.clock.now += 700
+      after.audio.sttConnected('mic', why)
+      assert.deepEqual(told(after), [['stt_reconnect', 'network'], ['stt_connected', 700]])
+    }
+    // The first connection of a meeting is one, also when a setting replaced it before it was open.
+    const first = meeting()
+    first.audio.sttBuilt('mic', 'deepgram', { streaming: true })
+    first.audio.sttStarted('mic')
+    first.audio.sttConnected('mic', 'planned')
+    first.run()
+    assert.deepEqual(first.names(), ['stt_connected'])
   })
 
   test('a provider with no connection to lose sends no stt_reconnect', () => {
@@ -723,8 +808,8 @@ test('whatever breaks in here stays in here: no method throws into the audio pat
     audio: [['mic', null, NaN, true, cap], ['mic', pcm(1, TONE), 16000, true, cap], ['nobody', pcm(1, TONE), 16000, true, undefined]],
     captureOpened: [['mic', cap], ['nobody', cap], ['mic', null]], captureStopped: [['mic', cap], ['nobody']], capturesClosing: [[]], captureFailed: [['mic', null], ['nobody', new Error('x')]],
     permissionDenied: [[], ['nobody']], device: [['mic', {}], ['nobody', 'x']], deviceChanged: [['input'], ['nobody']], finalLine: [['mic'], ['nobody']],
-    sttBuilt: [['mic', {}, null], ['nobody', 'x', {}]], sttStarted: [['mic'], ['nobody']], sttStopped: [['mic'], ['nobody']], sttConnected: [['mic'], ['nobody']],
-    sttRetry: [['mic', null], ['nobody', null, 0]], sttSwitched: [['mic', null], ['nobody', {}]], begin: [[null], [undefined]], end: [[]],
+    sttBuilt: [['mic', {}, null], ['nobody', 'x', {}]], sttStarted: [['mic'], ['nobody']], sttStopped: [['mic'], ['nobody']], sttConnected: [['mic'], ['nobody'], ['mic', {}]],
+    sttRetry: [['mic', null], ['nobody', null, 0], ['mic', { get reopen() { throw new Error('no') } }]], sttSwitched: [['mic', null], ['nobody', {}]], begin: [[null], [undefined]], end: [[]],
   }
   for (const [name, argLists] of Object.entries(calls)) for (const args of argLists) assert.doesNotThrow(() => h.audio[name](...args), name)
   assert.deepEqual(Object.keys(h.audio).sort(), Object.keys(calls).sort(), 'every method is tried here')

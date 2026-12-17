@@ -14,6 +14,7 @@ import { RECOGNITION_LANGUAGES } from '../config/languages';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { isEnglishOnlySttModel, sttModelRejectsLanguage, resolveSttModel } from './sttModelCatalog';
 import { probeDeepgramHandshake, deepgramHandshakeVerdict } from './deepgramHandshakeProbe';
+import { SttReopenMark } from './sttReopen';
 
 const RECONNECT_BASE_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 30000;
@@ -69,6 +70,8 @@ export class DeepgramStreamingSTT extends EventEmitter {
     private keepAliveInterval: NodeJS.Timeout | null = null;
     private buffer: Buffer[] = [];
     private isConnecting = false;
+    /** Why the next connection opens, for the diagnostics (sttReopen.ts). */
+    private readonly reopen = new SttReopenMark();
     // Opt-in provider diarization (#3). When on, Deepgram returns a per-word `speaker`
     // index; we surface it as a canonical speakerId on the transcript event so multiple
     // remote speakers can be distinguished. Default OFF — must never destabilize the
@@ -151,8 +154,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
 
     private restartStream(): void {
         console.log('[DeepgramStreaming] Restarting due to config change...');
-        this.stop();
-        this.start();
+        this.reopen.restart(() => { this.stop(); this.start(); });
     }
 
     public start(): void {
@@ -160,6 +162,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
         this.isActive = true;
         this.shouldReconnect = true;
         this.reconnectAttempts = 0;
+        this.reopen.clear();
         this.handshakeProbed = false;
         this.connect();
     }
@@ -359,7 +362,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
 
                 // Session ready for audio: main maps it to awaiting-audio, which
                 // clears "Transcription Reconnecting" after a reconnect (2026-11-09).
-                try { this.emit('connected'); } catch { /* listeners never break the socket */ }
+                try { this.emit('connected', this.reopen.opened()); } catch { /* listeners never break the socket */ }
             });
 
             // UtteranceEnd (utterance_end_ms above) — the fallback endpoint when
@@ -384,6 +387,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
                 this.isOpen = false;
                 this.isConnecting = false;
                 this.clearTimers();
+                this.reopen.lost(event?.code);
 
                 // Never opened: find out once whether the key or account was
                 // refused, which the built-in WebSocket does not say.
@@ -399,6 +403,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
         } catch (err: any) {
             console.error('[DeepgramStreaming] Initialization error:', err?.message);
             this.isConnecting = false;
+            this.reopen.because('closed');   // nothing else tells of this one
             if (this.shouldReconnect) this.scheduleReconnect();
         }
     }
