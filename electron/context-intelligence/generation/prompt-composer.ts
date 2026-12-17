@@ -1683,12 +1683,102 @@ const NOT_A_NAME_OPENER = new Set(['okay', 'ok', 'right', 'well', 'now', 'sorry'
   'actually', 'look', 'listen', 'thanks', 'thank', 'please', 'hello', 'hey', 'hi', 'alright', 'anyway', 'basically', 'obviously', 'clearly',
   'frankly', 'true', 'understood', 'agreed', 'perfect', 'cool', 'nice', 'interesting', 'wait', 'hang', 'hold', 'quick', 'quickly', 'today',
   'tomorrow', 'yesterday', 'currently', 'meanwhile', 'otherwise', 'instead', 'either', 'both', 'everyone', 'everybody', 'guys', 'team', 'folks',
-  'all', 'oh', 'ah', 'um', 'uh', 'er', 'hm', 'mm', 'aha', 'wow', 'gosh', 'see', 'say', 'if', 'as', 'on', 'in', 'at', 'to', 'by', 'for', 'with', 'personally', 'overall', 'generally', 'however', 'indeed', 'correct', 'exactly', 'absolutely', 'definitely', 'maybe', 'perhaps']);
-export function namedAddressee(question: string): string | undefined {
-  const m = String(question ?? '').trim().match(/^(?:(?:[Aa]nd|[Ss]o|[Oo]kay|O[Kk]|ok|[Rr]ight|[Ww]ell|[Nn]ow|[Hh]ey|[Hh]i|[Tt]hanks|[Ss]orry|[Uu]m|[Uu]h)[,\s]+)*([A-Z][a-z]+),\s+(.+)$/s);
-  if (!m || NOT_A_NAME_OPENER.has(m[1].toLowerCase())) return undefined;
-  if (!/\b(?:you|your)\b/i.test(m[2]) && !/\?\s*(?:\(|$)/.test(m[2])) return undefined;
-  return m[1];
+  'all', 'oh', 'ah', 'um', 'uh', 'er', 'hm', 'mm', 'aha', 'wow', 'gosh', 'see', 'say', 'if', 'as', 'on', 'in', 'at', 'to', 'by', 'for', 'with', 'personally', 'overall', 'generally', 'however', 'indeed', 'correct', 'exactly', 'absolutely', 'definitely', 'maybe', 'perhaps',
+  // Words of approval and acknowledgement (2026-12-17). "Awesome, can you walk me through it?" twice and then "Brilliant,
+  // how do you handle on-call?" made "Awesome" the user's name and "Brilliant" a colleague, on a one-to-one call.
+  'awesome', 'brilliant', 'lovely', 'fantastic', 'excellent', 'wonderful', 'amazing', 'super', 'superb', 'sweet', 'gotcha', 'fair', 'certainly',
+  'totally', 'cheers', 'congrats', 'congratulations', 'welcome', 'bye', 'goodbye', 'hmm', 'hm', 'mhm', 'huh', 'ooh', 'erm', 'yup', 'yep', 'nah',
+  'noted', 'done', 'likewise', 'same', 'impressive', 'terrific', 'marvellous', 'marvelous', 'splendid', 'neat', 'grand', 'magic', 'wicked', 'solid',
+  'makes', 'got', 'gotit', 'roger', 'thankyou', 'ta', 'apologies', 'pardon', 'excuse', 'surely', 'naturally', 'fairly', 'really', 'seriously',
+  'roughly', 'approximately', 'typically', 'usually', 'normally', 'specifically', 'technically', 'ideally', 'practically', 'presumably',
+  'apparently', 'essentially', 'similarly', 'separately', 'additionally', 'alternatively', 'firstly', 'secondly', 'thirdly', 'briefly',
+  'question', 'questions', 'point', 'thing', 'things', 'people', 'gentlemen', 'ladies', 'sir', 'madam', 'mate', 'dude', 'buddy', 'boss', 'man',
+  'what', 'how', 'why', 'when', 'where', 'who', 'which', 'whose', 'whatever', 'here', 'there', 'this', 'that', 'these', 'those', 'it', 'he', 'she',
+  'we', 'you', 'they', 'my', 'your', 'our', 'their', 'the', 'a', 'an', 'or', 'because', 'since', 'though', 'although', 'while', 'once', 'before',
+  'after', 'about', 'around', 'just', 'only', 'even', 'ever', 'never', 'always', 'often', 'sometimes', 'later', 'soon', 'already', 'yet', 'tonight',
+  'alrighty', 'okey', 'okie', 'yo', 'oi', 'eh', 'lol', 'yikes', 'oops', 'whoa', 'woah', 'ugh', 'phew', 'jeez', 'damn', 'blimey', 'bingo', 'boom',
+  'ace', 'dear', 'honey', 'darling', 'love', 'sweetie', 'bro', 'sis', 'mum', 'mom', 'dad', 'lads', 'chaps', 'kids', 'class', 'students', 'anyone',
+  'somebody', 'nobody', 'neither', 'afterwards', 'sometime', 'whether', 'whom', 'unless', 'until', 'meantime', 'somehow', 'anyhow']);
+/** "Umm", "Hmmm", "Ahh", "Ohh": a drawn-out sound, however long. */
+const DRAWN_OUT_SOUND_RE = /^(?:u+h+|u+m+|h+m+|m+h*m+|a+h+|o+h+|e+r+m*|e+h+|a+w+|o+o+h*)$/i;
+/** The words a question or request starts with. Never a name when no comma follows ("Can you send that over?"). */
+const NOT_A_NAME_WITHOUT_COMMA = new Set(['is', 'are', 'was', 'were', 'do', 'does', 'did', 'can', 'could', 'will', 'would', 'should', 'shall',
+  'may', 'might', 'must', 'have', 'has', 'had', 'tell', 'any', 'anything', 'anyone', 'someone', 'something', 'nothing', 'let', 'lets', 'please',
+  'remember', 'explain', 'describe', 'guess', 'imagine', 'consider', 'say', 'show', 'give', 'walk', 'talk', 'know', 'see', 'check', 'ask']);
+const NAME_OPENER_FILLERS = String.raw`(?:(?:[Aa]nd|[Ss]o|[Oo]kay|O[Kk]|ok|[Rr]ight|[Ww]ell|[Nn]ow|[Hh]ey|[Hh]i|[Tt]hanks|[Ss]orry|[Uu]m|[Uu]h)[,\s]+)*`;
+/**
+ * A NAME WITH NO COMMA AFTER IT (2026-12-17). Speech-to-text often leaves out the comma: "So Yusuf what did we spend on
+ * ads last week?". With the comma required, ten scripted meetings went from 25 marked questions to 0 once only that
+ * comma was taken out. Without the comma there is nothing to tell a name from any other first word ("Roughly what is
+ * your turnover?", "Explain how you would do it"), so two things are asked for instead:
+ *   - what follows the word is how a question to a person starts: what/how/why/when/where, "can you", "should we",
+ *     "anything", "tell me";
+ *   - the transcript shows the word is a proper name: it is written with a capital somewhere that is not the start of
+ *     a sentence ("So Yusuf what ...", "ask Yusuf"), or it was called with its comma elsewhere. An ordinary first word
+ *     has its capital only because it starts the sentence.
+ * One case goes without the second: the QUESTION's own first word, when "can you", "could you", "should we" and the like
+ * follow it ("Lena could you add a size guide?"). That is how a task is handed over, the answer "Yes, I can take that" is
+ * the costly one, and the words that come before "can you" without being a name are few and listed. If one slips
+ * through, the line it gets still says "when it is a person". The USER's name is never learned this way: a wrong name
+ * for the user is what turns the user's own question away.
+ * NATIVELY_NAME_WITHOUT_COMMA=0 turns this reading off.
+ */
+const HANDED_OVER_RE = /^(?:can|could|would|will|should|shall|do|did|are|were|have)\s+(?:you|we)\b/;
+/**
+ * What may teach the app the USER's name when there is no comma. A topic or a product in front reads like a called
+ * name ("Tallyo does it work offline?", "Python have you used it?"); the user answers both, and two such answers would
+ * make the product the user's name, after which "Sam can you send me that?" is turned away from Sam. So only the
+ * plainest ways of speaking to a person count here; "what", "how", "does it", "have you" do not.
+ */
+const TEACHES_THE_USERS_NAME_RE = /^(?:(?:can|could|would|will|should|shall|do|did|are|were)\s+(?:you|we)\b|(?:any|anything)\b|tell\s+(?:me|us)\b)/;
+// Also: "are", "were", "do", "have" right after one person's name cannot be that person's verb ("Deepak are the drivers
+// all on company phones?"), and neither can a verb followed by "it", "that", "there", "they" ("Noor does it do that?").
+// "Lena is the checkout bug fixed?" is left out: "Lena is the designer?" reads the same and asks ABOUT Lena.
+const WITHOUT_COMMA_SHAPE = String.raw`(?:(?:what|how|why|when|where)\b|(?:can|could|would|will|should|shall|do|did|are|were|have)\s+(?:you|we)\b|(?:are|were|do|have)\s+[a-z]|(?:does|did|is|was|has|can|could|will|would|should)\s+(?:it|that|this|there|they|he|she|anyone|anybody|everyone|someone)\b|(?:any|anything)\b|tell\s+(?:me|us)\b)`;
+const NAME_WITHOUT_COMMA_RE = new RegExp('^' + NAME_OPENER_FILLERS + '([A-Z][a-z]+)\\s+(' + WITHOUT_COMMA_SHAPE + '.*)$', 's');
+const nameWithoutCommaOn = (): boolean => process.env.NATIVELY_NAME_WITHOUT_COMMA !== '0';
+/** Written with a capital where no sentence starts: a proper name. Sentence starts prove nothing. */
+export function writtenAsProperName(word: string, spoken: string | undefined): boolean {
+  if (!/^[A-Z][a-z]+$/.test(word)) return false;
+  for (const line of String(spoken ?? '').split('\n')) {
+    for (const sentence of line.replace(/^\[(?:INTERVIEWER|ME)\]:\s*/, '').split(/(?<=[.!?:])\s+/)) {
+      const words = sentence.trim().split(/\s+/);
+      if (words.slice(1).some((w) => w.replace(/[^A-Za-z]+$/, '').replace(/['’]s$/, '') === word)) return true;
+    }
+  }
+  return false;
+}
+/**
+ * AN ORDINARY WORD IS NOT A NAME (2026-12-17). "Insurance, what do you have in place?" opens with the topic. When the
+ * same word is also written in lower case in what was said or in the user's material, it is a word of the language and
+ * not a person. A name is not written in lower case by a transcriber that writes capitals at all.
+ */
+export function usedAsOrdinaryWord(word: string, spoken?: string, material?: string): boolean {
+  const lower = word.toLowerCase();
+  if (NOT_A_NAME_OPENER.has(lower) || DRAWN_OUT_SOUND_RE.test(lower)) return true;
+  // Real transcripts mix lines with capitals and lines without (a local sample: 580 of 1,463 longer lines had none).
+  // On a line without capitals a name is in lower case too ("yeah ask lena"), so only a line that has capitals can
+  // show a word to be ordinary. And a word the talk writes as a proper name is one, whatever else is written.
+  if (writtenAsProperName(word, spoken)) return false;
+  const re = new RegExp(String.raw`(?:^|[^A-Za-z])${lower}(?![A-Za-z])`);
+  const hasCapitals = (line: string): boolean => /[A-Z]/.test(line.replace(/^(?:\[(?:INTERVIEWER|ME)\]|Question heard in the meeting|Assistant):/, '').replace(/\bI\b/g, ''));
+  return `${spoken ?? ''}\n${material ?? ''}`.split('\n').some((line) => re.test(line) && hasCapitals(line));
+}
+export function namedAddressee(question: string, spoken?: string, material?: string): string | undefined {
+  const q = String(question ?? '').trim();
+  const m = q.match(new RegExp('^' + NAME_OPENER_FILLERS + String.raw`([A-Z][a-z]+),\s+(.+)$`, 's'));
+  if (m) {
+    if (usedAsOrdinaryWord(m[1], `${spoken ?? ''}\n${q}`, material)) return undefined;
+    if (!/\b(?:you|your)\b/i.test(m[2]) && !/\?\s*(?:\(|$)/.test(m[2])) return undefined;
+    return m[1];
+  }
+  if (!nameWithoutCommaOn()) return undefined;
+  const n = q.match(NAME_WITHOUT_COMMA_RE);
+  if (!n || NOT_A_NAME_WITHOUT_COMMA.has(n[1].toLowerCase()) || NOT_A_CALLED_NAME.has(n[1].toLowerCase())) return undefined;
+  if (usedAsOrdinaryWord(n[1], `${spoken ?? ''}\n${q}`, material)) return undefined;
+  if (!/\b(?:you|your)\b/i.test(n[2]) && !/\?\s*(?:\(|$)/.test(n[2])) return undefined;
+  if (!HANDED_OVER_RE.test(n[2]) && !writtenAsProperName(n[1], `${spoken ?? ''}\n${q}`) && !calledNames(String(spoken ?? '').replace(/^\[ME\]:.*$/gm, '')).includes(n[1])) return undefined;
+  return n[1];
 }
 /**
  * WHOSE NAME IT IS, DECIDED HERE (2026-12-17). With the line on every question that opens with a name, a one-to-one
@@ -1706,13 +1796,20 @@ const CALLED_AFTER_GREETING = new RegExp('^(?:(?:' + GREETING_WORDS + ')[,\\s]+)
 const CALLED_AT_THE_END = /,\s+([A-Z][a-z]+)\?$/;
 const NOT_A_CALLED_NAME = new Set(['morning', 'afternoon', 'evening', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
   'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']);
-function calledNames(text: string): string[] {
+function calledNames(text: string, spoken?: string, material?: string, theName?: string): string[] {
   const names: string[] = [];
-  for (const sentence of String(text ?? '').split(/(?<=[.!?])\s+/)) {
+  const ordinary = (name: string): boolean => usedAsOrdinaryWord(name, spoken, material) || NOT_A_CALLED_NAME.has(name.toLowerCase());
+  for (const sentence of String(text ?? '').replace(/^\[(?:INTERVIEWER|ME)\]:\s*/gm, '').split(/(?<=[.!?])\s+|\n+/)) {
     for (const pattern of [CALLED_WITH_COMMA, CALLED_AFTER_GREETING, CALLED_AT_THE_END]) {
       const name = sentence.match(pattern)?.[1];
-      if (name && /^[A-Z][a-z]+$/.test(name) && !NOT_A_NAME_OPENER.has(name.toLowerCase()) && !NOT_A_CALLED_NAME.has(name.toLowerCase())) names.push(name);
+      if (name && /^[A-Z][a-z]+$/.test(name) && !ordinary(name)) names.push(name);
     }
+    // Without its comma: only for a word the transcript writes as a proper name (see NAME_WITHOUT_COMMA_RE).
+    // The name being asked about counts wherever it opens a question, so that "the user answered to it" is seen.
+    const found = spoken !== undefined && nameWithoutCommaOn() ? sentence.match(NAME_WITHOUT_COMMA_RE) : null;
+    const bare = found?.[1];
+    if (bare && !names.includes(bare) && !NOT_A_NAME_WITHOUT_COMMA.has(bare.toLowerCase()) && !ordinary(bare)
+      && (bare === theName || (writtenAsProperName(bare, spoken) && TEACHES_THE_USERS_NAME_RE.test(found[2])))) names.push(bare);
   }
   return names;
 }
@@ -1734,12 +1831,12 @@ const sameName = (x: string, y: string): boolean => {
  * Known limit: the user speaks twice after questions to one colleague, without saying the name, before their own
  * name was ever called. That colleague's name is then taken for the user's until the user answers to their own.
  */
-export function addresseeEvidence(name: string, conversation: string | undefined): { userAnsweredToIt: boolean; anotherNameCalled: boolean; userName?: string } {
+export function addresseeEvidence(name: string, conversation: string | undefined, material?: string): { userAnsweredToIt: boolean; anotherNameCalled: boolean; userName?: string } {
   const lines = [...String(conversation ?? '').matchAll(/^\[(INTERVIEWER|ME)\]:\s*(.*)$/gm)].map((m) => ({ me: m[1] === 'ME', text: m[2] }));
   let anotherNameCalled = false; const answered: Array<{ name: string; times: number }> = [];
   lines.forEach((line, i) => {
     if (line.me) return;
-    for (const called of calledNames(line.text)) {
+    for (const called of calledNames(line.text, String(conversation ?? ''), material, name)) {
       if (!sameName(called, name)) anotherNameCalled = true;
       const reply = lines[i + 1];
       if (!reply?.me || new RegExp(String.raw`\b${called}\b`, 'i').test(reply.text)) continue;
@@ -1752,16 +1849,16 @@ export function addresseeEvidence(name: string, conversation: string | undefined
   const answeredToIt = answered.some((e) => sameName(e.name, name));
   return { userAnsweredToIt: answeredToIt, anotherNameCalled, userName: !answeredToIt && userName && !sameName(userName, name) ? userName : undefined };
 }
-export function namedAddresseeNote(question: string, heard: boolean, conversation?: string): string {
+export function namedAddresseeNote(question: string, heard: boolean, conversation?: string, material?: string): string {
   if (!heard || process.env.NATIVELY_NAMED_ADDRESSEE_NOTE === '0') return '';
-  const name = namedAddressee(question);
+  const name = namedAddressee(question, String(conversation ?? ''), material);
   if (!name) return '';
-  const seen = addresseeEvidence(name, conversation);
+  const seen = addresseeEvidence(name, conversation, material);
   // Only with the user's own name known. A line that left it to the model ("when that is the name of another person")
   // was tried for the stretch before that: in a scripted call where a colleague was asked first, it turned away the
   // user's own first question in 1 of 2 runs ("That one's for Ivo"), which is worse than the flaw it is there to fix.
   if (seen.userAnsweredToIt || !seen.userName) return '';
-  return `\n(It opens with "${name},". Earlier in this conversation the user answered when "${seen.userName}" was called, so "${name}" is not the user. `
+  return `\n(It opens with "${name}${new RegExp(String.raw`\b${name},`).test(question) ? ',' : ''}". Earlier in this conversation the user answered when "${seen.userName}" was called, so "${name}" is not the user. `
     + `When "${name}" is a person, it was put to that person and not to the user: do not answer it as `
     + 'that person and do not take the task on for the user. One short line that leaves it with them is then the whole answer.)';
 }
@@ -2522,7 +2619,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,

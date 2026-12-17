@@ -22,7 +22,7 @@ const dist = path.resolve(process.cwd(), 'dist-electron/electron');
 const load = (p) => import(pathToFileURL(path.join(dist, p)).href);
 const { MODE_POLICIES } = await load('context-intelligence/policies/mode-policy-registry.js');
 const { decide } = await load('context-intelligence/orchestration/orchestrator.js');
-const { composePrompt, namedAddressee, namedAddresseeNote, addresseeEvidence } = await load('context-intelligence/generation/prompt-composer.js');
+const { composePrompt, namedAddressee, namedAddresseeNote, addresseeEvidence, writtenAsProperName, usedAsOrdinaryWord } = await load('context-intelligence/generation/prompt-composer.js');
 
 const SWITCH = 'NATIVELY_NAMED_ADDRESSEE_NOTE';
 const withEnv = (value, fn) => {
@@ -226,5 +226,206 @@ describe('in the composed request', () => {
   });
   test('a typed question that opens with a name does not carry it', () => {
     assert.ok(!compose('general', LENA, { heardQuestion: false, conversationSummary: talk }).user.includes(MARK));
+  });
+});
+
+// ── Ordinary first words, and a name without its comma (2026-12-17) ──────────────────────────────────────────────────
+// Two things found by testing the note above:
+//   1. On a one-to-one call the other person said "Awesome, can you walk me through it?" twice and then "Brilliant, how
+//      do you handle on-call?". "Awesome" became the user's name and "Brilliant" a colleague: 20 of 29 questions in
+//      three scripted one-to-one calls carried the line. All 80 answers were still given in full, because the line
+//      says "when it is a person"; the line is wrong all the same, and it is gone.
+//   2. Speech-to-text often leaves out the comma after a name. With only that comma removed, ten scripted meetings went
+//      from 25 marked questions to 0.
+const ONE_TO_ONE = (first, second) => [
+  `[INTERVIEWER]: ${first}`, '[ME]: Sure, I led the billing rewrite.', `[INTERVIEWER]: ${second}`, '[ME]: The data migration.',
+].join('\n');
+// The same team meeting as TEAM, as a transcriber without the commas writes it.
+const TEAM_NO_COMMAS = [
+  '[INTERVIEWER]: Morning all. So Ingrid good weekend?',
+  '[ME]: Morning Marek. Yes, thanks.',
+  '[INTERVIEWER]: Okay Ingrid how many orders did we do last week?',
+  '[ME]: Four hundred and twelve.',
+  '[INTERVIEWER]: And Ingrid why were shipments late?',
+  '[ME]: The label printer was down.',
+].join('\n');
+// The user is asked in the plainest way, twice: "can you", "anything".
+const TEAM_ASKED = [
+  '[INTERVIEWER]: Morning all. So Ingrid can you start us off?',
+  '[ME]: Sure. Four hundred and twelve orders last week.',
+  '[INTERVIEWER]: And Ingrid anything on late shipments?',
+  '[ME]: The label printer was down on Wednesday.',
+].join('\n');
+const noteFor = (conversation, q, material) => namedAddresseeNote(q, true, withQuestion(conversation, q), material);
+
+describe('an ordinary first word is not a name', () => {
+  test('words of approval with a comma never become the user\'s name or a colleague', () => {
+    for (const [a, b] of [['Awesome', 'Brilliant'], ['Lovely', 'Excellent'], ['Hmm', 'Gotcha'], ['Fantastic', 'Super'], ['Wonderful', 'Amazing'], ['Certainly', 'Sweet']]) {
+      const talk = ONE_TO_ONE(`${a}, can you walk me through your last project?`, `${a}, what was the hardest part?`);
+      const q = `${b}, how do you handle on-call?`;
+      assert.equal(namedAddressee(q), undefined, b);
+      assert.equal(noteFor(talk, q), '', `${a} then ${b}`);
+    }
+  });
+  test('a real name after two such openers still gets no line: the user\'s name is not known', () => {
+    const talk = ONE_TO_ONE('Awesome, can you walk me through your last project?', 'Awesome, what was the hardest part?');
+    assert.equal(noteFor(talk, LENA), '');
+  });
+  test('a topic in front is not a name once the word is written in lower case in the talk or the material', () => {
+    const q = 'Insurance, what do you have in place?';
+    assert.match(noteFor(TEAM, q), /When "Insurance" is a person/, 'never seen as a word: the line still asks');
+    assert.equal(noteFor(TEAM + '\n[ME]: We do have insurance for both shops.', q), '');
+    assert.equal(noteFor(TEAM, q, '- Public liability insurance with Harbour Mutual.'), '');
+    assert.equal(usedAsOrdinaryWord('Insurance', 'Is the insurance paid?'), true);
+    assert.equal(usedAsOrdinaryWord('Lena', 'Lena said the insurance is paid.'), false);
+    assert.equal(usedAsOrdinaryWord('Lena', 'the Lenaville office'), false, 'a whole word only');
+  });
+  test('a name that is also written as a word in the talk is left alone (no line)', () => {
+    const q = 'Mark, could you send the figures?';
+    assert.match(noteFor(TEAM, q), /"Mark" is not the user/);
+    assert.equal(noteFor(TEAM + '\n[ME]: I will mark it as done for Marek.', q), '');
+  });
+  test('a line with no capitals shows nothing: a name is in lower case there too', () => {
+    // Real transcripts mix formatted lines and bare ones. "yeah ask lena about it" must not make Lena a word.
+    assert.match(noteFor(TEAM + '\n[ME]: yeah ask lena about it', LENA), /"Lena" is not the user/);
+    assert.equal(usedAsOrdinaryWord('Lena', '[ME]: yeah ask lena about it'), false);
+    assert.equal(usedAsOrdinaryWord('Lena', '[ME]: I think lena knows'), false, 'the word I is not a capital that counts');
+    assert.equal(usedAsOrdinaryWord('Insurance', '[INTERVIEWER]: Is the insurance paid?'), true);
+    assert.equal(usedAsOrdinaryWord('Insurance', 'Question heard in the meeting: is the insurance paid'), false, 'the label is not the line');
+  });
+  test('a word the talk writes as a proper name is a name, whatever else is written', () => {
+    const talk = TEAM + '\n[ME]: I will ask Mark, and I will mark it as done for Marek.';
+    assert.equal(usedAsOrdinaryWord('Mark', talk), false);
+    assert.match(noteFor(talk, 'Mark, could you send the figures?'), /"Mark" is not the user/);
+  });
+});
+
+describe('a name without its comma', () => {
+  test('a proper name: written with a capital where no sentence starts', () => {
+    assert.equal(writtenAsProperName('Lena', '[INTERVIEWER]: So Lena could you add a size guide?'), true);
+    assert.equal(writtenAsProperName('Lena', '[ME]: I will ask Lena about that.'), true);
+    assert.equal(writtenAsProperName('Lena', "[ME]: That is Lena's page."), true);
+    assert.equal(writtenAsProperName('Lena', '[INTERVIEWER]: Lena could you add a size guide?'), false, 'the start of a line proves nothing');
+    assert.equal(writtenAsProperName('Great', '[INTERVIEWER]: Okay. Great can you say more?'), false, 'the start of a sentence proves nothing');
+    assert.equal(writtenAsProperName('lena', '[INTERVIEWER]: so lena could you'), false);
+  });
+  test('a colleague asked without the comma carries the line, and the line quotes the name without one', () => {
+    const q = 'So Lena could you add a size guide to the product page this sprint?';
+    const note = noteFor(TEAM, q);
+    assert.match(note, /^\n\(It opens with "Lena"\. /);
+    assert.match(note, /the user answered when "Ingrid" was called, so "Lena" is not the user/);
+  });
+  test('the user\'s name is learned from calls without commas too', () => {
+    assert.equal(addresseeEvidence('Lena', TEAM_NO_COMMAS).userName, undefined, '"how many" and "why" do not teach the name');
+    assert.equal(addresseeEvidence('Lena', TEAM_ASKED).userName, 'Ingrid');
+  });
+  test('a product or a topic in front, answered twice, does not become the user: the user\'s own name is then not turned away', () => {
+    for (const [a, b] of [['So Tallyo does it work offline?', 'And Tallyo what would it cost for two shops?'], ['So Python have you used it much?', 'Okay Python how long have you used it?'],
+      ['Okay Tallyo does it talk to our till?', 'So Tallyo how many people can count at once?']]) {
+      const talk = ['[INTERVIEWER]: Hi, thanks for joining.', '[ME]: Happy to.', `[INTERVIEWER]: ${a}`, '[ME]: Yes, it does.', `[INTERVIEWER]: ${b}`, '[ME]: About forty a month.'].join('\n');
+      assert.equal(addresseeEvidence('Sam', talk).userName, undefined, a);
+      for (const q of ['Sam can you send me that?', 'So Sam could you send me that?', 'Sam, can you send me that?']) assert.equal(noteFor(talk, q), '', `${a} / ${q}`);
+    }
+  });
+  test('with the user\'s name known, colleagues asked without commas carry the line', () => {
+    const TEAM_NO_COMMAS = TEAM_ASKED;
+    assert.match(noteFor(TEAM_NO_COMMAS, 'Um Lena could you add a size guide?'), /"Lena" is not the user/);
+    assert.match(noteFor(TEAM_NO_COMMAS, 'Right Yusuf what did we spend on ads last week?'), /"Yusuf" is not the user/);
+    assert.match(noteFor(TEAM_NO_COMMAS, 'And Bo anything from support?'), /"Bo" is not the user/);
+    assert.match(noteFor(TEAM_NO_COMMAS, 'Okay Alex tell me about your redesign.'), /"Alex" is not the user/);
+  });
+  test('the user\'s own question without the comma gets no line', () => {
+    assert.equal(noteFor(TEAM_NO_COMMAS, 'So Ingrid anything on costs?'), '');
+    assert.equal(noteFor(TEAM_NO_COMMAS, 'Ingrid what did we spend on rent?'), '');
+  });
+  test('a first word that is the only sign of the name, before "what" or "how": no line, until the name shows elsewhere', () => {
+    const q = 'Lena what did we spend on the size guide?';
+    assert.equal(namedAddressee(q, TEAM), undefined);
+    assert.equal(noteFor(TEAM, q), '');
+    assert.match(noteFor(TEAM + '\n[INTERVIEWER]: Thanks, Lena.', q), /"Lena" is not the user/, 'called with its comma before');
+    assert.match(noteFor(TEAM + '\n[ME]: I will ask Lena about the page.', q), /"Lena" is not the user/, 'named in the middle of a sentence');
+  });
+  test('a task handed over ("Lena could you ...") carries the line with the first word as the only sign of the name', () => {
+    for (const q of ['Lena could you add a size guide?', 'Bo can you take the sizing complaints?', 'Yusuf should we slow the jacket ads?', 'Petra did you hear back from the speaker?', 'Kaz do you need an assistant?']) {
+      assert.match(noteFor(TEAM, q), /is not the user\. When "[A-Z][a-z]+" is a person/, q);
+    }
+  });
+  test('the user\'s name is never learned from a first word alone', () => {
+    // "Alrighty can you ..." twice must not make "Alrighty" the user, or "Lena could you ..." on a one-to-one call with
+    // Lena would be turned away.
+    const talk = ONE_TO_ONE('Jolly can you walk me through your last project?', 'Jolly can you say what was hard?');
+    assert.equal(addresseeEvidence('Lena', talk).userName, undefined);
+    assert.equal(noteFor(talk, 'Lena could you add a size guide?'), '');
+  });
+  test('a name the user answered to without its comma is the user\'s own, also as a first word', () => {
+    const talk = TEAM + '\n[INTERVIEWER]: Lena could you check the page?\n[ME]: Yes, I will look today.';
+    assert.equal(addresseeEvidence('Lena', talk).userAnsweredToIt, true);
+    assert.equal(noteFor(talk, 'Lena could you add a size guide?'), '');
+  });
+  test('a verb that cannot be the name\'s own ("Deepak are the drivers ...", "Wen does it ...") marks a called name, once it is a known name', () => {
+    const talk = TEAM + '\n[INTERVIEWER]: Okay so Deepak how long do the drivers spend planning?\n[INTERVIEWER]: About an hour.\n[ME]: I will check with Wen on the rest.';
+    assert.match(noteFor(talk, 'Deepak are the drivers all on company phones?'), /"Deepak" is not the user/);
+    assert.match(noteFor(talk, 'Wen does it need planning approval?'), /"Wen" is not the user/);
+    assert.equal(noteFor(TEAM, 'Deepak are the drivers all on company phones?'), '', 'not a known name yet');
+    assert.equal(noteFor(talk, 'Sales are up this month?'), '', 'a plural noun and its verb');
+    assert.equal(noteFor(talk, 'Orders do look better, right?'), '');
+  });
+  test('"Lena is the checkout bug fixed?" gets no line: "Lena is the designer?" reads the same and asks about Lena', () => {
+    const talk = TEAM + '\n[ME]: I will ask Lena about the page.';
+    assert.equal(noteFor(talk, 'Lena is the checkout bug fixed?'), '');
+    assert.equal(noteFor(talk, 'Lena is the designer?'), '');
+    assert.equal(noteFor(talk, 'Lena did the size guide last sprint?'), '');
+  });
+  test('a drawn-out sound is not a name', () => {
+    for (const q of ['Umm can you say that again?', 'Hmmm could you explain?', 'Ahh, do you mean the old one?', 'Ohh, can you show me?']) assert.equal(noteFor(TEAM, q), '', q);
+  });
+  test('first words that start a question or a request are never names', () => {
+    for (const q of ['Will you send that over?', 'Mark that as done.', 'Chase the licence.', 'May I ask what you paid?', 'Grant came through?',
+      'Can you send the stock list?', 'Roughly what is your yearly turnover?', 'Explain how you would do it?', 'Tell me how you would test that.',
+      'Customers who buy twice, do you track them?', 'Okay what did we spend on ads?', 'So how many orders did we do?', 'Now can you share your screen?',
+      'Great can you give an example?', 'Perfect what about the budget?', 'Honestly what do you think?', 'Everyone can you hear me?',
+      'Please can you send it?', 'Then can you call them?', 'Also could you check the rota?', 'Maybe could you ask?', 'Where can we park?', 'How can you tell?',
+      'Friday can we meet?', 'Tomorrow can you cover?', 'Alright can you start?', 'Hello can you hear me?']) {
+      assert.equal(namedAddressee(q, withQuestion(TEAM_NO_COMMAS, q)), undefined, q);
+      assert.equal(noteFor(TEAM_NO_COMMAS, q), '', q);
+    }
+  });
+  test('"Great can you ..." twice does not make "Great" the user, with or without commas', () => {
+    const talk = ONE_TO_ONE('Great can you walk me through your last project?', 'Great can you say what was hard?');
+    assert.equal(addresseeEvidence('Lena', talk).userName, undefined);
+    assert.equal(noteFor(talk, 'So Lena could you add a size guide?'), '');
+  });
+  test('a product or a place in a statement is not a called name', () => {
+    const talk = TEAM_NO_COMMAS + '\n[ME]: We use Sage for payroll and I am based in Leeds.';
+    assert.equal(noteFor(talk, 'Sage does payroll?'), '');
+    assert.equal(noteFor(talk, 'Leeds is where you are based?'), '');
+    assert.equal(noteFor(talk, 'Sage is the one you use?'), '');
+  });
+  test('a transcript all in lower case gets no line (known limit)', () => {
+    const talk = '[INTERVIEWER]: so ingrid how many orders did we do\n[ME]: four hundred and twelve\n[INTERVIEWER]: okay ingrid why were shipments late\n[ME]: the printer was down';
+    assert.equal(noteFor(talk, 'um lena could you add a size guide'), '');
+  });
+  test('NATIVELY_NAME_WITHOUT_COMMA=0 turns only this reading off', () => {
+    const q = 'So Lena could you add a size guide?';
+    const before = process.env.NATIVELY_NAME_WITHOUT_COMMA;
+    try {
+      process.env.NATIVELY_NAME_WITHOUT_COMMA = '0';
+      assert.equal(noteFor(TEAM, q), '');
+      assert.equal(addresseeEvidence('Lena', TEAM_NO_COMMAS).userName, undefined);
+      assert.match(noteFor(TEAM, LENA), /"Lena" is not the user/, 'the comma form is unchanged');
+    } finally { if (before === undefined) delete process.env.NATIVELY_NAME_WITHOUT_COMMA; else process.env.NATIVELY_NAME_WITHOUT_COMMA = before; }
+  });
+  test('in the composed request: the line, and nothing else, differs from the request without this reading', () => {
+    const q = 'So Lena could you add a size guide to the product page this sprint?';
+    const conversationSummary = withQuestion(TEAM, q);
+    const on = compose('team-meet', q, { conversationSummary });
+    const before = process.env.NATIVELY_NAME_WITHOUT_COMMA;
+    let off;
+    try { process.env.NATIVELY_NAME_WITHOUT_COMMA = '0'; off = compose('team-meet', q, { conversationSummary }); }
+    finally { if (before === undefined) delete process.env.NATIVELY_NAME_WITHOUT_COMMA; else process.env.NATIVELY_NAME_WITHOUT_COMMA = before; }
+    assert.equal(on.user.split(MARK).length, 2);
+    assert.ok(!off.user.includes(MARK));
+    assert.equal(on.user.replace(/\n\(It opens with "[^\n]*\)/, ''), off.user);
+    assert.equal(on.system, off.system);
   });
 });
