@@ -1631,6 +1631,103 @@ export function generalClosingNote(input: { modeId: string | undefined; heard: b
 }
 
 /**
+ * PUT TO SOMEONE ELSE (2026-12-17). "Samira, can you take the duplicate email bug?" was answered, in both runs of a
+ * scripted team meeting, "Yes, I can take the duplicate email bug": the line under a heard question says "you" means
+ * the user, and the model took a task that was handed to a colleague. A heard question that opens with a capitalised
+ * word and a comma and then speaks to "you" or asks something is a candidate; an ordinary opener ("Okay, ...",
+ * "Sorry, ...", "First, ...") is not a name. Whether the line is added, and what it says about who the user is, is
+ * decided from the conversation (see addresseeEvidence below). Speech-to-text that drops the comma after the name is not
+ * caught. NATIVELY_NAMED_ADDRESSEE_NOTE=0 turns it off.
+ */
+const NOT_A_NAME_OPENER = new Set(['okay', 'ok', 'right', 'well', 'now', 'sorry', 'yes', 'yeah', 'yep', 'no', 'nope', 'sure', 'great', 'good',
+  'fine', 'first', 'second', 'third', 'next', 'last', 'lastly', 'finally', 'also', 'and', 'but', 'so', 'then', 'still', 'again', 'honestly',
+  'actually', 'look', 'listen', 'thanks', 'thank', 'please', 'hello', 'hey', 'hi', 'alright', 'anyway', 'basically', 'obviously', 'clearly',
+  'frankly', 'true', 'understood', 'agreed', 'perfect', 'cool', 'nice', 'interesting', 'wait', 'hang', 'hold', 'quick', 'quickly', 'today',
+  'tomorrow', 'yesterday', 'currently', 'meanwhile', 'otherwise', 'instead', 'either', 'both', 'everyone', 'everybody', 'guys', 'team', 'folks',
+  'all', 'oh', 'ah', 'um', 'uh', 'er', 'hm', 'mm', 'aha', 'wow', 'gosh', 'see', 'say', 'if', 'as', 'on', 'in', 'at', 'to', 'by', 'for', 'with', 'personally', 'overall', 'generally', 'however', 'indeed', 'correct', 'exactly', 'absolutely', 'definitely', 'maybe', 'perhaps']);
+export function namedAddressee(question: string): string | undefined {
+  const m = String(question ?? '').trim().match(/^(?:(?:[Aa]nd|[Ss]o|[Oo]kay|O[Kk]|ok|[Rr]ight|[Ww]ell|[Nn]ow|[Hh]ey|[Hh]i|[Tt]hanks|[Ss]orry|[Uu]m|[Uu]h)[,\s]+)*([A-Z][a-z]+),\s+(.+)$/s);
+  if (!m || NOT_A_NAME_OPENER.has(m[1].toLowerCase())) return undefined;
+  if (!/\b(?:you|your)\b/i.test(m[2]) && !/\?\s*(?:\(|$)/.test(m[2])) return undefined;
+  return m[1];
+}
+/**
+ * WHOSE NAME IT IS, DECIDED HERE (2026-12-17). With the line on every question that opens with a name, a one-to-one
+ * call with nothing loaded answered "Sam, what does the business do?" with "That one's for Sam, so I'll leave it with
+ * him": Sam was the user, and nothing in the request said so. The conversation does say it, so this reads it:
+ *   - a name the other side called and the USER then answered is the user's own name: no line for it;
+ *   - the line is added only when the other side has also called a DIFFERENT name, which is what shows there is more
+ *     than one person being addressed. On a one-to-one call that never happens, so the request is unchanged there.
+ * "Alex" and "Alexander" are one name. Names the user says are not counted: those are always someone else.
+ */
+const GREETING_WORDS = 'and|so|okay|ok|right|well|now|hey|hi|hello|thanks|thank you|sorry|morning|good morning|good afternoon|good evening|afternoon|evening|um|uh';
+// "Lena, could you ..."  |  "Morning Jonah."  "Thanks, Stefan."  |  "... are you set, Farah?"
+const CALLED_WITH_COMMA = new RegExp('^(?:(?:' + GREETING_WORDS + ')[,\\s]+)*([A-Z][a-z]+),\\s', 'i');
+const CALLED_AFTER_GREETING = new RegExp('^(?:(?:' + GREETING_WORDS + ')[,\\s]+)+([A-Z][a-z]+)[.!?]', 'i');
+const CALLED_AT_THE_END = /,\s+([A-Z][a-z]+)\?$/;
+const NOT_A_CALLED_NAME = new Set(['morning', 'afternoon', 'evening', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']);
+function calledNames(text: string): string[] {
+  const names: string[] = [];
+  for (const sentence of String(text ?? '').split(/(?<=[.!?])\s+/)) {
+    for (const pattern of [CALLED_WITH_COMMA, CALLED_AFTER_GREETING, CALLED_AT_THE_END]) {
+      const name = sentence.match(pattern)?.[1];
+      if (name && /^[A-Z][a-z]+$/.test(name) && !NOT_A_NAME_OPENER.has(name.toLowerCase()) && !NOT_A_CALLED_NAME.has(name.toLowerCase())) names.push(name);
+    }
+  }
+  return names;
+}
+const sameName = (x: string, y: string): boolean => {
+  const p = x.toLowerCase(); const q = y.toLowerCase();
+  return p === q || (Math.min(p.length, q.length) >= 3 && (p.startsWith(q) || q.startsWith(p)));
+};
+/**
+ * What the conversation shows about a name. "Answered to" = the other side called the name and the next person to speak
+ * was the user. Two things keep that from being fooled in a live meeting, where the user often speaks right after a
+ * colleague is asked something:
+ *   - a reply that itself says the called name ("That one's for Bo", "Bo knows that better") is talk ABOUT that person,
+ *     not an answer as them, and is not counted;
+ *   - the user's name is only stated when one name was answered to at least twice and more often than any other. One
+ *     chipped-in remark after a colleague's question then cannot make the colleague's name the user's.
+ * A name the user spoke after even once is never called someone else's: the counts cannot tell an own answer from a
+ * remark, and a line that wrongly says "that is not the user" turns the user's own question away, which is worse than
+ * no line (no line is how the app behaved before this note existed).
+ * Known limit: the user speaks twice after questions to one colleague, without saying the name, before their own
+ * name was ever called. That colleague's name is then taken for the user's until the user answers to their own.
+ */
+export function addresseeEvidence(name: string, conversation: string | undefined): { userAnsweredToIt: boolean; anotherNameCalled: boolean; userName?: string } {
+  const lines = [...String(conversation ?? '').matchAll(/^\[(INTERVIEWER|ME)\]:\s*(.*)$/gm)].map((m) => ({ me: m[1] === 'ME', text: m[2] }));
+  let anotherNameCalled = false; const answered: Array<{ name: string; times: number }> = [];
+  lines.forEach((line, i) => {
+    if (line.me) return;
+    for (const called of calledNames(line.text)) {
+      if (!sameName(called, name)) anotherNameCalled = true;
+      const reply = lines[i + 1];
+      if (!reply?.me || new RegExp(String.raw`\b${called}\b`, 'i').test(reply.text)) continue;
+      const entry = answered.find((e) => sameName(e.name, called));
+      if (entry) entry.times += 1; else answered.push({ name: called, times: 1 });
+    }
+  });
+  const ranked = [...answered].sort((x, y) => y.times - x.times);
+  const userName = ranked[0] && ranked[0].times >= 2 && ranked[0].times > (ranked[1]?.times ?? 0) ? ranked[0].name : undefined;
+  const answeredToIt = answered.some((e) => sameName(e.name, name));
+  return { userAnsweredToIt: answeredToIt, anotherNameCalled, userName: !answeredToIt && userName && !sameName(userName, name) ? userName : undefined };
+}
+export function namedAddresseeNote(question: string, heard: boolean, conversation?: string): string {
+  if (!heard || process.env.NATIVELY_NAMED_ADDRESSEE_NOTE === '0') return '';
+  const name = namedAddressee(question);
+  if (!name) return '';
+  const seen = addresseeEvidence(name, conversation);
+  // Only with the user's own name known. A line that left it to the model ("when that is the name of another person")
+  // was tried for the stretch before that: in a scripted call where a colleague was asked first, it turned away the
+  // user's own first question in 1 of 2 runs ("That one's for Ivo"), which is worse than the flaw it is there to fix.
+  if (seen.userAnsweredToIt || !seen.userName) return '';
+  return `\n(It opens with "${name},". Earlier in this conversation the user answered when "${seen.userName}" was called, so "${name}" is not the user. `
+    + `When "${name}" is a person, it was put to that person and not to the user: do not answer it as `
+    + 'that person and do not take the task on for the user. One short line that leaves it with them is then the whole answer.)';
+}
+
+/**
  * NOTES ARE SAID (2026-12-01). The user's notes are material for the answer, also a line they marked "do not
  * disclose". The app no longer withholds such a line. The model still follows the marking by itself: on the captured
  * prompts of 20 direct questions about a marked note it said what the note says in about a third of replies, and in
@@ -2386,7 +2483,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) : (input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
