@@ -188,10 +188,15 @@ for (const model of MODELS) {
 // The copy kept for a minute after a meeting (ModelPreloader.meetingEnded):
 // a hold with no channel open. What makes the quick restart instant is that
 // the worker still has the model when every channel has closed, so this is
-// run against the real worker and the real model. Nano only: the 2B model
-// goes through the same lines and costs 2 GB more to load here.
-{
-  const id = built ? files.COHERE_TRANSCRIBE_2_NANO_ID : '';
+// run against the real worker and the real model, once for each. The 2B model
+// goes through the same lines; it costs 2 GB more to load, so it is the one to
+// leave out (--test-name-pattern) when memory is short.
+for (const held of [
+  { name: 'Nano', id: built ? files.COHERE_TRANSCRIBE_2_NANO_ID : '' },
+  { name: '2B', id: built ? files.COHERE_TRANSCRIBE_2_ID : '' },
+]) {
+  const id = held.id;
+  const label = held.name === 'Nano' ? 'Cohere Transcribe 2 Nano' : 'Cohere Transcribe 2 (2B)';
   const modelDir = built ? path.join(cacheDir, ...id.split('/')) : '';
   const skip = !built
     ? 'dist-electron is not built'
@@ -199,7 +204,7 @@ for (const model of MODELS) {
       ? `${id} is not installed at ${modelDir}`
       : (!fs.existsSync(KNOWN_PHRASE_WAV) ? 'the known-phrase fixture is missing' : false));
 
-  test('Cohere Transcribe 2 Nano: held with no channel open, the model stays loaded for the next meeting', { skip, timeout: 240_000 }, async () => {
+  test(`${label}: held with no channel open, the model stays loaded for the next meeting`, { skip, timeout: 240_000 }, async () => {
     shared.__resetSharedCohereWorkerForTests(id);
     gate.__resetOnnxGateForTests();
     const phrase = readPcm16Mono(KNOWN_PHRASE_WAV);
@@ -230,7 +235,7 @@ for (const model of MODELS) {
     const ch = channelOn(mic2.worker, 'mic');
     ch.send('t1', phrase, false);
     assert.ok(saysTheKnownPhrase((await ch.answerTo('t1')).text));
-    console.log(`[held-with-no-channel] first load ${loadMs} ms, join after every channel had closed ${joinMs} ms`);
+    console.log(`[held-with-no-channel ${held.name}] first load ${loadMs} ms, join after every channel had closed ${joinMs} ms`);
 
     // That meeting ends and the minute runs out: the worker goes.
     ch.off();
