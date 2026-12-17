@@ -313,3 +313,49 @@ describe('what stays as it was', () => {
     assert.match(withIt.prompt, /An open design question:/);
   });
 });
+
+// Advisor review 2026-12-17: what a run did to its question travels with the run, not in engine state, and the
+// regenerated-answer path records it too. Both are cases the one-turn-at-a-time tests above could not see.
+describe('Technical Interview, open design question: the state belongs to the run that set it', () => {
+  test('a draft prepared ahead and revealed after another run has started still records the questions', async () => {
+    const t = setup({ replies: ['A covering index holds every column the query needs.', DESIGN] });
+    t.say('interviewer', PROMPT, 8);
+    const paintedAt = Date.now() - 2000;
+    // The draft for the design prompt finished earlier and waits; meanwhile another question is answered.
+    t.engine.completeSpeculativeRun(515151, PROMPT, 0.9, QUESTIONS, undefined, undefined,
+      { answerType: 'general_meeting_answer', firstPaintAt: paintedAt, modeTemplateType: 'technical-interview', designTurn: { kind: 'ask', problem: PROMPT } });
+    const draft = t.engine.speculativeAnswer;
+    assert.deepEqual(draft?.designTurn, { kind: 'ask', problem: PROMPT }, 'the draft carries what its run did');
+    t.say('interviewer', 'By the way, what is a covering index?');
+    await t.press();
+    assert.equal(t.engine.designQuestionsAsked, null, 'the other run did not record anything');
+    t.engine.revealSpeculativeAnswer(draft, false, { emitted: true, pendingBuffer: '' });
+    assert.deepEqual(t.engine.designQuestionsAsked, { problem: PROMPT, at: paintedAt }, 'the reveal recorded the questions, from the draft\'s first paint');
+    t.say('interviewer', REPLY);
+    const reply = await t.press();
+    assert.match(questionLine(reply.prompt), REPLY_NOTE, questionLine(reply.prompt));
+    assert.match(reply.prompt, /<diagram_contract>/);
+  });
+
+  test('a draft of another question leaves the state alone when it is revealed', async () => {
+    const t = setup({ replies: [QUESTIONS] });
+    t.say('interviewer', PROMPT, 8);
+    await t.press();
+    const asked = t.engine.designQuestionsAsked;
+    assert.ok(asked, 'the questions were remembered');
+    t.engine.revealSpeculativeAnswer({ generationId: t.engine.currentGenerationId, question: 'Have you used Redis?', confidence: 0.9, text: 'Yes, mostly as a cache.', writeDecision: undefined,
+      answerType: 'general_meeting_answer', firstPaintAt: Date.now(), modeTemplateType: 'technical-interview' }, false, { emitted: true, pendingBuffer: '' });
+    assert.deepEqual(t.engine.designQuestionsAsked, asked);
+  });
+
+  test('a design regenerated after a non-answer ends the questions state', async () => {
+    const t = setup({ replies: [QUESTIONS, '[[NO_ACTION]]', DESIGN, 'Sure.'] });
+    t.say('interviewer', PROMPT, 8);
+    await t.press();
+    assert.ok(t.engine.designQuestionsAsked, 'the questions were remembered');
+    t.say('interviewer', REPLY);
+    const second = await t.press();
+    assert.match(String(second.answer), /mermaid|flowchart/, 'the regenerated design was shown: ' + String(second.answer).slice(0, 120));
+    assert.equal(t.engine.designQuestionsAsked, null, 'the shown design ended the questions state');
+  });
+});

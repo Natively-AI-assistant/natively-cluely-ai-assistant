@@ -285,7 +285,11 @@ interface SpeculativeAnswer {
     modeTemplateType?: string | null;
     /** The draft as an answer request, for the one diagnostic event it sends if it is adopted. */
     answerRef?: AnswerRef;
+    /** What this run did to its question for an open design prompt (llm/designClarifyFirst): carried with the draft, as above. */
+    designTurn?: DesignTurn | null;
 }
+/** A Technical Interview run that asked the clarifying questions for an open design prompt, or answered the reply to them. */
+type DesignTurn = { kind: 'ask' | 'reply'; problem: string };
 
 interface DeferredClaimCheck {
     modeId: string | null;
@@ -342,13 +346,16 @@ export class IntelligenceEngine extends EventEmitter {
      * design. `at` is when the questions reached the screen, as for the coding questions above.
      */
     private designQuestionsAsked: { problem: string; at: number } | null = null;
-    /** What the run in flight did to its question for the above: applied when its answer is shown. */
-    private designTurnPending: { kind: 'ask' | 'reply'; problem: string } | null = null;
-    private noteShownDesignAnswer(text: string, modeTemplateType: string | null | undefined, shownAt: number = Date.now()): void {
-        const pending = this.designTurnPending;
-        this.designTurnPending = null;
-        if (!pending || modeTemplateType !== DESIGN_CLARIFY_MODE) return;
-        this.designQuestionsAsked = pending.kind === 'ask' && isDesignQuestionsAnswer(text) ? { problem: pending.problem, at: shownAt } : null;
+    /**
+     * Called when an answer reaches the screen. `turn` is what THAT run did to its question, carried by the run itself
+     * (a local of the live run, a field of a prepared draft), never engine state: a draft prepared ahead can be
+     * revealed after another run has started (advisor review 2026-12-17; the coding flow carries its details the same
+     * way since the code review of that day). A run that did neither leaves the state alone, so a different question
+     * answered between the questions and the reply does not end it.
+     */
+    private noteShownDesignAnswer(turn: DesignTurn | null | undefined, text: string, modeTemplateType: string | null | undefined, shownAt: number = Date.now()): void {
+        if (!turn || modeTemplateType !== DESIGN_CLARIFY_MODE) return;
+        this.designQuestionsAsked = turn.kind === 'ask' && isDesignQuestionsAnswer(text) ? { problem: turn.problem, at: shownAt } : null;
     }
 
     /**
@@ -1957,7 +1964,7 @@ export class IntelligenceEngine extends EventEmitter {
         generationId: number, question: string | undefined, confidence: number, text: string,
         writeDecision: SessionWriteDecision | undefined,
         streamed?: SpeculativeStreamed,
-        plan?: { answerType?: AnswerType; answerStyle?: string; stopReason?: string; sourceLabel?: string; firstPaintAt?: number; modeTemplateType?: string | null; answerRef?: AnswerRef },
+        plan?: { answerType?: AnswerType; answerStyle?: string; stopReason?: string; sourceLabel?: string; firstPaintAt?: number; modeTemplateType?: string | null; answerRef?: AnswerRef; designTurn?: DesignTurn | null },
         deferredClaimCheck?: DeferredClaimCheck,
     ): string {
         const finished: SpeculativeAnswer = {
@@ -1970,6 +1977,7 @@ export class IntelligenceEngine extends EventEmitter {
             ...(typeof plan?.firstPaintAt === 'number' ? { firstPaintAt: plan.firstPaintAt } : {}),
             ...(plan && plan.modeTemplateType !== undefined ? { modeTemplateType: plan.modeTemplateType } : {}),
             ...(plan?.answerRef ? { answerRef: plan.answerRef } : {}),
+            ...(plan?.designTurn ? { designTurn: plan.designTurn } : {}),
         };
         const adoptedInFlight = this.speculativeAdoptedGenerationId === generationId && this.currentGenerationId === generationId;
         if (this.speculativeAdoptedGenerationId === generationId) this.speculativeAdoptedGenerationId = null;
@@ -2078,7 +2086,7 @@ export class IntelligenceEngine extends EventEmitter {
         try {
             const modeTemplateType = finished.modeTemplateType !== undefined ? finished.modeTemplateType : (this.getActiveModeInfo()?.templateType ?? null);
             this.noteShownCodingAnswer(finished.answerType, text, modeTemplateType, finished.firstPaintAt ?? Date.now());
-            this.noteShownDesignAnswer(text, modeTemplateType, finished.firstPaintAt ?? Date.now());
+            this.noteShownDesignAnswer(finished.designTurn, text, modeTemplateType, finished.firstPaintAt ?? Date.now());
         } catch { /* never blocks the reveal */ }
         // "Repetition guard" covers THIS path too. An adopted prefetch (the most
         // common Auto Answer path) returned before runWhatShouldISayInner's guard,
@@ -3489,6 +3497,8 @@ export class IntelligenceEngine extends EventEmitter {
             // reached every later turn's history, and a behavioural question
             // asked next went out carrying "(follow-up to the coding problem…)".
             let askAsHeard: string | undefined;
+            /** Set by the open-design-question step below; applied when this run's answer is shown. */
+            let designTurn: DesignTurn | null = null;
             try {
                 const activeCoding = this.session.getActiveCodingProblem(IntelligenceEngine.ACTIVE_CODING_PROBLEM_MAX_AGE_MS);
                 const problem = activeCoding?.question.trim() ?? '';
@@ -3541,7 +3551,6 @@ export class IntelligenceEngine extends EventEmitter {
             // Heard turns: a press (no question passed in), Auto Answer and its prefetch (both pass the heard line in).
             // The owner's words were "then you can answer automatically", so Auto Answer has to be covered.
             try {
-                this.designTurnPending = null;
                 const heardTurn = !question || isSpeculative || runIsAutomatic;
                 const heardAsk = (question || extractedQuestion.latestQuestion || '').trim();
                 if (heardTurn && !askAsHeard && heardAsk && designClarifyFirstOn() && (snapshotModeInfo?.templateType ?? null) === DESIGN_CLARIFY_MODE) {
@@ -3554,11 +3563,11 @@ export class IntelligenceEngine extends EventEmitter {
                     if (asked && isDesignClarificationReply({ asked, heardSinceAsked, latestAsk: heardAsk, bareAnswerType: planAnswer({ question: heardAsk, source: 'what_to_answer' }).answerType, modeTemplateType: DESIGN_CLARIFY_MODE, now: Date.now() })) {
                         put(withAnsweredDesignClarification(heardAsk, asked.problem, heardSinceAsked));
                         extractedQuestion.isFollowUp = true;
-                        this.designTurnPending = { kind: 'reply', problem: asked.problem };
+                        designTurn = { kind: 'reply', problem: asked.problem };
                         trace.mark('repair_used', { reason: 'design_clarification_answered' });
                     } else if (isBareDesignPrompt(heardAsk)) {
                         put(withDesignClarifyFirst(heardAsk));
-                        this.designTurnPending = { kind: 'ask', problem: heardAsk };
+                        designTurn = { kind: 'ask', problem: heardAsk };
                         trace.mark('repair_used', { reason: 'design_clarify_first' });
                     }
                 }
@@ -7636,6 +7645,7 @@ export class IntelligenceEngine extends EventEmitter {
                     // review 2026-12-17). The canned line is not an answer and leaves the state alone.
                     if (regenerated) {
                         try { this.noteShownCodingAnswer(answerPlan?.answerType, honestFallback, snapshotModeInfo?.templateType ?? null, firstPaintAt ?? undefined); } catch { /* never blocks the answer */ }
+                        if (!isSpeculative) { try { this.noteShownDesignAnswer(designTurn, honestFallback, snapshotModeInfo?.templateType ?? null, firstPaintAt ?? undefined); } catch { /* never blocks the answer */ } }
                     }
                     // Phase 4 defense-in-depth (forensic-report §6b): carry generationId.
                     this.emit('suggested_answer', honestFallback, question || extractedQuestion.latestQuestion || 'inferred', 0.9, generationId);
@@ -8023,6 +8033,7 @@ export class IntelligenceEngine extends EventEmitter {
                     firstPaintAt: firstPaintAt ?? undefined,
                     modeTemplateType: snapshotModeInfo?.templateType ?? null,
                     answerRef,
+                    designTurn,
                 }, deferredClaimCheck);
             }
 
@@ -8245,7 +8256,7 @@ export class IntelligenceEngine extends EventEmitter {
             // yet: if it is adopted, revealSpeculativeAnswer records it.
             if (!isSpeculative) {
                 try { this.noteShownCodingAnswer(answerPlan.answerType, finalWtaAnswer, snapshotModeInfo?.templateType ?? null, firstPaintAt ?? undefined); } catch { /* never blocks the answer */ }
-                try { this.noteShownDesignAnswer(finalWtaAnswer, snapshotModeInfo?.templateType ?? null, firstPaintAt ?? undefined); } catch { /* never blocks the answer */ }
+                try { this.noteShownDesignAnswer(designTurn, finalWtaAnswer, snapshotModeInfo?.templateType ?? null, firstPaintAt ?? undefined); } catch { /* never blocks the answer */ }
             }
             // Compile-only syntax check of fenced JavaScript (observe-only: the
             // turn trace + telemetry record it, the answer is never changed).
