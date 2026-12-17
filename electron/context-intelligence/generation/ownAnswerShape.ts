@@ -198,6 +198,7 @@ export function ownAnswerSaidLine(lines: readonly string[]): string {
 }
 
 const JOB_MODES = new Set(['looking-for-work', 'technical-interview']);
+const PAY_LABEL = 'pay';
 const ADDRESSED_TO_CANDIDATE_RE = /\b(?:you|your|yours|yourself|you're|you'd|you've|you'll)\b/i;
 const EVIDENCE_ITEM_RE = /<evidence\b([^>]*)>([\s\S]*?)<\/evidence>/g;
 /** The user's typed lines in the conversation block: what they told the assistant on purpose. Read with the loose vocabulary. */
@@ -220,6 +221,92 @@ const RESUME_SOURCE_RE = /source_type="(?:RESUME|PROFILE_FACT)"/;
 const TRANSCRIPT_SOURCE_RE = /source_type="MEETING_TRANSCRIPT"/;
 /** The user's own lines in a transcript evidence item ("ME: …"; the other side is "THEM: …"). */
 const TRANSCRIPT_OWN_LINE_RE = /^[ \t]*ME:.*$/gm;
+
+/**
+ * A JOB POSTING IS THE EMPLOYER'S DOCUMENT (2026-12-17).
+ *
+ * "What salary are you looking for?" with a posting on the turn that says "Salary: 70,000 to 85,000" was answered
+ * "I'd rather hear what range is set for this role before I put a number on it": the section tells the model to end
+ * by asking for the range set for the role, and here the other side has already published it. Two causes:
+ *   - a job description gives no word on what the user wants, so the turn is decided as "only they know" and the
+ *     answer asks for the range: 15 of 16 replays of that request, 0 of 16 naming the posted range;
+ *   - a posting loaded as one of the mode's own files was read as the user's own notes, and its "Salary:" line
+ *     marked pay as already settled by them ("say what they state once, as written"): asked for the range 11 of 16.
+ * So a posting is not the user's own notes: nothing in it settles what only they know (its "three days in the
+ * office" line had marked office days as settled by them in the same way), and when the question asks what pay they
+ * want and nothing of theirs states it, one line in the section names the posted range. With that line, the conditions alternating
+ * request by request (deepseek-v4.1-flash): the posted range named 36 of 36, asked for 0. With a note of the user's
+ * own that states a figure ("I want at least 82,000") that figure was said 20 of 20, with and without the line.
+ *
+ * What counts as a posting: a job description item, or one of the user's files that reads as a posting (its name
+ * or its text says so) and has no first-person word in it. A pay line with "my", "current", "target", "minimum" or
+ * "expectation" in it is theirs. A file the user wrote about themselves is never read as a posting: wrong that
+ * way round, the answer would present their own figure as the employer's.
+ * NATIVELY_JOB_POSTING_READ=0 turns both parts off.
+ */
+const POSTING_SOURCE_RE = /source_type="JOB_DESCRIPTION"/;
+const POSTING_NAME_RE = /source_name="[^"]*(?:\bjobs?\b|\bjd\b|posting|vacancy|job[-_ ]?(?:description|spec|ad)|\bopening\b)[^"]*"/i;
+const POSTING_TEXT_RE = /\b(?:requirements?|requires|responsibilities|qualifications|must[- ]haves?|nice[- ]to[- ]haves?|we(?:['’]re| are) (?:looking for|hiring)|you will|reports? to|about the role|job description|what you(?:['’]ll| will) do)\b/i;
+const FIRST_PERSON_RE = /(?:^|[^\p{L}\p{N}'’])(?:I|I['’](?:m|ve|d|ll)|my|me|mine|myself)(?![\p{L}\p{N}])/u;
+const PAY_LINE_RE = /^[^\n]*\b(?:salary|compensation|remuneration|base pay|pay (?:range|band|scale)|OTE)\b[^\n]*$/gim;
+/** On a pay line, the words that make it the user's own figure. */
+const OWN_PAY_LINE_RE = /\b(?:current(?:ly)?|target(?:ing)?|floor|walk[- ]away|minimum|at least|expect(?:ed|ing|ations?)?|asking|ask\b|want|looking for|hoping|aim(?:ing)?|ideal(?:ly)?|if (?:they|asked))\b/i;
+/** A figure that reads as money: a currency sign, thousands, or a number with k / LPA / lakh. "Reviewed every 12 months" is not one. */
+const MONEY_RE = /(?:[$£€₹]\s?\d|\b\d{1,3}(?:[,.\s]\d{3})+\b|\b\d{4,}\b|\b\d+(?:\.\d+)?\s?(?:k|lpa|lakhs?|crores?)\b)/i;
+const RANGE_START_RE = /(?:(?:up to|from|between|around|circa|about|starting (?:at|from))\s+)?(?:[$£€₹]|(?:USD|GBP|EUR|INR|Rs\.?)\s?)?\s?\d/i;
+const POSTED_RANGE_MAX_CHARS = 60;
+
+export function jobPostingReadOn(env: Record<string, string | undefined> = process.env): boolean {
+  return env.NATIVELY_JOB_POSTING_READ !== '0';
+}
+
+/** A job description, or one of the mode's files that reads as a posting and has no first-person word in it. */
+function isJobPosting(attrs: string, text: string): boolean {
+  return POSTING_SOURCE_RE.test(attrs)
+    || (NOTES_SOURCE_RE.test(attrs) && (POSTING_NAME_RE.test(attrs) || POSTING_TEXT_RE.test(text)) && !FIRST_PERSON_RE.test(text));
+}
+
+/** The files the user wrote, without a posting that was loaded as one of them. */
+function ownNotesWithoutPostings(evidenceBlock: string): string {
+  let notes = '';
+  for (const m of String(evidenceBlock ?? '').matchAll(EVIDENCE_ITEM_RE)) {
+    if (NOTES_SOURCE_RE.test(m[1]) && !isJobPosting(m[1], m[2])) notes += `${m[2]}\n`;
+  }
+  return notes;
+}
+
+/**
+ * The pay lines of every job posting on the turn, and the range the first of them states, as written.
+ * `lines` also holds a line with no figure ("Competitive salary"): it is still the posting's, not the user's.
+ */
+export function postedPay(evidenceBlock: string): { range: string | null; lines: string[] } {
+  const lines: string[] = [];
+  let range: string | null = null;
+  for (const m of String(evidenceBlock ?? '').matchAll(EVIDENCE_ITEM_RE)) {
+    const attrs = m[1];
+    const text = m[2];
+    if (!isJobPosting(attrs, text)) continue;
+    for (const raw of text.match(PAY_LINE_RE) ?? []) {
+      if (OWN_PAY_LINE_RE.test(raw)) continue;
+      lines.push(raw);
+      if (range) continue;
+      const after = raw.slice(raw.search(/\b(?:salary|compensation|remuneration|base pay|pay (?:range|band|scale)|OTE)\b/i));
+      const start = RANGE_START_RE.exec(after);
+      if (!start) continue;
+      const stated = after.slice(start.index).replace(/\*+/g, '').replace(/[\s.;,]+$/, '').trim();
+      if (!MONEY_RE.test(stated) || stated.length > POSTED_RANGE_MAX_CHARS) continue;
+      range = stated;
+    }
+  }
+  return { range, lines };
+}
+
+/** In the section, on a turn that asks what pay the user wants while the posting already states the range. */
+export function ownAnswerPostedPayLine(range: string): string {
+  return `\nThe pay range for this role is already posted in the material above: ${range}. So when nothing above states what the user wants, `
+    + 'the sentence does not ask for the range: it names that range as the one they posted, says nothing on whether it suits the user, and ends by '
+    + 'asking what decides where in it an offer lands.';
+}
 
 /**
  * What the user provided, split three ways: the résumé (a history, not a set of preferences), the files they
@@ -262,9 +349,12 @@ export interface OwnAnswerShapeInput {
 }
 
 /** Labels of the topics the user's own material already speaks to. */
-export function settledOwnTopics(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords' | 'conversation'>): string[] {
+export function settledOwnTopics(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords' | 'conversation' | 'env'>): string[] {
   const side = userSideEvidence(input.evidenceBlock);
-  const { resume, notes } = side;
+  const { resume } = side;
+  // A posting's "Salary: 70,000 to 85,000" or "three days in the office" is the employer's line, also when the
+  // posting is one of the mode's files.
+  const notes = jobPostingReadOn(input.env ?? process.env) ? ownNotesWithoutPostings(input.evidenceBlock) : side.notes;
   const conversation = String(input.conversation ?? '');
   const typed = (conversation.match(TYPED_CONVERSATION_LINE_RE) ?? []).join('\n');
   const spoken = `${(conversation.match(SPOKEN_CONVERSATION_LINE_RE) ?? []).join('\n')}\n${side.spoken}`;
@@ -340,7 +430,9 @@ export function ownAnswerShapeSection(input: OwnAnswerShapeInput): string {
   // Everything is on record: there is nothing left for the section to protect, and the saved answers need no competition.
   if (settled.length === OWN_ANSWER_TOPICS.length) return '';
   const body = ownAnswerShapeInSystem(input.env ?? process.env) ? OWN_ANSWER_SHAPE_POINTER : OWN_ANSWER_SHAPE;
-  return body + ownAnswerDecidedLine(decidedTopics(input, settled)) + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidOwnLines(input));
+  const decided = decidedTopics(input, settled);
+  const posted = decided.includes(PAY_LABEL) && jobPostingReadOn(input.env ?? process.env) ? postedPay(input.evidenceBlock).range : null;
+  return body + ownAnswerDecidedLine(decided) + (posted ? ownAnswerPostedPayLine(posted) : '') + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidOwnLines(input));
 }
 
 /**
