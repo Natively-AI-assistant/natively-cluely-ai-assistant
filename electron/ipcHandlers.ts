@@ -215,15 +215,17 @@ import {
 import { nativelyApiBase } from './services/nativelyApiBase';
 import { startPhonePress, PHONE_LABELS, liveHelperLabel } from './services/phoneMirrorLiveAnswers';
 import { proRefusal } from './services/proGate';
-import { createIpCountryLookup } from '../src/lib/ipCountry.mjs';
+import { createIpCountryLookup, fetchCheckoutGeo } from '../src/lib/ipCountry.mjs';
+import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
 
 // One lookup for the app's life: a country found is kept, a failure is retried.
 // NATIVELY_IP_COUNTRY_URL points it elsewhere in a development build only (a
 // local /geo for checks); a packaged app always asks heynatively.com/geo.
+const devGeoUrl = (): string | undefined => (!app.isPackaged ? process.env.NATIVELY_IP_COUNTRY_URL : undefined);
 let ipCountryLookup: (() => Promise<string | null>) | null = null;
 const lookupIpCountry = (): Promise<string | null> => {
   if (!ipCountryLookup) {
-    const devUrl = !app.isPackaged ? process.env.NATIVELY_IP_COUNTRY_URL : undefined;
+    const devUrl = devGeoUrl();
     ipCountryLookup = createIpCountryLookup(devUrl ? { url: devUrl } : {});
   }
   return ipCountryLookup();
@@ -18026,12 +18028,17 @@ export function initializeIpcHandlers(appState: AppState): void {
     };
   });
 
-  // The country of this computer's internet address, for one thing: offering
-  // the one-time WeChat Pay / Alipay plans in mainland China
-  // (src/lib/ipCountry.mjs). Asked of heynatively.com/geo from here because
-  // the renderer's content security policy does not allow that host. Same on
-  // macOS and Windows.
+  // The country of this computer's internet address, for offering the one-time
+  // WeChat Pay / Alipay plans in mainland China (src/lib/ipCountry.mjs). Asked
+  // of heynatively.com/geo from here because the renderer's content security
+  // policy does not allow that host. Same on macOS and Windows.
   safeHandle('ip-country', async (): Promise<string | null> => lookupIpCountry());
+  // The same, asked afresh, as a checkout opens: is this buyer somewhere the
+  // checkout does not accept (src/lib/checkoutRegion.mjs)?
+  safeHandle('checkout-geo', async () => {
+    const devUrl = devGeoUrl();
+    return fetchCheckoutGeo(devUrl ? { url: devUrl } : {});
+  });
 
   // Answers whether the page actually opened, so a card can say so when it
   // did not (toaster policy §6 row 9). Existing callers ignore the answer.
@@ -18075,6 +18082,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             });
           }
         }
+        tellLauncherCheckoutOpened(url, () => appState.getWindowHelper().getLauncherWindow());
         return { ok: true };
       }
       console.warn('[IPC] Blocked open-external request', {

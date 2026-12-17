@@ -30,6 +30,7 @@ Answers that wait for the question: Auto Answer that decides first, earlier answ
 - **Meeting notes** — 5.6 model calls for a typical meeting instead of 6.6, with 21% fewer input and 26% fewer output tokens; the notes are sent once in the polish, title and follow-up calls.
 - **Antigravity** — Gemini 4 and Gemini 3.8 Flash listed, safe catalog aliases, and account verification in the app.
 - **macOS installer** — the disk image opens on a "drag Natively to Applications" window.
+- **Checkout from Russia, Belarus and Ukraine** — Dodo does not accept them as billing countries. Someone whose time zone or internet address is there, and who comes back to Natively after opening a checkout, is asked whether the payment failed and given support@heynatively.com. The country is named only when the internet address says it. Not shown during a meeting, nor again after "No, it worked".
 
 ### Fixed
 

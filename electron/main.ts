@@ -9,6 +9,7 @@
 import './nativeArchGate';
 import { summarizeRunEnd } from '../src/lib/funnel/runEnd.mjs';
 import { speechFailureCause } from '../src/lib/funnel/speechFailure.mjs';
+import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
 // Dev-only prompt recorder: must wrap fetch before any SDK client exists (inert unless NATIVELY_PROMPT_DEBUG=1, never when packaged).
 import './llm/promptDebug';
 // Pin the packaged userData to the historical "Natively" folder BEFORE any
@@ -11835,7 +11836,10 @@ async function initializeApp() {
         let handled: Promise<boolean> | null = null;
         try { handled = require('./services/FunnelTelemetry').funnelTelemetry.openOutgoing(url, 'other', open); } catch { /* analytics never blocks a link */ }
         (handled ?? open(url).then(() => true, () => false))
-          .then((opened: boolean) => { if (!opened) console.warn('[Main] openExternal failed'); })
+          .then((opened: boolean) => {
+            if (!opened) console.warn('[Main] openExternal failed');
+            else tellLauncherCheckoutOpened(url, () => AppState.getInstance().getWindowHelper().getLauncherWindow());
+          })
           .catch(() => { /* already reported */ });
       } else {
         console.warn(`[Main] Blocked ${what}`, { protocol: url.split(':')[0] });

@@ -12,3 +12,8 @@ export function tagCheckoutUrl(
 export const WEBSITE_CHECKOUT: string;
 
 export function viaWebsiteCheckout(url: string): string;
+
+export function tellLauncherCheckoutOpened(
+  url: string,
+  getLauncherWindow: () => { isDestroyed(): boolean; webContents: { send(channel: string): void } } | null | undefined,
+): boolean;

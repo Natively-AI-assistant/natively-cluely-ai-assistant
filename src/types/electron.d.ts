@@ -290,6 +290,10 @@ export interface ElectronAPI {
   openExternal: (url: string, opts?: { surface?: string }) => Promise<{ ok: boolean }>
   /** Two-letter country of this computer's internet address, or null. Only for the WeChat Pay plans (src/lib/ipCountry.mjs). */
   getIpCountry?: () => Promise<string | null>
+  /** Where this computer is right now, and the countries the checkout does not accept; null when it cannot be told. */
+  getCheckoutGeo?: () => Promise<{ country: string | null; noCheckout: string[] | null } | null>
+  /** A checkout link just opened in the browser. Sent to the launcher only. */
+  onCheckoutOpened?: (callback: () => void) => () => void
   // Genie snapshots (electron/genieSnapshots.ts): pictures of popup cards the genie warps.
   genieSnapshotCapture?: (rect: { x: number; y: number; width: number; height: number }) => Promise<{ png: Uint8Array; width: number; height: number } | null>
   genieSnapshotSave?: (key: string, png: Uint8Array) => Promise<boolean>

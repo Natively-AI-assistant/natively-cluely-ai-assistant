@@ -1881,6 +1881,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openExternal: (url: string, opts?: { surface?: string }) => ipcRenderer.invoke('open-external', url, opts),
   // Two-letter country of this computer's internet address, or null (src/lib/ipCountry.mjs).
   getIpCountry: (): Promise<string | null> => ipcRenderer.invoke('ip-country'),
+  // Where this computer is right now, and the countries the checkout does not accept; null when it cannot be told.
+  getCheckoutGeo: (): Promise<{ country: string | null; noCheckout: string[] | null } | null> => ipcRenderer.invoke('checkout-geo'),
+  // A checkout link just opened in the browser (any buy button, any window). Sent to the launcher only.
+  onCheckoutOpened: (callback: () => void) => {
+    const subscription = () => callback();
+    ipcRenderer.on('checkout-opened', subscription);
+    return () => {
+      ipcRenderer.removeListener('checkout-opened', subscription);
+    };
+  },
   // Genie snapshots (electron/genieSnapshots.ts): pictures of popup cards the
   // genie warps. capture reads this window's own compositor output.
   genieSnapshotCapture: (rect: { x: number; y: number; width: number; height: number }) =>

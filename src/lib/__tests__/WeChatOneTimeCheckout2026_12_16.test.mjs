@@ -134,7 +134,7 @@ test('the main process answers ip-country and the preload exposes it', () => {
   assert.match(handlers, /safeHandle\('ip-country', async \(\): Promise<string \| null> => lookupIpCountry\(\)\)/);
   assert.match(handlers, /createIpCountryLookup\(devUrl \? \{ url: devUrl \} : \{\}\)/);
   // The address override is for development builds only.
-  assert.match(handlers, /const devUrl = !app\.isPackaged \? process\.env\.NATIVELY_IP_COUNTRY_URL : undefined;/);
+  assert.match(handlers, /const devGeoUrl = \(\): string \| undefined => \(!app\.isPackaged \? process\.env\.NATIVELY_IP_COUNTRY_URL : undefined\);/);
   const preload = readFileSync(path.join(here, '..', '..', '..', 'electron', 'preload.ts'), 'utf8');
   assert.match(preload, /getIpCountry: \(\): Promise<string \| null> => ipcRenderer\.invoke\('ip-country'\)/);
   const hook = read('hooks/useWeChatBuyer.ts');
