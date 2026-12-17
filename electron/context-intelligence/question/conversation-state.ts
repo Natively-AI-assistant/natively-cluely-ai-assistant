@@ -865,7 +865,23 @@ const ANSWER_OPENERS = new Set(['the', 'a', 'an', 'sure', 'yes', 'yeah', 'no', '
  *  - only the answer recorded for THAT question (the ring entry whose question
  *    matches previousQuestion), never an older or a mis-paired one;
  *  - only the first sentence, and only a capitalised name or identifier.
+ *
+ * NOT A NAME (2026-12-17). Read back from 1,420 recorded requests, 212 carried a referent and most of the ones taken
+ * from an answer were the answer's first word: "Not yet. We've paid the deposit" gave "(referring to: Not, named in
+ * the previous answer)", and the same for Last, Species, Onboarding, Sage, Twenty, Cash, Below. Any sentence's first
+ * word is capitalised, so that capital says nothing (the rule extractEntities has had since 2026-09-24). A plain
+ * Titlecase word that opens the sentence now counts only when the conversation also capitalises it mid-sentence, or
+ * when the answer introduces it as a name ("Ledgerline, a Go service", "Atlas is a Python pipeline");
+ * otherwise the answer names nothing we can trust and there is no referent from it, which is the conservative side: a
+ * later capitalised word ("Atlas is a Python pipeline" -> Python) would be a worse guess than none. A weekday, a month
+ * or a number word is never the referent ("on Saturday 19 June" gave "(referring to: Saturday)").
+ * NATIVELY_REFERENT_OPENER_RULE=0 turns this off.
  */
+const CALENDAR_AND_NUMBER_WORDS = new Set(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
+  'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december',
+  'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen',
+  'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy',
+  'eighty', 'ninety', 'hundred', 'thousand', 'million', 'half', 'today', 'tomorrow', 'yesterday']);
 export function previousAnswerReferent(state: ConversationState | null): string | undefined {
   const pq = state?.previousQuestion?.trim();
   if (!state || !pq) return undefined;
@@ -883,6 +899,19 @@ export function previousAnswerReferent(state: ConversationState | null): string 
     const token = m[1];
     const head = token.split(/\s+/)[0].toLowerCase();
     if (STOP.has(head) || SENTENCE_STARTERS.has(head) || ANSWER_OPENERS.has(head)) continue;
+    if (process.env.NATIVELY_REFERENT_OPENER_RULE === '0') return token;
+    if (CALENDAR_AND_NUMBER_WORDS.has(head)) continue;
+    const opensSentence = /^[\s*_"'“‘(\[]*$/.test(first.slice(0, m.index ?? 0));
+    if (opensSentence && /^[A-Z][a-z0-9]+$/.test(token)) {
+      const spoken = [answer, pq, ...(state.turns ?? []).flatMap((t) => [t.q, t.a])].join('\n');
+      const midSentence = new RegExp(String.raw`[^.!?;:\s*_]\**\s+\**${token}\b`).test(spoken);
+      // An answer that INTRODUCES a name opens with it too: "Ledgerline, a Go reconciliation service I led", "Atlas is a
+      // Python pipeline". That shape, on a word the conversation never writes in lowercase, is a name.
+      const rest = first.slice((m.index ?? 0) + token.length);
+      const introduced = /^\**(?:,\s+(?:a|an|the|our|my)\s|\s+(?:is|was)\s+(?:a|an|the|our|my)\s)/i.test(rest)
+        && !new RegExp(String.raw`\b${token.toLowerCase()}\b`).test(spoken);
+      if (!midSentence && !introduced) return undefined;
+    }
     return token;
   }
   return undefined;
