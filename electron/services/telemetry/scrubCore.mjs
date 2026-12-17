@@ -301,10 +301,16 @@ function firstOwnFrame(stack, message) {
  *   error_where    <file>:<line> of the first frame inside our code, never a path
  *   http_status    the provider's HTTP status (given, or err.status / statusCode / response.status)
  *   provider_code  the provider's own error code (given, or err.error.code / type / status when a provider is named)
- * Absent fields are left out. Never throws.
+ * Absent fields are left out. Never throws, whatever either argument is.
+ *
+ * @param {unknown} err
+ * @param {{ provider?: unknown, httpStatus?: unknown, providerCode?: unknown } | null} [opts]
  */
-export function errorFields(err, { provider, httpStatus, providerCode } = {}) {
+export function errorFields(err, opts) {
   try {
+    const provider = prop(opts, 'provider')
+    const httpStatus = prop(opts, 'httpStatus')
+    const providerCode = prop(opts, 'providerCode')
     const isObj = err !== null && typeof err === 'object'
     const out = {}
     if (isObj) {

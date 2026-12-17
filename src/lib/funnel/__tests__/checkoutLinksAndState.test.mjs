@@ -134,6 +134,18 @@ test('a selected local model is the user\'s own AI, even with no key stored anyw
   assert.equal(resolveMeetingAi({ defaultModel: 'ollama-llama3.2', hasOwnAi: false }), 'own');
 });
 
+test('a default model Natively serves is ours, whatever its id (khd0738: a plan, the stock Gemini id, no key of their own)', () => {
+  const khd0738 = { defaultModel: 'gemini-3.1-flash-lite', hasOwnAi: false };
+  assert.equal(resolveMeetingAi({ ...khd0738, servedByNatively: true }), 'natively');
+  // Their own key may be stored too: what counts is who serves the model in use.
+  assert.equal(resolveMeetingAi({ ...khd0738, hasOwnAi: true, servedByNatively: true }), 'natively');
+  // Every other value is what it was.
+  assert.equal(resolveMeetingAi({ ...khd0738, servedByNatively: false }), 'none');
+  assert.equal(resolveMeetingAi({ ...khd0738, hasOwnAi: true, servedByNatively: false }), 'own');
+  assert.equal(resolveMeetingAi({ defaultModel: 'ollama-llama3.2', hasOwnAi: false, servedByNatively: false }), 'own');
+  assert.equal(resolveMeetingAi({ defaultModel: 'natively', hasOwnAi: false, servedByNatively: false }), 'natively');
+});
+
 // ── Time ─────────────────────────────────────────────────────────────────────
 
 test('localDay is the LOCAL calendar day', () => {

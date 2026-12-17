@@ -499,6 +499,7 @@
     {
       "name": "llm_first_token_latency",
       "tells": "An AI stream gave its first token but no end time was recorded (a normal or cold-start sample).",
+      "relay": false,
       "fields": {
         "provider": {
           "type": "string",
@@ -541,6 +542,7 @@
     {
       "name": "llm_completed",
       "tells": "An AI stream finished normally: time to first token and total time.",
+      "relay": false,
       "fields": {
         "provider": {
           "type": "string",
@@ -1181,8 +1183,147 @@
       }
     },
     {
+      "name": "answer_finished",
+      "tells": "One per answer, when it is over: who answered, how fast and how it ended. Start here when a customer says the AI did not answer, was slow, or was not Natively. Not sent for a request that never went to an AI (Natively asked a clarifying question or decided not to answer).",
+      "fields": {
+        "request_id": {
+          "type": "string",
+          "meaning": "Id of the answer request: the requestId of the milestones in the customer's local log, and of answer_waiting."
+        },
+        "trigger": {
+          "type": "string",
+          "meaning": "What asked: 'press' (What to answer or another answer button), 'auto_answer' (Natively heard a question and answered by itself), 'chat' (the chat in the main window) or 'typed' (a question typed in the overlay or on the phone).",
+          "values": [
+            "press",
+            "auto_answer",
+            "chat",
+            "typed"
+          ]
+        },
+        "route": {
+          "type": "string",
+          "meaning": "Who served the answer, after any fallback: 'natively' (Natively's server), 'own' (the user's own key, account or endpoint) or 'local' (an AI on this computer).",
+          "values": [
+            "natively",
+            "own",
+            "local"
+          ]
+        },
+        "provider": {
+          "type": "string",
+          "meaning": "AI provider id that gave the answer, or the last one tried when none did (for example natively, gemini, openai, claude, groq, codex-cli, ollama, custom)."
+        },
+        "model": {
+          "type": "string",
+          "meaning": "Model id that gave the answer ('natively' when Natively's server chose it); 'custom' for an endpoint the user typed in."
+        },
+        "first_word_ms": {
+          "type": "number",
+          "meaning": "From the press (or from Auto Answer's decision to answer) to the AI's first words on screen; equal to total_ms when the answer was shown in one piece. Absent when the AI's words were not the answer."
+        },
+        "total_ms": {
+          "type": "number",
+          "meaning": "From the press (or from Auto Answer's decision to answer) to the end of the answer."
+        },
+        "outcome": {
+          "type": "string",
+          "meaning": "'answered' (an AI's answer was shown, whole or in part), 'message' (a fixed Natively line was shown in place of an answer), 'empty' (nothing was shown) or 'failed' (the AI gave an error and no other AI answered).",
+          "values": [
+            "answered",
+            "message",
+            "empty",
+            "failed"
+          ]
+        },
+        "error_kind": {
+          "type": "string",
+          "meaning": "Why it was not a plain, whole answer; absent when it was one. Ended early, not an error: 'user_stopped' (the user pressed stop), 'superseded' (a newer question took over), 'mode_changed' (the mode was switched), 'session_ended' (the meeting ended, was reset, or the AI keys were changed), 'user_spoke' (Auto Answer gave way because the user began to speak). What came back: 'timeout' (no useful words by the deadline), 'cut_off' (it began, then stopped early: a length limit, a repeating or stalled stream, a lost connection), 'declined' (the AI judged that nothing needed an answer), 'unusable' (the AI's text could not be shown, so a fixed line was), 'no_text' (nothing came back). Not set up, or used up: 'no_provider' (no AI is set up), 'trial_ended', 'plan_limit', 'plan_expired' (the Natively trial or plan). The AI's own error: 'rate_limit', 'auth' (a wrong or refused key), 'overloaded', 'server_error', 'network' (it could not be reached), 'rejected' (it refuses this model or request for good), 'too_large' (the request is too long), 'not_sent' (a setting or the attachment stopped the request), 'other' (read error_message).",
+          "values": [
+            "user_stopped",
+            "superseded",
+            "mode_changed",
+            "session_ended",
+            "user_spoke",
+            "timeout",
+            "cut_off",
+            "declined",
+            "unusable",
+            "no_text",
+            "no_provider",
+            "trial_ended",
+            "plan_limit",
+            "plan_expired",
+            "rate_limit",
+            "auth",
+            "overloaded",
+            "server_error",
+            "network",
+            "rejected",
+            "too_large",
+            "not_sent",
+            "other"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "meaning": "The active mode: a built-in mode's id, or 'custom' for a mode the user made. Absent with no mode.",
+          "values": [
+            "general",
+            "looking-for-work",
+            "sales",
+            "recruiting",
+            "team-meet",
+            "lecture",
+            "technical-interview",
+            "seminar",
+            "call-center",
+            "custom"
+          ]
+        },
+        "error_type": {
+          "type": "string",
+          "meaning": "Class of the error that was thrown (for example 'TypeError', 'AbortError'), or the JS type when something other than an error was thrown."
+        },
+        "error_code": {
+          "type": "string",
+          "meaning": "The error's own code when it has one (for example 'ECONNREFUSED', 'ENOENT')."
+        },
+        "error_message": {
+          "type": "string",
+          "meaning": "The error in its own words, with paths, emails, keys, hosts and queries removed, at most 300 characters."
+        },
+        "error_where": {
+          "type": "string",
+          "meaning": "Where in our code it was thrown, as file:line. A packaged app names its bundle file (main.js), not the source file."
+        },
+        "http_status": {
+          "type": "number",
+          "meaning": "HTTP status the error carried, when it came from a web request."
+        },
+        "provider_code": {
+          "type": "string",
+          "meaning": "The provider's own error code when it gave one (for example 'invalid_api_key', 'insufficient_quota')."
+        }
+      }
+    },
+    {
+      "name": "answer_waiting",
+      "tells": "No answer text had come 15 seconds after the press: the user was left waiting. Sent once for a request; answer_finished with the same request_id says how it ended, and when there is none the request never went to an AI.",
+      "fields": {
+        "request_id": {
+          "type": "string",
+          "meaning": "Id of the answer request, the same as on its answer_finished."
+        },
+        "waited_ms": {
+          "type": "number",
+          "meaning": "Time since the press when this was sent: about 15000."
+        }
+      }
+    },
+    {
       "name": "question_submitted",
       "tells": "A typed or chat question was sent: the start of that answer. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1415,6 +1556,7 @@
     {
       "name": "provider_request_started",
       "tells": "The request was sent to the AI. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1463,6 +1605,7 @@
     {
       "name": "first_visible_text",
       "tells": "The first answer text was shown to the user. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1507,6 +1650,7 @@
     {
       "name": "response_completed",
       "tells": "The answer finished streaming. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",

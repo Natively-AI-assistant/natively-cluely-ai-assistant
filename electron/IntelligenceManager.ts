@@ -354,7 +354,7 @@ export class IntelligenceManager extends EventEmitter {
         return this.engine.runAssistMode();
     }
 
-    async runWhatShouldISay(question?: string, confidence?: number, imagePaths?: string[], options?: { skipCooldown?: boolean; forceFresh?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean }): Promise<string | null> {
+    async runWhatShouldISay(question?: string, confidence?: number, imagePaths?: string[], options?: { skipCooldown?: boolean; forceFresh?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean; answerRef?: import('./services/telemetry/answerTrace').AnswerRef }): Promise<string | null> {
         return this.engine.runWhatShouldISay(question, confidence, imagePaths, options);
     }
 
@@ -535,7 +535,7 @@ export class IntelligenceManager extends EventEmitter {
      * the WTA cancellation token.
      */
     supersedeLiveAnswers(): void {
-        this.engine.reset();
+        this.engine.reset('mode_changed');
     }
 
     // ============================================

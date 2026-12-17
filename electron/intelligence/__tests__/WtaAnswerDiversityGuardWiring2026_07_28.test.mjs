@@ -147,7 +147,7 @@ describe('IntelligenceEngine source wiring (static check — no engine instantia
     const methodBody = src.slice(methodStart, src.indexOf('\n    }', methodStart));
     assert.match(methodBody, /this\.wtaDiversityGuard\.reset\(\)/);
 
-    const resetStart = src.indexOf('reset(): void {');
+    const resetStart = src.search(/^    reset\([^)]*\): void \{/m);
     assert.ok(resetStart >= 0, 'reset() should exist');
     const resetBody = src.slice(resetStart, src.indexOf('\n    }', resetStart));
     assert.doesNotMatch(resetBody, /wtaDiversityGuard/, 'reset() must NOT touch wtaDiversityGuard directly');

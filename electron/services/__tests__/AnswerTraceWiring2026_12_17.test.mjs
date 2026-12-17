@@ -1,0 +1,754 @@
+// Every way an answer can end sends exactly one `answer_finished` (2026-12-17,
+// plan task 5; the tracer itself: AnswerTrace2026_12_17.test.mjs).
+//
+// This EXECUTES the real answer paths out of the compiled bundles with fakes in
+// place of the AI: the IntelligenceEngine (What to answer, Auto Answer), the chat
+// handler (V3 and legacy), the What to answer handler, Direct Assist and the
+// phone's chat. The events are read from the local telemetry log each bundle
+// writes, so they have been through TelemetryService and the real catalogue.
+//
+// Nothing here depends on the platform: one shared implementation, no
+// process.platform branch on any of these lines.
+//
+// Requires: npm run build:electron.
+import { test, describe, beforeEach } from 'node:test'
+import assert from 'node:assert/strict'
+import Module, { createRequire } from 'node:module'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const require = createRequire(import.meta.url)
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
+const compiled = (rel) => path.join(ROOT, 'dist-electron/electron', rel)
+
+// ── A place of its own: the telemetry log goes to <cwd>/logs until main.ts configures it.
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'answer-trace-wiring-'))
+process.chdir(userData)
+const LOG = path.join(userData, 'logs', 'telemetry.jsonl')
+const events = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
+const finished = () => events().filter((e) => e.name === 'answer_finished').map((e) => e.properties)
+const brief = (p) => ({ trigger: p.trigger, outcome: p.outcome, ...(p.error_kind ? { error_kind: p.error_kind } : {}), ...(p.route ? { who: `${p.route}/${p.provider}/${p.model}` } : {}) })
+/** The one event, short. Fails when there are none or two. */
+const only = () => { const all = finished(); assert.equal(all.length, 1, JSON.stringify(all)); return brief(all[0]) }
+
+const noop = () => {}
+const handlers = new Map()
+const listeners = new Map()
+const windowSends = []
+const win = { isDestroyed: () => false, webContents: { send: (channel, ...args) => windowSends.push([channel, ...args]) } }
+const fakeElectron = {
+  app: {
+    getPath: () => userData, getAppPath: () => ROOT, isPackaged: false,
+    getVersion: () => '0.0.0-test', getName: () => 'natively',
+    on: noop, once: noop, off: noop, removeAllListeners: noop, whenReady: () => Promise.resolve(), isReady: () => true,
+  },
+  BrowserWindow: Object.assign(function BrowserWindow() {}, { getAllWindows: () => [win], getFocusedWindow: () => win }),
+  ipcMain: {
+    handle: (channel, fn) => handlers.set(channel, fn), handleOnce: (channel, fn) => handlers.set(channel, fn),
+    on: (channel, fn) => listeners.set(channel, fn), once: noop, off: noop,
+    removeHandler: noop, removeListener: noop, removeAllListeners: noop, listenerCount: () => 0, emit: noop,
+  },
+  dialog: {}, desktopCapturer: {}, shell: {}, systemPreferences: {},
+  safeStorage: {
+    isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from(s, 'utf8'),
+    decryptString: (b) => Buffer.from(b).toString('utf8'), getSelectedStorageBackend: () => 'basic_text',
+  },
+  nativeTheme: { on: noop }, screen: { on: noop, getAllDisplays: () => [] },
+  session: {}, globalShortcut: {}, Menu: {}, Tray: {}, clipboard: {},
+}
+const fakeNative = new Proxy({}, { get: (_t, key) => (key === 'then' ? undefined : function nativeStub() {}) })
+const origLoad = Module._load
+Module._load = function patched(request, ...rest) {
+  if (request === 'electron') return fakeElectron
+  if (/[\\/]native-module[\\/]index\.[^\\/]+\.node$/.test(request)) return fakeNative
+  return origLoad.call(this, request, ...rest)
+}
+// Nothing here may reach a real endpoint.
+globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({ error: 'not_stubbed' }) })
+
+const NATIVELY = { route: 'natively', provider: 'natively', model: 'natively' }
+const GEMINI = { route: 'own', provider: 'gemini', model: 'gemini-3.1-flash-lite' }
+const N = 'natively/natively/natively'
+const G = 'own/gemini/gemini-3.1-flash-lite'
+const QUESTION = 'Why did you choose PostgreSQL over the alternatives for this service?'
+const ANSWER = 'I picked PostgreSQL for the ecosystem and the tooling around it, and because the team already knew it well.'
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const gateOf = () => { let open; const p = new Promise((r) => { open = r }); return { p, open } }
+
+beforeEach(() => { fs.rmSync(LOG, { force: true }); windowSends.length = 0 })
+
+// ─────────────────────────────────────────────────────────────────────────────
+const { IntelligenceEngine } = require(compiled('IntelligenceEngine.js'))
+const { SessionTracker } = require(compiled('SessionTracker.js'))
+
+/** An engine whose AI is `stream(args, run)`. Who answered is noted under the turn's signal, as LLMHelper does when it opens one. */
+function makeEngine(stream, { who = NATIVELY } = {}) {
+  const notes = new WeakMap()
+  const session = new SessionTracker()
+  const engine = new IntelligenceEngine({ setNegotiationCoachingHandler() {}, answeredBy: (s) => (s && notes.get(s)) ?? null }, session)
+  /** The interviewer asks it aloud: what a press with no question of its own answers. */
+  const heard = () => session.addTranscript({ speaker: 'interviewer', text: QUESTION, timestamp: Date.now(), final: true })
+  engine.lastTriggerTime = 0
+  let run = 0
+  engine.whatToAnswerLLM = {
+    async *generateStream(...args) {
+      const n = run++
+      if (who) notes.set(args[12], typeof who === 'function' ? who(n) : who)
+      yield* stream(args, n)
+    },
+  }
+  engine.planSuggestionTrigger = async () => ({ kind: 'answer', reason: 'answerable_question', confidence: 0.9 })
+  const shown = []
+  engine.on('suggested_answer', (a) => shown.push(a))
+  engine.on('error', noop)
+  return { engine, shown, notes, heard }
+}
+const says = (text) => async function* () { yield text }
+const press = (engine, question = QUESTION, opts = {}) => engine.runWhatShouldISay(question, 0.9, undefined, { skipCooldown: true, ...opts })
+
+describe('What to answer: one event for each way it ends', () => {
+  test('a whole answer', async () => {
+    const { engine, shown } = makeEngine(says(ANSWER))
+    await press(engine)
+    assert.deepEqual(shown, [ANSWER])
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'answered', who: N })
+    const [p] = finished()
+    assert.ok(p.first_word_ms <= p.total_ms)
+    assert.ok(!JSON.stringify(p).includes('PostgreSQL'), 'nothing of the question or the answer')
+  })
+
+  test('a press with no question of its own is a press, counted from the key', async () => {
+    const { engine, heard } = makeEngine(says(ANSWER))
+    heard()
+    await press(engine, '', { pressedAt: performance.now() - 5000 })
+    assert.equal(only().trigger, 'press')
+    assert.ok(finished()[0].total_ms >= 5000)
+  })
+
+  test('a press that starts again from the finished question is one request, answered by the second run', async () => {
+    const hold = gateOf()
+    const asked = []
+    const { engine, shown } = makeEngine(async function* (_args, n) {
+      asked.push(n)
+      if (n === 0) { yield 'Zero occurrences of a type are fine, and so is '; await hold.p; throw new Error('503 from a run nobody reads any more') }
+      yield ANSWER
+    }, { who: (n) => (n === 0 ? GEMINI : NATIVELY) })
+    const hear = (text, final) => engine.handleTranscript({ speaker: 'interviewer', text, timestamp: Date.now(), final, confidence: 0.9 })
+    hear('You know? There could be zero', false)
+    const pressed = engine.runWhatShouldISay(undefined, 0.8, undefined, { skipCooldown: true, forceFresh: true })
+    while (asked.length < 1) await sleep(5)
+    hear('You know? There could be zero one two or, you know, something like that. You know? So', true)
+    assert.equal(await pressed, ANSWER)
+    hold.open()
+    await sleep(50)
+    assert.deepEqual(asked, [0, 1])
+    assert.deepEqual(shown, [ANSWER])
+    assert.deepEqual(only(), { trigger: 'press', outcome: 'answered', who: N })
+  })
+
+  test('the AI that gave the words, not the one tried first', async () => {
+    const { engine, notes } = makeEngine(async function* (args) { notes.set(args[12], GEMINI); yield ANSWER })
+    await press(engine)
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'answered', who: G })
+  })
+
+  test('cut off by the AI', async () => {
+    const { engine } = makeEngine(async function* (args) { yield ANSWER; args[13].truncated = true; args[13].reason = 'length' })
+    await press(engine)
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'answered', error_kind: 'cut_off', who: N })
+  })
+
+  test('an AI error that the app put into words is a failure, with the real error', async () => {
+    const { engine } = makeEngine(async function* (args) {
+      args[13].error = Object.assign(new Error('429 Too Many Requests'), { status: 429 }); args[13].errorAfterText = false
+      yield 'The AI is busy right now. Press again in a moment and it should work.'
+    })
+    await press(engine)
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'failed', error_kind: 'rate_limit', who: N })
+    assert.equal(finished()[0].http_status, 429)
+  })
+
+  test('an AI error that is thrown', async () => {
+    const { engine } = makeEngine(async function* () { throw Object.assign(new Error('fetch failed'), { code: 'ECONNREFUSED' }) })
+    await press(engine)
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'failed', error_kind: 'network', who: N })
+  })
+
+  test('nothing came back and the second try gave nothing either: a fixed line was shown', async () => {
+    const { engine, shown } = makeEngine(async function* () {})
+    await press(engine)
+    assert.equal(shown.length, 1)
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'message', error_kind: 'no_text', who: N })
+    assert.equal(finished()[0].first_word_ms, undefined)
+  })
+
+  test('nothing came back, and the second try answered: answered, by whoever gave it', async () => {
+    const { engine, notes } = makeEngine(async function* () {})
+    engine.regenerateUsableAnswer = async ({ signal }) => { notes.set(signal, GEMINI); return ANSWER }
+    await press(engine)
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'answered', who: G })
+  })
+
+  test('the AI said no answer was needed, on a press: a fixed line was shown', async () => {
+    const { engine } = makeEngine(says('[[NO_ACTION]]'))
+    engine.regenerateUsableAnswer = async () => null
+    await press(engine)
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'message', error_kind: 'declined', who: N })
+  })
+
+  test('replaced by a newer question: two requests, two events', async () => {
+    const gate = gateOf()
+    const { engine } = makeEngine(async function* (_a, n) { if (n === 0) { yield ANSWER; await gate.p } yield ANSWER })
+    const first = press(engine)
+    await sleep(20)
+    const second = press(engine)
+    gate.open()
+    await Promise.all([first, second])
+    const all = finished()
+    assert.equal(all.length, 2, JSON.stringify(all))
+    assert.equal(new Set(all.map((p) => p.request_id)).size, 2)
+    assert.deepEqual(all.map((p) => p.error_kind).sort(), ['superseded', undefined])
+  })
+
+  for (const [why, kind] of [[undefined, 'session_ended'], ['mode_changed', 'mode_changed']]) {
+    test(`stopped by the engine's reset: ${kind}, and not an error`, async () => {
+      const gate = gateOf()
+      const { engine, shown } = makeEngine(async function* () { await gate.p; yield ANSWER })
+      const run = press(engine)
+      await sleep(20)
+      engine.reset(why)
+      gate.open()
+      await run
+      assert.deepEqual(shown, [])
+      assert.deepEqual(only(), { trigger: 'typed', outcome: 'empty', error_kind: kind, who: N })
+      assert.equal(finished()[0].error_type, undefined)
+    })
+  }
+
+  test('a press asked again with a cropped screenshot is one request', async () => {
+    const { engine, shown, heard } = makeEngine(says(ANSWER))
+    heard()
+    const answerRef = {}
+    await press(engine, '', { answerRef })
+    const { id } = answerRef
+    await press(engine, '', { answerRef })
+    assert.equal(answerRef.id, id)
+    assert.equal(shown.length, 2)
+    assert.deepEqual(finished(), [], 'the caller ends it')
+    assert.ok(answerRef.id && answerRef.signal)
+  })
+
+  test('no AI set up, and a throttled trigger: not an answer, nothing sent', async () => {
+    const { engine, shown } = makeEngine(says(ANSWER))
+    engine.whatToAnswerLLM = null
+    engine.answerLLM = null
+    await press(engine)
+    assert.equal(shown.length, 1, 'the set-up line')
+    const other = makeEngine(says(ANSWER)).engine
+    other.lastTriggerTime = Date.now()
+    await other.runWhatShouldISay(QUESTION, 0.9, undefined, {})
+    assert.deepEqual(finished(), [])
+  })
+
+  for (const [what, text] of [['a leaked schema stub', '{"type": "object"}'], ['a leaked prompt block', '<answer_contract>Answer in two sentences.</answer_contract>']]) {
+    test(`${what}: a fixed line was shown in its place`, async () => {
+      const { engine, shown } = makeEngine(says(text))
+      await press(engine)
+      assert.equal(shown.length, 1)
+      assert.notEqual(shown[0], text)
+      assert.deepEqual(only(), { trigger: 'typed', outcome: 'message', error_kind: 'unusable', who: N })
+    })
+  }
+
+  test('the old AnswerLLM path: answered, and who answered is left out', async () => {
+    const { engine, shown } = makeEngine(says(ANSWER))
+    engine.whatToAnswerLLM = null
+    engine.answerLLM = { generate: async () => ANSWER }
+    await press(engine)
+    assert.deepEqual(shown, [ANSWER])
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'answered' })
+  })
+
+  test('every word came from the app (no AI was opened): nothing sent', async () => {
+    const { engine } = makeEngine(says('Screenshots are switched off for cloud providers in Settings, so nothing was sent.'), { who: null })
+    await press(engine)
+    assert.deepEqual(finished(), [])
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('Auto Answer: a draft is an answer only when it is taken', () => {
+  const untilIdle = (engine) => new Promise((resolve) => {
+    if (engine.getActiveMode() === 'idle') return resolve()
+    const h = (mode) => { if (mode === 'idle') { engine.off('mode_changed', h); resolve() } }
+    engine.on('mode_changed', h)
+  })
+  const dispatch = (engine, id) => engine.runAutoAnswer({
+    id, text: QUESTION, confidence: 0.9, answerability: 0.9, dialogueAct: 'technical_question',
+    isFollowUp: false, endpointSource: 'quiet_window', candidateGeneration: 1,
+  }, { reuseSpeculative: true, context: '' })
+
+  test('the decider stayed quiet: nothing sent', async () => {
+    const { engine } = makeEngine(says(ANSWER))
+    engine.prefetchAutoAnswer('q1', QUESTION)
+    await untilIdle(engine)
+    await sleep(10)
+    assert.deepEqual(finished(), [])
+  })
+
+  test('a finished draft that is taken: one event, timed from the decision', async () => {
+    const { engine, shown } = makeEngine(says(ANSWER))
+    engine.prefetchAutoAnswer('q2', QUESTION)
+    await untilIdle(engine)
+    await sleep(60)
+    await dispatch(engine, 'q2')
+    assert.deepEqual(shown, [ANSWER])
+    assert.deepEqual(only(), { trigger: 'auto_answer', outcome: 'answered', who: N })
+    assert.ok(finished()[0].total_ms < 60, 'the time the draft took before is not the wait')
+  })
+
+  test('a draft taken while it still streams: one event, when it is on screen', async () => {
+    const gate = gateOf()
+    const { engine, shown } = makeEngine(async function* () { yield ANSWER.slice(0, 40); await gate.p; yield ANSWER.slice(40) })
+    engine.prefetchAutoAnswer('q3', QUESTION)
+    await sleep(20)
+    await dispatch(engine, 'q3')
+    assert.deepEqual(finished(), [])
+    gate.open()
+    await untilIdle(engine)
+    await sleep(20)
+    assert.deepEqual(shown, [ANSWER])
+    assert.deepEqual(only(), { trigger: 'auto_answer', outcome: 'answered', who: N })
+  })
+
+  test('a taken draft that a press replaces: both requests, one event each', async () => {
+    const gate = gateOf()
+    const { engine } = makeEngine(async function* (_a, n) { if (n === 0) { yield ANSWER.slice(0, 40); await gate.p } yield ANSWER })
+    engine.prefetchAutoAnswer('q4', QUESTION)
+    await sleep(20)
+    await dispatch(engine, 'q4')
+    const p = press(engine)
+    gate.open()
+    await p
+    await sleep(20)
+    const all = finished()
+    assert.equal(all.length, 2, JSON.stringify(all))
+    assert.equal(all.find((e) => e.trigger === 'auto_answer').error_kind, 'superseded')
+  })
+
+  test('no draft, answered at once: auto_answer; the user speaks over it: user_spoke', async () => {
+    const gate = gateOf()
+    const { engine } = makeEngine(async function* (_a, n) { if (n === 1) await gate.p; yield ANSWER })
+    await dispatch(engine, 'q5')
+    assert.deepEqual(only(), { trigger: 'auto_answer', outcome: 'answered', who: N })
+    fs.rmSync(LOG, { force: true })
+    engine.lastTriggerTime = 0
+    const run = dispatch(engine, 'q6')
+    await sleep(20)
+    engine.cancelAutomaticAnswer('user_barge_in')
+    gate.open()
+    await run
+    assert.deepEqual(only(), { trigger: 'auto_answer', outcome: 'empty', error_kind: 'user_spoke', who: N })
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The handlers, as AnswerSaveAfterContextChange2026_09_25.test.mjs runs them.
+const stub = (target) => new Proxy(target, { get: (t, key) => (key in t ? t[key] : key === 'then' ? undefined : () => undefined) })
+let ai = async function* () {}
+let outcome = { truncated: false }
+let whoNow = NATIVELY
+let answerRefs = []
+let wta = async () => ANSWER
+const notes = new WeakMap()
+const signalIn = (args) => args.find((a) => a instanceof AbortSignal)
+const open = (args) => { const s = signalIn(args); if (s && whoNow) notes.set(s, whoNow); return ai(s) }
+const intelligenceManager = stub({
+  getContextEpoch: () => 0, getFormattedContext: () => '', getLastAssistantMessage: () => null,
+  runWhatShouldISay: async (_q, _c, _i, o) => { answerRefs.push(o.answerRef); return wta(o.answerRef) },
+})
+let directStream = async function* () {}
+const llmHelper = stub({
+  streamChat: (...args) => open(args),
+  streamChatWithOutcome: (...args) => ({ stream: open(args), outcome }),
+  answeredBy: (s) => (s && notes.get(s)) ?? null,
+  isUsingOllama: () => false, isUsingCodexCli: () => false, getCodexSelectionAuthError: () => null,
+  performanceIdentity: undefined,
+  selectionStaysOnDevice: () => false,
+  getDirectAssistSelection: () => ({ provider: 'gemini', model: 'gemini-3.1-flash-lite' }),
+  getDirectAssistContextWindowTokens: () => 100000,
+  listDirectAssistRungs: () => [
+    { provider: 'gemini', model: 'gemini-3.1-flash-lite', priority: 0, isFallback: false },
+    { provider: 'natively', model: 'natively', priority: 1, isFallback: true },
+  ],
+  streamDirectAssist: (...args) => directStream(...args),
+})
+const appState = stub({
+  getIntelligenceManager: () => intelligenceManager,
+  processingHelper: { getLLMHelper: () => llmHelper },
+  getMainWindow: () => win,
+  withFormulaScreenshot: async (_d, p) => p, formulaTextFor: (d) => d,
+})
+const phoneListeners = []
+const origAdd = Set.prototype.add
+Set.prototype.add = function capture(value) {
+  if (typeof value === 'function' && /cmd\.type === ["']chat["']/.test(Function.prototype.toString.call(value))) phoneListeners.push(value)
+  return origAdd.call(this, value)
+}
+try {
+  try { require(compiled('ipcHandlers.js')).initializeIpcHandlers(appState) } catch { /* lifecycle wiring only */ }
+} finally { Set.prototype.add = origAdd }
+
+function senderOf(id) {
+  const sent = []
+  return { sent, event: { sender: { id, send: (...a) => sent.push(a), isDestroyed: () => false, once: noop, on: noop, removeListener: noop, getURL: () => 'http://127.0.0.1/?window=launcher' } } }
+}
+const boom = (message, extra = {}) => async function* () { throw Object.assign(new Error(message), extra) }
+
+for (const v3 of [true, false]) {
+  describe(`the chat box, ${v3 ? 'V3' : 'legacy'} path`, () => {
+    let id = v3 ? 100 : 200
+    const ask = (opts = {}, s = senderOf(++id)) => {
+      process.env.NATIVELY_CONTEXT_INTELLIGENCE_V3 = v3 ? '1' : '0'
+      return { ...s, run: handlers.get('gemini-chat-stream')(s.event, 'What is the Q3 plan?', undefined, undefined, { skipSystemPrompt: false, ...opts }) }
+    }
+    beforeEach(() => { outcome = { truncated: false }; whoNow = NATIVELY; ai = says('The plan for Q3 is to ship the new pricing page first.') })
+
+    test('a whole answer in the main window, typed in the overlay, and from the Answer button', async () => {
+      const a = ask()
+      await a.run
+      assert.ok(a.sent.some(([c]) => c === 'gemini-stream-done'))
+      await ask({ surface: 'live' }).run
+      await ask({ surface: 'live', liveQuestion: true }).run
+      assert.deepEqual(finished().map(brief), [
+        { trigger: 'chat', outcome: 'answered', who: N },
+        { trigger: 'typed', outcome: 'answered', who: N },
+        { trigger: 'press', outcome: 'answered', who: N },
+      ])
+    })
+
+    test('cut off', async () => {
+      outcome = { truncated: true, reason: 'length' }
+      await ask().run
+      assert.deepEqual(only(), { trigger: 'chat', outcome: 'answered', error_kind: 'cut_off', who: N })
+    })
+
+    test('the error an AI gave, shown as the answer text', async () => {
+      whoNow = { ...GEMINI, error: Object.assign(new Error('401 invalid key'), { status: 401 }) }
+      ai = says('Error: the provider refused the request.')
+      await ask().run
+      assert.deepEqual(only(), { trigger: 'chat', outcome: 'failed', error_kind: 'auth', who: G })
+    })
+
+    test('the error an AI threw, with no other AI left', async () => {
+      ai = boom('503 Service Unavailable', { status: 503 })
+      await ask().run.catch(noop)
+      const e = only()
+      assert.equal(e.outcome, 'failed')
+      assert.ok(['overloaded', 'server_error'].includes(e.error_kind), e.error_kind)
+      assert.equal(e.who, N)
+    })
+
+    test('the AI breaks off after its first words', async () => {
+      ai = async function* () { yield 'The plan for Q3 is to ship the new pricing page '; throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }) }
+      await ask().run.catch(noop)
+      const e = only()
+      // V3 falls back to the legacy path, which meets the same error here.
+      assert.deepEqual([e.outcome, e.error_kind], ['answered', 'cut_off'])
+      assert.equal(finished()[0].error_code, 'ECONNRESET')
+    })
+
+    test('nothing came back', async () => {
+      ai = async function* () {}
+      await ask().run
+      const e = only()
+      assert.equal(e.error_kind, 'no_text')
+      assert.equal(e.outcome, v3 ? 'empty' : 'message', 'the legacy path shows a fixed line')
+    })
+
+    for (const [how, kind] of [['stop', 'user_stopped'], ['newer', 'superseded']]) {
+      test(`${kind}: one event for the stopped question, no error on it`, async () => {
+        const gate = gateOf()
+        let n = 0
+        ai = async function* () { if (n++ === 0) { yield 'The plan for Q3 is to ship the new pricing page. '; await gate.p } yield 'And more after that.' }
+        const first = ask()
+        for (let i = 0; i < 200 && !first.sent.some(([c]) => c === 'gemini-stream-token'); i++) await sleep(10)
+        let second
+        if (how === 'stop') listeners.get('gemini-chat-stream-stop')(first.event)
+        else second = ask({}, { sent: [], event: first.event })
+        gate.open()
+        await first.run
+        await second?.run
+        const all = finished()
+        assert.equal(all.length, how === 'stop' ? 1 : 2, JSON.stringify(all))
+        const stopped = all.find((p) => p.error_kind)
+        assert.deepEqual(brief(stopped), { trigger: 'chat', outcome: 'answered', error_kind: kind, who: N })
+        assert.equal(stopped.error_type, undefined)
+      })
+    }
+  })
+}
+
+test('V3 fails before a word and the legacy path answers: one event, answered, no error', async () => {
+  process.env.NATIVELY_CONTEXT_INTELLIGENCE_V3 = '1'
+  outcome = { truncated: false }; whoNow = NATIVELY
+  let n = 0
+  ai = async function* () { if (n++ === 0) throw new Error('500 upstream'); yield 'The plan for Q3 is to ship the new pricing page first.' }
+  await handlers.get('gemini-chat-stream')(senderOf(300).event, 'What is the Q3 plan?', undefined, undefined, { skipSystemPrompt: false })
+  assert.equal(n, 2)
+  assert.deepEqual(only(), { trigger: 'chat', outcome: 'answered', who: N })
+  assert.equal(finished()[0].error_type, undefined)
+})
+
+describe('the What to answer handler', () => {
+  test('hands one request to every run of the press, and ends it', async () => {
+    answerRefs = []
+    await handlers.get('generate-what-to-say')(senderOf(400).event, undefined, undefined, {})
+    assert.equal(answerRefs.length, 1)
+    assert.equal(typeof answerRefs[0], 'object')
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('a question from the phone', () => {
+  const ask = () => phoneListeners[0]({ type: 'chat', message: 'what did we decide on pricing?' })
+  beforeEach(() => { whoNow = NATIVELY; ai = says('You decided to keep the monthly plan at the same price.') })
+
+  test('answered', async () => {
+    assert.equal(phoneListeners.length, 1)
+    await ask()
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'answered', who: N })
+  })
+  test('an AI error', async () => {
+    ai = boom('fetch failed', { code: 'ECONNRESET' })
+    await ask()
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'failed', error_kind: 'network', who: N })
+  })
+  test('nothing came back', async () => {
+    ai = async function* () {}
+    await ask()
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'empty', error_kind: 'no_text', who: N })
+  })
+  test('replaced by a newer phone question', async () => {
+    const gate = gateOf()
+    let n = 0
+    ai = async function* () { if (n++ === 0) { yield 'You decided '; await gate.p } yield 'to keep the plan as it is.' }
+    const first = ask()
+    await sleep(60)
+    const second = ask()
+    gate.open()
+    await Promise.all([first, second])
+    const all = finished()
+    assert.equal(all.length, 2, JSON.stringify(all))
+    assert.deepEqual(all.map((p) => p.error_kind).sort(), ['superseded', undefined])
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('Direct Assist', () => {
+  let seq = 0
+  const ask = async (extra = {}, s = senderOf(500 + seq)) => {
+    process.env.NATIVELY_DIRECT_ASSIST = '1'
+    const requestId = `da-${++seq}`
+    const reply = await handlers.get('direct-assist-stream')(s.event, { requestId, source: 'typed', currentRequest: 'Summarise the plan.', ...extra })
+    return { ...s, requestId, reply }
+  }
+  const settle = async (n = 1) => { for (let i = 0; i < 300 && finished().length < n; i++) await sleep(10) }
+  const on = async () => { const r = await handlers.get('set-direct-assist-enabled')({}, true); assert.equal(r.success, true, JSON.stringify(r)) }
+
+  test('answered by the fallback: its name, one event, no error', async () => {
+    await on()
+    directStream = async function* (_r, _s, rung) {
+      if (rung.provider === 'gemini') throw Object.assign(new Error('401 invalid api key'), { status: 401 })
+      yield 'The plan is to ship first.'
+    }
+    const r = await ask()
+    assert.equal(r.reply.accepted, true, JSON.stringify(r.reply))
+    await settle()
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'answered', who: N })
+    assert.equal(finished()[0].error_type, undefined)
+  })
+
+  test('a screenshot or spoken question is a press; every AI refusing is a failure', async () => {
+    await on()
+    directStream = async function* () { throw Object.assign(new Error('401 invalid api key'), { status: 401 }) }
+    await ask({ source: 'stt' })
+    await settle()
+    const e = only()
+    assert.equal(e.trigger, 'press')
+    assert.deepEqual([e.outcome, e.error_kind, e.who], ['failed', 'auth', G])
+  })
+
+  test('stopped by the user, and replaced by the next one', async () => {
+    await on()
+    const gate = gateOf()
+    let n = 0
+    directStream = async function* () { if (n++ < 2) { yield 'The plan '; await gate.p } yield 'is to ship.' }
+    const s = senderOf(900)
+    const first = await ask({}, s)
+    await sleep(60)
+    await handlers.get('direct-assist-cancel')(s.event, first.requestId)
+    await settle(1)
+    await ask({}, s)
+    await sleep(60)
+    await ask({}, s)
+    gate.open()
+    await settle(3)
+    assert.deepEqual(finished().map((p) => p.error_kind), ['user_stopped', 'superseded', undefined])
+  })
+
+  test('cut off after its first words', async () => {
+    await on()
+    directStream = async function* () { yield 'The plan '; throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }) }
+    await ask()
+    await settle()
+    assert.deepEqual(only(), { trigger: 'typed', outcome: 'answered', error_kind: 'cut_off', who: G })
+  })
+
+  test('a request that is refused before an AI sees it sends nothing', async () => {
+    await on()
+    const r = await ask({ currentRequest: '' })
+    assert.equal(r.reply.accepted, false)
+    await sleep(30)
+    assert.deepEqual(finished(), [])
+  })
+})
+
+// The real deadlines, so this one takes as long as a user waits (about 8 s): all three at once.
+test('no word by the deadline: What to answer, the chat box (legacy) and the phone', async () => {
+  const hang = () => async function* () { await new Promise(() => {}); yield '' }
+  whoNow = NATIVELY; outcome = { truncated: false }; ai = hang()
+  process.env.NATIVELY_CONTEXT_INTELLIGENCE_V3 = '0'
+  const { engine, shown } = makeEngine(hang())
+  await Promise.all([
+    press(engine),
+    handlers.get('gemini-chat-stream')(senderOf(800).event, 'What is the Q3 plan?', undefined, undefined, { skipSystemPrompt: false }),
+    phoneListeners[0]({ type: 'chat', message: 'what did we decide on pricing?' }),
+  ])
+  assert.equal(shown.length, 1)
+  assert.deepEqual(finished().map((p) => [p.trigger, p.outcome, p.error_kind, p.provider]).sort(), [
+    ['chat', 'message', 'timeout', 'natively'], ['typed', 'empty', 'timeout', 'natively'], ['typed', 'message', 'timeout', 'natively'],
+  ])
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+describe('who answered, as LLMHelper knows it', () => {
+  const { LLMHelper } = require(compiled('LLMHelper.js'))
+  const helper = (over) => Object.assign(Object.create(LLMHelper.prototype), {
+    textHealth: new Map(), currentModelId: 'gpt-5.5', useOllama: false, customProvider: null, activeCurlProvider: null, isLocalOnlyMode: false,
+    activeModelIsUserEndpoint: () => false, observedLatencyFor: () => undefined, activeAnswerLatencyKey: () => 'test',
+    hasNatively: () => true,
+    ...over,
+  })
+  const drain = async (g) => { let t = ''; for await (const c of g) t += c; return t }
+
+  test('the rung that answered after the selected one failed', async () => {
+    const spare = { id: 'natively', name: 'Natively', isLocal: false, priority: 1, maxAttempts: 1, open: async function* () { yield 'Answer.' } }
+    const h = helper({ buildTextSpareRungs: () => [spare] })
+    const signal = new AbortController().signal
+    const text = await drain(h.streamSelectedProviderWithFailover({
+      id: 'openai_selected', name: 'OpenAI', open: async function* () { throw Object.assign(new Error('401'), { status: 401 }) },
+      userContent: 'q', finalSystemPrompt: 's', thinkingBudget: 0, abortSignal: signal,
+    }))
+    assert.equal(text, 'Answer.')
+    assert.deepEqual(h.answeredBy(signal), { route: 'natively', provider: 'natively', model: 'natively' })
+    assert.equal(h.answeredBy(new AbortController().signal), null, 'another answer is another signal')
+    assert.equal(h.answeredBy(undefined), null)
+  })
+
+  test('the Gemini ladder names the rung it is on', async () => {
+    const h = helper({ client: {}, currentModelId: 'gemini-3.8-flash', streamWithGeminiModel: async function* () { yield 'Answer.' } })
+    const signal = new AbortController().signal
+    await drain(h.streamGeminiTextCascade('q', undefined, 's', signal))
+    const who = h.answeredBy(signal)
+    assert.deepEqual([who.route, who.provider], ['own', 'gemini'])
+    assert.match(who.model, /^gemini-/)
+  })
+
+  test('khd0738: a Natively plan whose default model is another id is served by Natively; nothing else changes', () => {
+    const plan = { client: null, openaiClient: null, claudeClient: null, groqClient: null }
+    assert.equal(helper(plan).modelServedByNatively('gemini-3.1-flash-lite'), true)
+    assert.equal(helper(plan).modelServedByNatively('gpt-5.5'), true)
+    assert.equal(helper(plan).modelServedByNatively('natively'), true)
+    assert.equal(helper({ ...plan, client: {} }).modelServedByNatively('gemini-3.1-flash-lite'), false, 'their own Gemini key answers')
+    assert.equal(helper({ ...plan, openaiClient: {} }).modelServedByNatively('gpt-5.5'), false, 'their own OpenAI key answers')
+    assert.equal(helper({ ...plan, useOllama: true }).modelServedByNatively('gemini-3.1-flash-lite'), false)
+    assert.equal(helper({ ...plan, hasNatively: () => false }).modelServedByNatively('gemini-3.1-flash-lite'), false)
+    assert.equal(helper(plan).modelServedByNatively(''), false)
+  })
+})
+
+describe('how an ending is read', () => {
+  const t = require(compiled('services/telemetry/answerTrace.js'))
+  test('an AI error by its kind', () => {
+    const kinds = [
+      ['fetch failed', { cause: { code: 'ENOTFOUND' } }, 'network'], ['said no', { status: 502 }, 'server_error'], ['no', { status: 403 }, 'auth'],
+      ['429 rate limit', { status: 429 }, 'rate_limit'], ['invalid api key', { status: 401 }, 'auth'],
+      ['fetch failed', { code: 'ECONNREFUSED' }, 'network'], ['Request too large', { status: 413 }, 'too_large'],
+      ['something odd', {}, 'other'],
+    ]
+    for (const [message, extra, kind] of kinds) assert.equal(t.answerErrorKind(Object.assign(new Error(message), extra)), kind, message)
+    for (const v of [null, undefined, 0, 'x', {}]) assert.equal(typeof t.answerErrorKind(v), 'string')
+  })
+  test('the same words for a trial or plan that ran out, as a kind', () => {
+    const c = require(compiled('llm/providerErrorClassifier.js'))
+    for (const m of ['trial_expired', 'No AI providers configured', 'anything else']) {
+      assert.equal(c.accountOrSetupKind(new Error(m)) === null, c.accountOrSetupUserMessage(new Error(m)) === null, m)
+    }
+  })
+  test('a stream that ended', () => {
+    assert.deepEqual(t.streamEnding(null, {}), { outcome: 'answered' })
+    assert.deepEqual(t.streamEnding(null, { empty: true }), { outcome: 'empty', errorKind: 'no_text' })
+    assert.deepEqual(t.streamEnding(null, { empty: true, timedOut: true }), { outcome: 'empty', errorKind: 'timeout' })
+    assert.deepEqual(t.streamEnding(null, { timedOut: true }), { outcome: 'answered', errorKind: 'cut_off' })
+    const error = new Error('socket hang up')
+    assert.deepEqual(t.streamEnding(null, { error, errorAfterText: true }), { outcome: 'answered', errorKind: 'cut_off', error })
+  })
+  test('why a chat stream was stopped is kept, and never becomes the abort reason', () => {
+    const { ChatStreamRegistry } = require(compiled('services/chatStreamRegistry.js'))
+    const r = new ChatStreamRegistry()
+    const c = [0, 1, 2, 3].map(() => new AbortController())
+    r.start(1, 1, c[0]); r.start(1, 2, c[1]); r.abortSender(1); r.start(2, 3, c[2]); r.abortAll(); r.start(2, 4, c[3]); r.finish(2, c[3])
+    assert.deepEqual(c.map((x) => r.stoppedBy(x)), ['superseded', 'user_stopped', 'mode_changed', undefined])
+    assert.equal(c[0].signal.reason.name, 'AbortError')
+    assert.equal(r.stoppedBy(null), undefined)
+  })
+})
+
+describe('the lines a fake cannot reach, read from the source', () => {
+  const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
+  const ipc = read('electron/ipcHandlers.ts')
+  test('a mode switched in mid-answer says so, on both chat paths and in the engine', () => {
+    assert.match(ipc, /finishDebug\(finalText, false, 'mode_changed_mid_generation'\);\s*answerTracer\.ending\(chatTrace\.requestId, \{ errorKind: 'mode_changed' \}\)/)
+    assert.match(ipc, /liveMode: liveModeIdAtDoneEmit,\s*\}\);\s*answerTracer\.ending\(chatTrace\.requestId, \{ errorKind: 'mode_changed' \}\)/)
+    assert.match(read('electron/IntelligenceManager.ts'), /supersedeLiveAnswers\(\): void \{\s*this\.engine\.reset\('mode_changed'\)/)
+  })
+  test('every place the chat shows other words than the streamed ones says what they are', () => {
+    const at = [...ipc.matchAll(/manualAnswerReplaced = true; \/\/ a different answer now, not the cut one\n/g)].map((m) => m.index)
+    assert.ok(at.length >= 7)
+    for (const i of at) assert.match(ipc.slice(i, i + 420), /answerEnding = /, ipc.slice(i - 80, i + 120))
+  })
+  test('every place the engine does the same', () => {
+    const engine = read('electron/IntelligenceEngine.ts')
+    const at = [...engine.matchAll(/streamedAnswerReplaced = true;\n/g)].map((m) => m.index)
+    assert.ok(at.length >= 8)
+    for (const i of at) assert.match(engine.slice(i, i + 260), /answerRepaired\(\)|answerEnding = /, engine.slice(i - 80, i + 160))
+  })
+  test('the funnel asks the answer path\'s own routing', () => {
+    assert.match(ipc, /servedByNatively = appState\.processingHelper\.getLLMHelper\(\)\.modelServedByNatively\(defaultModel\) === true/)
+    assert.match(ipc, /resolveMeetingAi\(\{ defaultModel, hasOwnAi, servedByNatively \}\)/)
+  })
+})
+
+test('nothing in any event is the text of a question or an answer', () => {
+  // `beforeEach` empties the log, so run one of each here and read them together.
+  return (async () => {
+    ai = says('Secret pricing words nobody may see.'); whoNow = NATIVELY; outcome = { truncated: false }
+    await handlers.get('gemini-chat-stream')(senderOf(700).event, 'What are the secret pricing words?', undefined, undefined, {})
+    await press(makeEngine(says(ANSWER)).engine)
+    assert.equal(finished().length, 2)
+    for (const p of finished()) assert.doesNotMatch(JSON.stringify(p), /secret|pricing|PostgreSQL/i)
+  })()
+})

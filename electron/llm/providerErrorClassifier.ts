@@ -226,13 +226,24 @@ const NO_PROVIDER_RE = /\bNo AI provider configured\b/;
  * is set up. Null for anything else.
  */
 export function accountOrSetupUserMessage(err: unknown): string | null {
+  switch (accountOrSetupKind(err)) {
+    case 'trial_ended': return 'Your free trial has ended. Pick a plan or add your own keys to keep getting answers.';
+    case 'plan_limit': return "You've reached your Natively plan's limit. See Settings › Plans to keep getting answers.";
+    case 'plan_expired': return 'Your Natively plan has expired. Renew it in Settings › Plans to keep getting answers.';
+    case 'no_provider': return 'No AI provider is set up yet. Add one in Settings › AI Providers.';
+    default: return null;
+  }
+}
+
+/** Which of those it is, as one word (the diagnostics' error_kind), or null. */
+export function accountOrSetupKind(err: unknown): 'trial_ended' | 'plan_limit' | 'plan_expired' | 'no_provider' | null {
   if (!err) return null;
   const msg = String((err as { message?: unknown })?.message ?? err ?? '');
-  if (TRIAL_ENDED_RE.test(msg)) return 'Your free trial has ended. Pick a plan or add your own keys to keep getting answers.';
+  if (TRIAL_ENDED_RE.test(msg)) return 'trial_ended';
   const natively = NATIVELY_SOURCE_RE.test(msg);
-  if (natively && NATIVELY_PLAN_LIMIT_RE.test(msg)) return "You've reached your Natively plan's limit. See Settings › Plans to keep getting answers.";
-  if (natively && NATIVELY_PLAN_EXPIRED_RE.test(msg)) return 'Your Natively plan has expired. Renew it in Settings › Plans to keep getting answers.';
-  if (NO_PROVIDER_RE.test(msg)) return 'No AI provider is set up yet. Add one in Settings › AI Providers.';
+  if (natively && NATIVELY_PLAN_LIMIT_RE.test(msg)) return 'plan_limit';
+  if (natively && NATIVELY_PLAN_EXPIRED_RE.test(msg)) return 'plan_expired';
+  if (NO_PROVIDER_RE.test(msg)) return 'no_provider';
   return null;
 }
 

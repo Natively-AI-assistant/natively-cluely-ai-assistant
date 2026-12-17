@@ -272,13 +272,14 @@ describe('the WTA path is protected too, not just manual chat', () => {
   test('the truncation sink is caller-owned, not instance state', () => {
     // WhatToAnswerLLM is a long-lived singleton and turns can overlap, so a
     // `this.lastOutcome` field would race between concurrent answers.
-    // `reason` rides along since 2026-10-04 (the overlay says why it was cut off).
-    assert.match(wtaSrc, /truncationSink\?:\s*\{\s*truncated:\s*boolean(;\s*reason\?:\s*string)?\s*\}/);
+    // `reason` rides along since 2026-10-04 (the overlay says why it was cut off),
+    // `error` and `errorAfterText` since 2026-12-17 (the answer's diagnostic event).
+    assert.match(wtaSrc, /truncationSink\?:\s*\{\s*truncated:\s*boolean(;\s*reason\?:\s*string)?(;\s*error\?:\s*unknown;\s*errorAfterText\?:\s*boolean)?;?\s*\}/);
     assert.doesNotMatch(wtaSrc, /this\.(lastOutcome|lastTruncated)\b/);
   });
 
   test('the engine passes a sink and gates the session write on it', () => {
-    assert.match(engineSrc, /const wtaTruncation(: \{ truncated: boolean; reason\?: string \})? = \{ truncated: false \}/);
+    assert.match(engineSrc, /const wtaTruncation(: \{ truncated: boolean; reason\?: string(; error\?: unknown; errorAfterText\?: boolean)? \})? = \{ truncated: false \}/);
     assert.match(engineSrc, /generateStream\([\s\S]{0,600}?wtaTruncation\)/);
     const guard = engineSrc.indexOf('if (wtaTruncation.truncated) {');
     assert.ok(guard > 0, 'the engine must gate its write policy on truncation');

@@ -10,7 +10,7 @@ export function resolveEntitlement(s?: {
 
 export function usesLocalModel(defaultModel: string | null | undefined): boolean;
 
-export function resolveMeetingAi(s?: { defaultModel?: string | null; hasOwnAi?: boolean }): 'natively' | 'own' | 'none';
+export function resolveMeetingAi(s?: { defaultModel?: string | null; hasOwnAi?: boolean; servedByNatively?: boolean }): 'natively' | 'own' | 'none';
 
 export function localDay(nowMs: number): string;
 export function minutesSince(then: number | string | null | undefined, nowMs: number): number | undefined;

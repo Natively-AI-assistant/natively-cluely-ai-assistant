@@ -62,6 +62,9 @@ export type TelemetryEventName =
   | 'auto_answer_decision'
   | 'auto_answer_feedback'
   | 'auto_answer_decided'
+  // ── One event per answer (answerTraceCore.mjs): who answered, how fast, how it ended
+  | 'answer_finished'
+  | 'answer_waiting'
   // ── Answer milestones (PiLatencyTracer). Timings, sizes and hashes only, never
   // résumé, job description, transcript or answer text.
   | 'question_submitted'

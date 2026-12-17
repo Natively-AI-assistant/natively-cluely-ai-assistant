@@ -58,6 +58,9 @@ export function abortAndInvalidateChatStreams<T extends ChatStreamEntry>(
  */
 export const MAX_PARALLEL_CHAT_ANSWERS = 3;
 
+/** Why a stream was stopped: a newer question, the user (or a session reset), a mode switch. */
+export type ChatStreamStop = 'superseded' | 'user_stopped' | 'mode_changed';
+
 /**
  * Every in-flight manual-chat stream, per sender (2026-12-13; was one stream
  * per sender in `_chatStreamsBySender`). A stream is live until it finishes or
@@ -71,6 +74,8 @@ export const MAX_PARALLEL_CHAT_ANSWERS = 3;
  */
 export class ChatStreamRegistry {
   private readonly bySender = new Map<number, Map<number, { abort(): void }>>();
+  /** For the diagnostics only. Not an abort reason: a provider's fetch would throw that instead of its AbortError. */
+  private readonly stops = new WeakMap<object, ChatStreamStop>();
 
   /** Registers a stream; returns the ids of the streams it stopped. */
   start(
@@ -86,6 +91,7 @@ export class ChatStreamRegistry {
     // Ids rise, and a Map keeps insertion order: the first entries are the oldest.
     for (const [id, other] of live) {
       if (live.size <= keep) break;
+      this.stops.set(other, 'superseded');
       try { other.abort(); } catch { /* already finished: the delete below still happens */ }
       live.delete(id);
       stopped.push(id);
@@ -108,9 +114,10 @@ export class ChatStreamRegistry {
   }
 
   /** Stop every stream of one sender (its Stop, a session reset). */
-  abortSender(senderId: number): number {
+  abortSender(senderId: number, why: ChatStreamStop = 'user_stopped'): number {
     const live = this.bySender.get(senderId);
     if (!live) return 0;
+    for (const controller of live.values()) this.stops.set(controller, why);
     const n = abortAndInvalidateChatStreams(new Map([...live].map(([id, controller]) => [id, { streamId: id, controller }])));
     this.bySender.delete(senderId);
     return n;
@@ -119,8 +126,13 @@ export class ChatStreamRegistry {
   /** Stop every stream of every sender (a mode switch). */
   abortAll(): number {
     let n = 0;
-    for (const senderId of [...this.bySender.keys()]) n += this.abortSender(senderId);
+    for (const senderId of [...this.bySender.keys()]) n += this.abortSender(senderId, 'mode_changed');
     return n;
+  }
+
+  /** Why a stream was stopped; undefined for one that ended on its own. */
+  stoppedBy(controller: { abort(): void } | null | undefined): ChatStreamStop | undefined {
+    return controller ? this.stops.get(controller) : undefined;
   }
 
   /** How many streams of a sender are live (tests, logs). */

@@ -77,6 +77,7 @@ import {
 import { isPermanentKeyError, PROVIDERS_EXHAUSTED_CODE } from "./llm/providerErrorClassifier"
 import { guardProviderOpen, ProviderCircuitBreaker, sdkRetryOptions, TurnCallBudget } from "./llm/providerCallBudget"
 import { telemetryService } from "./services/telemetry/TelemetryService"
+import { answeringAi, type AnsweringAi } from "./services/telemetry/answerTraceCore.mjs"
 import {
   ollamaVisionFromShow,
   resolveOllamaVision,
@@ -3750,6 +3751,7 @@ export class LLMHelper {
     // to be intercepted by the unified vision chain far above this; reaching here
     // with images means that chain already declined, and a text-only rescue is
     // not a rescue.
+    if (opts.hasImages) this.noteAnsweringAi(opts.abortSignal, opts.id, this.currentModelId);
     if (opts.hasImages) {
       yield* opts.open(opts.abortSignal ?? new AbortController().signal);
       return;
@@ -3889,7 +3891,7 @@ export class LLMHelper {
           hedgeDelayMaxMs: Math.max(loneHedgeMs, Math.round(budgetMs * 0.9)),
           rethrowAfterCommit: true,
         },
-        {},
+        { onRungOpen: (id) => this.noteAnsweringAi(opts.abortSignal, id, id === opts.id ? this.currentModelId : this.textRungModel(id)) },
         opts.abortSignal,
       ), commit);
     } catch (e: any) {
@@ -6573,6 +6575,109 @@ let isMultimodal = !!(imagePaths?.length);
     const view: LLMHelper = Object.create(this);
     view._fastTurn = this.fastTurnFor(signal);
     return view;
+  }
+
+  // ── Who answered (2026-12-17) ────────────────────────────────────────────
+  // The AI an answer was last sent to, by the answer's own abort signal. Every
+  // dispatch below names it just before it opens, so after a fallback it is the
+  // one that answered. Read once, after the answer, by the diagnostics
+  // (services/telemetry/answerTrace.ts). One map write per AI opened, nothing
+  // per token, and nothing here steers a request.
+  private _answeringAi?: WeakMap<AbortSignal, AnsweringAi>;
+
+  private noteAnsweringAi(signal: AbortSignal | undefined | null, rungId: string, model?: string | null): void {
+    if (!signal) return;
+    try {
+      const endpoint = rungId === 'custom' ? this.customProvider : rungId === 'curl' ? this.activeCurlProvider : null;
+      (this._answeringAi ??= new WeakMap()).set(signal, answeringAi(rungId, { model, local: endpoint ? customProviderIsLocal(endpoint) : false }));
+    } catch { /* diagnostics only */ }
+  }
+
+  /** The AI's error was put into words and sent as the answer: keep what it was. */
+  private noteAnswerError(signal: AbortSignal | undefined | null, error: unknown): void {
+    if (!signal || signal.aborted) return;
+    try {
+      const notes = (this._answeringAi ??= new WeakMap());
+      notes.set(signal, { ...(notes.get(signal) ?? {}), error });
+    } catch { /* diagnostics only */ }
+  }
+
+  /**
+   * The AI that gave the answer asked for with this signal (or the last one
+   * tried), and its error when that was shown as the answer's text. Null when no
+   * AI was opened: every word came from the app.
+   */
+  public answeredBy(signal: AbortSignal | undefined | null): AnsweringAi | null {
+    return signal ? this._answeringAi?.get(signal) ?? null : null;
+  }
+
+  /** The model behind a rung of the screenshot chain, as buildVisionChain seats it. */
+  private visionRungModel(rungId: string, attempt: number): string | null | undefined {
+    try {
+      const tier = (family: ModelFamily): string | undefined => {
+        const entry = this.modelVersionManager.getAllVisionTiers().find(t => t.family === family);
+        return attempt <= 1 ? entry?.tier1 : attempt === 2 ? entry?.tier2 : entry?.tier3;
+      };
+      switch (rungId) {
+        case 'openai': return tier(ModelFamily.OPENAI);
+        case 'claude': return tier(ModelFamily.CLAUDE);
+        case 'gemini_flash_lite': return GEMINI_FLASH_LITE_MODEL;
+        case 'gemini_flash': return tier(ModelFamily.GEMINI_FLASH) || GEMINI_FLASH_MODEL;
+        case 'gemini_pro': return tier(ModelFamily.GEMINI_PRO) || GEMINI_PRO_MODEL;
+        case 'groq': return this.isGroqModel(this.cloudSelectionId()) && !isRetiredGroqModelId(this.currentModelId) ? this.currentModelId : GROQ_VISION_MODEL;
+        case 'codex-cli': return this.getSelectedCodexCliModel();
+        case 'antigravity': return this.antigravityFallbackModel();
+        case 'ollama': return this.ollamaVisionModel || this.ollamaModel;
+        // `<vendor>_selected` and the gateways run the model the user picked.
+        default: return this.currentModelId;
+      }
+    } catch { return undefined; }
+  }
+
+  /** The model behind a text rung with a fixed model (buildTextSpareRungs, the Natively race, the Gemini ladder). */
+  private textRungModel(rungId: string): string | null | undefined {
+    switch (rungId) {
+      case 'gemini_flash_lite': return GEMINI_FLASH_LITE_MODEL;
+      case 'gemini_flash': return GEMINI_FLASH_MODEL;
+      case 'gemini_pro': return GEMINI_PRO_MODEL;
+      case 'groq': return GROQ_MODEL;
+      case 'codex': return this.getSelectedCodexCliModel();
+      case 'antigravity': try { return this.antigravityFallbackModel(); } catch { return undefined; }
+      default: return undefined;
+    }
+  }
+
+  /**
+   * Would a text answer on this model go to Natively's server, as things are set
+   * up now? The order _streamChatInner routes in: the model's own provider when
+   * it is set up, then the Gemini ladder, then Natively as the last one left. A
+   * plan user on the stock Gemini id with no key of their own is answered by
+   * Natively. Reads settings only; used by the funnel's `ai` value.
+   */
+  public modelServedByNatively(modelId: string | null | undefined): boolean {
+    if (!modelId || this.isLocalOnlyMode || this.ownEndpointSelected() || !this.hasNatively()) return false;
+    const ownProviderAnswers = (): boolean => {
+      switch (this.classifyCloudModel(modelId)?.provider) {
+        case 'natively': case 'gemini': return false;
+        case 'codex-cli': return this.isCodexAvailable();
+        case 'opencode': return this.hasOpencodeCredential();
+        case 'openai': return !!this.openaiClient;
+        case 'claude': return !!this.claudeClient;
+        case 'deepseek': return !!this.deepseekClient;
+        case 'openrouter': return !!this.openrouterClient;
+        case 'fluxion': return this.hasFluxionCredential();
+        case 'agentrouter': return this.hasAgentRouterCredential();
+        case 'nvidia_nim': return !!this.nvidiaNimClient;
+        case 'litellm': return !!this.litellmClient;
+        case 'ninerouter': return !!this.ninerouterClient;
+        case 'groq': return !!this.groqClient;
+        // Antigravity answers its own turns whatever else is set up; an id no
+        // provider claims (a custom endpoint's) says nothing about Natively.
+        default: return true;
+      }
+    };
+    if (modelId === 'natively') return true;
+    return !ownProviderAnswers() && !this.client;
   }
 
   private fastTurnFor(signal: AbortSignal): FastTurn {
@@ -10859,6 +10964,7 @@ let isMultimodal = !!(imagePaths?.length);
       {
         log: (m) => console.log(m),
         warn: (m) => console.warn(m),
+        onRungOpen: (id, attempt) => this.noteAnsweringAi(abortSignal, id, this.visionRungModel(id, attempt)),
         // Mirrors the non-streaming vision path's 404 handling (see the
         // onModelError call in generateWithVisionFallback). Without this the
         // LIVE vision path — the one users actually hit — could never tell the
@@ -12465,6 +12571,7 @@ let isMultimodal = !!(imagePaths?.length);
       }
       if (ollamaAvailable) {
         const ollamaScopePrompt = this.resolveLocalSystemPrompt(this.injectLanguageInstruction(systemPromptOverride || HARD_SYSTEM_PROMPT));
+        this.noteAnsweringAi(abortSignal, 'ollama', this.localVisionOverride(imagePaths) || this.ollamaModel);
         yield* this.streamWithOllama(message, context, ollamaScopePrompt, imagePaths, abortSignal, this.localVisionOverride(imagePaths));
         return;
       }
@@ -12503,6 +12610,7 @@ let isMultimodal = !!(imagePaths?.length);
           console.warn(`[VisionPolicy] routing screenshot to the selected local endpoint: ${visionDecision.reason}`);
           const endpointPrompt = this.injectLanguageInstruction(systemPromptOverride || HARD_SYSTEM_PROMPT);
           let emitted = false;
+          this.noteAnsweringAi(abortSignal, 'custom');
           try {
             for await (const piece of this.streamWithCustom(message, context, imagePaths, endpointPrompt, abortSignal)) {
               emitted = true;
@@ -12517,6 +12625,7 @@ let isMultimodal = !!(imagePaths?.length);
               yield LLMHelper.TRUNCATION_SENTINEL;
               return;
             }
+            this.noteAnswerError(abortSignal, e);
             yield typeof e?.status === 'number'
               ? `Error: Custom Provider returned HTTP ${e.status}`
               : `Error: the local custom provider could not answer (${String(e?.message || 'unknown error').slice(0, 120)}).`;
@@ -12526,6 +12635,7 @@ let isMultimodal = !!(imagePaths?.length);
         if (localVisionAvailable) {
           console.warn(`[VisionPolicy] routing screenshot to local vision: ${visionDecision.reason}`);
           const localVisionPrompt = this.resolveLocalSystemPrompt(this.injectLanguageInstruction(systemPromptOverride || HARD_SYSTEM_PROMPT));
+          this.noteAnsweringAi(abortSignal, 'ollama', this.localVisionOverride(imagePaths) || this.ollamaModel);
           yield* this.streamWithOllama(message, context, localVisionPrompt, imagePaths, abortSignal, this.localVisionOverride(imagePaths));
           return;
         }
@@ -13080,6 +13190,7 @@ let isMultimodal = !!(imagePaths?.length);
         // chain commits to a provider it yields tokens and won't throw here.
         console.error('[LLMHelper] Vision fallback chain exhausted:', visionErr?.message || visionErr);
         if (!visionYielded && !abortSignal?.aborted) {
+          this.noteAnswerError(abortSignal, visionErr);
           // Two different situations. "No vision-capable provider configured" =
           // nothing could even be TRIED, and the chain's message says exactly
           // why (it names the gateway and the selected model). Showing the
@@ -13133,6 +13244,7 @@ let isMultimodal = !!(imagePaths?.length);
     let fastPickFailed = false;
     if (fastPick) {
       console.log(`[LLMHelper] ⚡️ Fast Response Mode (Streaming): answering on ${fastPick.auto ? 'the Auto fast tier' : 'the Background Model'} (${fastPick.modelId})`);
+      this.noteAnsweringAi(abortSignal, fastPick.family, fastPick.modelId);
       try {
         yield* this.trackCommit(this.guardFastPick(fastPick, fastCtl), commit);
         if (fastTurn) fastTurn.answered = 'pick';
@@ -13164,6 +13276,7 @@ let isMultimodal = !!(imagePaths?.length);
     if (fastModeApplies) {
       if (this.isCodexAvailable()) {
         console.log(`[LLMHelper] ⚡️ Fast Mode fallback (Streaming): routing to Codex CLI...`);
+        this.noteAnsweringAi(abortSignal, 'codex-cli', this.getSelectedCodexCliModel());
         try {
           yield* this.trackCommit(this.streamWithCodexCli(userContent, finalSystemPrompt, true, undefined, abortSignal), commit);
           return;
@@ -13184,6 +13297,7 @@ let isMultimodal = !!(imagePaths?.length);
           // Only thread currentModelId when it's actually a Groq model; otherwise
           // we'd send 'natively' or a Gemini ID as the Groq model name → 400.
           const groqModelId = this.isGroqModel(this.cloudSelectionId()) ? this.cloudSelectionId() : GROQ_MODEL;
+          this.noteAnsweringAi(abortSignal, 'groq', groqModelId);
           // CACHE: pass system separately so Groq prefix-cache hits across turns.
           yield* this.trackCommit(this.streamWithGroq(userContent, groqModelId, finalGroqSystem, abortSignal), commit);
           return;
@@ -13207,6 +13321,7 @@ let isMultimodal = !!(imagePaths?.length);
       if (this.hasNatively()) {
         // streamWithNatively → generateWithNatively → sends fast_mode:true → server Groq pool
         console.log(`[LLMHelper] ⚡️ Fast Mode fallback (Streaming): routing to the Natively server's fast tier...`);
+        this.noteAnsweringAi(abortSignal, 'natively');
         try {
           yield* this.trackCommit(this.streamWithNatively(userContent, finalSystemPrompt, undefined, abortSignal), commit);
           return;
@@ -13240,11 +13355,13 @@ let isMultimodal = !!(imagePaths?.length);
     // Codex CLI below is excluded for the same two reasons.
     if (this.useOllama) {
       const ollamaSystemPrompt = this.resolveLocalSystemPrompt(finalSystemPrompt);
+      this.noteAnsweringAi(abortSignal, 'ollama', this.ollamaModel);
       yield* this.streamWithOllama(contextOsGoverningBlock ? userContent : message, contextOsGoverningBlock ? undefined : combinedContext || undefined, ollamaSystemPrompt, imagePaths, abortSignal);
       return;
     }
 
     if (this.isCodexCliModel(this.currentModelId) && this.isCodexAvailable()) {
+      this.noteAnsweringAi(abortSignal, 'codex-cli', this.getSelectedCodexCliModel());
       yield* this.streamWithCodexCli(userContent, finalSystemPrompt, false, imagePaths, abortSignal);
       return;
     }
@@ -13289,6 +13406,7 @@ let isMultimodal = !!(imagePaths?.length);
           yield LLMHelper.TRUNCATION_SENTINEL;
           return;
         }
+        this.noteAnswerError(abortSignal, e);
         // Byte-identical to what streamWithCustom used to yield, so this path's
         // UX is unchanged.
         yield typeof e?.status === 'number'
@@ -13300,6 +13418,7 @@ let isMultimodal = !!(imagePaths?.length);
 
     // 2b. Custom Provider Streaming (via cURL - Non-streaming fallback for now)
     if (this.activeCurlProvider) {
+      this.noteAnsweringAi(abortSignal, 'curl');
       const response = await this.executeCustomProvider(
         this.activeCurlProvider.curlCommand,
         userContent,
@@ -13526,6 +13645,7 @@ let isMultimodal = !!(imagePaths?.length);
     // token is sub-second, and the wrap would sit between those branches and
     // their fall-through.
     if (this.isGroqModel(this.currentModelId) && this.groqClient) {
+      this.noteAnsweringAi(abortSignal, 'groq', this.currentModelId);
       try {
         if (isMultimodal && imagePaths) {
           // Route multimodal to Groq Llama 4 Scout (vision-capable)
@@ -13734,7 +13854,7 @@ let isMultimodal = !!(imagePaths?.length);
             // rethrowAfterCommit: the catch below assumed the engine throws when
             // the committed rung dies, but its default is a silent return — the
             // partial answer then read as complete (forensics 2026-11-13, F-ACC-01).
-            yield* this.trackCommit(runStreamingTextFallback(instrumented, this.textHealth, { ...DEFAULT_TEXT_FALLBACK_CONFIG, rethrowAfterCommit: true }, {}, abortSignal), commit);
+            yield* this.trackCommit(runStreamingTextFallback(instrumented, this.textHealth, { ...DEFAULT_TEXT_FALLBACK_CONFIG, rethrowAfterCommit: true }, { onRungOpen: (id) => this.noteAnsweringAi(abortSignal, id, this.textRungModel(id)) }, abortSignal), commit);
             return;
           } catch (raceErr: any) {
             // runStreamingTextFallback is commit-point-safe INTERNALLY (it never
@@ -13826,6 +13946,7 @@ let isMultimodal = !!(imagePaths?.length);
     // key took out all three rungs). A dead primary provider should fall through
     // to a different one rather than failing the answer.
     if (this.hasNatively()) {
+      this.noteAnsweringAi(abortSignal, 'natively');
       try {
         yield* this.trackCommit(this.streamWithNatively(userContent, finalSystemPrompt, imagePaths, abortSignal), commit);
         return;
@@ -13869,6 +13990,7 @@ let isMultimodal = !!(imagePaths?.length);
         this.configuredCustomSkipLogged = true;
         console.log(`[LLMHelper] Falling back to configured custom provider "${configuredCustom.name}" — currentModelId is ${this.currentModelId} and no cloud provider answered.`);
       }
+      this.noteAnsweringAi(abortSignal, 'custom');
       try {
         yield* this.trackCommit(this.streamWithCustom(message, context, undefined, finalSystemPrompt, abortSignal), commit);
         return;
@@ -15229,7 +15351,7 @@ let isMultimodal = !!(imagePaths?.length);
       ? [selectedRung, ...healthOrdered.filter((p) => p !== selectedRung)]
       : healthOrdered;
     try {
-      yield* runStreamingTextFallback(ordered, this.textHealth, cfg, {}, abortSignal);
+      yield* runStreamingTextFallback(ordered, this.textHealth, cfg, { onRungOpen: (id) => this.noteAnsweringAi(abortSignal, id, this.textRungModel(id)) }, abortSignal);
     } catch (e) {
       // A caller cancel mid-answer ends quietly, as it did before the flag:
       // the engine now rethrows the aborted read, and the caller's catch
@@ -15391,6 +15513,7 @@ let isMultimodal = !!(imagePaths?.length);
     } catch (e: any) {
       if (strictErrors) throw e;
       console.error('[LLMHelper] Ollama streaming failed:', e?.message || e);
+      this.noteAnswerError(abortSignal, e);
       yield `Error: Failed to stream from Ollama (${e?.message || 'unknown'}).`;
     }
   }

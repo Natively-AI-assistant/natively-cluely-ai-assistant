@@ -60,6 +60,7 @@ import { DynamicAction } from './services/dynamic-actions/DynamicAction';
 import { ScreenContext } from './services/screen/ScreenContextService';
 import { buildPreparedTranscriptContext as assemblePreparedTranscriptContext } from './utils/preparedTranscriptContext';
 import { PiLatencyTrace } from './services/telemetry/PiLatencyTracer';
+import { adoptDraftAnswer, answerModeId, answerTracer, failedEnding, nameAnsweringAi, settleAnswer, streamEnding, type AnswerEnding, type AnswerRef } from './services/telemetry/answerTrace';
 import { beginTrace, commitTrace } from './intelligence/IntelligenceTrace';
 // Context OS — statically imported (PR #427 §3.3). Previously pulled in via
 // 10 synchronous require() calls on the hot answer path, which bypassed the
@@ -278,6 +279,8 @@ interface SpeculativeAnswer {
      */
     firstPaintAt?: number;
     modeTemplateType?: string | null;
+    /** The draft as an answer request, for the one diagnostic event it sends if it is adopted. */
+    answerRef?: AnswerRef;
 }
 
 interface DeferredClaimCheck {
@@ -704,6 +707,10 @@ export class IntelligenceEngine extends EventEmitter {
      * speculativeText / expiry window, so adoption can reveal it instead.
      */
     private speculativeAnswer: SpeculativeAnswer | null = null;
+    /** The running prefetch as an answer request: it becomes one when the dispatch adopts it (answerTrace.ts). */
+    private speculativeAnswerRef: AnswerRef | null = null;
+    /** Why the engine was last reset, and the generation that left behind: an answer cut short by it says so (answerTrace.ts). */
+    private lastReset: { why: 'session_ended' | 'mode_changed'; generationId: number } | null = null;
     /**
      * The generation a dispatch adopted while it was STILL STREAMING. Adoption
      * used to be recorded only through `automaticGenerationId`, which is set
@@ -1701,13 +1708,19 @@ export class IntelligenceEngine extends EventEmitter {
                         // same row (see completeSpeculativeRun / revealSpeculativeAnswer).
                         this.speculativeAdoptedGenerationId = this.currentGenerationId;
                         if (trigger.automatic) this.automaticGenerationId = this.currentGenerationId;
+                        adoptDraftAnswer(this.speculativeAnswerRef, this.llmHelper);
                         // Unmute the stream NOW: paint what it has, stream the rest.
                         try { this.speculativeAdoptHook?.(this.currentGenerationId); } catch (err) { console.warn('[IntelligenceEngine] adopted-stream paint failed; it will reveal at completion:', err); }
                         return;
                     }
                     if (finished) {
                         console.log(`[IntelligenceEngine] Speculative stream accepted (Jaccard=${similarity.toFixed(2)}) — already finished; revealing`);
-                        await this.revealAfterDeferredClaimCheck(finished, trigger.automatic === true);
+                        adoptDraftAnswer(finished.answerRef, this.llmHelper);
+                        try {
+                            await this.revealAfterDeferredClaimCheck(finished, trigger.automatic === true);
+                        } finally {
+                            settleAnswer(finished.answerRef?.id, this.llmHelper, finished.answerRef?.signal);
+                        }
                         return;
                     }
                     // Accepted, but the stream neither runs nor finished (aborted
@@ -1926,7 +1939,7 @@ export class IntelligenceEngine extends EventEmitter {
         generationId: number, question: string | undefined, confidence: number, text: string,
         writeDecision: SessionWriteDecision | undefined,
         streamed?: SpeculativeStreamed,
-        plan?: { answerType?: AnswerType; answerStyle?: string; stopReason?: string; sourceLabel?: string; firstPaintAt?: number; modeTemplateType?: string | null },
+        plan?: { answerType?: AnswerType; answerStyle?: string; stopReason?: string; sourceLabel?: string; firstPaintAt?: number; modeTemplateType?: string | null; answerRef?: AnswerRef },
         deferredClaimCheck?: DeferredClaimCheck,
     ): string {
         const finished: SpeculativeAnswer = {
@@ -1938,6 +1951,7 @@ export class IntelligenceEngine extends EventEmitter {
             ...(plan?.sourceLabel ? { sourceLabel: plan.sourceLabel } : {}),
             ...(typeof plan?.firstPaintAt === 'number' ? { firstPaintAt: plan.firstPaintAt } : {}),
             ...(plan && plan.modeTemplateType !== undefined ? { modeTemplateType: plan.modeTemplateType } : {}),
+            ...(plan?.answerRef ? { answerRef: plan.answerRef } : {}),
         };
         const adoptedInFlight = this.speculativeAdoptedGenerationId === generationId && this.currentGenerationId === generationId;
         if (this.speculativeAdoptedGenerationId === generationId) this.speculativeAdoptedGenerationId = null;
@@ -1951,7 +1965,12 @@ export class IntelligenceEngine extends EventEmitter {
             this.speculativeTextExpiry = Date.now() + this.triggerCooldown + 500;
         }
         this.setMode('idle');
-        if (adoptedInFlight) void this.revealAfterDeferredClaimCheck(finished, this.automaticGenerationId === generationId, streamed);
+        if (adoptedInFlight) {
+            // The reveal may wait for the claim check, after this run has returned: the request ends with it.
+            if (plan?.answerRef) plan.answerRef.revealing = true;
+            void this.revealAfterDeferredClaimCheck(finished, this.automaticGenerationId === generationId, streamed)
+                .finally(() => settleAnswer(plan?.answerRef?.id, this.llmHelper, plan?.answerRef?.signal));
+        }
         return text;
     }
 
@@ -1988,6 +2007,7 @@ export class IntelligenceEngine extends EventEmitter {
         }
         if (superseded()) {
             console.log('[IntelligenceEngine] adopted draft dropped: a newer run started during its claim check');
+            if (finished.answerRef?.id) answerTracer.ending(finished.answerRef.id, { errorKind: this.automaticTriggerCancelled ? 'user_spoke' : this.replacedBy() });
             if (streamed?.emitted) this.emit('suggested_answer_discard', 'superseded', finished.generationId);
             return;
         }
@@ -2033,6 +2053,7 @@ export class IntelligenceEngine extends EventEmitter {
             console.warn('[IntelligenceEngine] Prefetched answer was empty — nothing to reveal');
             // An adopted stream already opened a row; it gets no final, so close it.
             if (streamed?.emitted) this.emit('suggested_answer_discard', 'empty_after_strip', finished.generationId);
+            if (finished.answerRef?.id) answerTracer.ending(finished.answerRef.id, { outcome: 'empty', errorKind: 'no_text' });
             return;
         }
         // This answer is now what the user sees (Technical Interview clarifying questions, 2026-12-16).
@@ -2123,6 +2144,12 @@ export class IntelligenceEngine extends EventEmitter {
             console.warn(`[IntelligenceEngine] Prefetched answer revealed but not stored (${finished.writeDecision.reason ?? 'do_not_store'})`);
         }
         this.emit('suggested_answer', text, finished.question, finished.confidence, generationId, finished.sourceLabel, finished.stopReason);
+        if (finished.answerRef?.id) answerTracer.ending(finished.answerRef.id, finished.answerRef.ending ?? { outcome: 'answered' });
+    }
+
+    /** What took the place of an answer that was cut short: a newer question, or the last reset (answerTrace.ts). */
+    private replacedBy(): string {
+        return this.lastReset?.generationId === this.currentGenerationId ? this.lastReset.why : 'superseded';
     }
 
     /** Auto Answer V3: identity of the speculative cache, for keyed/embedding reuse. */
@@ -2490,7 +2517,7 @@ export class IntelligenceEngine extends EventEmitter {
         })();
     }
 
-    async runWhatShouldISay(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean; finishedQuestionOfPress?: boolean }): Promise<string | null> {
+    async runWhatShouldISay(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean; finishedQuestionOfPress?: boolean; answerRef?: AnswerRef }): Promise<string | null> {
         // The question the turn actually answered, read out of the inner run.
         // A Cmd+1 press passes none (it is resolved from the transcript), and
         // recording `question` filed the turn under whatever question last
@@ -2506,13 +2533,16 @@ export class IntelligenceEngine extends EventEmitter {
         let wakeOnRestart = () => {};
         const restartStarted = new Promise<void>((resolve) => { wakeOnRestart = resolve; });
         const restartTurnOut: { question?: string; writeDecision?: SessionWriteDecision } = {};
-        const { finishedQuestionOfPress, ...runOptions } = options ?? {};
+        const { finishedQuestionOfPress, answerRef: pressRef, ...runOptions } = options ?? {};
+        // One diagnostic event for this request, however many runs it takes. A caller that asks twice for one press
+        // (the cropped-screenshot retry) passes its own and ends it itself.
+        const answerRef: AnswerRef = pressRef ?? {};
         const pressWatch: PressCompletionWatch | null = !runOptions.speculative && !question?.trim() && !this.nextRunIsAutomatic && !finishedQuestionOfPress
             ? {
                 generationId: -1, snapshot: null, restarted: null, answerShown: false,
                 pressReturned: false, finishedWhileReturning: false, updated: false,
                 restart: () => {
-                    const run = this.runWhatShouldISayInner(question, confidence, imagePaths, { ...runOptions, turnOut: restartTurnOut });
+                    const run = this.runWhatShouldISayInner(question, confidence, imagePaths, { ...runOptions, turnOut: restartTurnOut, answerRef });
                     wakeOnRestart();
                     return run;
                 },
@@ -2525,7 +2555,7 @@ export class IntelligenceEngine extends EventEmitter {
         if (pressWatch) this.on('suggested_answer', markShown);
         let answer: string | null;
         try {
-            const firstRun = this.runWhatShouldISayInner(question, confidence, imagePaths, { ...runOptions, turnOut, pressWatch });
+            const firstRun = this.runWhatShouldISayInner(question, confidence, imagePaths, { ...runOptions, turnOut, pressWatch, answerRef });
             if (pressWatch) {
                 // A restarted press answers with the new run; the replaced run
                 // unwinds on its own and its outcome (null, or an error after
@@ -2541,6 +2571,7 @@ export class IntelligenceEngine extends EventEmitter {
                 answer = await firstRun;
             }
         } finally {
+            if (!pressRef && !answerRef.revealing) settleAnswer(answerRef.id, this.llmHelper, answerRef.signal);
             if (pressWatch) {
                 this.off('suggested_answer', markShown);
                 pressWatch.pressReturned = true;
@@ -2593,7 +2624,7 @@ export class IntelligenceEngine extends EventEmitter {
         return answer;
     }
 
-    private async runWhatShouldISayInner(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean; turnOut?: { question?: string; writeDecision?: SessionWriteDecision }; pressWatch?: PressCompletionWatch | null }): Promise<string | null> {
+    private async runWhatShouldISayInner(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean; turnOut?: { question?: string; writeDecision?: SessionWriteDecision }; pressWatch?: PressCompletionWatch | null; answerRef?: AnswerRef }): Promise<string | null> {
         const now = Date.now();
         // Intelligence OS observe-only trace (Phase 1). Zero-cost NO-OP unless
         // intelligence_trace_enabled is on. Committed at the primary final-answer emit
@@ -2744,6 +2775,8 @@ export class IntelligenceEngine extends EventEmitter {
             sessionId: this.currentSessionId ?? undefined,
             // From the press, not from here: the handler may have read the screen first.
             ...(typeof options?.pressedAt === 'number' ? { startedAt: options.pressedAt } : {}),
+            // A second run of one press (a restart, the cropped-screenshot retry) is the same request.
+            ...(options?.answerRef?.id ? { requestId: options.answerRef.id } : {}),
         });
         trace.mark(question ? 'question_submitted' : 'what_to_answer_clicked', {
             hasImages: Boolean(imagePaths && imagePaths.length > 0),
@@ -2759,6 +2792,17 @@ export class IntelligenceEngine extends EventEmitter {
         // two modes (mismatched contract vs. prompt). generationId is stamped onto
         // every live token (#3) so the renderer can drop stale-generation batches.
         const snapshotModeInfo = this.getActiveModeInfo();
+        // The answer's one diagnostic event (answerTrace.ts). A prefetch is not a request: it becomes one when it is adopted.
+        const answerRef: AnswerRef = options?.answerRef ?? {};
+        answerRef.id = trace.requestId;
+        answerRef.signal = whatToAnswerCancellationToken.signal;
+        answerRef.mode = answerModeId(snapshotModeInfo);
+        if (isSpeculative) this.speculativeAnswerRef = answerRef;
+        else answerTracer.submitted(trace.requestId, {
+            trigger: questionTyped ? 'typed' : this.automaticGenerationId === generationId ? 'auto_answer' : 'press',
+            mode: answerRef.mode,
+            at: options?.pressedAt,
+        });
         const documentGroundedCustomModeActive = snapshotModeInfo?.documentGroundedCustomModeActive === true;
         // PROFILE INTELLIGENCE GATE (2026-09-30), read from the t0 snapshot so a
         // mode switch mid-request cannot change it. The legacy WTA path (V3 low
@@ -2882,6 +2926,10 @@ export class IntelligenceEngine extends EventEmitter {
             modeId: snapshotModeId ?? 'none',
         });
         const recordWtaCancellation = () => {
+            // Not when a restart of the same press took over: the request goes on in that run.
+            if (!answerRef.signal || answerRef.signal === whatToAnswerCancellationToken.signal) {
+                answerTracer.ending(trace.requestId, { errorKind: whatToAnswerCancellationToken.signal.reason === 'user_barge_in' ? 'user_spoke' : this.replacedBy() });
+            }
             try {
                 const reason = whatToAnswerCancellationToken.signal.reason === 'engine_reset'
                     ? 'engine_reset'
@@ -2941,13 +2989,17 @@ export class IntelligenceEngine extends EventEmitter {
                     return noKeyMsg;
                 }
                 const context = this.recentSpeechForPrompt();
+                // AnswerLLM takes no signal, so who answered stays unknown here.
+                answerRef.sent = true;
+                answerTracer.providerStarted(trace.requestId, null);
                 const answer = await this.answerLLM.generate(question || '', context);
+                answerRef.signal = undefined;
                 if (isWtaSuperseded()) {
                     recordWtaCancellation();
                     return null;
                 }
                 if (isSpeculative) {
-                    return this.completeSpeculativeRun(generationId, question, confidence, answer || buildGracefulRetry(question), undefined);
+                    return this.completeSpeculativeRun(generationId, question, confidence, answer || buildGracefulRetry(question), undefined, undefined, { answerRef });
                 }
                 if (answer && IntelligenceEngine.isNonAnswerSentinel(answer)) {
                     this.setMode('idle');
@@ -2956,6 +3008,7 @@ export class IntelligenceEngine extends EventEmitter {
                 if (answer) {
                     this.session.addAssistantMessage(answer, undefined, 'what_to_answer');
                     this.emit('suggested_answer', answer, question || 'inferred', confidence, generationId);
+                    answerTracer.ending(trace.requestId, { outcome: 'answered' });
                     this.setMode('idle');
                     return answer;
                 }
@@ -4769,6 +4822,8 @@ export class IntelligenceEngine extends EventEmitter {
             const specStripper: import('./llm/codingContract').StreamingSpecStripper | null = stripSpecFromStream ? new StreamingSpecStripper() : null;
 
             trace.mark('provider_request_started', { answerType: answerPlan.answerType });
+            answerRef.sent = true;
+            answerTracer.providerStarted(trace.requestId, null);
 
             // Assemble the immutable request snapshot now that generationId is minted.
             // It carries the t0 mode (so WTA's prompt builders read the SAME mode the
@@ -5352,7 +5407,7 @@ export class IntelligenceEngine extends EventEmitter {
             // provider failure or the runaway cap was still written to the
             // session transcript and usage, and fed to the NEXT turn as
             // prior_assistant_responses evidence.
-            const wtaTruncation: { truncated: boolean; reason?: string } = { truncated: false };
+            const wtaTruncation: { truncated: boolean; reason?: string; error?: unknown; errorAfterText?: boolean } = { truncated: false };
             const stream = this.whatToAnswerLLM.generateStream(preparedTranscript, temporalContext, intentResult, imagePaths, screenContext, options?.promptInstruction, options?.activeSkill, options?.domContext, candidateProfile || undefined, answerPlan, modeContextPromise, requestSnapshot, whatToAnswerCancellationToken.signal, wtaTruncation);
             let streamAborted = false;
             let emittedStreamingToken = false;
@@ -5549,6 +5604,8 @@ export class IntelligenceEngine extends EventEmitter {
                 if (firstPaintAt === null) firstPaintAt = Date.now();
                 if (trace.markFirstUseful({ via: 'stream', answerType: answerPlan.answerType })) {
                     trace.mark('first_visible_text', { via: 'stream' });
+                    // A word that came in as the run was replaced is dropped by the overlay: nobody saw it.
+                    if (!isWtaSuperseded() && whatToAnswerCancellationToken.signal.reason !== 'user_barge_in') answerTracer.firstText(trace.requestId);
                     wtaTrace.lifecycle('streaming');
                 }
                 // #3: stamp this request's generationId so a superseded answer's
@@ -5829,6 +5886,13 @@ export class IntelligenceEngine extends EventEmitter {
                 }
             }
             trace.mark('response_completed', { chars: fullAnswer.length, coding: isCoding });
+            // Who answered, read now: a repair below is another call on the same signal. What is shown in place of
+            // the streamed text changes how the answer ended.
+            let answerEnding: AnswerEnding = streamEnding(streamAborted ? null : nameAnsweringAi(trace.requestId, this.llmHelper, whatToAnswerCancellationToken.signal), wtaTruncation);
+            const answerRepaired = () => {
+                nameAnsweringAi(trace.requestId, this.llmHelper, whatToAnswerCancellationToken.signal);
+                answerEnding = { outcome: 'answered' };
+            };
             // The stream is over: what the own-answer gate still holds (a last sentence, or a whole
             // reply to a question about pay) is decided and shown now, not after the checks below.
             // Not after a deadline that fired with nothing shown: that text is discarded or replaced below, and
@@ -5951,11 +6015,13 @@ export class IntelligenceEngine extends EventEmitter {
                                     onCleanup: () => { try { retryController.abort(); } catch { /* noop */ } },
                                 });
                             } catch { regenerated = ''; }
+                            nameAnsweringAi(trace.requestId, this.llmHelper, retryController.signal);
                         }
                     }
                     const regenUsable = this.currentGenerationId === generationId
                         && (regenerated.trim().length >= STREAMING_SAFE_PREFIX_CHARS || isCompleteShortAnswer(regenerated));
                     streamedAnswerReplaced = true;
+                    answerEnding = regenUsable ? { outcome: 'answered' } : { outcome: 'message', errorKind: 'timeout' };
                     if (regenUsable) {
                         trace.mark('answer_regeneration_succeeded', { chars: regenerated.trim().length, answerType: answerPlan.answerType });
                         fullAnswer = regenerated;
@@ -6078,6 +6144,8 @@ export class IntelligenceEngine extends EventEmitter {
                 // back, press again" line, never a request to repeat.
                 fullAnswer = regenerated ?? buildGracefulRetry(question || extractedQuestion.latestQuestion || lastInterviewerTurn);
                 streamedAnswerReplaced = true;
+                if (regenerated) answerRepaired();
+                else if (answerEnding.outcome !== 'failed') answerEnding = { outcome: 'message', errorKind: 'no_text' };
             }
 
             // LEAKED-SCHEMA-STUB GUARD + PROVIDER-TRANSPORT-ERROR GUARD — MUST run
@@ -6151,6 +6219,7 @@ export class IntelligenceEngine extends EventEmitter {
                 this.session.addAssistantMessage(stubFallback, stubWriteDecision, 'what_to_answer');
                 // Phase 4 defense-in-depth (forensic-report §6b): carry generationId.
                 this.emit('suggested_answer', stubFallback, question || extractedQuestion.latestQuestion || 'inferred', confidence, generationId);
+                answerTracer.ending(trace.requestId, { outcome: 'message', errorKind: 'unusable' });
                 this.setMode('idle');
                 return stubFallback;
             }
@@ -6201,6 +6270,7 @@ export class IntelligenceEngine extends EventEmitter {
                 // The stop reason rides along so the overlay can say the answer was
                 // cut off (length limit / repetition, 2026-10-04).
                 this.emit('suggested_answer', fullAnswer, question || extractedQuestion.latestQuestion || 'inferred', confidence, generationId, _c3SourceLabel, wtaTruncation.truncated ? wtaTruncation.reason : undefined);
+                answerTracer.ending(trace.requestId, answerEnding);
                 this.setMode('idle');
                 return fullAnswer;
             }
@@ -6245,6 +6315,7 @@ export class IntelligenceEngine extends EventEmitter {
                 this.session.addAssistantMessage(tagLeakFallback, tagLeakWriteDecision, 'what_to_answer');
                 // Phase 4 defense-in-depth (forensic-report §6b): carry generationId.
                 this.emit('suggested_answer', tagLeakFallback, question || extractedQuestion.latestQuestion || 'inferred', confidence, generationId);
+                answerTracer.ending(trace.requestId, { outcome: 'message', errorKind: 'unusable' });
                 this.setMode('idle');
                 return tagLeakFallback;
             }
@@ -6559,6 +6630,7 @@ export class IntelligenceEngine extends EventEmitter {
                             && !IntelligenceEngine.isFalseNoContentClaim(scaffoldRepairedTrim)) {
                             fullAnswer = scaffoldRepairedTrim;
                             streamedAnswerReplaced = true;
+                            answerRepaired();
                             trace.mark('repair_used', { reason: 'scaffold_contamination_regenerated' });
                         } else {
                             trace.mark('validation_completed', { reason: 'scaffold_contamination_repair_rejected' });
@@ -6896,6 +6968,7 @@ export class IntelligenceEngine extends EventEmitter {
                                     }).ok) {
                                     fullAnswer = repairedTrim;
                                     streamedAnswerReplaced = true;
+                                    answerRepaired();
                                     trace.mark('repair_used', { reason: 'doc_grounded_repair_applied', originalReason: firstCheck.reason });
                                 } else {
                                     // Keep the original whenever the repair did not cleanly
@@ -7115,6 +7188,7 @@ export class IntelligenceEngine extends EventEmitter {
                             if (profileVerdict.accepted) {
                                 fullAnswer = profileVerdict.text;
                                 streamedAnswerReplaced = true;
+                                answerRepaired();
                                 trace.mark('repair_used', { reason: 'profile_applied', code: criticalViolation.code });
                             } else {
                                 trace.mark('validation_completed', { reason: 'profile_repair_rejected', code: criticalViolation.code, rejection: profileVerdict.reason });
@@ -7218,6 +7292,7 @@ export class IntelligenceEngine extends EventEmitter {
                         } else {
                             fullAnswer = "The model produced an answer that was not usable, so I won't guess from your profile. Please try again.";
                             streamedAnswerReplaced = true;
+                            answerEnding = { outcome: 'message', errorKind: 'unusable' };
                         }
                     }
                 } catch (saniErr: any) {
@@ -7268,6 +7343,8 @@ export class IntelligenceEngine extends EventEmitter {
                                 ? "I don't have enough context on that yet. Could you share a bit more?"
                                 : 'Could you give me a bit more to go on?');
                         streamedAnswerReplaced = true;
+                        if (regenerated) answerRepaired();
+                        else answerEnding = { outcome: 'message', errorKind: 'unusable' };
                         trace.mark('repair_used', { reason: 'assistant_voice_misfire', misfireReason: mis.reason, regenerated: Boolean(regenerated) });
                     }
                 } catch (avErr: any) {
@@ -7499,6 +7576,8 @@ export class IntelligenceEngine extends EventEmitter {
                     }
                     // Phase 4 defense-in-depth (forensic-report §6b): carry generationId.
                     this.emit('suggested_answer', honestFallback, question || extractedQuestion.latestQuestion || 'inferred', 0.9, generationId);
+                    if (regenerated) nameAnsweringAi(trace.requestId, this.llmHelper, whatToAnswerCancellationToken.signal);
+                    answerTracer.ending(trace.requestId, regenerated ? { outcome: 'answered' } : { outcome: 'message', errorKind: 'declined' });
                     this.setMode('idle');
                     return honestFallback;
                 }
@@ -7510,6 +7589,8 @@ export class IntelligenceEngine extends EventEmitter {
                 // path also resolves null via the renderer, but the discard is
                 // idempotent and covers the auto-trigger path too).
                 if (openedStreamRow) this.emit('suggested_answer_discard', 'no_answer', generationId);
+                // An adopted prefetch the AI itself declined. One nobody adopted is not a request, and this does nothing.
+                answerTracer.ending(trace.requestId, { outcome: 'empty', errorKind: 'declined' });
                 this.speculativeText = null;
                 this.speculativeTextExpiry = Infinity;
                 // Only a prefetch reaches here (a real run returned its honest
@@ -7828,6 +7909,7 @@ export class IntelligenceEngine extends EventEmitter {
                                 if (relevanceVerdict.accepted) {
                                     fullAnswer = relevanceVerdict.text;
                                     streamedAnswerReplaced = true;
+                                    answerRepaired();
                                     trace.mark('repair_used', { reason: 'answer_relevance_regenerated' });
                                 } else {
                                     trace.mark('validation_completed', { reason: 'answer_relevance_repair_rejected', rejection: relevanceVerdict.reason });
@@ -7864,6 +7946,8 @@ export class IntelligenceEngine extends EventEmitter {
                         pendingBuffer: specStripper ? specStripper.push(streamingTokenBuffer) + specStripper.finish() : streamingTokenBuffer,
                     }
                     : undefined;
+                // Kept for its reveal: Auto Answer may take this draft now, later or never.
+                answerRef.ending = wtaTruncation.truncated && !streamedAnswerReplaced && answerEnding.outcome === 'answered' ? { ...answerEnding, errorKind: 'cut_off' } : answerEnding;
                 return this.completeSpeculativeRun(generationId, question, confidence, ownFinished(fullAnswer), wtaWriteDecision, streamed, {
                     answerType: answerPlan.answerType,
                     answerStyle: answerPlan.answerStyle as string,
@@ -7875,6 +7959,7 @@ export class IntelligenceEngine extends EventEmitter {
                     // An adopted stream was on screen from its first paint (code review 2026-12-17).
                     firstPaintAt: firstPaintAt ?? undefined,
                     modeTemplateType: snapshotModeInfo?.templateType ?? null,
+                    answerRef,
                 }, deferredClaimCheck);
             }
 
@@ -8089,6 +8174,7 @@ export class IntelligenceEngine extends EventEmitter {
             // error branch computed one, so every normal answer read 'General
             // knowledge' (F-ACC-04).
             this.emit('suggested_answer', finalWtaAnswer, question || 'What to Answer', confidence, generationId, this.answerSourceLabel(requestSnapshot, _c3TurnPlan), wtaStopReason);
+            answerTracer.ending(trace.requestId, wtaStopReason && answerEnding.outcome === 'answered' ? { ...answerEnding, errorKind: 'cut_off' } : answerEnding);
             // Remember that the answer to this coding problem was the clarifying questions, so the interviewer's
             // reply is tied back to the problem on the next turn (see the active-coding-problem block above). Recorded
             // here, once the final text is on screen and the run was not replaced (code review 2026-12-17: recorded at
@@ -8236,6 +8322,7 @@ export class IntelligenceEngine extends EventEmitter {
             // no 'suggested_answer' would otherwise fire) so the error row below is
             // the only artifact, not an orphaned half-streamed answer.
             if (openedStreamRow) this.emit('suggested_answer_discard', 'error', generationId);
+            answerTracer.ending(trace.requestId, failedEnding(error));
             this.emit('error', error as Error, 'what_to_say');
             this.setMode('idle');
             // A provider failure must not be dressed as "Could you repeat that?"
@@ -9990,9 +10077,10 @@ export class IntelligenceEngine extends EventEmitter {
     /**
      * Reset engine state (cancels any in-flight operations)
      */
-    reset(): void {
+    reset(why: 'session_ended' | 'mode_changed' = 'session_ended'): void {
         this.activeMode = 'idle';
         this.currentGenerationId++; // Increment to break all active LLM streams
+        this.lastReset = { why, generationId: this.currentGenerationId };
         this.pressAwaitingQuestionEnd = null;
         this.pressRestartReplacedGenerationId = null;
         if (this.whatToAnswerCancellationToken) {

@@ -207,7 +207,7 @@ export class WhatToAnswerLLM {
         // engine gates its session write on this; see decideSessionWritePolicy.
         // Owned by the caller rather than stored on the instance because
         // WhatToAnswerLLM is a long-lived singleton and turns can overlap.
-        truncationSink?: { truncated: boolean; reason?: string },
+        truncationSink?: { truncated: boolean; reason?: string; error?: unknown; errorAfterText?: boolean },
     ): AsyncGenerator<string> {
         const MEASURE = process.env.MEASURE_LATENCY === 'true';
         let tStart = 0, tIntent = 0, tTemporal = 0, tMode = 0, tTrunc = 0, tPrompt = 0, tStreamStart = 0;
@@ -1348,6 +1348,11 @@ The user triggered this action with a coding problem on screen and NO new questi
 
         } catch (error: any) {
             console.error("[WhatToAnswerLLM] Stream failed:", error);
+            // The caller only sees the sentence yielded below (or nothing): tell it what really happened.
+            if (truncationSink && !abortSignal?.aborted) {
+                truncationSink.error = error;
+                truncationSink.errorAfterText = yieldedText.trim().length > 0;
+            }
             // The provider broke off partway through the answer already
             // yielded: what the user has is incomplete (#644). Not when the
             // abort is the caller's own (a deadline, a cancel, a newer

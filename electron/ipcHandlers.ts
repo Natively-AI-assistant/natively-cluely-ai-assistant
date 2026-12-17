@@ -2,7 +2,7 @@
 
 import * as crypto from 'crypto';
 import { prewarmPreparedJpeg } from './services/screen/preparedJpeg';
-import { repairCapReached, endsInsideFence } from './llm/repairCap';
+import { repairCapReached, endsInsideFence, looksCutOff } from './llm/repairCap';
 import { AntigravityService, initializeAntigravityLifecycle } from './services/AntigravityService';
 import { buildEmbeddingConfig } from './rag/embeddingConfigIdentity';
 import { app, BrowserWindow, clipboard, dialog, desktopCapturer, ipcMain, nativeImage, safeStorage, screen, shell, systemPreferences } from 'electron';
@@ -142,6 +142,7 @@ import { stripEmbeddedAnswerContract } from './llm/stripEmbeddedAnswerContract';
 import { isCodeVerificationEnabled } from './llm/codeVerification/verificationEnabled';
 import { CodingStreamGate } from './llm/codingStreamGate';
 import { PiLatencyTrace, tracerNow } from './services/telemetry/PiLatencyTracer';
+import { answerModeId, answerTracer, directAssistAi, directAssistEnding, failedEnding, nameAnsweringAi, settleAnswer, streamEnding, type AnswerRef } from './services/telemetry/answerTrace';
 import { beginTrace, commitTrace } from './intelligence/IntelligenceTrace';
 import { ProfileTreeService } from './intelligence/ProfileTreeService';
 import { isIntelligenceFlagEnabled, getSourceOwnerEnforcementStage } from './intelligence/intelligenceFlags';
@@ -502,6 +503,9 @@ export function initializeIpcHandlers(appState: AppState): void {
     const hasOwnAi = hasOwnAiKey(cm.getAllCredentials(), { codexReady: codexRouteReady() }) || usesLocalModel(defaultModel);
     const hasPro = isLicensed();
     const trialExpiresAt = cm.getTrialExpiresAt();
+    // The answer path's own routing: a plan user whose default is another model's id is still answered by Natively.
+    let servedByNatively = false;
+    try { servedByNatively = appState.processingHelper.getLLMHelper().modelServedByNatively(defaultModel) === true; } catch { /* not ready yet */ }
     return {
       entitlement: resolveEntitlement({
         licensed: hasPro,
@@ -513,7 +517,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       hasOwnAi,
       hasApiKey,
       hasPro,
-      meetingAi: resolveMeetingAi({ defaultModel, hasOwnAi }),
+      meetingAi: resolveMeetingAi({ defaultModel, hasOwnAi, servedByNatively }),
     };
   };
   funnelTelemetry.setSnapshotResolver(funnelSnapshot);
@@ -2779,9 +2783,11 @@ export function initializeIpcHandlers(appState: AppState): void {
       // V3-answered question — every typed question — reported no latency at all.
       const chatTrace = new PiLatencyTrace({ source: 'manual' });
       chatTrace.mark('question_submitted', { hasImages: Boolean(imagePaths?.length) });
+      let answerLlmHelper: unknown = null;
       const { ForegroundGate } = require('./services/ForegroundGate') as typeof import('./services/ForegroundGate');
       try {
         const llmHelper = appState.processingHelper.getLLMHelper();
+        answerLlmHelper = llmHelper;
 
         const senderId = event.sender.id;
         // Which surface is asking (2026-09-29). The overlay's typed box and the
@@ -2794,6 +2800,10 @@ export function initializeIpcHandlers(appState: AppState): void {
           try { return appState.getWindowHelper?.()?.getOverlayWindow?.()?.webContents?.id === senderId ? 'live' : 'chat'; } catch { return 'chat'; }
         })();
         const myStreamId = ++_chatStreamId;
+        // One diagnostic event for this question, whichever way it ends (answerTrace.ts); sent from `finally`.
+        answerTracer.submitted(chatTrace.requestId, {
+          trigger: options?.liveQuestion ? 'press' : answerSurface === 'live' ? 'typed' : 'chat',
+        });
         myController = new AbortController();
         // An overlay question (`parallel`) keeps the answers still arriving for
         // the questions before it, each in its own card (2026-12-13); any other
@@ -2997,6 +3007,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
             const mm = ModesManager.getInstance();
             const modeInfo = mm.getActiveModeInfo?.() ?? null;
+            answerTracer.inMode(chatTrace.requestId, answerModeId(modeInfo));
             const rawMode = (modeInfo as any)?.templateType ?? 'general';
             // Unknown ids fail closed in the registry; fall back to the seeded
             // mode rather than throwing inside a live answer path — but SAY SO.
@@ -3601,6 +3612,8 @@ export function initializeIpcHandlers(appState: AppState): void {
               user: composed.user,
               extra: { v3Sections: composed.sections ?? null, hasImages: (imagePaths?.length ?? 0) > 0 },
             });
+            answerTracer.providerStarted(chatTrace.requestId, null);
+            let v3TextShown = false;
             const v3Stream = llmHelper.streamChatWithOutcome(
               composed.user,
               imagePaths,
@@ -3647,6 +3660,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               event.sender.send('gemini-stream-token', visible, { streamId: myStreamId });
               // Streamed to the phone as it is written, like the legacy path.
               try { PhoneMirrorService.getInstance().publishToken(String(myStreamId), visible); } catch { /* mirror only */ }
+              if (!v3TextShown) { v3TextShown = true; answerTracer.firstText(chatTrace.requestId); }
             };
             try {
               for await (const tok of v3Stream.stream) {
@@ -3710,6 +3724,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                   liveMode: liveModeIdAtEmit,
                 });
                 finishDebug(finalText, false, 'mode_changed_mid_generation');
+                answerTracer.ending(chatTrace.requestId, { errorKind: 'mode_changed' });
                 return null;
               }
             }
@@ -3772,6 +3787,10 @@ export function initializeIpcHandlers(appState: AppState): void {
               incompleteReason: v3Truncated ? v3Stream.outcome.reason : undefined,
             });
             chatTrace.mark('response_completed', { path: 'v3', chars: finalText.length, incomplete: v3Truncated });
+            answerTracer.ending(chatTrace.requestId, streamEnding(
+              nameAnsweringAi(chatTrace.requestId, llmHelper, myController.signal),
+              { truncated: v3Truncated, empty: !finalText.trim() },
+            ));
             chatTrace.finish({ chars: finalText.length, path: 'v3' });
             // The phone watched it stream: end it as the overlay does (a cut-off
             // answer keeps its words and says it stopped).
@@ -4164,6 +4183,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         try {
           const { ModesManager } = require('./services/ModesManager');
           manualActiveMode = ModesManager.getInstance().getActiveModeInfo();
+          answerTracer.inMode(chatTrace.requestId, answerModeId(manualActiveMode));
         } catch { /* mode prior unavailable — planAnswer stays mode-blind */ }
         // PROFILE INTELLIGENCE GATE (2026-09-30). This legacy body also runs
         // when V3 throws (the fallthrough above), and its three profile
@@ -5932,6 +5952,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             providerAttempts: 1,
           });
           chatTrace.mark('provider_request_started', { ignoreKnowledgeMode: Boolean(ignoreKnowledge) });
+          answerTracer.providerStarted(chatTrace.requestId, null);
           // Hoisted so this turn's answer call can be handed to LLMHelper for
           // its post-answer repairs to replay — same transcript, images,
           // system prompt, scopes and route the answer got. Keyed by this
@@ -6046,6 +6067,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           // Suppress the trailing hidden <verification_spec> from the live stream.
           const { StreamingSpecStripper } = require('./llm/codingContract') as typeof import('./llm/codingContract');
           const chatSpecStripper = isCodingChat ? new StreamingSpecStripper() : null;
+          let answerTextShown = false;
           const sendChunk = (chunk: string) => {
             const visible = chatSpecStripper ? chatSpecStripper.push(chunk) : chunk;
             if (!visible) return;
@@ -6059,6 +6081,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             } catch (_) {
               /* noop */
             }
+            if (!answerTextShown && _chatStreams.isLive(senderId, myStreamId)) { answerTextShown = true; answerTracer.firstText(chatTrace.requestId); }
           };
 
           // DEFERRED FIRST-PAINT (2026-07-02, doc-grounded flash fix). On the
@@ -6173,6 +6196,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           };
           let manualFirstUseful = false;
           let manualSuperseded = false;
+          let manualDeadlineFired = false;
           // ── Provider Performance Profile ─────────────────────────────────
           // The twin of the WTA wiring in IntelligenceEngine. These two surfaces
           // have drifted apart before — the vision deadline was fixed on WTA in
@@ -6221,8 +6245,8 @@ export function initializeIpcHandlers(appState: AppState): void {
               }
               return false;
             },
-            onFirstUsefulTimeout: () => { chatTrace.mark('provider_timeout', { reason: 'first_useful' }); },
-            onStallTimeout: () => { chatTrace.mark('provider_timeout', { reason: 'inter_token_stall' }); },
+            onFirstUsefulTimeout: () => { manualDeadlineFired = true; chatTrace.mark('provider_timeout', { reason: 'first_useful' }); },
+            onStallTimeout: () => { manualDeadlineFired = true; chatTrace.mark('provider_timeout', { reason: 'inter_token_stall' }); },
             // Abort the underlying provider request on timeout/supersession so a
             // stalled HTTP stream doesn't leak (the signal was passed to streamChat).
             onCleanup: () => {
@@ -6267,6 +6291,13 @@ export function initializeIpcHandlers(appState: AppState): void {
             return null;
           }
 
+          // Who answered and how, read now: a regeneration below is another call. What is shown in place of this
+          // text changes it; what is said last, at the done below, is the answer's ending.
+          let answerEnding = streamEnding(
+            nameAnsweringAi(chatTrace.requestId, llmHelper, myController.signal),
+            { truncated: manualStreamOutcome.truncated === true, empty: !fullResponse.trim(), timedOut: manualDeadlineFired && (!fullResponse.trim() || looksCutOff(fullResponse)) },
+          );
+
           // Flush any tokens still held by the gate (short answer that never
           // crossed the "## " heading), so the streamed row holds the full text.
           if (codingGate) {
@@ -6291,6 +6322,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             sessionWriteDecision = decideSessionWritePolicy({ finalGenerationMode, validationOk: false, criticalViolations: ['provider_timeout_no_answer'] });
             fullResponse = fb;
             manualAnswerReplaced = true; // a different answer now, not the cut one
+            if (answerEnding.outcome !== 'failed') answerEnding = { outcome: 'message', errorKind: answerEnding.errorKind };
             sendChunk(fb);
             chatTrace.mark('fallback_answer_used' as any, { answerType: answerPlan.answerType, finalGenerationMode });
           }
@@ -6412,6 +6444,8 @@ export function initializeIpcHandlers(appState: AppState): void {
                 if (regenTrim.length >= 20 && regenHasClosedFence && checkCodeCompleteness(regenTrim).ok) {
                   fullResponse = regenTrim;
                   manualAnswerReplaced = true; // a different answer now, not the cut one
+                  nameAnsweringAi(chatTrace.requestId, llmHelper, regenAbort.signal);
+                  answerEnding = { outcome: 'answered' };
                   finalText = regenTrim;
                   // Re-strip <verification_spec>: the regen prompt includes the
                   // contract which teaches the model to emit a hidden spec block. The
@@ -6505,6 +6539,8 @@ export function initializeIpcHandlers(appState: AppState): void {
                 if (regenTrim.length >= 20 && checkCodeCompleteness(regenTrim).ok) {
                   fullResponse = regenTrim;
                   manualAnswerReplaced = true; // a different answer now, not the cut one
+                  nameAnsweringAi(chatTrace.requestId, llmHelper, regenAbort.signal);
+                  answerEnding = { outcome: 'answered' };
                   finalText = regenTrim;
                   piTelemetry.emit('pi_context_policy_applied', { answerType: answerPlan.answerType, via: 'code_regenerated_complete' });
                 }
@@ -6769,6 +6805,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                   const safe = "The model produced an answer that was not usable, so I won't guess from your profile. Please try again.";
                   fullResponse = safe;
                   finalText = safe;
+                  answerEnding = { outcome: 'message', errorKind: 'unusable' };
                   finalGenerationMode = 'provider_error_no_answer';
                   sessionWriteDecision = decideSessionWritePolicy({
                     finalGenerationMode,
@@ -6792,6 +6829,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 const honest = "I don't have that product detail in my loaded context. I can only speak to what's in the loaded project description.";
                 fullResponse = honest;
                 finalText = honest;
+                answerEnding = { outcome: 'message', errorKind: 'declined' };
                 _attr.assistant_voice_guard_triggered = true;
                 piTelemetry.emit('pi_context_policy_applied', { answerType: answerPlan.answerType, via: 'product_about_refusal_repaired' });
                 console.warn('[ProfileIntelligence] product-about stock refusal replaced with honest no-context line', { answerType: answerPlan.answerType });
@@ -6854,6 +6892,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                   if (endsInsideFence(regen)) regen = ''; // half a block is not an answer (repairCap.ts)
                 const regenTrim = regen.trim();
                   if (regenTrim.length >= 5 && !detectAssistantVoiceMisfire(regenTrim).isMisfire) regenerated = regenTrim;
+                  if (regenerated) nameAnsweringAi(chatTrace.requestId, llmHelper, regenAbort.signal);
                 } catch (regenErr: any) {
                   console.warn('[ProfileIntelligence] misfire regeneration skipped:', regenErr?.message);
                 }
@@ -6861,6 +6900,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 console.warn('[ProfileIntelligence] assistant-voice identity/refusal misfire', { answerType: answerPlan.answerType, reason: misfire.reason, regenerated: Boolean(regenerated) });
                 fullResponse = regenerated ?? honest;
                 manualAnswerReplaced = true; // a different answer now, not the cut one
+                answerEnding = regenerated ? { outcome: 'answered' } : { outcome: 'message', errorKind: 'unusable' };
                 finalText = regenerated ?? honest;
               }
             } catch (avErr: any) {
@@ -7539,6 +7579,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               if (propertyUnsupported && propertyRefusalLine) {
                 fullResponse = propertyRefusalLine;
                 manualAnswerReplaced = true; // a different answer now, not the cut one
+                answerEnding = { outcome: 'message', errorKind: 'unusable' };
                 finalText = propertyRefusalLine;
                 // An evidence-refusal is honest but not authoritative memory.
                 blockedFromSessionTracker = true;
@@ -7585,6 +7626,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 // a stronger synthesis directive; for greeting/empty/repeat a
                 // simple grounding prompt is sufficient.
                 let regen = '';
+                let regenSignal: AbortSignal | undefined;
                 try {
                   const strictPrompt = reason === 'incomplete'
                     ? [
@@ -7657,6 +7699,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                   // gemini-3.1-flash-lite from continuing to bill through a
                   // parked response after we stop reading.
                   const regenAbort = new AbortController();
+                  regenSignal = regenAbort.signal;
                   // Root-cause fix (2026-07-23): re-inject the custom mode's own
                   // persona/behavioral instructions on the regen call. Previously
                   // this call passed `undefined` as system prompt — mode
@@ -7831,6 +7874,8 @@ export function initializeIpcHandlers(appState: AppState): void {
                 if (regenValid) {
                   fullResponse = regenTrim;
                   manualAnswerReplaced = true; // a different answer now, not the cut one
+                  nameAnsweringAi(chatTrace.requestId, llmHelper, regenSignal);
+                  answerEnding = { outcome: 'answered' };
                   finalText = regenTrim;
                   _attr.assistant_voice_guard_triggered = true;
                   piTelemetry.emit('pi_doc_grounded_regenerated', { reason });
@@ -7887,6 +7932,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               fullResponse = fb;
               manualAnswerReplaced = true; // a different answer now, not the cut one
               finalText = fb;
+              answerEnding = { outcome: 'message', errorKind: 'declined' };
               finalGenerationMode = 'provider_error_no_answer';
               sessionWriteDecision = decideSessionWritePolicy({
                 finalGenerationMode,
@@ -7934,6 +7980,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               requestMode: manualActiveMode?.id ?? null,
               liveMode: liveModeIdAtDoneEmit,
             });
+            answerTracer.ending(chatTrace.requestId, { errorKind: 'mode_changed' });
           } else if (_chatStreams.isLive(senderId, myStreamId)) {
             // A canned opener followed by a real answer is thrown away on this
             // surface too (cannedOpener.ts, 2026-09-07): the renderer replaces
@@ -7968,6 +8015,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             // Compile-only syntax check of fenced JavaScript (observe-only).
             try { require('./llm/codeVerification/syntaxCheckReport').observeAnswerJsSyntax(finalText ?? fullResponse, 'manual_chat_legacy'); } catch { /* observe only */ }
             chatTrace.mark('response_completed', { chars: fullResponse.length, repaired: Boolean(finalText) });
+            answerTracer.ending(chatTrace.requestId, answerEnding);
             chatTrace.finish({ chars: fullResponse.length });
             iTrace.setProvider({ provider: 'llm', model: undefined })
               .lifecycle('completed', {
@@ -8237,6 +8285,10 @@ export function initializeIpcHandlers(appState: AppState): void {
           }
         } catch (streamError: any) {
           console.error('[IPC] Streaming error:', streamError);
+          // Not for an answer that was stopped: its abort is not an error, and the stop is said in `finally`.
+          if (!_chatStreams.stoppedBy(myController)) {
+            answerTracer.ending(chatTrace.requestId, streamEnding(null, { error: streamError, errorAfterText: Boolean(fullResponse.trim()) }));
+          }
           // Classify the provider failure (marker-only telemetry). Full-JIT policy:
           // provider failure must NOT be repaired with deterministic profile prose.
           // If no user-visible tokens were produced, emit a transparent provider-error
@@ -8288,6 +8340,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         return null; // Return null as data is sent via events
       } catch (error: any) {
         console.error('[IPC] Error in gemini-chat-stream setup:', error);
+        answerTracer.ending(chatTrace.requestId, failedEnding(error));
         try {
           iTrace.setCorrelation({ errorCategory: error?.name || 'handler_error' })
             .noteError(error?.name || 'handler_error')
@@ -8298,6 +8351,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       } finally {
         if (_manualFgToken) ForegroundGate.end(_manualFgToken);
         _chatStreams.finish(event.sender.id, myController);
+        settleAnswer(chatTrace.requestId, answerLlmHelper, myController?.signal, _chatStreams.stoppedBy(myController));
       }
     };
   // Register the manual chat handler; also expose it for the E2E manual-ask
@@ -8802,6 +8856,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     source: DirectAssistSource;
     senderId: number;
     controller: AbortController;
+    /** What ended it early, for its diagnostic event (answerTrace.ts). */
+    stoppedBy?: 'superseded' | 'user_stopped' | 'session_ended';
   };
   const activeDirectAssistBySurface = new Map<string, ActiveDirectAssistRequest>();
   const activeDirectAssistByRequest = new Map<string, ActiveDirectAssistRequest>();
@@ -9294,6 +9350,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     const effective = settings.getDirectAssistEnabled();
     if (!effective) {
       for (const active of new Set(activeDirectAssistByRequest.values())) {
+        active.stoppedBy ??= 'user_stopped';
         active.controller.abort();
       }
     }
@@ -9319,6 +9376,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   };
 
   safeHandle('direct-assist-stream', async (event, rawRequest: unknown) => {
+    const askedAt = tracerNow();
     const normalized = normalizeDirectAssistRequest(await withPageFormulaScreenshot(rawRequest));
     if (normalized.error || !normalized.request) {
       return rejectDirectAssist(
@@ -9390,6 +9448,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
     const surfaceKey = directAssistSurfaceKey(senderId, request.source);
     const prior = activeDirectAssistBySurface.get(surfaceKey);
+    if (prior) prior.stoppedBy ??= 'superseded';
     if (prior) prior.controller.abort();
 
     const controller = new AbortController();
@@ -9402,7 +9461,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     activeDirectAssistBySurface.set(surfaceKey, active);
     activeDirectAssistByRequest.set(requestKey, active);
 
-    const onSenderDestroyed = (): void => controller.abort();
+    const onSenderDestroyed = (): void => { active.stoppedBy ??= 'session_ended'; controller.abort(); };
     event.sender.once?.('destroyed', onSenderDestroyed);
 
     // referenceFiles and meetingTranscript are always server-computed, not
@@ -9423,9 +9482,12 @@ export function initializeIpcHandlers(appState: AppState): void {
     // trimmedFields notice exists to close, so a load failure should not be
     // invisible to both the notice AND the logs.
     let referenceFiles: { fileName: string; content: string }[] = [];
+    let answerMode: string | undefined;
     try {
       const { ModesManager } = require('./services/ModesManager');
-      const activeModeId = ModesManager.getInstance().getActiveModeInfo()?.id;
+      const activeModeInfo = ModesManager.getInstance().getActiveModeInfo();
+      answerMode = answerModeId(activeModeInfo);
+      const activeModeId = activeModeInfo?.id;
       if (activeModeId) {
         // Handed over STRUCTURED, not pre-rendered: prepareDirectAssistPrompt
         // shares the real prompt budget across the files (see
@@ -9530,6 +9592,14 @@ export function initializeIpcHandlers(appState: AppState): void {
       let startSent = false;
       let lastSequence = 0;
       let fullText = '';
+      // One diagnostic event for this request, whichever way it ends (answerTrace.ts); sent from `finally`.
+      const answerId = `direct_${crypto.randomUUID()}`;
+      answerTracer.submitted(answerId, { trigger: request.source === 'typed' ? 'typed' : 'press', mode: answerMode, at: askedAt });
+      const answeredByRung = (rung: { provider: string; model: string }): void => {
+        let local = false;
+        try { local = appState.processingHelper.getLLMHelper().selectionStaysOnDevice() === true; } catch { /* diagnostics only */ }
+        answerTracer.providerStarted(answerId, directAssistAi(rung, local));
+      };
       const sendTerminal = (
         payload: DirectAssistStreamEvent | {
           type: 'error' | 'cancel';
@@ -9542,6 +9612,14 @@ export function initializeIpcHandlers(appState: AppState): void {
         if (terminalSent) return;
         terminalSent = true;
         sendDirectAssistEventAndMirror(event.sender, payload);
+        if (payload.type === 'done') {
+          answeredByRung(payload);
+          answerTracer.ending(answerId, { outcome: 'answered' });
+        } else if (payload.type === 'error') {
+          answerTracer.ending(answerId, directAssistEnding(payload.error, payload.partial === true));
+        } else if (payload.type === 'cancel') {
+          answerTracer.ending(answerId, { errorKind: active.stoppedBy ?? 'user_stopped' });
+        }
       };
 
       try {
@@ -9554,6 +9632,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             if (startSent) throw new Error('duplicate_start');
             startSent = true;
             sendDirectAssistEventAndMirror(event.sender, streamEvent);
+            answeredByRung(streamEvent);
             continue;
           }
           if (streamEvent.type === 'delta') {
@@ -9561,8 +9640,10 @@ export function initializeIpcHandlers(appState: AppState): void {
               throw new Error('non_monotonic_stream');
             }
             lastSequence = streamEvent.sequence;
+            const firstText = !fullText;
             fullText += streamEvent.text;
             sendDirectAssistEventAndMirror(event.sender, streamEvent);
+            if (firstText) answerTracer.firstText(answerId);
             continue;
           }
           if (streamEvent.type === 'provider_switch') {
@@ -9574,6 +9655,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             // through to the terminal branch and kill the stream the moment
             // a fallback fired.
             sendDirectAssistEventAndMirror(event.sender, streamEvent);
+            answeredByRung(streamEvent.to);
             continue;
           }
           // LATENT TRAP: everything past this line treats an unrecognized
@@ -9654,6 +9736,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           });
         }
       } finally {
+        answerTracer.finished(answerId);
         event.sender.removeListener?.('destroyed', onSenderDestroyed);
         if (activeDirectAssistBySurface.get(surfaceKey) === active) {
           activeDirectAssistBySurface.delete(surfaceKey);
@@ -9682,6 +9765,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       if (!active || (source !== undefined && active.source !== source)) {
         return { success: true, cancelled: false };
       }
+      active.stoppedBy ??= 'user_stopped';
       active.controller.abort();
       return { success: true, cancelled: true };
     },
@@ -18257,6 +18341,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       let pressThrew = false;
       // The press as Auto Answer numbered it: told how it ended, in `finally` below.
       let autoAnswerPress = 0;
+      // One diagnostic event for this press, both runs of it when a screenshot is asked again cropped (answerTrace.ts).
+      const answerRef: AnswerRef = {};
       try {
         pressResult = await _tracked(async () => {
       // The press answers the interviewer speech heard so far: Auto Answer must
@@ -18472,6 +18558,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             forceFresh: true,
             screenContext,
             pressedAt,
+            answerRef,
             answeredBefore: pressMadeAt,
             attachedByUser,
             ...(screenFromImage ? { screenFromImage: true } : {}),
@@ -18520,6 +18607,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                   {
                     skipCooldown: true,
                     forceFresh: true,
+                    answerRef,
                     answeredBefore: pressMadeAt,
                     attachedByUser,
                     promptInstruction:
@@ -18610,6 +18698,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         pressThrew = true;
         throw e;
       } finally {
+        try { settleAnswer(answerRef.id, appState.processingHelper.getLLMHelper(), answerRef.signal); } catch { /* diagnostics only */ }
         let pressKind: ReturnType<typeof classifyAnswerPress> | null = null;
         try {
           pressKind = classifyAnswerPress({
@@ -23136,6 +23225,12 @@ export function initializeIpcHandlers(appState: AppState): void {
       // strip prior-assistant turns from the snapshot (topic-collapse), and block
       // an invalid answer from being saved (contamination loop).
       let phoneDocGrounded = false;
+      // One diagnostic event for this question, whichever way it ends (answerTrace.ts); sent from `finally`.
+      const phoneAnswerId = `phone_${crypto.randomUUID()}`;
+      const phoneAskedAt = tracerNow();
+      let phoneAnswerMode: string | undefined;
+      let phoneLlmHelper: unknown = null;
+      let phoneSignal: AbortSignal | undefined;
       // F-502: pin the mode id at t0 as well. phoneDocGrounded is captured here,
       // BEFORE the awaits, but every mode read inside streamChat resolved the
       // LIVE ModesManager singleton — so a `modes:set-active` landing mid-request
@@ -23149,6 +23244,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         const phoneModeInfo = ModesManager.getInstance().getActiveModeInfo();
         phoneDocGrounded = phoneModeInfo?.documentGroundedCustomModeActive === true;
         phonePinnedModeId = phoneModeInfo?.id ?? null;
+        phoneAnswerMode = answerModeId(phoneModeInfo);
       } catch { /* mode unavailable — treat as non-doc-grounded */ }
 
       // Doc-grounded strict-isolation (audit #3, 2026-07-05): mirror the
@@ -23212,6 +23308,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         // AbortController so the live-deadline driver can cancel a stalled provider
         // request (not just stop emitting) — mirrors the desktop chat path.
         const phoneController = new AbortController();
+        phoneLlmHelper = llmHelper;
+        phoneSignal = phoneController.signal;
+        answerTracer.submitted(phoneAnswerId, { trigger: 'typed', mode: phoneAnswerMode, at: phoneAskedAt });
         // Compute the same routing decision the desktop gemini-chat-stream uses
         // (ipcHandlers.ts ~959) so the phone-chat path applies the active custom
         // mode's voice + retrieved product material just like the desktop surface.
@@ -23377,9 +23476,11 @@ export function initializeIpcHandlers(appState: AppState): void {
         // The design on the table joins this turn's context (a follow-up typed
         // on the phone refines the design drawn on the desktop).
         if (phoneDiagramTurn) context = withDiagramTurnBlock(context, phoneDiagramTurn) || context;
+        answerTracer.providerStarted(phoneAnswerId, null);
         const stream = llmHelper.streamChat(message, phoneImagePaths.length ? phoneImagePaths : undefined, context, phoneBasePrompt(resolveCodingPromptSignals({ answerType: phoneRouteOptions?.answerType as any, question: message }), 'live'), false, false, [], phoneController.signal, undefined, phoneRouteOptions);
         let full = '';
         let phoneSuperseded = false;
+        let phoneDeadlineFired = false;
         // Deadline-guarded (Issue 1) — this is a live streaming surface too: a hung
         // provider must never block it forever. Uses the standard chat first-useful
         // budget; an inter-token stall guard protects long answers.
@@ -23444,6 +23545,8 @@ export function initializeIpcHandlers(appState: AppState): void {
             { llmHelper: phoneLlm as any, hasImages: phoneHasImages, inputTokens: _estimatePerfTokens(`${message ?? ''}${context ?? ''}`) },
           ),
           isUsefulYet: () => full.trim().length >= 5,
+          onFirstUsefulTimeout: () => { phoneDeadlineFired = true; },
+          onStallTimeout: () => { phoneDeadlineFired = true; },
           shouldAbort: () => {
             if (_phoneChatLatestId !== myPhoneId) {
               console.log(`[PhoneMirror] phone-chat ${myStreamId} superseded by a newer phone message, stopping.`);
@@ -23459,11 +23562,16 @@ export function initializeIpcHandlers(appState: AppState): void {
             // streamId lets the desktop renderer drop tokens from a superseded
             // chat stream (audit finding #3); backward-compatible optional arg.
             win?.webContents.send('gemini-stream-token', token, { streamId: myStreamId, source: 'phone' });
+            if (!full) answerTracer.firstText(phoneAnswerId);
             full += token;
           },
           onCleanup: () => { try { phoneController.abort(); } catch { /* noop */ } },
         });
         if (phoneSuperseded) return;
+        answerTracer.ending(phoneAnswerId, streamEnding(
+          nameAnsweringAi(phoneAnswerId, llmHelper, phoneController.signal),
+          { empty: !full.trim(), timedOut: phoneDeadlineFired && (!full.trim() || looksCutOff(full)) },
+        ));
         if (_phoneChatLatestId === myPhoneId) {
           try {
             phoneMirror.publishDone(String(myStreamId), full);
@@ -23501,6 +23609,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         }
       } catch (err: any) {
         console.error('[PhoneMirror] phone-chat stream error:', err);
+        if (_phoneChatLatestId === myPhoneId) answerTracer.ending(phoneAnswerId, failedEnding(err));
         if (_phoneChatLatestId === myPhoneId) {
           try {
             phoneMirror.publishError(String(myStreamId), err?.message || 'stream error');
@@ -23510,6 +23619,8 @@ export function initializeIpcHandlers(appState: AppState): void {
           // be streaming ("[Error: …]" appended to an unrelated answer).
           win?.webContents.send('gemini-stream-error', err?.message || 'stream error', { streamId: null, source: 'phone-mirror' });
         }
+      } finally {
+        settleAnswer(phoneAnswerId, phoneLlmHelper, phoneSignal, 'superseded');
       }
     } else if (cmd.type === 'screenshot') {
       // Stealth screenshot: capture on PC → add to screenshot queue → ack to phone.

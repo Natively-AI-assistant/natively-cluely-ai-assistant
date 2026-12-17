@@ -171,7 +171,7 @@ describe('Defect G contract: mode-identity check precedes the user-visible done 
       'suppression must log the structured stale-stream line',
     );
     assert.ok(
-      /liveModeIdAtEmit !== v3RequestModeId[\s\S]{0,400}?return null/.test(guardBlock),
+      /liveModeIdAtEmit !== v3RequestModeId[\s\S]{0,500}?return null/.test(guardBlock),
       'on mismatch the V3 block must return (skip the emit), not merely log',
     );
   });
