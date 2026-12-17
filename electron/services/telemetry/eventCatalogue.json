@@ -12,7 +12,7 @@
     "seq": "The event's place in its launch, starting at 1. Read it with app_session_id. A missing number is an event that was lost (diagnostics_dropped says how many and why, when the app dropped it itself)."
   },
   "batch_fields": {
-    "app_session_id": "One launch of the app (a random id made at start). Absent on events saved by a version from before it existed.",
+    "app_session_id": "One launch of the app (a random id made at start; the same id is on that launch's funnel events). Absent on events saved by a version from before it existed.",
     "app_version": "Version of the app that recorded the events.",
     "platform": "Operating system: 'darwin' (macOS), 'win32' (Windows) or 'linux'.",
     "os_version": "The system's release number as Node reports it: the Darwin kernel version on macOS, '10.0.<build>' on Windows.",
@@ -105,8 +105,8 @@
         },
         "reason": {
           "type": "string",
-          "meaning": "'queue_full': more events waited than the app keeps (3,000; a long meeting or a long time offline), routine ones dropped first and failures last. 'daily_budget': this install had already sent its 150 routine events of the day.",
-          "values": ["queue_full", "daily_budget"]
+          "meaning": "'queue_full': more events waited than the app keeps (3,000; a long meeting or a long time offline), routine ones dropped first and failures last. 'daily_budget': this install had already sent its 150 routine events of the day. 'send_refused': our server refused the batch they were in (an install token it did not accept three times, or a batch it can never take). Being offline or the server being down drops nothing by itself.",
+          "values": ["queue_full", "daily_budget", "send_refused"]
         }
       }
     },

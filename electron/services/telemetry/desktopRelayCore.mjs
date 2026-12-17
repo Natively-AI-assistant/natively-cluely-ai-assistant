@@ -11,9 +11,10 @@
 // funnel and Auto Answer uploads send). Never throws, never blocks: every send
 // is fire-and-forget behind an in-flight flag.
 //
-// Outcomes: 2xx sent · 401 / 5xx / network → kept and tried again, at most
-// 3 times per batch · 429 → kept, paused for Retry-After · other 4xx → the
-// batch can never pass, dropped.
+// Outcomes: 2xx sent · network error / 5xx → kept however long it lasts, tried
+// again further and further apart (30 s, doubling to `maxBackoffMs`) · 429 →
+// kept, paused for Retry-After · 401 → kept, and dropped at the third one ·
+// other 4xx → the batch can never pass, dropped.
 //
 // Which launch (2026-12-17): the server reads the launch id, the app and OS
 // versions and the build from the batch, not from the event. So each event is
@@ -23,8 +24,9 @@
 //
 // What is lost, and said: a full queue drops its oldest routine event, then its
 // oldest ordinary one, and a failure only when nothing else is left; `routine`
-// events stop at the daily budget. Both counts go out as diagnostics_dropped
-// with the next batch. Drops alone never cause a send.
+// events stop at the daily budget; a batch the server refuses is dropped. The
+// counts go out as diagnostics_dropped with the next batch. Drops alone never
+// cause a send.
 //
 // On disk: nothing is sent while a meeting runs, so the queue is written every
 // `persistMs` then (a force quit loses at most that), and at quit and on a
@@ -33,10 +35,12 @@
 //
 // No platform branches: the electron wiring passes platform and paths in.
 
-export const RELAY_DEFAULTS = Object.freeze({ maxQueue: 3000, batchSize: 100, flushMs: 30_000, maxAttempts: 3, persistMs: 60_000 })
+export const RELAY_DEFAULTS = Object.freeze({ maxQueue: 3000, batchSize: 100, flushMs: 30_000, maxBackoffMs: 300_000, maxAttempts: 3, persistMs: 60_000 })
 
 const ENVELOPE_FIELDS = ['app_version', 'platform', 'app_session_id', 'os_version', 'arch', 'build']
-const DROP_REASONS = ['queue_full', 'daily_budget']
+const DROP_REASONS = ['queue_full', 'daily_budget', 'send_refused']
+const noneDropped = () => Object.fromEntries(DROP_REASONS.map((r) => [r, 0]))
+const isReport = (record) => record.name === 'diagnostics_dropped'
 const ROUTINE = 0
 const ORDINARY = 1
 const FAILURE = 2
@@ -91,8 +95,9 @@ export function createDesktopRelay(deps) {
   const launch = { app_version: appVersion, platform, ...envelope }
   let queue = [] // { record, rank, launch }, oldest first
   let sending = [] // the batch on its way, out of the queue until it is known to have gone
-  let dropped = { queue_full: 0, daily_budget: 0 }
-  let attempts = 0
+  let dropped = noneDropped()
+  let attempts = 0 // 401s the batch at the front has had
+  let unreachable = 0 // network errors and 5xx in a row
   let stopped = false
   let inflight = false
   let backingOff = false // the last try got nowhere: the next waits for its timer, however full the queue
@@ -110,10 +115,19 @@ export function createDesktopRelay(deps) {
     if (stopped || timer) return
     timer = setTimer(() => { timer = null; void flush() }, ms)
   }
+  /** 30 s, or longer the more tries in a row found no server: 30 s, 1, 2, 4, then every 5 minutes. */
+  const nextTry = () => Math.min(cfg.flushMs * 2 ** Math.max(0, unreachable - 1), Math.max(cfg.flushMs, cfg.maxBackoffMs))
   function cancelFlush() { if (timer) { clearTimer(timer); timer = null } }
 
   function entry(record, from) {
     return { record, rank: isFailureEvent(record) ? FAILURE : isRoutine(record.name) ? ROUTINE : ORDINARY, launch: from }
+  }
+
+  /** Count a lost event. A report that is lost itself: what it said is still to be said. */
+  function lose(record, reason) {
+    dropped[reason]++
+    const said = isReport(record) ? record.properties : null
+    if (said && DROP_REASONS.includes(said.reason)) dropped[said.reason] += Number(said.count) || 0
   }
 
   /** Drop events until `extra` more fit: the oldest of the least important kind there is, the rest in order. */
@@ -121,8 +135,7 @@ export function createDesktopRelay(deps) {
     while (queue.length && size() + extra > cfg.maxQueue) {
       let at = 0
       for (let i = 1; i < queue.length && queue[at].rank !== ROUTINE; i++) if (queue[i].rank < queue[at].rank) at = i
-      queue.splice(at, 1)
-      dropped.queue_full++
+      lose(queue.splice(at, 1)[0].record, 'queue_full')
       stats.dropped++
     }
   }
@@ -149,7 +162,7 @@ export function createDesktopRelay(deps) {
     makeRoom(reasons().length)
     const counts = dropped
     const said = reasons()
-    dropped = { queue_full: 0, daily_budget: 0 }
+    dropped = noneDropped()
     for (const reason of said) reportDropped({ count: counts[reason], reason })
   }
 
@@ -189,7 +202,7 @@ export function createDesktopRelay(deps) {
   function clear() {
     queue = []
     sending = []
-    dropped = { queue_full: 0, daily_budget: 0 }
+    dropped = noneDropped()
     attempts = 0
     unsaved = false
     onDisk = false
@@ -218,7 +231,8 @@ export function createDesktopRelay(deps) {
     let gone = false // the batch has left for good: taken, refused, or given up on
     let batch = []
     try {
-      sayDropped()
+      // One report at a time: one per try would fill the queue it reports on.
+      if (!queue.some((e) => isReport(e.record))) sayDropped()
       batch = sending = takeBatch()
       const installId = await getInstallId()
       const token = installId ? await getToken(installId) : undefined
@@ -241,16 +255,20 @@ export function createDesktopRelay(deps) {
         })
       } catch { res = null }
       const status = res ? Number(res.status) : 0
+      const before = unreachable
+      unreachable = 0
       if (status >= 200 && status < 300) {
         gone = true; stats.sent += batch.length; outcome = 'sent'
       } else if (status === 429) {
         const retry = Number(res?.headers?.get?.('retry-after')) || 600
         pausedUntil = now() + retry * 1000; outcome = 'paused'
-      } else if (status >= 400 && status < 500 && status !== 401) {
+      } else if (status === 401) {
+        try { await invalidateToken(installId) } catch { /* best effort */ }
+        if (++attempts >= cfg.maxAttempts) { gone = true; stats.failed += batch.length; outcome = 'gave_up' }
+      } else if (status >= 400 && status < 500) {
         gone = true; stats.refused += batch.length; outcome = 'refused'
       } else {
-        if (status === 401) { try { await invalidateToken(installId) } catch { /* best effort */ } }
-        if (++attempts >= cfg.maxAttempts) { gone = true; stats.failed += batch.length; outcome = 'gave_up' }
+        unreachable = before + 1
       }
       return outcome
     } catch {
@@ -259,11 +277,14 @@ export function createDesktopRelay(deps) {
       inflight = false
       if (sending === batch) { // not cleared meanwhile
         sending = []
-        if (gone) { attempts = 0; unsaved = true; followSends() } else queue = batch.concat(queue)
+        if (gone) {
+          if (outcome !== 'sent') for (const e of batch) lose(e.record, 'send_refused')
+          attempts = 0; unsaved = true; followSends()
+        } else queue = batch.concat(queue)
       }
       backingOff = outcome !== 'sent' && outcome !== 'refused'
       // Replaces a timer an event set meanwhile, so a long queue drains batch after batch.
-      if (queue.length) { cancelFlush(); schedule(outcome === 'sent' && queue.length >= cfg.batchSize ? 0 : cfg.flushMs) }
+      if (queue.length) { cancelFlush(); schedule(outcome === 'sent' && queue.length >= cfg.batchSize ? 0 : nextTry()) }
     }
   }
 
@@ -289,8 +310,9 @@ export function createDesktopRelay(deps) {
     snapshot: () => [...sending, ...queue].map((e) => e.record),
     /**
      * What an earlier launch saved, back in front of the queue and under that
-     * launch (the server takes events up to 7 days old). The file stays until
-     * they are sent, so a crash before that loses nothing.
+     * launch (the server takes events up to 7 days old). The file keeps them
+     * until they are sent, however long that takes; only a refusal or a full
+     * queue drops one, and both are counted.
      */
     restore(saved) {
       try {

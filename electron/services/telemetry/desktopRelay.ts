@@ -10,7 +10,6 @@
 // paths come from Electron, and fetch is Electron's own.
 
 import { app } from 'electron';
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,11 +20,10 @@ import eventCatalogue from './eventCatalogue.json';
 import { createDailyBudget, createJsonFile } from './relayFiles.mjs';
 import { nativelyApiBase } from '../nativelyApiBase';
 import { SettingsManager } from '../SettingsManager';
+import { getAppSessionId } from '../UsageOutbox';
 
 type Relay = ReturnType<typeof createDesktopRelay>;
 let relay: Relay | null = null;
-/** This launch of the app, on every batch it records. */
-const appSessionId = randomUUID();
 
 /** What is queued and not sent: written every minute of a meeting, at quit and on a crash. */
 function outboxFile(): string {
@@ -55,7 +53,8 @@ export function startDesktopRelay(): Relay | null {
       endpoint,
       appVersion: app.getVersion(),
       platform: process.platform,
-      envelope: { app_session_id: appSessionId, os_version: os.release(), arch: process.arch, build: buildKind() },
+      // The launch id the funnel sends too, so both land on one timeline.
+      envelope: { app_session_id: getAppSessionId(), os_version: os.release(), arch: process.arch, build: buildKind() },
       isEnabled: usageStatisticsOn,
       isRoutine: (name: string) => catalogueEntry(name, eventCatalogue)?.routine === true,
       budget: createDailyBudget({ file: budgetFile(), fs }),
@@ -65,7 +64,12 @@ export function startDesktopRelay(): Relay | null {
       getInstallId: () => {
         try { return require('../InstallPingManager').getOrCreateInstallId() || undefined; } catch { return undefined; }
       },
-      shouldPause: () => { try { return require('../FunnelTelemetry').funnelTelemetry.meetingRunning(); } catch { return false; } },
+      // The meeting id is set whatever the switch said when the meeting began;
+      // the funnel ignores a meeting that began with the switch off.
+      shouldPause: () => {
+        if (telemetryService.meetingRunning()) return true;
+        try { return require('../FunnelTelemetry').funnelTelemetry.meetingRunning(); } catch { return false; }
+      },
       // The funnel's signed install token (registering first if needed).
       getToken: (installId: string) => require('../FunnelTelemetry').funnelTelemetry.installToken(installId),
       invalidateToken: (installId: string) => require('../FunnelTelemetry').funnelTelemetry.invalidateInstallToken(installId),

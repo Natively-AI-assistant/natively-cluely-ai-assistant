@@ -100,17 +100,25 @@ describe('desktopRelayCore', () => {
     assert.deepEqual(h2.invalidated, []);
   });
 
-  test('401, 5xx and network errors keep the batch and try again, at most 3 times', async () => {
-    const h = harness({ statuses: [401, 503, 500] });
+  test('a 5xx or a network error is never a reason to give a batch up, however often it happens', async () => {
+    const h = harness({ statuses: [503, 500, 502, 503, 504, 500, 503, 500] });
     h.relay.enqueue(rec());
-    assert.equal(await h.relay.flush(), 'kept');
-    assert.equal(await h.relay.flush(), 'kept');
+    for (let i = 0; i < 8; i++) assert.equal(await h.relay.flush(), 'kept');
+    assert.equal(h.relay.size(), 1);
+    assert.equal(await h.relay.flush(), 'sent');
+    const off = harness({ throwFetch: true });
+    off.relay.enqueue(rec());
+    for (let i = 0; i < 8; i++) assert.equal(await off.relay.flush(), 'kept', 'offline never throws');
+    assert.equal(off.relay.size(), 1);
+  });
+
+  test('only a 401 counts as a try: the third one gives the batch up, the failures between do not', async () => {
+    const h = harness({ statuses: [401, 503, 401, 500, 503, 401] });
+    h.relay.enqueue(rec());
+    for (let i = 0; i < 5; i++) assert.equal(await h.relay.flush(), 'kept');
     assert.equal(h.relay.size(), 1);
     assert.equal(await h.relay.flush(), 'gave_up');
     assert.equal(h.relay.size(), 0);
-    const off = harness({ throwFetch: true });
-    off.relay.enqueue(rec());
-    assert.equal(await off.relay.flush(), 'kept', 'offline never throws');
   });
 
   test('a batch the server can never take (400/413) is dropped; 429 pauses for Retry-After', async () => {
@@ -243,10 +251,11 @@ function memFs() {
 function gate() { let open; const promise = new Promise((r) => { open = r; }); return { promise, open }; }
 
 /** The relay with its real files module, on a fake clock, fake timers and a fake disk. */
-function rig({ disk = memFs(), start = new Date(2026, 11, 17, 10, 0, 0).getTime(), session = SESSION, config = {}, headers, withStore = true, statuses = [], token = async () => 'fit1.tok.sig' } = {}) {
+function rig({ disk = memFs(), start = new Date(2026, 11, 17, 10, 0, 0).getTime(), session = SESSION, config = {}, headers, withStore = true, statuses = [], token = async () => 'fit1.tok.sig', reportDropped } = {}) {
   let t = start;
-  const state = { meeting: false, enabled: true };
+  const state = { meeting: false, enabled: true, offline: false };
   const posts = [];
+  const tries = []; // when each request was made, offline ones included
   const timers = new Set();
   const setTimer = (fn, ms) => { const h = { fn, at: t + ms }; timers.add(h); return h; };
   const clearTimer = (h) => { timers.delete(h); };
@@ -257,9 +266,11 @@ function rig({ disk = memFs(), start = new Date(2026, 11, 17, 10, 0, 0).getTime(
     envelope: { app_session_id: session, os_version: '10.0.22631', arch: 'x64', build: 'release' },
     isEnabled: () => state.enabled, shouldPause: () => state.meeting,
     isRoutine: (name) => ROUTINE.has(name), store, budget,
-    ...(headers ? { headers } : {}),
+    ...(headers ? { headers } : {}), ...(reportDropped ? { reportDropped } : {}),
     getInstallId: () => INSTALL, getToken: token, now: () => t, setTimer, clearTimer,
     fetchImpl: async (url, init) => {
+      tries.push(t);
+      if (state.offline) throw new TypeError('fetch failed');
       posts.push({ url, init, body: JSON.parse(init.body) });
       const status = statuses.length ? statuses.shift() : 200;
       if (typeof status === 'function') return status();
@@ -276,7 +287,7 @@ function rig({ disk = memFs(), start = new Date(2026, 11, 17, 10, 0, 0).getTime(
     }
     t = end; await settle();
   };
-  return { relay, state, posts, disk, timers, advance, setNow: (ms) => { t = ms; }, sent: () => posts.flatMap((p) => p.body.events) };
+  return { relay, state, posts, tries, disk, timers, advance, setNow: (ms) => { t = ms; }, sent: () => posts.flatMap((p) => p.body.events) };
 }
 const ev = (name, n, extra = {}) => ({ name, timestamp: '2026-12-17T04:30:00.000Z', properties: { n }, seq: n, ...extra });
 const ns = (records) => records.map((r) => r.properties.n);
@@ -420,6 +431,63 @@ describe('a full queue loses routine events first and failures last', () => {
     answer.open();
     assert.equal(await sending, 'sent');
     assert.deepEqual(ns(h.relay.snapshot()), [4], '3 was dropped for 4; 4 is still there');
+  });
+});
+
+describe('a batch the server refuses is counted', () => {
+  const reports = (h) => h.sent().filter((e) => e.name === 'diagnostics_dropped').map((e) => e.properties);
+
+  test('401 three times: the batch is dropped once, from the file too, and the next batch says how many', async () => {
+    const h = rig({ statuses: [401, 401, 401] });
+    h.state.meeting = true;
+    for (let n = 1; n <= 3; n++) h.relay.enqueue(ev('rag_hit', n));
+    await h.advance(60_000);
+    assert.equal(h.disk.files.has(OUTBOX), true);
+    h.state.meeting = false;
+    await h.advance(10 * 60_000);
+    assert.equal(h.posts.length, 3, 'three tries, and the count alone does not cause a fourth');
+    assert.equal(h.relay.size(), 0);
+    assert.equal(h.disk.files.has(OUTBOX), false);
+    h.relay.enqueue(ev('rag_hit', 4));
+    await h.advance(10 * 60_000);
+    assert.deepEqual(h.posts[3].body.events.map((e) => [e.name, e.properties]), [['rag_hit', { n: 4 }], ['diagnostics_dropped', { count: 3, reason: 'send_refused' }]]);
+    assert.equal(h.posts.length, 4);
+  });
+
+  test('a 400, 403 or 413 is counted the same way; a refused report is not forgotten', async () => {
+    for (const status of [400, 403, 413]) {
+      const h = rig({ statuses: [status, status] });
+      h.relay.enqueue(ev('rag_hit', 1));
+      assert.equal(await h.relay.flush(), 'refused');
+      h.relay.enqueue(ev('rag_hit', 2));
+      assert.equal(await h.relay.flush(), 'refused'); // 2, and the report about 1
+      assert.equal(h.relay.size(), 0);
+      h.relay.enqueue(ev('rag_hit', 3));
+      assert.equal(await h.relay.flush(), 'sent');
+      assert.deepEqual(h.posts[2].body.events.at(-1).properties, { count: 3, reason: 'send_refused' });
+    }
+  });
+
+  test('a count nobody has been told yet is saved at quit, and gone with the switch', async () => {
+    const h = rig({ statuses: [400, 400] });
+    h.relay.enqueue(ev('rag_hit', 1));
+    await h.relay.flush();
+    h.relay.saveSync();
+    assert.deepEqual(h.disk.json(OUTBOX).launches[0].events.map((e) => e.properties), [{ count: 1, reason: 'send_refused' }]);
+    h.relay.clear();
+    h.relay.enqueue(ev('rag_hit', 2));
+    await h.relay.flush();
+    h.relay.clear();
+    h.relay.enqueue(ev('rag_hit', 3));
+    await h.relay.flush();
+    assert.deepEqual(reports(h), []);
+  });
+
+  test('the catalogue lists every reason the relay gives', () => {
+    const { events } = JSON.parse(fs.readFileSync(path.join(ROOT, 'electron/services/telemetry/eventCatalogue.json'), 'utf8'));
+    const { reason } = events.find((e) => e.name === 'diagnostics_dropped').fields;
+    assert.deepEqual(reason.values, ['queue_full', 'daily_budget', 'send_refused']);
+    for (const v of reason.values) assert.ok(reason.meaning.includes(`'${v}'`), v);
   });
 });
 
@@ -673,6 +741,87 @@ describe('Usage statistics off', () => {
 });
 
 describe('a long offline spell', () => {
+  const MIN = 60_000;
+  test('500 events held during a meeting are still there 8 minutes and 8 hours after Stop, and go out when the network is back', async () => {
+    const h = rig();
+    h.state.meeting = true;
+    for (let n = 1; n <= 500; n++) h.relay.enqueue(ev(n % 50 ? 'rag_hit' : 'stt_error', n));
+    await h.advance(MIN);
+    h.state.offline = true;
+    h.state.meeting = false;
+    for (const wait of [8 * MIN, 8 * 60 * MIN]) {
+      await h.advance(wait);
+      assert.equal(h.relay.size(), 500);
+      assert.equal(h.disk.json(OUTBOX).launches[0].events.length, 500, 'on disk too: a force quit now loses none of them');
+    }
+    h.state.offline = false;
+    await h.advance(5 * MIN);
+    assert.deepEqual(ns(h.sent()), Array.from({ length: 500 }, (_, i) => i + 1), 'each once, in order');
+    assert.ok(!h.sent().some((e) => e.name === 'diagnostics_dropped'), 'nothing was dropped');
+    assert.equal(h.disk.files.has(OUTBOX), false);
+  });
+
+  test('a crash record restored at an offline launch waits, on disk too, and goes out later under its own launch', async () => {
+    const disk = memFs();
+    const first = rig({ disk, session: EARLIER_SESSION });
+    first.relay.enqueue(ev('main_error', 9));
+    first.relay.saveSync();
+    const h = rig({ disk });
+    h.state.offline = true;
+    h.relay.restore(createJsonFile({ file: OUTBOX, fs: disk }).load());
+    await h.advance(60 * MIN);
+    assert.ok(h.tries.length > 3);
+    assert.equal(h.relay.size(), 1);
+    assert.deepEqual(disk.json(OUTBOX).launches.map((l) => [l.envelope.app_session_id, ns(l.events)]), [[EARLIER_SESSION, [9]]]);
+    h.state.offline = false;
+    await h.advance(5 * MIN);
+    assert.deepEqual(h.posts.map((p) => [p.body.app_session_id, ns(p.body.events)]), [[EARLIER_SESSION, [9]]]);
+    assert.equal(disk.files.has(OUTBOX), false);
+  });
+
+  test('tries are further and further apart, up to five minutes, whatever is recorded meanwhile; a send starts again at 30 s', async () => {
+    const h = rig();
+    h.state.offline = true;
+    h.relay.enqueue(ev('rag_hit', 0));
+    for (let n = 1; n <= 250; n++) { await h.advance(5_000); h.relay.enqueue(ev('rag_hit', n)); }
+    const gaps = h.tries.slice(1).map((at, i) => (at - h.tries[i]) / 1000);
+    assert.deepEqual(gaps, [30, 60, 120, 240, 300, 300]);
+    h.state.offline = false;
+    await h.advance(5 * MIN);
+    assert.equal(h.relay.size(), 0);
+    h.state.offline = true;
+    h.tries.length = 0;
+    h.relay.enqueue(ev('rag_hit', 251));
+    await h.advance(95_000);
+    assert.deepEqual(h.tries.slice(1).map((at, i) => (at - h.tries[i]) / 1000), [30]);
+  });
+
+  test('a server that is down (503, or a redirect to nowhere) is asked no more often than a network that is', async () => {
+    const h = rig({ statuses: Array.from({ length: 50 }, (_, i) => (i % 2 ? 302 : 503)) });
+    h.relay.enqueue(ev('rag_hit', 1));
+    await h.advance(60 * MIN);
+    assert.equal(h.relay.size(), 1);
+    assert.ok(h.posts.length <= 16, `${h.posts.length} tries in an hour`);
+  });
+
+  test('a day offline with a full queue: only the bound drops, and every missing number is accounted for', async () => {
+    let svc;
+    const h = rig({ config: { maxQueue: 40 }, reportDropped: (properties) => svc.track({ name: 'diagnostics_dropped', properties }) });
+    ({ svc } = service((r) => h.relay.enqueue(r), { localEnabled: false }));
+    h.state.offline = true;
+    for (let n = 1; n <= 600; n++) { svc.track({ name: 'rag_hit', properties: { n } }); await h.advance(MIN); }
+    assert.equal(h.relay.size(), 40);
+    assert.ok(h.relay.snapshot().filter((e) => e.name === 'diagnostics_dropped').length <= 1, 'a report at every try would fill the queue it reports on');
+    h.state.offline = false;
+    await h.advance(6 * MIN);
+    svc.track({ name: 'rag_hit', properties: { n: 601 } });
+    await h.advance(MIN);
+    const seqs = h.sent().map((e) => e.seq);
+    const said = h.sent().filter((e) => e.name === 'diagnostics_dropped').map((e) => e.properties);
+    assert.deepEqual(new Set(said.map((p) => p.reason)), new Set(['queue_full']));
+    assert.equal(said.reduce((sum, p) => sum + p.count, 0), Math.max(...seqs) - seqs.length);
+  });
+
   test('a queue of 100 or more does not retry on every new event (three quick events used to burn the three tries)', async () => {
     const h = rig({ statuses: [503, 503, 503, 503] });
     for (let n = 1; n <= 100; n++) h.relay.enqueue(ev('rag_hit', n));
@@ -994,6 +1143,77 @@ describe('desktopRelay.ts, run against a real folder', () => {
   });
 });
 
+describe('desktopRelay.ts beside the funnel, both for real', () => {
+  const FUNNEL = 'http://127.0.0.1:9/v1/telemetry/funnel';
+  const RELAY = 'http://127.0.0.1:9/v1/telemetry/desktop';
+  /** Both senders from source in one bundle, as in main.js, on a registered install and a fetch that answers 200. */
+  async function launch(run) {
+    const userData = tmp('relay funnel ü-');
+    fs.writeFileSync(path.join(userData, 'install_id.txt'), INSTALL);
+    fs.writeFileSync(path.join(userData, 'funnel_state.json'), JSON.stringify({ tokens: { [INSTALL]: 'fit1.tok.sig' } }));
+    const env = { NATIVELY_TELEMETRY_ENDPOINT: RELAY, NATIVELY_FUNNEL_ENDPOINT: FUNNEL, NATIVELY_FUNNEL_ENABLED: undefined };
+    const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+    const setEnv = (vars) => { for (const [k, v] of Object.entries(vars)) if (v === undefined) delete process.env[k]; else process.env[k] = v; };
+    const realFetch = globalThis.fetch;
+    const posts = [];
+    setEnv(env);
+    globalThis.fetch = async (url, init) => {
+      posts.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    let relay;
+    try {
+      const m = await bundle(`export { startDesktopRelay } from './electron/services/telemetry/desktopRelay'; export { funnelTelemetry } from './electron/services/FunnelTelemetry'; export { SettingsManager } from './electron/services/SettingsManager'; ${SVC_ENTRY}`, [fakeElectron(userData)]);
+      relay = m.startDesktopRelay();
+      m.telemetryService.configure({ userDataPath: userData, sinks: [{ name: 'natively', enabled: true }] });
+      // As the set-usage-statistics handler does.
+      const usageStatistics = (on) => { assert.equal(m.SettingsManager.getInstance().set('telemetryEnabled', on), true); m.telemetryService.configure({ enabled: on }); };
+      await run({ ...m, relay, usageStatistics, to: (url) => posts.filter((p) => p.url === url).map((p) => p.body) });
+    } finally {
+      relay?.stop();
+      globalThis.fetch = realFetch;
+      setEnv(before);
+    }
+  }
+
+  test('a funnel post and a relay post of one launch carry the same app_session_id', () => launch(async ({ relay, telemetryService, funnelTelemetry, to }) => {
+    funnelTelemetry.meetingStarted(0, 'overlay');
+    funnelTelemetry.meetingEnded(0);
+    await funnelTelemetry.tick();
+    telemetryService.track({ name: 'app_start', properties: { platform: process.platform, release: '0' } });
+    assert.equal(await relay.flush(), 'sent');
+    const funnelIds = new Set(to(FUNNEL).flatMap((b) => b.events.map((e) => e.app_session_id)));
+    const relayIds = new Set(to(RELAY).map((b) => b.app_session_id));
+    assert.equal(funnelIds.size, 1);
+    assert.deepEqual(relayIds, funnelIds);
+    // The server drops an id that is not a strict uuid.
+    assert.match([...relayIds][0], /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  }));
+
+  test('Usage statistics switched on during a meeting: nothing is sent until the meeting ends', () => launch(async ({ relay, telemetryService, funnelTelemetry, usageStatistics, to }) => {
+    usageStatistics(false);
+    telemetryService.setMeetingId(MEETING); // what IntelligenceManager.beginLiveMeeting does, whatever the switch says
+    funnelTelemetry.meetingStarted(0, 'overlay');
+    assert.equal(funnelTelemetry.meetingRunning(), false, 'the funnel ignored a meeting that began with the switch off');
+    usageStatistics(true);
+    telemetryService.track({ name: 'stt_error', provider: 'natively', status: 'error', properties: { kind: 'auth', channel: 'system' } });
+    assert.equal(await relay.flush(), 'held');
+    assert.equal(to(RELAY).length, 0);
+    telemetryService.setMeetingId(null);
+    assert.equal(await relay.flush(), 'sent');
+    assert.deepEqual(to(RELAY).flatMap((b) => b.events.map((e) => [e.name, e.meeting_id])), [['stt_error', MEETING]]);
+  }));
+
+  test('the funnel saying a meeting runs still holds it, with or without an id', () => launch(async ({ relay, telemetryService, funnelTelemetry, to }) => {
+    funnelTelemetry.meetingStarted(0, 'overlay');
+    telemetryService.track({ name: 'app_start', properties: { platform: process.platform, release: '0' } });
+    assert.equal(await relay.flush(), 'held');
+    funnelTelemetry.meetingEnded(0);
+    assert.equal(await relay.flush(), 'sent');
+    assert.equal(to(RELAY).length, 1);
+  }));
+});
+
 describe('main.ts wiring', () => {
   const src = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
   test('the relay starts with telemetry, both crash handlers report, quit flushes, the sink flag rides on every sink build', () => {
@@ -1015,10 +1235,9 @@ describe('main.ts wiring', () => {
     const relaySrc = fs.readFileSync(path.join(ROOT, 'electron/services/telemetry/desktopRelay.ts'), 'utf8');
     assert.match(relaySrc, /return !!env\.NATIVELY_TELEMETRY_ENDPOINT \|\| \(app\?\.isPackaged === true\);/);
     assert.match(relaySrc, /isEnabled: usageStatisticsOn/);
-    assert.match(relaySrc, /shouldPause: \(\) => \{ try \{ return require\('\.\.\/FunnelTelemetry'\)\.funnelTelemetry\.meetingRunning\(\);/);
     assert.match(relaySrc, /path\.join\(app\.getPath\('userData'\), 'telemetry_outbox\.json'\)/);
     assert.match(relaySrc, /path\.join\(app\.getPath\('userData'\), 'telemetry_budget\.json'\)/);
-    assert.match(relaySrc, /app_session_id: appSessionId, os_version: os\.release\(\), arch: process\.arch, build: buildKind\(\)/);
+    assert.match(relaySrc, /app_session_id: getAppSessionId\(\), os_version: os\.release\(\), arch: process\.arch, build: buildKind\(\)/);
     assert.ok(!/AXIOM|SENTRY_DSN|POSTHOG/.test(relaySrc), 'no telemetry key in the app');
   });
 });

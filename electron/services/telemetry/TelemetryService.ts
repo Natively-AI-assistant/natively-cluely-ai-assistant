@@ -298,6 +298,11 @@ export class TelemetryService {
     this.meetingId = id;
   }
 
+  /** Whether a meeting runs, also with Usage statistics off (the relay sends nothing until it ends). */
+  meetingRunning(): boolean {
+    return this.meetingId !== null;
+  }
+
   constructor(config: TelemetryConfig = {}) {
     this.enabled = config.enabled !== false;
     this.localEnabled = config.localEnabled !== false;
