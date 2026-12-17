@@ -170,6 +170,11 @@ export interface BridgeInput {
    */
   userBio?: string;
   /**
+   * The user's own name (services/userNameSource.ts). Profile data, so it is dropped under the same scope as About
+   * you. See ComposeInput.userName.
+   */
+  userName?: string;
+  /**
    * Facts from the active mode's Real-time prompt (ModesManager.getActiveModeUserNotes).
    * Mode configuration, like realtimeInstruction, so no provider scope removes
    * it. See ComposeInput.modeNotes.
@@ -635,6 +640,8 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     const userBioText = input.userBio?.trim() ?? '';
     const userBio = userBioText && !isScopeDenied('profile_history', scopePolicy) ? userBioText : undefined;
     if (userBioText && !userBio) auditWithheldScopes.add('profile_history');
+    const userNameText = input.userName?.trim() ?? '';
+    const userName = userNameText && !isScopeDenied('profile_history', scopePolicy) ? userNameText : undefined;
     const codeReposText = (await codeReposPromise).trim();
     const codeRepos = codeReposText && !isScopeDenied('profile_history', scopePolicy) ? codeReposText : undefined;
     if (codeReposText && !codeRepos) auditWithheldScopes.add('profile_history');
@@ -670,6 +677,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       realtimeInstruction: input.realtimeInstruction,
       defaultLengthDirective: input.defaultLengthDirective,
       userBio,
+      userName,
       modeNotes: input.modeNotes,
       standingSkills: input.standingSkills,
       answeringRules: input.answeringRules,

@@ -85,6 +85,12 @@ export interface ComposeInput {
    */
   userBio?: string;
   /**
+   * The user's own name as the app has it (2026-12-17): the active résumé's, else the Calendar account's. Read only
+   * by namedAddresseeNote, to tell a question put to the user from one put to a colleague. It is not a section, and
+   * it is quoted only once the other side has said it in this conversation. Absent ⇒ byte-identical.
+   */
+  userName?: string;
+  /**
    * The FACTS in the active mode's Real-time prompt (2026-11-09) — who the user
    * is, their work, their product — as ModesManager.getActiveModeUserNotes
    * selected them for this answer type. The instruction channel carries only
@@ -1849,16 +1855,94 @@ export function addresseeEvidence(name: string, conversation: string | undefined
   const answeredToIt = answered.some((e) => sameName(e.name, name));
   return { userAnsweredToIt: answeredToIt, anotherNameCalled, userName: !answeredToIt && userName && !sameName(userName, name) ? userName : undefined };
 }
-export function namedAddresseeNote(question: string, heard: boolean, conversation?: string, material?: string): string {
+/**
+ * THE USER'S NAME, WHEN THE APP HAS IT (2026-12-17). Learning it from the transcript needs the user to answer to it
+ * twice, can be fooled (a product asked about twice), and from a transcript without commas hardly works at all: the
+ * note came back on 1 of 25 questions. The app already has the name, from the résumé or the Calendar account.
+ *   - A question that opens with the user's own name never gets the note, whatever the transcript seems to show.
+ *   - Once the OTHER side has said that name in this conversation, it is the user's name here, and a question that
+ *     opens with a different name is someone else's. Until they say it, nothing is taken from it: the résumé may say
+ *     Alexander where the call says Sasha, and then the transcript decides as before.
+ *   - "The user answered when it was called" still clears a name: that is how Sasha is known to be the user.
+ *   - The first word must also look like a person being spoken to, because on a one-to-one call the other side says
+ *     the user's name once ("Hi Marta") and then opens with a topic ("Training, how much of that have you done?").
+ *     Either a task is handed over ("Lena, could you ...", "Bo can you ..."); or the talk writes the word as a proper
+ *     name; or a third name has been called, which is what a meeting of several people looks like. A word of the
+ *     user's own notes that the question then calls "it" ("Tallyo, does it work offline?") is the product or the
+ *     topic. A first version held back every word of the notes: colleagues are in the notes too ("Rafael:
+ *     fundraising"), and 5 of the 8 colleague questions it still missed were theirs.
+ *   - A word of the user's own résumé in front ("Docker, do you use it day to day?") is the topic, with or without a
+ *     name from the app. So is the word the user's notes are titled with ("# Tallyo, product notes": "Tallyo, what
+ *     would the price be for two shops?" is put to the seller), and a day or a month ("Monday, could you come in?").
+ * Two kinds of mode are held back. In a job or technical interview every question is the candidate's and a question
+ * that opens with a tool is common, so there the name only clears ("Kofi, ..." is never turned away) and never adds
+ * the note. In Recruiting the loaded résumé can be the candidate's, so the name is not used at all.
+ * When none of this applies the transcript decides, exactly as before.
+ * NATIVELY_KNOWN_USER_NAME=0 ignores the name the app has.
+ */
+export interface KnownUser {
+  /** The user's name as the app has it (ComposeInput.userName). */
+  userName?: string;
+  modeId?: string;
+  /** The user's résumé text in this request's evidence, '' when none. */
+  resume?: string;
+}
+const NAME_NOT_TAKEN_MODES = new Set(['recruiting']);
+const NAME_ONLY_CLEARS_MODES = new Set(['looking-for-work', 'technical-interview']);
+const NOT_A_NAME_PART = new Set(['dr', 'mr', 'mrs', 'ms', 'miss', 'mx', 'prof', 'sir', 'phd', 'md', 'jr', 'sr', 'ii', 'iii', 'iv', 'the', 'de', 'van', 'von', 'bin', 'al']);
+const ASKED_TO_DO_RE = /^(?:can|could|would|will|should|shall|do|did|are|were|have)\s+(?:you|we)\b/i;
+const DAY_OR_MONTH = new Set(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'today', 'tomorrow', 'yesterday', 'tonight',
+  'january', 'february', 'march', 'july', 'september', 'october', 'november', 'december']);
+/** The word stands in a heading of the user's own notes or résumé: what the document is about, not someone in the meeting. */
+const titledWith = (material: string | undefined, word: string): boolean => Boolean(material) && new RegExp(String.raw`^#{1,6}[^\n]*?(?:\s|[^\p{L}\n])${word}(?![\p{L}])`, 'mu').test(String(material));
+const CALLED_IT_RE = /^(?:(?:what|how|why|when|where|which)\b[^?.!,]{0,24}?\s)?(?:does|did|do|is|was|are|were|can|could|will|would|has|have|had|should)\s+(?:it|that|this|they|those|these)\b/i;
+const wordIn = (text: string | undefined, word: string): boolean => Boolean(text) && new RegExp(String.raw`(?:^|[^\p{L}])${word}(?![\p{L}])`, 'u').test(String(text));
+/** The parts of the user's name a question can open with: "Rosa", "Delgado". Titles, initials and anything that is not a person's name are left out. */
+export function knownUserNames(userName: string | undefined): string[] {
+  if (process.env.NATIVELY_KNOWN_USER_NAME === '0') return [];
+  const raw = String(userName ?? '');
+  if (/[\d@]/.test(raw)) return [];
+  const parts = raw.split(/[\s,]+/).map((w) => w.replace(/[^\p{L}'’-]/gu, '')).filter((w) => w.length >= 2 && !NOT_A_NAME_PART.has(w.toLowerCase()))
+    .map((w) => (w === w.toUpperCase() ? w[0] + w.slice(1).toLowerCase() : w)).filter((w) => /^\p{Lu}[\p{Ll}'’-]+$/u.test(w));
+  return parts.length >= 1 && parts.length <= 4 ? parts : [];
+}
+/** The part of the user's name the other side has said in this conversation, if any. */
+export function userNameSaidByTheOtherSide(userName: string | undefined, conversation: string | undefined): string | undefined {
+  const theirs = [...String(conversation ?? '').matchAll(/^\[INTERVIEWER\]:\s*(.*)$/gm)].map((m) => m[1]).join('\n');
+  return knownUserNames(userName).find((part) => wordIn(theirs, part.replace(/[^\p{L}]/gu, '.')));
+}
+export function namedAddresseeNote(question: string, heard: boolean, conversation?: string, material?: string, known?: KnownUser): string {
   if (!heard || process.env.NATIVELY_NAMED_ADDRESSEE_NOTE === '0') return '';
-  const name = namedAddressee(question, String(conversation ?? ''), material);
+  const given = NAME_NOT_TAKEN_MODES.has(String(known?.modeId)) ? undefined : known?.userName;
+  const mine = knownUserNames(given);
+  const said = NAME_ONLY_CLEARS_MODES.has(String(known?.modeId)) ? undefined : userNameSaidByTheOtherSide(given, conversation);
+  // Without its comma a first word needs proof that it is a proper name. With the user's name known, the user's own
+  // notes count as that proof too ("Wen (structural engineer)" in the notes, "Wen when will the drawings be ready?").
+  const name = namedAddressee(question, String(conversation ?? ''), material)
+    ?? (said ? namedAddressee(question, `${conversation ?? ''}\n${material ?? ''}`, material) : undefined);
   if (!name) return '';
+  if (wordIn(known?.resume, name) || titledWith(material, name) || DAY_OR_MONTH.has(name.toLowerCase())) return '';
+  if (mine.some((part) => sameName(part, name))) return '';
   const seen = addresseeEvidence(name, conversation, material);
+  if (seen.userAnsweredToIt) return '';
+  const spokenTo = (): boolean => {
+    const rest = question.slice(question.search(new RegExp(String.raw`\b${name}\b`)) + name.length).replace(/^,?\s+/, '');
+    if (ASKED_TO_DO_RE.test(rest)) return true;
+    if (wordIn(material, name) && CALLED_IT_RE.test(rest)) return false;
+    if (writtenAsProperName(name, `${conversation ?? ''}\n${material ?? ''}\n${question}`)) return true;
+    return [...String(conversation ?? '').matchAll(/^\[INTERVIEWER\]:\s*(.*)$/gm)].some((m) => calledNames(m[1], String(conversation ?? ''), material)
+      .some((called) => !sameName(called, name) && !mine.some((part) => sameName(part, called))));
+  };
+  // The wording measured in rounds 3 to 6 stays wherever the transcript itself shows the user's name. The name from
+  // the app speaks only where the transcript does not, or shows a different one.
   // Only with the user's own name known. A line that left it to the model ("when that is the name of another person")
   // was tried for the stretch before that: in a scripted call where a colleague was asked first, it turned away the
   // user's own first question in 1 of 2 runs ("That one's for Ivo"), which is worse than the flaw it is there to fix.
-  if (seen.userAnsweredToIt || !seen.userName) return '';
-  return `\n(It opens with "${name}${new RegExp(String.raw`\b${name},`).test(question) ? ',' : ''}". Earlier in this conversation the user answered when "${seen.userName}" was called, so "${name}" is not the user. `
+  const reason = seen.userName && (!said || sameName(seen.userName, said)) ? `Earlier in this conversation the user answered when "${seen.userName}" was called`
+    : said && (seen.userName || spokenTo()) ? `The user is "${said}"` : '';
+  if (!reason) return '';
+  const comma = new RegExp(String.raw`\b${name},`).test(question) ? ',' : '';
+  return `\n(It opens with "${name}${comma}". ${reason}, so "${name}" is not the user. `
     + `When "${name}" is a person, it was put to that person and not to the user: do not answer it as `
     + 'that person and do not take the task on for the user. One short line that leaves it with them is then the whole answer.)';
 }
@@ -2619,7 +2703,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,

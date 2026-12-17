@@ -21,6 +21,11 @@ export interface AnswerPersonalContext {
   standingSkills?: string;
   /** Rule-headed sections of the mode's reference files (autopilot 2026-11-27). */
   answeringRules?: string;
+  /**
+   * The user's own name as the app has it (résumé, else Calendar account), 2026-12-17. Used to tell a question put
+   * to the user from one put to a colleague by name. Not printed as a section of its own.
+   */
+  userName?: string;
 }
 
 export interface AnswerPersonalContextOptions {
@@ -123,6 +128,10 @@ export function personalContextForAnswers(opts: AnswerPersonalContextOptions = {
   try {
     out.userBio = (require('./proAccess') as typeof import('./proAccess')).userBioForAnswers();
   } catch { /* About you unavailable: the turn composes without it */ }
+  try {
+    const name = (require('./userNameSource') as typeof import('./userNameSource')).currentUserName();
+    if (name) out.userName = name;
+  } catch { /* name unavailable: the turn composes without it */ }
   try {
     const { ModesManager } = require('./ModesManager') as typeof import('./ModesManager');
     const notes = ModesManager.getInstance().getActiveModeUserNotes(opts.answerType, opts.modeId ?? undefined);

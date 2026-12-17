@@ -1895,6 +1895,8 @@ export class AppState {
   } as const
 
   constructor() {
+    // The user's name for answer code that must not load this file (services/userNameSource.ts).
+    try { (require('./services/userNameSource') as typeof import('./services/userNameSource')).setUserNameSource(() => this.currentUserName()); } catch { /* answers then compose without it */ }
     // 1. Load boot-critical settings first (used by WindowHelpers)
     const settingsManager = SettingsManager.getInstance();
     this.isUndetectable = settingsManager.get('isUndetectable') ?? false;
