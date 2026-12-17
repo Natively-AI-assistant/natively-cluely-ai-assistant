@@ -742,6 +742,22 @@ describe('Direct Assist', () => {
     assert.deepEqual(only(), failedBeforeAi('typed', 'not_sent'))
   })
 
+  test('a skill that does not exist: not sent, and its name is not in the event', async () => {
+    await on()
+    const r = await ask({ currentRequest: 'hello', skillId: 'my-private-skill' })
+    assert.equal(r.reply.error.code, 'SKILL_NOT_FOUND')
+    assert.deepEqual(only(), failedBeforeAi('typed', 'not_sent'))
+    assert.ok(!JSON.stringify(events()).includes('my-private-skill'))
+  })
+
+  test('ChatGPT refuses a login that has expired: Codex was asked', async () => {
+    await on()
+    directStream = async function* () { throw new Error('Codex session expired. Please sign in again from Settings → AI Providers.') }
+    await oneAi(async () => { await ask(); await settle() })
+    const e = only()
+    assert.deepEqual([e.outcome, e.who], ['failed', G])
+  })
+
   test('no AI is selected', async () => {
     await on()
     const real = llmHelper.getDirectAssistSelection
@@ -977,6 +993,7 @@ describe('how an ending is read', () => {
       ['something odd', {}, 'other'],
       [NO_AI, {}, 'no_provider'], ['No AI provider is available: OpenAI, Claude are switched off in Settings > AI Providers.', {}, 'no_provider'],
       ['No vision-capable provider configured. Add one.', {}, 'no_provider'], ['Cloud providers are disabled in local-only mode.', {}, 'no_provider'],
+      ['Not signed in to ChatGPT. Sign in from Settings.', {}, 'no_provider'],
       ['blocked', { name: 'VisionPolicyError' }, 'not_sent'], ['blocked', { name: 'ProviderScopeError' }, 'not_sent'],
     ]
     for (const [message, extra, kind] of kinds) assert.equal(t.answerErrorKind(Object.assign(new Error(message), extra)), kind, message)
@@ -995,6 +1012,15 @@ describe('how an ending is read', () => {
     assert.deepEqual(of({ code: 'CONTEXT_TOO_LARGE' }), ['failed', 'too_large', true])
     assert.deepEqual(of({ code: 'PROVIDER_ERROR', detail: 'Cloud providers are disabled in local-only mode.' }), ['failed', 'no_provider', true])
     assert.deepEqual(of({ code: 'PROVIDER_ERROR', status: 503 }), ['failed', 'server_error', undefined])
+    // Every code has a kind of its own, so none reads as Natively's own error by accident.
+    const ipc = fs.readFileSync(path.join(ROOT, 'electron/ipcHandlers.ts'), 'utf8')
+    const used = new Set([...ipc.matchAll(/directAssistError\(\s*'([A-Z_]+)'/g)].map((m) => m[1]))
+    for (const rel of ['electron/LLMHelper.ts', 'electron/direct-assist/errors.ts', 'electron/direct-assist/DirectAssistService.ts', 'electron/direct-assist/requestBuilder.ts']) {
+      for (const m of fs.readFileSync(path.join(ROOT, rel), 'utf8').matchAll(/new DirectAssistError\(\s*'([A-Z_]+)'/g)) used.add(m[1])
+    }
+    assert.ok(used.has('SKILL_DISABLED') && used.has('PLAN_LIMIT'))
+    const noKind = [...used].filter((code) => of({ code })[1] === 'other').sort()
+    assert.deepEqual(noKind, ['CANCELLED', 'INTERNAL_ERROR', 'PROVIDER_ERROR'])
     assert.deepEqual(of({ code: 'INTERNAL_ERROR' }), ['failed', 'other', undefined])
     assert.deepEqual(of({ code: 'NO_PROVIDER_CONFIGURED' }, true), ['answered', 'cut_off', undefined])
     const tried = (...reasons) => ({ code: reasons[0], attempts: reasons.map((reason, i) => ({ provider: `p${i}`, model: 'm', reason })) })

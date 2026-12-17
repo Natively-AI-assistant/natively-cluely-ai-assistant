@@ -66,7 +66,7 @@ function rootError(err: unknown): unknown {
 
 const NETWORK_CODE_RE = /^(?:ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|EPIPE|UND_ERR)/;
 /** The app's own words for "no AI can take this": none set up or switched on, or none that reads the screenshot. */
-const NO_USABLE_AI_RE = /^No vision-capable provider configured\b|\bNo AI provider is available\b|\bswitched off in Settings > AI Providers|\bdisabled in local-only mode\b|\bNot signed in to ChatGPT\b|\bCodex session expired\b|\bCodex CLI login has expired\b/;
+const NO_USABLE_AI_RE = /^No vision-capable provider configured\b|\bNo AI provider is available\b|\bswitched off in Settings > AI Providers|\bdisabled in local-only mode\b|\bNot signed in to ChatGPT\b/;
 const TOO_LARGE_RE = /\b413\b|request too large|context[_ ]length|maximum context|prompt is too long/i;
 
 /** Why an AI call failed, as one of ANSWER_ERROR_KINDS. The same sorts the app words its notices by (providerErrorClassifier.ts). */
@@ -173,6 +173,8 @@ const DIRECT_ASSIST_KINDS: Record<string, string> = {
   INVALID_REQUEST: 'not_sent',
   DIRECT_ASSIST_DISABLED: 'not_sent',
   DIRECT_ASSIST_KILLED: 'not_sent',
+  SKILL_NOT_FOUND: 'not_sent',
+  SKILL_DISABLED: 'not_sent',
   MODEL_DOES_NOT_SUPPORT_IMAGES: 'no_provider',
   SCREENSHOT_BLOCKED_BY_PRIVACY: 'not_sent',
   TRANSCRIPT_BLOCKED_BY_PRIVACY: 'not_sent',

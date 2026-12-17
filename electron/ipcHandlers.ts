@@ -2849,7 +2849,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         const codexAuthError = llmHelper.getCodexSelectionAuthError();
         if (codexAuthError) {
           event.sender.send('gemini-stream-error', codexAuthError, { streamId: myStreamId });
-          answerTracer.ending(chatTrace.requestId, failedEnding(new Error(codexAuthError)));
+          answerTracer.ending(chatTrace.requestId, { outcome: 'failed', errorKind: 'no_provider', error: new Error(codexAuthError) });
           return null;
         }
 
@@ -9383,8 +9383,10 @@ export function initializeIpcHandlers(appState: AppState): void {
     const askedAt = tracerNow();
     // A request turned away here still shows its error in place of an answer: one diagnostic event (answerTrace.ts).
     const refuse = (requestId: string, error: DirectAssistIpcError): ReturnType<typeof rejectDirectAssist> => {
-      const typed = (rawRequest as { source?: unknown } | null | undefined)?.source === 'typed';
-      refusedAnswer({ trigger: typed ? 'typed' : 'press', at: askedAt }, directAssistEnding(error, false));
+      try {
+        const typed = (rawRequest as { source?: unknown } | null | undefined)?.source === 'typed';
+        refusedAnswer({ trigger: typed ? 'typed' : 'press', at: askedAt }, directAssistEnding(error, false));
+      } catch { /* diagnostics never break an answer */ }
       return rejectDirectAssist(event.sender, requestId, error);
     };
     const normalized = normalizeDirectAssistRequest(await withPageFormulaScreenshot(rawRequest));
