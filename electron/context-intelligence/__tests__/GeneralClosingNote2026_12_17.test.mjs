@@ -5,7 +5,7 @@
 // sentence added after the question was already answered: a plan or wish given to the user, a verdict, a
 // consequence. A heard question in General now carries one line that says to stop there.
 //
-// General only, heard questions only, and only with the user's own notes or files loaded and no table or diagram on
+// General, Team meeting and Sales only (Seminar was tested and showed no gain), heard questions only, and only with the user's own notes or files loaded and no table or diagram on
 // the turn: every other request is the one it was before.
 // String work only: no platform branch, the same on macOS and Windows.
 //
@@ -32,13 +32,40 @@ const compose = (modeId, question, over = {}) => composePrompt({
   policy: MODE_POLICIES[modeId], evidence: [], heardQuestion: true, conversationSummary: `[INTERVIEWER]: ${question}`, ...over,
 });
 const NOTES = '# Notes for the call\n- Cash in the bank on 30 September: $64,300.\n- We have not done a stock count since June.';
-const OTHER_MODES = Object.keys(MODE_POLICIES).filter((m) => m !== 'general');
+const NOTE_MODES = ['general', 'team-meet', 'sales'];
+const OTHER_MODES = Object.keys(MODE_POLICIES).filter((m) => !NOTE_MODES.includes(m));
+const MODES_SWITCH = 'NATIVELY_CLOSING_NOTE_MODES';
+const withModes = (value, fn) => {
+  const before = process.env[MODES_SWITCH];
+  if (value === undefined) delete process.env[MODES_SWITCH]; else process.env[MODES_SWITCH] = value;
+  try { return fn(); } finally { if (before === undefined) delete process.env[MODES_SWITCH]; else process.env[MODES_SWITCH] = before; }
+};
 
 describe('the closing-sentence note', () => {
   test('a heard question in General carries it, once, after the question', () => withEnv(undefined, () => {
     const p = compose('general', 'When did you last do a stock count?', { modeNotes: NOTES });
     assert.equal(p.user.split(GENERAL_CLOSING_NOTE).length, 2);
     assert.ok(p.user.indexOf(GENERAL_CLOSING_NOTE) > p.user.indexOf('# Question'));
+  }));
+
+  test('Team meeting and Sales carry it too (2026-12-17), under the same conditions', () => withEnv(undefined, () => {
+    for (const mode of ['team-meet', 'sales']) {
+      const p = compose(mode, 'When did we last do a stock count?', { modeNotes: NOTES });
+      assert.equal(p.user.split(GENERAL_CLOSING_NOTE).length, 2, mode);
+      assert.ok(!compose(mode, 'When did we last do a stock count?').user.includes(GENERAL_CLOSING_NOTE), mode + ' with nothing loaded');
+      assert.ok(!compose(mode, 'when did we last do a stock count?', { modeNotes: NOTES, heardQuestion: false, typedByUser: true }).user.includes(GENERAL_CLOSING_NOTE), mode + ' typed');
+    }
+  }));
+
+  test('the list of modes is a switch: General alone gives back the earlier requests in the other two', () => withEnv(undefined, () => {
+    for (const mode of ['team-meet', 'sales']) {
+      const narrow = withModes('general', () => compose(mode, 'When did we last do a stock count?', { modeNotes: NOTES }));
+      const off = withEnv('0', () => compose(mode, 'When did we last do a stock count?', { modeNotes: NOTES }));
+      assert.ok(!narrow.user.includes(GENERAL_CLOSING_NOTE), mode);
+      assert.equal(narrow.user, off.user, mode);
+      assert.equal(narrow.system, off.system, mode);
+    }
+    assert.ok(withModes('general', () => compose('general', 'When did you last do a stock count?', { modeNotes: NOTES })).user.includes(GENERAL_CLOSING_NOTE));
   }));
 
   test('a typed question in General does not', () => withEnv(undefined, () => {
@@ -71,7 +98,7 @@ describe('the closing-sentence note', () => {
   });
 
   test('no other mode carries it, and the off switch changes nothing there', () => {
-    assert.ok(OTHER_MODES.length >= 8, 'the eight other built-in modes are checked');
+    assert.ok(OTHER_MODES.length >= 6, 'the six other built-in modes are checked');
     for (const mode of OTHER_MODES) {
       const on = withEnv(undefined, () => compose(mode, 'When did you last do a stock count?', { modeNotes: NOTES }));
       const off = withEnv('0', () => compose(mode, 'When did you last do a stock count?', { modeNotes: NOTES }));
@@ -89,7 +116,7 @@ describe('the closing-sentence note', () => {
     assert.equal(on.system, off.system);
   });
 
-  test('the helper: General and heard only', () => withEnv(undefined, () => {
+  test('the helper: the listed modes and heard only', () => withEnv(undefined, () => {
     assert.equal(generalClosingNote({ modeId: 'general', heard: true, ownMaterial: NOTES }), GENERAL_CLOSING_NOTE);
     assert.equal(generalClosingNote({ modeId: 'general', heard: true, ownMaterial: '  ' }), '');
     assert.equal(generalClosingNote({ modeId: 'general', heard: true, ownMaterial: NOTES, visualTurn: true }), '');

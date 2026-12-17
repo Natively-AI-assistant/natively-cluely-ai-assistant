@@ -1610,8 +1610,20 @@ const ADDRESSED_TO_USER_RE = /\b(?:you|your|yours|yourself|yourselves)\b/i;
 export const GENERAL_CLOSING_NOTE = '\n(Answer what was asked, a view or a next step included when that is the question, then stop. No closing sentence '
   + 'of your own after it: no plan, wish or next step the notes do not give, no verdict on how things are going, no reassurance, no consequence '
   + 'drawn from the facts. Saying that something is not known is fine.)';
+/**
+ * The modes whose heard questions carry the note. General first (2026-12-17); Team meeting and Sales were added the same
+ * day after the same audit found the habit there (answers with an unsupported statement on fresh meetings: team meeting
+ * 23 of 30 without the note, 16 of 30 with it; sales 10 of 30 and 5 of 30; ranked level or better, fewer serious errors).
+ * Seminar was tested with them and showed no gain beyond the spread of two runs, so it is not in the list.
+ * NATIVELY_CLOSING_NOTE_MODES (comma list) replaces the list.
+ */
+export const CLOSING_NOTE_MODES_DEFAULT = 'general,team-meet,sales';
+function closingNoteModes(): Set<string> {
+  const raw = process.env.NATIVELY_CLOSING_NOTE_MODES;
+  return new Set(String(raw === undefined ? CLOSING_NOTE_MODES_DEFAULT : raw).split(',').map((m) => m.trim()).filter(Boolean));
+}
 export function generalClosingNote(input: { modeId: string | undefined; heard: boolean; ownMaterial: string; visualTurn?: boolean }): string {
-  if (!input.heard || input.modeId !== 'general') return '';
+  if (!input.heard || !closingNoteModes().has(String(input.modeId))) return '';
   // With nothing of the user's own loaded there are no notes to hold the answer to, and a turn that draws a table or
   // a diagram has its own closing lines in the diagram contract: both keep the request they had.
   if (input.visualTurn || !String(input.ownMaterial ?? '').trim()) return '';
