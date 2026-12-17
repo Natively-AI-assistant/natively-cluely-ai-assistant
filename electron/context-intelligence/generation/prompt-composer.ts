@@ -1890,11 +1890,22 @@ export interface KnownUser {
 const NAME_NOT_TAKEN_MODES = new Set(['recruiting']);
 const NAME_ONLY_CLEARS_MODES = new Set(['looking-for-work', 'technical-interview']);
 const NOT_A_NAME_PART = new Set(['dr', 'mr', 'mrs', 'ms', 'miss', 'mx', 'prof', 'sir', 'phd', 'md', 'jr', 'sr', 'ii', 'iii', 'iv', 'the', 'de', 'van', 'von', 'bin', 'al']);
+// The group word has to END the clause ("Morning all.", "Hi everyone, thanks for joining", "Good to meet you both."),
+// or a greeting may run on with "for" ("Thanks both for coming"). Anything looser was opened by ordinary one-to-one
+// talk, 29 of 36 false notes from a single line: "Thanks, all good so far", "Hello, both sites are open", "that would
+// cost you two hundred", "that gets you two for seventy five", "Thanks, all okay here", "I owe you both and more".
+// The price: a greeting in a line with no punctuation ("morning all dario how did the release go") is not seen.
+const CLAUSE_ENDS = String.raw`(?=\s*(?:[,.!?;]|$))`;
+const GROUP_GREETING_RE = new RegExp(String.raw`\b(?:hi|hello|hey|morning|afternoon|evening|thanks|thank you|welcome)[, ]+(?:all|both|everyone|everybody|team|folks|guys)\b(?:${CLAUSE_ENDS}|(?=\s+for\b))|\byou (?:both|two|three)\b${CLAUSE_ENDS}|\b(?:both|two|three|all) of you\b`, 'i');
 const ASKED_TO_DO_RE = /^(?:can|could|would|will|should|shall|do|did|are|were|have)\s+(?:you|we)\b/i;
 const DAY_OR_MONTH = new Set(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'today', 'tomorrow', 'yesterday', 'tonight',
   'january', 'february', 'march', 'july', 'september', 'october', 'november', 'december']);
-/** The word stands in a heading of the user's own notes or résumé: what the document is about, not someone in the meeting. */
-const titledWith = (material: string | undefined, word: string): boolean => Boolean(material) && new RegExp(String.raw`^#{1,6}[^\n]*?(?:\s|[^\p{L}\n])${word}(?![\p{L}])`, 'mu').test(String(material));
+/**
+ * The word opens a top-level title of the user's own notes ("# Tallyo, product notes"): what the document is about,
+ * not someone in the meeting. Only the first word of a "# " title: "## Actions for Lena" and "# 1:1 with Dario" name
+ * people, and must not cost them the note.
+ */
+const titledWith = (material: string | undefined, word: string): boolean => Boolean(material) && new RegExp(String.raw`^#[ \t]+${word}(?![\p{L}])`, 'mu').test(String(material));
 const CALLED_IT_RE = /^(?:(?:what|how|why|when|where|which)\b[^?.!,]{0,24}?\s)?(?:does|did|do|is|was|are|were|can|could|will|would|has|have|had|should)\s+(?:it|that|this|they|those|these)\b/i;
 const wordIn = (text: string | undefined, word: string): boolean => Boolean(text) && new RegExp(String.raw`(?:^|[^\p{L}])${word}(?![\p{L}])`, 'u').test(String(text));
 /** The parts of the user's name a question can open with: "Rosa", "Delgado". Titles, initials and anything that is not a person's name are left out. */
@@ -1933,13 +1944,53 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
     return [...String(conversation ?? '').matchAll(/^\[INTERVIEWER\]:\s*(.*)$/gm)].some((m) => calledNames(m[1], String(conversation ?? ''), material)
       .some((called) => !sameName(called, name) && !mine.some((part) => sameName(part, called))));
   };
+  // On a one-to-one call the other side says the user's name once and then opens the user's own questions with a
+  // topic ("Pricing, do you charge per shop?", "Hiring, can you give me an update?"). With the name alone, 29 of 36
+  // such questions got the note, and it cost answers: on three such calls 40 of 72 passed with it and 49 of 72
+  // without ("Grafana, could you set up the dashboard?" was no longer taken on). So the name from the app counts only
+  // once the talk shows a meeting of several people:
+  //   - a greeting to a group ("Morning all", "Hi both", "thanks everyone"), or
+  //   - an earlier question to a named person that someone else answered: that question, then the other side again
+  //     with no question in it (the reply), then the other side's next question, which also opens with a name, the
+  //     user silent throughout. That is how a chair goes round the table.
+  // Weaker tests were tried on the same one-to-one calls and are not enough, because speech-to-text splits one turn
+  // into several lines: "the next line is not the user's" gave 24 of 36 false notes once every third question was
+  // followed by more from the asker, and without "opens with a name" a remark and then an ordinary second question
+  // gave 24 of 36. This form gives 0 of 36 on those, and keeps 28 of the 30 notes on colleague questions in the
+  // recorded meetings (24 with the second sign switched off, 17 with the greeting sign switched off).
+  // KNOWN LIMIT of the second sign: both speakers of the other side arrive on one channel, so a colleague's reply and
+  // the asker's own remark look the same. A one-to-one asker who puts a topic word first AND goes on to the next such
+  // question before the user speaks ("Pricing, do you charge per shop?" / "We have two sites, so it matters." /
+  // "Support, are you open on Saturdays?") opens it: 24 to 26 of 36 false notes in a call written that way. Asking for
+  // two such rounds was measured and helps little (18 to 23 of 36, and one colleague question lost).
+  // NATIVELY_NAME_GATE_ROUND_TABLE=0 switches the second sign off.
+  // The first question to a colleague in a meeting with no group greeting therefore gets no note.
+  // NATIVELY_NAME_GATE=0 removes this condition.
+  const someoneElse = (): boolean => {
+    if (process.env.NATIVELY_NAME_GATE === '0') return true;
+    const lines = [...String(conversation ?? '').matchAll(/^\[(INTERVIEWER|ME)\]:\s*(.*)$/gm)].map((m) => ({ me: m[1] === 'ME', text: m[2] }));
+    if (lines.some((line) => GROUP_GREETING_RE.test(line.text))) return true;
+    const proof = `${conversation ?? ''}\n${material ?? ''}`;
+    if (process.env.NATIVELY_NAME_GATE_ROUND_TABLE === '0') return false;
+    const person = (word: string | undefined): boolean => Boolean(word) && !mine.some((part) => sameName(part, word!)) && !DAY_OR_MONTH.has(word!.toLowerCase())
+      && !titledWith(material, word!) && !wordIn(known?.resume, word!);
+    for (let i = 0; i < lines.length - 2; i += 1) {
+      if (lines[i].me || !person(namedAddressee(lines[i].text, proof, material))) continue;
+      let j = i + 1; let replied = false;
+      while (j < lines.length && !lines[j].me && !lines[j].text.includes('?')) { replied = true; j += 1; }
+      if (replied && j < lines.length && !lines[j].me && namedAddressee(lines[j].text, proof, material)) return true;
+    }
+    return false;
+  };
   // The wording measured in rounds 3 to 6 stays wherever the transcript itself shows the user's name. The name from
   // the app speaks only where the transcript does not, or shows a different one.
   // Only with the user's own name known. A line that left it to the model ("when that is the name of another person")
   // was tried for the stretch before that: in a scripted call where a colleague was asked first, it turned away the
   // user's own first question in 1 of 2 runs ("That one's for Ivo"), which is worse than the flaw it is there to fix.
   const reason = seen.userName && (!said || sameName(seen.userName, said)) ? `Earlier in this conversation the user answered when "${seen.userName}" was called`
-    : said && (seen.userName || spokenTo()) ? `The user is "${said}"` : '';
+    // A name the transcript "learned" that is not the user's real one is a product asked about twice ("Tallyo, what
+    // would the price be?"), so on a one-to-one call it proves nothing either.
+    : said && someoneElse() && (seen.userName || spokenTo()) ? `The user is "${said}"` : '';
   if (!reason) return '';
   const comma = new RegExp(String.raw`\b${name},`).test(question) ? ',' : '';
   return `\n(It opens with "${name}${comma}". ${reason}, so "${name}" is not the user. `

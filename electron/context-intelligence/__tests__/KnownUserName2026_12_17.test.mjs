@@ -8,6 +8,8 @@
 //   - A question that opens with the user's own name never gets the note.
 //   - Once the other side has said the name, a question opening with a different name can get the note at the first
 //     colleague question, when the first word looks like a person being spoken to.
+//   - Only in a meeting of several people: a greeting to a group, or a question to a named person that someone else
+//     answered before the next name was called. On a one-to-one call a first word is a topic ("Pricing, do you...").
 //   - A word of the user's own résumé in front is the topic, never a person.
 //   - Job and technical interviews: the name only clears, it never adds the note. Recruiting: the name is not used,
 //     because the loaded résumé can be the candidate's.
@@ -133,7 +135,7 @@ describe('what is not a colleague', () => {
   });
   test('a colleague the notes name is still a colleague', () => {
     const notes = 'Team: Rafael (fundraising), Mei (volunteers). Grant from the Harbour Trust: applied 3 March.';
-    const meeting = talk('[INTERVIEWER]: Morning. Hana how many crates went out on Tuesday?', '[ME]: Sixty four.', '[INTERVIEWER]: We heard from Rafael on Friday.');
+    const meeting = talk('[INTERVIEWER]: Morning all. Hana how many crates went out on Tuesday?', '[ME]: Sixty four.', '[INTERVIEWER]: We heard from Rafael on Friday.');
     assert.equal(kind(meeting, 'Okay so Rafael when did the grant come through?', { userName: 'Hana Kimura', modeId: 'team-meet' }, notes), 'known');
     // Not said aloud before, but the notes write it as a name.
     assert.equal(kind(meeting, 'Mei when is the Thursday shift covered?', { userName: 'Hana Kimura', modeId: 'team-meet' }, notes), 'known');
@@ -160,16 +162,96 @@ describe('what is not a colleague', () => {
     assert.equal(kind(call, 'Tallyo, can you export to a spreadsheet?', chidi, notes), 'none');
     assert.equal(kind(call, 'Tallyo, what would the price be for two shops?', chidi, notes), 'none');
     assert.equal(kind(call, 'Monday, could you come in to sign the forms?', chidi, notes), 'none');
-    assert.equal(kind(call, 'Joel, could you check the stock room?', chidi, notes), 'known', 'a person is still a person');
+    const both = talk('[INTERVIEWER]: Hello both, thanks for making the time. Chidi, good to see you again.', '[ME]: Glad to.');
+    assert.equal(kind(both, 'Tallyo, can you export to a spreadsheet?', chidi, notes), 'none', 'also with two people on the seller side');
+    assert.equal(kind(both, 'Joel, could you check the stock room?', chidi, notes), 'known', 'a person is still a person');
     // Also where the transcript had taken the product for the user's name.
     const crowned = talk('[INTERVIEWER]: Square, does it link?', '[ME]: Yes.', '[INTERVIEWER]: Square, what does that cost?', '[ME]: Nothing extra.');
     assert.equal(kind(crowned, 'Tallyo, can you export to a spreadsheet?', undefined, notes), 'none');
+  });
+  test('a colleague named in a heading of the notes is still a colleague', () => {
+    const meeting = talk('[INTERVIEWER]: Morning everyone. Hana how many crates went out on Tuesday?', '[ME]: Sixty four.');
+    const hana = { userName: 'Hana Kimura', modeId: 'team-meet' };
+    for (const notes of ['# Food bank, weekly notes\n## Actions for Rafael\n- chase the supermarket', '# 1:1 with Rafael\n- grant', '# Notes\n### Rafael\n- fundraising']) {
+      assert.equal(kind(meeting, 'Rafael can you chase the supermarket about the donation?', hana, notes), 'known', notes.split('\n')[1] ?? notes);
+    }
+    assert.equal(kind(meeting, 'Foodbank can you take more volunteers?', hana, '# Foodbank weekly notes\n- crates'), 'none', 'the first word of the title is what the notes are about');
   });
   test('the name was never said by the other side: the transcript decides, as before', () => {
     const morning = talk('[INTERVIEWER]: Morning all.', '[ME]: Morning.');
     assert.equal(kind(morning, 'Lena, could you add a size guide?', INGRID), 'none');
     const sam = talk('[INTERVIEWER]: Hi Sam, thanks for calling.', '[ME]: Hi.');
     assert.equal(kind(sam, 'Sam, can you send me that?', { userName: 'Rosa Delgado', modeId: 'general' }), 'none', 'a résumé with another name on it changes nothing');
+  });
+});
+
+describe('only in a meeting of several people', () => {
+  const chidi = { userName: 'Chidi Eze', modeId: 'sales' };
+  const dario = { userName: 'Dario Conti', modeId: 'team-meet' };
+  const OWN = ['Pricing, do you charge per shop?', 'Square, can you link to it?', 'Support, are you open on Saturdays?', 'Training, did you say that was included?', 'So Shopify do you link to that?'];
+  test('a one-to-one call: the user\'s own questions get no note, whatever word they open with', () => {
+    const lines = ['[INTERVIEWER]: Hello Chidi, thanks for making the time.', '[ME]: Glad to.'];
+    for (const q of OWN) { assert.equal(kind(lines.join('\n'), q, chidi), 'none', q); lines.push(`[INTERVIEWER]: ${q}`, '[ME]: Sure, here is what I have on that.'); }
+    assert.equal(kind(lines.join('\n'), 'Joel, could you check the stock room?', chidi), 'none', 'nothing shows a third person: the first such question is not marked');
+  });
+  test('speech split over several lines does not make a one-to-one call a group', () => {
+    const lines = ['[INTERVIEWER]: Hi Dario, good to catch up.', '[ME]: Busy week, but good.'];
+    for (const q of ['Hiring, can you give me an update?', 'Budget, did you get the numbers in?', 'Grafana, could you set up the dashboard?', 'Jira, are you still using it for the backlog?']) {
+      assert.equal(kind(lines.join('\n'), q, dario), 'none', q);
+      lines.push(`[INTERVIEWER]: ${q}`, '[INTERVIEWER]: I mean roughly, no need to be exact.', '[INTERVIEWER]: We have two sites, so it matters.', '[INTERVIEWER]: And is that the same for both sites?', '[ME]: Sure.');
+    }
+  });
+  test('a greeting to a group opens it, from the first colleague question', () => {
+    for (const hello of ['Morning all.', 'Hi everyone, thanks for joining.', 'Thanks both for making the time.', 'Hello team.', 'Good to see you two.']) {
+      const meeting = talk(`[INTERVIEWER]: ${hello} Dario how did the release go?`, '[ME]: It went out on Tuesday.');
+      assert.equal(kind(meeting, 'Wen can you chase the hoarding licence this week?', dario), 'known', hello);
+    }
+    assert.equal(kind(talk('[INTERVIEWER]: Morning. Dario how did the release go?', '[ME]: It went out on Tuesday.'), 'Wen can you chase the hoarding licence this week?', dario), 'none', 'no sign of a group yet');
+  });
+  test('ordinary one-to-one talk is not a greeting to a group', () => {
+    const own = 'Pricing, do you charge per shop?';
+    for (const phrase of ['That would cost you two hundred a month.', 'I can give you three options on that.', 'I will send you both files after this.', 'Thanks, all good so far.', 'Thanks all the same.',
+      'Morning, all fine here.', 'Hello, both sites are open now.', 'Welcome, everyone here speaks highly of you.', 'Thanks, team size is the next thing.', 'Either of you two options works.', 'We are a team of six.',
+      'That gets you two for seventy five.', 'I will give you three and you can test them.', 'Thanks, all okay here.', 'Morning, all ok?', 'Thanks all so far so good.', 'I owe you both and more.',
+      'Welcome, team can wait.', 'Thanks everyone can see it now.']) {
+      for (const side of ['INTERVIEWER', 'ME']) {
+        const call = talk('[INTERVIEWER]: Hello Chidi, thanks for making the time.', '[ME]: Glad to.', `[${side}]: ${phrase}`);
+        assert.equal(kind(call, own, chidi), 'none', `${side}: ${phrase}`);
+      }
+    }
+    for (const phrase of ['Morning all.', 'Hi everyone, thanks for joining.', 'Thanks both for coming.', 'Good to meet you both.', 'Lovely to see you two, shall we start?', 'Thank you all.', 'Thank you both.', 'I will send both of you the notes.', 'Hello all, how are you?']) {
+      for (const side of ['INTERVIEWER', 'ME']) {
+        const call = talk('[INTERVIEWER]: Hello Chidi, thanks for making the time.', '[ME]: Glad to.', `[${side}]: ${phrase}`);
+        assert.equal(kind(call, 'Joel, could you check the stock room?', chidi), 'known', `${side}: ${phrase}`);
+      }
+    }
+  });
+  test('known limit: an asker who goes on to the next topic-led question before the user speaks opens it', () => {
+    const call = talk('[INTERVIEWER]: Hello Chidi, thanks for making the time.', '[ME]: Glad to.', '[INTERVIEWER]: Pricing, do you charge per shop?', '[INTERVIEWER]: We have two sites, so it matters.',
+      '[INTERVIEWER]: Support, are you open on Saturdays?', '[ME]: Forty five for the first shop, and yes, Monday to Saturday.');
+    // Pinned so a change here is seen: the reply of a colleague and the asker's own remark cannot be told apart.
+    assert.equal(kind(call, 'Training, did you say that was included?', chidi), 'known');
+    process.env.NATIVELY_NAME_GATE_ROUND_TABLE = '0';
+    try { assert.equal(kind(call, 'Training, did you say that was included?', chidi), 'none'); } finally { delete process.env.NATIVELY_NAME_GATE_ROUND_TABLE; }
+  });
+  test('no greeting: a colleague answered before the next name was called', () => {
+    const meeting = talk('[INTERVIEWER]: Morning. Dario how did the release go?', '[ME]: It went out on Tuesday.',
+      '[INTERVIEWER]: Wen can you send the drawings by Friday?', '[INTERVIEWER]: End of next week if the survey lands.');
+    assert.equal(kind(meeting, 'Callum can you chase the hoarding licence this week?', dario), 'known');
+    assert.equal(kind(`${meeting}\n[INTERVIEWER]: Callum can you chase the hoarding licence this week?\n[INTERVIEWER]: Yes, I will ring them today.`, 'Wen could you look at a lighter frame?', dario), 'known');
+  });
+  test('a product the transcript took for the user\'s name does not open it', () => {
+    const call = talk('[INTERVIEWER]: Hello Chidi, thanks for making the time.', '[ME]: Glad to.', '[INTERVIEWER]: Tallyo, what would the price be for two shops?', '[ME]: Seventy five a month.',
+      '[INTERVIEWER]: Tallyo, can you export to a spreadsheet?', '[ME]: Yes, as a CSV.');
+    assert.equal(kind(call, 'Android, do you have a tablet app?', undefined), 'learned', 'with no name from the app the transcript still decides');
+    assert.equal(kind(call, 'Android, do you have a tablet app?', chidi), 'none');
+    assert.equal(kind(`[INTERVIEWER]: Hello both.\n${call}`, 'Joel, could you check the stock room?', chidi), 'known', 'in a group the user is named correctly');
+  });
+  test('NATIVELY_NAME_GATE=0 takes the condition away', () => {
+    const call = talk('[INTERVIEWER]: Hello Chidi, thanks for making the time.', '[ME]: Glad to.');
+    assert.equal(kind(call, 'Joel, could you check the stock room?', chidi), 'none');
+    process.env.NATIVELY_NAME_GATE = '0';
+    try { assert.equal(kind(call, 'Joel, could you check the stock room?', chidi), 'known'); } finally { delete process.env.NATIVELY_NAME_GATE; }
   });
 });
 
@@ -189,7 +271,8 @@ describe('modes that are held back', () => {
     const panel = talk('[INTERVIEWER]: Thanks for coming in, Rosa.', '[ME]: Let us get started.');
     // The app's "user name" here is the candidate's (her CV is the loaded résumé). The user is an interviewer.
     assert.equal(kind(panel, 'Henrik can you take the next one?', { userName: 'Rosa Delgado', modeId: 'recruiting' }), 'none');
-    assert.equal(kind(panel, 'Henrik can you take the next one?', { userName: 'Rosa Delgado', modeId: 'team-meet' }), 'known', 'what the same input would do if the name were used');
+    assert.equal(kind(`[INTERVIEWER]: Thanks both.\n${panel}`, 'Henrik can you take the next one?', { userName: 'Rosa Delgado', modeId: 'recruiting' }), 'none');
+    assert.equal(kind(`[INTERVIEWER]: Thanks both.\n${panel}`, 'Henrik can you take the next one?', { userName: 'Rosa Delgado', modeId: 'team-meet' }), 'known', 'what the same input would do if the name were used');
     assert.equal(
       namedAddresseeNote('Rosa, can you tell us about Corvid?', true, `${panel}\n[INTERVIEWER]: Rosa, can you tell us about Corvid?`, '', { userName: 'Rosa Delgado', modeId: 'recruiting' }),
       namedAddresseeNote('Rosa, can you tell us about Corvid?', true, `${panel}\n[INTERVIEWER]: Rosa, can you tell us about Corvid?`, ''),
@@ -246,6 +329,17 @@ describe('from the app to the request', () => {
     const r = await turn({ userName: 'Ingrid Solberg' });
     assert.ok(r, 'V3 composed the turn');
     assert.match(r.user, /\(It opens with "Bo"\. The user is "Ingrid"/);
+  });
+  test('the audit: the name is declared as profile data only when the note carries it', async () => {
+    const withNote = await turn({ userName: 'Ingrid Solberg' });
+    assert.ok(withNote.packedDataScopes.includes('profile_history'), 'the note names the user: declared');
+    const noNote = await turn({ userName: 'Ingrid Solberg', question: 'How many orders did we do last week?', conversationSummary: `${TEAM}\n[INTERVIEWER]: How many orders did we do last week?` });
+    assert.ok(!noNote.user.includes('The user is "'));
+    assert.ok(!noNote.packedDataScopes.includes('profile_history'), 'no note: nothing of the profile left the device');
+    process.env[DENY_PROVIDER_SCOPES_ENV] = 'profile_history';
+    const denied = await turn({ userName: 'Ingrid Solberg' });
+    assert.ok(denied.withheldDataScopes.includes('profile_history'), 'held back, and the audit says so');
+    assert.ok(!denied.packedDataScopes.includes('profile_history'));
   });
   test('"Profile and history" off: the request is the one with no name', async () => {
     const plain = await turn();

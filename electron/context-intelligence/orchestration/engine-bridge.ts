@@ -642,6 +642,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     if (userBioText && !userBio) auditWithheldScopes.add('profile_history');
     const userNameText = input.userName?.trim() ?? '';
     const userName = userNameText && !isScopeDenied('profile_history', scopePolicy) ? userNameText : undefined;
+    if (userNameText && !userName) auditWithheldScopes.add('profile_history');
     const codeReposText = (await codeReposPromise).trim();
     const codeRepos = codeReposText && !isScopeDenied('profile_history', scopePolicy) ? codeReposText : undefined;
     if (codeReposText && !codeRepos) auditWithheldScopes.add('profile_history');
@@ -722,6 +723,8 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     if (convoSummary) packedDataScopes.add('transcript');
     if (diagramDesignAllowed) packedDataScopes.add('transcript');
     if (userBio) packedDataScopes.add('profile_history');
+    // The name is profile data. It leaves only inside the one note that says which name is the user's.
+    if (userName && composed.user.includes('. The user is "')) packedDataScopes.add('profile_history');
     if (codeRepos) packedDataScopes.add('profile_history');
     // Declared separately from `transcript`: an audit that asks "did screen
     // content leave the device this turn?" must not have to know that screen
