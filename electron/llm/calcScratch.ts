@@ -27,6 +27,16 @@
 const OPEN_RE = /^\s*\[\[?\s*calc\s*\]\]?/i;
 /** Any close variant: `[[/CALC]]`, `[/CALC]`, `[[/CALC]`, `[ / calc ]]`. */
 const CLOSE_RE = /\[{1,2}\s*\/\s*calc\s*\]{1,2}/i;
+// A BLOCK AFTER THE ANSWER (2026-12-17). The notice asks for the working BEFORE the answer, and the filter looked for
+// it only there. In 7 of 783 recorded answers to a request carrying the notice, the model wrote the answer first
+// and the block after it ("A 25% deposit of 800 holds the date...\n\n[[CALC]]\ndeposit = 3200 * 0.25 = 800\n[[/CALC]]"),
+// and the working was shown to the user. A block whose open tag starts a later line is hidden the same way. The
+// line break in front of a line that may still become that tag is held until the next characters decide it, so the
+// blank lines before a hidden block are not shown either.
+/** `[[CALC]]` at the start of a later line. */
+const LATE_OPEN_RE = /\n[ \t\r\n]*\[\[?\s*calc\s*\]\]?/i;
+/** What has arrived ends in a line break, then nothing yet or the first characters of what may be that tag. */
+const LATE_HOLD_RE = /\n[ \t\r\n]*(\[[^\n]{0,11})?$/;
 /** Longest open-tag prefix worth holding for (`[[ CALC ]]` with spaces). */
 const MAX_OPEN_HOLD = 12;
 /** A block this long without closing is not a scratch block; release it. */
@@ -84,18 +94,18 @@ export class StreamingCalcFilter {
   private absorbed = '';
   /** The block arrived as tool-call markup, not as [[CALC]]. */
   private markup = false;
+  /** The block being hidden opened after the answer had begun: what follows it is set off by a blank line again. */
+  private late = false;
   /** The scratch block's body once it has been consumed (null if none). */
   public scratch: string | null = null;
 
   feed(chunk: string): string {
-    if (this.mode === 'passthrough') return chunk;
     if (!chunk) return '';
     this.buf += chunk;
     return this.drain(false);
   }
 
   finish(): string {
-    if (this.mode === 'passthrough') return '';
     const out = this.drain(true);
     let tail = '';
     if (this.mode === 'suppressing' && this.markup) {
@@ -106,7 +116,7 @@ export class StreamingCalcFilter {
       // hidden rather than show the working. Otherwise release everything.
       const lines = (this.absorbed + this.buf).split('\n');
       if (lines.every(isScratchLine)) this.scratch = this.absorbed + this.buf;
-      else tail = this.absorbed + this.buf;
+      else tail = (this.late ? '\n\n' : '') + this.absorbed + this.buf;
     } else if (this.mode === 'scanning' || this.mode === 'trimming') {
       tail = this.mode === 'scanning' ? this.buf : '';
     }
@@ -119,7 +129,32 @@ export class StreamingCalcFilter {
   private drain(final: boolean): string {
     let out = '';
     for (;;) {
-      if (this.mode === 'passthrough') { out += this.buf; this.buf = ''; return out; }
+      if (this.mode === 'passthrough') {
+        const lateOpen = this.buf.match(LATE_OPEN_RE);
+        if (lateOpen && lateOpen.index !== undefined) {
+          out += this.buf.slice(0, lateOpen.index);
+          // `[[CALC]` at the very end of what has arrived may still grow its second `]`: wait for it.
+          if (!final && lateOpen.index + lateOpen[0].length === this.buf.length && !lateOpen[0].endsWith(']]')) {
+            this.buf = this.buf.slice(lateOpen.index);
+            return out;
+          }
+          this.buf = this.buf.slice(lateOpen.index + lateOpen[0].length);
+          this.absorbed = '';
+          this.markup = false;
+          this.late = true;
+          this.mode = 'suppressing';
+          continue;
+        }
+        if (!final) {
+          const hold = this.buf.match(LATE_HOLD_RE);
+          if (hold && hold.index !== undefined && (hold[1] === undefined || couldBeOpenTag(hold[1]))) {
+            out += this.buf.slice(0, hold.index);
+            this.buf = this.buf.slice(hold.index);
+            return out;
+          }
+        }
+        out += this.buf; this.buf = ''; return out;
+      }
 
       if (this.mode === 'trimming') {
         this.buf = this.buf.replace(/^\s+/, '');
@@ -130,6 +165,7 @@ export class StreamingCalcFilter {
           if (again) { this.buf = this.buf.slice(again[0].length); continue; }
           if (!final && couldBeMarkupTag(this.buf)) return out;
         }
+        if (this.late) { out += '\n\n'; this.late = false; }
         this.mode = 'passthrough';
         continue;
       }
@@ -203,6 +239,7 @@ export class StreamingCalcFilter {
           this.scratch = text.slice(0, blank);
           this.buf = after;
           this.absorbed = '';
+          if (this.late) { out += '\n\n'; this.late = false; }
           this.mode = 'passthrough';
           continue;
         }
@@ -229,7 +266,7 @@ function couldBeCloseTagPrefix(line: string): boolean {
   return s.length > 0 && s.length < 10 && ('[[/calc]]'.startsWith(s) || '[/calc]'.startsWith(s));
 }
 
-/** One-shot form for assembled text: removes a LEADING scratch block. */
+/** One-shot form for assembled text: removes a scratch block, the leading one or one written after the answer. */
 export function stripCalcScratch(text: string): { text: string; scratch: string | null } {
   if (!text) return { text, scratch: null };
   const f = new StreamingCalcFilter();

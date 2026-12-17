@@ -11590,7 +11590,7 @@ let isMultimodal = !!(imagePaths?.length);
     // The hidden [[CALC]] working the composer asks for on arithmetic turns
     // (llm/calcScratch.ts). Runs after the reasoning filter, before the dash
     // reducer, at this one point every provider passes through, so no surface
-    // shows or stores it. Leading-only; any other answer passes untouched.
+    // shows or stores it. A block at the start, or one whose tag opens a later line; any other answer passes untouched.
     const calcFilter = new StreamingCalcFilter();
     const visibleOf = (text: string): string => (text ? calcFilter.feed(text) : '');
     const flushFilters = (): string => {
