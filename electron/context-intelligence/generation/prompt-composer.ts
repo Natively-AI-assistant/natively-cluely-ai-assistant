@@ -1650,6 +1650,26 @@ export function notKnownLine(input: { modeId: string | undefined; heard: boolean
   if (!input.heard || !modes.has(String(input.modeId)) || closingNoteModes().has(String(input.modeId)) || !String(input.ownMaterial ?? '').trim()) return '';
   return NOT_KNOWN_LINE;
 }
+/**
+ * ASKED BY THE LECTURER (2026-12-17). In a lecture the heard question is the lecturer's, put to the class. When nothing
+ * said or loaded answers it ("does anyone remember which room the lab is in?", "is the midterm open book?"), the
+ * answer ended "it's worth checking the course schedule or asking the lecturer directly": advice to ask the person
+ * who is asking. On seven fresh questions of that kind in two lecture meetings, the recorded requests replayed with
+ * and without this line, alternating request by request: 30 of 56 without, 0 of 56 with.
+ *
+ * A wider line ("answer, then stop: no advice on where to look it up or whom to ask") did the same and also removed
+ * the pointer that helps the student ("that would be on the course schedule"): kept in 1 of 56 answers, against 14
+ * of 56 with this one and 29 of 56 without a line. Only this suggestion is ruled out.
+ *
+ * Lecture only. A seminar's heard question comes from the audience, and in a support call or an interview "I'll
+ * check and come back to you" is the right answer. NATIVELY_LECTURER_ASKED_NOTE=0 turns it off.
+ */
+export const LECTURER_ASKED_NOTE = '\n(Asked by the lecturer. If it is not known, say so plainly; never suggest asking the lecturer or checking with them.)';
+export function lecturerAskedNote(input: { modeId: string | undefined; heard: boolean }): string {
+  if (!input.heard || input.modeId !== 'lecture') return '';
+  if (process.env.NATIVELY_LECTURER_ASKED_NOTE === '0') return '';
+  return LECTURER_ASKED_NOTE;
+}
 export const GENERAL_CLOSING_NOTE_OLD_ENDING = CLOSING_NOTE_BODY + 'Saying that something is not known is fine.)';
 /**
  * The modes whose heard questions carry the note. General first (2026-12-17); Team meeting and Sales were added the same
@@ -2760,7 +2780,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
