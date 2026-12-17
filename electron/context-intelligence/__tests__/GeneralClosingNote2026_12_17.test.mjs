@@ -19,7 +19,7 @@ const dist = path.resolve(process.cwd(), 'dist-electron/electron');
 const load = (p) => import(pathToFileURL(path.join(dist, p)).href);
 const { MODE_POLICIES } = await load('context-intelligence/policies/mode-policy-registry.js');
 const { decide } = await load('context-intelligence/orchestration/orchestrator.js');
-const { composePrompt, GENERAL_CLOSING_NOTE, generalClosingNote } = await load('context-intelligence/generation/prompt-composer.js');
+const { composePrompt, GENERAL_CLOSING_NOTE, GENERAL_CLOSING_NOTE_OLD_ENDING, generalClosingNote, NOT_KNOWN_LINE, notKnownLine } = await load('context-intelligence/generation/prompt-composer.js');
 
 const SWITCH = 'NATIVELY_GENERAL_CLOSING_NOTE';
 const withEnv = (value, fn) => {
@@ -108,6 +108,38 @@ describe('the closing-sentence note', () => {
     }
   });
 
+  // Recruiting: the last sentence alone. The whole note says "then stop", and the interviewer's reply then lost its
+  // question back to the candidate ("Does that timeline work for you?").
+  test('Recruiting carries only the "not known" sentence, heard and with notes loaded; no other mode does', () => withEnv(undefined, () => {
+    const p = compose('recruiting', 'Do you sponsor visas?', { modeNotes: NOTES });
+    assert.equal(p.user.split(NOT_KNOWN_LINE).length, 2);
+    assert.ok(p.user.indexOf(NOT_KNOWN_LINE) > p.user.indexOf('# Question'));
+    assert.ok(!p.user.includes('then stop'), 'not the closing note');
+    assert.match(NOT_KNOWN_LINE, /^\n\(Saying that something is not known yet is fine, as the user not knowing it, never as a remark about what notes or a document hold\.\)$/);
+    assert.ok(GENERAL_CLOSING_NOTE.endsWith(NOT_KNOWN_LINE.slice(2)), 'one sentence, two carriers');
+    assert.ok(!compose('recruiting', 'Do you sponsor visas?').user.includes(NOT_KNOWN_LINE), 'nothing loaded');
+    assert.ok(!compose('recruiting', 'do you sponsor visas?', { modeNotes: NOTES, heardQuestion: false, typedByUser: true }).user.includes(NOT_KNOWN_LINE), 'typed');
+    for (const mode of Object.keys(MODE_POLICIES).filter((m) => m !== 'recruiting')) {
+      assert.equal(notKnownLine({ modeId: mode, heard: true, ownMaterial: NOTES }), '', mode);
+      assert.ok(!compose(mode, 'Do you sponsor visas?', { modeNotes: NOTES }).user.includes(NOT_KNOWN_LINE), mode);
+    }
+  }));
+  test('the Recruiting sentence has two switches, and without it the request is what it was', () => withEnv(undefined, () => {
+    const on = compose('recruiting', 'Do you sponsor visas?', { modeNotes: NOTES });
+    const keep = { a: process.env.NATIVELY_NOT_KNOWN_LINE_MODES, b: process.env.NATIVELY_CLOSING_NOTE_OWN_VOICE };
+    try {
+      process.env.NATIVELY_NOT_KNOWN_LINE_MODES = '';
+      const off = compose('recruiting', 'Do you sponsor visas?', { modeNotes: NOTES });
+      assert.equal(on.user.split(NOT_KNOWN_LINE).join(''), off.user);
+      assert.equal(on.system, off.system);
+      delete process.env.NATIVELY_NOT_KNOWN_LINE_MODES; process.env.NATIVELY_CLOSING_NOTE_OWN_VOICE = '0';
+      assert.equal(compose('recruiting', 'Do you sponsor visas?', { modeNotes: NOTES }).user, off.user);
+    } finally {
+      if (keep.a === undefined) delete process.env.NATIVELY_NOT_KNOWN_LINE_MODES; else process.env.NATIVELY_NOT_KNOWN_LINE_MODES = keep.a;
+      if (keep.b === undefined) delete process.env.NATIVELY_CLOSING_NOTE_OWN_VOICE; else process.env.NATIVELY_CLOSING_NOTE_OWN_VOICE = keep.b;
+    }
+  }));
+
   test('the switch turns it off in General and leaves the rest of the request as it was', () => {
     const on = withEnv(undefined, () => compose('general', 'When did you last do a stock count?', { modeNotes: NOTES }));
     const off = withEnv('0', () => compose('general', 'When did you last do a stock count?', { modeNotes: NOTES }));
@@ -127,8 +159,25 @@ describe('the closing-sentence note', () => {
 
   test('the note gives no sentence to say, keeps "not known" open and leaves an asked-for view alone', () => {
     assert.ok(!/["“”]/.test(GENERAL_CLOSING_NOTE), 'no quoted sentence for the model to repeat');
-    assert.match(GENERAL_CLOSING_NOTE, /not known is fine/);
+    assert.match(GENERAL_CLOSING_NOTE, /not known yet is fine/);
     assert.match(GENERAL_CLOSING_NOTE, /a view or a next step included when that is the question/);
-    assert.ok(GENERAL_CLOSING_NOTE.length < 400);
+    assert.ok(GENERAL_CLOSING_NOTE.length < 480);
+  });
+
+  // "The notes don't say when we make the call" is a remark about notes, said aloud to the other person.
+  test('"not known" is the user not knowing it, never a remark about the notes; one switch gives back the old ending', () => {
+    assert.match(GENERAL_CLOSING_NOTE, /as the user not knowing it, never as a remark about what notes or a document hold\.\)$/);
+    assert.match(GENERAL_CLOSING_NOTE_OLD_ENDING, /Saying that something is not known is fine\.\)$/);
+    assert.equal(GENERAL_CLOSING_NOTE.slice(0, 300), GENERAL_CLOSING_NOTE_OLD_ENDING.slice(0, 300));
+    const before = process.env.NATIVELY_CLOSING_NOTE_OWN_VOICE;
+    try {
+      process.env.NATIVELY_CLOSING_NOTE_OWN_VOICE = '0';
+      const old = withEnv(undefined, () => compose('general', 'When did you last do a stock count?', { modeNotes: NOTES }));
+      assert.ok(old.user.includes(GENERAL_CLOSING_NOTE_OLD_ENDING) && !old.user.includes(GENERAL_CLOSING_NOTE));
+      delete process.env.NATIVELY_CLOSING_NOTE_OWN_VOICE;
+      const now = withEnv(undefined, () => compose('general', 'When did you last do a stock count?', { modeNotes: NOTES }));
+      assert.equal(now.user.split(GENERAL_CLOSING_NOTE).join(''), old.user.split(GENERAL_CLOSING_NOTE_OLD_ENDING).join(''));
+      assert.equal(now.system, old.system);
+    } finally { if (before === undefined) delete process.env.NATIVELY_CLOSING_NOTE_OWN_VOICE; else process.env.NATIVELY_CLOSING_NOTE_OWN_VOICE = before; }
   });
 });

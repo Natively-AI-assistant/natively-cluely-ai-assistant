@@ -1606,15 +1606,53 @@ const ADDRESSED_TO_USER_RE = /\b(?:you|your|yours|yourself|yourselves)\b/i;
  * prompt already says to stop once the question is answered; this says it at the question. General only, and only
  * when the user has notes or files loaded and the turn draws no table or diagram: no other request changes.
  * NATIVELY_GENERAL_CLOSING_NOTE=0 turns it off.
+ *
+ * HOW "NOT KNOWN" IS SAID (2026-12-17). The note used to end "Saying that something is not known is fine." Asked
+ * something the notes hold only part of ("Where are we on the senior hire, and when do we decide?"), the model then
+ * said it as a remark about the notes: "The notes don't say when we make the call", "That isn't in my notes". The other
+ * person hears a note about notes. One recorded request replayed 20 times per wording: 20 of 20 with the old ending,
+ * 0 of 20 with this one. On fresh scripted meetings, four full runs each: General 13 of 32 answers to such questions
+ * before, 0 of 32 after (Sales 2 of 16 and 0 of 16, "the product sheet doesn't cover"); the judge's count of answers
+ * with an invented fact did not move (8 of 80 both ways). A question that IS about the notes ("Is uptime on the
+ * sheet?") is still answered plainly, "No, the sheet doesn't mention uptime", in 108 of 108 replays.
+ * The system prompt's own sentence on this ("when the question asks what a document ... said, say plainly that they
+ * do not state it") is what the model over-applies; rewording it there did not help (10 of 30, the same as before).
+ * NATIVELY_CLOSING_NOTE_OWN_VOICE=0 gives back the old ending.
  */
-export const GENERAL_CLOSING_NOTE = '\n(Answer what was asked, a view or a next step included when that is the question, then stop. No closing sentence '
+const CLOSING_NOTE_BODY = '\n(Answer what was asked, a view or a next step included when that is the question, then stop. No closing sentence '
   + 'of your own after it: no plan, wish or next step the notes do not give, no verdict on how things are going, no reassurance, no consequence '
-  + 'drawn from the facts. Saying that something is not known is fine.)';
+  + 'drawn from the facts. ';
+const NOT_KNOWN_AS_THE_USER = 'Saying that something is not known yet is fine, as the user not knowing it, never as a remark about what notes or a document hold.)';
+export const GENERAL_CLOSING_NOTE = CLOSING_NOTE_BODY + NOT_KNOWN_AS_THE_USER;
+/**
+ * That last sentence alone, for a mode that does not carry the closing note. Recruiting (2026-12-17): the interviewer's
+ * reply to a candidate's question said "my notes don't cover visa sponsorship" on 5 of 7 such questions in one of four
+ * runs. The whole closing note fixed that and cost something else: replies ending with a question back to the candidate
+ * ("Does that timeline work for you?") fell from 18 of 40 to 10 of 40, because it says "then stop". This sentence
+ * alone: 0 of 36 answers mention the notes, 19 of 40 still end with the question; answers the judge passed 57 of 80
+ * before and 68 of 80 with it, answers with an invented fact 8 and 3, serious errors 2 and 0 (two scripted interviews,
+ * four full runs each way). NATIVELY_NOT_KNOWN_LINE_MODES (comma list) replaces the list; empty turns it off.
+ */
+export const NOT_KNOWN_LINE = '\n(' + NOT_KNOWN_AS_THE_USER;
+export const NOT_KNOWN_LINE_MODES_DEFAULT = 'recruiting';
+export function notKnownLine(input: { modeId: string | undefined; heard: boolean; ownMaterial: string }): string {
+  if (process.env.NATIVELY_CLOSING_NOTE_OWN_VOICE === '0') return '';
+  const raw = process.env.NATIVELY_NOT_KNOWN_LINE_MODES;
+  const modes = new Set(String(raw === undefined ? NOT_KNOWN_LINE_MODES_DEFAULT : raw).split(',').map((m) => m.trim()).filter(Boolean));
+  // A mode that carries the closing note already has the sentence, as that note's ending.
+  if (!input.heard || !modes.has(String(input.modeId)) || closingNoteModes().has(String(input.modeId)) || !String(input.ownMaterial ?? '').trim()) return '';
+  return NOT_KNOWN_LINE;
+}
+export const GENERAL_CLOSING_NOTE_OLD_ENDING = CLOSING_NOTE_BODY + 'Saying that something is not known is fine.)';
 /**
  * The modes whose heard questions carry the note. General first (2026-12-17); Team meeting and Sales were added the same
  * day after the same audit found the habit there (answers with an unsupported statement on fresh meetings: team meeting
  * 23 of 30 without the note, 16 of 30 with it; sales 10 of 30 and 5 of 30; ranked level or better, fewer serious errors).
  * Seminar was tested with them and showed no gain beyond the spread of two runs, so it is not in the list.
+ * Recruiting and Call center were tested with it later the same day. Recruiting lost the question back to the
+ * candidate at the end of a reply (18 of 40 to 10 of 40) and gets one sentence of it instead (see notKnownLine). Call
+ * center stayed level (70 and 71 of 80 answers passed) and gave a direct "No, we won't cut you off" less often (3 of 4
+ * runs to 1 of 4). Neither is in the list.
  * NATIVELY_CLOSING_NOTE_MODES (comma list) replaces the list.
  */
 export const CLOSING_NOTE_MODES_DEFAULT = 'general,team-meet,sales';
@@ -1627,7 +1665,8 @@ export function generalClosingNote(input: { modeId: string | undefined; heard: b
   // With nothing of the user's own loaded there are no notes to hold the answer to, and a turn that draws a table or
   // a diagram has its own closing lines in the diagram contract: both keep the request they had.
   if (input.visualTurn || !String(input.ownMaterial ?? '').trim()) return '';
-  return process.env.NATIVELY_GENERAL_CLOSING_NOTE === '0' ? '' : GENERAL_CLOSING_NOTE;
+  if (process.env.NATIVELY_GENERAL_CLOSING_NOTE === '0') return '';
+  return process.env.NATIVELY_CLOSING_NOTE_OWN_VOICE === '0' ? GENERAL_CLOSING_NOTE_OLD_ENDING : GENERAL_CLOSING_NOTE;
 }
 
 /**
@@ -2483,7 +2522,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
