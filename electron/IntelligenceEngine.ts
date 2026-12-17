@@ -16,6 +16,10 @@ import { EventEmitter } from 'events';
 import { LLMHelper } from './LLMHelper';
 import { SessionTracker, TranscriptSegment, SuggestionTrigger, ContextItem } from './SessionTracker';
 import {
+    DESIGN_CLARIFY_MODE, designClarifyFirstOn, isBareDesignPrompt, withDesignClarifyFirst, isDesignClarifyFirstTurn, isDesignQuestionsAnswer,
+    isDesignClarificationReply, withAnsweredDesignClarification, isAnsweredDesignClarification,
+} from './llm/designClarifyFirst';
+import {
     AnswerLLM, AssistLLM, BrainstormLLM, ClarifyLLM, CodeHintLLM, FollowUpLLM, RecapLLM,
     FollowUpQuestionsLLM, WhatToAnswerLLM,
     prepareTranscriptForWhatToAnswer, buildTemporalContext,
@@ -332,6 +336,20 @@ export class IntelligenceEngine extends EventEmitter {
      * (codingFollowup.isClarificationReply). Cleared by the next coding answer that is not questions.
      */
     private clarifyingQuestionsAsked: { problem: string; at: number; questions: string } | null = null;
+    /**
+     * Technical Interview, an open design question (2026-12-17, llm/designClarifyFirst): set when the shown answer to
+     * a design prompt with no requirements was the clarifying questions, so what the interviewer says next brings the
+     * design. `at` is when the questions reached the screen, as for the coding questions above.
+     */
+    private designQuestionsAsked: { problem: string; at: number } | null = null;
+    /** What the run in flight did to its question for the above: applied when its answer is shown. */
+    private designTurnPending: { kind: 'ask' | 'reply'; problem: string } | null = null;
+    private noteShownDesignAnswer(text: string, modeTemplateType: string | null | undefined, shownAt: number = Date.now()): void {
+        const pending = this.designTurnPending;
+        this.designTurnPending = null;
+        if (!pending || modeTemplateType !== DESIGN_CLARIFY_MODE) return;
+        this.designQuestionsAsked = pending.kind === 'ask' && isDesignQuestionsAnswer(text) ? { problem: pending.problem, at: shownAt } : null;
+    }
 
     /**
      * Called with every coding answer the user is shown on the live path: the one a press generated, and the one
@@ -2060,6 +2078,7 @@ export class IntelligenceEngine extends EventEmitter {
         try {
             const modeTemplateType = finished.modeTemplateType !== undefined ? finished.modeTemplateType : (this.getActiveModeInfo()?.templateType ?? null);
             this.noteShownCodingAnswer(finished.answerType, text, modeTemplateType, finished.firstPaintAt ?? Date.now());
+            this.noteShownDesignAnswer(text, modeTemplateType, finished.firstPaintAt ?? Date.now());
         } catch { /* never blocks the reveal */ }
         // "Repetition guard" covers THIS path too. An adopted prefetch (the most
         // common Auto Answer path) returned before runWhatShouldISayInner's guard,
@@ -2737,6 +2756,8 @@ export class IntelligenceEngine extends EventEmitter {
         // Stamp the run's identity before any await: a manual press racing in
         // mints a newer id and the automatic/speculative one is no longer live.
         this.automaticGenerationId = this.nextRunIsAutomatic ? generationId : null;
+        /** Auto Answer started this run: its question is the judge's text of a HEARD line, not something the user typed. */
+        const runIsAutomatic = this.automaticGenerationId === generationId;
         this.speculativeGenerationId = isSpeculative ? generationId : null;
         this.nextRunIsAutomatic = false;
         // A question passed in by Auto Answer (the judge's text) or a prefetch
@@ -3480,7 +3501,12 @@ export class IntelligenceEngine extends EventEmitter {
                 // Only what the interviewer said after the questions appeared is the reply (code review 2026-12-17): a
                 // second press with nothing said since is not one.
                 const heardSinceAsked = this.clarifyingQuestionsAsked ? this.session.interviewerSpeechSince(this.clarifyingQuestionsAsked.at, this.clarifyingQuestionsAsked.problem) : '';
-                const repliesToClarification = !isContinuation && !question && Boolean(this.clarifyingQuestionsAsked && activeCoding && problem && latestAsk)
+                // Auto Answer and its prefetch pass the heard line in as `question`, so "no question passed" alone
+                // left them out: recorded 2026-12-17, the reply picked up by Auto Answer got "Got it. I'll keep a
+                // set of values..." and no code. The owner's words were "then you can answer automatically".
+                // NATIVELY_CLARIFY_REPLY_AUTO=0 goes back to presses only.
+                const heardRun = !question || ((runIsAutomatic || isSpeculative) && process.env.NATIVELY_CLARIFY_REPLY_AUTO !== '0');
+                const repliesToClarification = !isContinuation && heardRun && Boolean(this.clarifyingQuestionsAsked && activeCoding && problem && latestAsk)
                     && isClarificationReply({
                         asked: this.clarifyingQuestionsAsked,
                         heardSinceAsked,
@@ -3499,9 +3525,42 @@ export class IntelligenceEngine extends EventEmitter {
                             ? withAnsweredClarification(latestAsk, problem, heardSinceAsked)
                             : withActiveCodingProblem(latestAsk, problem, activeCoding.saidAfter);
                         extractedQuestion.isFollowUp = true;
+                    } else if (repliesToClarification) {
+                        askAsHeard = latestAsk;
+                        question = withAnsweredClarification(latestAsk, problem, heardSinceAsked);
+                        extractedQuestion.isFollowUp = true;
                     }
                     trace.mark('repair_used', { reason: repliesToClarification ? 'clarification_answered' : 'active_coding_problem', spliced: !inWindow, source: activeCoding.source });
                     console.log('[IntelligenceEngine] coding continuation resolved against the active coding problem', { spliced: !inWindow, source: activeCoding.source, ageMs: Date.now() - activeCoding.setAt, saidAfterStatements: activeCoding.saidAfter.length });
+                }
+            } catch { /* keep extractor result */ }
+            // AN OPEN DESIGN QUESTION in Technical Interview (2026-12-17, llm/designClarifyFirst). A heard design prompt
+            // that states no requirement is answered with the clarifying questions for the user to read aloud; what
+            // the interviewer says after them brings the full design. Decided here so the diagram contract, which
+            // requires a drawing, is left off the first of the two turns.
+            // Heard turns: a press (no question passed in), Auto Answer and its prefetch (both pass the heard line in).
+            // The owner's words were "then you can answer automatically", so Auto Answer has to be covered.
+            try {
+                this.designTurnPending = null;
+                const heardTurn = !question || isSpeculative || runIsAutomatic;
+                const heardAsk = (question || extractedQuestion.latestQuestion || '').trim();
+                if (heardTurn && !askAsHeard && heardAsk && designClarifyFirstOn() && (snapshotModeInfo?.templateType ?? null) === DESIGN_CLARIFY_MODE) {
+                    const asked = this.designQuestionsAsked;
+                    const heardSinceAsked = asked ? this.session.interviewerSpeechSince(asked.at, asked.problem) : '';
+                    const put = (decorated: string): void => {
+                        askAsHeard = heardAsk;
+                        if (question) question = decorated; else extractedQuestion.latestQuestion = decorated;
+                    };
+                    if (asked && isDesignClarificationReply({ asked, heardSinceAsked, latestAsk: heardAsk, bareAnswerType: planAnswer({ question: heardAsk, source: 'what_to_answer' }).answerType, modeTemplateType: DESIGN_CLARIFY_MODE, now: Date.now() })) {
+                        put(withAnsweredDesignClarification(heardAsk, asked.problem, heardSinceAsked));
+                        extractedQuestion.isFollowUp = true;
+                        this.designTurnPending = { kind: 'reply', problem: asked.problem };
+                        trace.mark('repair_used', { reason: 'design_clarification_answered' });
+                    } else if (isBareDesignPrompt(heardAsk)) {
+                        put(withDesignClarifyFirst(heardAsk));
+                        this.designTurnPending = { kind: 'ask', problem: heardAsk };
+                        trace.mark('repair_used', { reason: 'design_clarify_first' });
+                    }
                 }
             } catch { /* keep extractor result */ }
             trace.mark('latest_question_extracted', {
@@ -4885,6 +4944,9 @@ export class IntelligenceEngine extends EventEmitter {
             const wtaDiagramTurn = (() => {
                 try {
                     const dps = require('./llm/diagramPromptSignals') as typeof import('./llm/diagramPromptSignals');
+                    // Technical Interview, an open design question: this turn is the clarifying questions, so no
+                    // diagram contract (it requires a drawing). The reply turn is the design, whatever its words.
+                    if (isDesignClarifyFirstTurn(answerPlan.question)) return null;
                     const turn = dps.resolveDiagramTurn({
                         question: answerPlan.question,
                         answerType: answerPlan.answerType,
@@ -4892,7 +4954,7 @@ export class IntelligenceEngine extends EventEmitter {
                         pinnedModeId: snapshotModeInfo?.id,
                         // Accepting the system-design action card is a design ask
                         // even when the heard line alone would not route as one.
-                        forceDesign: dps.isSystemDesignActionInstruction(options?.promptInstruction),
+                        forceDesign: dps.isSystemDesignActionInstruction(options?.promptInstruction) || isAnsweredDesignClarification(answerPlan.question),
                         // An accepted visual action card ("Map the workflow") is the request.
                         actionInstruction: options?.promptInstruction,
                         hasVisualContext: (imagePaths?.length ?? 0) > 0 || Boolean(options?.domContext) || Boolean(options?.screenContext),
@@ -8183,6 +8245,7 @@ export class IntelligenceEngine extends EventEmitter {
             // yet: if it is adopted, revealSpeculativeAnswer records it.
             if (!isSpeculative) {
                 try { this.noteShownCodingAnswer(answerPlan.answerType, finalWtaAnswer, snapshotModeInfo?.templateType ?? null, firstPaintAt ?? undefined); } catch { /* never blocks the answer */ }
+                try { this.noteShownDesignAnswer(finalWtaAnswer, snapshotModeInfo?.templateType ?? null, firstPaintAt ?? undefined); } catch { /* never blocks the answer */ }
             }
             // Compile-only syntax check of fenced JavaScript (observe-only: the
             // turn trace + telemetry record it, the answer is never changed).

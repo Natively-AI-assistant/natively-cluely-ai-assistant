@@ -440,7 +440,8 @@ describe('Technical Interview: the interviewer\'s reply to the clarifying questi
     // An adopted draft: from its first paint, in the mode its prompt was built with (second code review 2026-12-17).
     assert.match(engine, /const modeTemplateType = finished\.modeTemplateType !== undefined \? finished\.modeTemplateType : \(this\.getActiveModeInfo\(\)\?\.templateType \?\? null\);\s*this\.noteShownCodingAnswer\(finished\.answerType, text, modeTemplateType, finished\.firstPaintAt \?\? Date\.now\(\)\);/);
     // Read at the active-coding-problem step, for heard turns only, judged on the turn alone.
-    assert.match(engine, /const repliesToClarification = !isContinuation && !question && [^\n]*\n\s*&& isClarificationReply\(\{\s*asked: this\.clarifyingQuestionsAsked,/);
+    // Heard turns: a press (no question passed in), and since 2026-12-17 Auto Answer and its prefetch, which pass the heard line in.
+    assert.match(engine, /const heardRun = !question \|\| \(\(runIsAutomatic \|\| isSpeculative\) && process\.env\.NATIVELY_CLARIFY_REPLY_AUTO !== '0'\);\s*const repliesToClarification = !isContinuation && heardRun && [^\n]*\n\s*&& isClarificationReply\(\{\s*asked: this\.clarifyingQuestionsAsked,/);
     assert.match(engine, /bareAnswerType: planAnswer\(\{ question: latestAsk, source: 'what_to_answer' \}\)\.answerType,/);
     assert.match(engine, /\? withAnsweredClarification\(latestAsk, problem, heardSinceAsked\)\s*: withActiveCodingProblem\(latestAsk, problem, activeCoding\.saidAfter\);/);
   });
