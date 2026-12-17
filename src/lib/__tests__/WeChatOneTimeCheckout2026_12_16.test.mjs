@@ -39,7 +39,11 @@ test('the override forces it either way', () => {
 });
 
 test('one wording for the link', () => {
-  assert.match(oneTimeLinkLabel('month'), /WeChat Pay or Alipay: 30 days, no auto-renew/);
+  assert.match(oneTimeLinkLabel('month'), /WeChat Pay: 30 days, no auto-renew/);
+  // Checkout opened with country=CN on 2026-12-17 offers WeChat but not Alipay
+  // (Dodo has AlipayHK, for Hong Kong only), so the label must not promise it.
+  assert.doesNotMatch(oneTimeLinkLabel('month'), /Alipay/);
+  assert.doesNotMatch(oneTimeLinkLabel('year'), /Alipay/);
   assert.match(oneTimeLinkLabel('year'), /1 year, no auto-renew/);
 });
 

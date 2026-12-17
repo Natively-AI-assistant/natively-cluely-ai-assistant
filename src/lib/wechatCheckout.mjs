@@ -94,6 +94,6 @@ export async function resolveWeChatBuyer(getIpCountry) {
 /** The words under a plan's button. One place, so every surface says the same. */
 export function oneTimeLinkLabel(span) {
   return span === 'year'
-    ? 'Pay once with WeChat Pay or Alipay: 1 year, no auto-renew'
-    : 'Pay once with WeChat Pay or Alipay: 30 days, no auto-renew';
+    ? 'Pay once with WeChat Pay: 1 year, no auto-renew'
+    : 'Pay once with WeChat Pay: 30 days, no auto-renew';
 }
