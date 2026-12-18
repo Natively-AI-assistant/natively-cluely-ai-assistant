@@ -199,6 +199,8 @@ export interface BridgeInput {
    */
   diagramTurn?: { note?: string; activeDesignBlock?: string };
   conversationSummary?: string;
+  /** The user's own spoken lines from the whole meeting, for a typed question about what they said. See ComposeInput.ownSpeech. */
+  ownSpeech?: string;
   /**
    * Multi-turn chat history (Settings > Intelligence > Memory > "Chat history").
    *
@@ -691,6 +693,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       questionSpokenByUser: input.surface === 'what-to-answer' && input.questionSpeaker === 'user',
       askedByApp: input.surface === 'what-to-answer' && input.questionSpeaker === 'app',
       typedByUser: input.surface === 'manual-chat',
+      ownSpeech: input.surface === 'manual-chat' ? input.ownSpeech : undefined,
       // The label is used only on a turn that carries nothing the user wrote (ownAnswerShape decidedTopics). With
       // their notes among the evidence it would be discarded, so the answer does not wait for it. The request was
       // started before the evidence was known and is left to finish on its own.

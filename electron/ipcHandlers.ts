@@ -3385,6 +3385,19 @@ export function initializeIpcHandlers(appState: AppState): void {
                   return w.trim() ? w : undefined;
                 } catch { return undefined; }
               })() : undefined,
+              // "list what i have told him so far": the user's own spoken lines from the WHOLE meeting, which the
+              // window above (ten minutes, 6,000 characters) does not hold. Only for that kind of question, so no
+              // other typed turn pays for it. See saidAloudNote in prompt-composer.ts.
+              ownSpeech: answerSurface === 'live' ? (() => {
+                try {
+                  const { asksOwnPastSpeech } = require('./context-intelligence/generation/prompt-composer') as typeof import('./context-intelligence/generation/prompt-composer');
+                  if (!asksOwnPastSpeech(v3Question)) return undefined;
+                  const im: any = appState.getIntelligenceManager?.();
+                  if (typeof im?.getFormattedSpeech !== 'function') return undefined;
+                  const own = String(im.getFormattedSpeech(Number.POSITIVE_INFINITY) ?? '').split('\n').filter((line) => /^\[ME\]: /.test(line)).join('\n');
+                  return own.trim() ? own : undefined;
+                } catch { return undefined; }
+              })() : undefined,
               // Settings > Intelligence > Memory > "Chat history". Read HERE, not
               // in the bridge: context-intelligence has no dependency on the flag
               // registry (see contracts/retrieval-flags.ts for what the first one

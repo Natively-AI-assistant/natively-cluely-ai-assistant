@@ -50,6 +50,9 @@ export interface ComposeInput {
   /** The question was TYPED by the user into a chat box (the 'manual-chat' surface). Not set on Assist, Code hint,
    *  Brainstorm, Recap or follow-ups, whose question comes from the transcript: those are neither heard nor typed. */
   typedByUser?: boolean;
+  /** The user's own spoken lines from the WHOLE meeting ("[ME]: ..." lines, oldest first), sent by the caller only for
+   *  a typed question about what the user themselves said (asksOwnPastSpeech). See saidAloudNote. */
+  ownSpeech?: string;
   /** The topic a pre-check of the heard question returned (ownAnswerPrecheck.ts, off by default); null or absent = undecided. */
   ownPrecheckedTopic?: string | null;
   /** The answer is READ, not said: the launcher's chat (2026-09-29). Drops the
@@ -1780,6 +1783,68 @@ export function typedForSelfNote(input: { modeId: string | undefined; typedByUse
 }
 
 /**
+ * WHAT THE USER SAID ALOUD, LISTED BY CODE (2026-12-18).
+ *
+ * The user types "list what i have told him so far" mid-call. The request holds two records side by side: the [ME]
+ * lines (what the user said) and the Assistant lines (what the app suggested they say). The answer listed the
+ * suggestions as said: "You asked for his account number and the first line of his address" when the user never
+ * did, "your budget tops out at 1,450" when the user said "around fourteen hundred". 8 of 8 recordings in Call
+ * center, and the first recording in Recruiting, Team meeting, General and Sales alike. In a long call it was worse:
+ * the customer's own remarks came back as "you told him" (13 of 13), or the whole pricing sheet did.
+ * A line of advice did not hold in a long call (five wordings, 0 of 4 each), so the code does the part it can do
+ * exactly: it lists the user's own spoken lines under the question.
+ * The lines come from the caller, which holds the whole meeting (ComposeInput.ownSpeech). The "Conversation so far"
+ * block is NOT used for this: it is the last ten minutes and at most 6,000 characters, so "and nothing else" would be
+ * false for anything said before it. No ownSpeech, no note.
+ * A line that is only a greeting or thanks is left out (with it in, every recap began "you've told him four things:
+ * 'Good to meet you, Callum' ...", 8 of 8). When the user has spoken more than OWN_SPEECH_MAX_CHARS the newest lines
+ * are kept and the wording says that earlier speech is not shown.
+ * Only "i" with a past telling verb. Not "what should i say if ...", not "what do i say now", not "what did you
+ * suggest", not "we agreed" (which takes in what the others said), not a request for wording, not a heard question.
+ * NATIVELY_SAID_ALOUD_NOTE=0 turns this off.
+ */
+export const OWN_PAST_SPEECH_RE = /\bi(?:\s+have|['’]ve|\s+had)?\s+(?:(?:already|just|actually|really)\s+)?(?:told|said|promised|quoted|offered|agreed|mentioned|covered|committed|answered|gave|given|confirmed|explained|asked)\b|\b(?:did|have|had)\s+i\s+(?:(?:already|actually|ever|just|really)\s+)?(?:tell|told|say|said|promised?|quoted?|offer(?:ed)?|agreed?|mention(?:ed)?|cover(?:ed)?|commit(?:ted)?|answer(?:ed)?|give|given|gave|confirm(?:ed)?|explain(?:ed)?|ask(?:ed)?)\b/i;
+const MODAL_BEFORE_I_RE = /\b(?:do|does|should|would|could|can|shall|will|might|must)\s+i\b/i;
+const GLUED_BRACKET_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*$/i;
+export const OWN_SPEECH_MAX_CHARS = 12000;
+const GREETING_PHRASE = String.raw`(?:hi|hello|hey|good (?:morning|afternoon|evening)|(?:good|nice|great|lovely) to (?:meet|see) you|thanks?(?: you)?(?: (?:so|very) much)?(?: for (?:coming in|having me|seeing me|making (?:the )?time|taking the call|calling(?: back)?|joining|your time))?)`;
+const GREETING_ONLY_RE = new RegExp(String.raw`^(?:(?:${GREETING_PHRASE}|sure|of course|happy to|no problem|you too|likewise)[\s,.!]*)+$`, 'i');
+const NAME_AFTER_GREETING_RE = new RegExp(String.raw`\b(${GREETING_PHRASE})(,?\s+)([^\s,.!]+)(?=[\s,.!]|$)`, 'gi');
+const NOT_A_NAME_RE = /^(?:yes|no|ok|okay|sure|today|tomorrow|tonight|(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|february|march|april|may|june|july|august|september|october|november|december|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|both|neither|none|all)$/i;
+/**
+ * "Good to meet you, Callum." and "Sure, happy to." tell nobody anything; "Sure, 240 a month." does.
+ * A capitalised word counts as a name only straight after a greeting or thanks: "Hello, Priti." is a greeting,
+ * "Sure, Friday." and "Of course, Tuesday." are answers and stay in the list.
+ */
+const isGreetingOnly = (line: string): boolean => GREETING_ONLY_RE.test(line.replace(NAME_AFTER_GREETING_RE, (whole: string, phrase: string, _gap: string, word: string) => (/^[A-Z]/.test(word) && !NOT_A_NAME_RE.test(word) ? phrase : whole)).trim());
+/** A typed question about what the user themselves said aloud. The caller uses this to decide whether to send ownSpeech. */
+export function asksOwnPastSpeech(question: string | undefined): boolean {
+  const whole = String(question ?? '');
+  if (/\((?:rephrasing request):/.test(whole)) return false;
+  const q = whole.replace(GLUED_BRACKET_RE, '');
+  return OWN_PAST_SPEECH_RE.test(q) && !MODAL_BEFORE_I_RE.test(q) && !/\byou\b/i.test(q) && !isResponseRequest(q) && !wordingRequestNote({ question: q, heard: false });
+}
+export function saidAloudNote(input: { typedByUser: boolean; heard: boolean; question: string | undefined; ownSpeech: string | undefined; conversation: string | undefined }): string {
+  if (process.env.NATIVELY_SAID_ALOUD_NOTE === '0' || !input.typedByUser || input.heard || !asksOwnPastSpeech(input.question)) return '';
+  const all = (String(input.ownSpeech ?? '').match(/^\[ME\]: .*$/gm) ?? []).map((line) => line.slice(6).trim()).filter(Boolean);
+  if (!all.length) return '';
+  const telling = all.filter((line) => !isGreetingOnly(line));
+  let said = telling.length ? telling : all;
+  let capped = false;
+  for (let used = 0, i = said.length - 1; i >= 0; i--) {
+    used += said[i].length + 3;
+    if (used > OWN_SPEECH_MAX_CHARS && i < said.length - 1) { said = said.slice(i + 1); capped = true; break; }
+  }
+  const conversation = String(input.conversation ?? '');
+  const suggestions = /^Assistant:/m.test(conversation) || /^\[ASSISTANT\b[^\]\n]*\]:/m.test(conversation);
+  const lines = said.map((line) => `- ${line}`).join('\n');
+  if (capped) {
+    return `\n(What the user has said aloud in the later part of the meeting, in order, and nothing else:\n${lines}\nSpeech before that is not shown: say so, and do not fill it in from the documents${suggestions ? ' or from an Assistant line, which is a suggestion and may not have been said' : ''}.)`;
+  }
+  return `\n(What the user has said aloud so far, in order, and nothing else:\n${lines}${suggestions ? '\nAn Assistant line is a suggestion, which may not have been said.' : ''})`;
+}
+
+/**
  * ASKED BY THE LECTURER (2026-12-17). In a lecture the heard question is the lecturer's, put to the class. When nothing
  * said or loaded answers it ("does anyone remember which room the lab is in?", "is the midterm open book?"), the
  * answer ended "it's worth checking the course schedule or asking the lecturer directly": advice to ask the person
@@ -2995,7 +3060,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion }))}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary }))}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
