@@ -33,7 +33,7 @@ import { LocalWhisperModelPanel, type ChannelConfig as LocalWhisperChannelConfig
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useShortcuts } from '../hooks/useShortcuts';
 import { isLinux, isMac, isWindows, platformName } from '../utils/platformUtils';
-import { supportsHideAppIcon, supportsProcessDisguise } from '../lib/linuxPlatformPolicy.mjs';
+import { supportsProcessDisguise } from '../lib/linuxPlatformPolicy.mjs';
 import { SettingsToggle } from './settings/SettingsToggle';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import {
@@ -2187,7 +2187,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             if (isWindows && window.electronAPI?.getStealthShortcutGuard) {
                 window.electronAPI.getStealthShortcutGuard().then(setShortcutGuard).catch(() => { });
             }
-            if (supportsHideAppIcon(platformName) && window.electronAPI?.getHideDockIcon) {
+            if ((isMac || isLinux) && window.electronAPI?.getHideDockIcon) {
                 window.electronAPI.getHideDockIcon().then(setHideDockIcon).catch(() => { });
             }
             if (window.electronAPI?.getThemeMode) {
@@ -3222,22 +3222,20 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                     {/* Hide Dock icon — macOS only (#786). Windows has no Dock, and
                                                         its taskbar button already follows the window, so there is
                                                         no toggle to show there. */}
-                                                    {/* Linux: the same setting takes the launcher out of the
-                                                        taskbar (the tray icon stays). */}
-                                                    {supportsHideAppIcon(platformName) && (
+                                                    {isMac && (
                                                         <div className="flex items-center justify-between px-4 py-3">
                                                             <div className="flex items-center gap-4">
                                                                 <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
                                                                     <PanelBottomDashed size={20} />
                                                                 </div>
                                                                 <div>
-                                                                    <h3 className="settings-title text-text-primary">{isLinux ? t('Hide taskbar icon') : t('Hide Dock icon')}</h3>
-                                                                    <p className="text-xs text-text-secondary mt-0.5">{isLinux ? t('Natively stays in the system tray. Nothing else changes.') : t('Natively stays in the menu bar. Nothing else changes.')}</p>
+                                                                    <h3 className="settings-title text-text-primary">{t('Hide Dock icon')}</h3>
+                                                                    <p className="text-xs text-text-secondary mt-0.5">{t('Natively stays in the menu bar. Nothing else changes.')}</p>
                                                                 </div>
                                                             </div>
                                                             <SettingsToggle
                                                                 checked={hideDockIcon}
-                                                                label={isLinux ? t('Hide taskbar icon') : t('Hide Dock icon')}
+                                                                label={t('Hide Dock icon')}
                                                                 onChange={async () => {
                                                                     const previous = hideDockIcon;
                                                                     const newState = !previous;
@@ -3251,6 +3249,42 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                     } catch (err) {
                                                                         setHideDockIcon(previous);
                                                                         console.error('[Settings] Exception setting Hide Dock icon:', err);
+                                                                    }
+                                                                }}
+                                                                className={hideDockIcon ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
+                                                            />
+                                                        </div>
+                                                    )}
+
+                                                    {/* Linux: the same setting takes the launcher out of the
+                                                        taskbar (the tray icon stays). */}
+                                                    {isLinux && (
+                                                        <div className="flex items-center justify-between px-4 py-3">
+                                                            <div className="flex items-center gap-4">
+                                                                <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
+                                                                    <PanelBottomDashed size={20} />
+                                                                </div>
+                                                                <div>
+                                                                    <h3 className="settings-title text-text-primary">{t('Hide taskbar icon')}</h3>
+                                                                    <p className="text-xs text-text-secondary mt-0.5">{t('Natively stays in the system tray. Nothing else changes.')}</p>
+                                                                </div>
+                                                            </div>
+                                                            <SettingsToggle
+                                                                checked={hideDockIcon}
+                                                                label={t('Hide taskbar icon')}
+                                                                onChange={async () => {
+                                                                    const previous = hideDockIcon;
+                                                                    const newState = !previous;
+                                                                    setHideDockIcon(newState); // Optimistic
+                                                                    try {
+                                                                        const result = await window.electronAPI?.setHideDockIcon?.(newState);
+                                                                        if (result && !result.success) {
+                                                                            setHideDockIcon(previous);
+                                                                            console.error('[Settings] Failed to set Hide taskbar icon:', result.error);
+                                                                        }
+                                                                    } catch (err) {
+                                                                        setHideDockIcon(previous);
+                                                                        console.error('[Settings] Exception setting Hide taskbar icon:', err);
                                                                     }
                                                                 }}
                                                                 className={hideDockIcon ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}

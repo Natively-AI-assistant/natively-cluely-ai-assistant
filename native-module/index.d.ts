@@ -377,6 +377,13 @@ export declare function isAccessibilityGranted(): boolean
  */
 export declare function isImeKeyboardActive(): boolean
 
+/**
+ * "ok" | "permission-denied" | "no-devices": whether the stealth keyboard tap
+ * can read a keyboard now. Opens and closes the devices; grabs nothing.
+ * Linux only.
+ */
+export declare function linuxInputAccess(): string
+
 export interface MicUser {
   /** macOS: the capturing process. Windows: unknown (the consent store is per app). */
   pid?: number

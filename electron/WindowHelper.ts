@@ -358,18 +358,31 @@ export class WindowHelper {
    * use it.
    */
   public syncLauncherTaskbarForStealth(): void {
-    if (process.platform !== 'win32' && process.platform !== 'linux') return;
+    if (process.platform === 'linux') {
+      this.syncLinuxLauncherTaskbar();
+      return;
+    }
+    if (process.platform !== 'win32') return;
     const win = this.launcherWindow;
     if (!win || win.isDestroyed()) return;
     try {
-      // Linux: hidden while Undetectable is on, and also whenever the
-      // "Hide taskbar icon" setting is on. Windows: Undetectable only.
-      const hide = process.platform === 'linux'
-        ? this.appState.getHideDockIcon() || !!this.appState.getUndetectable()
-        : !!this.appState.getUndetectable();
-      win.setSkipTaskbar(hide);
+      win.setSkipTaskbar(!!this.appState.getUndetectable());
     } catch (e) {
       // Non-fatal: worst case the taskbar button remains, exactly as before.
+      console.error('[WindowHelper] setSkipTaskbar failed:', e);
+    }
+  }
+
+  /**
+   * Linux: the launcher leaves the taskbar/dock while Undetectable is on, and
+   * whenever "Hide taskbar icon" is on (Natively stays in the tray).
+   */
+  private syncLinuxLauncherTaskbar(): void {
+    const win = this.launcherWindow;
+    if (!win || win.isDestroyed()) return;
+    try {
+      win.setSkipTaskbar(this.appState.getHideDockIcon() || !!this.appState.getUndetectable());
+    } catch (e) {
       console.error('[WindowHelper] setSkipTaskbar failed:', e);
     }
   }
@@ -992,20 +1005,21 @@ export class WindowHelper {
           console.error('[WindowHelper] Failed to apply stealth attributes:', e);
         }
       });
-    } else if (process.platform === 'win32') {
+    } else if (process.platform === 'win32' || process.platform === 'linux') {
       // 'floating' level (HWND_TOPMOST baseline) is not enough to render above
       // fullscreen browser windows (F11). 'screen-saver' uses a higher TOPMOST
       // priority that wins against window-mode fullscreen apps. macOS uses
       // visibleOnFullScreen above; Windows has no equivalent flag, so the level
       // itself is what controls fullscreen visibility. See issue #167.
+      // Linux X11: the same call sets _NET_WM_STATE_ABOVE.
       this.overlayWindow.setAlwaysOnTop(true, 'screen-saver');
-    } else if (process.platform === 'linux') {
-      // X11: stay above other windows (_NET_WM_STATE_ABOVE) and follow the user
-      // across virtual desktops, the Spaces behaviour macOS gets above. Wayland
-      // compositors ignore both requests; there the overlay is a normal window.
-      this.overlayWindow.setAlwaysOnTop(true, 'screen-saver');
-      this.overlayWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-      this.pinOverlayViaCompositor(this.overlayWindow);
+      if (process.platform === 'linux') {
+        // X11: follow the user across virtual desktops, the Spaces behaviour
+        // macOS gets above. Wayland compositors ignore both requests; there the
+        // overlay is pinned through the compositor where it allows it.
+        setVisibleOnAllWorkspacesKeepingDock(this.overlayWindow, true, true);
+        this.pinOverlayViaCompositor(this.overlayWindow);
+      }
     }
 
     this.overlayWindow.loadURL(`${startUrl}?window=overlay`).catch((e) => {

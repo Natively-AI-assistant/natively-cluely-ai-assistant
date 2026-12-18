@@ -84,7 +84,10 @@ test('no microphone information (macOS before 14, no native module): a meeting t
 test('each OS reads only its own identities; an unsupported OS knows no apps', () => {
     assert.equal(appOfProcess('darwin', { path: 'C:\\Program Files\\Zoom\\bin\\Zoom.exe' }), null);
     assert.equal(appOfProcess('win32', { bundleId: 'us.zoom.xos' }), null);
-    assert.equal(appOfProcess('linux', { bundleId: 'us.zoom.xos', path: '/usr/bin/zoom' }), null);
+    // Linux (#732) reads only the executable path: a macOS bundle id alone is nothing there.
+    assert.equal(appOfProcess('linux', { bundleId: 'us.zoom.xos' }), null);
+    assert.equal(appOfProcess('linux', { bundleId: 'us.zoom.xos', path: '/usr/bin/zoom' })?.name, 'Zoom');
+    assert.equal(appOfProcess('freebsd', { bundleId: 'us.zoom.xos', path: '/usr/bin/zoom' }), null);
 });
 
 test('the detector: one prompt per call, after it holds, again only for a new call', () => {

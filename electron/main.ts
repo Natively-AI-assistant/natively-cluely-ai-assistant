@@ -12,7 +12,7 @@ import { speechFailureCause } from '../src/lib/funnel/speechFailure.mjs';
 import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
 import { isWaylandSession } from "./utils/linuxScreenshot";
 import { createLinuxWm, startWindowPoller } from "./services/linuxWm";
-import { effectiveUndetectable, supportsHideAppIcon } from '../src/lib/linuxPlatformPolicy.mjs';
+import { effectiveUndetectable } from '../src/lib/linuxPlatformPolicy.mjs';
 import { createLinuxStealthController, LINUX_STEALTH_STATUS_LINE, type LinuxStealthController, type LinuxStealthMode, type StealthWindowOps } from './services/linuxStealth';
 import { mutterConnectorOrigin } from './services/linuxStealth/mutterDisplays';
 // Dev-only prompt recorder: must wrap fetch before any SDK client exists (inert unless NATIVELY_PROMPT_DEBUG=1, never when packaged).
@@ -9851,8 +9851,9 @@ export class AppState {
     // Linux Undetectable: hidden for a full-screen share. Showing now would put
     // Natively into the share, so Toggle Visibility and the phone's Show wait
     // for the share to end (it comes back by itself then). The phone keeps
-    // getting answers meanwhile and hears the real state back.
-    if (process.platform === 'linux' && this.linuxStealth?.isHidingForShare() && !this.windowHelper.isVisible()) {
+    // getting answers meanwhile and hears the real state back. linuxStealth
+    // exists only on Linux (armLinuxStealth), so macOS/Windows never enter.
+    if (this.linuxStealth?.isHidingForShare() && !this.windowHelper.isVisible()) {
       console.log('[LinuxStealth] show refused: a full-screen share is running; Natively returns when it ends');
       this.phoneVisibility?.windowChanged();
       return;
@@ -11170,11 +11171,26 @@ export class AppState {
     this._enforceDockState(false, this.windowHelper.getMainWindow(), 0, maxAttempts);
   }
 
+  /**
+   * Linux "Hide taskbar icon": the same persisted setting as macOS "Hide Dock
+   * icon", but Linux has no Dock or activation policy: it is the launcher's
+   * taskbar entry (the other windows are always skipTaskbar). Applied now.
+   */
+  private setLinuxHideTaskbarIcon(enabled: boolean): boolean {
+    this.hideDockIcon = enabled;
+    SettingsManager.getInstance().set('hideDockIcon', enabled);
+    console.log(`[AppState] hideDockIcon (Linux taskbar) set to ${enabled}`);
+    this.windowHelper.syncLauncherTaskbarForStealth();
+    return true;
+  }
+
   public getHideDockIcon(): boolean {
+    // Linux: the same setting hides the launcher's taskbar entry
+    // (WindowHelper.syncLauncherTaskbarForStealth).
+    if (process.platform === 'linux') return this.hideDockIcon;
     // Windows has no Dock: report the setting as off there rather than a value
-    // that changes nothing. Linux: the same setting hides the launcher's
-    // taskbar entry (WindowHelper.syncLauncherTaskbarForStealth).
-    return supportsHideAppIcon(process.platform) && this.hideDockIcon;
+    // that changes nothing.
+    return process.platform === 'darwin' && this.hideDockIcon;
   }
 
   /**
@@ -11184,17 +11200,11 @@ export class AppState {
    * report the platform rather than pretend it applied.
    */
   public setHideDockIcon(enabled: boolean): boolean {
-    if (!supportsHideAppIcon(process.platform)) return false;
+    if (process.platform === 'linux') return this.setLinuxHideTaskbarIcon(enabled);
+    if (process.platform !== 'darwin') return false;
     this.hideDockIcon = enabled;
     SettingsManager.getInstance().set('hideDockIcon', enabled);
     console.log(`[AppState] hideDockIcon set to ${enabled}`);
-
-    // Linux has no Dock or activation policy: the setting is the launcher's
-    // taskbar entry (the other windows are always skipTaskbar). Applied now.
-    if (process.platform === 'linux') {
-      this.windowHelper.syncLauncherTaskbarForStealth();
-      return true;
-    }
 
     // In undetectable mode the tile is hidden either way; nothing to drive.
     // The setting takes effect when undetectable is turned off.

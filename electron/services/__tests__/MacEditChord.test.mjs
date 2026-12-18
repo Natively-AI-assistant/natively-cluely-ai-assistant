@@ -54,7 +54,8 @@ test('only global binds go in the table', async () => {
 
 test('the tap gets the table on macOS, and the guard stays Windows only', () => {
   const manager = readFileSync(path.join(root, 'electron/services/StealthKeyboardManager.ts'), 'utf8');
-  assert.match(manager, /if \(process\.platform !== 'win32' && process\.platform !== 'darwin'\) return \[\];/);
+  // Linux (#732) may join the gate; it takes the Windows (global chord) table.
+  assert.match(manager, /if \(process\.platform !== 'win32' && process\.platform !== 'darwin'(?: && process\.platform !== 'linux')?\) return \[\];/);
   assert.match(manager, /: KeybindManager\.getInstance\(\)\.getMacEditChordTable\(\);/);
   const guard = manager.slice(manager.indexOf('private maybeStartGuard(): void {'));
   assert.match(guard, /^private maybeStartGuard\(\): void \{\s*if \(process\.platform !== 'win32'\) return;/);

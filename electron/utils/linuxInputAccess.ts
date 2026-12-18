@@ -15,7 +15,9 @@ export function linuxInputAccessHelp(access: LinuxInputAccess | string, user = '
       return (
         'Stealth typing needs read access to your keyboard (/dev/input).\n' +
         'Recommended: a narrow udev rule that grants ONE keyboard to your seat, e.g. ' +
-        '/etc/udev/rules.d/90-natively-keyboard.rules with\n' +
+        // Numbered below 73: systemd applies TAG+="uaccess" in 73-seat-late.rules,
+        // so a rule that sorts after it adds the tag too late and grants nothing.
+        '/etc/udev/rules.d/70-natively-keyboard.rules with\n' +
         '  SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", TAG+="uaccess"\n' +
         'then run: sudo udevadm control --reload && sudo udevadm trigger.\n' +
         'Alternative: sudo usermod -aG input ' + user + ' and log out and back in. ' +

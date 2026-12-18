@@ -19,6 +19,10 @@ test('permission-denied recommends the narrow udev rule first, then the group wi
     assert.match(t, /EVERY process.*keylogger-equivalent/s);
     assert.match(t, /never runs these commands or uses sudo/);
     assert.match(t, /log out/i);
+    // systemd applies TAG+="uaccess" in 73-seat-late.rules: a rule file that
+    // sorts after it (90-…) adds the tag too late and never grants access.
+    const ruleFile = t.match(/rules\.d\/(\d+)-natively-keyboard\.rules/);
+    assert.ok(ruleFile && Number(ruleFile[1]) < 73, `the rule must sort before 73-seat-late.rules, got ${ruleFile?.[0]}`);
 });
 
 test('no-devices and unknown states each get their own message', () => {

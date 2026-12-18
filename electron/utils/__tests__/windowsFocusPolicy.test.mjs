@@ -314,7 +314,8 @@ test('Windows: the idle window is a long backstop, not the 10s macOS tap-mode ti
   );
   assert.match(
     mgr,
-    /idleTimeoutMs\(\)[\s\S]{0,220}process\.platform === 'win32'[\s\S]{0,120}IDLE_TIMEOUT_WIN32_MS/,
+    // Linux (#732) shares the Windows backstop: `win32' || ... 'linux'`.
+    /idleTimeoutMs\(\)[\s\S]{0,520}process\.platform === 'win32'(?: \|\| process\.platform === 'linux')?[\s\S]{0,120}IDLE_TIMEOUT_WIN32_MS/,
     'BUG: the platform must select the timeout via idleTimeoutMs().',
   );
   assert.match(
@@ -573,7 +574,8 @@ test('main registers real stealth-tap handlers on Windows (not the non-desktop n
   // The gate that decides real-vs-stub must include win32.
   assert.match(
     mainSource,
-    /process\.platform === 'darwin' \|\| process\.platform === 'win32'\) \{[\s\S]{0,1600}stealth-tap:start'/,
+    // Linux (#732) may join the same gate with `|| process.platform === 'linux'`.
+    /process\.platform === 'darwin' \|\| process\.platform === 'win32'(?: \|\| process\.platform === 'linux')?\) \{[\s\S]{0,1600}stealth-tap:start'/,
     'BUG: stealth-tap:* handlers must be registered for win32 with the real manager, or ' +
       'stealthTapStart() no-ops and click-to-type never engages the hook.',
   );
