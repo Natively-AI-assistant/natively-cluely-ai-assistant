@@ -33,7 +33,7 @@ import {
 } from '../../llm/userInstructionContract';
 import { enumerableFormLine, ENUMERABLE_FORM_LINE } from '../../llm/answerStyle';
 import { looksLikeQuestion } from '../question/question-resolver';
-import { responseRequestNamesItsSubject } from '../question/turn-classifier';
+import { isResponseRequest, responseRequestNamesItsSubject } from '../question/turn-classifier';
 
 export interface ComposeInput {
   /** The clock for the TODAY line (tests pass a fixed date; live turns omit it). */
@@ -1742,6 +1742,44 @@ export function wordingRequestNote(input: { question: string | undefined; heard:
 }
 
 /**
+ * TYPED FOR THE USER THEMSELVES (2026-12-18). In Sales and Call center the persona speaks to the customer and closes
+ * with a question to them. A question the user TYPES mid-call is theirs ("what is the first year total on practice
+ * with the 12 month term", "is training on the sheet", "what do i need to check first"), and the answer still came
+ * back as a line for the customer: "Yes, training is on the sheet: two 1 hour remote sessions, included. Would it
+ * help to walk through what those sessions cover for your reception team?", "I need to check your identity ...
+ * Could you give me those two?". On three new meetings of typed questions, recorded four times: 14 of 44 answers in
+ * these two modes spoke to the customer (Recruiting 0 of 20, where the answer already speaks to the user).
+ * The recorded requests replayed with and without this line, alternating: answers ending with a question 7 of 44
+ * without, 0 of 44 with, at the same length (65 and 64 words).
+ * THE WORDING IS SHORT ON PURPOSE. A first form added "and only they read the answer: answer them directly", and
+ * that made a summary count the customer's opening remark as a question ("she's asked three things") in 9 of 10
+ * replays against 1 of 14 without any line. This form: 1 of 14.
+ * Not for a request for words or questions for the other person ("what do i say if she asks for 20 percent off",
+ * "give me two questions to ask him", "draft a reply"), and not for the customer's words relayed as they came ("she
+ * wants 20 percent off", "he says he already sent a reading"): there the line to say is what the user wants, and
+ * those requests are left exactly as they were.
+ * The same thing is already said in the job modes for a typed question about the user's own private notes
+ * (PRIVATE_TYPED_NOTE). NATIVELY_TYPED_FOR_SELF_NOTE=0 turns it off; NATIVELY_TYPED_FOR_SELF_MODES (comma list)
+ * replaces the modes.
+ */
+export const TYPED_FOR_SELF_NOTE = '\n(The user typed this to you, for themselves: it is not a line for the other person, so no question or offer to that person.)';
+/** What the other person just said or asked, typed in as it came: "she wants 20 percent off", "he says it is too expensive". */
+export const RELAYS_THE_OTHER_PERSON_RE = /^\s*(?:(?:and|so|ok(?:ay)?|now|also|then|well)[\s,]+)?(?:she|he|they|the\s+(?:customer|client|caller|buyer|prospect|candidate|interviewer)|customer|client|caller)\b/i;
+export const TYPED_FOR_SELF_MODES_DEFAULT = 'sales,call-center';
+/** The user wants words, a question or a message FOR the other person. */
+export const ASKS_WORDS_FOR_THEM_RE = /\b(?:what|how)\b[^?.]{0,40}\b(?:do|should|would|can|could|shall|will)\s+(?:i|we)\s+(?:say|tell|ask|answer|reply|respond|put|phrase|word|frame|handle|offer|pitch|counter|open|close|position|present|sell|justify|defend)\b|\bwhat\s+to\s+(?:say|tell|ask|answer|offer)\b|\bhelp\s+me\s+(?:answer|respond|say|phrase|reply|ask)\b|\b(?:give|write|draft|suggest|prepare|send|make)\b[^?.]{0,40}\b(?:lines?|answers?|responses?|repl(?:y|ies)|questions?|emails?|messages?|scripts?|pitch|talking points?|follow[- ]ups?|openers?|rebuttals?|wording)\b|\b(?:reword|rephrase|rewrite|script)\b|\b(?:tell|ask|answer|offer|pitch)\s+(?:her|him|them|the (?:customer|client|caller|buyer|prospect))\b|\bquestions?\s+(?:to|i (?:can|could|should))\s+ask\b/i;
+export function typedForSelfNote(input: { modeId: string | undefined; typedByUser: boolean; heard: boolean; question: string | undefined }): string {
+  if (process.env.NATIVELY_TYPED_FOR_SELF_NOTE === '0' || !input.typedByUser || input.heard) return '';
+  const raw = process.env.NATIVELY_TYPED_FOR_SELF_MODES;
+  const modes = new Set(String(raw === undefined ? TYPED_FOR_SELF_MODES_DEFAULT : raw).split(',').map((m) => m.trim()).filter(Boolean));
+  if (!modes.has(String(input.modeId))) return '';
+  // The whole question, a glued-on previous question included: "say that again (rephrasing request: ...)" asks for words.
+  const q = String(input.question ?? '');
+  if (!q.trim() || ASKS_WORDS_FOR_THEM_RE.test(q) || RELAYS_THE_OTHER_PERSON_RE.test(q) || isResponseRequest(q) || /\((?:rephrasing request):/.test(q)) return '';
+  return TYPED_FOR_SELF_NOTE;
+}
+
+/**
  * ASKED BY THE LECTURER (2026-12-17). In a lecture the heard question is the lecturer's, put to the class. When nothing
  * said or loaded answers it ("does anyone remember which room the lab is in?", "is the midterm open book?"), the
  * answer ended "it's worth checking the course schedule or asking the lecturer directly": advice to ask the person
@@ -2957,7 +2995,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion }))}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
