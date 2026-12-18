@@ -601,6 +601,33 @@ export function sentenceCountLine(question: string, gistInUse = false): string {
     : `This question asks for ${n} sentences: the spoken answer is exactly ${n} sentences, with none added.`) + gist;
 }
 
+/**
+ * "... in two lines" (2026-12-18).
+ *
+ * Typed in a team meeting, "summarise the open risks in two lines" came back "Two open risks: ..." followed by three
+ * of them, in both recordings: the count of lines was read as a count of risks, and one item of the notes was left
+ * out to fit. Nothing in the request carried the count ("lines" is not "sentences"). Same reading rules as the
+ * sentence count above: the question's own words only, and when in doubt no line. The count has to close its clause
+ * ("in two lines.", "in two lines, what ..."): "in a line management role" and "in one line item" are not counts.
+ * NATIVELY_LINE_COUNT_LINE=0 turns this off.
+ */
+export const LINE_COUNT_RE = /\b(?:in|within)\s+(one|a\s+single|two|three|four|five|[1-5])\s+(?:(?:simple|short|plain|quick|clear|brief)\s+)?lines?\b(?=\s*(?:[,.?!;:]|$|please\b|max\b|maximum\b|at (?:the )?most\b|tops\b|or so\b|and\b|then\b|plus\b))|\b(one|two|three)[- ]line\s+(?:summary|answer|version|explanation|description|reply|recap|overview|update|status|take)\b/i;
+export function lineCountLine(question: string, gistInUse = false): string {
+  if (process.env.NATIVELY_LINE_COUNT_LINE === '0') return '';
+  const own = String(question ?? '').replace(/\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/, '');
+  const m = LINE_COUNT_RE.exec(own);
+  if (!m) return '';
+  if (/\b(?:each|every|per|apiece|respectively|say more|expand|elaborate|more detail|longer|code|function|script|file|log|csv)\b/i.test(own)) return '';
+  if (/(?:\b(?:not|never|more than|longer than|rather than|instead of|answered|replied|said|wrote|gave|have to be|need to be)|n['\u2019]t)\b[^.?!]*$/i.test(own.slice(0, m.index))) return '';
+  if (/^\s*,?\s*(?:max|maximum|at (?:the )?most|tops|or so|and|then|plus|followed by|with|before|first)\b/i.test(own.slice(m.index + m[0].length))) return '';
+  const said = (m[1] ?? m[2]).toLowerCase().replace(/\s+/g, ' ');
+  const n = SENTENCE_COUNT_WORDS[said] ?? said;
+  const gist = gistInUse ? ' The [[GIST]] line is not part of it.' : '';
+  return (n === 'one'
+    ? 'This question asks for one line: the answer is exactly one short line, with no second one.'
+    : `This question asks for ${n} lines: the answer is exactly ${n} short lines, each on its own line, with none added. "${n[0].toUpperCase()}${n.slice(1)}" counts the lines, not the things in them: do not say how many things there are, and fit every one of them into those lines.`) + gist;
+}
+
 export function listFormLine(d: Readonly<TurnDecision>, typedByUser = false): string {
   if (d.questionTypes.includes('CODING_TASK' as never)) return '';
   const typed = typedByUser && process.env.NATIVELY_TYPED_LIST_FORM !== '0';
@@ -3193,7 +3220,9 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
       : '',
     asksSentenceCount && sentenceCountLine(d.resolvedQuestion)
       ? push('sentence_count', `<presentation_instruction note="Length this question asks for. Affects length ONLY.">\n${sentenceCountLine(d.resolvedQuestion, system.includes('[[GIST]]'))}\n</presentation_instruction>`)
-      : '',
+      : asksSentenceCount && lineCountLine(d.resolvedQuestion)
+        ? push('line_count', `<presentation_instruction note="Length this question asks for. Affects length ONLY.">\n${lineCountLine(d.resolvedQuestion, system.includes('[[GIST]]'))}\n</presentation_instruction>`)
+        : '',
     defaultLength ? push('default_length', defaultLength) : '',
     // After the length default on purpose: the note says what that limit does
     // and does not cover on a diagram turn.
