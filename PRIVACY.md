@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: December 17th 2026_
+_Last updated: December 18th 2026_
 
 This policy describes how **Natively** — the desktop application, the **Natively Pro** licensed features, and the **Natively API** managed service — handles your data. We've tried to write it like a person, not a lawyer.
 
@@ -72,7 +72,7 @@ For Natively Pro, the Natively API, and the Free Trial we maintain a small opera
 | Request log — one line for each request your app makes to the Natively API (AI, speech-to-text, search, documents, key and licence checks): the time, the endpoint, the result code, how long it took, which provider served it, which Natively account or trial it was for, and your device | Diagnose failed or slow requests and answer support questions about a particular customer | 90 days |
 | Feature activity reported by the app — which built-in feature ran (for example Technical Interview or Meeting Copilot), whether it completed, failed or was cancelled, how long it took, and a category for any error | Understand which features are used, diagnose failures, and evidence usage in a billing dispute where the work ran on your own device and our servers therefore never saw it | Same as above |
 | App context — application version, operating system, and a random installation identifier generated on your device | Tell one installation of your licence apart from another, and reproduce version-specific bugs | Same as above |
-| Diagnostics — timings and counts from the answer pipeline (how long a step took, how many documents were consulted, whether re-ranking ran) | Diagnose slow or failing behaviour | 30 days in Axiom; error events up to 90 days in Sentry; the short list sent to PostHog up to 1 year (§3.2.2) |
+| Diagnostics — timings and counts from the answer pipeline (how long a step took, how many documents were consulted, whether re-ranking ran) | Diagnose slow or failing behaviour | 30 days in Axiom; error events up to 90 days in Sentry; the short list sent to PostHog for as long as our PostHog plan keeps data (§3.2.2) |
 | Free Trial token, started_at / expires_at | Provide and time-limit the trial | Until 90 days after trial expiry |
 | Anti-abuse signals (rate-limited IP, multi-account heuristics) | Prevent trial farming, refund-rebuy abuse, license sharing | Up to 12 months from last signal |
 | Support correspondence | Answer your questions and keep a record of what we agreed | Up to 3 years from the last message in the thread |
@@ -250,7 +250,7 @@ when you have one, your trial, Natively key or Pro licence.
   identifier only in a one-way hashed form; Axiom stores it, with your hardware identifier and which
   Natively account, trial or Pro licence it belongs to, so we can match a support request to the right
   person and installation. The app itself holds no key for any of these services.
-- **How long:** Axiom, where every event goes, keeps them for 30 days. Sentry keeps the error events it receives for up to 90 days. PostHog keeps its short list of events for up to 1 year.
+- **How long:** Axiom, where every event goes, keeps them for 30 days. Sentry keeps the error events it receives for up to 90 days. PostHog keeps its short list of events for as long as our PostHog plan keeps data.
 - **When:** in batches about every 30 seconds; while a meeting runs they wait and are sent after it.
   While they wait during a meeting, the app writes them to its folder every minute. What has not
   been sent when you quit the app, or when an error in the app's own code makes it close, is written
