@@ -1,91 +1,68 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../dist-electron/electron/utils');
-const { parsePortalResponse, portalScreenshotArgs, capturePortalScreenshot } = require(path.join(dist, 'linuxPortalScreenshot.js'));
+const { portalRequestPath, portalScreenshotOptions, capturePortalScreenshot } = require(path.join(dist, 'linuxPortalScreenshot.js'));
 const { captureLinuxScreenshot } = require(path.join(dist, 'linuxScreenshot.js'));
 
-// Real dbus-monitor output (GNOME 50, Ubuntu 26.04), signals emitted with gdbus.
-const MONITOR = `signal time=1797592591.181351 sender=org.freedesktop.DBus -> destination=:1.541 serial=2 path=/org/freedesktop/DBus; interface=org.freedesktop.DBus; member=NameAcquired
-   string ":1.541"
-signal time=1797592592.187928 sender=:1.542 -> destination=(null destination) serial=2 path=/org/freedesktop/portal/desktop/request/1_99/natively_abc; interface=org.freedesktop.portal.Request; member=Response
-   uint32 0
-   array [
-      dict entry(
-         string "uri"
-         variant             string "file:///tmp/a%20b.png"
-      )
-   ]
-signal time=1797592592.196071 sender=:1.543 -> destination=(null destination) serial=2 path=/org/freedesktop/portal/desktop/request/1_99/natively_def; interface=org.freedesktop.portal.Request; member=Response
-   uint32 1
-   array [
-   ]
-`;
-
-test('parses the URI of a successful Response for our token only', () => {
-  assert.deepEqual(parsePortalResponse(MONITOR, 'natively_abc'), { code: 0, uri: 'file:///tmp/a%20b.png' });
-  assert.deepEqual(parsePortalResponse(MONITOR, 'natively_def'), { code: 1, uri: null });
-  assert.equal(parsePortalResponse(MONITOR, 'natively_zzz'), null);
+test('request path follows the portal rule for the caller name and token', () => {
+  assert.equal(portalRequestPath(':1.576', 'natively_ab'), '/org/freedesktop/portal/desktop/request/1_576/natively_ab');
 });
 
-test('waits while a successful Response is only half printed', () => {
-  const cut = MONITOR.slice(0, MONITOR.indexOf('dict entry('));
-  assert.equal(parsePortalResponse(cut, 'natively_abc'), null);
+test('Screenshot options carry the token and the interactive flag', () => {
+  assert.deepEqual(portalScreenshotOptions('t1', true), {
+    handle_token: { sig: 's', value: 't1' }, interactive: { sig: 'b', value: true }, modal: { sig: 'b', value: false },
+  });
 });
 
-test('gdbus args carry the token and the interactive flag', () => {
-  const a = portalScreenshotArgs('natively_x', true);
-  assert.equal(a[0], 'call');
-  assert.ok(a.includes('org.freedesktop.portal.Screenshot.Screenshot'));
-  assert.match(a.at(-1), /'handle_token': <'natively_x'>/);
-  assert.match(a.at(-1), /'interactive': <true>/);
-  assert.match(portalScreenshotArgs('t', false).at(-1), /'interactive': <false>/);
-});
-
-function fakeSpawn(responseFor) {
+// A fake connection that answers the Screenshot call with a Response signal.
+function fakeConn(code, results) {
   const calls = [];
-  const spawn = (cmd, args) => {
-    const child = new EventEmitter();
-    child.stdout = new EventEmitter();
-    child.stderr = new EventEmitter();
-    child.kill = () => {};
-    calls.push({ cmd, args, child });
-    if (cmd === 'dbus-monitor') {
-      setImmediate(() => child.stdout.emit('data', 'signal time=1 sender=org.freedesktop.DBus -> destination=:1.5 serial=2 path=/org/freedesktop/DBus; interface=org.freedesktop.DBus; member=NameAcquired\n   string ":1.5"\n'));
-    } else if (cmd === 'gdbus') {
-      const token = /'handle_token': <'([^']+)'>/.exec(args.at(-1))[1];
-      const monitor = calls.find((c) => c.cmd === 'dbus-monitor').child;
-      setImmediate(() => {
-        child.emit('close', 0);
-        monitor.stdout.emit('data', responseFor(token));
-      });
-    }
-    return child;
+  let listener = null;
+  let closed = false;
+  const conn = {
+    uniqueName: ':1.42',
+    onSignal(fn) { listener = fn; return () => { listener = null; }; },
+    async call(opts) {
+      calls.push(opts.member);
+      if (opts.member === 'Screenshot') {
+        const token = opts.body[1].handle_token.value;
+        setImmediate(() => {
+          // Someone else's answer first: must be ignored.
+          listener?.({ type: 4, interface: 'org.freedesktop.portal.Request', member: 'Response', path: '/org/freedesktop/portal/desktop/request/1_42/other', body: [0, { uri: 'file:///wrong.png' }] });
+          listener?.({ type: 4, interface: 'org.freedesktop.portal.Request', member: 'Response', path: `/org/freedesktop/portal/desktop/request/1_42/${token}`, body: [code, results] });
+        });
+        return ['/org/freedesktop/portal/desktop/request/1_42/' + token];
+      }
+      return [];
+    },
+    close() { closed = true; },
   };
-  return { spawn, calls };
+  return { conn, calls, isClosed: () => closed };
 }
 
-const response = (token, code, uri) =>
-  `signal time=2 sender=:1.9 -> destination=:1.5 serial=9 path=/org/freedesktop/portal/desktop/request/1_5/${token}; interface=org.freedesktop.portal.Request; member=Response\n   uint32 ${code}\n   array [\n` +
-  (uri ? `      dict entry(\n         string "uri"\n         variant             string "${uri}"\n      )\n` : '') +
-  '   ]\n';
-
-test('capture: monitor first, then gdbus, then moves the file to out', async () => {
-  const { spawn, calls } = fakeSpawn((t) => response(t, 0, 'file:///home/u/Pictures/Screenshot%201.png'));
+test('capture: AddMatch before Screenshot, our Response only, file moved, connection closed', async () => {
+  const f = fakeConn(0, { uri: 'file:///home/u/Pictures/Screenshot%201.png' });
   const moved = [];
-  await capturePortalScreenshot('/out.png', true, { spawn, move: (a, b) => moved.push([a, b]) });
-  assert.deepEqual(calls.map((c) => c.cmd), ['dbus-monitor', 'gdbus']);
+  await capturePortalScreenshot('/out.png', true, { connect: async () => f.conn, move: (a, b) => moved.push([a, b]) });
+  assert.deepEqual(f.calls, ['AddMatch', 'Screenshot']);
   assert.deepEqual(moved, [['/home/u/Pictures/Screenshot 1.png', '/out.png']]);
+  assert.equal(f.isClosed(), true);
 });
 
-test('capture: a user cancel rejects with PortalCancelledError', async () => {
-  const { spawn } = fakeSpawn((t) => response(t, 1));
-  await assert.rejects(capturePortalScreenshot('/out.png', true, { spawn, move: () => {} }), { name: 'PortalCancelledError' });
+test('capture: a user cancel rejects with PortalCancelledError and closes', async () => {
+  const f = fakeConn(1, {});
+  await assert.rejects(capturePortalScreenshot('/out.png', true, { connect: async () => f.conn, move: () => {} }), { name: 'PortalCancelledError' });
+  assert.equal(f.isClosed(), true);
+});
+
+test('capture: no answer times out', async () => {
+  const conn = { uniqueName: ':1.1', onSignal: () => () => {}, call: async () => [], close() {} };
+  await assert.rejects(capturePortalScreenshot('/o.png', false, { connect: async () => conn, timeoutMs: 20 }), /timed out/);
 });
 
 test('captureLinuxScreenshot: Wayland tries the portal before any tool', async () => {

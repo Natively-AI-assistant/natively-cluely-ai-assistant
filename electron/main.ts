@@ -10171,7 +10171,10 @@ export class AppState {
       // 80ms to give the GPU render server one full v-sync cycle + overhead,
       // which consistently avoids the black-frame artifact without the
       // excessive 150ms latency the old value imposed.
-      await new Promise(resolve => setTimeout(resolve, process.platform === 'darwin' ? 80 : 40));
+      // Linux: hide() is an unmap the compositor applies on a later frame, and
+      // GNOME's portal screenshot freezes the screen as soon as it is asked.
+      // Measured on GNOME 50 Wayland: at 40ms the overlay was in the image.
+      await new Promise(resolve => setTimeout(resolve, process.platform === 'darwin' ? 80 : process.platform === 'linux' ? 250 : 40));
       return await capture(session);
     } finally {
       try {

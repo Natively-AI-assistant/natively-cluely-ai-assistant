@@ -3,13 +3,15 @@
  *
  * On GNOME Wayland the shell tools do not work (gnome-screenshot 50 hangs; X11
  * grabs see only XWayland), and the portal is the supported way. Approach
- * borrowed from PR #327 (portal, not shell tools, on Wayland); the transport is
- * different: no D-Bus library ships with the app, so we use the two CLIs every
- * GNOME/KDE desktop has, argv arrays and no shell:
- *   1. dbus-monitor watches for the portal's Request.Response signal.
- *   2. gdbus calls Screenshot with a handle_token unique to this call.
- *   3. The Response for that token carries the saved file's URI; we move the
- *      file to `out`.
+ * borrowed from PR #327 (portal, not shell tools, on Wayland).
+ *
+ * The portal answers with a Response signal sent to the caller's own bus
+ * connection, so one connection must stay open from the call to the answer
+ * (gdbus disconnects at once and the answer is lost; measured on GNOME 50).
+ * linuxDbus provides that connection:
+ *   1. AddMatch for Request.Response on the request path for our token.
+ *   2. Call Screenshot with that handle_token.
+ *   3. The Response carries the saved file's URI; we move the file to `out`.
  * interactive=true opens the desktop's own screenshot UI (area/window/screen),
  * which is what "selective screenshot" needs on Wayland. interactive=false asks
  * the user once for permission, then captures silently.
@@ -17,63 +19,42 @@
  * Callers: linuxScreenshot.captureLinuxScreenshot, Wayland sessions only.
  */
 import fs from 'node:fs';
-import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { connectSessionBus, type DbusConnection, type Message } from './linuxDbus';
 
+const PORTAL = 'org.freedesktop.portal.Desktop';
+const PORTAL_PATH = '/org/freedesktop/portal/desktop';
 const REQUEST_IFACE = 'org.freedesktop.portal.Request';
 
-export interface PortalResponse {
-  /** 0 success, 1 cancelled by the user, 2 other failure (portal spec). */
-  code: number;
-  uri: string | null;
+/** Pure: the object path the portal will use for this caller and token. */
+export function portalRequestPath(uniqueName: string, token: string): string {
+  return `${PORTAL_PATH}/request/${uniqueName.replace(/^:/, '').replace(/\./g, '_')}/${token}`;
 }
 
-/**
- * Pure: reads dbus-monitor text and returns the Response for `token`, once its
- * full message (header, code, results) has arrived. Null until then.
- */
-export function parsePortalResponse(text: string, token: string): PortalResponse | null {
-  const blocks = text.split(/\n(?=(?:signal|method call|method return|error) )/);
-  for (const block of blocks) {
-    if (!block.startsWith('signal ')) continue;
-    if (!block.includes(`interface=${REQUEST_IFACE}`) || !block.includes('member=Response')) continue;
-    const path = /path=(\S+?);/.exec(block)?.[1] ?? '';
-    if (!path.endsWith(`/${token}`)) continue;
-    const code = /^\s*u?int32 (\d+)/m.exec(block);
-    if (!code) return null;
-    const n = Number(code[1]);
-    if (n !== 0) return { code: n, uri: null };
-    const uri = /string "uri"\s*\n?\s*variant\s+string "([^"]*)"/.exec(block)?.[1] ?? null;
-    // A success whose results have not been printed yet: wait for more text.
-    if (uri === null && !/\]\s*$/.test(block.trimEnd())) return null;
-    return { code: 0, uri };
+/** Pure: Screenshot options. */
+export function portalScreenshotOptions(token: string, interactive: boolean) {
+  return {
+    handle_token: { sig: 's', value: token },
+    interactive: { sig: 'b', value: interactive },
+    modal: { sig: 'b', value: false },
+  };
+}
+
+export class PortalCancelledError extends Error {
+  constructor() {
+    super('Screenshot cancelled');
+    this.name = 'PortalCancelledError';
   }
-  return null;
 }
-
-/** Arguments for the gdbus call. Pure, for tests. */
-export function portalScreenshotArgs(token: string, interactive: boolean): string[] {
-  return [
-    'call', '--session',
-    '--dest', 'org.freedesktop.portal.Desktop',
-    '--object-path', '/org/freedesktop/portal/desktop',
-    '--method', 'org.freedesktop.portal.Screenshot.Screenshot',
-    '',
-    `{'handle_token': <'${token}'>, 'interactive': <${interactive ? 'true' : 'false'}>, 'modal': <false>}`,
-  ];
-}
-
-export type Spawn = (cmd: string, args: string[]) => ChildProcess;
 
 export interface PortalDeps {
-  spawn?: Spawn;
+  connect?: () => Promise<DbusConnection>;
   /** Moves the portal's file to `out`. */
   move?: (from: string, to: string) => void;
   timeoutMs?: number;
+  token?: string;
 }
-
-const defaultSpawn: Spawn = (cmd, args) => spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
 
 const defaultMove = (from: string, to: string) => {
   try {
@@ -86,72 +67,42 @@ const defaultMove = (from: string, to: string) => {
   }
 };
 
-export class PortalCancelledError extends Error {
-  constructor() {
-    super('Screenshot cancelled');
-    this.name = 'PortalCancelledError';
-  }
-}
-
 /** Takes a screenshot through the portal into `out`. Rejects on cancel/failure. */
-export function capturePortalScreenshot(out: string, interactive: boolean, deps: PortalDeps = {}): Promise<void> {
-  const run = deps.spawn ?? defaultSpawn;
+export async function capturePortalScreenshot(out: string, interactive: boolean, deps: PortalDeps = {}): Promise<void> {
   const move = deps.move ?? defaultMove;
-  // A user picking an area needs time; a permitted silent capture is instant,
-  // but the first one waits on the permission dialog.
+  // A user picking an area needs time; the first silent capture waits on the
+  // permission dialog.
   const timeoutMs = deps.timeoutMs ?? 120_000;
-  const token = `natively_${randomBytes(6).toString('hex')}`;
-
-  return new Promise<void>((resolve, reject) => {
-    let monitor: ChildProcess | null = null;
-    let settled = false;
-    let text = '';
-    let called = false;
-    const finish = (err: Error | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      try { monitor?.kill(); } catch { /* already gone */ }
-      if (err) reject(err); else resolve();
-    };
-    const timer = setTimeout(() => finish(new Error('portal screenshot timed out')), timeoutMs);
-
-    const callPortal = () => {
-      if (called) return;
-      called = true;
-      const call = run('gdbus', portalScreenshotArgs(token, interactive));
-      let err = '';
-      call.stderr?.on('data', (d) => { err += String(d); });
-      call.on('error', (e) => finish(e));
-      call.on('close', (code) => {
-        if (code !== 0) finish(new Error(`gdbus Screenshot failed (${code}): ${err.trim()}`));
+  const token = deps.token ?? `natively_${randomBytes(6).toString('hex')}`;
+  const conn = await (deps.connect ?? (() => connectSessionBus()))();
+  let timer: NodeJS.Timeout | undefined;
+  let unsubscribe: (() => void) | undefined;
+  try {
+    const requestPath = portalRequestPath(conn.uniqueName, token);
+    const answer = new Promise<{ code: number; results: Record<string, unknown> }>((resolve, reject) => {
+      unsubscribe = conn.onSignal((m: Message) => {
+        if (m.interface !== REQUEST_IFACE || m.member !== 'Response' || m.path !== requestPath) return;
+        resolve({ code: Number(m.body[0]), results: (m.body[1] ?? {}) as Record<string, unknown> });
       });
-    };
-
-    monitor = run('dbus-monitor', ['--session', `type='signal',interface='${REQUEST_IFACE}',member='Response'`]);
-    monitor.on('error', (e) => finish(e));
-    monitor.on('close', (code) => {
-      if (!settled) finish(new Error(`dbus-monitor exited (${code}) before the portal answered`));
+      timer = setTimeout(() => reject(new Error('portal screenshot timed out')), timeoutMs);
     });
-    monitor.stdout?.on('data', (d) => {
-      text += String(d);
-      // dbus-monitor's first output is its own NameAcquired/monitor signal:
-      // from then on it is listening, so the Response cannot be missed.
-      callPortal();
-      const res = parsePortalResponse(text, token);
-      if (!res) return;
-      if (res.code === 1) return finish(new PortalCancelledError());
-      if (res.code !== 0 || !res.uri) return finish(new Error(`portal screenshot failed (code ${res.code})`));
-      try {
-        move(fileURLToPath(res.uri), out);
-        finish(null);
-      } catch (e) {
-        finish(e as Error);
-      }
+    // Subscribe before calling, so a fast answer cannot slip past.
+    await conn.call({
+      destination: 'org.freedesktop.DBus', path: '/org/freedesktop/DBus', interface: 'org.freedesktop.DBus', member: 'AddMatch',
+      signature: 's', body: [`type='signal',interface='${REQUEST_IFACE}',member='Response',path='${requestPath}'`],
     });
-    // Older dbus-monitor builds print nothing until a match: call anyway after
-    // a short grace period (the Response needs user action or a portal round
-    // trip, which takes longer than this).
-    setTimeout(callPortal, 300);
-  });
+    await conn.call({
+      destination: PORTAL, path: PORTAL_PATH, interface: 'org.freedesktop.portal.Screenshot', member: 'Screenshot',
+      signature: 'sa{sv}', body: ['', portalScreenshotOptions(token, interactive)],
+    });
+    const { code, results } = await answer;
+    if (code === 1) throw new PortalCancelledError();
+    const uri = typeof results.uri === 'string' ? results.uri : '';
+    if (code !== 0 || !uri) throw new Error(`portal screenshot failed (code ${code})`);
+    move(fileURLToPath(uri), out);
+  } finally {
+    if (timer) clearTimeout(timer);
+    unsubscribe?.();
+    conn.close();
+  }
 }
