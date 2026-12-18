@@ -165,19 +165,30 @@ const signals = createWindowSignals({
 });
 
 /**
- * The overlay window, once at its creation: its own 'show' and 'hide' events
- * say when it appears or goes, by whichever path (a shortcut, a meeting, the
- * tray, a screenshot's hide), on both systems. Adds listeners only.
+ * The overlay window, once at its creation: kept for the off-screen check, and
+ * its state then (hidden) is the baseline. No listener: the window's own
+ * 'show'/'hide' events also fire on macOS when it is covered or uncovered (a
+ * screen lock, display sleep), which is not the overlay being shown or hidden.
  */
 export function watchOverlayWindow(win: BrowserWindow): void {
   try {
     overlayWindow = win;
-    win.on('show', () => {
-      signals.overlayVisibility(true);
-      checkOverlayPlacementSoon();
-    });
-    win.on('hide', () => signals.overlayVisibility(false));
+    signals.primeOverlayVisibility(win.isVisible());
   } catch { /* never into window creation */ }
+}
+
+/**
+ * The app just showed the overlay (WindowHelper's show paths, after the call).
+ * One overlay_visibility on a real change, and the off-screen check on the next turn.
+ */
+export function tellOverlayShown(): void {
+  signals.overlayVisibility(true);
+  checkOverlayPlacementSoon();
+}
+
+/** The app just hid the overlay (WindowHelper's hide paths, after the call). */
+export function tellOverlayHidden(): void {
+  signals.overlayVisibility(false);
 }
 
 /** Click-through is on or off now (AppState.setOverlayMousePassthrough, after a change). */

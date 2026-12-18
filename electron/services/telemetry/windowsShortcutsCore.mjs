@@ -124,6 +124,10 @@ export function createWindowSignals({ emit, now, setTimer, clearTimer, readDispl
   }
 
   return {
+    /** What the overlay is when it is first watched: the baseline, sent never. */
+    primeOverlayVisibility(state) {
+      safely(() => { if (typeof state === 'boolean') shown = state })
+    },
     /** The overlay window was shown (true) or hidden (false). */
     overlayVisibility(next) {
       safely(() => {

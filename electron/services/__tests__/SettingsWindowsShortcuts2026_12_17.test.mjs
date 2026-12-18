@@ -14,6 +14,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { EventEmitter } from 'node:events'
 import { build } from 'esbuild'
 import { SETTING_VALUES, aiRoute, modeValue, settingChange } from '../telemetry/settingsDiffCore.mjs'
 import {
@@ -55,6 +56,8 @@ const app = await bundle(`
   export { telemetryService } from './TelemetryService';
 `)
 
+const windowHelperSrc = read('electron/WindowHelper.ts')
+const countIn = (src, re) => (src.match(re) || []).length
 const SENTRY_DSN = 'https://pub@o1.ingest.example.test/42'
 /** The real service, sending to a relay stand-in (and to Sentry when asked); fetch stubbed. */
 function rig({ enabled = true, sentry = false } = {}) {
@@ -295,6 +298,93 @@ describe('window signals', () => {
 })
 
 // ── Windows through the sender: off the caller's turn, and through the catalogue ──
+
+// ── overlay_visibility comes from the app's show and hide paths, not the window's events ──
+// On macOS Electron fires the window's 'show'/'hide' when it is covered or uncovered
+// (windowDidChangeOcclusionState: a screen lock, display sleep). That is not the
+// overlay being shown or hidden, so no listener is attached to them.
+
+function fakeWindow({ visible = false, bounds = { x: 100, y: 100, width: 600, height: 400 } } = {}) {
+  const w = new EventEmitter()
+  w.visible = visible
+  w.bounds = bounds
+  w.isVisible = () => w.visible
+  w.isDestroyed = () => false
+  w.getBounds = () => w.bounds
+  return w
+}
+
+describe('overlay_visibility, from the app', () => {
+  for (const platform of ['darwin', 'win32']) {
+    test(`${platform}: an occlusion-style native hide/show with no app call sends nothing; each app show and hide sends one`, async () => {
+      const h = rig()
+      try {
+        const win = fakeWindow()
+        app.watchOverlayWindow(win)
+        assert.equal(win.listenerCount('show') + win.listenerCount('hide'), 0, 'no native listener')
+        // The overlay is up; the screen locks and unlocks (macOS occlusion).
+        win.visible = true
+        win.emit('hide'); win.emit('show'); win.emit('hide'); win.emit('show')
+        await turn()
+        assert.equal(h.named('overlay_visibility').length, 0, 'occlusion is not a hide')
+        // The app's show path, twice (same state), then its hide path, twice.
+        app.tellOverlayShown(); app.tellOverlayShown()
+        await turn()
+        assert.deepEqual(h.named('overlay_visibility').map((r) => r.properties), [{ shown: true }])
+        win.visible = false
+        app.tellOverlayHidden(); app.tellOverlayHidden()
+        await turn()
+        assert.deepEqual(h.named('overlay_visibility').map((r) => r.properties), [{ shown: true }, { shown: false }])
+      } finally { h.done() }
+    })
+  }
+
+  test('the off-screen check runs after an app show, on the next turn', async () => {
+    const h = rig()
+    try {
+      const screen = new EventEmitter()
+      screen.getAllDisplays = () => [{ bounds: { x: 0, y: 0, width: 1440, height: 900 } }]
+      screen.getPrimaryDisplay = () => ({ scaleFactor: 2 })
+      app.watchDisplays(screen)
+      const win = fakeWindow({ visible: true, bounds: { x: 5000, y: 100, width: 600, height: 400 } })
+      app.watchOverlayWindow(win)
+      app.tellOverlayShown()
+      await turn(); await turn()
+      assert.deepEqual(h.named('overlay_offscreen').map((r) => r.properties), [{ recovered: false }])
+      win.bounds = { x: 100, y: 100, width: 600, height: 400 }
+      app.tellOverlayHidden(); app.tellOverlayShown()
+      await turn(); await turn()
+      assert.deepEqual(h.named('overlay_offscreen').map((r) => r.properties), [{ recovered: false }, { recovered: true }])
+      app.tellOverlayHidden()
+      await turn()
+    } finally { h.done() }
+  })
+
+  test("every overlay show and hide call in WindowHelper is followed by the matching tell; the sender listens to no window event", () => {
+    const calls = [...windowHelperSrc.matchAll(/this\.overlayWindow\??\.(show|showInactive|hide)\(\)/g)]
+    assert.ok(calls.length >= 8, `found ${calls.length}`)
+    for (const c of calls) {
+      const after = windowHelperSrc.slice(c.index + c[0].length, c.index + c[0].length + 400)
+      const want = c[1] === 'hide' ? 'tellOverlayHidden?.()' : 'tellOverlayShown?.()'
+      const other = c[1] === 'hide' ? 'tellOverlayShown?.()' : 'tellOverlayHidden?.()'
+      const before = windowHelperSrc.slice(Math.max(0, c.index - 200), c.index)
+      if (/if \(opts\?\.hidden\) \{[^}]*$/.test(before)) {
+        // The notepad meeting's hidden switch: its branch is pinned (MeetingNotesWindow), so it is
+        // told once after the if/else block, still in switchToOverlay.
+        const sw = body(windowHelperSrc, 'public switchToOverlay(')
+        assert.match(sw, /this\.setWindowVisible\(true\);\s*\/\/[^\n]*\n\s*if \(opts\?\.hidden\) windowTelemetry\(\)\?\.tellOverlayHidden\?\.\(\);/)
+        continue
+      }
+      const at = after.indexOf(want)
+      assert.ok(at >= 0, `${c[0]} at ${c.index}: ${want} follows`)
+      assert.ok(after.indexOf(other) < 0 || after.indexOf(other) > at, `${c[0]}: not the other tell first`)
+    }
+    assert.equal(countIn(windowHelperSrc, /windowTelemetry\(\)\?\.tellOverlayShown\?\.\(\)/g), 4)
+    assert.equal(countIn(windowHelperSrc, /windowTelemetry\(\)\?\.tellOverlayHidden\?\.\(\)/g), 4)
+    const sender = read('electron/services/telemetry/settingsWindowsShortcuts.ts')
+    assert.doesNotMatch(sender, /win\.on\(\s*'(show|hide)'/)
+  })
+})
 
 describe('window events, sent', () => {
   test('click_through and overlay_visibility are written on the next turn, never inside the window call', async () => {
@@ -539,15 +629,15 @@ describe('wiring', () => {
 
   test('displays and the overlay window are watched once', () => {
     assert.equal(count(main, /watchDisplays\(screen\)/g), 1)
-    assert.equal(count(windowHelper, /watchOverlayWindow\(/g), 1)
+    assert.equal(count(windowHelper, /watchOverlayWindow\?\.\(/g), 1)
   })
 
   test('unresponsive and responsive: the existing handlers tell, with the window tag', () => {
     const b = body(windowHelper, 'private attachRendererDiagnostics(')
-    assert.match(b, /on\('unresponsive'[\s\S]{0,400}tellUnresponsive\(tag\)/)
-    assert.match(b, /on\('responsive'[\s\S]{0,400}tellResponsive\(tag\)/)
-    assert.match(b, /on\('did-finish-load'[\s\S]{0,200}forgetHang\(tag\)/, 'a reload ends a hang')
-    assert.match(b, /on\('closed', \(\) => forgetHang\(tag\)\)/)
+    assert.match(b, /on\('unresponsive'[\s\S]{0,400}tellUnresponsive\?\.\(tag\)/)
+    assert.match(b, /on\('responsive'[\s\S]{0,400}tellResponsive\?\.\(tag\)/)
+    assert.match(b, /on\('did-finish-load'[\s\S]{0,300}forgetHang\?\.\(tag\)/, 'a reload ends a hang')
+    assert.match(b, /on\('closed', \(\) => windowTelemetry\(\)\?\.forgetHang\?\.\(tag\)\)/)
   })
 
   test('shortcuts: every verdict goes through markRegistration; a full pass is bracketed', () => {

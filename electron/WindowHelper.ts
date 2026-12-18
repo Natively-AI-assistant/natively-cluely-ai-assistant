@@ -29,7 +29,23 @@ import { SettingsManager } from './services/SettingsManager';
 import { probeAccelerator } from './services/acceleratorValidation';
 import { DEV_SERVER_URL } from './devServerUrl';
 import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutRestore';
-import { forgetHang, tellResponsive, tellUnresponsive, watchOverlayWindow } from './services/telemetry/settingsWindowsShortcuts';
+
+/**
+ * The window diagnostics (telemetry/settingsWindowsShortcuts.ts): overlay_visibility,
+ * renderer hangs, the off-screen check. Loaded on first use and called optionally,
+ * so a load that fails, or a stand-in without these functions, changes no window call.
+ */
+let windowTelemetryModule: Partial<typeof import('./services/telemetry/settingsWindowsShortcuts')> | null | undefined;
+function windowTelemetry(): Partial<typeof import('./services/telemetry/settingsWindowsShortcuts')> | null {
+  if (windowTelemetryModule !== undefined) return windowTelemetryModule;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    windowTelemetryModule = require('./services/telemetry/settingsWindowsShortcuts');
+  } catch {
+    windowTelemetryModule = null;
+  }
+  return windowTelemetryModule ?? null;
+}
 
 const isEnvDev = process.env.NODE_ENV === 'development';
 const isPackaged = app.isPackaged;
@@ -999,8 +1015,8 @@ export class WindowHelper {
     });
 
     this.attachRendererDiagnostics(this.overlayWindow, 'overlay');
-    // overlay_visibility from the window's own show/hide events, by any path. Listeners only.
-    watchOverlayWindow(this.overlayWindow);
+    // Kept for the off-screen check; overlay_visibility is told by the show/hide paths below.
+    windowTelemetry()?.watchOverlayWindow?.(this.overlayWindow);
 
     // --- 2b. Overlay auxiliary windows (pill + resize toggle) ---
     this.createOverlayAuxWindows(startUrl);
@@ -1046,7 +1062,7 @@ export class WindowHelper {
       wc.on('did-finish-load', () => {
         console.log(`[Renderer:${tag}] did-finish-load (bundle evaluated)`);
         // A fresh page: a hang before the reload is over (renderer_unresponsive is told again).
-        forgetHang(tag);
+        windowTelemetry()?.forgetHang?.(tag);
         // The Interface Opacity live-preview (see setLauncherOpacityPreview)
         // toggles the launcher window's native vibrancy/background/shadow
         // outside of React — those native properties survive a same-window
@@ -1122,16 +1138,16 @@ export class WindowHelper {
 
       win.on('unresponsive', () => {
         console.error(`[Renderer:${tag}] UNRESPONSIVE — renderer stopped pumping its event loop (hang / "stuck at logo")`);
-        tellUnresponsive(tag);
+        windowTelemetry()?.tellUnresponsive?.(tag);
       });
 
       win.on('responsive', () => {
         console.log(`[Renderer:${tag}] responsive again (recovered from hang)`);
-        tellResponsive(tag);
+        windowTelemetry()?.tellResponsive?.(tag);
       });
 
       // A window replaced later under the same name starts with no hang on record.
-      win.on('closed', () => forgetHang(tag));
+      win.on('closed', () => windowTelemetry()?.forgetHang?.(tag));
     } catch (e) {
       // Diagnostics attachment must never break window creation.
       console.warn(`[WindowHelper] attachRendererDiagnostics(${tag}) failed (non-fatal):`, e);
@@ -1497,6 +1513,7 @@ export class WindowHelper {
     // budget on an extra hop and can leak the pill into the captured frame.
     this.applyOverlayAuxVisibility(false);
     this.overlayWindow?.hide();
+    if (this.overlayWindow) windowTelemetry()?.tellOverlayHidden?.();
     this.lastLauncherShowInactive = null;
     this.setWindowVisible(false);
   }
@@ -2451,12 +2468,14 @@ export class WindowHelper {
       // In passthrough/stealth mode: appear on screen without stealing OS focus.
       // The underlying app (Zoom, browser, etc.) must keep focus.
       this.overlayWindow.showInactive();
+      windowTelemetry()?.tellOverlayShown?.();
     } else {
       // Normal interactive mode: show and focus so the user can click/type.
       this.overlayWindow.showInactive();
       // Bring to front without a full app-activate (avoids dock bounce on macOS).
       // setAlwaysOnTop is already set at creation; a focus() call alone is safe.
       this.overlayWindow.focus();
+      windowTelemetry()?.tellOverlayShown?.();
     }
     // Explicit, same-block aux show — see switchToOverlay.
     this.applyOverlayAuxVisibility(true);
@@ -2477,6 +2496,7 @@ export class WindowHelper {
     this.applyOverlayAuxVisibility(false);
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
       this.overlayWindow.hide();
+      windowTelemetry()?.tellOverlayHidden?.();
     }
     // In overlay mode the overlay is the main window: it is gone now. Left at
     // "shown", the first Cmd/Ctrl+B only collapsed the hidden overlay and the
@@ -2806,6 +2826,7 @@ export class WindowHelper {
         this.toggleWindow?.setOpacity(0);
         if (inactive) this.overlayWindow.showInactive();
         else this.overlayWindow.show();
+        windowTelemetry()?.tellOverlayShown?.();
         // Bring the aux chrome up in the SAME block as the body, while it is
         // still shielded at opacity 0 — the timer below un-shields all three
         // together. Showing it here rather than waiting for the overlay's
@@ -2863,6 +2884,7 @@ export class WindowHelper {
         }
         if (inactive) this.overlayWindow.showInactive();
         else this.overlayWindow.show();
+        windowTelemetry()?.tellOverlayShown?.();
         // Same synchronous block as the body's show (see the win32 branch) so
         // pill and shell land on one compositor commit instead of the body
         // first and the pill an event-hop later.
@@ -2871,6 +2893,8 @@ export class WindowHelper {
         if (!inactive) this.overlayWindow.focus();
       }
       this.setWindowVisible(true);
+      // The notepad meeting's hidden switch, told after its block (its window calls stay as they were).
+      if (opts?.hidden) windowTelemetry()?.tellOverlayHidden?.();
     }
 
     // Hide Launcher SECOND
@@ -2994,6 +3018,7 @@ export class WindowHelper {
     // Hide Overlay SECOND
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
       this.overlayWindow.hide();
+      windowTelemetry()?.tellOverlayHidden?.();
     }
 
     // ─── EXPLICITLY ACTIVATE THE APP ON OVERLAY→LAUNCHER SWAPS ─────────────

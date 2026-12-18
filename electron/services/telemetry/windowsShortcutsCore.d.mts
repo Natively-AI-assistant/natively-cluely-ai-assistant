@@ -10,6 +10,7 @@ export function offEveryDisplay(bounds: unknown, displays: unknown, min?: number
 export interface DisplaySnapshot { count: number; primaryScale: number }
 
 export interface WindowSignals {
+  primeOverlayVisibility(shown: boolean): void;
   overlayVisibility(shown: boolean): void;
   clickThrough(on: boolean): void;
   unresponsive(window: string): void;
