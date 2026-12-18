@@ -18,7 +18,9 @@ const err = (message, extra = {}) => Object.assign(new Error(message), extra)
 
 test('which AIs the user runs', () => {
   for (const id of ['custom', 'curl', 'litellm', 'nvidia_nim', 'ninerouter', 'ollama', UNKNOWN_AI]) assert.equal(userRunAi(id), id)
-  for (const id of ['natively', 'gemini', 'openai', 'claude', 'groq', 'deepseek', 'openrouter', 'opencode', 'fluxion', 'agentrouter', 'codex-cli', 'antigravity', '', undefined, null, 7, {}]) assert.equal(userRunAi(id), undefined, String(id))
+  for (const id of ['natively', 'gemini', 'openai', 'claude', 'groq', 'deepseek', 'openrouter', 'opencode', 'fluxion', 'agentrouter', 'codex-cli', 'antigravity', '', undefined, null]) assert.equal(userRunAi(id), undefined, String(id))
+  // Fails safe (final fix wave F5): anything that is not a built-in id counts as theirs (UserRunAiBuiltIn2026_12_18).
+  for (const id of [7, {}, 'brand_new_ai']) assert.equal(userRunAi(id), UNKNOWN_AI, String(id))
   // By the app's id for the model, where the provider is only known coarsely.
   for (const g of ['litellm', 'nvidia_nim', 'ninerouter']) assert.equal(userRunAi('gemini', `${g}/acme/gpt`), g)
   for (const model of ['openrouter/acme/gpt', 'gpt-5.5', 'my-litellm/x', undefined, null, 7]) assert.equal(userRunAi(undefined, model), undefined)

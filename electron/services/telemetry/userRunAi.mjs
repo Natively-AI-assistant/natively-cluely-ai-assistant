@@ -8,8 +8,9 @@
 // good text, so nothing such an AI says is sent at all: the event gets a sentence
 // made here from fixed parts, and its model is 'custom'.
 //
-// Every other AI keeps its own scrubbed words (scrubCore.mjs): it was never told a
-// typed name. The one way in is a label the app builds itself ("Custom (<name>)")
+// Every built-in AI (BUILT_IN_AI, an explicit list) keeps its own scrubbed words
+// (scrubCore.mjs): it was never told a typed name. An id on neither list counts as
+// one the user runs. The one way in is a label the app builds itself ("Custom (<name>)")
 // in a sentence that sums a chain up, and that label is taken out whole.
 //
 // Pure: no electron, no fs.
@@ -23,15 +24,39 @@ export const UNKNOWN_AI = 'unknown'
 /** Speech-to-text on this computer. */
 const LOCAL_SPEECH = ['local-whisper', 'apple-speech']
 /** 'extension': a reranker extension the user installed from a folder of their own (RerankerRegistry.ts says so only for those). */
-const USER_RUN = new Set(['custom', 'curl', ...GATEWAYS, 'ollama', 'extension', ...LOCAL_SPEECH, UNKNOWN_AI])
+export const USER_RUN_AI = Object.freeze(['custom', 'curl', ...GATEWAYS, 'ollama', 'extension', ...LOCAL_SPEECH, UNKNOWN_AI])
+const USER_RUN = new Set(USER_RUN_AI)
+
+/**
+ * The AIs the app itself knows the address and the models of: the only ids that keep their model and their own
+ * (scrubbed) words in an event. Every other id counts as one the user runs. A new built-in provider must be added
+ * here (UserRunAiBuiltIn2026_12_18.test.mjs reads every id the code can name and fails until it is on one list).
+ */
+export const BUILT_IN_AI = Object.freeze([
+  // AI: Direct Assist's providers and LLMHelper's names for them (getCurrentProvider, the Background Model
+  // families, where 'codex' is the Codex CLI), and the screenshot chain's own rung names for Groq and the CLIs.
+  'natively', 'gemini', 'openai', 'claude', 'groq', 'deepseek', 'openrouter', 'fluxion', 'agentrouter', 'opencode',
+  'codex-cli', 'codex', 'antigravity', 'groq_scout', 'oauth_model',
+  // Speech to text at the vendor's own address (the OpenAI one at an address the user typed is sent as 'custom').
+  'deepgram', 'soniox', 'qwen', 'elevenlabs', 'azure', 'ibmwatson', 'google',
+  // Hosted rerankers (Natively and OpenRouter are above).
+  'jina', 'voyage',
+])
+
+const BUILT_IN = new Set(BUILT_IN_AI)
+/** No AI named: the app itself (no provider, or speech set to none). */
+const noProvider = (provider) => provider === undefined || provider === null || provider === '' || provider === 'none'
 
 /**
  * Does the user run this AI? Its fixed kind ('custom', 'curl', 'litellm', 'nvidia_nim', 'ninerouter', 'ollama') when
- * they do. `model`: the app's id for it, for a caller that has no exact provider id.
+ * they do. Fails safe: an id that is not on BUILT_IN_AI is one they run ('unknown' when it is on neither list). No
+ * provider at all (undefined, empty, 'none') is the app itself. `model`: the app's id for it, for a caller whose
+ * provider id is coarse or absent (a gateway model id says whose it is).
  * @param {unknown} provider @param {unknown} [model] @returns {string | undefined}
  */
 export function userRunAi(provider, model) {
   if (typeof provider === 'string' && USER_RUN.has(provider)) return provider
+  if (!noProvider(provider) && !(typeof provider === 'string' && BUILT_IN.has(provider))) return UNKNOWN_AI
   return typeof model === 'string' ? GATEWAYS.find((g) => model.startsWith(`${g}/`)) : undefined
 }
 
