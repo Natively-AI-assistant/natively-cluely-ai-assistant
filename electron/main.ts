@@ -1650,6 +1650,8 @@ export class AppState {
 
   private tray: Tray | null = null
   private updateAvailable: boolean = false
+  /** An updater check is running: its error is update_check 'error' (a download error is not). */
+  private updateChecking: boolean = false
   private updateDownloadState: 'idle' | 'available' | 'downloading' | 'downloaded' = 'idle'
   private updateDownloadPromise: Promise<unknown> | null = null
   // Last `total` from download-progress; smaller than the file when the download was differential.
@@ -3537,8 +3539,13 @@ export class AppState {
     autoUpdater.allowDowngrade = false
     console.log(`[AutoUpdater] Channel: ${autoUpdater.channel} (allowDowngrade=${autoUpdater.allowDowngrade})`)
 
+    // 2026-12-17 (plan C3): update_check { result } for each finished check
+    // (telemetry/accountEvents.ts). update_error stays the failure event, also for
+    // download and install errors; 'error' here only for an error during a check.
+    const accountEvents = require('./services/telemetry/accountEvents')
     autoUpdater.on("checking-for-update", () => {
       console.log("[AutoUpdater] Checking for update...")
+      this.updateChecking = true
       this.broadcast("update-checking")
     })
 
@@ -3557,6 +3564,8 @@ export class AppState {
         this.updateAvailable = false
         this.updateDownloadState = 'idle'
         this.downloadedUpdateInfo = null
+        this.updateChecking = false
+        accountEvents.reportUpdateCheck('none')
         // Treat as "not available" so the UI doesn't show a stale banner.
         this.broadcast('update-not-available', {
           version: currentVersion,
@@ -3568,6 +3577,8 @@ export class AppState {
       }
 
       console.log("[AutoUpdater] Update available:", info.version)
+      this.updateChecking = false
+      accountEvents.reportUpdateCheck('available')
       this.updateAvailable = true
       this.updateDownloadState = 'available'
       this.downloadedUpdateInfo = null
@@ -3585,6 +3596,8 @@ export class AppState {
 
     autoUpdater.on("update-not-available", (info) => {
       console.log("[AutoUpdater] Update not available:", info.version)
+      this.updateChecking = false
+      accountEvents.reportUpdateCheck('none')
       this.updateAvailable = false
       this.updateDownloadState = 'idle'
       this.downloadedUpdateInfo = null
@@ -3599,6 +3612,7 @@ export class AppState {
           properties: { error_type: (err as any)?.name || 'Error', code: String((err as any)?.code ?? '').slice(0, 40), platform: process.platform },
         });
       } catch { /* telemetry never blocks the updater */ }
+      if (this.updateChecking) { this.updateChecking = false; accountEvents.reportUpdateCheck('error') }
       console.error("[AutoUpdater] Error:", err)
       this.updateDownloadState = this.updateAvailable ? 'available' : 'idle'
       this.updateDownloadPromise = null
@@ -3618,6 +3632,7 @@ export class AppState {
 
     autoUpdater.on("update-downloaded", (info) => {
       console.log("[AutoUpdater] Update downloaded:", info.version)
+      accountEvents.reportUpdateDownloaded(info?.version)
       let downloadedFileBytes: number | null = null
       try {
         downloadedFileBytes = fs.statSync(info.downloadedFile).size
@@ -3663,6 +3678,7 @@ export class AppState {
 
         if (this.isVersionNewer(currentVersion, latestVersion)) {
           console.log('[AutoUpdater] Manual Check: New version found!');
+          require('./services/telemetry/accountEvents').reportUpdateCheck('available');
           this.updateAvailable = true;
           this.updateDownloadState = 'available';
           this.downloadedUpdateInfo = null;
@@ -3684,6 +3700,7 @@ export class AppState {
           });
         } else {
           console.log('[AutoUpdater] Manual Check: App is up to date.');
+          require('./services/telemetry/accountEvents').reportUpdateCheck('none');
           this.updateAvailable = false;
           this.updateDownloadState = 'idle';
           this.downloadedUpdateInfo = null;
@@ -3692,6 +3709,7 @@ export class AppState {
       }
     } catch (err) {
       console.error('[AutoUpdater] Manual update check failed:', err);
+      require('./services/telemetry/accountEvents').reportUpdateCheck('error');
     }
   }
 
@@ -8500,8 +8518,15 @@ export class AppState {
     // used to throw on a denied mic grant (blocking "Start Natively" outright)
     // and always surface the "Interviewer audio will not be captured" banner,
     // even though no audio was ever going to be captured by design.
+    // 2026-12-17 (plan C3): permission_state for what changed since the last read
+    // (read only, never a prompt). A refused microphone leaves no capture_failed,
+    // so this is where it shows. In Ambient AI Chat nothing is asked: read now.
+    if (this._ambientChatEnabled) require('./services/telemetry/accountEvents').checkPermissions('meeting_start');
     if (!this._ambientChatEnabled) {
-      if (!(await ensureMacMicrophoneAccess('meeting start'))) {
+      const micAllowed = await ensureMacMicrophoneAccess('meeting start');
+      // After the prompt (macOS asks here the first time), before a refusal throws.
+      require('./services/telemetry/accountEvents').checkPermissions('meeting_start');
+      if (!micAllowed) {
         const message = formatPermissionMessage('mic-denied');
         // Tag the thrown error so the renderer's start-meeting caller (still on
         // the launcher — the overlay/meeting surface hasn't been shown yet, so
@@ -11379,7 +11404,10 @@ export class AppState {
       if (!this.isMeetingActive || !this._meetingWithoutAudio) return;
       const generation = this._meetingGeneration;
       const current = () => generation === this._meetingGeneration && this.isMeetingActive && this._meetingWithoutAudio;
-      if (!(await ensureMacMicrophoneAccess('ambient chat off'))) {
+      const micAllowed = await ensureMacMicrophoneAccess('ambient chat off');
+      // 2026-12-17 (plan C3): the answer to that prompt, as permission_state when it changed.
+      require('./services/telemetry/accountEvents').checkPermissions('request');
+      if (!micAllowed) {
         this.sendAudioCaptureFailed({
           channel: 'mic',
           message: formatPermissionMessage('mic-denied'),
@@ -12280,6 +12308,25 @@ async function initializeApp() {
     logStartupPhase('telemetry-configure:complete', { release, remoteSinks: remote, undetectable: isUndetectable });
   } catch (err) {
     console.warn('[Init] TelemetryService configure threw (non-fatal):', err);
+  }
+  // 2026-12-17 (plan C3): what the system allows the app (permission_state, read
+  // without a prompt; macOS mic, screen, accessibility, Windows mic), and
+  // app_updated at the first launch on a new version. After configure, so both
+  // follow the Usage statistics switch.
+  try {
+    const accountEvents = require('./services/telemetry/accountEvents');
+    accountEvents.startPermissionWatch(process.platform, systemPreferences);
+    accountEvents.checkPermissions('launch');
+    const settings = SettingsManager.getInstance();
+    accountEvents.reportAppVersion({
+      current: (typeof app.getVersion === 'function' ? app.getVersion() : undefined) || '',
+      stored: settings.get('lastAppVersion'),
+      previousRun: require('./utils/lifecycleTracker').LifecycleTracker.getInstance().readPreviousSessionMarker()?.version,
+      freshInstall: settings.isFreshInstall(),
+      store: (version: string) => settings.set('lastAppVersion', version),
+    });
+  } catch (err) {
+    console.warn('[Init] permission and version events not started (non-fatal):', (err as Error)?.message);
   }
   // Which device and Pro licence our requests come from. Whether Usage statistics
   // is on or off; it reads a little later, so nothing here waits for it.
@@ -13261,6 +13308,10 @@ if (process.env.THINKING_MATRIX === '1') {
   } catch (e) {
     console.error('[Main] Failed to start the foreign-window capture guard:', e);
   }
+  // 2026-12-17 (plan C3): a window gaining focus re-reads the permissions (at most
+  // once every 10 s; someone back from System Settings or Windows Settings) and
+  // sends permission_state only for a kind whose state changed.
+  app.on('browser-window-focus', () => { require('./services/telemetry/accountEvents').checkPermissions('focus'); });
 
   // Notes saved before the GitHub #662 fix can hold a model's "empty" reply
   // ("empty summary array.", "None"). Cleaned once, off the boot path, after the

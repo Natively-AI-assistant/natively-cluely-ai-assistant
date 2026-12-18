@@ -3141,6 +3141,239 @@
           ]
         }
       }
+    },
+    {
+      "name": "permission_state",
+      "tells": "What the system allows the app: one event per kind at the first check of a launch, then one when a kind's state changes. Checked at launch, when one of the app's windows gains focus (at most once every 10 s: someone back from System Settings or Windows Settings), when a meeting starts, after Ambient AI Chat is turned off mid-meeting and after the microphone request in Settings. Read without a prompt. A refused microphone leaves no capture_failed, so this is where it shows: the last permission_state for 'microphone' before a meeting (same app_session_id) says whether the system let the app hear the user. A denial is expected (never a Sentry error).",
+      "fields": {
+        "kind": {
+          "type": "string",
+          "meaning": "'microphone'; 'screen' (macOS Screen Recording, which screenshots and, before macOS 14.2 or when the Core Audio tap cannot open, the other side's sound need); 'accessibility' (macOS Accessibility, which the keyboard guard in Undetectable needs).",
+          "values": [
+            "microphone",
+            "screen",
+            "accessibility"
+          ]
+        },
+        "state": {
+          "type": "string",
+          "meaning": "As the system reports it now. 'granted'; 'denied' (the user refused, or switched it off later); 'restricted' (macOS: a device policy; Windows: the device-wide microphone switch is off, so the desktop-apps switch does nothing); 'not_determined' (not asked yet: macOS asks at the first meeting); 'not_applicable' (Windows has no such permission for screen and accessibility); 'unknown' (the system did not answer, or a system this version does not read). On macOS the screen value is the raw answer and can read 'denied' after a grant until the app restarts; accessibility is yes or no, so 'denied' also means never turned on.",
+          "values": [
+            "granted",
+            "denied",
+            "not_determined",
+            "restricted",
+            "not_applicable",
+            "unknown"
+          ]
+        }
+      }
+    },
+    {
+      "name": "key_check",
+      "tells": "One real check of a Natively API key with our server (/v1/pro/verify): when a key is saved or entered in the licence box, at the startup and periodic re-check of a Pro licence that comes from the key, and when the Pro retry or the pack switch activates Pro with a key. Once per check, never per AI request. A refused key is expected (a typo, a lapsed plan). The key itself never travels in the event.",
+      "fields": {
+        "result": {
+          "type": "string",
+          "meaning": "'ok' (accepted, the plan includes Pro); 'no_pro' (accepted, the plan has no Pro: AI and speech still work); 'invalid' (refused: see error_code; the key does not work anywhere); 'error' (our server answered 5xx or a body the app cannot read: no verdict); 'network' (no reply: offline, blocked, TLS interception; see connect_diag on the funnel).",
+          "values": [
+            "ok",
+            "no_pro",
+            "invalid",
+            "error",
+            "network"
+          ]
+        },
+        "http_status": {
+          "type": "number",
+          "meaning": "HTTP status of the reply. Absent when no reply came."
+        },
+        "error_code": {
+          "type": "string",
+          "meaning": "Our server's code for a refused key: 'key_not_found' (no such key: mistyped, or not provisioned yet minutes after buying), 'subscription_inactive' (the plan ended or was cancelled), 'account_suspended' (a payment hold), 'invalid_key_format', 'identity_blocked', 'unauthorized', 'auth_required', 'rate_limited' (429: too many tries), 'ip_blocked', or 'other' (a code this version does not know).",
+          "values": [
+            "invalid_key_format",
+            "key_not_found",
+            "subscription_inactive",
+            "account_suspended",
+            "identity_blocked",
+            "unauthorized",
+            "auth_required",
+            "rate_limited",
+            "ip_blocked",
+            "other"
+          ]
+        },
+        "at": {
+          "type": "string",
+          "meaning": "When the check ran: 'entry' (the user entered or saved a key: the licence box, Natively Key in Settings, a pack key put back or removed), 'startup' (the licence check a few seconds after launch), 'periodic' (a check the app makes by itself while it runs: every 6 hours, on wake, after a usage read without Pro, the Pro retry after a failed activation, the pack switch, the renderer's fallback check).",
+          "values": [
+            "entry",
+            "startup",
+            "periodic"
+          ]
+        }
+      }
+    },
+    {
+      "name": "licence_check",
+      "tells": "One check of a Pro licence bought from Dodo or Gumroad: when one is entered in the licence box, a few seconds after launch, and when the app re-checks it by itself. At startup it also says when no licence is stored, or when the stored one cannot be used here (another device, unreadable). One per check, whatever the check asked (an entry can ask Dodo, then Gumroad). A Pro licence that comes from a Natively API key is a key_check instead. The seller's own words never travel (they can quote the key or the buyer's email): error_message is our sentence for error_code. A mistyped, refunded or foreign licence is expected.",
+      "fields": {
+        "provider": {
+          "type": "string",
+          "meaning": "The seller the result is about: 'dodo', 'gumroad', or 'none' (no licence stored, or an entered key neither seller knows).",
+          "values": [
+            "dodo",
+            "gumroad",
+            "none"
+          ]
+        },
+        "result": {
+          "type": "string",
+          "meaning": "'valid' (the seller confirmed it); 'invalid' (the seller refused the key); 'expired' (the seller says it no longer stands: Dodo disabled, expired or on hold, Gumroad refunded, charged back, disputed or ended; Pro is locked and the licence kept, a later 'valid' restores it); 'not_found' (Gumroad does not know the key, or it is disabled; with provider 'none' at startup: no licence stored); 'network_error' (no usable answer: offline, blocked, the seller busy; Pro is kept for up to 14 days since the last confirmation, see pro); 'hwid_mismatch' (the stored licence was activated on another device: grants nothing here); 'unreadable' (a licence file is here but could not be read: the system's encryption could not decrypt it); 'unavailable' (the check could not run here: the native module or the system's encryption is missing, or the check failed in the app: a broken install, sent as an error).",
+          "values": [
+            "valid",
+            "invalid",
+            "expired",
+            "hwid_mismatch",
+            "network_error",
+            "not_found",
+            "unreadable",
+            "unavailable"
+          ]
+        },
+        "at": {
+          "type": "string",
+          "meaning": "When the check ran: 'entry' (the user entered or saved a key: the licence box, Natively Key in Settings, a pack key put back or removed), 'startup' (the licence check a few seconds after launch), 'periodic' (a check the app makes by itself while it runs: every 6 hours, on wake, after a usage read without Pro, the Pro retry after a failed activation, the pack switch, the renderer's fallback check).",
+          "values": [
+            "entry",
+            "startup",
+            "periodic"
+          ]
+        },
+        "pro": {
+          "type": "boolean",
+          "meaning": "Pro is on from this licence after the check (an entry: it was activated)."
+        },
+        "error_code": {
+          "type": "string",
+          "meaning": "Our code for what the seller or the app said: 'dodo_network', 'dodo_rejected', 'dodo_limit_reached' (Dodo's activation limit is full and the key could not be confirmed; it was stored anyway), 'dodo_not_valid', 'dodo_unexpected', 'dodo_binding', 'gumroad_network', 'gumroad_not_found', 'gumroad_rejected', 'gumroad_reversed', 'gumroad_unexpected', 'gumroad_binding', 'native_unavailable', 'encryption_unavailable', 'licence_unreadable', 'hwid_mismatch', 'store_failed' (confirmed, but it could not be saved), 'kept_lifetime' (a lifetime licence already here was kept), 'activation_error' (the error_type and error_where say where).",
+          "values": [
+            "dodo_network",
+            "dodo_rejected",
+            "dodo_limit_reached",
+            "dodo_not_valid",
+            "dodo_unexpected",
+            "dodo_binding",
+            "gumroad_network",
+            "gumroad_not_found",
+            "gumroad_rejected",
+            "gumroad_reversed",
+            "gumroad_unexpected",
+            "gumroad_binding",
+            "native_unavailable",
+            "encryption_unavailable",
+            "licence_unreadable",
+            "hwid_mismatch",
+            "store_failed",
+            "kept_lifetime",
+            "activation_error"
+          ]
+        },
+        "network_cause": {
+          "type": "string",
+          "meaning": "For a network_error: what kind of failure, in the app's words: 'dns', 'timeout', 'tls' (a certificate problem: often antivirus or a company proxy intercepting), 'refused', 'reset', 'proxy', 'http_429', 'http_5xx', 'other'.",
+          "values": [
+            "dns",
+            "timeout",
+            "tls",
+            "refused",
+            "reset",
+            "proxy",
+            "http_429",
+            "http_5xx",
+            "other"
+          ]
+        },
+        "http_status": {
+          "type": "number",
+          "meaning": "The seller's HTTP status, when the app learned one."
+        },
+        "error_type": {
+          "type": "string",
+          "meaning": "For 'activation_error': the class of the error thrown in the app."
+        },
+        "error_message": {
+          "type": "string",
+          "meaning": "Our sentence for error_code, with the code and the cause: 'Dodo could not be reached (dodo_network, tls)'. For 'activation_error': the thrown error's message, scrubbed, at most 300 characters."
+        },
+        "error_where": {
+          "type": "string",
+          "meaning": "For 'activation_error': where in our code it was thrown, as file:line."
+        }
+      }
+    },
+    {
+      "name": "quota_exhausted",
+      "tells": "Our server refused a request because an allowance of the plan (or of the free trial) is used up. At most one per resource per hour. answer_finished with error_kind 'plan_limit' shows each answer it cost; this shows the voice, knowledge and research allowances too, which no answer event names. Expected: the customer's plan, not a fault.",
+      "expected": true,
+      "fields": {
+        "resource": {
+          "type": "string",
+          "meaning": "'ai' (answers and chat), 'voice' (speech to text), 'knowledge' (embedding and reranking of files), 'research' (company search), 'other' (an allowance this version does not name).",
+          "values": [
+            "ai",
+            "voice",
+            "knowledge",
+            "research",
+            "other"
+          ]
+        },
+        "on_trial": {
+          "type": "boolean",
+          "meaning": "The request went out on the free trial (a used trial allowance ends the trial), not on a paid key."
+        }
+      }
+    },
+    {
+      "name": "update_check",
+      "tells": "The auto-updater finished a check for a new version (about 10 s after launch, and the Check for updates button). 'error' only for an error during the check; update_error (sent with it) has the error's type and code, and stays the failure event, also for download and install errors. Routine: every launch sends one.",
+      "routine": true,
+      "fields": {
+        "result": {
+          "type": "string",
+          "meaning": "'available' (a newer version was found; update_downloaded follows when it is downloaded), 'none' (up to date, or the feed offered an older or equal version), 'error'.",
+          "values": [
+            "available",
+            "none",
+            "error"
+          ]
+        }
+      }
+    },
+    {
+      "name": "update_downloaded",
+      "tells": "A new version finished downloading and waits to be installed (at quit, or Restart now). app_updated at a later launch says it was installed.",
+      "fields": {
+        "version": {
+          "type": "string",
+          "meaning": "The version downloaded (for example 3.3.3)."
+        }
+      }
+    },
+    {
+      "name": "app_updated",
+      "tells": "The first launch on a new version (or an older one, after a reinstall): once. A fresh install sends nothing. The version is saved in the app settings, so an install where the settings could not be saved does not send it.",
+      "fields": {
+        "from": {
+          "type": "string",
+          "meaning": "The version of the last launch before this one."
+        },
+        "to": {
+          "type": "string",
+          "meaning": "The version of this launch."
+        }
+      }
     }
   ]
 }

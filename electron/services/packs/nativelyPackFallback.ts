@@ -515,4 +515,8 @@ export function currentNativelyPackFallback(): NativelyPackFallback | null {
  */
 export function nudgeNativelyPackFallback(code: string): void {
   try { void currentNativelyPackFallback()?.onPlanLimit({ code, onTrial: false }); } catch { /* not wired */ }
+  // A used allowance (embedding, search, reranker): quota_exhausted, at most once
+  // per resource per hour; a refused key's code is no allowance and sends nothing.
+  // Required here, not imported: this module stays free of telemetry for its tests.
+  try { (require('../telemetry/accountEvents') as typeof import('../telemetry/accountEvents')).reportQuotaExhausted(code, false); } catch { /* telemetry never blocks */ }
 }

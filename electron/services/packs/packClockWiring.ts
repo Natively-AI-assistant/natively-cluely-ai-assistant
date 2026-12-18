@@ -94,7 +94,7 @@ async function recheckPro(reason: string | undefined, onProLost: () => void): Pr
     return; // open-source build: no Pro to take away
   }
   let stillPro = true;
-  try { stillPro = Boolean(await lm.isPremiumAsync()); } catch (e: any) {
+  try { stillPro = Boolean(await lm.isPremiumAsync('periodic')); } catch (e: any) {
     console.warn('[PackClock] Pro re-check failed (kept as is):', e?.message ?? e);
     return;
   }

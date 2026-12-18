@@ -257,13 +257,16 @@ export function userBioForAnswers(): string {
  * payment clears).
  */
 export async function recheckLicence(
-  license: { isPremium(): boolean; isPremiumAsync(): Promise<boolean> },
+  license: { isPremium(): boolean; isPremiumAsync(at?: 'startup' | 'periodic'): Promise<boolean> },
   deps: { stillAllowed(): boolean; onLost(): void | Promise<void>; onRestored?(): void },
+  // When the check runs, for its licence_check event (2026-12-17): 'startup' for
+  // the launch check, 'periodic' for the rest.
+  at: 'startup' | 'periodic' = 'periodic',
 ): Promise<boolean> {
   let wasPremium = false;
   try { wasPremium = license.isPremium() === true; } catch { wasPremium = false; }
   let active = false;
-  try { active = (await license.isPremiumAsync()) === true; } catch { return false; }
+  try { active = (await license.isPremiumAsync(at)) === true; } catch { return false; }
   if (wasPremium && !active) {
     let allowed = false;
     try { allowed = deps.stillAllowed() === true; } catch { allowed = false; }

@@ -420,6 +420,9 @@ export interface AppSettings {
     capabilityProbeEnabled?: boolean;
     adaptiveConnectTimeoutEnabled?: boolean;
     adaptiveImageQualityEnabled?: boolean;
+    /** The app version of the last launch (2026-12-17): app_updated is sent once
+     *  at the first launch on a new version (telemetry/accountEvents.ts). */
+    lastAppVersion?: string;
 }
 
 export const VALID_CONTEXT_DEBUG_LEVELS = ['off', 'standard', 'verbose'] as const;

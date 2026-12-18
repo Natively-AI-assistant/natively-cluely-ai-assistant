@@ -128,7 +128,15 @@ export type TelemetryEventName =
   | 'renderer_unresponsive'
   | 'renderer_responsive'
   | 'shortcuts_registered'
-  | 'shortcut_refused';
+  | 'shortcut_refused'
+  // Permissions, keys and licences, plan limits, updates (telemetry/accountEvents.ts)
+  | 'permission_state'
+  | 'key_check'
+  | 'licence_check'
+  | 'quota_exhausted'
+  | 'update_check'
+  | 'update_downloaded'
+  | 'app_updated';
 
 export type TelemetrySinkName = 'local-jsonl' | 'posthog' | 'axiom' | 'sentry' | 'natively';
 

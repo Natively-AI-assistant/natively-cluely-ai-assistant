@@ -84,7 +84,7 @@ test('the startup licence re-check goes through recheckLicence and turns knowled
   assert.ok(start > 0);
   const body = ipc.slice(start, ipc.indexOf("safeHandle('license:deactivate'", start));
   // 2026-11-16: the windows hear the licence with the Pro pack rule applied.
-  assert.match(body, /safeHandle\('license:check-premium-async', async \(\) => \(await runLicenceRecheck\(\)\) && licencePremiumForWindows\(\)\)/);
+  assert.match(body, /safeHandle\('license:check-premium-async', async \(\) => \(await runLicenceRecheck\('periodic'\)\) && licencePremiumForWindows\(\)\)/);
   assert.match(body, /recheckLicence\(lm, \{/);
   assert.match(body, /stillAllowed: isProOrTrialActive/);
   assert.match(body, /setKnowledgeMode\(false\)/);

@@ -124,7 +124,8 @@ describe('licence re-check schedule', () => {
   test('the app wires it: launch schedule, wake through main, usage reads', () => {
     const ipc = fs.readFileSync(path.join(REPO, 'electron/ipcHandlers.ts'), 'utf8');
     const main = fs.readFileSync(path.join(REPO, 'electron/main.ts'), 'utf8');
-    assert.match(ipc, /startLicenceRecheck\(\{\s*run: async \(\) => \{\s*await runLicenceRecheck\(\);/);
+    // 2026-12-17: the reason tells the check when it ran (licence_check at 'startup' or 'periodic').
+    assert.match(ipc, /startLicenceRecheck\(\{\s*run: async \(reason\) => \{\s*await runLicenceRecheck\(reason === 'launch' \? 'startup' : 'periodic'\);/);
     assert.match(ipc, /getTrialToken\(\) && !trialTimeIsUp\(\)\) await pollTrialStatus\(\)/);
     assert.match(ipc, /usageSuggestsProLost\(answer\)\) triggerLicenceRecheck\('usage'\)/);
     assert.match(ipc, /askLicenceIf\(\{ ok: false, error: body\?\.error \}\)/);

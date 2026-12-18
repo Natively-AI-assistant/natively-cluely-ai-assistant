@@ -223,6 +223,7 @@ import { savedKeyKinds } from './services/savedNativelyKey';
 import { normalizeContactEmail } from '../src/lib/reviewContactEmail.mjs';
 // The user's own changes: setting_changed by:'user' (synchronous calls only).
 import { asUser } from './services/telemetry/settingsWindowsShortcuts';
+import { apiKeyEntered, beginKeyEntry, checkPermissions, keyEnteredFallback, keyVerdictSince, observeKeyUsage, reportQuotaExhausted, setKeyEnteredSender, type KeyVerdict } from './services/telemetry/accountEvents';
 
 // One lookup for the app's life: a country found is kept, a failure is retried.
 // NATIVELY_IP_COUNTRY_URL points it elsewhere in a development build only (a
@@ -523,6 +524,9 @@ export function initializeIpcHandlers(appState: AppState): void {
     };
   };
   funnelTelemetry.setSnapshotResolver(funnelSnapshot);
+  // key_entered for a Natively API key goes out with the server's verdict on it
+  // (telemetry/accountEvents.ts decides when); the funnel's own switch applies.
+  setKeyEnteredSender((verdict) => funnelTelemetry.keyEntered('api_key', verdict));
   // Who this is. The device id is the hardware id the app already sends for
   // trials and licences; the trial token and the key go out as headers, and the
   // server works the trial and the account out from them. The trial sentinel is
@@ -1709,7 +1713,8 @@ export function initializeIpcHandlers(appState: AppState): void {
   // instead of leaving Profile Intelligence on for the rest of the session. A
   // trial still running keeps them. Returns false only on a definite answer;
   // network errors fail open.
-  const runLicenceRecheck = async (): Promise<boolean> => {
+  // `at`: 'startup' for the launch check, 'periodic' for the rest (licence_check, 2026-12-17).
+  const runLicenceRecheck = async (at: 'startup' | 'periodic'): Promise<boolean> => {
     let lm: any;
     try {
       lm = require('../premium/electron/services/LicenseManager').LicenseManager.getInstance();
@@ -1753,9 +1758,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         tell(false);
       },
       onRestored: () => tell(licencePremiumForWindows()),
-    });
+    }, at);
   };
-  safeHandle('license:check-premium-async', async () => (await runLicenceRecheck()) && licencePremiumForWindows());
+  safeHandle('license:check-premium-async', async () => (await runLicenceRecheck('periodic')) && licencePremiumForWindows());
   // Whatever changes Pro (a check, an activation, a trial starting or running
   // out), what follows it outside the per-use checks follows within 30 s:
   // Profile Intelligence and a Pro mode switched off, the MCP server and local
@@ -2049,8 +2054,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     const { startLicenceRecheck } = require('./services/licenceRecheck') as typeof import('./services/licenceRecheck');
     licenceRecheck?.stop();
     licenceRecheck = startLicenceRecheck({
-      run: async () => {
-        await runLicenceRecheck();
+      run: async (reason) => {
+        await runLicenceRecheck(reason === 'launch' ? 'startup' : 'periodic');
         // A trial that still looks live: ask the server too (it may have ended
         // it, or the computer's clock may be wound back).
         try {
@@ -13667,6 +13672,9 @@ export function initializeIpcHandlers(appState: AppState): void {
   const routePastedNativelyKey = async (cm: any, apiKey: string): Promise<{ done?: { success: boolean; error?: string; storedAs?: 'pack' }; apiKey: string }> => {
     const pastedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
     if (pastedKey) {
+      // key_entered carries the server's verdict (2026-12-17): slotForSave asks
+      // /v1/usage about the pasted key, and that answer is the verdict here.
+      const checkedSince = beginKeyEntry(pastedKey);
       const slot = await packFallback.slotForSave(pastedKey);
       if (slot === 'same') return { done: { success: true, storedAs: 'pack' }, apiKey };
       if (slot === 'pack_taken') {
@@ -13686,7 +13694,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         BrowserWindow.getAllWindows().forEach((win) => {
           if (!win.isDestroyed()) win.webContents.send('natively-pack-fallback-changed', packFallback.state());
         });
-        funnelTelemetry.keyEntered('api_key', 'ok');
+        // 'pack' needs the pasted key's own /v1/usage answer to be a 2xx, so this is
+        // 'ok'; a key that was not checked sends nothing until a check gives a verdict.
+        apiKeyEntered(pastedKey, keyVerdictSince(pastedKey, checkedSince));
         console.log('[IPC] set-natively-api-key: pack key held beside the saved plan key');
         return { done: { success: true, storedAs: 'pack' }, apiKey };
       }
@@ -13717,6 +13727,13 @@ export function initializeIpcHandlers(appState: AppState): void {
     // The server vouched for the key: a Pro verdict, or "plan has no Pro" (it still authenticates).
     // A network or 5xx verdict says nothing about it. Auto Answer counts only a vouched key.
     let keyAuthenticated = false;
+    // key_entered (the funnel) for this key: the server's verdict on it (server R16):
+    // 'ok' only when the server accepted it, 'invalid' on a refusal, 'error' on a
+    // 5xx, 'network' when no reply came; null (never asked) sends nothing until a
+    // later check of the key gives one (telemetry/accountEvents.ts).
+    let keyCheckSince = Date.now();
+    let keyVerdict: KeyVerdict | null = null;
+    let keyReported = false;
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
@@ -13730,6 +13747,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       const routed = await routePastedNativelyKey(cm, apiKey); // a pack key may be held
       if (routed.done) return routed.done;
       apiKey = routed.apiKey;
+      if (apiKey) keyCheckSince = beginKeyEntry(apiKey);
       const prevSttProvider = cm.getSttProvider();
       // Captured BEFORE the write, because the write overwrites the trial
       // sentinel. A live trial running underneath this save is a state both
@@ -13796,6 +13814,9 @@ export function initializeIpcHandlers(appState: AppState): void {
           const { LicenseManager } = require('../premium/electron/services/LicenseManager');
           const result = await LicenseManager.getInstance().activateWithApiKey(apiKey);
           keyAuthenticated = !!result.success || (!result.keyRejected && /does not include Natively Pro/i.test(result.error || ''));
+          // The check activateWithApiKey made (its key_check); a build whose premium code
+          // does not report it falls back to reading the answer. Skipped: never asked.
+          keyVerdict = keyVerdictSince(apiKey, keyCheckSince) ?? keyEnteredFallback(result);
           if (result.success) {
             console.log('[IPC] set-natively-api-key: Pro auto-activated via API plan.');
             // Notify all windows so the license UI refreshes immediately. A Pro
@@ -13889,7 +13910,9 @@ export function initializeIpcHandlers(appState: AppState): void {
             }
           }
         } catch (e: any) {
-          // LicenseManager not available in this build — non-fatal
+          // LicenseManager not available in this build — non-fatal. A check it made
+          // before failing still counts; otherwise nothing was asked: no verdict.
+          keyVerdict = keyVerdictSince(apiKey, keyCheckSince);
           console.warn(
             '[IPC] set-natively-api-key: LicenseManager unavailable for Pro auto-activation:',
             e?.message,
@@ -13965,7 +13988,14 @@ export function initializeIpcHandlers(appState: AppState): void {
 
       // A cleared key is not a key entered; the trial sentinel never comes
       // through this handler (trial:start writes it directly).
-      if (apiKey) funnelTelemetry.keyEntered('api_key', keyRejection ? 'invalid' : 'ok');
+      if (apiKey) {
+        // A check later in this save (the Pro retry's /v1/usage read) that gave the
+        // server's answer after a 5xx or no reply: that answer is the verdict.
+        const later = keyVerdict === 'error' || keyVerdict === 'network' || keyVerdict === null ? keyVerdictSince(apiKey, keyCheckSince) : null;
+        if (later === 'ok' || later === 'invalid') keyVerdict = later;
+        keyReported = true;
+        apiKeyEntered(apiKey, keyVerdict);
+      }
 
       // A plan key saved beside a held pack (the swap, or a new plan key): the
       // pack is used first, so it goes (back) in use. Last, so the Pro set-up
@@ -13993,7 +14023,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           : { success: true };
     } catch (error: any) {
       console.error('Error saving Natively API key:', error);
-      if (apiKey) funnelTelemetry.keyEntered('api_key', 'error');
+      if (apiKey && !keyReported) apiKeyEntered(apiKey, keyVerdict ?? 'error');
       return { success: false, error: error.message };
     } finally {
       // Always bust the cache when the key changes so the next usage fetch is fresh
@@ -14104,6 +14134,10 @@ export function initializeIpcHandlers(appState: AppState): void {
         headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
         signal: AbortSignal.timeout(8000),
       });
+      // The server's verdict on this key, for key_entered (telemetry/accountEvents.ts):
+      // a key saved without a check (a lifetime licence kept, no premium module) gets
+      // its verdict from the usage card's read.
+      observeKeyUsage(key, res.status);
       // The plan read says this key's Pro is gone (cancelled, refunded, dropped
       // to Standard): ask the licence server now rather than at the next 6-hour
       // check. A reason to ask only; the licence check decides.
@@ -14285,9 +14319,12 @@ export function initializeIpcHandlers(appState: AppState): void {
         signal: AbortSignal.timeout(8000),
       });
       const body = (await res.json().catch(() => ({}))) as any;
+      // The server's verdict on this key, for key_entered (/v1/usage authenticates it).
+      observeKeyUsage(key, res.status);
       if (!res.ok) return { ok: false, error: body?.error || 'request_failed', status: res.status, ...(body?.pack ? { pack: body.pack } : {}) };
       return { ok: true, ...body };
     } catch (e: any) {
+      observeKeyUsage(key, 0);
       return { ok: false, error: 'network_error' };
     }
   };
@@ -14328,10 +14365,11 @@ export function initializeIpcHandlers(appState: AppState): void {
       let changed = false;
       if (onPack) {
         if (!licencePremiumForWindows() || reason.startsWith('plan ended')) {
-          changed = !!(await lm.activateWithApiKey(active))?.success;
+          // The pack switch: a check the app makes by itself (key_check at 'periodic').
+          changed = !!(await lm.activateWithApiKey(active, 'periodic'))?.success;
         }
       } else {
-        const result = active && active !== TRIAL_SENTINEL_KEY ? await lm.activateWithApiKey(active) : null;
+        const result = active && active !== TRIAL_SENTINEL_KEY ? await lm.activateWithApiKey(active, 'periodic') : null;
         changed = !!result?.success;
         const definiteNo = !result
           || (!result.success && !result.skipped && (result.keyRejected || /does not include Natively Pro/i.test(result.error || '')));
@@ -14372,7 +14410,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     isPlaceholderKey: (key) => key === TRIAL_SENTINEL_KEY,
   });
   setNativelyPackFallback(packFallback);
-  onNativelyPlanLimit((limit) => { void packFallback.onPlanLimit(limit); });
+  // quota_exhausted (2026-12-17): at most once per resource per hour (telemetry/accountEvents.ts).
+  onNativelyPlanLimit((limit) => { reportQuotaExhausted(limit.code, limit.onTrial); void packFallback.onPlanLimit(limit); });
   void packFallback.start().catch((e: any) => console.warn('[PackFallback] start failed:', e?.message));
 
   // Which kinds of key are saved: a purchase of another kind brings a key to
@@ -21660,7 +21699,11 @@ export function initializeIpcHandlers(appState: AppState): void {
     // is permissions:open-mic-settings.
     if (process.platform !== 'darwin') return false;
     try {
-      return await systemPreferences.askForMediaAccess('microphone');
+      const granted = await systemPreferences.askForMediaAccess('microphone');
+      // The answer to the prompt, as permission_state when it changed (2026-12-17).
+      // Windows has no prompt: its Settings change shows at the next window focus.
+      checkPermissions('request');
+      return granted;
     } catch {
       return false;
     }

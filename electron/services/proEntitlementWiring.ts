@@ -10,6 +10,7 @@ import { BrowserWindow } from 'electron';
 import { TRIAL_SENTINEL_KEY } from '../config/constants';
 import { nativelyApiBase } from './nativelyApiBase';
 import { nativelyIdentityHeaders } from './nativelyIdentity';
+import { observeKeyUsage } from './telemetry/accountEvents';
 import { getAppConnectivityWatcher } from './connectivityWiring';
 import type { FailureReason } from './connectivityWatcher';
 import {
@@ -44,10 +45,18 @@ function broadcast(channel: string, payload: unknown): void {
 }
 
 async function fetchPlan(key: string): Promise<PlanAnswer> {
-  const res = await fetch(`${API_BASE}/v1/usage`, {
-    headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
-    signal: AbortSignal.timeout(8000),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/v1/usage`, {
+      headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (e) {
+    observeKeyUsage(key, 0);
+    throw e;
+  }
+  // The server's verdict on this key, for key_entered (telemetry/accountEvents.ts).
+  observeKeyUsage(key, res.status);
   if (res.status >= 200 && res.status < 300) {
     const data = (await res.json().catch(() => null)) as any;
     return typeof data?.plan === 'string' ? { ok: true, plan: data.plan } : { ok: false, status: res.status };
@@ -74,7 +83,8 @@ export function getProEntitlementReconciler(): Reconciler {
     activate: async (key): Promise<ActivateAnswer> => {
       const lm = licenseManager();
       if (!lm) return { success: false, skipped: true };
-      return lm.activateWithApiKey(key);
+      // The Pro retry: a check the app makes by itself (key_check at 'periodic').
+      return lm.activateWithApiKey(key, 'periodic');
     },
     // A Pro pack activated while its AI or speech-to-text is off Natively API
     // holds its licence but shows no Pro (packs/packProRule.ts).

@@ -575,7 +575,7 @@ test('wiring: one key in use for everything, chosen in one place', () => {
   assert.match(cm, /nativelyPackApiKey\?: string;/);
 
   const ipc = read('electron/ipcHandlers.ts');
-  assert.match(ipc, /onNativelyPlanLimit\(\(limit\) => \{ void packFallback\.onPlanLimit\(limit\); \}\);/);
+  assert.match(ipc, /onNativelyPlanLimit\(\(limit\) => \{ (?:reportQuotaExhausted\(limit\.code, limit\.onTrial\); )?void packFallback\.onPlanLimit\(limit\); \}\);/);
   assert.match(ipc, /const slot = await packFallback\.slotForSave\(pastedKey\);/);
   assert.match(ipc, /const routed = await routePastedNativelyKey\(cm, apiKey\);[^\n]*\n\s+if \(routed\.done\) return routed\.done;\n\s+apiKey = routed\.apiKey;/);
   assert.match(ipc, /packMeetingClockIfStarted\(\)\?\.keyChanged\(\);/);
