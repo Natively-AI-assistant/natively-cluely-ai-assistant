@@ -1725,9 +1725,12 @@ export const GENERAL_CLOSING_NOTE_OLD_ENDING = CLOSING_NOTE_BODY + 'Saying that 
  * It was added on 2026-12-18 on a larger sample, after it had been given its own voice (see seminarPresenterNote): five
  * seminar meetings, every heard question asked with and without the note at the same moment, two separate sets, blind
  * judge, 168 answers a side. Answers with a small flaw (an unsupported closing remark, a needless hedge): 40 without,
- * 25 with. Serious: 1 and 5, each on a different question; four of those questions replayed 12 to 30 times each way
- * showed the judged claim equally often in both (0 and 0, 0 and 0, 1 and 1) except one, a false-alarm count worded
- * "nine nights out of the 41 frost nights" in 3 of 30 with the note and 0 of 30 without. Slide and page numbers are
+ * 25 with. Serious: 1 and 5, on four questions (one of them, "why this method", in both sets). Replays of the four, 12
+ * to 30 answers each way, read by hand. On two the judged claim came as often without the note as with it (0 and 0 of
+ * 18; 1 and 1 of 12). On "why this method" a reason of the study's own was given as fact in 4 of 12 without and 5 of
+ * 12 with; there, 4 of 12 answers without the note also said that the paper does not give the reasoning, which the
+ * note's last sentence takes away, the likely cause of the two verdicts. On the fourth, a false-alarm count was
+ * worded "nine nights out of the 41 frost nights" in 3 of 30 with the note and 0 of 30 without. Slide and page numbers are
  * cited as often (28 and 27, 28 and 30 of 94) and answers are as long.
  * Recruiting and Call center were tested with it later the same day. Recruiting lost the question back to the
  * candidate at the end of a reply (18 of 40 to 10 of 40) and gets one sentence of it instead (see notKnownLine). Call
