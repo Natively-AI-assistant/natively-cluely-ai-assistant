@@ -20,7 +20,7 @@ import type { EvidenceScope, PriorTurnDecision, SourceType } from '../contracts/
 import { scopeKey } from '../contracts/types';
 import { isRetrievalFixEnabled } from '../contracts/retrieval-flags';
 import { isBareFollowUp, isResponseRequest, isContinuationFragment, responseRequestNamesItsSubject } from './turn-classifier';
-import { isRefinementFollowUp } from '../../llm/FollowUpResolver';
+import { isRefinementFollowUp, refinementNamesItsObject } from '../../llm/FollowUpResolver';
 
 export interface ConversationTurn {
   role: 'user' | 'interviewer' | 'assistant';
@@ -1048,6 +1048,15 @@ export function resolveReference(
   // here, ahead of the pronoun and rephrase branches, for the same reason as the quoted subject above.
   // NATIVELY_OWN_SUBJECT_RESPONSE_REQUEST=0 gives back the earlier reading.
   if (process.env.NATIVELY_OWN_SUBJECT_RESPONSE_REQUEST !== '0' && responseRequestNamesItsSubject(q)) {
+    return { resolved: q, usedState: false, reason: 'CURRENT_QUESTION_CONTAINS_EXPLICIT_ENTITY' };
+  }
+  // A request that names what to work on ("give me the short version of the bradford plan", "give me three questions
+  // to ask them") is a new request too (see refinementNamesItsObject, 2026-12-18). Without this it was no longer read
+  // as an edit of the previous answer, but two later rules still tied it to an earlier turn: the value recall below
+  // ("give me ... version" reads as "repeat the number") glued on a sentence from two answers back, and "them", the
+  // people in the room, was resolved to a name from the previous answer. A request for a bare value ("give me the
+  // number") and a relational fragment ("explain the difference") keep their handling.
+  if (refinementNamesItsObject(q) && !fragment && !bare && (!VALUE_RECALL_RE.test(q) || /\b(?:of|for|on|about)\s+\S/i.test(q))) {
     return { resolved: q, usedState: false, reason: 'CURRENT_QUESTION_CONTAINS_EXPLICIT_ENTITY' };
   }
   // A value-recall points at the most recent answer that HOLDS a value.

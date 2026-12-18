@@ -118,6 +118,42 @@ const NEW_SUBJECT_DEMONSTRATIVE_RE = /\b(?:this|that|these|those)\s+(?:meeting|c
 const refersPrior = (q: string): boolean => PRIOR_PRONOUN_RE.test(q.replace(NEW_SUBJECT_DEMONSTRATIVE_RE, ' ')) || PRIOR_NOUN_RE.test(q);
 
 /**
+ * A request that names WHAT to work on is a new request, not an edit of the previous answer (2026-12-18).
+ * "Give me the short version of the Bradford plan", typed after an answer about the study's limits, was read as a
+ * refinement ("give me" + "short version"): it went out as a request to rephrase the previous answer, with a notice
+ * to give that reply again in half the words, and the user got the limits again, shorter, and nothing about
+ * Bradford (2 of 2 recordings; the same for "give me the short version of my notes"). "List the limits as bullets"
+ * and "more on the funding please" came back with the previous question answered alongside (4 of 4).
+ * Read as naming its own object, when nothing in it points back ("it", "that", "the answer", "the last sentence"):
+ *   - "more on / about <something>";
+ *   - summarise / list / explain / describe / give me / write / draft / tell me / show me / name / outline, and then
+ *     "... of <something>" ("the short version of my notes", "more examples of Python projects"), or an object that
+ *     is not a word for the answer itself ("the study", "my projects", "three questions", "a shorter name").
+ * "Give me a shorter version", "give me more examples", "summarise in two sentences", "list them as bullets", "make
+ * the intro punchier" stay edits of the previous answer. NATIVELY_REFINEMENT_OWN_OBJECT=0 turns this off.
+ */
+const ANSWER_WORD_RE = /^(?:answer|response|reply|intro|introduction|version|wording|phrasing|tone|claim|sentences?|paragraphs?|opening|closing|ending|lines?|part|bit|pitch|summary|bullets?|list|story|hook|points?|ones?|take|variant|option|draft|examples?|details?|one-liner|above|rest|same|more|less|shorter|longer|simpler|clearer|briefer|better|another|again|differently|please)$/i;
+const OBJECT_VERB_RE = /^(?:(?:ok(?:ay)?|so|and|now|also|please)\s+)*(?:summari[sz]e|list|explain|describe|give me|write|draft|tell me|show me|name|outline)\s+(.*)$/i;
+const SHAPE_PHRASE_RE = /\b(?:in\s+(?:one|two|three|four|five|\d+|a few|a couple of)\s+(?:lines?|sentences?|words?|bullets?|points?|paragraphs?)|as\s+(?:a\s+)?(?:bullets?|bullet points?|list|table|one[- ]liner)|more\s+(?:simply|briefly|clearly|formally|casually|politely|concisely)|in\s+(?:simple|plain|simpler|plainer)\s+(?:words|terms|english|language)|briefly|quickly|simply|please)\b/gi;
+const PEOPLE_THEM_RE = /\b(?:ask|tell|to|for|with|send|email|give|show)\s+them\b/gi;
+export function refinementNamesItsObject(question: string): boolean {
+  if (process.env.NATIVELY_REFINEMENT_OWN_OBJECT === '0') return false;
+  const q = lc(question).replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!q) return false;
+  // A pointer back wins: the request is about the previous answer whatever else it names.
+  if (PRIOR_PRONOUN_RE.test(q.replace(NEW_SUBJECT_DEMONSTRATIVE_RE, ' ').replace(PEOPLE_THEM_RE, ' ')) || PRIOR_NOUN_RE.test(q)) return false;
+  if (/^(?:(?:ok(?:ay)?|so|and|now|also|please)\s+)*(?:a bit |some |any )?more\s+(?:(?:detail|details|info|information|context|background)\s+)?(?:on|about)\s+\S/.test(q)) return true;
+  const m = q.match(OBJECT_VERB_RE);
+  if (!m) return false;
+  if (/\bof\s+(?:(?:my|our|their|his|her|the|an?|your|all)\s+)?[a-z0-9]/.test(m[1])) return true;
+  const object = m[1].replace(SHAPE_PHRASE_RE, ' ').replace(/\s+/g, ' ').trim().split(/\s+(?:for|to|about|on|in|with|from|as|so)\s+/)[0].trim();
+  if (!object) return false;
+  const words = object.split(' ');
+  if (ANSWER_WORD_RE.test(words[words.length - 1])) return false;
+  return words.length >= 2 && /^(?:my|our|their|his|her|the|an?|your|all|what|how|why|who|\d+|one|two|three|four|five|six|some|every|each)$/.test(words[0]);
+}
+
+/**
  * Is `question` a REFINEMENT/editing follow-up that operates on the prior answer
  * ("make that shorter", "remove the exaggeration", "give me the final spoken version")?
  * SHAPE test only (the caller confirms a prior turn exists). Bounded to short messages
@@ -128,6 +164,7 @@ export function isRefinementFollowUp(question: string): boolean {
   if (!q) return false;
   const words = q.replace(/[?.!,]/g, '').split(/\s+/).filter(Boolean);
   if (words.length === 0 || words.length > 9) return false;
+  if (refinementNamesItsObject(q)) return false;
   const hasEditVerb = REFINEMENT_RE.test(q);
   const hasComparative = REFINEMENT_COMPARATIVE_RE.test(q);
   // A refinement is: an edit verb that refers to the prior answer, OR a comparative/
