@@ -2198,6 +2198,27 @@ function figureCount(text: string): number {
   return (text.match(NUMBER_TOKEN_RE) ?? []).filter((t) => t.toLowerCase() !== 'one').length;
 }
 
+/**
+ * "How far are we from the target?" asks for a difference (2026-12-18).
+ *
+ * In a team meeting "How far are we from the load test target?" was answered "620 a second, so we're short of the 800
+ * target" in 6 of 6 recordings: both figures, and the gap itself left unsaid. Replayed eight times each way,
+ * interleaved: the gap was stated in 1 of 8 with nothing added, 7 of 8 with the calculation section, and 8 of 8 with
+ * the one line below, which is also the only one of the three that never added a percentage nobody asked for. Two
+ * older gap questions that already got the gap (8 of 8) still did (8 of 8).
+ * The question has to name a target ("target", "goal", "quota", "forecast", "benchmark") or a shortfall: "How far are
+ * you from the office?" and "How close are we to signing?" ask for no figure.
+ * Only a heard question, only when the material holds at least two figures, and not when the calculation section
+ * already covers it. NATIVELY_GAP_ASK_NOTE=0 turns it off.
+ */
+export const GAP_ASK_RE = /\bhow\s+(?:far|close|short|behind)\b[^.?!]{0,60}\b(?:targets?|goals?|quotas?|forecasts?|benchmarks?)\b|\b(?:short|shy)\s+of\s+(?:the\s+|our\s+|your\s+|my\s+)?(?:[a-z-]+\s+){0,2}(?:target|goal|quota|forecast|benchmark)\b|\bshortfall\b/i;
+export const GAP_ASK_NOTE = '\n(It asks how far from a target: give the gap itself as a figure, with the two numbers it comes from.)';
+export function gapAskNote(question: string, heard: boolean, ...context: Array<string | undefined>): string {
+  if (!heard || process.env.NATIVELY_GAP_ASK_NOTE === '0') return '';
+  const q = String(question ?? '');
+  if (!GAP_ASK_RE.test(q) || QUANT_ASK_RE.test(q) || QUANT_CODE_RE.test(q)) return '';
+  return figureCount(q) + context.reduce((n, c) => n + figureCount(String(c ?? '')), 0) >= 2 ? GAP_ASK_NOTE : '';
+}
 export function calculationNotice(question: string, ...context: Array<string | undefined>): string {
   const q = String(question ?? '');
   if (!q.trim() || !QUANT_ASK_RE.test(q) || QUANT_CODE_RE.test(q)) return '';
@@ -2899,7 +2920,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
