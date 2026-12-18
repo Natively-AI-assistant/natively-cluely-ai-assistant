@@ -455,6 +455,22 @@ type NativelySwitchMemory = {
     };
 };
 
+/**
+ * setting_changed for the AI and speech routes (telemetry/settingsWindowsShortcuts.ts).
+ * Loaded on first use; a load that fails changes nothing here.
+ */
+let routeTelemetryModule: typeof import('./telemetry/settingsWindowsShortcuts') | null | undefined;
+function routeTelemetry(): typeof import('./telemetry/settingsWindowsShortcuts') | null {
+    if (routeTelemetryModule !== undefined) return routeTelemetryModule;
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        routeTelemetryModule = require('./telemetry/settingsWindowsShortcuts');
+    } catch {
+        routeTelemetryModule = null;
+    }
+    return routeTelemetryModule ?? null;
+}
+
 export class CredentialsManager {
     private static instance: CredentialsManager;
     private credentials: StoredCredentials = {};
@@ -548,6 +564,8 @@ export class CredentialsManager {
      */
     public init(): void {
         this.loadCredentials();
+        // The routes as loaded: the baseline, never sent (loading is not a change).
+        routeTelemetry()?.primeRoutes(this.routeFields());
         console.log('[CredentialsManager] Initialized');
         // One-shot diagnostic so we can confirm, from real telemetry, WHICH
         // population hits the "key not persisted" path: the expected Linux-
@@ -2758,7 +2776,16 @@ export class CredentialsManager {
             this.clearDecryptFailCount();
             console.log('[CredentialsManager] Re-entered credentials persisted — degraded state cleared');
         }
+        // Every writer of the AI or speech choice ends here: one setting_changed per
+        // route this write moved. Reads the stored fields; never throws.
+        if (persisted) routeTelemetry()?.tellRoutes(this.routeFields());
         return persisted;
+    }
+
+    /** The stored route fields as they are, never through a getter (getSttProvider saves). */
+    private routeFields(): { defaultModel?: string; sttProvider?: string; customProviders?: CustomProvider[]; curlProviders?: CurlProvider[] } {
+        const c = this.credentials || {};
+        return { defaultModel: c.defaultModel, sttProvider: c.sttProvider, customProviders: c.customProviders, curlProviders: c.curlProviders };
     }
 
     /**

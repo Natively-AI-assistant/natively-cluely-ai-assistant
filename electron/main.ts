@@ -1489,6 +1489,7 @@ import { CredentialsManager } from "./services/CredentialsManager"
 import { SettingsManager } from "./services/SettingsManager"
 import { parseScreenshotDisplayPreference, resolveScreenshotDisplay } from "./screenshotDisplay"
 import { buildTelemetrySinks } from "./services/telemetry/telemetrySinks"
+import { asUser, tellClickThrough, tellRendererGone, tellSettingChange, watchDisplays } from "./services/telemetry/settingsWindowsShortcuts"
 import { PhoneMirrorService, shouldStartPhoneMirrorOnBoot } from "./services/PhoneMirrorService"
 import { createPhoneVisibilityController } from "./services/phoneVisibility"
 import { PHONE_IMAGE_PREFIX } from "./utils/phoneImage"
@@ -10840,6 +10841,9 @@ export class AppState {
     } catch (err) {
       console.warn('[Stealth] telemetry sink reconfigure threw (non-fatal):', err);
     }
+    // After the sinks above: turning it on goes out with the stealth sinks only
+    // (our relay, which holds during a meeting). Never throws.
+    tellSettingChange('undetectable', !state, state);
 
     // Stealth network policy: silence periodic/automatic egress while
     // undetectable; restore on the way out. Queued events are RETAINED locally
@@ -11232,6 +11236,8 @@ export class AppState {
     }
 
     this.overlayMousePassthrough = state;
+    // A comparison, and a write on the next turn; touches no window.
+    tellClickThrough(state);
     if (!state) {
       try {
         KeybindManager.getInstance().setClickThroughActive(false);
@@ -11540,14 +11546,18 @@ export class AppState {
    * Free: the button is "share and turn on". The ONLY place the card records consent.
    */
   public acceptAutoAnswerOffer(shown: unknown, share: unknown): { success: boolean; error?: string } {
-    const { acceptPlan } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
-    const plan = acceptPlan(shown, this.getAutoAnswerOffer(), share);
-    if (!plan.ok) return { success: false, error: plan.error };
-    if (plan.recordConsent && !this.setAutoAnswerTrainingConsent(true)) return { success: false, error: 'settings_unavailable' };
-    if (!this.getAutoAnswerAccess().allowed) return { success: false, error: 'not_allowed' };
-    if (plan.turnOn && !this.setAutoAnswerEnabled(true)) return { success: false, error: 'settings_unavailable' };
-    this.clearAutoAnswerOffer();
-    return { success: true };
+    // The user's click on the card: Auto Answer switched on here is theirs
+    // (setting_changed by:'user'). Synchronous, so the mark ends with it.
+    return asUser(() => {
+      const { acceptPlan } = require('./services/autoAnswerOffer') as typeof import('./services/autoAnswerOffer');
+      const plan = acceptPlan(shown, this.getAutoAnswerOffer(), share);
+      if (!plan.ok) return { success: false, error: plan.error };
+      if (plan.recordConsent && !this.setAutoAnswerTrainingConsent(true)) return { success: false, error: 'settings_unavailable' };
+      if (!this.getAutoAnswerAccess().allowed) return { success: false, error: 'not_allowed' };
+      if (plan.turnOn && !this.setAutoAnswerEnabled(true)) return { success: false, error: 'settings_unavailable' };
+      this.clearAutoAnswerOffer();
+      return { success: true };
+    });
   }
 
   /** "Never": the card is done. "Not now" keeps it for the ledger to bring back. Records nothing. */
@@ -11650,9 +11660,11 @@ export class AppState {
       console.warn(`[AppState] autoAnswerEnabled=${enabled} NOT persisted — settings store degraded; keeping ${this._autoAnswerEnabled}`);
       return false;
     }
+    const wasOn = this._autoAnswerEnabled;
     this._autoAnswerEnabled = enabled;
     // Any switch but the trial's own (which marks itself right after) is the user's choice.
     try { if (SettingsManager.getInstance().get('autoAnswerOnByTrial')) SettingsManager.getInstance().set('autoAnswerOnByTrial', false); } catch { /* settings degraded */ }
+    tellSettingChange('auto_answer', wasOn, enabled);
     // Drop anything already armed: turning the toggle off mid-meeting must not
     // let one more auto-answer land a second later.
     if (!enabled) this.cancelAutoAnswer();
@@ -12860,6 +12872,9 @@ if (process.env.THINKING_MATRIX === '1') {
   } catch (err) {
     console.warn('[Main] screen display listeners unavailable — display-change shortcut recovery disabled:', err);
   }
+  // displays_changed (one per burst, only when the count or the main scale
+  // moved) and the overlay off-screen check after it. Listeners only; never throws.
+  watchDisplays(screen);
 
   // Pre-create detached overlay companion windows in background for faster first open
   appState.settingsWindowHelper.preloadWindow()
@@ -13551,6 +13566,8 @@ if (process.env.THINKING_MATRIX === '1') {
       webContentsUrl: urlNow || null,
     });
     console.warn('[main] render-process-gone:', details);
+    // renderer_gone: the window's ?window= name, the reason, the exit code. Never throws.
+    tellRendererGone(urlNow, details);
     stopAppManagedHindsight('render-process-gone');
 
     // RECOVERY (2026-07-10): a renderer crash (e.g. the Fontations font trap on

@@ -431,6 +431,22 @@ export interface ReferenceIndexStatusEvent {
     phase: 'indexing' | 'done';
 }
 
+/**
+ * setting_changed for the active mode (telemetry/settingsWindowsShortcuts.ts).
+ * Loaded on first use; a load that fails changes nothing here.
+ */
+let modeTelemetryModule: typeof import('./telemetry/settingsWindowsShortcuts') | null | undefined;
+function modeTelemetry(): typeof import('./telemetry/settingsWindowsShortcuts') | null {
+    if (modeTelemetryModule !== undefined) return modeTelemetryModule;
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        modeTelemetryModule = require('./telemetry/settingsWindowsShortcuts');
+    } catch {
+        modeTelemetryModule = null;
+    }
+    return modeTelemetryModule ?? null;
+}
+
 export class ModesManager {
     private static instance: ModesManager;
     private readonly modeContextRetriever = new ModeContextRetriever();
@@ -1099,12 +1115,16 @@ export class ModesManager {
                 this.modeContextRetriever.removeReferenceFileIndex(file.id);
             }
         } catch { /* non-fatal — orphans are disk bloat, not correctness */ }
+        const before = this.storedModeForTelemetry();
         DatabaseManager.getInstance().deleteMode(id);
         // Its follow-up writing samples go with it (styles are per mode).
         try {
             require('./outputs/outputsIpc').forgetWritingStyleForMode(id);
         } catch { /* non-fatal: an orphan file is never read */ }
         this.invalidateActiveModeCache();
+        // Deleting the active mode leaves none active: setting_changed mode, as setActiveMode tells.
+        const after = this.storedModeForTelemetry();
+        if (before.read && after.read) modeTelemetry()?.tellSettingChange('mode', before.mode, after.mode);
     }
 
     public setActiveMode(id: string | null): void {
@@ -1120,8 +1140,21 @@ export class ModesManager {
             console.warn('[ModesManager] setActiveMode: refusing to activate the reserved profile OKF mode');
             return;
         }
+        const before = this.storedModeForTelemetry();
         DatabaseManager.getInstance().setActiveMode(id);
         this.invalidateActiveModeCache();
+        // setting_changed mode: the built-in mode's id or 'custom', never its name.
+        const after = this.storedModeForTelemetry();
+        if (before.read && after.read) modeTelemetry()?.tellSettingChange('mode', before.mode, after.mode);
+    }
+
+    /** The stored active mode for setting_changed; read: false when it could not be read (then nothing is told). */
+    private storedModeForTelemetry(): { read: boolean; mode: Mode | null } {
+        try {
+            return { read: true, mode: this.getStoredActiveMode() };
+        } catch {
+            return { read: false, mode: null };
+        }
     }
 
     // ── Reference Files ───────────────────────────────────────────

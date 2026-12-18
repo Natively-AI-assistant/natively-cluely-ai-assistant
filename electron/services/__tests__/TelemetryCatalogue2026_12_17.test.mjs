@@ -286,6 +286,8 @@ describe('the catalogue covers what the code sends', () => {
     // The scan itself still finds the senders it is meant to see.
     const found = new Set(sites.flatMap((s) => s.names))
     for (const n of ['app_start', 'stt_error', 'main_error', 'update_error', 'credential_storage_status', 'rag_hit', 'rag_miss', 'repair_used', 'question_submitted', 'what_to_answer_clicked', 'first_useful_token']) assert.ok(found.has(n), `scan sees ${n}`)
+    // Settings, windows and shortcuts (telemetry/settingsWindowsShortcuts.ts, 2026-12-17).
+    for (const n of ['setting_changed', 'overlay_visibility', 'click_through', 'displays_changed', 'overlay_offscreen', 'renderer_gone', 'renderer_unresponsive', 'renderer_responsive', 'shortcuts_registered', 'shortcut_refused']) assert.ok(found.has(n), `scan sees ${n}`)
   })
 
   test('the variable-name senders: each is where this test says, and every name it can send is catalogued', () => {

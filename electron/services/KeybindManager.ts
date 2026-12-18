@@ -81,6 +81,24 @@ export const DEFAULT_KEYBINDS: KeybindConfig[] = [
     { id: 'dictation:toggle', label: 'Dictate to Clipboard', accelerator: 'CommandOrControl+Shift+D', isGlobal: true, defaultAccelerator: 'CommandOrControl+Shift+D' },
 ];
 
+/**
+ * The shortcut diagnostics (telemetry/settingsWindowsShortcuts.ts): told every
+ * verdict, they send shortcuts_registered once a launch and shortcut_refused for
+ * a newly refused key, on the next turn. Loaded on first use; a load that fails
+ * leaves registration exactly as it is.
+ */
+let shortcutTelemetryModule: typeof import('./telemetry/settingsWindowsShortcuts') | null | undefined;
+function shortcutTelemetry(): typeof import('./telemetry/settingsWindowsShortcuts') | null {
+    if (shortcutTelemetryModule !== undefined) return shortcutTelemetryModule;
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        shortcutTelemetryModule = require('./telemetry/settingsWindowsShortcuts');
+    } catch {
+        shortcutTelemetryModule = null;
+    }
+    return shortcutTelemetryModule ?? null;
+}
+
 export class KeybindManager {
     private static instance: KeybindManager;
     private keybinds: Map<string, KeybindConfig> = new Map();
@@ -455,6 +473,9 @@ export class KeybindManager {
      * to edit some unrelated shortcut and trigger a full re-registration.
      */
     private markRegistration(id: string, accelerator: string, ok: boolean): void {
+        // Every verdict, before the no-change return: the diagnostics keep their own
+        // record (a Map lookup when nothing new is to be told) and never throw.
+        shortcutTelemetry()?.shortcutVerdict(id, accelerator, ok);
         const before = this.registrationFailures;
         this.registrationFailures = recordRegistrationOutcome(before, id, accelerator, ok);
 
@@ -478,6 +499,7 @@ export class KeybindManager {
     public registerGlobalShortcuts() {
         globalShortcut.unregisterAll();
         this.unusableAccelerators.clear();
+        shortcutTelemetry()?.shortcutPassBegins();
         // Drop verdicts this pass is about to re-derive; KEEP verdicts for ids
         // it will not attempt. The predicate mirrors the filter in the loop
         // below, so the two cannot drift: an id is re-tested only if it is
@@ -543,6 +565,7 @@ export class KeybindManager {
         });
 
         this.probeMeetingOnlyShortcuts();
+        shortcutTelemetry()?.shortcutPassEnds();
 
         // A verdict this pass dropped before re-testing, and did not find
         // again, was never announced as cleared: markRegistration only speaks

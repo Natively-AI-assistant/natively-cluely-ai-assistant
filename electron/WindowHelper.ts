@@ -29,6 +29,7 @@ import { SettingsManager } from './services/SettingsManager';
 import { probeAccelerator } from './services/acceleratorValidation';
 import { DEV_SERVER_URL } from './devServerUrl';
 import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutRestore';
+import { forgetHang, tellResponsive, tellUnresponsive, watchOverlayWindow } from './services/telemetry/settingsWindowsShortcuts';
 
 const isEnvDev = process.env.NODE_ENV === 'development';
 const isPackaged = app.isPackaged;
@@ -998,6 +999,8 @@ export class WindowHelper {
     });
 
     this.attachRendererDiagnostics(this.overlayWindow, 'overlay');
+    // overlay_visibility from the window's own show/hide events, by any path. Listeners only.
+    watchOverlayWindow(this.overlayWindow);
 
     // --- 2b. Overlay auxiliary windows (pill + resize toggle) ---
     this.createOverlayAuxWindows(startUrl);
@@ -1117,11 +1120,16 @@ export class WindowHelper {
 
       win.on('unresponsive', () => {
         console.error(`[Renderer:${tag}] UNRESPONSIVE — renderer stopped pumping its event loop (hang / "stuck at logo")`);
+        tellUnresponsive(tag);
       });
 
       win.on('responsive', () => {
         console.log(`[Renderer:${tag}] responsive again (recovered from hang)`);
+        tellResponsive(tag);
       });
+
+      // A window replaced later under the same name starts with no hang on record.
+      win.on('closed', () => forgetHang(tag));
     } catch (e) {
       // Diagnostics attachment must never break window creation.
       console.warn(`[WindowHelper] attachRendererDiagnostics(${tag}) failed (non-fatal):`, e);

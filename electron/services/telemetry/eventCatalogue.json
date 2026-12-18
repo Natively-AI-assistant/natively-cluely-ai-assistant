@@ -2860,6 +2860,287 @@
           "meaning": "Seconds of sound that were sent to the provider by then; muted and paused time is not in it."
         }
       }
+    },
+    {
+      "name": "setting_changed",
+      "tells": "One of five settings changed: the AI chosen in Settings (ai_route), the speech to text (stt_route), Auto Answer, Undetectable, or the active mode. by says whether the user changed it or the app did (a provider switched off moved the choice, a key stored or removed moved it to or from Natively, a trial switched Auto Answer on or off). Loading the settings at start sends nothing, and a change that keeps the same route (one own provider for another) sends nothing. Values only: never a key, a model, an endpoint, an address or a mode's name.",
+      "fields": {
+        "setting": {
+          "type": "string",
+          "meaning": "Which setting: 'ai_route', 'stt_route', 'auto_answer', 'undetectable' or 'mode'.",
+          "values": [
+            "ai_route",
+            "stt_route",
+            "auto_answer",
+            "mode",
+            "undetectable"
+          ]
+        },
+        "from": {
+          "type": "string",
+          "meaning": "The value before. ai_route and stt_route: 'natively', 'own' (the user's own provider or key), 'local' (Ollama, or an endpoint on this computer or its network; for speech, Whisper or Apple speech on this computer), 'none' (no speech provider). auto_answer and undetectable: 'on' or 'off'. mode: a built-in mode's id, 'custom' for a mode the user made, 'none' for no mode.",
+          "values": [
+            "natively",
+            "own",
+            "local",
+            "none",
+            "on",
+            "off",
+            "general",
+            "looking-for-work",
+            "sales",
+            "recruiting",
+            "team-meet",
+            "lecture",
+            "technical-interview",
+            "seminar",
+            "call-center",
+            "custom"
+          ]
+        },
+        "to": {
+          "type": "string",
+          "meaning": "The value after, in the same words as from.",
+          "values": [
+            "natively",
+            "own",
+            "local",
+            "none",
+            "on",
+            "off",
+            "general",
+            "looking-for-work",
+            "sales",
+            "recruiting",
+            "team-meet",
+            "lecture",
+            "technical-interview",
+            "seminar",
+            "call-center",
+            "custom"
+          ]
+        },
+        "by": {
+          "type": "string",
+          "meaning": "'user': the user changed it in the app. 'app': the app changed it for them.",
+          "values": [
+            "user",
+            "app"
+          ]
+        }
+      }
+    },
+    {
+      "name": "overlay_visibility",
+      "tells": "The overlay (the answer bar) was shown or hidden, by any path: a shortcut, a meeting starting or ending, the tray, a screenshot. Sent only when it really changed.",
+      "routine": true,
+      "fields": {
+        "shown": {
+          "type": "boolean",
+          "meaning": "true: it is on screen now; false: hidden."
+        }
+      }
+    },
+    {
+      "name": "click_through",
+      "tells": "Click-through on the overlay turned on (clicks pass to the app behind it) or off. Sent only when it really changed; a refused switch-on sends nothing.",
+      "routine": true,
+      "fields": {
+        "on": {
+          "type": "boolean",
+          "meaning": "true: the overlay ignores the mouse now."
+        }
+      }
+    },
+    {
+      "name": "displays_changed",
+      "tells": "A screen was connected or removed, or the main screen's scale changed. Changes within 2 seconds are one event, and it is sent only when the number of screens or the main screen's scale is different from before.",
+      "fields": {
+        "count": {
+          "type": "number",
+          "meaning": "Screens connected now."
+        },
+        "primary_scale": {
+          "type": "number",
+          "meaning": "The main screen's scale factor now (1 standard, 2 Retina or 200 %)."
+        }
+      }
+    },
+    {
+      "name": "overlay_offscreen",
+      "tells": "The overlay was shown on no screen at all (less than 16 pixels of it on any display), or came back on one. Checked when it is shown and after screens change; the app does not move it. At most 20 a launch.",
+      "fields": {
+        "recovered": {
+          "type": "boolean",
+          "meaning": "false: it is visible but off every screen now; true: it is on a screen again."
+        }
+      }
+    },
+    {
+      "name": "renderer_gone",
+      "tells": "A window's page process ended: crashed, ran out of memory, was killed, or exited. One per time it happens. A crash (crashed, abnormal-exit, oom, launch-failed, integrity-failure) is an error; a clean exit or a kill is not.",
+      "fields": {
+        "window": {
+          "type": "string",
+          "meaning": "The window, by its ?window= name: 'launcher' (the main window, with Settings), 'overlay' (the answer bar), 'overlay-pill' and 'overlay-toggle' (the small buttons beside it), 'settings' (the quick toggles panel), 'model-selector', 'cropper' (the screenshot area picker), 'notes', 'capture' (the hidden page that records sound when the native capture is missing), 'other' (a page not in this list), 'unknown' (no address).",
+          "values": [
+            "launcher",
+            "overlay",
+            "settings",
+            "model-selector",
+            "cropper",
+            "notes",
+            "overlay-pill",
+            "overlay-toggle",
+            "capture",
+            "other",
+            "unknown"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "Why it ended, as Electron says on both systems: 'crashed', 'oom' (out of memory), 'abnormal-exit', 'killed', 'clean-exit', 'launch-failed', 'integrity-failure', 'memory-eviction', 'unknown' (a reason this version does not know).",
+          "values": [
+            "clean-exit",
+            "abnormal-exit",
+            "killed",
+            "crashed",
+            "oom",
+            "launch-failed",
+            "integrity-failure",
+            "memory-eviction",
+            "unknown"
+          ]
+        },
+        "exit_code": {
+          "type": "number",
+          "meaning": "The process's exit code."
+        }
+      }
+    },
+    {
+      "name": "renderer_unresponsive",
+      "tells": "A window stopped answering (its page was busy for several seconds). Once until it answers again (renderer_responsive), reloads, crashes or closes.",
+      "fields": {
+        "window": {
+          "type": "string",
+          "meaning": "The window, by its ?window= name: 'launcher' (the main window, with Settings), 'overlay' (the answer bar), 'overlay-pill' and 'overlay-toggle' (the small buttons beside it), 'settings' (the quick toggles panel), 'model-selector', 'cropper' (the screenshot area picker), 'notes', 'capture' (the hidden page that records sound when the native capture is missing), 'other' (a page not in this list), 'unknown' (no address).",
+          "values": [
+            "launcher",
+            "overlay",
+            "settings",
+            "model-selector",
+            "cropper",
+            "notes",
+            "overlay-pill",
+            "overlay-toggle",
+            "capture",
+            "other",
+            "unknown"
+          ]
+        }
+      }
+    },
+    {
+      "name": "renderer_responsive",
+      "tells": "A window that had stopped answering (renderer_unresponsive) answers again.",
+      "fields": {
+        "window": {
+          "type": "string",
+          "meaning": "The window, by its ?window= name: 'launcher' (the main window, with Settings), 'overlay' (the answer bar), 'overlay-pill' and 'overlay-toggle' (the small buttons beside it), 'settings' (the quick toggles panel), 'model-selector', 'cropper' (the screenshot area picker), 'notes', 'capture' (the hidden page that records sound when the native capture is missing), 'other' (a page not in this list), 'unknown' (no address).",
+          "values": [
+            "launcher",
+            "overlay",
+            "settings",
+            "model-selector",
+            "cropper",
+            "notes",
+            "overlay-pill",
+            "overlay-toggle",
+            "capture",
+            "other",
+            "unknown"
+          ]
+        },
+        "ms": {
+          "type": "number",
+          "meaning": "Milliseconds from renderer_unresponsive to now."
+        }
+      }
+    },
+    {
+      "name": "shortcuts_registered",
+      "tells": "How the first registration of the global shortcuts went, once a launch. Each shortcut it could not take is a shortcut_refused.",
+      "fields": {
+        "total": {
+          "type": "number",
+          "meaning": "Shortcuts tried: those registered now, and outside a meeting also those checked for later. 0 with global shortcuts turned off."
+        },
+        "failed": {
+          "type": "number",
+          "meaning": "How many of them the system refused or could not use."
+        }
+      }
+    },
+    {
+      "name": "shortcut_refused",
+      "tells": "The system refused a global shortcut (another app holds the key combination, or it cannot be used). Expected: the user can pick another one in Settings, and the app shows it there. Sent once per shortcut and combination until it works again; at most 30 a launch.",
+      "expected": true,
+      "fields": {
+        "action": {
+          "type": "string",
+          "meaning": "The shortcut's action id in the app (KeybindManager).",
+          "values": [
+            "general:toggle-visibility",
+            "general:toggle-mouse-passthrough",
+            "general:process-screenshots",
+            "general:capture-and-process",
+            "general:reset-cancel",
+            "general:take-screenshot",
+            "general:selective-screenshot",
+            "general:capture-dom",
+            "chat:whatToAnswer",
+            "chat:clarify",
+            "chat:dynamicAction4",
+            "chat:followUp",
+            "chat:answer",
+            "chat:codeHint",
+            "chat:brainstorm",
+            "chat:acceptSuggestion",
+            "chat:scrollUp",
+            "chat:scrollDown",
+            "chat:scrollLeft",
+            "chat:scrollRight",
+            "chat:focusInput",
+            "window:move-up",
+            "window:move-down",
+            "window:move-left",
+            "window:move-right",
+            "dictation:toggle"
+          ]
+        },
+        "accelerator": {
+          "type": "string",
+          "meaning": "The key combination as stored, e.g. 'CommandOrControl+Shift+H'. Absent when it is not modifiers and one key."
+        },
+        "cause": {
+          "type": "string",
+          "meaning": "'refused': the system did not give it (on macOS and Windows another app holding it is the usual cause). 'unusable': the combination cannot be registered at all.",
+          "values": [
+            "refused",
+            "unusable"
+          ]
+        },
+        "caught_by": {
+          "type": "string",
+          "meaning": "Whether the key still works. 'windows_guard': on Windows the app's keyboard guard is on and covers this combination, so it fires while the guard runs. 'nothing': it does nothing until the user rebinds it or the other app lets go. 'unknown': a system this version does not know.",
+          "values": [
+            "windows_guard",
+            "nothing",
+            "unknown"
+          ]
+        }
+      }
     }
   ]
 }

@@ -117,7 +117,18 @@ export type TelemetryEventName =
   | 'stt_connected'
   | 'stt_reconnect'
   | 'stt_failover'
-  | 'stt_no_text';
+  | 'stt_no_text'
+  // Settings changes, window trouble and refused shortcuts (telemetry/settingsWindowsShortcuts.ts)
+  | 'setting_changed'
+  | 'overlay_visibility'
+  | 'click_through'
+  | 'displays_changed'
+  | 'overlay_offscreen'
+  | 'renderer_gone'
+  | 'renderer_unresponsive'
+  | 'renderer_responsive'
+  | 'shortcuts_registered'
+  | 'shortcut_refused';
 
 export type TelemetrySinkName = 'local-jsonl' | 'posthog' | 'axiom' | 'sentry' | 'natively';
 

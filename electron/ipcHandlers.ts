@@ -221,6 +221,8 @@ import { createIpCountryLookup, fetchCheckoutGeo } from '../src/lib/ipCountry.mj
 import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
 import { savedKeyKinds } from './services/savedNativelyKey';
 import { normalizeContactEmail } from '../src/lib/reviewContactEmail.mjs';
+// The user's own changes: setting_changed by:'user' (synchronous calls only).
+import { asUser } from './services/telemetry/settingsWindowsShortcuts';
 
 // One lookup for the app's life: a country found is kept, a failure is retried.
 // NATIVELY_IP_COUNTRY_URL points it elsewhere in a development build only (a
@@ -8562,7 +8564,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   });
 
   safeHandle('set-undetectable', async (_, state: boolean) => {
-    appState.setUndetectable(state);
+    asUser(() => appState.setUndetectable(state));
     // Return the AUTHORITATIVE final state so the renderer can reconcile / roll
     // back its optimistic toggle instead of assuming success (RC-2).
     return { success: true, state: appState.getUndetectable() };
@@ -8847,7 +8849,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         return { success: false, error: access.error, message: 'Auto Answer is part of Natively Pro. You can also use it for free by sharing the transcripts of meetings where it runs.' };
       }
     }
-    const persisted = appState.setAutoAnswerEnabled(Boolean(enabled));
+    const persisted = asUser(() => appState.setAutoAnswerEnabled(Boolean(enabled)));
     return persisted
       ? { success: true }
       : { success: false, error: 'Settings store is unavailable; the change was not saved.' };
@@ -15785,7 +15787,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     ) => {
       try {
         const { CredentialsManager } = require('./services/CredentialsManager');
-        const persisted = CredentialsManager.getInstance().setSttProvider(provider);
+        const persisted = asUser(() => CredentialsManager.getInstance().setSttProvider(provider));
 
         // Branch on the real write result (mirrors the STT-key pattern at
         // sttKeyPersistenceWarning). Without this, a disk-full/EACCES on the
@@ -17559,7 +17561,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
-      cm.setDefaultModel(modelId);
+      asUser(() => cm.setDefaultModel(modelId));
 
       // Also update the runtime model
       const llmHelper = appState.processingHelper.getLLMHelper();
@@ -21993,7 +21995,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       if (!isProOrTrialActive()) return proRefusal();
       const { ModesManager } = require('./services/ModesManager');
-      ModesManager.getInstance().deleteMode(id);
+      asUser(() => ModesManager.getInstance().deleteMode(id));
       return { success: true };
     } catch (e: any) {
       console.error('[IPC] modes:delete error:', e);
@@ -22064,7 +22066,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       // depth, not because a live path currently reaches it unguarded.
       try { _manualCodingState.clearAllSessions(); } catch { /* non-fatal */ }
 
-      ModesManager.getInstance().setActiveMode(id);
+      // The Pro pack restore (applyActiveMode) runs this handler with no event: that change is the app's.
+      if (_ === null) ModesManager.getInstance().setActiveMode(id);
+      else asUser(() => ModesManager.getInstance().setActiveMode(id));
       // Speech Auto Answer holds for the next ask was heard under the old mode:
       // it must not prefix the new mode's first question (F-CTX-03, 2026-11-13).
       try { appState.onAutoAnswerModeChanged?.(); } catch { /* non-fatal */ }
