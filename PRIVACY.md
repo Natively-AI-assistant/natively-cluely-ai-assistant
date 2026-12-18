@@ -67,12 +67,12 @@ For Natively Pro, the Natively API, and the Free Trial we maintain a small opera
 | Quota counters (AI / STT / search) | Enforce plan limits and bill correctly | Rolling — counters reset per cycle; aggregate history kept for accounting |
 | Usage ledger — a record of each AI, search and speech-to-text request we run for you: timestamp, endpoint, provider and model name, token and duration counts, and whether it succeeded or failed | Bill correctly, investigate billing disputes and refunds, diagnose failures, and meet statutory accounting-record obligations | 8 years from the date of the event (Companies Act 2013 record-keeping; GST records for 72 months from annual-return filing) |
 | Licence activity — a timestamped record, at most once every 6 hours, that your licensed application contacted our servers to check its entitlement | Confirm a licence was in active use, investigate billing disputes, detect licence sharing | Same as above |
-| Pro licence link — a one-way hash of your Pro licence key (bought through Dodo Payments or Gumroad), matched to your purchase. For a licence bought on Gumroad, the app sends the key itself to our server once so we can look the purchase up with Gumroad; we then keep only the hash | Know which customer an event, a diagnostic or a review comes from, as we already can for a Natively key | Same as license key |
+| Pro licence link — a one-way hash of your Pro licence key (bought through Dodo Payments or Gumroad), matched to your purchase. For a licence bought on Gumroad, the app sends the key itself to our server once so we can look the purchase up with Gumroad; for this link we keep only the hash. Two features also send the licence key itself to our server, with each request they make, so it can check the licence: the repository brief, and the download of the on-device Auto Answer model when you have no accepted Natively key | Know which customer an event, a diagnostic or a review comes from, as we already can for a Natively key | Same as license key |
 | Devices on your account — which devices and installations have used your Natively key or Pro licence, and when first and last | Join a device's history, including the time before you entered your key or licence, to your account, so we can answer a support question | 13 months |
 | Request log — one line for each request your app makes to the Natively API (AI, speech-to-text, search, documents, key and licence checks): the time, the endpoint, the result code, how long it took, which provider served it, which Natively account or trial it was for, and your device | Diagnose failed or slow requests and answer support questions about a particular customer | 90 days |
 | Feature activity reported by the app — which built-in feature ran (for example Technical Interview or Meeting Copilot), whether it completed, failed or was cancelled, how long it took, and a category for any error | Understand which features are used, diagnose failures, and evidence usage in a billing dispute where the work ran on your own device and our servers therefore never saw it | Same as above |
 | App context — application version, operating system, and a random installation identifier generated on your device | Tell one installation of your licence apart from another, and reproduce version-specific bugs | Same as above |
-| Diagnostics — timings and counts from the answer pipeline (how long a step took, how many documents were consulted, whether re-ranking ran) | Diagnose slow or failing behaviour | 45 days |
+| Diagnostics — timings and counts from the answer pipeline (how long a step took, how many documents were consulted, whether re-ranking ran) | Diagnose slow or failing behaviour | 90 days |
 | Free Trial token, started_at / expires_at | Provide and time-limit the trial | Until 90 days after trial expiry |
 | Anti-abuse signals (rate-limited IP, multi-account heuristics) | Prevent trial farming, refund-rebuy abuse, license sharing | Up to 12 months from last signal |
 | Support correspondence | Answer your questions and keep a record of what we agreed | Up to 3 years from the last message in the thread |
@@ -92,9 +92,10 @@ if you have one. If you have neither and choose to add your email to the review,
 only to reply to you about your review.
 
 The installation identifier is a random value generated on your device the first time the app
-runs. It is not derived from your hardware, and we do not collect a hardware fingerprint for
-this purpose. One licence may have several installations, and we record them separately so we
-can tell them apart — not so we can identify a machine.
+runs. It is not derived from your hardware. One licence may have several installations, and we
+record them separately so we can tell them apart. The hardware identifier is a different value:
+it does identify your computer, and the app sends it for the purposes listed in the table above
+and in §3.2.1 and §3.2.2.
 
 Where the app reports its own feature activity to us, we label those records as
 **self-reported by the application** and keep them separate from what our servers observed
@@ -238,8 +239,10 @@ when you have one, your trial, Natively key or Pro licence.
   Answer, the mode, Undetectable) and what it changed to, never a key; whether the app has permission to use the microphone and to record the screen, and when that changes; the kind of audio devices in use (never their names), when they change, and when capture starts, stops or fails; when app windows open, close, stop responding or crash, and when click-through or Undetectable is turned on or off; whether each keyboard shortcut could be registered; the results of key, licence and update checks; a summary of how much memory and processor time the app used during each meeting and each run, and a note when memory use gets very high; an identifier for each launch of the app and each meeting, and the order of events within a launch; the app version, the operating system and its version, the processor type, the random installation identifier, your hardware identifier, and the country your
   connection comes from (worked out from the address, which is not kept).
 - **What they never contain:** anything you say, see or type: no audio, transcript, prompt, answer,
-  note, document, résumé, screenshot or clipboard content, and no API key, password or licence key
-  (only the one-way licence hash described in §3.2). The app removes these before sending, and our server removes them again before passing anything on. An error message from a provider can occasionally repeat a few words of what was sent to it; we remove what we can recognise and keep at most 300 characters.
+  note, document, résumé, screenshot or clipboard content, and no API key, password, licence key
+  or hash of one. The app removes these before sending, and our server removes them again before
+  passing anything on. The one-way licence hash described in §3.2 travels with each batch of events
+  as a request header, not inside the events. An error message from a provider can occasionally repeat a few words of what was sent to it; we remove what we can recognise and keep at most 300 characters.
 - **Where they go:** to our server, which passes them to the services we use to run Natively:
   **Axiom** (log storage, every event), **Sentry** (error tracking, error events only) and **PostHog**
   (product analytics, a short list of events such as the app starting, a meeting starting or ending,
@@ -247,10 +250,13 @@ when you have one, your trial, Natively key or Pro licence.
   identifier only in a one-way hashed form; Axiom stores it, with your hardware identifier and which
   Natively account, trial or Pro licence it belongs to, so we can match a support request to the right
   person and installation. The app itself holds no key for any of these services.
-- **How long:** at most 13 months (Axiom and Sentry keep them for much less).
+- **How long:** at most 90 days (Axiom, where every event goes, keeps them for 30).
 - **When:** in batches about every 30 seconds; while a meeting runs they wait and are sent after it.
-  Anything not yet sent when the app quits or crashes is kept in the app's folder and sent at the
-  next launch.
+  While they wait during a meeting, the app writes them to its folder every minute. What has not
+  been sent when you quit the app, or when an error in the app's own code makes it close, is written
+  there too. All of it is sent at the next launch. If the app is forced to quit, the computer loses
+  power, or the app stops without a chance to save, what had not been written yet is lost: during a
+  meeting at most the last minute of it, at other times whatever was still waiting to be sent.
 - **Turning it off:** the same **Usage statistics** switch (Settings › General › Advanced), on by
   default, stops them and discards any not yet sent. It does not stop the request log, device links
   and Pro licence link in §3.2. They go to our own server, the one the app already uses, so they are
