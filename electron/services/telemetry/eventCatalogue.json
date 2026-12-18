@@ -96,6 +96,96 @@
       }
     },
     {
+      "name": "renderer_error",
+      "tells": "A window's own code failed: a React render error the window's error boundary caught (the window then shows its 'crashed' card), or an error or promise rejection nothing in the window caught. At most 10 a launch across all windows, and the same error (type, message and place) once. The window says which part of the app it was. error_message never quotes what the window was working on: every quoted span is replaced by \"…\" and nothing after a JSON position is kept, so a parse error of an answer reads 'Unexpected token \"…\", \"…\" is not valid JSON'.",
+      "fields": {
+        "source": {
+          "type": "string",
+          "meaning": "'boundary' (React's error boundary caught a render error), 'onerror' (an error nothing caught) or 'unhandledrejection' (a promise rejection nothing handled).",
+          "values": [
+            "boundary",
+            "onerror",
+            "unhandledrejection"
+          ]
+        },
+        "window": {
+          "type": "string",
+          "meaning": "Which window, taken from the window's own page, never from what it sent: 'launcher' (the main window, also Settings), 'overlay' (the meeting overlay), 'overlay-pill' and 'overlay-toggle' (its small controls), 'settings' (the quick-toggles panel), 'model-selector', 'cropper' (the screenshot area picker), 'notes', or 'other' for a window this version does not list.",
+          "values": [
+            "launcher",
+            "overlay",
+            "overlay-pill",
+            "overlay-toggle",
+            "settings",
+            "model-selector",
+            "cropper",
+            "notes",
+            "other"
+          ]
+        },
+        "component": {
+          "type": "string",
+          "meaning": "The nearest React component in the error boundary's component stack (for example 'AnswerCard'), only when its name reads as an identifier; never a prop or a text. A packaged app's code is minified, so there it can be a short made-up name ('Xt')."
+        },
+        "error_type": {
+          "type": "string",
+          "meaning": "Class of the error that was thrown (for example 'TypeError', 'SyntaxError'), or the JS type ('string', 'object', 'undefined') when something other than an error was thrown; then error_message is empty, because a thrown text would be the content itself."
+        },
+        "error_message": {
+          "type": "string",
+          "meaning": "The error in its own words with every quoted span replaced by \"…\", nothing after a JSON position, and paths, emails, keys, hosts and queries removed; at most 300 characters. A property name V8 quotes in \"Cannot read properties of undefined (reading 'x')\" stays, because it is code."
+        },
+        "error_where": {
+          "type": "string",
+          "meaning": "Where in our code it was thrown, as file:line. In development the source file (AnswerCard.tsx:41); a packaged app names its minified bundle (index-abc123.js:1), whose line says little."
+        }
+      }
+    },
+    {
+      "name": "resource_summary",
+      "tells": "How much memory and CPU the whole app used (every process together: main, GPU, each window, helpers), read every 30 s by the stability heartbeat. scope 'meeting': one when a meeting ends, also when the app quits, restarts or Windows ends the session during it. scope 'run': one when the app quits, restarts or Windows ends the session. A meeting shorter than 30 s has samples: 0 and no numbers. Read it with memory_high when a user says the app or the computer got slow.",
+      "fields": {
+        "scope": {
+          "type": "string",
+          "meaning": "'meeting' (from the meeting's start to its end; the record's meeting_id says which) or 'run' (from the app's start to its exit).",
+          "values": [
+            "meeting",
+            "run"
+          ]
+        },
+        "mem_peak_mb": {
+          "type": "number",
+          "meaning": "The highest memory reading of the scope, in MB: the working sets (memory in physical RAM) of all the app's processes added up. Shared memory is counted in each process, so it reads somewhat higher than the system's own total."
+        },
+        "mem_mean_mb": {
+          "type": "number",
+          "meaning": "The mean of the memory readings of the scope, in MB, counted as for mem_peak_mb."
+        },
+        "cpu_peak_pct": {
+          "type": "number",
+          "meaning": "The highest CPU reading of the scope: the CPU use of all the app's processes added up, each as a percentage of one core averaged over the time since the reading before (usually 30 s). It can be over 100 on a computer with several cores: 250 is two and a half cores busy."
+        },
+        "cpu_mean_pct": {
+          "type": "number",
+          "meaning": "The mean of the CPU readings of the scope, counted as for cpu_peak_pct (so it can be over 100 too)."
+        },
+        "samples": {
+          "type": "number",
+          "meaning": "How many 30 s readings the numbers come from. 0: none (a meeting shorter than one reading, or an exit before the first); then the other numbers are absent."
+        }
+      }
+    },
+    {
+      "name": "memory_high",
+      "tells": "The whole app (every process together) used more than 1,536 MB of memory at a 30 s reading. Once a run, at the first reading past it; resource_summary has the peak. The record's meeting_id says whether a meeting was running.",
+      "fields": {
+        "mem_mb": {
+          "type": "number",
+          "meaning": "The reading that passed 1,536 MB: the working sets of all the app's processes added up, in MB."
+        }
+      }
+    },
+    {
       "name": "diagnostics_dropped",
       "tells": "The app dropped some of its own diagnostics before sending them, so this customer's timeline has gaps. One event per reason, with the next batch after it happened; the missing seq numbers show where.",
       "fields": {

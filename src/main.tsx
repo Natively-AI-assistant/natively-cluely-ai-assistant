@@ -6,6 +6,7 @@ import { THEME_CACHE_KEY, applyResolvedTheme } from "./lib/themeTransition.mjs"
 import { createSwitchableTooltipGuard, installNativeTooltipGuard, shouldSuppressNativeTooltips } from "./lib/nativeTooltipGuard.mjs"
 import { wireStealthTooltips } from "./lib/stealthTooltips.mjs"
 import { installOrphanReleaseClick, shouldRecoverOrphanReleases } from "./lib/orphanReleaseGuard.mjs"
+import { reportRendererError } from "./lib/rendererErrorReport.mjs"
 
 // ── Renderer crash/hang diagnostics ─────────────────────────────────────────
 // Surface uncaught errors and unhandled promise rejections through console.error
@@ -13,17 +14,20 @@ import { installOrphanReleaseClick, shouldRecoverOrphanReleases } from "./lib/or
 // Diagnostics) forwards them to ~/Documents/natively_debug.log. Without this, an
 // early renderer throw (before React mounts) leaves the user on a black/logo
 // screen with NO trace anywhere. Registered FIRST so it also covers the theme/
-// platform setup below.
+// platform setup below. Each also goes to diagnostics as renderer_error
+// (lib/rendererErrorReport.mjs: plain text, capped, never throws, no loop).
 window.addEventListener('error', (event) => {
   const e = event.error;
   const where = `${event.filename ?? '?'}:${event.lineno ?? 0}:${event.colno ?? 0}`;
   // eslint-disable-next-line no-console
   console.error(`[renderer] window.onerror ${event.message} @ ${where}`, e?.stack ?? '');
+  reportRendererError('onerror', event.error, { message: event.message });
 });
 window.addEventListener('unhandledrejection', (event) => {
   const r = event.reason;
   // eslint-disable-next-line no-console
   console.error('[renderer] unhandledrejection', r?.stack ?? r?.message ?? String(r));
+  reportRendererError('unhandledrejection', event.reason);
 });
 // Positive "the bundle reached main.tsx" marker — distinguishes "JS never ran"
 // (missing asset / CSP block) from "JS ran but hung later".

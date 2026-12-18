@@ -6,6 +6,7 @@
 
 import React, { Component, ReactNode } from 'react';
 import { RefreshCw, AlertTriangle } from 'lucide-react';
+import { reportRendererError } from '../lib/rendererErrorReport.mjs';
 
 interface Props {
     children: ReactNode;
@@ -38,17 +39,9 @@ export class ErrorBoundary extends Component<Props, State> {
         console.error(`[ErrorBoundary:${context}] Uncaught render error:`, error, info.componentStack);
         this.setState({ componentStack: info.componentStack ?? '' });
 
-        // Report to analytics if IPC is available (non-blocking)
-        try {
-            // @ts-ignore  
-            window.electronAPI?.logErrorToMain?.({
-                type: 'uncaught-render-error',
-                context,
-                message: error?.message,
-                stack: error?.stack,
-                componentStack: info.componentStack
-            });
-        } catch { /* analytics must never crash the handler */ }
+        // To diagnostics as renderer_error (lib/rendererErrorReport.mjs: never
+        // throws; main names the window and keeps only the nearest component).
+        reportRendererError('boundary', error, { componentStack: info.componentStack ?? '' });
     }
 
     private handleReload = (): void => {

@@ -1377,6 +1377,7 @@ import { LOCAL_STT_PROVIDERS, SttGapRecoveryCoordinator, recoveredLineMayBeAnswe
 import { SttFailover, failoverNotice, type FailoverCause, type FailoverStatus } from "./audio/sttFailover"
 import { waitForPendingWork } from "./audio/sttTailTiming"
 import { createMeetingAudio } from "./audio/meetingAudio"
+import { createResourceUsage } from "./services/telemetry/appHealth"
 import type { SttReopen } from "./audio/sttReopen"
 import { rendererCaptureFallbackHere } from "./audio/fallback/fallbackPolicy"
 import { speechCodeToSend, speechProviderToSend } from "./services/telemetry/userRunAi.mjs"
@@ -1727,13 +1728,21 @@ export class AppState {
       return { inputs: real(AudioDevices.getInputDevices()), outputs: real(AudioDevices.getOutputDevices()) };
     },
   });
+  // The app's memory and CPU, per meeting and per run (telemetry/resourceCore.mjs):
+  // fed by the stability heartbeat's own getAppMetrics() reading, no timer of its own.
+  private readonly resourceUsage = createResourceUsage();
   /** The user typed an address for OpenAI's speech: a server of their own. */
   private usesOwnSpeechServer(): boolean {
     return !!require('./services/CredentialsManager').CredentialsManager.getInstance().getOpenAiSttBaseUrl();
   }
-  /** The app quits: a meeting still running sends its meeting_audio now, to be saved with the events not sent yet. */
+  /**
+   * The app quits: a meeting still running sends its meeting_audio and its
+   * resource_summary now, and the run its resource_summary, to be saved with
+   * the events not sent yet. Nothing is measured here, so the quit waits for nothing.
+   */
   public endMeetingAudioForQuit(): void {
     this.meetingAudio.end();
+    try { this.resourceUsage.runEnded(); } catch { /* never in the way of the exit */ }
   }
   /** The process ends without a before-quit (restart-app, Windows ending the session): the same, and what is still queued is saved here. */
   public saveMeetingAudioForExit(): void {
@@ -2677,7 +2686,11 @@ export class AppState {
               } catch { /* per-wc best effort */ }
             }
           } catch { /* webContents enumeration best effort */ }
-          procMem = (eApp.getAppMetrics?.() || [])
+          const metrics = eApp.getAppMetrics?.() || [];
+          // The same reading, summed for resource_summary and memory_high: no
+          // second getAppMetrics() call, which would also restart the CPU interval.
+          this.resourceUsage.sample(metrics);
+          procMem = metrics
             .map((m: any) => ({
               type: m.type,
               rssMB: m.memory?.workingSetSize ? Math.round(m.memory.workingSetSize / 1024) : 0, // KB→MB
@@ -8664,6 +8677,7 @@ export class AppState {
     this.audioLevelMeter.reset();
     // Before any capture starts, and with the meeting's id set (beginLiveMeeting above).
     this.meetingAudio.begin({ audioOff: this._ambientChatEnabled });
+    this.resourceUsage.meetingStarted();
     this.meetingAutoStop.start({ ambientChat: this._ambientChatEnabled, undetectable: this.isUndetectable });
     // A "meeting detected" offer still up (panel, notification, countdown) is answered.
     try { require('./services/meetingDetection/wireMeetingDetection').getMeetingOffers()?.clear('meeting started'); } catch { /* nothing offered */ }
@@ -9399,6 +9413,7 @@ export class AppState {
         //     captures are closed, so reading the speaker's name costs no audio.
         this.noteSpeakerDevice(dyingSystemCapture);
         this.meetingAudio.end();
+        this.resourceUsage.meetingEnded();
 
         // 3. Snapshot transcript + persist placeholder + queue title/summary LLM.
         //    intelligenceManager.stopMeeting itself runs LLM in background.
@@ -9441,6 +9456,7 @@ export class AppState {
       } finally {
         // Sends nothing when it was sent above.
         this.meetingAudio.end();
+        this.resourceUsage.meetingEnded();
         // stopMeeting does this; here for a teardown that failed before it.
         try { require('./services/telemetry/TelemetryService').telemetryService.setMeetingId(null); } catch { /* diagnostics only */ }
         this._isDraining = false;

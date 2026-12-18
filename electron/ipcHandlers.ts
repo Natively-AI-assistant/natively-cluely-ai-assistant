@@ -223,6 +223,7 @@ import { savedKeyKinds } from './services/savedNativelyKey';
 import { normalizeContactEmail } from '../src/lib/reviewContactEmail.mjs';
 // The user's own changes: setting_changed by:'user' (synchronous calls only).
 import { asUser } from './services/telemetry/settingsWindowsShortcuts';
+import { rendererErrorFromIpc } from './services/telemetry/appHealth';
 import { apiKeyEntered, beginKeyEntry, checkPermissions, keyEnteredFallback, keyVerdictSince, observeKeyUsage, reportQuotaExhausted, setKeyEnteredSender, type KeyVerdict } from './services/telemetry/accountEvents';
 
 // One lookup for the app's life: a country found is kept, a failure is retried.
@@ -19571,6 +19572,12 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Fire-and-forget from the renderer, throttled there.
   safeOn('meeting-auto-stop-typing', () => {
     appState.getMeetingAutoStop?.()?.noteTyping();
+  });
+  // A window's code failed (preload's logErrorToMain): renderer_error. The
+  // window is the sender's own page; the payload is untrusted and anything
+  // malformed is ignored (telemetry/rendererErrorsCore.mjs). Nothing goes back.
+  safeOn('renderer:error', (event, payload: unknown) => {
+    rendererErrorFromIpc(event, payload);
   });
 
   // ==========================================

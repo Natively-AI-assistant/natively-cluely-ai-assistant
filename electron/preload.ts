@@ -123,6 +123,9 @@ interface MeetingOfferPayload {
   autoStartAt: number | null;
 }
 
+/** What a window sends when its code fails (src/lib/rendererErrorReport.mjs). Main reads it as untrusted (telemetry/rendererErrorsCore.mjs). */
+type RendererErrorPayload = { source: 'boundary' | 'onerror' | 'unhandledrejection'; name: string; message: string; stack: string; componentStack: string };
+
 type RepoBriefsState = { repos: import('./services/repoBrief/RepoBriefManager').RepoBriefView[]; suggestions: import('./services/repoBrief/githubRepoLinks').RepoSuggestion[]; max: number };
 
 interface ElectronAPI {
@@ -1006,6 +1009,8 @@ interface ElectronAPI {
   onMeetingAudioLevel: (callback: (level: number) => void) => () => void;
   /** The user is typing in the overlay (throttled by the caller). */
   meetingAutoStopTyping: () => void;
+  /** A window's error, to diagnostics (renderer_error). Fire and forget: nothing comes back. */
+  logErrorToMain: (payload: RendererErrorPayload) => void;
   /** Assist (electron/services/assist): the daily brief, You owe, Brief me, the catch-up, Last time. */
   assistGetDailyBrief: (events: unknown[]) => Promise<any>;
   assistGetMeetingBrief: (event: unknown, opts?: { refresh?: boolean }) => Promise<any>;
@@ -3214,6 +3219,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     };
   },
   meetingAutoStopTyping: () => ipcRenderer.send('meeting-auto-stop-typing'),
+  logErrorToMain: (payload: RendererErrorPayload) => ipcRenderer.send('renderer:error', payload),
   assistGetDailyBrief: (events: unknown[]) => ipcRenderer.invoke('assist:get-daily-brief', events),
   assistGetMeetingBrief: (event: unknown, opts?: { refresh?: boolean }) => ipcRenderer.invoke('assist:get-meeting-brief', event, opts),
   assistGetCatchUp: () => ipcRenderer.invoke('assist:get-catch-up'),

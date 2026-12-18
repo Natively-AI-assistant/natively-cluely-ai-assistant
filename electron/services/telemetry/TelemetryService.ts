@@ -13,6 +13,9 @@ export type TelemetryEventName =
   | 'app_start'
   | 'update_error'
   | 'main_error'
+  | 'renderer_error'
+  | 'resource_summary'
+  | 'memory_high'
   | 'diagnostics_dropped'
   | 'credential_storage_status'
   // ── Meetings and their notes

@@ -1158,6 +1158,8 @@ export interface ElectronAPI {
   /** The calendar reminder's "Running late": open that draft in the launcher. */
   onAssistReminderDraft?: (callback: (req: { kind: 'running_late' | 'no_show' | 'reschedule'; event: AssistEvent }) => void) => () => void
   meetingAutoStopTyping?: () => void
+  /** A window's error, to diagnostics (src/lib/rendererErrorReport.mjs sends it; main reads it as untrusted). */
+  logErrorToMain?: (payload: { source: 'boundary' | 'onerror' | 'unhandledrejection'; name: string; message: string; stack: string; componentStack: string }) => void
   /** The notes window (`?window=notes`): the overlay's Notes button, its own X. */
   notesWindowToggle?: () => Promise<{ open: boolean }>
   notesWindowClose?: () => Promise<{ success: boolean }>
