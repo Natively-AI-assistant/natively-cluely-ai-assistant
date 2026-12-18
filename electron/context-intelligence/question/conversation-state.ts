@@ -678,10 +678,48 @@ const CURRENT_CONTEXT_DEMONSTRATIVE_RE = /\b(?:this|these)\s+(?:meeting|call|con
  * mentioning" and "is it better than Tidewater" keep their "it". NATIVELY_EXPLETIVE_IT=0 gives back the earlier reading.
  */
 const EXPLETIVE_IT_RE = /\b(?:is|was|isn['’]t|would|wouldn['’]t|will|does|doesn['’]t|did|could|can|should|might)\s+it\s+(?:be\s+)?(?:worth|ok(?:ay)?|fine|possible|true|safe|better|best|wise|smart|too (?:late|early|soon)|time|necessary|normal|common|rude|fair|legal|allowed|appropriate|a (?:good|bad) idea|make sense|matter|help|hurt)\s+(?=(?:to\s+\w+|\w+ing|that|if|whether|which|how|what|when|who)\s+\S)/gi;
+/**
+ * Two more "that"s which point at nothing earlier (2026-12-18). Found by replaying 756 recorded meetings through this
+ * resolver and reading what was glued on.
+ *   - Relative "that": "Write a function that reverses a linked list." went out as "(referring to: API, named in the
+ *     previous answer)" and marked as a follow-up; "Implement a function that finds the top items." the same.
+ *   - A "that" or "this" which means the sentence just before it IN THE SAME TURN: "I would need visa sponsorship. Is
+ *     that possible?" went out as "(referring to: Leeds, named in the previous answer)"; "I am on two months notice.
+ *     Is that a problem for you?" as "(referring to: Ines Carvalho ...)". Read so only when the turn opens with a
+ *     sentence of four words or more that has no pronoun of its own and is not a bare acknowledgement: "Okay. Is that
+ *     included?" and "That makes sense. Does it work offline?" still point back, and so does any "it", "they" or
+ *     "them" ("I am moving house next month. Can I pause it?").
+ * The resolved text replaces the question for the routing decision, marked as a follow-up, and goes into the prompt
+ * (orchestrator, effectiveReq). In the prompt
+ * the wrong name changed little: replayed 8 times each way on 12 questions that carried one, 1 of 96 answers differed
+ * in substance. Wider readings were tried and dropped, each because it also took a CORRECT link off a real follow-up:
+ * existential "there" ("Is there a deadline?" about the project just described), "something ... it", and letting a
+ * name in the question outrank the name guessed from the previous answer ("Is it better than Tidewater?").
+ * NATIVELY_NONREFERENTIAL_WORDS=0 turns this off.
+ */
+// Indefinite only ("a function that ...", "something that ..."): "the one that failed" and "the test that broke" name
+// something already talked about and keep pointing back.
+const RELATIVE_THAT_RE = /\b(?:(?:a|an|some|any|another)\s+(?:[a-z-]+\s+){0,2}?(?:function|method|class|program|script|query|service|algorithm|routine|endpoint|component|tool|test)|something|anything|everything|nothing|someone|anyone)\s+that\s+(?=[a-z])/gi;
+const DEMONSTRATIVE_RE = /\b(?:that|this|those|these)\b/gi;
+const ACKNOWLEDGEMENT_RE = /^(?:(?:ok(?:ay)?|right|sure|yes|yeah|yep|no|great|good|thanks|thank you|got it|i see|understood|makes sense|fair enough|awesome|brilliant|interesting|perfect|cool|alright|all right|well|so|and|but|hmm|um|uh)[\s,]*)+[.!?]*$/i;
+function withoutSameTurnDemonstratives(text: string): string {
+  const parts = text.split(/(?<=[.!?])\s+/).filter((x) => x.trim());
+  if (parts.length < 2) return text;
+  const first = parts[0].trim();
+  if (first.split(/\s+/).filter(Boolean).length < 4 || ACKNOWLEDGEMENT_RE.test(first)) return text;
+  if (PERSONAL_PRONOUN_RE.test(first) || NONPERSON_PRONOUN_RE.test(first)) return text;
+  return `${first} ${parts.slice(1).join(' ').replace(DEMONSTRATIVE_RE, ' ')}`;
+}
+
 /** The question as the pronoun tests read it: idioms and words that point at nothing earlier are taken out. */
-const pronounText = (q: string): string => {
+const pronounTextBefore20261218 = (q: string): string => {
   const base = q.replace(NONREFERENTIAL_POSSESSIVE_RE, ' ').replace(CURRENT_CONTEXT_DEMONSTRATIVE_RE, ' ');
   return process.env.NATIVELY_EXPLETIVE_IT === '0' ? base : base.replace(EXPLETIVE_IT_RE, ' ');
+};
+const pronounText = (q: string): string => {
+  const text = pronounTextBefore20261218(q);
+  if (process.env.NATIVELY_NONREFERENTIAL_WORDS === '0') return text;
+  return withoutSameTurnDemonstratives(text.replace(RELATIVE_THAT_RE, ' '));
 };
 
 /**
@@ -1033,6 +1071,8 @@ export function resolveReference(
   const qForPronouns = pronounText(q);
 
   const pronounAnywhere = PERSONAL_PRONOUN_RE.test(qForPronouns) || NONPERSON_PRONOUN_RE.test(qForPronouns);
+  const qBefore = pronounTextBefore20261218(q);
+  const boundInTurn = !pronounAnywhere && (PERSONAL_PRONOUN_RE.test(qBefore) || NONPERSON_PRONOUN_RE.test(qBefore));
   const shortTurn = q.split(/\s+/).filter(Boolean).length <= PRONOUN_RESOLUTION_MAX_WORDS;
   const personal = PERSONAL_PRONOUN_RE.test(qForPronouns) && shortTurn;
   const pronoun = pronounAnywhere && shortTurn;
@@ -1107,7 +1147,8 @@ export function resolveReference(
       // Distinguish "no trigger at all" from "a pronoun exists but the turn is
       // long enough to bind it internally" — the second is the contamination
       // class this gate closes, and telemetry needs to see it as a decision.
-      reason: pronounAnywhere ? 'CURRENT_TURN_SELF_CONTAINED' : 'NO_REFERENT_TRIGGER',
+      // A "that" the 2026-12-18 readings bound inside the turn counts here too: the label is unchanged for it.
+      reason: pronounAnywhere || boundInTurn ? 'CURRENT_TURN_SELF_CONTAINED' : 'NO_REFERENT_TRIGGER',
     };
   }
 
