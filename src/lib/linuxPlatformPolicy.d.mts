@@ -7,3 +7,8 @@ export function overlayAuxInline(
   env: { XDG_SESSION_TYPE?: string; WAYLAND_DISPLAY?: string } | undefined | null,
   ozonePlatform?: string,
 ): boolean;
+export function resolveLinuxDisplayBackend(
+  platform: string | undefined | null,
+  ozoneSwitch: string | undefined | null,
+  env: { WAYLAND_DISPLAY?: string; DISPLAY?: string } | undefined | null,
+): 'x11' | 'wayland' | null;

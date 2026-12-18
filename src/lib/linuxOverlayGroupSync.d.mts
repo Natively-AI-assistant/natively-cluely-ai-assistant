@@ -1,0 +1,13 @@
+export interface Rect { x: number; y: number; width: number; height: number }
+export interface PillGeometry { panelCentre: number; pillWidth: number; pillHeight: number; pillGap: number; panelInset: number }
+export function sameBounds(a: Rect | undefined | null, b: Rect | undefined | null, tolerance?: number): boolean;
+export function pillOffsetFromOverlay(g: PillGeometry): { dx: number; dy: number };
+export function overlayPositionFromPill(pill: { x: number; y: number }, g: PillGeometry): { x: number; y: number };
+export function pillPositionFromOverlay(overlay: { x: number; y: number }, g: PillGeometry): { x: number; y: number };
+export interface LinuxOverlayGroupSync {
+  noteSet(win: object, bounds: Rect): void;
+  isEcho(win: object, bounds: Rect): boolean;
+  shouldSet(current: Rect, target: Rect): boolean;
+  overlayPositionFromPill(pill: { x: number; y: number }, g: PillGeometry): { x: number; y: number };
+}
+export function createLinuxOverlayGroupSync(platform: string | undefined | null): LinuxOverlayGroupSync | null;

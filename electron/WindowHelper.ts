@@ -34,6 +34,7 @@ import { pinTitle } from './services/linuxWm/types';
 import { GNOME_EXTENSION_UUID, installGnomeExtension, userExtensionDir } from './services/linuxWm/gnome';
 import { randomBytes } from 'node:crypto';
 import { overlayAuxInline } from '../src/lib/linuxPlatformPolicy.mjs';
+import { createLinuxOverlayGroupSync, type LinuxOverlayGroupSync } from '../src/lib/linuxOverlayGroupSync.mjs';
 
 const isEnvDev = process.env.NODE_ENV === 'development';
 const isPackaged = app.isPackaged;
@@ -151,6 +152,9 @@ export class WindowHelper {
   // land wherever it likes. There the overlay renderer draws both inside the
   // overlay window and no aux windows are created. Always false elsewhere.
   private overlayAuxInline = false;
+  // Linux only (null elsewhere): breaks the async move-echo loop between the
+  // overlay and its pill. See src/lib/linuxOverlayGroupSync.mjs.
+  private readonly linuxGroupSync = createLinuxOverlayGroupSync(process.platform);
   // ── Managed group drag (macOS AND Windows) ──────────────────────────────
   // Distinct from welding, which is the macOS-only AppKit mechanism above.
   // "Drag-managed" means the PILL no longer uses an OS drag region: it streams
@@ -2017,6 +2021,10 @@ export class WindowHelper {
 
     // Group sync — see the coordination model comment above.
     this.overlayWindow.on('move', () => {
+      if (this.linuxGroupSync) {
+        this.onOverlayMovedOrResizedLinux(this.linuxGroupSync);
+        return;
+      }
       // Welded: AppKit already moved the children in the same transaction as
       // the parent. Re-positioning them here would be a second, LATER move —
       // exactly the one-transaction lag this mode exists to remove — and
@@ -2036,6 +2044,10 @@ export class WindowHelper {
       }
     });
     this.overlayWindow.on('resize', () => {
+      if (this.linuxGroupSync) {
+        this.onOverlayMovedOrResizedLinux(this.linuxGroupSync);
+        return;
+      }
       if (!this.auxSyncing) this.positionOverlayAuxWindows();
       this.repositionOverlayPopovers();
     });
@@ -2087,6 +2099,10 @@ export class WindowHelper {
       // comment warned about) and on Windows fights the managed drag.
       if (this.overlayGroupDragManaged) return;
       if (this.auxSyncing) return;
+      if (this.linuxGroupSync) {
+        this.syncOverlayToPillLinux(this.linuxGroupSync);
+        return;
+      }
       const pill = this.pillWindow;
       const overlay = this.overlayWindow;
       if (!pill || pill.isDestroyed() || !overlay || overlay.isDestroyed()) return;
@@ -2168,6 +2184,50 @@ export class WindowHelper {
     return applied;
   }
 
+  // Linux: the overlay's 'move'/'resize' events also report our OWN earlier
+  // set calls, late (X11 delivers them asynchronously). Re-placing the aux
+  // windows for one of those is redundant, so only real changes do it; the
+  // popovers always follow, as on the other platforms.
+  private onOverlayMovedOrResizedLinux(sync: LinuxOverlayGroupSync): void {
+    const overlay = this.overlayWindow;
+    if (overlay && !overlay.isDestroyed() && !this.auxSyncing && !sync.isEcho(overlay, overlay.getBounds())) {
+      this.positionOverlayAuxWindows();
+    }
+    this.repositionOverlayPopovers();
+  }
+
+  // Linux: the pill moved. Ignore our own placement coming back, else move
+  // the overlay to the EXACT inverse of positionPillWindow's placement, so the
+  // forward pass that follows finds the pill already in place and stops.
+  private syncOverlayToPillLinux(sync: LinuxOverlayGroupSync): void {
+    const pill = this.pillWindow;
+    const overlay = this.overlayWindow;
+    if (!pill || pill.isDestroyed() || !overlay || overlay.isDestroyed()) return;
+    const p = pill.getBounds();
+    if (sync.isEcho(pill, p)) return;
+    const o = overlay.getBounds();
+    const target = sync.overlayPositionFromPill(p, {
+      panelCentre:
+        this.togglePanelLeft !== null
+          ? (this.togglePanelLeft + this.togglePanelRight) / 2
+          : o.width / 2,
+      pillWidth: this.pillSize.width,
+      pillHeight: this.pillSize.height,
+      pillGap: WindowHelper.PILL_GAP,
+      panelInset: OVERLAY_PANEL_INSET,
+    });
+    if (target.x === o.x && target.y === o.y) return;
+    this.auxSyncing = true;
+    try {
+      sync.noteSet(overlay, { x: target.x, y: target.y, width: o.width, height: o.height });
+      overlay.setPosition(target.x, target.y);
+      this.overlayBounds = overlay.getBounds();
+      this.positionToggleWindow();
+    } finally {
+      this.auxSyncing = false;
+    }
+  }
+
   private positionOverlayAuxWindows(): void {
     this.positionPillWindow();
     this.positionToggleWindow();
@@ -2214,6 +2274,7 @@ export class WindowHelper {
     const py = rigidToShell ? idealY : Math.max(idealY, workArea.y);
     const current = pill.getBounds();
     if (current.x === px && current.y === py && current.width === pw && current.height === ph) return;
+    this.linuxGroupSync?.noteSet(pill, { x: px, y: py, width: pw, height: ph });
     this.auxSyncing = true;
     try {
       pill.setBounds({ x: px, y: py, width: pw, height: ph });
@@ -2249,6 +2310,7 @@ export class WindowHelper {
     // panel does not have and sits OVERLAY_PANEL_INSET px too high — the x half
     // was always right because it comes from the renderer-streamed panel edge.
     const y = Math.max(Math.round(o.y + OVERLAY_PANEL_INSET - d - S / 2), workArea.y);
+    if (this.linuxGroupSync && !this.linuxGroupSync.shouldSet(toggle.getBounds(), { x, y, width: S, height: S })) return;
     toggle.setBounds({ x, y, width: S, height: S });
   }
 

@@ -1,0 +1,81 @@
+// Overlay group (shell + pill + resize toggle) sync for Linux.
+//
+// On Linux (X11/XWayland) the window system delivers the 'move' events of our
+// OWN setBounds/setPosition calls asynchronously, after WindowHelper's
+// auxSyncing guard has been cleared. The pill's reverse mirror then treated
+// them as user drags, and because the reverse formula left out
+// OVERLAY_PANEL_INSET it was not the inverse of the forward one: every round
+// moved the group 6 px, ~8,000 times a second, until the main thread blocked
+// on a full wake-up pipe ("not responding").
+//
+// Two independent fixes, both Linux only (createLinuxOverlayGroupSync returns
+// null on every other platform, so macOS and Windows never reach them):
+//  1. remember the bounds we set on each window and ignore 'move' events that
+//     only report them back (isEcho);
+//  2. make the reverse mirror the exact inverse of the forward placement.
+
+/** Same rectangle, allowing `tolerance` px per field (DIP↔pixel rounding). */
+export function sameBounds(a, b, tolerance = 0) {
+  if (!a || !b) return false;
+  return (
+    Math.abs(a.x - b.x) <= tolerance &&
+    Math.abs(a.y - b.y) <= tolerance &&
+    Math.abs(a.width - b.width) <= tolerance &&
+    Math.abs(a.height - b.height) <= tolerance
+  );
+}
+
+/**
+ * Pill position relative to the overlay window's origin, exactly as
+ * WindowHelper.positionPillWindow places it before any work-area clamp:
+ *   x = round(o.x + panelCentre - pillWidth / 2)  (= o.x + dx, o.x is an integer)
+ *   y = o.y + panelInset - pillGap - pillHeight    (= o.y + dy)
+ */
+export function pillOffsetFromOverlay({ panelCentre, pillWidth, pillHeight, pillGap, panelInset }) {
+  return {
+    dx: Math.round(panelCentre - pillWidth / 2),
+    dy: panelInset - pillGap - pillHeight,
+  };
+}
+
+/** The exact inverse of the forward placement: where the overlay goes for a pill at `pill`. */
+export function overlayPositionFromPill(pill, geometry) {
+  const { dx, dy } = pillOffsetFromOverlay(geometry);
+  return { x: pill.x - dx, y: pill.y - dy };
+}
+
+/** Forward placement (unclamped), for tests and callers that need it. */
+export function pillPositionFromOverlay(overlay, geometry) {
+  const { dx, dy } = pillOffsetFromOverlay(geometry);
+  return { x: overlay.x + dx, y: overlay.y + dy };
+}
+
+// Echo tolerance: a bound we set can come back 1 px off after DIP→pixel→DIP
+// rounding at fractional scales. A genuine 1 px drag being ignored is harmless.
+const ECHO_TOLERANCE = 1;
+
+/**
+ * @param {string} platform process.platform
+ * @returns {null | {
+ *   noteSet(win: object, bounds: {x:number,y:number,width:number,height:number}): void,
+ *   isEcho(win: object, bounds: {x:number,y:number,width:number,height:number}): boolean,
+ *   shouldSet(current: object, target: object): boolean,
+ *   overlayPositionFromPill: typeof overlayPositionFromPill,
+ * }}
+ */
+export function createLinuxOverlayGroupSync(platform) {
+  if (platform !== 'linux') return null;
+  const lastSet = new WeakMap();
+  return {
+    noteSet(win, bounds) {
+      lastSet.set(win, { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
+    },
+    isEcho(win, bounds) {
+      return sameBounds(lastSet.get(win), bounds, ECHO_TOLERANCE);
+    },
+    shouldSet(current, target) {
+      return !sameBounds(current, target);
+    },
+    overlayPositionFromPill,
+  };
+}

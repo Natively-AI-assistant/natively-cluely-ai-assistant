@@ -6,6 +6,7 @@ import {
   supportsProcessDisguise,
   effectiveUndetectable,
   overlayAuxInline,
+  resolveLinuxDisplayBackend,
 } from '../linuxPlatformPolicy.mjs';
 
 test('screen-share protection: macOS and Windows keep it, Linux has none', () => {
@@ -46,4 +47,23 @@ test('overlay pill/toggle inline: only Linux on native Wayland', () => {
   assert.equal(overlayAuxInline('linux', { XDG_SESSION_TYPE: 'x11', WAYLAND_DISPLAY: 'wayland-0' }), false);
   assert.equal(overlayAuxInline('linux', {}), false, 'plain X11');
   assert.equal(overlayAuxInline('linux', null), false);
+});
+
+test('display backend: null on macOS and Windows whatever the switch or env', () => {
+  for (const platform of ['darwin', 'win32']) {
+    assert.equal(resolveLinuxDisplayBackend(platform, 'x11', { DISPLAY: ':0' }), null);
+    assert.equal(resolveLinuxDisplayBackend(platform, '', { WAYLAND_DISPLAY: 'wayland-0' }), null);
+  }
+});
+
+test('display backend: Linux follows the ozone switch, never XDG_SESSION_TYPE', () => {
+  // XWayland: the session says wayland, the windows are X11.
+  const xwayland = { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' };
+  assert.equal(resolveLinuxDisplayBackend('linux', 'x11', xwayland), 'x11');
+  assert.equal(resolveLinuxDisplayBackend('linux', 'wayland', { DISPLAY: ':0' }), 'wayland');
+  // No switch: ozone-platform-hint=auto picks Wayland when WAYLAND_DISPLAY is set.
+  assert.equal(resolveLinuxDisplayBackend('linux', '', xwayland), 'wayland');
+  assert.equal(resolveLinuxDisplayBackend('linux', '', { XDG_SESSION_TYPE: 'wayland', DISPLAY: ':0' }), 'x11');
+  assert.equal(resolveLinuxDisplayBackend('linux', '', {}), null);
+  assert.equal(resolveLinuxDisplayBackend('linux', undefined, null), null);
 });

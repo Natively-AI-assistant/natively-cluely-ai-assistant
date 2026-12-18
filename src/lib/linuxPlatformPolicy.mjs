@@ -85,3 +85,24 @@ export function overlayAuxInline(platform, env, ozonePlatform = '') {
   if (e.XDG_SESSION_TYPE === 'x11') return false;
   return e.XDG_SESSION_TYPE === 'wayland' || !!e.WAYLAND_DISPLAY;
 }
+
+/**
+ * The display backend Chromium actually runs on (Linux only; null elsewhere).
+ * Reads the resolved ozone-platform switch, never XDG_SESSION_TYPE: under
+ * XWayland (--ozone-platform=x11 inside a Wayland session) that variable
+ * still says "wayland" while every window is an X11 window.
+ * Without an explicit switch this mirrors ozone-platform-hint=auto, which
+ * picks Wayland when WAYLAND_DISPLAY is set and X11 otherwise.
+ * @param {string} platform process.platform
+ * @param {string} ozoneSwitch app.commandLine.getSwitchValue('ozone-platform') ('' when unset)
+ * @param {{ WAYLAND_DISPLAY?: string, DISPLAY?: string } | null | undefined} env
+ * @returns {'x11' | 'wayland' | null}
+ */
+export function resolveLinuxDisplayBackend(platform, ozoneSwitch, env) {
+  if (platform !== 'linux') return null;
+  if (ozoneSwitch === 'x11' || ozoneSwitch === 'wayland') return ozoneSwitch;
+  const e = env || {};
+  if (e.WAYLAND_DISPLAY) return 'wayland';
+  if (e.DISPLAY) return 'x11';
+  return null;
+}
