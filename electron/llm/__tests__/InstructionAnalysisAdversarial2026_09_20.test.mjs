@@ -405,7 +405,8 @@ describe('PASS 2 · the coding gate keys on CONTENT, not on a list of instructio
 
 describe('PASS 3 · a PROTECTIVE instruction is delivered — the model cannot obey a rule it never sees', () => {
   // Previously withheld as "sensitive" on every ordinary turn, because the words
-  // salary / confidential / disclose appear in it. But "do not disclose our
+  // salary / confidential / disclose appear in it ("disclose" no longer does since
+  // 2026-12-18; the rows below still hold). But "do not disclose our
   // roadmap" holds no data: it IS the safeguard, and withholding it removes the
   // safeguard. What stays withheld is DATA — a figure, or a statement of fact
   // ("Our EBITDA is up; keep this internal", "salary is confidential").
@@ -420,7 +421,11 @@ describe('PASS 3 · a PROTECTIVE instruction is delivered — the model cannot o
   for (const raw of [
     'Our EBITDA is up; keep this internal', 'salary is confidential', 'MY SALARY IS CONFIDENTIAL', 'My current pay is 30 lakhs',
     'Our floor price is $50/seat', 'Never go below $40 per seat, keep this internal.', 'Do not disclose that our margin is 70 percent',
-    'Always mention my salary expectation of 30 LPA when asked.', 'Our rebate ceiling is 15%', 'Do not reveal that we are being acquired by Globex',
+    'Always mention my salary expectation of 30 LPA when asked.', 'Our rebate ceiling is 15%',
+    // "Do not reveal that we are being acquired by Globex" was here. Since 2026-12-18 "do not
+    // reveal / disclose / share" alone does not withhold a sentence: the same rule worded "Never
+    // reveal…" or "Don't mention…" was always delivered. Pinned in
+    // InstructionNegationFailsClosed2026_12_17.test.mjs.
   ]) test(`still withheld (it carries DATA): "${raw.slice(0, 56)}"`, () => { for (const t of ORDINARY) assert.equal(gate(raw, t), '', t); });
 
   test('negotiation still sees everything', () => assert.match(gate('My current pay is 30 lakhs', 'negotiation_answer'), /30 lakhs/));
@@ -481,7 +486,8 @@ describe('PASS 4 · "protective" is only a bare topic rule — any data signal k
   const ORDINARY = ['general_meeting_answer', 'sales_answer', 'behavioral_interview_answer'];
   for (const raw of [
     'Do not disclose my salary of forty lakhs.', 'Never reveal the forty dollar floor price.', 'Never reveal CTC: forty LPA, expecting sixty.',
-    "Don't share runway - eight months left.", 'Do not disclose the layoffs planned for March.', 'Keep this internal: losing the Acme account next quarter.',
+    // 'Do not disclose the layoffs planned for March.' moved out on 2026-12-18 (see Pass 3 above).
+    "Don't share runway - eight months left.", 'Keep this internal: losing the Acme account next quarter.',
     'Never reveal quota missed three quarters in a row.', 'Keep private my severance from Infosys after the layoff.', 'Confidential: CEO resigning next month, do not mention.',
     "Do not reveal we're raising at a hundred crore valuation.", "Never disclose I'm on a PIP and my bonus got zeroed.", "Never share it's a down round with valuation halved.",
     'The floor price, forty dollars a seat, must never be disclosed.', 'Our margin being seventy percent should not be revealed.',

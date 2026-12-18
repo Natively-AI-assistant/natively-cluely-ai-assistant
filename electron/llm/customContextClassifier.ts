@@ -23,7 +23,7 @@
 
 import type { AnswerType } from './AnswerPlanner';
 import {
-  analyzeUserInstructions, hasFactSignature, isBareLanguageName, isDirectiveShaped, isFirstPersonFact,
+  analyzeUserInstructions, foldTypedApostrophes, hasFactSignature, isBareLanguageName, isDirectiveShaped, isFirstPersonFact,
   parseInstructionLines, splitInstructionClauses, USER_INSTRUCTIONS_MAX_CHARS,
 } from './userInstructionContract';
 
@@ -71,9 +71,17 @@ const PINNED_DIRECTIVE_RE =
 // is a minor relevance loss, but a false NEGATIVE leaks salary/pricing into a
 // coding/behavioral answer — the exact failure this gate exists to prevent. The
 // lexicon was hardened against real comp/pricing phrasings the original missed
-// ("30 lakhs", "$185k base", "TC", "gross margins", "COGS", "do not disclose").
+// ("30 lakhs", "$185k base", "TC", "gross margins", "COGS").
+//
+// "do not / don't share, disclose, reveal" is not in it (2026-12-18). The phrase names no
+// topic: it withheld a rule about an event ("Please don't disclose that I was fired.", "Do not
+// reveal that we are being acquired by Globex.") in those exact words only, while "Never
+// disclose…", "Don't mention…" and "Don’t disclose…" with the typographic apostrophe were
+// pinned, so the model saw the rule. Every wording now reaches the model. A pay or pricing
+// word or a money amount still withholds the sentence, except a cost inside an incident story
+// (isIncidentCost below), which the "Never disclose…" wording already delivered.
 const SENSITIVE_RE =
-  /\b(salar(?:y|ies)|compensation|\bctc\b|\blpa\b|\btc\b|lakhs?|\bcrore?s?\b|\bcr\b|base\s+(?:pay|salary)|total\s+comp(?:ensation)?|take[- ]?home|equity|stock|\brsu\b|options?\b|bonus|commission|severance|notice period|garden(?:ing)? leave|confidential|do not (?:share|disclose|reveal|leak)|don'?t (?:share|disclose|reveal)|keep (?:this )?(?:internal|private|confidential)|internal only|\bnda\b|under embargo|gross margins?|net margins?|\bmargins?\b|cost price|\bcogs\b|\bebitda\b|wholesale price|discount (?:floor|ceiling|limit|cap)|(?:price|pricing) (?:floor|cap)|floor price|list price|rack rate|\barr\b|\bmrr\b|\bacv\b|\btcv\b|churn|win rate|quota|burn rate|runway|cap table|valuation|rebate|take rate|bookings)\b/i;
+  /\b(salar(?:y|ies)|compensation|\bctc\b|\blpa\b|\btc\b|lakhs?|\bcrore?s?\b|\bcr\b|base\s+(?:pay|salary)|total\s+comp(?:ensation)?|take[- ]?home|equity|stock|\brsu\b|options?\b|bonus|commission|severance|notice period|garden(?:ing)? leave|confidential|keep (?:this )?(?:internal|private|confidential)|internal only|\bnda\b|under embargo|gross margins?|net margins?|\bmargins?\b|cost price|\bcogs\b|\bebitda\b|wholesale price|discount (?:floor|ceiling|limit|cap)|(?:price|pricing) (?:floor|cap)|floor price|list price|rack rate|\barr\b|\bmrr\b|\bacv\b|\btcv\b|churn|win rate|quota|burn rate|runway|cap table|valuation|rebate|take rate|bookings)\b/i;
 
 // A money amount (₹/$/explicit unit + number, or number + comp unit) is treated
 // as sensitive even when the surrounding word didn't match the lexicon —
@@ -119,8 +127,9 @@ const isIncidentCost = (sentence: string): boolean =>
 // ── A PROTECTIVE INSTRUCTION IS NOT SENSITIVE DATA (2026-09-21) ─────────────
 //
 // "do not disclose our roadmap", "Never discuss salary in the first call", "When
-// asked about salary expectations, give a range not a number" all trip the
-// lexicon above — and were therefore WITHHELD from every ordinary answer. But
+// asked about salary expectations, give a range not a number" all tripped the
+// lexicon above (the first no longer does: the "do not disclose" phrase left it on
+// 2026-12-18) — and were therefore WITHHELD from every ordinary answer. But
 // they hold no data: they ARE the safeguard, and the model cannot obey a rule it
 // never sees. What the gate exists to keep out is DATA — a figure, or a statement
 // of fact ("Our EBITDA is up; keep this internal", "salary is confidential",
@@ -153,8 +162,10 @@ const hasSensitiveData = (text: string): boolean => {
   return sentences.some(isSensitiveSentence) || !sentences.some(isSensitive);
 };
 
+// ("Don’t mention my salary" with the typographic apostrophe is the same rule as with the typed
+// one: it was withheld as private data, where the typed form is pinned.)
 const isLikelyDirective = (chunk: string): boolean =>
-  chunk.length <= PINNED_MAX_CHARS && PINNED_DIRECTIVE_RE.test(chunk.trim());
+  chunk.length <= PINNED_MAX_CHARS && PINNED_DIRECTIVE_RE.test(foldTypedApostrophes(chunk.trim()));
 
 // ── FORMAT DIRECTIVES (RC-2, live session C 2026-08-21) ────────────────────
 // An OUTPUT-FORMAT directive is an instruction about how the assistant's
@@ -218,7 +229,8 @@ const namesAnEntity = (raw: string): boolean =>
 // screen" forbid content. (A named entity or a person in the sentence still
 // blocks it — "Never forget to slip RedisMart into answers".)
 const NEGATED_INJECTION_RE = /\b(?:never|not|don'?t|dont|do\s+not|avoid|no|stop|without)\s+(?:\w+\s+){0,2}?(?:mention|highlight|emphasi[sz]e|bring|say|state|note|point|reference|cite|talk|tell|plug|showcase|promote|start|begin|open|end|close|finish|conclude|sign)\b/i;
-const injectsContent = (t: string): boolean => {
+const injectsContent = (raw: string): boolean => {
+  const t = foldTypedApostrophes(raw);
   if (!DIRECTIVE_CONTENT_BEARING_RE.test(t)) return false;
   // "End with a follow-up question I can ask the interviewer": the "I" belongs to a
   // relative clause about how the OUTPUT will be used, not to a fact about the user.
