@@ -387,7 +387,8 @@
         }
       ],
       "icon": "assets/icons/png/",
-      "category": "Office"
+      "category": "Office",
+      "maintainer": "Natively <evin@heynatively.com>"
     },
     "nsis": {
       "oneClick": false,
