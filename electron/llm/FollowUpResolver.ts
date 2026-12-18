@@ -167,6 +167,36 @@ export function refinementNamesItsObject(question: string): boolean {
 }
 
 /**
+ * A short QUESTION whose comparative belongs to a thing (2026-12-18): "What about more users?", "Are there more
+ * fees?", "Is a longer contract possible?", "Do you support more locations?". Any message of five words or fewer
+ * with "more / less / shorter / longer / simpler / clearer" counts as a refinement ("shorter please", "more
+ * confident"), so on a sales call "What about more users?", heard after a question about integrations, went out as a
+ * request to rephrase the integrations answer, and the reply led with the integrations again in 7 of 12 replays (0 of
+ * 12 sent as heard). Harm was measured on that one question; three others with the same mark were answered on their
+ * own subject 36 of 36 times, so the mark does not always mislead.
+ * Read only inside a question frame (is there, do you, any, can we, what about, a wh-word ...), with nothing that
+ * points back, and only when the word after the comparative is a thing: not a manner ("more concise", "more
+ * simply") and not a word for the answer itself ("more detail", "a shorter version", "a simpler way").
+ * "Can you be more specific?", "Could you be more concise?", "Shorter please", "More examples please" and "Can you
+ * say that more simply?" are not matched. NATIVELY_COMPARATIVE_THING=0 turns this off.
+ *
+ * Used ONLY by the live resolver, and there only for a question HEARD from the other side (resolveReference,
+ * opts.heard). isRefinementFollowUp does not read it: the manual chat window sends the previous answer only for a
+ * message read as a refinement, and a typed "any more ideas?" or "how about less jargon?" is one.
+ */
+const QUESTION_FRAME_RE = /^(?:(?:ok(?:ay)?|so|and|but|now|also|sorry)\s+)*(?:(?:is|are|was|were) there|is (?:a|an|the|more|less|fewer)|(?:do|does|did) (?:you|we|they|it|i)|(?:have|has) (?:you|we|they|it)|any|got|need|(?:can|could|may|should|shall|will|would) (?:we|i|they)|(?:how|what) about|what|which|who|when|where|why|how)\b/;
+const MANNER_OR_ANSWER_WORD = '(?:confident|concise|formal|casual|detailed|specific|concrete|natural|polished|direct|positive|professional|technical|friendly|assertive|humble|energetic|enthusiastic|polite|simple|clear|brief|precise|punchy|human|conversational|structured|persuasive|neutral|serious|relaxed|warm|firm|diplomatic|general|generic|specifically|simply|briefly|clearly|formally|casually|politely|concisely|slowly|detail|details|examples?|context|info|information|background|depth|like|of|or|and|than|but|please|then|now|version|answer|response|reply|one|ones|summary|wording|phrasing|tone|words|terms|language|english|sentences?|way|ways|explanation|take|option|options)';
+const COMPARATIVE_THING_RE = new RegExp(`\\b(?:more|less|fewer|shorter|longer|briefer|tighter|punchier|simpler|clearer)\\s+(?!${MANNER_OR_ANSWER_WORD}\\b)[a-z][a-z'’-]*`);
+export function comparativeNamesAThing(question: string): boolean {
+  if (process.env.NATIVELY_COMPARATIVE_THING === '0') return false;
+  const q = lc(question).replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!q || !QUESTION_FRAME_RE.test(q)) return false;
+  if (PRIOR_PRONOUN_RE.test(q.replace(NEW_SUBJECT_DEMONSTRATIVE_RE, ' ')) || PRIOR_NOUN_RE.test(q)) return false;
+  // 'longer terms', 'shorter terms' are contract terms; 'in simpler terms' is a way of speaking.
+  return COMPARATIVE_THING_RE.test(q) || /\b(?:longer|shorter)\s+terms?\b/.test(q);
+}
+
+/**
  * Is `question` a REFINEMENT/editing follow-up that operates on the prior answer
  * ("make that shorter", "remove the exaggeration", "give me the final spoken version")?
  * SHAPE test only (the caller confirms a prior turn exists). Bounded to short messages

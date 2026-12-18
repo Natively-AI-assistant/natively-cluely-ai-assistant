@@ -20,7 +20,7 @@ import type { EvidenceScope, PriorTurnDecision, SourceType } from '../contracts/
 import { scopeKey } from '../contracts/types';
 import { isRetrievalFixEnabled } from '../contracts/retrieval-flags';
 import { isBareFollowUp, isResponseRequest, isContinuationFragment, responseRequestNamesItsSubject } from './turn-classifier';
-import { isRefinementFollowUp, requestNamesItsObject } from '../../llm/FollowUpResolver';
+import { isRefinementFollowUp, requestNamesItsObject, comparativeNamesAThing } from '../../llm/FollowUpResolver';
 
 export interface ConversationTurn {
   role: 'user' | 'interviewer' | 'assistant';
@@ -1000,6 +1000,9 @@ export function resolveReference(
   question: string,
   state: ConversationState | null,
   scope?: EvidenceScope,
+  /** `heard`: the question was spoken by the other side (not typed, not the user's own words). Optional so every
+   *  existing caller is unchanged; only a reading that is safe for heard questions alone looks at it. */
+  opts?: { heard?: boolean },
 ): ResolvedReference {
   const q = question.trim();
   if (!state) return { resolved: q, usedState: false, reason: 'NO_CONVERSATION_STATE' };
@@ -1065,6 +1068,14 @@ export function resolveReference(
   // here, ahead of the pronoun and rephrase branches, for the same reason as the quoted subject above.
   // NATIVELY_OWN_SUBJECT_RESPONSE_REQUEST=0 gives back the earlier reading.
   if (namesItsOwnSubject(q)) {
+    return { resolved: q, usedState: false, reason: 'CURRENT_QUESTION_CONTAINS_EXPLICIT_ENTITY' };
+  }
+  // A HEARD "What about more users?" asks about users (2026-12-18). Five words with "more" made it a request to
+  // rework the last answer: after a question about integrations the reply led with the integrations again in 7 of
+  // 12 replays, 0 of 12 sent as heard. Sent with no bracket at all: the one that would replace the rephrasing mark
+  // ("referring to: Setup, named in the previous answer") pulled that line into 3 of 12 answers, 0 of 12 without.
+  // Heard questions only: typed, "any more ideas?" is a request to the assistant and stays one.
+  if (opts?.heard === true && comparativeNamesAThing(q)) {
     return { resolved: q, usedState: false, reason: 'CURRENT_QUESTION_CONTAINS_EXPLICIT_ENTITY' };
   }
   // The same goes for a request that names what to work on ("give me the short version of the bradford plan", "give

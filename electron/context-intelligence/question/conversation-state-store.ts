@@ -335,11 +335,12 @@ export function resolveAgainstSession(
   sessionId: string,
   question: string,
   scope?: EvidenceScope,
+  opts?: { heard?: boolean },
 ): ResolvedReference {
   // `scope` (T7): when the caller knows this turn's scope, a referent from a
   // DIFFERENT scope is not resolved against. Optional so existing callers are
   // byte-for-byte unchanged.
-  return resolveReference(question, getConversationState(sessionId), scope);
+  return resolveReference(question, getConversationState(sessionId), scope, opts);
 }
 
 /** Mode switches and session resets must not carry referents across. */
