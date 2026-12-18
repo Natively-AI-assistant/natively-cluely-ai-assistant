@@ -155,7 +155,8 @@ export type AutoAnswerModelInstall =
     | { state: 'available'; variant: string; bytes: number }
     | { state: 'downloading'; variant: string; received: number; total: number }
     | { state: 'installed'; variant: string; version: string; dir: string }
-    | { state: 'error'; variant: string; error: string; retryable: boolean };
+    /** retryAt (epoch ms): the server's daily cap; the background install waits until then. */
+    | { state: 'error'; variant: string; error: string; retryable: boolean; retryAt?: number };
 
 export interface AutoAnswerModelInstallerDeps {
     /** resources/models/auto-answer-decider: the shipped manifest + tokenizer. */
@@ -177,8 +178,12 @@ export interface AutoAnswerModelInstaller {
     previousDir?(): string | null;
     /** installedDir(), else previousDir(). */
     usableDir?(): string | null;
-    /** Once this app's model is installed, delete older folders (best effort). */
+    /** Delete folders this app can never use; once its model is installed, every older one (best effort). */
     pruneStale?(): void;
+    /** Any earlier download on this computer, usable or not (a trial user then gets the update). */
+    hadEarlierModel?(): boolean;
+    /** False once a background start would take a link list the user may need for Settings today. */
+    linkBudgetLeft?(): boolean;
     status(): AutoAnswerModelInstall;
     install(onProgress?: (s: AutoAnswerModelInstall) => void, signal?: AbortSignal): Promise<AutoAnswerModelInstall>;
     remove(): void;

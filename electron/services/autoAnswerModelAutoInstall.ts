@@ -35,7 +35,14 @@
 //    "if it gets interrupted it retries"): after 1, 5, 15, 30 and 60 minutes,
 //    each try re-checking every rule above (a meeting then waits for its end).
 //    At most MAX_ATTEMPTS failed tries per app run (a cancel is not a try); the
-//    next launch starts over.
+//    next launch starts over. Not retried (2026-12-18 review):
+//      - a full disk or a locked folder (the installer marks it final): another
+//        try would download the whole model again to fail at the same point;
+//      - the server's daily cap (429): no timer and no failed try; the first
+//        quiet moment after its Retry-After tries once more;
+//      - no new link list once the installer's background share of the day's
+//        lists is used (linkBudgetLeft), so the user's own Download in Settings
+//        still gets one.
 //  - An app update ships a new model version: the older download keeps deciding
 //    until the new one is in place (deciderModelInstaller.usableDir); the new
 //    one is fetched for the users above and for a trial user who had the older one.
@@ -45,7 +52,7 @@
 // the installer picks the platform's graph (deciderRuntime.ts) and reports
 // 'unsupported' where there is none.
 
-export interface AutoInstallState { state: string; retryable?: boolean }
+export interface AutoInstallState { state: string; retryable?: boolean; /** epoch ms: the server's daily cap, wait until then */ retryAt?: number }
 
 /**
  * Who gets the background download (Evin 2026-12-13): paid, or a free sharer; never during a trial.
@@ -74,6 +81,10 @@ export interface AutoAnswerModelAutoInstallDeps {
     install(signal: AbortSignal): Promise<AutoInstallState>;
     /** Call maybeStart(reason) again after delayMs (a timer; maybeStart re-checks everything then). */
     retryLater?(reason: string, delayMs: number): void;
+    /** False once a start would need a new link list the user may want for Settings. Missing: true. */
+    linkBudgetLeft?(): boolean;
+    /** Date.now, injectable for tests. */
+    now?(): number;
     log(line: string): void;
 }
 
@@ -125,9 +136,14 @@ export class AutoAnswerModelAutoInstall {
         if (inMeeting) return 'meeting_active';
         let s: AutoInstallState;
         try { s = d.status(); } catch { return 'status_unavailable'; }
-        if (s.state === 'available') return null;
-        if (s.state === 'error' && s.retryable) return null;
-        return `state_${s.state}`;
+        if (s.state === 'error' && s.retryable) {
+            const now = this.deps.now?.() ?? Date.now();
+            if (typeof s.retryAt === 'number' && now < s.retryAt) return 'daily_cap';
+        } else if (s.state !== 'available') return `state_${s.state}`;
+        let budget = true;
+        try { budget = this.deps.linkBudgetLeft?.() !== false; } catch { budget = true; }
+        if (!budget) return 'link_budget_used';
+        return null;
     }
 
     /** Call at a quiet moment: after launch, a meeting just ended, Auto Answer switched on. */
@@ -142,7 +158,10 @@ export class AutoAnswerModelAutoInstall {
         started.then((s) => {
             if (s.state === 'installed') this.deps.log('[AutoAnswerModel] background install done');
             else if (controller.signal.aborted) this.deps.log(`[AutoAnswerModel] background install cancelled (${this.cancelReason})`);
-            else {
+            else if (s.state === 'error' && typeof s.retryAt === 'number') {
+                // The server's daily cap: not a failed try, no timer; a quiet moment after retryAt tries again.
+                this.deps.log(`[AutoAnswerModel] background install waits: daily download limit (about ${Math.max(1, Math.round((s.retryAt - (this.deps.now?.() ?? Date.now())) / 60_000))} min)`);
+            } else {
                 this.failures++;
                 this.deps.log(`[AutoAnswerModel] background install ended: ${s.state}`);
                 if (s.state === 'error' && s.retryable) this.scheduleRetry();

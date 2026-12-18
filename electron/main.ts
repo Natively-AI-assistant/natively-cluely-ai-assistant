@@ -4256,6 +4256,8 @@ export class AppState {
       status: () => this.deciderInstaller().status(),
       install: (signal) => this.installAutoAnswerModel(signal),
       retryLater: (reason, delayMs) => this.scheduleAutoAnswerModelInstall(reason, delayMs),
+      linkBudgetLeft: () => this.deciderInstaller().linkBudgetLeft?.() !== false,
+      now: () => Date.now(),
       log: (line) => console.log(line),
     });
     return this._modelAutoInstall;
@@ -4277,9 +4279,13 @@ export class AppState {
     if (!paid) paid = this.acceptedNativelyKeyPresent();
     let sharing = false;
     try { sharing = this.getAutoAnswerAccess().uploads === true; } catch { sharing = false; }
-    // An earlier version already on this computer (an app update): a trial user who had it gets the new one.
+    // An earlier version was on this computer (an app update): a trial user who had it gets the new one,
+    // also when the new model reads a different input (hadEarlierModel counts any older download).
     let hadModel = false;
-    try { hadModel = this.deciderInstaller().previousDir?.() != null; } catch { hadModel = false; }
+    try {
+      const inst = this.deciderInstaller();
+      hadModel = inst.hadEarlierModel ? inst.hadEarlierModel() : inst.previousDir?.() != null;
+    } catch { hadModel = false; }
     return backgroundDownloadEligibility({ paid, trialActive, sharing, hadModel });
   }
 

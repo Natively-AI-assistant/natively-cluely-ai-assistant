@@ -9,7 +9,7 @@ export type AutoAnswerModelInstall =
   | { state: 'available'; variant: string; bytes: number }
   | { state: 'downloading'; variant: string; received: number; total: number }
   | { state: 'installed'; variant: string; version: string; dir: string }
-  | { state: 'error'; variant: string; error: string; retryable: boolean };
+  | { state: 'error'; variant: string; error: string; retryable: boolean; retryAt?: number };
 
 /** Mirrors SavingsSummary (electron/premium/autoAnswer.ts, AutoAnswerModelSavings). */
 export interface AutoAnswerModelSavings {

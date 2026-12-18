@@ -380,7 +380,7 @@ describe('an app update replaces the model (Evin 2026-12-18)', () => {
     test('main: the older download decides meanwhile, counts as had-model, and goes after the new one installs', () => {
         const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
         assert.match(main, /installedModelDir: \(\) => this\.deciderInstaller\(\)\.usableDir\?\.\(\) \?\? this\.deciderInstaller\(\)\.installedDir\(\),/);
-        assert.match(main, /hadModel = this\.deciderInstaller\(\)\.previousDir\?\.\(\) != null;[\s\S]{0,80}return backgroundDownloadEligibility\(\{ paid, trialActive, sharing, hadModel \}\);/);
+        assert.match(main, /hadModel = inst\.hadEarlierModel \? inst\.hadEarlierModel\(\) : inst\.previousDir\?\.\(\) != null;[\s\S]{0,80}return backgroundDownloadEligibility\(\{ paid, trialActive, sharing, hadModel \}\);/);
         assert.match(main, /this\.resetAutoAnswerDecider\(\);[\s\S]{0,260}setTimeout\(\(\) => \{ try \{ this\.deciderInstaller\(\)\.pruneStale\?\.\(\); \} catch \{ \/\* next launch \*\/ \} \}, 5_000\);/);
         assert.match(main, /this\.scheduleAutoAnswerModelInstall\('launch', 15_000\);[\s\S]{0,200}this\.deciderInstaller\(\)\.pruneStale\?\.\(\)/);
         const ipc = fs.readFileSync(path.join(root, 'electron/ipcHandlers.ts'), 'utf8');
@@ -392,5 +392,57 @@ describe('an app update replaces the model (Evin 2026-12-18)', () => {
         assert.match(src, /previousDir\?\(\): string \| null;/);
         assert.match(src, /usableDir\?\(\): string \| null;/);
         assert.match(src, /pruneStale\?\(\): void;/);
+        assert.match(src, /hadEarlierModel\?\(\): boolean;/);
+        assert.match(src, /linkBudgetLeft\?\(\): boolean;/);
+    });
+});
+
+describe('what is not retried (2026-12-18 review)', () => {
+    test('the daily cap: no failed try and no timer; blocked until retryAt, then a quiet moment tries once more', async () => {
+        let now = 1_000_000;
+        const r = rig({ maxAttempts: 2 });
+        r.deps.now = () => now;
+        for (let i = 0; i < 3; i++) {
+            if (i > 0) {
+                assert.equal(r.ai.blockedBy(), 'daily_cap', 'waits for Retry-After');
+                assert.equal(r.ai.maybeStart('meeting_ended'), false);
+                now = r.world.state.retryAt; // the hour has passed (the app was left open overnight)
+            }
+            assert.equal(r.ai.maybeStart(i === 0 ? 'launch' : 'meeting_ended'), true, `quiet moment ${i + 1}`);
+            const capped = { state: 'error', retryable: true, retryAt: now + 3_600_000 };
+            r.done(capped);
+            await settle(); await settle();
+            r.world.state = capped;
+        }
+        assert.deepEqual(r.retries, [], 'no timer');
+        assert.equal(r.ai.blockedBy(), 'daily_cap', 'not gave_up: three caps with maxAttempts 2 are no failed tries');
+        assert.ok(r.logs.some((l) => /daily download limit/.test(l)));
+    });
+
+    test('a final error (a full disk, a locked folder) gets no timer, and the run stops there', async () => {
+        const r = rig({ maxAttempts: 6 });
+        r.ai.maybeStart('launch'); r.done({ state: 'error', retryable: false }); await settle(); await settle();
+        assert.deepEqual(r.retries, []);
+        r.world.state = { state: 'error', retryable: false };
+        assert.equal(r.ai.blockedBy(), 'state_error');
+    });
+
+    test('no start once the background share of the day\'s link lists is used; a missing or throwing check allows it', () => {
+        const r = rig();
+        r.deps.linkBudgetLeft = () => false;
+        assert.equal(r.ai.blockedBy(), 'link_budget_used');
+        assert.equal(r.ai.maybeStart('retry_3'), false);
+        r.world.state = { state: 'error', retryable: true };
+        assert.equal(r.ai.blockedBy(), 'link_budget_used', 'also for a retry after an error');
+        r.deps.linkBudgetLeft = () => { throw new Error('x'); };
+        assert.equal(r.ai.blockedBy(), null);
+        delete r.deps.linkBudgetLeft;
+        assert.equal(r.ai.blockedBy(), null);
+    });
+
+    test('main wires the link budget and the clock', () => {
+        const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+        assert.match(main, /linkBudgetLeft: \(\) => this\.deciderInstaller\(\)\.linkBudgetLeft\?\.\(\) !== false,/);
+        assert.match(main, /now: \(\) => Date\.now\(\),/);
     });
 });
