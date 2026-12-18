@@ -32,7 +32,7 @@ const compose = (modeId, question, over = {}) => composePrompt({
   policy: MODE_POLICIES[modeId], evidence: [], heardQuestion: true, conversationSummary: `[INTERVIEWER]: ${question}`, ...over,
 });
 const NOTES = '# Notes for the call\n- Cash in the bank on 30 September: $64,300.\n- We have not done a stock count since June.';
-const NOTE_MODES = ['general', 'team-meet', 'sales'];
+const NOTE_MODES = ['general', 'team-meet', 'sales', 'seminar'];
 const OTHER_MODES = Object.keys(MODE_POLICIES).filter((m) => !NOTE_MODES.includes(m));
 const MODES_SWITCH = 'NATIVELY_CLOSING_NOTE_MODES';
 const withModes = (value, fn) => {
@@ -55,6 +55,20 @@ describe('the closing-sentence note', () => {
       assert.ok(!compose(mode, 'When did we last do a stock count?').user.includes(GENERAL_CLOSING_NOTE), mode + ' with nothing loaded');
       assert.ok(!compose(mode, 'when did we last do a stock count?', { modeNotes: NOTES, heardQuestion: false, typedByUser: true }).user.includes(GENERAL_CLOSING_NOTE), mode + ' typed');
     }
+  }));
+
+  test('Seminar carries it too (2026-12-18): with a loaded deck, in front of the presenter line; the earlier list gives the earlier request', () => withEnv(undefined, () => {
+    const deck = [{ evidenceId: 'd1', sourceType: 'REFERENCE_FILE', sourceId: 'f1', versionId: 'v1', retrievedVersionId: 'v1', scopeId: 's', content: 'Slide 6: footfall on the lane streets rose 8% against the matched streets.', acceptedFor: [],
+      authorityFor: [], finalScore: 0.5, isDirectFact: true, isInferred: false, trustLevel: 'untrusted_reference', metadata: { sourceName: 'deck.md' } }];
+    const p = compose('seminar', 'What was the main result?', { evidence: deck });
+    assert.equal(p.user.split(GENERAL_CLOSING_NOTE).length, 2);
+    assert.ok(p.user.indexOf(GENERAL_CLOSING_NOTE) > p.user.indexOf('# Question'));
+    assert.ok(p.user.indexOf(GENERAL_CLOSING_NOTE) < p.user.indexOf('(Answer as the presenter'));
+    assert.ok(!compose('seminar', 'What was the main result?').user.includes(GENERAL_CLOSING_NOTE), 'nothing loaded');
+    assert.ok(!compose('seminar', 'what was the main result', { evidence: deck, heardQuestion: false, typedByUser: true }).user.includes(GENERAL_CLOSING_NOTE), 'typed');
+    const narrow = withModes('general,team-meet,sales', () => compose('seminar', 'What was the main result?', { evidence: deck }));
+    assert.equal(narrow.user, p.user.replace(GENERAL_CLOSING_NOTE, ''));
+    assert.equal(narrow.system, p.system);
   }));
 
   test('the list of modes is a switch: General alone gives back the earlier requests in the other two', () => withEnv(undefined, () => {
@@ -98,7 +112,7 @@ describe('the closing-sentence note', () => {
   });
 
   test('no other mode carries it, and the off switch changes nothing there', () => {
-    assert.ok(OTHER_MODES.length >= 6, 'the six other built-in modes are checked');
+    assert.ok(OTHER_MODES.length >= 5, 'the five other built-in modes are checked');
     for (const mode of OTHER_MODES) {
       const on = withEnv(undefined, () => compose(mode, 'When did you last do a stock count?', { modeNotes: NOTES }));
       const off = withEnv('0', () => compose(mode, 'When did you last do a stock count?', { modeNotes: NOTES }));

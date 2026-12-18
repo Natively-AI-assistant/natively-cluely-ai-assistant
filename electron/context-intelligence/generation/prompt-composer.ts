@@ -1702,14 +1702,21 @@ export const GENERAL_CLOSING_NOTE_OLD_ENDING = CLOSING_NOTE_BODY + 'Saying that 
  * The modes whose heard questions carry the note. General first (2026-12-17); Team meeting and Sales were added the same
  * day after the same audit found the habit there (answers with an unsupported statement on fresh meetings: team meeting
  * 23 of 30 without the note, 16 of 30 with it; sales 10 of 30 and 5 of 30; ranked level or better, fewer serious errors).
- * Seminar was tested with them and showed no gain beyond the spread of two runs, so it is not in the list.
+ * Seminar was tested with them and showed no gain beyond the spread of two runs (9 of 30 and 6 of 30), and was left out.
+ * It was added on 2026-12-18 on a larger sample, after it had been given its own voice (see seminarPresenterNote): five
+ * seminar meetings, every heard question asked with and without the note at the same moment, two separate sets, blind
+ * judge, 168 answers a side. Answers with a small flaw (an unsupported closing remark, a needless hedge): 40 without,
+ * 25 with. Serious: 1 and 5, each on a different question; four of those questions replayed 12 to 30 times each way
+ * showed the judged claim equally often in both (0 and 0, 0 and 0, 1 and 1) except one, a false-alarm count worded
+ * "nine nights out of the 41 frost nights" in 3 of 30 with the note and 0 of 30 without. Slide and page numbers are
+ * cited as often (28 and 27, 28 and 30 of 94) and answers are as long.
  * Recruiting and Call center were tested with it later the same day. Recruiting lost the question back to the
  * candidate at the end of a reply (18 of 40 to 10 of 40) and gets one sentence of it instead (see notKnownLine). Call
  * center stayed level (70 and 71 of 80 answers passed) and gave a direct "No, we won't cut you off" less often (3 of 4
  * runs to 1 of 4). Neither is in the list.
  * NATIVELY_CLOSING_NOTE_MODES (comma list) replaces the list.
  */
-export const CLOSING_NOTE_MODES_DEFAULT = 'general,team-meet,sales';
+export const CLOSING_NOTE_MODES_DEFAULT = 'general,team-meet,sales,seminar';
 function closingNoteModes(): Set<string> {
   const raw = process.env.NATIVELY_CLOSING_NOTE_MODES;
   return new Set(String(raw === undefined ? CLOSING_NOTE_MODES_DEFAULT : raw).split(',').map((m) => m.trim()).filter(Boolean));
