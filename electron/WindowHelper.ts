@@ -31,6 +31,7 @@ import { DEV_SERVER_URL } from './devServerUrl';
 import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutRestore';
 import { createLinuxWm } from './services/linuxWm';
 import { pinTitle } from './services/linuxWm/types';
+import { GNOME_EXTENSION_UUID, installGnomeExtension, userExtensionDir } from './services/linuxWm/gnome';
 import { randomBytes } from 'node:crypto';
 import { overlayAuxInline } from '../src/lib/linuxPlatformPolicy.mjs';
 
@@ -1795,15 +1796,22 @@ export class WindowHelper {
 
   /**
    * Linux/Wayland: Electron's always-on-top is ignored by the compositor, so
-   * ask it directly (KWin keepAbove, Sway floating+sticky, Hyprland pin) once
-   * the page has loaded and the window has its final title. Best-effort: no
-   * adapter (GNOME) or a failure leaves a normal window.
+   * ask it directly (KWin keepAbove, Sway floating+sticky, Hyprland pin, GNOME
+   * through the bundled Shell extension) once the page has loaded and the
+   * window has its final title, and again on every show: a hidden Wayland
+   * window is unmapped, and the compositor forgets "above" for it. Best-effort:
+   * no adapter or a failure leaves a normal window.
    */
   private pinOverlayViaCompositor(win: BrowserWindow): void {
     const wm = createLinuxWm();
     if (!wm) return;
-    win.webContents.once('did-finish-load', () => {
-      if (win.isDestroyed()) return;
+    if (wm.name === 'gnome') this.installGnomePinExtension();
+    let loaded = false;
+    let pinning = false;
+    let hinted = false;
+    const pin = () => {
+      if (win.isDestroyed() || pinning) return;
+      pinning = true;
       // Every Natively window shares one title and pid, so match this one by a
       // title that exists only for this call, then put the real title back.
       // keepAbove/sticky stay on the window after the title changes back.
@@ -1811,13 +1819,28 @@ export class WindowHelper {
       const marker = pinTitle(original, randomBytes(6).toString('hex'));
       win.setTitle(marker);
       setTimeout(() => {
-        if (win.isDestroyed()) return;
+        if (win.isDestroyed()) { pinning = false; return; }
         wm.setAlwaysOnTop(process.pid, marker)
-          .then((ok) => console.log(`[WindowHelper] ${wm.name} always-on-top ${ok ? 'applied' : 'not applied'}`))
+          .then((ok) => {
+            console.log(`[WindowHelper] ${wm.name} always-on-top ${ok ? 'applied' : 'not applied'}`);
+            if (!ok && wm.setupHint && !hinted) { hinted = true; console.warn(`[WindowHelper] ${wm.setupHint}`); }
+          })
           .catch((e) => console.warn('[WindowHelper] compositor always-on-top failed:', e))
-          .finally(() => { if (!win.isDestroyed()) win.setTitle(original); });
+          .finally(() => { pinning = false; if (!win.isDestroyed()) win.setTitle(original); });
       }, 300); // let the compositor see the new title
-    });
+    };
+    win.webContents.once('did-finish-load', () => { loaded = true; pin(); });
+    win.on('show', () => { if (loaded) pin(); });
+  }
+
+  /** GNOME: copy the bundled pin extension to the user's extension dir (it stays disabled until the user enables it). */
+  private installGnomePinExtension(): void {
+    const src = app.isPackaged
+      ? path.join(process.resourcesPath, 'assets', 'linux', 'gnome-shell-extension', GNOME_EXTENSION_UUID)
+      : path.resolve(__dirname, '../../assets/linux/gnome-shell-extension', GNOME_EXTENSION_UUID);
+    const dest = userExtensionDir();
+    const result = installGnomeExtension(src, dest);
+    console.log(`[WindowHelper] GNOME pin extension ${result} (${dest})`);
   }
 
   private createPopoverCatcher(): void {

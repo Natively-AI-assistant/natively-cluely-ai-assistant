@@ -12,15 +12,22 @@ const { detectWm, createLinuxWm, withExecutable } = d('index.js');
 const { parseKwinJournal, aotScript, dumpScript, BROWSER_CLASS } = d('kwin.js');
 const { parseSwayTree, createSwayWm } = d('sway.js');
 const { parseHyprClients, createHyprlandWm } = d('hyprland.js');
+const gnome = d('gnome.js');
 
-test('detectWm: per-compositor env, other OSes and GNOME have none', () => {
+test('detectWm: per-compositor env; other OSes and unknown desktops have none', () => {
     assert.equal(detectWm('linux', { HYPRLAND_INSTANCE_SIGNATURE: 'x' }), 'hyprland');
     assert.equal(detectWm('linux', { SWAYSOCK: '/run/s' }), 'sway');
     assert.equal(detectWm('linux', { XDG_CURRENT_DESKTOP: 'KDE' }), 'kwin');
-    assert.equal(detectWm('linux', { XDG_CURRENT_DESKTOP: 'ubuntu:GNOME' }), null);
+    assert.equal(detectWm('linux', { XDG_CURRENT_DESKTOP: 'ubuntu:GNOME' }), 'gnome');
+    assert.equal(detectWm('linux', { XDG_CURRENT_DESKTOP: 'XFCE' }), null);
+    assert.equal(detectWm('darwin', { XDG_CURRENT_DESKTOP: 'GNOME' }), null);
+    assert.equal(detectWm('win32', { XDG_CURRENT_DESKTOP: 'GNOME' }), null);
     assert.equal(detectWm('darwin', { XDG_CURRENT_DESKTOP: 'KDE' }), null);
     assert.equal(detectWm('win32', { SWAYSOCK: '/x' }), null);
-    assert.equal(createLinuxWm('linux', { XDG_CURRENT_DESKTOP: 'GNOME' }, async () => null), null);
+    assert.equal(createLinuxWm('linux', { XDG_CURRENT_DESKTOP: 'GNOME' }, async () => null)?.name, 'gnome');
+    assert.equal(createLinuxWm('darwin', { XDG_CURRENT_DESKTOP: 'GNOME' }, async () => null), null);
+    assert.equal(createLinuxWm('win32', { XDG_CURRENT_DESKTOP: 'GNOME' }, async () => null), null);
+    assert.equal(createLinuxWm('linux', {}, async () => null), null);
 });
 
 test('kwin: journal line with the nonce parses; other nonces and junk do not', () => {
@@ -106,4 +113,52 @@ test('pinTitle makes a per-call unique title that keeps the visible text', () =>
     const a = pinTitle('Natively', 'aa'), b = pinTitle('Natively', 'bb');
     assert.notEqual(a, b);
     assert.ok(a.startsWith('Natively'));
+});
+
+test('gnome: MakeAbove goes to busctl with pid and title as verbatim argv', async () => {
+    const calls = [];
+    const wm = gnome.createGnomeWm(async (argv) => { calls.push(argv); return 'u 1\n'; });
+    assert.equal(wm.name, 'gnome');
+    assert.ok(wm.setupHint.includes(`gnome-extensions enable ${gnome.GNOME_EXTENSION_UUID}`));
+    const title = 'Natively \u2063ab"; $(x)';
+    assert.equal(await wm.setAlwaysOnTop(42.7, title), true);
+    assert.deepEqual(calls[0].slice(-4), ['MakeAbove', 'us', '42', title]);
+    assert.equal(calls[0][0], 'busctl');
+    assert.equal(await wm.listWindows(), null);
+    assert.equal(calls.length, 1, 'listWindows does not call out');
+});
+
+test('gnome: no extension, no match or junk reply is "not applied"', async () => {
+    assert.equal(await gnome.createGnomeWm(async () => null).setAlwaysOnTop(1, 't'), false);
+    assert.equal(await gnome.createGnomeWm(async () => 'u 0\n').setAlwaysOnTop(1, 't'), false);
+    assert.equal(await gnome.createGnomeWm(async () => 's "x"').setAlwaysOnTop(1, 't'), false);
+    assert.equal(gnome.parseMakeAboveReply('u 3'), 3);
+    assert.equal(gnome.parseMakeAboveReply('nope'), null);
+});
+
+test('gnome: extension dir follows XDG_DATA_HOME, else ~/.local/share', () => {
+    assert.equal(gnome.userExtensionDir({ XDG_DATA_HOME: '/x/data' }, '/home/u'), path.join('/x/data', 'gnome-shell', 'extensions', gnome.GNOME_EXTENSION_UUID));
+    assert.equal(gnome.userExtensionDir({ XDG_DATA_HOME: 'relative' }, '/home/u'), path.join('/home/u', '.local', 'share', 'gnome-shell', 'extensions', gnome.GNOME_EXTENSION_UUID));
+    assert.equal(gnome.userExtensionDir({}, '/home/u'), path.join('/home/u', '.local', 'share', 'gnome-shell', 'extensions', gnome.GNOME_EXTENSION_UUID));
+});
+
+test('gnome: bundled extension installs, is then current, and updates when newer', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+    const src = path.join(root, 'assets', 'linux', 'gnome-shell-extension', gnome.GNOME_EXTENSION_UUID);
+    const meta = JSON.parse(fs.readFileSync(path.join(src, 'metadata.json'), 'utf8'));
+    assert.equal(meta.uuid, gnome.GNOME_EXTENSION_UUID, 'metadata uuid must match the dir name the Shell loads');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-gnome-ext-'));
+    try {
+        const dest = path.join(tmp, 'ext');
+        assert.equal(gnome.installGnomeExtension(src, dest), 'installed');
+        assert.ok(fs.existsSync(path.join(dest, 'extension.js')));
+        assert.equal(gnome.installGnomeExtension(src, dest), 'current');
+        fs.writeFileSync(path.join(dest, 'metadata.json'), JSON.stringify({ ...meta, version: meta.version - 1 }));
+        assert.equal(gnome.installGnomeExtension(src, dest), 'updated');
+        assert.equal(gnome.installGnomeExtension(path.join(tmp, 'missing'), dest), 'failed');
+    } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
 });

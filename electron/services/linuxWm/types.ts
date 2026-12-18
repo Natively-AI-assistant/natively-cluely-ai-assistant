@@ -1,8 +1,9 @@
 /**
  * Linux window-manager adapter: a window list (meeting detection) and
  * always-on-top (overlay) on desktops where Electron can do neither itself,
- * i.e. Wayland. One adapter per compositor; GNOME/unknown desktops have none
- * and say so (detectWm returns null) rather than pretend.
+ * i.e. Wayland. One adapter per compositor; unknown desktops have none and say
+ * so (detectWm returns null) rather than pretend. GNOME's adapter needs the
+ * bundled Shell extension (gnome.ts).
  */
 export interface WmWindow {
     pid: number;
@@ -16,7 +17,9 @@ export interface WmWindow {
 export type Exec = (argv: readonly string[], timeoutMs?: number) => Promise<string | null>;
 
 export interface LinuxWm {
-    readonly name: 'kwin' | 'sway' | 'hyprland';
+    readonly name: 'kwin' | 'sway' | 'hyprland' | 'gnome';
+    /** What the user must do once for setAlwaysOnTop to work, when that needs a step outside the app. */
+    readonly setupHint?: string;
     /** Normal (non-panel) windows, or null when the compositor could not be read. */
     listWindows(): Promise<WmWindow[] | null>;
     /** Keep this process's window whose title is EXACTLY `title` above others and on every workspace.

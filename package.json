@@ -292,7 +292,11 @@
     "extraResources": [
       {
         "from": "assets/",
-        "to": "assets/"
+        "to": "assets/",
+        "filter": [
+          "**/*",
+          "!linux/**"
+        ]
       },
       {
         "from": "assets/natively.icns",
@@ -366,6 +370,12 @@
       "executableName": "Natively"
     },
     "linux": {
+      "extraResources": [
+        {
+          "from": "assets/linux/",
+          "to": "assets/linux/"
+        }
+      ],
       "target": [
         {
           "target": "AppImage",

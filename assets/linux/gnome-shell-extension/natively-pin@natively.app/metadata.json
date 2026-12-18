@@ -1,0 +1,7 @@
+{
+  "uuid": "natively-pin@natively.app",
+  "name": "Natively overlay pin",
+  "description": "Lets the Natively app keep its overlay above other windows on GNOME Wayland, where apps cannot ask for that themselves. Only acts on a window whose pid and exact title Natively passes over D-Bus.",
+  "shell-version": ["45", "46", "47", "48", "49", "50"],
+  "version": 1
+}

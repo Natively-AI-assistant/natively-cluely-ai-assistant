@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { defaultExec } from './exec';
+import { createGnomeWm } from './gnome';
 import { createHyprlandWm } from './hyprland';
 import { createKwinWm } from './kwin';
 import { createSwayWm } from './sway';
@@ -8,12 +9,14 @@ import type { Exec, LinuxWm, WmWindow } from './types';
 
 export type { Exec, LinuxWm, WmWindow } from './types';
 
-/** Which compositor adapter applies, from the environment. null = none (GNOME, X11-only WMs, other OSes). */
+/** Which compositor adapter applies, from the environment. null = none (X11-only WMs, other OSes). */
 export function detectWm(platform: string, env: NodeJS.ProcessEnv): LinuxWm['name'] | null {
     if (platform !== 'linux') return null;
     if (env.HYPRLAND_INSTANCE_SIGNATURE) return 'hyprland';
     if (env.SWAYSOCK) return 'sway';
-    if ((env.XDG_CURRENT_DESKTOP ?? '').split(':').includes('KDE')) return 'kwin';
+    const desktops = (env.XDG_CURRENT_DESKTOP ?? '').split(':');
+    if (desktops.includes('KDE')) return 'kwin';
+    if (desktops.includes('GNOME')) return 'gnome';
     return null;
 }
 
@@ -26,6 +29,7 @@ export function createLinuxWm(
         case 'kwin': return createKwinWm(exec);
         case 'sway': return createSwayWm(exec);
         case 'hyprland': return createHyprlandWm(exec);
+        case 'gnome': return createGnomeWm(exec);
         default: return null;
     }
 }
