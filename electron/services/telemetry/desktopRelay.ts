@@ -106,13 +106,15 @@ export function stopAndSaveDesktopRelaySync(): void {
 }
 
 /**
- * Usage statistics went off: what was waiting is forgotten, and both files are
- * removed, also in a run whose relay never started.
+ * Usage statistics went off: what was waiting is forgotten and the outbox file
+ * removed, also in a run whose relay never started. The budget file stays (a
+ * day and a count): turning the switch off and on again does not reset the
+ * day's allowance of routine events.
  */
 export function clearDesktopRelay(): void {
   try {
     if (relay) { relay.clear(); return; }
-    for (const file of [outboxFile(), budgetFile()]) createJsonFile({ file, fs }).clear();
+    createJsonFile({ file: outboxFile(), fs }).clear();
   } catch { /* best effort */ }
 }
 

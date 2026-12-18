@@ -675,7 +675,7 @@ describe('the held queue is on disk within a minute', () => {
 });
 
 describe('Usage statistics off', () => {
-  test('clear(): the queue, the outbox file and the budget file are gone at once', async () => {
+  test('clear(): the queue and the outbox file are gone at once; the day\'s budget stays (final fix wave M3)', async () => {
     const h = rig();
     h.state.meeting = true;
     for (let n = 1; n <= 150; n++) h.relay.enqueue(ev('overlay_visibility', n));
@@ -685,17 +685,20 @@ describe('Usage statistics off', () => {
     h.state.enabled = false;
     h.relay.clear();
     assert.equal(h.relay.size(), 0);
-    assert.deepEqual([...h.disk.files.keys()], []);
+    assert.deepEqual([...h.disk.files.keys()], [BUDGET], 'only a day and a count are left');
     h.relay.enqueue(ev('rag_hit', 152));
     h.state.meeting = false;
     await h.advance(120_000);
     h.relay.saveSync();
     assert.equal(h.relay.size(), 0);
     assert.equal(h.posts.length, 0);
-    assert.deepEqual([...h.disk.files.keys()], []);
+    assert.deepEqual([...h.disk.files.keys()], [BUDGET]);
+    assert.deepEqual(h.disk.json(BUDGET), { v: 1, day: '2026-12-17', count: 150 });
     h.state.enabled = true;
     h.relay.enqueue(ev('overlay_visibility', 153));
-    assert.equal(h.relay.size(), 1, 'back on: a new budget');
+    assert.equal(h.relay.size(), 0, 'back on: the same day, the same budget');
+    h.relay.enqueue(ev('rag_hit', 154));
+    assert.equal(h.relay.size(), 1, 'an ordinary event is not limited');
   });
 
   test('switched off while a write is on its way: that write never lands', async () => {
@@ -1112,7 +1115,7 @@ describe('the natively sink', { skip: HAVE_BUILD ? false : 'run `npm run build:e
 });
 
 describe('desktopRelay.ts, run against a real folder', () => {
-  test('a launch keeps what an earlier one left, saves both at quit, and the switch removes both files', async () => {
+  test('a launch keeps what an earlier one left, saves both at quit, and the switch removes the outbox (the budget stays)', async () => {
     const userData = tmp('relay user data ü-');
     const outbox = path.join(userData, 'telemetry_outbox.json');
     const budget = path.join(userData, 'telemetry_budget.json');
@@ -1136,7 +1139,8 @@ describe('desktopRelay.ts, run against a real folder', () => {
       assert.equal(JSON.parse(fs.readFileSync(outbox, 'utf8')).launches.length, 2);
       fs.writeFileSync(budget, '{"v":1,"day":"2026-12-17","count":3}');
       m.clearDesktopRelay();
-      assert.deepEqual(fs.readdirSync(userData).filter((f) => f.startsWith('telemetry_')), []);
+      assert.deepEqual(fs.readdirSync(userData).filter((f) => f.startsWith('telemetry_')), ['telemetry_budget.json']);
+      assert.deepEqual(JSON.parse(fs.readFileSync(budget, 'utf8')), { v: 1, day: '2026-12-17', count: 3 });
     } finally {
       if (before === undefined) delete process.env.NATIVELY_TELEMETRY_ENDPOINT; else process.env.NATIVELY_TELEMETRY_ENDPOINT = before;
     }

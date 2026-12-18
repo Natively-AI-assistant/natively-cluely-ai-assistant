@@ -9,11 +9,11 @@
 //
 //   overlay_visibility  { shown }       the overlay was shown or hidden (routine)
 //   click_through       { on }          click-through turned on or off (routine)
-//   renderer_unresponsive { window }    once per window until it answers again
-//   renderer_responsive { window, ms }  it answered again, after ms
+//   renderer_unresponsive { window }    once per window until it answers again (20 a launch)
+//   renderer_responsive { window, ms }  it answered again, after ms (20 a launch)
 //   renderer_gone       { window, reason, exit_code }  once per crash
 //   displays_changed    { count, primary_scale }  one per burst of display
-//                                       changes, only when one of the two moved
+//                                       changes, only when one of the two moved (20 a launch)
 //   overlay_offscreen   { recovered }   the visible overlay is off every screen
 //                                       (false), then back on one (true)
 //   shortcuts_registered { total, failed }  once per launch, first pass
@@ -102,14 +102,25 @@ export function offEveryDisplay(bounds, displays, min = 16) {
  * @param {() => void} [deps.afterDisplays] runs once a burst has settled (the off-screen check)
  * @param {number} [deps.displayGroupMs] how long the displays must be quiet before they are read
  * @param {number} [deps.offscreenCap] overlay_offscreen events at most per launch
+ * @param {number} [deps.signalCap] displays_changed, renderer_unresponsive and renderer_responsive: each at most this many per launch
  */
-export function createWindowSignals({ emit, now, setTimer, clearTimer, readDisplays, afterDisplays, displayGroupMs = 2000, offscreenCap = 20 }) {
+export function createWindowSignals({ emit, now, setTimer, clearTimer, readDisplays, afterDisplays, displayGroupMs = 2000, offscreenCap = 20, signalCap = 20 }) {
   const send = (name, properties) => { try { emit(name, properties) } catch { /* diagnostics never break a window */ } }
+  /** How many of each capped event this launch has sent. */
+  const sentCount = new Map()
+  /** Send it unless this launch has sent `signalCap` already. True when it went. */
+  const sendCapped = (name, properties) => {
+    const n = sentCount.get(name) ?? 0
+    if (n >= signalCap) return false
+    sentCount.set(name, n + 1)
+    send(name, properties)
+    return true
+  }
   const safely = (fn) => { try { fn() } catch { /* never into window code */ } }
 
   /** @type {boolean | undefined} */ let shown
   /** @type {boolean | undefined} */ let clickThrough
-  /** window name → when it stopped answering */
+  /** window name → when it stopped answering, and whether that was sent */
   const hung = new Map()
   /** @type {{ count: number, primaryScale: number } | null} */ let displays = null
   let displayTimer = null
@@ -148,17 +159,17 @@ export function createWindowSignals({ emit, now, setTimer, clearTimer, readDispl
     unresponsive(window) {
       safely(() => {
         if (hung.has(window)) return
-        hung.set(window, now())
-        send('renderer_unresponsive', { window })
+        hung.set(window, { since: now(), told: sendCapped('renderer_unresponsive', { window }) })
       })
     },
     /** It answers again. Only after an unresponsive notice. @param {string} window */
     responsive(window) {
       safely(() => {
-        const since = hung.get(window)
-        if (since === undefined) return
+        const hang = hung.get(window)
+        if (hang === undefined) return
         hung.delete(window)
-        send('renderer_responsive', { window, ms: Math.max(0, Math.round(now() - since)) })
+        // A recovery from a hang that was never told (past the cap) is not told either.
+        if (hang.told) sendCapped('renderer_responsive', { window, ms: Math.max(0, Math.round(now() - hang.since)) })
       })
     },
     /** The window reloaded, closed or was replaced: a hang before it is over without a word. @param {string} window */
@@ -185,7 +196,7 @@ export function createWindowSignals({ emit, now, setTimer, clearTimer, readDispl
           safely(() => {
             const next = readNow()
             if (next && displays && (next.count !== displays.count || next.primaryScale !== displays.primaryScale)) {
-              send('displays_changed', { count: next.count, primary_scale: next.primaryScale })
+              sendCapped('displays_changed', { count: next.count, primary_scale: next.primaryScale })
             }
             if (next) displays = next
           })

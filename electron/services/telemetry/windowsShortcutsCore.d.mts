@@ -32,6 +32,7 @@ export function createWindowSignals(deps: {
   afterDisplays?: () => void;
   displayGroupMs?: number;
   offscreenCap?: number;
+  signalCap?: number;
 }): WindowSignals;
 
 export function acceleratorToSend(accelerator: unknown): string | undefined;

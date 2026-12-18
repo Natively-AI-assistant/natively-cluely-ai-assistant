@@ -729,6 +729,7 @@
     {
       "name": "provider_race_started",
       "tells": "A typed question raced several AI providers for the first token.",
+      "relay": false,
       "fields": {
         "candidates": {
           "type": "string",
@@ -744,6 +745,7 @@
     {
       "name": "provider_race_won",
       "tells": "One provider gave the first real token in the race and its answer was used. The record's provider is the winner.",
+      "relay": false,
       "fields": {
         "path": {
           "type": "string",
@@ -758,6 +760,7 @@
     {
       "name": "rag_query",
       "tells": "A question searched the active mode's reference files.",
+      "relay": false,
       "fields": {
         "modeTemplateType": {
           "type": "string",
@@ -772,6 +775,7 @@
     {
       "name": "rag_hit",
       "tells": "The mode's file search found passages by hybrid (vector plus keyword) search.",
+      "relay": false,
       "fields": {
         "chunkCount": {
           "type": "number",
@@ -824,6 +828,7 @@
     {
       "name": "rag_miss",
       "tells": "The mode's file search found nothing for the question.",
+      "relay": false,
       "fields": {
         "modeTemplateType": {
           "type": "string",
@@ -838,6 +843,7 @@
     {
       "name": "rag_confidence",
       "tells": "How sure the mode's file search was of its best passages for one question.",
+      "relay": false,
       "fields": {
         "lowConfidence": {
           "type": "boolean",
@@ -1009,6 +1015,7 @@
     {
       "name": "pi_doc_grounded_retrieval_summary",
       "tells": "What document search gave a typed question in a mode that answers from its documents: how it searched and how much evidence reached the AI.",
+      "relay": false,
       "fields": {
         "documentGroundedCustomModeActive": {
           "type": "boolean",
@@ -1070,6 +1077,7 @@
     {
       "name": "auto_answer_candidate",
       "tells": "Auto Answer heard the other side finish a stretch of speech that may be a question, and started judging it.",
+      "relay": false,
       "fields": {
         "meetingGeneration": {
           "type": "number",
@@ -1092,6 +1100,7 @@
     {
       "name": "auto_answer_ignored",
       "tells": "Auto Answer chose not to answer what it heard; skipReason says why. Normal for most speech in a meeting.",
+      "relay": false,
       "fields": {
         "meetingGeneration": {
           "type": "number",
@@ -1122,6 +1131,7 @@
     {
       "name": "auto_answer_judged",
       "tells": "The AI judge ruled whether the heard speech is a question for the user, or its ruling could not be used (judgeOutcome says which).",
+      "relay": false,
       "fields": {
         "meetingGeneration": {
           "type": "number",
@@ -1164,6 +1174,7 @@
     {
       "name": "auto_answer_decision",
       "tells": "Auto Answer decided to answer automatically.",
+      "relay": false,
       "fields": {
         "meetingGeneration": {
           "type": "number",
@@ -1186,6 +1197,7 @@
     {
       "name": "auto_answer_feedback",
       "tells": "Whether an automatic answer did the job: 'superseded' when the user pressed What to answer soon after it (it did not), 'kept' when that window passed.",
+      "relay": false,
       "fields": {
         "meetingGeneration": {
           "type": "number",
@@ -1439,6 +1451,7 @@
     {
       "name": "what_to_answer_clicked",
       "tells": "What to answer was pressed, or an automatic answer started: the start of that answer. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1461,6 +1474,7 @@
     {
       "name": "transcript_window_loaded",
       "tells": "The recent transcript was read for the answer. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1479,6 +1493,7 @@
     {
       "name": "latest_question_extracted",
       "tells": "The question to answer was picked out of the transcript. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1509,6 +1524,7 @@
     {
       "name": "intent_classified",
       "tells": "The question's intent was classified. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1531,6 +1547,7 @@
     {
       "name": "answer_type_selected",
       "tells": "The answer was planned: its type and voice. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1565,6 +1582,7 @@
     {
       "name": "context_selected",
       "tells": "Which context layers (résumé, job description, mode files, transcript...) the answer may use. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1605,6 +1623,7 @@
     {
       "name": "context_build_completed",
       "tells": "Grounding context for the answer was built. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1672,6 +1691,7 @@
     {
       "name": "first_useful_token",
       "tells": "The first useful text of the answer arrived (what the user perceives as speed). One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1786,6 +1806,7 @@
     {
       "name": "answer_regeneration_started",
       "tells": "No answer came in time, so the same request was sent again. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1808,6 +1829,7 @@
     {
       "name": "answer_regeneration_succeeded",
       "tells": "The second try produced an answer. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1829,7 +1851,8 @@
     },
     {
       "name": "answer_regeneration_failed",
-      "tells": "The second try produced no answer either. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "tells": "The second try produced no answer either, so a fallback line was shown. Expected: provider_timeout before it is the failure; this is how the answer ended. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "expected": true,
       "fields": {
         "source": {
           "type": "string",
@@ -1878,6 +1901,7 @@
     {
       "name": "validation_started",
       "tells": "Checks on the finished answer started. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1896,6 +1920,7 @@
     {
       "name": "validation_completed",
       "tells": "A check on the answer finished, or a repair it asked for was rejected. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -1949,7 +1974,8 @@
     },
     {
       "name": "validation_failed",
-      "tells": "The answer failed a check. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "tells": "The answer failed a check. Expected: the checks exist to catch this, and the answer is repaired or replaced; not a fault of the app. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "expected": true,
       "fields": {
         "source": {
           "type": "string",
@@ -1976,6 +2002,7 @@
     {
       "name": "repair_used",
       "tells": "The answer, or the question it answers, was repaired; reason says which repair. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2082,6 +2109,7 @@
     {
       "name": "claim_verifier_skipped",
       "tells": "The claim verifier did not run. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2100,6 +2128,7 @@
     {
       "name": "wta_diversity_guard_checked",
       "tells": "What to answer: the check that an answer does not repeat an earlier one ran. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2126,6 +2155,7 @@
     {
       "name": "code_syntax_checked",
       "tells": "What to answer: the JavaScript code blocks in the answer were syntax-checked (observe only). One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2156,6 +2186,7 @@
     {
       "name": "ui_render_completed",
       "tells": "The finished answer was handed to the overlay. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2174,6 +2205,7 @@
     {
       "name": "coding_followup_resolved",
       "tells": "Typed question: a coding follow-up was tied to the active coding problem. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2191,7 +2223,8 @@
     },
     {
       "name": "profile_evidence_diagnostics",
-      "tells": "Typed question: which profile evidence (résumé, job description) actually reached the AI. Ids and counts only. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "tells": "Typed question: which profile evidence (résumé, job description) actually reached the AI. Counts and kinds only: never a document, its id or a hash of it. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2200,14 +2233,6 @@
         "requestId": {
           "type": "string",
           "meaning": "Id of one answer request, the same on all of its milestones: group by it to rebuild one answer's timeline in order of durationMs."
-        },
-        "activeResumeHash": {
-          "type": "string",
-          "meaning": "Hash of the active résumé's parsed content: the same résumé gives the same hash, never its text."
-        },
-        "activeJDHash": {
-          "type": "string",
-          "meaning": "Hash of the active job description's parsed content."
         },
         "answerType": {
           "type": "string",
@@ -2265,6 +2290,7 @@
     {
       "name": "profile_evidence_selected",
       "tells": "Typed question: profile evidence was selected for the answer. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2295,6 +2321,7 @@
     {
       "name": "code_verify_started",
       "tells": "Checking the coding answer's code by running it started (in the background, after the answer). One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2309,6 +2336,7 @@
     {
       "name": "code_verify_skipped",
       "tells": "The code was not run; reason says why. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2331,6 +2359,7 @@
     {
       "name": "tests_extracted",
       "tells": "Test cases for the code were gathered. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2365,6 +2394,7 @@
     {
       "name": "code_executed",
       "tells": "The code was run locally against the tests. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2403,6 +2433,7 @@
     {
       "name": "code_verify_passed",
       "tells": "The code passed its tests. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2424,7 +2455,8 @@
     },
     {
       "name": "code_verify_failed",
-      "tells": "The code failed a test. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "tells": "The code failed a test. Expected: a wrong answer from the AI, which the check is there to catch (code_correction_used follows); not a fault of the app. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "expected": true,
       "fields": {
         "source": {
           "type": "string",
@@ -2447,6 +2479,7 @@
     {
       "name": "code_correction_used",
       "tells": "A corrected version of the code was asked for after a failed test. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -2499,6 +2532,7 @@
     {
       "name": "code_correction_reverified",
       "tells": "The corrected code was run again. One milestone of an answer request: durationMs is the time since the press, requestId joins the milestones of one answer.",
+      "relay": false,
       "fields": {
         "source": {
           "type": "string",
@@ -3044,7 +3078,7 @@
     },
     {
       "name": "displays_changed",
-      "tells": "A screen was connected or removed, or the main screen's scale changed. Changes within 2 seconds are one event, and it is sent only when the number of screens or the main screen's scale is different from before.",
+      "tells": "A screen was connected or removed, or the main screen's scale changed. Changes within 2 seconds are one event, and it is sent only when the number of screens or the main screen's scale is different from before. At most 20 a launch.",
       "fields": {
         "count": {
           "type": "number",
@@ -3110,7 +3144,7 @@
     },
     {
       "name": "renderer_unresponsive",
-      "tells": "A window stopped answering (its page was busy for several seconds). Once until it answers again (renderer_responsive), reloads, crashes or closes.",
+      "tells": "A window stopped answering (its page was busy for several seconds). Once until it answers again (renderer_responsive), reloads, crashes or closes. At most 20 a launch.",
       "fields": {
         "window": {
           "type": "string",
@@ -3133,7 +3167,7 @@
     },
     {
       "name": "renderer_responsive",
-      "tells": "A window that had stopped answering (renderer_unresponsive) answers again.",
+      "tells": "A window that had stopped answering (renderer_unresponsive) answers again. At most 20 a launch, and none for a hang past the cap of renderer_unresponsive.",
       "fields": {
         "window": {
           "type": "string",

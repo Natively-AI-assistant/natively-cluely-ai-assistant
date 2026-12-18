@@ -348,11 +348,15 @@ describe('funnel telemetry through the real IPC handlers', { skip: HAVE_BUILD ? 
 
   test('turning it off stops events, stops link tagging, and discards what was queued', async () => {
     assert.ok(queue().length > 0, 'precondition: events are waiting');
-    // The diagnostics relay's files (telemetry/desktopRelay.ts) go in the same step, relay running or not.
-    const diagnostics = ['telemetry_outbox.json', 'telemetry_budget.json'].map((f) => path.join(userData, f));
-    for (const f of diagnostics) fs.writeFileSync(f, '{"v":2,"launches":[]}');
+    // The diagnostics relay's unsent events (telemetry/desktopRelay.ts) go in the same step, relay running or
+    // not. The day's routine budget stays (final fix wave M3): off and on again must not restart the allowance.
+    const outbox = path.join(userData, 'telemetry_outbox.json');
+    const budget = path.join(userData, 'telemetry_budget.json');
+    fs.writeFileSync(outbox, '{"v":2,"launches":[]}');
+    fs.writeFileSync(budget, '{"v":1,"day":"2026-12-18","count":3}');
     assert.deepEqual(await call('set-usage-statistics', false), { success: true });
-    assert.deepEqual(diagnostics.filter((f) => fs.existsSync(f)), [], 'unsent diagnostics and their budget are gone at once');
+    assert.equal(fs.existsSync(outbox), false, 'unsent diagnostics are gone at once');
+    assert.equal(fs.readFileSync(budget, 'utf8'), '{"v":1,"day":"2026-12-18","count":3}', 'the budget holds only a day and a count, and stays');
     assert.equal(await call('get-usage-statistics'), false);
     await new Promise((r) => setTimeout(r, 50));
     assert.deepEqual(queue(), [], 'the queue was emptied, not kept for later');

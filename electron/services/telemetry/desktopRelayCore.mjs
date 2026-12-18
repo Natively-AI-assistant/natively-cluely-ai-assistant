@@ -12,8 +12,10 @@
 // is fire-and-forget behind an in-flight flag.
 //
 // Outcomes: 2xx sent · network error / 5xx → kept however long it lasts, tried
-// again further and further apart (30 s, doubling to `maxBackoffMs`) · 429 →
-// kept, paused for Retry-After · 401 → kept, and dropped at the third one ·
+// again further and further apart (30 s, doubling to `maxBackoffMs`) · 404, 408
+// and 421 → the same: the host's edge answers them while our service is stopped
+// or rolled back to one without this route, which says nothing about the batch ·
+// 429 → kept, paused for Retry-After · 401 → kept, and dropped at the third one ·
 // other 4xx → the batch can never pass, dropped.
 //
 // Which launch (2026-12-17): the server reads the launch id, the app and OS
@@ -23,7 +25,8 @@
 // earlier launch's events sent as this one's would be a false order.
 //
 // What is lost, and said: a full queue drops its oldest routine event, then its
-// oldest ordinary one, and a failure only when nothing else is left; `routine`
+// oldest ordinary one, then the oldest of the three summaries a support question
+// starts from (SUMMARY_EVENTS), and a failure only when nothing else is left; `routine`
 // events stop at the daily budget; a batch the server refuses is dropped. The
 // counts go out as diagnostics_dropped with the next batch. Drops alone never
 // cause a send.
@@ -41,9 +44,14 @@ const ENVELOPE_FIELDS = ['app_version', 'platform', 'app_session_id', 'os_versio
 const DROP_REASONS = ['queue_full', 'daily_budget', 'send_refused']
 const noneDropped = () => Object.fromEntries(DROP_REASONS.map((r) => [r, 0]))
 const isReport = (record) => record.name === 'diagnostics_dropped'
+/** 4xx answers that are about the host, not the batch: tried again like a 5xx. */
+const NOT_THE_BATCH = [404, 408, 421]
 const ROUTINE = 0
 const ORDINARY = 1
-const FAILURE = 2
+const SUMMARY = 2
+const FAILURE = 3
+/** One per answer, per meeting channel, per meeting and run: kept longer than other ordinary events in a full queue. */
+export const SUMMARY_EVENTS = Object.freeze(['answer_finished', 'meeting_audio', 'resource_summary'])
 
 /** An event that reports a failure, as the server judges it (isErrorShaped in lib/desktopTelemetry.js), or one that names an error type. */
 export function isFailureEvent(record) {
@@ -120,7 +128,8 @@ export function createDesktopRelay(deps) {
   function cancelFlush() { if (timer) { clearTimer(timer); timer = null } }
 
   function entry(record, from) {
-    return { record, rank: isFailureEvent(record) ? FAILURE : isRoutine(record.name) ? ROUTINE : ORDINARY, launch: from }
+    const rank = isFailureEvent(record) ? FAILURE : SUMMARY_EVENTS.includes(record.name) ? SUMMARY : isRoutine(record.name) ? ROUTINE : ORDINARY
+    return { record, rank, launch: from }
   }
 
   /** Count a lost event. A report that is lost itself: what it said is still to be said. */
@@ -198,7 +207,11 @@ export function createDesktopRelay(deps) {
     }, cfg.persistMs)
   }
 
-  /** Forget everything: the queue, the batch on its way (not put back), the counts and both files. */
+  /**
+   * Forget what was waiting: the queue, the batch on its way (not put back), the
+   * counts and the outbox file. The day's routine budget stays: turning Usage
+   * statistics off and on again must not start the day's allowance over.
+   */
   function clear() {
     queue = []
     sending = []
@@ -209,7 +222,6 @@ export function createDesktopRelay(deps) {
     cancelFlush()
     if (persistTimer) { clearTimer(persistTimer); persistTimer = null }
     store?.clear()
-    budget?.clear()
   }
 
   /** The front of the queue, as far as it is of one launch. */
@@ -265,7 +277,7 @@ export function createDesktopRelay(deps) {
       } else if (status === 401) {
         try { await invalidateToken(installId) } catch { /* best effort */ }
         if (++attempts >= cfg.maxAttempts) { gone = true; stats.failed += batch.length; outcome = 'gave_up' }
-      } else if (status >= 400 && status < 500) {
+      } else if (status >= 400 && status < 500 && !NOT_THE_BATCH.includes(status)) {
         gone = true; stats.refused += batch.length; outcome = 'refused'
       } else {
         unreachable = before + 1
@@ -300,7 +312,7 @@ export function createDesktopRelay(deps) {
     /** Everything not yet sent, for the next launch, written before returning (quit, crash). */
     saveSync() {
       if (!store) return
-      if (!isEnabled()) { clear(); return }
+      if (!isEnabled()) { clear(); budget?.saveSync(); return }
       sayDropped()
       // Nothing left: no saved copy either (an older one would be sent again).
       if (size()) { store.saveSync(exportState()); unsaved = false; onDisk = true } else { store.clear(); onDisk = false }
