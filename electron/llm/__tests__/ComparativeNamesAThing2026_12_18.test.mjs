@@ -108,6 +108,6 @@ describe('a short heard question whose comparative belongs to a thing', () => {
     const bridge = fs.readFileSync(path.join(src, 'engine-bridge.ts'), 'utf8');
     const orch = fs.readFileSync(path.join(src, 'orchestrator.ts'), 'utf8');
     assert.match(bridge, /questionHeard: input\.surface === 'what-to-answer' && input\.questionSpeaker !== 'user' && input\.questionSpeaker !== 'app'/);
-    assert.match(orch, /resolveAgainstSession\(req\.sessionId, rawQ, req\.scope, \{ heard: req\.questionHeard === true \}\)/);
+    assert.match(orch, /resolveAgainstSession\(req\.sessionId, rawQ, req\.scope, \{ heard: req\.questionHeard === true[,} ]/);
   });
 });

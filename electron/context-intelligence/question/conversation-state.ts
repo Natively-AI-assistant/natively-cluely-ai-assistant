@@ -1046,13 +1046,26 @@ export function valueRecallReferent(question: string, turns: readonly HistoryTur
  * the referent when no topic/entity exists — the previous answer stays a
  * referent-only summary, never evidence.
  */
+const WHY_OWN_SUBJECT_RE = /^(?:(?:and|so|but|okay|ok|right|well)[,\s]+)*why\s+(.{1,40}?)\?*\s*$/i;
+const WHY_POINTS_BACK_RE = /^(?:not|so|then|though|that|this|it|those|these|them|they|he|she|him|her|the|is|was|were|are|did|do|does|would|should|could|can|will)\b/i;
+const WHY_SELF_SUBJECT_RE = /^(?:us|here|now|this (?:role|job|company|position|team|industry|sector|field|city|location|site|office|move))$/i;
+function whyNamesItsSubject(q: string): boolean {
+  if (process.env.NATIVELY_WHY_OWN_SUBJECT === '0') return false;
+  const m = WHY_OWN_SUBJECT_RE.exec(q.trim());
+  if (!m) return false;
+  const rest = m[1].trim();
+  if (rest.split(/\s+/).length > 3) return false;
+  if (WHY_SELF_SUBJECT_RE.test(rest)) return true;
+  return !WHY_POINTS_BACK_RE.test(rest) && !PRONOUN_TOKEN_RE.test(rest);
+}
+
 export function resolveReference(
   question: string,
   state: ConversationState | null,
   scope?: EvidenceScope,
   /** `heard`: the question was spoken by the other side (not typed, not the user's own words). Optional so every
    *  existing caller is unchanged; only a reading that is safe for heard questions alone looks at it. */
-  opts?: { heard?: boolean },
+  opts?: { heard?: boolean; modeId?: string },
 ): ResolvedReference {
   const q = question.trim();
   if (!state) return { resolved: q, usedState: false, reason: 'NO_CONVERSATION_STATE' };
@@ -1120,6 +1133,17 @@ export function resolveReference(
   // here, ahead of the pronoun and rephrase branches, for the same reason as the quoted subject above.
   // NATIVELY_OWN_SUBJECT_RESPONSE_REQUEST=0 gives back the earlier reading.
   if (namesItsOwnSubject(q)) {
+    return { resolved: q, usedState: false, reason: 'CURRENT_QUESTION_CONTAINS_EXPLICIT_ENTITY' };
+  }
+  // "Why Bristol?", "Why us?", "Why this role?" name what they ask about (2026-12-18). Two words long, they passed
+  // every own-subject guard below (a lone capitalised word after "Why" is not read as an entity) and went out as
+  // "Why Bristol? (referring to: Six Sigma)", the topic of an earlier, unrelated answer. Replayed right after a
+  // question about a certificate, "Why now?" was answered about the certificate in 6 of 7 with the tail (2 of 3 with
+  // only this part off), 0 of 7 without it; at three other moments it made no difference (9 replays each way).
+  // "Why is that?", "Why not?" and "Why the change?" point back and resolve as before. Heard questions in Looking for
+  // work only: that is where it was measured, and "Why Python?" after a design answer may well mean the design.
+  // NATIVELY_WHY_OWN_SUBJECT=0 turns this off.
+  if (opts?.heard === true && opts.modeId === 'looking-for-work' && whyNamesItsSubject(q)) {
     return { resolved: q, usedState: false, reason: 'CURRENT_QUESTION_CONTAINS_EXPLICIT_ENTITY' };
   }
   // A HEARD "What about more users?" asks about users (2026-12-18). Five words with "more" made it a request to
