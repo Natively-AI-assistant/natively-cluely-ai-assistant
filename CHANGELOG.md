@@ -1,13 +1,15 @@
 # Changelog
 
-## [3.3.2] - 2026-12-17
+## [3.3.2] - 2026-12-18
 
-Answers that wait for the question: Auto Answer that decides first, earlier answers that stay, your own AI first, WeChat Pay in China, and Hide Dock icon. Full notes: [v3.3.2](docs/releases/v3.3.2.md).
+Answers that wait for the question: Auto Answer that decides first on a sharper model, earlier answers that stay, your own AI first, and WeChat Pay in China. Full notes: [v3.3.2](docs/releases/v3.3.2.md).
 
 ### Added
 
 - **Auto Answer decides first** — Auto Answer no longer drafts an answer while the decider is still ruling or on interim speech; it starts the answer when a "yes" verdict is held to the end of the turn. Replayed on 8 recorded interviews and calls (89 questions): as many answers shown, and none written from an unfinished question.
 - **Auto Answer model in the background** — the on-device decider (~151 MB) installs in the background for a Pro licence or an accepted Natively API key, never during a meeting, and stops after two meeting cancels in a run; a free trial can install it from Settings. A Remove made before 2026-12-12 is respected.
+- **Decider student v6** — the on-device Auto Answer model (2026.12.18-student-v6), the same recipe as v5 on 2,363 more cleaned shared meetings, every label by Claude Opus 5.5. Held-out test against v5: right 83.1% vs 78.9%, real questions caught 934 vs 841 of 1,117, decided alone 66% vs 63% with 80 costly mistakes vs 92; gold 33 of 34 questions caught vs 29, 152 of 187 decided alone vs 136. Cut-offs answer 0.84, silent 0.61, wait 0.775, fitted on calib only. Same size and speed.
+- **Still in a meeting?** — an OS notification with a Keep listening button comes with the one-minute notice before the silence stop. Never while Undetectable or a disguise is on.
 - **Earlier answers stay** — a question asked in the overlay while an earlier one is still being answered no longer aborts it; both stream, and the overlay keeps following the newest answer when earlier content changes height.
 - **Natively AI as backup** — a switch in AI Providers. Off, Natively's own AI never answers for you; on, it answers only when your own AI cannot. Your other own providers back up a slow or failing Active Model before Natively, for answers, screenshots, Codex and Antigravity.
 - **Meeting notes on your own model** — your own provider writes meeting notes when it takes at least 64k tokens of input and output, OpenCode included; a failing own model waits behind Natively for 10 minutes instead of stalling the notes.
@@ -24,6 +26,7 @@ Answers that wait for the question: Auto Answer that decides first, earlier answ
 
 ### Changed
 
+- **Auto Answer model updates** — after an app update the older download keeps deciding until the new version is installed, when it reads the same input (model id, labels, token room, lengths, tokenizer) on this machine's runtime; then it is removed (a folder Windows still holds open goes at the next launch). The new one downloads in the background for the usual users and for a trial user who had the older one. A failed or interrupted background download tries again after 1, 5, 15, 30 and 60 minutes, at most six tries a run, each re-checking the meeting and Remove rules; a retry within 10 minutes reuses its download links, and the daily download cap ends the retries for the run.
 - **Technical Interview** — on a problem missing a detail, the answer is one or two clarifying questions; the interviewer's reply then brings the full solution, tied back to the problem. A reply is only what the interviewer says after the questions appear.
 - **Prompt size** — the part of the prompt that changes every turn is about 30% smaller, and the "only the user knows" section rides in the cached system prompt.
 - **Auto Answer drafts** — no drafting ahead after a run nobody saw, no drafts on interim speech while Auto Answer is off, and a draft's claim check runs only if it is adopted.
@@ -38,6 +41,9 @@ Answers that wait for the question: Auto Answer that decides first, earlier answ
 
 ### Fixed
 
+- **Silent meetings under Undetectable** — the silence stop was off under Undetectable, so a meeting with no call app could run until the app quit. It now stops after 30 minutes (or the longer setting) with the same notice, and quietly: the launcher stays hidden.
+- **Real-time prompt** — cautions, prohibitions, conditions and permissions are no longer read as their opposite or as a binding request ("Avoid overly brief responses." forced detailed answers, #855).
+- **Speech logs** — a REST speech chunk that produced no transcript logs why (silence, dropped segments, a prompt echo), never the words (#852).
 - **Codex models with a ChatGPT sign-in** — the Codex model list now comes live from ChatGPT when you are signed in through Natively (or through `codex login` with Codex turned on), instead of the four built-in presets for anyone without the Codex CLI. It falls back to the CLI's cached list, then to the presets (#837).
 - **White window after leaving Undetectable (Windows)** — switching from Undetectable back to Detectable no longer leaves a blank white window on screen that could not be clicked, moved or closed (#847).
 - **Click-through** — the exit key stays live with global shortcuts off, and click-through is refused when its exit shortcut cannot fire; the refusal names another app only on Windows.
