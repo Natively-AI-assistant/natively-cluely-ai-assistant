@@ -162,3 +162,17 @@ test('gnome: bundled extension installs, is then current, and updates when newer
         fs.rmSync(tmp, { recursive: true, force: true });
     }
 });
+
+test('compositor pin (and the GNOME extension) only for native Wayland windows', async () => {
+    const { needsCompositorPin } = d('index.js');
+    const { resolveLinuxDisplayBackend } = await import(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../src/lib/linuxPlatformPolicy.mjs'));
+    const wl = { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0', XDG_CURRENT_DESKTOP: 'ubuntu:GNOME' };
+    const pin = (platform, ozone, env) => needsCompositorPin(resolveLinuxDisplayBackend(platform, ozone, env));
+    assert.equal(pin('linux', '', wl), true, 'native Wayland on GNOME: pin via compositor');
+    assert.equal(pin('linux', 'wayland', wl), true);
+    assert.equal(pin('linux', 'x11', wl), false, 'XWayland (--ozone-platform=x11): _NET_WM_STATE_ABOVE is enough');
+    assert.equal(pin('linux', '', { DISPLAY: ':0' }), false, 'plain X11 session');
+    assert.equal(pin('linux', '', {}), false);
+    assert.equal(pin('darwin', '', wl), false);
+    assert.equal(pin('win32', 'x11', wl), false);
+});

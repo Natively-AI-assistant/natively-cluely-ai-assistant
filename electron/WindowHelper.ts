@@ -29,7 +29,8 @@ import { SettingsManager } from './services/SettingsManager';
 import { probeAccelerator } from './services/acceleratorValidation';
 import { DEV_SERVER_URL } from './devServerUrl';
 import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutRestore';
-import { createLinuxWm } from './services/linuxWm';
+import { createLinuxWm, needsCompositorPin } from './services/linuxWm';
+import { linuxDisplayBackend } from './utils/linuxDisplayBackend';
 import { pinTitle } from './services/linuxWm/types';
 import { GNOME_EXTENSION_UUID, installGnomeExtension, userExtensionDir } from './services/linuxWm/gnome';
 import { randomBytes } from 'node:crypto';
@@ -1807,6 +1808,9 @@ export class WindowHelper {
    * no adapter or a failure leaves a normal window.
    */
   private pinOverlayViaCompositor(win: BrowserWindow): void {
+    // X11/XWayland: setAlwaysOnTop above already set _NET_WM_STATE_ABOVE and
+    // the window manager honours it, so no adapter, extension or setup hint.
+    if (!needsCompositorPin(linuxDisplayBackend())) return;
     const wm = createLinuxWm();
     if (!wm) return;
     if (wm.name === 'gnome') this.installGnomePinExtension();

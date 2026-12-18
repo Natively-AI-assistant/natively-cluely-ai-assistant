@@ -20,6 +20,16 @@ export function detectWm(platform: string, env: NodeJS.ProcessEnv): LinuxWm['nam
     return null;
 }
 
+/**
+ * Whether the overlay must be pinned through the compositor (adapter, GNOME
+ * extension). Only for native Wayland windows: X11 windows, XWayland included,
+ * get _NET_WM_STATE_ABOVE from Electron's own setAlwaysOnTop, which every X11
+ * window manager (Mutter, KWin, ...) honours.
+ */
+export function needsCompositorPin(backend: 'x11' | 'wayland' | null): boolean {
+    return backend === 'wayland';
+}
+
 export function createLinuxWm(
     platform: string = process.platform,
     env: NodeJS.ProcessEnv = process.env,
