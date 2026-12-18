@@ -14,13 +14,14 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '../../..');
-const { AutoAnswerModelAutoInstall, autoInstallSwitchedOff, autoInstallForcedOn, removedByUserNow, backgroundDownloadEligibility } = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/autoAnswerModelAutoInstall.js')).href);
+const { AutoAnswerModelAutoInstall, autoInstallSwitchedOff, autoInstallForcedOn, removedByUserNow, backgroundDownloadEligibility, AUTO_INSTALL_MAX_ATTEMPTS, AUTO_INSTALL_RETRY_DELAYS_MS } = await import(pathToFileURL(path.join(root, 'dist-electron/electron/services/autoAnswerModelAutoInstall.js')).href);
 
 const settle = () => new Promise((r) => setImmediate(r));
 
 function rig(over = {}) {
     const calls = [];
     const logs = [];
+    const retries = [];
     const world = { dev: false, eligibility: 'ok', meeting: false, removed: false, state: { state: 'available' }, ...over };
     let finish = null;
     const deps = {
@@ -37,10 +38,11 @@ function rig(over = {}) {
                 signal.addEventListener('abort', () => resolve({ state: 'error', retryable: true }), { once: true });
             });
         },
+        retryLater: (reason, delayMs) => retries.push({ reason, delayMs }),
         log: (l) => logs.push(l),
     };
-    const ai = new AutoAnswerModelAutoInstall(deps, 2, world.maxCancels ?? 2);
-    return { ai, deps, calls, logs, world, done: (s) => finish(s) };
+    const ai = new AutoAnswerModelAutoInstall(deps, world.maxAttempts ?? 2, world.maxCancels ?? 2);
+    return { ai, deps, calls, logs, retries, world, done: (s) => finish(s) };
 }
 
 describe('when it starts', () => {
@@ -176,8 +178,9 @@ describe('main wiring', () => {
         assert.match(main, /this\.scheduleAutoAnswerModelInstall\('launch', 15_000\)/);
         assert.match(main, /devBuild: \(\) => !app\.isPackaged/);
         assert.doesNotMatch(main, /autoAnswerActive: \(\) => this\.isAutoAnswerActive\(\)/, 'Auto Answer need not be on');
-        assert.match(main, /this\.isMeetingActive = false;\s*this\._meetingGeneration\+\+;\s*this\._isDraining = true;[\s\S]{0,120}this\.scheduleAutoAnswerModelInstall\('meeting_ended', 30_000\)/);
-        assert.match(main, /this\.isMeetingActive = true;[\s\S]{0,160}this\._modelAutoInstall\?\.onMeetingStart\(\)/);
+        // ca37fedfe (12-17) put the shared Cohere copy's notice between these lines; the order is what matters.
+        assert.match(main, /this\.isMeetingActive = false;[\s\S]{0,300}this\._meetingGeneration\+\+;\s*this\._isDraining = true;[\s\S]{0,120}this\.scheduleAutoAnswerModelInstall\('meeting_ended', 30_000\)/);
+        assert.match(main, /this\.isMeetingActive = true;[\s\S]{0,400}this\._modelAutoInstall\?\.onMeetingStart\(\)/);
         assert.match(main, /else this\.scheduleAutoAnswerModelInstall\('auto_answer_enabled', 5_000\)/);
     });
 
@@ -307,4 +310,87 @@ test('the installer sends a key or licence only while it counts as paid, else th
     const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
     assert.match(main, /key !== TRIAL_SENTINEL_KEY && this\.acceptedNativelyKeyPresent\(\)\) return \{ kind: 'api_key'/, 'a refused key falls through');
     assert.match(main, /const lic = isLicencePremium\(\) \? LicenseManager\.getInstance\(\)\.getProLicenceForDownload\?\.\(\) : null;/, 'a lapsed licence falls through');
+});
+
+
+describe('a failed or interrupted download tries again by itself (Evin 2026-12-18)', () => {
+    test('defaults: six tries per run, waits of 1, 5, 15, 30 and 60 minutes', () => {
+        assert.equal(AUTO_INSTALL_MAX_ATTEMPTS, 6);
+        assert.deepEqual(AUTO_INSTALL_RETRY_DELAYS_MS, [60_000, 300_000, 900_000, 1_800_000, 3_600_000]);
+    });
+
+    test('each retryable failure schedules the next try, with a longer wait, until the run gives up', async () => {
+        const r = rig({ maxAttempts: 6 });
+        for (let i = 0; i < 6; i++) {
+            assert.equal(r.ai.maybeStart(i === 0 ? 'launch' : `retry_${i}`), true, `try ${i + 1}`);
+            r.done({ state: 'error', retryable: true });
+            await settle(); await settle();
+        }
+        assert.deepEqual(r.retries.map((x) => x.delayMs), [60_000, 300_000, 900_000, 1_800_000, 3_600_000], 'five retries, none after the last');
+        assert.deepEqual(r.retries.map((x) => x.reason), ['retry_1', 'retry_2', 'retry_3', 'retry_4', 'retry_5']);
+        assert.equal(r.ai.blockedBy(), 'gave_up');
+    });
+
+    test('an interruption that throws (network gone) is retried too', async () => {
+        const r = rig();
+        r.deps.install = () => Promise.reject(new Error('socket hang up'));
+        assert.equal(r.ai.maybeStart('launch'), true);
+        await settle(); await settle();
+        assert.deepEqual(r.retries.map((x) => x.delayMs), [60_000]);
+    });
+
+    test('no retry after success, a final error, a meeting cancel or a Remove', async () => {
+        const ok = rig();
+        ok.ai.maybeStart('launch'); ok.done({ state: 'installed' }); await settle(); await settle();
+        const final = rig();
+        final.ai.maybeStart('launch'); final.done({ state: 'error', retryable: false }); await settle(); await settle();
+        const meeting = rig();
+        meeting.ai.maybeStart('launch'); meeting.ai.onMeetingStart(); await settle(); await settle();
+        const removed = rig();
+        removed.ai.maybeStart('launch'); removed.ai.cancel(); await settle(); await settle();
+        for (const r of [ok, final, meeting, removed]) assert.deepEqual(r.retries, []);
+    });
+
+    test('a retry that fires during a meeting waits: maybeStart re-checks, and the meeting end starts it', async () => {
+        const r = rig();
+        r.ai.maybeStart('launch'); r.done({ state: 'error', retryable: true }); await settle(); await settle();
+        r.world.state = { state: 'error', retryable: true };
+        r.world.meeting = true;
+        assert.equal(r.ai.maybeStart(r.retries[0].reason), false);
+        r.world.meeting = false;
+        assert.equal(r.ai.maybeStart('meeting_ended'), true);
+    });
+
+    test('main wires the retry to the same quiet-moment timer', () => {
+        const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+        assert.match(main, /retryLater: \(reason, delayMs\) => this\.scheduleAutoAnswerModelInstall\(reason, delayMs\),/);
+    });
+});
+
+describe('an app update replaces the model (Evin 2026-12-18)', () => {
+    test('a trial user with an earlier version gets the new one; a free non-sharer with one does not (cannot use it)', () => {
+        const e = (o) => backgroundDownloadEligibility({ paid: false, trialActive: false, sharing: false, ...o });
+        assert.equal(e({ trialActive: true, hadModel: true }), 'ok');
+        assert.equal(e({ hadModel: true }), 'not_entitled', 'what free users get is unchanged');
+        assert.equal(e({ hadModel: true, sharing: true }), 'ok');
+        assert.equal(e({ trialActive: true }), 'in_trial', 'no earlier model: the trial rule stands');
+        assert.equal(e({}), 'not_entitled');
+    });
+
+    test('main: the older download decides meanwhile, counts as had-model, and goes after the new one installs', () => {
+        const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
+        assert.match(main, /installedModelDir: \(\) => this\.deciderInstaller\(\)\.usableDir\?\.\(\) \?\? this\.deciderInstaller\(\)\.installedDir\(\),/);
+        assert.match(main, /hadModel = this\.deciderInstaller\(\)\.previousDir\?\.\(\) != null;[\s\S]{0,80}return backgroundDownloadEligibility\(\{ paid, trialActive, sharing, hadModel \}\);/);
+        assert.match(main, /this\.resetAutoAnswerDecider\(\);[\s\S]{0,260}setTimeout\(\(\) => \{ try \{ this\.deciderInstaller\(\)\.pruneStale\?\.\(\); \} catch \{ \/\* next launch \*\/ \} \}, 5_000\);/);
+        assert.match(main, /this\.scheduleAutoAnswerModelInstall\('launch', 15_000\);[\s\S]{0,200}this\.deciderInstaller\(\)\.pruneStale\?\.\(\)/);
+        const ipc = fs.readFileSync(path.join(root, 'electron/ipcHandlers.ts'), 'utf8');
+        assert.match(ipc, /const left = \(\) => installer\.usableDir\?\.\(\) \?\? installer\.installedDir\(\);/, 'Remove also removes an older copy');
+    });
+
+    test('the build without premium keeps the old interface (new methods optional)', () => {
+        const src = fs.readFileSync(path.join(root, 'electron/premium/autoAnswer.ts'), 'utf8');
+        assert.match(src, /previousDir\?\(\): string \| null;/);
+        assert.match(src, /usableDir\?\(\): string \| null;/);
+        assert.match(src, /pruneStale\?\(\): void;/);
+    });
 });

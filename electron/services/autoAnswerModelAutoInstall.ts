@@ -31,7 +31,14 @@
 //    MAX_CANCELS cancels it waits for the next launch, so 151 MB is not pulled
 //    over and over on a day of back-to-back meetings.
 //  - Never after the user removed the model in Settings.
-//  - At most MAX_ATTEMPTS failed tries per app run (a cancel is not a try).
+//  - A failed or interrupted download is tried again by itself (Evin 2026-12-18:
+//    "if it gets interrupted it retries"): after 1, 5, 15, 30 and 60 minutes,
+//    each try re-checking every rule above (a meeting then waits for its end).
+//    At most MAX_ATTEMPTS failed tries per app run (a cancel is not a try); the
+//    next launch starts over.
+//  - An app update ships a new model version: the older download keeps deciding
+//    until the new one is in place (deciderModelInstaller.usableDir); the new
+//    one is fetched for the users above and for a trial user who had the older one.
 //  - NATIVELY_AUTO_ANSWER_MODEL_AUTO_INSTALL=off turns it off.
 //
 // Pure apart from its injected dependencies. The same on macOS and Windows:
@@ -40,12 +47,17 @@
 
 export interface AutoInstallState { state: string; retryable?: boolean }
 
-/** Who gets the background download (Evin 2026-12-13): paid, or a free sharer; never during a trial. */
+/**
+ * Who gets the background download (Evin 2026-12-13): paid, or a free sharer; never during a trial.
+ * A trial user who already has an earlier version (downloaded from Settings) gets the new one after an
+ * app update (Evin 2026-12-18: it "should auto update and replace the model"); a free user who neither
+ * pays nor shares cannot use Auto Answer, so an old copy brings no download.
+ */
 export type BackgroundDownloadEligibility = 'ok' | 'in_trial' | 'not_entitled';
 
-export function backgroundDownloadEligibility(s: { paid: boolean; trialActive: boolean; sharing: boolean }): BackgroundDownloadEligibility {
+export function backgroundDownloadEligibility(s: { paid: boolean; trialActive: boolean; sharing: boolean; hadModel?: boolean }): BackgroundDownloadEligibility {
     if (s.paid === true) return 'ok';
-    if (s.trialActive === true) return 'in_trial';
+    if (s.trialActive === true) return s.hadModel === true ? 'ok' : 'in_trial';
     if (s.sharing === true) return 'ok';
     return 'not_entitled';
 }
@@ -60,10 +72,15 @@ export interface AutoAnswerModelAutoInstallDeps {
     removedByUser(): boolean;
     status(): AutoInstallState;
     install(signal: AbortSignal): Promise<AutoInstallState>;
+    /** Call maybeStart(reason) again after delayMs (a timer; maybeStart re-checks everything then). */
+    retryLater?(reason: string, delayMs: number): void;
     log(line: string): void;
 }
 
-export const AUTO_INSTALL_MAX_ATTEMPTS = 2;
+/** One first try and five retries per app run. */
+export const AUTO_INSTALL_MAX_ATTEMPTS = 6;
+/** Wait before retry n (1-based) after a failed try; the last value repeats. */
+export const AUTO_INSTALL_RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000, 60 * 60_000];
 export const AUTO_INSTALL_MAX_CANCELS = 2;
 
 export function autoInstallSwitchedOff(env: Record<string, string | undefined>): boolean {
@@ -125,14 +142,27 @@ export class AutoAnswerModelAutoInstall {
         started.then((s) => {
             if (s.state === 'installed') this.deps.log('[AutoAnswerModel] background install done');
             else if (controller.signal.aborted) this.deps.log(`[AutoAnswerModel] background install cancelled (${this.cancelReason})`);
-            else { this.failures++; this.deps.log(`[AutoAnswerModel] background install ended: ${s.state}`); }
+            else {
+                this.failures++;
+                this.deps.log(`[AutoAnswerModel] background install ended: ${s.state}`);
+                if (s.state === 'error' && s.retryable) this.scheduleRetry();
+            }
         }, (e) => {
-            if (!controller.signal.aborted) this.failures++;
+            if (!controller.signal.aborted) { this.failures++; this.scheduleRetry(); }
             this.deps.log(`[AutoAnswerModel] background install failed: ${e instanceof Error ? e.message : String(e)}`);
         }).finally(() => {
             if (this.controller === controller) this.controller = null;
         });
         return true;
+    }
+
+    /** After a failed try, the next one on a timer, until MAX_ATTEMPTS failures. */
+    private scheduleRetry(): void {
+        if (this.failures >= this.maxAttempts || !this.deps.retryLater) return;
+        const delays = AUTO_INSTALL_RETRY_DELAYS_MS;
+        const delay = delays[Math.min(this.failures, delays.length) - 1];
+        this.deps.log(`[AutoAnswerModel] trying again in ${Math.round(delay / 60_000)} min (failed tries ${this.failures} of ${this.maxAttempts})`);
+        try { this.deps.retryLater(`retry_${this.failures}`, delay); } catch { /* the next quiet moment tries again */ }
     }
 
     /** A meeting started: it keeps the bandwidth. The download starts again at the next quiet moment. */

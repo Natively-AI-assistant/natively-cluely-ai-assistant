@@ -1872,6 +1872,8 @@ export class AppState {
     // trial (Evin 2026-12-13, autoAnswerModelEligibility): soon after start-up, so it is ready by
     // the first meeting after the trial or a purchase. No UI; a meeting cancels it.
     this.scheduleAutoAnswerModelInstall('launch', 15_000);
+    // A model folder an earlier run could not delete (Windows held it open) goes now, before any meeting loads it.
+    setTimeout(() => { try { this.deciderInstaller().pruneStale?.(); } catch { /* best effort */ } }, 10_000);
     // A trial already running (an update, a restart): Auto Answer on unless the user chose.
     setTimeout(() => { this.standDownTrialAutoAnswer('launch'); this.maybeTurnOnAutoAnswerForTrial('launch'); }, 3_000);
     console.log('[AutoAnswer] engine=simple (stoppage + judge)');
@@ -4217,6 +4219,9 @@ export class AppState {
     if (result.state === 'installed') {
       this.deciderSavings().markInstalled();
       this.resetAutoAnswerDecider();
+      // The older copy that decided until now goes once its worker has stopped (Windows keeps an open
+      // graph; the utility process's stop grace is 3.5 s, deciderUtilityHost.ts).
+      setTimeout(() => { try { this.deciderInstaller().pruneStale?.(); } catch { /* next launch */ } }, 5_000);
     }
     return result;
   }
@@ -4250,6 +4255,7 @@ export class AppState {
       },
       status: () => this.deciderInstaller().status(),
       install: (signal) => this.installAutoAnswerModel(signal),
+      retryLater: (reason, delayMs) => this.scheduleAutoAnswerModelInstall(reason, delayMs),
       log: (line) => console.log(line),
     });
     return this._modelAutoInstall;
@@ -4271,7 +4277,10 @@ export class AppState {
     if (!paid) paid = this.acceptedNativelyKeyPresent();
     let sharing = false;
     try { sharing = this.getAutoAnswerAccess().uploads === true; } catch { sharing = false; }
-    return backgroundDownloadEligibility({ paid, trialActive, sharing });
+    // An earlier version already on this computer (an app update): a trial user who had it gets the new one.
+    let hadModel = false;
+    try { hadModel = this.deciderInstaller().previousDir?.() != null; } catch { hadModel = false; }
+    return backgroundDownloadEligibility({ paid, trialActive, sharing, hadModel });
   }
 
   /** A quiet moment for the background install, re-checked when the timer fires. */
@@ -4304,7 +4313,8 @@ export class AppState {
       platform: process.platform,
       env: process.env,
       isPackaged: app.isPackaged,
-      installedModelDir: () => this.deciderInstaller().installedDir(),
+      // This app's model, or the older download that still fits while the new one comes (an app update).
+      installedModelDir: () => this.deciderInstaller().usableDir?.() ?? this.deciderInstaller().installedDir(),
       llmJudge: async (req, signal) => {
         const llm = this.processingHelper?.getLLMHelper?.();
         if (!llm) return null;

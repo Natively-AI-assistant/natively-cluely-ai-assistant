@@ -173,6 +173,12 @@ export interface AutoAnswerModelInstallerDeps {
 
 export interface AutoAnswerModelInstaller {
     installedDir(): string | null;
+    /** An older download that still fits this app (kept deciding while an app update fetches the new one). */
+    previousDir?(): string | null;
+    /** installedDir(), else previousDir(). */
+    usableDir?(): string | null;
+    /** Once this app's model is installed, delete older folders (best effort). */
+    pruneStale?(): void;
     status(): AutoAnswerModelInstall;
     install(onProgress?: (s: AutoAnswerModelInstall) => void, signal?: AbortSignal): Promise<AutoAnswerModelInstall>;
     remove(): void;

@@ -8753,11 +8753,13 @@ export function initializeIpcHandlers(appState: AppState): void {
     appState.resetAutoAnswerDecider();
     const installer = appState.deciderInstaller();
     installer.remove();
-    if (installer.installedDir()) {
+    // usableDir: an older copy kept deciding while an update downloaded is removed the same way.
+    const left = () => installer.usableDir?.() ?? installer.installedDir();
+    if (left()) {
       await new Promise((r) => setTimeout(r, 3500)); // the utility process's stop grace (deciderUtilityHost.ts)
       installer.remove();
     }
-    if (!installer.installedDir()) appState.deciderSavings().markRemoved();
+    if (!left()) appState.deciderSavings().markRemoved();
     return autoAnswerModelState();
   });
 
