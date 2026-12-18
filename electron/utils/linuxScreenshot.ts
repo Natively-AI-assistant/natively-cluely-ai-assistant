@@ -8,6 +8,7 @@
  */
 import fs from 'node:fs';
 import { execFile } from 'node:child_process';
+import { capturePortalScreenshot, PortalCancelledError } from './linuxPortalScreenshot';
 
 export type CaptureCommand = readonly [cmd: string, ...args: string[]];
 
@@ -46,12 +47,31 @@ const wrote = (p: string) => {
 export async function captureLinuxScreenshot(
   out: string,
   interactive: boolean,
-  opts: { wayland?: boolean; run?: RunCommand; exists?: (p: string) => boolean } = {},
+  opts: {
+    wayland?: boolean;
+    run?: RunCommand;
+    exists?: (p: string) => boolean;
+    portal?: (out: string, interactive: boolean) => Promise<void>;
+  } = {},
 ): Promise<void> {
   const run = opts.run ?? defaultRun;
   const exists = opts.exists ?? wrote;
   const failures: string[] = [];
-  for (const c of linuxCaptureCommands(out, interactive, opts.wayland ?? isWaylandSession())) {
+  const wayland = opts.wayland ?? isWaylandSession();
+  // Wayland: the desktop's screenshot portal first (the shell tools hang or see
+  // only XWayland there). A user cancel ends the attempt; any other portal
+  // failure (no portal, no backend) falls through to the tools below.
+  if (wayland) {
+    try {
+      await (opts.portal ?? capturePortalScreenshot)(out, interactive);
+      if (exists(out)) return;
+      failures.push('portal: no file written');
+    } catch (e) {
+      if (e instanceof PortalCancelledError || (e as Error)?.name === 'PortalCancelledError') throw e;
+      failures.push(`portal: ${(e as Error).message}`);
+    }
+  }
+  for (const c of linuxCaptureCommands(out, interactive, wayland)) {
     try {
       await run(c);
       if (exists(out)) return;
