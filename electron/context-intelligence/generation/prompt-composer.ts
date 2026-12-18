@@ -2334,8 +2334,26 @@ const BEYOND_THE_RECORD = ' When the question asks for more about a real item th
 const DATE_MENTION_RE = /\b(?:19|20)\d{2}\b|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.? \d{1,2}(?:st|nd|rd|th)?\b|\b\d{1,2}(?:st|nd|rd|th)? (?:of )?(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?\b/i;
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/**
+ * A date said in words (2026-12-18). DATE_MENTION_RE reads a year, "1 March", "March 1" and a weekday. Speech-to-text
+ * writes "the first of March": on a support call "I shipped it on the first of March. Am I still in time to claim?" went
+ * out with no "# Today", and one of the two recorded answers said "I can't confirm the exact day count from here".
+ * A spelled date now counts like a written one, wherever it stands.
+ * Tried and dropped: also adding the section when the question turns on today with no date in it ("if I tell you
+ * today that I want to cancel, when does it end?", "next month", "last quarter"). Replayed on ten such recorded
+ * questions it fixed nothing and, on that cancel question, 2 of 3 answers then worked out an end date and got it
+ * wrong ("11 April" for one full calendar month's notice from 11 March), where the answer without the date gave the
+ * rule and no date.
+ * NATIVELY_TODAY_SPOKEN_DATES=0 turns this off.
+ */
+const SPOKEN_DAY = '(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|twenty[- ](?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|thirtieth|thirty[- ]first)';
+const SPOKEN_MONTH = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
+/** Month first: "March the first". "May" only as "May the first", since "you may first need to verify" is no date. */
+export const SPOKEN_DATE_RE = new RegExp(`\\b${SPOKEN_DAY}\\s+of\\s+${SPOKEN_MONTH}\\b|\\b${SPOKEN_MONTH.replace('|may', '')}\\s+(?:the\\s+)?${SPOKEN_DAY}\\b|\\bmay\\s+the\\s+${SPOKEN_DAY}\\b`, 'i');
+
 export function todayNotice(now: Date, ...material: Array<string | undefined>): string {
-  if (!material.some((m) => DATE_MENTION_RE.test(String(m ?? '')))) return '';
+  const spoken = process.env.NATIVELY_TODAY_SPOKEN_DATES !== '0';
+  if (!material.some((m) => DATE_MENTION_RE.test(String(m ?? '')) || (spoken && SPOKEN_DATE_RE.test(String(m ?? ''))))) return '';
   const d = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
   return `# Today\nIt is ${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()} where the user is. `
     + 'Read validity dates, deadlines, ages and which version is current against it.';
