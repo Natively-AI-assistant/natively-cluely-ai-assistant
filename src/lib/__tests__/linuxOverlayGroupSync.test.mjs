@@ -168,3 +168,16 @@ test('settle can be cancelled; the default delay is exported', async () => {
   const { LINUX_GROUP_SETTLE_MS } = await import('../linuxOverlayGroupSync.mjs');
   assert.ok(LINUX_GROUP_SETTLE_MS >= 200 && LINUX_GROUP_SETTLE_MS <= 1000);
 });
+
+test('managed pill drag (like Windows): Linux X11 only, opt-out honoured, never on macOS/Windows', async () => {
+  const { wantsLinuxManagedGroupDrag } = await import('../linuxOverlayGroupSync.mjs');
+  for (const platform of ['darwin', 'win32']) {
+    assert.equal(wantsLinuxManagedGroupDrag(platform, 'x11', {}), false);
+    assert.equal(wantsLinuxManagedGroupDrag(platform, null, {}), false);
+  }
+  assert.equal(wantsLinuxManagedGroupDrag('linux', 'x11', {}), true);
+  assert.equal(wantsLinuxManagedGroupDrag('linux', 'x11', null), true);
+  assert.equal(wantsLinuxManagedGroupDrag('linux', 'x11', { NATIVELY_OVERLAY_GROUP_DRAG: '0' }), false);
+  assert.equal(wantsLinuxManagedGroupDrag('linux', 'wayland', {}), false, 'native Wayland: pill is inline');
+  assert.equal(wantsLinuxManagedGroupDrag('linux', null, {}), false);
+});

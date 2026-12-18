@@ -35,7 +35,7 @@ import { pinTitle } from './services/linuxWm/types';
 import { GNOME_EXTENSION_UUID, installGnomeExtension, userExtensionDir } from './services/linuxWm/gnome';
 import { randomBytes } from 'node:crypto';
 import { overlayAuxInline } from '../src/lib/linuxPlatformPolicy.mjs';
-import { createLinuxOverlayGroupSync, type LinuxOverlayGroupSync } from '../src/lib/linuxOverlayGroupSync.mjs';
+import { createLinuxOverlayGroupSync, wantsLinuxManagedGroupDrag, type LinuxOverlayGroupSync } from '../src/lib/linuxOverlayGroupSync.mjs';
 
 const isEnvDev = process.env.NODE_ENV === 'development';
 const isPackaged = app.isPackaged;
@@ -1978,6 +1978,12 @@ export class WindowHelper {
     this.overlayGroupDragManaged =
       this.overlayGroupWelded ||
       (process.platform === 'win32' && process.env.NATIVELY_OVERLAY_GROUP_DRAG !== '0');
+    // Linux X11/XWayland: the same managed pill drag as Windows, so the group
+    // is clamped into the work area on every frame instead of the window
+    // manager letting it cross the screen edge.
+    if (this.linuxGroupSync && wantsLinuxManagedGroupDrag(process.platform, linuxDisplayBackend(), process.env)) {
+      this.overlayGroupDragManaged = true;
+    }
     console.log(
       `[WindowHelper] Overlay group drag: managed=${this.overlayGroupDragManaged} welded=${this.overlayGroupWelded}`,
     );

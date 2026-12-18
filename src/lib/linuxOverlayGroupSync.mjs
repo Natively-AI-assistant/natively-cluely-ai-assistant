@@ -103,3 +103,22 @@ export function createLinuxOverlayGroupSync(
     overlayPositionFromPill,
   };
 }
+
+/**
+ * Whether the pill drives the overlay group itself on Linux, like Windows
+ * does (OverlayAuxWindows' managed drag: the pill sends pointer offsets, main
+ * moves the group and clamps it into the work area on every frame, so it
+ * never crosses the screen edge). Only with X11 windows (plain X11 or
+ * XWayland): native Wayland draws the pill inside the overlay and cannot
+ * position windows at all. NATIVELY_OVERLAY_GROUP_DRAG=0 opts out, the same
+ * switch Windows honours. Always false on macOS and Windows, whose own rule
+ * stays in WindowHelper unchanged.
+ * @param {string} platform process.platform
+ * @param {'x11' | 'wayland' | null} backend resolveLinuxDisplayBackend(...)
+ * @param {{ NATIVELY_OVERLAY_GROUP_DRAG?: string } | null | undefined} env
+ */
+export function wantsLinuxManagedGroupDrag(platform, backend, env) {
+  if (platform !== 'linux') return false;
+  if (backend !== 'x11') return false;
+  return (env || {}).NATIVELY_OVERLAY_GROUP_DRAG !== '0';
+}

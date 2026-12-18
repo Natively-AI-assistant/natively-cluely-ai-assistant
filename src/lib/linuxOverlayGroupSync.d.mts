@@ -17,3 +17,8 @@ export function createLinuxOverlayGroupSync(
   platform: string | undefined | null,
   opts?: { settleMs?: number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: any) => void },
 ): LinuxOverlayGroupSync | null;
+export function wantsLinuxManagedGroupDrag(
+  platform: string | undefined | null,
+  backend: 'x11' | 'wayland' | null,
+  env: { NATIVELY_OVERLAY_GROUP_DRAG?: string } | undefined | null,
+): boolean;
