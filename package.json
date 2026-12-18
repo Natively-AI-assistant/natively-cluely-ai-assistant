@@ -390,6 +390,12 @@
       "category": "Office",
       "maintainer": "Natively <evin@heynatively.com>"
     },
+    "rpm": {
+      "fpm": [
+        "--rpm-compression",
+        "gzip"
+      ]
+    },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
