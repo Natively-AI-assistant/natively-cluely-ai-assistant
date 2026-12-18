@@ -3337,8 +3337,7 @@
     },
     {
       "name": "update_check",
-      "tells": "The auto-updater finished a check for a new version (about 10 s after launch, and the Check for updates button). 'error' only for an error during the check; update_error (sent with it) has the error's type and code, and stays the failure event, also for download and install errors. Routine: every launch sends one.",
-      "routine": true,
+      "tells": "The auto-updater finished a check for a new version (about 10 s after launch, and the Check for updates button). 'error' only for an error during the check; update_error (sent with it) has the error's type and code, and stays the failure event, also for download and install errors. About one a launch, plus the button.",
       "fields": {
         "result": {
           "type": "string",

@@ -1042,7 +1042,7 @@ describe('update_check, update_downloaded and app_updated', () => {
     } finally { r.done() }
   })
 
-  test('update_check and update_downloaded through the real service; none is routine in the catalogue', async () => {
+  test('update_check and update_downloaded through the real service; no update_check result is routine (AR22)', async () => {
     const r = rig()
     try {
       app.reportUpdateCheck('none')
@@ -1055,7 +1055,15 @@ describe('update_check, update_downloaded and app_updated', () => {
       assert.deepEqual(r.named('update_check').map((e) => e.properties.result), ['none', 'available', 'error'])
       assert.ok(r.named('update_check').every((e) => !e.status), 'update_error stays the failure event')
       assert.deepEqual(r.named('update_downloaded').map((e) => e.properties), [{ version: '3.3.4' }])
-      assert.equal(entry('update_check').routine, true)
+      // AR22: no result is routine ('available' must survive the routine budget, or
+      // update_downloaded shows up with nothing before it). The flag is per name, so
+      // the entry carries none, and each result routes as not routine.
+      assert.equal(entry('update_check').routine, undefined)
+      const { routeByCatalogue } = await import('../telemetry/catalogueCore.mjs')
+      const catalogue = JSON.parse(read('electron/services/telemetry/eventCatalogue.json'))
+      for (const result of UPDATE_CHECK_RESULTS) {
+        assert.equal(routeByCatalogue({ name: 'update_check', properties: { result } }, catalogue).routine, false, result)
+      }
       assert.deepEqual([...entry('update_check').fields.result.values].sort(), [...UPDATE_CHECK_RESULTS].sort())
     } finally { r.done() }
   })
