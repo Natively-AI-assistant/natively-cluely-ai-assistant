@@ -12,6 +12,8 @@ const platform = normalizePlatform(
 export const isMac = platform === 'darwin';
 export const isWindows = platform === 'win32';
 export const isLinux = platform === 'linux';
+/** Normalized platform string ('darwin' | 'win32' | 'linux' | other) for the shared policy helpers. */
+export const platformName = platform;
 
 export function getModifierSymbol(modifier: 'commandorcontrol' | 'ctrl' | 'control' | 'cmd' | 'command' | 'meta' | 'alt' | 'option' | 'shift'): string {
     const m = modifier.toLowerCase();

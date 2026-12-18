@@ -1,0 +1,64 @@
+// src/lib/linuxPlatformPolicy.mjs
+//
+// What Linux can and cannot do, as pure functions of the platform string, so the
+// main process and the renderer make the same call and both branches are
+// testable without touching process.platform (CLAUDE.md).
+//
+// macOS and Windows answers here are the behaviour those platforms already had:
+// nothing in this file changes them.
+
+/**
+ * Whether the OS itself keeps every app window out of screen captures.
+ *
+ * macOS (NSWindowSharingNone) and Windows (WDA_EXCLUDEFROMCAPTURE) do. On
+ * Linux, Electron's setContentProtection is a no-op; Undetectable there is
+ * built per desktop from the layers in electron/services/linuxStealth (KWin
+ * capture hiding on Plasma 6.6+, share detection + hide/move elsewhere) and is
+ * only "on" once one of them is armed (see effectiveUndetectable).
+ *
+ * @param {string|undefined|null} platform
+ * @returns {boolean}
+ */
+export function supportsScreenShareProtection(platform) {
+  return platform === 'darwin' || platform === 'win32';
+}
+
+/**
+ * Whether the "Hide Dock icon" setting does anything. macOS drops the Dock tile;
+ * Linux takes the launcher out of the taskbar (skipTaskbar). Windows keeps its
+ * existing answer (no such setting: taskbar hiding there is tied to Undetectable).
+ *
+ * @param {string|undefined|null} platform
+ * @returns {boolean}
+ */
+export function supportsHideAppIcon(platform) {
+  return platform === 'darwin' || platform === 'linux';
+}
+
+/**
+ * Whether Process Disguise (renaming the app and its icon to look like another
+ * program) is offered. Linux has no equivalent of LaunchServices / AppUserModelID
+ * identity swaps, so the picker would be a dead control there.
+ *
+ * @param {string|undefined|null} platform
+ * @returns {boolean}
+ */
+export function supportsProcessDisguise(platform) {
+  return platform === 'darwin' || platform === 'win32';
+}
+
+/**
+ * Undetectable state the app may actually hold, so the toggle never reads "on"
+ * while the overlay is shareable. macOS/Windows: the request as is. Linux: "on"
+ * only once a linuxStealth layer is armed on this desktop.
+ *
+ * @param {string|undefined|null} platform
+ * @param {boolean} requested
+ * @param {boolean} [linuxArmed=false]
+ * @returns {boolean}
+ */
+export function effectiveUndetectable(platform, requested, linuxArmed = false) {
+  if (!requested) return false;
+  if (platform === 'linux') return !!linuxArmed;
+  return supportsScreenShareProtection(platform);
+}

@@ -1,0 +1,25 @@
+method call time=1797566323.593636 sender=:1.72 -> destination=:1.27 serial=609 path=/org/gnome/Mutter/ScreenCast/Session/u2; interface=org.gnome.Mutter.ScreenCast.Session; member=RecordMonitor
+   string "eDP-1"
+   array [
+      dict entry(
+         string "cursor-mode"
+         variant             uint32 2
+      )
+   ]
+method call time=1797566323.594174 sender=:1.72 -> destination=:1.27 serial=614 path=/org/gnome/Mutter/ScreenCast/Session/u2; interface=org.gnome.Mutter.ScreenCast.Session; member=Start
+method call time=1797566479.772568 sender=:1.72 -> destination=:1.27 serial=673 path=/org/gnome/Mutter/ScreenCast/Session/u2; interface=org.gnome.Mutter.ScreenCast.Session; member=Stop
+signal time=1797566479.786182 sender=:1.72 -> destination=:1.27 destination) serial=4368 path=/org/gnome/Mutter/ScreenCast/Session/u2; interface=org.gnome.Mutter.ScreenCast.Session; member=Closed
+method call time=1797566490.565902 sender=:1.72 -> destination=:1.27 serial=696 path=/org/gnome/Mutter/ScreenCast/Session/u3; interface=org.gnome.Mutter.ScreenCast.Session; member=RecordWindow
+   array [
+      dict entry(
+         string "window-id"
+         variant             uint64 378101801
+      )
+      dict entry(
+         string "cursor-mode"
+         variant             uint32 2
+      )
+   ]
+method call time=1797566490.571217 sender=:1.72 -> destination=:1.27 serial=701 path=/org/gnome/Mutter/ScreenCast/Session/u3; interface=org.gnome.Mutter.ScreenCast.Session; member=Start
+method call time=1797566657.564593 sender=:1.72 -> destination=:1.27 serial=728 path=/org/gnome/Mutter/ScreenCast/Session/u3; interface=org.gnome.Mutter.ScreenCast.Session; member=Stop
+signal time=1797566657.567320 sender=:1.72 -> destination=:1.27 destination) serial=4522 path=/org/gnome/Mutter/ScreenCast/Session/u3; interface=org.gnome.Mutter.ScreenCast.Session; member=Closed

@@ -32,7 +32,8 @@ import { OverlayMockup } from './settings/OverlayMockup';
 import { LocalWhisperModelPanel, type ChannelConfig as LocalWhisperChannelConfig } from './LocalWhisperModelPanel';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useShortcuts } from '../hooks/useShortcuts';
-import { isLinux, isMac, isWindows } from '../utils/platformUtils';
+import { isLinux, isMac, isWindows, platformName } from '../utils/platformUtils';
+import { supportsHideAppIcon, supportsProcessDisguise } from '../lib/linuxPlatformPolicy.mjs';
 import { SettingsToggle } from './settings/SettingsToggle';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import {
@@ -742,6 +743,15 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         ) : null
     );
     const [isUndetectable, setIsUndetectable] = useState(false);
+    // Linux: what Undetectable does on this desktop (services/linuxStealth). Null elsewhere.
+    const [linuxStealth, setLinuxStealth] = useState<{ on: boolean; mode: 'capture-hiding' | 'move' | 'hide' | 'unavailable'; line: string; hidingForShare: boolean } | null>(null);
+    useEffect(() => {
+        if (!isLinux) return;
+        let active = true;
+        window.electronAPI?.getLinuxStealthStatus?.().then((s) => { if (active) setLinuxStealth(s); }).catch(() => { });
+        const off = window.electronAPI?.onLinuxStealthStatusChanged?.((s) => setLinuxStealth(s));
+        return () => { active = false; off?.(); };
+    }, []);
     const [isMousePassthrough, setIsMousePassthrough] = useState(false);
     // Main refused click-through: its exit shortcut cannot fire (issue #845).
     const [mousePassthroughRefused, setMousePassthroughRefused] = useState(false);
@@ -2177,7 +2187,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             if (isWindows && window.electronAPI?.getStealthShortcutGuard) {
                 window.electronAPI.getStealthShortcutGuard().then(setShortcutGuard).catch(() => { });
             }
-            if (isMac && window.electronAPI?.getHideDockIcon) {
+            if (supportsHideAppIcon(platformName) && window.electronAPI?.getHideDockIcon) {
                 window.electronAPI.getHideDockIcon().then(setHideDockIcon).catch(() => { });
             }
             if (window.electronAPI?.getThemeMode) {
@@ -2736,6 +2746,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                     {isUndetectable ? t('Undetectable') : t('Detectable')}
                                                                 </Presence>
                                                             </h3>
+                                                            {!isLinux ? (
                                                             <p className="text-xs text-text-secondary mt-0.5">
                                                                 <Presence kind="text" id={isUndetectable ? 'undetectable' : 'detectable'}>
                                                                     {isUndetectable ? t('Natively is currently undetectable by screen-sharing.') : t('Natively is currently detectable by screen-sharing.')}
@@ -2743,6 +2754,20 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                 {/* The underline fades in with the hover rather than snapping on. */}
                                                                 <button onClick={() => window.electronAPI?.openExternal?.('https://natively.software/supportedapps')} className="text-accent-primary underline decoration-transparent hover:decoration-current transition-colors duration-150 ease-out">{t('Supported apps here')}</button>
                                                             </p>
+                                                            ) : (
+                                                            /* Linux: one line saying what the switch does on THIS
+                                                               desktop (capture hiding, move, hide, or nothing). */
+                                                            <p className="text-xs text-text-secondary mt-0.5" data-testid="linux-stealth-status">
+                                                                {linuxStealth ? t(linuxStealth.line) : ''}
+                                                                {linuxStealth && (linuxStealth.mode === 'hide' || linuxStealth.mode === 'move') && (
+                                                                    <>
+                                                                        {' '}
+                                                                        {/* During a full-screen share the phone is where answers stay readable. */}
+                                                                        <button onClick={() => setActiveTab('phone-mirror')} className="text-accent-primary underline decoration-transparent hover:decoration-current transition-colors duration-150 ease-out">{t('Read answers on your phone')}</button>
+                                                                    </>
+                                                                )}
+                                                            </p>
+                                                            )}
                                                         </div>
                                                     </div>
                                                     <SettingsToggle
@@ -3197,20 +3222,22 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                     {/* Hide Dock icon — macOS only (#786). Windows has no Dock, and
                                                         its taskbar button already follows the window, so there is
                                                         no toggle to show there. */}
-                                                    {isMac && (
+                                                    {/* Linux: the same setting takes the launcher out of the
+                                                        taskbar (the tray icon stays). */}
+                                                    {supportsHideAppIcon(platformName) && (
                                                         <div className="flex items-center justify-between px-4 py-3">
                                                             <div className="flex items-center gap-4">
                                                                 <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
                                                                     <PanelBottomDashed size={20} />
                                                                 </div>
                                                                 <div>
-                                                                    <h3 className="settings-title text-text-primary">{t('Hide Dock icon')}</h3>
-                                                                    <p className="text-xs text-text-secondary mt-0.5">{t('Natively stays in the menu bar. Nothing else changes.')}</p>
+                                                                    <h3 className="settings-title text-text-primary">{isLinux ? t('Hide taskbar icon') : t('Hide Dock icon')}</h3>
+                                                                    <p className="text-xs text-text-secondary mt-0.5">{isLinux ? t('Natively stays in the system tray. Nothing else changes.') : t('Natively stays in the menu bar. Nothing else changes.')}</p>
                                                                 </div>
                                                             </div>
                                                             <SettingsToggle
                                                                 checked={hideDockIcon}
-                                                                label={t('Hide Dock icon')}
+                                                                label={isLinux ? t('Hide taskbar icon') : t('Hide Dock icon')}
                                                                 onChange={async () => {
                                                                     const previous = hideDockIcon;
                                                                     const newState = !previous;
@@ -3471,7 +3498,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
 
                                     </div>
 
-                                    {/* Process Disguise */}
+                                    {/* Process Disguise (macOS/Windows only: Linux has no app-identity swap) */}
+                                    {supportsProcessDisguise(platformName) && (
                                     <div className="bg-bg-card rounded-xl p-5 border border-border-subtle">
                                         <div className="flex flex-col gap-1 mb-3">
                                             <div className="flex items-center gap-2">
@@ -3543,6 +3571,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                             })}
                                         </div>
                                     </div>
+                                    )}
 
                                 </div>
                                 </SettingsMotionReady.Provider>

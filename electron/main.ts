@@ -12,6 +12,9 @@ import { speechFailureCause } from '../src/lib/funnel/speechFailure.mjs';
 import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
 import { isWaylandSession } from "./utils/linuxScreenshot";
 import { createLinuxWm, startWindowPoller } from "./services/linuxWm";
+import { effectiveUndetectable, supportsHideAppIcon } from '../src/lib/linuxPlatformPolicy.mjs';
+import { createLinuxStealthController, LINUX_STEALTH_STATUS_LINE, type LinuxStealthController, type LinuxStealthMode, type StealthWindowOps } from './services/linuxStealth';
+import { mutterConnectorOrigin } from './services/linuxStealth/mutterDisplays';
 // Dev-only prompt recorder: must wrap fetch before any SDK client exists (inert unless NATIVELY_PROMPT_DEBUG=1, never when packaged).
 import './llm/promptDebug';
 // Pin the packaged userData to the historical "Natively" folder BEFORE any
@@ -1828,6 +1831,16 @@ export class AppState {
     pending: { speaker: string; text: string; timestamp: number; final: boolean; confidence: number } | null;
   }>();
   private _disguiseTimers: NodeJS.Timeout[] = []; // Track forceUpdate timeouts
+  // Linux Undetectable (services/linuxStealth). The switch may only read "on"
+  // once a layer that works on this desktop is armed (linuxStealthArmed).
+  private linuxStealth: LinuxStealthController | null = null
+  private linuxStealthArmed = false
+  private linuxStealthArming = false
+  private linuxStealthWantedAtStartup = false
+  /** Result of the last arming attempt; null until one ran. */
+  private linuxStealthLastMode: LinuxStealthMode | null = null
+  private shareHiddenWindows: { main: boolean; others: BrowserWindow[] } | null = null
+  private linuxShareShowGate: { releaseAll(): void } | null = null
   private _dockDebounceTimer: NodeJS.Timeout | null = null; // Debounce dock state changes
   private _dockReassertTimers: NodeJS.Timeout[] = []; // Self-verifying dock-enforcement retry timers
   private _macDockIconOverridden = false; // app.dock.setIcon() has replaced the bundle icon (see utils/disguiseIcon.ts)
@@ -1861,7 +1874,12 @@ export class AppState {
   constructor() {
     // 1. Load boot-critical settings first (used by WindowHelpers)
     const settingsManager = SettingsManager.getInstance();
-    this.isUndetectable = settingsManager.get('isUndetectable') ?? false;
+    // Linux: "on" needs a layer armed at runtime (services/linuxStealth), so a
+    // persisted "on" starts off and is re-armed in applyInitialUndetectableState.
+    // macOS/Windows: effectiveUndetectable returns the persisted value as before.
+    const persistedUndetectable = settingsManager.get('isUndetectable') ?? false;
+    this.isUndetectable = effectiveUndetectable(process.platform, persistedUndetectable);
+    this.linuxStealthWantedAtStartup = process.platform === 'linux' && persistedUndetectable === true;
     this.hideDockIcon = settingsManager.get('hideDockIcon') === true;
     this.disguiseMode = normalizeDisguiseMode(settingsManager.get('disguiseMode'));
     // Default OFF: ON means full content capture (transcripts, questions,
@@ -9830,6 +9848,15 @@ export class AppState {
   }
 
   public toggleMainWindow(onCurrentDisplay = false): void {
+    // Linux Undetectable: hidden for a full-screen share. Showing now would put
+    // Natively into the share, so Toggle Visibility and the phone's Show wait
+    // for the share to end (it comes back by itself then). The phone keeps
+    // getting answers meanwhile and hears the real state back.
+    if (process.platform === 'linux' && this.linuxStealth?.isHidingForShare() && !this.windowHelper.isVisible()) {
+      console.log('[LinuxStealth] show refused: a full-screen share is running; Natively returns when it ends');
+      this.phoneVisibility?.windowChanged();
+      return;
+    }
     console.log(
       "Screenshots: ",
       this.screenshotHelper.getScreenshotQueue().length,
@@ -10603,6 +10630,22 @@ export class AppState {
   }
 
   public setUndetectable(state: boolean): void {
+    // Linux: "on" first arms whatever works on this desktop (capture hiding,
+    // share detection); only then does the switch turn on (armLinuxStealth
+    // calls back here). Until then, and if nothing works, the authoritative
+    // "off" is re-broadcast. macOS/Windows: unchanged.
+    if (process.platform === 'linux') {
+      if (state && !this.linuxStealthArmed) {
+        void this.armLinuxStealth();
+        this._broadcastToAllWindows('undetectable-changed', this.isUndetectable);
+        return;
+      }
+      if (!state && this.linuxStealthArmed) {
+        this.linuxStealthArmed = false;
+        void this.linuxStealth?.disable().finally(() => this.broadcastLinuxStealthStatus());
+      }
+    }
+    state = effectiveUndetectable(process.platform, state, this.linuxStealthArmed);
     const decision = decideToggle(this.isUndetectable, state);
 
     // RC-2 fix: even when the value is unchanged, RE-BROADCAST the authoritative
@@ -10658,6 +10701,11 @@ export class AppState {
       // window without skipTaskbar (it needs one in normal mode). macOS achieves
       // the equivalent by dropping the Dock tile.
       this.windowHelper.syncLauncherTaskbarForStealth();
+    }
+    if (process.platform === 'linux') {
+      // No taskbar entry while undetectable (the tray stays: it is the way back).
+      this.windowHelper.syncLauncherTaskbarForStealth();
+      this.broadcastLinuxStealthStatus();
     }
 
     // Persist state via SettingsManager
@@ -10917,6 +10965,118 @@ export class AppState {
     return this.isUndetectable
   }
 
+  // ---- Linux Undetectable -------------------------------------------------
+
+  /** Arms the Linux layers; turns the switch on only if one works here. */
+  private async armLinuxStealth(): Promise<void> {
+    if (this.linuxStealthArming || this.linuxStealthArmed) return;
+    this.linuxStealthArming = true;
+    try {
+      this.linuxStealth ??= createLinuxStealthController({
+        pid: process.pid,
+        ops: this.linuxStealthOps(),
+        log: (msg) => console.log(msg),
+        onUnavailable: (reason) => {
+          // The detector died: the promise can no longer be kept, so the switch
+          // goes off (and says why) rather than read "on" while the overlay is
+          // visible in a share.
+          console.warn(`[LinuxStealth] turning Undetectable off: ${reason}`);
+          this.linuxStealthArmed = false;
+          this.linuxStealthLastMode = 'unavailable';
+          this.setUndetectable(false);
+          this.broadcastLinuxStealthStatus();
+        },
+      });
+      const mode = this.linuxStealth ? await this.linuxStealth.enable() : 'unavailable';
+      this.linuxStealthLastMode = mode;
+      console.log(`[LinuxStealth] armed: ${mode}`);
+      if (mode === 'unavailable') {
+        SettingsManager.getInstance().set('isUndetectable', false);
+        this._broadcastToAllWindows('undetectable-changed', false);
+      } else {
+        this.linuxStealthArmed = true;
+        this.setUndetectable(true);
+      }
+    } catch (err) {
+      console.warn('[LinuxStealth] arming failed:', err);
+      this.linuxStealthLastMode = 'unavailable';
+      this._broadcastToAllWindows('undetectable-changed', false);
+    } finally {
+      this.linuxStealthArming = false;
+      this.broadcastLinuxStealthStatus();
+    }
+  }
+
+  private linuxStealthOps(): StealthWindowOps {
+    const canPlace = () =>
+      process.env.XDG_SESSION_TYPE === 'x11' || app.commandLine.getSwitchValue('ozone-platform') === 'x11';
+    return {
+      displays: () => screen.getAllDisplays().map((d) => ({ id: d.id, bounds: d.bounds })),
+      connectorOrigin: (connector) => mutterConnectorOrigin(connector),
+      overlayDisplayId: () => {
+        if (!this.windowHelper.isVisible()) return null;
+        const win = this.windowHelper.getMainWindow();
+        return win && !win.isDestroyed() ? screen.getDisplayMatching(win.getBounds()).id : null;
+      },
+      canMoveWindows: canPlace,
+      moveOverlayTo: (displayId) =>
+        this.windowHelper.getCurrentWindowMode() === 'overlay' && this.windowHelper.moveOverlayGroupToDisplay(displayId),
+      hideAll: () => {
+        const main = this.windowHelper.isVisible();
+        this.windowHelper.hideMainWindow();
+        // Whatever is still up after the main group (settings popup, model
+        // picker, notes, cropper) goes too, and comes back with it.
+        const others = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible());
+        for (const w of others) w.hide();
+        this.shareHiddenWindows = { main, others };
+      },
+      restoreAll: () => {
+        const hidden = this.shareHiddenWindows;
+        this.shareHiddenWindows = null;
+        // Windows that tried to open during the share come up now, without focus.
+        this.linuxShareShowGate?.releaseAll();
+        if (!hidden) return;
+        if (hidden.main) this.windowHelper.showMainWindow(true);
+        for (const w of hidden.others) if (!w.isDestroyed()) w.showInactive();
+      },
+    };
+  }
+
+  public setLinuxShareShowGate(gate: { releaseAll(): void }): void {
+    this.linuxShareShowGate = gate;
+  }
+
+  /** Linux Undetectable is keeping Natively off a running full-screen share. */
+  public isHidingForLinuxShare(): boolean {
+    return process.platform === 'linux' && (this.linuxStealth?.isHidingForShare() ?? false);
+  }
+
+  /** What Undetectable does on this Linux desktop, for the line under the switch. Null off Linux. */
+  public getLinuxStealthStatus(): { on: boolean; mode: LinuxStealthMode; line: string; hidingForShare: boolean } | null {
+    if (process.platform !== 'linux') return null;
+    let mode: LinuxStealthMode;
+    if (this.linuxStealthArmed && this.linuxStealth) {
+      mode = this.linuxStealth.mode();
+    } else if (this.linuxStealthLastMode === 'unavailable') {
+      mode = 'unavailable';
+    } else {
+      // Not armed yet: say what detection would do with the screens there are.
+      const ops = this.linuxStealthOps();
+      mode = ops.canMoveWindows() && ops.displays().length > 1 ? 'move' : 'hide';
+    }
+    return {
+      on: this.isUndetectable,
+      mode,
+      line: LINUX_STEALTH_STATUS_LINE[mode],
+      hidingForShare: this.linuxStealth?.isHidingForShare() ?? false,
+    };
+  }
+
+  private broadcastLinuxStealthStatus(): void {
+    const status = this.getLinuxStealthStatus();
+    if (status) this._broadcastToAllWindows('linux-stealth-status-changed', status);
+  }
+
   // Converge a persisted-ON undetectable session to actually-stealth at startup.
   //
   // WHY this is needed separately from the pre-emptive app.dock.hide() in
@@ -10931,6 +11091,11 @@ export class AppState {
   // reset sharingType) and drive the dock to hidden, retrying against the OS
   // ground truth so a late ready-to-show dock re-show is corrected.
   public applyInitialUndetectableState(): void {
+    // Linux: a persisted "on" re-arms here; the switch shows off until it is.
+    if (process.platform === 'linux') {
+      if (this.linuxStealthWantedAtStartup) this.setUndetectable(true);
+      return;
+    }
     // Longer retry budget than the toggle path (~2.3s vs ~1.3s): at startup the
     // dock re-show lands at the launcher's ready-to-show, which on a cold launch
     // can arrive later than the toggle path's retry window. Extra isVisible()
@@ -11007,8 +11172,9 @@ export class AppState {
 
   public getHideDockIcon(): boolean {
     // Windows has no Dock: report the setting as off there rather than a value
-    // that changes nothing.
-    return process.platform === 'darwin' && this.hideDockIcon;
+    // that changes nothing. Linux: the same setting hides the launcher's
+    // taskbar entry (WindowHelper.syncLauncherTaskbarForStealth).
+    return supportsHideAppIcon(process.platform) && this.hideDockIcon;
   }
 
   /**
@@ -11018,10 +11184,17 @@ export class AppState {
    * report the platform rather than pretend it applied.
    */
   public setHideDockIcon(enabled: boolean): boolean {
-    if (process.platform !== 'darwin') return false;
+    if (!supportsHideAppIcon(process.platform)) return false;
     this.hideDockIcon = enabled;
     SettingsManager.getInstance().set('hideDockIcon', enabled);
     console.log(`[AppState] hideDockIcon set to ${enabled}`);
+
+    // Linux has no Dock or activation policy: the setting is the launcher's
+    // taskbar entry (the other windows are always skipTaskbar). Applied now.
+    if (process.platform === 'linux') {
+      this.windowHelper.syncLauncherTaskbarForStealth();
+      return true;
+    }
 
     // In undetectable mode the tile is hidden either way; nothing to drive.
     // The setting takes effect when undetectable is turned off.
@@ -12084,7 +12257,7 @@ async function initializeApp() {
     // outbound connection to an analytics host would give the app away over the
     // network. Local JSONL always remains.
     const release = (typeof app.getVersion === 'function' ? app.getVersion() : undefined) || process.env.APP_VERSION || 'unknown';
-    const isUndetectable = SettingsManager.getInstance().get('isUndetectable') ?? false;
+    const isUndetectable = effectiveUndetectable(process.platform, SettingsManager.getInstance().get('isUndetectable') ?? false);
     const sinks = buildTelemetrySinks(isUndetectable, telemetrySinkDeps());
     require('./services/telemetry/desktopRelay').startDesktopRelay();
     mainTelemetryConfigured = true;
@@ -13040,8 +13213,22 @@ if (process.env.THINKING_MATRIX === '1') {
       clearInterval: (handle) => clearInterval(handle as ReturnType<typeof setInterval>),
       log: (message) => console.log(message),
     });
+    // Linux Undetectable reuses the same gate: while Natively is hidden for a
+    // full-screen share, a window that opens by itself (a meeting starting,
+    // the notepad) is held instead of appearing in the share, and shown for
+    // real when the share ends. Never installed on macOS/Windows.
+    const linuxShareShowGate = process.platform === 'linux'
+      ? createMirrorShowGate({
+        isGuarded: (win) => appState.isMirrorGuardedWindow(win),
+        shouldHold: () => appState.isHidingForLinuxShare(),
+        onHeld: () => { /* held until the share ends; restoreAll releases it */ },
+        log: (message) => console.log(message.replace('[MirrorShowGate]', '[LinuxShareShowGate]')),
+      })
+      : null;
+    if (linuxShareShowGate) appState.setLinuxShareShowGate(linuxShareShowGate);
     const watchShow = (win: BrowserWindow) => {
       mirrorShowGate.install(win);
+      linuxShareShowGate?.install(win);
       win.on('show', queueMirrorCheck);
     };
     BrowserWindow.getAllWindows().forEach(watchShow);

@@ -8512,6 +8512,9 @@ export function initializeIpcHandlers(appState: AppState): void {
     return appState.getUndetectable();
   });
 
+  // Linux only: what Undetectable does on this desktop (null on macOS/Windows).
+  safeHandle('linux-stealth:get-status', async () => appState.getLinuxStealthStatus());
+
   // Adapted from public PR #113 — verify premium interaction
   safeHandle('set-overlay-mouse-passthrough', async (_, enabled: boolean) => {
     appState.setOverlayMousePassthrough(enabled);

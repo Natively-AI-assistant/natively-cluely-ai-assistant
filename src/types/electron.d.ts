@@ -1072,6 +1072,9 @@ export interface ElectronAPI {
   flushDatabase: () => Promise<{ success: boolean }>;
 
   onUndetectableChanged: (callback: (state: boolean) => void) => () => void;
+  /** Linux only (null elsewhere): what Undetectable does on this desktop. */
+  getLinuxStealthStatus?: () => Promise<{ on: boolean; mode: 'capture-hiding' | 'move' | 'hide' | 'unavailable'; line: string; hidingForShare: boolean } | null>;
+  onLinuxStealthStatusChanged?: (callback: (status: { on: boolean; mode: 'capture-hiding' | 'move' | 'hide' | 'unavailable'; line: string; hidingForShare: boolean }) => void) => () => void;
   onGroqFastTextChanged: (callback: (enabled: boolean) => void) => () => void;
   onModelChanged: (callback: (modelId: string) => void) => () => void;
   onModelSelectorShown: (callback: () => void) => () => void;

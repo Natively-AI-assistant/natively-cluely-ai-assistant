@@ -362,7 +362,12 @@ export class WindowHelper {
     const win = this.launcherWindow;
     if (!win || win.isDestroyed()) return;
     try {
-      win.setSkipTaskbar(!!this.appState.getUndetectable());
+      // Linux: hidden while Undetectable is on, and also whenever the
+      // "Hide taskbar icon" setting is on. Windows: Undetectable only.
+      const hide = process.platform === 'linux'
+        ? this.appState.getHideDockIcon() || !!this.appState.getUndetectable()
+        : !!this.appState.getUndetectable();
+      win.setSkipTaskbar(hide);
     } catch (e) {
       // Non-fatal: worst case the taskbar button remains, exactly as before.
       console.error('[WindowHelper] setSkipTaskbar failed:', e);
@@ -2317,6 +2322,37 @@ export class WindowHelper {
       this.auxSyncing = false;
     }
     this.repositionOverlayPopovers();
+  }
+
+  /**
+   * Linux Undetectable (services/linuxStealth): carry the visible overlay group
+   * to another screen when the one it is on starts being shared. Keeps its
+   * offset inside the work area, clamped to fit. Only X11/XWayland can place
+   * windows; a native Wayland client cannot, so the caller hides instead.
+   * No-op (false) off Linux.
+   */
+  public moveOverlayGroupToDisplay(displayId: number): boolean {
+    if (process.platform !== 'linux') return false;
+    const overlay = this.overlayWindow;
+    if (!overlay || overlay.isDestroyed() || !overlay.isVisible()) return false;
+    const target = screen.getAllDisplays().find((d) => d.id === displayId);
+    if (!target) return false;
+    const o = overlay.getBounds();
+    const from = screen.getDisplayMatching(o).workArea;
+    const to = target.workArea;
+    const x = Math.round(to.x + Math.min(Math.max(0, o.x - from.x), Math.max(0, to.width - o.width)));
+    const y = Math.round(to.y + Math.min(Math.max(0, o.y - from.y), Math.max(0, to.height - o.height)));
+    this.auxSyncing = true;
+    try {
+      overlay.setPosition(x, y);
+      this.overlayBounds = overlay.getBounds();
+      this.positionOverlayAuxWindows();
+      this.positionToggleWindow();
+    } finally {
+      this.auxSyncing = false;
+    }
+    this.repositionOverlayPopovers();
+    return screen.getDisplayMatching(overlay.getBounds()).id === displayId;
   }
 
   public endOverlayGroupDrag(): void {

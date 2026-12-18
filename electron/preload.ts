@@ -934,6 +934,9 @@ interface ElectronAPI {
   onGeminiStreamError: (callback: (error: string, meta?: { streamId?: number | null; source?: string }) => void) => () => void;
 
   onUndetectableChanged: (callback: (state: boolean) => void) => () => void;
+  /** Linux only (null elsewhere): what Undetectable does on this desktop. */
+  getLinuxStealthStatus: () => Promise<{ on: boolean; mode: 'capture-hiding' | 'move' | 'hide' | 'unavailable'; line: string; hidingForShare: boolean } | null>;
+  onLinuxStealthStatusChanged: (callback: (status: { on: boolean; mode: 'capture-hiding' | 'move' | 'hide' | 'unavailable'; line: string; hidingForShare: boolean }) => void) => () => void;
   onSettingsWindowShown: (callback: () => void) => () => void;
   onGroqFastTextChanged: (callback: (enabled: boolean) => void) => () => void;
   onModelChanged: (callback: (modelId: string) => void) => () => void;
@@ -3084,6 +3087,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('undetectable-changed', subscription);
     return () => {
       ipcRenderer.removeListener('undetectable-changed', subscription);
+    };
+  },
+  getLinuxStealthStatus: () => ipcRenderer.invoke('linux-stealth:get-status'),
+  onLinuxStealthStatusChanged: (callback: (status: { on: boolean; mode: 'capture-hiding' | 'move' | 'hide' | 'unavailable'; line: string; hidingForShare: boolean }) => void) => {
+    const subscription = (_: any, status: { on: boolean; mode: 'capture-hiding' | 'move' | 'hide' | 'unavailable'; line: string; hidingForShare: boolean }) => callback(status);
+    ipcRenderer.on('linux-stealth-status-changed', subscription);
+    return () => {
+      ipcRenderer.removeListener('linux-stealth-status-changed', subscription);
     };
   },
 
