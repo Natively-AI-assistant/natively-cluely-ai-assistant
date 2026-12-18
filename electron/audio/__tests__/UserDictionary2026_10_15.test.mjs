@@ -120,7 +120,7 @@ test('OpenAI: prompt on gpt-4o-transcribe sessions, never on the live model; RES
     assert.match(openai, /const prompt = currentWhisperGlossaryPrompt\(\);\s*if \(prompt\) form\.append\('prompt', prompt\);/);
     const rest = read('electron/audio/RestSTT.ts');
     assert.match(rest, /\(this\.provider === 'groq' \|\| this\.provider === 'openai'\) \? currentWhisperGlossaryPrompt\(\) : ''/);
-    assert.match(rest, /isGlossaryEcho\(text, prompt\) \? '' : text/);
+    assert.match(rest, /if \(isGlossaryEcho\(text, prompt\)\) \{[^}]*return '';/);
 });
 
 test('Natively sends its charset of the terms; Google sends them as phrases; local Whisper gets the prompt', () => {

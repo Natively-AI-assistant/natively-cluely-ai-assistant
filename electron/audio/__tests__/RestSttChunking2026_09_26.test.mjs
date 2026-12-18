@@ -64,7 +64,7 @@ const zeros = (ms) => Buffer.alloc(ms * BYTES_PER_MS);
 const feed = (stt, buf) => { for (let o = 0; o < buf.length; o += 1920) stt.write(buf.subarray(o, o + 1920)); };
 
 /** Stand-in for Groq: records each upload's PCM length and form fields. */
-async function startServer() {
+async function startServer(reply = (n) => ({ text: `chunk ${n}`, segments: [{ text: ` chunk ${n}`, no_speech_prob: 0.01, avg_logprob: -0.2 }] })) {
   const uploads = [];
   const server = http.createServer((req, res) => {
     const parts = [];
@@ -76,7 +76,7 @@ async function startServer() {
       const fmt = /name="response_format"\r\n\r\n([a-z_]+)/.exec(body.toString('latin1'))?.[1];
       uploads.push({ pcmMs: pcmBytes / BYTES_PER_MS, responseFormat: fmt });
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ text: `chunk ${uploads.length}`, segments: [{ text: ` chunk ${uploads.length}`, no_speech_prob: 0.01, avg_logprob: -0.2 }] }));
+      res.end(JSON.stringify(reply(uploads.length)));
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -223,5 +223,42 @@ describe('Why a Whisper reply came to no text', () => {
   test('never carries what was said', () => {
     const data = { text: ' my card number is 4111', segments: [seg(' my card number is 4111', 0.9, -1.5)] };
     assert.ok(!describeEmptyWhisperResponse(data).includes('card'));
+  });
+});
+
+describe('the log says where a chunk went', () => {
+  const capture = async (run) => {
+    const lines = [];
+    const saved = { log: console.log, warn: console.warn, error: console.error };
+    console.log = (...a) => lines.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '));
+    console.warn = console.error = () => {};
+    try { await run(); } finally { Object.assign(console, saved); }
+    return lines;
+  };
+
+  test('an upload whose segments are all dropped logs "No transcript" with the reason, not the words', async () => {
+    const server = await startServer(() => ({ text: ' my card number', segments: [{ text: ' my card number', no_speech_prob: 0.9, avg_logprob: -1.5 }] }));
+    const stt = groq();
+    const texts = [];
+    stt.on('transcript', (t) => texts.push(t.text));
+    const lines = await capture(async () => { feed(stt, tone(2000)); stt.notifySpeechEnded(); await sleep(300); stt.stop(); });
+    await server.close();
+    assert.equal(server.uploads.length, 1);
+    assert.deepEqual(texts, []);
+    const line = lines.find((l) => l.includes('No transcript'));
+    assert.ok(line?.includes('1 of 1 segment(s) dropped as no speech'), line);
+    assert.ok(!lines.some((l) => l.includes('card')), 'the words reached the log');
+  });
+
+  test('in development every silent buffer skip is logged with its loudness', async () => {
+    const savedEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'development';
+    const server = await startServer();
+    const stt = groq();
+    const lines = await capture(async () => { feed(stt, zeros(2000)); stt.notifySpeechEnded(); await sleep(100); stt.stop(); });
+    await server.close();
+    if (savedEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = savedEnv;
+    assert.equal(server.uploads.length, 0);
+    assert.ok(lines.some((l) => l.includes('Skipping silent buffer') && l.includes('"rms":0') && l.includes('"threshold":50')), lines.join('\n'));
   });
 });
