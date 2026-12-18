@@ -38,6 +38,12 @@ const OWN_SUBJECT = [
   'What should I say about my experience with Kafka',
   'How do I answer when they ask about the gap year?',
   'help me answer if they bring up the outage',
+  'how do i say i do not know',
+  'How should I answer a question about salary expectations?',
+  'what should I say to a customer who says its too slow',
+  'How should I answer a pricing objection about procurement timing?',
+  'What should I say to a recruiter about Kubernetes gaps in general?',
+  'what do i say on the call about the late delivery',
 ];
 const ABOUT_THE_PREVIOUS_TURN = [
   'What should I say?', 'What should I say next?', 'what do I say', 'What do I say?', 'How should I answer that?',
@@ -45,6 +51,11 @@ const ABOUT_THE_PREVIOUS_TURN = [
   'Help me answer this', 'What should I say to him?', 'what should i say about it', 'What should I say here?',
   'How should I answer their question about scaling?', 'what do I say to that objection', 'What should I answer?',
   'what do i say to the last one', 'how should i respond to them',
+  // only a person, the occasion or a pointer back is named
+  'what should i say to the customer', 'What should I say next in this meeting?', 'what should i say on the call',
+  'How should I answer the salary question?', 'what do i say when she asks that', 'what should i say if they ask again',
+  'how do i answer honestly', 'how should i put it', 'what should I say in my intro', 'how do i say that more politely',
+  'what should i say right now', 'how should i respond to that in the meeting',
 ];
 
 describe('a "what do I say" request that names its subject', () => {
@@ -140,5 +151,46 @@ describe('a "what do I say" request that names its subject', () => {
       const a = withSwitch(undefined, () => compose('seminar', other)); const b = withSwitch('0', () => compose('seminar', other));
       assert.equal(a.user, b.user, other); assert.equal(a.system, b.system, other);
     }
+  });
+
+  test('"What should I say to the customer?" keeps its tie to the question just asked', () => withSwitch(undefined, () => {
+    const st = after('Can I get a refund for March?', 'Refunds are possible within 30 days of the charge.');
+    const r = resolveReference('what should i say to the customer', st, scope);
+    assert.equal(r.reason, 'REPHRASE_ANCHORED_TO_PREVIOUS_QUESTION');
+    assert.match(r.resolved, /rephrasing request: how to phrase the answer to "Can I get a refund for March\?"/);
+  }));
+});
+
+describe('an "it" that stands for nothing is not a pointer back (2026-12-18)', () => {
+  const IT = 'NATIVELY_EXPLETIVE_IT';
+  const withIt = (value, fn) => {
+    const before = process.env[IT];
+    if (value === undefined) delete process.env[IT]; else process.env[IT] = value;
+    try { return fn(); } finally { if (before === undefined) delete process.env[IT]; else process.env[IT] = before; }
+  };
+  const st = after('do my slides mention parking anywhere', 'No, the slides do not mention parking anywhere.');
+
+  test('"is it worth mentioning Bradford" and the like go out as asked', () => withIt(undefined, () => {
+    for (const q of ['is it worth mentioning bradford', 'is it ok to skip slide 9', 'does it matter which slide i show', 'would it help to mention the mild winter', 'Is it too late to add a slide on rents?']) {
+      const r = resolveReference(q, st, scope);
+      assert.equal(r.resolved, q, q);
+      assert.equal(r.usedState, false, q);
+    }
+  }));
+
+  test('an "it" that does point back is still tied to the previous question', () => withIt(undefined, () => {
+    for (const q of ['is it worth it', 'is it true', 'is it worth mentioning', 'is it better than tidewater', 'is it ok if i skip that', 'is it safe for children', 'why is that', 'which slide is that on']) {
+      const r = resolveReference(q, st, scope);
+      assert.equal(r.usedState, true, q);
+      assert.ok(r.resolved.includes('do my slides mention parking anywhere'), q + ' -> ' + r.resolved);
+    }
+  }));
+
+  test('the switch gives back the earlier reading', () => {
+    const q = 'is it worth mentioning bradford';
+    const off = withIt('0', () => resolveReference(q, st, scope));
+    assert.equal(off.usedState, true);
+    assert.match(off.resolved, /follow-up to: "do my slides mention parking anywhere"/);
+    assert.equal(withIt(undefined, () => resolveReference(q, st, scope)).resolved, q);
   });
 });

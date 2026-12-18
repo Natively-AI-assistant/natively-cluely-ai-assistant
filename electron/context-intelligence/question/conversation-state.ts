@@ -670,6 +670,21 @@ const NONREFERENTIAL_POSSESSIVE_RE = /\b(?:its|their)\s+own\b/gi;
 const CURRENT_CONTEXT_DEMONSTRATIVE_RE = /\b(?:this|these)\s+(?:meeting|call|conversation|discussion|session|transcript|interview|lecture|class|chat|thread|week|month|quarter|year|morning|afternoon)s?\b/gi;
 
 /**
+ * An "it" that stands for nothing (2026-12-18): "is it worth mentioning Bradford", "is it ok to skip slide 9", "does it
+ * matter which slide I show". The pronoun test read that "it" as a pointer back, the turn went out as a follow-up to
+ * the previous question ("do my slides mention parking anywhere"), and 4 of 8 answers were about parking ("it doesn't
+ * speak to parking at all"), 0 of 8 as asked. Only when a verb phrase or a clause follows the adjective ("to skip
+ * ...", "mentioning ...", "which ...") and something follows that: "is it worth it", "is it true", "is it worth
+ * mentioning" and "is it better than Tidewater" keep their "it". NATIVELY_EXPLETIVE_IT=0 gives back the earlier reading.
+ */
+const EXPLETIVE_IT_RE = /\b(?:is|was|isn['’]t|would|wouldn['’]t|will|does|doesn['’]t|did|could|can|should|might)\s+it\s+(?:be\s+)?(?:worth|ok(?:ay)?|fine|possible|true|safe|better|best|wise|smart|too (?:late|early|soon)|time|necessary|normal|common|rude|fair|legal|allowed|appropriate|a (?:good|bad) idea|make sense|matter|help|hurt)\s+(?=(?:to\s+\w+|\w+ing|that|if|whether|which|how|what|when|who)\s+\S)/gi;
+/** The question as the pronoun tests read it: idioms and words that point at nothing earlier are taken out. */
+const pronounText = (q: string): string => {
+  const base = q.replace(NONREFERENTIAL_POSSESSIVE_RE, ' ').replace(CURRENT_CONTEXT_DEMONSTRATIVE_RE, ' ');
+  return process.env.NATIVELY_EXPLETIVE_IT === '0' ? base : base.replace(EXPLETIVE_IT_RE, ' ');
+};
+
+/**
  * A pronoun licenses state resolution only in a SHORT turn (2026-08-02).
  *
  * A genuine follow-up is short because its subject lives elsewhere — the same
@@ -690,7 +705,7 @@ const PRONOUN_RESOLUTION_MAX_WORDS = 12;
  *  rephrase/refinement request, a continuation fragment. */
 function isReferentialTurn(question: string): boolean {
   const q = String(question ?? '').trim();
-  const qForPronouns = q.replace(NONREFERENTIAL_POSSESSIVE_RE, ' ').replace(CURRENT_CONTEXT_DEMONSTRATIVE_RE, ' ');
+  const qForPronouns = pronounText(q);
   const shortTurn = q.split(/\s+/).filter(Boolean).length <= PRONOUN_RESOLUTION_MAX_WORDS;
   return (shortTurn && (PERSONAL_PRONOUN_RE.test(qForPronouns) || NONPERSON_PRONOUN_RE.test(qForPronouns)))
     || isBareFollowUp(q) || isResponseRequest(q) || isRefinementFollowUp(q) || isContinuationFragment(q);
@@ -995,7 +1010,7 @@ export function resolveReference(
   // never refer outside the sentence (see NONREFERENTIAL_POSSESSIVE_RE). `q`
   // itself is untouched — this must not alter the question that gets resolved,
   // word-counted, or handed to retrieval.
-  const qForPronouns = q.replace(NONREFERENTIAL_POSSESSIVE_RE, ' ').replace(CURRENT_CONTEXT_DEMONSTRATIVE_RE, ' ');
+  const qForPronouns = pronounText(q);
 
   const pronounAnywhere = PERSONAL_PRONOUN_RE.test(qForPronouns) || NONPERSON_PRONOUN_RE.test(qForPronouns);
   const shortTurn = q.split(/\s+/).filter(Boolean).length <= PRONOUN_RESOLUTION_MAX_WORDS;

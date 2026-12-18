@@ -852,16 +852,50 @@ export const isResponseRequest = (raw: string): boolean => RESPONSE_REQUEST_RE.t
  * injuries" was resolved as a request to rephrase the answer to the previous question ("do my slides mention parking
  * anywhere"), because the test above reads only the first words. The request then carried the old question in
  * brackets, and in one of two recordings every answer was about parking (3 of 3), with and without other changes.
- * A request that goes on with "if / when they ask ...", or with "about / on / for / to" and something that is not a
- * pointer back ("this", "that", "it", "them", "the last one", "their question"), has its own subject and is a new
- * question. Everything else ("What should I say?", "How should I answer that?", "What do I say to this question?")
- * stays a request about the previous turn.
+ * A request has its own subject, and is a new question, when it goes on with:
+ *   - "if / when they ask ...", or "about / on / for" and something that is not a pointer back ("this", "that", "it",
+ *     "them", "the last one", "their question");
+ *   - "a question about ...", "any objections on ...";
+ *   - "to <someone>" and then a subject ("to the recruiter about salary", "to a customer who says it is too slow");
+ *   - words of the user's own to be put well ("how do I say I do not know"), which was answered about the previous
+ *     question in 8 of 8 replays, 3 of 8 as asked (there as an example of a thing the slides do not cover).
+ * Everything else stays a request about the previous turn: "What should I say?", "How should I answer that?", "What
+ * do I say to this question?", and also "What should I say to the customer?", "... on the call", "... if they ask
+ * again", where only a person, the occasion or a pointer back is named.
  */
-const RESPONSE_REQUEST_OWN_SUBJECT_RE = new RegExp(
-  '^(?:(?:what|how) (?:should|do|would|can|could) i (?:say|answer|respond|reply|put|phrase|frame|word)|(?:help me|how to) (?:answer|respond|phrase|say)|what do i say)'
-  + '(?:\\s+(?:next|then|now|here|back))*\\s+(?:if|when|in case|about|regarding|on|for|to)\\s+'
-  + '(?!(?:this|that|it|these|those|them|him|her|here|there|the (?:last|previous|same|above)|(?:this|that|their|his|her|the) (?:\\w+ )?(?:question|point|objection|comment|remark|one))\\b)\\S', 'i');
-export const responseRequestNamesItsSubject = (raw: string): boolean => RESPONSE_REQUEST_OWN_SUBJECT_RE.test(String(raw).toLowerCase().trim());
+const RR_HEAD_RE = /^(?:(?:what|how) (?:should|do|would|can|could) i (say|answer|respond|reply|put|phrase|frame|word)|(?:help me|how to) (answer|respond|phrase|say))\b\s*/;
+/** Words after the request that add no subject: "next", "now", "on the call", "in this meeting". */
+const RR_FILLER_RE = /^(?:(?:next|then|now|here|back|right|instead|first|exactly|please)\b|(?:on|in|during|at) (?:the|this|that|my|our|a) (?:call|meeting|interview|phone|line|demo|session|talk|presentation|lecture|seminar|class|spot)\b)[\s,]*/;
+/** A pointer back at what was just said or asked. */
+const RR_POINTER_RE = /^(?:this|that|it|these|those|them|him|her|here|there|the (?:last|previous|same|above)|(?:this|that|their|his|her|the|my) (?:\w+ )?(?:question|point|objection|comment|remark|one|answer|reply))\b/;
+const RR_POINTER_END_RE = /\b(?:this|that|it|these|those|the same(?: thing)?|again|too|as well)$/;
+export const responseRequestNamesItsSubject = (raw: string): boolean => {
+  let r = String(raw).toLowerCase().trim().replace(/[?!.\s]+$/, '');
+  const head = r.match(RR_HEAD_RE);
+  if (!head) return false;
+  const verb = head[1] ?? head[2];
+  r = r.slice(head[0].length);
+  while (RR_FILLER_RE.test(r)) r = r.replace(RR_FILLER_RE, '');
+  if (!r) return false;
+  // "if they ask about injuries", "when he offers 15.40", "about pricing", "for salary expectations", "on rents"
+  const prep = r.match(/^(?:if|when|in case|about|regarding|on|for)\s+/);
+  if (prep) {
+    const rest = r.slice(prep[0].length);
+    return Boolean(rest) && !RR_POINTER_RE.test(rest) && !RR_POINTER_END_RE.test(rest);
+  }
+  // "a question about salary expectations", "to any questions on rents", "a pricing objection about timing"
+  if (/^(?:to\s+)?(?:a|an|any|some)\s+(?:\w+\s+)?(?:question|objection|concern|complaint)s?\s+(?:about|on|regarding)\s+(?!(?:this|that|it|them)\b)\S/.test(r)) return true;
+  // "to the recruiter about salary", "to a customer who says it is too slow". "To the customer" alone, "to him" and
+  // "to that objection" are about what was just said.
+  if (/^to\s+\S/.test(r)) {
+    const rest = r.slice(2).trim();
+    if (/^(?:this|that|the|their|his|her) (?:\w+ )?(?:question|point|objection|comment|remark|one)\b/.test(rest)) return false;
+    return /\s(?:about|regarding|if|when|who|whose)\s+(?!(?:this|that|it|them)\b)\S/.test(r) && !RR_POINTER_END_RE.test(r);
+  }
+  // Words of the user's own to be put well: "how do i say i do not know", "how do I put we cannot do that"
+  if (/^(?:say|put|phrase|word)$/.test(verb ?? '') && /^(?:i|i['’]m|i['’]ve|we|we['’]re)\s+\S/.test(r)) return !RR_POINTER_END_RE.test(r);
+  return false;
+};
 
 /**
  * Classify per CLAUSE, then union.
