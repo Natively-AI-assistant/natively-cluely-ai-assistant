@@ -3,8 +3,9 @@
 // The stability heartbeat in main.ts already reads app.getAppMetrics() every 30 s
 // for its log line. That same array is summed here (sample): every process of the
 // app (main, GPU, each window, utilities), memory.workingSetSize in KB and
-// cpu.percentCPUUsage, which is a percentage of one core, so the sum can pass 100
-// on a machine with several. No timer and no getAppMetrics call of its own.
+// cpu.percentCPUUsage, which Electron divides by the processor count: each is a
+// share of the whole machine, so the sum stays at or under about 100 (25 on an
+// 8-core machine is about two cores busy). No timer and no getAppMetrics call of its own.
 //
 //   resource_summary { scope: 'meeting' }  when a meeting ends, before its id goes
 //   resource_summary { scope: 'run' }      when the app quits, restarts or Windows ends the session

@@ -75,6 +75,23 @@ const PROPERTY_NAME = /^'(?:[A-Za-z_$][\w$]{0,63}|\d{1,9})'$/
 const PROPERTY_BEFORE = /\((?:reading|setting) $/
 // A closing double quote with nothing that opened it: what follows it is cut too.
 const STRAY_QUOTE = /[”][\s\S]*$/
+// Ruling AR24: an error thrown in main reaches a window's invoke as
+// "Error invoking remote method '<channel>': <Class>: <main's message>". The
+// channel is ours and the class is code; main's message can hold a file name
+// or a server's reply, so nothing else of it is kept.
+const REMOTE_INVOKE = /^Error invoking remote method '([^'\r\n]*)': ?([\s\S]*)$/
+const CHANNEL = /^[A-Za-z0-9][\w:.\/-]{0,79}$/
+const CLASS_NAME = /^([A-Za-z_$][\w$]{0,59})(?::|$)/
+
+/** "Error invoking remote method <channel>: <Class>", or null when `text` is not that shape. */
+function remoteInvokeText(text) {
+  const m = REMOTE_INVOKE.exec(text)
+  if (!m) return null
+  const channel = CHANNEL.test(m[1]) ? m[1] : '"…"'
+  const cls = CLASS_NAME.exec(m[2])?.[1]
+  return `Error invoking remote method ${channel}${cls ? `: ${cls}` : ''}`
+}
+
 // The V8 and Chromium messages that print a value without quotes, each with
 // its value replaced (the probes in the test file are the real messages).
 const BARE_VALUES = [
@@ -98,12 +115,15 @@ const BARE_VALUES = [
  * A renderer error's text with what it quoted removed: every quoted span is "…",
  * nothing after a JSON position marker, only the first line (a parser's message
  * quotes its input on the lines below), and the value V8 prints bare in a few
- * messages (BARE_VALUES) is "…" too. Not the scrubber (paths, keys, emails):
+ * messages (BARE_VALUES) is "…" too. An error from main through invoke keeps
+ * only its channel and class (AR24, remoteInvokeText). Not the scrubber (paths, keys, emails):
  * that runs after this. Never throws.
  */
 export function stripQuotedText(text) {
   try {
     if (typeof text !== 'string') return ''
+    const remote = remoteInvokeText(text.slice(0, PAYLOAD_LIMITS.message))
+    if (remote !== null) return remote
     // Bounded: main reads at most this much of a message (an open quote at the cut runs to the end).
     let s = text.slice(0, PAYLOAD_LIMITS.message).replace(JSON_POSITION, '$1')
     const verdict = s.lastIndexOf(JSON_VERDICT)

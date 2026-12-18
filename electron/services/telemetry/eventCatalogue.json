@@ -163,11 +163,11 @@
         },
         "cpu_peak_pct": {
           "type": "number",
-          "meaning": "The highest CPU reading of the scope: the CPU use of all the app's processes added up, each as a percentage of one core averaged over the time since the reading before (usually 30 s). It can be over 100 on a computer with several cores: 250 is two and a half cores busy."
+          "meaning": "The highest CPU reading of the scope: the CPU use of all the app's processes added up, each as a share of the whole machine (all its cores together) averaged over the time since the reading before (usually 30 s). It stays at or under about 100: 100 is every core busy, and 25 on an 8-core machine means about two cores busy."
         },
         "cpu_mean_pct": {
           "type": "number",
-          "meaning": "The mean of the CPU readings of the scope, counted as for cpu_peak_pct (so it can be over 100 too)."
+          "meaning": "The mean of the CPU readings of the scope, counted as for cpu_peak_pct (a share of the whole machine, at or under about 100)."
         },
         "samples": {
           "type": "number",

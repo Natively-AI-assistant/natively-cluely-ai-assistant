@@ -126,6 +126,29 @@ describe('stripQuotedText: no content in renderer error text', () => {
     assert.equal(stripQuotedText(thrown(() => JSON.parse('Tell\nme about Acmecorp')).message), 'Unexpected token "…", "…" is not valid JSON')
   })
 
+  test('AR24: an error from main through invoke keeps the channel and the class, nothing of the main message', () => {
+    const message = "Error invoking remote method 'modes:upload-reference-file': Error: Jane_Doe_resume.pdf is empty"
+    assert.equal(stripQuotedText(message), 'Error invoking remote method modes:upload-reference-file: Error')
+    assert.equal(stripQuotedText("Error invoking remote method 'gemini-chat': TypeError: Cannot read properties of undefined (reading 'x') at Jane_Doe_resume.pdf"), 'Error invoking remote method gemini-chat: TypeError')
+    // No class name in the rest (a non-Error was thrown, or Electron's own text): only the channel.
+    assert.equal(stripQuotedText("Error invoking remote method 'codex:login': Jane Doe said no"), 'Error invoking remote method codex:login')
+    // A channel that is not channel-shaped is not kept.
+    assert.equal(stripQuotedText("Error invoking remote method 'Jane Doe resume': Error: x"), 'Error invoking remote method "…": Error')
+    // Multi-line rest: nothing of it.
+    assert.equal(stripQuotedText("Error invoking remote method 'a:b': Error: line one\nJane_Doe_resume.pdf"), 'Error invoking remote method a:b: Error')
+    for (const source of ['unhandledrejection', 'onerror']) {
+      const out = []
+      const reporter = createRendererErrorReporter({ emit: (name, props) => out.push({ name, props }) })
+      const stack = `Error: ${message}\n    at EventEmitter.<anonymous> (node:electron/js2c/renderer_init:2:3)\n    at upload (http://localhost:5180/src/components/ModesSettings.tsx:88:7)`
+      reporter.report('launcher', { source, name: 'Error', message, stack })
+      assert.equal(out[0].props.error_message, 'Error invoking remote method modes:upload-reference-file: Error')
+      assert.equal(out[0].props.error_where, 'ModesSettings.tsx:88')
+      assert.ok(!/Jane|resume/.test(JSON.stringify(out)), JSON.stringify(out))
+    }
+    // A normal V8 message is untouched by this rule.
+    for (const m of ["Cannot read properties of undefined (reading 'x')", 'x.map is not a function', 'Maximum call stack size exceeded']) assert.equal(stripQuotedText(m), m)
+  })
+
   test('a React minified error: its args (prop values) do not survive the scrubber', () => {
     const message = 'Minified React error #31; visit https://react.dev/errors/31?args[]=object%20with%20keys%20%7BAcmecorp%2C%20Globexia%7D for the full message or use the non-minified dev environment for full errors and additional helpful warnings.'
     const props = rendererErrorProps('overlay', readRendererPayload({ source: 'boundary', name: 'Error', message, stack: '' }))
@@ -374,9 +397,11 @@ describe('resourceCore: memory and CPU from the heartbeat', () => {
     assert.deepEqual(s.summary(), { mem_peak_mb: 700, mem_mean_mb: 600, cpu_peak_pct: 150.3, cpu_mean_pct: 60.1, samples: 3 })
   })
 
-  test('totals: every process summed, workingSetSize in KB, CPU may pass 100 on several cores', () => {
-    const t = totalsFromMetrics([metric('Browser', 400 * 1024, 80, 1), metric('GPU', 300 * 1024, 70, 2), metric('Tab', 512 * 1024, 30.5, 3), { type: 'Utility' }, null, metric('Tab', 'x', 'y', 4)])
-    assert.deepEqual(t, { memMb: 1212, cpuPct: 180.5 })
+  test('totals: every process summed, workingSetSize in KB, CPU as a share of the whole machine', () => {
+    // Electron divides each process's CPU by the processor count, so the sum stays
+    // at or under about 100: 25 on an 8-core machine is about two cores busy.
+    const t = totalsFromMetrics([metric('Browser', 400 * 1024, 12, 1), metric('GPU', 300 * 1024, 7, 2), metric('Tab', 512 * 1024, 3.5, 3), { type: 'Utility' }, null, metric('Tab', 'x', 'y', 4)])
+    assert.deepEqual(t, { memMb: 1212, cpuPct: 22.5 })
     assert.equal(totalsFromMetrics([]), null)
     assert.equal(totalsFromMetrics(undefined), null)
     assert.equal(totalsFromMetrics([{ type: 'Tab' }]), null)
@@ -497,7 +522,11 @@ describe('wiring', () => {
     assert.deepEqual(entry('renderer_error').fields.source.values, RENDERER_SOURCES)
     assert.deepEqual(entry('renderer_error').fields.window.values, RENDERER_WINDOWS)
     assert.deepEqual(entry('resource_summary').fields.scope.values, ['meeting', 'run'])
-    assert.match(entry('resource_summary').fields.cpu_peak_pct.meaning, /100/)
+    const cpu = entry('resource_summary').fields.cpu_peak_pct.meaning
+    assert.match(cpu, /whole machine/)
+    assert.match(cpu, /25 on an 8-core machine/)
+    assert.ok(!/over 100|one core/.test(cpu + entry('resource_summary').fields.cpu_mean_pct.meaning), 'not the old per-core meaning')
+    assert.ok(!/one core|can pass 100/.test(read('electron/services/telemetry/resourceCore.mjs')), 'the comment says machine share too')
   })
 })
 
