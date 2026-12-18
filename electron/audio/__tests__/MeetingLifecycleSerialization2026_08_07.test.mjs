@@ -284,7 +284,7 @@ test('AppState routes both public entry points through the queue', async () => {
     );
     assert.match(
         mainSource,
-        /public endMeeting\(\): Promise<void> \{\s*return this\._meetingLifecycle\.stop\(/,
+        /public endMeeting\((?:opts\?: \{ quiet\?: boolean \})?\): Promise<void> \{\s*return this\._meetingLifecycle\.stop\(/,
         'endMeeting must delegate to the lifecycle queue'
     );
     // The ordered bodies must still exist as private transitions.

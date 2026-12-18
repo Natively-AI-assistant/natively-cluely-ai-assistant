@@ -1553,7 +1553,7 @@ export const PT_GENERATED: Record<string, string> = {
     "5 min": "5 min",
     "A notification before each calendar meeting offers to start Natively.": "Uma notificação antes de cada reunião do calendário oferece iniciar o Natively.",
     "End meetings automatically when the call ends": "Encerrar reuniões automaticamente quando a chamada terminar",
-    "Stops Natively and writes your notes when you leave the call, or after 15 minutes with nothing said.": "Para o Natively e grava suas notas quando você sai da chamada ou após 15 minutos sem ninguém falar.",
+    "Stops Natively and writes your notes when you leave the call, or after 15 minutes with nothing said. With Undetectable on, it waits 30 minutes and ends quietly, without opening Natively.": "Para o Natively e grava suas notas quando você sai da chamada ou após 15 minutos sem ninguém falar. Com o modo Indetectável ativado, espera 30 minutos e encerra discretamente, sem abrir o Natively.",
     "Snapshot shared screens": "Capturar telas compartilhadas",
     "When someone else shares their screen in Zoom or Teams, Natively takes a picture every 10 seconds and adds what it shows to your notes, using your vision model. Never while you present, and paused while Undetectable is on. Get consent from the people in the meeting first.": "Quando outra pessoa compartilha a tela no Zoom ou no Teams, o Natively tira uma foto a cada 10 segundos e adiciona o que ela mostra às suas notas, usando seu modelo de visão. Nunca enquanto você apresenta, e pausado enquanto o modo Indetectável estiver ativado. Obtenha o consentimento das pessoas na reunião antes.",
     "Read-only.": "Somente leitura.",

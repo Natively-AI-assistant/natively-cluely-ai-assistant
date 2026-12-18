@@ -2559,6 +2559,17 @@ export class WindowHelper {
    * the user's "Quit on close" preference, and whether Toggle Visibility is
    * registered right now, so a hide never strands an invisible app.
    */
+  /**
+   * Whether Toggle Visibility is registered right now, so a window hidden
+   * without the user's say (the quiet auto-stop under Undetectable, which has
+   * no tray, taskbar button or Dock tile to come back by) can still be brought
+   * back by the user. Opening the app again also shows it.
+   */
+  public canRestoreWithToggleShortcut(): boolean {
+    const toggle = KeybindManager.getInstance().getKeybind('general:toggle-visibility')?.trim() ?? '';
+    return probeAccelerator(toggle, (acc) => globalShortcut.isRegistered(acc)) === 'alive';
+  }
+
   private undetectableCloseInputs(): { isUndetectable: boolean; quitOnCloseInUndetectableMode?: boolean; canRestoreWithShortcut: boolean } {
     const toggle = KeybindManager.getInstance().getKeybind('general:toggle-visibility')?.trim() ?? '';
     return {

@@ -965,7 +965,7 @@ export const CalendarSettings: React.FC = () => {
               </span>
             </div>
             <p className="cp-desc" style={{ margin: 0 }}>
-              {t('Stops Natively and writes your notes when you leave the call, or after 15 minutes with nothing said.')}
+              {t('Stops Natively and writes your notes when you leave the call, or after 15 minutes with nothing said. With Undetectable on, it waits 30 minutes and ends quietly, without opening Natively.')}
             </p>
           </div>
         </section>

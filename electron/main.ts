@@ -4333,8 +4333,10 @@ export class AppState {
    * End meetings automatically when the call ends (services/meeting/
    * MeetingEndDetector.ts): the call's app lets go of the microphone and the
    * calendar or a quick model check agrees, its browser tab closes, or nothing
-   * is said for 15 min (an overlay notice with Keep going comes first). It
-   * stops through endMeeting(), the user's own Stop, so the notes are written.
+   * is said for 15 min (30 with Undetectable on; an overlay notice with Keep
+   * going comes first). It stops through endMeeting(), the user's own Stop, so
+   * the notes are written; the silence stop under Undetectable without
+   * bringing up the launcher.
    */
   private readonly meetingAutoStop: MeetingAutoStop = createMeetingAutoStop({
     platform: process.platform,
@@ -4367,10 +4369,10 @@ export class AppState {
       if (!llm) return Promise.reject(new Error('no model'));
       return llm.generateJudgeVerdict(prompt, { signal });
     },
-    stopMeeting: (reason) => {
+    stopMeeting: (reason, _detail, opts) => {
       if (!this.isMeetingActive) return;
-      console.log(`[Main] Auto-stop: ending the meeting (${reason}).`);
-      this.endMeeting().catch((err) => console.error('[Main] Auto-stop endMeeting failed:', err));
+      console.log(`[Main] Auto-stop: ending the meeting (${reason}${opts?.quiet ? ', quiet' : ''}).`);
+      this.endMeeting({ quiet: opts?.quiet === true }).catch((err) => console.error('[Main] Auto-stop endMeeting failed:', err));
     },
     notify: (stopsAt) => {
       this.sendToWindow(this.getWindowHelper().getOverlayWindow(), 'meeting-auto-stop-notice', { stopsAt });
@@ -8766,8 +8768,14 @@ export class AppState {
    * `_endMeetingInFlight` guard below is retained — it protects the
    * synchronous teardown block specifically, which the queue does not replace.
    */
-  public endMeeting(): Promise<void> {
-    return this._meetingLifecycle.stop(() => this.endMeetingTransition());
+  /**
+   * @param opts.quiet the silence auto-stop while Undetectable is on
+   *   (wireMeetingAutoStop.ts): the meeting ends as on Stop, but the launcher is
+   *   entered hidden, so nothing appears unprompted; the Show/Hide shortcut or
+   *   opening the app brings it back.
+   */
+  public endMeeting(opts?: { quiet?: boolean }): Promise<void> {
+    return this._meetingLifecycle.stop(() => this.endMeetingTransition(opts));
   }
 
   /**
@@ -8919,7 +8927,7 @@ export class AppState {
     }
   }
 
-  private async endMeetingTransition(): Promise<void> {
+  private async endMeetingTransition(opts?: { quiet?: boolean }): Promise<void> {
     cancelSessionCalendarLink();
     // No more speaking reports once Stop is pressed; the save closes what was open.
     // The mic is live again (no meeting-app mute outside a meeting).
@@ -8985,7 +8993,20 @@ export class AppState {
     //
     // The notepad open at Stop (2026-10-31): its notes are written now, so it
     // stays in front and the launcher waits until it is closed (onClosedByUser).
-    this.windowHelper.setWindowMode('launcher', this.isUndetectable ? true : undefined, { hidden: this.notesWindowHelper.isVisible() });
+    //
+    // A quiet stop (the silence auto-stop under Undetectable, 2026-12-18): the
+    // user did not press Stop, so no window comes up on its own; the launcher
+    // is owed until the Show/Hide shortcut asks for it or the app is opened
+    // again (macOS 'activate', Windows 'second-instance'). Undetectable has no
+    // tray, taskbar button or Dock tile, so without a working shortcut the
+    // launcher is shown as before (inactive) rather than leaving nothing to
+    // click (the #529 class).
+    let quietStop = opts?.quiet === true && this.isUndetectable;
+    if (quietStop && !this.windowHelper.canRestoreWithToggleShortcut()) {
+      quietStop = false;
+      console.log('[Main] Quiet stop: Show/Hide shortcut not registered, showing the launcher (inactive) instead.');
+    } else if (quietStop) console.log('[Main] Quiet stop: Undetectable is on, the launcher stays hidden.');
+    this.windowHelper.setWindowMode('launcher', this.isUndetectable ? true : undefined, { hidden: quietStop || this.notesWindowHelper.isVisible() });
 
     // ─── CLEAR THE OVERLAY TREE WHILE IT IS HIDDEN ─────────────────────────
     // The overlay BrowserWindow is PERSISTENT — created once with show:false
@@ -10608,7 +10629,7 @@ export class AppState {
     this.notesWindowHelper.setContentProtection(state)
     foreignWindowCaptureGuard?.sync(state)
     presentationMirrorGuard?.sync(state)
-    // A meeting already running: its inactivity stop follows (a stop shows the launcher).
+    // A meeting already running: its silence limit and quiet stop follow.
     try { this.meetingAutoStop.setUndetectable(state) } catch { /* auto-stop never blocks stealth */ }
 
     // Content-protection re-assertion loop (Final Round StealthService pattern):

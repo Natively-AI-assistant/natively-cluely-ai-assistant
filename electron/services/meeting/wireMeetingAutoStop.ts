@@ -13,10 +13,17 @@
  *               while Meeting detection is on (it is what asks for them)
  *   transcript  main's STT handler, both channels
  *
- * Off when the setting is off, in Ambient AI Chat (no audio, so silence means
- * nothing), and the inactivity stop alone is off while Undetectable is on
- * (a stop shows the launcher, unprompted, during what may be a proctored
- * session). Pure helpers take the platform, so both OS branches are tested.
+ * Off when the setting is off and in Ambient AI Chat (no audio, so silence
+ * means nothing). While Undetectable is on, the inactivity stop waits at least
+ * UNDETECTABLE_MIN_INACTIVITY_MINUTES and its stop is quiet: the meeting ends
+ * and its notes are written, but the launcher is not brought up (main enters
+ * launcher mode hidden; the Show/Hide shortcut or opening the app brings it
+ * back), so nothing appears unprompted during what may be a proctored session.
+ * Until 2026-12-18 the inactivity stop was simply off under Undetectable, and
+ * a meeting with no call app holding the microphone then ran (and billed two
+ * speech streams) until the app quit: one customer lost a month of voice
+ * minutes to a meeting left open overnight. Pure helpers take the platform,
+ * so both OS branches are tested.
  */
 import { MeetingEndDetector, type MeetingEndReason, type MeetingEndSignals } from './MeetingEndDetector';
 import { runEndOfCallCheck } from './endOfCallCheck';
@@ -41,6 +48,19 @@ export function micAppsOf(platform: string, micUsers: ProcessRef[] | null, self:
 
 export const DEFAULT_INACTIVITY_MINUTES = 15;
 
+/**
+ * The shortest silence that ends a meeting while Undetectable is on (Evin,
+ * 2026-12-18): longer than the default, since a proctored session can be quiet
+ * for a while, and any use of Natively (an answer, a chat, a screenshot)
+ * restarts it anyway.
+ */
+export const UNDETECTABLE_MIN_INACTIVITY_MINUTES = 30;
+
+/** The silence limit in force: the setting, raised to the Undetectable floor while Undetectable is on. */
+export function effectiveInactivityMinutes(minutes: number, undetectable: boolean): number {
+    return undetectable ? Math.max(minutes, UNDETECTABLE_MIN_INACTIVITY_MINUTES) : minutes;
+}
+
 /** The inactivity setting as minutes, bounded; anything else is the default. */
 export function inactivityMinutes(raw: unknown): number {
     return typeof raw === 'number' && Number.isFinite(raw) && raw >= 2 && raw <= 240 ? Math.round(raw) : DEFAULT_INACTIVITY_MINUTES;
@@ -60,7 +80,8 @@ export interface MeetingAutoStopDeps {
     settings: () => { enabled: boolean; inactivityMinutes: number };
     /** One fast model call (LLMHelper.generateJudgeVerdict), or null without a provider. */
     generate: ((prompt: string, signal: AbortSignal) => Promise<string>) | null;
-    stopMeeting: (reason: MeetingEndReason, detail: string) => void;
+    /** `quiet`: the silence stop with Undetectable on as it stops: end it without bringing up the launcher. */
+    stopMeeting: (reason: MeetingEndReason, detail: string, opts: { quiet: boolean }) => void;
     /** Overlay notice: the time it stops at, or null to clear it. */
     notify: (stopsAt: number | null) => void;
     log?: (line: string) => void;
@@ -78,7 +99,7 @@ export interface MeetingAutoStop {
     noteTyping(): void;
     noteActivity(): void;
     keepGoing(): void;
-    /** Undetectable switched during the meeting: the inactivity stop follows it. */
+    /** Undetectable switched during the meeting: the silence limit and the quiet stop follow it. */
     setUndetectable(on: boolean): void;
     /**
      * Transcription paused from the notepad (transcriptionPause.ts): the silence
@@ -94,6 +115,7 @@ export function createMeetingAutoStop(deps: MeetingAutoStopDeps): MeetingAutoSto
     let detector: MeetingEndDetector | null = null;
     let undetectable = false;
     let paused = false;
+    let settingMinutes = DEFAULT_INACTIVITY_MINUTES;
 
     const signals: MeetingEndSignals = {
         micApps: () => micAppsOf(deps.platform, deps.native?.getMicUsers ? deps.native.getMicUsers() ?? null : null, deps.self),
@@ -129,6 +151,7 @@ export function createMeetingAutoStop(deps: MeetingAutoStopDeps): MeetingAutoSto
             undetectable = ctx.undetectable;
             paused = false;
             const { enabled, inactivityMinutes: minutes } = deps.settings();
+            settingMinutes = minutes;
             if (!enabled) {
                 log('[MeetingAutoStop] off (Settings: End meetings automatically when the call ends)');
                 return;
@@ -142,17 +165,20 @@ export function createMeetingAutoStop(deps: MeetingAutoStopDeps): MeetingAutoSto
                 checkEnded: deps.generate
                     ? (transcript) => runEndOfCallCheck(transcript, { generate: deps.generate, names: deps.speakerNames })
                     : null,
-                stop: deps.stopMeeting,
+                // Quiet: the silence stop while Undetectable is on, read at the moment
+                // it stops (Undetectable may have changed since the start). The
+                // call-ended stops (mic released, tab closed) keep today's inactive launcher.
+                stop: (reason, detail) => deps.stopMeeting(reason, detail, { quiet: undetectable && reason === 'inactivity' }),
                 warn: deps.notify,
                 log,
                 now: deps.now,
                 setInterval: deps.setInterval,
                 clearInterval: deps.clearInterval,
             }, {
-                inactivityMs: minutes * 60_000,
+                inactivityMs: effectiveInactivityMinutes(minutes, ctx.undetectable) * 60_000,
                 // A meeting under 3 minutes old never ends by the release or model layers (Granola's rule).
                 minMeetingMs: 3 * 60_000,
-                inactivityEnabled: !ctx.undetectable,
+                inactivityEnabled: true,
             });
             detector.start();
         },
@@ -165,12 +191,12 @@ export function createMeetingAutoStop(deps: MeetingAutoStopDeps): MeetingAutoSto
         },
         setUndetectable(on) {
             undetectable = on;
-            detector?.setInactivityEnabled(!on && !paused);
+            detector?.setInactivityMs(effectiveInactivityMinutes(settingMinutes, on) * 60_000);
         },
         setPaused(next) {
             if (paused === next) return;
             paused = next;
-            detector?.setInactivityEnabled(!undetectable && !paused);
+            detector?.setInactivityEnabled(!paused);
             if (!next) detector?.noteResume();
         },
         noteTyping() {

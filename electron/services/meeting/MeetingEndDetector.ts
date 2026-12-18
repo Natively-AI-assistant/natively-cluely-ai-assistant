@@ -94,7 +94,7 @@ export interface MeetingEndDetectorOptions {
      * stop it. 0 here by default; the app passes 3 minutes.
      */
     minMeetingMs?: number;
-    /** The inactivity stop is off (Undetectable: a stop would show the launcher on its own). */
+    /** The inactivity stop is off (transcription paused from the notepad: the silence is the user's choice). */
     inactivityEnabled?: boolean;
 }
 
@@ -229,6 +229,27 @@ export class MeetingEndDetector {
         if (on) this.lastActivityAt = this.now();
         else this.clearWarning();
         this.log(`inactivity stop ${on ? 'on' : 'off'}`);
+    }
+
+    /**
+     * The silence limit changed during the meeting (Undetectable switched: it
+     * has a longer floor, wireMeetingAutoStop.ts). Raised: the silence so far
+     * still counts, and a notice already up that the new limit no longer
+     * reaches is cleared. Lowered (Undetectable off): the silence counts from
+     * now, so the switch never starts a countdown at once (20 silent minutes
+     * under a 30-minute limit would otherwise be past a 15-minute one).
+     */
+    setInactivityMs(ms: number): void {
+        if (!Number.isFinite(ms) || ms <= 0 || this.o.inactivityMs === ms) return;
+        const lowered = ms < this.o.inactivityMs;
+        (this.o as { inactivityMs: number }).inactivityMs = ms;
+        if (lowered) {
+            this.lastActivityAt = this.now();
+            this.clearWarning();
+        } else if (this.warningStopsAt !== null && this.inactiveFor(this.now()) < ms - this.o.warningMs) {
+            this.clearWarning();
+        }
+        this.log(`inactivity stop after ${Math.round(ms / 60_000)} min${lowered ? ', counted from now' : ''}`);
     }
 
     /** Keep going on the notice (or any other resume): hold every stop for a minute. */

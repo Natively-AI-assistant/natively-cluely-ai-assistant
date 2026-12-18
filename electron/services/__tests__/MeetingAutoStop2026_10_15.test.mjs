@@ -13,7 +13,7 @@ const require = createRequire(import.meta.url);
 const dist = (p) => path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../dist-electron/electron/services', p);
 const { MeetingEndDetector } = require(dist('meeting/MeetingEndDetector.js'));
 const { buildEndOfCallPrompt, parseEndOfCallAnswer, runEndOfCallCheck } = require(dist('meeting/endOfCallCheck.js'));
-const { micAppsOf, createMeetingAutoStop, inactivityMinutes, quitFlushHooks, registerQuitFlush } = require(dist('meeting/wireMeetingAutoStop.js'));
+const { micAppsOf, createMeetingAutoStop, inactivityMinutes, effectiveInactivityMinutes, UNDETECTABLE_MIN_INACTIVITY_MINUTES, quitFlushHooks, registerQuitFlush } = require(dist('meeting/wireMeetingAutoStop.js'));
 
 const MIN = 60_000;
 const T0 = 1_800_000_000_000;
@@ -273,7 +273,7 @@ test('d: speech clears the notice and restarts the clock; so does using Natively
     assert.equal(r.stops[0]?.reason, 'inactivity');
 });
 
-test('d: the minutes come from the setting; off in Undetectable', () => {
+test('d: the minutes come from the setting; the detector option turns the stop off (a pause)', () => {
     const r = rig({ sig: { mic: null }, options: { inactivityMs: 5 * MIN } });
     r.advance(4 * MIN);
     assert.equal(r.warns.length, 1);
@@ -455,10 +455,10 @@ test('wiring: signals read from the metadata; no extension tabs at all = no info
     w.auto.start({ ambientChat: false, undetectable: false });
     const d = w.auto.detector;
     assert.ok(d);
-    // Undetectable: the inactivity stop is off, the call signals stay.
+    // Undetectable: the inactivity stop waits 30 min (2026-12-18; it was off), the call signals stay.
     const u = wiring();
     u.auto.start({ ambientChat: false, undetectable: true });
-    assert.ok(u.logs.some((l) => /inactivity off/.test(l)));
+    assert.ok(u.logs.some((l) => /inactivity 30 min/.test(l)));
     // Channels: the user is "me", everything else "them".
     w.auto.noteTranscript('user', 'hello there', true);
     w.auto.noteTranscript('interviewer', 'hi', true);
@@ -555,15 +555,220 @@ test('wiring: only the browser that showed the call can say its tab closed', () 
     w.auto.end();
 });
 
-test('detector: Undetectable switched on mid-meeting turns the inactivity stop off and clears its notice', () => {
+test('detector: the inactivity stop switched off mid-meeting (a pause) clears its notice', () => {
     const u = rig({ sig: { mic: null }, options: { inactivityMs: 60_000, warningMs: 30_000 } });
     u.advance(40_000);
     assert.ok(u.warns.some((w) => typeof w === 'number'), 'the notice is up');
     u.d.setInactivityEnabled(false);
     assert.equal(u.warns.at(-1), null, 'and cleared');
     u.advance(10 * 60_000);
-    assert.equal(u.stops.length, 0, 'no inactivity stop while Undetectable is on');
+    assert.equal(u.stops.length, 0, 'no inactivity stop while it is off');
     u.d.setInactivityEnabled(true);
     u.advance(20_000);
     assert.equal(u.stops.length, 0, 'switched back on, the silence counts from now');
+});
+
+// ── Undetectable: a longer silence, then a quiet stop (2026-12-18) ─────────────
+//
+// The inactivity stop used to be OFF under Undetectable. A meeting started with
+// no call app holding the microphone then had nothing left to end it: one
+// customer's meeting stayed open 9.5 h overnight (two speech streams billed the
+// whole time) and used a month of voice minutes. Now it waits 30 min (or the
+// user's longer setting) and the stop is quiet: no launcher comes up.
+
+/** createMeetingAutoStop on a moving clock; ticks are driven by `advance`. */
+function liveWiring({ platform = 'darwin', minutes = 15, mic = [] } = {}) {
+    let now = T0;
+    let answers = 0;
+    const stops = [];
+    const notices = [];
+    const logs = [];
+    const auto = createMeetingAutoStop({
+        platform,
+        self: platform === 'win32' ? WIN_SELF : MAC_SELF,
+        native: { getMicUsers: () => mic },
+        live: { list: () => [], keys: () => [], on() {}, off() {} },
+        metadata: () => null,
+        activityCount: () => answers,
+        speakerNames: () => ({ me: 'Me', them: 'Speaker 1' }),
+        settings: () => ({ enabled: true, inactivityMinutes: minutes }),
+        generate: null,
+        stopMeeting: (reason, detail, opts) => stops.push({ reason, quiet: opts?.quiet }),
+        notify: (stopsAt) => notices.push(stopsAt),
+        log: (l) => logs.push(l),
+        now: () => now,
+        setInterval: () => 1,
+        clearInterval: () => {},
+    });
+    const advance = (ms, step = 2_000) => {
+        const end = now + ms;
+        while (now < end) { now = Math.min(end, now + step); auto.detector?.tick(); }
+    };
+    return { auto, stops, notices, logs, advance, answer: () => { answers += 1; } };
+}
+
+test('effectiveInactivityMinutes: Undetectable raises the limit to 30, never lowers a longer setting', () => {
+    assert.equal(UNDETECTABLE_MIN_INACTIVITY_MINUTES, 30);
+    assert.equal(effectiveInactivityMinutes(15, false), 15);
+    assert.equal(effectiveInactivityMinutes(15, true), 30);
+    assert.equal(effectiveInactivityMinutes(5, true), 30);
+    assert.equal(effectiveInactivityMinutes(60, true), 60);
+    assert.equal(effectiveInactivityMinutes(60, false), 60);
+});
+
+for (const platform of ['darwin', 'win32']) {
+    test(`undetectable (${platform}): a silent meeting with no call app ends after 30 min, quietly`, () => {
+        const w = liveWiring({ platform });
+        w.auto.start({ ambientChat: false, undetectable: true });
+        w.advance(28 * MIN);
+        assert.equal(w.notices.filter((n) => n !== null).length, 0, 'no notice at 28 min (it was 14 outside Undetectable)');
+        w.advance(MIN + 4_000);
+        assert.equal(w.notices.filter((n) => n !== null).length, 1, 'the 1-minute notice at 29 min');
+        assert.equal(w.stops.length, 0);
+        w.advance(MIN);
+        assert.deepEqual(w.stops, [{ reason: 'inactivity', quiet: true }]);
+    });
+
+    test(`undetectable (${platform}): the overnight case: 9.5 h of silence is not possible any more`, () => {
+        const w = liveWiring({ platform });
+        w.auto.start({ ambientChat: false, undetectable: true });
+        w.advance(9.5 * 60 * MIN, 30_000);
+        assert.equal(w.stops.length, 1, 'stopped once');
+        assert.equal(w.stops[0].quiet, true);
+        assert.equal(w.auto.detector?.watching ?? false, false);
+    });
+
+    test(`undetectable (${platform}): using Natively restarts the 30 min; Keep going too`, () => {
+        const w = liveWiring({ platform });
+        w.auto.start({ ambientChat: false, undetectable: true });
+        w.advance(25 * MIN);
+        w.answer();
+        w.advance(25 * MIN);
+        assert.equal(w.stops.length, 0, 'an answer at 25 min: 25 more minutes is not 30');
+        w.advance(5 * MIN);
+        assert.equal(w.notices.filter((n) => n !== null).length, 1);
+        w.auto.keepGoing();
+        w.advance(20 * MIN);
+        assert.equal(w.stops.length, 0, 'Keep going restarted it');
+        w.advance(10 * MIN);
+        assert.equal(w.stops[0]?.quiet, true);
+    });
+
+    test(`outside Undetectable (${platform}): unchanged, 15 min and not quiet`, () => {
+        const w = liveWiring({ platform });
+        w.auto.start({ ambientChat: false, undetectable: false });
+        w.advance(15 * MIN + 4_000);
+        assert.deepEqual(w.stops, [{ reason: 'inactivity', quiet: false }]);
+    });
+
+    test(`undetectable (${platform}): a longer setting is kept`, () => {
+        const w = liveWiring({ platform, minutes: 60 });
+        w.auto.start({ ambientChat: false, undetectable: true });
+        w.advance(45 * MIN);
+        assert.equal(w.stops.length, 0);
+        w.advance(15 * MIN + 4_000);
+        assert.deepEqual(w.stops, [{ reason: 'inactivity', quiet: true }]);
+    });
+
+    test(`undetectable (${platform}): switched on mid-meeting raises the limit and makes the stop quiet; off again lowers it`, () => {
+        const on = liveWiring({ platform });
+        on.auto.start({ ambientChat: false, undetectable: false });
+        on.advance(14 * MIN + 4_000);
+        assert.equal(on.notices.filter((n) => n !== null).length, 1, 'the 15-min notice is up');
+        on.auto.setUndetectable(true);
+        assert.equal(on.notices.at(-1), null, 'the new 30-min limit is not reached: the notice is cleared');
+        on.advance(10 * MIN);
+        assert.equal(on.stops.length, 0);
+        on.advance(6 * MIN);
+        assert.deepEqual(on.stops, [{ reason: 'inactivity', quiet: true }], 'the silence before the switch still counted');
+
+        const off = liveWiring({ platform });
+        off.auto.start({ ambientChat: false, undetectable: true });
+        off.advance(20 * MIN);
+        assert.equal(off.stops.length, 0);
+        off.auto.setUndetectable(false);
+        off.advance(70_000);
+        assert.equal(off.stops.length, 0, 'back to 15 min, counted from the switch: no stop a minute later');
+        off.advance(14 * MIN);
+        assert.deepEqual(off.stops, [{ reason: 'inactivity', quiet: false }], 'then a notice and a normal stop, 15 min after the switch');
+    });
+
+    test(`undetectable (${platform}): only the silence stop is quiet; call-ended stops keep the launcher`, () => {
+        const w = liveWiring({ platform });
+        w.auto.start({ ambientChat: false, undetectable: true });
+        // The detector's stop callback, as each layer calls it.
+        const stop = w.auto.detector.deps.stop;
+        stop('extension_call_closed', 'the call tab closed');
+        stop('mic_released_call_ended', 'Zoom let go');
+        stop('inactivity', 'nothing said');
+        w.auto.setUndetectable(false);
+        stop('inactivity', 'nothing said');
+        assert.deepEqual(w.stops, [
+            { reason: 'extension_call_closed', quiet: false },
+            { reason: 'mic_released_call_ended', quiet: false },
+            { reason: 'inactivity', quiet: true },
+            { reason: 'inactivity', quiet: false },
+        ], 'quiet is read at the moment of the stop');
+    });
+}
+
+test('detector: setInactivityMs keeps the silence so far, and clears a notice the new limit no longer reaches', () => {
+    const r = rig({ sig: { mic: null }, options: { inactivityMs: 15 * MIN } });
+    r.advance(14 * MIN + 4_000);
+    assert.equal(typeof r.warns.at(-1), 'number');
+    r.d.setInactivityMs(30 * MIN);
+    assert.equal(r.warns.at(-1), null);
+    r.advance(14 * MIN);
+    assert.equal(r.stops.length, 0, '28 min of silence: not yet');
+    r.advance(2 * MIN);
+    assert.equal(r.stops[0]?.reason, 'inactivity', 'stopped at 30 min from the start, not 30 from the change');
+    r.d.setInactivityMs(NaN);
+    r.d.setInactivityMs(-1);
+});
+
+test('detector: a lowered limit (Undetectable off) counts the silence from now, never a countdown at once', () => {
+    const r = rig({ sig: { mic: null }, options: { inactivityMs: 30 * MIN } });
+    r.advance(20 * MIN);
+    assert.equal(r.warns.length, 0);
+    r.d.setInactivityMs(15 * MIN);
+    r.advance(4_000);
+    assert.equal(r.warns.filter((w) => w !== null).length, 0, 'no notice right after the switch');
+    r.advance(13 * MIN);
+    assert.equal(r.stops.length, 0);
+    r.advance(MIN);
+    assert.equal(typeof r.warns.at(-1), 'number', 'the notice comes 14 min after the switch');
+    r.advance(MIN);
+    assert.equal(r.stops[0]?.reason, 'inactivity');
+    // A notice up under the old limit goes when the limit is lowered.
+    const u = rig({ sig: { mic: null }, options: { inactivityMs: 30 * MIN } });
+    u.advance(29 * MIN + 4_000);
+    assert.equal(typeof u.warns.at(-1), 'number');
+    u.d.setInactivityMs(15 * MIN);
+    assert.equal(u.warns.at(-1), null);
+});
+
+for (const platform of ['darwin', 'win32']) {
+    test(`wiring (${platform}): Undetectable switched off after 20 silent minutes does not stop the meeting a minute later`, () => {
+        const w = liveWiring({ platform });
+        w.auto.start({ ambientChat: false, undetectable: true });
+        w.advance(20 * MIN);
+        w.auto.setUndetectable(false);
+        w.advance(2 * MIN);
+        assert.equal(w.stops.length, 0);
+        assert.equal(w.notices.filter((n) => n !== null).length, 0);
+        w.advance(13 * MIN);
+        assert.equal(w.stops[0]?.reason, 'inactivity');
+        assert.equal(w.stops[0]?.quiet, false, 'Undetectable is off now: an ordinary stop');
+    });
+}
+
+test('main: the auto-stop passes quiet through, and a quiet stop enters the launcher hidden (shared by macOS and Windows)', async () => {
+    const fs = await import('node:fs');
+    const main = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../main.ts'), 'utf8');
+    assert.match(main, /stopMeeting: \(reason, _detail, opts\) => \{[\s\S]{0,300}this\.endMeeting\(\{ quiet: opts\?\.quiet === true \}\)/);
+    assert.match(main, /public endMeeting\(opts\?: \{ quiet\?: boolean \}\): Promise<void> \{\s*return this\._meetingLifecycle\.stop\(\(\) => this\.endMeetingTransition\(opts\)\);/);
+    assert.match(main, /let quietStop = opts\?\.quiet === true && this\.isUndetectable;\s*if \(quietStop && !this\.windowHelper\.canRestoreWithToggleShortcut\(\)\) \{\s*quietStop = false;/, 'no working Show/Hide shortcut: show the launcher as before (no tray or Dock under Undetectable)');
+    const wh = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../WindowHelper.ts'), 'utf8');
+    assert.match(wh, /public canRestoreWithToggleShortcut\(\): boolean \{[\s\S]{0,200}probeAccelerator\(toggle, \(acc\) => globalShortcut\.isRegistered\(acc\)\) === 'alive'/);
+    assert.match(main, /setWindowMode\('launcher', this\.isUndetectable \? true : undefined, \{ hidden: quietStop \|\| this\.notesWindowHelper\.isVisible\(\) \}\)/);
 });

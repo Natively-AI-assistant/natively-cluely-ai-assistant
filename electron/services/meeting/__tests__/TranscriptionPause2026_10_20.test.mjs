@@ -98,9 +98,10 @@ function autoStop(overrides = {}) {
     return auto;
 }
 const inactivityOn = (auto) => auto.detector.o.inactivityEnabled;
+const limitMin = (auto) => auto.detector.o.inactivityMs / 60_000;
 
 for (const platform of ['darwin', 'win32']) {
-    test(`auto-stop (${platform}): paused turns the inactivity stop off; resume turns it back on unless Undetectable`, () => {
+    test(`auto-stop (${platform}): paused turns the inactivity stop off; resume turns it back on, Undetectable or not`, () => {
         const auto = autoStop({ platform });
         auto.start({ ambientChat: false, undetectable: false });
         assert.equal(inactivityOn(auto), true);
@@ -110,12 +111,17 @@ for (const platform of ['darwin', 'win32']) {
         assert.equal(inactivityOn(auto), false, 'Undetectable going off does not undo the pause');
         auto.setPaused(false);
         assert.equal(inactivityOn(auto), true);
+        // Undetectable no longer turns the stop off (2026-12-18): it raises the limit to 30 min.
         auto.setUndetectable(true);
+        assert.equal(inactivityOn(auto), true);
+        assert.equal(limitMin(auto), 30);
         auto.setPaused(true);
+        assert.equal(inactivityOn(auto), false, 'a pause under Undetectable is still a pause');
         auto.setPaused(false);
-        assert.equal(inactivityOn(auto), false, 'a resume does not undo Undetectable');
+        assert.equal(inactivityOn(auto), true, 'and its resume turns the stop back on');
         // A new meeting starts unpaused.
         auto.setUndetectable(false);
+        assert.equal(limitMin(auto), 15);
         auto.setPaused(true);
         auto.start({ ambientChat: false, undetectable: false });
         assert.equal(inactivityOn(auto), true);

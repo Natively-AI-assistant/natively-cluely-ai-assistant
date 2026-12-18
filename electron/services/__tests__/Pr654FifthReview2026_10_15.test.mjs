@@ -139,7 +139,7 @@ test('no stand-in running: the drain returns at once, and main awaits it before 
     await r.f.drain();
     assert.equal(r.now(), 0, 'no wait at all');
     const main = fs.readFileSync(path.join(REPO, 'electron/main.ts'), 'utf8');
-    const end = main.slice(main.indexOf('private async endMeetingTransition()'));
+    const end = main.slice(main.indexOf('private async endMeetingTransition('));
     const finalize = end.indexOf('this.googleSTT_User?.finalize?.();');
     const drains = end.indexOf('this._sttFailover.system?.drain(),');
     const grace = end.indexOf('await new Promise(resolve => setTimeout(resolve, 250));');

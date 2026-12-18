@@ -110,7 +110,10 @@ describe('Phase 6 — TelemetryService production emission sites', () => {
     // sits between the function header and the meeting_stop emission. The
     // emission must still come BEFORE the teardown — verified below by
     // comparing offsets against the first teardown side effect.
-    const window = src.slice(idx, idx + 2000);
+    // 2000 → 2400 (2026-12-18): endMeetingTransition took an `opts` parameter
+    // (the quiet auto-stop under Undetectable), which pushed the emission past
+    // 2000 by a few characters. The order check below is what matters.
+    const window = src.slice(idx, idx + 2400);
     assert.match(window, /name:\s*['"]meeting_stop['"]/, 'meeting_stop must fire early in endMeeting (before teardown)');
     const meetingStopOffset = window.search(/name:\s*['"]meeting_stop['"]/);
     const teardownOffset = window.search(/setOverlayMousePassthrough\(false\)|stopAudioCapture\(|teardownIntelligence|isMeetingActive\s*=\s*false/);

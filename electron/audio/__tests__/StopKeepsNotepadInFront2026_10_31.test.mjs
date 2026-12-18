@@ -32,7 +32,7 @@ function extractMethodBody(source, methodName) {
 
 test('endMeeting enters launcher mode hidden while the notepad is open', () => {
   const body = extractMethodBody(mainSource, 'endMeetingTransition');
-  assert.match(body, /setWindowMode\(\s*'launcher',\s*this\.isUndetectable \? true : undefined,\s*\{ hidden: this\.notesWindowHelper\.isVisible\(\) \}\s*\)/);
+  assert.match(body, /setWindowMode\(\s*'launcher',\s*this\.isUndetectable \? true : undefined,\s*\{ hidden: (?:quietStop \|\| )?this\.notesWindowHelper\.isVisible\(\) \}\s*\)/);
 });
 
 test('a hidden switchToLauncher shows nothing, owes the show, and does not activate the app', () => {
