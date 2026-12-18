@@ -17,7 +17,7 @@
 // explicitly framed as untrusted data.
 
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
-import { isExperienceQuestion, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool, asksAboutPerson } from '../../llm/experienceQuestion';
+import { isExperienceQuestion, isOwnershipExperienceQuestion, mentionsToolWord, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool, asksAboutPerson } from '../../llm/experienceQuestion';
 import { markedLabelRewriteFor, rewriteMarkedEvidence, rewriteMarkedText } from './markedNotes';
 import { ownAnswerShapeSection, ownAnswerShapeSystemSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE } from './ownAnswerShape';
 import { privateTypedNote } from './privateFacts';
@@ -1540,7 +1540,17 @@ export const WHOLE_DOCUMENT_SECTION = 'Document (whole)';
 const RESUME_RECORD_MODES: ReadonlySet<string> = new Set(['looking-for-work', 'technical-interview']);
 
 
-export function personalCommitmentNotice(question: string, modeId: string | undefined, heard: boolean, ownWords = false, typedByUser = true, hasRecord = false): string {
+/** Hours, travel and place: asked "have you worked nights?", no résumé says, and only the user knows. */
+const NOT_ON_A_RESUME_RE = /\b(?:nights?|night[- ]shifts?|weekends?|shift work|shifts|overtime|bank holidays?|travel(?:l?ed|l?ing)?|remote(?:ly)?|from home|abroad|overseas|part[- ]time|full[- ]time|relocat\w*|commut\w*|hybrid)\b/i;
+/** A question about work done that names no tool and is not about hours, travel or place. */
+function asksPlainWorkDone(q: string): boolean {
+  return (isExperienceQuestion(q) || isOwnershipExperienceQuestion(q)) && !asksAboutPerson(q) && !asksAboutNamedTool(q) && !mentionsToolWord(q) && !pronounExperienceSubject(q) && !NOT_ON_A_RESUME_RE.test(q);
+}
+/** An earlier question of that kind was already answered in this conversation (its "Question heard in the meeting:" line is there). */
+function plainWorkAnsweredEarlier(conversation: string): boolean {
+  return [...String(conversation ?? '').matchAll(/^Question heard in the meeting:[ \t]*(.+)$/gm)].some((m) => asksPlainWorkDone(m[1]));
+}
+export function personalCommitmentNotice(question: string, modeId: string | undefined, heard: boolean, ownWords = false, typedByUser = true, hasRecord = false, conversation = '', wholeRecord = false): string {
   if (!heard) {
     // Only a question the user typed: Assist, Code hint and the other transcript surfaces are not heard either, and
     // the typed notice ("tell them directly, a value they keep private included") must never reach a line for the
@@ -1584,6 +1594,46 @@ export function personalCommitmentNotice(question: string, modeId: string | unde
         : ')');
   }
   // "Do you know Maria?" asks about a person, not whether the user has used something (2026-11-30).
+  // NOT A TOOL, IN LOOKING FOR WORK (2026-12-18). The full-record lines further down were written for "have you used
+  // Kafka?": what the tool is, then the closest experience "from the same kind of work". Asked "Have you owned a
+  // budget before?" with a résumé that states no budget, the answer said no and then gave the user a smaller version
+  // of it all the same: "My budget experience is at depot level", "My financial side has been around shift planning
+  // and cost control", "so I'm used to the cost side". None of it is in the résumé (a blind judge marked both
+  // recordings of that question serious). "Have you owned…", "held…", "presented to a board…" got no note at all.
+  // The answer is given its shape: that they have not, then at most one sentence on their job as the record states
+  // it, not called close to the thing asked, then nothing. What the record does show is still answered "Yes".
+  // Three wordings sent at the same recorded moment: this one (then still asking the model itself to leave the job
+  // sentence out once said, which the code now decides) 0 of 21 answers with such a claim; a fixed two-sentence
+  // shape 0 of 9 but the same job sentence every time; "the nearest fact to what was asked" 3 of 9 ("the
+  // closest I've come to cost control is…"). Recorded on and off in the same job, five meetings twice each, blind
+  // judge: of the 52 answers to the questions that get this note, 1 serious with it and 6 without (the one left, a
+  // duty moved to another employer in a "yes" answer, is in both).
+  // NOT for a question that names a known tool or points at one with "it" (the lines below, or the code's own
+  // verdict); NOT in Technical Interview (seven wordings replayed there showed no such answers to fix); NOT for
+  // hours, travel or place ("have you worked nights?"), which no résumé records and only the user can answer.
+  // ONLY WHEN THE WHOLE RÉSUMÉ IS IN THE PROMPT (`wholeRecord`, the same signal the tool verdict waits for): a résumé
+  // that arrived as passages, or a job posting alone, cannot back a flat "No, I haven't", so those keep the lines below.
+  // NATIVELY_EXPERIENCE_NO_PARTIAL=0 turns it off.
+  const plainWork = heard && hasRecord && wholeRecord && modeId === 'looking-for-work' && process.env.NATIVELY_EXPERIENCE_NO_PARTIAL !== '0'
+    && asksPlainWorkDone(q);
+  if (plainWork) {
+    const src = ownWords ? 'the evidence or what the user wrote about themselves' : 'the evidence';
+    // The second sentence is their job, and it is the same job each time: asked five such questions in a row, one
+    // recording gave the same job sentence four times. Asking the model to leave it out "when an earlier answer said
+    // the same" held in some runs and not in others, so the code decides: once a question of this kind has been
+    // answered in this conversation, the answer to the next one is the one sentence.
+    if (plainWorkAnsweredEarlier(conversation)) {
+      return `(This asks whether the user has done something. ${src[0].toUpperCase()}${src.slice(1)} above is their full record for this. If it shows it, say so, with what ${src} says about it.`
+        + ` If it does not, the answer is one sentence and then it stops: that they have not, worded to fit how the question was asked. Their job was described in an earlier`
+        + ` answer here, so it is not described again. Name no activity, duty, setting or field that is not listed there. Nothing after that: not what would be new to them,`
+        + ` not stepping up or growing into it, not what they would want to understand. Never say "record" or "résumé", and never remark on this answer.)`;
+    }
+    return `(This asks whether the user has done something. ${src[0].toUpperCase()}${src.slice(1)} above is their full record for this. If it shows it, say so, with what ${src} says about it.`
+      + ` If it does not, the answer is short and then it stops. First: that they have not, worded to fit how the question was asked. Then at most one more sentence:`
+      + ` their job as it is stated there, said as that job: its title or the employer, with the scale or a result given for it. That sentence leaves the thing asked about alone:`
+      + ` it does not mention it again, and does not call the job close to it, a part of it or a form of it. Name no activity, duty, setting or field that is not listed there. Nothing after that: not what would be new to them, not stepping up or`
+      + ` growing into it, not what they would want to understand. Never say "record" or "résumé", and never remark on this answer.)`;
+  }
   if (asksPersonalExperience(modeId, q) && !asksAboutPerson(q)) {
     // ownWords: About you, the mode's notes or an always-on skill are above
     // (2026-11-09 review). "Only if the evidence shows it" alone turned a
@@ -2861,7 +2911,6 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
   const hasOwnWords = Boolean(input.userBio?.trim() || input.modeNotes?.trim() || input.standingSkills?.trim());
   // A résumé, profile or attached file is loaded (the counts are unknown to some callers: then not claimed).
   const hasRecord = (input.profileSourceCount ?? 0) > 0 || (input.attachedSourceCount ?? 0) > 0;
-  const commitmentNotice = personalCommitmentNotice(d.resolvedQuestion, policy.id, Boolean(input.heardQuestion), hasOwnWords, input.typedByUser === true, hasRecord);
 
   // An exhaustive request carries a tripled evidence cap on its plan; the
   // token budget must grow with it or the extra chunks are dropped here.
@@ -2897,6 +2946,8 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
   const toolVerdict = toolVerdictNotice(d.resolvedQuestion, policy.id, Boolean(input.heardQuestion), recordEvidence,
     [packed.evidenceBlock.replace(/<evidence\b[^>]*\bsource_type="(?:RESUME|PROFILE_FACT|MEETING_TRANSCRIPT|JOB_DESCRIPTION|SCREEN_CONTEXT)"[^>]*>[\s\S]*?<\/evidence>/g, ''),
       input.codeRepos ?? '', input.userBio ?? '', input.modeNotes ?? '', input.standingSkills ?? ''].join('\n'), wholeRecord);
+  // After `wholeRecord` is known: the note for a question about work that names no tool waits for it (2026-12-18).
+  const commitmentNotice = personalCommitmentNotice(d.resolvedQuestion, policy.id, Boolean(input.heardQuestion), hasOwnWords, input.typedByUser === true, hasRecord, input.conversationSummary ?? '', wholeRecord);
 
   // A heard job-interview question about something only the user knows (ownAnswerShape.ts). Built once: the section
   // itself, and the topics the code read from the question's own words (told to the model next to the question).

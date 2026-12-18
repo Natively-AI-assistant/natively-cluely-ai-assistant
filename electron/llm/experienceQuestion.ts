@@ -105,6 +105,18 @@ function execExperience(q: string): RegExpExecArray | null {
   return EXPERIENCE_QUESTION_RE.exec(q) ?? loose(q);
 }
 
+/**
+ * "Have you owned a budget before?", "Have you held P and L responsibility?", "Have you presented to a board before?"
+ * (2026-12-18). Asked the same way as "have you managed a budget?", with a verb EXPERIENCE_QUESTION_RE does not list.
+ * Kept apart from that pattern on purpose: its match is also where the tool reading starts ("have you used X"), and
+ * nobody owns, holds or presents a tool. Read only by the composer's note for a non-tool experience question in
+ * Looking for work. Verbs of work only: "have you seen our website?", "have you had lunch?" are not here.
+ */
+const OWNERSHIP_QUESTION_RE = /\bhave you (?:ever |actually |personally )?(?:owned|held|overseen|supervised|presented|reported|hired|recruited|trained|mentored|coached|negotiated|launched|implemented|introduced|chaired|audited|taught|been (?:responsible|accountable) for|been in charge of|had (?:responsibility|ownership|accountability|oversight) (?:for|of|over))\b/i;
+export function isOwnershipExperienceQuestion(question: string): boolean {
+  return OWNERSHIP_QUESTION_RE.test(String(question ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''));
+}
+
 export function isExperienceQuestion(question: string): boolean {
   return execExperience(String(question ?? '')) !== null;
 }
@@ -431,6 +443,23 @@ function askedTool(question: string): { name: string[]; lower: string; rest: str
 }
 
 const TOOL_SHAPED_RE = /[\p{Ll}\p{N}][\p{Lu}]|[\p{N}.+#]|^\p{Lu}{2,}$|^\p{Ll}+\p{Lu}/u;
+
+/**
+ * Any word of the question, a resolver bracket included, is a known tool or language ("Python, how long have you
+ * used it?", "Kubernetes, have you run it in production? (referring to: ...)", "have you worked with dbt?").
+ * Known names only: a word merely written like a tool is not one ("the UK", "an IT team", "a 2m budget", "SEO").
+ * A name that is also an ordinary word ("go", "express", "spring") counts only when it is capitalised.
+ */
+const EXTRA_TOOL_WORD_RE = new RegExp(`^(?:${HOW_IS_YOUR_EXTRA_TOOLS.filter((t) => t !== 'r' && !t.includes(' ')).join('|')})$`, 'i');
+export function mentionsToolWord(question: string): boolean {
+  const q = String(question ?? '');
+  if (/\bpower bi\b/i.test(q)) return true;
+  return (q.match(/[\p{L}\p{N}][\p{L}\p{N}.+#-]*/gu) ?? []).some((raw) => {
+    const w = raw.replace(/[.-]+$/, ''); const lower = w.toLowerCase();
+    if (!KNOWN_TOOL_WORDS.has(lower) && !EXTRA_TOOL_WORD_RE.test(w)) return false;
+    return !ORDINARY_WORD_TOOLS.has(lower) || /^\p{Lu}/u.test(w);
+  });
+}
 
 /** "Do you know Maria?", "Do you know Sarah Chen?": a name under "do you know" that is not written like a tool, nor a known one. */
 export function asksAboutPerson(question: string): boolean {

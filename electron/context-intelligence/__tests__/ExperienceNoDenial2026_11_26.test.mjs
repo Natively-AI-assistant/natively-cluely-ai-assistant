@@ -123,6 +123,6 @@ describe('everywhere else the earlier wording stands', () => {
   test('the composer passes whether a résumé, profile or file is loaded', () => {
     const src = fs.readFileSync(path.join(HERE, '..', 'generation', 'prompt-composer.ts'), 'utf8');
     assert.match(src, /const hasRecord = \(input\.profileSourceCount \?\? 0\) > 0 \|\| \(input\.attachedSourceCount \?\? 0\) > 0;/);
-    assert.match(src, /personalCommitmentNotice\(d\.resolvedQuestion, policy\.id, Boolean\(input\.heardQuestion\), hasOwnWords, input\.typedByUser === true, hasRecord\)/);
+    assert.match(src, /personalCommitmentNotice\(d\.resolvedQuestion, policy\.id, Boolean\(input\.heardQuestion\), hasOwnWords, input\.typedByUser === true, hasRecord[,)]/); // the conversation follows since 2026-12-18
   });
 });
