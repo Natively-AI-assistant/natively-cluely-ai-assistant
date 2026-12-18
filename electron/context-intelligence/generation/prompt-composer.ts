@@ -17,7 +17,7 @@
 // explicitly framed as untrusted data.
 
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
-import { EXPERIENCE_QUESTION_RE, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool, asksAboutPerson } from '../../llm/experienceQuestion';
+import { isExperienceQuestion, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool, asksAboutPerson } from '../../llm/experienceQuestion';
 import { markedLabelRewriteFor, rewriteMarkedEvidence, rewriteMarkedText } from './markedNotes';
 import { ownAnswerShapeSection, ownAnswerShapeSystemSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE } from './ownAnswerShape';
 import { privateTypedNote } from './privateFacts';
@@ -1408,7 +1408,8 @@ const PERSONAL_PREFERENCE_RE = COMMITMENT_QUESTION_RE;
 // pattern it had: in Sales "How familiar are you with our product?" is no experience question (review 2026-11-30).
 const WIDE_EXPERIENCE_MODES: ReadonlySet<string> = new Set(['looking-for-work', 'technical-interview', 'general']);
 const LEGACY_PERSONAL_EXPERIENCE_RE = /\bhave you (?:ever )?(?:used|run|built|worked|done|managed|led|shipped|deployed|written|dealt|handled|operated|taken|studied|completed|attended)\b|\b(?:any|much) (?:hands-on )?experience (?:with|in)\b|\bhow long have you (?:been|worked|done)\b|\b(?:what'?s|tell me about|what is) your (?:own )?background\b|\bwere you (?:ever )?(?:an?|in)\b|\bare you familiar with\b|\bdo you know (?:much about )?(?:the |our )?\w+ (?:space|industry|market|well)\b/i;
-const personalExperienceRe = (modeId: string | undefined): RegExp => (modeId && WIDE_EXPERIENCE_MODES.has(modeId) ? EXPERIENCE_QUESTION_RE : LEGACY_PERSONAL_EXPERIENCE_RE);
+/** isExperienceQuestion also reads "How is your Python?" (experienceQuestion.ts HOW_IS_YOUR_TOOL_RE), which the bare pattern does not. */
+const asksPersonalExperience = (modeId: string | undefined, q: string): boolean => (modeId && WIDE_EXPERIENCE_MODES.has(modeId) ? isExperienceQuestion(q) : LEGACY_PERSONAL_EXPERIENCE_RE.test(q));
 const NO_COMMITMENT_MODES: ReadonlySet<string> = new Set(['recruiting', 'lecture']);
 
 /**
@@ -1517,7 +1518,7 @@ export function personalCommitmentNotice(question: string, modeId: string | unde
   // back "I haven't completed the sequence yet, but I'm familiar with the core
   // concepts" — both invented. Only the experience rule applies there.
   if (modeId && NO_COMMITMENT_MODES.has(modeId)) {
-    if (!ownWords || !personalExperienceRe(modeId).test(q)) return '';
+    if (!ownWords || !asksPersonalExperience(modeId, q)) return '';
   }
   const noCommitment = Boolean(modeId && NO_COMMITMENT_MODES.has(modeId));
   if (!noCommitment && modeId && PERSONAL_LIFE_MODES.has(modeId) && PERSONAL_LIFE_RE.test(q)) return PERSONAL_LIFE_NOTICE;
@@ -1543,7 +1544,7 @@ export function personalCommitmentNotice(question: string, modeId: string | unde
         : ')');
   }
   // "Do you know Maria?" asks about a person, not whether the user has used something (2026-11-30).
-  if (personalExperienceRe(modeId).test(q) && !asksAboutPerson(q)) {
+  if (asksPersonalExperience(modeId, q) && !asksAboutPerson(q)) {
     // ownWords: About you, the mode's notes or an always-on skill are above
     // (2026-11-09 review). "Only if the evidence shows it" alone turned a
     // written "5 years with Go" into "I'll confirm that and come back to you".
@@ -2677,8 +2678,17 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
   const recordEvidence = recordEvidenceText(packed.evidenceBlock);
   // The whole résumé is in the prompt: handed over as one document (profile-retrieval-port), kept by the packer, and
   // not cut to fit. A large résumé arrives as passages, and a tool it names elsewhere would read as never named.
-  const wholeRecord = !recordEvidence.includes(TRIMMED_EVIDENCE_MARKER) && evidence.some((e) => e.sourceType === 'RESUME'
-    && e.section === WHOLE_DOCUMENT_SECTION && packed.includedEvidenceIds.includes(e.evidenceId));
+  // The same for a résumé attached to the mode (2026-12-18): a small set of mode files is handed over entire
+  // (mode-retrieval-port marks each `wholeDocument`), so every résumé item being such a file, and in the prompt,
+  // means nothing of the record is missing. Only when the profile holds no document: a profile résumé none of whose
+  // passages was retrieved this turn is not in `evidence`, and would be missed. NATIVELY_MODE_RESUME_WHOLE=0 turns this off.
+  const resumeItems = evidence.filter((e) => e.sourceType === 'RESUME');
+  const wholeModeResume = process.env.NATIVELY_MODE_RESUME_WHOLE !== '0' && (input.profileSourceCount ?? 0) === 0
+    && resumeItems.length > 0 && resumeItems.every((e) =>
+    e.provenance === 'MODE_REFERENCE_FILE' && (e.metadata as Record<string, unknown> | undefined)?.wholeDocument === true
+    && packed.includedEvidenceIds.includes(e.evidenceId));
+  const wholeRecord = !recordEvidence.includes(TRIMMED_EVIDENCE_MARKER) && (wholeModeResume || evidence.some((e) => e.sourceType === 'RESUME'
+    && e.section === WHOLE_DOCUMENT_SECTION && packed.includedEvidenceIds.includes(e.evidenceId)));
   const toolVerdict = toolVerdictNotice(d.resolvedQuestion, policy.id, Boolean(input.heardQuestion), recordEvidence,
     [packed.evidenceBlock.replace(/<evidence\b[^>]*\bsource_type="(?:RESUME|PROFILE_FACT|MEETING_TRANSCRIPT|JOB_DESCRIPTION|SCREEN_CONTEXT)"[^>]*>[\s\S]*?<\/evidence>/g, ''),
       input.codeRepos ?? '', input.userBio ?? '', input.modeNotes ?? '', input.standingSkills ?? ''].join('\n'), wholeRecord);

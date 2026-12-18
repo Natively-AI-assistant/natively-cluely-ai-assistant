@@ -716,8 +716,10 @@ const pronounTextBefore20261218 = (q: string): string => {
   const base = q.replace(NONREFERENTIAL_POSSESSIVE_RE, ' ').replace(CURRENT_CONTEXT_DEMONSTRATIVE_RE, ' ');
   return process.env.NATIVELY_EXPLETIVE_IT === '0' ? base : base.replace(EXPLETIVE_IT_RE, ' ');
 };
+/** "How is your Java these days?" went out as "... (referring to: Thursday)": "these days" means nowadays. NATIVELY_THESE_DAYS_IDIOM=0 turns this off. */
+const THESE_DAYS_RE = /\bthese\s+days\b/gi;
 const pronounText = (q: string): string => {
-  const text = pronounTextBefore20261218(q);
+  const text = process.env.NATIVELY_THESE_DAYS_IDIOM === '0' ? pronounTextBefore20261218(q) : pronounTextBefore20261218(q.replace(THESE_DAYS_RE, ' '));
   if (process.env.NATIVELY_NONREFERENTIAL_WORDS === '0') return text;
   return withoutSameTurnDemonstratives(text.replace(RELATIVE_THAT_RE, ' '));
 };
