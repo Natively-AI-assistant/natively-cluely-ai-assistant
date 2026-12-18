@@ -395,7 +395,8 @@ describe('key_check: what the server said about a Natively key', () => {
     assert.deepEqual(keyCheckProps({ status: 200, body: { ok: true, has_pro: false, plan: 'standard' }, at: 'periodic' }), { at: 'periodic', http_status: 200, result: 'no_pro' })
     assert.deepEqual(keyCheckProps({ status: 401, body: { ok: false, error: 'key_not_found', message: 'Write to jo@example.com' }, at: 'entry' }), { at: 'entry', http_status: 401, result: 'invalid', error_code: 'key_not_found', expected: true })
     assert.deepEqual(keyCheckProps({ status: 403, body: { ok: false, error: 'subscription_inactive' }, at: 'startup' }), { at: 'startup', http_status: 403, result: 'invalid', error_code: 'subscription_inactive', expected: true })
-    assert.deepEqual(keyCheckProps({ status: 429, body: { ok: false, error: 'rate_limited' }, at: 'entry' }), { at: 'entry', http_status: 429, result: 'invalid', error_code: 'rate_limited', expected: true })
+    // A 429 says nothing about the key (final fix wave F4, KeyVerdict2026_12_18).
+    assert.deepEqual(keyCheckProps({ status: 429, body: { ok: false, error: 'rate_limited' }, at: 'entry' }), { at: 'entry', http_status: 429, result: 'rate_limited', error_code: 'rate_limited' })
     assert.deepEqual(keyCheckProps({ status: 404, body: {}, at: 'entry' }), { at: 'entry', http_status: 404, result: 'invalid', error_code: 'other', expected: true })
     assert.deepEqual(keyCheckProps({ status: 401, body: { ok: false, error: 'natively_sk_live_ABCDEFGHIJKLMNOP' }, at: 'entry' }).error_code, 'other', 'a code the app does not know is never sent as it came')
     assert.deepEqual(keyCheckProps({ status: 503, body: {}, at: 'entry' }), { at: 'entry', http_status: 503, result: 'error' })

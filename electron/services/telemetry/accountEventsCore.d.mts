@@ -1,5 +1,5 @@
 export type CheckAt = 'entry' | 'startup' | 'periodic';
-export type KeyCheckResult = 'ok' | 'no_pro' | 'invalid' | 'error' | 'network';
+export type KeyCheckResult = 'ok' | 'no_pro' | 'invalid' | 'rate_limited' | 'error' | 'network';
 export type KeyVerdict = 'ok' | 'invalid' | 'error' | 'network';
 export type LicenceProvider = 'dodo' | 'gumroad' | 'none';
 export type LicenceResult = 'valid' | 'invalid' | 'expired' | 'hwid_mismatch' | 'network_error' | 'not_found' | 'unreadable' | 'unavailable';

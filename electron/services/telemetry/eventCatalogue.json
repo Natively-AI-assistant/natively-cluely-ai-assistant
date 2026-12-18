@@ -3299,11 +3299,12 @@
       "fields": {
         "result": {
           "type": "string",
-          "meaning": "'ok' (accepted, the plan includes Pro); 'no_pro' (accepted, the plan has no Pro: AI and speech still work); 'invalid' (refused: see error_code; the key does not work anywhere); 'error' (our server answered 5xx or a body the app cannot read: no verdict); 'network' (no reply: offline, blocked, TLS interception; see connect_diag on the funnel).",
+          "meaning": "'ok' (accepted, the plan includes Pro); 'no_pro' (accepted, the plan has no Pro: AI and speech still work); 'invalid' (refused: see error_code; the key does not work anywhere); 'rate_limited' (429: too many checks in a short time; the server did not look at the key, so this says nothing about it); 'error' (our server answered 5xx or a body the app cannot read: no verdict); 'network' (no reply: offline, blocked, TLS interception; see connect_diag on the funnel).",
           "values": [
             "ok",
             "no_pro",
             "invalid",
+            "rate_limited",
             "error",
             "network"
           ]
@@ -3314,7 +3315,7 @@
         },
         "error_code": {
           "type": "string",
-          "meaning": "Our server's code for a refused key: 'key_not_found' (no such key: mistyped, or not provisioned yet minutes after buying), 'subscription_inactive' (the plan ended or was cancelled), 'account_suspended' (a payment hold), 'invalid_key_format', 'identity_blocked', 'unauthorized', 'auth_required', 'rate_limited' (429: too many tries), 'ip_blocked', or 'other' (a code this version does not know).",
+          "meaning": "Our server's code for a refused key: 'key_not_found' (no such key: mistyped, or not provisioned yet minutes after buying), 'subscription_inactive' (the plan ended or was cancelled), 'account_suspended' (a payment hold), 'invalid_key_format', 'identity_blocked', 'unauthorized', 'auth_required', 'rate_limited' (with result 'rate_limited'), 'ip_blocked', or 'other' (a code this version does not know).",
           "values": [
             "invalid_key_format",
             "key_not_found",

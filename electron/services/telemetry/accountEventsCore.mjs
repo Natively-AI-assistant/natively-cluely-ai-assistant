@@ -13,13 +13,14 @@
 // key_entered (the funnel, its own switch) for an API key carries the SERVER's
 // verdict (server R16): 'ok' only when the server accepted the key, 'invalid' on
 // a refusal, 'error' on a 5xx, 'network' when no reply came. A key with no
-// verdict yet (a held pack key not checked, a save whose check never ran) sends
-// nothing until a check gives one; then 'ok' or 'invalid', once.
+// verdict yet (a held pack key not checked, a save whose check never ran, a 429)
+// sends nothing until a check gives one; then 'ok' or 'invalid', once. A 429 is
+// about how often the app asked, never about the key: no verdict.
 //
 // Pure: no electron, no fs, no platform branch. Never throws.
 
 export const CHECK_AT = ['entry', 'startup', 'periodic']
-export const KEY_CHECK_RESULTS = ['ok', 'no_pro', 'invalid', 'error', 'network']
+export const KEY_CHECK_RESULTS = ['ok', 'no_pro', 'invalid', 'rate_limited', 'error', 'network']
 /** The codes our server answers a refused key with (natively-api validateKey, sendAuthFailure). Anything else is 'other'. */
 export const KEY_SERVER_CODES = [
   'invalid_key_format', 'key_not_found', 'subscription_inactive', 'account_suspended', 'identity_blocked',
@@ -74,6 +75,11 @@ export function keyCheckProps({ status, body, at } = {}) {
   out.http_status = Math.trunc(s)
   if (s >= 500) return { ...out, result: 'error' }
   const data = isObj(body) ? body : null
+  // Too many tries: the server did not look at the key. Its own result, no verdict.
+  if (s === 429) {
+    const code = typeof data?.error === 'string' && KEY_SERVER_CODES.includes(data.error) ? data.error : undefined
+    return code ? { ...out, result: 'rate_limited', error_code: code } : { ...out, result: 'rate_limited' }
+  }
   if (s < 200 || s >= 300 || data?.ok === false) {
     const code = typeof data?.error === 'string' && KEY_SERVER_CODES.includes(data.error) ? data.error : 'other'
     // A refused key is the customer's state (a typo, a lapsed plan), not a fault.
@@ -83,7 +89,7 @@ export function keyCheckProps({ status, body, at } = {}) {
   return { ...out, result: data.has_pro === true ? 'ok' : 'no_pro' }
 }
 
-/** key_entered's verdict for a key_check result: a plan without Pro is still a key the server accepted. */
+/** key_entered's verdict for a key_check result: a plan without Pro is still a key the server accepted; rate_limited is none. */
 export function funnelVerdict(result) {
   switch (result) {
     case 'ok':
@@ -117,6 +123,8 @@ export function usageVerdict(status) {
 export function keyEnteredFallback(result) {
   if (!isObj(result)) return null
   if (result.skipped) return null
+  // activateWithApiKey reads a 429 as a refused key; it is not a verdict on the key.
+  if (result.status === 429) return null
   if (result.success === true) return 'ok'
   if (result.keyRejected === true) return 'invalid'
   if (typeof result.status === 'number') return 'error' // a 5xx, or a 2xx the app could not read
@@ -132,10 +140,11 @@ export function keyEnteredFallback(result) {
  *   beginEntry(key)            a save starts: the save reports this key, not an older wait
  *   entered(key, verdict)      the save's verdict: sent; null sends nothing and waits
  *   noteCheck(key, verdict)    any check of a key; a waiting key's first 'ok' or 'invalid' is sent
- *   verdictSince(key, t)       the latest verdict made at or after t, or null
+ *   verdictSince(key, t)       the newest 'ok' or 'invalid' made at or after t; else the newest
+ *                              'error' or 'network' made then; else null
  */
 export function createKeyEnteredReporter({ send, hash, now = Date.now, max = 20 }) {
-  const checks = new Map() // hash -> { verdict, at }
+  const checks = new Map() // hash -> { last: { verdict, at }, definite?: { verdict, at } }
   const waiting = new Map() // hash -> since
   const trim = (m) => { while (m.size > max) m.delete(m.keys().next().value) }
   const h = (key) => { try { return typeof key === 'string' && key ? String(hash(key)) : null } catch { return null } }
@@ -157,8 +166,10 @@ export function createKeyEnteredReporter({ send, hash, now = Date.now, max = 20 
     noteCheck(key, verdict) {
       const k = h(key)
       if (!k || !['ok', 'invalid', 'error', 'network'].includes(verdict)) return
+      const seen = { verdict, at: now() }
+      const before = checks.get(k)
       checks.delete(k)
-      checks.set(k, { verdict, at: now() })
+      checks.set(k, { last: seen, definite: final(verdict) ? seen : before?.definite })
       trim(checks)
       if (waiting.has(k) && final(verdict)) {
         waiting.delete(k)
@@ -168,7 +179,9 @@ export function createKeyEnteredReporter({ send, hash, now = Date.now, max = 20 
     verdictSince(key, since) {
       const k = h(key)
       const c = k ? checks.get(k) : undefined
-      return c && c.at >= since ? c.verdict : null
+      if (!c) return null
+      if (c.definite && c.definite.at >= since) return c.definite.verdict
+      return c.last.at >= since ? c.last.verdict : null
     },
     /** Tests only: what is kept. */
     debugState() {
