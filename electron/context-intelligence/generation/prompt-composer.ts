@@ -33,6 +33,7 @@ import {
 } from '../../llm/userInstructionContract';
 import { enumerableFormLine } from '../../llm/answerStyle';
 import { looksLikeQuestion } from '../question/question-resolver';
+import { responseRequestNamesItsSubject } from '../question/turn-classifier';
 
 export interface ComposeInput {
   /** The clock for the TODAY line (tests pass a fixed date; live turns omit it). */
@@ -1651,6 +1652,24 @@ export function notKnownLine(input: { modeId: string | undefined; heard: boolean
   return NOT_KNOWN_LINE;
 }
 /**
+ * A typed "what do I say if they ask about X" (2026-12-18). The resolver used to send it as a request to rephrase the
+ * answer to the PREVIOUS question, with that question in brackets ("do my slides mention parking anywhere"), and the
+ * answer brought the previous question in: parking in 21 of 24 replays, 0 of 24 without the bracket.
+ * The bracket did one useful thing, though: it told the model that words to say were wanted. Without it the same
+ * replays gave the reply as ready-to-say words less often (in quotation marks 14 of 24 with the bracket, 2 of 24
+ * without). This line says that part, and nothing about the earlier question: 14 of 24 in quotation marks and the rest
+ * as first-person speech, parking 0 of 12, and on a price question every one of 12 replies held the user's ceiling.
+ * Typed (or spoken by the user) only: a question HEARD in the meeting is the other person's. Only for a request the
+ * resolver left as asked (responseRequestNamesItsSubject); "What should I say?" keeps its bracket and gets no line.
+ * NATIVELY_OWN_SUBJECT_RESPONSE_REQUEST=0 turns the reading and this line off together.
+ */
+export const WORDING_REQUEST_NOTE = '\n(A request for wording: give the words to say, in first person, ready to say aloud.)';
+export function wordingRequestNote(input: { question: string | undefined; heard: boolean }): string {
+  if (input.heard || process.env.NATIVELY_OWN_SUBJECT_RESPONSE_REQUEST === '0') return '';
+  return responseRequestNamesItsSubject(String(input.question ?? '')) ? WORDING_REQUEST_NOTE : '';
+}
+
+/**
  * ASKED BY THE LECTURER (2026-12-17). In a lecture the heard question is the lecturer's, put to the class. When nothing
  * said or loaded answers it ("does anyone remember which room the lab is in?", "is the midterm open book?"), the
  * answer ended "it's worth checking the course schedule or asking the lecturer directly": advice to ask the person
@@ -2814,7 +2833,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,

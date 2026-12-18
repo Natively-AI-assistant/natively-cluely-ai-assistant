@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto';
 import type { EvidenceScope, PriorTurnDecision, SourceType } from '../contracts/types';
 import { scopeKey } from '../contracts/types';
 import { isRetrievalFixEnabled } from '../contracts/retrieval-flags';
-import { isBareFollowUp, isResponseRequest, isContinuationFragment } from './turn-classifier';
+import { isBareFollowUp, isResponseRequest, isContinuationFragment, responseRequestNamesItsSubject } from './turn-classifier';
 import { isRefinementFollowUp } from '../../llm/FollowUpResolver';
 
 export interface ConversationTurn {
@@ -1026,6 +1026,13 @@ export function resolveReference(
   // opposite outcome, decided by word count. Now both return here, with a
   // reason that says why rather than "no trigger".
   if (hasQuotedSubject(q)) {
+    return { resolved: q, usedState: false, reason: 'CURRENT_QUESTION_CONTAINS_EXPLICIT_ENTITY' };
+  }
+  // "What do I say if they ask about cycling injuries" names its own subject (2026-12-18): it is a new question, not a
+  // request to rephrase the previous answer, and "they" in it is the audience, not a person to resolve. Returned
+  // here, ahead of the pronoun and rephrase branches, for the same reason as the quoted subject above.
+  // NATIVELY_OWN_SUBJECT_RESPONSE_REQUEST=0 gives back the earlier reading.
+  if (process.env.NATIVELY_OWN_SUBJECT_RESPONSE_REQUEST !== '0' && responseRequestNamesItsSubject(q)) {
     return { resolved: q, usedState: false, reason: 'CURRENT_QUESTION_CONTAINS_EXPLICIT_ENTITY' };
   }
   // A value-recall points at the most recent answer that HOLDS a value.

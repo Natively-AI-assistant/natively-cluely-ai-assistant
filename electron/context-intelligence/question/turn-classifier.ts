@@ -848,6 +848,22 @@ export const isBareFollowUp = (raw: string): boolean => {
 export const isResponseRequest = (raw: string): boolean => RESPONSE_REQUEST_RE.test(String(raw).toLowerCase());
 
 /**
+ * A "what do I say" request that NAMES what it is about (2026-12-18). "What do I say if they ask about cycling
+ * injuries" was resolved as a request to rephrase the answer to the previous question ("do my slides mention parking
+ * anywhere"), because the test above reads only the first words. The request then carried the old question in
+ * brackets, and in one of two recordings every answer was about parking (3 of 3), with and without other changes.
+ * A request that goes on with "if / when they ask ...", or with "about / on / for / to" and something that is not a
+ * pointer back ("this", "that", "it", "them", "the last one", "their question"), has its own subject and is a new
+ * question. Everything else ("What should I say?", "How should I answer that?", "What do I say to this question?")
+ * stays a request about the previous turn.
+ */
+const RESPONSE_REQUEST_OWN_SUBJECT_RE = new RegExp(
+  '^(?:(?:what|how) (?:should|do|would|can|could) i (?:say|answer|respond|reply|put|phrase|frame|word)|(?:help me|how to) (?:answer|respond|phrase|say)|what do i say)'
+  + '(?:\\s+(?:next|then|now|here|back))*\\s+(?:if|when|in case|about|regarding|on|for|to)\\s+'
+  + '(?!(?:this|that|it|these|those|them|him|her|here|there|the (?:last|previous|same|above)|(?:this|that|their|his|her|the) (?:\\w+ )?(?:question|point|objection|comment|remark|one))\\b)\\S', 'i');
+export const responseRequestNamesItsSubject = (raw: string): boolean => RESPONSE_REQUEST_OWN_SUBJECT_RE.test(String(raw).toLowerCase().trim());
+
+/**
  * Classify per CLAUSE, then union.
  *
  * A single question can carry a personal claim and a general one at once —
