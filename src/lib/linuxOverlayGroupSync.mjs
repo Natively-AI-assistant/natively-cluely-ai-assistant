@@ -54,19 +54,43 @@ export function pillPositionFromOverlay(overlay, geometry) {
 // rounding at fractional scales. A genuine 1 px drag being ignored is harmless.
 const ECHO_TOLERANCE = 1;
 
+// How long the group must be still before it is pulled back into the work area.
+export const LINUX_GROUP_SETTLE_MS = 400;
+
 /**
  * @param {string} platform process.platform
+ * @param {{ settleMs?: number, setTimer?: typeof setTimeout, clearTimer?: typeof clearTimeout }} [opts]
  * @returns {null | {
  *   noteSet(win: object, bounds: {x:number,y:number,width:number,height:number}): void,
  *   isEcho(win: object, bounds: {x:number,y:number,width:number,height:number}): boolean,
  *   shouldSet(current: object, target: object): boolean,
  *   overlayPositionFromPill: typeof overlayPositionFromPill,
+ *   settle(fn: () => void): void,
+ *   cancelSettle(): void,
  * }}
  */
-export function createLinuxOverlayGroupSync(platform) {
+export function createLinuxOverlayGroupSync(
+  platform,
+  { settleMs = LINUX_GROUP_SETTLE_MS, setTimer = setTimeout, clearTimer = clearTimeout } = {},
+) {
   if (platform !== 'linux') return null;
   const lastSet = new WeakMap();
+  let settleTimer = null;
   return {
+    // Linux has no 'moved' (drag released) event. Run `fn` once the group has
+    // stopped moving for settleMs: each new call restarts the wait, so a drag
+    // in progress is never pulled back, only where it came to rest.
+    settle(fn) {
+      if (settleTimer !== null) clearTimer(settleTimer);
+      settleTimer = setTimer(() => {
+        settleTimer = null;
+        fn();
+      }, settleMs);
+    },
+    cancelSettle() {
+      if (settleTimer !== null) clearTimer(settleTimer);
+      settleTimer = null;
+    },
     noteSet(win, bounds) {
       lastSet.set(win, { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height });
     },

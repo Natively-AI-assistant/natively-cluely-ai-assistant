@@ -9,5 +9,11 @@ export interface LinuxOverlayGroupSync {
   isEcho(win: object, bounds: Rect): boolean;
   shouldSet(current: Rect, target: Rect): boolean;
   overlayPositionFromPill(pill: { x: number; y: number }, g: PillGeometry): { x: number; y: number };
+  settle(fn: () => void): void;
+  cancelSettle(): void;
 }
-export function createLinuxOverlayGroupSync(platform: string | undefined | null): LinuxOverlayGroupSync | null;
+export const LINUX_GROUP_SETTLE_MS: number;
+export function createLinuxOverlayGroupSync(
+  platform: string | undefined | null,
+  opts?: { settleMs?: number; setTimer?: (fn: () => void, ms: number) => unknown; clearTimer?: (t: any) => void },
+): LinuxOverlayGroupSync | null;

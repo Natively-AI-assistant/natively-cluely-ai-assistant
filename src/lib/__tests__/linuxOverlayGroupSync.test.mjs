@@ -127,3 +127,44 @@ test('Linux fix: a real pill drag moves the overlay with it, then settles', () =
   assert.deepEqual(pillPositionFromOverlay(r.overlay, geometry(r.overlay)), { x: 300, y: 200 });
   assert.deepEqual({ x: r.pill.x, y: r.pill.y }, { x: 300, y: 200 });
 });
+
+function fakeTimers() {
+  let now = 0; let seq = 0; const pending = new Map();
+  return {
+    setTimer: (fn, ms) => { const id = ++seq; pending.set(id, { at: now + ms, fn }); return id; },
+    clearTimer: id => { pending.delete(id); },
+    advance(ms) {
+      now += ms;
+      for (const [id, t] of [...pending]) if (t.at <= now) { pending.delete(id); t.fn(); }
+    },
+    get pending() { return pending.size; },
+  };
+}
+
+test('settle (Linux pull-back): runs once, only after the group has been still for settleMs', () => {
+  const timers = fakeTimers();
+  const sync = createLinuxOverlayGroupSync('linux', { settleMs: 400, ...timers });
+  let clamps = 0;
+  // A drag: a move every 16 ms for ~1 s never lets the timer fire.
+  for (let i = 0; i < 60; i++) { sync.settle(() => clamps++); timers.advance(16); }
+  assert.equal(clamps, 0, 'no pull-back while the drag is still moving');
+  timers.advance(399 - 16);
+  assert.equal(clamps, 0);
+  timers.advance(17);
+  assert.equal(clamps, 1, 'pulled back once the drag came to rest');
+  timers.advance(5000);
+  assert.equal(clamps, 1, 'and only once');
+});
+
+test('settle can be cancelled; the default delay is exported', async () => {
+  const timers = fakeTimers();
+  const sync = createLinuxOverlayGroupSync('linux', { ...timers });
+  let clamps = 0;
+  sync.settle(() => clamps++);
+  sync.cancelSettle();
+  timers.advance(10_000);
+  assert.equal(clamps, 0);
+  assert.equal(timers.pending, 0);
+  const { LINUX_GROUP_SETTLE_MS } = await import('../linuxOverlayGroupSync.mjs');
+  assert.ok(LINUX_GROUP_SETTLE_MS >= 200 && LINUX_GROUP_SETTLE_MS <= 1000);
+});

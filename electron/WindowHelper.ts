@@ -2196,6 +2196,9 @@ export class WindowHelper {
     const overlay = this.overlayWindow;
     if (overlay && !overlay.isDestroyed() && !this.auxSyncing && !sync.isEcho(overlay, overlay.getBounds())) {
       this.positionOverlayAuxWindows();
+      // A real move (user drag or resize): once it comes to rest, pull the
+      // whole group back into the work area, as macOS does on 'moved'.
+      sync.settle(() => this.clampOverlayGroupIntoWorkArea());
     }
     this.repositionOverlayPopovers();
   }
@@ -2209,6 +2212,7 @@ export class WindowHelper {
     if (!pill || pill.isDestroyed() || !overlay || overlay.isDestroyed()) return;
     const p = pill.getBounds();
     if (sync.isEcho(pill, p)) return;
+    sync.settle(() => this.clampOverlayGroupIntoWorkArea());
     const o = overlay.getBounds();
     const target = sync.overlayPositionFromPill(p, {
       panelCentre:
