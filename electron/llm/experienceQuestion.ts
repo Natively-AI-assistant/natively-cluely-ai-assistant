@@ -83,7 +83,7 @@ function howIsYourTool(q: string): RegExpExecArray | null {
   return ORDINARY_WORD_TOOLS.has(word.toLowerCase()) && !/^[A-Z]/.test(word) ? null : m;
 }
 /** A previous question the resolver glued on in a bracket: "Any gRPC experience? (follow-up to: "Have you used Redis?")". */
-const RESOLVER_BRACKET_TAIL_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/;
+export const RESOLVER_BRACKET_TAIL_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/;
 /** The question was read by one of the loose forms ("how is your X", "any X experience"), not by EXPERIENCE_QUESTION_RE. */
 function usesLooseToolForm(q: string): boolean {
   if (process.env.NATIVELY_SHORT_TOOL_ASK !== '0') {
@@ -115,6 +115,26 @@ function execExperience(q: string): RegExpExecArray | null {
 const OWNERSHIP_QUESTION_RE = /\bhave you (?:ever |actually |personally )?(?:owned|held|overseen|supervised|presented|reported|hired|recruited|trained|mentored|coached|negotiated|launched|implemented|introduced|chaired|audited|taught|been (?:responsible|accountable) for|been in charge of|had (?:responsibility|ownership|accountability|oversight) (?:for|of|over))\b/i;
 export function isOwnershipExperienceQuestion(question: string): boolean {
   return OWNERSHIP_QUESTION_RE.test(String(question ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''));
+}
+
+/**
+ * "Have you planned weekend cover?" (2026-12-18). "Planned" is in neither list above, so the question got no note
+ * about work done at all, only the general one for the user's own side ("you may say how the user generally
+ * approaches it"), and the answer explained how they would plan it and never said they have not: 9 of 9 recordings.
+ * A further list of verbs for a duty someone has carried out. The same words also ask about the interview itself
+ * ("have you prepared any questions for us?", "have you reviewed the job description?", "have you interviewed
+ * elsewhere?"): those are left out, and so is a question whose object only points back ("I sent the case study. Have
+ * you reviewed it?"): what "it" is decides whether a résumé could say. NATIVELY_EXPERIENCE_DUTY_VERBS=0 turns this off.
+ */
+const DUTY_VERBS = 'planned|organi[sz]ed|scheduled|rostered|designed|created|set up|prepared|delivered|produced|developed|co-?ordinated|budgeted|forecast(?:ed)?|drafted|analy[sz]ed|reviewed|tested|procured|sourced|purchased|installed|maintained|processed|monitored|tracked|resolved|investigated|assessed|approved|signed off|administered|inducted|onboarded|appraised|interviewed|facilitated|hosted|pitched|invoiced|reconciled|migrated|automated|configured|documented|scoped|estimated|escalated|sold';
+const DUTY_QUESTION_RE = new RegExp(`\\bhave you (?:ever |actually |personally )?(?:${DUTY_VERBS})\\b`, 'i');
+/** After the verb: a word that only points back, alone or before a word that is no noun ("it before", "this in production", "one already"). */
+const POINTS_BACK_OBJECT_RE = new RegExp(`\\bhave you (?:ever |actually |personally )?(?:${DUTY_VERBS})\\s+(?:(?:it|them)\\b|(?:that|this|those|these|one|any|some)(?=\\s*(?:[?.,!]|$)|\\s+(?:before|yet|already|all|too|then|now|again|yourself|personally|recently|lately|properly|fully|here|there|in|on|at|for|with|by|to|from|out|up|much|often|either|as|so|and|or|though|ever|together|alone|through|over|since|when|while|of)\\b))`, 'i');
+const NOT_A_DUTY_RE = /\b(?:interviewed (?:with|at|for|here|before|anywhere)\b|for (?:us|me|today|this (?:interview|role|job|meeting|position))|with us\b|(?:our|this company['’]s) (?:[\w-]+ ){0,2}(?:products?|site|website|app|company|job|role|posting|ad|advert|description|values|process|offer|package|team|accounts?|report)|the (?:job description|job spec|posting|role description|advert|website|offer|package|contract)|elsewhere|anything\b|any (?:questions|others?)\b|your (?:notice|move|commute|start date|references?|questions|availability|diary|calendar|cv|résumé|resume|house|home|flat|car|visa|paperwork)|with your (?:current |present |old |last )?(?:employer|manager|boss|company|agency|recruiter))/i;
+export function isDutyExperienceQuestion(question: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.NATIVELY_EXPERIENCE_DUTY_VERBS === '0') return false;
+  const q = String(question ?? '').replace(RESOLVER_BRACKET_TAIL_RE, '');
+  return DUTY_QUESTION_RE.test(q) && !NOT_A_DUTY_RE.test(q) && !POINTS_BACK_OBJECT_RE.test(q);
 }
 
 export function isExperienceQuestion(question: string): boolean {
@@ -478,7 +498,7 @@ export function asksAboutPerson(question: string): boolean {
  */
 export function asksAboutNamedTool(question: string): boolean {
   const asked = askedTool(question);
-  return Boolean(asked && asked.name.length && !asked.determiner && !asked.name.some((w) => CALENDAR_WORDS.has(w.toLowerCase())));
+  return Boolean(asked && asked.name.length && !asked.determiner && !asked.name.some(isCalendarWord));
 }
 
 /** Where the record names the tool: in a skills list (`listed`), and the lines of work that name it (`where`). */
@@ -518,6 +538,18 @@ function locateInRecord(named: RegExp, text: string): { listed: boolean; where: 
 
 const CALENDAR_WORDS = new Set(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'january', 'february', 'march',
   'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']);
+/**
+ * A day, a month or a holiday, written with a capital like a name. The plural counts too (2026-12-18): "Have you worked
+ * Sundays?" was read as a tool called Sundays, and the request said "Sundays is nowhere in the user's record, so they
+ * have not used it. First: 'No, I haven't used Sundays.'" NATIVELY_CALENDAR_PLURAL_NOT_TOOL=0 reads only the singular.
+ */
+const HOLIDAY_WORDS = new Set(['christmas', 'easter', 'holiday', 'holidays', 'weekend', 'weekends']);
+function isCalendarWord(word: string): boolean {
+  const w = word.toLowerCase();
+  if (CALENDAR_WORDS.has(w)) return true;
+  if (process.env.NATIVELY_CALENDAR_PLURAL_NOT_TOOL === '0') return false;
+  return HOLIDAY_WORDS.has(w) || (w.endsWith('s') && CALENDAR_WORDS.has(w.slice(0, -1)));
+}
 
 /**
  * `wholeRecord` false: the record text is only part of the résumé (a large one handed over in passages, or one cut to
@@ -563,7 +595,7 @@ export function toolRecordVerdict(question: string, record: string, wholeRecord 
   }
   const full = asked.name.join(' ');
   // A day or a month is written like a name and is never a tool ("Are you good with Friday?").
-  if (asked.name.some((w) => CALENDAR_WORDS.has(w.toLowerCase()))) return null;
+  if (asked.name.some(isCalendarWord)) return null;
   const vendorless = asked.name.filter((w, i) => !(i < asked.name.length - 1 && VENDOR_WORDS.has(w.toLowerCase()))).join(' ');
   const names = [...new Set([full, vendorless])];
   for (const name of names) {

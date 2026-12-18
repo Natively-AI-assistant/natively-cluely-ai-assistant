@@ -165,10 +165,16 @@ export function ownAnswerDecidedLine(labels: readonly string[]): string {
  * Under the question itself on a decided turn, in place of the general own-side note (which allows "what is
  * typical" and forbids asking back: right for "how many services do you run", wrong here).
  */
-export function ownAnswerDecidedNote(labels: readonly string[]): string {
+export function ownAnswerDecidedNote(labels: readonly string[], env: Record<string, string | undefined> = process.env): string {
   if (!labels.length) return '';
   return `\n(This asks for the user's own answer about ${labels.join('; ')}: something only they know. If their notes or their own words above state it, `
-    + 'say that, as written. Otherwise do not state it or pick it for them, and do not answer a different question: write what the last section below says.)';
+    + 'say that, as written. Otherwise do not state it or pick it for them, and do not answer a different question: write what the last section below says.)'
+    // 2026-12-18: 4 of 12 recorded hours answers ended both options on a promise ("and I'm happy to keep that up here").
+    // Replayed at six such questions, with and without the line at the same moment: a promise or a word on what they
+    // are comfortable with in 13 of 18 answers without it, 0 of 18 with it; two labelled options 18 of 18 each. A
+    // looser wording ("each option says only that") still left some. NATIVELY_HOURS_OPTION_PAST=0 leaves the line out.
+    + (labels.includes(HOURS_WORKED_LABEL) && env.NATIVELY_HOURS_OPTION_PAST !== '0'
+      ? '\n(It asks what they have done so far. Each option states that one fact and stops: no word on what they are comfortable with, open to or would do in this job.)' : '');
 }
 
 /**
@@ -400,7 +406,7 @@ export function saidOwnLines(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 
  * relocated a depot?" are about duties, which a résumé does list, as are "have you run shifts?" and "done shift planning?".
  */
 const HOURS_ADVERBS = '(?:(?:ever|actually|personally|also|previously|always|regularly|often|mostly|mainly|usually|normally) ){0,2}';
-const HOURS_WORDS = '(?:nights?|night[- ]shifts?|weekends?|evenings?|split shifts?|shift work|shifts|overtime|bank holidays?|unsoci(?:al|able) hours|long hours|part[- ]time|full[- ]time|remote(?:ly)?|from home|abroad|overseas|away from home)';
+const HOURS_WORDS = '(?:nights?|night[- ]shifts?|weekends?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|christmas|easter|new year|(?:public |school )?holidays|evenings?|split shifts?|shift work|shifts|overtime|bank holidays?|unsoci(?:al|able) hours|long hours|part[- ]time|full[- ]time|remote(?:ly)?|from home|abroad|overseas|away from home)';
 export const HOURS_WORKED_RE = new RegExp(
   `\\b(?:have|had|did|do) you ${HOURS_ADVERBS}(?:work(?:ed|ing)?|done|doing|do|cover(?:ed|ing)?)\\s+(?:any |many |much |a lot of |regular |the odd )?${HOURS_WORDS}\\b`
   + '(?!\\s+(?:planning|plans?|rotas?|scheduling|schedules?|management|patterns?|handovers?|reports?|managers?|supervisors?|leaders?|teams?|staff|workers?|crews?)\\b)'
@@ -414,7 +420,7 @@ export function asksHoursWorked(question: string): boolean {
 }
 const WHERE_BASED_LABEL = 'where they live and whether they would move';
 const RELOCATION_LABEL = 'relocating';
-const HOURS_TERM_RE = /\b(?:night|weekend|evening|split shift|shift|overtime|bank holiday|unsoci(?:al|able) hours|long hours|part[- ]time|full[- ]time|remote|from home|abroad|overseas|away from home|travel|commut|relocat)/gi;
+const HOURS_TERM_RE = /\b(?:night|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day|christmas|easter|new year|holidays|evening|split shift|shift|overtime|bank holiday|unsoci(?:al|able) hours|long hours|part[- ]time|full[- ]time|remote|from home|abroad|overseas|away from home|travel|commut|relocat)/gi;
 const JOB_PLACE_RE = /\b(?:[Bb]ased (?:in|at|out of)|[Ll]ocated in|[Ll]ocation\s*[:\-]|[Oo]ffice in|[Ss]ite in)\s*((?:\p{Lu}[\p{L}'’-]+)(?:[ -]\p{Lu}[\p{L}'’-]+){0,2})/gu;
 /**
  * A posting, for deciding what the user's own material states. Stricter than `isJobPosting` on one point: a file

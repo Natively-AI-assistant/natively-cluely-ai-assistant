@@ -17,7 +17,7 @@
 // explicitly framed as untrusted data.
 
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
-import { isExperienceQuestion, isOwnershipExperienceQuestion, mentionsToolWord, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool, asksAboutPerson } from '../../llm/experienceQuestion';
+import { isExperienceQuestion, isOwnershipExperienceQuestion, isDutyExperienceQuestion, RESOLVER_BRACKET_TAIL_RE, mentionsToolWord, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool, asksAboutPerson } from '../../llm/experienceQuestion';
 import { markedLabelRewriteFor, rewriteMarkedEvidence, rewriteMarkedText } from './markedNotes';
 import { ownAnswerShapeSection, ownAnswerShapeSystemSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE, asksHoursWorked } from './ownAnswerShape';
 import { privateTypedNote } from './privateFacts';
@@ -1542,9 +1542,20 @@ const RESUME_RECORD_MODES: ReadonlySet<string> = new Set(['looking-for-work', 't
 
 /** Hours, travel and place: asked "have you worked nights?", no résumé says, and only the user knows. */
 const NOT_ON_A_RESUME_RE = /\b(?:nights?|night[- ]shifts?|weekends?|shift work|shifts|overtime|bank holidays?|travel(?:l?ed|l?ing)?|remote(?:ly)?|from home|abroad|overseas|part[- ]time|full[- ]time|relocat\w*|commut\w*|hybrid)\b/i;
+/** A verb for running something other people do. */
+const MANAGING_VERB_RE = /\bhave you (?:ever |actually |personally )?(?:managed|led|run|supervised|overseen)\b/i;
+/** How or where the candidate worked: not on a résumé either. */
+const HOW_THEY_WORKED_RE = /\b(?:remotely|from home|abroad|overseas|part[- ]time|full[- ]time|hybrid)\b/i;
 /** A question about work done that names no tool and is not about hours, travel or place. */
 function asksPlainWorkDone(q: string): boolean {
-  return (isExperienceQuestion(q) || isOwnershipExperienceQuestion(q)) && !asksAboutPerson(q) && !asksAboutNamedTool(q) && !mentionsToolWord(q) && !pronounExperienceSubject(q) && !NOT_ON_A_RESUME_RE.test(q);
+  // With the further duty verbs (2026-12-18) a word for hours no longer shuts out a question whose verb is a duty or
+  // managing one: "have you planned weekend cover?" and "have you managed a night shift?" ask about a duty, which a
+  // résumé lists. Every other verb keeps the exclusion ("have you taken overtime?"), and so do the candidate's own
+  // hours ("have you worked nights?", read by asksHoursWorked) and how or where they worked.
+  const dutyVerb = process.env.NATIVELY_EXPERIENCE_DUTY_VERBS !== '0' && (isDutyExperienceQuestion(q) || MANAGING_VERB_RE.test(q.replace(RESOLVER_BRACKET_TAIL_RE, '')));
+  const ownHours = process.env.NATIVELY_EXPERIENCE_DUTY_VERBS !== '0' && asksHoursWorked(q);
+  const notOnResume = ownHours || (dutyVerb ? HOW_THEY_WORKED_RE.test(q) : NOT_ON_A_RESUME_RE.test(q));
+  return (isExperienceQuestion(q) || isOwnershipExperienceQuestion(q) || isDutyExperienceQuestion(q)) && !asksAboutPerson(q) && !asksAboutNamedTool(q) && !mentionsToolWord(q) && !pronounExperienceSubject(q) && !notOnResume;
 }
 /** An earlier question of that kind was already answered in this conversation (its "Question heard in the meeting:" line is there). */
 function plainWorkAnsweredEarlier(conversation: string): boolean {
