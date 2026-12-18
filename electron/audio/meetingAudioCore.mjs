@@ -449,9 +449,10 @@ export function createMeetingAudioRecorder({ platform, emit, fallback, ownSpeech
     },
     /**
      * The provider's connection is open. `reopen`: why the class opened a new
-     * one, in its own words; without them it is the first one, or the app
-     * stopped and started the class. While a stand-in leads, the one that is
-     * down opens one every minute: not told.
+     * one, in its own words ('none': it is the same one, said again); without
+     * them it is the first one, or the app stopped and started the class.
+     * While a stand-in leads, the one that is down opens one every minute:
+     * not told.
      */
     sttConnected(channel, reopen) {
       const c = channelOf(channel)

@@ -5069,7 +5069,7 @@ export class AppState {
       this.meetingAudio.sttStarted(gapSource);
       return rawStart();
     };
-    stt.on('connected', (about?: { reopen?: SttReopen }) => this.meetingAudio.sttConnected(gapSource, about?.reopen));
+    stt.on('connected', (about?: { reopen?: SttReopen | 'none' }) => this.meetingAudio.sttConnected(gapSource, about?.reopen));
     stt.on('transcript', (segment: { text: string, isFinal: boolean, confidence: number, speakerId?: string, voiceEpoch?: number }) => {
       // While a stand-in leads, the primary's partials wait; its first final
       // means it is back (and is dropped when the stand-in already said it).

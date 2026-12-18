@@ -674,6 +674,9 @@ export class NativelyProSTT extends EventEmitter {
         // Voice numbers restart on a new socket, as on the relay's own upstream
         // reconnects: this socket's lines carry its own window number.
         const socketEpoch = nextVoiceEpoch();
+        // The server says 'connected' again on this socket each time it opens its
+        // own provider again (ElevenLabs after quiet, or another provider).
+        let announced = false;
         this.ws = ws;
 
         // CRITICAL: every handler below captures `ws` locally and gates on
@@ -794,7 +797,8 @@ export class NativelyProSTT extends EventEmitter {
                         this.target.sameUrlFailures = 0;
                         this.emitTelemetry('relay_connected', { kind, region: this.target.config?.selectedRegion ?? 'railway', firstConnectMs });
                     }
-                    this.emit('connected', { provider: msg.provider, channel: this.channel, ...this.reopen.opened() });
+                    this.emit('connected', { provider: msg.provider, channel: this.channel, ...(announced ? { reopen: 'none' } : this.reopen.opened()) });
+                    announced = true;
                     // Delay resetting reconnectAttempts: only reset after 5 s of stability.
                     // An immediate reset means every rapid 1006 loop re-uses the minimum
                     // 1500 ms delay, causing an infinite tight reconnect storm.

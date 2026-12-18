@@ -57,7 +57,7 @@ export interface MeetingAudioRecorder {
   sttBuilt(channel: MeetingAudioChannel, id: string, about?: { streaming?: boolean; noKey?: boolean }): void;
   sttStarted(channel: MeetingAudioChannel): void;
   sttStopped(channel: MeetingAudioChannel): void;
-  sttConnected(channel: MeetingAudioChannel, reopen?: SttReopen): void;
+  sttConnected(channel: MeetingAudioChannel, reopen?: SttReopen | 'none'): void;
   sttRetry(channel: MeetingAudioChannel, err: unknown, httpStatus?: number): void;
   sttSwitched(channel: MeetingAudioChannel, change: { from: string; to: string; reason: string }): void;
 }

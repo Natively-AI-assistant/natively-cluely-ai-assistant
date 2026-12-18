@@ -2679,7 +2679,7 @@
     },
     {
       "name": "stt_connected",
-      "tells": "A streaming speech-to-text provider opened its connection on one channel and is ready for audio: the first time, and after each drop. A new connection that stt_reconnect does not count as a drop is not sent here either. Providers without a connection (Groq, Azure, IBM Watson, a local model, a server of the user's) and Google never send it, so its absence says nothing about them. Not sent for a provider that is down while another stands in. At most 11 per channel and meeting.",
+      "tells": "A streaming speech-to-text provider opened its connection on one channel and is ready for audio: the first time, and after each drop. A new connection that stt_reconnect does not count as a drop is not sent here either, nor is our server saying again that it is ready on a connection that stayed open. Providers without a connection (Groq, Azure, IBM Watson, a local model, a server of the user's) and Google never send it, so its absence says nothing about them. Not sent for a provider that is down while another stands in. At most 11 per channel and meeting.",
       "fields": {
         "channel": {
           "type": "string",
@@ -2728,7 +2728,7 @@
     },
     {
       "name": "stt_reconnect",
-      "tells": "A streaming speech-to-text provider lost its connection on one channel and is getting it back: one per failed attempt (stt_error is sent for the first of a row only). Not a drop, so not sent and not counted: a new connection the app or the provider made on purpose (another language or sample rate, 'Answer Now' with NVIDIA NIM, the provider's limit on a session's length, a restart of our server), one after the provider closed a silent connection, and an error that left the connection open. At most 10 per channel and meeting, so 10 means a connection that kept dropping; if most of them say 'unknown', it may be a provider that keeps ending quiet connections without saying so.",
+      "tells": "A streaming speech-to-text provider lost its connection on one channel and is getting it back: one per failed attempt (stt_error is sent for the first of a row only). Not a drop, so not sent and not counted: a new connection the app or the provider made on purpose (another language or sample rate, 'Answer Now' with NVIDIA NIM, the provider's limit on a session's length, a restart of our server), one after the provider closed a silent connection, an error that left the connection open, and our server opening its own provider again, or another one, while the app's connection to it stayed open. At most 10 per channel and meeting, so 10 means a connection that kept dropping; if most of them say 'unknown', it may be a provider that keeps ending quiet connections without saying so.",
       "fields": {
         "channel": {
           "type": "string",
@@ -2761,7 +2761,7 @@
         },
         "reason": {
           "type": "string",
-          "meaning": "Why, as far as the error says: 'network' (no connection, name not found, reset), 'timeout', 'server_error' (HTTP 5xx), 'rate_limit' (HTTP 429), 'closed' (it broke off or the provider cut it, with no error of its own), 'unknown' (the provider ended it normally and did not say why: silence, a limit of its own or a fault, the app cannot tell) or 'other' (an error that is none of these).",
+          "meaning": "Why, as far as the error says: 'network' (no connection, name not found, reset), 'timeout', 'server_error' (HTTP 5xx), 'rate_limit' (HTTP 429), 'closed' (it broke off or the provider cut it, with no error of its own), 'unknown' (the connection ended without an error and without a reason, or a new one was announced and nothing said why: it can be silence, a limit of the provider's, a restart or a fault, the app cannot tell) or 'other' (an error that is none of these).",
           "values": [
             "network",
             "timeout",

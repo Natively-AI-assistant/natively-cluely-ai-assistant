@@ -252,6 +252,53 @@ describe('Natively', () => {
   test('cut off', (t) => {
     aDrop(t, 'natively', 'closed', (h) => { closes(h.socket, 1006); h.wait(3000); h.again() })
   })
+  // The server says 'connected' on the same socket each time it opens its own provider again:
+  // ElevenLabs after two quiet minutes, or another provider when one gives up.
+  const ready = (h, provider) => json(h.socket, { status: 'connected', provider, finish: true })
+  test('12 times "connected" on one socket: one connection and no drop, and everybody else still gets every one', (t) => {
+    const heard = []
+    const h = notADrop(t, 'natively', (h) => {
+      h.stt.on('connected', (about) => heard.push(about))
+      for (let i = 0; i < 12; i++) { ready(h, 'elevenlabs'); h.wait(120_000 / 12) }
+    })
+    assert.equal(h.sockets.length, 1)
+    assert.equal(heard.length, 12)
+    for (const about of heard) assert.deepEqual([about.provider, about.channel], ['elevenlabs', 'mic'])
+  })
+  test('after them a real drop is one drop, and the new socket may say it again too', (t) => {
+    aDrop(t, 'natively', 'closed', (h) => {
+      for (let i = 0; i < 12; i++) ready(h, 'elevenlabs')
+      closes(h.socket, 1006)
+      h.wait(3000)
+      h.again()
+      for (let i = 0; i < 12; i++) ready(h, 'elevenlabs')
+    })
+  })
+  test('the server goes over to another provider: no drop', (t) => {
+    const h = notADrop(t, 'natively', (h) => {
+      json(h.socket, { status: 'provider_switched', from: 'soniox', to: 'deepgram', reason: 'x', has_replay: true })
+      ready(h, 'deepgram')
+      h.wait(15_000)
+      ready(h, 'elevenlabs')
+    })
+    assert.equal(h.sockets.length, 1)
+  })
+  test('repeated ones use up none of the ten: 11 real drops are ten events', (t) => {
+    const h = after(t, 'natively', (h) => {
+      for (let i = 0; i < 11; i++) {
+        for (let n = 0; n < 12; n++) ready(h, 'elevenlabs')
+        h.wait(15_000)
+        closes(h.socket, 1006)
+        h.wait(3000)
+        h.again()
+      }
+    })
+    assert.equal(h.sockets.length, 12)
+    assert.deepEqual([h.drops(), h.connected()], [Array(10).fill('closed'), 11])
+  })
+  test('a server restart after repeated ones is still no drop', (t) => {
+    notADrop(t, 'natively', (h) => { ready(h, 'elevenlabs'); closes(h.socket, 1001, 'server_restart'); h.wait(3000); h.again(); ready(h, 'elevenlabs') })
+  })
   test('a link that went dead is cut by the class itself', (t) => {
     aDrop(t, 'natively', 'closed', (h) => { h.wait(90_000); h.again() })
   })

@@ -664,6 +664,7 @@ describe('speech to text', () => {
         h.audio.sttRetry('mic', error(why), 408)
       }
       h.audio.sttRetry('mic', error('none'), 0)
+      h.audio.sttConnected('mic', 'none')
     }
     assert.deepEqual(told(h), [])
     // Ten real ones after all that are still told, with the reason the class gives.
@@ -675,7 +676,7 @@ describe('speech to text', () => {
     both.audio.sttStopped('mic'); both.audio.sttStarted('mic'); both.audio.sttConnected('mic', 'closed')
     assert.deepEqual(told(both), [['stt_reconnect', 'closed'], ['stt_connected', undefined]])
     // The error told the drop: the return is told too, whatever the class says about it, and no second drop.
-    for (const why of ['planned', 'closed', undefined]) {
+    for (const why of ['planned', 'closed', 'none', undefined]) {
       const after = open()
       after.audio.sttRetry('mic', new Error('socket hang up'), 0)
       after.clock.now += 700

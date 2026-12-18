@@ -11,12 +11,15 @@
  * planned  the app or the provider did it on purpose: a setting changed, a limit
  *          of the provider's own was reached, its server restarts
  * idle     the provider closed a connection nothing was heard on
- * unknown  the provider ended it normally and did not say why
+ * unknown  it ended without an error and without a reason, so the class cannot tell
  * closed   it broke off, or the provider cut it
  */
 export type SttReopen = 'planned' | 'idle' | 'unknown' | 'closed';
 
-/** On an Error only: the connection stays open, or there is none to lose (an upload). */
+/**
+ * none  the connection is still the same one: an Error that left it open (or an
+ *       upload, which has none), or a 'connected' said again on it
+ */
 export type SttErrorReopen = SttReopen | 'none';
 
 /** Of several causes before the next connection is open, the one furthest to the right is told. */
