@@ -97,6 +97,35 @@ describe('stripQuotedText: no content in renderer error text', () => {
     assert.equal(stripQuotedText("Can't render: the list doesn't exist"), "Can't render: the list doesn't exist")
   })
 
+  test('the V8 messages that print a value without quotes: the value goes, the reason stays', () => {
+    const text = 'Tell me about Acmecorp and Globexia'
+    const probes = [
+      [() => 'x' in text, "Cannot use \"…\" operator to search for \"…\" in \"…\""],
+      [() => new RegExp('Tell me (Acmecorp'), 'Invalid regular expression: "…": Unterminated group'],
+      [() => BigInt(text), 'Cannot convert "…" to a BigInt'],
+      [() => new Intl.DateTimeFormat(text), 'Invalid language tag: "…"'],
+      [() => new Intl.NumberFormat('en', { style: 'currency', currency: text }), 'Invalid currency code : "…"'],
+      [() => new Intl.DateTimeFormat('en', { timeZone: text }), 'Invalid time zone specified: "…"'],
+      [() => new Intl.DisplayNames('en', { type: text }), 'Value "…" out of range for Intl.DisplayNames options property type'],
+      [() => structuredClone(Symbol(text)), '"…" could not be cloned.'],
+    ]
+    for (const [fn, want] of probes) {
+      const message = thrown(fn).message
+      assert.ok(message.includes('Acmecorp'), `V8 still prints the value: ${message}`)
+      assert.equal(stripQuotedText(message), want, message)
+    }
+    // Chromium's wording of the clone error keeps its code part.
+    assert.equal(stripQuotedText("Failed to execute 'structuredClone' on 'Window': Symbol(Tell me Acmecorp) could not be cloned."), 'Failed to execute "…" on "…": "…" could not be cloned.')
+  })
+
+  test('only the first line: a parser quotes its input on the lines below', () => {
+    const message = 'Parse error on line 2:\nTell me about Acmecorp and Globexia\n--------^\nExpecting \'SEMI\', got \'NEWLINE\''
+    assert.equal(stripQuotedText(message), 'Parse error on line 2:')
+    assert.equal(stripQuotedText('Converting circular structure to JSON\r\n    --> starting at object with constructor \'Acmecorp\''), 'Converting circular structure to JSON')
+    // A JSON excerpt that holds a newline is still one span.
+    assert.equal(stripQuotedText(thrown(() => JSON.parse('Tell\nme about Acmecorp')).message), 'Unexpected token "…", "…" is not valid JSON')
+  })
+
   test('a React minified error: its args (prop values) do not survive the scrubber', () => {
     const message = 'Minified React error #31; visit https://react.dev/errors/31?args[]=object%20with%20keys%20%7BAcmecorp%2C%20Globexia%7D for the full message or use the non-minified dev environment for full errors and additional helpful warnings.'
     const props = rendererErrorProps('overlay', readRendererPayload({ source: 'boundary', name: 'Error', message, stack: '' }))

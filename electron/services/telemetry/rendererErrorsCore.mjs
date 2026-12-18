@@ -75,10 +75,30 @@ const PROPERTY_NAME = /^'(?:[A-Za-z_$][\w$]{0,63}|\d{1,9})'$/
 const PROPERTY_BEFORE = /\((?:reading|setting) $/
 // A closing double quote with nothing that opened it: what follows it is cut too.
 const STRAY_QUOTE = /[”][\s\S]*$/
+// The V8 and Chromium messages that print a value without quotes, each with
+// its value replaced (the probes in the test file are the real messages).
+const BARE_VALUES = [
+  // 'x' in text: "Cannot use 'in' operator to search for 'x' in <the string>"
+  [/(\bto search for [\s\S]*? in )[\s\S]*$/, '$1"…"'],
+  // new RegExp(text): "Invalid regular expression: /<pattern>/<flags>: <reason>"
+  [/(\bInvalid regular expression: )\/[\s\S]*\/[a-z]*(: )/, '$1"…"$2'],
+  // BigInt(text): "Cannot convert <value> to a BigInt"
+  [/(\bCannot convert )[\s\S]*?( to a BigInt)/, '$1"…"$2'],
+  // Intl: "Invalid language tag: <tag>", "Invalid currency code : <code>",
+  // "Invalid time zone specified: <zone>" (and any other "Invalid …: <value>")
+  [/(\bInvalid (?!regular expression)[A-Za-z ]{1,40}? ?: )[\s\S]*$/, '$1"…"'],
+  // Intl: "Value <value> out of range for … options property …"
+  [/(\bValue )[\s\S]*?( out of range for )/, '$1"…"$2'],
+  // structuredClone, postMessage: "<value> could not be cloned."
+  [/(\bon '[^'\n]*': )[\s\S]*?( could not be cloned)/, '$1"…"$2'],
+  [/^(?!Failed to execute)[\s\S]*?( could not be cloned)/, '"…"$1'],
+]
 
 /**
  * A renderer error's text with what it quoted removed: every quoted span is "…",
- * nothing after a JSON position marker. Not the scrubber (paths, keys, emails):
+ * nothing after a JSON position marker, only the first line (a parser's message
+ * quotes its input on the lines below), and the value V8 prints bare in a few
+ * messages (BARE_VALUES) is "…" too. Not the scrubber (paths, keys, emails):
  * that runs after this. Never throws.
  */
 export function stripQuotedText(text) {
@@ -91,6 +111,8 @@ export function stripQuotedText(text) {
       const first = FIRST_QUOTE.exec(s.slice(0, verdict))
       if (first) s = `${s.slice(0, first.index)}"…"${s.slice(verdict)}`
     }
+    s = s.split(/\r?\n|\r/, 1)[0]
+    for (const [re, to] of BARE_VALUES) s = s.replace(re, to)
     s = s.replace(QUOTED, (span, at, whole) => {
       if (span === '"…"') return span
       const property = PROPERTY_NAME.test(span) && PROPERTY_BEFORE.test(whole.slice(Math.max(0, at - 9), at)) && whole[at + span.length] === ')'

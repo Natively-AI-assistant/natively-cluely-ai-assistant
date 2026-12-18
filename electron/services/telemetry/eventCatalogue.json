@@ -133,7 +133,7 @@
         },
         "error_message": {
           "type": "string",
-          "meaning": "The error in its own words with every quoted span replaced by \"…\", nothing after a JSON position, and paths, emails, keys, hosts and queries removed; at most 300 characters. A property name V8 quotes in \"Cannot read properties of undefined (reading 'x')\" stays, because it is code."
+          "meaning": "The first line of the error in its own words with every quoted span replaced by \"…\", nothing after a JSON position, the value V8 prints without quotes in a few messages (BigInt, RegExp, Intl, 'in', structuredClone) replaced too, and paths, emails, keys, hosts and queries removed; at most 300 characters. A property name V8 quotes in \"Cannot read properties of undefined (reading 'x')\" stays, because it is code."
         },
         "error_where": {
           "type": "string",
