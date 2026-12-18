@@ -885,6 +885,11 @@ export class ModesManager {
                 // read), preserving backward compatibility with older modes.
             }
         }
+        // A new name or template on the active mode can change what setting_changed
+        // calls it (a built-in id, 'custom'). Read only for those two fields, so the
+        // source-contract self-heal on read costs nothing more.
+        const namesMode = updates.name !== undefined || updates.templateType !== undefined;
+        const before = namesMode ? this.storedModeForTelemetry() : null;
         DatabaseManager.getInstance().updateMode(id, {
             ...rest,
             ...(resolvedSourceContract !== undefined
@@ -892,6 +897,10 @@ export class ModesManager {
                 : {}),
         });
         this.invalidateActiveModeCache();
+        if (before && before.read && before.mode?.id === id) {
+            const after = this.storedModeForTelemetry();
+            if (after.read) modeTelemetry()?.tellSettingChange('mode', before.mode, after.mode);
+        }
     }
 
     /**

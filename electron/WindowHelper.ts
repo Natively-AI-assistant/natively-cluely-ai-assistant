@@ -1045,6 +1045,8 @@ export class WindowHelper {
 
       wc.on('did-finish-load', () => {
         console.log(`[Renderer:${tag}] did-finish-load (bundle evaluated)`);
+        // A fresh page: a hang before the reload is over (renderer_unresponsive is told again).
+        forgetHang(tag);
         // The Interface Opacity live-preview (see setLauncherOpacityPreview)
         // toggles the launcher window's native vibrancy/background/shadow
         // outside of React — those native properties survive a same-window

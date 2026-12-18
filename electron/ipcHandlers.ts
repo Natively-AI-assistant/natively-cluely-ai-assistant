@@ -21817,7 +21817,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             return proRefusal();
           }
         }
-        mgr.updateMode(id, updates);
+        asUser(() => mgr.updateMode(id, updates));
         return { success: true };
       } catch (e: any) {
         console.error('[IPC] modes:update error:', e);

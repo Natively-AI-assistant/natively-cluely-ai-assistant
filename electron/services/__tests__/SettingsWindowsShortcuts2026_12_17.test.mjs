@@ -546,6 +546,8 @@ describe('wiring', () => {
     const b = body(windowHelper, 'private attachRendererDiagnostics(')
     assert.match(b, /on\('unresponsive'[\s\S]{0,400}tellUnresponsive\(tag\)/)
     assert.match(b, /on\('responsive'[\s\S]{0,400}tellResponsive\(tag\)/)
+    assert.match(b, /on\('did-finish-load'[\s\S]{0,200}forgetHang\(tag\)/, 'a reload ends a hang')
+    assert.match(b, /on\('closed', \(\) => forgetHang\(tag\)\)/)
   })
 
   test('shortcuts: every verdict goes through markRegistration; a full pass is bracketed', () => {
@@ -566,6 +568,10 @@ describe('wiring', () => {
   test('mode: told by the one place that sets it, and when the active mode is deleted', () => {
     assert.match(body(modes, 'public setActiveMode('), /tellSettingChange\('mode'/)
     assert.match(body(modes, 'public deleteMode('), /tellSettingChange\('mode'/)
+    // Renaming the active mode to or from General, or changing its template, changes its value too.
+    const u = body(modes, 'public updateMode(')
+    assert.match(u, /const namesMode = updates\.name !== undefined \|\| updates\.templateType !== undefined;/)
+    assert.match(u, /before\.mode\?\.id === id[\s\S]{0,200}tellSettingChange\('mode'/)
   })
 
   test("the user's own changes run inside asUser, synchronously; the app's own run of a handler does not", () => {
@@ -573,6 +579,7 @@ describe('wiring', () => {
       ['set-undetectable', 'appState.setUndetectable('],
       ['set-auto-answer-enabled', 'appState.setAutoAnswerEnabled(Boolean(enabled))'],
       ['modes:delete', 'deleteMode('],
+      ['modes:update', 'mgr.updateMode(id, updates)'],
       ['set-default-model', 'cm.setDefaultModel(modelId)'],
       ['set-stt-provider', 'setSttProvider('],
     ]
