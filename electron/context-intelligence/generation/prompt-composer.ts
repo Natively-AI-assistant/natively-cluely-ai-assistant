@@ -31,7 +31,7 @@ import {
   userInstructionsOverrideAppLength,
   USER_INSTRUCTION_AUTHORITY_NOTE,
 } from '../../llm/userInstructionContract';
-import { enumerableFormLine } from '../../llm/answerStyle';
+import { enumerableFormLine, ENUMERABLE_FORM_LINE } from '../../llm/answerStyle';
 import { looksLikeQuestion } from '../question/question-resolver';
 import { responseRequestNamesItsSubject } from '../question/turn-classifier';
 
@@ -537,11 +537,46 @@ function fallbackGuidance(d: Readonly<TurnDecision>, p: ModePolicy): string {
  * three things to cover. First, tell me about yourself" asks for no list. All
  * three drew the line before this gate.
  */
-function listFormLine(d: Readonly<TurnDecision>): string {
+/**
+ * A TYPED line that opens with a request verb is an instruction to the assistant (2026-12-18). The gate above reads
+ * only question-shaped sentences, because a heard "I did the migration in three steps" is a statement. So a typed
+ * "list the limits as bullets" (no question word, no question mark) never got the list line, while "list what i want
+ * as bullets" got it only because of the word "what". Replayed 16 times, "list the limits as bullets" came back as a
+ * paragraph in about half the answers.
+ * Only the opening verb counts: "he gave me three reasons. summarise them in a sentence" names a set and asks for a
+ * sentence, and gets no line.
+ */
+export const TYPED_REQUEST_OPENER_RE = /^\s*(?:(?:please|pls|ok(?:ay)?|now|and|then|just|also)[\s,]+)*(?:list|write|give|show|name|outline|summari[sz]e|sum\s+up|recap|draft|put|make|break|lay\s+out|enumerate|number|bullet|rank|note|jot|turn|format|rewrite|redo)\b/i;
+/**
+ * The line for it. Replayed on four recorded Seminar requests, five times each, interleaved: as recorded 4 of 20 were
+ * a paragraph; with this line 0 of 20 (12 bullets, 8 numbered); with the spoken-question line (ENUMERABLE_FORM_LINE)
+ * 0 of 20 too, but all numbered and 6 of them run together on one line.
+ * "With only the items asked for" and not "five items at most": with the cap, 3 of 42 lists gained an item that was not
+ * asked for (a planned follow-up study listed as a limit); with this ending 0 of 24, and 24 of 24 were bullets where 13
+ * of 24 were a paragraph with no line.
+ */
+export const TYPED_LIST_FORM_LINE = 'The user typed a request for a list: answer as a list, one short item per line, with only the items asked for.';
+/** When the request says bullets it gets bullets: with the line above, "write my status as three bullets" came back numbered 3 of 3 (bullets 3 of 3 with no line). */
+export const TYPED_BULLETS_FORM_LINE = 'The user typed a request for bullets: answer as a bulleted list, one short item per line, with only the items asked for.';
+/** A typed request that turns a list DOWN ("rewrite that without the bullets") names bullets and wants none. */
+export const TYPED_LIST_TURNED_DOWN_RE = /\b(?:without|no|not|drop|remove|lose|skip|minus|instead\s+of|rather\s+than|don'?t\s+(?:use|give|want|need))\b[^.?!]{0,24}\b(?:bullets?|bullet\s+points?|lists?|numbered|numbering)\b/i;
+
+export function listFormLine(d: Readonly<TurnDecision>, typedByUser = false): string {
   if (d.questionTypes.includes('CODING_TASK' as never)) return '';
+  const typed = typedByUser && process.env.NATIVELY_TYPED_LIST_FORM !== '0';
+  // "Bullets" counts in the user's own words only, not in a previous question the resolver glued on in a bracket.
+  const saysBullets = /\bbullet/i.test(d.resolvedQuestion.replace(/\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/, ''));
   for (const sentence of d.resolvedQuestion.split(/(?<=[.?!])\s+/)) {
-    const line = looksLikeQuestion(sentence) ? enumerableFormLine(sentence) : '';
-    if (line) return line;
+    if (typed && TYPED_LIST_TURNED_DOWN_RE.test(sentence)) continue;
+    if (looksLikeQuestion(sentence)) {
+      const line = enumerableFormLine(sentence);
+      // Typed, and it says bullets ("list what i want as bullets"): the same bullets line as the request with no question word.
+      if (line) return typed && line === ENUMERABLE_FORM_LINE && saysBullets ? TYPED_BULLETS_FORM_LINE : line;
+      continue;
+    }
+    if (!typed || !TYPED_REQUEST_OPENER_RE.test(sentence)) continue;
+    const line = enumerableFormLine(sentence);
+    if (line) return line !== ENUMERABLE_FORM_LINE ? line : saysBullets ? TYPED_BULLETS_FORM_LINE : TYPED_LIST_FORM_LINE;
   }
   return '';
 }
@@ -2676,7 +2711,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
   const defaultLength = input.defaultLengthDirective?.trim() && !userInstructionsOverrideAppLength(userAnalysis)
     ? renderDefaultLength(input.defaultLengthDirective, Boolean(userBlock))
     : '';
-  const listForm = input.diagramTurn ? '' : listFormLine(d);
+  const listForm = input.diagramTurn ? '' : listFormLine(d, input.typedByUser === true);
   const diagramTurn = renderDiagramTurn(input.diagramTurn);
 
   const nothingAttachedFastTurn = d.retrievalPlan.path === 'FAST'
