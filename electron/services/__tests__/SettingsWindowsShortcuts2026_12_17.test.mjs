@@ -15,7 +15,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { EventEmitter } from 'node:events'
-import { build } from 'esbuild'
+import vm from 'node:vm'
+import { createRequire } from 'node:module'
+import { build, transformSync } from 'esbuild'
 import { SETTING_VALUES, aiRoute, modeValue, settingChange } from '../telemetry/settingsDiffCore.mjs'
 import {
   RENDERER_WINDOW_VALUES, acceleratorToSend, caughtBy, createShortcutReporter, createWindowSignals,
@@ -384,6 +386,116 @@ describe('overlay_visibility, from the app', () => {
     const sender = read('electron/services/telemetry/settingsWindowsShortcuts.ts')
     assert.doesNotMatch(sender, /win\.on\(\s*'(show|hide)'/)
   })
+})
+
+// ── The real WindowHelper show and hide paths, run in a VM on fake windows ──
+// The platform is injected, so the win32-only shield branch of switchToOverlay
+// runs on any host. The sender is the real bundled one (or `{}`, as a load
+// failure would leave it), and every call on the fake windows is recorded, so
+// the window calls can be compared with and without telemetry.
+const nodeRequire = createRequire(import.meta.url)
+const WINDOW_HELPER_JS = transformSync(windowHelperSrc, { loader: 'ts', format: 'cjs' }).code
+function fakeBrowserWindow(label, log, { visible = false } = {}) {
+  const state = { visible, bounds: { x: 200, y: 100, width: 600, height: 400 } }
+  const known = {
+    isDestroyed: () => false,
+    isVisible: () => state.visible,
+    isMinimized: () => false,
+    isFocused: () => false,
+    getBounds: () => ({ ...state.bounds }),
+    getPosition: () => [state.bounds.x, state.bounds.y],
+    getSize: () => [state.bounds.width, state.bounds.height],
+    getMinimumSize: () => [0, 0],
+    webContents: { id: 1, send() {}, isDestroyed: () => false },
+    show: () => { log.push([label, 'show']); state.visible = true },
+    showInactive: () => { log.push([label, 'showInactive']); state.visible = true },
+    hide: () => { log.push([label, 'hide']); state.visible = false },
+    setBounds: (b) => { log.push([label, 'setBounds']); state.bounds = { ...state.bounds, ...b } },
+  }
+  return new Proxy(known, {
+    get(t, name) {
+      if (name in t) return t[name]
+      if (typeof name !== 'string') return undefined
+      return (...args) => { log.push([label, name, ...args.filter((a) => typeof a !== 'function')]) }
+    },
+  })
+}
+function helperRun(platform, sender, { mode = 'overlay', overlayVisible = false, passthrough = false, contentProtection = false } = {}) {
+  const log = []
+  const module = { exports: {} }
+  vm.runInNewContext(WINDOW_HELPER_JS, {
+    module, exports: module.exports, __dirname: os.tmpdir(), console: { log() {}, warn() {}, error() {}, info() {}, debug() {} },
+    process: Object.create(process, { platform: { value: platform } }),
+    setTimeout: (fn, ms) => { log.push(['timer', ms]); return { unref() {} } },
+    clearTimeout: () => {},
+    setImmediate, Buffer,
+    require: (name) => {
+      if (name === './services/telemetry/settingsWindowsShortcuts') return sender
+      if (name === 'electron') return { app: { isPackaged: false, dock: undefined }, BrowserWindow: { getFocusedWindow: () => null, getAllWindows: () => [] }, screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }), getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }) } }
+      if (name === './services/KeybindManager') return { KeybindManager: { getInstance: () => ({ setMode() {} }) } }
+      if (name.startsWith('node:') || name === 'path' || name === 'fs' || name === 'os') return nodeRequire(name)
+      return {}
+    },
+  })
+  const overlay = fakeBrowserWindow('overlay', log, { visible: overlayVisible })
+  const launcher = fakeBrowserWindow('launcher', log, { visible: !overlayVisible })
+  const helper = Object.create(module.exports.WindowHelper.prototype)
+  Object.assign(helper, {
+    currentWindowMode: mode, overlayWindow: overlay, launcherWindow: launcher, pillWindow: null, toggleWindow: null,
+    isWindowVisible: true, contentProtection, overlayBounds: null, lastOverlayUiState: null, lastLauncherShowInactive: null,
+    opacityTimeout: null, launcherShowOwed: false, overlayHeldHidden: false,
+    appState: { getOverlayMousePassthrough: () => passthrough, getUndetectable: () => false, getHideDockIcon: () => false, reassertUndetectableStealth() {}, settingsWindowHelper: { reposition() {} }, recordNativeOomOutboundIpc() {} },
+    stopStealthTyping: () => log.push(['stopStealthTyping']),
+    applyOverlayAuxVisibility: (want) => log.push(['aux', want]),
+    setWindowVisible: (v) => log.push(['setWindowVisible', v]),
+    setOverlayUiState: () => log.push(['setOverlayUiState']),
+    getDisplayWorkArea: () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+  })
+  return { helper, log, overlay }
+}
+const PATHS = [
+  { name: 'showOverlay, click-through on', shown: true, opts: { passthrough: true }, run: (h) => h.showOverlay() },
+  { name: 'showOverlay, interactive', shown: true, opts: {}, run: (h) => h.showOverlay() },
+  { name: 'switchToOverlay, plain', shown: true, opts: { mode: 'launcher' }, run: (h) => h.switchToOverlay(true) },
+  { name: 'switchToOverlay, focused', shown: true, opts: { mode: 'launcher' }, run: (h) => h.switchToOverlay(false) },
+  { name: 'switchToOverlay, undetectable (win32 shield)', shown: true, opts: { mode: 'launcher', contentProtection: true }, run: (h) => h.switchToOverlay(true) },
+  { name: 'hideMainWindow', shown: false, opts: { overlayVisible: true }, run: (h) => h.hideMainWindow() },
+  { name: 'hideOverlay', shown: false, opts: { overlayVisible: true }, run: (h) => h.hideOverlay() },
+  { name: 'switchToOverlay, notepad meeting (hidden)', shown: false, opts: { mode: 'launcher', overlayVisible: true }, run: (h) => h.switchToOverlay(true, { hidden: true }) },
+  { name: 'switchToLauncher', shown: false, opts: { overlayVisible: true }, run: (h) => h.switchToLauncher(true) },
+]
+
+describe('overlay_visibility, through the real WindowHelper paths', () => {
+  for (const platform of ['darwin', 'win32']) {
+    for (const p of PATHS) {
+      test(`${platform}: ${p.name} sends one overlay_visibility (shown: ${p.shown}); the same state again sends none; window calls unchanged`, async () => {
+        const h = rig()
+        try {
+          // Baseline: the opposite state, told by the matching path, so this path is a real change.
+          const { helper, log, overlay } = helperRun(platform, app, p.opts)
+          app.watchOverlayWindow(overlay)
+          if (p.shown) app.tellOverlayHidden(); else app.tellOverlayShown()
+          await turn(); await turn()
+          const before = h.named('overlay_visibility').length
+          p.run(helper)
+          p.run(helper)
+          await turn(); await turn()
+          assert.deepEqual(h.named('overlay_visibility').slice(before).map((r) => r.properties), [{ shown: p.shown }])
+          // The same path with the sender missing (`{}`): the window calls, their order and arguments are identical.
+          const bare = helperRun(platform, {}, p.opts)
+          p.run(bare.helper)
+          p.run(bare.helper)
+          assert.deepEqual(log, bare.log)
+          assert.ok(log.some(([w, m]) => w === 'overlay' && /^(show|showInactive|hide)$/.test(m)), 'the path touched the overlay')
+          if (p.opts.contentProtection) {
+            // The opacity shield is the win32 branch only.
+            const shielded = log.some(([w, m, v]) => w === 'overlay' && m === 'setOpacity' && v === 0)
+            assert.equal(shielded, platform === 'win32')
+          }
+        } finally { h.done() }
+      })
+    }
+  }
 })
 
 describe('window events, sent', () => {
