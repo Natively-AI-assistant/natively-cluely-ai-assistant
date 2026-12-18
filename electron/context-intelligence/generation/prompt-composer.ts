@@ -561,6 +561,42 @@ export const TYPED_BULLETS_FORM_LINE = 'The user typed a request for bullets: an
 /** A typed request that turns a list DOWN ("rewrite that without the bullets") names bullets and wants none. */
 export const TYPED_LIST_TURNED_DOWN_RE = /\b(?:without|no|not|drop|remove|lose|skip|minus|instead\s+of|rather\s+than|don'?t\s+(?:use|give|want|need))\b[^.?!]{0,24}\b(?:bullets?|bullet\s+points?|lists?|numbered|numbering)\b/i;
 
+/**
+ * "... in one sentence" (2026-12-18).
+ *
+ * A question that states its own length gets no length default, and the style directive for it ("STYLE: Answer in ONE
+ * short sentence") never reaches the model on this path, so nothing in the request carried the count. Across all
+ * recordings 7 of 46 answers ran longer than the number of sentences asked for: typed "give me the main result in one
+ * sentence" in Seminar got a second sentence ("That's the main result on slide 5.") in 4 of 6, and a heard "What is a
+ * WMS, in one sentence?" in Sales got a question back after it in 2 of 2.
+ * The count is read in the question's own words, not in a previous question the resolver glued on, and "a sentence or
+ * two" is not a count. NATIVELY_SENTENCE_COUNT_LINE=0 turns this off.
+ */
+export const SENTENCE_COUNT_RE = /\b(?:in|within)\s+(one|a\s+single|a|two|three|four|five|[1-5])\s+(?:(?:simple|short|plain|quick|clear|brief)\s+)?sentences?\b(?!\s+or\b)|\b(one|two|three)[- ]sentence\s+(?:summary|answer|version|explanation|description|reply|recap|overview|pitch|definition|take)\b/i;
+const SENTENCE_COUNT_WORDS: Record<string, string> = { '1': 'one', '2': 'two', '3': 'three', '4': 'four', '5': 'five', a: 'one', 'a single': 'one' };
+export function sentenceCountLine(question: string, gistInUse = false): string {
+  if (process.env.NATIVELY_SENTENCE_COUNT_LINE === '0') return '';
+  const own = String(question ?? '').replace(/\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/, '');
+  const m = SENTENCE_COUNT_RE.exec(own);
+  if (!m) return '';
+  // When in doubt, no line (the request then reads as it did before). A count per item ("each limit in one
+  // sentence"), a count turned down or already used ("not in one sentence", "you answered in one sentence, say
+  // more"), an upper bound ("in two sentences max"), and a count for a first part only ("in one sentence, then an
+  // example") are not "exactly N sentences and nothing else".
+  if (/\b(?:each|every|per|apiece|respectively|say more|expand|elaborate|more detail|longer)\b/i.test(own)) return '';
+  if (/(?:\b(?:not|never|more than|longer than|rather than|instead of|answered|replied|said|wrote|gave|have to be|need to be)|n['\u2019]t)\b[^.?!]*$/i.test(own.slice(0, m.index))) return '';
+  if (/^\s*,?\s*(?:max|maximum|at (?:the )?most|tops|or so|and|then|plus|followed by|with|before|first)\b/i.test(own.slice(m.index + m[0].length))) return '';
+  const said = (m[1] ?? m[2]).toLowerCase().replace(/\s+/g, ' ');
+  const n = SENTENCE_COUNT_WORDS[said] ?? said;
+  // The [[GIST]] line: "write nothing after it" dropped it (0 of 6 recorded answers against 5 of 6 without the line),
+  // and "no second sentence" alone still lost it on 8 of 11 answers past forty words. Named as separate, it stayed on
+  // 14 of 14, with the count still met in 32 of 32. Only where the system prompt asks for that line.
+  const gist = gistInUse ? ' The [[GIST]] line is not part of it.' : '';
+  return (n === 'one'
+    ? 'This question asks for one sentence: the spoken answer is exactly one sentence, with no second sentence.'
+    : `This question asks for ${n} sentences: the spoken answer is exactly ${n} sentences, with none added.`) + gist;
+}
+
 export function listFormLine(d: Readonly<TurnDecision>, typedByUser = false): string {
   if (d.questionTypes.includes('CODING_TASK' as never)) return '';
   const typed = typedByUser && process.env.NATIVELY_TYPED_LIST_FORM !== '0';
@@ -2761,6 +2797,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     ? renderDefaultLength(input.defaultLengthDirective, Boolean(userBlock))
     : '';
   const listForm = input.diagramTurn ? '' : listFormLine(d, input.typedByUser === true);
+  const asksSentenceCount = !input.diagramTurn && !d.questionTypes.includes('CODING_TASK' as never);
   const diagramTurn = renderDiagramTurn(input.diagramTurn);
 
   const nothingAttachedFastTurn = d.retrievalPlan.path === 'FAST'
@@ -2938,6 +2975,9 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     input.answeringRules?.trim() && input.heardQuestion ? push('answering_rules', answeringRulesSection(input.answeringRules)) : '',
     listForm
       ? push('list_form', `<presentation_instruction note="Form for this question. Affects layout ONLY.">\n${listForm}\n</presentation_instruction>`)
+      : '',
+    asksSentenceCount && sentenceCountLine(d.resolvedQuestion)
+      ? push('sentence_count', `<presentation_instruction note="Length this question asks for. Affects length ONLY.">\n${sentenceCountLine(d.resolvedQuestion, system.includes('[[GIST]]'))}\n</presentation_instruction>`)
       : '',
     defaultLength ? push('default_length', defaultLength) : '',
     // After the length default on purpose: the note says what that limit does
