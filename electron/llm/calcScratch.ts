@@ -219,6 +219,10 @@ export class StreamingCalcFilter {
       if (this.mode === 'scanning') {
         const m = this.buf.match(OPEN_RE);
         if (m) {
+          // `[[CALC]` at the very end of what has arrived may still grow its second `]`: wait for it. Taken as the
+          // whole tag, the second bracket became the first line of the working, and a block the model never closed
+          // was then shown ("]\nbudget = 18000 ...") instead of hidden (2026-12-18).
+          if (!final && m[0].length === this.buf.length && /\[\[/.test(m[0]) && !m[0].endsWith(']]')) return out;
           this.mode = 'suppressing';
           this.buf = this.buf.slice(m[0].length);
           this.absorbed = '';

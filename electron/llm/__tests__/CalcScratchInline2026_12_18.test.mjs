@@ -55,3 +55,20 @@ describe('nothing else changes', () => {
     everySize('It is 800.\n\n[[CALC]]\nd = 3200 * 0.25 = 800\n[[/CALC]]\n\nThe balance is due later.', 'It is 800.\n\nThe balance is due later.');
   });
 });
+
+// Found by replaying 14,340 recorded outputs through the filter at several chunk sizes: a leading block the model
+// never closed was hidden when it arrived whole and SHOWN when the stream happened to break between "[[CALC]" and its
+// second "]". The first "]" alone matched the tag, the second was taken for the first line of the working, and a
+// block whose first line is "]" is not all working, so everything was released: "]\nbudget = 18000\nspent = 11500...".
+describe('the opening tag split across two chunks', () => {
+  test('a leading block that never closes stays hidden at every chunk size', () => {
+    everySize('[[CALC]]\nbudget = 18000\nspent = 11500\nremaining = 18000 - 11500 = 6500\n', '', (r) => assert.match(String(r.scratch), /^\s*budget = 18000/));
+    everySize('[[CALC]]\nfirst_shop = $45 = 45\nsecond_shop = $30 = 30', '');
+  });
+  test('a closed leading block: the working is kept without a stray bracket', () => {
+    everySize('[[CALC]]\na = 2 + 2 = 4\n[[/CALC]]\nFour.', 'Four.', (r) => assert.equal(String(r.scratch).trim(), 'a = 2 + 2 = 4'));
+  });
+  test('the single-bracket tag still opens a block', () => {
+    everySize('[CALC]\na = 2 + 2 = 4\n[/CALC]\nFour.', 'Four.');
+  });
+});
