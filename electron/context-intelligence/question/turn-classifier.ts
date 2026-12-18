@@ -163,7 +163,10 @@ const TEEN_WORD: Record<string, number> = {
 };
 const TENS_WORD: Record<string, number> = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
 const NUMBER_WORD_RE = /\b(?:oh|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|and)\b/i;
-const SPOKEN_ID_RE = /\b([A-Za-z][A-Za-z]{1,11}|number|no\.?|ticket|incident|issue|item|case|question|step|section|version|page|chapter|round|level)([\s-]+)((?:(?:oh|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|and)\b[\s-]*){1,8})/gi;
+// An "and" belongs to the run only when a number word follows it (2026-12-18): "question three and the next one" lost
+// its "and" ("question 3 the next one"). The form before that date is kept for NATIVELY_SPOKEN_QUANTITIES=0.
+const SPOKEN_ID_RE = /\b([A-Za-z][A-Za-z]{1,11}|number|no\.?|ticket|incident|issue|item|case|question|step|section|version|page|chapter|round|level)([\s-]+)((?:(?:oh|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|and(?=[\s-]+(?:oh|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)\b))\b[\s-]*){1,8})/gi;
+const SPOKEN_ID_RE_BEFORE_20261218 = /\b([A-Za-z][A-Za-z]{1,11}|number|no\.?|ticket|incident|issue|item|case|question|step|section|version|page|chapter|round|level)([\s-]+)((?:(?:oh|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|and)\b[\s-]*){1,8})/gi;
 const PLAIN_ENGLISH_BEFORE = /^(?:the|a|an|of|for|in|on|at|to|with|and|or|have|has|had|are|is|was|were|be|been|about|than|only|just|these|those|my|our|your|their|his|her|its|all|any|some|last|next|first|other|top|over|under)$/i;
 
 /** "two oh six" → "206"; "twenty six oh one" → "2601"; "one hundred four" → "104". Null when the run is not a clean number. */
@@ -186,6 +189,48 @@ export const spokenDigitsToNumber = (run: string): string | null => {
   }
   return out || null;
 };
+
+/**
+ * Number words that are an amount, a range or two numbers, not one identifier (2026-12-18).
+ * The identifier rule below fires after ANY ordinary word once the run has two number words, and it glued these
+ * into one number before the model saw the question:
+ *   "Another vendor quoted us twelve fifty a seat"  -> "quoted us 1250 a seat"
+ *   "We are between ten and twenty people"          -> "between 1020 people"
+ *   "the rollout takes two three weeks"             -> "takes 23 weeks"
+ *   "Do we get twenty four seven support"           -> "get 247 support"
+ *   "do questions three and four"                   -> "do questions 34"
+ * Recorded twice each in a sales call, all 12 answers were right before and after the change: the heard words also
+ * stand in the transcript part of the request. What changes is the question the model, the routing decision and
+ * the retrieval query are given.
+ *
+ * joinsTwoNumbers: an "and" between two number words joins two numbers, unless it follows "hundred" ("one hundred
+ * and four" is one). No identifier is read that way, so it holds after every word, "page ten and eleven" included.
+ *
+ * readsAsAmount + AMOUNT_HEAD_RE: exactly two single digits ("two three weeks"), or a teen or a tens number
+ * followed by more ("twelve fifty", "nineteen ninety nine", "twenty four seven"), stay as heard ONLY after a word
+ * that takes an amount and cannot be a record key (do, pay, charge, quoted, us, takes, get, need ...). After any
+ * other word the rule converts as before: "bug twelve fifty", "build fifteen twenty failed", "inc forty four
+ * seventy one" and "jira twelve forty" are identifiers, and the first form of this change broke them.
+ * Not covered: a run that opens with a single digit still converts ("we pay nine fifty" -> "pay 950", "by nine
+ * thirty" -> "by 930"), because "debug two fifteen" is read the same way.
+ * NATIVELY_SPOKEN_QUANTITIES=0 turns both off.
+ */
+const NUMBER_WORD_ONLY_RE = /^(?:oh|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)$/;
+export const joinsTwoNumbers = (run: string): boolean => {
+  const all = run.trim().toLowerCase().split(/[\s-]+/).filter(Boolean);
+  for (let i = 1; i < all.length - 1; i++) {
+    if (all[i] === 'and' && all[i - 1] !== 'hundred' && NUMBER_WORD_ONLY_RE.test(all[i - 1]) && NUMBER_WORD_ONLY_RE.test(all[i + 1])) return true;
+  }
+  return false;
+};
+export const readsAsAmount = (run: string): boolean => {
+  const w = run.trim().toLowerCase().split(/[\s-]+/).filter((x) => x && x !== 'and');
+  if (w.some((x) => x === 'oh' || x === 'zero' || x === 'hundred')) return false;
+  if (w.length === 2 && w[0] in DIGIT_WORD && w[1] in DIGIT_WORD) return true;
+  const firstGroup = w[0] in TEEN_WORD ? 1 : w[0] in TENS_WORD ? (w[1] in DIGIT_WORD ? 2 : 1) : 0;
+  return firstGroup > 0 && w.length > firstGroup;
+};
+const AMOUNT_HEAD_RE = /^(?:do|does|did|doing|pay|pays|paid|paying|charge|charges|charged|charging|cost|costs|costing|quote|quotes|quoted|quoting|offer|offers|offered|offering|get|gets|got|getting|need|needs|needed|take|takes|took|taking|make|makes|made|give|gives|gave|sell|sells|sold|buy|buys|bought|spend|spends|spent|earn|earns|earned|save|saves|saved|lose|loses|lost|us|me|you|him|them|we|it|that|this|between|around|roughly|approximately|nearly|almost|exactly|maybe|say|like|by|from|until|till|before|after|within|every|per|plus|minus|times)$/i;
 
 const FRAGMENT_LEAD_IN_RE = /^(?:(?:yeah|yes|yep|okay|ok|so|and|right|well|hmm|um|uh|no wait|wait|then|now|also|but|anyway|basically|actually)[,\s]+)+/i;
 const FRAGMENT_HEDGE_TAIL_RE = /(?:[,\s]+(?:i think|i guess|if you know|if you can|if possible|if that helps|roughly|approximately|or whatever|or so|please|again|same doc|same file|same document|from the doc|from the file|from the sheet|off the top of your head|you know|right|okay|ok|yeah|if))+[?.!\s]*$/i;
@@ -220,12 +265,15 @@ export const canonicalizeSttSpellings = (s: string): string => {
   // don't have a P3 in my notes"). Only identifier-shaped heads (a digit in
   // them) lose the apostrophe; ordinary nouns and contractions are untouched.
   out = out.replace(/\b([a-z]*\d[a-z0-9-]*)'s\b(?=\s+\w)/gi, '$1');
-  out = out.replace(SPOKEN_ID_RE, (m: string, head: string, gap: string, run: string, offset: number, whole: string) => {
+  out = out.replace(process.env.NATIVELY_SPOKEN_QUANTITIES === '0' ? SPOKEN_ID_RE_BEFORE_20261218 : SPOKEN_ID_RE, (m: string, head: string, gap: string, run: string, offset: number, whole: string) => {
     const countWords = (t: string) => t.trim().split(/[\s-]+/).filter((w) => w && w.toLowerCase() !== 'and').length;
     // "X and seventy one Y" is two quantities joined by a conjunction, not an
     // identifier after X (measured 2026-09-19: "forty four people and seventy
     // one tickets" → "forty four people 71 tickets" — the "and" was eaten).
     if (/^and\b/i.test(run.trim())) return m;
+    const amounts = process.env.NATIVELY_SPOKEN_QUANTITIES !== '0';
+    // "ten and twenty", "three and four": two numbers, after any word (joinsTwoNumbers).
+    if (amounts && joinsTwoNumbers(run)) return m;
     // A NUMBER WORD IS NEVER THE HEAD. The head needs two letters, so in "i n c
     // forty four seventy one" the spelled-out "c" cannot be one and "forty"
     // became it: "i n c forty 471" — a corrupted identifier, worse than an
@@ -261,6 +309,8 @@ export const canonicalizeSttSpellings = (s: string): string => {
     // 2026-11-13, F-CTX-10: "Which 1 would you use" reached the question line).
     const identifierHead = /[A-Z0-9]/.test(head.slice(1)) || /\d/.test(head) || /^(?:number|no\.?|ticket|incident|issue|item|case|question|step|section|version|page|chapter|round|level)$/i.test(head);
     if (!digits || (!identifierHead && runWords.length < 2)) return m;
+    // A price or a range after a word that takes an amount stays as heard (readsAsAmount).
+    if (!identifierHead && amounts && AMOUNT_HEAD_RE.test(head) && readsAsAmount(run)) return m;
     const trailing = run.slice(run.trimEnd().length);
     return `${head} ${digits}${trailing}`;
   });
