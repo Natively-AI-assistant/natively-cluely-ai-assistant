@@ -59,14 +59,50 @@ const HOW_IS_YOUR_TOOL_RE = new RegExp(
 const ORDINARY_WORD_TOOLS = new Set(`go swift ruby rust spark flask spring vault flux unity celery hive express remix helm envoy consul chef puppet cargo
 oracle lambda sentry nomad packer stripe julia dart nexus pulsar bash git jest react vue unreal blender electron conda pip yarn maven presto argo
 rancher nats tomcat babel rollup bootstrap tailwind sass storybook travis mocha jasmine postman swagger sidekiq gatsby symfony`.split(/\s+/));
+/**
+ * The short spoken forms (2026-12-18): "Any gRPC experience?", "gRPC experience?", "What's your Kafka experience?",
+ * "Ever used Redis?", "Used Redis before?", "Have you ever touched Rust?", "Familiar with Kafka?". None matched, so in
+ * a technical interview "Any gRPC experience?" (gRPC nowhere on the résumé) got neither the code's verdict nor the
+ * full-record note, and both recorded answers added a claim the résumé does not hold ("I'm comfortable with
+ * protobuf-style contracts", "haven't used gRPC in production").
+ * As with "how is your X": only a known tool or language, ending the question, and an ordinary-word name only when
+ * written with a capital. NATIVELY_SHORT_TOOL_ASK=0 turns this off.
+ */
+const TOOL_ALT = `(?:${[...KNOWN_TOOL_WORDS].join('|')}|${HOW_IS_YOUR_EXTRA_TOOLS.join('|')})(?![\\w+#.-]*\\w)`;
+const TOOL_ENDS = '[\\s?.!,]*(?:\\((?:follow-up to|referring to|rephrasing request):[^]*\\)\\s*)?$';
+const SHORT_TOOL_ASK_RE = new RegExp(
+  `\\b(?:any|much|some|what(?:'s|\u2019s| is) your|do you have(?: any| much| some)?|got any)\\s+(?=${TOOL_ALT}\\s+experience\\b${TOOL_ENDS})`
+  + `|(?:^|[.?!,]\\s+)(?:(?:and|so|ok(?:ay)?)[\\s,]+)?(?=${TOOL_ALT}\\s+experience\\s*\\?${TOOL_ENDS})`
+  + `|(?:^|[.?!,]\\s+)(?:(?:and|so|ok(?:ay)?)[\\s,]+)?(?:ever\\s+)?used\\s+(?=${TOOL_ALT}\\s*(?:before|at all|much|professionally|in production)?${TOOL_ENDS})`
+  + `|\\bhave you (?:ever\\s+)?(?:touched|tried|played with|picked up)\\s+(?=${TOOL_ALT}\\s*(?:before|at all|much|professionally|in production)?${TOOL_ENDS})`
+  + `|(?:^|[.?!,]\\s+)(?:(?:and|so|ok(?:ay)?)[\\s,]+)?(?:you\\s+)?familiar with\\s+(?=${TOOL_ALT}${TOOL_ENDS})`, 'i');
 function howIsYourTool(q: string): RegExpExecArray | null {
-  const m = HOW_IS_YOUR_TOOL_RE.exec(q);
+  const m = HOW_IS_YOUR_TOOL_RE.exec(q) ?? (process.env.NATIVELY_SHORT_TOOL_ASK === '0' ? null : SHORT_TOOL_ASK_RE.exec(q));
   if (!m) return null;
   const word = /^[\w+#.-]+/.exec(q.slice(m.index + m[0].length))?.[0] ?? '';
   return ORDINARY_WORD_TOOLS.has(word.toLowerCase()) && !/^[A-Z]/.test(word) ? null : m;
 }
+/** A previous question the resolver glued on in a bracket: "Any gRPC experience? (follow-up to: "Have you used Redis?")". */
+const RESOLVER_BRACKET_TAIL_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/;
+/** The question was read by one of the loose forms ("how is your X", "any X experience"), not by EXPERIENCE_QUESTION_RE. */
+function usesLooseToolForm(q: string): boolean {
+  if (process.env.NATIVELY_SHORT_TOOL_ASK !== '0') {
+    const own = q.replace(RESOLVER_BRACKET_TAIL_RE, '');
+    // Loose only when the question's OWN words are a loose form. When they hold no form at all, the match comes
+    // from the bracket and is read exactly as before.
+    if (own !== q && (EXPERIENCE_QUESTION_RE.exec(own) !== null || (process.env.NATIVELY_HOW_IS_YOUR_TOOL !== '0' && howIsYourTool(own) !== null))) return EXPERIENCE_QUESTION_RE.exec(own) === null;
+  }
+  return EXPERIENCE_QUESTION_RE.exec(q) === null;
+}
 function execExperience(q: string): RegExpExecArray | null {
-  return EXPERIENCE_QUESTION_RE.exec(q) ?? (process.env.NATIVELY_HOW_IS_YOUR_TOOL === '0' ? null : howIsYourTool(q));
+  const loose = (text: string): RegExpExecArray | null => (process.env.NATIVELY_HOW_IS_YOUR_TOOL === '0' ? null : howIsYourTool(text));
+  // The question's own words first: with a bracket glued on, the pattern used to match the PREVIOUS question inside
+  // it, and the verdict was then about that question's tool (Redis, for a question about gRPC).
+  if (process.env.NATIVELY_SHORT_TOOL_ASK !== '0') {
+    const own = q.replace(RESOLVER_BRACKET_TAIL_RE, '');
+    if (own !== q) { const m = EXPERIENCE_QUESTION_RE.exec(own) ?? loose(own) ?? loose(q); if (m) return m; }
+  }
+  return EXPERIENCE_QUESTION_RE.exec(q) ?? loose(q);
 }
 
 export function isExperienceQuestion(question: string): boolean {
@@ -328,7 +364,7 @@ const NAME_SHAPED_RE = /^(?:\p{Lu}[\p{L}\p{N}.+#-]*|\p{Ll}+\p{Lu}[\p{L}\p{N}.+#-
 /** What may follow the tool's name without changing which tool is asked about ("a lot", "recently", "as a cache"). */
 const QUALIFIER_RE = /^(?:(?:a lot|a bit|a little|much|before|recently|lately|yet|at all|well|extensively|professionally|personally|yourself|hands-on|in production|in prod|at work|at scale|day to day|day-to-day|here|there|too|either|though)(?:\s+|$))*(?:(?:for|in|on|at|with|as|to|from|during|when|while|since|before|after)\b.*)?$/i;
 /** After "how is your <tool>": "How are your Python skills?", "How is your Python these days?". Used only for that form (NATIVELY_HOW_IS_YOUR_TOOL), so "Have you used Docker currently?" is read as before. */
-const HOW_IS_YOUR_QUALIFIER_RE = /^(?:(?:skills?|knowledge|level|these days|nowadays|lately|now|at the moment|currently|today)(?:\s+|$))*$/i;
+const HOW_IS_YOUR_QUALIFIER_RE = /^(?:(?:skills?|knowledge|level|these days|nowadays|lately|now|at the moment|currently|today|experience|before|at all|much|professionally|in production)(?:\s+|$))*$/i;
 /** The company in front of a product's name: "AWS Lambda" is Lambda, "Apache Spark" is Spark. */
 const VENDOR_WORDS = new Set(['aws', 'amazon', 'apache', 'google', 'azure', 'microsoft', 'gcp', 'oracle', 'ibm', 'hashicorp']);
 /** Two spellings of one tool, each side a name people say for the other. Kept to exact synonyms. */
@@ -470,7 +506,7 @@ export function toolRecordVerdict(question: string, record: string, wholeRecord 
   if (!asked || !String(record ?? '').trim()) return null;
   if (asksAboutPerson(question)) return null;
   const text = recordText(record);
-  if (!QUALIFIER_RE.test(asked.rest.trim()) && !(EXPERIENCE_QUESTION_RE.exec(String(question ?? '')) === null && HOW_IS_YOUR_QUALIFIER_RE.test(asked.rest.trim()))) return null;
+  if (!QUALIFIER_RE.test(asked.rest.trim()) && !(usesLooseToolForm(String(question ?? '')) && HOW_IS_YOUR_QUALIFIER_RE.test(asked.rest.trim()))) return null;
   const found = (thing: string, named: RegExp): ToolRecordVerdict | null => {
     const at = locateInRecord(named, text);
     if (at.where.length) return { thing, verdict: 'used', where: at.where };
