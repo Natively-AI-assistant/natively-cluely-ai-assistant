@@ -19,7 +19,7 @@
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
 import { isExperienceQuestion, isOwnershipExperienceQuestion, mentionsToolWord, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool, asksAboutPerson } from '../../llm/experienceQuestion';
 import { markedLabelRewriteFor, rewriteMarkedEvidence, rewriteMarkedText } from './markedNotes';
-import { ownAnswerShapeSection, ownAnswerShapeSystemSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE } from './ownAnswerShape';
+import { ownAnswerShapeSection, ownAnswerShapeSystemSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE, asksHoursWorked } from './ownAnswerShape';
 import { privateTypedNote } from './privateFacts';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
@@ -1648,7 +1648,12 @@ export function personalCommitmentNotice(question: string, modeId: string | unde
     // the general idea of the thing and the closest experience it does show; never a claim. Live 2026-11-26 the
     // checker's rewrites hid that ("Kafka isn't on my tool list" became an answer about Kafka in general), and the
     // owner preferred the plain version.
-    if (hasRecord && modeId && RESUME_RECORD_MODES.has(modeId)) {
+    // HOURS, TRAVEL AND PLACE ARE NOT ON A RÉSUMÉ (2026-12-18). "Have you worked split shifts?" got the lines below
+    // ("their full record... if it does not, say so plainly") and was answered "I haven't worked split shifts" in 8 of
+    // 8 recordings: a statement about the user that nothing backs. Such a question keeps the general note instead
+    // ("do not say they have or have not"). Looking for work only. NATIVELY_HOURS_NOT_ON_RECORD=0 turns this off.
+    const hoursWorked = modeId === 'looking-for-work' && process.env.NATIVELY_HOURS_NOT_ON_RECORD !== '0' && asksHoursWorked(q);
+    if (hasRecord && modeId && RESUME_RECORD_MODES.has(modeId) && !hoursWorked) {
       return `(This asks whether the user has done something. ${src[0].toUpperCase()}${src.slice(1)} above is their full record for this. If it shows it, say so`
         // Live 2026-11-27: "I containerized services on AWS EC2" put Docker into a project the résumé lists without it.
         + ` and how they used it. Tie it only to work ${src} names it in: one only in a skills list gets what they use it for, with no project or employer.`

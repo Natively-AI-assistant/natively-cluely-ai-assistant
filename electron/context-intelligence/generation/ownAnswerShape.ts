@@ -200,6 +200,21 @@ export function ownAnswerSaidLine(lines: readonly string[]): string {
 const JOB_MODES = new Set(['looking-for-work', 'technical-interview']);
 const PAY_LABEL = 'pay';
 const ADDRESSED_TO_CANDIDATE_RE = /\b(?:you|your|yours|yourself|you're|you'd|you've|you'll)\b/i;
+/**
+ * "Why Bristol?", said by the interviewer about the place the job is in (2026-12-18). It holds no "you", so the
+ * section and its check line were left off, and every recording invented where the user lives ("I'm already based in
+ * Bristol... I'm not in Bristol yet": the two options of the system section, run together with no labels).
+ * A short "Why X?" in Looking for work is a question to the candidate about their own reasons. The check line still
+ * decides whether the answer is theirs alone: "Why us?" is answered as before. NATIVELY_SHORT_WHY_OWN_ANSWER=0 turns it off.
+ */
+const SHORT_WHY_RE = /^(?:(?:and|so|but|okay|ok|right|well)[,\s]+)*why\s+(?!not\b|so\b|is\b|was\b|were\b|are\b|did\b|do\b|does\b|would\b|that\b|it\b|then\b)[^?.!]{1,40}\?\s*$/i;
+export function addressedToCandidate(question: string, modeId: string | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  const q = String(question ?? '');
+  if (ADDRESSED_TO_CANDIDATE_RE.test(q)) return true;
+  if (env.NATIVELY_SHORT_WHY_OWN_ANSWER === '0' || modeId !== 'looking-for-work') return false;
+  const bare = q.replace(/\s*\((?:referring to|follow-up to)\b[^)]*\)\s*$/i, '').trim();
+  return bare.split(/\s+/).length <= 4 && SHORT_WHY_RE.test(bare);
+}
 const EVIDENCE_ITEM_RE = /<evidence\b([^>]*)>([\s\S]*?)<\/evidence>/g;
 /** The user's typed lines in the conversation block: what they told the assistant on purpose. Read with the loose vocabulary. */
 const TYPED_CONVERSATION_LINE_RE = /^(?:\[ME TYPED\]|User):.*$/gm;
@@ -378,9 +393,103 @@ export function saidOwnLines(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 
   return out.slice(-SAID_LINES_MAX);
 }
 
+/**
+ * The hours the CANDIDATE worked, or where from: "have you worked split shifts?", "did you work weekends there?",
+ * "have you done much overtime?", "have you worked remotely?", "have you travelled for work?". Tied to "you" as the
+ * one working: "how many of your staff work part-time?", "have you managed people working nights?" and "have you
+ * relocated a depot?" are about duties, which a résumé does list, as are "have you run shifts?" and "done shift planning?".
+ */
+const HOURS_ADVERBS = '(?:(?:ever|actually|personally|also|previously|always|regularly|often|mostly|mainly|usually|normally) ){0,2}';
+const HOURS_WORDS = '(?:nights?|night[- ]shifts?|weekends?|evenings?|split shifts?|shift work|shifts|overtime|bank holidays?|unsoci(?:al|able) hours|long hours|part[- ]time|full[- ]time|remote(?:ly)?|from home|abroad|overseas|away from home)';
+export const HOURS_WORKED_RE = new RegExp(
+  `\\b(?:have|had|did|do) you ${HOURS_ADVERBS}(?:work(?:ed|ing)?|done|doing|do|cover(?:ed|ing)?)\\s+(?:any |many |much |a lot of |regular |the odd )?${HOURS_WORDS}\\b`
+  + '(?!\\s+(?:planning|plans?|rotas?|scheduling|schedules?|management|patterns?|handovers?|reports?|managers?|supervisors?|leaders?|teams?|staff|workers?|crews?)\\b)'
+  + `|\\b(?:have|had|did|do) you ${HOURS_ADVERBS}(?:travell?ed|travel|commuted|commute|relocated|relocate)(?=\\s+(?:for|to|before|much|a lot|abroad|overseas|with|in|around|between)\\b|\\s*[?.,]|\\s*$)`, 'i');
+const HOURS_WORKED_LABEL = 'the hours, shifts or places they have worked';
+/** What the resolver appends: "(referring to: ...)", "(follow-up to: ...)". An earlier question quoted there is not this one. */
+const RESOLVER_TAIL_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/;
+/** The question itself asks what hours the candidate has worked (an earlier such question quoted in the resolver's bracket does not count). */
+export function asksHoursWorked(question: string): boolean {
+  return HOURS_WORKED_RE.test(String(question ?? '').replace(RESOLVER_TAIL_RE, ''));
+}
+const WHERE_BASED_LABEL = 'where they live and whether they would move';
+const RELOCATION_LABEL = 'relocating';
+const HOURS_TERM_RE = /\b(?:night|weekend|evening|split shift|shift|overtime|bank holiday|unsoci(?:al|able) hours|long hours|part[- ]time|full[- ]time|remote|from home|abroad|overseas|away from home|travel|commut|relocat)/gi;
+const JOB_PLACE_RE = /\b(?:[Bb]ased (?:in|at|out of)|[Ll]ocated in|[Ll]ocation\s*[:\-]|[Oo]ffice in|[Ss]ite in)\s*((?:\p{Lu}[\p{L}'’-]+)(?:[ -]\p{Lu}[\p{L}'’-]+){0,2})/gu;
+/**
+ * A posting, for deciding what the user's own material states. Stricter than `isJobPosting` on one point: a file
+ * whose name says it is notes ("harrowgate-job-notes.md", "interview-prep.md") is the user's, however terse its lines
+ * are ("Lives in Leeds, 20 minutes away"). Dropping such a file would replace a note with two options, and nothing
+ * in the user's notes is ever withheld.
+ */
+const NOTES_FILE_NAME_RE = /source_name="[^"]*(?:notes?|prep|cheat[-_ ]?sheet|answers|about[-_ ]?me|talking[-_ ]?points)[^"]*"/i;
+function isPostingNotNotes(attrs: string, text: string): boolean {
+  return isJobPosting(attrs, text) && !NOTES_FILE_NAME_RE.test(attrs);
+}
+/**
+ * The places the job posting gives for the role: "Based in Bristol", "Location: Leeds". Not read from the résumé, the
+ * notes or the meeting. What a posting is: `isJobPosting` above (a posting attached to the mode is often typed as a
+ * plain reference file, the same as the user's notes: all three postings of the 2026-12-18 recordings were).
+ */
+function jobPlaces(evidenceBlock: string): string[] {
+  const out: string[] = [];
+  for (const doc of String(evidenceBlock ?? '').matchAll(EVIDENCE_ITEM_RE)) {
+    if (!isPostingNotNotes(doc[1], doc[2])) continue;
+    for (const m of doc[2].matchAll(JOB_PLACE_RE)) out.push(m[1].toLowerCase());
+  }
+  return out;
+}
+const count = (text: string, needle: string): number => text.toLowerCase().split(needle.toLowerCase()).length - 1;
+/**
+ * Everything on the turn that could state the user's answer: their résumé, their notes, what they wrote, and their
+ * own spoken lines. Left out: the meeting transcript but for those lines (it holds the interviewer's question itself),
+ * and the job posting ("weekend cover one week in four" there is the employer's ask, not what the candidate has done).
+ */
+function statedMaterial(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords'>): string {
+  const ev = String(input.evidenceBlock ?? '');
+  let documents = '';
+  for (const doc of ev.matchAll(EVIDENCE_ITEM_RE)) {
+    if (TRANSCRIPT_SOURCE_RE.test(doc[1]) || isPostingNotNotes(doc[1], doc[2])) continue;
+    documents += `${doc[2]}\n`;
+  }
+  return `${documents}\n${userSideEvidence(ev).spoken}\n${input.ownWords ?? ''}`;
+}
+/**
+ * "Why Bristol?" where the posting says the job is based in Bristol, and Bristol comes up nowhere in what the user
+ * loaded, wrote or said (a résumé naming Bristol, or a note about it, leaves the question to the model as before).
+ */
+function asksWhyJobPlace(question: string, input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords'>): boolean {
+  const bare = String(question ?? '').replace(RESOLVER_TAIL_RE, '').trim();
+  const m = /^(?:(?:and|so|but|okay|ok|right|well)[,\s]+)*why\s+([^?.!]{1,40})\?\s*$/i.exec(bare);
+  if (!m) return false;
+  const place = m[1].trim().toLowerCase();
+  return jobPlaces(input.evidenceBlock).includes(place) && count(statedMaterial(input), place) === 0;
+}
+/** The hours words of the question appear nowhere in what the user loaded, wrote or said: nothing states their answer. */
+function hoursUnstated(question: string, input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords'>): boolean {
+  const own = statedMaterial(input);
+  const terms = [...new Set((String(question ?? '').match(HOURS_TERM_RE) ?? []).map((t) => t.toLowerCase()))];
+  return terms.length > 0 && terms.every((t) => count(own, t) === 0);
+}
+/**
+ * Two questions the code reads as the user's own to answer, beside the topics above (2026-12-18), in Looking for work:
+ * - the hours they have worked ("Have you worked split shifts?"): 8 of 8 recordings said "I haven't worked split
+ *   shifts", which nothing backs. Only when no document, note or line of theirs uses the question's hours words;
+ * - "Why Bristol?" when a posting bases the job in Bristol: every recording invented where the user lives. Not when
+ *   their notes settle relocating, nor when Bristol is named anywhere else in their material.
+ * NATIVELY_HOURS_NOT_ON_RECORD=0 and NATIVELY_SHORT_WHY_OWN_ANSWER=0 turn them off.
+ */
+function alsoDecided(input: OwnAnswerShapeInput, settled: readonly string[]): string[] {
+  if (input.modeId !== 'looking-for-work') return [];
+  const env = input.env ?? process.env; const q = String(input.question ?? '').replace(RESOLVER_TAIL_RE, ''); const out: string[] = [];
+  if (env.NATIVELY_HOURS_NOT_ON_RECORD !== '0' && asksHoursWorked(q) && hoursUnstated(q, input)) out.push(HOURS_WORKED_LABEL);
+  if (env.NATIVELY_SHORT_WHY_OWN_ANSWER !== '0' && !settled.includes(RELOCATION_LABEL) && asksWhyJobPlace(q, input)) out.push(WHERE_BASED_LABEL);
+  return out;
+}
+
 /** The topics decided for this turn: read from the question's words in code, else the pre-check's, never a settled one. */
 function decidedTopics(input: OwnAnswerShapeInput, settled: readonly string[]): string[] {
-  const read = decidedOwnTopics(input.question, settled);
+  const read = [...decidedOwnTopics(input.question, settled), ...alsoDecided(input, settled)];
   if (read.length || !input.precheckedTopic) return read;
   // Only with a résumé and a job description and nothing the user wrote themselves. The settled topics are found by
   // vocabulary, and a saved answer worded another way ("Remote from Somerville, happy to come to Minneapolis once a
@@ -425,7 +534,7 @@ export function wantsOwnAnswerPrecheck(input: Pick<OwnAnswerShapeInput, 'questio
 export function ownAnswerShapeSection(input: OwnAnswerShapeInput): string {
   if ((input.env ?? process.env).NATIVELY_OWN_ANSWER_SHAPE === '0') return '';
   if (!input.heard || !input.modeId || !JOB_MODES.has(input.modeId)) return '';
-  if (!ADDRESSED_TO_CANDIDATE_RE.test(String(input.question ?? ''))) return '';
+  if (!addressedToCandidate(input.question, input.modeId, input.env ?? process.env)) return '';
   const settled = settledOwnTopics(input);
   // Everything is on record: there is nothing left for the section to protect, and the saved answers need no competition.
   if (settled.length === OWN_ANSWER_TOPICS.length) return '';
