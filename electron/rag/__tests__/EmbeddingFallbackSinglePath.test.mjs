@@ -90,7 +90,7 @@ describe('EmbeddingPipeline single-text fallback promotion', () => {
     // promoteFallbackProvider() (from another caller failing over) would stamp
     // embeddings produced by the OLD provider with the NEW provider's space.
     const source = read('electron/rag/EmbeddingPipeline.ts');
-    const block = methodBlock(source, 'async getEmbeddingsWithFallback(texts: string[])');
+    const block = methodBlock(source, 'async getEmbeddingsWithFallback(');
     assert.match(block, /const active = this\.provider/, 'must capture the active provider before awaiting');
     assert.match(block, /const embeddings = await this\.getEmbeddings\(texts\)/, 'batch embed still awaited');
     assert.match(block, /const space = active\.space/, 'space must come from the captured provider, not a post-await this.provider read');

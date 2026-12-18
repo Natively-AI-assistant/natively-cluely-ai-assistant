@@ -13,6 +13,14 @@ import { prepareVecRowWriter } from './vecRowWrite';
 import { ensureOrganiseSchema, ORGANISE_TABLES } from './organiseSchema';
 import { runObservedMeetingDelete } from './meetingDeleteObservers';
 import type { ActionItem, DecisionItem, FollowUpDraft, MeetingSummaryGenerationMeta, MeetingSummaryModeMeta, MeetingSummarySectionV3, NoteBlock, PersonMention, QuestionItem, RiskItem, SourceQualityMeta, SpeakerLabelMap, SummaryStatus, TimelineItem } from '../services/meeting/types';
+import { WATCHED_REFERENCE_FILE_PREFIX } from '../../src/types/referenceFolder';
+
+export interface WatchedReferenceSource {
+    rootPath: string;
+    relativePath: string;
+    fingerprint: string;
+    contentSha256: string;
+}
 
 // Interfaces for our data objects
 export interface Meeting {
@@ -1920,6 +1928,34 @@ export class DatabaseManager {
             }
         }
 
+        if (version < 34) {
+            console.log('[DatabaseManager] Applying migration v33 → v34: watched reference folders');
+            try {
+                const db = this.db;
+                db.transaction(() => {
+                    db.exec(`
+                        CREATE TABLE IF NOT EXISTS mode_reference_folders (
+                            mode_id TEXT PRIMARY KEY REFERENCES modes(id) ON DELETE CASCADE,
+                            root_path TEXT NOT NULL
+                        );
+                        CREATE TABLE IF NOT EXISTS mode_reference_folder_files (
+                            mode_id TEXT NOT NULL REFERENCES mode_reference_folders(mode_id) ON DELETE CASCADE,
+                            relative_path TEXT NOT NULL,
+                            file_id TEXT NOT NULL UNIQUE REFERENCES mode_reference_files(id) ON DELETE CASCADE,
+                            fingerprint TEXT NOT NULL,
+                            content_sha256 TEXT NOT NULL,
+                            PRIMARY KEY (mode_id, relative_path)
+                        );
+                        CREATE INDEX IF NOT EXISTS idx_mode_reference_files_mode_id ON mode_reference_files(mode_id);
+                    `);
+                    db.pragma('user_version = 34');
+                })();
+            } catch (e) {
+                console.error('[DatabaseManager] v34 watched reference folders failed (leaving version at 33 to retry next launch):', e);
+                return;
+            }
+        }
+
         console.log('[DatabaseManager] Migrations completed.');
     }
 
@@ -2339,6 +2375,17 @@ export class DatabaseManager {
         }
     }
 
+    public countReferenceFiles(modeId: string): number {
+        if (!this.db) return 0;
+        try {
+            const row = this.db.prepare('SELECT COUNT(*) AS count FROM mode_reference_files WHERE mode_id = ?').get(modeId) as { count: number };
+            return row.count;
+        } catch (e) {
+            console.error('[DatabaseManager] countReferenceFiles failed:', e);
+            return 0;
+        }
+    }
+
     public addReferenceFile(file: {
         id: string;
         modeId: string;
@@ -2367,12 +2414,102 @@ export class DatabaseManager {
     }
 
     public deleteReferenceFile(id: string): void {
+        if (id.startsWith(WATCHED_REFERENCE_FILE_PREFIX)) {
+            if (!this.db) throw new Error('Database not initialized');
+            this.db.prepare('DELETE FROM mode_reference_files WHERE id = ?').run(id);
+            return;
+        }
         if (!this.db) return;
         try {
             this.db.prepare('DELETE FROM mode_reference_files WHERE id = ?').run(id);
         } catch (e) {
             console.error('[DatabaseManager] deleteReferenceFile failed:', e);
         }
+    }
+
+    public getModeReferenceFolders(): Array<{ modeId: string; rootPath: string }> {
+        if (!this.db) return [];
+        return this.db.prepare(`
+            SELECT mode_id AS modeId, root_path AS rootPath FROM mode_reference_folders
+        `).all() as Array<{ modeId: string; rootPath: string }>;
+    }
+
+    public getModeReferenceFolder(modeId: string): string | null {
+        if (!this.db) return null;
+        const folder = this.db.prepare(`
+            SELECT root_path AS rootPath FROM mode_reference_folders WHERE mode_id = ?
+        `).get(modeId) as { rootPath: string } | undefined;
+        return folder?.rootPath ?? null;
+    }
+
+    public attachModeReferenceFolder(modeId: string, rootPath: string): void {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('INSERT INTO mode_reference_folders (mode_id, root_path) VALUES (?, ?)').run(modeId, rootPath);
+    }
+
+    public getModeReferenceFolderFiles(modeId: string): Array<{
+        id: string;
+        relativePath: string;
+        fingerprint: string;
+        contentSha256: string;
+    }> {
+        if (!this.db) return [];
+        return this.db.prepare(`
+            SELECT file_id AS id, relative_path AS relativePath, fingerprint, content_sha256 AS contentSha256
+            FROM mode_reference_folder_files WHERE mode_id = ?
+        `).all(modeId) as Array<{ id: string; relativePath: string; fingerprint: string; contentSha256: string }>;
+    }
+
+    public updateModeReferenceFolderFileFingerprint(id: string, fingerprint: string): void {
+        if (!this.db) throw new Error('Database not initialized');
+        this.db.prepare('UPDATE mode_reference_folder_files SET fingerprint = ? WHERE file_id = ?').run(fingerprint, id);
+    }
+
+    public isModeReferenceFolderManaged(id: string): boolean {
+        if (!this.db) return false;
+        return Boolean(this.db.prepare('SELECT 1 FROM mode_reference_folder_files WHERE file_id = ?').get(id));
+    }
+
+    /**
+     * Publish one document revision and its origin together. A failed insert keeps
+     * the previous searchable text. Only the currently attached root can commit.
+     */
+    public addWatchedReferenceFile(
+        file: Parameters<DatabaseManager['addReferenceFile']>[0],
+        source: WatchedReferenceSource,
+    ): string | null {
+        if (!this.db) throw new Error('Database not initialized');
+        const db = this.db;
+        return db.transaction(() => {
+            if (this.getModeReferenceFolder(file.modeId) !== source.rootPath) {
+                throw new Error('The watched folder changed before indexing finished');
+            }
+            const previous = db.prepare(`
+                SELECT file_id AS id FROM mode_reference_folder_files WHERE mode_id = ? AND relative_path = ?
+            `).get(file.modeId, source.relativePath) as { id: string } | undefined;
+            if (previous) db.prepare('DELETE FROM mode_reference_files WHERE id = ?').run(previous.id);
+            this.addReferenceFile(file);
+            db.prepare(`
+                INSERT INTO mode_reference_folder_files (mode_id, relative_path, file_id, fingerprint, content_sha256)
+                VALUES (?, ?, ?, ?, ?)
+            `).run(file.modeId, source.relativePath, file.id, source.fingerprint, source.contentSha256);
+            return previous?.id ?? null;
+        })();
+    }
+
+    public deleteModeReferenceFolder(modeId: string): string[] {
+        if (!this.db) throw new Error('Database not initialized');
+        const db = this.db;
+        return db.transaction(() => {
+            const files = this.getModeReferenceFolderFiles(modeId);
+            db.prepare(`
+                DELETE FROM mode_reference_files WHERE id IN (
+                    SELECT file_id FROM mode_reference_folder_files WHERE mode_id = ?
+                )
+            `).run(modeId);
+            db.prepare('DELETE FROM mode_reference_folders WHERE mode_id = ?').run(modeId);
+            return files.map(file => file.id);
+        })();
     }
 
     // ── OKF Knowledge Packs (Phase 2) ───────────────────────────────

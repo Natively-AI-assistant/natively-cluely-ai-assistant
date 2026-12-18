@@ -69,6 +69,7 @@ const GUARDED_FILES = [
   'src/components/settings/PlansSettings.tsx',
   'src/components/settings/ProviderCard.tsx',
   'src/components/settings/ProviderPerformanceSettings.tsx',
+  'src/components/settings/ReferenceFoldersSettings.tsx',
   'src/components/settings/RerankerSettings.tsx',
   'src/components/settings/RetrievalSettings.tsx',
   'src/components/settings/RoomSpeakersSettings.tsx',
