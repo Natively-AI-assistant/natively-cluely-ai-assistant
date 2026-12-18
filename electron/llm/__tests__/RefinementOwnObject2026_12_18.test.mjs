@@ -12,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 
 const dist = path.resolve(process.cwd(), 'dist-electron/electron');
 const load = (p) => import(pathToFileURL(path.join(dist, p)).href);
-const { isRefinementFollowUp, refinementNamesItsObject } = await load('llm/FollowUpResolver.js');
+const { isRefinementFollowUp, refinementNamesItsObject, requestNamesItsObject } = await load('llm/FollowUpResolver.js');
 const { advance, resolveReference } = await load('context-intelligence/question/conversation-state.js');
 const { refinementNotice } = await load('context-intelligence/generation/prompt-composer.js');
 
@@ -26,11 +26,12 @@ const scope = { userId: 'local', sessionId: 's' };
 
 const OWN_OBJECT = [
   'summarise the study in two sentences', 'list the limits as bullets', 'give me the short version of the bradford plan',
-  'give me three questions to ask them', 'more on the funding please', 'give me the short version of my notes',
+  'give me three questions to ask them', 'give me the short version of my notes',
   'summarise the tidewater quote in one sentence', 'list my projects as bullets', 'summarise their offer in two sentences',
-  'give me more examples of python projects', 'give me a shorter name for the project', 'explain the pricing more simply',
-  'summarize the call in three sentences', 'give me two questions to ask him', 'more detail on the grinder please',
+  'give me a shorter name for the project', 'summarize the call in three sentences', 'give me two questions to ask him',
 ];
+// Relative to what was already said: still refinements for the manual chat window, sent as typed by the live resolver.
+const RELATIVE = ['more on the funding please', 'give me more examples of python projects', 'more detail on the grinder please'];
 const EDITS = [
   'make that shorter', 'make it more confident', 'remove the exaggeration', 'give me the final spoken version', 'shorten it',
   'rewrite that', 'say it differently', 'in simple words', 'shorter please', 'more confident', 'the final version',
@@ -50,6 +51,22 @@ describe('a request that names what to work on', () => {
     }
   }));
 
+  test('a request with "more" stays a refinement (manual chat needs the previous answer), and the live resolver still sends it as typed', () => withSwitch(undefined, () => {
+    const st = advance(null, { scope, question: 'Did every kind of shop gain?', answerSummary: 'No. Cafes and food shops were up 14%, furniture shops showed no change.' });
+    for (const q of RELATIVE) {
+      assert.equal(requestNamesItsObject(q), true, q);
+      assert.equal(refinementNamesItsObject(q), false, q);
+      assert.equal(isRefinementFollowUp(q), withSwitch('0', () => isRefinementFollowUp(q)), q + ': same as with the switch off');
+      const r = resolveReference(q, st, scope);
+      assert.equal(r.resolved, q, q);
+      assert.equal(r.usedState, false, q);
+    }
+    // A relational fragment keeps the handling it had: 'pricing' with nothing after it leans on the previous turn.
+    assert.equal(resolveReference('explain the pricing more simply', st, scope).usedState, true);
+    assert.equal(isRefinementFollowUp('more on the funding please'), true);
+    assert.equal(isRefinementFollowUp('give me more examples of python projects'), true);
+  }));
+
   test('a true edit request is read exactly as before', () => {
     for (const q of EDITS) {
       assert.equal(withSwitch(undefined, () => refinementNamesItsObject(q)), false, q);
@@ -65,7 +82,7 @@ describe('a request that names what to work on', () => {
   }));
 
   test('the switch gives back the earlier reading', () => {
-    for (const q of ['list the limits as bullets', 'give me the short version of my notes', 'more on the funding please']) {
+    for (const q of ['list the limits as bullets', 'give me the short version of my notes', 'summarise the study in two sentences']) {
       assert.equal(withSwitch('0', () => isRefinementFollowUp(q)), true, q);
       assert.equal(withSwitch('0', () => refinementNamesItsObject(q)), false, q);
     }
@@ -106,4 +123,26 @@ describe('a request that names what to work on', () => {
     assert.equal(resolveReference('explain the difference', st, scope).usedState, true);
     assert.equal(resolveReference('why is that', st, scope).usedState, true);
   }));
+
+  test('the turn after: a follow-up points at the request it follows, not at the subject of the turn before', () => withSwitch(undefined, () => {
+    let st = advance(null, { scope, question: 'Who paid for the counters in Leeds?', answerSummary: 'The city transport fund paid for the counters.' });
+    st = advance(st, { scope, question: 'give me three questions to ask them', answerSummary: 'Three questions: what would change your mind, which street next, and how would you fund it.' });
+    assert.equal(st.activeTopic, undefined);
+    assert.deepEqual(st.activeEntities, []);
+    for (const q of ['why is that', 'which slide is that on']) {
+      const r = resolveReference(q, st, scope);
+      assert.match(r.resolved, /follow-up to: "give me three questions to ask them"/, q);
+      assert.ok(!/Leeds/.test(r.resolved), q);
+    }
+    // With the reading switched off, the older subject is carried past the request, as it was.
+    let old = withSwitch('0', () => advance(advance(null, { scope, question: 'Who paid for the counters in Leeds?', answerSummary: 'The city transport fund paid for the counters.' }), { scope, question: 'give me three questions to ask them', answerSummary: 'Three questions.' }));
+    assert.equal(old.activeTopic, 'Leeds');
+  }));
+
+  test('the turn after a "what do I say if they ask about X": the older entity is not carried', () => {
+    let st = advance(null, { scope, question: 'Do your slides mention Parking anywhere?', answerSummary: 'No, the slides do not mention parking anywhere.' });
+    st = advance(st, { scope, question: 'what do i say if they ask about cycling injuries', answerSummary: 'Injuries were not part of this study.' });
+    assert.equal(st.activeTopic, 'cycling injuries');
+    assert.deepEqual(st.activeEntities, []);
+  });
 });

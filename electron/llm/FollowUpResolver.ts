@@ -131,12 +131,13 @@ const refersPrior = (q: string): boolean => PRIOR_PRONOUN_RE.test(q.replace(NEW_
  *     is not a word for the answer itself ("the study", "my projects", "three questions", "a shorter name").
  * "Give me a shorter version", "give me more examples", "summarise in two sentences", "list them as bullets", "make
  * the intro punchier" stay edits of the previous answer. NATIVELY_REFINEMENT_OWN_OBJECT=0 turns this off.
+ * This is the wide reading, used by the live resolver. isRefinementFollowUp uses refinementNamesItsObject below.
  */
 const ANSWER_WORD_RE = /^(?:answer|response|reply|intro|introduction|version|wording|phrasing|tone|claim|sentences?|paragraphs?|opening|closing|ending|lines?|part|bit|pitch|summary|bullets?|list|story|hook|points?|ones?|take|variant|option|draft|examples?|details?|one-liner|above|rest|same|more|less|shorter|longer|simpler|clearer|briefer|better|another|again|differently|please)$/i;
 const OBJECT_VERB_RE = /^(?:(?:ok(?:ay)?|so|and|now|also|please)\s+)*(?:summari[sz]e|list|explain|describe|give me|write|draft|tell me|show me|name|outline)\s+(.*)$/i;
 const SHAPE_PHRASE_RE = /\b(?:in\s+(?:one|two|three|four|five|\d+|a few|a couple of)\s+(?:lines?|sentences?|words?|bullets?|points?|paragraphs?)|as\s+(?:a\s+)?(?:bullets?|bullet points?|list|table|one[- ]liner)|more\s+(?:simply|briefly|clearly|formally|casually|politely|concisely)|in\s+(?:simple|plain|simpler|plainer)\s+(?:words|terms|english|language)|briefly|quickly|simply|please)\b/gi;
 const PEOPLE_THEM_RE = /\b(?:ask|tell|to|for|with|send|email|give|show)\s+them\b/gi;
-export function refinementNamesItsObject(question: string): boolean {
+export function requestNamesItsObject(question: string): boolean {
   if (process.env.NATIVELY_REFINEMENT_OWN_OBJECT === '0') return false;
   const q = lc(question).replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!q) return false;
@@ -151,6 +152,18 @@ export function refinementNamesItsObject(question: string): boolean {
   const words = object.split(' ');
   if (ANSWER_WORD_RE.test(words[words.length - 1])) return false;
   return words.length >= 2 && /^(?:my|our|their|his|her|the|an?|your|all|what|how|why|who|\d+|one|two|three|four|five|six|some|every|each)$/.test(words[0]);
+}
+
+/**
+ * The part of requestNamesItsObject that takes a request OUT of the refinement class. Narrower on purpose: a request
+ * with "more", "another" or the like ("more on the funding", "give me more examples of Python projects") is relative
+ * to what was already said, and the manual chat window sends the previous answer to the model only for a message
+ * read as a follow-up or a refinement. Those stay refinements here; the live resolver, whose request always carries
+ * the conversation, still sends them as typed (conversation-state.ts, namesItsOwnSubject).
+ */
+const RELATIVE_QUANTITY_RE = /\b(?:more|less|fewer|another|other|else|additional|further|extra)\b/i;
+export function refinementNamesItsObject(question: string): boolean {
+  return requestNamesItsObject(question) && !RELATIVE_QUANTITY_RE.test(lc(question));
 }
 
 /**

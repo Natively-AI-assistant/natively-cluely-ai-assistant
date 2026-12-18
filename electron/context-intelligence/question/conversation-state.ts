@@ -20,7 +20,7 @@ import type { EvidenceScope, PriorTurnDecision, SourceType } from '../contracts/
 import { scopeKey } from '../contracts/types';
 import { isRetrievalFixEnabled } from '../contracts/retrieval-flags';
 import { isBareFollowUp, isResponseRequest, isContinuationFragment, responseRequestNamesItsSubject } from './turn-classifier';
-import { isRefinementFollowUp, refinementNamesItsObject } from '../../llm/FollowUpResolver';
+import { isRefinementFollowUp, requestNamesItsObject } from '../../llm/FollowUpResolver';
 
 export interface ConversationTurn {
   role: 'user' | 'interviewer' | 'assistant';
@@ -700,11 +700,28 @@ const pronounText = (q: string): string => {
  */
 const PRONOUN_RESOLUTION_MAX_WORDS = 12;
 
+/**
+ * A typed request that names what it is about (2026-12-18): "what do I say if they ask about cycling injuries"
+ * (responseRequestNamesItsSubject) or "give me the short version of the bradford plan", "give me three questions to
+ * ask them" (requestNamesItsObject). It is a new question. ONE definition for both places that need it: the
+ * resolver, which leaves the question as typed, and advance(), which must not carry the older topic past it. With the
+ * two apart, "why is that" after "give me three questions to ask them" went out as "(referring to: Leeds)", the
+ * subject of the turn before.
+ * A request for a bare value ("give me the number") and a relational fragment ("explain the difference") are not
+ * such requests: they keep their handling.
+ */
+function namesItsOwnSubject(q: string): boolean {
+  if (process.env.NATIVELY_OWN_SUBJECT_RESPONSE_REQUEST !== '0' && responseRequestNamesItsSubject(q)) return true;
+  return requestNamesItsObject(q) && !isContinuationFragment(q) && !isBareFollowUp(q)
+    && (!VALUE_RECALL_RE.test(q) || /\b(?:of|for|on|about)\s+\S/i.test(q));
+}
+
 /** Does this turn lean on the conversation for its subject? The same triggers
  *  resolveReference answers to: a pronoun in a short turn, a bare follow-up, a
  *  rephrase/refinement request, a continuation fragment. */
 function isReferentialTurn(question: string): boolean {
   const q = String(question ?? '').trim();
+  if (namesItsOwnSubject(q)) return false;
   const qForPronouns = pronounText(q);
   const shortTurn = q.split(/\s+/).filter(Boolean).length <= PRONOUN_RESOLUTION_MAX_WORDS;
   return (shortTurn && (PERSONAL_PRONOUN_RE.test(qForPronouns) || NONPERSON_PRONOUN_RE.test(qForPronouns)))
@@ -1047,18 +1064,13 @@ export function resolveReference(
   // request to rephrase the previous answer, and "they" in it is the audience, not a person to resolve. Returned
   // here, ahead of the pronoun and rephrase branches, for the same reason as the quoted subject above.
   // NATIVELY_OWN_SUBJECT_RESPONSE_REQUEST=0 gives back the earlier reading.
-  if (process.env.NATIVELY_OWN_SUBJECT_RESPONSE_REQUEST !== '0' && responseRequestNamesItsSubject(q)) {
+  if (namesItsOwnSubject(q)) {
     return { resolved: q, usedState: false, reason: 'CURRENT_QUESTION_CONTAINS_EXPLICIT_ENTITY' };
   }
-  // A request that names what to work on ("give me the short version of the bradford plan", "give me three questions
-  // to ask them") is a new request too (see refinementNamesItsObject, 2026-12-18). Without this it was no longer read
-  // as an edit of the previous answer, but two later rules still tied it to an earlier turn: the value recall below
-  // ("give me ... version" reads as "repeat the number") glued on a sentence from two answers back, and "them", the
-  // people in the room, was resolved to a name from the previous answer. A request for a bare value ("give me the
-  // number") and a relational fragment ("explain the difference") keep their handling.
-  if (refinementNamesItsObject(q) && !fragment && !bare && (!VALUE_RECALL_RE.test(q) || /\b(?:of|for|on|about)\s+\S/i.test(q))) {
-    return { resolved: q, usedState: false, reason: 'CURRENT_QUESTION_CONTAINS_EXPLICIT_ENTITY' };
-  }
+  // The same goes for a request that names what to work on ("give me the short version of the bradford plan", "give
+  // me three questions to ask them"; see namesItsOwnSubject). Two later rules used to tie it to an earlier turn: the
+  // value recall below ("give me ... version" reads as "repeat the number") glued on a sentence from two answers
+  // back, and "them", the people in the room, was resolved to a name from the previous answer.
   // A value-recall points at the most recent answer that HOLDS a value.
   {
     const valueRef = valueRecallReferent(q, state.turns);
