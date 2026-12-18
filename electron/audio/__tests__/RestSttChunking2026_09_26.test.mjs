@@ -49,7 +49,7 @@ https.request = function (opts, ...rest) {
   return realHttpsRequest.call(this, opts, ...rest);
 };
 
-const { RestSTT, whisperTextWithoutHallucinations } = require(path.join(distDir, 'RestSTT.js'));
+const { RestSTT, whisperTextWithoutHallucinations, describeEmptyWhisperResponse } = require(path.join(distDir, 'RestSTT.js'));
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const BYTES_PER_MS = 32; // 16 kHz mono int16
@@ -64,7 +64,7 @@ const zeros = (ms) => Buffer.alloc(ms * BYTES_PER_MS);
 const feed = (stt, buf) => { for (let o = 0; o < buf.length; o += 1920) stt.write(buf.subarray(o, o + 1920)); };
 
 /** Stand-in for Groq: records each upload's PCM length and form fields. */
-async function startServer() {
+async function startServer(reply = (n) => ({ text: `chunk ${n}`, segments: [{ text: ` chunk ${n}`, no_speech_prob: 0.01, avg_logprob: -0.2 }] })) {
   const uploads = [];
   const server = http.createServer((req, res) => {
     const parts = [];
@@ -76,7 +76,7 @@ async function startServer() {
       const fmt = /name="response_format"\r\n\r\n([a-z_]+)/.exec(body.toString('latin1'))?.[1];
       uploads.push({ pcmMs: pcmBytes / BYTES_PER_MS, responseFormat: fmt });
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ text: `chunk ${uploads.length}`, segments: [{ text: ` chunk ${uploads.length}`, no_speech_prob: 0.01, avg_logprob: -0.2 }] }));
+      res.end(JSON.stringify(reply(uploads.length)));
     });
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -190,5 +190,75 @@ describe('Whisper silence hallucinations', () => {
     assert.equal(whisperTextWithoutHallucinations({ text: 'hello' }), 'hello');
     assert.equal(whisperTextWithoutHallucinations('hello'), 'hello');
     assert.equal(whisperTextWithoutHallucinations({ text: 'hello', segments: [] }), 'hello');
+  });
+});
+
+// Why a Groq/OpenAI reply came to no text (2026-12-11). A held speech end
+// uploaded and nothing came back, and the log could not say whether the
+// audio was skipped as silent or Whisper's segments were all dropped as no
+// speech. The reason is logged as counts and scores, never the words.
+describe('Why a Whisper reply came to no text', () => {
+  const seg = (text, no_speech_prob, avg_logprob = -0.3) => ({ text, no_speech_prob, avg_logprob });
+
+  test('every segment dropped as no speech: says how many and the scores', () => {
+    const data = { text: ' Thank you.', segments: [seg(' Thank you.', 0.87, -0.4), seg(' mumble', 0.71, -1.35)] };
+    assert.equal(whisperTextWithoutHallucinations(data), '');
+    assert.equal(
+      describeEmptyWhisperResponse(data),
+      '2 of 2 segment(s) dropped as no speech (no_speech_prob up to 0.87 > 0.6, avg_logprob down to -1.35)',
+    );
+  });
+
+  test('no segments: the provider sent no text', () => {
+    assert.equal(describeEmptyWhisperResponse({ text: '' }), 'provider returned no text');
+    assert.equal(describeEmptyWhisperResponse({ text: '', segments: [] }), 'provider returned no text');
+    assert.equal(describeEmptyWhisperResponse(''), 'provider returned no text');
+    assert.equal(describeEmptyWhisperResponse(undefined), 'provider returned no text');
+  });
+
+  test('segments kept but blank', () => {
+    assert.equal(describeEmptyWhisperResponse({ text: ' ', segments: [seg(' ', 0.1)] }), 'provider returned 1 blank segment(s)');
+  });
+
+  test('never carries what was said', () => {
+    const data = { text: ' my card number is 4111', segments: [seg(' my card number is 4111', 0.9, -1.5)] };
+    assert.ok(!describeEmptyWhisperResponse(data).includes('card'));
+  });
+});
+
+describe('the log says where a chunk went', () => {
+  const capture = async (run) => {
+    const lines = [];
+    const saved = { log: console.log, warn: console.warn, error: console.error };
+    console.log = (...a) => lines.push(a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' '));
+    console.warn = console.error = () => {};
+    try { await run(); } finally { Object.assign(console, saved); }
+    return lines;
+  };
+
+  test('an upload whose segments are all dropped logs "No transcript" with the reason, not the words', async () => {
+    const server = await startServer(() => ({ text: ' my card number', segments: [{ text: ' my card number', no_speech_prob: 0.9, avg_logprob: -1.5 }] }));
+    const stt = groq();
+    const texts = [];
+    stt.on('transcript', (t) => texts.push(t.text));
+    const lines = await capture(async () => { feed(stt, tone(2000)); stt.notifySpeechEnded(); await sleep(300); stt.stop(); });
+    await server.close();
+    assert.equal(server.uploads.length, 1);
+    assert.deepEqual(texts, []);
+    const line = lines.find((l) => l.includes('No transcript'));
+    assert.ok(line?.includes('1 of 1 segment(s) dropped as no speech'), line);
+    assert.ok(!lines.some((l) => l.includes('card')), 'the words reached the log');
+  });
+
+  test('in development every silent buffer skip is logged with its loudness', async () => {
+    const savedEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'development';
+    const server = await startServer();
+    const stt = groq();
+    const lines = await capture(async () => { feed(stt, zeros(2000)); stt.notifySpeechEnded(); await sleep(100); stt.stop(); });
+    await server.close();
+    if (savedEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = savedEnv;
+    assert.equal(server.uploads.length, 0);
+    assert.ok(lines.some((l) => l.includes('Skipping silent buffer') && l.includes('"rms":0') && l.includes('"threshold":50')), lines.join('\n'));
   });
 });

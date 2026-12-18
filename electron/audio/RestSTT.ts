@@ -191,19 +191,43 @@ const SILENCE_HALLUCINATIONS = new Set([
     'thank you so much for watching', 'you', 'bye', 'bye bye', '',
 ]);
 
+function isWhisperSilenceSegment(seg: any): boolean {
+    const noSpeech = Number(seg?.no_speech_prob);
+    if (!(noSpeech > NO_SPEECH_PROB_THRESHOLD)) return false;
+    const logprob = Number(seg?.avg_logprob);
+    const phrase = String(seg?.text ?? '').toLowerCase().replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return logprob < LOW_CONFIDENCE_LOGPROB || SILENCE_HALLUCINATIONS.has(phrase);
+}
+
 export function whisperTextWithoutHallucinations(data: any): string {
     if (typeof data === 'string') return data;
     const segments = Array.isArray(data?.segments) ? data.segments : null;
     if (!segments || segments.length === 0) return data?.text ?? '';
-    const kept = segments.filter((seg: any) => {
-        const noSpeech = Number(seg?.no_speech_prob);
-        if (!(noSpeech > NO_SPEECH_PROB_THRESHOLD)) return true;
-        const logprob = Number(seg?.avg_logprob);
-        const phrase = String(seg?.text ?? '').toLowerCase().replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim();
-        return !(logprob < LOW_CONFIDENCE_LOGPROB || SILENCE_HALLUCINATIONS.has(phrase));
-    });
+    const kept = segments.filter((seg: any) => !isWhisperSilenceSegment(seg));
     if (kept.length === segments.length) return data?.text ?? '';
     return kept.map((seg: any) => String(seg?.text ?? '')).join('').trim();
+}
+
+/**
+ * Why a reply came to no text, for the log. Counts and Whisper's own scores
+ * only, never the words: the log is attached to bug reports, and the
+ * "Transcript received" line logs a length for the same reason.
+ */
+export function describeEmptyWhisperResponse(data: any): string {
+    const segments = Array.isArray(data?.segments) ? data.segments : null;
+    if (!segments || segments.length === 0) return 'provider returned no text';
+    const dropped = segments.filter(isWhisperSilenceSegment);
+    if (dropped.length === 0) return `provider returned ${segments.length} blank segment(s)`;
+    const maxNoSpeech = Math.max(...dropped.map((seg: any) => Number(seg?.no_speech_prob) || 0));
+    const minLogprob = Math.min(...dropped.map((seg: any) => Number(seg?.avg_logprob) || 0));
+    return `${dropped.length} of ${segments.length} segment(s) dropped as no speech `
+        + `(no_speech_prob up to ${maxNoSpeech.toFixed(2)} > ${NO_SPEECH_PROB_THRESHOLD}, `
+        + `avg_logprob down to ${minLogprob.toFixed(2)})`;
+}
+
+/** Every silent-buffer skip is logged in development; packaged builds keep the 1-in-10 sample. */
+function logEverySilentSkip(): boolean {
+    return process.env.NODE_ENV === 'development';
 }
 
 /** retry-after from a 429, in ms: delta-seconds or an HTTP date. */
@@ -252,6 +276,8 @@ export class RestSTT extends EventEmitter {
     private heldSpeechEndTimer: NodeJS.Timeout | null = null;
     /** Whether speech ends may be held (setHoldSpeechEnds). */
     private holdSpeechEnds = false;
+    /** Set by the upload when its reply came to no text: why, for the log. */
+    private lastEmptyReason = '';
 
     // Audio config (must match SystemAudioCapture output)
     private sampleRate = 16000;
@@ -603,10 +629,14 @@ export class RestSTT extends EventEmitter {
         // Concatenate all chunks
         const rawPcm = Buffer.concat(currentChunks);
 
+        const audioMs = Math.round(rawPcm.length / this.bytesPerSecond() * 1000);
+
         // Check for silence (skip upload if audio is too quiet)
-        if (this.isSilent(rawPcm)) {
-            if (Math.random() < 0.1) {
-                console.log(`${this.logTag} Skipping silent buffer (${rawPcm.length} bytes)`);
+        const rms = this.rmsOf(rawPcm);
+        if (rms < SILENCE_RMS_THRESHOLD) {
+            if (logEverySilentSkip() || Math.random() < 0.1) {
+                console.log(`${this.logTag} Skipping silent buffer (${rawPcm.length} bytes)`,
+                    { audioMs, rms: Math.round(rms), threshold: SILENCE_RMS_THRESHOLD, trigger });
             }
             return;
         }
@@ -627,15 +657,20 @@ export class RestSTT extends EventEmitter {
         this.lastUploadAt = Date.now();
 
         try {
+            this.lastEmptyReason = '';
             const transcript = await this.uploadAudio(wavBuffer);
 
             if (transcript && transcript.trim().length > 0) {
-                const audioMs = Math.round(rawPcm.length / this.bytesPerSecond() * 1000);
                 console.log(`${this.logTag} Transcript received`, { length: transcript.trim().length, audioMs, trigger });
                 this.emit('transcript', {
                     text: transcript.trim(),
                     isFinal: true,
                     confidence: 1.0,
+                });
+            } else {
+                // Billed, but no text: say why, or a lost chunk leaves no trace.
+                console.log(`${this.logTag} No transcript`, {
+                    reason: this.lastEmptyReason || 'provider returned no text', audioMs, rms: Math.round(rms), trigger,
                 });
             }
         } catch (err) {
@@ -742,7 +777,12 @@ export class RestSTT extends EventEmitter {
         });
 
         const text = this.config.extractTranscript(response.data);
-        return isGlossaryEcho(text, prompt) ? '' : text;
+        if (isGlossaryEcho(text, prompt)) {
+            this.lastEmptyReason = 'reply only repeated the dictionary prompt';
+            return '';
+        }
+        if (!text?.trim()) this.lastEmptyReason = describeEmptyWhisperResponse(response.data);
+        return text;
     }
 
     /**
@@ -757,7 +797,9 @@ export class RestSTT extends EventEmitter {
             timeout: 30000,
         });
 
-        return this.config.extractTranscript(response.data);
+        const text = this.config.extractTranscript(response.data);
+        if (!text?.trim()) this.lastEmptyReason = 'provider returned no text';
+        return text;
     }
 
     /**
@@ -812,9 +854,10 @@ export class RestSTT extends EventEmitter {
     }
 
     /**
-     * Check if audio buffer is essentially silence
+     * Loudness of a buffer (16-bit PCM RMS). Below SILENCE_RMS_THRESHOLD it is
+     * treated as silence and not uploaded. An empty buffer reads as 0.
      */
-    private isSilent(pcmBuffer: Buffer): boolean {
+    private rmsOf(pcmBuffer: Buffer): number {
         let sum = 0;
         const step = 20; // Sample every 20th sample for speed
         let count = 0;
@@ -825,9 +868,8 @@ export class RestSTT extends EventEmitter {
             count++;
         }
 
-        if (count === 0) return true;
-        const rms = Math.sqrt(sum / count);
-        return rms < SILENCE_RMS_THRESHOLD;
+        if (count === 0) return 0;
+        return Math.sqrt(sum / count);
     }
 
     /**
