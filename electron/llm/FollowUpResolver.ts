@@ -137,12 +137,36 @@ const ANSWER_WORD_RE = /^(?:answer|response|reply|intro|introduction|version|wor
 const OBJECT_VERB_RE = /^(?:(?:ok(?:ay)?|so|and|now|also|please)\s+)*(?:summari[sz]e|list|explain|describe|give me|write|draft|tell me|show me|name|outline)\s+(.*)$/i;
 const SHAPE_PHRASE_RE = /\b(?:in\s+(?:one|two|three|four|five|\d+|a few|a couple of)\s+(?:lines?|sentences?|words?|bullets?|points?|paragraphs?)|as\s+(?:a\s+)?(?:bullets?|bullet points?|list|table|one[- ]liner)|more\s+(?:simply|briefly|clearly|formally|casually|politely|concisely)|in\s+(?:simple|plain|simpler|plainer)\s+(?:words|terms|english|language)|briefly|quickly|simply|please)\b/gi;
 const PEOPLE_THEM_RE = /\b(?:ask|tell|to|for|with|send|email|give|show)\s+them\b/gi;
+/**
+ * "The claim rules" is not "the claim" (2026-12-18). PRIOR_NOUN_RE reads "the <answer word>" as a pointer at the
+ * previous answer ("soften the claim", "make the intro punchier"). When that word is the first half of a compound
+ * ("the claim rules", "the list price", "the response time", "the opening hours", "the pitch deck") the request names
+ * a thing of its own. On a support call the agent typed "give me the claim rules in two sentences" after a question
+ * about the payout: it went out as a request to rephrase the payout answer, and both recorded answers gave the payout
+ * again instead of the rules.
+ * The pointer stands when the answer word ends the request or is followed by an edit word: a preposition, a pronoun,
+ * a comparative ("punchier"), an adverb ("again", "simply"). Only a plain following word makes a compound.
+ * NATIVELY_PRIOR_NOUN_COMPOUND=0 turns this off.
+ */
+const PRIOR_NOUN_G_RE = new RegExp(PRIOR_NOUN_RE.source, 'gi');
+const AFTER_ANSWER_WORD_KEEPS_POINTER_RE = /^(?:a|an|the|bit|little|lot|more|less|much|too|so|as|in|into|to|with|for|about|on|of|from|at|by|like|than|over|under|after|before|without|and|but|or|if|when|please|pls|again|now|out|up|down|is|was|are|be|sound|sounds|feel|feels|read|reads|first|last|instead|here|there|though|thanks|i|you|he|she|we|they|it|that|this|those|them|which|who|one|two|three|four|five|\d+)$/;
+const ER_NOUN_RE = /^(?:number|order|offer|owner|paper|letter|header|footer|counter|user|server|customer|manager|folder|filter|tracker|timer|partner|buyer|driver|cover|provider|supplier|carrier|member)s?$/;
+export function pointsAtAnswerNoun(q: string): boolean {
+  if (process.env.NATIVELY_PRIOR_NOUN_COMPOUND === '0') return PRIOR_NOUN_RE.test(q);
+  for (const m of q.matchAll(PRIOR_NOUN_G_RE)) {
+    const next = q.slice((m.index ?? 0) + m[0].length).trim().split(/\s+/)[0] ?? '';
+    if (!next || AFTER_ANSWER_WORD_KEEPS_POINTER_RE.test(next)) return true;
+    if (ER_NOUN_RE.test(next)) continue;
+    if (/(?:er|ly)$/.test(next)) return true;
+  }
+  return false;
+}
 export function requestNamesItsObject(question: string): boolean {
   if (process.env.NATIVELY_REFINEMENT_OWN_OBJECT === '0') return false;
   const q = lc(question).replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!q) return false;
   // A pointer back wins: the request is about the previous answer whatever else it names.
-  if (PRIOR_PRONOUN_RE.test(q.replace(NEW_SUBJECT_DEMONSTRATIVE_RE, ' ').replace(PEOPLE_THEM_RE, ' ')) || PRIOR_NOUN_RE.test(q)) return false;
+  if (PRIOR_PRONOUN_RE.test(q.replace(NEW_SUBJECT_DEMONSTRATIVE_RE, ' ').replace(PEOPLE_THEM_RE, ' ')) || pointsAtAnswerNoun(q)) return false;
   if (/^(?:(?:ok(?:ay)?|so|and|now|also|please)\s+)*(?:a bit |some |any )?more\s+(?:(?:detail|details|info|information|context|background)\s+)?(?:on|about)\s+\S/.test(q)) return true;
   const m = q.match(OBJECT_VERB_RE);
   if (!m) return false;
