@@ -2366,7 +2366,12 @@ export function initializeIpcHandlers(appState: AppState): void {
     const fromAux =
       (pillWin && !pillWin.isDestroyed() && pillWin.webContents.id === event.sender.id) ||
       (toggleWin && !toggleWin.isDestroyed() && toggleWin.webContents.id === event.sender.id);
-    if (!fromAux || !action?.type) return;
+    // Linux native Wayland: the pill and toggle are drawn inside the overlay
+    // window (no aux windows exist), so its actions come from the overlay.
+    const overlayWin = process.platform === 'linux' && helper.isOverlayAuxInline() ? helper.getOverlayWindow() : null;
+    const fromInlineOverlay =
+      !!overlayWin && !overlayWin.isDestroyed() && overlayWin.webContents.id === event.sender.id;
+    if ((!fromAux && !fromInlineOverlay) || !action?.type) return;
     if (action.type === 'end-meeting' && guideStopLockedMs() > 0) {
       console.log('[Guide] Stop from the pill held: the first meeting is still in its 30 s');
       return;
@@ -2407,6 +2412,12 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Windows: modal-move-loop bypass) or leave dragging to the OS drag region.
   safeHandle('overlay-group-drag-managed', async () =>
     appState.getWindowHelper().isOverlayGroupDragManaged(),
+  );
+
+  // Overlay renderer asks whether it must draw the pill and resize toggle
+  // itself. True only on Linux native Wayland (see WindowHelper.overlayAuxInline).
+  safeHandle('overlay-aux-inline', async () =>
+    process.platform === 'linux' && appState.getWindowHelper().isOverlayAuxInline(),
   );
 
   // (Removed) 'animate-overlay-width' — the overlay window's width changes ONLY

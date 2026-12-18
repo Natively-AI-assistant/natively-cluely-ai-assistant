@@ -508,6 +508,7 @@ import { proStandDownCopy } from './overlay/proStandDownCopy.mjs';
 import { ownKeyRefusedCopy } from './overlay/ownKeyRefusedCopy.mjs';
 import { clickThroughRefusedCopy } from './overlay/clickThroughRefusedCopy.mjs';
 import { forgetSettledSttOutages, sttReconnectingKey, sttStoppedKey } from './overlay/sttBannerKeys.mjs';
+import LinuxInlineOverlayChrome from './overlay/LinuxInlineOverlayChrome';
 
 // ── Streaming-height headroom buffer (native OS window resize during token
 // streaming) ─────────────────────────────────────────────────────────────
@@ -5027,6 +5028,18 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     measureVerticalCap();
     reportShellSize();
   }, [shellWidth, measureVerticalCap, reportShellSize]);
+
+  // Linux native Wayland only: main creates no pill/toggle windows there (the
+  // compositor would place them anywhere), so this window draws them itself.
+  // Main answers false on every other platform and session.
+  const [auxInline, setAuxInline] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    window.electronAPI?.isOverlayAuxInline?.()
+      .then((v) => { if (alive) setAuxInline(!!v); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, []);
 
   // ── Aux-window bridge ─────────────────────────────────────────────────────
   // The TopPill and resize toggle live in their own BrowserWindows. Broadcast
@@ -12659,6 +12672,18 @@ Provide only the answer, nothing else.`;
         inert={!isExpanded}
         className="relative flex flex-col items-center gap-2 w-full"
       >
+            {auxInline && (
+              <LinuxInlineOverlayChrome
+                shellWidth={shellWidth}
+                expanded={isExpanded}
+                shellWide={isShellWide}
+                hasContent={messages.length > 0}
+                appearance={appearance}
+                interfaceTheme={interfaceTheme}
+                onToggleExpand={() => setIsExpanded((prev) => !prev)}
+                onToggleWidth={handleManualResizeToggle}
+              />
+            )}
             <motion.div
               ref={shellRef}
               data-shell-card=""

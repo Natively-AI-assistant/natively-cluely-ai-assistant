@@ -5,6 +5,7 @@ import {
   supportsHideAppIcon,
   supportsProcessDisguise,
   effectiveUndetectable,
+  overlayAuxInline,
 } from '../linuxPlatformPolicy.mjs';
 
 test('screen-share protection: macOS and Windows keep it, Linux has none', () => {
@@ -33,4 +34,16 @@ test('process disguise is offered on macOS and Windows only', () => {
   assert.equal(supportsProcessDisguise('darwin'), true);
   assert.equal(supportsProcessDisguise('win32'), true);
   assert.equal(supportsProcessDisguise('linux'), false);
+});
+
+test('overlay pill/toggle inline: only Linux on native Wayland', () => {
+  const wayland = { XDG_SESSION_TYPE: 'wayland', WAYLAND_DISPLAY: 'wayland-0' };
+  assert.equal(overlayAuxInline('darwin', wayland), false, 'macOS keeps its aux windows');
+  assert.equal(overlayAuxInline('win32', wayland), false, 'Windows keeps its aux windows');
+  assert.equal(overlayAuxInline('linux', wayland), true);
+  assert.equal(overlayAuxInline('linux', { WAYLAND_DISPLAY: 'wayland-0' }), true);
+  assert.equal(overlayAuxInline('linux', wayland, 'x11'), false, 'XWayland can place windows');
+  assert.equal(overlayAuxInline('linux', { XDG_SESSION_TYPE: 'x11', WAYLAND_DISPLAY: 'wayland-0' }), false);
+  assert.equal(overlayAuxInline('linux', {}), false, 'plain X11');
+  assert.equal(overlayAuxInline('linux', null), false);
 });

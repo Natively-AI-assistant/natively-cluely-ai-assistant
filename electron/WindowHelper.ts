@@ -32,6 +32,7 @@ import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutR
 import { createLinuxWm } from './services/linuxWm';
 import { pinTitle } from './services/linuxWm/types';
 import { randomBytes } from 'node:crypto';
+import { overlayAuxInline } from '../src/lib/linuxPlatformPolicy.mjs';
 
 const isEnvDev = process.env.NODE_ENV === 'development';
 const isPackaged = app.isPackaged;
@@ -144,6 +145,11 @@ export class WindowHelper {
   //
   // Kill switch: NATIVELY_OVERLAY_WINDOW_GROUP=0 falls back to mirroring.
   private overlayGroupWelded = false;
+  // Linux on native Wayland only (overlayAuxInline): the compositor ignores
+  // where a client asks to put its windows, so separate pill/toggle windows
+  // land wherever it likes. There the overlay renderer draws both inside the
+  // overlay window and no aux windows are created. Always false elsewhere.
+  private overlayAuxInline = false;
   // ── Managed group drag (macOS AND Windows) ──────────────────────────────
   // Distinct from welding, which is the macOS-only AppKit mechanism above.
   // "Drag-managed" means the PILL no longer uses an OS drag region: it streams
@@ -1879,6 +1885,17 @@ export class WindowHelper {
   private createOverlayAuxWindows(startUrl: string): void {
     if (!this.overlayWindow) return;
     if (this.pillWindow || this.toggleWindow) return; // already created
+    if (process.platform === 'linux') {
+      this.overlayAuxInline = overlayAuxInline(
+        process.platform,
+        process.env,
+        app.commandLine.getSwitchValue('ozone-platform'),
+      );
+      if (this.overlayAuxInline) {
+        console.log('[WindowHelper] Native Wayland: pill and resize toggle drawn inside the overlay window');
+        return;
+      }
+    }
 
     const isMac = process.platform === 'darwin';
     const auxSettings = (movable: boolean): Electron.BrowserWindowConstructorOptions => ({
@@ -2466,6 +2483,11 @@ export class WindowHelper {
     if (w === this.pillSize.width && h === this.pillSize.height) return;
     this.pillSize = { width: w, height: h };
     this.positionOverlayAuxWindows();
+  }
+
+  /** True only on Linux native Wayland: see the overlayAuxInline field. */
+  public isOverlayAuxInline(): boolean {
+    return this.overlayAuxInline;
   }
 
   public getPillWindow(): BrowserWindow | null {

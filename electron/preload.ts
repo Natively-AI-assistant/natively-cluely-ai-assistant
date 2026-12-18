@@ -151,6 +151,7 @@ interface ElectronAPI {
     phase?: 'start' | 'move' | 'end';
   }) => Promise<void>;
   isOverlayGroupDragManaged: () => Promise<boolean>;
+  isOverlayAuxInline: () => Promise<boolean>;
   onOverlayUiAction: (callback: (action: { type: string }) => void) => () => void;
   getRecognitionLanguages: () => Promise<Record<string, any>>;
   getScreenshots: () => Promise<Array<{ path: string; preview: string }>>;
@@ -1718,6 +1719,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   sendOverlayGroupDrag: (delta: { dx?: number; dy?: number; phase?: 'start' | 'move' | 'end' }) =>
     ipcRenderer.invoke('overlay-group-drag', delta),
   isOverlayGroupDragManaged: () => ipcRenderer.invoke('overlay-group-drag-managed'),
+  // Linux native Wayland only: true when the overlay draws its own pill/toggle.
+  isOverlayAuxInline: () => ipcRenderer.invoke('overlay-aux-inline'),
   onOverlayUiAction: (callback: (action: { type: string }) => void) => {
     const subscription = (_: any, action: { type: string }) => callback(action);
     ipcRenderer.on('overlay-ui-action', subscription);

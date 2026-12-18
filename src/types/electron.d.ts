@@ -186,6 +186,7 @@ export interface ElectronAPI {
     phase?: 'start' | 'move' | 'end'
   }) => Promise<void>
   isOverlayGroupDragManaged?: () => Promise<boolean>
+  isOverlayAuxInline?: () => Promise<boolean>
   onOverlayUiAction?: (callback: (action: { type: string }) => void) => () => void
   sendOverlayToggleAnchor?: (payload: { panelRight: number; panelLeft?: number }) => Promise<void>
   overlayResizeEnvelope?: (

@@ -62,3 +62,26 @@ export function effectiveUndetectable(platform, requested, linuxArmed = false) {
   if (platform === 'linux') return !!linuxArmed;
   return supportsScreenShareProtection(platform);
 }
+
+/**
+ * Whether the overlay's pill and resize toggle must be drawn INSIDE the overlay
+ * window instead of in their own aux windows.
+ *
+ * Only a native-Wayland Linux session: Wayland clients cannot position their
+ * own toplevels, so the compositor drops each aux window wherever it likes and
+ * the group comes apart. Linux on X11 (or Electron forced onto XWayland with
+ * --ozone-platform=x11) can still place windows and keeps the separate-window
+ * layout. macOS and Windows always keep it.
+ *
+ * @param {string|undefined|null} platform
+ * @param {{ XDG_SESSION_TYPE?: string, WAYLAND_DISPLAY?: string }} env
+ * @param {string} [ozonePlatform] value of the --ozone-platform switch, if any
+ * @returns {boolean}
+ */
+export function overlayAuxInline(platform, env, ozonePlatform = '') {
+  if (platform !== 'linux') return false;
+  if (ozonePlatform === 'x11') return false;
+  const e = env || {};
+  if (e.XDG_SESSION_TYPE === 'x11') return false;
+  return e.XDG_SESSION_TYPE === 'wayland' || !!e.WAYLAND_DISPLAY;
+}
