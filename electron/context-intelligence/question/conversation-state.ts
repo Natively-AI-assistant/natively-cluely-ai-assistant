@@ -718,7 +718,17 @@ const pronounTextBefore20261218 = (q: string): string => {
 };
 /** "How is your Java these days?" went out as "... (referring to: Thursday)": "these days" means nowadays. NATIVELY_THESE_DAYS_IDIOM=0 turns this off. */
 const THESE_DAYS_RE = /\bthese\s+days\b/gi;
-const pronounText = (q: string): string => {
+/**
+ * "What have I told them so far?" went out as "... (referring to: rollback plan)", and every answer covered the
+ * rollback alone (8 of 8; the cutover date and the budget, both said, were left out). The "them" that "I" TELL is the
+ * people in the room, never a thing named earlier. Only "I" or "we" with "tell": "Have you told them the cutover
+ * date?", "can you send them?" and "Who used them?" read as before, and so does any other pronoun in the same
+ * question. "How do i tell them apart" is about things and reads as before too. NATIVELY_TOLD_THEM_PEOPLE=0 turns
+ * this off.
+ */
+const TOLD_THEM_RE = /(\b(?:i|we)\b[^.?!,;]{0,40}?\b(?:told|tell|telling))\s+them\b(?!\s+(?:apart|from)\b)/gi;
+const pronounText = (asked: string): string => {
+  const q = process.env.NATIVELY_TOLD_THEM_PEOPLE === '0' ? asked : asked.replace(TOLD_THEM_RE, '$1');
   const text = process.env.NATIVELY_THESE_DAYS_IDIOM === '0' ? pronounTextBefore20261218(q) : pronounTextBefore20261218(q.replace(THESE_DAYS_RE, ' '));
   if (process.env.NATIVELY_NONREFERENTIAL_WORDS === '0') return text;
   return withoutSameTurnDemonstratives(text.replace(RELATIVE_THAT_RE, ' '));
