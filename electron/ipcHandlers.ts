@@ -217,6 +217,7 @@ import { startPhonePress, PHONE_LABELS, liveHelperLabel } from './services/phone
 import { proRefusal } from './services/proGate';
 import { createIpCountryLookup, fetchCheckoutGeo } from '../src/lib/ipCountry.mjs';
 import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
+import { savedKeyKinds } from './services/savedNativelyKey';
 
 // One lookup for the app's life: a country found is kept, a failure is retried.
 // NATIVELY_IP_COUNTRY_URL points it elsewhere in a development build only (a
@@ -14265,6 +14266,22 @@ export function initializeIpcHandlers(appState: AppState): void {
   setNativelyPackFallback(packFallback);
   onNativelyPlanLimit((limit) => { void packFallback.onPlanLimit(limit); });
   void packFallback.start().catch((e: any) => console.warn('[PackFallback] start failed:', e?.message));
+
+  // Which kinds of key are saved: a purchase of another kind brings a key to
+  // paste (src/components/KeyArrivalPrompt.tsx). Never the keys.
+  safeHandle('saved-key-kinds', async () => {
+    const { CredentialsManager } = require('./services/CredentialsManager') as typeof import('./services/CredentialsManager');
+    const { familyOf } = require('./services/packs/nativelyPackFallback') as typeof import('./services/packs/nativelyPackFallback');
+    const cm = CredentialsManager.getInstance();
+    return savedKeyKinds({
+      mainKey: cm.getMainNativelyApiKey(),
+      packKey: cm.getNativelyPackApiKey(),
+      isPlaceholderKey: (key) => key === TRIAL_SENTINEL_KEY,
+      fetchUsage: fetchKeyUsage,
+      familyOf,
+      premium: licencePremiumForWindows(),
+    });
+  });
 
   /** The pack key held beside the saved key, for the Plans & Billing row. Never the key itself. */
   safeHandle('get-natively-pack-key', () => {

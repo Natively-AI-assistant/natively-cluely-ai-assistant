@@ -109,16 +109,17 @@ export function blockedCheckoutHere(geo) {
  * and again on the return if it gave none (null). `canShow` false (a meeting is
  * running, another card is up) keeps the question for a later return.
  *
- * @template G
+ * @template G, S
  * @param {{
  *   askGeo: () => Promise<G | null>,
- *   decide: (geo: G | null) => BlockedCheckout | null,
- *   show: (from: BlockedCheckout) => void,
+ *   decide: (geo: G | null) => S | null | Promise<S | null>,
+ *   show: (what: S) => void,
  *   canShow?: () => boolean,
+ *   minAwayMs?: number,
  *   now?: () => number,
  * }} deps
  */
-export function createCheckoutReturn({ askGeo, decide, show, canShow = () => true, now = Date.now }) {
+export function createCheckoutReturn({ askGeo, decide, show, canShow = () => true, minAwayMs = MIN_AWAY_MS, now = Date.now }) {
   const ask = () => Promise.resolve().then(askGeo).catch(() => null);
   let trip = null; // { geo } for the last checkout opened, until it has been asked about
   let leftAt = null;
@@ -135,9 +136,9 @@ export function createCheckoutReturn({ askGeo, decide, show, canShow = () => tru
       if (!trip || leftAt === null) return;
       const away = now() - leftAt;
       leftAt = null;
-      if (away < MIN_AWAY_MS) return;
+      if (away < minAwayMs) return;
       const asking = trip;
-      const from = decide((await asking.geo) ?? (await ask()));
+      const from = await decide((await asking.geo) ?? (await ask()));
       // Another checkout, or another return, got here first.
       if (trip !== asking) return;
       if (from && !canShow()) return;

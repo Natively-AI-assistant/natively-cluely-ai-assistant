@@ -19,11 +19,12 @@ export function blockedCheckout(env?: {
 export function blockedCheckoutHere(
   geo: { country: string | null; noCheckout: ReadonlyArray<string> | null } | null | undefined,
 ): BlockedCheckout | null;
-export function createCheckoutReturn<G>(deps: {
+export function createCheckoutReturn<G, S = BlockedCheckout>(deps: {
   askGeo: () => Promise<G | null>;
-  decide: (geo: G | null) => BlockedCheckout | null;
-  show: (from: BlockedCheckout) => void;
+  decide: (geo: G | null) => S | null | Promise<S | null>;
+  show: (what: S) => void;
   canShow?: () => boolean;
+  minAwayMs?: number;
   now?: () => number;
 }): { opened(alreadyAway?: boolean): void; left(): void; returned(): Promise<void> };
 export function checkoutHelpLang(

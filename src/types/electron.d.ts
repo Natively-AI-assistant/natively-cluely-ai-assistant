@@ -296,8 +296,10 @@ export interface ElectronAPI {
   getIpCountry?: () => Promise<string | null>
   /** Where this computer is right now, and the countries the checkout does not accept; null when it cannot be told. */
   getCheckoutGeo?: () => Promise<{ country: string | null; noCheckout: string[] | null } | null>
+  /** Which kinds of Natively key are saved here (a plan's, a pack's). Never the keys. */
+  getSavedKeyKinds?: () => Promise<import('./savedKeyKinds').SavedKeyKinds>
   /** A checkout link just opened in the browser. Sent to the launcher only. */
-  onCheckoutOpened?: (callback: () => void) => () => void
+  onCheckoutOpened?: (callback: (checkout: import('./openedCheckout').OpenedCheckout) => void) => () => void
   // Genie snapshots (electron/genieSnapshots.ts): pictures of popup cards the genie warps.
   genieSnapshotCapture?: (rect: { x: number; y: number; width: number; height: number }) => Promise<{ png: Uint8Array; width: number; height: number } | null>
   genieSnapshotSave?: (key: string, png: Uint8Array) => Promise<boolean>

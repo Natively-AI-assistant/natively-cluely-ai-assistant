@@ -16,9 +16,9 @@ import { X } from 'lucide-react';
 import { GenieModal } from './ui/GenieModal';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import { useLanguage } from '../i18n';
-import { getOrchestrator } from '../lib/onboarding/orchestrator';
+import { useCheckoutReturn } from '../hooks/useCheckoutReturn';
 import {
-  CHECKOUT_HELP_EMAIL, CHECKOUT_REGION_OVERRIDE_KEY, blockedCheckoutHere, checkoutHelpLang, checkoutHelpWords, createCheckoutReturn,
+  CHECKOUT_HELP_EMAIL, CHECKOUT_REGION_OVERRIDE_KEY, blockedCheckoutHere, checkoutHelpLang, checkoutHelpWords,
 } from '../lib/checkoutRegion.mjs';
 import type { BlockedCheckout } from '../lib/checkoutRegion.mjs';
 
@@ -29,68 +29,23 @@ const SHADOW_LIGHT = '0 30px 70px -28px rgba(16,24,40,0.40)';
 const SHADOW_DARK = '0 40px 90px -30px rgba(0,0,0,0.85)';
 const EASE_CSS = 'cubic-bezier(0.23, 1, 0.32, 1)';
 
-const SLOT = 'checkout_help';
-
-/** The card on screen, if any (the orchestrator shows one at a time). */
-function cardOnScreen(): string | null {
-  const orch = getOrchestrator();
-  return orch.getExternalCard() ?? orch.getSnapshot().activeToasterId ?? (orch.getUserState().trialEndedOpen ? 'trial_ended' : null);
-}
-
 export const CheckoutHelpPrompt: React.FC = () => {
   const [from, setFrom] = useState<BlockedCheckout | null>(null);
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
-  const meetingRef = useRef(false);
   const copiedTimer = useRef<number | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-  const focusBefore = useRef<HTMLElement | null>(null);
   const { lang: uiLang } = useLanguage();
   const isLight = useResolvedTheme() === 'light';
   const INK = isLight ? INK_LIGHT : INK_DARK;
 
-  useEffect(() => {
-    const api = window.electronAPI;
-    let live = true;
-    void api?.getMeetingActive?.().then((on) => { if (live) meetingRef.current = !!on; }).catch(() => {});
-    const offMeeting = api?.onMeetingStateChanged?.((s) => { meetingRef.current = !!s?.isActive; });
-    // The card the checkout was opened from, if any: the trial card and the
-    // first-run guide's plans step stay up behind it, so this goes over them.
-    let soldFrom: string | null = null;
-    const trip = createCheckoutReturn({
-      askGeo: async () => (await api?.getCheckoutGeo?.()) ?? null,
-      decide: blockedCheckoutHere,
-      show: (where) => {
-        if (!live) return;
-        getOrchestrator().claimExternalCard(SLOT, { force: true });
-        // The buy button still has the keyboard: Enter would open a second checkout.
-        focusBefore.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        focusBefore.current?.blur();
-        setFrom(where);
-        setOpen(true);
-      },
-      // Not over a meeting, nor over a card that came up since: kept for a later return to this window.
-      canShow: () => {
-        const card = cardOnScreen();
-        return !meetingRef.current && (card === null || card === soldFrom);
-      },
-    });
-    // The browser can take the focus before this is heard, so the blur may already have passed.
-    const offOpened = api?.onCheckoutOpened?.(() => { soldFrom = cardOnScreen(); trip.opened(!document.hasFocus()); });
-    const onBlur = () => trip.left();
-    const onFocus = () => { void trip.returned(); };
-    window.addEventListener('blur', onBlur);
-    window.addEventListener('focus', onFocus);
-    return () => {
-      live = false;
-      offMeeting?.();
-      offOpened?.();
-      window.removeEventListener('blur', onBlur);
-      window.removeEventListener('focus', onFocus);
-      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
-      getOrchestrator().releaseExternalCard(SLOT);
-    };
-  }, []);
+  // Who, when, and what it must not cover: useCheckoutReturn.
+  const { closed } = useCheckoutReturn<BlockedCheckout>({
+    slot: 'checkout_help',
+    decide: blockedCheckoutHere,
+    show: (where) => { setFrom(where); setOpen(true); },
+  });
+  useEffect(() => () => { if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current); }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -153,8 +108,7 @@ export const CheckoutHelpPrompt: React.FC = () => {
       onClosed={() => {
         setFrom(null);
         setCopied(false);
-        getOrchestrator().releaseExternalCard(SLOT);
-        focusBefore.current?.focus({ preventScroll: true });
+        closed();
       }}
       // The words change with the country and the language: no picture of an earlier one.
       keepPictures={false}

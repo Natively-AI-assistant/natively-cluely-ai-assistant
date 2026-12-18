@@ -18,6 +18,7 @@ import { TrialMeterToaster }    from "./components/trial/TrialMeterToaster"
 import type { TrialUsage, TrialLimits } from './types/nativelyUsage';
 import { FreeTrialModal }       from "./components/trial/FreeTrialModal"
 import { CheckoutHelpPrompt }   from "./components/CheckoutHelpPrompt"
+import { KeyArrivalPrompt }     from "./components/KeyArrivalPrompt"
 import { usageForEndedCard }    from "./lib/trial/endedTrialUsage.mjs"
 import { OrchestratorProvider, OrchestratedToasterHost, setUserState as setOrchestratorUserState, emitOrchestratorEvent } from "./components/onboarding/OrchestratedToasterHost"
 import { LauncherGuide } from "./components/guide/LauncherGuide"
@@ -1622,6 +1623,8 @@ const App: React.FC = () => {
 
         {/* Back from a checkout opened in Russia, Belarus or Ukraine: did the payment fail? */}
         {!isolateModals && (isLauncherWindow || isDefault) && <CheckoutHelpPrompt />}
+        {/* Back from any other checkout: the key is in the email, and goes here. */}
+        {!isolateModals && (isLauncherWindow || isDefault) && <KeyArrivalPrompt />}
 
         {/* Post-trial upgrade modal — shown when trial expires */}
         {!isolateModals && (isLauncherWindow || isDefault) && showTrialExpiredModal && !guideHoldsScreen && (

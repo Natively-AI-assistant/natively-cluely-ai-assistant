@@ -117,24 +117,26 @@ export function viaWebsiteCheckout(url) {
 }
 
 /**
- * Tell the launcher that a checkout link just opened in the browser; it asks a
- * buyer in Russia, Belarus or Ukraine, once back, whether the payment failed
- * (src/components/CheckoutHelpPrompt.tsx). Called by the main process on both
+ * Tell the launcher that a checkout link just opened in the browser. Once the
+ * buyer is back it says their key is in their email and takes it
+ * (src/components/KeyArrivalPrompt.tsx), or asks a buyer in Russia, Belarus or
+ * Ukraine whether the payment failed (CheckoutHelpPrompt.tsx). Called by the main process on both
  * ways a link leaves the app: the 'open-external' IPC and the window-open
  * handler. Read from the link itself, because the funnel's own `checkout` flag
  * is false while Usage statistics is off. Never throws: the checkout is open
  * either way.
  *
  * @param {string} url
- * @param {() => { isDestroyed(): boolean, webContents: { send(channel: string): void } } | null | undefined} getLauncherWindow
+ * @param {() => { isDestroyed(): boolean, webContents: { send(channel: string, ...args: unknown[]): void } } | null | undefined} getLauncherWindow
  * @returns {boolean} whether the launcher was told
  */
 export function tellLauncherCheckoutOpened(url, getLauncherWindow) {
   try {
-    if (!parseCheckoutUrl(url)) return false;
+    const checkout = parseCheckoutUrl(url);
+    if (!checkout) return false;
     const launcher = getLauncherWindow();
     if (!launcher || launcher.isDestroyed()) return false;
-    launcher.webContents.send('checkout-opened');
+    launcher.webContents.send('checkout-opened', { product: checkout.product });
     return true;
   } catch {
     return false;

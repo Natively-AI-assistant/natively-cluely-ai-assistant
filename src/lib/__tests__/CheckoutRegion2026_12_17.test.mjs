@@ -219,13 +219,16 @@ test('both ways a link leaves the app tell it, once the link has opened; the add
 
 test('the popup: one card at a time, no remembered picture, the keyboard, and "No, it worked"', () => {
   const p = read('src/components/CheckoutHelpPrompt.tsx');
-  assert.match(p, /claimExternalCard\(SLOT, \{ force: true \}\)/);
+  const h = read('src/hooks/useCheckoutReturn.ts');
+  assert.match(p, /slot: 'checkout_help',\s*decide: blockedCheckoutHere/);
+  assert.match(h, /claimExternalCard\(slot, \{ force: true \}\)/);
   // Over the card it was bought from (the guide and the trial card stay up), never over a meeting or a newer card.
-  assert.match(p, /return !meetingRef\.current && \(card === null \|\| card === soldFrom\)/);
-  assert.match(p, /soldFrom = cardOnScreen\(\); trip\.opened\(/);
-  assert.equal(p.match(/releaseExternalCard\(SLOT\)/g).length, 2, 'when it closes, and if the window goes');
+  assert.match(h, /return !meeting && \(card === null \|\| card === soldFrom\)/);
+  assert.match(h, /soldFrom = cardOnScreen\(\);\s*t\.opened\(/);
+  assert.equal(h.match(/releaseExternalCard\(slot\)/g).length, 2, 'when it closes, and if the window goes');
+  assert.match(p, /setCopied\(false\);\s*closed\(\);/);
   assert.match(p, /keepPictures=\{false\}/);
-  assert.match(p, /focusBefore\.current\?\.blur\(\);\s*setFrom\(where\);\s*setOpen\(true\)/);
+  assert.match(h, /focusBefore\.current\?\.blur\(\);\s*latest\.current\.show\(what\)/);
   assert.match(p, /onOpened=\{\(\) => cardRef\.current\?\.focus/);
   assert.match(p, /const worked = \(\) => \{\s*try \{ localStorage\.setItem\(CHECKOUT_REGION_OVERRIDE_KEY, 'off'\)/);
   assert.match(p, /onClick=\{worked\}/);

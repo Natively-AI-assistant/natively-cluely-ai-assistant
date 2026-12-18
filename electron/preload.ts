@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { SkillUploadPayload } from './services/skills/SkillValidator';
 import type { NativelyUsageResponse, NativelyPlansResponse, NativelyPackKeyState } from '../src/types/nativelyUsage';
 import type { LastCheckout } from '../src/types/lastCheckout';
+import type { OpenedCheckout } from '../src/types/openedCheckout';
+import type { SavedKeyKinds } from '../src/types/savedKeyKinds';
 import type { MeetingOutputsApi } from '../src/types/meetingOutputs';
 import type { ConnectorsApi } from '../src/types/connectors';
 import type { AutoAnswerModelInstall, AutoAnswerModelSavings } from './premium/autoAnswer';
@@ -1888,9 +1890,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getIpCountry: (): Promise<string | null> => ipcRenderer.invoke('ip-country'),
   // Where this computer is right now, and the countries the checkout does not accept; null when it cannot be told.
   getCheckoutGeo: (): Promise<{ country: string | null; noCheckout: string[] | null } | null> => ipcRenderer.invoke('checkout-geo'),
+  // Which kinds of Natively key are saved here (a plan's, a pack's). Never the keys.
+  getSavedKeyKinds: (): Promise<SavedKeyKinds> => ipcRenderer.invoke('saved-key-kinds'),
   // A checkout link just opened in the browser (any buy button, any window). Sent to the launcher only.
-  onCheckoutOpened: (callback: () => void) => {
-    const subscription = () => callback();
+  onCheckoutOpened: (callback: (checkout: OpenedCheckout) => void) => {
+    const subscription = (_: any, checkout: OpenedCheckout) => callback(checkout);
     ipcRenderer.on('checkout-opened', subscription);
     return () => {
       ipcRenderer.removeListener('checkout-opened', subscription);

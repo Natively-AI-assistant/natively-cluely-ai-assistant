@@ -15,5 +15,5 @@ export function viaWebsiteCheckout(url: string): string;
 
 export function tellLauncherCheckoutOpened(
   url: string,
-  getLauncherWindow: () => { isDestroyed(): boolean; webContents: { send(channel: string): void } } | null | undefined,
+  getLauncherWindow: () => { isDestroyed(): boolean; webContents: { send(channel: string, ...args: unknown[]): void } } | null | undefined,
 ): boolean;

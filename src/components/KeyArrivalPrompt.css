@@ -1,0 +1,116 @@
+/* "Paid? Your key is in your email." (KeyArrivalPrompt.tsx): the key card of the
+   email, 600 x 440. Everything sits straight on the scene. --ground is the
+   colour the scene's foot settles into (natively-api lib/emailArt.js, `ground`). */
+.key-card {
+  --ink: #1B2852;
+  --soft: rgba(27, 40, 82, 0.84);
+  --ground: #D7C9D1;
+  --go-ink: #FFFFFF;
+  --bad: #A11B2B;
+  --haze: 30%;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  padding: 30px 34px 20px;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.key-card[data-scene='standard'] { --ground: #E5E4EB; }
+.key-card[data-scene='pro'] { --ground: #DADAEF; }
+.key-card[data-scene='pack-light'] { --ground: #F4E4E7; }
+.key-card[data-scene='pack-heavy'] { --ground: #D9C6D3; --ink: #16204A; --soft: #16204A; --haze: 62%; }
+/* Ultra and Unlimited are night scenes. */
+.key-card[data-night='true'] {
+  --ink: #FFFFFF;
+  --soft: rgba(255, 255, 255, 0.8);
+  --ground: #241E45;
+  --go-ink: #1B2046;
+  --bad: #FFB3B8;
+  --haze: 38%;
+}
+.key-card[data-scene='unlimited'] { --ground: #0D1327; }
+
+.key-card > * { position: relative; }
+.key-card-scene, .key-card-mist, .key-card-light { position: absolute !important; inset: 0; z-index: -1; pointer-events: none; }
+.key-card-scene { width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; transition: transform 2.6s cubic-bezier(0.16, 1, 0.3, 1); }
+/* Haze in the valley, and a little of it behind the small text. */
+.key-card-mist { background:
+  radial-gradient(62% 24% at 24% 57%, color-mix(in srgb, var(--ground) var(--haze), transparent) 30%, transparent),
+  linear-gradient(180deg, transparent 50%, color-mix(in srgb, var(--ground) 24%, transparent) 58%, color-mix(in srgb, var(--ground) 80%, transparent) 70%, var(--ground) 80%); }
+/* The long title line ends on the aurora: a little night behind its last words. */
+.key-card[data-scene='unlimited'] .key-card-mist { background:
+  radial-gradient(34% 20% at 64% 32%, color-mix(in srgb, var(--ground) 62%, transparent) 25%, transparent),
+  radial-gradient(62% 24% at 24% 57%, color-mix(in srgb, var(--ground) var(--haze), transparent) 30%, transparent),
+  linear-gradient(180deg, transparent 50%, color-mix(in srgb, var(--ground) 24%, transparent) 58%, color-mix(in srgb, var(--ground) 80%, transparent) 70%, var(--ground) 80%); }
+.key-card-light { opacity: 0; background: radial-gradient(60% 70% at 62% 42%, rgba(255, 238, 214, 0.75), transparent 70%); mix-blend-mode: soft-light; }
+
+.key-card-brand { display: flex; align-items: baseline; gap: 7px; height: 22px; }
+.key-card-brand span { font-family: var(--font-title); font-size: 18px; line-height: 1; letter-spacing: -0.02em; color: var(--soft);
+  /* The word's baseline is at 16.68 of its 22 (the y hangs below it). */
+  position: relative; top: -5.3px; }
+.key-card-x {
+  position: absolute !important; top: 20px; right: 22px; width: 36px; height: 36px; display: grid; place-items: center;
+  color: var(--soft); border-radius: 50%; cursor: pointer; transition: color 200ms, background-color 200ms;
+}
+
+.key-card[data-scene='unlimited'] .key-card-x { color: var(--ink); background: rgba(13, 19, 39, 0.42); }
+
+.key-card h2 {
+  margin: 28px 0 0; font-family: var(--font-title); font-size: 44px; font-weight: 600; line-height: 1.04;
+  letter-spacing: -0.045em; color: var(--ink);
+}
+.key-card h2 span { display: block; text-wrap: balance; }
+/* Two lines: "Paid?" over "Your key is in your email." The Portuguese line needs 534 of the 532. */
+.key-card h2:lang(pt) { font-size: 42px; }
+.key-card :is(h2, p):lang(ja) { word-break: auto-phrase; }
+.key-card h2:is(:lang(ja), :lang(zh)) { font-size: 38px; line-height: 1.14; letter-spacing: -0.03em; }
+.key-card[data-key-arrival='done'] h2 { max-width: 300px; font-size: 60px; line-height: 1; letter-spacing: -0.055em; text-wrap: balance; }
+.key-card[data-key-arrival='done'] h2:is(:lang(ja), :lang(zh)) { font-size: 44px; line-height: 1.14; letter-spacing: -0.03em; }
+.key-card p { margin: 14px 0 0; max-width: 290px; font-size: 14px; line-height: 1.5; letter-spacing: -0.006em; text-wrap: pretty; color: color-mix(in srgb, var(--ink) 94%, transparent); }
+
+.key-card form { display: flex; align-items: flex-end; gap: 18px; margin-top: auto; padding-top: 24px; }
+/* The key is written on the card, over a rule: no box on the art. */
+.key-card-line { flex: 1; min-width: 0; height: 46px; display: flex; align-items: center; border-bottom: 1.5px solid color-mix(in srgb, var(--ink) 38%, transparent); transition: border-color 200ms; }
+.key-card-line:focus-within, .key-card[data-key-arrival='done'] .key-card-line { border-color: var(--ink); }
+.key-card-line[data-invalid] { border-color: var(--bad); }
+.key-card-line input, .key-card-line > span {
+  width: 100%; padding: 0; border: 0; outline: none !important; box-shadow: none !important; background: none; color: var(--ink); caret-color: var(--ink);
+  font: 500 16px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: -0.01em; white-space: nowrap;
+}
+.key-card-line input::placeholder { color: var(--soft); opacity: 1; font: 400 17px/1.4 'Inter', -apple-system, 'Segoe UI', sans-serif; letter-spacing: -0.012em; }
+
+.key-card-go {
+  flex-shrink: 0; height: 46px; min-width: 124px; padding: 0 24px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  border-radius: 999px; background: var(--ink); color: var(--go-ink); font-size: 15px; font-weight: 550; letter-spacing: -0.012em;
+  cursor: pointer; transition: background-color 200ms, color 200ms, transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.key-card-go[data-state='idle'] { background: color-mix(in srgb, var(--ink) 13%, transparent); color: var(--soft); cursor: default; }
+.key-card-go[data-state='saving'] { cursor: wait; }
+.key-card-go[data-state='done'] { cursor: default; }
+.key-card-go[data-state='ready']:active { transform: scale(0.975); }
+
+.key-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 20px; min-height: 36px; margin-top: 8px; font-size: 13px; line-height: 1.35; color: var(--soft); }
+.key-card-foot [role='alert'] { color: var(--bad); font-weight: 500; }
+.key-card-foot button { flex-shrink: 0; padding: 8px 0; color: inherit; cursor: pointer; text-decoration: underline transparent; text-underline-offset: 3px; transition: color 200ms, text-decoration-color 200ms; }
+.key-card button:focus-visible { outline: none; }
+.key-card-foot button:focus-visible { color: var(--ink); text-decoration-color: currentColor; }
+.key-card-x:focus-visible { color: var(--ink); background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.key-card-go[data-state='ready']:focus-visible { background: color-mix(in srgb, var(--ink) 86%, #7D86F0); }
+@media (hover: hover) {
+  .key-card-foot button:hover { color: var(--ink); text-decoration-color: currentColor; }
+  .key-card-x:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 10%, transparent); }
+  .key-card-go[data-state='ready']:hover { background: color-mix(in srgb, var(--ink) 86%, #7D86F0); }
+}
+
+/* The key works: the light comes up behind the hills, once. */
+.key-card[data-key-arrival='done'] .key-card-scene { transform: scale(1.05); }
+.key-card[data-key-arrival='done'] .key-card-light { opacity: 1; transition: opacity 1.4s cubic-bezier(0.16, 1, 0.3, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .key-card *, .key-card { transition: none !important; }
+  .key-card[data-key-arrival='done'] .key-card-scene { transform: none; }
+}
