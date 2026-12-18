@@ -90,13 +90,38 @@ describe('the note', () => {
       '\n(What the user has said aloud so far, in order, and nothing else:\n- The twentieth of March.)');
   });
   test('more speech than fits: the newest lines, and the wording says earlier speech is not shown', () => {
-    const many = Array.from({ length: 200 }, (_, i) => `[ME]: ${'This is a fairly long thing that I said about point number '.repeat(2)}${i}.`).join('\n');
+    const many = Array.from({ length: 1200 }, (_, i) => `[ME]: ${'This is a fairly long thing that I said about point number '.repeat(2)}${i}.`).join('\n');
     assert.ok(many.length > OWN_SPEECH_MAX_CHARS);
+    assert.equal(OWN_SPEECH_MAX_CHARS, 120000);
     const n = note('list what i have told him so far', { ownSpeech: many });
-    assert.match(n, /^\n\(What the user has said aloud in the later part of the meeting, in order, and nothing else:\n- /);
-    assert.match(n, /point number 199\.\nSpeech before that is not shown: say so, and do not fill it in from the documents or from an Assistant line, which is a suggestion and may not have been said\.\)$/);
+    assert.match(n, /^\n\(The meeting is long\. Only the later part of what the user said aloud is listed here, in order; what they said before the first line is NOT available to you\.\n- \[earlier speech: not available\]\n- /);
+    assert.match(n, /point number 1199\.\nIf these lines hold the answer, give it\. If they do not, it may have been said in the earlier part: say that you cannot see that part of the meeting, and give no yes or no from the documents or from an Assistant line, which is a suggestion and may not have been said\.\)$/);
     assert.doesNotMatch(n, /point number 0\./);
     assert.ok(n.length < OWN_SPEECH_MAX_CHARS + 600);
+    // The size can be set.
+    const small = env('NATIVELY_SAID_ALOUD_MAX_CHARS', '1000', () => note('list what i have told him so far', { ownSpeech: many }));
+    assert.ok(small.length < 1700 && /Only the later part of what the user said aloud/.test(small) && /point number 1199\./.test(small));
+  });
+  test('a line that follows a question carries the question; the other person\'s lines are never listed', () => {
+    const speech = ['[INTERVIEWER]: Thanks for calling back.', '[ME]: Good to hear from you, Owen.', '[INTERVIEWER]: We print a lot of menus.', '[INTERVIEWER]: How fast do you deliver?', '[ME]: Let me check that and come back to you.',
+      '[ME]: I will have it today.', '[INTERVIEWER]: That is fine. Is there a minimum contract? And what does the "Standard" plan cost?', '[ME]: Six months, and two hundred and forty a month.', '[INTERVIEWER]: We have four sites.', '[ME]: Understood.'].join('\n');
+    const n = note('did i tell him the delivery time', { ownSpeech: speech });
+    assert.equal(n, '\n(What the user has said aloud so far, in order, and nothing else (in brackets, the question a line answered):\n- Good to hear from you, Owen.\n- Let me check that and come back to you. [answering: "How fast do you deliver?"]\n- I will have it today.\n'
+      + '- Six months, and two hundred and forty a month. [answering: "Is there a minimum contract? And what does the \'Standard\' plan cost?"]\n- Understood.\nAn Assistant line is a suggestion, which may not have been said.)');
+    const plain = env('NATIVELY_SAID_ALOUD_ANSWERING', '0', () => note('did i tell him the delivery time', { ownSpeech: speech }));
+    assert.doesNotMatch(plain, /answering|in brackets/);
+    assert.match(plain, /nothing else:\n- Good to hear from you, Owen\.\n- Let me check that and come back to you\.\n- I will have it today\./);
+    // A reply to a question is never a pleasantry, whichever way the switch is set.
+    const agreed = ['[INTERVIEWER]: Thanks for the call.', '[ME]: No problem.', '[INTERVIEWER]: Can you waive the setup fee?', '[ME]: Of course.', '[INTERVIEWER]: Great.', '[ME]: Happy to.'].join('\n');
+    assert.deepEqual(note('did i agree to waive the setup fee', { ownSpeech: agreed }).match(/^- .*$/gm), ['- Of course. [answering: "Can you waive the setup fee?"]']);
+    assert.deepEqual(env('NATIVELY_SAID_ALOUD_ANSWERING', '0', () => note('did i agree to waive the setup fee', { ownSpeech: agreed })).match(/^- .*$/gm), ['- Of course.']);
+    // Speech-to-text without the question mark.
+    const bare = ['[INTERVIEWER]: we print a lot of menus. how fast do you deliver', '[ME]: Let me check that.', '[INTERVIEWER]: and can you waive the setup fee', '[ME]: Sure.', '[INTERVIEWER]: we have four sites', '[ME]: Understood.'].join('\n');
+    assert.deepEqual(note('did i tell him the delivery time', { ownSpeech: bare }).match(/^- .*$/gm), ['- Let me check that. [answering: "how fast do you deliver"]', '- Sure. [answering: "and can you waive the setup fee"]', '- Understood.']);
+    // A long run of questions: the newest 200 characters.
+    const long = note('did i tell him the delivery time', { ownSpeech: `[INTERVIEWER]: ${'Is the first thing I asked about still open? '.repeat(9)}How fast do you deliver?\n[ME]: Two working days.` });
+    const asked = /\[answering: "(.*)"\]/.exec(long)[1];
+    assert.ok(asked.length <= 201 && asked.startsWith('…') && asked.endsWith('How fast do you deliver?'));
   });
 });
 
@@ -132,7 +157,7 @@ describe('the typing box sends the whole meeting\'s own lines, and only for this
     const block = s.slice(at, at + 900);
     assert.match(block, /if \(!asksOwnPastSpeech\(v3Question\)\) return undefined;/);
     assert.match(block, /getFormattedSpeech\(Number\.POSITIVE_INFINITY\)/);
-    assert.match(block, /\^\\\[ME\\\]: /);
+    assert.match(block, /\^\\\[\(\?:ME\|INTERVIEWER\)\\\]: /);
   });
   test('the whole meeting really is the whole meeting: speech from twenty minutes ago comes back, typed lines do not', () => {
     const { SessionTracker } = require(path.join(DIST, 'SessionTracker.js'));

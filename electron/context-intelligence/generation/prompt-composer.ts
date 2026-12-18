@@ -50,8 +50,9 @@ export interface ComposeInput {
   /** The question was TYPED by the user into a chat box (the 'manual-chat' surface). Not set on Assist, Code hint,
    *  Brainstorm, Recap or follow-ups, whose question comes from the transcript: those are neither heard nor typed. */
   typedByUser?: boolean;
-  /** The user's own spoken lines from the WHOLE meeting ("[ME]: ..." lines, oldest first), sent by the caller only for
-   *  a typed question about what the user themselves said (asksOwnPastSpeech). See saidAloudNote. */
+  /** The speech of the WHOLE meeting ("[ME]: ..." and "[INTERVIEWER]: ..." lines, oldest first), sent by the caller
+   *  only for a typed question about what the user themselves said (asksOwnPastSpeech). Only the user's lines are
+   *  listed; the other person's are read for the question a line answered. See saidAloudNote. */
   ownSpeech?: string;
   /** The topic a pre-check of the heard question returned (ownAnswerPrecheck.ts, off by default); null or absent = undecided. */
   ownPrecheckedTopic?: string | null;
@@ -1796,9 +1797,18 @@ export function typedForSelfNote(input: { modeId: string | undefined; typedByUse
  * The lines come from the caller, which holds the whole meeting (ComposeInput.ownSpeech). The "Conversation so far"
  * block is NOT used for this: it is the last ten minutes and at most 6,000 characters, so "and nothing else" would be
  * false for anything said before it. No ownSpeech, no note.
+ * "So far" is the assistant's view of the meeting: after the user resets the assistant mid-meeting it starts there, as
+ * every other reader of the transcript does (SessionTracker.getDurableContext).
  * A line that is only a greeting or thanks is left out (with it in, every recap began "you've told him four things:
- * 'Good to meet you, Callum' ...", 8 of 8). When the user has spoken more than OWN_SPEECH_MAX_CHARS the newest lines
- * are kept and the wording says that earlier speech is not shown.
+ * 'Good to meet you, Callum' ...", 8 of 8), unless it replies to a question: "Of course." after "Can you waive the
+ * setup fee?" is a commitment. When the user has spoken more than OWN_SPEECH_MAX_CHARS the newest lines
+ * are kept and the wording says that earlier speech is not available (see OWN_SPEECH_MAX_CHARS: that case is weak).
+ * THE QUESTION A LINE ANSWERED. "Let me check that and come back to you." in the list says nothing about what was
+ * checked. Asked "did i tell him the delivery time", the answer was "Yes, you told him two working days" (the app's
+ * suggested line) in 4 of 8 replays; with the line shown as answering "How fast do you deliver?" it was "No, you said
+ * you'd check and come back to him" in 16 of 16, and the recap named the open promise in 8 of 8 (1 of 4 before). So
+ * the caller sends the other person's lines too, and a line that follows a question carries it in brackets.
+ * NATIVELY_SAID_ALOUD_ANSWERING=0 lists the lines alone.
  * Only "i" with a past telling verb. Not "what should i say if ...", not "what do i say now", not "what did you
  * suggest", not "we agreed" (which takes in what the others said), not a request for wording, not a heard question.
  * NATIVELY_SAID_ALOUD_NOTE=0 turns this off.
@@ -1806,7 +1816,28 @@ export function typedForSelfNote(input: { modeId: string | undefined; typedByUse
 export const OWN_PAST_SPEECH_RE = /\bi(?:\s+have|['’]ve|\s+had)?\s+(?:(?:already|just|actually|really)\s+)?(?:told|said|promised|quoted|offered|agreed|mentioned|covered|committed|answered|gave|given|confirmed|explained|asked)\b|\b(?:did|have|had)\s+i\s+(?:(?:already|actually|ever|just|really)\s+)?(?:tell|told|say|said|promised?|quoted?|offer(?:ed)?|agreed?|mention(?:ed)?|cover(?:ed)?|commit(?:ted)?|answer(?:ed)?|give|given|gave|confirm(?:ed)?|explain(?:ed)?|ask(?:ed)?)\b/i;
 const MODAL_BEFORE_I_RE = /\b(?:do|does|should|would|could|can|shall|will|might|must)\s+i\b/i;
 const GLUED_BRACKET_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*$/i;
-export const OWN_SPEECH_MAX_CHARS = 12000;
+/**
+ * About two hours of one person talking without a pause. Asked rarely, so the size is paid rarely.
+ * It is this large because the limited list does NOT work: with the early part of a talk cut off, "did i mention the
+ * sample size" was still answered "Yes, you did: 412 vans" from the notes, 4 of 4 recordings and 5 of 6 replays of a
+ * firmer wording. Past the limit the answer cannot be trusted for the early part; the wording says so as firmly as it
+ * can. NATIVELY_SAID_ALOUD_MAX_CHARS sets the limit.
+ */
+export const OWN_SPEECH_MAX_CHARS = 120000;
+const ownSpeechMaxChars = (): number => { const n = Number(process.env.NATIVELY_SAID_ALOUD_MAX_CHARS); return Number.isFinite(n) && n >= 500 ? n : OWN_SPEECH_MAX_CHARS; };
+const ANSWERED_QUESTION_MAX_CHARS = 200;
+const ASKS_WITHOUT_MARK_RE = /^(?:(?:and|so|but|ok|okay|right|well)[\s,]+)*(?:what|how|when|where|who|whom|whose|which|why|is|are|was|were|do|does|did|can|could|would|will|have|has|had|should|shall|may|any)\b/i;
+/**
+ * The question or questions in what the other person said just before, newest kept when long.
+ * Speech-to-text does not always write the question mark: without one, a last sentence that opens like a question
+ * ("how fast do you deliver", "and can you waive the setup fee") counts.
+ */
+const questionsIn = (text: string): string => {
+  let q = (text.match(/[^.?!]+\?/g) ?? []).map((s) => s.trim()).filter(Boolean).join(' ');
+  if (!q) { const last = (text.split(/[.!]\s+/).pop() ?? '').trim().replace(/[.!]+$/, ''); if (ASKS_WITHOUT_MARK_RE.test(last)) q = last; }
+  q = q.replace(/"/g, "'");
+  return q.length > ANSWERED_QUESTION_MAX_CHARS ? `…${q.slice(-ANSWERED_QUESTION_MAX_CHARS).replace(/^\S*\s+/, '')}` : q;
+};
 const GREETING_PHRASE = String.raw`(?:hi|hello|hey|good (?:morning|afternoon|evening)|(?:good|nice|great|lovely) to (?:meet|see) you|thanks?(?: you)?(?: (?:so|very) much)?(?: for (?:coming in|having me|seeing me|making (?:the )?time|taking the call|calling(?: back)?|joining|your time))?)`;
 const GREETING_ONLY_RE = new RegExp(String.raw`^(?:(?:${GREETING_PHRASE}|sure|of course|happy to|no problem|you too|likewise)[\s,.!]*)+$`, 'i');
 const NAME_AFTER_GREETING_RE = new RegExp(String.raw`\b(${GREETING_PHRASE})(,?\s+)([^\s,.!]+)(?=[\s,.!]|$)`, 'gi');
@@ -1826,22 +1857,36 @@ export function asksOwnPastSpeech(question: string | undefined): boolean {
 }
 export function saidAloudNote(input: { typedByUser: boolean; heard: boolean; question: string | undefined; ownSpeech: string | undefined; conversation: string | undefined }): string {
   if (process.env.NATIVELY_SAID_ALOUD_NOTE === '0' || !input.typedByUser || input.heard || !asksOwnPastSpeech(input.question)) return '';
-  const all = (String(input.ownSpeech ?? '').match(/^\[ME\]: .*$/gm) ?? []).map((line) => line.slice(6).trim()).filter(Boolean);
-  if (!all.length) return '';
-  const telling = all.filter((line) => !isGreetingOnly(line));
-  let said = telling.length ? telling : all;
-  let capped = false;
-  for (let used = 0, i = said.length - 1; i >= 0; i--) {
-    used += said[i].length + 3;
-    if (used > OWN_SPEECH_MAX_CHARS && i < said.length - 1) { said = said.slice(i + 1); capped = true; break; }
+  const withQuestions = process.env.NATIVELY_SAID_ALOUD_ANSWERING !== '0';
+  const all: Array<{ text: string; entry: string; answers: boolean; replies: boolean }> = [];
+  let other = '';
+  for (const raw of String(input.ownSpeech ?? '').split('\n')) {
+    if (/^\[INTERVIEWER\]: /.test(raw)) { other = `${other} ${raw.slice(15)}`.trim(); continue; }
+    if (!/^\[ME\]: /.test(raw)) continue;
+    const text = raw.slice(6).trim();
+    const asked = questionsIn(other);
+    other = '';
+    if (text) all.push({ text, entry: asked && withQuestions ? `${text} [answering: "${asked}"]` : text, answers: Boolean(asked) && withQuestions, replies: Boolean(asked) });
   }
+  if (!all.length) return '';
+  // "Of course." after "Can you waive the setup fee?" is a commitment, not a pleasantry: a reply to a question always stays.
+  const telling = all.filter((line) => line.replies || !isGreetingOnly(line.text));
+  let kept = telling.length ? telling : all;
+  let capped = false;
+  const max = ownSpeechMaxChars();
+  for (let used = 0, i = kept.length - 1; i >= 0; i--) {
+    used += kept[i].entry.length + 3;
+    if (used > max && i < kept.length - 1) { kept = kept.slice(i + 1); capped = true; break; }
+  }
+  const said = kept.map((line) => line.entry);
+  const key = kept.some((line) => line.answers) ? ' (in brackets, the question a line answered)' : '';
   const conversation = String(input.conversation ?? '');
   const suggestions = /^Assistant:/m.test(conversation) || /^\[ASSISTANT\b[^\]\n]*\]:/m.test(conversation);
   const lines = said.map((line) => `- ${line}`).join('\n');
   if (capped) {
-    return `\n(What the user has said aloud in the later part of the meeting, in order, and nothing else:\n${lines}\nSpeech before that is not shown: say so, and do not fill it in from the documents${suggestions ? ' or from an Assistant line, which is a suggestion and may not have been said' : ''}.)`;
+    return `\n(The meeting is long. Only the later part of what the user said aloud is listed here, in order${key}; what they said before the first line is NOT available to you.\n- [earlier speech: not available]\n${lines}\nIf these lines hold the answer, give it. If they do not, it may have been said in the earlier part: say that you cannot see that part of the meeting, and give no yes or no from the documents${suggestions ? ' or from an Assistant line, which is a suggestion and may not have been said' : ''}.)`;
   }
-  return `\n(What the user has said aloud so far, in order, and nothing else:\n${lines}${suggestions ? '\nAn Assistant line is a suggestion, which may not have been said.' : ''})`;
+  return `\n(What the user has said aloud so far, in order, and nothing else${key}:\n${lines}${suggestions ? '\nAn Assistant line is a suggestion, which may not have been said.' : ''})`;
 }
 
 /**

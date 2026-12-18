@@ -199,7 +199,7 @@ export interface BridgeInput {
    */
   diagramTurn?: { note?: string; activeDesignBlock?: string };
   conversationSummary?: string;
-  /** The user's own spoken lines from the whole meeting, for a typed question about what they said. See ComposeInput.ownSpeech. */
+  /** The speech of the whole meeting, for a typed question about what the user said. See ComposeInput.ownSpeech. */
   ownSpeech?: string;
   /**
    * Multi-turn chat history (Settings > Intelligence > Memory > "Chat history").
