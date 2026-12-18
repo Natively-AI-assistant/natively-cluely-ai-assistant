@@ -1520,6 +1520,7 @@ import { captureShareFrame, clearScreenShareFrames } from './services/meeting/sc
 import { SHORTCUT_TOUR_ACTIONS } from './services/shortcutTourActions'
 import { wireMeetingDetection, registerMeetingDetection, electronNotify, closeDetectedNotification, type MeetingStartRequest } from './services/meetingDetection/wireMeetingDetection'
 import { createMeetingAutoStop, inactivityMinutes, registerQuitFlush, type MeetingAutoStop } from './services/meeting/wireMeetingAutoStop'
+import { createStillListeningToast } from './services/meeting/stillListeningToast'
 import { liveMeetings } from './services/meetingDetection/liveMeetings'
 /** The Zoom / Teams window reader's place in liveMeetings (its meeting, once the window names it). */
 const DESKTOP_CALL_LIVE_SOURCE = Symbol('desktop-call-window')
@@ -4374,11 +4375,30 @@ export class AppState {
       console.log(`[Main] Auto-stop: ending the meeting (${reason}${opts?.quiet ? ', quiet' : ''}).`);
       this.endMeeting({ quiet: opts?.quiet === true }).catch((err) => console.error('[Main] Auto-stop endMeeting failed:', err));
     },
-    notify: (stopsAt) => {
+    notify: (stopsAt, info) => {
       this.sendToWindow(this.getWindowHelper().getOverlayWindow(), 'meeting-auto-stop-notice', { stopsAt });
       // A notepad meeting has no overlay on screen: the notepad shows it too.
       if (this.notesWindowHelper?.isVisible()) this.sendToWindow(this.notesWindowHelper.getWindow(), 'meeting-auto-stop-notice', { stopsAt });
+      // And the OS notification, for a meeting running behind a hidden overlay.
+      if (stopsAt !== null && info) this.stillListeningToast.show(info.silentMinutes);
+      else this.stillListeningToast.close();
     },
+  });
+
+  /**
+   * "Still in a meeting?" (services/meeting/stillListeningToast.ts): the OS
+   * notification beside the overlay's stop notice; Keep listening is Keep
+   * going. Never while Undetectable or a disguise is on (the meeting
+   * detection offer's gate): those get the overlay notice and the quiet stop.
+   */
+  private readonly stillListeningToast = createStillListeningToast({
+    platform: process.platform,
+    create: (options) => {
+      const { Notification } = require('electron');
+      return Notification.isSupported() ? new Notification(options) : null;
+    },
+    blocked: () => nativePromptsBlocked(() => this.isUndetectable) || this.getDisguise() !== 'none',
+    onKeepListening: () => this.meetingAutoStop.keepGoing(),
   });
 
   public getMeetingAutoStop(): MeetingAutoStop {
@@ -10631,6 +10651,8 @@ export class AppState {
     presentationMirrorGuard?.sync(state)
     // A meeting already running: its silence limit and quiet stop follow.
     try { this.meetingAutoStop.setUndetectable(state) } catch { /* auto-stop never blocks stealth */ }
+    // A "Still in a meeting?" notification already up is an OS window in a screen share: gone.
+    if (state) try { this.stillListeningToast.close() } catch { /* best-effort */ }
 
     // Content-protection re-assertion loop (Final Round StealthService pattern):
     // setContentProtection is silently undoable (activation-policy flips,
@@ -11503,6 +11525,8 @@ export class AppState {
     mode = normalizeDisguiseMode(mode);
     this.disguiseMode = mode;
     SettingsManager.getInstance().set('disguiseMode', mode);
+    // A disguise blocks the "Still in a meeting?" notification; one already up goes.
+    if (mode !== 'none') try { this.stillListeningToast.close() } catch { /* best-effort */ }
 
     // NO runtime activation-policy churn here — and this is deliberate.
     //

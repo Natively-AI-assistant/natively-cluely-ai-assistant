@@ -48,6 +48,9 @@ export function micAppsOf(platform: string, micUsers: ProcessRef[] | null, self:
 
 export const DEFAULT_INACTIVITY_MINUTES = 15;
 
+/** The notice comes this long before the inactivity stop (MeetingEndDetector's default warningMs). */
+const NOTICE_LEAD_MINUTES = 1;
+
 /**
  * The shortest silence that ends a meeting while Undetectable is on (Evin,
  * 2026-12-18): longer than the default, since a proctored session can be quiet
@@ -82,8 +85,12 @@ export interface MeetingAutoStopDeps {
     generate: ((prompt: string, signal: AbortSignal) => Promise<string>) | null;
     /** `quiet`: the silence stop with Undetectable on as it stops: end it without bringing up the launcher. */
     stopMeeting: (reason: MeetingEndReason, detail: string, opts: { quiet: boolean }) => void;
-    /** Overlay notice: the time it stops at, or null to clear it. */
-    notify: (stopsAt: number | null) => void;
+    /**
+     * The "stops in 1 minute" notice: the time it stops at, or null to clear it.
+     * `silentMinutes` (with a time only): how long nothing has been said, for
+     * the "Still in a meeting?" notification (stillListeningToast.ts).
+     */
+    notify: (stopsAt: number | null, info?: { silentMinutes: number }) => void;
     log?: (line: string) => void;
     now?: () => number;
     setInterval?: (fn: () => void, ms: number) => unknown;
@@ -169,7 +176,10 @@ export function createMeetingAutoStop(deps: MeetingAutoStopDeps): MeetingAutoSto
                 // it stops (Undetectable may have changed since the start). The
                 // call-ended stops (mic released, tab closed) keep today's inactive launcher.
                 stop: (reason, detail) => deps.stopMeeting(reason, detail, { quiet: undetectable && reason === 'inactivity' }),
-                warn: deps.notify,
+                // The notice comes a minute before the limit: that much silence so far.
+                warn: (stopsAt) => (stopsAt === null
+                    ? deps.notify(null)
+                    : deps.notify(stopsAt, { silentMinutes: effectiveInactivityMinutes(settingMinutes, undetectable) - NOTICE_LEAD_MINUTES })),
                 log,
                 now: deps.now,
                 setInterval: deps.setInterval,
