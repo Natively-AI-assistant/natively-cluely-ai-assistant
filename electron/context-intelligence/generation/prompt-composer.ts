@@ -1670,6 +1670,33 @@ export function lecturerAskedNote(input: { modeId: string | undefined; heard: bo
   if (process.env.NATIVELY_LECTURER_ASKED_NOTE === '0') return '';
   return LECTURER_ASKED_NOTE;
 }
+/**
+ * A SEMINAR ANSWER SPEAKS AS THE PRESENTER (2026-12-18, the owner's decision). The user is the presenter and the
+ * heard question comes from the audience. The answer said "my talk notes don't break the results down by species"
+ * and "that's a linear reading of the canopy result in my notes" to the room: the mode text asked it to cite the file
+ * and to say "the material does not specify it", and the file calls itself talk notes. The owner's ruling: speak as
+ * the presenter ("the study didn't break results down by species"), never "my notes"; slide and page numbers stay.
+ *
+ * Every heard question of twelve seminar meetings, the recorded requests replayed four ways, asked together request
+ * by request. Answers that name notes or a file aloud, on nine older meetings and three fresh ones: as recorded 18 of
+ * 122 and 4 of 108; this line alone 0 and 2; the reworded mode text alone 5 and 1; both 0 and 0. A slide, page or
+ * section number was cited in 61 of 230 answers as recorded and in 72 of 230 with both, and answers are as long.
+ * Blind judge, 84 answers a side from the same requests: 15 answers marked for naming the notes aloud as recorded,
+ * none with both; all other verdicts level (59 clean and 61). On two more fresh talks, asked together: a question
+ * put straight at the slides ("which slide is that on?") names the slide in 12 of 12 either way, and a question
+ * the presenter types ("what do my notes say about wet springs") is still answered about the notes, 18 of 18.
+ *
+ * The mode text (promptSystemV2.ts) no longer asks for the file to be cited and words the absent fact as the
+ * presenter would. Seminar only, heard questions only: a typed question is the presenter asking about their own
+ * material and may be answered about the notes. NATIVELY_SEMINAR_PRESENTER_NOTE=0 turns the line off (the mode text
+ * stays).
+ */
+export const SEMINAR_PRESENTER_NOTE = '\n(Answer as the presenter, about the work itself: what the study, the paper or the talk shows or does not cover. Never mention notes, talk notes or a file aloud. A slide, page or section number may be named.)';
+export function seminarPresenterNote(input: { modeId: string | undefined; heard: boolean }): string {
+  if (!input.heard || input.modeId !== 'seminar') return '';
+  if (process.env.NATIVELY_SEMINAR_PRESENTER_NOTE === '0') return '';
+  return SEMINAR_PRESENTER_NOTE;
+}
 export const GENERAL_CLOSING_NOTE_OLD_ENDING = CLOSING_NOTE_BODY + 'Saying that something is not known is fine.)';
 /**
  * The modes whose heard questions carry the note. General first (2026-12-17); Team meeting and Sales were added the same
@@ -2780,7 +2807,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + privateTyped}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
