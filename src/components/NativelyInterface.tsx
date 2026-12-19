@@ -9452,6 +9452,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     }
     legacyIntelligenceTombstonedRef.current = false;
     liveAnswerGenIdRef.current = null;
+    // Code Hint opens no placeholder: its answer arrives through queueToken's
+    // first-token path, which keeps a held answer start in view for Auto
+    // Answer (#854). Drop an earlier answer's hold here so the hint the user
+    // asked for is followed, as it was before that setting.
+    releaseAnswerStartHold();
     setIsExpanded(true);
     setIsProcessing(true);
     pinAnswerPanel();

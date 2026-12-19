@@ -148,3 +148,17 @@ test('each chat row carries its id, which is how the held row is found', () => {
   assert.match(src, /<div className="w-full min-w-0" data-msg-id=\{msg\.id\}/);
   assert.match(src, /querySelector<HTMLElement>\(`\[data-msg-id="\$\{CSS\.escape\(holdId\)\}"\]`\)/);
 });
+
+test('Code Hint, which opens no placeholder, drops an earlier hold before its answer arrives', () => {
+  // Review 12-19: a finished held answer stays active, so a code hint with no
+  // screenshot (no scrollToLatest, no placeholder) hit the Auto Answer arm in
+  // queueToken and streamed below the fold.
+  const src = overlay();
+  const at = src.indexOf('const handleCodeHint = async () => {');
+  const body = src.slice(at, src.indexOf('const handleBrainstorm = async () => {'));
+  assert.ok(at > 0);
+  const release = body.indexOf('releaseAnswerStartHold();');
+  assert.ok(release > 0, 'handleCodeHint releases the hold');
+  assert.ok(release < body.indexOf('setMessages('), 'before the question card is added');
+  assert.doesNotMatch(body, /prepareIntelligenceStreamPlaceholder/);
+});
