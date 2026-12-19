@@ -19,7 +19,7 @@
 import { COMMITMENT_QUESTION_RE, JOB_SEARCH_STATUS_RE } from '../../llm/commitmentQuestion';
 import { isExperienceQuestion, isOwnershipExperienceQuestion, isDutyExperienceQuestion, RESOLVER_BRACKET_TAIL_RE, mentionsToolWord, absentOpening, absentVerdictLead, closestLead, isToolExperienceQuestion, pronounExperienceSubject, recordEvidenceText, toolRecordVerdict, asksAboutNamedTool, asksAboutPerson } from '../../llm/experienceQuestion';
 import { markedLabelRewriteFor, rewriteMarkedEvidence, rewriteMarkedText } from './markedNotes';
-import { ownAnswerShapeSection, ownAnswerShapeSystemSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE, asksHoursWorked } from './ownAnswerShape';
+import { ownAnswerShapeSection, ownAnswerShapeSystemSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE, asksHoursWorked, PRESENCE_ASK_NOTE_OPENING } from './ownAnswerShape';
 import { privateTypedNote } from './privateFacts';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
@@ -2728,6 +2728,62 @@ export function greetingLanguageNote(question: string, heard: boolean): string {
   const english = words.filter((w) => ENGLISH_SMALL_WORDS.has(w));
   return new Set(english).size >= 3 && english.length >= words.length / 5 ? GREETING_LANGUAGE_NOTE : '';
 }
+/**
+ * "IS PIOTR WITH US TOO?" (2026-12-20). Who is on the call or in the room is something only the user can see. Asked
+ * it as a call opened, the answer said "Piotr isn't with me on this call, so it's just me today" in 7 of 10
+ * recordings, and he was on the call. Replayed: 8 of 8 state that he is absent ("Is Piotr with us too?"), 8 of 8
+ * ("Is it just you today, or are we waiting for anyone else?"), 2 of 8 ("Is your husband joining us today?").
+ * Telling the model not to guess gave replies nobody would say ("I can't say whether Piotr is with us, so I'll leave
+ * that to him") and still guessed in 9 of 24. A thing to write holds: two options, one for each way, as the two job
+ * modes already do for what only the user knows. With this line: two labelled options and no guess in 36 of 36.
+ * The question is read in code: "is/are/will/has" + a name, "your husband / manager / team", or "anyone else", then
+ * a word for being present ("with us", "here", "on the call", "joining"), and the sentence must end there or go on
+ * with "too", "today", "yet", "or": "Is Kafka here to stay?" and "Is Sam with you on the pricing?" are other
+ * questions. Not when the person asked about has said who they are on the other side's channel ("Piotr here"): then
+ * the conversation shows it. Heard questions only. NATIVELY_PRESENCE_ASK_NOTE=0 turns it off.
+ *
+ * WHICH MODES. General only. Recorded with the line on and off in three modes: in General the answer without it
+ * states that the person is absent (5 of 8); in Sales and Team meeting it already says "I'll check with him and let
+ * you know" or "I don't know if Maja is joining" (0 of 12 state it), and one of the four Sales answers with the line
+ * was worse (both options said "I'll confirm who's joining me"). NATIVELY_PRESENCE_ASK_MODES (comma list) replaces
+ * the list.
+ *
+ * THE GREETING. A call often opens with it ("Dzień dobry Agnieszka... Is Piotr with us too?"), and the reply's
+ * greeting then came back inside each option (4 of 12); a sentence that puts it on a first line of its own stops
+ * that (0 of 36). On a question with no greeting that sentence brought one in mid-call ("Good morning, Marek."
+ * before the options, 12 of 12 on one question) and on another the options came back as two in only 4 of 12. So the
+ * code reads whether the question opens with a greeting and the line carries that sentence only then: two options,
+ * the first opening the answer, 24 of 24.
+ */
+const PRESENCE_NAME = String.raw`(?:(?:Mr|Mrs|Ms|Miss|Dr|Prof|Professor)\.?\s+)?\p{Lu}[\p{L}'’-]+(?:\s+\p{Lu}[\p{L}'’-]+)?`;
+const PRESENCE_WHO = String.raw`(?<who>${PRESENCE_NAME}(?:\s+(?:and|or)\s+${PRESENCE_NAME})?|your\s+(?:husband|wife|partner|boss|manager|colleague|co-?founder|lawyer|accountant|team|director|supervisor|assistant|client|business partner|mum|mom|dad|mother|father|son|daughter|brother|sister)|anyone else|anybody else|someone else|somebody else)`;
+const PRESENCE_PRED = String.raw`(?:with (?:us|you)|here|on (?:the |this )?(?:call|line)|joining(?: us| you)?|joined(?: us| you)?|going to join(?: us| you)?|able to join(?: us| you)?|dialled in|dialed in|coming|in the room|listening in|sitting in|there with you)`;
+// The sentence ends there, or goes on only with "too", "today", "yet" and then ends: "Is Black Friday coming too soon?" is another question.
+const PRESENCE_TAIL = String.raw`(?=\s*(?:[?,.!]|$|or(?![\p{L}])|(?:too|as well|today|later|soon|yet|now|then|already|also|this (?:morning|afternoon|evening|time)|from (?:your|our|the) [\p{L} ]{2,30}?)\s*(?:[?,.!]|$|(?:or|and|so|before)(?![\p{L}]))))`;
+export const PRESENCE_ASK_RE = new RegExp(String.raw`(?<![\p{L}])(?:[Ii]s|[Aa]re|[Ww]ill|[Hh]as|[Hh]ave|[Ii]sn['’]t|[Aa]ren['’]t)\s+${PRESENCE_WHO}\s+(?:be\s+)?(?:also\s+|still\s+|already\s+)?${PRESENCE_PRED}${PRESENCE_TAIL}|(?<![\p{L}])(?:[Ii]s it|[Aa]re you|[Ww]ill it be)\s+just\s+you${PRESENCE_TAIL}|(?<![\p{L}])[Aa]re you (?:on your own|by yourself|alone)${PRESENCE_TAIL}|(?<![\p{L}])[Aa]re we (?:still\s+)?(?:waiting|expecting)\s+(?:for\s+|on\s+)?(?:anyone|anybody|someone|somebody)(?![\p{L}])`, 'u');
+const PRESENCE_ASK_HEAD = '\n' + PRESENCE_ASK_NOTE_OPENING + ' Only the user can see that, so unless the conversation above shows it, do not pick for them. ';
+const PRESENCE_ASK_OPTIONS = 'each on its own line, a bold label ("**If he is here:**", "**If not:**", fitted to the question), then ONE short sentence the user can say as written, in first person.)';
+export const PRESENCE_ASK_NOTE = PRESENCE_ASK_HEAD + 'Write exactly two options to choose from and nothing before or after them: ' + PRESENCE_ASK_OPTIONS;
+export const PRESENCE_ASK_NOTE_AFTER_GREETING = PRESENCE_ASK_HEAD + 'A greeting goes on a first line of its own, never inside an option. Then write exactly two options to choose from and nothing after them: ' + PRESENCE_ASK_OPTIONS;
+export const PRESENCE_ASK_MODES_DEFAULT = 'general';
+const OPENS_WITH_GREETING_RE = /^\s*(?:(?:ah|oh|so|well|ok|okay|right)[,!]?\s+)?(?:hi|hello|hey|good (?:morning|afternoon|evening|day)|morning|afternoon|evening)(?![\p{L}])/iu;
+export function presenceAskNote(question: string, heard: boolean, conversation?: string, modeId?: string): string {
+  if (!heard || process.env.NATIVELY_PRESENCE_ASK_NOTE === '0') return '';
+  const rawModes = process.env.NATIVELY_PRESENCE_ASK_MODES;
+  const modes = new Set(String(rawModes === undefined ? PRESENCE_ASK_MODES_DEFAULT : rawModes).split(',').map((m) => m.trim()).filter(Boolean));
+  if (!modes.has(String(modeId))) return '';
+  const q = String(question ?? '').replace(RESOLVER_BRACKET_TAIL_RE, '');
+  const m = PRESENCE_ASK_RE.exec(q);
+  if (!m) return '';
+  const who = m.groups?.who ?? '';
+  if (/^\p{Lu}/u.test(who)) {
+    const theirs = [...String(conversation ?? '').matchAll(/^\[INTERVIEWER\]:\s*(.*)$/gm)].map((l) => l[1]);
+    // "Mr Khoa", "Anna Kowalska": either word may be how they introduce themself.
+    const names = who.split(/\s+(?:and|or)\s+/).flatMap((n) => n.split(/\s+/)).filter((w) => !/^(?:Mr|Mrs|Ms|Miss|Dr|Prof|Professor)\.?$/.test(w));
+    if (names.some((name) => theirs.some((line) => introducesThemself(line, name)))) return '';
+  }
+  return OPENS_WITH_GREETING_RE.test(q) || FOREIGN_GREETING_RE.test(q) ? PRESENCE_ASK_NOTE_AFTER_GREETING : PRESENCE_ASK_NOTE;
+}
 export function calculationNotice(question: string, ...context: Array<string | undefined>): string {
   const q = String(question ?? '');
   if (!q.trim() || !QUANT_ASK_RE.test(q) || QUANT_CODE_RE.test(q)) return '';
@@ -3480,7 +3536,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + compareAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + greetingLanguageNote(d.resolvedQuestion, true) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + compareAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + greetingLanguageNote(d.resolvedQuestion, true) + presenceAskNote(d.resolvedQuestion, true, input.conversationSummary, policy.id) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,

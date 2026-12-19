@@ -92,6 +92,8 @@ export const OWN_ANSWER_TOPICS: readonly OwnAnswerTopic[] = [
 
 /** The section's heading: how a caller tells that a composed prompt carried it. */
 export const OWN_ANSWER_SHAPE_HEADING = '# Only if this question asks for something only the user knows';
+/** How the line under a "who is on the call?" question opens (prompt-composer.ts): its answer is two options too. */
+export const PRESENCE_ASK_NOTE_OPENING = '(It asks who is on the call or in the room.';
 
 // The condition is a test the model can apply to ANY wording ("would you have to guess their answer?"), not a list of
 // topics to recognise. With the topic list alone, a fresh set of oddly worded questions in the real app was split 8 of
@@ -608,7 +610,11 @@ function alreadyPassed(prompt: string, text: string): boolean {
  * labels. A short sentence in front of the options (afterOptionLeadIn) does not change that.
  */
 export function keepsTwoOptionShape(composedUserPrompt: string | undefined, answer: string): boolean {
-  if (!String(composedUserPrompt ?? '').includes(OWN_ANSWER_SHAPE_HEADING)) return false;
+  const prompt = String(composedUserPrompt ?? '');
+  // The line for "who is on the call?" (prompt-composer.ts presenceAskNote) asks for the same two options in every
+  // mode, after a greeting on a line of its own. Recorded 2026-12-20 before this: "Good morning, Marek. Yes, Piotr's
+  // here with me, so we can go through the quote together. No, it's just me today." (2 of 2, the labels deleted).
+  if (!prompt.includes(OWN_ANSWER_SHAPE_HEADING) && !prompt.includes(PRESENCE_ASK_NOTE_OPENING)) return false;
   // What the stream gate showed on such a turn stays as shown: one labelled option on its own was painted with its
   // label and then repainted without it (1 of 100 answers in the app on release 3.3.0, 2 of 3 on a small set here).
   if (alreadyPassed(String(composedUserPrompt ?? ''), answer)) return true;
