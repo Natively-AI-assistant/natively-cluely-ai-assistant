@@ -1948,6 +1948,17 @@ export function asksOwnPastSpeech(question: string | undefined): boolean {
   const q = whole.replace(GLUED_BRACKET_RE, '');
   return OWN_PAST_SPEECH_RE.test(q) && !MODAL_BEFORE_I_RE.test(q) && !/\byou\b/i.test(q) && !isResponseRequest(q) && !wordingRequestNote({ question: q, heard: false });
 }
+/**
+ * ANSWERED TO THE USER, AS "YOU" (2026-12-19). The list below is the user's own speech, written in their "I", and a
+ * privately typed "did I say how big my team was?" was sometimes answered in that voice: "No, I didn't. I mentioned
+ * the 64 rooms..." The user is reading it, not saying it. One sentence at the end of the note: on 30 recorded
+ * questions of this kind in nine modes, asked four times each way at the same moment, 7 of 120 answers opened in the
+ * first person without it and 0 of 120 with it; the yes and no answers stayed where they were (17 yes and 87 no
+ * without, 18 and 83 with), at the same length (49 words).
+ * NATIVELY_SAID_ALOUD_AS_YOU=0 turns it off.
+ */
+export const SAID_ALOUD_AS_YOU = ' The user asked this privately: answer them as "you", not as "I".';
+const saidAloudAsYou = (): string => (process.env.NATIVELY_SAID_ALOUD_AS_YOU === '0' ? '' : SAID_ALOUD_AS_YOU);
 export function saidAloudNote(input: { typedByUser: boolean; heard: boolean; question: string | undefined; ownSpeech: string | undefined; conversation: string | undefined }): string {
   if (process.env.NATIVELY_SAID_ALOUD_NOTE === '0' || !input.typedByUser || input.heard || !asksOwnPastSpeech(input.question)) return '';
   const withQuestions = process.env.NATIVELY_SAID_ALOUD_ANSWERING !== '0';
@@ -1977,9 +1988,9 @@ export function saidAloudNote(input: { typedByUser: boolean; heard: boolean; que
   const suggestions = /^Assistant:/m.test(conversation) || /^\[ASSISTANT\b[^\]\n]*\]:/m.test(conversation);
   const lines = said.map((line) => `- ${line}`).join('\n');
   if (capped) {
-    return `\n(The meeting is long. Only the later part of what the user said aloud is listed here, in order${key}; what they said before the first line is NOT available to you.\n- [earlier speech: not available]\n${lines}\nIf these lines hold the answer, give it. If they do not, it may have been said in the earlier part: say that you cannot see that part of the meeting, and give no yes or no from the documents${suggestions ? ' or from an Assistant line, which is a suggestion and may not have been said' : ''}.)`;
+    return `\n(The meeting is long. Only the later part of what the user said aloud is listed here, in order${key}; what they said before the first line is NOT available to you.\n- [earlier speech: not available]\n${lines}\nIf these lines hold the answer, give it. If they do not, it may have been said in the earlier part: say that you cannot see that part of the meeting, and give no yes or no from the documents${suggestions ? ' or from an Assistant line, which is a suggestion and may not have been said' : ''}.${saidAloudAsYou()})`;
   }
-  return `\n(What the user has said aloud so far, in order, and nothing else${key}:\n${lines}${suggestions ? '\nAn Assistant line is a suggestion, which may not have been said.' : ''})`;
+  return `\n(What the user has said aloud so far, in order, and nothing else${key}:\n${lines}${suggestions ? '\nAn Assistant line is a suggestion, which may not have been said.' : ''}${saidAloudAsYou() && !suggestions ? '\n' + saidAloudAsYou().trim() : saidAloudAsYou()})`;
 }
 
 /**

@@ -27,6 +27,9 @@ const { decide } = require(path.join(DIST, 'context-intelligence/orchestration/o
 const { MODE_POLICIES } = require(path.join(DIST, 'context-intelligence/policies/mode-policy-registry.js'));
 const { saidAloudNote, asksOwnPastSpeech, OWN_SPEECH_MAX_CHARS } = composer;
 const off = (fn) => env('NATIVELY_SAID_ALOUD_NOTE', '0', fn);
+// The sentence added on 2026-12-19 (the answer goes to the user as "you") has its own file, SaidAloudAsYou2026_12_19.test.mjs.
+// This file keeps checking the list and its wording as they were.
+process.env.NATIVELY_SAID_ALOUD_AS_YOU = '0';
 
 const OWN_SPEECH = ['[ME]: Yes, you are speaking to Tomas.', '[ME]: Yes, within fourteen days of the bill date.'].join('\n');
 const CONVERSATION = [
