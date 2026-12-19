@@ -31,6 +31,8 @@ import { DEV_SERVER_URL } from './devServerUrl';
 import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutRestore';
 import { createLinuxWm, needsCompositorPin } from './services/linuxWm';
 import { linuxDisplayBackend } from './utils/linuxDisplayBackend';
+import { createFrameExtentsSetter, xidFromNativeHandle, type FrameExtentsSetter } from './utils/linuxFrameExtents';
+import { overlayFrameExtents } from '../src/lib/linuxFrameExtentsPolicy.mjs';
 import { pinTitle } from './services/linuxWm/types';
 import { GNOME_EXTENSION_UUID, installGnomeExtension, userExtensionDir } from './services/linuxWm/gnome';
 import { randomBytes } from 'node:crypto';
@@ -161,6 +163,24 @@ export class WindowHelper {
   // Linux only (null elsewhere): breaks the async move-echo loop between the
   // overlay and its pill. See src/lib/linuxOverlayGroupSync.mjs.
   private readonly linuxGroupSync = createLinuxOverlayGroupSync(process.platform);
+  // Linux X11 only: _GTK_FRAME_EXTENTS on the overlay so GNOME lets the
+  // visible box reach the left/right screen edges. Created on first use, and
+  // only on Linux (never touches app.commandLine elsewhere); null otherwise.
+  private linuxFrameExtentsSetter: FrameExtentsSetter | null | undefined;
+  private get linuxFrameExtents(): FrameExtentsSetter | null {
+    if (this.linuxFrameExtentsSetter === undefined) {
+      let setter: FrameExtentsSetter | null = null;
+      if (process.platform === 'linux') {
+        try {
+          setter = createFrameExtentsSetter(process.platform, linuxDisplayBackend());
+        } catch {
+          setter = null;
+        }
+      }
+      this.linuxFrameExtentsSetter = setter;
+    }
+    return this.linuxFrameExtentsSetter;
+  }
   // ── Managed group drag (macOS AND Windows) ──────────────────────────────
   // Distinct from welding, which is the macOS-only AppKit mechanism above.
   // "Drag-managed" means the PILL no longer uses an OS drag region: it streams
@@ -1685,6 +1705,7 @@ export class WindowHelper {
     if (clamped === this.togglePanelRight && left === this.togglePanelLeft) return;
     this.togglePanelRight = clamped;
     this.togglePanelLeft = left;
+    this.syncOverlayFrameExtentsLinux();
     this.positionToggleWindow();
     // The pill is centred on the PANEL, so it moves in the same frame as the
     // edge the user is dragging — part of the motion, not a chaser that
@@ -2060,6 +2081,7 @@ export class WindowHelper {
     });
     this.overlayWindow.on('resize', () => {
       if (this.linuxGroupSync) {
+        this.syncOverlayFrameExtentsLinux();
         this.onOverlayMovedOrResizedLinux(this.linuxGroupSync);
         return;
       }
@@ -2081,6 +2103,7 @@ export class WindowHelper {
       } catch {
         // Renderer gone or reloading: a fresh page starts at "interactive".
       }
+      this.reapplyOverlayFrameExtentsAfterShowLinux();
     });
     this.overlayWindow.on('hide', () => {
       this.syncOverlayAuxVisibility();
@@ -2245,6 +2268,33 @@ export class WindowHelper {
     } finally {
       this.auxSyncing = false;
     }
+  }
+
+  // Linux X11: the overlay's transparent gutters as _GTK_FRAME_EXTENTS, from
+  // the live layout (streamed panel edges, panel inset) in physical pixels.
+  // No-op everywhere else (linuxFrameExtents is null).
+  // Chromium deletes _GTK_FRAME_EXTENTS each time it maps the window (measured
+  // ~50 ms after show), so send it now and once more after that.
+  private reapplyOverlayFrameExtentsAfterShowLinux(): void {
+    if (process.platform !== 'linux' || !this.linuxFrameExtents) return;
+    this.syncOverlayFrameExtentsLinux(true);
+    setTimeout(() => this.syncOverlayFrameExtentsLinux(true), 250);
+  }
+
+  private syncOverlayFrameExtentsLinux(force = false): void {
+    if (process.platform !== 'linux') return;
+    const fx = this.linuxFrameExtents;
+    const overlay = this.overlayWindow;
+    if (!fx || !overlay || overlay.isDestroyed()) return;
+    const b = overlay.getBounds();
+    const extents = overlayFrameExtents({
+      width: b.width,
+      panelLeft: this.togglePanelLeft,
+      panelRight: this.togglePanelRight,
+      inset: OVERLAY_PANEL_INSET,
+      scale: screen.getDisplayMatching(b).scaleFactor,
+    });
+    fx.apply(xidFromNativeHandle(overlay.getNativeWindowHandle()), extents, force);
   }
 
   private positionOverlayAuxWindows(): void {
