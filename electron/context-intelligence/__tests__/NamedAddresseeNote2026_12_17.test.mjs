@@ -164,7 +164,7 @@ describe('the line under the question', () => {
     assert.match(note, /the user answered when "Ingrid" was called, so "Lena" is not the user/);
     assert.match(note, /When "Lena" is a person, it was put to that person and not to the user/);
     assert.match(note, /do not take the task on for the user/);
-    assert.match(note, /One short line that leaves it with them/);
+    assert.match(note, /one short sentence that leaves it with them/); // the ending was restated on 2026-12-19, see NotedOwnerName2026_12_19
   });
   test('another name was called but the user\'s name is not known: no line', () => {
     const talk = '[INTERVIEWER]: Petra, did you hear back?\n[INTERVIEWER]: Not yet.';

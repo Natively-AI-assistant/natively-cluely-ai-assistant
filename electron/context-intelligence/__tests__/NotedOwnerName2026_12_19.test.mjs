@@ -41,7 +41,7 @@ require.cache[electronPath] = {
   exports: { app: { isReady: () => true, getPath: () => process.env.NATIVELY_TEST_USERDATA, getVersion: () => '0.0.0-test' }, safeStorage: { isEncryptionAvailable: () => false },
     BrowserWindow: { getAllWindows: () => [] } },
 };
-const { namedAddresseeNote, notedAsOwner } = await import(pathToFileURL(dist('context-intelligence/generation/prompt-composer.js')).href);
+const { namedAddresseeNote, notedAsOwner, LEAVE_IT_WITH_THEM, LEAVE_IT_WITH_THEM_BEFORE } = await import(pathToFileURL(dist('context-intelligence/generation/prompt-composer.js')).href);
 
 const SWITCH = 'NATIVELY_NAME_NOTED_OWNER';
 afterEach(() => { delete process.env[SWITCH]; });
@@ -102,7 +102,7 @@ describe('a question that opens with an owner from the notes', () => {
   test('gets the note before any greeting to a group or round of the table', () => {
     const line = note('Lucia, are you on track with that?', NOTES);
     assert.match(line, /It opens with "Lucia,"\. The user is "Dario", so "Lucia" is not the user\./);
-    assert.match(line, /One short line that leaves it with them is then the whole answer\./);
+    assert.match(line, /The whole answer is then one short sentence that leaves it with them and stops there: no question to them, and nothing added about it\.\)$/);
   });
   test('gets nothing with the switch off, as before', () => {
     process.env[SWITCH] = '0';
@@ -122,6 +122,25 @@ describe('a question that opens with an owner from the notes', () => {
     assert.ok(viaGreeting);
     assert.equal(viaNotes, viaGreeting);
   });
+});
+
+describe('how the note ends', () => {
+  const NOTES = '- Payment SDK. Owner Lucia.';
+  test('it states the shape: one short sentence, no question to the colleague', () => {
+    assert.ok(note('Lucia, are you on track with that?', NOTES).endsWith(LEAVE_IT_WITH_THEM + ')'));
+    assert.match(LEAVE_IT_WITH_THEM, /one short sentence/);
+    assert.match(LEAVE_IT_WITH_THEM, /no question to them/);
+  });
+  test('NATIVELY_NAMED_ADDRESSEE_ONE_SENTENCE=0 brings the earlier ending back', () => {
+    process.env.NATIVELY_NAMED_ADDRESSEE_ONE_SENTENCE = '0';
+    try { assert.ok(note('Lucia, are you on track with that?', NOTES).endsWith(LEAVE_IT_WITH_THEM_BEFORE + ')')); } finally { delete process.env.NATIVELY_NAMED_ADDRESSEE_ONE_SENTENCE; }
+  });
+  test('the rest of the note is the same either way', () => {
+    const now = note('Lucia, are you on track with that?', NOTES);
+    process.env.NATIVELY_NAMED_ADDRESSEE_ONE_SENTENCE = '0';
+    try { assert.equal(now.replace(LEAVE_IT_WITH_THEM, LEAVE_IT_WITH_THEM_BEFORE), note('Lucia, are you on track with that?', NOTES)); } finally { delete process.env.NATIVELY_NAMED_ADDRESSEE_ONE_SENTENCE; }
+  });
+  test('no quoted sentence for the model to repeat', () => assert.ok(!/["“”]/.test(LEAVE_IT_WITH_THEM)));
 });
 
 describe('what it must not catch', () => {

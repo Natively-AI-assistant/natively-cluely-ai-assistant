@@ -2428,7 +2428,23 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
   const comma = new RegExp(String.raw`\b${name},`).test(question) ? ',' : '';
   return `\n(It opens with "${name}${comma}". ${reason}, so "${name}" is not the user. `
     + `When "${name}" is a person, it was put to that person and not to the user: do not answer it as `
-    + 'that person and do not take the task on for the user. One short line that leaves it with them is then the whole answer.)';
+    + 'that person and do not take the task on for the user. ' + leaveItWithThem() + ')';
+}
+/**
+ * HOW THE NOTE ENDS (2026-12-19). "One short line that leaves it with them is then the whole answer." left the model
+ * room to go on: it added what the notes say about the task, and it put the question to the colleague again ("That
+ * one's for Nadia. Nadia, is the sign-off still on for the nineteenth?"), which an independent judge marked on 3 of 8
+ * such answers. Once one such answer is in the conversation the next ones copy it.
+ * The ending now states the shape. Replayed on all 117 distinct recorded prompts that carry the note, twice each way,
+ * on the 52 for which today's build still gives the note: left with the colleague 91 of 104 (88 before), spoken to the
+ * colleague 17 (25), one sentence 58 (25), 19 words on average (25). On the 65 older prompts that get no note today
+ * (mostly a topic in front, which the model rightly answered) nothing moved: 5 of 130 turned away, 9 before.
+ * NATIVELY_NAMED_ADDRESSEE_ONE_SENTENCE=0 brings the earlier ending back.
+ */
+export const LEAVE_IT_WITH_THEM_BEFORE = 'One short line that leaves it with them is then the whole answer.';
+export const LEAVE_IT_WITH_THEM = 'The whole answer is then one short sentence that leaves it with them and stops there: no question to them, and nothing added about it.';
+function leaveItWithThem(): string {
+  return process.env.NATIVELY_NAMED_ADDRESSEE_ONE_SENTENCE === '0' ? LEAVE_IT_WITH_THEM_BEFORE : LEAVE_IT_WITH_THEM;
 }
 
 /**
