@@ -35,7 +35,12 @@ import { pinTitle } from './services/linuxWm/types';
 import { GNOME_EXTENSION_UUID, installGnomeExtension, userExtensionDir } from './services/linuxWm/gnome';
 import { randomBytes } from 'node:crypto';
 import { overlayAuxInline } from '../src/lib/linuxPlatformPolicy.mjs';
-import { createLinuxOverlayGroupSync, wantsLinuxManagedGroupDrag, type LinuxOverlayGroupSync } from '../src/lib/linuxOverlayGroupSync.mjs';
+import {
+  clampLinuxGroupOrigin,
+  createLinuxOverlayGroupSync,
+  wantsLinuxManagedGroupDrag,
+  type LinuxOverlayGroupSync,
+} from '../src/lib/linuxOverlayGroupSync.mjs';
 
 const isEnvDev = process.env.NODE_ENV === 'development';
 const isPackaged = app.isPackaged;
@@ -2342,6 +2347,18 @@ export class WindowHelper {
     const o = overlay.getBounds();
     const workArea = this.getDisplayWorkArea({ ...o, x, y });
     const pillH = this.pillSize.height;
+    if (this.linuxGroupSync) {
+      // Linux: clamp the VISIBLE panel, not the wider transparent window, so
+      // the box can reach the left/right screen edges (see clampLinuxGroupOrigin).
+      return clampLinuxGroupOrigin(x, y, {
+        workArea,
+        width: o.width,
+        height: o.height,
+        panelLeft: this.togglePanelLeft,
+        panelRight: this.togglePanelRight,
+        topReserve: WindowHelper.PILL_GAP + pillH,
+      });
+    }
     // Top: leave room for the pill above the shell, so the End-meeting and
     // Show buttons can never slide under the menu bar.
     const minY = workArea.y + WindowHelper.PILL_GAP + pillH;

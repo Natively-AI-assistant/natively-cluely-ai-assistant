@@ -22,3 +22,21 @@ export function wantsLinuxManagedGroupDrag(
   backend: 'x11' | 'wayland' | null,
   env: { NATIVELY_OVERLAY_GROUP_DRAG?: string } | undefined | null,
 ): boolean;
+export function overlayGroupDragSenderAllowed(
+  platform: string | undefined | null,
+  s: { senderId: number; pillId?: number | null; overlayId?: number | null; managed: boolean },
+): boolean;
+export const SHELL_DRAG_EXCLUDE: string;
+export function startsShellDrag(target: { closest(sel: string): any; contains?(n: any): boolean } | null | undefined): boolean;
+export function clampLinuxGroupOrigin(
+  x: number,
+  y: number,
+  g: {
+    workArea: { x: number; y: number; width: number; height: number };
+    width: number;
+    height: number;
+    panelLeft: number | null;
+    panelRight: number;
+    topReserve: number;
+  },
+): { x: number; y: number };

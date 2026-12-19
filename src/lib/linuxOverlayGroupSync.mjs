@@ -122,3 +122,61 @@ export function wantsLinuxManagedGroupDrag(platform, backend, env) {
   if (backend !== 'x11') return false;
   return (env || {}).NATIVELY_OVERLAY_GROUP_DRAG !== '0';
 }
+
+/**
+ * Who may send 'overlay-group-drag'. The pill always (macOS/Windows managed
+ * drag, unchanged). On Linux with the managed drag on, also the overlay shell
+ * itself, so dragging the BOX is clamped into the work area on every frame
+ * like the pill, instead of a window-manager drag that can cross the edge.
+ * @param {string} platform process.platform
+ * @param {{ senderId: number, pillId?: number | null, overlayId?: number | null, managed: boolean }} s
+ */
+export function overlayGroupDragSenderAllowed(platform, { senderId, pillId, overlayId, managed }) {
+  if (pillId != null && senderId === pillId) return true;
+  return platform === 'linux' && !!managed && overlayId != null && senderId === overlayId;
+}
+
+// Elements inside the shell that must keep acting as controls, never start a
+// drag: the same list index.css marks `-webkit-app-region: no-drag`, plus the
+// resize handles and editable text.
+export const SHELL_DRAG_EXCLUDE =
+  'button, input, select, textarea, .interactive, .no-drag, [role="button"], a, .resize-handle, [contenteditable="true"]';
+
+/**
+ * Whether a pointerdown on `target` starts a managed shell drag: it must be in
+ * a `.draggable-area` and not inside a control within that area.
+ * `target` only needs Element.closest/contains (tests pass a stub).
+ */
+export function startsShellDrag(target) {
+  if (!target || typeof target.closest !== 'function') return false;
+  const area = target.closest('.draggable-area');
+  if (!area) return false;
+  const control = target.closest(SHELL_DRAG_EXCLUDE);
+  return !(control && control !== area && area.contains(control));
+}
+
+/**
+ * Linux: where the overlay group may sit, measured by the VISIBLE panel, not
+ * the window. The overlay window is wider than its panel (transparent gutters,
+ * ~66 px each side while collapsed), so clamping the window's edges left a
+ * visible gap at the left and right screen edges. Vertical limits are the
+ * existing ones: room for the pill above, window bottom on the work area.
+ * panelLeft/panelRight are px from the window's left edge (renderer-streamed);
+ * a missing panelLeft means the panel is centred.
+ * @param {number} x requested window origin x
+ * @param {number} y requested window origin y
+ * @param {{ workArea: {x:number,y:number,width:number,height:number}, width: number, height: number,
+ *   panelLeft: number | null, panelRight: number, topReserve: number }} g
+ */
+export function clampLinuxGroupOrigin(x, y, { workArea, width, height, panelLeft, panelRight, topReserve }) {
+  const right = Math.min(Math.max(panelRight, 0), width);
+  const left = panelLeft == null ? Math.max(0, width - right) : Math.min(Math.max(panelLeft, 0), right);
+  const minX = workArea.x - left;
+  const maxX = workArea.x + workArea.width - right;
+  const minY = workArea.y + topReserve;
+  const maxY = workArea.y + workArea.height - height;
+  return {
+    x: Math.round(Math.min(Math.max(x, minX), Math.max(minX, maxX))),
+    y: Math.round(Math.min(Math.max(y, minY), Math.max(minY, maxY))),
+  };
+}

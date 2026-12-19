@@ -509,6 +509,7 @@ import { ownKeyRefusedCopy } from './overlay/ownKeyRefusedCopy.mjs';
 import { clickThroughRefusedCopy } from './overlay/clickThroughRefusedCopy.mjs';
 import { forgetSettledSttOutages, sttReconnectingKey, sttStoppedKey } from './overlay/sttBannerKeys.mjs';
 import LinuxInlineOverlayChrome from './overlay/LinuxInlineOverlayChrome';
+import { useLinuxManagedShellDrag } from './overlay/useLinuxManagedShellDrag';
 
 // ── Streaming-height headroom buffer (native OS window resize during token
 // streaming) ─────────────────────────────────────────────────────────────
@@ -1494,6 +1495,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // (overlay/heroGlass), not the chip classes the other styles share.
   const isLavenderTheme = interfaceTheme === 'lavender';
   const shellRef = React.useRef<HTMLDivElement>(null);
+  // Linux X11 only: the box drags the group like the pill (clamped every frame).
+  const linuxShellDrag = useLinuxManagedShellDrag(shellRef);
   const t = useT();
   const [isExpanded, setIsExpanded] = useState(true);
   // The first-run guide's overlay steps (guide/OverlayGuide.tsx): a banner fold below.
@@ -12687,6 +12690,7 @@ Provide only the answer, nothing else.`;
             <motion.div
               ref={shellRef}
               data-shell-card=""
+              data-overlay-group-drag-managed={linuxShellDrag ? 'true' : undefined}
               className={`relative max-w-full backdrop-blur-2xl border rounded-[24px] overflow-hidden flex flex-col draggable-area overlay-shell-surface overlay-shell-container ${overlayPanelClass}`}
               style={{
                 ...appearance.shellStyle,

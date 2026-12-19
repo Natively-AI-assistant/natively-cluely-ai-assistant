@@ -14,6 +14,7 @@ import { openInNotepadBlockReason, resumeBlockReason } from './services/meeting/
 import { micSettingsUri } from '../src/lib/micPermissionPolicy.mjs';
 import { resolveMacScreenStatus } from '../src/lib/permissionAttentionPolicy.mjs';
 import { applyPermissionsCardEvent, normalizePermissionsCardRecord } from '../src/lib/permissionsCardPolicy.mjs';
+import { overlayGroupDragSenderAllowed } from '../src/lib/linuxOverlayGroupSync.mjs';
 import { guideFactsFromSources } from '../src/lib/onboarding/firstRunGuide.mjs';
 import { configureGuideStore, dispatchGuideFromWindow, getGuideState, guideScreenshotTaken, guideStopLockedMs, guideSurfaceSet } from './services/firstRunGuideStore';
 import { DEMO_VIDEO_URL, demoFilmOpenOptions } from '../src/lib/demoVideoUrl';
@@ -2393,7 +2394,16 @@ export function initializeIpcHandlers(appState: AppState): void {
       const pillWin = helper.getPillWindow();
       const fromPill =
         !!pillWin && !pillWin.isDestroyed() && pillWin.webContents.id === event.sender.id;
-      if (!fromPill) return;
+      // Linux only: the overlay box drags the group too (see useLinuxManagedShellDrag).
+      const linuxOverlayWin = process.platform === 'linux' ? helper.getOverlayWindow() : null;
+      const fromLinuxShell =
+        !!linuxOverlayWin && !linuxOverlayWin.isDestroyed() &&
+        overlayGroupDragSenderAllowed(process.platform, {
+          senderId: event.sender.id,
+          overlayId: linuxOverlayWin.webContents.id,
+          managed: helper.isOverlayGroupDragManaged(),
+        });
+      if (!fromPill && !fromLinuxShell) return;
       if (delta?.phase === 'start') {
         helper.beginOverlayGroupDrag();
         return;

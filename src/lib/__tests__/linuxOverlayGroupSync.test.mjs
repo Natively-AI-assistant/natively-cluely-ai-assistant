@@ -181,3 +181,63 @@ test('managed pill drag (like Windows): Linux X11 only, opt-out honoured, never 
   assert.equal(wantsLinuxManagedGroupDrag('linux', 'wayland', {}), false, 'native Wayland: pill is inline');
   assert.equal(wantsLinuxManagedGroupDrag('linux', null, {}), false);
 });
+
+test('group drag sender: the pill everywhere; the overlay box only on Linux with the managed drag', async () => {
+  const { overlayGroupDragSenderAllowed } = await import('../linuxOverlayGroupSync.mjs');
+  const ids = { pillId: 7, overlayId: 3 };
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    assert.equal(overlayGroupDragSenderAllowed(platform, { senderId: 7, ...ids, managed: true }), true);
+  }
+  for (const platform of ['darwin', 'win32']) {
+    assert.equal(overlayGroupDragSenderAllowed(platform, { senderId: 3, ...ids, managed: true }), false);
+  }
+  assert.equal(overlayGroupDragSenderAllowed('linux', { senderId: 3, ...ids, managed: true }), true);
+  assert.equal(overlayGroupDragSenderAllowed('linux', { senderId: 3, ...ids, managed: false }), false);
+  assert.equal(overlayGroupDragSenderAllowed('linux', { senderId: 9, ...ids, managed: true }), false);
+});
+
+test('shell drag starts on the box surface, never on a control inside it', async () => {
+  const { startsShellDrag } = await import('../linuxOverlayGroupSync.mjs');
+  // Minimal element stubs: closest() walks a parent chain matching by "selectors".
+  const el = (name, tags, parent = null) => ({
+    name, tags, parent,
+    closest(sel) {
+      const want = sel.split(',').map(x => x.trim());
+      for (let n = this; n; n = n.parent) if (n.tags.some(t => want.includes(t))) return n;
+      return null;
+    },
+    contains(other) { for (let n = other; n; n = n.parent) if (n === this) return true; return false; },
+  });
+  const root = el('root', []);
+  const shell = el('shell', ['.draggable-area'], root);
+  const text = el('text', [], shell);
+  const button = el('button', ['button'], shell);
+  const iconInButton = el('svg', [], button);
+  const scroller = el('scroller', ['.no-drag'], shell);
+  const handle = el('handle', ['.resize-handle'], shell);
+  assert.equal(startsShellDrag(shell), true);
+  assert.equal(startsShellDrag(text), true);
+  assert.equal(startsShellDrag(button), false);
+  assert.equal(startsShellDrag(iconInButton), false);
+  assert.equal(startsShellDrag(scroller), false);
+  assert.equal(startsShellDrag(handle), false);
+  assert.equal(startsShellDrag(el('outside', [], root)), false);
+  assert.equal(startsShellDrag(null), false);
+});
+
+test('Linux clamp uses the visible panel edges, so no gutter gap at the left/right screen edges', async () => {
+  const { clampLinuxGroupOrigin } = await import('../linuxOverlayGroupSync.mjs');
+  const workArea = { x: 67, y: 32, width: 1853, height: 1048 };
+  // 732 px window, 600 px panel centred: 66 px transparent gutter each side.
+  const g = { workArea, width: 732, height: 228, panelLeft: 66, panelRight: 666, topReserve: 48 };
+  assert.deepEqual(clampLinuxGroupOrigin(-500, 400, g), { x: 67 - 66, y: 400 }, 'panel flush with the left edge');
+  const r = clampLinuxGroupOrigin(5000, 400, g);
+  assert.equal(r.x + 666, 67 + 1853, 'panel flush with the right edge');
+  assert.deepEqual(clampLinuxGroupOrigin(300, -100, g), { x: 300, y: 32 + 48 }, 'top keeps room for the pill');
+  assert.equal(clampLinuxGroupOrigin(300, 5000, g).y, 32 + 1048 - 228, 'bottom: window on the work area');
+  assert.deepEqual(clampLinuxGroupOrigin(300, 400, g), { x: 300, y: 400 }, 'inside: unchanged');
+  // No streamed left edge: the panel is centred, the left gutter mirrors the right.
+  assert.equal(clampLinuxGroupOrigin(-500, 400, { ...g, panelLeft: null }).x, 67 - 66);
+  // Panel as wide as the window: the window's own edges.
+  assert.equal(clampLinuxGroupOrigin(-500, 400, { ...g, panelLeft: 0, panelRight: 732 }).x, 67);
+});
