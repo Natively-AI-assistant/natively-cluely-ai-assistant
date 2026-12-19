@@ -1895,8 +1895,6 @@ export class AppState {
   } as const
 
   constructor() {
-    // The user's name for answer code that must not load this file (services/userNameSource.ts).
-    try { (require('./services/userNameSource') as typeof import('./services/userNameSource')).setUserNameSource(() => this.currentUserName()); } catch { /* answers then compose without it */ }
     // 1. Load boot-critical settings first (used by WindowHelpers)
     const settingsManager = SettingsManager.getInstance();
     this.isUndetectable = settingsManager.get('isUndetectable') ?? false;
@@ -1911,6 +1909,8 @@ export class AppState {
     // Before any local speech channel is built or warmed: both read it once,
     // when they are created (Settings > Audio > Local Models).
     setCohereSharedWorkerChoice(settingsManager.get('localCohereSharedWorker'));
+    // The user's name for answer code that must not load this file (services/userNameSource.ts).
+    try { (require('./services/userNameSource') as typeof import('./services/userNameSource')).setUserNameSource(() => this.currentUserName()); } catch { /* answers then compose without it */ }
     this._ambientChatEnabled = settingsManager.get('ambientChatEnabled') ?? false;
     this._autoAnswerEnabled = settingsManager.get('autoAnswerEnabled') ?? false;
     // Send any shared Auto Answer meeting left over from an earlier run (quit
