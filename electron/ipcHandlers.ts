@@ -3801,6 +3801,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                     isSuperseded: () => !_chatStreams.isLive(senderId, myStreamId),
                     clean: (t) => require('./llm').cleanAnswerArtifacts?.(t) ?? t,
                     observe: secondaryStreamObserver('verification'),
+                    dropNotKnownAside: cv.editMayDropNotKnownAside(cvMode, finalText),
                   });
                   console.log(`[ClaimVerifier] typed kind=${cvKind} ${run.changed ? 'edited' : 'kept'} (${run.outcome}) ${run.ms}ms`);
                   if (run.changed) finalText = run.text;

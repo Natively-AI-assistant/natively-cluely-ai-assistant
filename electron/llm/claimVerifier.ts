@@ -440,6 +440,16 @@ The revised reply keeps the draft's spoken format: no em dashes, en dashes, semi
  * whether we can do eight a head" in 3 of 3 replays. NATIVELY_CLAIM_PASS_OFFER_CHECK=0 turns it off.
  */
 export const OFFER_DENIAL_RE = /\bwe (?:don['’]?t|do not) (?:currently |actually |really )?(?:have|run|offer|do|provide|sell|include|support)\b|\bthere(?:['’]s| is) no\b|\bthere (?:isn['’]t|is not) (?:a|an|any|one)\b|\bwe have no\b/i;
+/**
+ * The same denial said about cover (2026-12-20): "I'm afraid the plan doesn't cover spoiled food", "food spoilage isn't
+ * something the plan covers", on a sheet that lists spoiled food neither as covered nor as excluded. OFFER_DENIAL_RE
+ * reads "we don't offer" and "there is no", not this wording, so the pass listed the sentence as unsupported and then
+ * kept it: a firm no was shown in 6 of 10 recordings. With the rule 4 sentence, replayed on every recorded Sales and
+ * Call Center draft that says so (37 distinct, three times each way): the food reply says they will check, 9 of 12
+ * against 2 of 12; the denials the sheet does state (a dent is cosmetic damage, surge damage without a protector)
+ * stay as written, 36 of 36 both ways. NATIVELY_CLAIM_PASS_COVER_DENIAL=0 turns this pattern off.
+ */
+export const COVER_DENIAL_RE = /\b(?:doesn['’]?t|does not|won['’]?t|will not|don['’]?t|do not)\s+(?:cover|include|extend to|pay for)\b|\b(?:isn['’]?t|is not|aren['’]?t|are not|wouldn['’]?t be|would not be)\s+(?:something\s+(?:the|our|your)\s+\w+\s+covers?|covered|included)\b/i;
 const OFFER_CHECK_MODES = new Set(['sales', 'call-center']);
 const RULE4_CONFIRM = 'that they will confirm it and come back on it, with a day if the draft implied one.';
 const RULE4_OFFER_CHECK = ' For whether the product or the company offers, includes or allows something the other person asked about: one short sentence that they will check that and come back on it, then what the draft offers instead.';
@@ -448,7 +458,24 @@ const RULE4_OFFER_CHECK = ' For whether the product or the company offers, inclu
 export function draftDeniesAnOffering(modeId: string, draft: string | undefined, env: Record<string, string | undefined> = process.env): boolean {
   if (env.NATIVELY_CLAIM_PASS_OFFER_CHECK === '0' || !OFFER_CHECK_MODES.has(modeId)) return false;
   // The spoken body only: the [[GIST]] chip line is a label, not part of the reply.
-  return OFFER_DENIAL_RE.test(splitGistTrailer(String(draft ?? '')).body);
+  const body = splitGistTrailer(String(draft ?? '')).body;
+  return OFFER_DENIAL_RE.test(body) || (env.NATIVELY_CLAIM_PASS_COVER_DENIAL !== '0' && COVER_DENIAL_RE.test(body));
+}
+
+/**
+ * Whether an edit of this draft may lose a "can't confirm" sentence instead of being thrown away (2026-12-20).
+ *
+ * The draft said "the plan doesn't cover spoiled food" on a sheet that says nothing about it. The pass took the
+ * denial out and wrote "I'm afraid I don't have anything on food spoilage, so I can't confirm that either way. I can
+ * check your policy and come back to you." acceptVerifiedAnswer refuses an edit that brings in such a sentence, so
+ * the whole edit went and the false denial was shown: 3 of 4 recordings, 9 of 24 replays. Only for a draft that
+ * denies an offering, in Sales and Call Center (draftDeniesAnOffering): there the sentence goes and the rest of the
+ * edit is shown. A sentence that also says they will check ("I can't confirm that from here, so I'll check and come
+ * back to you") is the answer and stays. NATIVELY_CLAIM_PASS_DROP_ASIDE=0 turns it off.
+ */
+export const ASIDE_CHECK_RE = /\bI(?:['’]ll| will| can|['’]d| would) (?:check|confirm|find out|look into)\b|\b(?:come|get) back to you\b|\bconfirm (?:it |that )?back\b/i;
+export function editMayDropNotKnownAside(modeId: string, draft: string | undefined, env: Record<string, string | undefined> = process.env): boolean {
+  return env.NATIVELY_CLAIM_PASS_DROP_ASIDE !== '0' && draftDeniesAnOffering(modeId, draft, env);
 }
 
 /** The pass's instructions for this draft: rule 4 gains the sentence when the draft denies an offering, else unchanged. */
@@ -725,7 +752,7 @@ export interface VerifiedAnswer { accepted: boolean; changed: boolean; reason: s
  * Decide whether the verifier's edit replaces the answer. Deterministic.
  * `original` may carry a [[GIST]] trailer; the verifier only ever saw the body.
  */
-export function acceptVerifiedAnswer(input: { original: string; edited: string | null | undefined; material: string; question?: string; allowDenial?: boolean }): VerifiedAnswer {
+export function acceptVerifiedAnswer(input: { original: string; edited: string | null | undefined; material: string; question?: string; allowDenial?: boolean; dropNotKnownAside?: boolean }): VerifiedAnswer {
   const { body, gist: oldGist } = splitGistTrailer(input.original);
   const keep = (reason: string): VerifiedAnswer => ({ accepted: false, changed: false, reason, text: input.original });
   const editedSplit = splitGistTrailer(splitVerifierScratch(String(input.edited ?? '')).reply.replace(/^\s*DRAFT REPLY\s*:\s*/i, ''));
@@ -749,6 +776,18 @@ export function acceptVerifiedAnswer(input: { original: string; edited: string |
     const rest = dropSentences(edited, (sentence) => OFFER_ONLY_RE.test(sentence));
     if (rest !== edited && rest.length >= 20 && rest.split(/\s+/).filter(Boolean).length >= 6) edited = rest;
   }
+  // A draft that denied an offering (editMayDropNotKnownAside): a "can't confirm" or "I don't have" sentence the edit
+  // brought in goes, and the rest of the edit is judged. With too little left the rails below decide as before.
+  let asideHandled = false;
+  if (input.dropNotKnownAside) {
+    const epistemicNew = EPISTEMIC_RE.test(edited) && !EPISTEMIC_RE.test(body);
+    const denialNew = !input.allowDenial && DENIAL_RE.test(edited) && !DENIAL_RE.test(body);
+    if (epistemicNew || denialNew) {
+      const rest = dropSentences(edited, (sentence) => !ASIDE_CHECK_RE.test(sentence)
+        && ((epistemicNew && EPISTEMIC_RE.test(sentence)) || (denialNew && DENIAL_RE.test(sentence))));
+      if (rest.length >= 20 && rest.split(/\s+/).filter(Boolean).length >= 6) { edited = rest; asideHandled = true; }
+    }
+  }
   if (YES_NO_META_RE.test(edited) && !YES_NO_META_RE.test(body)) edited = edited.replace(new RegExp(YES_NO_META_RE.source, 'gi'), '');
   // Formatting is not a claim: an edit that differs only in **highlights**,
   // quote style or spacing keeps the original, highlights and all (in-app,
@@ -764,9 +803,9 @@ export function acceptVerifiedAnswer(input: { original: string; edited: string |
   if (/^(?:MATERIAL|DRAFT REPLY|UNSUPPORTED)\s*:/im.test(edited)) return keep('echoed_prompt');
   const allowed = new Set([...nums(body), ...nums(input.material)]);
   for (const n of nums(edited)) if (!allowed.has(n)) return keep(`new_number:${n}`);
-  if (EPISTEMIC_RE.test(edited) && !EPISTEMIC_RE.test(body)) return keep('epistemic_introduced');
+  if (!asideHandled && EPISTEMIC_RE.test(edited) && !EPISTEMIC_RE.test(body)) return keep('epistemic_introduced');
   // In the full-record interview modes the pass replaces an unsupported "yes" with "I haven't worked with it" (allowDenial).
-  if (!input.allowDenial && DENIAL_RE.test(edited) && !DENIAL_RE.test(body)) return keep('denial_introduced');
+  if (!asideHandled && !input.allowDenial && DENIAL_RE.test(edited) && !DENIAL_RE.test(body)) return keep('denial_introduced');
   if (FRESHNESS_RE.test(body) && !FRESHNESS_RE.test(edited)) return keep('freshness_dropped');
   if (SOURCE_WORD_RE.test(edited) && !SOURCE_WORD_RE.test(body)) return keep('source_exposed');
   // The old [[GIST]] chip may summarise a removed claim: the edit's own gist line replaces it (checked by the same
@@ -838,6 +877,8 @@ export async function runClaimVerifier(opts: {
   question?: string;
   /** The full-record interview modes: the edit may say they have not done it (FULL_RECORD_MODES). */
   allowDenial?: boolean;
+  /** The draft denied an offering (editMayDropNotKnownAside): a "can't confirm" sentence the edit brought in is dropped, not the edit. */
+  dropNotKnownAside?: boolean;
 }): Promise<ClaimVerifierRun> {
   const started = Date.now();
   const keep = (outcome: string): ClaimVerifierRun => ({ text: opts.answer, changed: false, outcome, ms: Date.now() - started });
@@ -864,6 +905,6 @@ export async function runClaimVerifier(opts: {
   if (ending !== 'done') return keep(ending);
   const reply = splitVerifierScratch(out).reply;
   const edited = opts.clean ? opts.clean(reply) : reply;
-  const verdict = acceptVerifiedAnswer({ original: opts.answer, edited, material: opts.material, question: opts.question, allowDenial: opts.allowDenial });
+  const verdict = acceptVerifiedAnswer({ original: opts.answer, edited, material: opts.material, question: opts.question, allowDenial: opts.allowDenial, dropNotKnownAside: opts.dropNotKnownAside });
   return { text: verdict.text, changed: verdict.changed, outcome: verdict.reason, ms: Date.now() - started };
 }

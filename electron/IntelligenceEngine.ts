@@ -574,6 +574,7 @@ export class IntelligenceEngine extends EventEmitter {
             // the right edit of an invented capability or policy.
             question: cv.OWN_RECORD_MODES.has(opts.modeId) ? opts.question : undefined,
             allowDenial: cv.FULL_RECORD_MODES.has(opts.modeId) && !noDocuments,
+            dropNotKnownAside: cv.editMayDropNotKnownAside(opts.modeId, opts.answer),
         });
         // What an edit did, without its text (#776: a report said the pass edited
         // an answer that came out missing a requested part, and nothing showed
