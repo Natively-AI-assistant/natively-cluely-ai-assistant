@@ -2389,6 +2389,29 @@ function ownerIsAsked(name: string, question: string, material: string | undefin
   if (CALLED_IT_RE.test(rest)) return false;
   return !ASKS_ABOUT_THEM_RE.test(rest) || /\b(?:you|your)\b/i.test(rest);
 }
+/**
+ * THE USER'S NAME IN THEIR OWN NOTES (2026-12-19). A shared tracker lists everybody by name, the user too ("Venue and
+ * budget: Ingrid."). Nothing in the prompt said that Ingrid is the user, so answers spoke of the user as a colleague
+ * ("Ingrid has the venue and budget", "that's Ingrid's line, so she's holding that date"), and once handed the
+ * user's own question to "Ingrid". Decided here, one line at the question, heard or typed.
+ *   - Only when the notes give the name an item: one of the owner forms ("Owner Ingrid.", "Ingrid owns it", "assigned
+ *     to Ingrid"), or the name alone after a colon ("Venue and budget: Ingrid."). A name in running text is not
+ *     enough: "Sam from Acme wants a discount" may be another Sam.
+ *   - Headings do not count ("# Monday meeting, my notes (Ingrid)"): nothing went wrong with those.
+ *   - The notes only, never the résumé or what was said.
+ *   - NATIVELY_USER_NAMED_IN_NOTES=0 turns it off.
+ */
+export function notesGiveTheNameAnItem(name: string | undefined, notes: string | undefined): boolean {
+  if (!name || !/^[A-Z][a-z]+$/.test(name)) return false;
+  const body = String(notes ?? '').split('\n').filter((line) => !/^\s*(?:#|<)/.test(line)).join('\n');
+  return notedAsOwner(name, body) || new RegExp(String.raw`:\s*${name}\s*(?=[.,;)\n]|$)`).test(body);
+}
+export function userNamedInNotesNote(notes: string | undefined, userName: string | undefined): string {
+  if (process.env.NATIVELY_USER_NAMED_IN_NOTES === '0') return '';
+  const first = knownUserNames(userName)[0];
+  if (!first || !notesGiveTheNameAnItem(first, notes)) return '';
+  return `\n("${first}" in the notes is the user, never someone else: what is ${first}'s there is the user's own.)`;
+}
 export function namedAddresseeNote(question: string, heard: boolean, conversation?: string, material?: string, known?: KnownUser): string {
   if (!heard || process.env.NATIVELY_NAMED_ADDRESSEE_NOTE === '0') return '';
   const given = NAME_NOT_TAKEN_MODES.has(String(known?.modeId)) ? undefined : known?.userName;
@@ -3308,7 +3331,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary }))}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
