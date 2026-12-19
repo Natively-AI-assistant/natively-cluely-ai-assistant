@@ -254,7 +254,10 @@ import {
 import { shouldDedupeManualSubmit } from '../lib/overlaySubmitDedup.mjs';
 import { decideScrollInterrupt } from '../lib/scrollInterruptDecision.mjs';
 import {
+  answerStartFollowTarget,
+  answerStartHoldState,
   canScrollUp,
+  detectExternalDownwardScroll,
   detectExternalUpwardScroll,
   isAutoScrollSuppressed as isAutoScrollSuppressedFor,
   isClampToBottom,
@@ -337,6 +340,7 @@ import { boundChatKey, isBoundChatKey, routeBoundChatEvent, cardsOfStoppedStream
 import { resolveChatStreamToken, resolveChatStreamDone, resolveLiveAnswerBatch, resolveChatStreamSurfaceError, isStaleDesktopChatEvent, shouldApplyLiveAnswerDiscard, liveAnswerDiscardKeepsThinking } from '../lib/chatStreamGuard.mjs';
 import { buildDirectWhatToSayPayload } from '../lib/directAssistWhatToSayPayload.mjs';
 import { resolveScreenshotPromptText, getScreenshotPresetPrompt } from '../lib/screenshotPrompt';
+import { getKeepAnswerStartInView } from '../lib/answerStartInView';
 import { chatFailureFromError, isProviderFailureSentence } from '../lib/chatFailure.mjs';
 import {
   CHAT_HINTS,
@@ -1259,7 +1263,7 @@ const MessageRow = React.memo(
         ? 'max-w-[85%] p-0'
         : 'max-w-[85%] px-4 py-3';
     return (
-      <div className="w-full min-w-0" {...(isCodeMsg ? { 'data-code-msg': 'true' } : {})}>
+      <div className="w-full min-w-0" data-msg-id={msg.id} {...(isCodeMsg ? { 'data-code-msg': 'true' } : {})}>
         <div
           className={`flex min-w-0 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
         >
@@ -1914,6 +1918,16 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // handler; the paired `showJumpToLatest` state below is what actually
   // drives the "jump to latest" pill's visibility re-render.
   const autoScrollSuppressedForMsgIdRef = useRef<string | null>(null);
+  // Settings › Overlay › "Keep the answer's start in view" (#854): the id of
+  // the answer the user asked for whose first line the follow stops at, or
+  // null to follow the bottom. Set where a user-started answer gets its
+  // placeholder (prepareIntelligenceStreamPlaceholder, beginDirectAssist).
+  // Dropped when the reader scrolls either way (armAutoScrollInterrupt), by
+  // the pill, scrollToLatest and the resets (releaseAnswerStartHold), and when
+  // another stream takes over (followTargetFor); never by resumeAutoScroll,
+  // which the messages effect calls on every update. Every follow write reads
+  // it through followTargetFor.
+  const answerStartHoldIdRef = useRef<string | null>(null);
   // Scroll-headroom reservation. Independent of the suppression flag itself:
   // even with suppression correctly armed, a code-block width transition
   // growing scrollContainerRef's clientHeight can shrink the max scrollable
@@ -1968,6 +1982,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     const alreadySuppressed = isAutoScrollSuppressedFor(autoScrollSuppressedForMsgIdRef.current);
     const streamingId = streamingMsgIdRef.current;
     autoScrollSuppressedForMsgIdRef.current = suppressionKeyForArm(streamingId);
+    // The reader took over: a held answer start (#854) ends here, so whatever
+    // hands control back (the bottom, the pill) resumes the bottom follow
+    // instead of jumping the view back up to that start.
+    answerStartHoldIdRef.current = null;
     // Reading elsewhere: let the browser's scroll anchoring hold the spot
     // when a row above it changes height (see resumeAutoScroll).
     if (scrollContainerRef.current) scrollContainerRef.current.style.overflowAnchor = '';
@@ -2023,18 +2041,68 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     return resized;
   }, []);
 
+  // Where every follow write puts scrollTop: the bottom, or with a held answer
+  // (#854) the bottom only until that answer's first line reaches the top of
+  // the view. A held answer whose row is not mounted (not yet, or discarded)
+  // follows the bottom; one overtaken by another stream is dropped
+  // (answerStartHoldState).
+  const followTargetFor = useCallback((c: HTMLElement): number => {
+    const max = c.scrollHeight - c.clientHeight;
+    const holdId = answerStartHoldIdRef.current;
+    const state = answerStartHoldState({ holdId, streamingId: streamingMsgIdRef.current });
+    if (state === 'stale') answerStartHoldIdRef.current = null;
+    if (state !== 'active' || holdId === null) return Math.max(0, max);
+    const row = c.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(holdId)}"]`);
+    if (!row) return Math.max(0, max);
+    const anchorTop = row.getBoundingClientRect().top - c.getBoundingClientRect().top + c.scrollTop;
+    return answerStartFollowTarget({ maxScroll: max, anchorTop });
+  }, []);
+
+  // The held answer's first line is what stops the follow right now, i.e. the
+  // answer has grown past the view and there is newer text below.
+  const isAnswerStartHoldBinding = useCallback(
+    (c: HTMLElement) => followTargetFor(c) < c.scrollHeight - c.clientHeight - 1,
+    [followTargetFor],
+  );
+
+  const releaseAnswerStartHold = useCallback(() => {
+    answerStartHoldIdRef.current = null;
+  }, []);
+
+  // The reader moved down past a held answer's start: leave the view where
+  // they put it, held like a scroll-up (which also drops the hold) with the
+  // pill shown, so reaching the bottom or the pill resumes the ordinary
+  // bottom follow. The pill shows even after the answer finished: the newer
+  // text below is what it leads to.
+  const detachFromAnswerStart = useCallback(() => {
+    armAutoScrollInterrupt();
+    setJumpToLatestVisible(true);
+  }, [armAutoScrollInterrupt, setJumpToLatestVisible]);
+
   const followStreamBottom = useCallback(() => {
     const c = scrollContainerRef.current;
     if (!c) return;
     if (isAutoScrollSuppressedFor(autoScrollSuppressedForMsgIdRef.current)) return;
     const max = c.scrollHeight - c.clientHeight;
-    if (detectExternalUpwardScroll({ scrollTop: c.scrollTop, lastScrollTop: lastScrollTopRef.current, maxScroll: max, viewportResized: noteViewportResize(c) })) {
+    const resized = noteViewportResize(c);
+    if (detectExternalUpwardScroll({ scrollTop: c.scrollTop, lastScrollTop: lastScrollTopRef.current, maxScroll: max, viewportResized: resized })) {
       armAutoScrollInterrupt();
       return;
     }
-    if (c.scrollTop < max) c.scrollTop = max;
+    const target = followTargetFor(c);
+    if (target < max - 1) {
+      if (detectExternalDownwardScroll({ scrollTop: c.scrollTop, lastScrollTop: lastScrollTopRef.current, viewportResized: resized })) {
+        detachFromAnswerStart();
+        return;
+      }
+      // Newer text is below the held start: keep the way down on screen.
+      setJumpToLatestVisible(true);
+      if (c.scrollTop !== target) c.scrollTop = target;
+    } else if (c.scrollTop < target) {
+      c.scrollTop = target;
+    }
     lastScrollTopRef.current = c.scrollTop;
-  }, [armAutoScrollInterrupt, noteViewportResize]);
+  }, [armAutoScrollInterrupt, noteViewportResize, followTargetFor, detachFromAnswerStart, setJumpToLatestVisible]);
 
   // Auto-scroll to bottom on every messages update, unless a scroll-up
   // interrupt is currently active for this message (see isAutoScrollSuppressed
@@ -2058,6 +2126,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // A scroll-up that no input path announced (see armAutoScrollInterrupt)
     // still shows up as scrollTop sitting below our last write — adopt it here
     // rather than overwrite it.
+    // Looked at only when not held, as before #854: whoever looks first
+    // consumes a resize (noteViewportResize).
+    const resized = c && !isAutoScrollSuppressed() ? noteViewportResize(c) : false;
     if (
       c &&
       !isAutoScrollSuppressed() &&
@@ -2065,10 +2136,20 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         scrollTop: c.scrollTop,
         lastScrollTop: lastScrollTopRef.current,
         maxScroll: c.scrollHeight - c.clientHeight,
-        viewportResized: noteViewportResize(c),
+        viewportResized: resized,
       })
     ) {
       armAutoScrollInterrupt();
+    }
+    // A held answer (#854) the reader scrolled down from by a channel that did
+    // not announce itself (a held key, the global-shortcut scroll).
+    if (
+      c &&
+      !isAutoScrollSuppressed() &&
+      isAnswerStartHoldBinding(c) &&
+      detectExternalDownwardScroll({ scrollTop: c.scrollTop, lastScrollTop: lastScrollTopRef.current, viewportResized: resized })
+    ) {
+      detachFromAnswerStart();
     }
     if (isAutoScrollSuppressed()) {
       // Content changed while the user is reading elsewhere: leave the view
@@ -2080,10 +2161,14 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // left over from a prior message and resume following the stream.
     resumeAutoScroll();
     if (c) {
-      c.scrollTop = c.scrollHeight - c.clientHeight;
+      const target = followTargetFor(c);
+      c.scrollTop = target;
       lastScrollTopRef.current = c.scrollTop;
+      // Held at an answer's start (#854) with newer text below: the pill is
+      // the way down.
+      if (target < c.scrollHeight - c.clientHeight - 1) setJumpToLatestVisible(true);
     }
-  }, [messages, setJumpToLatestVisible, isAutoScrollSuppressed, armAutoScrollInterrupt, resumeAutoScroll, noteViewportResize]);
+  }, [messages, setJumpToLatestVisible, isAutoScrollSuppressed, armAutoScrollInterrupt, resumeAutoScroll, noteViewportResize, followTargetFor, isAnswerStartHoldBinding, detachFromAnswerStart]);
 
   const hasActiveSystemAnswer = useMemo(
     () =>
@@ -4191,7 +4276,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     if (!wasAtBottomRef.current) return;
     const c = scrollContainerRef.current;
     if (c) {
-      c.scrollTop = c.scrollHeight - c.clientHeight;
+      // The bottom, or a held answer's start (#854).
+      c.scrollTop = followTargetFor(c);
       // Keep the interrupt-detection ref (see the scroll listener below)
       // in sync with this programmatic write. Without this, a width/height
       // transition that SHRINKS scrollHeight (e.g. a code block collapsing
@@ -4201,7 +4287,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // arm auto-scroll suppression mid-stream.
       lastScrollTopRef.current = c.scrollTop;
     }
-  }, []);
+  }, [followTargetFor]);
 
   // Sibling of pinScrollBottomIfNeeded for the OPPOSITE case: called from the
   // same per-frame site, active exactly when the user has an armed interrupt
@@ -4249,7 +4335,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // wasAtBottomRef purely from raw distance, and pinScrollBottomIfNeeded
         // would then fight the user's scroll-up for the transition's whole
         // duration regardless of the suppression ref being armed elsewhere.
-        wasAtBottomRef.current = distanceFromBottom <= 8 && !isAutoScrollSuppressed();
+        // Held at an answer's start (#854) counts as following: the pin then
+        // keeps that first line in place while the reflow moves it.
+        wasAtBottomRef.current = (distanceFromBottom <= 8 || isAnswerStartHoldBinding(container)) && !isAutoScrollSuppressed();
       }
 
       // No meaningful width change: nothing to animate, no native resize.
@@ -4470,6 +4558,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       pinScrollBottomIfNeeded,
       reserveScrollHeadroomIfNeeded,
       isAutoScrollSuppressed,
+      isAnswerStartHoldBinding,
       syncViewportHeightToContent,
     ],
   );
@@ -5379,17 +5468,35 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     if (!container) return;
     const distanceFromBottom =
       container.scrollHeight - (container.scrollTop + container.clientHeight);
-    const delta = container.scrollTop - lastScrollTopRef.current;
+    const previousScrollTop = lastScrollTopRef.current;
+    const delta = container.scrollTop - previousScrollTop;
     lastScrollTopRef.current = container.scrollTop;
     const transitionInFlight = Date.now() < heightReportSuppressedUntilRef.current;
+    const viewportResized = noteViewportResize(container);
+    const alreadySuppressed = isAutoScrollSuppressed();
 
     const decision = decideScrollInterrupt({
       delta,
       distanceFromBottom,
-      alreadySuppressed: isAutoScrollSuppressed(),
+      alreadySuppressed,
       transitionInFlight,
-      viewportResized: noteViewportResize(container),
+      viewportResized,
     });
+
+    // Held at an answer's start (#854). Our own writes resync
+    // lastScrollTopRef before this event arrives, so a rise is the reader.
+    if (!alreadySuppressed && isAnswerStartHoldBinding(container)) {
+      if (decision === 're-arm') {
+        // Down to the newest text by hand: follow the bottom from here on.
+        releaseAnswerStartHold();
+        resumeAutoScroll();
+        return;
+      }
+      if (detectExternalDownwardScroll({ scrollTop: container.scrollTop, lastScrollTop: previousScrollTop, viewportResized })) {
+        detachFromAnswerStart();
+        return;
+      }
+    }
 
     if (decision === 'arm') {
       // User-initiated upward scroll (our own auto-scroll writes only ever
@@ -5407,7 +5514,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // message.
       resumeAutoScroll();
     }
-  }, [armAutoScrollInterrupt, resumeAutoScroll, isAutoScrollSuppressed, noteViewportResize]);
+  }, [armAutoScrollInterrupt, resumeAutoScroll, isAutoScrollSuppressed, noteViewportResize, isAnswerStartHoldBinding, releaseAnswerStartHold, detachFromAnswerStart]);
 
   // A wheel gesture on the chat, from any element that feeds it — the
   // container's own listener and the edge strip that forwards to it. Raw input,
@@ -5436,10 +5543,21 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       if (deltaY > 0) {
         const distanceFromBottom =
           container.scrollHeight - (container.scrollTop + container.clientHeight);
+        // Held at an answer's start (#854): a wheel down is the reader taking
+        // over. Near the bottom, follow the bottom; elsewhere, stay put.
+        if (!isAutoScrollSuppressed() && isAnswerStartHoldBinding(container)) {
+          if (distanceFromBottom <= 28) {
+            releaseAnswerStartHold();
+            resumeAutoScroll();
+          } else {
+            detachFromAnswerStart();
+          }
+          return;
+        }
         if (distanceFromBottom <= 28) resumeAutoScroll();
       }
     },
-    [armAutoScrollInterrupt, resumeAutoScroll],
+    [armAutoScrollInterrupt, resumeAutoScroll, isAutoScrollSuppressed, isAnswerStartHoldBinding, releaseAnswerStartHold, detachFromAnswerStart],
   );
 
   // "Jump to latest" pill click handler — the ONE place `behavior: 'smooth'`
@@ -5448,10 +5566,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // restart the animation each time and never reach bottom. Under Reduce
   // Motion (macOS) / animations off (Windows) it jumps instead, as Apple asks.
   const handleJumpToLatest = useCallback(() => {
+    // Also the way out of a held answer's start (#854): follow the bottom.
+    releaseAnswerStartHold();
     resumeAutoScroll();
     const c = scrollContainerRef.current;
     if (c) c.scrollTo({ top: c.scrollHeight, behavior: prefersReducedMotionRef.current ? 'auto' : 'smooth' });
-  }, [resumeAutoScroll]);
+  }, [resumeAutoScroll, releaseAnswerStartHold]);
 
   // "Show me the newest thing": the user just sent something, or otherwise
   // asked to be at the bottom. Replaces six bare messagesEndRef.scrollIntoView
@@ -5461,16 +5581,20 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // Hands control back synchronously (so the messages effect for the row that
   // was just appended already follows), then settles once layout has caught up.
   const scrollToLatest = useCallback(() => {
+    // The newest thing replaces any held answer start (#854). The late settle
+    // goes through followTargetFor, so an answer that starts within those
+    // 50 ms and is held keeps its start in view.
+    releaseAnswerStartHold();
     resumeAutoScroll();
     const settle = () => {
       const c = scrollContainerRef.current;
       if (!c || isAutoScrollSuppressedFor(autoScrollSuppressedForMsgIdRef.current)) return;
-      c.scrollTop = c.scrollHeight - c.clientHeight;
+      c.scrollTop = followTargetFor(c);
       lastScrollTopRef.current = c.scrollTop;
     };
     settle();
     setTimeout(settle, 50);
-  }, [resumeAutoScroll]);
+  }, [resumeAutoScroll, releaseAnswerStartHold, followTargetFor]);
 
   // (Re)attach the scroll listener whenever the scroll container mounts.
   // The OUTER shell (the always-mounted `data-shell-root` motion.div) now
@@ -5765,11 +5889,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // have remounted while hidden, and the user can have detached since.
       const live = scrollContainerRef.current;
       if (!live || isAutoScrollSuppressed()) return;
-      live.scrollTop = live.scrollHeight - live.clientHeight;
+      live.scrollTop = followTargetFor(live);
       lastScrollTopRef.current = live.scrollTop;
     });
     return () => cancelAnimationFrame(rafId);
-  }, [isExpanded, isAutoScrollSuppressed]);
+  }, [isExpanded, isAutoScrollSuppressed, followTargetFor]);
 
   // Keyboard shortcut to toggle expanded state (via Main Process)
   useEffect(() => {
@@ -5837,6 +5961,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       chatStreamSourceRef.current = null;
       requestStartTimeRef.current = null;
       // A hold left over from the last meeting must not carry into this one.
+      releaseAnswerStartHold();
       resumeAutoScroll();
       setMessages([]);
       // A parked answer of the last meeting must not catch the new meeting's
@@ -7336,6 +7461,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // idempotent append-by-id path in finalizeStreamingByIntentMessages —
     // creates the row with this id so the late mount finds and merges instead
     // of duplicating.
+    // An answer the reader did not ask for (Auto Answer) arrives while they
+    // are held at the start of one they did (#854): keep the view where it is
+    // and raise the pill, as for a reader who scrolled up (#723), instead of
+    // letting the stale hold fall back to the bottom.
+    const heldContainer = scrollContainerRef.current;
+    if (heldContainer && !isAutoScrollSuppressedFor(autoScrollSuppressedForMsgIdRef.current) && isAnswerStartHoldBinding(heldContainer)) {
+      armAutoScrollInterrupt();
+      setJumpToLatestVisible(true);
+    }
     const reservedId = genMessageId();
     streamingMsgIdRef.current = reservedId;
     streamingIntentRef.current = intent;
@@ -7385,7 +7519,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // New stream: start the reveal ticker fresh (the pacer resets inside
     // ensureRevealTicker since reservedId != the previous msgId).
     ensureRevealTicker(reservedId);
-  }, [ensureRevealTicker, startTransition, SHELL_WIDTH_EXPANDED, appendParkedToken, parkActiveStream]);
+  }, [ensureRevealTicker, startTransition, SHELL_WIDTH_EXPANDED, appendParkedToken, parkActiveStream, isAnswerStartHoldBinding, armAutoScrollInterrupt, setJumpToLatestVisible]);
 
   // registerStreamingNode: ref-callback wired to the streaming bubble's div.
   // Called by React when the node mounts/unmounts.
@@ -7860,6 +7994,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     };
     activeDirectAssistRef.current = active;
     streamingMsgIdRef.current = placeholderId;
+    // Settings › Overlay › "Keep the answer's start in view" (#854). Off, this
+    // also drops a hold left by an earlier answer.
+    answerStartHoldIdRef.current = getKeepAnswerStartInView() ? placeholderId : null;
     streamingIntentRef.current = 'chat';
     streamingTextRef.current = '';
     streamingNodeRef.current = null;
@@ -7965,6 +8102,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     cancelActiveChatStream();
     diagramRepairBlockedRef.current.clear();
     previousDiagramRef.current = null;
+    releaseAnswerStartHold();
     resumeAutoScroll();
     setMessages([]);
     answerPanelPinnedRef.current = false;
@@ -7972,7 +8110,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     lastManualSubmitRef.current = null;
     manualSubmitInFlightRef.current = false;
     directAssistHistoryRef.current = [];
-  }, [cancelActiveChatStream, resumeAutoScroll]);
+  }, [cancelActiveChatStream, resumeAutoScroll, releaseAnswerStartHold]);
 
   const finalizeStreamingByIntent = useCallback(
     (intent: string, text: string) => {
@@ -8122,6 +8260,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       resumeAutoScroll();
       const placeholderId = genMessageId();
       streamingMsgIdRef.current = placeholderId;
+      // Settings › Overlay › "Keep the answer's start in view" (#854).
+      answerStartHoldIdRef.current = getKeepAnswerStartInView() ? placeholderId : null;
       streamingIntentRef.current = intent;
       streamingTextRef.current = '';
       streamingNodeRef.current = null;

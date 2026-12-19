@@ -95,3 +95,63 @@ export function isClampToBottom({ scrollTop, lastScrollTop, scrollHeight, client
   if (!(scrollTop < lastScrollTop)) return false;
   return scrollHeight - clientHeight - scrollTop <= tolerancePx;
 }
+
+/**
+ * Settings › Overlay › "Keep the answer's start in view" (issue #854): how far
+ * below a held answer's top edge the follow stops. The overlay's top scroll
+ * fade is 24px tall (index.css, .overlay-scroll-fade), so a first line parked
+ * any higher would sit inside the fade.
+ */
+export const ANSWER_START_TOP_GAP_PX = 24;
+
+/**
+ * Where the follow should put scrollTop. With no held answer that is the
+ * bottom, exactly as before the option existed. With one, it follows the
+ * bottom until the answer's first line reaches the top of the view, then
+ * stays there while the rest of the answer grows below.
+ *
+ * `anchorTop` is the held answer row's top edge in scroll-content
+ * coordinates (null: nothing held, or its row is not mounted).
+ *
+ * @param {{ maxScroll: number, anchorTop: number | null, gapPx?: number }} input
+ */
+export function answerStartFollowTarget({ maxScroll, anchorTop, gapPx = ANSWER_START_TOP_GAP_PX }) {
+  const max = Math.max(0, maxScroll);
+  if (anchorTop === null || !Number.isFinite(anchorTop)) return max;
+  return Math.max(0, Math.min(max, anchorTop - gapPx));
+}
+
+/**
+ * Whether a held answer still decides the follow.
+ *  - 'none'   nothing is held;
+ *  - 'active' the held answer is streaming, or nothing streams (a finished
+ *             answer stays where the reader is);
+ *  - 'stale'  another answer is streaming now (Auto Answer, or a stream the
+ *             option did not start): the caller drops the hold, so the new
+ *             answer is followed as usual and finishing it does not jump the
+ *             view back up to the old one.
+ *
+ * @param {{ holdId: string | null, streamingId: string | null }} input
+ * @returns {'none' | 'active' | 'stale'}
+ */
+export function answerStartHoldState({ holdId, streamingId }) {
+  if (holdId === null) return 'none';
+  if (streamingId === null || streamingId === holdId) return 'active';
+  return 'stale';
+}
+
+/**
+ * True when scrollTop sits ABOVE where our own last write left it, i.e. the
+ * reader moved down (a wheel, a held key, the global-shortcut scroll, a
+ * scrollbar drag). Only judged while an answer is held: the bottom follow can
+ * never be passed downward, and while holding, nothing of ours raises
+ * scrollTop without resyncing `lastScrollTop` (scroll anchoring is off while
+ * following, see resumeAutoScroll). A frame where the viewport resized is not
+ * judged, as in detectExternalUpwardScroll.
+ *
+ * @param {{ scrollTop: number, lastScrollTop: number, tolerancePx?: number, viewportResized?: boolean }} input
+ */
+export function detectExternalDownwardScroll({ scrollTop, lastScrollTop, tolerancePx = 2, viewportResized = false }) {
+  if (viewportResized) return false;
+  return scrollTop > lastScrollTop + tolerancePx;
+}

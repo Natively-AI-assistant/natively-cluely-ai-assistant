@@ -32,7 +32,7 @@ test('no bare scrollIntoView remains — sends go through scrollToLatest', () =>
 });
 
 test('scrollToLatest hands control back to auto-follow before scrolling', () => {
-  const body = between(code, 'const scrollToLatest = useCallback(', '}, [resumeAutoScroll]);');
+  const body = between(code, 'const scrollToLatest = useCallback(', '}, [resumeAutoScroll, releaseAnswerStartHold, followTargetFor]);');
   assert.ok(body.indexOf('resumeAutoScroll()') < body.indexOf('scrollTop ='));
   assert.ok(!body.includes("behavior: 'smooth'"), 'smooth scroll fights the per-frame follow');
 });
@@ -69,9 +69,10 @@ test('the reveal ticker follows the bottom after every imperative paint', () => 
 });
 
 test('the stream follow yields to an upward move it did not make', () => {
-  const follow = between(code, 'const followStreamBottom = useCallback(', '[armAutoScrollInterrupt]');
+  const follow = between(code, 'const followStreamBottom = useCallback(', '}, [armAutoScrollInterrupt, noteViewportResize');
   assert.ok(follow.includes('detectExternalUpwardScroll'));
-  assert.ok(follow.indexOf('armAutoScrollInterrupt()') < follow.indexOf('c.scrollTop = max'));
+  // The yield comes before any write (the target is the bottom, or a held answer's start: #854).
+  assert.ok(follow.indexOf('armAutoScrollInterrupt()') < follow.indexOf('c.scrollTop = target'));
 });
 
 test('arming while idle never stores null (which reads as "not suppressed")', () => {
@@ -82,12 +83,12 @@ test('arming while idle never stores null (which reads as "not suppressed")', ()
 test('every path that hands control back also restores the sticky-bottom pin', () => {
   const resume = between(code, 'const resumeAutoScroll = useCallback(', '}, [setJumpToLatestVisible]);');
   assert.ok(resume.includes('wasAtBottomRef.current = true'));
-  const jump = between(code, 'const handleJumpToLatest = useCallback(', '}, [resumeAutoScroll]);');
+  const jump = between(code, 'const handleJumpToLatest = useCallback(', '}, [resumeAutoScroll, releaseAnswerStartHold]);');
   assert.ok(jump.includes('resumeAutoScroll()'));
 });
 
 test('Cmd+B re-expand respects a detached chat and re-reads the container', () => {
-  const effect = between(code, 'const grewWhileHidden', '}, [isExpanded, isAutoScrollSuppressed]);');
+  const effect = between(code, 'const grewWhileHidden', '}, [isExpanded, isAutoScrollSuppressed, followTargetFor]);');
   assert.ok(effect.includes('isAutoScrollSuppressed()'));
   assert.ok(effect.includes('scrollContainerRef.current'));
 });
@@ -113,13 +114,13 @@ test('an Auto Answer token never lifts the hold', () => {
 test('a new meeting and a cleared chat start following again', () => {
   const reset = between(code, 'window.electronAPI.onSessionReset((payload) => {', 'setMessages([]);');
   assert.ok(reset.includes('resumeAutoScroll()'));
-  const clear = between(code, 'const resetChatState = useCallback(', '}, [cancelActiveChatStream, resumeAutoScroll]);');
+  const clear = between(code, 'const resetChatState = useCallback(', '}, [cancelActiveChatStream, resumeAutoScroll, releaseAnswerStartHold]);');
   assert.ok(clear.includes('resumeAutoScroll()'));
 });
 
 // Apple: smooth scrolling is off under Reduce Motion (macOS Reduce motion,
 // Windows Show animations off — both drive prefers-reduced-motion).
 test('the jump-to-latest pill jumps instantly when Reduce Motion is on', () => {
-  const jump = between(code, 'const handleJumpToLatest = useCallback(', '}, [resumeAutoScroll]);');
+  const jump = between(code, 'const handleJumpToLatest = useCallback(', '}, [resumeAutoScroll, releaseAnswerStartHold]);');
   assert.match(jump, /behavior: prefersReducedMotionRef\.current \? 'auto' : 'smooth'/);
 });
