@@ -78,8 +78,8 @@ function wouldActivateOnRestore(platform, restoreFocus) {
 
 describe('Screenshot capture focus safety — restore-activation truth table', () => {
   test('macOS never activates (steals focus) on restore, regardless of restoreFocus', () => {
-    // Both the global-shortcut caller (restoreFocus defaults true) and any
-    // explicit restoreFocus=false path must NOT activate on darwin.
+    // Both an explicit restoreFocus=true caller and a background
+    // restoreFocus=false path must NOT activate on darwin.
     assert.equal(wouldActivateOnRestore('darwin', true), false,
       'macOS + restoreFocus=true must NOT steal focus (stealth during meetings)');
     assert.equal(wouldActivateOnRestore('darwin', false), false,
