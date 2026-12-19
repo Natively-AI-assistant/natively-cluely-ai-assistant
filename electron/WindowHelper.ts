@@ -32,6 +32,7 @@ import { shortcutRestoreBounds, shortcutRestoreDisplay } from './utils/shortcutR
 import { createLinuxWm, needsCompositorPin } from './services/linuxWm';
 import { linuxDisplayBackend } from './utils/linuxDisplayBackend';
 import { createFrameExtentsSetter, xidFromNativeHandle, type FrameExtentsSetter } from './utils/linuxFrameExtents';
+import { createSkipTaskbarHinter, type SkipTaskbarHinter } from './utils/linuxSkipTaskbar';
 import { overlayFrameExtents } from '../src/lib/linuxFrameExtentsPolicy.mjs';
 import { pinTitle } from './services/linuxWm/types';
 import { GNOME_EXTENSION_UUID, installGnomeExtension, userExtensionDir } from './services/linuxWm/gnome';
@@ -180,6 +181,24 @@ export class WindowHelper {
       this.linuxFrameExtentsSetter = setter;
     }
     return this.linuxFrameExtentsSetter;
+  }
+  // Linux X11 only: Electron's skipTaskbar never reaches the window manager
+  // under --ozone-platform=x11, so the overlay chrome showed up in GNOME's
+  // overview and Alt+Tab. Created on first use, only on Linux; null otherwise.
+  private linuxSkipTaskbarHinter: SkipTaskbarHinter | null | undefined;
+  private get linuxSkipTaskbar(): SkipTaskbarHinter | null {
+    if (this.linuxSkipTaskbarHinter === undefined) {
+      let hinter: SkipTaskbarHinter | null = null;
+      if (process.platform === 'linux') {
+        try {
+          hinter = createSkipTaskbarHinter(process.platform, linuxDisplayBackend());
+        } catch {
+          hinter = null;
+        }
+      }
+      this.linuxSkipTaskbarHinter = hinter;
+    }
+    return this.linuxSkipTaskbarHinter;
   }
   // ── Managed group drag (macOS AND Windows) ──────────────────────────────
   // Distinct from welding, which is the macOS-only AppKit mechanism above.
@@ -959,6 +978,7 @@ export class WindowHelper {
     };
 
     this.overlayWindow = new BrowserWindow(overlaySettings);
+    this.keepOutOfOverviewLinux(this.overlayWindow);
     // Windows counterpart of the mac panel treatment above: WS_EX_NOACTIVATE
     // (setFocusable(false)) so clicking the overlay/buttons never activates
     // Natively — the user's meeting app keeps foreground focus, exactly like
@@ -1901,6 +1921,7 @@ export class WindowHelper {
       },
       ...(isMac ? { type: 'panel' as const } : {}),
     });
+    this.keepOutOfOverviewLinux(this.popoverCatcher);
     this.popoverCatcher.setContentProtection(this.contentProtection);
     if (isMac) {
       setVisibleOnAllWorkspacesKeepingDock(this.popoverCatcher, true, true);
@@ -1980,6 +2001,8 @@ export class WindowHelper {
 
     this.pillWindow = new BrowserWindow(auxSettings(true));
     this.toggleWindow = new BrowserWindow(auxSettings(false));
+    this.keepOutOfOverviewLinux(this.pillWindow);
+    this.keepOutOfOverviewLinux(this.toggleWindow);
     // Same Windows no-activate treatment as the overlay body: the pill's
     // buttons (end meeting, expand, width toggle) must not steal foreground
     // focus from the meeting app on click. Mac parity comes from
@@ -2275,6 +2298,22 @@ export class WindowHelper {
   // No-op everywhere else (linuxFrameExtents is null).
   // Chromium deletes _GTK_FRAME_EXTENTS each time it maps the window (measured
   // ~50 ms after show), so send it now and once more after that.
+  // Linux X11: ask the window manager to skip this skipTaskbar window in the
+  // taskbar, the overview and Alt+Tab, on every show (the request is only
+  // honoured once the window is mapped, hence the second send). No-op
+  // everywhere else, and never for the launcher, which stays a normal window.
+  private keepOutOfOverviewLinux(win: BrowserWindow): void {
+    if (process.platform !== 'linux' || !this.linuxSkipTaskbar) return;
+    const send = () => {
+      if (win.isDestroyed() || !win.isVisible()) return;
+      this.linuxSkipTaskbar?.apply(xidFromNativeHandle(win.getNativeWindowHandle()));
+    };
+    win.on('show', () => {
+      send();
+      setTimeout(send, 250);
+    });
+  }
+
   private reapplyOverlayFrameExtentsAfterShowLinux(): void {
     if (process.platform !== 'linux' || !this.linuxFrameExtents) return;
     this.syncOverlayFrameExtentsLinux(true);

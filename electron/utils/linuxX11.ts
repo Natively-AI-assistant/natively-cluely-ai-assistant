@@ -130,6 +130,36 @@ export function encodeGetInputFocus(): Buffer {
 
 export const XA_CARDINAL = 6;
 
+/**
+ * SendEvent of a format-32 ClientMessage to `destination` (the root window),
+ * with SubstructureRedirect|SubstructureNotify: how an EWMH client asks the
+ * window manager to change a mapped window's state (_NET_WM_STATE etc.).
+ */
+export function encodeSendClientMessage32(destination: number, window: number, messageType: number, data: number[]): Buffer {
+  const b = Buffer.alloc(44);
+  b.writeUInt8(25, 0); // SendEvent
+  b.writeUInt8(0, 1); // propagate: false
+  b.writeUInt16LE(11, 2);
+  b.writeUInt32LE(destination >>> 0, 4);
+  b.writeUInt32LE(((1 << 20) | (1 << 19)) >>> 0, 8); // SubstructureRedirect | SubstructureNotify
+  // The 32-byte event: ClientMessage (33), format 32.
+  b.writeUInt8(33, 12);
+  b.writeUInt8(32, 13);
+  b.writeUInt32LE(window >>> 0, 16);
+  b.writeUInt32LE(messageType >>> 0, 20);
+  for (let i = 0; i < 5; i++) b.writeUInt32LE((data[i] ?? 0) >>> 0, 24 + 4 * i);
+  return b;
+}
+
+/** The first screen's root window from a successful setup reply (0 if unreadable). */
+export function rootFromSetupReply(reply: Buffer): number {
+  if (reply.length < 40) return 0;
+  const vendorLen = reply.readUInt16LE(24);
+  const formats = reply.readUInt8(29);
+  const screen = 40 + vendorLen + ((4 - (vendorLen % 4)) % 4) + 8 * formats;
+  return reply.length >= screen + 4 ? reply.readUInt32LE(screen) : 0;
+}
+
 export class X11Error extends Error {
   constructor(message: string, readonly code?: number) {
     super(message);
@@ -140,6 +170,10 @@ export class X11Error extends Error {
 export interface X11Connection {
   internAtom(name: string): Promise<number>;
   setCardinal32(window: number, property: number, values: number[]): Promise<void>;
+  /** Format-32 ClientMessage about `window` to the root window (EWMH requests). */
+  sendRootClientMessage32(window: number, messageType: number, data: number[]): Promise<void>;
+  /** The first screen's root window (0 if the setup reply did not carry one). */
+  readonly root: number;
   close(): void;
   readonly closed: boolean;
 }
@@ -198,6 +232,7 @@ function handshake(sock: net.Socket, cookie: XauthEntry | null, timeoutMs: numbe
     let setupDone = false;
     let seq = 0;
     let closed = false;
+    let root = 0;
     const pending: Pending[] = [];
     const errorsBySeq = new Map<number, X11Error>();
 
@@ -231,6 +266,7 @@ function handshake(sock: net.Socket, cookie: XauthEntry | null, timeoutMs: numbe
         if (buf.length < total) return;
         const status = buf.readUInt8(0);
         const reason = status === 0 ? buf.subarray(8, 8 + buf.readUInt8(1)).toString('latin1') : '';
+        if (status === 1) root = rootFromSetupReply(buf.subarray(0, total));
         buf = buf.subarray(total);
         clearTimeout(timer);
         if (status !== 1) {
@@ -275,6 +311,14 @@ function handshake(sock: net.Socket, cookie: XauthEntry | null, timeoutMs: numbe
       return { seq: mySeq, reply };
     };
 
+    // Round trip: any error for request `s` arrives before this reply.
+    const checked = async (s: number) => {
+      await request(encodeGetInputFocus(), true).reply!;
+      const err = errorsBySeq.get(s);
+      errorsBySeq.delete(s);
+      if (err) throw err;
+    };
+
     const conn: X11Connection = {
       get closed() {
         return closed;
@@ -283,13 +327,15 @@ function handshake(sock: net.Socket, cookie: XauthEntry | null, timeoutMs: numbe
         const r = await request(encodeInternAtom(name), true).reply!;
         return r.readUInt32LE(8);
       },
+      get root() {
+        return root;
+      },
       async setCardinal32(window: number, property: number, values: number[]) {
-        const change = request(encodeChangeProperty32(window, property, XA_CARDINAL, values), false);
-        // Round trip: any error for the ChangeProperty arrives before this reply.
-        await request(encodeGetInputFocus(), true).reply!;
-        const err = errorsBySeq.get(change.seq);
-        errorsBySeq.delete(change.seq);
-        if (err) throw err;
+        await checked(request(encodeChangeProperty32(window, property, XA_CARDINAL, values), false).seq);
+      },
+      async sendRootClientMessage32(window: number, messageType: number, data: number[]) {
+        if (!root) throw new X11Error('X11 root window unknown');
+        await checked(request(encodeSendClientMessage32(root, window, messageType, data), false).seq);
       },
       close() {
         closed = true;

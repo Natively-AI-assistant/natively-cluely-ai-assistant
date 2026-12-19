@@ -11,6 +11,7 @@ const require = createRequire(import.meta.url);
 const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../dist-electron/electron/utils');
 const x11 = require(path.join(dist, 'linuxX11.js'));
 const fx = require(path.join(dist, 'linuxFrameExtents.js'));
+const st = require(path.join(dist, 'linuxSkipTaskbar.js'));
 
 test('DISPLAY parsing: local displays only', () => {
   assert.deepEqual(x11.parseDisplay(':0'), { host: '', display: 0, screen: 0 });
@@ -73,12 +74,16 @@ test('wire encoding: setup, InternAtom, ChangeProperty(32), GetInputFocus', () =
   assert.equal(gif.readUInt16LE(2), 1);
 });
 
+const ROOT = 0x3a1;
+
 // A minimal fake X server on a unix socket: accepts setup, answers InternAtom
 // and GetInputFocus, records ChangeProperty, and can raise BadWindow.
 function fakeXServer({ refuse = false, badWindow = 0 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-x11-'));
   const sockPath = path.join(dir, 'X0');
   const props = [];
+  const messages = [];
+  const atoms = new Map();
   let seq = 0;
   const server = net.createServer((sock) => {
     let buf = Buffer.alloc(0);
@@ -98,7 +103,8 @@ function fakeXServer({ refuse = false, badWindow = 0 } = {}) {
           r[0] = 0; r[1] = reason.length; r.writeUInt16LE(11, 2); r.writeUInt16LE((r.length - 8) / 4, 6);
           reason.copy(r, 8); sock.write(r); return;
         }
-        const r = Buffer.alloc(8 + 32); r[0] = 1; r.writeUInt16LE(11, 2); r.writeUInt16LE(8, 6); sock.write(r);
+        // Success: 40-byte fixed part, no vendor, no formats, then a screen whose root is ROOT.
+        const r = Buffer.alloc(80); r[0] = 1; r.writeUInt16LE(11, 2); r.writeUInt16LE(18, 6); r.writeUInt32LE(ROOT, 40); sock.write(r);
       }
       while (buf.length >= 4) {
         const len = buf.readUInt16LE(2) * 4;
@@ -106,7 +112,16 @@ function fakeXServer({ refuse = false, badWindow = 0 } = {}) {
         const req = buf.subarray(0, len); buf = buf.subarray(len);
         seq = (seq + 1) & 0xffff;
         const op = req[0];
-        if (op === 16) { const r = Buffer.alloc(32); r[0] = 1; r.writeUInt16LE(seq, 2); r.writeUInt32LE(400, 8); sock.write(r); }
+        if (op === 16) {
+          const name = req.subarray(8, 8 + req.readUInt16LE(4)).toString();
+          if (!atoms.has(name)) atoms.set(name, 400 + atoms.size);
+          const r = Buffer.alloc(32); r[0] = 1; r.writeUInt16LE(seq, 2); r.writeUInt32LE(atoms.get(name), 8); sock.write(r);
+        }
+        else if (op === 25) {
+          const win = req.readUInt32LE(16);
+          if (badWindow && win === badWindow) { const e = Buffer.alloc(32); e[0] = 0; e[1] = 3; e.writeUInt16LE(seq, 2); sock.write(e); }
+          else messages.push({ dest: req.readUInt32LE(4), mask: req.readUInt32LE(8), code: req[12], format: req[13], win, type: req.readUInt32LE(20), data: [0, 1, 2, 3, 4].map((i) => req.readUInt32LE(24 + 4 * i)) });
+        }
         else if (op === 18) {
           const win = req.readUInt32LE(4);
           if (badWindow && win === badWindow) { const e = Buffer.alloc(32); e[0] = 0; e[1] = 3; e.writeUInt16LE(seq, 2); e.writeUInt32LE(win, 4); sock.write(e); }
@@ -117,6 +132,8 @@ function fakeXServer({ refuse = false, badWindow = 0 } = {}) {
   });
   return new Promise((resolve) => server.listen(sockPath, () => resolve({
     props,
+    messages,
+    atoms,
     connectOpts: { display: ':0', xauthority: path.join(dir, 'none'), connect: () => net.createConnection({ path: sockPath }) },
     close: () => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); },
   })));
@@ -198,5 +215,78 @@ test('real X server (skipped without one): connect and intern the atom', { skip:
   const conn = await x11.connectX11();
   const atom = await conn.internAtom('_GTK_FRAME_EXTENTS');
   assert.ok(atom > 0);
+  conn.close();
+});
+
+test('wire encoding: SendEvent ClientMessage to the root, and the root from the setup reply', () => {
+  const b = x11.encodeSendClientMessage32(0x3a1, 0x120000b, 300, [1, 301, 302, 1, 0]);
+  assert.equal(b.length, 44);
+  assert.equal(b[0], 25);
+  assert.equal(b.readUInt16LE(2), 11);
+  assert.equal(b.readUInt32LE(4), 0x3a1);
+  assert.equal(b.readUInt32LE(8), (1 << 20) | (1 << 19));
+  assert.equal(b[12], 33);
+  assert.equal(b[13], 32);
+  assert.equal(b.readUInt32LE(16), 0x120000b);
+  assert.equal(b.readUInt32LE(20), 300);
+  assert.deepEqual([0, 1, 2, 3, 4].map((i) => b.readUInt32LE(24 + 4 * i)), [1, 301, 302, 1, 0]);
+
+  // vendor "Abc" (padded to 4) + 2 formats, then the screen.
+  const r = Buffer.alloc(40 + 4 + 16 + 4); r.writeUInt16LE(3, 24); r[29] = 2; r.writeUInt32LE(0x777, 60);
+  assert.equal(x11.rootFromSetupReply(r), 0x777);
+  assert.equal(x11.rootFromSetupReply(Buffer.alloc(40)), 0);
+});
+
+test('skip-taskbar: null on macOS/Windows/native Wayland; on Linux X11 it sends _NET_WM_STATE add SKIP_TASKBAR+SKIP_PAGER to the root', async () => {
+  assert.equal(st.createSkipTaskbarHinter('darwin', 'x11'), null);
+  assert.equal(st.createSkipTaskbarHinter('win32', null), null);
+  assert.equal(st.createSkipTaskbarHinter('linux', 'wayland'), null);
+  assert.equal(st.createSkipTaskbarHinter('linux', null), null);
+  const srv = await fakeXServer();
+  try {
+    const h = st.createSkipTaskbarHinter('linux', 'x11', { connect: () => x11.connectX11(srv.connectOpts), log: () => {} });
+    h.apply(0x120000b); h.apply(0x1200012);
+    await new Promise((r) => setTimeout(r, 100));
+    const a = srv.atoms;
+    assert.equal(srv.messages.length, 2);
+    for (const [i, win] of [[0, 0x120000b], [1, 0x1200012]]) {
+      const m = srv.messages[i];
+      assert.equal(m.dest, ROOT);
+      assert.equal(m.mask, (1 << 20) | (1 << 19));
+      assert.equal(m.code, 33);
+      assert.equal(m.format, 32);
+      assert.equal(m.win, win);
+      assert.equal(m.type, a.get('_NET_WM_STATE'));
+      assert.deepEqual(m.data, [1, a.get('_NET_WM_STATE_SKIP_TASKBAR'), a.get('_NET_WM_STATE_SKIP_PAGER'), 1, 0]);
+    }
+    h.dispose();
+  } finally { srv.close(); }
+});
+
+test('skip-taskbar: an X error or no server logs once, stops and never throws', async () => {
+  const srv = await fakeXServer({ badWindow: 0xdead });
+  try {
+    const logs = [];
+    const h = st.createSkipTaskbarHinter('linux', 'x11', { connect: () => x11.connectX11(srv.connectOpts), log: (m) => logs.push(m) });
+    h.apply(0xdead);
+    await new Promise((r) => setTimeout(r, 100));
+    h.apply(0x120000b);
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(logs.length, 1);
+    assert.match(logs[0], /X11 error 3/);
+    assert.equal(srv.messages.length, 0, 'stops after the first failure');
+    h.dispose();
+  } finally { srv.close(); }
+  const logs = [];
+  const h = st.createSkipTaskbarHinter('linux', 'x11', { connect: () => Promise.reject(new Error('no X server')), log: (m) => logs.push(m) });
+  for (let i = 1; i <= 4; i++) { h.apply(0x100 + i); await new Promise((r) => setTimeout(r, 20)); }
+  assert.equal(logs.length, 1);
+  h.apply(-1);
+  h.dispose();
+});
+
+test('real X server (skipped without one): the root window is known', { skip: !x11.parseDisplay(process.env.DISPLAY) }, async () => {
+  const conn = await x11.connectX11();
+  assert.ok(conn.root > 0);
   conn.close();
 });
