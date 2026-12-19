@@ -10,6 +10,7 @@ import { startChatWebSearch } from './services/webSearch/chatWebSearch';
 import { setOpenAtLogin, getOpenAtLogin } from './utils/windowsTaskbarPolicy';
 import { normalizeMeetingSurface } from './utils/meetingSurface';
 import { isDeletableScreenshotPath } from './utils/screenshotPathPolicy';
+import { shouldRestoreScreenshotFocus } from './utils/screenshotFocusPolicy';
 import { openInNotepadBlockReason, resumeBlockReason } from './services/meeting/meetingResume';
 import { micSettingsUri } from '../src/lib/micPermissionPolicy.mjs';
 import { resolveMacScreenStatus } from '../src/lib/permissionAttentionPolicy.mjs';
@@ -2456,7 +2457,15 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle('take-screenshot', async () => {
     try {
-      const screenshotPath = await appState.takeScreenshot();
+      // Issue #853: a background global-hotkey capture must not reactivate
+      // Natively on Windows — the foreground browser would receive blur/focus
+      // transitions right after the capture. Restore focus only when Natively
+      // itself was focused when the capture was requested.
+      const restoreFocus = shouldRestoreScreenshotFocus(
+        process.platform,
+        BrowserWindow.getFocusedWindow() !== null,
+      );
+      const screenshotPath = await appState.takeScreenshot(restoreFocus);
       const preview = await appState.getImagePreview(screenshotPath);
       // Make the upload JPEG now, while the user types, not when they send.
       prewarmPreparedJpeg(screenshotPath);
@@ -2495,7 +2504,13 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle('take-selective-screenshot', async () => {
     try {
-      const screenshotPath = await appState.takeSelectiveScreenshot();
+      // Issue #853: keep the proctoring browser's focus untouched when
+      // Ctrl+Shift+H is pressed from another app; see shouldRestoreScreenshotFocus.
+      const restoreFocus = shouldRestoreScreenshotFocus(
+        process.platform,
+        BrowserWindow.getFocusedWindow() !== null,
+      );
+      const screenshotPath = await appState.takeSelectiveScreenshot(restoreFocus);
       const preview = await appState.getImagePreview(screenshotPath);
       prewarmPreparedJpeg(screenshotPath);
       guideScreenshotTaken();
