@@ -2423,6 +2423,14 @@ export function userNamedInNotesNote(notes: string | undefined, userName: string
   if (!first || !notesGiveTheNameAnItem(first, notes)) return '';
   return `\n("${first}" in the notes is the user, never someone else: what is ${first}'s there is the user's own.)`;
 }
+/** "Piotr here", "this is Piotr", "it's Piotr", "Piotr speaking", "I'm Piotr": said by that person, not asked about them. */
+export function introducesThemself(line: string, name: string): boolean {
+  if (!/^\p{Lu}[\p{L}'’-]+$/u.test(name)) return false;
+  const n = name; // letters, apostrophes and hyphens only (checked above): nothing to escape outside a character class
+  const text = String(line ?? '');
+  if (new RegExp(String.raw`\b(?:is|was|isn['’]t|are|when|if|once|until|while|with|have|has|got)\s+(?:\p{L}+\s+){0,2}${n}\s+here(?![\p{L}])`, 'iu').test(text)) return false;
+  return new RegExp(String.raw`(?<![\p{L}])(?:${n} here(?=\s*[,.!]|\s*$|\s+(?:too|as well|now|also|and|I\b))|[Tt]his is ${n}|[Ii]t['’]s ${n}(?=\s*[,.!]|\s*$|\s+here)|${n} speaking|I['’]m ${n}|I am ${n}|[Mm]y name is ${n})(?![\p{L}])`, 'u').test(text);
+}
 export function namedAddresseeNote(question: string, heard: boolean, conversation?: string, material?: string, known?: KnownUser): string {
   if (!heard || process.env.NATIVELY_NAMED_ADDRESSEE_NOTE === '0') return '';
   const given = NAME_NOT_TAKEN_MODES.has(String(known?.modeId)) ? undefined : known?.userName;
@@ -2486,6 +2494,13 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
     if (process.env.NATIVELY_NAME_GATE === '0') return true;
     const lines = [...String(conversation ?? '').matchAll(/^\[(INTERVIEWER|ME)\]:\s*(.*)$/gm)].map((m) => ({ me: m[1] === 'ME', text: m[2] }));
     if (lines.some((line) => GROUP_GREETING_RE.test(line.text))) return true;
+    // A third sign (2026-12-20): the person now asked has said who they are on the other side's channel ("Hi Marek,
+    // Piotr here, I can hear you fine."). The user's own speech never arrives there, so that speaker is someone else
+    // on the call. A call with the user, her husband and a contractor has no group greeting and no round of
+    // questions, and "Piotr, could you be there at eight on the first morning to let my team in?" was answered as
+    // the user's own in 2 of 2 recordings ("I'll confirm I can be there"). Not "Is Piotr here?": that asks after
+    // them. NATIVELY_NAME_GATE_SELF_INTRO=0 switches this sign off.
+    if (process.env.NATIVELY_NAME_GATE_SELF_INTRO !== '0' && lines.some((line) => !line.me && introducesThemself(line.text, name))) return true;
     const proof = `${conversation ?? ''}\n${material ?? ''}`;
     if (process.env.NATIVELY_NAME_GATE_ROUND_TABLE === '0') return false;
     const person = (word: string | undefined): boolean => Boolean(word) && !mine.some((part) => sameName(part, word!)) && !DAY_OR_MONTH.has(word!.toLowerCase())
