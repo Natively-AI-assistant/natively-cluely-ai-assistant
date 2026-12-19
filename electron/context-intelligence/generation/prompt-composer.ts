@@ -2245,6 +2245,36 @@ export function addresseeEvidence(name: string, conversation: string | undefined
   const answeredToIt = answered.some((e) => sameName(e.name, name));
   return { userAnsweredToIt: answeredToIt, anotherNameCalled, userName: !answeredToIt && userName && !sameName(userName, name) ? userName : undefined };
 }
+const ONLY_AN_ACKNOWLEDGEMENT_RE = /^(?:ok(?:ay)?|great|good|thanks|thank you|perfect|noted|right|lovely|cool|fine|got it|understood|brilliant|nice|alright|super|excellent|cheers)\b/i;
+/** The other side's next line is that person answering for themself: a statement, not a new question and not a bare "Great, thanks." */
+function answeredForThemself(text: string | undefined): boolean {
+  const said = String(text ?? '').trim();
+  if (!said || /\?\s*$/.test(said)) return false;
+  return !(ONLY_AN_ACKNOWLEDGEMENT_RE.test(said) && said.split(/\s+/).length <= 6 && !/\b(?:I|we)\b|\b(?:I|we)['’]/.test(said));
+}
+/**
+ * How many times the user spoke for this name: right after a line that put something TO the name (counted as in
+ * addresseeEvidence), without saying the name, and with nobody on the other side then answering it themself. A remark
+ * the colleague answered after ("The rota is on the shared drive." / "Yes, I will do it tomorrow.") is not counted,
+ * and neither is a reply to a question ABOUT the person ("Pavel, is he on the catering or the AV?").
+ */
+export function ownRepliesAfterQuestionsTo(name: string, conversation: string | undefined, material?: string): number {
+  const lines = [...String(conversation ?? '').matchAll(/^\[(INTERVIEWER|ME)\]:\s*(.*)$/gm)].map((m) => ({ me: m[1] === 'ME', text: m[2] }));
+  let times = 0;
+  lines.forEach((line, i) => {
+    if (line.me) return;
+    for (const called of calledNames(line.text, String(conversation ?? ''), material, name)) {
+      const reply = lines[i + 1];
+      if (!sameName(called, name) || !reply?.me || new RegExp(String.raw`\b${called}\b`, 'i').test(reply.text)) continue;
+      const rest = line.text.slice(line.text.search(new RegExp(String.raw`\b${called}\b`, 'i')) + called.length);
+      if (ASKS_ABOUT_THEM_RE.test(rest) && !/\b(?:you|your)\b/i.test(rest)) continue;
+      const after = lines[i + 2];
+      if (after && !after.me && answeredForThemself(after.text)) continue;
+      times += 1;
+    }
+  });
+  return times;
+}
 /**
  * THE USER'S NAME, WHEN THE APP HAS IT (2026-12-17). Learning it from the transcript needs the user to answer to it
  * twice, can be fooled (a product asked about twice), and from a transcript without commas hardly works at all: the
@@ -2348,6 +2378,10 @@ export function notedAsOwner(name: string, material: string | undefined): boolea
     || new RegExp(String.raw`(?:^|[^\p{L}])${name}\s+(?:${OWNER_VERBS})(?![\p{L}])`, 'u').test(notes)
     || new RegExp(String.raw`\b(?:is|are)\s+${name}['’]s(?![\p{L}])`, 'u').test(notes);
 }
+/** The notes use this name as a word of its own ("Stock: Hana", "Hana to call the depot"). */
+export function notesUseTheName(name: string | undefined, material: string | undefined): boolean {
+  return Boolean(name) && /^\p{Lu}[\p{L}'’-]+$/u.test(String(name)) && new RegExp(String.raw`(?:^|[^\p{L}])${name}(?![\p{L}])`, 'u').test(String(material ?? ''));
+}
 /** The owner sign, for this question: Team meeting, and the words after the name are put TO that person. */
 function ownerIsAsked(name: string, question: string, material: string | undefined, modeId: string | undefined): boolean {
   if (modeId !== 'team-meet' || !notedAsOwner(name, material)) return false;
@@ -2368,7 +2402,22 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
   if (wordIn(known?.resume, name) || titledWith(material, name) || DAY_OR_MONTH.has(name.toLowerCase())) return '';
   if (mine.some((part) => sameName(part, name))) return '';
   const seen = addresseeEvidence(name, conversation, material);
-  if (seen.userAnsweredToIt) return '';
+  const owner = ownerIsAsked(name, question, material, known?.modeId);
+  // The user spoke after a question to this name. That normally clears the name (it may be the user's own). It does
+  // not when the other side has called the user by the name the app has, the notes give this name as an owner, AND
+  // every such reply was only a remark: the colleague then answered it themself, or the question was about them.
+  // One reply nobody answered after still clears the name: the user may be speaking for that person, and that cannot
+  // be told apart from here. NATIVELY_NAME_OWNER_OVER_CHIP_IN=0 turns this exception off.
+  const chippedIn = Boolean(said) && owner && process.env.NATIVELY_NAME_OWNER_OVER_CHIP_IN !== '0' && ownRepliesAfterQuestionsTo(name, conversation, material) === 0;
+  if (seen.userAnsweredToIt && !chippedIn) return '';
+  // Nobody has said the user's name yet, and a question goes to an owner from the notes. The app's name for the user
+  // is trusted here on one sign only: the notes themselves use that name ("Venue and budget: Ingrid."), so another
+  // owner in them is another person. Without it the app may say Alexander where the notes and the call say Sasha, and
+  // a question to Sasha is then the user's own. Notes written in the first person were tried as a second sign and
+  // dropped before any recording: "Phase I plan" counted, and so did a "my notes" heading above a pasted tracker that
+  // lists the user under a nickname. NATIVELY_NAME_OWNER_BEFORE_NAME_SAID=0 turns it off.
+  const ownerBeforeNameSaid = !said && owner && !seen.userAnsweredToIt && !seen.userName && mine.length > 0
+    && notesUseTheName(mine[0], material) && process.env.NATIVELY_NAME_OWNER_BEFORE_NAME_SAID !== '0';
   const spokenTo = (): boolean => {
     const rest = question.slice(question.search(new RegExp(String.raw`\b${name}\b`)) + name.length).replace(/^,?\s+/, '');
     if (ASKED_TO_DO_RE.test(rest)) return true;
@@ -2423,7 +2472,8 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
   const reason = seen.userName && (!said || sameName(seen.userName, said)) ? `Earlier in this conversation the user answered when "${seen.userName}" was called`
     // A name the transcript "learned" that is not the user's real one is a product asked about twice ("Tallyo, what
     // would the price be?"), so on a one-to-one call it proves nothing either.
-    : said && (ownerIsAsked(name, question, material, known?.modeId) || (someoneElse() && (seen.userName || spokenTo()))) ? `The user is "${said}"` : '';
+    : said && (owner || (someoneElse() && (seen.userName || spokenTo()))) ? `The user is "${said}"`
+    : ownerBeforeNameSaid ? `The user is "${mine[0]}"` : '';
   if (!reason) return '';
   const comma = new RegExp(String.raw`\b${name},`).test(question) ? ',' : '';
   return `\n(It opens with "${name}${comma}". ${reason}, so "${name}" is not the user. `

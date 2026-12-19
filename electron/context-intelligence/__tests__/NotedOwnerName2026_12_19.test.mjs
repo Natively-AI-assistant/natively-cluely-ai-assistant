@@ -41,10 +41,12 @@ require.cache[electronPath] = {
   exports: { app: { isReady: () => true, getPath: () => process.env.NATIVELY_TEST_USERDATA, getVersion: () => '0.0.0-test' }, safeStorage: { isEncryptionAvailable: () => false },
     BrowserWindow: { getAllWindows: () => [] } },
 };
-const { namedAddresseeNote, notedAsOwner, LEAVE_IT_WITH_THEM, LEAVE_IT_WITH_THEM_BEFORE } = await import(pathToFileURL(dist('context-intelligence/generation/prompt-composer.js')).href);
+const { namedAddresseeNote, notedAsOwner, notesUseTheName, ownRepliesAfterQuestionsTo, addresseeEvidence, LEAVE_IT_WITH_THEM, LEAVE_IT_WITH_THEM_BEFORE } = await import(pathToFileURL(dist('context-intelligence/generation/prompt-composer.js')).href);
 
 const SWITCH = 'NATIVELY_NAME_NOTED_OWNER';
-afterEach(() => { delete process.env[SWITCH]; });
+const CHIP_IN = 'NATIVELY_NAME_OWNER_OVER_CHIP_IN';
+const BEFORE_SAID = 'NATIVELY_NAME_OWNER_BEFORE_NAME_SAID';
+afterEach(() => { delete process.env[SWITCH]; delete process.env[CHIP_IN]; delete process.env[BEFORE_SAID]; });
 
 const talk = (...lines) => lines.join('\n');
 // The chair says the user's name; no greeting to a group, nobody else has been asked anything yet.
@@ -186,6 +188,10 @@ describe('what it must not catch', () => {
     const before = talk(HANDED_OVER, '[INTERVIEWER]: Lucia, when is the SDK due?', '[ME]: The sixteenth.');
     assert.equal(note('Lucia, are you on track with that?', '- Owner Lucia.', before), '');
   });
+  test('the same when the chair only acknowledges the answer', () => {
+    const before = talk(HANDED_OVER, '[INTERVIEWER]: Lucia, when is the SDK due?', '[ME]: The sixteenth.', '[INTERVIEWER]: Great, thanks.');
+    assert.equal(note('Lucia, are you on track with that?', '- Owner Lucia.', before), '');
+  });
   test('no name from the app', () => {
     assert.equal(note('Lucia, are you on track with that?', '- Owner Lucia.', HANDED_OVER, { modeId: 'team-meet' }), '');
   });
@@ -199,10 +205,131 @@ describe('what it must not catch', () => {
   });
 });
 
+// Two cases the first version left out (2026-12-19). Both showed up in recordings of one Team meeting where the notes
+// say "The rota, the volunteers and inductions are Mei's":
+//   - "Mei, did the new volunteers get their induction?" came after the user had said one thing following an earlier
+//     question to Mei ("The rota is on the shared drive."), and Mei had then answered herself. One reply after a
+//     question to a name cleared the name for good. Replayed on the four recorded prompts, three times each: with the
+//     note 12 of 12 answers left it with Mei, without it 8 of 12 took it on ("I'll check with Mei and come back").
+//   - "Mei, how many volunteers do we have for Saturday?" was the first question of the meeting, before anybody had
+//     said the user's name. With the note 12 of 12 left it with Mei; without it 5 of 12 took it on or asked Mei.
+//     Those notes are headed "my notes" and never use the user's name, so THAT question still gets no note: the one
+//     sign taken here is the notes using the app's name for the user. Notes in the first person were tried as a
+//     second sign and dropped (see the tests below): it would turn away a user's own question.
+describe('a remark after a question to an owner, which the owner then answered, is a chip-in', () => {
+  const NOTES = "- The rota, the volunteers and inductions are Mei's.\n- Grants are Rafael's.";
+  const HANA = { userName: 'Hana Kimura', modeId: 'team-meet' };
+  const START = talk('[INTERVIEWER]: Shall we start? Hana, over to you.', '[ME]: Thanks, let us go through it.');
+  const ONE = talk(START, '[INTERVIEWER]: Mei, could you update the rota by Friday?', '[ME]: The rota is on the shared drive.', '[INTERVIEWER]: Yes, I will do it tomorrow.');
+  const Q = 'Mei, did the new volunteers get their induction?';
+
+  test('what counts as the user speaking for that name', () => {
+    assert.equal(ownRepliesAfterQuestionsTo('Mei', START, NOTES), 0);
+    assert.equal(ownRepliesAfterQuestionsTo('Mei', ONE, NOTES), 0, 'Mei answered it herself afterwards');
+    assert.equal(ownRepliesAfterQuestionsTo('Mei', talk(ONE, '[INTERVIEWER]: Mei, is Saturday covered?', '[ME]: Yes, six people.'), NOTES), 1, 'nobody answered after the user');
+    assert.equal(ownRepliesAfterQuestionsTo('Mei', talk(START, '[INTERVIEWER]: Mei, is Saturday covered?', '[ME]: Yes, six people.', '[INTERVIEWER]: Great, thanks.'), NOTES), 1, 'an acknowledgement is not an answer');
+    assert.equal(ownRepliesAfterQuestionsTo('Mei', talk(START, '[INTERVIEWER]: Mei, is Saturday covered?', '[ME]: Yes, six people.', '[INTERVIEWER]: Mei, and Sunday?'), NOTES), 1, 'a new question is not an answer');
+    assert.equal(ownRepliesAfterQuestionsTo('Mei', talk(START, '[INTERVIEWER]: Mei, can you cover Thursday?', '[ME]: I think Mei is away on Thursday.'), NOTES), 0, 'the reply talks about Mei');
+    assert.equal(ownRepliesAfterQuestionsTo('Mei', talk(START, '[INTERVIEWER]: Mei, is she on the rota or the till?', '[ME]: The rota.'), NOTES), 0, 'a question about Mei');
+    assert.deepEqual(Object.keys(addresseeEvidence('Mei', ONE, NOTES)).sort(), ['anotherNameCalled', 'userAnsweredToIt', 'userName']);
+  });
+  test('the next question to that owner still gets the note', () => {
+    assert.match(note(Q, NOTES, ONE, HANA), /The user is "Hana", so "Mei" is not the user\./);
+  });
+  test('not with the switch off', () => {
+    process.env[CHIP_IN] = '0';
+    assert.equal(note(Q, NOTES, ONE, HANA), '');
+  });
+  test('also after two such remarks', () => {
+    const two = talk(ONE, '[INTERVIEWER]: Mei, is Saturday covered?', '[ME]: I can do the morning if that helps.', '[INTERVIEWER]: Yes, eight people so far.');
+    assert.match(note(Q, NOTES, two, HANA), /"Mei" is not the user\./);
+  });
+  test('also after an answer to a question ABOUT the owner', () => {
+    const about = talk(START, '[INTERVIEWER]: Mei, is she on the rota or the till?', '[ME]: The rota.');
+    assert.match(note(Q, NOTES, about, HANA), /"Mei" is not the user\./);
+  });
+  test('not once the user has answered for that name and nobody else did: the user may be speaking for them', () => {
+    const spokeFor = talk(ONE, '[INTERVIEWER]: Mei, is Saturday covered?', '[ME]: Yes, six people.');
+    assert.equal(note(Q, NOTES, spokeFor, HANA), '');
+    assert.equal(note(Q, NOTES, talk(spokeFor, '[INTERVIEWER]: Great, thanks.'), HANA), '');
+  });
+  test('not when the other side has never said the name the app has for the user, and the notes show no sign either', () => {
+    const before = talk('[INTERVIEWER]: Shall we start?', '[ME]: Yes.', '[INTERVIEWER]: Mei, could you update the rota by Friday?', '[ME]: The rota is on the shared drive.');
+    assert.equal(note(Q, NOTES, before, HANA), '');
+  });
+  test('not when the notes do not give that name as an owner', () => {
+    assert.equal(note(Q, '- Inductions happen on Saturdays.', ONE, HANA), '');
+  });
+  for (const modeId of ['general', 'sales', 'call-center', 'recruiting', 'looking-for-work', 'technical-interview', 'lecture', 'seminar']) {
+    test(`${modeId}: unchanged`, () => {
+      const on = note(Q, NOTES, ONE, { userName: 'Hana Kimura', modeId });
+      process.env[CHIP_IN] = '0';
+      assert.equal(on, note(Q, NOTES, ONE, { userName: 'Hana Kimura', modeId }));
+    });
+  }
+});
+
+describe('a question to an owner before anybody has said the user\'s name', () => {
+  const HANA = { userName: 'Hana Kimura', modeId: 'team-meet' };
+  const START = talk('[INTERVIEWER]: Shall we start?', '[ME]: Yes, let us go through it.');
+  const MINE = "# Food bank, my notes\n- The rota, the volunteers and inductions are Mei's.\n- Stock in this week: 1,840 kg.";
+  const NAMED = "Catch-up notes.\n- The rota, the volunteers and inductions are Mei's.\n- Stock and delivery: Hana.";
+  const NEITHER = "Catch-up notes.\n- The rota, the volunteers and inductions are Mei's.\n- Stock and delivery: the warehouse lead.";
+  const Q = 'Mei, how many volunteers do we have for Saturday?';
+
+  test('notes that use the app\'s name for the user: the note, with that name', () => {
+    assert.match(note(Q, NAMED, START, HANA), /It opens with "Mei,"\. The user is "Hana", so "Mei" is not the user\./);
+  });
+  test('notes written in the first person are not a sign: nothing, as before', () => {
+    assert.equal(note(Q, MINE, START, HANA), '');
+  });
+  test('a "my notes" heading above a tracker that lists the user under a nickname: the user\'s own question keeps its answer', () => {
+    const tracker = '# Fit-out, my notes\n- IT cabling: assigned to Sasha.\n- Furniture. Lead: Ravi.\n- I still need to call the landlord.';
+    assert.equal(note('Sasha, are you on track with the cabling?', tracker, START, { userName: 'Alexander Petrov', modeId: 'team-meet' }), '');
+  });
+  test('notes with neither sign: nothing, as before', () => {
+    assert.equal(note(Q, NEITHER, START, HANA), '');
+  });
+  test('the résumé says Alexander, the notes and the call say Sasha: nothing', () => {
+    assert.equal(note('Sasha, are you on track with the cabling?', '- IT cabling: assigned to Sasha.\n- Furniture. Lead: Ravi.', START, { userName: 'Alexander Petrov', modeId: 'team-meet' }), '');
+  });
+  test('not with the switch off', () => {
+    process.env[BEFORE_SAID] = '0';
+    assert.equal(note(Q, NAMED, START, HANA), '');
+  });
+  test('not when the app has no name, or the name is the one asked', () => {
+    assert.equal(note(Q, NAMED, START, { modeId: 'team-meet' }), '');
+    assert.equal(note(Q, NAMED, START, { userName: 'Mei Tanaka', modeId: 'team-meet' }), '');
+  });
+  test('not a question about the owner, a tool or a department', () => {
+    assert.equal(note('Mei, is she covering Saturday?', NAMED, START, HANA), '');
+    assert.equal(note('Xero, how many invoices are open?', 'Stock: Hana.\n- Xero handles the books.', START, HANA), '');
+    assert.equal(note('Marketing, how many leads this week?', 'Stock: Hana.\n- Owner: Marketing.', START, HANA), '');
+  });
+  test('not once the user has answered to that name', () => {
+    const before = talk(START, '[INTERVIEWER]: Mei, could you update the rota by Friday?', '[ME]: Yes, I will do it tomorrow.');
+    assert.equal(note(Q, NAMED, before, HANA), '');
+  });
+  for (const modeId of ['general', 'sales', 'call-center', 'recruiting', 'looking-for-work', 'technical-interview', 'lecture', 'seminar']) {
+    test(`${modeId}: unchanged`, () => {
+      const on = note(Q, NAMED, START, { userName: 'Hana Kimura', modeId });
+      process.env[BEFORE_SAID] = '0';
+      assert.equal(on, note(Q, NAMED, START, { userName: 'Hana Kimura', modeId }));
+    });
+  }
+  test('what counts as the notes using the name', () => {
+    assert.equal(notesUseTheName('Hana', 'Stock: Hana.'), true);
+    assert.equal(notesUseTheName('Hana', 'Stock: Hanako.'), false);
+    assert.equal(notesUseTheName('Hana', 'Stock is up.'), false);
+    assert.equal(notesUseTheName(undefined, 'Stock: Hana.'), false);
+  });
+});
+
 describe('where it sits in the code', () => {
   const src = fs.readFileSync(path.join(process.cwd(), 'electron/context-intelligence/generation/prompt-composer.ts'), 'utf8');
   test('it stands beside the meeting gate, and still needs the name said by the other side', () => {
-    assert.ok(src.includes('said && (ownerIsAsked(name, question, material, known?.modeId) || (someoneElse() && (seen.userName || spokenTo())))'));
+    assert.ok(src.includes('const owner = ownerIsAsked(name, question, material, known?.modeId);'));
+    assert.ok(src.includes('said && (owner || (someoneElse() && (seen.userName || spokenTo())))'));
     assert.match(src, /function ownerIsAsked\([^)]*\): boolean \{\n  if \(modeId !== 'team-meet' \|\| !notedAsOwner\(name, material\)\) return false;/);
   });
   test('no platform branch in the new function', () => {
