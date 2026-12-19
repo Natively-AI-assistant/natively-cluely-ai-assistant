@@ -77,7 +77,23 @@ test('the preference is off by default and read from storage at use time', async
 test('the hold is set only where a user-started answer gets its placeholder', () => {
   const src = overlay();
   const sets = [...src.matchAll(/answerStartHoldIdRef\.current = getKeepAnswerStartInView\(\) \? placeholderId : null;/g)];
-  assert.equal(sets.length, 2);
+  assert.equal(sets.length, 4);
+  // Every placeholder a press on this desktop opens holds: quick actions and
+  // What to Answer, Direct Assist, Speak → Answer, and a typed question with
+  // Direct Assist off (the last two were missed until a live run, 12-19).
+  // The phone-mirror question (`${userId}-reply`) is asked on the phone and
+  // keeps the ordinary follow.
+  const phoneAt = src.indexOf('onPhoneMirrorIncomingChat(');
+  const phoneEnd = src.indexOf('streamingMsgIdRef.current = placeholderId;', phoneAt);
+  let opened = 0;
+  for (const m of src.matchAll(/streamingMsgIdRef\.current = placeholderId;/g)) {
+    if (m.index === phoneEnd) continue;
+    opened += 1;
+    const after = src.slice(m.index, m.index + 260);
+    assert.match(after, /answerStartHoldIdRef\.current = getKeepAnswerStartInView\(\) \? placeholderId : null;/, `placeholder at offset ${m.index} sets no hold`);
+  }
+  assert.equal(opened, 4);
+  assert.doesNotMatch(src.slice(phoneEnd, phoneEnd + 260), /answerStartHoldIdRef/);
   const placeholder = src.slice(src.indexOf('const prepareIntelligenceStreamPlaceholder'), src.indexOf('const prepareIntelligenceStreamPlaceholder') + 2500);
   assert.match(placeholder, /streamingMsgIdRef\.current = placeholderId;\s*\/\/[^\n]*\n\s*answerStartHoldIdRef\.current = getKeepAnswerStartInView\(\)/);
   const direct = src.slice(src.indexOf('const beginDirectAssist = useCallback'), src.indexOf('const beginDirectAssist = useCallback') + 4000);

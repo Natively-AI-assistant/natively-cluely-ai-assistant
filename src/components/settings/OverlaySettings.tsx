@@ -534,7 +534,7 @@ const AnswerStartInViewRow: React.FC = () => {
             <SettingsRow
                 icon={<ArrowUpToLine size={20} />}
                 title={t("Keep the answer's start in view")}
-                description={t('When you ask for an answer, the overlay stops scrolling once its first line reaches the top, so you read it from the start. Scroll down or press the down arrow to follow the newest text.')}
+                description={t('Stops scrolling when an answer you asked for reaches the top. Scroll down or press the arrow to follow it.')}
                 control={
                     <SettingsToggle
                         checked={enabled}

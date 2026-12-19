@@ -3,7 +3,7 @@
 // Settings › Overlay › Keep the answer's start in view (AnswerStartInViewRow
 // in src/components/settings/OverlaySettings.tsx, issue #854). English source
 // → [ru, zh, ja, es, pt], one row per string. Same shape as
-// src/i18n.screenshotScreen.ts. "The down arrow" is the overlay's Jump to
+// src/i18n.screenshotScreen.ts. "The arrow" is the overlay's Jump to
 // latest pill, which shows only an arrow.
 //
 // The rows must match the strings the row passes to t() exactly:
@@ -20,12 +20,12 @@ const ROWS: Record<string, Row> = {
     'Mantener visible el inicio de la respuesta',
     'Manter o início da resposta visível',
   ],
-  'When you ask for an answer, the overlay stops scrolling once its first line reaches the top, so you read it from the start. Scroll down or press the down arrow to follow the newest text.': [
-    'Когда вы просите ответ, оверлей перестаёт прокручиваться, как только его первая строка доходит до верха, и вы читаете его с начала. Прокрутите вниз или нажмите стрелку вниз, чтобы следить за новым текстом.',
-    '当你请求回答时，回答的第一行到达顶部后浮窗就停止滚动，让你从头阅读。向下滚动或点击向下箭头可跟随最新文字。',
-    '回答を求めたとき、最初の行が上端に届いた時点でオーバーレイのスクロールが止まり、冒頭から読めます。最新のテキストを追うには、下にスクロールするか下向きの矢印を押します。',
-    'Cuando pides una respuesta, el overlay deja de desplazarse en cuanto su primera línea llega arriba, para que la leas desde el principio. Desplázate hacia abajo o pulsa la flecha hacia abajo para seguir el texto más reciente.',
-    'Quando você pede uma resposta, o overlay para de rolar assim que a primeira linha chega ao topo, para você ler desde o começo. Role para baixo ou toque na seta para baixo para acompanhar o texto mais recente.',
+  'Stops scrolling when an answer you asked for reaches the top. Scroll down or press the arrow to follow it.': [
+    'Запрошенный ответ перестаёт прокручиваться у верха. Прокрутите вниз или нажмите стрелку, чтобы следить за ним.',
+    '你请求的回答到达顶部时停止滚动。向下滚动或点击箭头可继续跟随。',
+    '求めた回答が上端に届くとスクロールが止まります。下にスクロールするか矢印を押すと続きを追えます。',
+    'Deja de desplazarse cuando la respuesta que pediste llega arriba. Desplázate hacia abajo o pulsa la flecha para seguirla.',
+    'Para de rolar quando a resposta que você pediu chega ao topo. Role para baixo ou toque na seta para acompanhá-la.',
   ],
 };
 

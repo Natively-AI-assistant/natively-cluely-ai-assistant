@@ -10394,6 +10394,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         desktopChatRowsRef.current.add(placeholderId);
         newestChatRowRef.current = placeholderId;
         streamingMsgIdRef.current = placeholderId;
+        // Settings › Overlay › "Keep the answer's start in view" (#854).
+        answerStartHoldIdRef.current = getKeepAnswerStartInView() ? placeholderId : null;
         streamingIntentRef.current = 'chat';
         streamingTextRef.current = '';
         streamingNodeRef.current = null;
@@ -10702,6 +10704,8 @@ Provide only the answer, nothing else.`;
     desktopChatRowsRef.current.add(placeholderId);
     newestChatRowRef.current = placeholderId;
     streamingMsgIdRef.current = placeholderId;
+    // Settings › Overlay › "Keep the answer's start in view" (#854).
+    answerStartHoldIdRef.current = getKeepAnswerStartInView() ? placeholderId : null;
     streamingIntentRef.current = 'chat';
     streamingTextRef.current = '';
     streamingNodeRef.current = null;
