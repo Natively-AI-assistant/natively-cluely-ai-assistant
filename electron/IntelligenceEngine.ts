@@ -548,7 +548,7 @@ export class IntelligenceEngine extends EventEmitter {
             opts.trace.mark('claim_verifier_skipped' as any, { reason: 'no_documents' });
             return opts.answer;
         }
-        const system = cv.claimVerifierSystemPrompt(opts.modeId, 'spoken', { noDocuments });
+        const system = cv.claimVerifierInstructionsForDraft(cv.claimVerifierSystemPrompt(opts.modeId, 'spoken', { noDocuments }), opts.modeId, opts.answer);
         // The replayed answer call carries the material itself (its own user
         // message comes first); without one, the V3 user message stands in.
         const h: any = this.llmHelper;

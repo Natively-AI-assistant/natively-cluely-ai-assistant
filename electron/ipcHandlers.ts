@@ -3788,7 +3788,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 const cvMode = modeInfo?.templateType ?? null;
                 const cvKind = cv.claimVerifierKind({ modeId: cvMode, question: String(message || ''), draft: finalText, surface: 'typed' });
                 if (cvKind && cvMode) {
-                  const cvSystem = cv.claimVerifierSystemPrompt(cvMode, 'typed', { noDocuments: cv.materialHasNoDocuments(composed.user) });
+                  const cvSystem = cv.claimVerifierInstructionsForDraft(cv.claimVerifierSystemPrompt(cvMode, 'typed', { noDocuments: cv.materialHasNoDocuments(composed.user) }), cvMode, finalText);
                   const run = await cv.runClaimVerifier({
                     answer: finalText,
                     material: composed.user,

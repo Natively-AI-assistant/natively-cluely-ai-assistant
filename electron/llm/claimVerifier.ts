@@ -421,6 +421,42 @@ const STUDY_SCOPE = ' The one exception is the scope of a study the material des
 const SPOKEN_FORMAT = `
 The revised reply keeps the draft's spoken format: no em dashes, en dashes, semicolons, hyphen bullets, headings, brackets or placeholders, and at most three short **marks**. If you changed the reply and it runs past about forty words, its very last line is [[GIST]] followed on that same line by the five-to-eight-word essence of the revised reply.`;
 
+/**
+ * AN OFFERING THE DRAFT DENIED (2026-12-19). Sales and Call Center: "what do I say if she asks for a free trial" was
+ * drafted as "We don't have a free trial to offer, but what I can do is put the annual figure in writing". The sheet
+ * says nothing about a trial, so the pass lists the denial and removes it, and rule 4 had no shape for what is left:
+ * the shown reply offered the written quote and never mentioned the trial. Same for "There's no minimum term".
+ * Decided in code: only when the draft itself holds such a sentence does rule 4 gain one sentence, so every other
+ * pass reads the text it read before. Three wordings were replayed against the old one at the same moment. Two that
+ * touched what gets listed made the pass edit replies it used to leave alone ("No, we don't have a Carestream link.
+ * Our integrations are Dentally and Exact." became "I'll check the Carestream link", 3 of 3; a typed recap lost a
+ * true sentence in 5 of 6). This one changes only the replacement: the trial reply says they will check, 6 of 6
+ * against 0 of 6. Replayed on all 145 distinct Sales and Call Center drafts in the recordings that hold such a
+ * sentence, twice each way: the trial reply addresses the trial 4 of 4 against 0 of 4, the minimum-term reply the
+ * term 4 of 4 against 1 of 4, and 247 of 290 replies are unchanged against 250 of 290. The cost: a reply the old
+ * pass sometimes left as a statement now defers (the Carestream setup fee, 3 of 3 against 1 of 3), and one correct
+ * "No, we don't have a SAP integration today" became "I'll check how the SAP side would work" in 1 of 2 replays.
+ * A refusal ("I can't go to eight a head") is not a trigger: with the sentence the pass replaced it by "I'll check
+ * whether we can do eight a head" in 3 of 3 replays. NATIVELY_CLAIM_PASS_OFFER_CHECK=0 turns it off.
+ */
+export const OFFER_DENIAL_RE = /\bwe (?:don['’]?t|do not) (?:currently |actually |really )?(?:have|run|offer|do|provide|sell|include|support)\b|\bthere(?:['’]s| is) no\b|\bthere (?:isn['’]t|is not) (?:a|an|any|one)\b|\bwe have no\b/i;
+const OFFER_CHECK_MODES = new Set(['sales', 'call-center']);
+const RULE4_CONFIRM = 'that they will confirm it and come back on it, with a day if the draft implied one.';
+const RULE4_OFFER_CHECK = ' For whether the product or the company offers, includes or allows something the other person asked about: one short sentence that they will check that and come back on it, then what the draft offers instead.';
+
+/** Whether this draft gets the extra sentence in rule 4 (see OFFER_DENIAL_RE). */
+export function draftDeniesAnOffering(modeId: string, draft: string | undefined, env: Record<string, string | undefined> = process.env): boolean {
+  if (env.NATIVELY_CLAIM_PASS_OFFER_CHECK === '0' || !OFFER_CHECK_MODES.has(modeId)) return false;
+  // The spoken body only: the [[GIST]] chip line is a label, not part of the reply.
+  return OFFER_DENIAL_RE.test(splitGistTrailer(String(draft ?? '')).body);
+}
+
+/** The pass's instructions for this draft: rule 4 gains the sentence when the draft denies an offering, else unchanged. */
+export function claimVerifierInstructionsForDraft(system: string, modeId: string, draft: string | undefined, env: Record<string, string | undefined> = process.env): string {
+  if (!draftDeniesAnOffering(modeId, draft, env) || system.split(RULE4_CONFIRM).length !== 2) return system;
+  return system.replace(RULE4_CONFIRM, () => RULE4_CONFIRM + RULE4_OFFER_CHECK);
+}
+
 export function claimVerifierSystemPrompt(modeId: string, surface: 'spoken' | 'typed' = 'spoken', opts: { noDocuments?: boolean } = {}): string {
   const typed = surface === 'typed';
   const productGap = opts.noDocuments && (modeId === 'sales' || modeId === 'call-center')
