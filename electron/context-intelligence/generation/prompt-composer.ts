@@ -2793,6 +2793,55 @@ const SPOKEN_MONTH = '(?:january|february|march|april|may|june|july|august|septe
 /** Month first: "March the first". "May" only as "May the first", since "you may first need to verify" is no date. */
 export const SPOKEN_DATE_RE = new RegExp(`\\b${SPOKEN_DAY}\\s+of\\s+${SPOKEN_MONTH}\\b|\\b${SPOKEN_MONTH.replace('|may', '')}\\s+(?:the\\s+)?${SPOKEN_DAY}\\b|\\bmay\\s+the\\s+${SPOKEN_DAY}\\b`, 'i');
 
+/**
+ * HOW LONG AGO A DATED ITEM WAS, COUNTED IN CODE (2026-12-19).
+ * The model was left to subtract dates itself. With a quote "dated 12 February 2027 ... Valid for 30 days" and the
+ * meeting on 11 March, the opening answer volunteered "the quote was valid for 30 days, so it's run out by now", and
+ * the later typed "is the quote still in date" then said "No, it's run out" (it runs to 14 March). For each PAST date
+ * in the user's documents written with its day, month and year, the count of days since then goes next to the Today
+ * sentence: "12 February 2027 was 27 days ago". The model then compares 27 with 30, which it does.
+ * Replayed on every question of that meeting, asked at the same moment: "is the quote still in date" No 6 of 6
+ * without, Yes 6 of 6 with; the opening remark 4 of 6 without, 0 of 6 with; the other questions unchanged.
+ * PAST DATES ONLY. A first form also counted the days to dates ahead ("17 March 2027 is in 6 days"). It fixed nothing
+ * that was wrong, and with it answers reached for those dates: in 24 recordings of six meetings the judge found 34
+ * minor remarks with it and 22 without (plans hung on the next dated event: "we'll go through that at the second
+ * interview"), and answers ending on a remark of their own went from 32 of 162 to 40 of 160.
+ * Only dates with a year: "17 March" alone could be this year or the last, and a wrong count is worse than none.
+ * The nearest six, within a year. Calendar days in the user's local time, like the Today sentence.
+ * NATIVELY_DATE_DISTANCES=0 turns it off.
+ */
+const DISTANCE_MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+const DISTANCE_DMY_RE = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${DISTANCE_MONTH}\\.?,?\\s+((?:19|20)\\d{2})\\b`, 'gi');
+const DISTANCE_MDY_RE = new RegExp(`\\b${DISTANCE_MONTH}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+((?:19|20)\\d{2})\\b`, 'gi');
+const DISTANCE_ISO_RE = /\b((?:19|20)\d{2})-(\d{2})-(\d{2})\b/g;
+export const DATE_DISTANCES_MAX_ITEMS = 6;
+export const DATE_DISTANCES_MAX_DAYS = 366;
+export function dateDistancesNote(now: Date, documents: string | undefined): string {
+  if (process.env.NATIVELY_DATE_DISTANCES === '0') return '';
+  const text = String(documents ?? '');
+  if (!text) return '';
+  const d0 = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const today = Date.UTC(d0.getFullYear(), d0.getMonth(), d0.getDate());
+  const monthIndex = (name: string): number => MONTHS.findIndex((m) => m.toLowerCase().startsWith(name.toLowerCase().slice(0, 3)));
+  const found = new Map<number, { days: number; label: string }>();
+  const add = (year: number, month: number, day: number): void => {
+    if (month < 0 || month > 11 || day < 1 || day > 31) return;
+    const date = new Date(Date.UTC(year, month, day));
+    // 31 February rolls over to March: not a date anyone wrote.
+    if (date.getUTCMonth() !== month || date.getUTCDate() !== day) return;
+    const days = Math.round((date.getTime() - today) / 86400000);
+    if (days >= 0 || -days > DATE_DISTANCES_MAX_DAYS) return;
+    found.set(date.getTime(), { days, label: `${day} ${MONTHS[month]} ${year}` });
+  };
+  for (const m of text.matchAll(DISTANCE_DMY_RE)) add(Number(m[3]), monthIndex(m[2]), Number(m[1]));
+  for (const m of text.matchAll(DISTANCE_MDY_RE)) add(Number(m[3]), monthIndex(m[1]), Number(m[2]));
+  for (const m of text.matchAll(DISTANCE_ISO_RE)) add(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  const items = [...found.values()].sort((a, b) => b.days - a.days).slice(0, DATE_DISTANCES_MAX_ITEMS).sort((a, b) => a.days - b.days);
+  if (!items.length) return '';
+  const say = (x: { days: number; label: string }): string => `${x.label} was ${-x.days} day${x.days === -1 ? '' : 's'} ago`;
+  return ` (Worked out in code: ${items.map(say).join('; ')}.)`;
+}
+
 export function todayNotice(now: Date, ...material: Array<string | undefined>): string {
   const spoken = process.env.NATIVELY_TODAY_SPOKEN_DATES !== '0';
   if (!material.some((m) => DATE_MENTION_RE.test(String(m ?? '')) || (spoken && SPOKEN_DATE_RE.test(String(m ?? ''))))) return '';
@@ -3333,7 +3382,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
       // an earlier suggestion with a store it never named.
       ? push('conversation', `${conversationHeader(input.conversationSummary)}\n${input.conversationSummary}`)
       : '',
-    push('today', todayNotice(input.now ?? new Date(), d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock)),
+    push('today', ((today: string): string => (today ? today + dateDistancesNote(input.now ?? new Date(), [packed.evidenceBlock, input.modeNotes ?? ''].join('\n')) : ''))(todayNotice(input.now ?? new Date(), d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock))),
     push('evidence_story', toolVerdict ? '' : evidenceStoryGuard(d, Boolean(packed.evidenceBlock), hasOwnWords, policy.id, Boolean(input.heardQuestion))),
     push('personal_commitment', toolVerdict ? '' : commitmentNotice),
     push('calculation', calculationNotice(d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock)),
