@@ -31,6 +31,12 @@ const NUM = '(?:\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:[.,]\\d+)?)';
 // A unit letter that runs on into a longer word is not a unit: "60 vélos" is sixty bikes, not sixty volts.
 const NOT_A_LETTER = '(?![a-z\\u00C0-\\u024F])';
 const FIGURE_RE = new RegExp(`(?<![\\d.,])(${NUM})(?:(\\s?)(${UNIT}${NOT_A_LETTER}|%))?`, 'gi');
+// "12-hour days", "a 30-minute slot": the unit after a hyphen is that number's unit (2026-12-20). Read without it,
+// "seven 12-hour days is 84 hours at DKK 245, so DKK 20,580" had no "12 hours" to be the product of, the 84 hours was
+// sent to a rewrite, and the rewrite said "I haven't got the seven-day total worked out in front of me".
+// NATIVELY_DOC_CHECK_MORE_WORKING=0 reads figures the old way.
+const FIGURE_HYPHEN_RE = new RegExp(`(?<![\\d.,])(${NUM})(?:([\\s-]?)(${UNIT}${NOT_A_LETTER}|%))?`, 'gi');
+const moreWorking = (): boolean => process.env.NATIVELY_DOC_CHECK_MORE_WORKING !== '0';
 // The unit one or two plain words after a bare number: "10 working days", "a 32-hour week". A rate word in between
 // ("12 per staff member a month", "3 lorries a day") means the unit is not that number's.
 const UNIT_NEARBY_RE = new RegExp(`^[\\s-]*((?:[a-z]+[\\s-]+){0,2}?)(${UNIT})${NOT_A_LETTER}`, 'i');
@@ -93,7 +99,7 @@ interface Placed extends Figure { at: number; len: number }
 export function figuresIn(text: string): Placed[] {
   const t = text || '';
   const out: Placed[] = [];
-  for (const m of t.matchAll(FIGURE_RE)) {
+  for (const m of t.matchAll(moreWorking() ? FIGURE_HYPHEN_RE : FIGURE_RE)) {
     const v = toNumber(m[1]);
     if (!Number.isFinite(v)) continue;
     const at = m.index ?? 0;
@@ -205,9 +211,17 @@ export function figureCarriedBy(figure: Figure, answer: string, m: Material): st
       if (x.unit === n.unit && !y.unit && y.v >= 2 && Number.isInteger(y.v) && near(x.v * y.v, n.v, n.dp)) return 'product';
       continue;
     }
-    if (x.unit === '%' && y.unit === '%') { if (x.v > y.v && near(x.v - y.v, n.v, n.dp)) return 'point difference'; continue; }
+    if (x.unit === '%' && y.unit === '%') {
+      if (x.v > y.v && near(x.v - y.v, n.v, n.dp)) return 'point difference';
+      // "71% with reminders against 63% with usual care ... roughly 13% higher in relative terms" (2026-12-20): the
+      // rewrite of that answer said "we report that as an absolute difference, not a relative one".
+      if (moreWorking() && x.v > y.v && y.v > 0 && standTogether(m, x.v, y.v) && near((x.v - y.v) / y.v * 100, n.v, n.dp)) return 'relative change';
+      continue;
+    }
     if (x.unit === '%' || y.unit === '%' || !y.v || (x.unit && y.unit && x.unit !== y.unit)) continue;
     if (standTogether(m, x.v, y.v) && near(Math.abs(x.v - y.v) / y.v * 100, n.v, n.dp)) return 'change';
+    // "We've spent EUR 36,700 of the EUR 48,000 budget, so about 76 percent": one quoted figure as a share of another.
+    if (moreWorking() && x.v < y.v && standTogether(m, x.v, y.v) && near(x.v / y.v * 100, n.v, n.dp)) return 'share';
   }
   if (n.unit === '%') for (const x of quoted) if (x.unit === '%' && near(100 - x.v, n.v, n.dp)) return 'rest of a quoted percentage';
   return null;
@@ -255,6 +269,8 @@ const FUNCTION_WORDS = new Set(('the a an about around roughly approximately nea
   + 'that this these those which what when where who how is are was were be been would will can could should does do did has have had our your their my its his her we you they it i yes no only just '
   + 'also typically usually currently between after before since until up all each every both another other some any than as if per not still now today plus minus past beyond during against across into onto off out down through along among').split(' '));
 
+const CURRENCY_WORDS = new Set(('usd eur gbp inr rs dkk sek nok isk chf pln czk huf ron bgn rsd try aed sar qar kwd bhd omr egp zar ngn kes ghs tzs ugx etb mad xof xaf jpy cny rmb krw twd hkd sgd myr thb vnd idr php pkr bdt lkr npr aud nzd cad mxn brl ars clp cop pen uyu ils rub uah kzt').split(' '));
+
 export function plainWordFigureTokens(flagged: readonly string[], block: string, question: string, env: NodeJS.ProcessEnv = process.env): Set<string> {
   const plain = new Set<string>();
   if (env.NATIVELY_DOC_CHECK_PLAIN_WORD_FIGURE === '0' || flagged.length === 0) return plain;
@@ -264,6 +280,13 @@ export function plainWordFigureTokens(flagged: readonly string[], block: string,
     const m = token.match(/^([a-z]+)((?: \d[\da-z.,]*)+)$/);
     if (!m) continue;
     if (FUNCTION_WORDS.has(m[1])) { plain.add(token); continue; }
+    // A currency code before an amount (2026-12-20). "DKK 20,580", "Rs 50.4 lakh", "EUR 9,000 left" are sums worked out
+    // from the notes' own prices, so the notes do not hold the number, and the name check read each as a product called
+    // "dkk 20". 55 of the 63 rewrites this check asked for in 1,090 recorded turns were that; none named a product, and
+    // three of the rewrites dropped a correct total ("I haven't got the seven-day total worked out in front of me").
+    // An amount is not a name, whichever excerpt of the notes was retrieved: whether it is right is the calculation
+    // check's and the claim pass's business. NATIVELY_DOC_CHECK_MONEY_NAME=0 turns this off.
+    if (env.NATIVELY_DOC_CHECK_MONEY_NAME !== '0' && CURRENCY_WORDS.has(m[1])) { plain.add(token); continue; }
     if (!words) words = new Set(`${block || ''}\n${question || ''}`.toLowerCase().split(/[^a-z\u00C0-\u024F]+/).filter(Boolean));
     if (!words.has(m[1])) continue;
     if (!values) values = readMaterial(block, question).values;

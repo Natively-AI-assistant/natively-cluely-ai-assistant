@@ -1015,8 +1015,11 @@ export function detectUnsupportedDocumentAnswer(params: { answer: string; retrie
   const answerEntities = extractNamedEntityClaims(params.answer || '');
   const blockEntities = extractNamedEntityClaims(params.retrievedBlock || '');
   const blockLower = (params.retrievedBlock || '').toLowerCase();
+  // "Two MR-30s" where the notes say "MR-30": the plural of a name the notes hold is that name (2026-12-20).
+  const pluralOfHeld = (e: string): boolean => process.env.NATIVELY_DOC_CHECK_MONEY_NAME !== '0' && /\ds$/.test(e)
+    && (blockLower.includes(e.slice(0, -1)) || questionLower.includes(e.slice(0, -1)));
   const nameShaped = [...answerEntities].filter((e) => !blockEntities.has(e) && !blockLower.includes(e)
-    && !questionEntities.has(e) && !questionLower.includes(e));
+    && !questionEntities.has(e) && !questionLower.includes(e) && !pluralOfHeld(e));
   // "The 95", "Cutover 20", "With 24" have the shape of a name and are an ordinary word before a figure.
   const plainWords = plainWordFigureTokens(nameShaped, params.retrievedBlock || '', params.question || '');
   const unsupportedEntities = nameShaped.filter((e) => !plainWords.has(e));
