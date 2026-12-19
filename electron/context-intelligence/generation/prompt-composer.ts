@@ -2547,6 +2547,27 @@ export function ownNotesSaidNote(input: { modeId: string | undefined; heard: boo
   return String(input.ownMaterial ?? '').trim() ? OWN_NOTES_SAID_NOTE : '';
 }
 
+/**
+ * A PLACE ONLY AS THE DOCUMENTS GIVE IT (2026-12-19). In a job interview the résumé said "Diploma in Hotel
+ * Management, Instituto Andino de Turismo, 2014", with no town. "Where did you study?" was answered "at the Instituto
+ * Andino de Turismo in Lima" in 3 of 4 recordings and "in Peru" in the fourth: the model took the town from her
+ * current job. Said aloud by the candidate that is a false statement about herself if she studied anywhere else.
+ * One line under the question, in the two interview modes, when the user's documents are there. Replayed on that
+ * question: the school given a town 12 of 12 without the line, 0 of 12 with it; "Where do you work at the moment?"
+ * and "Where did you work before?" still answered "in Lima" and "in Cusco" as the résumé gives them. On every spoken
+ * turn of four interview recordings, three times each way (126 answers a side): same length, the same count of
+ * "No" openings on every other question.
+ * NATIVELY_PLACE_AS_WRITTEN=0 turns it off.
+ */
+export const PLACE_AS_WRITTEN_NOTE = '\n(A town or country goes with a school or an employer only where the documents above give one for it. '
+  + 'Where they give none, name it without a place.)';
+const PLACE_AS_WRITTEN_MODES = new Set(['looking-for-work', 'technical-interview']);
+export function placeAsWrittenNote(input: { modeId: string | undefined; heard: boolean; ownMaterial: string }): string {
+  if (process.env.NATIVELY_PLACE_AS_WRITTEN === '0') return '';
+  if (!input.heard || !input.modeId || !PLACE_AS_WRITTEN_MODES.has(input.modeId)) return '';
+  return String(input.ownMaterial ?? '').trim() ? PLACE_AS_WRITTEN_NOTE : '';
+}
+
 export function heardQuestionAnswerSide(question: string, heard: boolean, commitmentNotice: string, grounded = false): string {
   if (!heard || commitmentNotice === PERSONAL_LIFE_NOTICE) return '';
   if (!ADDRESSED_TO_USER_RE.test(String(question ?? ''))) return '';
@@ -3391,7 +3412,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
