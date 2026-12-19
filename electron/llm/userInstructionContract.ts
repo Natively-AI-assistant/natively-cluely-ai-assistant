@@ -1843,7 +1843,16 @@ const renderLengthLine = (t: UserLengthTarget): string => {
   if (t.usually) {
     return `- LENGTH is set by the user: usually ${target}. Go past it only when the question clearly needs more. This replaces every other length target, word count, or "hard ceiling" anywhere in this prompt — ignore them.`;
   }
-  return `- LENGTH is set by the user: ${target}. This replaces every other length target, word count, or "hard ceiling" anywhere in this prompt — ignore them. Do not stop short of it and do not run past it; check the count before you finish.`;
+  // Which side binds (2026-12-18). "Do not stop short of it" on a cap made the
+  // cap a target: live, "Don't write more than 100 words." gave a 106-word
+  // answer aiming at 100. A cap is a ceiling, a floor is a floor; an exact,
+  // approximate or ranged length binds both sides.
+  const sides = t.min === undefined && t.bound === 'max'
+    ? 'It is a ceiling, not a target: never run past it, and shorter is fine when the question is fully answered; check the count before you finish.'
+    : t.min === undefined && t.bound === 'min'
+      ? 'It is a floor: do not stop short of it; check the count before you finish.'
+      : 'Do not stop short of it and do not run past it; check the count before you finish.';
+  return `- LENGTH is set by the user: ${target}. This replaces every other length target, word count, or "hard ceiling" anywhere in this prompt — ignore them. ${sides}`;
 };
 
 /**

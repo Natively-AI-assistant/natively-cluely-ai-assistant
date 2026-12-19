@@ -144,6 +144,78 @@ const NO_DIAGRAM_RE = new RegExp(
     String.raw`\b(?:don'?t|do not) need(?: a| an| any)? ${VISUAL_WORDS}\b`,
   ].join('|'),
 );
+
+// ── the user's standing rules against visuals (the mode's Real-time prompt) ──
+//
+// Read sentence by sentence, and kept apart by kind (2026-12-18):
+//   noVisual  a rule against diagrams, charts or visuals ("No diagrams.",
+//             "Avoid charts.", "Never use tables or charts."): no visual at all
+//             unless the turn asks for one, as before;
+//   noTable   a rule that names tables and nothing else ("Never answer as a
+//             table.", "Avoid tables.", "No tables."): no table unless the turn
+//             asks for one, and a system design keeps its diagram.
+// Before, "No tables." stopped every visual, and the wordings below that
+// NO_DIAGRAM_RE does not know ("never answer as a table", "avoid tables", "do
+// not format answers as tables", "avoid charts") stopped nothing: a comparison
+// question then got the comparison-table contract against the user's own rule.
+// A rule opens its clause, so a third party's habit ("The recruiter never
+// answers in a table.") and a rule turned around ("Don't avoid tables.", "No
+// problem using a table.", "Don't hesitate to use a table.") are not rules.
+const NON_TABLE_VISUAL_RE = /\b(?:diagrams?|mermaid|drawings?|charts?|visuals?|flow ?charts?|pictures?|graphs?|sketch(?:es)?)\b/;
+const TABLE_WORD_RE = /\b(?:tables?|tabular|tabulated)\b/;
+// The visuals listed after the first one ("never use tables or charts"), which
+// a match stops short of.
+const VISUAL_LIST_TAIL_RE = new RegExp(String.raw`^(?:\s*(?:,|/|or|and|nor)\s*(?:a |an |any |the )?(?:markdown |mermaid )?${VISUAL_WORDS})+`);
+// A visual named as the form of the answer. Not a thing named after one: "a
+// table of components", "graph databases", "table scans", "graph traversal".
+const VISUAL_NOUN = String.raw`(?:(?:a|an|any|the) )?(?:markdown |comparison |html |mermaid |ascii )?(?:${VISUAL_WORDS}(?: (?:format|form|layout|style))?|tabular(?: (?:answers?|responses?|replies|form(?:at)?|output|layout))?|tabulated answers?)\b(?! (?:of|databases?|db|scans?|stores?|lookups?|joins?|locks?|theory|search|traversal|algorithms?|apis?|quer(?:y|ies)|ql|data|structures?|neural|tennis)\b)`;
+const RULE_OPENS = String.raw`(?:^|[,:]\s*|\b(?:and|but|also|so)\s+)(?:(?:please|also|just|always|kindly)\s+)*`;
+const NEGATED = String.raw`(?:never(?: ever)?|don'?t(?: ever)?|do not(?: ever)?|no need to|you (?:must|should) not|you shouldn'?t|must not|should not|shouldn'?t)`;
+const STANDING_NO_VISUAL_RE = new RegExp(
+  [
+    // "Never answer as a table", "don't put answers in a table", "do not format
+    // your answer as a table", "never use tables", "don't use table format".
+    String.raw`${RULE_OPENS}${NEGATED} (?:answer|respond|reply|write|format|present|show|give|put|output|display|structure|lay out|organi[sz]e|deliver|return|render|use|include|add)(?: (?:your |the |my |any |all )?(?:answers?|responses?|replies|it|this|that|things|anything|everything|information|info|comparisons?|data|output|results?))?(?: (?:as|in|into|with|using|via|in the form of))? ${VISUAL_NOUN}`,
+    // "Avoid tables", "avoid using tables", "avoid tabular answers".
+    String.raw`${RULE_OPENS}(?:avoid|skip|steer clear of|stay away from|refrain from)(?: (?:using|giving|writing|making|drawing|answering (?:in|with)|formatting (?:as|in)|putting (?:things |answers |it )?in(?:to)?))? ${VISUAL_NOUN}`,
+    // "No markdown tables", "no tables".
+    String.raw`${RULE_OPENS}(?:no|zero) ${VISUAL_NOUN}(?! (?:in|on|at|yet|exists?|available|paper)\b)`,
+    // "Answers should never be tables", "responses must not be in a table".
+    String.raw`${RULE_OPENS}(?:your |the |my |all |any )?(?:answers?|responses?|replies|output|it|comparisons?) (?:(?:should|must|may|can|will|would)(?:n'?t| not| never)|cannot|can'?t|won'?t|never)(?: ever)? (?:be |come |appear |use |contain |include )?(?:(?:in|as|into|with) )?${VISUAL_NOUN}`,
+    // "Tables are not allowed".
+    String.raw`${RULE_OPENS}${VISUAL_NOUN} (?:are|is) (?:not (?:allowed|ok(?:ay)?|wanted|permitted|welcome)|banned|forbidden|off[- ]limits|a no[- ]go)\b`,
+  ].join('|'),
+  'g',
+);
+
+/**
+ * The kinds of visual the user's standing instructions rule out. Never throws.
+ * The instruction text is read whole up to the material cap, not by its end as
+ * a turn is: a rule at the top of a long Real-time prompt is still a rule.
+ */
+function standingVisualRules(userInstructions) {
+  const text = normalise(userInstructions, MAX_MATERIAL_CHARS);
+  let noVisual = false;
+  let noTable = false;
+  if (!text) return { noVisual, noTable };
+  const ruleOut = (sentence, m) => {
+    // Only a rule that names tables and nothing else is about tables: "no
+    // tables" is; "don't draw anything" and "never use tables or charts" are not.
+    const tail = sentence.slice(m.index + m[0].length).match(VISUAL_LIST_TAIL_RE);
+    const named = m[0] + (tail ? tail[0] : '');
+    if (TABLE_WORD_RE.test(named) && !NON_TABLE_VISUAL_RE.test(named)) noTable = true;
+    else noVisual = true;
+  };
+  const anyDiagram = new RegExp(NO_DIAGRAM_RE.source, 'g');
+  for (const raw of text.split(/[.!?;\n]+/)) {
+    const sentence = raw.trim();
+    if (!sentence) continue;
+    for (const m of sentence.matchAll(anyDiagram)) ruleOut(sentence, m);
+    for (const m of sentence.matchAll(STANDING_NO_VISUAL_RE)) ruleOut(sentence, m);
+  }
+  return { noVisual, noTable: noTable || noVisual };
+}
+
 // "Explain only", "just explain it": a softer preference for words. A request
 // for a drawing in the same turn wins over it, and it is never read out of the
 // user's standing instructions ("just tell me what to say" is about voice).
@@ -1990,6 +2062,20 @@ function detectBasis(q) {
  * @returns {DiagramRequest}
  */
 export function resolveDiagramRequest(input = {}) {
+  const request = resolveRequest(input);
+  // A standing rule against tables stops a table the turn did not ask for in
+  // so many words (the comparison table a "compare A and B" question gets on
+  // its own). One asked for in the turn still wins, as for every standing "no
+  // diagram": "Put that in a table." Checked here, on the final decision, so
+  // every path that can reach a table (by sentence, by language) is covered.
+  if (request.enabled && request.view === 'matrix' && request.explicit !== true && request.operation === 'create'
+    && standingVisualRules(input.userInstructions).noTable) {
+    return describeVisual(disabled('no_table_requested'), input);
+  }
+  return request;
+}
+
+function resolveRequest(input) {
   const whole = resolveCore(input);
   // The planner routes a turn as a system design when the four-language rules
   // read an edit of the design on the table; asked again with that route, the
@@ -2016,8 +2102,9 @@ export function resolveDiagramRequest(input = {}) {
     // validates or remembers — `enabled` stays false — but it carries the
     // request it would be, and the contract built from that asks the model
     // that answers to say which it is. A standing "no diagrams" holds.
-    const instructions = normalise(input.userInstructions);
-    const would = instructions && (NO_DIAGRAM_RE.test(instructions) || saysNoDrawing(input.userInstructions)) ? null : undecidedOtherLanguageTurn(input);
+    const standing = standingVisualRules(input.userInstructions);
+    const undecided = standing.noVisual || saysNoDrawing(input.userInstructions) ? null : undecidedOtherLanguageTurn(input);
+    const would = undecided && standing.noTable && undecided.view === 'matrix' ? null : undecided;
     if (would) {
       const described = describeVisual(would, input);
       return { ...describeVisual(whole, input), reason: 'undecided', language: described.language, attachActiveDesign: described.attachActiveDesign === true, undecided: described };
@@ -2185,7 +2272,7 @@ function familyOfView(view) {
 function resolveCore(input) {
   if (input.featureEnabled === false) return disabled('feature_off');
   const q = normalise(input.question);
-  const instructions = normalise(input.userInstructions);
+  const standing = standingVisualRules(input.userInstructions);
   const active = input.activeDesign && input.activeDesign.source ? input.activeDesign : null;
   const answerType = input.answerType || null;
   const types = Array.isArray(input.questionTypes) ? input.questionTypes : [];
@@ -2204,7 +2291,7 @@ function resolveCore(input) {
   // and the user's standing instructions; an outright "no diagram" outranks it.
   const asksForDrawing = !aboutDiagrams && !experience && (request.diagram || (Boolean(request.catalog) && !conceptQuestion));
   const saysNoDiagram =
-    NO_DIAGRAM_RE.test(q) || (!asksForDrawing && (WORDS_ONLY_RE.test(q) || (instructions ? NO_DIAGRAM_RE.test(instructions) : false)));
+    NO_DIAGRAM_RE.test(q) || (!asksForDrawing && (WORDS_ONLY_RE.test(q) || standing.noVisual));
   const explicit = asksForDrawing && !saysNoDiagram && request.diagram;
   const designAsk = input.forceDesign === true || isDesignAsk(q, answerType, codingRoute);
   let basis = detectBasis(q);
