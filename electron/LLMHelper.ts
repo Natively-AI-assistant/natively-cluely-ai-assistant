@@ -11592,9 +11592,14 @@ let isMultimodal = !!(imagePaths?.length);
     // reducer, at this one point every provider passes through, so no surface
     // shows or stores it. A block at the start, or one whose tag opens a later line; any other answer passes untouched.
     const calcFilter = new StreamingCalcFilter();
-    const visibleOf = (text: string): string => (text ? calcFilter.feed(text) : '');
+    // A weekday written next to a date is checked against the calendar before it is shown (llm/weekdayFix.ts).
+    // After the calc filter, so hidden working is never read as prose; active only when the prompt carries "# Today".
+    const { StreamingWeekdayFixer, weekdayFixContext } = await import('./llm/weekdayFix');
+    const weekdayFixer = new StreamingWeekdayFixer(weekdayFixContext(...args.filter((a): a is string => typeof a === 'string')));
+    const visibleOf = (text: string): string => (text ? weekdayFixer.feed(calcFilter.feed(text)) : '');
     const flushFilters = (): string => {
-      const tail = calcFilter.feed(reasoningFilter.finish()) + calcFilter.finish();
+      const tail = weekdayFixer.feed(calcFilter.feed(reasoningFilter.finish()) + calcFilter.finish()) + weekdayFixer.finish();
+      if (weekdayFixer.fixed > 0) console.log(`[WeekdayFix] ${weekdayFixer.fixed} weekday(s) corrected against the calendar`);
       if (calcFilter.scratch !== null) {
         outcome.calcScratch = calcFilter.scratch;
         try {
