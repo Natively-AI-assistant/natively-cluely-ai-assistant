@@ -2686,6 +2686,33 @@ export function compareAskNote(question: string, heard: boolean, ...context: Arr
   if (inQuestion === 0) return '';
   return inQuestion + context.reduce((n, c) => n + figureCount(String(c ?? '')), 0) >= 2 ? COMPARE_ASK_NOTE : '';
 }
+/**
+ * "DZIEŃ DOBRY AGNIESZKA, MAREK FROM DĘBOWY WARSZTAT. IS PIOTR WITH US TOO?" (2026-12-20).
+ *
+ * A greeting in the other person's language, then English. The app's language rule says to answer in the language of
+ * the latest message, and the answer came back wholly in Polish: 1 of 2 recordings, then 12 of 12 and 10 of 12 when
+ * the same prompt was replayed. The user is on an English call and is handed a line they may not be able to read out.
+ * Decided here: when a spoken question opens with a greeting from another language and what follows is English, one
+ * line says so. It states which language the question is in and orders none, so a reply language the user has set
+ * still stands. Replayed twelve times each way, interleaved: Polish 10 of 12 without it, 0 of 12 with it (most
+ * answers keep "Dzień dobry, Marek." and go on in English).
+ * English is told by its small words ("the", "with", "from", "your", "could"), at least three different ones making
+ * up a fifth of what follows the greeting; words that other languages also have ("is", "in", "we", "of", "was") do
+ * not count. A question that goes on in the greeting's language gets nothing.
+ * Only a heard question. NATIVELY_GREETING_LANGUAGE_NOTE=0 turns it off.
+ */
+export const FOREIGN_GREETING_RE = new RegExp(String.raw`^\s*(?:(?:ah|oh|so|well|ok|okay)[,!]?\s+)?(?:dzie[nń] dobry|cze[sś][cć]|hola|buenos d[ií]as|buenas (?:tardes|noches)|bonjour|bonsoir|salut|guten (?:tag|morgen|abend)|gr[uü]ezi|servus|moin|hallo|ciao|buongiorno|buonasera|ol[aá]|bom dia|boa (?:tarde|noite)|namaste|namaskar(?:am)?|vanakkam|sat sri akal|as-?salaa?mu? ?alaikum|salaa?m(?: alaikum)?|merhaba|shalom|konnichiwa|ohayou?(?: gozaimasu)?|ni hao|annyeong(?:haseyo)?|xin ch[aà]o|sawasdee|sawubona|jambo|habari|selamat (?:pagi|siang|sore|malam)|kia ora|aloha|hej|god (?:morgen|dag)|goede(?:morgen|middag|navond)|dobr[ýy] den|ahoj|szia|kalimera|yassou|privet|zdravstvuyte|dobar dan|bun[aă] ziua)(?![\p{L}])`, 'iu');
+const ENGLISH_SMALL_WORDS = new Set(['the', 'with', 'you', 'your', 'our', 'us', 'from', 'could', 'would', 'should', 'have', 'has', 'what', 'how', 'when', 'where', 'which', 'that', 'this', 'there', 'and', 'too', 'does', 'did', 'not', 'about', 'they', 'their', 'please', 'are', 'were', 'been', 'my', 'thanks', 'thank', 'here', 'today', 'still', 'any']);
+export const GREETING_LANGUAGE_NOTE = '\n(Apart from its greeting this is in English. A greeting in another language does not change the language to answer in.)';
+export function greetingLanguageNote(question: string, heard: boolean): string {
+  if (!heard || process.env.NATIVELY_GREETING_LANGUAGE_NOTE === '0') return '';
+  const q = String(question ?? '').replace(RESOLVER_BRACKET_TAIL_RE, '');
+  const greeting = FOREIGN_GREETING_RE.exec(q);
+  if (!greeting) return '';
+  const words = q.slice(greeting[0].length).toLowerCase().match(/[\p{L}'’]+/gu) ?? [];
+  const english = words.filter((w) => ENGLISH_SMALL_WORDS.has(w));
+  return new Set(english).size >= 3 && english.length >= words.length / 5 ? GREETING_LANGUAGE_NOTE : '';
+}
 export function calculationNotice(question: string, ...context: Array<string | undefined>): string {
   const q = String(question ?? '');
   if (!q.trim() || !QUANT_ASK_RE.test(q) || QUANT_CODE_RE.test(q)) return '';
@@ -3438,7 +3465,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + compareAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + compareAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + greetingLanguageNote(d.resolvedQuestion, true) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
