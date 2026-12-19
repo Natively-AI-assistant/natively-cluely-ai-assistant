@@ -47,6 +47,15 @@ if (fs.existsSync(premiumDir)) {
   entryPoints.push(...findTs(premiumDir).map(f => path.relative(rootDir, f)));
 }
 
+// premium/ present: the full build. Missing (a plain clone of the public
+// repository): build the open-source core on its own, the same way CORE_SMOKE
+// does, so `npm start` works without access to the private submodule. Such a
+// build leaves a marker that makes scripts/package-app.js refuse to package it
+// (scripts/lib/premium-presence.cjs).
+const { premiumPresent, recordCoreOnlyBuild } = require('./lib/premium-presence.cjs');
+const PREMIUM_PRESENT = premiumPresent(rootDir);
+const CORE_ONLY = CORE_SMOKE || !PREMIUM_PRESENT;
+
 const start = Date.now();
 
 const coreSmokePremiumExternalPlugin = {
@@ -157,7 +166,7 @@ const buildOptions = {
     '.ts': 'ts',
     '.js': 'js',
   },
-  plugins: CORE_SMOKE ? [coreSmokePremiumExternalPlugin] : [],
+  plugins: CORE_ONLY ? [coreSmokePremiumExternalPlugin] : [],
   // EVAL-ONLY DNS fix, injected at the very top of every output bundle (runs
   // BEFORE esbuild's deferred __esm module initializers — a top-level statement
   // inside main.ts gets wrapped in a lazy init that never ran at process start).
@@ -203,7 +212,14 @@ const copyAssets = () => {
 const recordBuildInfo = async () => {
   const { writeBuildInfo } = await import('./write-build-info.mjs');
   if (writeBuildInfo({ outDir }).dev) console.log('[build-electron] NATIVELY_DEV_BUILD=1: this build reports itself as a development build');
+  recordCoreOnlyBuild(outDir, CORE_ONLY);
 };
+
+if (CORE_SMOKE) {
+  console.log('[build-electron] Core smoke mode: private premium imports are external');
+} else if (!PREMIUM_PRESENT) {
+  console.warn('[build-electron] premium/ is not checked out: building the open-source core without premium features. This build cannot be packaged.');
+}
 
 if (WATCH) {
   context(buildOptions).then(async (ctx) => {
@@ -216,9 +232,6 @@ if (WATCH) {
     console.log('[build-electron] watching for changes...');
   }).catch(onFailure);
 } else {
-  if (CORE_SMOKE) {
-    console.log('[build-electron] Core smoke mode: private premium imports are external');
-  }
   build(buildOptions).then(async () => {
     copyAssets();
     await recordBuildInfo();

@@ -33,26 +33,35 @@ test('trusted runs cannot silently downgrade when the premium credential is miss
   assert.match(workflow, /Run intelligence unit tests\s+if: \$\{\{ !cancelled\(\) && steps\.smoke_scope\.outputs\.mode == 'full' \}\}/);
 });
 
-test('core smoke externalizes private runtime imports only behind an explicit opt-in', () => {
+test('a missing premium/ builds the core for development but can never be packaged', () => {
   assert.equal(packageJson.scripts['build:electron'], 'node scripts/build-electron.js');
   assert.match(packageJson.scripts['build:electron:core-smoke'], /NATIVELY_CORE_SMOKE=1/);
-  // ANCHORED (^…;$ with /m), deliberately. The unanchored form of this
-  // assertion was a substring search, so it kept passing when PR #533 changed
-  // the line to `… === '1' || !premiumPresent;` — a test literally named "only
-  // behind an explicit opt-in" went green while the opt-in became implicit.
-  // The `$` after the semicolon is the whole guard: it rejects ANY additional
-  // disjunct. The doesNotMatch below is redundant with it, but it fails with a
-  // message that names the actual mistake instead of "no match found".
+  // CI's explicit opt-in is unchanged.
   assert.match(buildScript, /^const CORE_SMOKE = process\.env\.NATIVELY_CORE_SMOKE === '1';$/m);
-  assert.doesNotMatch(
-    buildScript,
-    /^const CORE_SMOKE =.*\|\|/m,
-    'CORE_SMOKE must stay an explicit opt-in: no extra `||` condition may enable it. ' +
-      'Auto-enabling it (e.g. on a missing premium/ submodule) turns a hard build ' +
-      'failure into a silent success that ships an app with Pro features dead.'
-  );
-  assert.match(buildScript, /plugins: CORE_SMOKE \? \[coreSmokePremiumExternalPlugin\] : \[\]/);
+  // Since 2026-12-19 (Evin) a plain clone of the public repository, with an
+  // empty premium/, runs `npm start` without any flag: premium/ present = the
+  // full build, missing = the core build. PR #533's version of this was refused
+  // because a silent success could ship an app with Pro features dead. What
+  // prevents that now is the packaging guard pinned below, not a build failure.
+  assert.match(buildScript, /^const PREMIUM_PRESENT = premiumPresent\(rootDir\);$/m);
+  assert.match(buildScript, /^const CORE_ONLY = CORE_SMOKE \|\| !PREMIUM_PRESENT;$/m);
+  assert.match(buildScript, /plugins: CORE_ONLY \? \[coreSmokePremiumExternalPlugin\] : \[\]/);
   assert.match(buildScript, /filter: \/\^\(\?:\\\.\\\.\\\/\)\+premium/);
+  // Every build, full or core, records which it was for package-app.js.
+  assert.match(buildScript, /recordCoreOnlyBuild\(outDir, CORE_ONLY\);/);
+  assert.match(buildScript, /premium\/ is not checked out: building the open-source core/);
+});
+
+test('package-app refuses an installer made without premium/ (unpacked dir builds only warn)', () => {
+  const packageApp = read('scripts/package-app.js');
+  const guardAt = packageApp.indexOf('premiumPackagingProblem(path.join(__dirname');
+  assert.ok(guardAt > 0, 'package-app.js must call premiumPackagingProblem');
+  const guard = packageApp.slice(guardAt, guardAt + 500);
+  assert.match(guard, /if \(problem && isUnpackedDirBuild\(builderArgs\)\)/);
+  assert.match(guard, /Refusing to package[\s\S]*?process\.exit\(1\)/);
+  // Before the disguise productName is written to package.json, so a refusal
+  // leaves the tree untouched.
+  assert.ok(guardAt < packageApp.indexOf('applyDisguiseProductName();'));
 });
 
 test('core type contracts do not import the private repository', () => {

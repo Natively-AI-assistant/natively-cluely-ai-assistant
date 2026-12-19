@@ -191,6 +191,23 @@ function recoverFromKilledRun() {
   }
 }
 
+// A build made without the private premium/ submodule (a plain clone of the
+// public repository) runs fine in development but has no premium features
+// (scripts/lib/premium-presence.cjs). Never make an installer from one. Unpacked
+// `dir` builds are local and fork CI smoke builds, which cannot see premium/:
+// warn only.
+{
+  const { premiumPackagingProblem } = require('./lib/premium-presence.cjs');
+  const { isUnpackedDirBuild } = require('./lib/calendar-client-secret.cjs');
+  const problem = premiumPackagingProblem(path.join(__dirname, '..'));
+  if (problem && isUnpackedDirBuild(builderArgs)) {
+    console.warn(`[package-app] WARNING: this build has no premium features. ${problem}`);
+  } else if (problem) {
+    console.error(`[package-app] Refusing to package: ${problem}`);
+    process.exit(1);
+  }
+}
+
 // The resolve is inside the guarded region on purpose. The bash original ran
 // the native rebuild even when electron-builder could not be executed at all
 // (sh printed "command not found", set $? to 127, and still ran the next
