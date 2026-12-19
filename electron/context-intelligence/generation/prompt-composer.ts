@@ -2660,6 +2660,32 @@ export function gapAskNote(question: string, heard: boolean, ...context: Array<s
   if (!GAP_ASK_RE.test(q) || QUANT_ASK_RE.test(q) || QUANT_CODE_RE.test(q)) return '';
   return figureCount(q) + context.reduce((n, c) => n + figureCount(String(c ?? '')), 0) >= 2 ? GAP_ASK_NOTE : '';
 }
+/**
+ * "WE HAVE 240 ROOMS. HOW DOES THAT COMPARE WITH YOUR HOTEL?" (2026-12-20).
+ *
+ * The résumé says 186 rooms. The answer gave the difference (54) and then a share from the air: "roughly a third
+ * larger" in 11 of 16 recordings. It is 29 percent. The calculation section does not come up here: the other figure
+ * sits in the user's record, which that section leaves out on purpose. One line under the question when the question
+ * itself gives a figure and asks how it compares. Replayed twelve times each way, interleaved: "about 29 percent
+ * larger" 12 of 12 with the line; without it a share was left out or rounded ("a third", "thirty percent"). Three
+ * other such questions, six times each way: the same right figures with and without it ("close to three times the
+ * size" for 55 against 19 stays).
+ * NOT a question with no figure in it ("How does that compare with bottled water?"): tried, and a seminar answer
+ * moved from "We didn't sample bottled water" to "The paper doesn't include it" in 4 of 6.
+ * Only a heard question, only when a second figure is in the material, and not when the calculation section already
+ * covers it. NATIVELY_COMPARE_ASK_NOTE=0 turns it off.
+ */
+export const COMPARE_ASK_RE = /\bhow\s+(?:does|do|did|would|will)\s+(?:that|this|it|they|those|these)\s+(?:compare|stack\s+up|measure\s+up)\b|\bhow\s+(?:does|do|did|would)\s+[^.?!]{1,40}?\s+compare\s+(?:with|to|against)\b/i;
+export const COMPARE_ASK_NOTE = '\n(It gives a figure and asks how it compares: give the difference as a figure. If you add a share or a ratio, '
+  + 'work it out from the two figures and say what it comes to, not a rounder fraction.)';
+export function compareAskNote(question: string, heard: boolean, ...context: Array<string | undefined>): string {
+  if (!heard || process.env.NATIVELY_COMPARE_ASK_NOTE === '0') return '';
+  const q = String(question ?? '');
+  if (!COMPARE_ASK_RE.test(q) || QUANT_ASK_RE.test(q) || QUANT_CODE_RE.test(q) || GAP_ASK_RE.test(q)) return '';
+  const inQuestion = figureCount(q);
+  if (inQuestion === 0) return '';
+  return inQuestion + context.reduce((n, c) => n + figureCount(String(c ?? '')), 0) >= 2 ? COMPARE_ASK_NOTE : '';
+}
 export function calculationNotice(question: string, ...context: Array<string | undefined>): string {
   const q = String(question ?? '');
   if (!q.trim() || !QUANT_ASK_RE.test(q) || QUANT_CODE_RE.test(q)) return '';
@@ -3412,7 +3438,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + compareAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
