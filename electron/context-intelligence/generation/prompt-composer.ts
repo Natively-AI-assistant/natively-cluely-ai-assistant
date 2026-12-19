@@ -2312,6 +2312,49 @@ export function userNameSaidByTheOtherSide(userName: string | undefined, convers
   const theirs = [...String(conversation ?? '').matchAll(/^\[INTERVIEWER\]:\s*(.*)$/gm)].map((m) => m[1]).join('\n');
   return knownUserNames(userName).find((part) => wordIn(theirs, part.replace(/[^\p{L}]/gu, '.')));
 }
+/**
+ * A NAME THE USER'S OWN NOTES GIVE AS AN OWNER IS A PERSON (2026-12-19). "Lucia, are you on track with that?" was
+ * answered as the user in 4 of 4 recordings of one Team meeting: the chair had said the user's name ("Kwabena, over to
+ * you"), but there was no greeting to a group and no round of the table yet, so the gate below stayed shut. That gate
+ * exists because a first word is usually a topic on a one-to-one call ("Hiring, can you give me an update?"), and
+ * opening it for every Team meeting gave 2 true notes against 10 false ones on the recorded meetings.
+ * The user's notes settle it for the people they name as owners: "Owner Lucia.", "Lead: Priya", "Jonas owns it",
+ * "On call this week: Jonas.", "assigned to Soren", "inductions are Mei's". It also covers a name that only ever
+ * follows a colon in the notes ("Checkout timeout: Jonas owns it"), which the proper-name test cannot see.
+ * Kept narrow, because an owner is not always a person and a first version let these through:
+ *   - Team meeting only. On a one-to-one call nothing changes.
+ *   - Only forms a tool is not written in. "Xero handles the books", "Slack is out until Friday" and "Legal reviews
+ *     the contract" are owner-like too, so "handles", "reviews", "approves", "is out", "is off" do not count.
+ *   - Not a department or a team ("Owner: Marketing."): the user may be the one who speaks for it.
+ *   - Not a question ABOUT the owner, which is the user's to answer: "Lucia, is she on track?", "Jonas, is he on call
+ *     next week?", "Lucia, is it done?".
+ *   - Still needed: the other side has said the user's name, the opening name is not the user's, and the user has
+ *     not answered to it. Speech does not count, only the notes: "we track it in Jira" proves nothing about Jira.
+ * Recorded prompts this changes: 2 of 2,127 distinct heard questions in nine modes, both put to a colleague.
+ * NATIVELY_NAME_NOTED_OWNER=0 turns it off.
+ */
+const OWNER_LABELS = String.raw`(?:[Oo]wner|[Oo]wned by|[Ll]ead|[Ll]ed by|[Aa]ssignee|[Aa]ssigned to|[Oo]n call[^\n:.]{0,24})`;
+const OWNER_VERBS = 'owns|leads|is away|is on leave';
+const NOT_AN_OWNER_PERSON = new Set(['marketing', 'finance', 'legal', 'sales', 'design', 'engineering', 'product', 'support', 'ops', 'operations',
+  'platform', 'security', 'data', 'research', 'procurement', 'compliance', 'admin', 'facilities', 'logistics', 'warehouse', 'accounts', 'payroll',
+  'comms', 'growth', 'infra', 'devops', 'frontend', 'backend', 'mobile', 'web', 'analytics', 'content', 'brand', 'partnerships', 'success',
+  'delivery', 'quality', 'safety', 'maintenance', 'purchasing', 'recruitment', 'training', 'hiring', 'billing', 'treasury', 'audit', 'tax',
+  'customer', 'customers', 'client', 'clients', 'vendor', 'supplier', 'agency', 'contractor', 'management', 'leadership', 'board', 'team', 'everyone']);
+const ASKS_ABOUT_THEM_RE = /\b(?:he|she|him|her|his|hers)\b/i;
+export function notedAsOwner(name: string, material: string | undefined): boolean {
+  if (process.env.NATIVELY_NAME_NOTED_OWNER === '0' || !material || !/^[A-Z][a-z]+$/.test(name) || NOT_AN_OWNER_PERSON.has(name.toLowerCase())) return false;
+  const notes = String(material);
+  return new RegExp(String.raw`\b${OWNER_LABELS}\s*[:\-–]?\s*${name}(?=\s*(?:[.,;)\n]|$))`).test(notes)
+    || new RegExp(String.raw`(?:^|[^\p{L}])${name}\s+(?:${OWNER_VERBS})(?![\p{L}])`, 'u').test(notes)
+    || new RegExp(String.raw`\b(?:is|are)\s+${name}['’]s(?![\p{L}])`, 'u').test(notes);
+}
+/** The owner sign, for this question: Team meeting, and the words after the name are put TO that person. */
+function ownerIsAsked(name: string, question: string, material: string | undefined, modeId: string | undefined): boolean {
+  if (modeId !== 'team-meet' || !notedAsOwner(name, material)) return false;
+  const rest = question.slice(question.search(new RegExp(String.raw`\b${name}\b`)) + name.length).replace(/^,?\s+/, '');
+  if (CALLED_IT_RE.test(rest)) return false;
+  return !ASKS_ABOUT_THEM_RE.test(rest) || /\b(?:you|your)\b/i.test(rest);
+}
 export function namedAddresseeNote(question: string, heard: boolean, conversation?: string, material?: string, known?: KnownUser): string {
   if (!heard || process.env.NATIVELY_NAMED_ADDRESSEE_NOTE === '0') return '';
   const given = NAME_NOT_TAKEN_MODES.has(String(known?.modeId)) ? undefined : known?.userName;
@@ -2380,7 +2423,7 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
   const reason = seen.userName && (!said || sameName(seen.userName, said)) ? `Earlier in this conversation the user answered when "${seen.userName}" was called`
     // A name the transcript "learned" that is not the user's real one is a product asked about twice ("Tallyo, what
     // would the price be?"), so on a one-to-one call it proves nothing either.
-    : said && someoneElse() && (seen.userName || spokenTo()) ? `The user is "${said}"` : '';
+    : said && (ownerIsAsked(name, question, material, known?.modeId) || (someoneElse() && (seen.userName || spokenTo()))) ? `The user is "${said}"` : '';
   if (!reason) return '';
   const comma = new RegExp(String.raw`\b${name},`).test(question) ? ',' : '';
   return `\n(It opens with "${name}${comma}". ${reason}, so "${name}" is not the user. `

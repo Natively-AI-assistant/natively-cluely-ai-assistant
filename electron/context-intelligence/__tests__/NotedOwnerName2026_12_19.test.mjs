@@ -1,0 +1,194 @@
+// A name the user's own notes give as an owner is a person (2026-12-19).
+//
+// "Lucia, are you on track with that?" was answered as the user in 4 of 4 recordings of one Team meeting. The chair
+// had said the user's name ("Kwabena, over to you"), but there was no greeting to a group and no round of the table,
+// so the note that marks a question put to a colleague was not added. On a replay of those four prompts without the
+// note, 5 of 10 answers spoke as the user and 3 of them said the task "is mine"; with it, 12 of 12 left it with Lucia.
+//
+// The gate is there for a reason: on a one-to-one call a first word is usually a topic ("Hiring, can you give me an
+// update?"). So it is not opened for the mode. It is opened for one kind of proof, read from the user's own notes: the
+// name is written as the owner of something ("Owner Lucia.", "Lead: Priya", "Jonas owns it", "On call this week:
+// Jonas.", "inductions are Mei's"). Over the recorded questions of all nine modes that changes two prompts, both put
+// to a colleague, and none that open with a topic, a product or a day.
+//
+//   - Team meeting only. On a one-to-one call, and in every other mode, nothing changes.
+//   - Only forms a tool is not written in: "Xero handles the books", "Slack is out until Friday" and "Legal reviews
+//     the contract" do not count. A first version let them through; a review before the commit caught it.
+//   - Not a department or a team ("Owner: Marketing."): the user may be the one who speaks for it.
+//   - Not a question ABOUT the owner, which is the user's to answer ("Lucia, is she on track?").
+//   - Still needed: the other side has said the user's name; the opening name is not the user's; the user has not
+//     answered to it.
+//   - Only the notes count, never what was said: "we track it in Jira" proves nothing about Jira.
+//   - NATIVELY_NAME_NOTED_OWNER=0 turns it off.
+//
+// String work only, no platform branch: the same on macOS and Windows.
+//
+// Run: npm run build:electron && node --test electron/context-intelligence/__tests__/NotedOwnerName2026_12_19.test.mjs
+import { test, describe, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+
+process.env.NATIVELY_TEST_USERDATA = fs.mkdtempSync(path.join(os.tmpdir(), 'noted-owner-name-'));
+const require = createRequire(import.meta.url);
+const dist = (p) => path.join(process.cwd(), 'dist-electron/electron', p);
+const electronPath = require.resolve('electron');
+require.cache[electronPath] = {
+  id: electronPath, filename: electronPath, loaded: true,
+  exports: { app: { isReady: () => true, getPath: () => process.env.NATIVELY_TEST_USERDATA, getVersion: () => '0.0.0-test' }, safeStorage: { isEncryptionAvailable: () => false },
+    BrowserWindow: { getAllWindows: () => [] } },
+};
+const { namedAddresseeNote, notedAsOwner } = await import(pathToFileURL(dist('context-intelligence/generation/prompt-composer.js')).href);
+
+const SWITCH = 'NATIVELY_NAME_NOTED_OWNER';
+afterEach(() => { delete process.env[SWITCH]; });
+
+const talk = (...lines) => lines.join('\n');
+// The chair says the user's name; no greeting to a group, nobody else has been asked anything yet.
+const HANDED_OVER = talk('[INTERVIEWER]: Shall we start? Dario, over to you.', '[ME]: Thanks, let us go through it.');
+const DARIO = { userName: 'Dario Conti', modeId: 'team-meet' };
+const note = (question, material, before = HANDED_OVER, known = DARIO) => namedAddresseeNote(question, true, `${before}\n[INTERVIEWER]: ${question}`, material, known);
+
+describe('how the notes name an owner', () => {
+  const yes = [
+    ['Lucia', '- Blocker 1: payment SDK update. Owner Lucia. Due 16 March.'],
+    ['Lucia', '- Payment SDK update (owner: Lucia)'],
+    ['Priya', '- Design review. Lead: Priya'],
+    ['Priya', '- Pricing page test, led by Priya, ends Friday.'],
+    ['Jonas', '- Checkout timeout: Jonas owns it, the fix is in review.'],
+    ['Jonas', '- On call this week: Jonas. Next week: Aiko.'],
+    ['Mei', "- The rota, the volunteers and inductions are Mei's. Grants are Rafael's."],
+    ['Anouk', '- Stock transfer: 3 lorries a day. Assigned to Anouk.'],
+    ['Wen', '- Structural drawings: Wen is on leave until the 20th.'],
+  ];
+  for (const [name, notes] of yes) test(`"${notes}" names ${name}`, () => assert.equal(notedAsOwner(name, notes), true));
+
+  const no = [
+    ['Jira', '- Backlog lives in Jira. 42 open tickets.'],
+    ['Grafana', '- Dashboards: Grafana. Alerts: PagerDuty.'],
+    ['Hiring', '- Hiring: two roles open. Owner Marta.'],
+    ['Kubernetes', '- Lead Kubernetes migration by June.'],
+    ['Platform', '- Owner Platform team rota is in the wiki.'],
+    ['Budget', '- Budget: 60,000. Committed so far: 48,500.'],
+    ['Lucia', '- Lucia has asked for the release notes.'],
+    ['Xero', '- Xero handles the books.'],
+    ['Stripe', '- Stripe handles card payments.'],
+    ['Slack', '- Slack is out until Friday.'],
+    ['Legal', '- Legal reviews the contract.'],
+    ['Priya', '- Reviewer: Priya'],
+    ['Marketing', '- Launch page. Owner: Marketing.'],
+    ['Finance', '- Finance owns the forecast.'],
+    ['Platform', '- On call this week: Platform.'],
+    ['Lucia', ''],
+  ];
+  for (const [name, notes] of no) test(`"${notes}" does not name ${name} as an owner`, () => assert.equal(notedAsOwner(name, notes), false));
+
+  test('a name is matched whole and with its capital', () => {
+    assert.equal(notedAsOwner('Mei', '- Owner Meike.'), false);
+    assert.equal(notedAsOwner('lucia', '- Owner Lucia.'), false);
+  });
+  test('the switch turns it off', () => {
+    process.env[SWITCH] = '0';
+    assert.equal(notedAsOwner('Lucia', '- Owner Lucia.'), false);
+  });
+});
+
+describe('a question that opens with an owner from the notes', () => {
+  const NOTES = '- Blocker 1: payment SDK update. Owner Lucia. Due 16 March.\n- Blocker 2: translation of 3 screens. Owner Mehmet. Due 18 March.';
+
+  test('gets the note before any greeting to a group or round of the table', () => {
+    const line = note('Lucia, are you on track with that?', NOTES);
+    assert.match(line, /It opens with "Lucia,"\. The user is "Dario", so "Lucia" is not the user\./);
+    assert.match(line, /One short line that leaves it with them is then the whole answer\./);
+  });
+  test('gets nothing with the switch off, as before', () => {
+    process.env[SWITCH] = '0';
+    assert.equal(note('Lucia, are you on track with that?', NOTES), '');
+  });
+  test('also when the name only ever follows a colon in the notes and no task is handed over', () => {
+    const before = talk('[INTERVIEWER]: Morning all. Dario, are you on?', '[ME]: Morning everyone, yes I am here.');
+    const notes = '- Checkout timeout: Jonas owns it, the fix is in review.';
+    assert.match(note('Jonas, is the checkout fix merged yet?', notes, before), /"Jonas" is not the user/);
+    process.env[SWITCH] = '0';
+    assert.equal(note('Jonas, is the checkout fix merged yet?', notes, before), '');
+  });
+  test('the wording is the one the other signs use', () => {
+    const before = talk('[INTERVIEWER]: Morning all. Dario how many orders did we do last week?', '[ME]: Four hundred and twelve.');
+    const viaGreeting = note('Lucia, could you send the SDK changelog?', '', before);
+    const viaNotes = note('Lucia, could you send the SDK changelog?', NOTES);
+    assert.ok(viaGreeting);
+    assert.equal(viaNotes, viaGreeting);
+  });
+});
+
+describe('what it must not catch', () => {
+  const cases = [
+    ['a tool the user spoke of', 'Jira, are you still using it for the backlog?', '- Backlog lives in Jira. 42 open tickets.',
+      talk(HANDED_OVER, '[INTERVIEWER]: Where is the backlog?', '[ME]: We track it in Jira.')],
+    ['a tool that is a label in the notes', 'Grafana, could you set up the dashboard?', '- Dashboards: Grafana. Alerts: PagerDuty.', HANDED_OVER],
+    ['a topic whose owner is someone else', 'Hiring, can you give me an update?', '- Hiring: two roles open. Owner Marta.', HANDED_OVER],
+    ['a task that starts with "Lead"', 'Kubernetes, have you finished the migration?', '- Lead Kubernetes migration by June.', HANDED_OVER],
+    ['an owner label before a longer phrase', 'Platform, are you ready for the cutover?', '- Owner Platform team rota is in the wiki.', HANDED_OVER],
+    ['a day', 'Monday, could you come in to sign the forms?', '- Owner Monday rota: me.', HANDED_OVER],
+  ];
+  for (const [label, question, notes, before] of cases) test(label, () => assert.equal(note(question, notes, before), ''));
+
+  const NOTES = '- Payment SDK. Owner Lucia.\n- On call this week: Jonas.';
+  for (const question of ['Lucia, is she on track?', 'Jonas, is he on call next week?', 'Lucia, does she need anything from us?', 'Lucia, is it done?', 'Lucia, how is her SDK work going?']) {
+    test(`a question about the owner is the user's: "${question}"`, () => assert.equal(note(question, NOTES), ''));
+  }
+  test('"their" about other people does not make it a question about the owner', () => {
+    assert.match(note('Lucia, did the new starters get their logins?', NOTES), /"Lucia" is not the user/);
+  });
+  test('"him" beside "you" is still put to the owner', () => {
+    assert.match(note('Lucia, can you ask him for the changelog?', NOTES), /"Lucia" is not the user/);
+  });
+  for (const modeId of ['general', 'sales', 'call-center', 'lecture', 'seminar']) {
+    test(`${modeId}: unchanged, also with an owner in the notes`, () => {
+      assert.equal(note('Lucia, are you on track with that?', NOTES, HANDED_OVER, { userName: 'Dario Conti', modeId }), '');
+    });
+  }
+  test('a tool or a team written like an owner', () => {
+    assert.equal(note('Xero, are you keeping the books in that yourself?', '- Xero handles the books.'), '');
+    assert.equal(note('Marketing, can you give me an update?', '- Launch page. Owner: Marketing.'), '');
+    assert.equal(note('Legal, have you had the contract back?', '- Legal reviews the contract.'), '');
+  });
+  test('the user named as an owner in their own notes', () => {
+    assert.equal(note('Dario, are you on track with that?', '- Blocker 1: payment SDK update. Owner Dario.'), '');
+  });
+  test('an owner in the notes while the other side has not said the user\'s name', () => {
+    const before = talk('[INTERVIEWER]: Shall we start?', '[ME]: Yes.');
+    assert.equal(note('Lucia, are you on track with that?', '- Owner Lucia.', before), '');
+  });
+  test('a name the user has already answered to', () => {
+    const before = talk(HANDED_OVER, '[INTERVIEWER]: Lucia, when is the SDK due?', '[ME]: The sixteenth.');
+    assert.equal(note('Lucia, are you on track with that?', '- Owner Lucia.', before), '');
+  });
+  test('no name from the app', () => {
+    assert.equal(note('Lucia, are you on track with that?', '- Owner Lucia.', HANDED_OVER, { modeId: 'team-meet' }), '');
+  });
+  for (const modeId of ['recruiting', 'looking-for-work', 'technical-interview']) {
+    test(`${modeId}: unchanged`, () => {
+      assert.equal(note('Lucia, are you on track with that?', '- Owner Lucia.', HANDED_OVER, { userName: 'Dario Conti', modeId }), '');
+    });
+  }
+  test('a typed question', () => {
+    assert.equal(namedAddresseeNote('Lucia, are you on track with that?', false, HANDED_OVER, '- Owner Lucia.', DARIO), '');
+  });
+});
+
+describe('where it sits in the code', () => {
+  const src = fs.readFileSync(path.join(process.cwd(), 'electron/context-intelligence/generation/prompt-composer.ts'), 'utf8');
+  test('it stands beside the meeting gate, and still needs the name said by the other side', () => {
+    assert.ok(src.includes('said && (ownerIsAsked(name, question, material, known?.modeId) || (someoneElse() && (seen.userName || spokenTo())))'));
+    assert.match(src, /function ownerIsAsked\([^)]*\): boolean \{\n  if \(modeId !== 'team-meet' \|\| !notedAsOwner\(name, material\)\) return false;/);
+  });
+  test('no platform branch in the new function', () => {
+    assert.ok(!src.includes('\b'), 'a word boundary written as a control character');
+    const body = src.slice(src.indexOf('export function notedAsOwner'), src.indexOf('export function namedAddresseeNote'));
+    assert.ok(body.length > 100 && !/process\.platform|darwin|win32/.test(body));
+  });
+});
