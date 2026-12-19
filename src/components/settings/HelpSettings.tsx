@@ -1298,6 +1298,9 @@ const HelpPane: React.FC<{
                     <SettingsRow icon={<Crop size={20} />} title={t('Selective screenshot')}
                         description={t('Drag over part of the screen to attach it to your next question.')}
                         control={<HelpKeys keys={shortcuts.selectiveScreenshot ?? []} />} />
+                    <SettingsRow icon={<AppWindow size={20} />} title={t('Active window screenshot')}
+                        description={t('Attaches only the window you are working in. Set its key in Keybinds.')}
+                        control={<HelpKeys keys={shortcuts.activeWindowScreenshot ?? []} />} />
                     <SettingsRow icon={<Globe size={20} />} title={t('Send this web page')}
                         description={t('Sends the page in your browser, through the Companion extension.')}
                         control={<HelpKeys keys={shortcuts.capturePage ?? []} />} />

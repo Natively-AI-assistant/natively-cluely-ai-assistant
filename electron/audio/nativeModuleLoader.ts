@@ -51,6 +51,15 @@ export interface NativeModule {
   // can't say. Optional: a binary without them means no native signals.
   getMicUsers?: () => Array<{ pid?: number; bundleId?: string; path?: string }> | null;
   getVisibleWindows?: () => Array<{ pid: number; owner: string; title: string; path?: string }> | null;
+  // Active Window Screenshot (native-module/src/front_windows.rs, #849): the
+  // on-screen app windows, front to back, with their bounds (macOS points,
+  // Windows physical pixels; Windows marks GetForegroundWindow). Read-only, no
+  // prompt. Optional: a binary without it means the shortcut reports that it
+  // cannot find the window.
+  getFrontWindows?: (limit: number) => Array<{
+    id: number; pid: number; owner: string; title: string;
+    x: number; y: number; width: number; height: number; foreground: boolean;
+  }> | null;
   // Undetectable while presenting (native-module/src/display_mirror.rs, #630):
   // whether the screen is mirrored to a projector or another display. macOS
   // CGDisplayIsInMirrorSet, Windows QueryDisplayConfig clone paths. Optional:

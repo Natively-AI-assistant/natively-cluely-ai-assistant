@@ -1361,6 +1361,7 @@ import { MicrophoneCapture } from "./audio/MicrophoneCapture"
 import { AudioDevices } from "./audio/AudioDevices"
 import { isInternalCaptureDevice, resolveRequestedInputDevice } from "./audio/audioDeviceSelection.mjs"
 import { loadNativeModule } from "./audio/nativeModuleLoader"
+import { pickActiveWindow, activeWindowCaptureArea } from "./activeWindowCapture"
 import { GoogleSTT } from "./audio/GoogleSTT"
 import { MissingKeySTT } from "./audio/MissingKeySTT"
 import { MicEchoGuard } from "./audio/micEchoGuard"
@@ -2340,6 +2341,9 @@ export class AppState {
         } else if (actionId === 'general:selective-screenshot') {
           const mainWindow = this.getMainWindow();
           this.sendToWindow(mainWindow, 'global-shortcut', { action: 'selectiveScreenshot' });
+        } else if (actionId === 'general:active-window-screenshot') {
+          const mainWindow = this.getMainWindow();
+          this.sendToWindow(mainWindow, 'global-shortcut', { action: 'activeWindowScreenshot' });
         } else if (actionId === 'general:capture-and-process') {
           // Single-trigger: capture current screen then immediately request AI analysis
           await this.captureScreenAndProcess();
@@ -10517,6 +10521,33 @@ export class AppState {
 
       return this.screenshotHelper.takeSelectiveScreenshot(captureArea)
     })
+  }
+
+  /**
+   * Active Window Screenshot (#849): the screen cropped to the window the user
+   * is working in. The window is read BEFORE the capture session hides
+   * Natively's windows: hiding a focused launcher hands focus to another app.
+   */
+  public async takeActiveWindowScreenshot(restoreFocus: boolean = true): Promise<string> {
+    const platform = process.platform;
+    if (platform !== 'darwin' && platform !== 'win32') {
+      throw new Error(`Active window screenshot is not supported on ${platform}`);
+    }
+    const native = loadNativeModule();
+    if (typeof native?.getFrontWindows !== 'function') {
+      throw new Error('Active window screenshot needs an app update (the native module has no window list).');
+    }
+    const target = pickActiveWindow(native.getFrontWindows(24), platform, process.pid);
+    const area = target
+      ? activeWindowCaptureArea(target, platform, screen.getAllDisplays(), (r) => screen.screenToDipRect(null, r))
+      : null;
+    if (!target || !area) {
+      throw new Error('No window to capture. Click the window you want, then press the shortcut again.');
+    }
+    console.log(`[AppState] Active window screenshot: ${target.owner || 'unknown app'} at ${JSON.stringify(area)}`);
+    return this.withScreenshotCaptureSession('selective', restoreFocus, () =>
+      this.screenshotHelper.takeSelectiveScreenshot(area)
+    )
   }
 
   public async getImagePreview(filepath: string): Promise<string> {

@@ -587,6 +587,7 @@ module.exports.getCalendarEvents = nativeBinding.getCalendarEvents
 module.exports.getDefaultInputDeviceId = nativeBinding.getDefaultInputDeviceId
 module.exports.getDisplayMirrorState = nativeBinding.getDisplayMirrorState
 module.exports.getDefaultOutputDeviceId = nativeBinding.getDefaultOutputDeviceId
+module.exports.getFrontWindows = nativeBinding.getFrontWindows
 module.exports.getHardwareId = nativeBinding.getHardwareId
 module.exports.getInputDevices = nativeBinding.getInputDevices
 module.exports.getMicUsers = nativeBinding.getMicUsers

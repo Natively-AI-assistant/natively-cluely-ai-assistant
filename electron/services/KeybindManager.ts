@@ -30,6 +30,13 @@ export const DEFAULT_KEYBINDS: KeybindConfig[] = [
     { id: 'general:reset-cancel', label: 'Reset / Cancel', accelerator: 'CommandOrControl+R', isGlobal: false, defaultAccelerator: 'CommandOrControl+R' },
     { id: 'general:take-screenshot', label: 'Take Screenshot', accelerator: 'CommandOrControl+H', isGlobal: true, defaultAccelerator: 'CommandOrControl+H' },
     { id: 'general:selective-screenshot', label: 'Selective Screenshot', accelerator: 'CommandOrControl+Shift+H', isGlobal: true, defaultAccelerator: 'CommandOrControl+Shift+H' },
+    // The focused window only (#849): for wide and multi-monitor desktops. No
+    // key by default (an empty accelerator is never registered): every free
+    // chord near the screenshot keys is taken somewhere, Cmd+Option+H is
+    // "Hide Others" in every Mac app and Ctrl+Alt is AltGr on many Windows
+    // layouts. Set in Settings › Keybinds. Overlay-only like the other
+    // screenshot keys (shouldRegister).
+    { id: 'general:active-window-screenshot', label: 'Active Window Screenshot', accelerator: '', isGlobal: true, defaultAccelerator: '' },
     // Capture the active browser tab's page context via the companion extension;
     // falls back to a screenshot when no extension/browser is reachable. Works
     // from any focused app (including the Natively overlay), which the old

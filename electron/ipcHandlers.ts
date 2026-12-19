@@ -2509,6 +2509,21 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
+  // Active Window Screenshot (#849). A window that cannot be found is an
+  // answer, not a crash: the overlay shows `error` in its capture banner.
+  safeHandle('take-active-window-screenshot', async () => {
+    try {
+      const screenshotPath = await appState.takeActiveWindowScreenshot();
+      const preview = await appState.getImagePreview(screenshotPath);
+      prewarmPreparedJpeg(screenshotPath);
+      guideScreenshotTaken();
+      return { path: screenshotPath, preview };
+    } catch (error) {
+      console.warn('[IPC] take-active-window-screenshot failed:', error);
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
   safeHandle('get-screenshots', async () => {
     // console.log({ view: appState.getView() })
     try {

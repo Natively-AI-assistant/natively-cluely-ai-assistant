@@ -3725,6 +3725,20 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         />
                                                     </div>
                                                 </div>
+                                                {/* The focused window only (#849). No key by default. */}
+                                                <div className="flex items-center justify-between py-1.5 group">
+                                                    <div className="flex items-center gap-3">
+                                                        <span className="text-text-tertiary group-hover:text-text-primary transition-colors w-5 flex justify-center"><AppWindow size={14} /></span>
+                                                        <span className="text-sm text-text-secondary font-medium group-hover:text-text-primary transition-colors">{t('Active Window Screenshot')}</span>
+                                                    </div>
+                                                    <div className="flex items-center gap-2">
+                                                        {renderShortcutConflictBadge('activeWindowScreenshot')}
+                                                        <KeyRecorder
+                                                            currentKeys={shortcuts.activeWindowScreenshot}
+                                                            onSave={(keys) => updateShortcut('activeWindowScreenshot', keys)}
+                                                        />
+                                                    </div>
+                                                </div>
                                                 {/* Dictation: taken from other apps only while Settings › Audio › Dictation is on. */}
                                                 <div className="flex items-center justify-between py-1.5 group">
                                                     <div className="flex items-center gap-3">

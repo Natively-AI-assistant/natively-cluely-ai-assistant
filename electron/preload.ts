@@ -175,6 +175,7 @@ interface ElectronAPI {
   onDebugError: (callback: (error: string) => void) => () => void;
   takeScreenshot: () => Promise<void>;
   takeSelectiveScreenshot: () => Promise<{ path: string; preview: string; cancelled?: boolean }>;
+  takeActiveWindowScreenshot: () => Promise<{ path: string; preview: string } | { error: string }>;
   /** Paste a clipboard image into the overlay tray (issue #351). */
   attachClipboardImage: () => Promise<{ empty?: true; success?: true; path?: string; error?: string }>;
   /** Drag-drop a local image file into the overlay tray (issue #351). */
@@ -1731,6 +1732,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getRecognitionLanguages: () => ipcRenderer.invoke('get-recognition-languages'),
   takeScreenshot: () => ipcRenderer.invoke('take-screenshot'),
   takeSelectiveScreenshot: () => ipcRenderer.invoke('take-selective-screenshot'),
+  takeActiveWindowScreenshot: () => ipcRenderer.invoke('take-active-window-screenshot'),
   attachClipboardImage: () => ipcRenderer.invoke('attach-clipboard-image'),
   // The path stays out of the renderer: Electron 32 removed File.path, and
   // only a File the user dropped has one (getPathForFile gives '' otherwise).

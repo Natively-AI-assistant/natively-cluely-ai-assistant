@@ -73,7 +73,9 @@ test('every shipped default keybind survives the validator', async () => {
     src.indexOf('export const DEFAULT_KEYBINDS'),
     src.indexOf('export class KeybindManager'),
   );
-  const accels = [...block.matchAll(/\baccelerator:\s*'([^']*)'/g)].map(m => m[1]);
+  // An empty default is a shortcut that ships with no key (Active Window
+  // Screenshot, #849): never registered, so never validated.
+  const accels = [...block.matchAll(/\baccelerator:\s*'([^']*)'/g)].map(m => m[1]).filter(Boolean);
   assert.ok(accels.length >= 20, `expected the default table, found ${accels.length}`);
   for (const acc of accels) {
     assert.equal(isRegisterableAccelerator(acc), true, `default ${acc} must be accepted`);

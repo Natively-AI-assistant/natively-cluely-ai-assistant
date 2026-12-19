@@ -11797,6 +11797,18 @@ Provide only the answer, nothing else.`;
         console.error('Error triggering selective screenshot:', err);
       }
     },
+    activeWindowScreenshot: async () => {
+      try {
+        const data = await window.electronAPI.takeActiveWindowScreenshot();
+        if (data && 'error' in data) {
+          setCaptureFallback({ kind: 'error', label: 'Capture failed: nothing was attached', detail: data.error, reason: data.error, at: Date.now() });
+        } else if (data?.path) {
+          handleScreenshotAttach(data);
+        }
+      } catch (err) {
+        console.error('Error triggering active window screenshot:', err);
+      }
+    },
   });
 
   // Update ref
@@ -11837,6 +11849,18 @@ Provide only the answer, nothing else.`;
         console.error('Error triggering selective screenshot:', err);
       }
     },
+    activeWindowScreenshot: async () => {
+      try {
+        const data = await window.electronAPI.takeActiveWindowScreenshot();
+        if (data && 'error' in data) {
+          setCaptureFallback({ kind: 'error', label: 'Capture failed: nothing was attached', detail: data.error, reason: data.error, at: Date.now() });
+        } else if (data?.path) {
+          handleScreenshotAttach(data);
+        }
+      } catch (err) {
+        console.error('Error triggering active window screenshot:', err);
+      }
+    },
   };
 
   useEffect(() => {
@@ -11870,6 +11894,9 @@ Provide only the answer, nothing else.`;
       } else if (isShortcutPressed(e, 'selectiveScreenshot')) {
         e.preventDefault();
         handlers.selectiveScreenshot();
+      } else if (isShortcutPressed(e, 'activeWindowScreenshot')) {
+        e.preventDefault();
+        handlers.activeWindowScreenshot();
       } else if (isShortcutPressed(e, 'toggleMousePassthrough')) {
         e.preventDefault();
         handlers.toggleMousePassthrough();
@@ -12081,6 +12108,7 @@ Provide only the answer, nothing else.`;
       else if (action === 'resetCancel') generalHandlers.resetCancel();
       else if (action === 'takeScreenshot') generalHandlers.takeScreenshot();
       else if (action === 'selectiveScreenshot') generalHandlers.selectiveScreenshot();
+      else if (action === 'activeWindowScreenshot') generalHandlers.activeWindowScreenshot();
 
       // Safety reset if it didn't trigger an expansion
       setTimeout(() => {

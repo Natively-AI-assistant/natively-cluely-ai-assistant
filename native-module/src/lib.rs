@@ -41,6 +41,10 @@ pub mod display_mirror;
 // (owner + title). macOS and Windows implementations side by side.
 pub mod meeting_signals;
 
+// The active-window screenshot: the on-screen app windows, front to back, with
+// their bounds. macOS and Windows implementations side by side.
+pub mod front_windows;
+
 // Who speaks in a desktop call: the meeting app's (Zoom, Teams) accessibility
 // tree, flattened for the JS solvers. macOS AX and Windows UI Automation side
 // by side; read on a worker thread.
