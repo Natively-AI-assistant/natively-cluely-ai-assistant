@@ -8,7 +8,8 @@ import {
 } from 'lucide-react';
 import { ThinkingOrb } from 'thinking-orbs';
 import { useToggleInit } from './settings/useToggleInit';
-import { RoleInsightPanel } from '../premium';
+import { RoleInsightPanel, PROFILE_INTELLIGENCE_AVAILABLE } from '../premium';
+import { openOfficialBuild } from '../lib/officialBuild';
 import { RepoBriefsSection } from './profile/RepoBriefsCard';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import { LiquidGlassButton, useLensTracking } from '../ui-components/LiquidGlassButton';
@@ -1639,12 +1640,12 @@ const PI_GATE_FEATURES: Array<{
 // never-complained-about hero). That fixes row2 = 150 - row1 - 12 + 14 = 83,
 // independent of what the small cards themselves would otherwise need — they
 // simply inherit whatever room row2 ends up with and center within it.
-const PI_GATE_ROW_PX = { row1: 73, row2: 83, row3: 73 } as const;
-const PI_GATE_GAP_PX = 12;
-const PI_GATE_GRID_HEIGHT_PX =
+export const PI_GATE_ROW_PX = { row1: 73, row2: 83, row3: 73 } as const;
+export const PI_GATE_GAP_PX = 12;
+export const PI_GATE_GRID_HEIGHT_PX =
     PI_GATE_ROW_PX.row1 + PI_GATE_ROW_PX.row2 + PI_GATE_ROW_PX.row3 + PI_GATE_GAP_PX * 2;
 
-const PI_GATE_CSS = `
+export const PI_GATE_CSS = `
     .pi-pro-gate {
         --pig-bg: #141414;
         --pig-hero: #ffffff;
@@ -1856,9 +1857,12 @@ const PI_GATE_CSS = `
     }
 `;
 
-function ProfileIntelligenceProGate({ onOpenNativelyAPI, onClose, packPause, onPackResumed }: {
+function ProfileIntelligenceProGate({ onOpenNativelyAPI, onClose, packPause, onPackResumed, coreBuild = false }: {
     onOpenNativelyAPI?: () => void;
     onClose?: () => void;
+    /** A build without premium/: no plans and no license (neither can unlock code
+     *  that is not in the build), the official build on heynatively.com instead. */
+    coreBuild?: boolean;
     /** A Pro pack whose Pro is paused (usePackProPause): the gate says why and offers the switch instead of the plans. */
     packPause?: PackProPause | null;
     /** Pro came back after "Use Natively API". */
@@ -1872,9 +1876,11 @@ function ProfileIntelligenceProGate({ onOpenNativelyAPI, onClose, packPause, onP
         if (await packPause.resume()) onPackResumed?.();
     };
     // Funnel: someone without Pro opened Profile Intelligence and met this gate.
+    // Not in a build without premium/: nothing there can be bought.
     useEffect(() => {
+        if (coreBuild) return;
         (window as any).electronAPI?.funnelTrack?.('paywall_hit', { feature: 'profile_intelligence' })?.catch?.(() => {});
-    }, []);
+    }, [coreBuild]);
     /* "Unlock Pro" swaps this paywall for the plans page (UnlockProPlans), in
        this same panel: the $10 Pro Pack, API Pro and Pro Yearly side by side,
        and a link to every plan on the website. It used to open the API Max checkout straight away, a $25/month
@@ -2060,14 +2066,19 @@ function ProfileIntelligenceProGate({ onOpenNativelyAPI, onClose, packPause, onP
                 flexShrink: 0,
             }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
-                    {onOpenNativelyAPI && !paused && (
+                    {onOpenNativelyAPI && !paused && !coreBuild && (
                         <button className="pig-text-btn" onClick={onOpenNativelyAPI}>
                             I have a license <ChevronRight size={12} />
                         </button>
                     )}
                 </div>
 
-                {paused ? (
+                {coreBuild ? (
+                    <div style={{ textAlign: 'center', fontSize: 11, color: 'var(--pig-sub-low)', letterSpacing: '-0.01em', lineHeight: 1.4 }}>
+                        Profile Intelligence is not included in this build.<br/>
+                        <span style={{ color: '#fbbf24' }}>To unlock it, download the official build at heynatively.com.</span>
+                    </div>
+                ) : paused ? (
                     <div style={{ textAlign: 'center', fontSize: 11, color: 'var(--pig-sub-low)', letterSpacing: '-0.01em', lineHeight: 1.4, maxWidth: 320 }}>
                         {packPause?.state === 'failed'
                             ? <span style={{ color: '#fbbf24' }}>{packPauseFailed(paused.by)}</span>
@@ -2081,6 +2092,16 @@ function ProfileIntelligenceProGate({ onOpenNativelyAPI, onClose, packPause, onP
                 )}
 
                 <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                    {coreBuild ? (
+                    <LiquidGlassButton
+                        variant={theme === 'dark' ? 'sky' : 'neutral'}
+                        className="lg-sm pig-unlock-lg"
+                        onClick={() => openOfficialBuild('profile_intelligence_core_build')}
+                    >
+                        Download Natively
+                        <ArrowRight className="pig-unlock-arrow" size={15} strokeWidth={2.25} aria-hidden="true" />
+                    </LiquidGlassButton>
+                    ) : (
                     <LiquidGlassButton
                         variant={theme === 'dark' ? 'sky' : 'neutral'}
                         className="lg-sm pig-unlock-lg"
@@ -2091,6 +2112,7 @@ function ProfileIntelligenceProGate({ onOpenNativelyAPI, onClose, packPause, onP
                         {paused ? PACK_PAUSE_BUTTON : 'Unlock Pro'}
                         <ArrowRight className="pig-unlock-arrow" size={15} strokeWidth={2.25} aria-hidden="true" />
                     </LiquidGlassButton>
+                    )}
                 </div>
             </div>
         </div>
@@ -3927,6 +3949,12 @@ export function ProfileIntelligenceSettings({
         'pi-cta',
         !isPremium ? 'pi-cta--shimmer' : '',
     ].filter(Boolean).join(' ');
+
+    // ── A build without premium/: the gate, pointing to the official build ────
+    // Whatever the licence says: the code that would serve it is not in this build.
+    if (!PROFILE_INTELLIGENCE_AVAILABLE) {
+        return <ProfileIntelligenceProGate onClose={onClose} coreBuild />;
+    }
 
     // ── Non-pro users see the gate (wait for license verification) ────────────
     if (!hasProfileAccess) {

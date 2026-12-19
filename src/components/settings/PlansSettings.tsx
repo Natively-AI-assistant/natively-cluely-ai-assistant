@@ -9,6 +9,8 @@ import { BEAT, EASE_ENTER, EASE_LEAVE, INK, SETTLE } from '../../lib/plansMotion
 import { plansVisit } from '../../lib/funnel/plansVisit.mjs';
 import { usePlansSeen } from '../../lib/funnel/usePlansSeen';
 import { usePlanAttention } from './usePlanAttention';
+import { PREMIUM_IN_BUILD } from '../../premium';
+import { UnofficialBuildCard } from './UnofficialBuildCard';
 
 // ─── Thin container ─────────────────────────────────────────
 // Natively API (managed AI/STT/search usage) and Natively Pro (a device
@@ -245,6 +247,9 @@ export const PlansSettings: React.FC<PlansSettingsProps> = ({
                     {t('Natively API covers AI, knowledge, voice, and research. Pro, Max, Ultra and Unlimited include the Pro app license at no extra cost. You can also buy Pro on its own if you prefer to use your own AI keys.')}
                 </p>
             </header>
+
+            {/* An unofficial build (no premium/): no licence or plan activates Pro in it. */}
+            {!PREMIUM_IN_BUILD && <UnofficialBuildCard surface="plans_core_build" />}
 
             {/* Position flips on entitlement. With no licence the app-only
                 option is an alternative to subscribing, so it belongs after the
