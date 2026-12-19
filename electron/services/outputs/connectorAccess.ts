@@ -16,14 +16,19 @@
 // storage behind the same call.
 
 import type { OutputResult } from '../../../src/types/meetingOutputs';
+import { isCoreOnlyBuild, UNOFFICIAL_BUILD_MESSAGE } from '../coreBuild';
 
 /** What the user reads when a connector call is refused. */
 export const CONNECTORS_PRO_MESSAGE = 'Connectors are part of Natively Pro. Upgrade in Settings, Plans & Billing to connect and send.';
 
-export const PRO_REQUIRED: OutputResult = Object.freeze({ ok: false, kind: 'pro_required', message: CONNECTORS_PRO_MESSAGE }) as OutputResult;
+// An unofficial build (no premium/, electron/services/coreBuild.ts): upgrading
+// cannot unlock connectors there, so the words point to the official build.
+const REFUSAL_MESSAGE = isCoreOnlyBuild() ? UNOFFICIAL_BUILD_MESSAGE : CONNECTORS_PRO_MESSAGE;
+
+export const PRO_REQUIRED: OutputResult = Object.freeze({ ok: false, kind: 'pro_required', message: REFUSAL_MESSAGE }) as OutputResult;
 
 /** The answer the MCP server and the local API give a client while connectors are locked. */
-export const CONNECTORS_PRO_HTTP = Object.freeze({ status: 403, code: 'pro_required', message: 'Natively Pro is required to read meetings through this server. Upgrade in Natively, Settings, Plans & Billing.' });
+export const CONNECTORS_PRO_HTTP = Object.freeze({ status: 403, code: 'pro_required', message: isCoreOnlyBuild() ? UNOFFICIAL_BUILD_MESSAGE : 'Natively Pro is required to read meetings through this server. Upgrade in Natively, Settings, Plans & Billing.' });
 
 /** Is this a refusal for want of Pro? Used by the renderer and tests alike. */
 export function isProRequired(res: unknown): boolean {

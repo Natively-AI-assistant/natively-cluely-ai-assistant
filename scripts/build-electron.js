@@ -98,6 +98,9 @@ const buildOptions = {
     [CALENDAR_SECRET_EXPRESSION]: JSON.stringify(calendarClientSecret),
     [MICROSOFT_ID_EXPRESSION]: JSON.stringify(microsoftCalendar.clientId),
     [MICROSOFT_TENANT_EXPRESSION]: JSON.stringify(microsoftCalendar.tenant),
+    // An unofficial build (no premium/): refusals point to the official build
+    // (electron/services/coreBuild.ts).
+    'process.env.NATIVELY_CORE_ONLY_BUILD': JSON.stringify(CORE_ONLY ? '1' : '0'),
   },
   bundle: true,           // resolve all static + dynamic imports so postProcessor
                          // is inlined and the path rewrite works (vs bundle:false

@@ -15,6 +15,8 @@
 // No platform branches: the licence and trial stores behind
 // isProOrTrialActive hide the macOS Keychain / Windows DPAPI differences.
 
+import { isCoreOnlyBuild, UNOFFICIAL_BUILD_MESSAGE } from './coreBuild';
+
 export const PRO_REQUIRED = 'pro_required' as const;
 
 export const PRO_REQUIRED_MESSAGE = 'This is part of Natively Pro. Activate a licence or start the free trial to use it.';
@@ -23,7 +25,9 @@ export function proRefusal<T extends Record<string, unknown> = Record<string, ne
   message: string = PRO_REQUIRED_MESSAGE,
   extra?: T,
 ): { success: false; error: typeof PRO_REQUIRED; message: string } & T {
-  return { ...(extra ?? ({} as T)), success: false, error: PRO_REQUIRED, message };
+  // An unofficial build (no premium/): no licence or trial can help there.
+  const words = isCoreOnlyBuild() ? UNOFFICIAL_BUILD_MESSAGE : message;
+  return { ...(extra ?? ({} as T)), success: false, error: PRO_REQUIRED, message: words };
 }
 
 /** Channel prefixes whose handlers are Pro features or sit right beside them. */

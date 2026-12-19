@@ -139,6 +139,12 @@ export interface UserState {
    * rendering nothing, so ads only schedule when this is true.
    */
   adsAvailable: boolean;
+  /**
+   * premium/ is in this build (src/premium/index.tsx PREMIUM_IN_BUILD). False in
+   * an unofficial build from the public repository alone, where no plan can
+   * unlock Pro, so the plans card is not offered there.
+   */
+  premiumInBuild: boolean;
   /** A free trial was ever claimed on this device (one per device). */
   trialClaimed: boolean;
   /** The main-process card ledger (cards:get); null until it has loaded. */
@@ -279,6 +285,7 @@ export const DEFAULT_USER_STATE: UserState = {
   lastCheckout: null,
   autoAnswerOffer: null,
   adsAvailable: false,
+  premiumInBuild: true,
   trialClaimed: false,
   cardLedger: null,
   trialEndedOpen: false,

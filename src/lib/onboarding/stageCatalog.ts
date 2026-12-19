@@ -161,7 +161,7 @@ export const STAGES: StageConfig[] = [
     card: 'plans',
     triggers: home(6_000),
     requiresStages: ['permissions'],
-    customPredicate: ({ userState: s }) => promoAudience(s) && !s.isPremium && !s.hasNativelyKey,
+    customPredicate: ({ userState: s }) => s.premiumInBuild && promoAudience(s) && !s.isPremium && !s.hasNativelyKey,
   },
 
   // The full setup & demo film, for everyone, right after Plans: watching
