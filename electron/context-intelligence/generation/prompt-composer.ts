@@ -1907,6 +1907,27 @@ export function typedForSelfNote(input: { modeId: string | undefined; typedByUse
  * NATIVELY_SAID_ALOUD_NOTE=0 turns this off.
  */
 export const OWN_PAST_SPEECH_RE = /\bi(?:\s+have|['’]ve|\s+had)?\s+(?:(?:already|just|actually|really)\s+)?(?:told|said|promised|quoted|offered|agreed|mentioned|covered|committed|answered|gave|given|confirmed|explained|asked)\b|\b(?:did|have|had)\s+i\s+(?:(?:already|actually|ever|just|really)\s+)?(?:tell|told|say|said|promised?|quoted?|offer(?:ed)?|agreed?|mention(?:ed)?|cover(?:ed)?|commit(?:ted)?|answer(?:ed)?|give|given|gave|confirm(?:ed)?|explain(?:ed)?|ask(?:ed)?)\b/i;
+/**
+ * MORE WAYS OF ASKING IT (2026-12-20). "did i make it clear the afterburner is extra", "have i brought up dbt at all",
+ * "what on the sheet have i not mentioned yet" ask what the user said aloud and were not read as that: no telling verb
+ * from the list above, or a "not" between "i" and the verb. Without the list the answer is built from the app's own
+ * suggested lines: replayed eight times each way on the first of them, every answer without the list presented a
+ * suggestion as said ("you said plainly that it isn't free", "your USD 75,000 before discount"; the user said neither),
+ * and with the list all eight quoted the line the user did say ("an option, six thousand five hundred on this model").
+ * A statement ("i flagged it earlier") takes fewer verbs than a question ("did i talk about ..."): "i discussed it with
+ * my manager" is usually about another conversation. NATIVELY_SAID_ALOUD_MORE_VERBS=0 turns this off.
+ */
+const TOLD_PAST = String.raw`told|said|promised|quoted|offered|agreed|mentioned|covered|committed|answered|gave|given|confirmed|explained|asked`;
+const TOLD_BASE = String.raw`tell|say|promise|quote|offer|agree|mention|cover|commit|answer|give|confirm|explain|ask`;
+const SAID_ADVERB = String.raw`(?:(?:already|actually|ever|just|really|even|yet)\s+)?`;
+const MADE_CLEAR_PAST = String.raw`made\s+(?:(?:it|that|this|myself|things)\s+)?(?:(?:really|very|quite|totally|completely)\s+)?clear|brought\s+(?:\S+\s+){0,3}?up|pointed\s+(?:\S+\s+){0,2}?out|flagged|warned|clarified|stressed|spel(?:t|led)\s+(?:\S+\s+){0,3}?out`;
+const MADE_CLEAR_BASE = String.raw`make\s+(?:(?:it|that|this|myself|things)\s+)?(?:(?:really|very|quite|totally|completely)\s+)?clear|bring\s+(?:\S+\s+){0,3}?up|point\s+(?:\S+\s+){0,2}?out|flag|warn|clarify|stress|spell\s+(?:\S+\s+){0,3}?out|raised?|stated?|specif(?:y|ied)|repeat(?:ed)?|talk(?:ed)?\s+about|touch(?:ed)?\s+on|discuss(?:ed)?|go(?:ne)?\s+over|went\s+over`;
+export const OWN_PAST_SPEECH_MORE_RE = new RegExp([
+  String.raw`\bi(?:\s+have|['’]ve|\s+had)?\s+${SAID_ADVERB}(?:${MADE_CLEAR_PAST})\b`,
+  String.raw`\b(?:did|have|had)\s+i\s+${SAID_ADVERB}(?:${MADE_CLEAR_BASE}|${MADE_CLEAR_PAST})\b`,
+  String.raw`\b(?:did|have|had)(?:n['’]?t\s+i|\s+i\s+not)\s+${SAID_ADVERB}(?:${TOLD_BASE}|${TOLD_PAST}|${MADE_CLEAR_BASE}|${MADE_CLEAR_PAST})\b`,
+  String.raw`\bi\s+(?:did\s+not|didn['’]?t|have\s+not|haven['’]?t|had\s+not|hadn['’]?t|never)\s+${SAID_ADVERB}(?:${TOLD_BASE}|${TOLD_PAST}|${MADE_CLEAR_BASE}|${MADE_CLEAR_PAST})\b`,
+].join('|'), 'i');
 const MODAL_BEFORE_I_RE = /\b(?:do|does|should|would|could|can|shall|will|might|must)\s+i\b/i;
 const GLUED_BRACKET_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*$/i;
 /**
@@ -1946,7 +1967,7 @@ export function asksOwnPastSpeech(question: string | undefined): boolean {
   const whole = String(question ?? '');
   if (/\((?:rephrasing request):/.test(whole)) return false;
   const q = whole.replace(GLUED_BRACKET_RE, '');
-  return OWN_PAST_SPEECH_RE.test(q) && !MODAL_BEFORE_I_RE.test(q) && !/\byou\b/i.test(q) && !isResponseRequest(q) && !wordingRequestNote({ question: q, heard: false });
+  return (OWN_PAST_SPEECH_RE.test(q) || (process.env.NATIVELY_SAID_ALOUD_MORE_VERBS !== '0' && OWN_PAST_SPEECH_MORE_RE.test(q))) && !MODAL_BEFORE_I_RE.test(q) && !/\byou\b/i.test(q) && !isResponseRequest(q) && !wordingRequestNote({ question: q, heard: false });
 }
 /**
  * ANSWERED TO THE USER, AS "YOU" (2026-12-19). The list below is the user's own speech, written in their "I", and a
