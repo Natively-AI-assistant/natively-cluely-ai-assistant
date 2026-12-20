@@ -11596,9 +11596,13 @@ let isMultimodal = !!(imagePaths?.length);
     // After the calc filter, so hidden working is never read as prose; active only when the prompt carries "# Today".
     const { StreamingWeekdayFixer, weekdayFixContext } = await import('./llm/weekdayFix');
     const weekdayFixer = new StreamingWeekdayFixer(weekdayFixContext(...args.filter((a): a is string => typeof a === 'string')));
-    const visibleOf = (text: string): string => (text ? weekdayFixer.feed(calcFilter.feed(text)) : '');
+    // "Last year" for a result the user's material dates to another year is put right before it is shown (llm/lastYearFix.ts).
+    const { StreamingLastYearFixer, lastYearFixContext } = await import('./llm/lastYearFix');
+    const lastYearFixer = new StreamingLastYearFixer(lastYearFixContext(...args.filter((a): a is string => typeof a === 'string')));
+    const visibleOf = (text: string): string => (text ? lastYearFixer.feed(weekdayFixer.feed(calcFilter.feed(text))) : '');
     const flushFilters = (): string => {
-      const tail = weekdayFixer.feed(calcFilter.feed(reasoningFilter.finish()) + calcFilter.finish()) + weekdayFixer.finish();
+      const tail = lastYearFixer.feed(weekdayFixer.feed(calcFilter.feed(reasoningFilter.finish()) + calcFilter.finish()) + weekdayFixer.finish()) + lastYearFixer.finish();
+      if (lastYearFixer.fixed > 0) console.log(`[LastYearFix] ${lastYearFixer.fixed} "last year" corrected against the dated material`);
       if (weekdayFixer.fixed > 0) console.log(`[WeekdayFix] ${weekdayFixer.fixed} weekday(s) corrected against the calendar`);
       if (calcFilter.scratch !== null) {
         outcome.calcScratch = calcFilter.scratch;
