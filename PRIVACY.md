@@ -277,7 +277,7 @@ This is the standard data sent by any GitHub-hosted update check and is governed
 
 ### 3.4.1 In-app messages
 
-In-app messages: the app asks our server once a day (by default) which messages it should show, sending the same account details it sends for other requests, its version and platform. When Usage statistics is on, we record which messages were sent to, shown to and clicked by your account or install, to measure them. With Usage statistics off, nothing about messages is recorded.
+The app asks our server once a day (by default) which messages it should show, sending the same account details it sends for other requests, its version and platform. When Usage statistics is on, we record which messages were sent to, shown to and clicked by your account or install, to measure them. With Usage statistics off, nothing about messages is recorded.
 
 ### 3.5 Phone Mirror (Beta)
 
