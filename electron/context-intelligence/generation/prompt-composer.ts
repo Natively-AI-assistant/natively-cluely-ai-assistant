@@ -27,6 +27,7 @@ import { askedCategoryNote, jobPostingText } from './askedCategory';
 import { spokenLanguageNote } from './spokenLanguage';
 import { typedPrivatelyNote } from './typedPrivately';
 import { withDateSums } from './dateSums';
+import { withoutUnsaidCommitments } from './unsaidCommitments';
 import { writeUpNextStepsNote } from './writeUpNextSteps';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
@@ -3599,7 +3600,9 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
       // spoken reply from the transcript instead, because this sentence told
       // it assistant lines are never a source of facts; another answer padded
       // an earlier suggestion with a store it never named.
-      ? push('conversation', `${conversationHeader(input.conversationSummary)}\n${input.conversationSummary}`)
+      // A step the app suggested and the user did not say ("I'll log the claim now") is cut from the history: later
+      // answers reported it as done (2026-12-20). The notes worked out from the conversation still read it whole.
+      ? push('conversation', `${conversationHeader(input.conversationSummary)}\n${withoutUnsaidCommitments(input.conversationSummary)}`)
       : '',
     push('today', ((today: string): string => (today ? today + withDateSums(dateDistancesNote(input.now ?? new Date(), [packed.evidenceBlock, input.modeNotes ?? ''].join('\n')), input.now ?? new Date(), [packed.evidenceBlock, input.modeNotes ?? ''].join('\n')) : ''))(todayNotice(input.now ?? new Date(), d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock))),
     push('evidence_story', toolVerdict ? '' : evidenceStoryGuard(d, Boolean(packed.evidenceBlock), hasOwnWords, policy.id, Boolean(input.heardQuestion))),
