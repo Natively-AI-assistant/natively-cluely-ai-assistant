@@ -121,6 +121,11 @@ test('timeouts, image origin and size cap', () => {
   assert.match(SERVICE, /MAX_IMAGE_BYTES/);
   assert.match(SERVICE, /new AbortController\(\)/);
   assert.match(SERVICE, /redirect: 'error'/);
+  // the check and the events post refuse redirects too (final review I3), not only pictures
+  const req = section(SERVICE, 'private async request(', 'private async postEvents(');
+  assert.match(req, /method: 'GET', headers, redirect: 'error'/);
+  const post = section(SERVICE, 'private async postEvents(', 'private async fetchImage(');
+  assert.match(post, /redirect: 'error'/);
   assert.doesNotMatch(SERVICE, /res\.text\(\)/, 'the check answer is read with a byte cap');
 });
 

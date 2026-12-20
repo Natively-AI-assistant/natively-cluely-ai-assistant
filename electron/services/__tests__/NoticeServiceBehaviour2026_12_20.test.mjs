@@ -216,3 +216,67 @@ test('shutdown writes the pending state at once', async () => {
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).etag, '"e1"');
   assert.equal(fs.existsSync(`${file}.quit.tmp`), false);
 });
+
+// ---------- final review fixes (2026-12-20) ----------
+
+test('a redirect on the check or the events post is a failure, never followed', async () => {
+  const inits = [];
+  const spy = async (url, init) => { inits.push({ url: String(url), redirect: init?.redirect }); return fetch(url, init); };
+  const s = service({ fetchImpl: spy });
+  await s.request({ etag: null });
+  await s.postEvents([{ campaign_id: 'campaign-aaaa', event: 'shown', occurred_at: new Date().toISOString() }]);
+  assert.deepEqual(inits.map((i) => i.redirect), ['error', 'error']);
+  // and against a real 3xx: the check is an error (the client retries later), not the target's answer
+  checkHandler = (req, res) => { res.writeHead(302, { location: '/img/ok.png' }); res.end(); };
+  assert.deepEqual(await s.request({ etag: null }), { status: 'error' });
+  checkHandler = (req, res) => {
+    res.writeHead(200, { etag: '"e1"', 'content-type': 'application/json' });
+    res.end(JSON.stringify({ v: 1, campaigns: [], next_check_after_s: 86400, global_gap_hours: 24 }));
+  };
+});
+
+test('an unreadable state file: nothing is shown this session, checks go on', async () => {
+  const fakeNotice = { campaignId: 'campaign-aaaa', payload: { images: [] }, images: {} };
+  // readable (missing) file: the held notice is handed on
+  const ok = service();
+  ok.start();
+  await ok.checkIfDue('launcher_shown');
+  ok.client.current = () => fakeNotice;
+  assert.equal(ok.current()?.campaignId, 'campaign-aaaa');
+  ok.shutdown();
+
+  // a folder where the file should be: the read fails with something other than ENOENT
+  const dir = freshDir();
+  fs.mkdirSync(path.join(dir, 'server-notices.json'));
+  const s = service({ dir });
+  const before = seen.length;
+  s.start();
+  await s.checkIfDue('launcher_shown');
+  assert.ok(seen.length > before, 'the check still ran');
+  s.client.current = () => fakeNotice;
+  assert.equal(s.current(), null, 'with the shows history unknown, a max_shows:1 notice must not show again');
+  s.shutdown();
+  assert.equal(fs.statSync(path.join(dir, 'server-notices.json')).isDirectory(), true, 'the file is left as it was');
+});
+
+test('quit during an async write with nothing pending writes the latest state at once', async () => {
+  const dir = freshDir();
+  const file = path.join(dir, 'server-notices.json');
+  const s = service({ dir });
+  s.start();
+  // hold the write queue so the debounced write is queued but not finished
+  let release;
+  s.writing = new Promise((r) => { release = r; });
+  await s.checkIfDue('launcher_shown');
+  await sleep(700); // the 500 ms debounce fired: pending is null, the write is in flight
+  assert.equal(s.pending, null);
+  assert.equal(s.writeInFlight, true);
+  assert.equal(fs.existsSync(file), false);
+  s.shutdown();
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).etag, '"e1"', 'written synchronously on quit');
+  release();
+  await sleep(100);
+  assert.equal(s.writeInFlight, false);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).etag, '"e1"');
+  assert.equal(fs.existsSync(`${file}.tmp`), false, 'the older async write stood down');
+});

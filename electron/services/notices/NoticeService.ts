@@ -180,6 +180,8 @@ export class NoticeService {
   private pending: NoticeState | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private writing: Promise<void> = Promise.resolve();
+  /** An async write was queued and has not finished: quit must write the latest state itself. */
+  private writeInFlight = false;
   /** the client's state object (mutated in place): the newest state to write */
   private lastState: NoticeState | null = null;
   private saveFailures = 0;
@@ -264,6 +266,9 @@ export class NoticeService {
 
   current(): RendererNotice | null {
     if (!this.client) return null;
+    // The state file could not be read: the per-device history (shows, gaps,
+    // retirements) is unknown this session, so nothing is shown. Checks go on.
+    if (this.readOnly) return null;
     try {
       const c = this.client.current();
       if (!c) return null;
@@ -294,7 +299,10 @@ export class NoticeService {
    */
   shutdown(): void {
     if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
-    const s = this.pending;
+    // Nothing pending but an async write still running: the process may exit
+    // before its rename, so the newest state is written here (the async write
+    // then sees the newer sync generation and keeps this copy).
+    const s = this.pending ?? (this.writeInFlight ? this.lastState : null);
     this.pending = null;
     // a failed write keeps it pending, for the process-exit call or a cancelled quit
     if (s && !this.writeSync(s)) this.pending = s;
@@ -424,7 +432,8 @@ export class NoticeService {
       const headers = await this.headers(url);
       if (etag) headers['If-None-Match'] = etag;
       t = timed(REQUEST_TIMEOUT_MS);
-      const res = await this.fetchImpl(url, { method: 'GET', headers, signal: t.signal });
+      // a 3xx is a failure (retried on the next check), never followed with the key on
+      const res = await this.fetchImpl(url, { method: 'GET', headers, redirect: 'error', signal: t.signal });
       if (res.status === 304) {
         return {
           status: 304,
@@ -453,7 +462,7 @@ export class NoticeService {
       const headers = await this.headers(url);
       headers['content-type'] = 'application/json';
       t = timed(REQUEST_TIMEOUT_MS);
-      const res = await this.fetchImpl(url, { method: 'POST', headers, body: JSON.stringify({ events }), signal: t.signal });
+      const res = await this.fetchImpl(url, { method: 'POST', headers, body: JSON.stringify({ events }), redirect: 'error', signal: t.signal });
       if (res.ok) return true;
       // 400: a batch the server will never take; drop it rather than block the queue
       if (res.status === 400) {
@@ -525,7 +534,10 @@ export class NoticeService {
       let json: string;
       try { json = JSON.stringify(s); } catch { return; }
       const gen = this.syncGen;
-      this.writing = this.writing.then(() => this.writeAsync(s, json, gen)).catch(() => { /* handled inside */ });
+      this.writeInFlight = true;
+      const p = this.writing.then(() => this.writeAsync(s, json, gen)).catch(() => { /* handled inside */ });
+      this.writing = p;
+      void p.finally(() => { if (this.writing === p) this.writeInFlight = false; });
     }, ms);
     (this.saveTimer as { unref?: () => void }).unref?.();
   }
