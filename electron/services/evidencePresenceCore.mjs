@@ -1,8 +1,8 @@
 // Purchase evidence check-ins (2026-12-20). The app tells our server when a
 // licence is activated, and checks in once a UTC day while a licence or an API
-// key is active: POST /v1/evidence/presence, body { kind, install_id }. The
-// server keeps the IP and the time as evidence for a disputed payment; the app
-// ignores the answer.
+// key is saved in the app: POST /v1/evidence/presence, body { kind, install_id }.
+// The server keeps the IP, the app's user agent and the time as evidence for a
+// disputed payment; the app ignores the answer.
 //
 //   licence_activated   a Dodo or Gumroad licence names itself by its hash
 //                       (x-natively-licence, never the key); a natively_api
@@ -37,9 +37,13 @@ const trimmed = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined
  *   store: { load: () => ({ lastDay?: string } | null), save: (read: () => unknown) => Promise<boolean> },
  *   isEnabled: () => boolean,
  *   now?: () => number, timeoutMs?: number, log?: (line: string) => void,
+ *   userAgent?: string,
  * }} deps
+ *   userAgent: the app's own, sent as user-agent on every check-in.
  */
-export function createEvidencePresence({ endpoint, fetchImpl, headers, installId, apiKey, store, isEnabled, now = Date.now, timeoutMs = 10_000, log = () => {} }) {
+export function createEvidencePresence({ endpoint, fetchImpl, headers, installId, apiKey, store, isEnabled, now = Date.now, timeoutMs = 10_000, log = () => {}, userAgent }) {
+  /** @type {Record<string, string>} */
+  const agent = trimmed(userAgent) ? { 'user-agent': trimmed(userAgent) } : {}
   /** @type {string | undefined} */
   let lastDay
   let lastDayRead = false
@@ -82,7 +86,7 @@ export function createEvidencePresence({ endpoint, fetchImpl, headers, installId
         try {
           const res = await fetchImpl(endpoint, {
             method: 'POST',
-            headers: { 'content-type': 'application/json', ...caller },
+            headers: { 'content-type': 'application/json', ...agent, ...caller },
             body: JSON.stringify({ kind, install_id: id }),
             // The API key goes to this address and no other.
             redirect: 'error',

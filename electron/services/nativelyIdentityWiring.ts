@@ -1,13 +1,15 @@
 // Who this install is, for the Natively API: wires nativelyIdentityCore.mjs to
 // the app (the hardware id, the stored Pro licence, the one Gumroad identify),
 // and evidencePresenceCore.mjs (a licence activation, and a daily check-in while
-// a licence or API key is active, kept as purchase evidence).
+// a licence or API key is saved in the app, kept as purchase evidence).
 //
 // No platform branches: the native module reads the hardware id on each
-// platform, paths come from Electron.
+// platform, paths come from Electron. The check-ins' user agent names the
+// platform as a value in a string, the same code on macOS and Windows.
 
 import { app } from 'electron';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { nativelyApiBase } from './nativelyApiBase';
 import { createEvidencePresence } from './evidencePresenceCore.mjs';
@@ -77,6 +79,7 @@ function evidencePresence() {
     // production. Not Usage statistics: purchase evidence goes either way.
     isEnabled: () => app.isPackaged === true || !!process.env.NATIVELY_API_URL,
     log: (line: string) => console.log(line),
+    userAgent: `Natively/${app.getVersion()} (${process.platform}; ${os.release()}; ${process.arch})`,
   });
 }
 

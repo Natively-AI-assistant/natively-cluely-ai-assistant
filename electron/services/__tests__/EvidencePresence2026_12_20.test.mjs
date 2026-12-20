@@ -1,6 +1,6 @@
 // Purchase evidence check-ins (2026-12-20): the app tells natively-api when a
 // licence is activated, and once a UTC day while a licence or API key is
-// active (POST /v1/evidence/presence). The server records the IP and the time
+// saved in the app (POST /v1/evidence/presence). The server records the IP and the time
 // as dispute evidence; the app ignores the answer.
 //
 // What must never happen: the raw licence key in the request, more than one
@@ -44,7 +44,7 @@ function memoryStore(initial = null) {
  * One client. `identity` is what nativelyIdentityHeaders() would answer;
  * `fail` makes that many fetches reject before they start answering 204.
  */
-function harness({ enabled = true, identity = { 'x-natively-device': HWID }, apiKey, store = memoryStore(), fail = 0, at = '2026-12-20T09:00:00Z', installId = INSTALL } = {}) {
+function harness({ enabled = true, identity = { 'x-natively-device': HWID }, apiKey, store = memoryStore(), fail = 0, at = '2026-12-20T09:00:00Z', installId = INSTALL, userAgent } = {}) {
   const clock = { t: Date.parse(at) };
   const calls = [];
   const logs = [];
@@ -63,6 +63,7 @@ function harness({ enabled = true, identity = { 'x-natively-device': HWID }, api
     isEnabled: () => enabled,
     now: () => clock.t,
     log: (line) => logs.push(line),
+    userAgent,
   });
   return { presence, calls, logs, store, clock, state };
 }
@@ -118,6 +119,25 @@ describe('createEvidencePresence', () => {
     h.presence.licenceActivated({ key: API_KEY, provider: 'natively_api' });
     await settle();
     assert.equal(h.calls[0].redirect, 'error');
+  });
+
+  test('the app\'s user agent goes with every check-in, licence and daily alike', async () => {
+    for (const platform of ['darwin', 'win32']) {
+      const ua = `Natively/3.3.2 (${platform}; 25.0.0; arm64)`;
+      const h = harness({ userAgent: ua, apiKey: API_KEY });
+      h.presence.licenceActivated({ key: DODO, provider: 'dodo' });
+      h.presence.dailyTick();
+      await settle();
+      assert.equal(h.calls.length, 2, platform);
+      for (const c of h.calls) assert.equal(c.headers['user-agent'], ua, `${platform} ${c.body.kind}`);
+    }
+  });
+
+  test('no user agent given: no user-agent header of our own', async () => {
+    const h = harness();
+    h.presence.licenceActivated({ key: DODO, provider: 'dodo' });
+    await settle();
+    assert.equal(h.calls[0].headers['user-agent'], undefined);
   });
 
   // ── Daily ──────────────────────────────────────────────────────────────────
@@ -306,7 +326,11 @@ describe('wiring', () => {
     assert.equal(src.match(/isEnabled: \(\) => app\.isPackaged === true \|\| !!process\.env\.NATIVELY_API_URL/g)?.length, 2, 'the same switch as the Gumroad identifier');
     assert.match(src, /getNativelyApiKey\(\)/);
     assert.match(src, /setTimeout\(\(\) => \{[\s\S]*?presence\.dailyTick\(\);[\s\S]*?setInterval\([\s\S]*?\)\.unref\?\.\(\);[\s\S]*?\}, readAfterMs \+ DAILY_FIRST_AFTER_MS\)\.unref\?\.\(\);/);
-    assert.ok(!/process\.platform/.test(src), 'the same on macOS and Windows');
+    // The user agent names the platform as a value in a string; that is the
+    // one use of process.platform allowed here, and it is not a branch.
+    const UA = 'userAgent: `Natively/${app.getVersion()} (${process.platform}; ${os.release()}; ${process.arch})`';
+    assert.ok(src.includes(UA), 'the app\'s user agent goes to the core');
+    assert.ok(!/process\.platform/.test(src.replace(UA, '')), 'the same on macOS and Windows: no platform branch');
     assert.doesNotMatch(src, /telemetryEnabled|usageStatistics/, 'not gated by Usage statistics');
   });
 

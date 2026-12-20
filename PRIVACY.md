@@ -31,6 +31,7 @@ We've designed Natively to keep as much of your data on your device as possible.
 - For the **Free Trial**, we additionally store anti-abuse signals (rate-limited IP, trial tokens, basic usage counters). The trial **starts by itself** the first time you start a meeting with no AI of your own set up, and the meeting overlay tells you when it does. It then runs for 30 minutes on the clock, across meetings. While it runs, your meetings' audio and your questions are processed through the Natively API (§4.4).
 - **Every installation**, paid or not, reports **product-usage events** to our own servers: that the app was opened on a given day, that a meeting was held, which features were used, that a trial was started, that a plan page was opened, and the like. They are **linked to your device and, if you have one, your trial, Natively key or Pro licence**. They cannot contain anything you say, see or type. They are on by default, and you can turn them off. See §3.2.1.
 - Installed copies also send **diagnostics** to our servers: timings, errors, which provider and model answered, how much sound each audio channel picked up in a meeting, and which settings were changed. They are **linked to your device and account**, so we can find them when you contact us, and our server passes them to our log, error-tracking and analytics services (Axiom, Sentry, PostHog). They are built so they don't contain anything you say, see or type, and they never contain a key; error messages are sent with personal details removed. They are on by default, and the same switch turns them off. See §3.2.2.
+- When you buy or activate a licence, we keep your IP address, country and browser or app details for **180 days** to protect against card fraud and chargebacks. See §3.3.1.
 - We **do not sell** your data. We **do not use your content to train AI models**, except the meeting transcripts you choose to share to improve Auto Answer (§3.7). The desktop app also sends anonymous usage events to **Google Analytics**: that the app was opened or closed, which feature or AI model was used, and how long a session lasted. These events never contain anything you say, see or type, and IP addresses are anonymised. We don't use advertising or marketing trackers inside the desktop app.
 
 The rest of this document explains those flows in detail.
@@ -75,6 +76,7 @@ For Natively Pro, the Natively API, and the Free Trial we maintain a small opera
 | Diagnostics — timings and counts from the answer pipeline (how long a step took, how many documents were consulted, whether re-ranking ran) | Diagnose slow or failing behaviour | 30 days in Axiom; error events up to 90 days in Sentry; the short list sent to PostHog for as long as our PostHog plan keeps data (§3.2.2) |
 | Free Trial token, started_at / expires_at | Provide and time-limit the trial | Until 90 days after trial expiry |
 | Anti-abuse signals (rate-limited IP, multi-account heuristics) | Prevent trial farming, refund-rebuy abuse, license sharing | Up to 12 months from last signal |
+| Purchase and licence security records: IP address, country, user agent, times (§3.3.1) | Prevent card fraud and answer payment disputes | 180 days, then deleted |
 | Support correspondence | Answer your questions and keep a record of what we agreed | Up to 3 years from the last message in the thread |
 
 We do **not** store the audio you capture, the screen content you capture, your transcripts, your prompts, or your generated outputs on our servers, except the meeting transcripts you choose to share to improve Auto Answer (§3.7) and the short transcript excerpts our server logs when you use Natively speech-to-text (§4.4).
@@ -267,7 +269,7 @@ Payments are processed by **Dodo Payments**. Card details, bank details, and sim
 
 ### 3.3.1 Purchase and licence security
 
-When you start a checkout, activate a licence, and once a day while a licence or Natively key is active, we store your network (IP) address, your browser or app version, and your country. We keep this for 180 days and use it only to prevent fraud and to answer payment disputes. It is not used for analytics or marketing, and it is not shared, except with our payment provider (Dodo Payments) when a payment is disputed. Checkout links from the app and these licence check-ins carry your install id even when Usage statistics is off.
+When you start a checkout, activate a licence, and once a day while a licence or Natively key is saved in the app, we store your network (IP) address, your browser or app details (the user agent), and your country. We keep this for 180 days and use it only to prevent fraud and to answer payment disputes. It is not used for analytics or marketing, and it is not shared, except with our payment provider (Dodo Payments) when a payment is disputed. Checkout links from the app and these licence check-ins carry your install id even when Usage statistics is off.
 
 ### 3.4 What software updates send
 
