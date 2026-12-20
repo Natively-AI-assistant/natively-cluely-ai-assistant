@@ -2457,6 +2457,32 @@ export function introducesThemself(line: string, name: string): boolean {
   if (new RegExp(String.raw`\b(?:is|was|isn['’]t|are|when|if|once|until|while|with|have|has|got)\s+(?:\p{L}+\s+){0,2}${n}\s+here(?![\p{L}])`, 'iu').test(text)) return false;
   return new RegExp(String.raw`(?<![\p{L}])(?:${n} here(?=\s*[,.!]|\s*$|\s+(?:too|as well|now|also|and|I\b))|[Tt]his is ${n}|[Ii]t['’]s ${n}(?=\s*[,.!]|\s*$|\s+here)|${n} speaking|I['’]m ${n}|I am ${n}|[Mm]y name is ${n})(?![\p{L}])`, 'u').test(text);
 }
+/**
+ * THE USER INTRODUCED THEM (2026-12-20). "Dobrý den Tomáš, welcome. I am Jana, and this is Petr, our chief
+ * instructor." Later the candidate asks "Petr, how many people fail the final exam?" and the app answered it as the
+ * user, 2 of 2 recordings ("I'll look into how recent groups did on the final exam and get that back to you"), and
+ * the note of the interview then listed pass rates as owed. No other sign applies: nobody has said the user's name,
+ * there is no group greeting and no round of questions. The user's own words are the best proof there is that the
+ * name is someone else's. Only forms that cannot be the user naming themself: "I am Jana, and this is Petr" (another
+ * name first), "this is Petr, our ...", "this is my colleague Petr", "with me is Petr", "our instructor Petr is ...",
+ * "Petr is joining us", "let me introduce Petr". Not "this is Petr" alone, nor "this is Petr from Acme": that is how
+ * people give their own name on a call. NATIVELY_NAME_INTRODUCED_BY_USER=0 turns it off.
+ */
+export function userIntroducesAnother(name: string, conversation: string | undefined): boolean {
+  if (!/^\p{Lu}[\p{L}'’-]+$/u.test(name)) return false;
+  const n = name; // letters, apostrophes and hyphens only (checked above)
+  const role = String.raw`(?:[Mm]y|[Oo]ur)\s+(?:[\p{L}-]+\s+){1,4}`;
+  const re = new RegExp([
+    String.raw`(?:I am|I['’]m|[Mm]y name is|[Tt]his is)\s+(?!${n}(?![\p{L}]))\p{Lu}[\p{L}'’-]+[^.?!]{0,60}?(?:,|\band)\s+(?:and\s+)?this is ${n}(?![\p{L}])`,
+    String.raw`[Tt]his is ${n},?\s+(?:my|our|he|she|they)(?![\p{L}])`,
+    String.raw`[Tt]his is ${role}${n}(?![\p{L}])`,
+    String.raw`(?:[Ww]ith me|[Bb]eside me|[Nn]ext to me|[Jj]oining (?:me|us)|[Jj]oined by|[Aa]longside me)\s+(?:(?:today|here|now)\s+)?(?:is\s+)?(?:${role})?${n}(?![\p{L}])`,
+    String.raw`${role}${n}\s+(?:is|will be|has|here)(?![\p{L}])`,
+    String.raw`(?<![\p{L}])${n}\s+(?:is|will be)\s+(?:joining|sitting in|with (?:me|us)|here with (?:me|us))(?![\p{L}])`,
+    String.raw`(?:[Ll]et me|I['’]d like to|[Mm]ay I|[Cc]an I) introduce\s+(?:you to\s+)?(?:${role})?${n}(?![\p{L}])`,
+  ].join('|'), 'u');
+  return [...String(conversation ?? '').matchAll(/^\[ME\]:\s*(.*)$/gm)].some((m) => re.test(m[1]));
+}
 export function namedAddresseeNote(question: string, heard: boolean, conversation?: string, material?: string, known?: KnownUser): string {
   if (!heard || process.env.NATIVELY_NAMED_ADDRESSEE_NOTE === '0') return '';
   const given = NAME_NOT_TAKEN_MODES.has(String(known?.modeId)) ? undefined : known?.userName;
@@ -2548,7 +2574,8 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
     // A name the transcript "learned" that is not the user's real one is a product asked about twice ("Tallyo, what
     // would the price be?"), so on a one-to-one call it proves nothing either.
     : said && (owner || (someoneElse() && (seen.userName || spokenTo()))) ? `The user is "${said}"`
-    : ownerBeforeNameSaid ? `The user is "${mine[0]}"` : '';
+    : ownerBeforeNameSaid ? `The user is "${mine[0]}"`
+    : process.env.NATIVELY_NAME_INTRODUCED_BY_USER !== '0' && !seen.userAnsweredToIt && userIntroducesAnother(name, conversation) ? `The user introduced "${name}" to the others` : '';
   if (!reason) return '';
   const comma = new RegExp(String.raw`\b${name},`).test(question) ? ',' : '';
   return `\n(It opens with "${name}${comma}". ${reason}, so "${name}" is not the user. `
