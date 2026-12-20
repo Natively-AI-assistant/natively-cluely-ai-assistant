@@ -73,7 +73,7 @@ export function reduceDashes(text: string): string {
 
     // ASCII hyphen as a sentence connector: space-hyphen-space mid-line,
     // not at line start (which is bullet), not as a command-line flag prefix.
-    result = result.replace(/(?<=[A-Za-z]) - (?=[A-Za-z])/g, ", ");
+    result = result.replace(PROSE_HYPHEN_RE, ", ");
 
     // Tidy up artifacts
     result = result.replace(/,\s*,+/g, ",");      // double commas
@@ -90,6 +90,13 @@ export function reduceDashes(text: string): string {
 
     return result;
 }
+
+/**
+ * A hyphen that joins two stretches of prose: a word of two letters or more on each side. A single letter beside it
+ * is a variable ("v - u", "x - y"), and a formula can reach this rule outside any math marks, or with its marks split
+ * across two chunks of a stream. "I", the one single-letter word that opens a clause, still counts on the right.
+ */
+const PROSE_HYPHEN_RE = /(?<=[A-Za-z]{2}) - (?=[A-Za-z]{2}|I\b)/g;
 
 /**
  * Stateful, streaming-safe dash reducer. The old stateless chunk reducer
@@ -134,10 +141,11 @@ function reduceProseDashes(segment: string): string {
     // the user ("**Source:** \u0001INL0\u0001, Section DEBUG-201").
     let s = segment.replace(/`[^`\n]+`/g, (m) => { inline.push(m); return `INL${inline.length - 1}`; });
     const math: string[] = [];
-    s = s.replace(/\$[^$\n]+\$/g, (m) => { math.push(m); return `MATH${math.length - 1}`; });
+    // "\(a = (v - u)/t\)" is math too (2026-12-20: a lecture answer was shown "(v, u)/t").
+    s = s.replace(/\$[^$\n]+\$|\\\([^\n]*?\\\)|\\\[[^\n]*?\\\]/g, (m) => { math.push(m); return `MATH${math.length - 1}`; });
     s = s
         .replace(/\s*[—–]\s*/g, ", ")
-        .replace(/(?<=[A-Za-z]) - (?=[A-Za-z])/g, ", ");
+        .replace(PROSE_HYPHEN_RE, ", ");
     math.forEach((m, i) => { s = s.replace(`MATH${i}`, () => m); });
     inline.forEach((c, i) => { s = s.replace(`INL${i}`, () => c); });
     return s;
