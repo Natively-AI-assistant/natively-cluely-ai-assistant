@@ -208,9 +208,8 @@ before this version of the app. We can look up one person's history by their ema
 need to, for example to answer a support question.
 
 **Turning it off.** Open **Settings › General › Advanced** and turn off **Usage statistics**. That
-stops these events, discards any that had not been sent yet, and stops the identifier being added
-to checkout links. It is on by default. It also stops the diagnostics in §3.2.2. It does not stop the request
-log, device links and Pro licence link in §3.2: those are part of running the service. If you email **privacy@heynatively.com**, we will also
+stops these events and discards any that had not been sent yet. It is on by default. It also stops the diagnostics in §3.2.2. It does not stop the request
+log, device links and Pro licence link in §3.2: those are part of running the service. Checkout links from the app and licence check-ins carry your install id even when Usage statistics is off. If you email **privacy@heynatively.com**, we will also
 delete the events already reported for your device and account.
 
 The switch does not change the records described in §3.2 (the usage ledger, licence activity, the
@@ -237,7 +236,7 @@ when you have one, your trial, Natively key or Pro licence.
   them, how many transcript lines came out (a count, never the text), which speech service was used
   and the kind of audio device; when a setting changes, which one (the AI or speech service, Auto
   Answer, the mode, Undetectable) and what it changed to, never a key; whether the app has permission to use the microphone and to record the screen, and when that changes; the kind of audio devices in use (never their names), when they change, and when capture starts, stops or fails; when app windows open, close, stop responding or crash, and when click-through or Undetectable is turned on or off; whether each keyboard shortcut could be registered; the results of key, licence and update checks; a summary of how much memory and processor time the app used during each meeting and each run, and a note when memory use gets very high; an identifier for each launch of the app and each meeting, and the order of events within a launch; the app version, the operating system and its version, the processor type, the random installation identifier, your hardware identifier, and the country your
-  connection comes from (worked out from the address, which is not kept).
+  connection comes from (worked out from the address, which is not kept with the event).
 - **What they never contain:** anything you say, see or type: no audio, transcript, prompt, answer,
   note, document, résumé, screenshot or clipboard content, and no API key, password, licence key
   or hash of one. The app removes these before sending, and our server removes them again before
