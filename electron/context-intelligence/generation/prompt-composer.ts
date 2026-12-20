@@ -22,6 +22,7 @@ import { markedLabelRewriteFor, rewriteMarkedEvidence, rewriteMarkedText } from 
 import { ownAnswerShapeSection, ownAnswerShapeSystemSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE, asksHoursWorked, PRESENCE_ASK_NOTE_OPENING } from './ownAnswerShape';
 import { privateTypedNote } from './privateFacts';
 import { statedCountNote } from './statedCount';
+import { ownSlipNote } from './ownSlip';
 import { statedWeekdayNote } from './statedWeekday';
 import { questionDateSumNote } from './questionDateSum';
 import { notDecidedNote } from './notDecidedYet';
@@ -2682,6 +2683,15 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
     // would the price be?"), so on a one-to-one call it proves nothing either.
     : said && (owner || (someoneElse() && (seen.userName || spokenTo()))) ? `The user is "${said}"`
     : ownerBeforeNameSaid ? `The user is "${mine[0]}"`
+    // THE OTHERS SAID THEY ARE HERE, AND THE USER IS SOMEONE ELSE (2026-12-20). "Merci, Dr Ndiaye. ... Her co-author,
+    // Moussa Sarr, who led the roof work, is also here." Then "Moussa, how long did it take your team to coat one
+    // roof?" was answered as the presenter in 2 of 2 recordings ("We didn't record how long a coating took"). The
+    // other side called the user by title and surname only, so the name the app has (Awa) was never heard and no
+    // reason above applied. A person the other side says is present, under a name that is not the user's, is another
+    // person. NATIVELY_NAME_PRESENT_KNOWN_USER=0 turns this off.
+    : process.env.NATIVELY_NAME_PRESENT_KNOWN_USER !== '0' && !said && !seen.userAnsweredToIt && mine.length > 0
+      && [...String(conversation ?? '').matchAll(/^\[INTERVIEWER\]:\s*(.*)$/gm)].some((m) => saidToBePresent(m[1], name))
+      ? `The others said "${name}" is here as well, and the user is "${mine[0]}"`
     : process.env.NATIVELY_NAME_INTRODUCED_BY_USER !== '0' && !seen.userAnsweredToIt && userIntroducesAnother(name, conversation) ? `The user introduced "${name}" to the others`
     : process.env.NATIVELY_NAME_GREETED_BY_USER !== '0' && !seen.userAnsweredToIt && userGreeted(name, conversation) ? `The user greeted "${name}" by name` : '';
   if (!reason) return '';
@@ -3764,7 +3774,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + compareAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + greetingLanguageNote(d.resolvedQuestion, true) + languageDriftNote(d.resolvedQuestion, true, input.conversationSummary) + presenceAskNote(d.resolvedQuestion, true, input.conversationSummary, policy.id) + statedCountNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: packed.evidenceBlock, modeId: policy.id }) + (toolVerdict ? '' : statedWeekdayNote({ question: String(d.resolvedQuestion ?? ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), conversation: input.conversationSummary, now: input.now ?? new Date() }))
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + compareAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + greetingLanguageNote(d.resolvedQuestion, true) + languageDriftNote(d.resolvedQuestion, true, input.conversationSummary) + presenceAskNote(d.resolvedQuestion, true, input.conversationSummary, policy.id) + statedCountNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: packed.evidenceBlock, modeId: policy.id }) + ownSlipNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, conversation: input.conversationSummary, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n') }) + (toolVerdict ? '' : statedWeekdayNote({ question: String(d.resolvedQuestion ?? ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), conversation: input.conversationSummary, now: input.now ?? new Date() }))
       + supposedNoticeNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, now: input.now })
       + questionDateSumNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), conversation: input.conversationSummary, now: input.now })
       + (toolVerdict ? '' : notDecidedNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n') }))
