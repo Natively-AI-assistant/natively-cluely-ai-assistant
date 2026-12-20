@@ -13552,6 +13552,26 @@ if (process.env.THINKING_MATRIX === '1') {
   mcpStartTimer.unref?.();
   app.once('before-quit', () => clearTimeout(mcpStartTimer));
 
+  // Server notices (2026-12-20): the first check is off the launch path, after
+  // the identity source and credentials above are ready. A development run
+  // without NATIVELY_NOTICES_URL leaves it off. On quit the pending state is
+  // written at once and queued events are sent if the network allows.
+  const noticesStartTimer = setTimeout(() => {
+    try { require('./services/notices/NoticeService').NoticeService.getInstance().start(); } catch (err) {
+      console.warn('[Init] server notices not started (non-fatal):', (err as Error)?.message);
+    }
+  }, 5000);
+  noticesStartTimer.unref?.();
+  const stopNotices = () => {
+    try { require('./services/notices/NoticeService').NoticeService.getInstance().shutdown(); } catch { /* never in the way of the exit */ }
+  };
+  app.once('before-quit', () => {
+    clearTimeout(noticesStartTimer);
+    stopNotices();
+  });
+  // restart-app and a Windows session end can exit without before-quit
+  process.once('exit', stopNotices);
+
   maybeForceDevPermissionBanner(appState);
 
   // Note: We do NOT force dock show here anymore, respecting stealth mode.

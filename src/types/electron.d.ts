@@ -2,6 +2,14 @@ import type { AssistCatchUp, AssistDailyBrief, AssistEvent, AssistLiveRecap, Ass
 // Phase 3 — DynamicActionPayload mirrors electron/services/dynamic-actions/DynamicAction.ts.
 // Kept as a structural interface (not a class import) to preserve the strict main↔renderer
 // type boundary — the renderer never imports from electron/* directly.
+/** A server notice as the renderer receives it (electron/services/notices/NoticeService.ts): no envelope, pictures as data: URLs. */
+export interface RendererNotice {
+  campaignId: string
+  payload: import('../lib/notices/noticeSchema.mjs').NoticePayload
+  /** image id → data:image/(png|jpeg|webp);base64,... */
+  images: Record<string, string>
+}
+
 /** Mirrors DeciderInstallState (electron/premium/autoAnswer.ts, AutoAnswerModelInstall). */
 export type AutoAnswerModelInstall =
   | { state: 'unsupported' }
@@ -458,6 +466,12 @@ export interface ElectronAPI {
   funnelEnabled: () => Promise<boolean>
   cardsImportLegacy: (legacy: import('../lib/cards/cardPolicy.mjs').LegacyCardHistory) => Promise<{ ok: boolean; ledger?: import('../lib/cards/cardPolicy.mjs').Ledger; error?: string }>
   onCardsChanged: (cb: (ledger: import('../lib/cards/cardPolicy.mjs').Ledger) => void) => () => void
+  // Server notices (2026-12-20): the message to show now, if any; pictures are data: URLs, never remote.
+  noticesGetCurrent: () => Promise<RendererNotice | null>
+  /** The launcher is on screen: ask the server if a check is due. */
+  noticesCheckIfDue: () => Promise<{ ok: boolean }>
+  noticesRecord: (campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId?: string }) => Promise<{ ok: boolean; error?: string }>
+  onNoticesChanged: (cb: () => void) => () => void
   onTrialEnded:   (cb: (data: { choice: string; expiresAt?: string; showEndedCard?: boolean }) => void) => () => void
   onTrialAllowanceLow?: (cb: (data: { expiresAt?: string | null }) => void) => () => void
   /** Emitted by `trial:start`, so a trial claimed mid-session unlocks Pro surfaces without a relaunch. */

@@ -25,6 +25,7 @@ import { shouldEndTrialForUsedAllowance, isTrialAllowanceLow } from '../src/lib/
 import { onNativelyPlanLimit } from './llm/nativelyPlanLimitEvents';
 import { stripGistTrailer } from '../src/lib/displayMarkup';
 import { CardLedger } from './services/cards/CardLedger';
+import { NoticeService } from './services/notices/NoticeService';
 import { funnelTelemetry } from './services/FunnelTelemetry';
 import { checkFunnelProps, SURFACES as FUNNEL_SURFACES } from '../src/lib/funnel/funnelCatalog.mjs';
 import { mapTrialStartResult, resolveEntitlement, resolveMeetingAi, trialCardActionForChoice, usesLocalModel } from '../src/lib/funnel/funnelState.mjs';
@@ -789,6 +790,9 @@ export function initializeIpcHandlers(appState: AppState): void {
     // settle it now so an open "Trial ended" card closes at once.
     settleExpiredTrial('credentials changed');
     healOrphanedTrialSentinel('credentials changed');
+    // Server notices: a new key, trial or licence may be offered other
+    // messages. Cheap; checks only when the caller's identity really changed.
+    try { NoticeService.getInstance().noteCredentialsChanged(); } catch { /* best effort */ }
   };
 
   // Separate from credentials-changed: a refreshed catalogue is not a credential
@@ -14349,6 +14353,11 @@ export function initializeIpcHandlers(appState: AppState): void {
         headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
         signal: AbortSignal.timeout(8000),
       });
+      // Server notices: the server's notice set changed since the last check.
+      try {
+        const noticesVersion = res.headers.get('x-natively-notices');
+        if (noticesVersion) NoticeService.getInstance().noteServerVersion(noticesVersion);
+      } catch { /* best effort */ }
       const body = (await res.json().catch(() => ({}))) as any;
       // The server's verdict on this key, for key_entered (/v1/usage authenticates it).
       observeKeyUsage(key, res.status);
@@ -15364,6 +15373,44 @@ export function initializeIpcHandlers(appState: AppState): void {
     } catch (e: any) {
       return { ok: false, error: e?.message || 'import_failed' };
     }
+  });
+
+  // ── Server notices (2026-12-20) ──────────────────────────────────────────────
+  // Messages the server signs (services/notices/NoticeService.ts). The renderer
+  // gets only RendererNotice (payload + data: URL pictures), never envelopes.
+  NoticeService.getInstance().setOnChange(() => {
+    const launcher = appState.getWindowHelper().getLauncherWindow();
+    if (launcher && !launcher.isDestroyed()) launcher.webContents.send('notices:changed');
+  });
+
+  safeHandle('notices:get-current', async () => {
+    try { return NoticeService.getInstance().current(); } catch { return null; }
+  });
+
+  // The renderer reports only that the launcher is on screen; it cannot pick another trigger.
+  safeHandle('notices:check-if-due', async () => {
+    try { await NoticeService.getInstance().checkIfDue('launcher_shown'); } catch { /* never throws */ }
+    return { ok: true };
+  });
+
+  const NOTICE_CARD_OUTCOME: Readonly<Record<string, 'shown' | 'acted' | 'later'>> = {
+    shown: 'shown', clicked: 'acted', closed: 'later',
+  };
+  safeHandle('notices:record', async (_, campaignId: unknown, event: unknown, meta?: unknown) => {
+    if (typeof campaignId !== 'string' || typeof event !== 'string') return { ok: false, error: 'invalid' };
+    if (!['shown', 'clicked', 'closed', 'render_failed'].includes(event)) return { ok: false, error: 'unknown_event' };
+    const rawButton = meta && typeof meta === 'object' ? (meta as { buttonId?: unknown }).buttonId : undefined;
+    const noticeMeta = typeof rawButton === 'string' ? { buttonId: rawButton } : undefined;
+    NoticeService.getInstance().record(campaignId, event as 'shown' | 'clicked' | 'closed' | 'render_failed', noticeMeta);
+    if (event === 'shown') {
+      // The 24 h separation from promo cards (cardPolicy) reads this.
+      try { broadcastCardsChanged(CardLedger.getInstance().record('server_notice', 'shown')); } catch (e: any) {
+        console.warn('[Notices] card ledger not updated:', e?.message);
+      }
+    }
+    const outcome = NOTICE_CARD_OUTCOME[event];
+    if (outcome) funnelTelemetry.track('card', { id: 'server_notice', outcome });
+    return { ok: true };
   });
 
   // Custom Provider Handlers
