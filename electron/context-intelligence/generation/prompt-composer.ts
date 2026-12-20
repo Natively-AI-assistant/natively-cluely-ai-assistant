@@ -2803,7 +2803,15 @@ export function heardQuestionAnswerSide(question: string, heard: boolean, commit
 const QUANT_ASK_RE = /\b(?:how much|how many|totals?|owes?|owed|split|ballpark|costs?|prices?|priced|pricing|budget|percent(?:age)?|discounts?|payback|margin|multiplier|difference|average|sum|adds? up|comes? to|come out to|run (?:us|me|you|them)|work (?:it |that |this )?out|calculate|compute|figure out|charged?|charges|bill(?:ed|ing)?|refund(?:ed)?|deposit|break[- ]even|savings|per (?:month|year|seat|user|person|head|day|week|night|unit|hour))\b|%/i;
 /** "what would I earn", "before tax", "take-home": see the note above. NATIVELY_CALC_EARN_ASK=0 turns these off. */
 const EARN_ASK_RE = /\b(?:(?:before|after) tax(?:es)?|take[- ]home|what (?:would|will|do|does|did|could|should) (?:I|we|you|he|she|they) (?:earn|be paid|get paid|owe|save))\b/i;
-const asksASum = (q: string): boolean => QUANT_ASK_RE.test(q) || (process.env.NATIVELY_CALC_EARN_ASK !== '0' && EARN_ASK_RE.test(q));
+/**
+ * A total, a conversion or a fit asked for in other words (2026-12-21): "So everything in, with installation and IVA,
+ * what's the final number?" (COP 219,458,376 given; 219,448,376 is right), "Our head office will ask me in dollars",
+ * "So the forty would just about do it, right?" (a room for 900 boxes against 1,150) all went out with no calculation
+ * section and were wrong in one recording or both. NATIVELY_CALC_FINAL_ASK=0 turns these off.
+ */
+const FINAL_ASK_RE = /\b(?:final (?:number|figure|price|amount|total|cost)|all[- ]in|everything in|grand total|in (?:dollars|euros|pounds|usd|eur|gbp|us dollars)|(?:what'?s|what is|how much is) (?:that|it|this) in|(?:would|will) (?:\w+ ){0,3}just about do(?: it)?|(?:is|are|would|will) (?:\w+ ){0,3}big enough|(?:does|do|would|will) (?:\w+ ){0,2}(?:still )?fit|(?:is|would) (?:that|it|this) (?:be )?enough)\b/i;
+const asksASum = (q: string): boolean => QUANT_ASK_RE.test(q) || (process.env.NATIVELY_CALC_EARN_ASK !== '0' && EARN_ASK_RE.test(q))
+  || (process.env.NATIVELY_CALC_FINAL_ASK !== '0' && FINAL_ASK_RE.test(q));
 const QUANT_CODE_RE = /\b(?:complexity|big[- ]?o|O\(|algorithm|code|function|implement|array|linked list|recursion|runtime|sql|query|regex|leetcode)\b/i;
 const NUMBER_TOKEN_RE = /\$?\d[\d,]*(?:\.\d+)?%?|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)\b/gi;
 /**

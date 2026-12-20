@@ -115,3 +115,17 @@ describe('not decided yet', () => {
     withEnv({ NATIVELY_NOT_DECIDED_SHORT_WORDS: '0' }, () => assert.equal(notDecidedLine('Would your family move to Doha with you?', material), null));
   });
 });
+
+describe('a total, a conversion or a fit asked in other words', async () => {
+  const { calculationNotice } = await load('context-intelligence/generation/prompt-composer.js');
+  const ctx = 'The room is COP 174,910,400 and installation COP 9,500,000; IVA 19%. USD 1 = COP 4,100.';
+  test('gets the calculation section', () => {
+    for (const q of ["So everything in, with installation and IVA, what's the final number?", "What's that in dollars?", 'So the forty would just about do it, right?', 'And if you take Bura instead, does it still fit?']) {
+      assert.match(calculationNotice(q, ctx), /# Calculation/, q);
+    }
+  });
+  test('not without figures, and not with the switch off', () => {
+    assert.equal(calculationNotice('Is the hall big enough?', 'No figures here.'), '');
+    withEnv({ NATIVELY_CALC_FINAL_ASK: '0' }, () => assert.equal(calculationNotice("What's the final number?", ctx), ''));
+  });
+});
