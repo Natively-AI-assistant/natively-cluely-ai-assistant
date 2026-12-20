@@ -26,6 +26,7 @@ import { supposedNoticeNote } from './supposedNotice';
 import { askedCategoryNote, jobPostingText } from './askedCategory';
 import { spokenLanguageNote } from './spokenLanguage';
 import { typedPrivatelyNote } from './typedPrivately';
+import { withDateSums } from './dateSums';
 import { writeUpNextStepsNote } from './writeUpNextSteps';
 import type { TurnDecision, EvidenceItem } from '../contracts/types';
 import type { ModePolicy } from '../policies/mode-policy-registry';
@@ -3600,7 +3601,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
       // an earlier suggestion with a store it never named.
       ? push('conversation', `${conversationHeader(input.conversationSummary)}\n${input.conversationSummary}`)
       : '',
-    push('today', ((today: string): string => (today ? today + dateDistancesNote(input.now ?? new Date(), [packed.evidenceBlock, input.modeNotes ?? ''].join('\n')) : ''))(todayNotice(input.now ?? new Date(), d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock))),
+    push('today', ((today: string): string => (today ? today + withDateSums(dateDistancesNote(input.now ?? new Date(), [packed.evidenceBlock, input.modeNotes ?? ''].join('\n')), input.now ?? new Date(), [packed.evidenceBlock, input.modeNotes ?? ''].join('\n')) : ''))(todayNotice(input.now ?? new Date(), d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock))),
     push('evidence_story', toolVerdict ? '' : evidenceStoryGuard(d, Boolean(packed.evidenceBlock), hasOwnWords, policy.id, Boolean(input.heardQuestion))),
     push('personal_commitment', toolVerdict ? '' : commitmentNotice),
     push('calculation', calculationNotice(d.resolvedQuestion, input.conversationSummary, packed.evidenceBlock)),
