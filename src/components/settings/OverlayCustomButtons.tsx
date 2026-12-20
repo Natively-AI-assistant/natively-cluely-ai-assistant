@@ -210,7 +210,7 @@ const Editor: React.FC<{
                     <h4 className={LABEL}>{t('How Natively runs it')}</h4>
                     <p className={`${BOX} px-4 py-3.5 text-xs leading-[1.6] text-text-secondary select-text`}>{contract || lastContract.current}</p>
                     <p className="mt-2 px-1 text-xs leading-relaxed text-text-tertiary">
-                        {t('Written from your lines. Change one and it is written again when you save.')}
+                        {t('A short version of your lines, written again when you change one. Every press also reads your lines in full.')}
                     </p>
                 </div>
             </Collapse>

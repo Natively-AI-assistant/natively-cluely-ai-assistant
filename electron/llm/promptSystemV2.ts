@@ -74,11 +74,18 @@ export type PromptSystemV2Action =
     // prompt's action style when the button was saved (customButton below).
     | 'custom_button';
 
-/** A user-made overlay button: its name and its action contract. */
+/** A user-made overlay button: its name, its action contract and the user's own description. */
 export interface CustomButtonActionV2 {
     name: string;
     /** The contract, in the style of ACTIONS below; escaped and capped here. */
     instruction: string;
+    /**
+     * The user's own description ("Describe it"), sent in full with every
+     * press. The contract is a short rewrite of it (under 110 words) and used
+     * to drop requirements a long description gave (community report
+     * 2026-12-20), so the description rides along and wins where it says more.
+     */
+    description?: string;
 }
 
 export type PromptTierV2 = 'cloud' | 'local';
@@ -501,6 +508,20 @@ The user pressed a button they made for this conversation. Do what its name asks
 /** The longest custom button contract the prompt carries. */
 export const CUSTOM_BUTTON_INSTRUCTION_MAX_CHARS = 1200;
 
+/** The longest user description the prompt carries (the editor's own cap, OVERLAY_CUSTOM_PROMPT_MAX). */
+export const CUSTOM_BUTTON_DESCRIPTION_PROMPT_MAX_CHARS = 2000;
+
+/** A description cleaned of control characters, capped and escaped; empty when it adds nothing to the contract. */
+function customButtonDescriptionText(button: CustomButtonActionV2 | null | undefined, instruction: string): string {
+    const raw = (button?.description || '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ' ').trim();
+    if (!raw) return '';
+    // A button saved before its contract was written runs on the description
+    // itself (the renderer sends it as the instruction): no need to say it twice.
+    if (raw.replace(/\s+/g, ' ') === instruction.replace(/\s+/g, ' ')) return '';
+    // Capped before escaping, so an entity is never cut in half.
+    return escapeXmlV2(raw.slice(0, CUSTOM_BUTTON_DESCRIPTION_PROMPT_MAX_CHARS));
+}
+
 /**
  * A user-made button's contract as an action block. The text is the user's
  * (rewritten by the model at save time), so it is escaped like custom
@@ -512,8 +533,12 @@ function customButtonActionBlock(button: CustomButtonActionV2 | null | undefined
     if (!raw) return ACTIONS.custom_button;
     const instruction = escapeXmlV2(raw).slice(0, CUSTOM_BUTTON_INSTRUCTION_MAX_CHARS).replace(/&(?:#\d*|[a-z]*)?$/i, '');
     const name = escapeXmlV2((button?.name || '').trim()).slice(0, 40);
+    const description = customButtonDescriptionText(button, raw);
+    const full = description
+        ? `\nThat is a short version of the user's own description of the button, which follows in full. Every requirement in it applies: where it is more specific than the lines above, or asks for something they leave out, follow the description.\n<user_description>\n${description}\n</user_description>`
+        : '';
     return `<active_action name="custom"${name ? ` label="${name}"` : ''}>
-${instruction}
+${instruction}${full}
 </active_action>`;
 }
 

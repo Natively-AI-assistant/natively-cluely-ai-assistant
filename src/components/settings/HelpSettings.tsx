@@ -697,7 +697,7 @@ const HelpPane: React.FC<{
                         items={[
                             { term: 'What to read', detail: 'The last 3 minutes of the conversation unless you say otherwise, up to an hour.' },
                             { term: 'Screenshot every press', detail: 'Attaches the screen each time the button is pressed.' },
-                            { term: 'How Natively runs it', detail: 'Shows, once saved, what Natively understood from your description.' },
+                            { term: 'How Natively runs it', detail: 'Shows, once saved, a short version of your description. Every press reads it together with your full description, so nothing you wrote is dropped.' },
                         ]}
                     />
                     <p>

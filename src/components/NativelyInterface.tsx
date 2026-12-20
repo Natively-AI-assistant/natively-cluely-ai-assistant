@@ -10840,8 +10840,9 @@ Provide only the answer, nothing else.`;
       }
       prepareIntelligenceStreamPlaceholder('recap');
       // A button saved before its contract was written runs on the user's own words.
+      // The description always goes too: the contract is short and can drop details.
       const instruction = button.instruction || button.prompt;
-      const result = await window.electronAPI.generateCustomButton?.({ name: button.name, instruction, imagePaths, readMinutes: overlayCustomReadMinutes(button.prompt) });
+      const result = await window.electronAPI.generateCustomButton?.({ name: button.name, instruction, description: button.prompt, imagePaths, readMinutes: overlayCustomReadMinutes(button.prompt) });
       if (!result?.text) discardEmptyPlaceholder('recap');
     } catch (err) {
       discardEmptyPlaceholder('recap');

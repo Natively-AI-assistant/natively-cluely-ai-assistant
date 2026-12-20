@@ -625,7 +625,7 @@ interface ElectronAPI {
   /** A notepad recipe (electron/llm/noteRecipes.ts) over the live or finished meeting. */
   runNoteRecipe: (input: { recipeId: string; extra?: string; meetingId?: string | null; phase: 'live' | 'ended'; notes?: string }) => Promise<{ text: string | null; error?: string }>;
   compileCustomButton: (input: { name: string; description: string }) => Promise<{ instruction: string; source: 'model' | 'fallback' }>;
-  generateCustomButton: (input: { name: string; instruction: string; imagePaths?: string[]; readMinutes?: number }) => Promise<{ text: string | null; error?: string }>;
+  generateCustomButton: (input: { name: string; instruction: string; description?: string; imagePaths?: string[]; readMinutes?: number }) => Promise<{ text: string | null; error?: string }>;
   submitManualQuestion: (question: string) => Promise<{ answer: string | null; question: string }>;
   getIntelligenceContext: () => Promise<{
     context: string;
@@ -2494,7 +2494,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('note-recipe:run', input),
   compileCustomButton: (input: { name: string; description: string }) =>
     ipcRenderer.invoke('custom-button:compile', input),
-  generateCustomButton: (input: { name: string; instruction: string; imagePaths?: string[]; readMinutes?: number }) =>
+  generateCustomButton: (input: { name: string; instruction: string; description?: string; imagePaths?: string[]; readMinutes?: number }) =>
     ipcRenderer.invoke('generate-custom-button', input),
   submitManualQuestion: (question: string) =>
     ipcRenderer.invoke('submit-manual-question', question),

@@ -588,7 +588,7 @@ export interface ElectronAPI {
   /** Settings › Overlay › Your buttons: rewrite the user's description into the button's contract (a fallback when no model answers). */
   compileCustomButton?: (input: { name: string; description: string }) => Promise<{ instruction: string; source: 'model' | 'fallback' }>
   /** A press of a custom button: runs like a live helper and streams into Recap's card. */
-  generateCustomButton?: (input: { name: string; instruction: string; imagePaths?: string[]; readMinutes?: number }) => Promise<{ text: string | null; error?: string }>
+  generateCustomButton?: (input: { name: string; instruction: string; description?: string; imagePaths?: string[]; readMinutes?: number }) => Promise<{ text: string | null; error?: string }>
   submitManualQuestion: (question: string) => Promise<{ answer: string | null; question: string }>
   getIntelligenceContext: () => Promise<{ context: string; lastAssistantMessage: string | null; activeMode: string }>
   resetIntelligence: () => Promise<{ success: boolean; error?: string }>

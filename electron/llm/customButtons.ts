@@ -18,6 +18,8 @@ import { buildQuickActionTurn, responseLanguageIsPinned, type QuickActionContext
  * an action contract in the style of the built-in buttons (promptSystemV2
  * ACTIONS: Recap, Define, Sound smart...), and a press then runs exactly like
  * a live helper: that contract is the action block of the v2 system prompt,
+ * followed by the user's description in full (the contract is short and used
+ * to drop details a long description gave),
  * with the mode and the core rules around it, the conversation is the turn's
  * context, and the request names the button (quickActionTurn
  * 'custom_button'). Same streaming path and supersession as Define
@@ -162,8 +164,12 @@ export async function compileCustomButtonInstruction(
 // Used when the v2 prompt system is off.
 function legacyCustomButtonPrompt(button: CustomButtonActionV2): string {
     const instruction = (button.instruction || '').trim().slice(0, CUSTOM_BUTTON_INSTRUCTION_MAX_CHARS);
+    const description = (button.description || '').trim().slice(0, CUSTOM_BUTTON_DESCRIPTION_MAX_CHARS);
+    const full = description && description.replace(/\s+/g, ' ') !== instruction.replace(/\s+/g, ' ')
+        ? `\nThe user's own description of the button, in full (where it says more than the lines above, follow it):\n${description}`
+        : '';
     return `You run a button the user made for a live conversation, named "${button.name.replace(/"/g, '')}".
-${instruction || 'Do what its name asks, using the newest part of the conversation.'}
+${instruction || 'Do what its name asks, using the newest part of the conversation.'}${full}
 Use only what the conversation and any screenshot show, and never invent anything they do not support. Keep it short enough to read at a glance.`;
 }
 

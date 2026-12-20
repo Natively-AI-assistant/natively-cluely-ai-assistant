@@ -19239,7 +19239,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   // (IntelligenceEngine.runCustomButton). The screenshot, when the button
   // takes one, was captured by the renderer through take-screenshot.
   safeHandle('generate-custom-button', async (_, input: unknown) => {
-    const { name, instruction, imagePaths, readMinutes } = (input && typeof input === 'object' ? input : {}) as { name?: unknown; instruction?: unknown; imagePaths?: unknown; readMinutes?: unknown };
+    const { name, instruction, description, imagePaths, readMinutes } = (input && typeof input === 'object' ? input : {}) as { name?: unknown; instruction?: unknown; description?: unknown; imagePaths?: unknown; readMinutes?: unknown };
     if (typeof name !== 'string' || !name.trim() || typeof instruction !== 'string') return { text: null };
     const paths = Array.isArray(imagePaths) ? imagePaths.filter((p): p is string => typeof p === 'string').slice(0, 5) : [];
     if (paths.length) {
@@ -19255,7 +19255,12 @@ export function initializeIpcHandlers(appState: AppState): void {
         }
       }
     }
-    const button = { name: Array.from(name.trim()).slice(0, 10).join(''), instruction: instruction.slice(0, 1200) };
+    // The description rides along in full: the contract is a short rewrite of it.
+    const button = {
+      name: Array.from(name.trim()).slice(0, 10).join(''),
+      instruction: instruction.slice(0, 1200),
+      description: typeof description === 'string' ? description.slice(0, 2000) : '',
+    };
     const { customButtonReadSeconds } = require('./llm/customButtons') as typeof import('./llm/customButtons');
     const readSeconds = customButtonReadSeconds(readMinutes);
     return _tracked(async () => {
