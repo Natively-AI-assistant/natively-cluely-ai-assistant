@@ -73,6 +73,8 @@ export const CARD_IDS = Object.freeze([
   'found_us',
   // 2026-12-13: the Auto Answer offer after a purchase (paid) or the own-keys choice (free).
   'auto_answer_paid', 'auto_answer_free',
+  // 2026-12-20: a message from the server (the notice cards).
+  'server_notice',
 ])
 
 /**

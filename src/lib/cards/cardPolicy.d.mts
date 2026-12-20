@@ -1,8 +1,9 @@
 export type CardId =
   | 'plans' | 'browser_extension' | 'trial_promo' | 'natively_api_new' | 'demo_video'
   | 'max_ultra' | 'natively_api_existing' | 'profile_ad' | 'jd_ad' | 'review_prompt' | 'support'
-  | 'purchase_reason' | 'found_us' | 'auto_answer_paid' | 'auto_answer_free';
-export type CardClass = 'onboarding' | 'promo' | 'survey';
+  | 'purchase_reason' | 'found_us' | 'auto_answer_paid' | 'auto_answer_free'
+  | 'server_notice';
+export type CardClass = 'onboarding' | 'promo' | 'survey' | 'server';
 export type Outcome = 'shown' | 'acted' | 'later' | 'never' | 'interrupted';
 
 export interface CardConfig {
@@ -32,6 +33,8 @@ export interface Ledger {
   firstLaunchAt: number;
   launchCount: number;
   lastPromoShownAt: number | null;
+  /** When a server notice last showed (ms); null when none has. Absent in a ledger from an older build. */
+  lastServerNoticeShownAt?: number | null;
   imported: Partial<Record<'main' | 'renderer', number>>;
   cards: Partial<Record<CardId, Partial<Entry>>>;
 }
@@ -57,6 +60,7 @@ export const MAX_STRIKES: number;
 export const PROMO_BUDGET_MS: number;
 export const DAY_ONE_MS: number;
 export const ONBOARDING_GAP_MS: number;
+export const SERVER_PROMO_SEPARATION_MS: number;
 
 export function emptyLedger(now: number): Ledger;
 export function entryOf(ledger: Ledger, id: CardId | string): Entry;

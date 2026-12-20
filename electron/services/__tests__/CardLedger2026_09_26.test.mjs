@@ -135,3 +135,18 @@ test('once the lock clears, the real ledger is adopted with this session\'s laun
   assert.equal(read(file).cards.jd_ad.retired, true);
   assert.equal(read(file).cards.support.strikes, 1);
 });
+
+test('server notices (2026-12-20): an older file loads with lastServerNoticeShownAt null; a showing persists', () => {
+  const file = fileFor('server-notice');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({
+    version: 1, firstLaunchAt: T0 - 9 * D, launchCount: 7, lastPromoShownAt: null, imported: {}, cards: {},
+  }));
+  const l = new CardLedger(file, () => T0);
+  assert.equal(l.get().lastServerNoticeShownAt, null);
+  l.record('server_notice', 'shown');
+  assert.equal(read(file).lastServerNoticeShownAt, T0);
+  assert.equal(new CardLedger(file, () => T0 + D).get().lastServerNoticeShownAt, T0, 'survives a restart');
+  l.record('server_notice', 'never');
+  assert.equal(l.get().cards.server_notice.retired, false, 'never does not retire a server notice');
+});

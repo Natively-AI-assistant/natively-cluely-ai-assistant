@@ -69,7 +69,8 @@ export type ToasterId =
   | 'purchase_reason'
   | 'found_us'
   | 'auto_answer_paid'
-  | 'auto_answer_free';
+  | 'auto_answer_free'
+  | 'server_notice';
 
 export interface OrchestratorState {
   version: string;
@@ -133,6 +134,8 @@ export interface UserState {
   lastCheckout: LastCheckout | null;
   /** The Auto Answer offer card waiting to show (main: auto-answer:offer); null when none. */
   autoAnswerOffer: 'paid' | 'free' | null;
+  /** The server notice waiting to show (notice client, src/lib/notices/); null when none. */
+  serverNotice: { campaignId: string } | null;
   /**
    * The premium ad components are in this build (src/premium/index.tsx). An
    * ad stage without its component would hold the single card slot while
@@ -284,6 +287,7 @@ export const DEFAULT_USER_STATE: UserState = {
   nativelyQuotaResetsAt: null,
   lastCheckout: null,
   autoAnswerOffer: null,
+  serverNotice: null,
   adsAvailable: false,
   premiumInBuild: true,
   trialClaimed: false,

@@ -91,6 +91,7 @@ export const STAGE_ORDER: ToasterId[] = [
   'permissions',
   'auto_answer_paid',
   'auto_answer_free',
+  'server_notice',
   'plans',
   'demo_video',
   'natively_api_new',
@@ -149,6 +150,22 @@ export const STAGES: StageConfig[] = [
     triggers: home(2_500),
     customPredicate: (ctx) => ctx.userState.autoAnswerOffer === 'free' && !ctx.meetingActive,
     bypassesLaunchCap: (s) => s.autoAnswerOffer === 'free',
+  },
+
+  // ── A message from the server (2026-12-20) ─────────────────────
+  // The notice client (src/lib/notices/) decides which campaign waits and sets
+  // `serverNotice`; it is not onboarding or a promo, so it skips day one and the
+  // 72 h promo budget (the ledger's `server` class) and may pass this launch's
+  // one card. The slot, the 60 s spacing and the no-meeting rule still apply, and
+  // it is kept 24 h from promo cards both ways (cardPolicy.mjs). Per-campaign
+  // limits live in the notice client.
+  {
+    id: 'server_notice',
+    order: 1.6,
+    card: 'server_notice',
+    triggers: home(4_000),
+    customPredicate: (ctx) => ctx.userState.serverNotice !== null && !ctx.meetingActive,
+    bypassesLaunchCap: (s) => s.serverNotice !== null,
   },
 
   // ── Onboarding (day 1 allowed, one per launch) ────────────────
