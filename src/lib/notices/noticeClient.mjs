@@ -1,0 +1,583 @@
+// The app-side brain of server notices: when to ask the server, which signed
+// campaigns to hold, which pictures to keep, which notice may show now, the
+// per-device limits, and the events to report.
+//
+// Pure JS with injected deps (clock, network, storage, hashing, signature
+// check), so it is testable without Electron and carries no platform branches.
+// The Electron wiring (Task 11) supplies the deps. Never throws to its caller.
+import { openEnvelope } from './noticeEnvelope.mjs';
+import { RENDERER_SCHEMA_VERSION } from './noticeSchema.mjs';
+
+const HOUR_MS = 3_600_000;
+export const CHECK_MIN_S = 3600;
+export const CHECK_MAX_S = 604800;
+export const DEFAULT_CHECK_S = 86400;
+export const ERROR_RETRY_MS = HOUR_MS;
+export const SERVER_VERSION_FORCE_MS = 10 * 60_000;
+export const DEFAULT_GLOBAL_GAP_HOURS = 24;
+export const OUTBOX_MAX = 500;
+export const EVENT_BATCH_MAX = 50;
+// Same cap as the admin upload route; a larger picture is treated as missing.
+export const MAX_IMAGE_BYTES = 1024 * 1024;
+
+const EVENTS = Object.freeze(['received', 'shown', 'clicked', 'closed', 'retired', 'render_failed', 'signature_failed']);
+const RECORDABLE = Object.freeze(['shown', 'clicked', 'closed', 'render_failed']);
+// openEnvelope errors raised before (or by) the signature check.
+const PRE_VERIFY_ERRORS = Object.freeze(['shape', 'unknown_key', 'revoked_key', 'bad_signature', 'internal']);
+const CAMPAIGN_RE = /^[a-z0-9-]{8,64}$/;
+const BUTTON_RE = /^[a-z0-9_]{1,24}$/;
+const SHA_RE = /^[0-9a-f]{64}$/;
+
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+const timeOrNull = (v) => (finite(v) ? v : null);
+const clampCheckS = (s) => Math.min(CHECK_MAX_S, Math.max(CHECK_MIN_S, s));
+
+function freshState() {
+  return {
+    etag: null,
+    nextCheckAt: null,
+    intervalMs: DEFAULT_CHECK_S * 1000,
+    lastForcedAt: null,
+    serverVersion: null,
+    globalGapMs: DEFAULT_GLOBAL_GAP_HOURS * HOUR_MS,
+    revokedKeyIds: [],
+    held: {},
+    images: {},
+    history: {},
+    lastServerNoticeAt: null,
+    outbox: [],
+  };
+}
+
+// ---------- base64 without Buffer (renderer-safe globals) ----------
+
+function toBase64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(s);
+}
+function fromBase64(b64) {
+  const s = atob(b64);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+function isEvent(e) {
+  return isObject(e) && typeof e.campaign_id === 'string' && CAMPAIGN_RE.test(e.campaign_id)
+    && EVENTS.includes(e.event) && typeof e.occurred_at === 'string'
+    && (e.button_id === undefined || (typeof e.button_id === 'string' && BUTTON_RE.test(e.button_id)));
+}
+
+/** Campaign id read from an envelope that did not open, only if it looks like one. */
+function unverifiedCampaignId(envelope) {
+  try {
+    if (!isObject(envelope) || typeof envelope.payload !== 'string') return null;
+    const id = JSON.parse(envelope.payload)?.campaign_id;
+    return typeof id === 'string' && CAMPAIGN_RE.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function buttonsOf(payload) {
+  const out = [];
+  for (const block of payload?.message?.blocks ?? []) {
+    if (block.type === 'buttons') out.push(...block.items);
+  }
+  return out;
+}
+
+/**
+ * @param {import('./noticeClient.d.mts').NoticeClientDeps} deps
+ * @returns {import('./noticeClient.d.mts').NoticeClient}
+ */
+export function createNoticeClient(deps) {
+  const now = () => {
+    try {
+      const t = deps.now();
+      return finite(t) ? t : Date.now();
+    } catch {
+      return Date.now();
+    }
+  };
+  const safe = (fn, fallback) => {
+    try {
+      return fn();
+    } catch {
+      return fallback;
+    }
+  };
+  const telemetryOn = () => safe(() => deps.telemetryOn() === true, false);
+  const installId = () => safe(() => {
+    const id = deps.installId();
+    return typeof id === 'string' && id.length > 0 ? id : null;
+  }, null);
+  const hashOf = (bytes) => safe(() => String(deps.sha256Hex(bytes)).toLowerCase(), '');
+
+  /** sha256 → verified bytes (in memory; state.images holds the base64 copy). */
+  const imageBytes = new Map();
+  let state = loadState();
+  let inflight = null;
+  let followUp = null;
+  let flushing = null;
+  let flushAgain = false;
+  // pictures no held campaign refers to (left by an older run) are not kept
+  if (dropUnreferencedImages()) save();
+
+  function save() {
+    try {
+      deps.save(state);
+    } catch {
+      // storage failures must never break showing or checking
+    }
+  }
+  function notifyChange() {
+    try {
+      deps.onChange();
+    } catch {
+      // ignore
+    }
+  }
+
+  function openCtx() {
+    return { keys: deps.keys, revokedKeyIds: state.revokedKeyIds, verify: deps.verify, maxSchema: RENDERER_SCHEMA_VERSION };
+  }
+
+  function testAllowed(payload) {
+    if (!payload.test_install_ids) return true;
+    const id = installId();
+    return id !== null && payload.test_install_ids.includes(id);
+  }
+
+  function historyOf(id) {
+    return state.history[id] ?? { shows: 0, lastShownAt: null, retired: false, received: false };
+  }
+  function isDead(payload) {
+    const h = historyOf(payload.campaign_id);
+    return h.retired || h.shows >= payload.max_shows;
+  }
+  function hasAllImages(payload) {
+    return payload.images.every((img) => imageBytes.has(img.sha256));
+  }
+
+  function loadState() {
+    const s = freshState();
+    let raw = null;
+    try {
+      raw = deps.load();
+    } catch {
+      raw = null;
+    }
+    if (!isObject(raw)) return s;
+    try {
+      if (typeof raw.etag === 'string') s.etag = raw.etag;
+      s.nextCheckAt = timeOrNull(raw.nextCheckAt);
+      if (finite(raw.intervalMs)) s.intervalMs = clampCheckS(raw.intervalMs / 1000) * 1000;
+      s.lastForcedAt = timeOrNull(raw.lastForcedAt);
+      if (typeof raw.serverVersion === 'string') s.serverVersion = raw.serverVersion;
+      if (finite(raw.globalGapMs) && raw.globalGapMs >= 0) s.globalGapMs = raw.globalGapMs;
+      if (Array.isArray(raw.revokedKeyIds)) s.revokedKeyIds = [...new Set(raw.revokedKeyIds.filter((k) => typeof k === 'string'))];
+      s.lastServerNoticeAt = timeOrNull(raw.lastServerNoticeAt);
+      if (isObject(raw.history)) {
+        for (const [id, h] of Object.entries(raw.history)) {
+          if (!CAMPAIGN_RE.test(id) || !isObject(h)) continue;
+          s.history[id] = {
+            shows: Number.isInteger(h.shows) && h.shows >= 0 ? h.shows : 0,
+            lastShownAt: timeOrNull(h.lastShownAt),
+            retired: h.retired === true,
+            received: h.received === true,
+          };
+        }
+      }
+      if (Array.isArray(raw.outbox)) s.outbox = raw.outbox.filter(isEvent).slice(-OUTBOX_MAX).map((e) => ({ ...e }));
+      if (isObject(raw.images)) {
+        for (const [hash, b64] of Object.entries(raw.images)) {
+          if (!SHA_RE.test(hash) || typeof b64 !== 'string') continue;
+          let bytes;
+          try {
+            bytes = fromBase64(b64);
+          } catch {
+            continue;
+          }
+          if (hashOf(bytes) !== hash) continue; // corrupt or edited: download again
+          imageBytes.set(hash, bytes);
+          s.images[hash] = b64;
+        }
+      }
+      // Held campaigns are opened again: a stored message is trusted only if
+      // it still verifies with the keys and revocations of this run.
+      if (isObject(raw.held)) {
+        const ctx = { keys: deps.keys, revokedKeyIds: s.revokedKeyIds, verify: deps.verify, maxSchema: RENDERER_SCHEMA_VERSION };
+        for (const [id, entry] of Object.entries(raw.held)) {
+          if (!isObject(entry)) continue;
+          const r = openEnvelope(entry.envelope, ctx);
+          if (!r.ok || r.payload.campaign_id !== id) continue;
+          s.held[id] = { envelope: entry.envelope, payload: r.payload, keyId: r.keyId, receivedAt: finite(entry.receivedAt) ? entry.receivedAt : null };
+        }
+      }
+    } catch {
+      imageBytes.clear();
+      return freshState();
+    }
+    // test campaigns follow the current install id
+    for (const [id, h] of Object.entries(s.held)) {
+      if (h.payload.test_install_ids) {
+        const iid = safe(() => deps.installId(), null);
+        if (typeof iid !== 'string' || !h.payload.test_install_ids.includes(iid)) delete s.held[id];
+      }
+    }
+    // a held campaign without its pictures needs a full answer to get them again
+    if (Object.values(s.held).some((h) => !h.payload.images.every((img) => imageBytes.has(img.sha256)))) s.etag = null;
+    return s;
+  }
+
+  function dropUnreferencedImages() {
+    const used = new Set();
+    for (const h of Object.values(state.held)) for (const img of h.payload.images) used.add(img.sha256);
+    let changed = false;
+    for (const hash of Object.keys(state.images)) {
+      if (!used.has(hash)) {
+        delete state.images[hash];
+        imageBytes.delete(hash);
+        changed = true;
+      }
+    }
+    for (const hash of [...imageBytes.keys()]) if (!used.has(hash)) imageBytes.delete(hash);
+    return changed;
+  }
+
+  /** Deletes campaigns whose ends_at has passed. Returns true when anything changed. */
+  function pruneEnded(t) {
+    let changed = false;
+    for (const [id, h] of Object.entries(state.held)) {
+      if (t >= Date.parse(h.payload.ends_at)) {
+        delete state.held[id];
+        changed = true;
+      }
+    }
+    if (changed) {
+      dropUnreferencedImages();
+      // the next answer must be a full one, so a wrong clock cannot lose a
+      // campaign behind a 304
+      state.etag = null;
+      save();
+    }
+    return changed;
+  }
+
+  function queue(campaignId, event, buttonId) {
+    if (!telemetryOn()) return;
+    const e = { campaign_id: campaignId, event, occurred_at: new Date(now()).toISOString() };
+    if (buttonId) e.button_id = buttonId;
+    state.outbox.push(e);
+    if (state.outbox.length > OUTBOX_MAX) state.outbox.splice(0, state.outbox.length - OUTBOX_MAX);
+  }
+
+  function heldFingerprint() {
+    return Object.keys(state.held).sort().map((id) => `${id}:${state.held[id].envelope.sig}`).join('|');
+  }
+
+  // ---------- network answers ----------
+
+  async function fetchImageChecked(img, failed) {
+    if (imageBytes.has(img.sha256)) return true;
+    if (failed.has(img.sha256)) return false;
+    let bytes = null;
+    try {
+      bytes = await deps.fetchImage(img.url);
+    } catch {
+      bytes = null;
+    }
+    if (!(bytes instanceof Uint8Array) || bytes.length === 0 || bytes.length > MAX_IMAGE_BYTES || hashOf(bytes) !== img.sha256) {
+      failed.add(img.sha256);
+      return false;
+    }
+    const copy = new Uint8Array(bytes);
+    imageBytes.set(img.sha256, copy);
+    state.images[img.sha256] = toBase64(copy);
+    return true;
+  }
+
+  async function apply200(res) {
+    let body = res.body;
+    if (typeof body === 'string') {
+      try {
+        body = JSON.parse(body);
+      } catch {
+        return false;
+      }
+    }
+    if (!isObject(body) || !Array.isArray(body.campaigns)) return false;
+
+    const t = now();
+    const opened = [];
+    for (const envelope of body.campaigns) {
+      const r = openEnvelope(envelope, openCtx());
+      if (Array.isArray(r.revokes)) {
+        for (const k of r.revokes) if (typeof k === 'string' && !state.revokedKeyIds.includes(k)) state.revokedKeyIds.push(k);
+      }
+      if (!r.ok) {
+        const id = unverifiedCampaignId(envelope);
+        if (id) queue(id, PRE_VERIFY_ERRORS.includes(r.error) ? 'signature_failed' : 'render_failed');
+        continue;
+      }
+      opened.push({ envelope, payload: r.payload, keyId: r.keyId });
+    }
+
+    const prev = state.held;
+    const next = {};
+    const failed = new Set();
+    let imagesMissing = false;
+    for (const o of opened) {
+      const id = o.payload.campaign_id;
+      // signed by a key that a later message in this answer revoked
+      if (state.revokedKeyIds.includes(o.keyId)) {
+        queue(id, 'signature_failed');
+        continue;
+      }
+      if (next[id]) continue; // one message per campaign id: the first wins
+      if (!testAllowed(o.payload)) continue;
+      if (t >= Date.parse(o.payload.ends_at)) continue;
+      if (isDead(o.payload)) continue;
+      let all = true;
+      for (const img of o.payload.images) {
+        if (!(await fetchImageChecked(img, failed))) all = false;
+      }
+      if (!all) {
+        imagesMissing = true;
+        continue;
+      }
+      next[id] = { envelope: o.envelope, payload: o.payload, keyId: o.keyId, receivedAt: prev[id]?.receivedAt ?? t };
+      const h = historyOf(id);
+      if (!h.received) {
+        state.history[id] = { ...h, received: true };
+        queue(id, 'received');
+      }
+    }
+    state.held = next;
+    dropUnreferencedImages();
+
+    const t2 = now();
+    const s = typeof body.next_check_after_s === 'number' && Number.isFinite(body.next_check_after_s)
+      ? clampCheckS(body.next_check_after_s)
+      : DEFAULT_CHECK_S;
+    state.intervalMs = s * 1000;
+    state.nextCheckAt = t2 + state.intervalMs;
+    applyGlobalGap(body.global_gap_hours);
+    // a campaign left out for a missing picture is fetched again next time:
+    // no etag, so the server cannot answer 304
+    state.etag = !imagesMissing && typeof res.etag === 'string' && res.etag.length > 0 ? res.etag : null;
+    return true;
+  }
+
+  function applyGlobalGap(hours) {
+    if (typeof hours === 'number' && Number.isFinite(hours) && hours >= 0 && hours <= 720) {
+      state.globalGapMs = hours * HOUR_MS;
+    }
+  }
+
+  async function runCheck() {
+    let res;
+    try {
+      res = await deps.request({ etag: state.etag });
+    } catch {
+      res = { status: 'error' };
+    }
+    const before = heldFingerprint();
+    let handled = false;
+    try {
+      if (isObject(res) && res.status === 200) {
+        handled = await apply200(res);
+      } else if (isObject(res) && res.status === 304) {
+        const s = res.nextCheckAfterS;
+        if (typeof s === 'number' && Number.isFinite(s)) state.intervalMs = clampCheckS(s) * 1000;
+        state.nextCheckAt = now() + state.intervalMs;
+        applyGlobalGap(res.globalGapHours);
+        handled = true;
+      }
+    } catch {
+      handled = false;
+    }
+    // error, garbage or anything unexpected: keep everything, try again in an hour
+    if (!handled) state.nextCheckAt = now() + ERROR_RETRY_MS;
+    pruneEnded(now());
+    save();
+    if (heldFingerprint() !== before) notifyChange();
+    void flush();
+  }
+
+  function forceAllowed(reason, t) {
+    if (reason !== 'server_version') return true;
+    const last = state.lastForcedAt;
+    // a lastForcedAt in the future (clock moved back) counts as passed
+    return last === null || last > t || t >= last + SERVER_VERSION_FORCE_MS;
+  }
+
+  function checkIfDue(reason, opts = {}) {
+    const t = now();
+    let force = isObject(opts) && opts.force === true;
+    if (force && !forceAllowed(reason, t)) force = false;
+    if (force && reason === 'server_version') {
+      state.lastForcedAt = t;
+      save();
+    }
+    if (inflight) {
+      if (!force) return inflight;
+      // a forced check (new identity, new server version) must see the new
+      // state, so it runs once more after the current one
+      if (!followUp) {
+        followUp = inflight.then(() => {
+          followUp = null;
+          return startCheck();
+        });
+      }
+      return followUp;
+    }
+    if (pruneEnded(t)) notifyChange();
+    const next = state.nextCheckAt;
+    // a nextCheckAt further away than the longest interval means the clock moved back
+    const due = force || next === null || t >= next || next > t + CHECK_MAX_S * 1000;
+    if (!due) {
+      void flush();
+      return Promise.resolve();
+    }
+    return startCheck();
+  }
+
+  function startCheck() {
+    if (inflight) return inflight;
+    inflight = runCheck()
+      .catch(() => {})
+      .finally(() => {
+        inflight = null;
+      });
+    return inflight;
+  }
+
+  function noteServerVersion(version) {
+    if (typeof version !== 'string' || version.length === 0 || version.length > 200) return;
+    if (version === state.serverVersion) return;
+    // stored only when the forced check is allowed, so a refused change is
+    // picked up by a later header
+    if (!forceAllowed('server_version', now())) return;
+    state.serverVersion = version;
+    save();
+    void checkIfDue('server_version', { force: true });
+  }
+
+  // ---------- selection ----------
+
+  function current(nowMs) {
+    const t = finite(nowMs) ? nowMs : now();
+    if (pruneEnded(t)) notifyChange();
+    const gapPassed = (last, gapMs) => last === null || last > t || t >= last + gapMs;
+    if (!gapPassed(state.lastServerNoticeAt, state.globalGapMs)) return null;
+    const candidates = Object.values(state.held)
+      .map((h) => h.payload)
+      .filter((p) => {
+        if (p.trigger !== 'launcher_shown') return false;
+        if (!(Date.parse(p.starts_at) <= t && t < Date.parse(p.ends_at))) return false;
+        const h = historyOf(p.campaign_id);
+        if (h.retired || h.shows >= p.max_shows) return false;
+        return gapPassed(h.lastShownAt, p.gap_hours * HOUR_MS);
+      })
+      .sort((a, b) => b.priority - a.priority || Date.parse(a.ends_at) - Date.parse(b.ends_at));
+    for (const p of candidates) {
+      if (!hasAllImages(p)) continue;
+      const images = {};
+      for (const img of p.images) images[img.id] = new Uint8Array(imageBytes.get(img.sha256));
+      return { campaignId: p.campaign_id, payload: p, images };
+    }
+    return null;
+  }
+
+  // ---------- results ----------
+
+  function record(campaignId, event, meta) {
+    try {
+      if (typeof campaignId !== 'string' || !CAMPAIGN_RE.test(campaignId)) return;
+      if (!RECORDABLE.includes(event)) return;
+      const t = now();
+      const h = { ...historyOf(campaignId) };
+      if (event === 'shown') {
+        h.shows += 1;
+        h.lastShownAt = t;
+        state.lastServerNoticeAt = t;
+        state.history[campaignId] = h;
+        queue(campaignId, 'shown');
+      } else if (event === 'clicked') {
+        const raw = isObject(meta) ? meta.buttonId : undefined;
+        const buttonId = typeof raw === 'string' && BUTTON_RE.test(raw) ? raw : undefined;
+        queue(campaignId, 'clicked', buttonId);
+        const button = buttonId ? buttonsOf(state.held[campaignId]?.payload).find((b) => b.id === buttonId) : undefined;
+        if (button?.retires && !h.retired) {
+          h.retired = true;
+          state.history[campaignId] = h;
+          queue(campaignId, 'retired');
+        }
+      } else if (event === 'closed') {
+        queue(campaignId, 'closed');
+      } else if (event === 'render_failed') {
+        h.retired = true;
+        state.history[campaignId] = h;
+        queue(campaignId, 'render_failed');
+      }
+      save();
+      void flush();
+    } catch {
+      // never throw into the IPC handler
+    }
+  }
+
+  // ---------- event delivery ----------
+
+  async function drain() {
+    if (!telemetryOn()) {
+      // Usage statistics switched off: nothing queued earlier is sent
+      if (state.outbox.length > 0) {
+        state.outbox = [];
+        save();
+      }
+      return true;
+    }
+    while (state.outbox.length > 0) {
+      const batch = state.outbox.slice(0, EVENT_BATCH_MAX);
+      let sent = false;
+      try {
+        sent = (await deps.postEvents(batch.map((e) => ({ ...e })))) === true;
+      } catch {
+        sent = false;
+      }
+      if (!sent) return false;
+      const done = new Set(batch);
+      state.outbox = state.outbox.filter((e) => !done.has(e));
+      save();
+    }
+    return true;
+  }
+
+  function flush() {
+    if (flushing) {
+      flushAgain = true;
+      return flushing;
+    }
+    flushing = (async () => {
+      let okSoFar = true;
+      do {
+        flushAgain = false;
+        okSoFar = await drain();
+      } while (flushAgain && okSoFar);
+    })()
+      .catch(() => {})
+      .finally(() => {
+        flushing = null;
+      });
+    return flushing;
+  }
+
+  return { checkIfDue, noteServerVersion, current, record, flush };
+}
