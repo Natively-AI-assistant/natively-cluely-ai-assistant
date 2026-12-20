@@ -1,0 +1,186 @@
+---
+name: send-notice
+description: Compose, preview, sign, test, send and measure a server notice (a card the Natively app shows when the server sends one). Use when Evin asks to tell users something inside the app, run an in-app sale or announcement, stop a running notice, or see how one performed.
+---
+
+# Send a server notice
+
+A server notice is a signed card the app shows in the launcher. The app shows it
+only if it is signed with a key built into the app, and only to the audience the
+server picks. Everything here runs with Node, so it is the same on macOS and
+Windows. All commands are run from the repo root.
+
+(Installed copy of `scripts/notices/send-notice.SKILL.md`. Keep the two equal.)
+
+## Hard rules
+
+1. **Never set a campaign `live` without Evin's explicit yes in this
+   conversation.** A yes for the test, the preview or "looks good" is not a yes
+   to go live. Ask, in one line, naming the campaign, the audience count and the
+   end time, and wait for the answer. Stopping a campaign (`stopped`) never needs
+   a yes: do it at once when Evin asks.
+2. **Never generate, copy, move, print or read a production signing key.** Sign
+   only with a key that already exists in `~/.natively-notices` (`sign.mjs`
+   reads it itself). If the key is missing, stop and tell Evin. Do not run
+   `keygen.mjs` on your own, and never put a key in the repo, a payload or chat.
+3. **`NATIVELY_ADMIN_SECRET` comes from the environment.** Never print it, echo
+   it, write it to a file, or pass it on a command line. `notice.mjs` never
+   prints it. If it is not set, ask Evin to export it in the shell that runs
+   Claude Code.
+4. Only schema 1 blocks. No HTML, no styles as strings, no scripts. If Evin wants
+   something the blocks cannot do, say so; do not work around it.
+5. Few dashes, no emoji, plain words, like all Natively copy.
+
+## Files
+
+Work in a scratch folder outside the repo, for example
+`<os.tmpdir()>/notice-<campaign_id>/` (use `node -e "console.log(require('os').tmpdir())"`
+for the path), holding `payload.json`, `images/`, `envelope.json`, `audience.json`.
+Nothing in it is committed.
+
+## The flow
+
+1. **Brief.** Get from Evin: what to say, to whom, when it starts and ends, how
+   often it may show, and the button(s) with where they go. Restate it in two
+   lines and fix anything unclear before building.
+
+2. **Build `payload.json`.** Top-level fields: `campaign_id` (lowercase words and
+   dashes, unique), `schema_version: 1`, `issued_at`, `starts_at`, `ends_at` (ISO
+   UTC; keep `ends_at` short for offers: the audience is not signed), `trigger:
+   "launcher_shown"`, optional `priority` (0 to 100, default 50), `max_shows`
+   (default 1), `gap_hours` (default 24), `images`, `message`.
+   `message` = `style` (light and dark palettes, align, spacing), optional
+   `side_panel` (`image` or `color`), `blocks` (1 to 12; needs a `heading` or
+   `text`). Blocks: `eyebrow`, `heading`, `text`, `list`, `price`, `countdown`,
+   `divider`, `spacer`, `image`, `buttons`. Button actions: `open_url` (https
+   only) or `open_app` (a Settings tab id, `plans`, or the update screen).
+   `src/lib/notices/noticeSchema.mjs` is the exact rulebook and
+   `src/lib/notices/__tests__/fixtures/samplePayload.mjs` a complete example.
+   The card is a fixed 600 x 440: long copy gets cut, so keep it short.
+
+3. **Upload pictures** (only if the payload has `images`). Put each picture in
+   `images/` named `<image id>.png|jpg|webp`, at most 1 MiB. Upload it:
+
+       node scripts/notices/notice.mjs upload-image images/hero.png
+
+   It prints `{url, sha256}`. Put both into the payload's `images` entry (or write
+   `"sha256": "auto", "url": "auto"` and let `sign.mjs --images images` fill them
+   from the file; the url it fills is the bucket address of the same bytes the
+   upload stored).
+
+4. **Preview.** Start the dev server (`npm run dev`; it is the Vite page only, not
+   the app) and open
+   `http://127.0.0.1:5180/noticeHarness.html` (the port may differ; read the
+   Vite output). Paste `payload.json` (or choose the file; `?file=` works only
+   for files inside the repo) and choose the pictures. The line above the cards
+   must say "Valid for the app's renderer". Look at light and dark at 1:1: text
+   cut off at the bottom, a heading wrapped to four lines, unreadable contrast,
+   buttons missing. Fix and reload until both are clean. Show Evin the result
+   (agent-browser screenshot, saved outside the repo). If the harness reports a
+   validation error, the app would not show the card at all.
+
+5. **Sign with rank 1.** Find the rank 1 key id: list the file names (names
+   only, never the contents) in the key folder (`.natively-notices` in the home
+   folder; `%USERPROFILE%\.natively-notices` on Windows). They look like
+   `key-<id>.pem`, and the ids with their ranks are in `NOTICE_PUBLIC_KEYS` in
+   `src/lib/notices/noticeKeys.mjs`. Then:
+
+       node scripts/notices/sign.mjs payload.json --key <id> --images images --out envelope.json
+
+   Read its warnings aloud to Evin: "key not in NOTICE_PUBLIC_KEYS" means apps
+   will reject it.
+
+6. **Create as a test for Evin's install.** A test is a payload that carries
+   `test_install_ids: ["<Evin's install id>"]`; the app shows it only on that
+   install. Add it to a copy of the payload (`payload.test.json`), sign that
+   copy to `envelope.test.json`, write `audience.json` (see below; for a test the
+   audience may be empty, the signed list is what limits it), then:
+
+       node scripts/notices/notice.mjs create envelope.test.json audience.json --test
+       node scripts/notices/notice.mjs count <id>
+
+   Tell Evin to open the app with the launcher in view. A test needs "Usage
+   statistics" on in his app: with it off the app sends no install id and shows
+   no test. Evin looks at the real card on his Mac, then says what to change.
+   Change the payload, re-sign and `update <id> --envelope envelope.test.json`.
+
+   **Evin's install id** is the single line in `install_id.txt` inside the app's
+   user-data folder (written by `getOrCreateInstallId` in
+   `electron/services/InstallPingManager.ts` as
+   `path.join(app.getPath('userData'), 'install_id.txt')`). `userData` is
+   Electron's per-app data folder, named after the product, `Natively`:
+   - macOS: `~/Library/Application Support/Natively/install_id.txt`
+   - Windows: `%APPDATA%\Natively\install_id.txt`
+     (`C:\Users\<name>\AppData\Roaming\Natively\install_id.txt`)
+   Read that file with the Read tool (it is a UUID). If it is not there, look for
+   `install_id.txt` in the sibling folders of `Application Support` (macOS) or
+   `Roaming` (Windows): a renamed or development profile has its own folder. A
+   development run started with `npm run dev:agent` has its own install id
+   under its worktree-local user-data folder, not Evin's.
+   The install id is not a secret key, but treat it as personal: do not paste it
+   anywhere outside the payload and the CLI.
+
+7. **Wait for Evin's explicit yes to go live** (rule 1). When it comes:
+   a. Make the live payload: the tested payload **without** `test_install_ids`
+      (same `campaign_id`). It is a different signed message, so sign it again
+      (`sign.mjs`) to `envelope.json`. The only change from what Evin saw must be
+      the removed test list; if anything else changed, show it and ask again.
+   b. `node scripts/notices/notice.mjs update <id> --envelope envelope.json --audience audience.json`
+   c. `node scripts/notices/notice.mjs count <id>` and read the number back.
+   d. `node scripts/notices/notice.mjs status <id> live`
+   e. Tell Evin it is live, to how many, from when to when.
+   Stop it any time with `status <id> stopped`.
+
+8. **Measure later.** `node scripts/notices/notice.mjs stats <id>` gives counts by
+   event (`shown`, `clicked`, `closed`, `render_failed`, `signature_failed`),
+   by audience field and by day. Report plainly: how many saw it, how many
+   clicked, how many closed it, and any `render_failed` or `signature_failed`
+   (those mean a broken card or key: tell Evin first). Limits and retirements are
+   per device.
+
+## Audience
+
+`audience.json` is one object; every field is optional, and none at all means
+everyone. Fields combine with AND; the values inside a list combine with OR.
+`include` and `exclude` lists must be non-empty when present.
+
+| Field | Values |
+| --- | --- |
+| `kinds` | who they are: Pro licence, API plan or pack, trial running, trial ended, free |
+| `pro_licence_types` | yearly, lifetime |
+| `plans` | plan or pack names from `natively-api/lib/plans.js` |
+| `billing_periods` | monthly, yearly, lifetime |
+| `key_status` | active, cancelled, expired |
+| `own_keys` | true or false: uses own API keys |
+| `platforms` | `darwin`, `win32` |
+| `app_version` | `{ "min": "3.3.0", "max": "3.4.0" }` (either may be left out) |
+| `countries` | two-letter country codes |
+| `builds` | `official`, `unofficial` (default: official only) |
+| `include` | `{ "key_ids": [...], "install_ids": [...] }`: only these |
+| `exclude` | `{ "key_ids": [...], "install_ids": [...] }`: never these |
+
+The server checks the exact value names; if `create` or `update` is refused it
+says which field. Always run `count <id>` and read the number to Evin before
+asking for the go: a count of zero or "everyone" when he meant a group is the
+usual mistake. Free users with "Usage statistics" off can be reached as a group,
+not one by one.
+
+## Other commands
+
+    node scripts/notices/notice.mjs list
+    node scripts/notices/notice.mjs settings --interval-s 86400 --gap-h 24
+
+`settings` changes how often apps check (3600 to 604800 seconds) and the gap
+between any two server notices on a device (1 to 720 hours). It affects every
+campaign: only on Evin's word.
+
+## Running the real app against a local server (development only)
+
+`node scripts/notices/mockServer.mjs --envelopes <folder>` serves every
+`*.json` envelope in a folder on 127.0.0.1 and prints its port. Start the dev app
+with `NATIVELY_NOTICES_URL=http://127.0.0.1:<port>/v1/notices` and
+`NATIVELY_NOTICES_TEST_KEYS=<file>` (a JSON file with the public key entry that
+signed the envelopes; a throwaway key made with `keygen.mjs --dir <scratch>`, never
+the production key). The mock cannot serve pictures (the app loads them only from
+the one allowed bucket), so use a payload without pictures or one with a picture
+uploaded for real. Do not launch the app unless Evin asks.

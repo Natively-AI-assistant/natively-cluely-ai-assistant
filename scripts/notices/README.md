@@ -67,3 +67,43 @@ others in the list, the script says which keys the envelope retires.
 3. From then on sign with the rank 2 key and keep rank 3 as the backup.
 
 If the rank 2 key leaks too, a new release with fresh keys is the only fix.
+
+## Preview a notice
+
+Start the dev server (`npm run dev`) and open `noticeHarness.html` on it, for
+example `http://127.0.0.1:5180/noticeHarness.html` (the port is in the Vite
+output). Paste the payload (or an envelope: its payload is read, the signature
+is not checked) or choose the file, and choose the pictures, named by image id.
+It draws the real card in light and dark at full size and shows above it whether
+the app would draw it at all. `?file=/path/in/the/repo.json` loads a file the dev
+server can serve (files outside the repo are refused by Vite: paste them).
+`?images=/path/in/the/repo` reads `<image id>.png|jpg|webp` from a folder the
+same way. A picture you did not give is drawn as a grey placeholder. Nothing is
+uploaded and the page is dev-only (not part of the build).
+
+## Send and manage notices
+
+`notice.mjs` talks to the server's admin API. It needs `NATIVELY_ADMIN_SECRET`
+in the environment (it never prints it) and uses `NATIVELY_API_URL` (default
+`https://api.natively.software`; plain http only for localhost).
+
+    node scripts/notices/notice.mjs upload-image hero.png
+    node scripts/notices/notice.mjs create envelope.json audience.json [--test]
+    node scripts/notices/notice.mjs update <id> [--envelope f] [--audience f]
+    node scripts/notices/notice.mjs status <id> draft|test|live|stopped
+    node scripts/notices/notice.mjs list
+    node scripts/notices/notice.mjs count <id>
+    node scripts/notices/notice.mjs stats <id>
+    node scripts/notices/notice.mjs settings [--interval-s n] [--gap-h n]
+
+The step-by-step flow, including Evin's yes before `live`, is in
+`send-notice.SKILL.md` (the Claude Code skill).
+
+## Local mock server
+
+    node scripts/notices/mockServer.mjs --envelopes <folder> [--port 0]
+
+Serves `GET /v1/notices` (with ETag and 304) from every `*.json` envelope in the
+folder and accepts `POST /v1/notices/events` (printed to stdout). Run the dev app
+with `NATIVELY_NOTICES_URL=http://127.0.0.1:<port>/v1/notices`. Pictures are not
+served: the app loads them only from the one allowed bucket.
