@@ -1,0 +1,232 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { generateKey } from '../notices/keygen.mjs';
+import { buildEnvelope, fillImages } from '../notices/sign.mjs';
+import { openEnvelope } from '../../src/lib/notices/noticeEnvelope.mjs';
+import { verifyEd25519 } from '../../src/lib/notices/ed25519Node.mjs';
+import { NOTICE_IMAGE_BASE } from '../../src/lib/notices/noticeKeys.mjs';
+import { samplePayload } from '../../src/lib/notices/__tests__/fixtures/samplePayload.mjs';
+
+const KEYGEN = fileURLToPath(new URL('../notices/keygen.mjs', import.meta.url));
+const SIGN = fileURLToPath(new URL('../notices/sign.mjs', import.meta.url));
+
+// Every test works inside a fresh temp directory (with a space in its name):
+// nothing here may touch the real home directory.
+function tmp() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'natively notices test '));
+}
+function newPair() {
+  return crypto.generateKeyPairSync('ed25519');
+}
+function openCtx(entry) {
+  return { keys: [entry], revokedKeyIds: [], verify: verifyEd25519, maxSchema: 1 };
+}
+
+test('keygen writes a PKCS#8 key file and returns id, rank and x', () => {
+  const dir = path.join(tmp(), 'keys');
+  const r = generateKey({ rank: 1, dir });
+  assert.deepEqual(Object.keys(r).sort(), ['id', 'rank', 'x']);
+  assert.equal(r.rank, 1);
+  assert.match(r.id, /^[0-9a-f]{16}$/);
+  const raw = Buffer.from(r.x, 'base64url');
+  assert.equal(raw.length, 32);
+  assert.equal(r.id, crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16));
+
+  const file = path.join(dir, `key-${r.id}.pem`);
+  const pem = fs.readFileSync(file, 'utf8');
+  assert.match(pem, /^-----BEGIN PRIVATE KEY-----/);
+  const pub = crypto.createPublicKey(pem).export({ format: 'jwk' });
+  assert.equal(pub.x, r.x);
+
+  // Mode bits mean nothing on Windows; only check them where they exist.
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.equal(fs.statSync(dir).mode & 0o777, 0o700);
+  }
+});
+
+test('keygen refuses to overwrite an existing key file', () => {
+  const dir = path.join(tmp(), 'keys');
+  const keyPair = newPair();
+  const first = generateKey({ rank: 1, dir, keyPair });
+  const file = path.join(dir, `key-${first.id}.pem`);
+  const before = fs.readFileSync(file, 'utf8');
+  assert.throws(() => generateKey({ rank: 2, dir, keyPair }), { code: 'EEXIST' });
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+});
+
+test('keygen rejects a missing or invalid rank and writes nothing', () => {
+  const dir = path.join(tmp(), 'keys');
+  for (const rank of [undefined, 0, -1, 1.5, NaN, '2']) {
+    assert.throws(() => generateKey({ rank, dir }), /rank/);
+  }
+  assert.equal(fs.existsSync(dir), false);
+});
+
+test('buildEnvelope round-trips through openEnvelope', () => {
+  const { publicKey, privateKey } = newPair();
+  const x = publicKey.export({ format: 'jwk' }).x;
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const payload = samplePayload();
+  const env = buildEnvelope({ payload, privateKeyPem: pem, keyId: 'abcd1234abcd1234' });
+
+  assert.equal(env.v, 1);
+  assert.equal(env.key_id, 'abcd1234abcd1234');
+  assert.equal(env.payload, JSON.stringify(payload));
+  const r = openEnvelope(env, openCtx({ id: env.key_id, rank: 1, x }));
+  assert.equal(r.ok, true);
+  assert.equal(r.payload.campaign_id, 'new-year-sale-2027');
+});
+
+test('buildEnvelope refuses an invalid payload and names the schema error', () => {
+  const { privateKey } = newPair();
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const bad = samplePayload();
+  bad.trigger = 'not_a_trigger';
+  assert.throws(() => buildEnvelope({ payload: bad, privateKeyPem: pem, keyId: 'abcd1234abcd1234' }), /invalid:?/);
+  const bad2 = samplePayload();
+  delete bad2.campaign_id;
+  assert.throws(() => buildEnvelope({ payload: bad2, privateKeyPem: pem, keyId: 'abcd1234abcd1234' }), /campaign_id/);
+});
+
+test('buildEnvelope refuses a payload whose image url is outside the notice bucket', () => {
+  const { privateKey } = newPair();
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const p = samplePayload();
+  p.images[0].url = `https://example.com/${'a'.repeat(64)}.png`;
+  assert.throws(() => buildEnvelope({ payload: p, privateKeyPem: pem, keyId: 'abcd1234abcd1234' }), /image_origin/);
+});
+
+test('buildEnvelope refuses a missing key id', () => {
+  const { privateKey } = newPair();
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  for (const keyId of ['', undefined, 42]) {
+    assert.throws(() => buildEnvelope({ payload: samplePayload(), privateKeyPem: pem, keyId }), /key id/);
+  }
+});
+
+test('fillImages: "auto" takes the sha256 of <dir>/<image id>.* and can fill the url', () => {
+  const dir = tmp();
+  const bytes = Buffer.from('not really a png');
+  fs.writeFileSync(path.join(dir, 'hero.png'), bytes);
+  fs.writeFileSync(path.join(dir, 'other.png'), 'x');
+  const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+
+  const p = samplePayload();
+  p.images[0].sha256 = 'auto';
+  const out = fillImages(p, dir);
+  assert.equal(out.images[0].sha256, sha);
+  assert.equal(out.images[0].url, `${NOTICE_IMAGE_BASE}${'a'.repeat(64)}.png`, 'a given url is kept');
+  assert.equal(p.images[0].sha256, 'auto', 'input is not mutated');
+
+  const q = samplePayload();
+  q.images[0].sha256 = 'auto';
+  q.images[0].url = 'auto';
+  const out2 = fillImages(q, dir);
+  assert.equal(out2.images[0].url, `${NOTICE_IMAGE_BASE}${sha}.png`);
+});
+
+test('fillImages: no file or several files for an image id is an error', () => {
+  const dir = tmp();
+  const p = samplePayload();
+  p.images[0].sha256 = 'auto';
+  assert.throws(() => fillImages(p, dir), /hero/);
+  fs.writeFileSync(path.join(dir, 'hero.png'), 'a');
+  fs.writeFileSync(path.join(dir, 'hero.jpg'), 'b');
+  assert.throws(() => fillImages(p, dir), /hero/);
+  const noDir = samplePayload();
+  noDir.images[0].sha256 = 'auto';
+  assert.throws(() => fillImages(noDir, undefined), /--images/);
+});
+
+test('fillImages: url "auto" with an explicit sha256 that does not match the file is an error', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'hero.png'), 'pixels');
+  const p = samplePayload();
+  p.images[0].url = 'auto';
+  assert.throws(() => fillImages(p, dir), /does not match/);
+});
+
+test('fillImages leaves explicit sha256 values alone and needs no directory', () => {
+  const p = samplePayload();
+  const out = fillImages(p, undefined);
+  assert.deepEqual(out, p);
+});
+
+test('CLI: keygen then sign produce an envelope that opens, and warn about an unlisted key', () => {
+  const work = tmp();
+  const keyDir = path.join(work, 'my keys');
+  const out = execFileSync(process.execPath, [KEYGEN, '--rank', '1', '--dir', keyDir], { encoding: 'utf8' });
+  const entry = JSON.parse(out);
+  assert.deepEqual(Object.keys(entry).sort(), ['id', 'rank', 'x']);
+
+  const imgDir = path.join(work, 'images');
+  fs.mkdirSync(imgDir);
+  fs.writeFileSync(path.join(imgDir, 'hero.png'), 'pixels');
+  const payload = samplePayload();
+  payload.images[0].sha256 = 'auto';
+  payload.images[0].url = 'auto';
+  const payloadFile = path.join(work, 'payload.json');
+  fs.writeFileSync(payloadFile, JSON.stringify(payload));
+  const outFile = path.join(work, 'envelope.json');
+
+  const res = spawnSync(
+    process.execPath,
+    [SIGN, payloadFile, '--key', entry.id, '--key-dir', keyDir, '--images', imgDir, '--out', outFile],
+    { encoding: 'utf8' },
+  );
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stderr, /NOTICE_PUBLIC_KEYS/);
+
+  const env = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+  const r = openEnvelope(env, openCtx(entry));
+  assert.equal(r.ok, true);
+  assert.equal(r.keyId, entry.id);
+  const sha = crypto.createHash('sha256').update('pixels').digest('hex');
+  assert.equal(r.payload.images[0].sha256, sha);
+  assert.equal(r.payload.images[0].url, `${NOTICE_IMAGE_BASE}${sha}.png`);
+});
+
+test('CLI: sign fails clearly for an unknown key, a bad payload and a bad key id', () => {
+  const work = tmp();
+  const payloadFile = path.join(work, 'payload.json');
+  fs.writeFileSync(payloadFile, JSON.stringify(samplePayload()));
+  const run = (args) => spawnSync(process.execPath, [SIGN, payloadFile, ...args], { encoding: 'utf8' });
+
+  const missing = run(['--key', '0123456789abcdef', '--key-dir', work]);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /key-0123456789abcdef\.pem/);
+
+  const traversal = run(['--key', '../../x', '--key-dir', work]);
+  assert.notEqual(traversal.status, 0);
+  assert.match(traversal.stderr, /key id/);
+
+  const keyDir = path.join(work, 'k');
+  const entry = JSON.parse(execFileSync(process.execPath, [KEYGEN, '--rank', '1', '--dir', keyDir], { encoding: 'utf8' }));
+  const bad = samplePayload();
+  bad.trigger = 'nope';
+  const badFile = path.join(work, 'bad.json');
+  fs.writeFileSync(badFile, JSON.stringify(bad));
+  const r = spawnSync(process.execPath, [SIGN, badFile, '--key', entry.id, '--key-dir', keyDir], { encoding: 'utf8' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /trigger/);
+});
+
+test('CLI: sign refuses a key file whose content does not match its id', () => {
+  const work = tmp();
+  const keyDir = path.join(work, 'k');
+  const a = generateKey({ rank: 1, dir: keyDir });
+  const b = generateKey({ rank: 1, dir: keyDir });
+  fs.copyFileSync(path.join(keyDir, `key-${b.id}.pem`), path.join(keyDir, `key-${a.id}.pem`));
+  const payloadFile = path.join(work, 'payload.json');
+  fs.writeFileSync(payloadFile, JSON.stringify(samplePayload()));
+  const r = spawnSync(process.execPath, [SIGN, payloadFile, '--key', a.id, '--key-dir', keyDir], { encoding: 'utf8' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /does not match/);
+});
