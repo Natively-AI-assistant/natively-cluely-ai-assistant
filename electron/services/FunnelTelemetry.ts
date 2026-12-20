@@ -861,16 +861,18 @@ export class FunnelTelemetry {
 
     /**
      * Attribution for a link that is about to leave the app. Returns the URL to
-     * open: unchanged unless it is a checkout link and telemetry is on. Then it
-     * is tagged and goes to Dodo by way of heynatively.com/checkout, which adds
-     * the affiliate who referred this person, if any (checkoutLinks.mjs
-     * viaWebsiteCheckout). With Usage statistics off the link is opened exactly
-     * as given, so it does not pass through the website either.
+     * open: unchanged unless it is a checkout link. Then it is tagged with the
+     * install id and the surface and goes to Dodo by way of
+     * heynatively.com/checkout, which adds the affiliate who referred this
+     * person, if any (checkoutLinks.mjs viaWebsiteCheckout).
+     *
+     * Whatever Usage statistics says (Evin, 2026-12-20): the install id on a
+     * checkout is purchase evidence, should the payment be disputed. Counting
+     * the checkout (checkout_opened) stays behind the switch: track() checks it.
      */
     public tagOutgoingUrl(url: string, surface?: string): { url: string; checkout: boolean; product: string | null; surface: string } {
         const where = typeof surface === 'string' && /^[a-z0-9_]{1,40}$/.test(surface) ? surface : 'other';
         try {
-            if (!this.isEnabled()) return { url, checkout: false, product: null, surface: where };
             const tagged = tagCheckoutUrl(url, { installId: this.installId(), surface: where });
             return { ...tagged, url: tagged.checkout ? viaWebsiteCheckout(tagged.url) : tagged.url, surface: where };
         } catch {

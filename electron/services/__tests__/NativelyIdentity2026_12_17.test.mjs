@@ -394,6 +394,27 @@ describe('the app: LicenseManager, the wiring, the relay and the funnel', { skip
     assert.equal((await h.lm.activateWithApiKey(API_KEY)).success, true);
     assert.deepEqual(h.headers(), { 'x-natively-device': HWID }, 'the API key is never hashed into the licence header');
   });
+  test('activating a licence reports it to /v1/evidence/presence; the seller check that rewrites the file does not', async () => {
+    const h = await launch(profile(null));
+    const reported = () => h.to('/v1/evidence/presence').filter((c) => JSON.parse(c.body).kind === 'licence_activated');
+    assert.deepEqual(await h.lm.activateLicense(GUMROAD), { success: true });
+    await settle();
+    assert.equal(reported().length, 1);
+    assert.deepEqual(JSON.parse(reported()[0].body), { kind: 'licence_activated', install_id: INSTALL });
+    assert.equal(reported()[0].headers['x-natively-licence'], GUMROAD_HASH);
+    assert.equal(reported()[0].headers['x-natively-device'], HWID);
+    assert.ok(!JSON.stringify(reported()[0]).includes(GUMROAD), 'never the key');
+    await h.lm.isPremiumAsync();
+    await settle();
+    assert.equal(reported().length, 1, 'a re-check is not an activation');
+    globalThis.__identityTest.native.verifyDodoKey = async () => 'OK:lki_1';
+    await h.lm.deactivate();
+    assert.equal((await h.lm.activateWithApiKey(API_KEY)).success, true);
+    await settle();
+    assert.equal(reported().length, 2);
+    assert.equal(reported()[1].headers['x-natively-key'], API_KEY);
+    assert.equal(reported()[1].headers['x-natively-licence'], undefined);
+  });
   test('a licence file that names no seller: no licence header until the seller check names it', async () => {
     const h = await launch(profile({ key: GUMROAD }));
     assert.deepEqual(h.headers(), { 'x-natively-device': HWID });
@@ -691,7 +712,9 @@ const HANDED_ON = {
   'electron/services/FunnelTelemetry.ts': [/endpoint: this\.endpoint\('funnel'\)/, /nativelyIdentityHeaders\(this\.endpoint\('funnel'\)\)/, /if \(!dev\) return `\$\{NATIVELY_API_URL\}\/v1\/telemetry\/\$\{name\}`/, /const NATIVELY_API_URL = nativelyApiBase\(\)/],
   'electron/services/telemetry/desktopRelay.ts': [/process\.env\.NATIVELY_TELEMETRY_ENDPOINT \|\| `\$\{nativelyApiBase\(\)\}\/v1\/telemetry\/desktop`/],
   'electron/services/diagnosticReportWiring.ts': [/endpoint: `\$\{nativelyApiBase\(\)\}\/v1\/diagnostics\/report`/],
-  'electron/services/nativelyIdentityWiring.ts': [/endpoint: `\$\{nativelyApiBase\(\)\}\/v1\/licence\/identify`/],
+  'electron/services/nativelyIdentityWiring.ts': [/endpoint: `\$\{nativelyApiBase\(\)\}\/v1\/licence\/identify`/, /endpoint: `\$\{nativelyApiBase\(\)\}\/v1\/evidence\/presence`/],
+  // The pure presence core posts to the endpoint the wiring gives it (above).
+  'electron/services/evidencePresenceCore.mjs': [/fetchImpl\(endpoint, \{/],
   'electron/rag/providers/NativelyEmbeddingProvider.ts': [/nativelyIdentityHeaders\(this\.baseUrl\)/, /fetch\(`\$\{this\.baseUrl\}\/v1\/embed`/],
   'src/lib/funnel/funnelClient.mjs': [/fetchImpl\(deps\.endpoint, \{/],
 };

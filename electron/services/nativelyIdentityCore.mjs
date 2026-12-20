@@ -17,6 +17,8 @@
 import { createHash } from 'node:crypto'
 
 const SELLERS = ['dodo', 'gumroad']
+/** The licence header's name, for a module that must tell whether one is there (evidencePresenceCore.mjs). */
+export const LICENCE_HEADER = 'x-natively-licence'
 /** What the server accepts as a device id (lib/accessLog.js). */
 const DEVICE_ID = /^[A-Za-z0-9_.:-]{8,128}$/
 /** LicenseManager.getHardwareId() when the native module did not load. */
@@ -47,7 +49,7 @@ export function identityHeaders({ hardwareId, licenceKey, provider } = {}) {
   const headers = {}
   if (typeof hardwareId === 'string' && DEVICE_ID.test(hardwareId) && hardwareId.toLowerCase() !== NO_DEVICE_ID) headers['x-natively-device'] = hardwareId
   const hash = SELLERS.includes(/** @type {string} */ (provider)) ? licenceHash(licenceKey) : null
-  if (hash) headers['x-natively-licence'] = hash
+  if (hash) headers[LICENCE_HEADER] = hash
   return headers
 }
 

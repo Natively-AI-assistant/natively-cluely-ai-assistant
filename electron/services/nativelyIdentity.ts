@@ -22,6 +22,7 @@ export interface NativelyIdentitySource {
   headers(): Record<string, string>;
   setLicence(licence: StoredLicence): void;
   gumroadConfirmed(key: string): void;
+  licenceActivated(licence: StoredLicence): void;
 }
 
 const SLOT = Symbol.for('natively.identity');
@@ -55,4 +56,13 @@ export function storedLicenceChanged(licence: StoredLicence): void {
 /** Gumroad just said this licence is valid. Returns at once; the licence check never waits for it. */
 export function gumroadLicenceConfirmed(key: string): void {
   try { holder[SLOT]?.gumroadConfirmed(key); } catch { /* best effort */ }
+}
+
+/**
+ * LicenseManager just activated this licence (not a rewrite of the stored one).
+ * Reported to our server as purchase evidence (evidencePresenceCore.mjs).
+ * Returns at once.
+ */
+export function licenceActivated(licence: StoredLicence): void {
+  try { holder[SLOT]?.licenceActivated(licence); } catch { /* best effort */ }
 }
