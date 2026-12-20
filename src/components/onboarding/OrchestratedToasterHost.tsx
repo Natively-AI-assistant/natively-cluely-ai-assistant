@@ -463,7 +463,8 @@ const ServerNoticeSlot: React.FC<{
       } else if (route?.kind === 'settings') {
         openSettings(route.tab);
       } else if (route?.kind === 'update') {
-        requestUpdateCard();
+        // No release (or no answer): Settings > About, where "Check for updates" lives.
+        requestUpdateCard(() => openSettings('about'));
       }
     });
     if (started) recordNotice(forced, campaignId, 'clicked', { buttonId: button.id });

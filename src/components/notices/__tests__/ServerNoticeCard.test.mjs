@@ -104,7 +104,6 @@ test('the card is the fixed 600 x 440 frame, through GenieModal, like the permis
   const card = code(CARD);
   assert.match(card, /<GenieModal\b/);
   assert.match(card, /wrapStyle=\{\{\s*width:\s*'600px',\s*maxWidth:\s*'92vw'\s*\}\}/);
-  assert.match(card, /440/);
   assert.match(card, /height:\s*`\$\{CARD_H\}px`|height:\s*'440px'/);
   assert.match(card, /const CARD_H = 440;/);
 });
@@ -188,7 +187,7 @@ test('the host routes button actions through the existing openers', () => {
   assert.match(host, /openExternal\?\.\([^)]*\{\s*surface:\s*'server_notice'\s*\}/);
   assert.match(host, /noticeActionRoute\(/);
   assert.match(host, /openSettings\(route\.tab\)/);
-  assert.match(host, /requestUpdateCard\(\)/);
+  assert.match(host, /requestUpdateCard\(\(\) => openSettings\('about'\)\)/);
 });
 
 test('every way out dismisses the card in the orchestrator and asks main for the next notice', () => {
@@ -220,9 +219,22 @@ test('the launcher asks main for a check on mount and focus, without awaiting it
   assert.match(app, /refreshServerNotice=\{/);
 });
 
-test('the update button asks for the update card through UpdateBanner', () => {
+test('the update button asks for the update card through UpdateBanner, with Settings > About when there is no release', () => {
   const banner = code('components/UpdateBanner.tsx');
-  assert.match(banner, /export function requestUpdateCard\(/);
+  assert.match(banner, /export function requestUpdateCard\(onNoRelease\?: \(\) => void\)/);
+  assert.match(banner, /updateRequest\.request\(onNoRelease\)/);
   assert.match(banner, /checkForUpdates/);
-  assert.match(banner, /UPDATE_REQUESTED_EVENT/);
+  assert.match(banner, /const asked = updateRequest\.available\(\);/);
+  assert.match(banner, /onUpdateNotAvailable(\?\.)?\(\(\) => updateRequest\.noRelease\(\)\)/);
+  const onError = banner.slice(banner.indexOf('onUpdateError('), banner.indexOf('onUpdateError(') + 400);
+  assert.match(onError, /updateRequest\.noRelease\(\)/);
+  assert.doesNotMatch(banner, /userAskedRef/);
+});
+
+test('App reads a notice into state only when it changed (campaign or picture set)', () => {
+  const app = code(APP);
+  assert.match(app, /noticeIdentity\(notice\)/);
+  const read = app.slice(app.indexOf('const readCurrent'), app.indexOf('refreshServerNoticeRef.current = readCurrent'));
+  assert.ok(read.indexOf('identity === lastIdentity') > -1 && read.indexOf('identity === lastIdentity') < read.indexOf('setServerNotice('),
+    'unchanged notices return before any state write');
 });

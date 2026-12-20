@@ -51,6 +51,7 @@ import { PREMIUM_ADS_AVAILABLE, PREMIUM_IN_BUILD } from './premium'
 import { analytics } from "./lib/analytics/analytics.service"
 import { ErrorBoundary } from "./components/ErrorBoundary"
 import type { RendererNotice } from "./types/electron"
+import { noticeIdentity } from "./lib/notices/noticeView.mjs"
 import ModesSettings from "./components/settings/ModesSettings"
 import { GenieModal } from "./components/ui/GenieModal"
 import { GENIE_CLOSE_MS } from "./components/onboarding/useGenieCard"
@@ -667,10 +668,16 @@ const App: React.FC = () => {
     let disposed = false;
     // Reads overlap (mount, focus, the check finishing, notices:changed): only the latest writes.
     let readSeq = 0;
+    // The same campaign with the same pictures, read again on focus, writes
+    // nothing: no App re-render and no orchestrator re-evaluation.
+    let lastIdentity = noticeIdentity(null);
     const readCurrent = async (): Promise<RendererNotice | null> => {
       const mine = ++readSeq;
       const notice = (await api?.noticesGetCurrent?.().catch(() => null)) ?? null;
       if (disposed || mine !== readSeq) return notice;
+      const identity = noticeIdentity(notice);
+      if (identity === lastIdentity) return notice;
+      lastIdentity = identity;
       setServerNotice(notice);
       setOrchestratorUserState({ serverNotice: notice ? { campaignId: notice.campaignId } : null });
       return notice;

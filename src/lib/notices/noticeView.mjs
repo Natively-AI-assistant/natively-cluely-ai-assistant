@@ -154,3 +154,16 @@ export const SPACING_GAP = Object.freeze({ compact: 8, normal: 12, roomy: 18 });
 export function spacingGap(spacing) {
   return Object.hasOwn(SPACING_GAP, spacing) ? SPACING_GAP[spacing] : SPACING_GAP.normal;
 }
+
+// ─── Identity ─────────────────────────────────────────────────────
+
+/**
+ * What App compares before writing a freshly read notice into state: the
+ * campaign and the set of pictures it carries. The same campaign read again
+ * on focus is the same notice, so nothing re-renders.
+ */
+export function noticeIdentity(notice) {
+  if (!notice || typeof notice !== 'object') return 'none';
+  const images = notice.images && typeof notice.images === 'object' ? Object.keys(notice.images).sort() : [];
+  return JSON.stringify([String(notice.campaignId), images]);
+}

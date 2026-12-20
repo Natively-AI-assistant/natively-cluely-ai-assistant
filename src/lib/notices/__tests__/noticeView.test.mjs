@@ -7,7 +7,7 @@ import { validatePayload } from '../noticeSchema.mjs';
 import { samplePayload } from './fixtures/samplePayload.mjs';
 import {
   prepareNotice, formatCountdown, countdownMsLeft, noticeActionRoute,
-  parseColor, withAlpha, inkOn, spacingGap, SPACING_GAP,
+  parseColor, withAlpha, inkOn, spacingGap, SPACING_GAP, noticeIdentity,
 } from '../noticeView.mjs';
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
@@ -155,4 +155,28 @@ test('spacing maps to fixed gaps, growing from compact to roomy', () => {
   assert.ok(SPACING_GAP.compact < SPACING_GAP.normal && SPACING_GAP.normal < SPACING_GAP.roomy);
   assert.equal(spacingGap('roomy'), SPACING_GAP.roomy);
   assert.equal(spacingGap('nope'), SPACING_GAP.normal);
+});
+
+// ─── Identity (App skips re-renders for an unchanged notice) ──────
+
+test('the same campaign with the same pictures has the same identity', () => {
+  const a = rendererNotice();
+  const b = rendererNotice();
+  assert.equal(noticeIdentity(a), noticeIdentity(b));
+  assert.equal(noticeIdentity(null), noticeIdentity(null));
+});
+
+test('another campaign, another picture set, or none changes the identity', () => {
+  const a = rendererNotice();
+  const other = { ...rendererNotice(), campaignId: 'another-campaign-1' };
+  const morePics = { ...rendererNotice(), images: { hero: PNG, body: PNG } };
+  const noPics = { ...rendererNotice(), images: {} };
+  const ids = [a, other, morePics, noPics, null].map(noticeIdentity);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test('picture order does not matter', () => {
+  const x = { ...rendererNotice(), images: { a: PNG, b: PNG } };
+  const y = { ...rendererNotice(), images: { b: PNG, a: PNG } };
+  assert.equal(noticeIdentity(x), noticeIdentity(y));
 });
