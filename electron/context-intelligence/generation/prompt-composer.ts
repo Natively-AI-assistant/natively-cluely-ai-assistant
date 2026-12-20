@@ -624,10 +624,18 @@ export function sentenceCountLine(question: string, gistInUse = false): string {
  * NATIVELY_LINE_COUNT_LINE=0 turns this off.
  */
 export const LINE_COUNT_RE = /\b(?:in|within)\s+(one|a\s+single|two|three|four|five|[1-5])\s+(?:(?:simple|short|plain|quick|clear|brief)\s+)?lines?\b(?=\s*(?:[,.?!;:]|$|please\b|max\b|maximum\b|at (?:the )?most\b|tops\b|or so\b|and\b|then\b|plus\b))|\b(one|two|three)[- ]line\s+(?:summary|answer|version|explanation|description|reply|recap|overview|update|status|take)\b/i;
+/**
+ * "write a two line note on this interview for the hiring file" (2026-12-20). Over the nine fr4 meetings, nine typed
+ * write-up requests gave a count of lines; the ones the line above did not reach ("two line thank you message",
+ * "three line follow up email", "four line summary", "two line booking note") came back as one paragraph in 8 of 9
+ * answers. A count of lines in front of an email, message, note or summary now gets the same line.
+ * NATIVELY_LINE_COUNT_WRITE_UPS=0 turns this off.
+ */
+const WRITE_UP_LINE_COUNT_RE = /\b(one|two|three|four|five|[1-5])[- ]line\s+(?:[a-z]+[- ]?){0,3}?\s*(?:summary|recap|overview|update|e-?mail|mail|message|note|notes|memo|reply|text|bio|intro|report)\b/i;
 export function lineCountLine(question: string, gistInUse = false): string {
   if (process.env.NATIVELY_LINE_COUNT_LINE === '0') return '';
   const own = String(question ?? '').replace(/\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/, '');
-  const m = LINE_COUNT_RE.exec(own);
+  const m = LINE_COUNT_RE.exec(own) ?? (process.env.NATIVELY_LINE_COUNT_WRITE_UPS !== '0' ? WRITE_UP_LINE_COUNT_RE.exec(own) : null);
   if (!m) return '';
   if (/\b(?:each|every|per|apiece|respectively|say more|expand|elaborate|more detail|longer|code|function|script|file|log|csv)\b/i.test(own)) return '';
   if (/(?:\b(?:not|never|more than|longer than|rather than|instead of|answered|replied|said|wrote|gave|have to be|need to be)|n['\u2019]t)\b[^.?!]*$/i.test(own.slice(0, m.index))) return '';
