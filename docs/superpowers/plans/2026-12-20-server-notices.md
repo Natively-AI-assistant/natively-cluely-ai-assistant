@@ -251,7 +251,7 @@ Evin runs `node scripts/notices/keygen.mjs --rank 1` and `--rank 2` himself late
 ### Task 4: Migration and audience matcher (natively-api worktree)
 
 **Files:**
-- Create: `migrations/043_server_notices.sql`
+- Create: `migrations/043_server_notices.sql` (renumbered to `044_server_notices.sql` at the final review: main already holds `043_purchase_evidence.sql`)
 - Create: `lib/notices/audience.js`
 - Test: `tests/noticesAudience.test.mjs`
 
@@ -591,7 +591,7 @@ Website deploy is manual from the Mac (memory: GitHub Actions manual-only, swap-
   Expected: as described. Screenshot both themes for the hand-off.
 - [ ] **Step 3: Cross-platform review**: re-read `NoticeService.ts`, the host wiring and the App.tsx focus listener for Windows (frameless launcher, `WindowControls`) and macOS; confirm no platform branch was added. Mark Windows as `Requires physical Windows verification`.
 - [ ] **Step 4: `detect_changes`** (code-review-graph) on the app worktree; fix anything it flags as untested.
-- [ ] **Step 5: Hand-off list for Evin (not done by the agent):** generate keys with `keygen.mjs --rank 1` and `--rank 2`, paste the public keys into `noticeKeys.mjs` and the Railway env `NOTICE_PUBLIC_KEYS`; create the public `notice-images` bucket; apply migration `043`; `railway up` the API; deploy the privacy page; land the app commits on `main` and include them in the next release; physical Windows check of the card.
+- [ ] **Step 5: Hand-off list for Evin (not done by the agent):** generate keys with `keygen.mjs --rank 1` and `--rank 2`, paste the public keys into `noticeKeys.mjs` and the Railway env `NOTICE_PUBLIC_KEYS`; create the public `notice-images` bucket; apply migration `044` (`044_server_notices.sql`, renumbered from 043); `railway up` the API; deploy the privacy page; land the app commits on `main` and include them in the next release; physical Windows check of the card.
 
 ---
 

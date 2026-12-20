@@ -51,7 +51,10 @@ Nothing in it is committed.
    (default 1), `gap_hours` (default 24), `images`, `message`.
    `message` = `style` (light and dark palettes, align, spacing), optional
    `side_panel` (`image` or `color`), `blocks` (1 to 12; needs a `heading` or
-   `text`). Blocks: `eyebrow`, `heading`, `text`, `list`, `price`, `countdown`,
+   `text`). A `side_panel` of kind `color` is ONE colour for both themes (it is
+   not part of the light and dark palettes), so pick one that reads well next
+   to the light card and the dark card alike, a mid-tone such as the Natively
+   periwinkle, not near-white or near-black. Blocks: `eyebrow`, `heading`, `text`, `list`, `price`, `countdown`,
    `divider`, `spacer`, `image`, `buttons`. Button actions: `open_url` (https
    only) or `open_app` (a Settings tab id, `plans`, or the update screen).
    `src/lib/notices/noticeSchema.mjs` is the exact rulebook and
@@ -59,14 +62,25 @@ Nothing in it is committed.
    The card is a fixed 600 x 440: long copy gets cut, so keep it short.
 
 3. **Upload pictures** (only if the payload has `images`). Put each picture in
-   `images/` named `<image id>.png|jpg|webp`, at most 1 MiB. Upload it:
+   `images/` named `<image id>.png|jpg|webp`, at most 1 MiB. PNG, JPEG and WebP
+   only; the stored name is `<sha256>.png|jpg|webp` by what the bytes are (a
+   JPEG is always `.jpg`). Upload it:
 
        node scripts/notices/notice.mjs upload-image images/hero.png
 
    It prints `{url, sha256}`. Put both into the payload's `images` entry (or write
    `"sha256": "auto", "url": "auto"` and let `sign.mjs --images images` fill them
    from the file; the url it fills is the bucket address of the same bytes the
-   upload stored).
+   upload stored, with the extension taken from the bytes, so it matches the
+   server's stored name; `sign.mjs` refuses any other picture type).
+
+   The pictures live in the `notice-images` Supabase Storage bucket. It must
+   exist, be **public**, and be in the same Supabase project the app loads
+   pictures from: `NOTICE_IMAGE_BASE` in `src/lib/notices/noticeKeys.mjs`
+   (project `fvflvlobvwbywjhzifng`). Railway's `SUPABASE_URL` for natively-api
+   must be that same project, or the upload goes to a bucket the app never
+   reads. If `upload-image` fails with a bucket error, stop and tell Evin: the
+   bucket is created once by hand in the Supabase dashboard, never from here.
 
 4. **Preview.** Start the dev server (`npm run dev`; it is the Vite page only, not
    the app) and open
@@ -104,6 +118,15 @@ Nothing in it is committed.
    statistics" on in his app: with it off the app sends no install id and shows
    no test. Evin looks at the real card on his Mac, then says what to change.
    Change the payload, re-sign and `update <id> --envelope envelope.test.json`.
+   The test must use Evin's installed (packaged) app: a development or agent run
+   (`npm run dev`, `dev:agent`) never calls the production server, whatever the
+   audience says.
+
+   Limits are per device and per campaign id: once the test has been shown
+   `max_shows` times on Evin's install (once, by default), the live version of
+   the same campaign will NOT show on his device again. Tell him so before the
+   test; if he wants to see the live card too, give the test payload a higher
+   `max_shows` than the live one, or accept that his device will not show it.
 
    **Evin's install id** is the single line in `install_id.txt` inside the app's
    user-data folder (written by `getOrCreateInstallId` in
@@ -137,8 +160,14 @@ Nothing in it is committed.
    Stop it any time with `status <id> stopped`.
 
 8. **Measure later.** `node scripts/notices/notice.mjs stats <id>` gives counts by
-   event (`shown`, `clicked`, `closed`, `render_failed`, `signature_failed`),
-   by audience field and by day. Report plainly: how many saw it, how many
+   event (`received`, `shown`, `clicked`, `closed`, `retired`, `render_failed`,
+   `signature_failed`), by audience field and by day. `received` means an app
+   stored the notice (it can still be waiting for its start, the gap or a free
+   slot); `shown` is what the user saw. Row counts are events; the `distinct`
+   numbers are devices (one per install, key, licence or trial). Events sent
+   while the campaign was still in `test` (Evin's own test shows) ARE included:
+   the events table does not record the status. Say so when the numbers are
+   small, and subtract the test device's events by hand if it matters. Report plainly: how many saw it, how many
    clicked, how many closed it, and any `render_failed` or `signature_failed`
    (those mean a broken card or key: tell Evin first). Limits and retirements are
    per device.
@@ -161,12 +190,14 @@ everything, `include` included.
 | `platforms` | `darwin`, `win32` |
 | `app_version` | `{ "min": "3.3.0", "max": "3.4.0" }`: `x.y.z`, both ends inclusive, either may be left out |
 | `countries` | uppercase two-letter ISO codes, for example `DE` |
-| `builds` | `release`, `dev`; absent means release builds only |
+| `builds` | `release`, `dev`; absent means release builds only. `dev` is a packaged build marked as a development build; unpackaged runs (`npm run dev`, `dev:agent`) never call the production server at all, so no audience reaches them |
 | `include` | `{ "key_ids": [...], "install_ids": [...] }`: only these (each list non-empty if given) |
 | `exclude` | `{ "key_ids": [...], "install_ids": [...] }`: never these |
 
 The server checks the exact value names; if `create` or `update` is refused it
-says which field. Always run `count <id>` and read the number to Evin before
+says which field. `count` with only `include.install_ids` (no key ids) answers
+`count: null`: the count is the listed installs, so read Evin that list's
+length instead. Always run `count <id>` and read the number to Evin before
 asking for the go: a count of zero or "everyone" when he meant a group is the
 usual mistake. Free users with "Usage statistics" off can be reached as a group,
 not one by one.

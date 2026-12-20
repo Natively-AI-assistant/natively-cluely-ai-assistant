@@ -47,9 +47,10 @@ why.
 Pictures: for an entry in `images`, write `"sha256": "auto"` and pass
 `--images <folder>`. The script finds the one file named `<image id>.*` in that
 folder and fills in its hash. If the url is also `"auto"` it fills in the
-bucket address as well. The picture must be uploaded to the bucket as
-`<sha256>.<extension in lowercase>`, not under its local file name, or the app
-cannot load it.
+bucket address as well, with the extension taken from the picture's bytes
+(`png`, `jpg` for any JPEG, or `webp`; other types are refused), which is the
+name the server stores an upload under (`<sha256>.<ext>`). The app refuses any
+other picture name.
 
 The self-check uses the keys listed in `NOTICE_PUBLIC_KEYS`, plus the signing
 key. If the key is not in `NOTICE_PUBLIC_KEYS` yet, the script prints a warning:
@@ -80,6 +81,16 @@ server can serve (files outside the repo are refused by Vite: paste them).
 `?images=/path/in/the/repo` reads `<image id>.png|jpg|webp` from a folder the
 same way. A picture you did not give is drawn as a grey placeholder. Nothing is
 uploaded and the page is dev-only (not part of the build).
+
+## The picture bucket (once)
+
+Pictures are served from the Supabase Storage bucket `notice-images`. Create it
+once, by hand, in the Supabase dashboard of the project in `NOTICE_IMAGE_BASE`
+(`src/lib/notices/noticeKeys.mjs`, project `fvflvlobvwbywjhzifng`): Storage, New
+bucket, name `notice-images`, **Public** on. natively-api uploads into the
+project its `SUPABASE_URL` names, so Railway's `SUPABASE_URL` must be that same
+project. If the two differ, uploads succeed but the app never finds the
+pictures. Stored names are `<sha256>.png|jpg|webp` by the picture's real type.
 
 ## Send and manage notices
 
