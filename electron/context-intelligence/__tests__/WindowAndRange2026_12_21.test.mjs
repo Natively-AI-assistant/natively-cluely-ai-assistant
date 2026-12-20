@@ -120,7 +120,7 @@ describe('a total, a conversion or a fit asked in other words', async () => {
   const { calculationNotice } = await load('context-intelligence/generation/prompt-composer.js');
   const ctx = 'The room is COP 174,910,400 and installation COP 9,500,000; IVA 19%. USD 1 = COP 4,100.';
   test('gets the calculation section', () => {
-    for (const q of ["So everything in, with installation and IVA, what's the final number?", "What's that in dollars?", 'So the forty would just about do it, right?', 'And if you take Bura instead, does it still fit?']) {
+    for (const q of ["So everything in, with installation and IVA, what's the final number?", "What's that in dollars?", 'So the forty would just about do it, right?', 'And if you take Bura instead, does it still fit?', 'Is it worth it for a farmer, once you pay for the raft?']) {
       assert.match(calculationNotice(q, ctx), /# Calculation/, q);
     }
   });
