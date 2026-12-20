@@ -67,10 +67,12 @@ const MAX_SCRATCH_CHARS = 4000;
 // Its working is prose with blank lines, so the "prose after a blank line ends an unclosed block" rule is not used.
 const BAR = '[\\uFF5C|]{1,2}';
 const MARKUP_TAG_SRC = `<\\/?\\s*${BAR}\\s*DSML\\s*${BAR}[^>\\n]{0,80}>`;
-const MARKUP_OPEN_RE = new RegExp(`^\\s*(?:<\\s*${BAR}\\s*DSML\\s*${BAR}[^>\\n]{0,80}>|<calculation\\s*>)`, 'i');
+// ANGLE BRACKETS (2026-12-20). Once in 21,553 recorded answers the working came as `<CALC>` ... `</CALC>` at the start
+// of the answer, and five lines of it were shown before the answer. The close tag was already known; the open tag now is.
+const MARKUP_OPEN_RE = new RegExp(`^\\s*(?:<\\s*${BAR}\\s*DSML\\s*${BAR}[^>\\n]{0,80}>|<calc(?:ulation)?\\s*>)`, 'i');
 const MARKUP_CLOSE_RE = new RegExp(`<\\/\\s*(?:${BAR}\\s*DSML\\s*${BAR}[^>\\n]{0,80}|calculation|calc)\\s*>`, 'i');
 const MARKUP_LEADING_CLOSE_RE = new RegExp(`^(?:${MARKUP_CLOSE_RE.source})`, 'i');
-const MARKUP_ANY_TAG_RE = new RegExp(`${MARKUP_TAG_SRC}|<\\/?calculation\\s*>`, 'gi');
+const MARKUP_ANY_TAG_RE = new RegExp(`${MARKUP_TAG_SRC}|<\\/?calc(?:ulation)?\\s*>`, 'gi');
 /** A tag of this markup that has started and not finished: `<`, `<｜｜DS`, `</｜｜DSML｜｜ inv`, `</calcul`. */
 const MARKUP_PARTIAL_RE = /^<\/?\s*[\uFF5C|]{0,2}\s*(?:D(?:S(?:M(?:L(?:\s*[\uFF5C|]{0,2}[^>\n]{0,80})?)?)?)?)?$/i;
 /** Longest tag of the markup worth holding for. */
@@ -79,7 +81,7 @@ const MAX_MARKUP_TAG = 96;
 function couldBeMarkupTag(s: string): boolean {
   if (!s || s.length > MAX_MARKUP_TAG) return false;
   const lower = s.toLowerCase();
-  return MARKUP_PARTIAL_RE.test(s) || '<calculation>'.startsWith(lower) || '</calculation>'.startsWith(lower) || '</calc>'.startsWith(lower);
+  return MARKUP_PARTIAL_RE.test(s) || '<calculation>'.startsWith(lower) || '</calculation>'.startsWith(lower) || '</calc>'.startsWith(lower) || '<calc>'.startsWith(lower);
 }
 const withoutMarkupTags = (t: string): string => t.replace(MARKUP_ANY_TAG_RE, '');
 
