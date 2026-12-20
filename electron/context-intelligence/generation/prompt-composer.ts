@@ -1926,6 +1926,15 @@ const TOLD_PAST = String.raw`told|said|promised|quoted|offered|agreed|mentioned|
 const TOLD_BASE = String.raw`tell|say|promise|quote|offer|agree|mention|cover|commit|answer|give|confirm|explain|ask`;
 const SAID_ADVERB = String.raw`(?:(?:already|actually|ever|just|really|even|yet)\s+)?`;
 const MADE_CLEAR_PAST = String.raw`made\s+(?:(?:it|that|this|myself|things)\s+)?(?:(?:really|very|quite|totally|completely)\s+)?clear|brought\s+(?:\S+\s+){0,3}?up|pointed\s+(?:\S+\s+){0,2}?out|flagged|warned|clarified|stressed|spel(?:t|led)\s+(?:\S+\s+){0,3}?out`;
+/**
+ * AND MORE SPEECH ACTS (2026-12-20). "did i correct him when he said seventeen lari" was not read as a question about
+ * the user's own words (2 of 2 recordings answered from the app's suggested line: "you ... then restated 1,134 lari a
+ * month, with the yearly billing and the 24-month minimum term"; the user had said "No, twenty seven lari a bus a
+ * month." and nothing more). Only after "did / have / had I", never as a statement: "i corrected the invoice" is not
+ * about this meeting. NATIVELY_SAID_ALOUD_SPEECH_ACTS=0 turns these off.
+ */
+const SPEECH_ACT_BASE = String.raw`correct(?:ed)?|set\s+(?:\S+\s+){1,2}?straight|push(?:ed)?\s+back|object(?:ed)?|den(?:y|ied)|admit(?:ted)?|apologi[sz]ed?|thank(?:ed)?|introduced?|declined?|refused?|respond(?:ed)?|repl(?:y|ied)|disclosed?|reveal(?:ed)?|suggest(?:ed)?|recommend(?:ed)?|proposed?|remind(?:ed)?|described?|let\s+(?:\S+\s+){1,2}?know`;
+export const OWN_PAST_SPEECH_ACTS_RE = new RegExp(String.raw`\b(?:did|have|had)(?:n['’]?t)?\s+i\s+(?:not\s+)?${SAID_ADVERB}(?:${SPEECH_ACT_BASE})\b`, 'i');
 const MADE_CLEAR_BASE = String.raw`make\s+(?:(?:it|that|this|myself|things)\s+)?(?:(?:really|very|quite|totally|completely)\s+)?clear|bring\s+(?:\S+\s+){0,3}?up|point\s+(?:\S+\s+){0,2}?out|flag|warn|clarify|stress|spell\s+(?:\S+\s+){0,3}?out|raised?|stated?|specif(?:y|ied)|repeat(?:ed)?|talk(?:ed)?\s+about|touch(?:ed)?\s+on|discuss(?:ed)?|go(?:ne)?\s+over|went\s+over`;
 export const OWN_PAST_SPEECH_MORE_RE = new RegExp([
   String.raw`\bi(?:\s+have|['’]ve|\s+had)?\s+${SAID_ADVERB}(?:${MADE_CLEAR_PAST})\b`,
@@ -1972,7 +1981,7 @@ export function asksOwnPastSpeech(question: string | undefined): boolean {
   const whole = String(question ?? '');
   if (/\((?:rephrasing request):/.test(whole)) return false;
   const q = whole.replace(GLUED_BRACKET_RE, '');
-  return (OWN_PAST_SPEECH_RE.test(q) || (process.env.NATIVELY_SAID_ALOUD_MORE_VERBS !== '0' && OWN_PAST_SPEECH_MORE_RE.test(q))) && !MODAL_BEFORE_I_RE.test(q) && !/\byou\b/i.test(q) && !isResponseRequest(q) && !wordingRequestNote({ question: q, heard: false });
+  return (OWN_PAST_SPEECH_RE.test(q) || (process.env.NATIVELY_SAID_ALOUD_MORE_VERBS !== '0' && OWN_PAST_SPEECH_MORE_RE.test(q)) || (process.env.NATIVELY_SAID_ALOUD_SPEECH_ACTS !== '0' && OWN_PAST_SPEECH_ACTS_RE.test(q))) && !MODAL_BEFORE_I_RE.test(q) && !/\byou\b/i.test(q) && !isResponseRequest(q) && !wordingRequestNote({ question: q, heard: false });
 }
 /**
  * ANSWERED TO THE USER, AS "YOU" (2026-12-19). The list below is the user's own speech, written in their "I", and a
