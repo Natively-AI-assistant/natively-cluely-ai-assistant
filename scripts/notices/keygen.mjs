@@ -56,8 +56,14 @@ function main(argv) {
   console.error('Keep that file private and back it up offline. Paste the JSON line above into NOTICE_PUBLIC_KEYS.');
 }
 
+// import.meta.url is already resolved through symlinks and junctions, argv[1] is not.
 function isMain() {
-  return process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+  if (process.argv[1] === undefined) return false;
+  try {
+    return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
+  } catch {
+    return import.meta.url === pathToFileURL(process.argv[1]).href;
+  }
 }
 
 if (isMain()) {

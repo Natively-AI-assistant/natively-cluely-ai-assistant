@@ -47,18 +47,23 @@ why.
 Pictures: for an entry in `images`, write `"sha256": "auto"` and pass
 `--images <folder>`. The script finds the one file named `<image id>.*` in that
 folder and fills in its hash. If the url is also `"auto"` it fills in the
-bucket address as well. A picture still has to be uploaded to the bucket under
-that file name for the app to load it.
+bucket address as well. The picture must be uploaded to the bucket as
+`<sha256>.<extension in lowercase>`, not under its local file name, or the app
+cannot load it.
 
-If the key is not in `NOTICE_PUBLIC_KEYS` yet, the script prints a warning:
-apps will reject the envelope until that key is built in. Use `--rank <n>`
-only to rehearse a rank 2 signature. It defaults to 1.
+The self-check uses the keys listed in `NOTICE_PUBLIC_KEYS`, plus the signing
+key. If the key is not in `NOTICE_PUBLIC_KEYS` yet, the script prints a warning:
+apps will reject the envelope until that key is built in. If the key outranks
+others in the list, the script says which keys the envelope retires.
 
 ## If a key leaks
 
-1. Sign any notice with the rank 2 key. Every app that receives it stops
+1. Sign any notice with the rank 2 key and send it to everyone (leave the
+   audience empty) so every app receives it. Each app that receives it stops
    trusting rank 1 from then on, even if it cannot show the notice itself.
-2. Make a new key with `--rank 3` and ship an app release that lists it.
+2. Make a new key with `--rank 3`. Add it to `NOTICE_PUBLIC_KEYS` in
+   `src/lib/notices/noticeKeys.mjs` and to the API's `NOTICE_PUBLIC_KEYS`
+   environment variable, then ship an app release.
 3. From then on sign with the rank 2 key and keep rank 3 as the backup.
 
 If the rank 2 key leaks too, a new release with fresh keys is the only fix.

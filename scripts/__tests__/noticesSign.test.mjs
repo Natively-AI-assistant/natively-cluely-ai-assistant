@@ -162,7 +162,7 @@ test('fillImages leaves explicit sha256 values alone and needs no directory', ()
 test('CLI: keygen then sign produce an envelope that opens, and warn about an unlisted key', () => {
   const work = tmp();
   const keyDir = path.join(work, 'my keys');
-  const out = execFileSync(process.execPath, [KEYGEN, '--rank', '1', '--dir', keyDir], { encoding: 'utf8' });
+  const out = execFileSync(process.execPath, [KEYGEN, '--rank', '1', '--dir', keyDir], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const entry = JSON.parse(out);
   assert.deepEqual(Object.keys(entry).sort(), ['id', 'rank', 'x']);
 
@@ -208,7 +208,7 @@ test('CLI: sign fails clearly for an unknown key, a bad payload and a bad key id
   assert.match(traversal.stderr, /key id/);
 
   const keyDir = path.join(work, 'k');
-  const entry = JSON.parse(execFileSync(process.execPath, [KEYGEN, '--rank', '1', '--dir', keyDir], { encoding: 'utf8' }));
+  const entry = JSON.parse(execFileSync(process.execPath, [KEYGEN, '--rank', '1', '--dir', keyDir], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   const bad = samplePayload();
   bad.trigger = 'nope';
   const badFile = path.join(work, 'bad.json');
@@ -229,4 +229,50 @@ test('CLI: sign refuses a key file whose content does not match its id', () => {
   const r = spawnSync(process.execPath, [SIGN, payloadFile, '--key', a.id, '--key-dir', keyDir], { encoding: 'utf8' });
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /does not match/);
+});
+
+test('buildEnvelope uses the full known key list: a higher rank reports what it retires', () => {
+  const low = newPair();
+  const high = newPair();
+  const lowX = low.publicKey.export({ format: 'jwk' }).x;
+  const highX = high.publicKey.export({ format: 'jwk' }).x;
+  const knownKeys = [{ id: 'low0low0low0low0', rank: 1, x: lowX }, { id: 'high1high1high1h', rank: 2, x: highX }];
+  const pem = high.privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const original = console.error;
+  const notes = [];
+  console.error = (m) => notes.push(String(m));
+  try {
+    const env = buildEnvelope({ payload: samplePayload(), privateKeyPem: pem, keyId: 'high1high1high1h', knownKeys });
+    const r = openEnvelope(env, { keys: knownKeys, revokedKeyIds: [], verify: verifyEd25519, maxSchema: 1 });
+    assert.deepEqual(r.revokes, ['low0low0low0low0']);
+  } finally {
+    console.error = original;
+  }
+  assert.ok(notes.some((n) => n.includes('low0low0low0low0')));
+});
+
+test('sign refuses a key file that is not Ed25519', () => {
+  const work = tmp();
+  const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  assert.throws(() => buildEnvelope({ payload: samplePayload(), privateKeyPem: pem, keyId: 'abcd1234abcd1234' }), /not an Ed25519/);
+  const keyDir = path.join(work, 'k');
+  fs.mkdirSync(keyDir);
+  fs.writeFileSync(path.join(keyDir, 'key-0123456789abcdef.pem'), pem);
+  const payloadFile = path.join(work, 'payload.json');
+  fs.writeFileSync(payloadFile, JSON.stringify(samplePayload()));
+  const r = spawnSync(process.execPath, [SIGN, payloadFile, '--key', '0123456789abcdef', '--key-dir', keyDir], { encoding: 'utf8' });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /not an Ed25519/);
+});
+
+// Symlink creation needs extra rights on Windows, so this runs on POSIX only.
+test('CLI still runs when the script is reached through a symlink', { skip: process.platform === 'win32' }, () => {
+  const work = tmp();
+  const link = path.join(work, 'linked');
+  fs.symlinkSync(path.dirname(KEYGEN), link);
+  const keyDir = path.join(work, 'k');
+  const out = execFileSync(process.execPath, [path.join(link, 'keygen.mjs'), '--rank', '1', '--dir', keyDir], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const entry = JSON.parse(out);
+  assert.ok(fs.existsSync(path.join(keyDir, `key-${entry.id}.pem`)));
 });

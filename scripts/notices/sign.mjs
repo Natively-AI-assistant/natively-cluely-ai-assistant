@@ -1,7 +1,7 @@
 // Signs a server notice.
 //
 //   node scripts/notices/sign.mjs <payload.json> --key <id> [--key-dir <folder>]
-//        [--images <folder>] [--out <envelope.json>] [--rank <n>]
+//        [--images <folder>] [--out <envelope.json>]
 //
 // Reads the payload, fills images[].sha256 (and url) when they say "auto",
 // validates it with the same schema the app uses, signs it, opens the result
@@ -58,14 +58,20 @@ export function fillImages(payload, imagesDir) {
 }
 
 function publicX(privateKeyPem) {
-  return crypto.createPublicKey(privateKeyPem).export({ format: 'jwk' }).x;
+  const key = crypto.createPrivateKey(privateKeyPem);
+  if (key.asymmetricKeyType !== 'ed25519') {
+    throw new Error(`the key file is not an Ed25519 private key (found ${key.asymmetricKeyType ?? 'unknown'})`);
+  }
+  return crypto.createPublicKey(key).export({ format: 'jwk' }).x;
 }
 
 /**
+ * `knownKeys` is the key list the app trusts (default: NOTICE_PUBLIC_KEYS). The self-check
+ * uses all of it, plus the signing key itself if it is missing, so `revokes` is meaningful.
  * @returns {{ v: 1, key_id: string, payload: string, sig: string }}
  * @throws when the payload fails the schema or the finished envelope does not open
  */
-export function buildEnvelope({ payload, privateKeyPem, keyId, rank = 1 }) {
+export function buildEnvelope({ payload, privateKeyPem, keyId, knownKeys = NOTICE_PUBLIC_KEYS }) {
   if (typeof keyId !== 'string' || keyId.length === 0) throw new Error('key id is required');
   const checked = validatePayload(payload, { maxSchema: RENDERER_SCHEMA_VERSION });
   if (!checked.ok) throw new Error(`invalid payload: ${checked.error}`);
@@ -75,16 +81,22 @@ export function buildEnvelope({ payload, privateKeyPem, keyId, rank = 1 }) {
   const sig = signEd25519(privateKeyPem, payloadText);
   const envelope = { v: 1, key_id: keyId, payload: payloadText, sig };
 
-  // Self-check: open it the way the app does. The key list is just this key, so
-  // this works before NOTICE_PUBLIC_KEYS has any entries.
+  // Self-check: open it the way the app does. The signing key is always in the
+  // list (rank 1 when the app does not know it yet), so this also works before
+  // NOTICE_PUBLIC_KEYS has any entries.
   const x = publicX(privateKeyPem);
+  const known = knownKeys.find((k) => k.id === keyId);
+  const keys = [...knownKeys.filter((k) => k.id !== keyId), { id: keyId, rank: known?.rank ?? 1, x }];
   const opened = openEnvelope(envelope, {
-    keys: [{ id: keyId, rank, x }],
+    keys,
     revokedKeyIds: [],
     verify: verifyEd25519,
     maxSchema: RENDERER_SCHEMA_VERSION,
   });
   if (!opened.ok) throw new Error(`self-check failed: ${opened.error}`);
+  if (opened.revokes.length > 0) {
+    console.error(`Note: this envelope retires key(s) ${opened.revokes.join(', ')} in every app that receives it.`);
+  }
   return envelope;
 }
 
@@ -96,18 +108,15 @@ function main(argv) {
       'key-dir': { type: 'string' },
       images: { type: 'string' },
       out: { type: 'string' },
-      rank: { type: 'string' },
     },
     allowPositionals: true,
     strict: true,
   });
   if (positionals.length !== 1 || !values.key) {
-    throw new Error('usage: sign.mjs <payload.json> --key <id> [--key-dir <folder>] [--images <folder>] [--out <envelope.json>] [--rank <n>]');
+    throw new Error('usage: sign.mjs <payload.json> --key <id> [--key-dir <folder>] [--images <folder>] [--out <envelope.json>]');
   }
   const keyId = values.key;
   assertKeyId(keyId);
-  const rank = values.rank === undefined ? 1 : Number(values.rank);
-  if (!Number.isInteger(rank) || rank < 1) throw new Error('rank must be a whole number of 1 or more');
 
   const keyFile = path.join(values['key-dir'] ?? defaultKeyDir(), `key-${keyId}.pem`);
   if (!fs.existsSync(keyFile)) throw new Error(`key file not found: ${keyFile}`);
@@ -118,7 +127,7 @@ function main(argv) {
   }
 
   const payload = fillImages(JSON.parse(fs.readFileSync(positionals[0], 'utf8')), values.images);
-  const envelope = buildEnvelope({ payload, privateKeyPem, keyId, rank });
+  const envelope = buildEnvelope({ payload, privateKeyPem, keyId });
 
   if (!NOTICE_PUBLIC_KEYS.some((k) => k.id === keyId)) {
     console.error(`Warning: key ${keyId} is not in NOTICE_PUBLIC_KEYS (src/lib/notices/noticeKeys.mjs). Apps will reject this envelope until the key is added and released.`);
@@ -132,8 +141,14 @@ function main(argv) {
   }
 }
 
+// import.meta.url is already resolved through symlinks and junctions, argv[1] is not.
 function isMain() {
-  return process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+  if (process.argv[1] === undefined) return false;
+  try {
+    return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
+  } catch {
+    return import.meta.url === pathToFileURL(process.argv[1]).href;
+  }
 }
 
 if (isMain()) {
