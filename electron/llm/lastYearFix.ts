@@ -16,6 +16,13 @@
  * Nothing else is touched: "last year" where the material itself says "last year" for one of the figures, with no figures, with figures the material does not date, in "last year's" or
  * "than last year", or when the material's year IS last year. The stream holds back only from the phrase to the end
  * of its sentence. No "# Today" line in the prompt: nothing is checked. NATIVELY_LAST_YEAR_FIX=0 turns it off.
+ *
+ * ONE FIGURE AND ITS THING (2026-12-20). "Ran 36 fabric supplier audits in 2025." became "Last year I also ran 36
+ * fabric supplier audits" and "36 audits last year" in a meeting in March 2027, and was then repeated in two later
+ * answers of the same recording. One figure alone ties a sentence to nothing; a figure with the thing it counts does
+ * ("36 ... audits" in both). So a sentence is also tied to a line when a figure of at least 10 is followed, within a
+ * few words, by the same word in both. Not for a line whose year opens or closes a period ("since 2021", "2021 to
+ * now"): what holds since 2021 also held last year. NATIVELY_LAST_YEAR_ONE_FIGURE=0 turns this part off.
  */
 import { wordFigures } from './figureCarriedByMaterial';
 
@@ -33,6 +40,27 @@ export interface LastYearFixContext {
   lines: Array<{ year: number; numbers: Set<number> }>;
   /** Figures the material itself puts next to "last year": the user's own wording, left alone. */
   saidLastYear: Set<number>;
+  /** A figure with the words that follow it, on a line that gives one year and no period. */
+  counted?: Array<{ year: number; figure: number; things: Set<string> }>;
+}
+
+const NOT_A_THING = new Set(('the and for per each new more than with from that this our his her its all any other over under about year month week day hour minute percent cent'
+  + ' million billion thousand hundred usd eur gbp lkr czk dollar euro pound time point').split(' '));
+const PERIOD_YEAR_RE = /(?:since|from|until|till|to|through|–|-)\s*(?:19|20)\d{2}|(?:19|20)\d{2}\s*(?:to|until|till|through|onwards?|–|-|\+)/i;
+const thing = (word: string): string => { const w = word.toLowerCase(); return w.length > 5 ? w.slice(0, 5) : w.replace(/s$/, ''); };
+/** Each figure written in digits, with the things named in the few words after it: "36 fabric supplier audits" -> fabri, suppl, audit. */
+export function countedThings(text: string): Array<{ figure: number; things: Set<string> }> {
+  const out: Array<{ figure: number; things: Set<string> }> = [];
+  for (const m of text.matchAll(NUMBER_RE)) {
+    const v = Number(m[0].replace(/,(?=\d{3}(?!\d))/g, '').replace(/,$/, ''));
+    if (!Number.isFinite(v) || !telling(v)) continue;
+    // "ISO 9001", "No. 36", "#40": a number in a name counts nothing.
+    if (/(?:\p{Lu}{2,}|#|\bNo\.?)\s*$/u.test(text.slice(0, m.index ?? 0))) continue;
+    const after = text.slice((m.index ?? 0) + m[0].length).split(/[.,;:()!?\n]|\s[-–]\s/)[0];
+    const things = new Set(after.trim().split(/\s+/).slice(0, 4).map((w) => w.replace(/[^\p{L}]/gu, '')).filter((w) => w.length >= 3 && !NOT_A_THING.has(w.toLowerCase()) && !NOT_A_THING.has(w.toLowerCase().replace(/s$/, ''))).map(thing).filter((w) => w.length >= 3));
+    if (things.size) out.push({ figure: v, things });
+  }
+  return out;
 }
 
 const numbersIn = (text: string): number[] => {
@@ -50,35 +78,67 @@ export function lastYearFixContext(...material: Array<string | undefined>): Last
   const t = TODAY_YEAR_RE.exec(text);
   if (!t) return null;
   const lines: LastYearFixContext['lines'] = [];
+  const counted: NonNullable<LastYearFixContext['counted']> = [];
   const saidLastYear = new Set<number>();
   // A sentence or a bullet, not a physical line: evidence often arrives as one long line of " - " bullets, and
   // "Trading since March 2023. ... - Turnover last year: $412,000." would tie the turnover to 2023.
-  for (const line of text.replace(TODAY_YEAR_RE, '').split(/\n|\s+[-•]\s+(?=\p{Lu})|(?<=[.;!?])\s+/u)) {
+  // The app's own earlier answers ("Assistant: ...") are not the user's wording: a "last year" that slipped through
+  // once would otherwise excuse the next one (2026-12-20: "36 audits last year" in three answers of one recording).
+  const own = process.env.NATIVELY_LAST_YEAR_ONE_FIGURE === '0' ? text : text.replace(/^Assistant:.*$/gm, '');
+  for (const line of own.replace(TODAY_YEAR_RE, '').split(/\n|\s+[-•]\s+(?=\p{Lu})|(?<=[.;!?])\s+/u)) {
     if (/(?<![\p{L}])(?:last|past)\s+year(?![\p{L}])/iu.test(line)) { numbersIn(line).filter(telling).forEach((v) => saidLastYear.add(v)); continue; }
     if (line.length > 600 || /Worked out in code/.test(line)) continue;
     const years = new Set([...line.matchAll(YEAR_RE)].map((m) => Number(m[1])));
     if (years.size !== 1) continue;
     const numbers = new Set(numbersIn(line).filter(telling));
     if (numbers.size >= 2) lines.push({ year: [...years][0], numbers });
+    if (!PERIOD_YEAR_RE.test(line)) for (const c of countedThings(line.replace(YEAR_RE, ' '))) counted.push({ year: [...years][0], ...c });
   }
-  return { year: Number(t[1]), lines, saidLastYear };
+  return { year: Number(t[1]), lines, saidLastYear, counted };
 }
 
 /** What to do with the phrase in this sentence: the year to write, 'drop', or null to leave it. */
 export function lastYearVerdict(sentence: string, ctx: LastYearFixContext | null): number | 'drop' | null {
   if (!ctx) return null;
   const figures = [...new Set(numbersIn(sentence).filter(telling))];
-  if (figures.length < 2 || figures.some((v) => ctx.saidLastYear.has(v))) return null;
+  const oneFigure = process.env.NATIVELY_LAST_YEAR_ONE_FIGURE !== '0' && (ctx.counted?.length ?? 0) > 0;
+  if (figures.length < (oneFigure ? 1 : 2) || figures.some((v) => ctx.saidLastYear.has(v))) return null;
   const years = new Set<number>(); const dated = new Set<number>();
   for (const line of ctx.lines) {
     const shared = figures.filter((v) => line.numbers.has(v));
     if (shared.length < 2) continue;
     years.add(line.year); shared.forEach((v) => dated.add(v));
   }
+  // Only the part of the sentence the phrase stands in: "36 audits last year, plus my ISO 9001 internal auditor
+  // training" says nothing about when the training was.
+  if (oneFigure) for (const said of saidCounts(sentence)) for (const c of ctx.counted ?? []) {
+    if (c.figure !== said.figure || ![...said.things].some((w) => c.things.has(w))) continue;
+    years.add(c.year); dated.add(c.figure);
+  }
   if (years.size !== 1) return null;
   const year = [...years][0];
   if (year === ctx.year - 1 || year >= ctx.year) return null;
   return figures.every((v) => dated.has(v)) ? year : 'drop';
+}
+
+/** What the part of the sentence with the phrase counts. "I run the fabric supplier audits, 36 of them last year": the things stand before the comma. */
+function saidCounts(sentence: string): Array<{ figure: number; things: Set<string> }> {
+  const clause = clauseOfPhrase(sentence);
+  const out = countedThings(clause);
+  const m = /(\d[\d,.]*)\s+of\s+(?:them|those|these)\b/i.exec(clause);
+  const at = sentence.indexOf(clause);
+  if (m && at > 0) out.push(...countedThings(`${m[1]} ${sentence.slice(0, at).replace(/[,;:\s]+$/, '').split(/\s+/).slice(-4).join(' ')}`));
+  return out;
+}
+
+/** The stretch between commas (or "and", "plus", "but") that holds the phrase. The whole sentence when the phrase is not found. */
+function clauseOfPhrase(sentence: string): string {
+  const m = PHRASE_RE.exec(sentence);
+  if (!m) return sentence;
+  const CUT = /[,;:]|\s(?:and|plus|but|while|whereas)\s/gi;
+  let from = 0; let to = sentence.length;
+  for (const c of sentence.matchAll(CUT)) { const at = c.index ?? 0; if (at + c[0].length <= m.index) from = at + c[0].length; else if (at >= m.index + m[0].length) { to = at; break; } }
+  return sentence.slice(from, to);
 }
 
 const capitalised = (s: string): string => s.replace(/^((?:\*\*)?)(\p{Ll})/u, (_, stars: string, ch: string) => stars + ch.toUpperCase());
@@ -95,7 +155,8 @@ function rewrite(sentence: string, at: number, len: number, verdict: number | 'd
   }
   // "... and last year we cut" / "... cut it last year." / "... cut it last year, and ..."
   if (/[\s]$/.test(before) && /^,?\s+\p{L}/u.test(after) && /(?:^|[\s,])(?:and|but|so|where|when|while|then)\s+$/iu.test(before)) return before + after.replace(/^,?\s+/, '');
-  if (/^(?:[.,;!?]|\s+(?:and|but|so)\b|\s*$)/.test(after)) return before.replace(/\s+$/, '') + after;
+  // "... **36 audits last year**, plus ...": the closing bold marks may stand between the phrase and the comma.
+  if (/^(?:\*\*)?(?:[.,;!?]|\s+(?:and|but|so)\b|\s*$)/.test(after)) return before.replace(/\s+$/, '') + after;
   return null;
 }
 
