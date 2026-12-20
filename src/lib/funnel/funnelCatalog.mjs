@@ -56,6 +56,7 @@ export const SURFACES = Object.freeze([
   'meeting_start',         // the trial that starts by itself with a meeting
   'overlay',               // the meeting overlay's trial notice
   'trial_meter',           // the launcher's small card: trial clock, voice and AI used
+  'server_notice',         // a card the server sent (lib/notices), its buttons' links
   'other',
 ])
 

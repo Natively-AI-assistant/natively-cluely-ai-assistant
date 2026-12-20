@@ -190,6 +190,14 @@ test('the host routes button actions through the existing openers', () => {
   assert.match(host, /requestUpdateCard\(\(\) => openSettings\('about'\)\)/);
 });
 
+test('server_notice is a known funnel surface, so a notice\'s checkout link is not tagged "other"', async () => {
+  const { SURFACES } = await import(new URL('../../../lib/funnel/funnelCatalog.mjs', import.meta.url).href);
+  assert.ok(SURFACES.includes('server_notice'));
+  // the main process keeps only known surfaces (anything else becomes 'other')
+  const ipc = readFileSync(resolve(SRC, '../electron/ipcHandlers.ts'), 'utf8');
+  assert.match(ipc, /\(FUNNEL_SURFACES as readonly string\[\]\)\.includes\(v\) \? v : 'other'/);
+});
+
 test('every way out dismisses the card in the orchestrator and asks main for the next notice', () => {
   const host = code(HOST);
   assert.match(host, /markDismissed\('server_notice'\)/);
