@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: December 18th 2026_
+_Last updated: December 20th 2026_
 
 This policy describes how **Natively** — the desktop application, the **Natively Pro** licensed features, and the **Natively API** managed service — handles your data. We've tried to write it like a person, not a lawyer.
 
@@ -274,6 +274,10 @@ The desktop application periodically checks for updates. Update checks reach **G
 - Your operating-system family and architecture (e.g., macOS arm64, Windows x64, Linux x64).
 
 This is the standard data sent by any GitHub-hosted update check and is governed by GitHub's privacy policy. No personal identifiers are sent.
+
+### 3.4.1 In-app messages
+
+In-app messages: the app asks our server once a day (by default) which messages it should show, sending the same account details it sends for other requests, its version and platform. When Usage statistics is on, we record which messages were sent to, shown to and clicked by your account or install, to measure them. With Usage statistics off, nothing about messages is recorded.
 
 ### 3.5 Phone Mirror (Beta)
 
