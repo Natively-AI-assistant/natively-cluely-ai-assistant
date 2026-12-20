@@ -44,10 +44,12 @@ export interface RendererNotice {
 export const REQUEST_TIMEOUT_MS = 10_000;
 export const IMAGE_TIMEOUT_MS = 15_000;
 export const SAVE_DEBOUNCE_MS = 500;
+export const SAVE_RETRY_MS = 5_000;
+const SAVE_RETRY_MAX_MS = 5 * 60_000;
 const FILE_NAME = 'server-notices.json';
-// Several campaigns of up to 4 × 1 MiB pictures fit well inside this; a larger
-// answer is treated as a server error.
-const MAX_RESPONSE_CHARS = 16 * 1024 * 1024;
+// The check answer carries signed JSON only (pictures come separately), so the
+// picture cap is ample; a larger answer is treated as a server error.
+const MAX_RESPONSE_BYTES = MAX_IMAGE_BYTES;
 const RECORDABLE: readonly NoticeRecordEvent[] = ['shown', 'clicked', 'closed', 'render_failed'];
 const MIME_BY_EXT: Readonly<Record<string, string>> = Object.freeze({
   png: 'image/png',
@@ -64,6 +66,22 @@ export interface NoticeServiceOptions {
   dir?: string;
   fetchImpl?: typeof fetch;
   now?: () => number;
+  /** Usage statistics on; default SettingsManager telemetryEnabled !== false */
+  telemetryOn?: () => boolean;
+  /** asked only while Usage statistics is on; default getOrCreateInstallId() */
+  installId?: () => string | null;
+  /** asked only while Usage statistics is on; default funnelTelemetry.installToken */
+  installToken?: (installId: string) => Promise<string | undefined>;
+  /** default: CredentialsManager (Natively key, trial token, own AI keys) */
+  credentials?: () => NoticeCredentials;
+  /** first retry after a failed save; doubles up to 5 minutes */
+  saveRetryMs?: number;
+}
+
+export interface NoticeCredentials {
+  key: string | null;
+  trial: string | null;
+  ownKeys: boolean;
 }
 
 type Timed = { signal: AbortSignal; abort: () => void; done: () => void };
@@ -72,6 +90,43 @@ function timed(ms: number): Timed {
   const timer = setTimeout(() => controller.abort(), ms);
   (timer as { unref?: () => void }).unref?.();
   return { signal: controller.signal, abort: () => controller.abort(), done: () => clearTimeout(timer) };
+}
+
+/** Reads a body, aborting past `cap` bytes. null on overflow or failure. */
+async function readCapped(res: Response, cap: number, t: Timed): Promise<Uint8Array | null> {
+  const declared = finiteNumber(res.headers.get('content-length'));
+  if (declared !== undefined && declared > cap) { t.abort(); return null; }
+  if (!res.body) return new Uint8Array(0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > cap) {
+      t.abort();
+      try { await reader.cancel(); } catch { /* already aborted */ }
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.byteLength; }
+  return out;
+}
+
+/** Whether a development server may receive the Natively key or trial token: https, or this machine. */
+export function devServerTrusted(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (u.protocol === 'https:') return true;
+    return u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
+  } catch {
+    return false;
+  }
 }
 
 function finiteNumber(v: string | null): number | undefined {
@@ -113,6 +168,8 @@ export class NoticeService {
   private readonly dirOverride: string | undefined;
   private readonly fetchImpl: typeof fetch;
   private readonly nowFn: () => number;
+  private readonly opts: NoticeServiceOptions;
+  private readonly saveRetryMs: number;
   private client: NoticeClient | null = null;
   private started = false;
   private onChangeFn: (() => void) | null = null;
@@ -123,6 +180,9 @@ export class NoticeService {
   private pending: NoticeState | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   private writing: Promise<void> = Promise.resolve();
+  /** the client's state object (mutated in place): the newest state to write */
+  private lastState: NoticeState | null = null;
+  private saveFailures = 0;
   /** Bumped by each synchronous (quit) write; an async write begun before it does not replace it. */
   private syncGen = 0;
 
@@ -132,6 +192,8 @@ export class NoticeService {
     this.dirOverride = opts.dir;
     this.fetchImpl = opts.fetchImpl ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
     this.nowFn = opts.now ?? (() => Date.now());
+    this.opts = opts;
+    this.saveRetryMs = opts.saveRetryMs ?? SAVE_RETRY_MS;
   }
 
   /** Called when the held set changes (ipcHandlers sends notices:changed to the launcher). */
@@ -218,9 +280,10 @@ export class NoticeService {
     }
   }
 
-  record(campaignId: string, event: NoticeRecordEvent, meta?: { buttonId?: string }): void {
-    if (!this.client || !RECORDABLE.includes(event)) return;
-    try { this.client.record(campaignId, event, meta); } catch { /* never throws into IPC */ }
+  /** True when the client accepted it (a campaign this device holds, a known event). */
+  record(campaignId: string, event: NoticeRecordEvent, meta?: { buttonId?: string }): boolean {
+    if (!this.client || !RECORDABLE.includes(event)) return false;
+    try { return this.client.record(campaignId, event, meta) === true; } catch { return false; }
   }
 
   /**
@@ -233,7 +296,8 @@ export class NoticeService {
     if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
     const s = this.pending;
     this.pending = null;
-    if (s) this.writeSync(s);
+    // a failed write keeps it pending, for the process-exit call or a cancelled quit
+    if (s && !this.writeSync(s)) this.pending = s;
     try { void this.client?.flush(); } catch { /* quitting */ }
   }
 
@@ -264,18 +328,29 @@ export class NoticeService {
   }
 
   private telemetryOn(): boolean {
-    try { return SettingsManager.getInstance().get('telemetryEnabled') !== false; } catch { return false; }
+    try {
+      if (this.opts.telemetryOn) return this.opts.telemetryOn() === true;
+      return SettingsManager.getInstance().get('telemetryEnabled') !== false;
+    } catch { return false; }
   }
 
   private installId(): string | null {
     if (!this.telemetryOn()) return null;
     try {
-      const id = (require('../InstallPingManager') as typeof import('../InstallPingManager')).getOrCreateInstallId();
+      const id = this.opts.installId
+        ? this.opts.installId()
+        : (require('../InstallPingManager') as typeof import('../InstallPingManager')).getOrCreateInstallId();
       return typeof id === 'string' && id.length > 0 ? id : null;
     } catch { return null; }
   }
 
-  private credentials(): { key: string | null; trial: string | null; ownKeys: boolean } {
+  private credentials(): NoticeCredentials {
+    if (this.opts.credentials) {
+      try {
+        const c = this.opts.credentials();
+        return { key: c?.key || null, trial: c?.trial || null, ownKeys: c?.ownKeys === true };
+      } catch { return { key: null, trial: null, ownKeys: false }; }
+    }
     try {
       const { CredentialsManager } = require('../CredentialsManager') as typeof import('../CredentialsManager');
       const cm = CredentialsManager.getInstance();
@@ -303,8 +378,10 @@ export class NoticeService {
     const h: Record<string, string> = {};
     try { Object.assign(h, nativelyIdentityHeaders(url)); } catch { /* best effort */ }
     const { key, trial, ownKeys } = this.credentials();
-    if (key) h['x-natively-key'] = key;
-    else if (trial) h['x-trial-token'] = trial;
+    // a development server gets the key or trial token only over https or on this machine
+    const mayAuth = !this.dev || devServerTrusted(url);
+    if (mayAuth && key) h['x-natively-key'] = key;
+    else if (mayAuth && trial) h['x-trial-token'] = trial;
     const id = this.installId(); // null while Usage statistics is off
     if (id) {
       h['x-install-id'] = id;
@@ -320,16 +397,17 @@ export class NoticeService {
   }
 
   private async installToken(id: string): Promise<string | undefined> {
-    if (SettingsManager.getInstance().get('telemetryEnabled') === false) return undefined;
+    if (!this.telemetryOn()) return undefined;
     try {
-      const { funnelTelemetry } = require('../FunnelTelemetry') as typeof import('../FunnelTelemetry');
+      const get = this.opts.installToken
+        ?? ((installId: string) => (require('../FunnelTelemetry') as typeof import('../FunnelTelemetry')).funnelTelemetry.installToken(installId));
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeout = new Promise<undefined>((resolve) => {
         timer = setTimeout(() => resolve(undefined), REQUEST_TIMEOUT_MS);
         (timer as { unref?: () => void }).unref?.();
       });
       try {
-        return await Promise.race([funnelTelemetry.installToken(id).catch(() => undefined), timeout]);
+        return await Promise.race([Promise.resolve().then(() => get(id)).catch(() => undefined), timeout]);
       } finally {
         if (timer) clearTimeout(timer);
       }
@@ -355,9 +433,9 @@ export class NoticeService {
         };
       }
       if (res.status !== 200) return { status: 'error' }; // 503 + Retry-After and the rest
-      const text = await res.text();
-      if (text.length > MAX_RESPONSE_CHARS) return { status: 'error' };
-      return { status: 200, etag: res.headers.get('etag'), body: text };
+      const bytes = await readCapped(res, MAX_RESPONSE_BYTES, t);
+      if (!bytes) return { status: 'error' };
+      return { status: 200, etag: res.headers.get('etag'), body: new TextDecoder().decode(bytes) };
     } catch {
       return { status: 'error' };
     } finally {
@@ -394,29 +472,12 @@ export class NoticeService {
     if (typeof url !== 'string' || !url.startsWith(NOTICE_IMAGE_BASE)) return null;
     const t = timed(IMAGE_TIMEOUT_MS);
     try {
-      const res = await this.fetchImpl(url, { method: 'GET', signal: t.signal });
-      if (!res.ok || !res.body) return null;
-      const declared = finiteNumber(res.headers.get('content-length'));
-      if (declared !== undefined && declared > MAX_IMAGE_BYTES) { t.abort(); return null; }
-      const reader = res.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let total = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (!value) continue;
-        total += value.byteLength;
-        if (total > MAX_IMAGE_BYTES) {
-          t.abort();
-          try { await reader.cancel(); } catch { /* already aborted */ }
-          return null;
-        }
-        chunks.push(value);
-      }
-      const out = new Uint8Array(total);
-      let at = 0;
-      for (const c of chunks) { out.set(c, at); at += c.byteLength; }
-      return out;
+      // a redirect could lead off the one allowed origin: refused
+      const res = await this.fetchImpl(url, { method: 'GET', redirect: 'error', signal: t.signal });
+      if (!res.ok) return null;
+      if (res.url && !res.url.startsWith(NOTICE_IMAGE_BASE)) { t.abort(); return null; }
+      const bytes = await readCapped(res, MAX_IMAGE_BYTES, t);
+      return bytes && bytes.length > 0 ? bytes : null;
     } catch {
       return null;
     } finally {
@@ -450,6 +511,11 @@ export class NoticeService {
   private scheduleSave(state: NoticeState): void {
     if (this.readOnly) return;
     this.pending = state;
+    this.lastState = state;
+    this.armSave(SAVE_DEBOUNCE_MS);
+  }
+
+  private armSave(ms: number): void {
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
@@ -459,12 +525,12 @@ export class NoticeService {
       let json: string;
       try { json = JSON.stringify(s); } catch { return; }
       const gen = this.syncGen;
-      this.writing = this.writing.then(() => this.writeAsync(json, gen)).catch(() => { /* logged inside */ });
-    }, SAVE_DEBOUNCE_MS);
+      this.writing = this.writing.then(() => this.writeAsync(s, json, gen)).catch(() => { /* handled inside */ });
+    }, ms);
     (this.saveTimer as { unref?: () => void }).unref?.();
   }
 
-  private async writeAsync(json: string, gen: number): Promise<void> {
+  private async writeAsync(state: NoticeState, json: string, gen: number): Promise<void> {
     const file = this.filePath();
     const tmp = `${file}.tmp`;
     try {
@@ -473,14 +539,23 @@ export class NoticeService {
       // the quit path has written a newer copy synchronously; keep that one
       if (gen !== this.syncGen) { await fs.promises.unlink(tmp).catch(() => {}); return; }
       await fs.promises.rename(tmp, file);
+      this.saveFailures = 0;
+      // a quit write landed while the rename ran: the newer state wins
+      if (gen !== this.syncGen && this.lastState) this.writeSync(this.lastState);
     } catch (e: any) {
-      // memory keeps the state; the next save retries
+      // Nothing is lost: the state goes back to pending (unless a newer one is
+      // already waiting) and the save is retried, with a growing delay.
       console.warn(`[Notices] could not save ${FILE_NAME}:`, e?.message);
+      if (!this.pending) this.pending = state;
+      const delay = Math.min(SAVE_RETRY_MAX_MS, this.saveRetryMs * 2 ** Math.min(this.saveFailures, 10));
+      this.saveFailures += 1;
+      this.armSave(delay);
     }
   }
 
-  private writeSync(state: NoticeState): void {
-    if (this.readOnly) return;
+  /** True when written. */
+  private writeSync(state: NoticeState): boolean {
+    if (this.readOnly) return true;
     const file = this.filePath();
     const tmp = `${file}.quit.tmp`;
     try {
@@ -488,8 +563,10 @@ export class NoticeService {
       fs.writeFileSync(tmp, JSON.stringify(state));
       fs.renameSync(tmp, file);
       this.syncGen += 1;
+      return true;
     } catch (e: any) {
       console.warn(`[Notices] could not save ${FILE_NAME} on quit:`, e?.message);
+      return false;
     }
   }
 }

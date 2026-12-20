@@ -96,8 +96,8 @@ export interface NoticeClient {
   checkIfDue(reason: NoticeCheckReason, opts?: { force?: boolean }): Promise<void>;
   noteServerVersion(version: string): void;
   current(nowMs?: number): CurrentNotice | null;
-  /** Ignored for campaign ids this device does not hold. */
-  record(campaignId: string, event: NoticeRecordEvent, meta?: { buttonId?: string }): void;
+  /** Ignored (false) for campaign ids this device does not hold or unknown events; true when recorded. */
+  record(campaignId: string, event: NoticeRecordEvent, meta?: { buttonId?: string }): boolean;
   /** Sends queued events (batches of 50, one flush at a time). Joins a flush already running. */
   flush(): Promise<void>;
 }

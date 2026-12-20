@@ -859,3 +859,13 @@ test('history is pruned a day after the campaign ended; entries without endsAt a
   client.current(T0 + 400 * DAY);
   assert.equal(d.stored.history['legacy-campaign'].retired, true);
 });
+
+test('record answers whether it was accepted (2026-12-20 follow-up)', async () => {
+  const a = campaign('campaign-a', { max_shows: 3, gap_hours: 1 });
+  const { client } = await heldClient([a]);
+  assert.equal(client.record('campaign-a', 'shown'), true);
+  assert.equal(client.record('campaign-a', 'closed'), true);
+  assert.equal(client.record('campaign-not-held', 'shown'), false);
+  assert.equal(client.record('campaign-a', 'retired'), false);
+  assert.equal(client.record('BAD ID', 'shown'), false);
+});

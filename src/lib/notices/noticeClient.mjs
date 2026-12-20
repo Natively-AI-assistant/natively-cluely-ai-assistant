@@ -518,10 +518,10 @@ export function createNoticeClient(deps) {
 
   function record(campaignId, event, meta) {
     try {
-      if (typeof campaignId !== 'string' || !CAMPAIGN_RE.test(campaignId)) return;
-      if (!RECORDABLE.includes(event)) return;
+      if (typeof campaignId !== 'string' || !CAMPAIGN_RE.test(campaignId)) return false;
+      if (!RECORDABLE.includes(event)) return false;
       // only campaigns this device holds have limits to keep
-      if (!state.held[campaignId]) return;
+      if (!state.held[campaignId]) return false;
       const t = now();
       const h = { ...historyOf(campaignId) };
       if (event === 'shown') {
@@ -549,8 +549,10 @@ export function createNoticeClient(deps) {
       }
       save();
       void flush();
+      return true;
     } catch {
       // never throw into the IPC handler
+      return false;
     }
   }
 

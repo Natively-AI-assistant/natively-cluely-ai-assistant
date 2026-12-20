@@ -37,6 +37,10 @@ test('notices:check-if-due always uses the launcher_shown trigger, whatever the 
 
 test('notices:record feeds the card ledger and funnel telemetry like other cards', () => {
   const full = section(IPC, "safeHandle('notices:record'", '\n  });\n');
+  const accepted = full.indexOf('if (!accepted) return');
+  assert.ok(accepted > 0, 'ledger and telemetry only for a record the client accepted');
+  assert.ok(full.indexOf("record('server_notice', 'shown')") > accepted);
+  assert.ok(full.indexOf("funnelTelemetry.track('card'") > accepted);
   assert.match(full, /CardLedger\.getInstance\(\)\.record\('server_notice', 'shown'\)/);
   assert.match(full, /funnelTelemetry\.track\('card', \{ id: 'server_notice', outcome/);
 });
@@ -116,6 +120,8 @@ test('timeouts, image origin and size cap', () => {
   assert.match(SERVICE, /startsWith\(NOTICE_IMAGE_BASE\)/);
   assert.match(SERVICE, /MAX_IMAGE_BYTES/);
   assert.match(SERVICE, /new AbortController\(\)/);
+  assert.match(SERVICE, /redirect: 'error'/);
+  assert.doesNotMatch(SERVICE, /res\.text\(\)/, 'the check answer is read with a byte cap');
 });
 
 test('storage is one file in userData, written atomically and debounced', () => {

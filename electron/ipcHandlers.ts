@@ -15401,7 +15401,9 @@ export function initializeIpcHandlers(appState: AppState): void {
     if (!['shown', 'clicked', 'closed', 'render_failed'].includes(event)) return { ok: false, error: 'unknown_event' };
     const rawButton = meta && typeof meta === 'object' ? (meta as { buttonId?: unknown }).buttonId : undefined;
     const noticeMeta = typeof rawButton === 'string' ? { buttonId: rawButton } : undefined;
-    NoticeService.getInstance().record(campaignId, event as 'shown' | 'clicked' | 'closed' | 'render_failed', noticeMeta);
+    const accepted = NoticeService.getInstance().record(campaignId, event as 'shown' | 'clicked' | 'closed' | 'render_failed', noticeMeta);
+    // A campaign this device does not hold: no ledger entry, no card event.
+    if (!accepted) return { ok: false, error: 'not_held' };
     if (event === 'shown') {
       // The 24 h separation from promo cards (cardPolicy) reads this.
       try { broadcastCardsChanged(CardLedger.getInstance().record('server_notice', 'shown')); } catch (e: any) {
