@@ -93,8 +93,9 @@ Nothing in it is committed.
 6. **Create as a test for Evin's install.** A test is a payload that carries
    `test_install_ids: ["<Evin's install id>"]`; the app shows it only on that
    install. Add it to a copy of the payload (`payload.test.json`), sign that
-   copy to `envelope.test.json`, write `audience.json` (see below; for a test the
-   audience may be empty, the signed list is what limits it), then:
+   copy to `envelope.test.json`, write `audience.json` for a test as
+   `{ "include": { "install_ids": ["<Evin's install id>"] } }` (see Audience
+   below), then:
 
        node scripts/notices/notice.mjs create envelope.test.json audience.json --test
        node scripts/notices/notice.mjs count <id>
@@ -129,6 +130,10 @@ Nothing in it is committed.
    c. `node scripts/notices/notice.mjs count <id>` and read the number back.
    d. `node scripts/notices/notice.mjs status <id> live`
    e. Tell Evin it is live, to how many, from when to when.
+   While the status is `test`, the server serves the campaign only to installs
+   listed in the envelope's signed `test_install_ids`. After step b the envelope
+   has none, so the campaign reaches nobody until step d sets it `live`: do not
+   expect Evin's app to show it before then.
    Stop it any time with `status <id> stopped`.
 
 8. **Measure later.** `node scripts/notices/notice.mjs stats <id>` gives counts by
@@ -142,21 +147,22 @@ Nothing in it is committed.
 
 `audience.json` is one object; every field is optional, and none at all means
 everyone. Fields combine with AND; the values inside a list combine with OR.
-`include` and `exclude` lists must be non-empty when present.
+`include` and `exclude` lists must be non-empty when present. `exclude` wins over
+everything, `include` included.
 
-| Field | Values |
+| Field | Values (exact strings) |
 | --- | --- |
-| `kinds` | who they are: Pro licence, API plan or pack, trial running, trial ended, free |
-| `pro_licence_types` | yearly, lifetime |
-| `plans` | plan or pack names from `natively-api/lib/plans.js` |
-| `billing_periods` | monthly, yearly, lifetime |
-| `key_status` | active, cancelled, expired |
-| `own_keys` | true or false: uses own API keys |
+| `kinds` | `pro_licence`, `api_plan`, `trial_running`, `trial_ended`, `free` |
+| `pro_licence_types` | `lifetime`, `yearly` |
+| `plans` | canonical plan names from `natively-api/lib/plans.js`: `standard`, `pro`, `max`, `ultra`, `unlimited`, `developer`, `pack_light`, `pack_heavy` (the old name `starter` is `standard`) |
+| `billing_periods` | `monthly`, `yearly`, `pack` (lifetime is a `pro_licence_types` value, not this one) |
+| `key_status` | `active`, `cancelled`, `expired` |
+| `own_keys` | `true` or `false`: uses own API keys |
 | `platforms` | `darwin`, `win32` |
-| `app_version` | `{ "min": "3.3.0", "max": "3.4.0" }` (either may be left out) |
-| `countries` | two-letter country codes |
-| `builds` | `official`, `unofficial` (default: official only) |
-| `include` | `{ "key_ids": [...], "install_ids": [...] }`: only these |
+| `app_version` | `{ "min": "3.3.0", "max": "3.4.0" }`: `x.y.z`, both ends inclusive, either may be left out |
+| `countries` | uppercase two-letter ISO codes, for example `DE` |
+| `builds` | `release`, `dev`; absent means release builds only |
+| `include` | `{ "key_ids": [...], "install_ids": [...] }`: only these (each list non-empty if given) |
 | `exclude` | `{ "key_ids": [...], "install_ids": [...] }`: never these |
 
 The server checks the exact value names; if `create` or `update` is refused it
