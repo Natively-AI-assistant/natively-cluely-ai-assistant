@@ -114,5 +114,9 @@ export function statedWeekdayNote(input: { question: string | undefined; heard: 
   const found = statedWeekdayConflicts(input);
   if (!found.length) return '';
   const a = (weekday: string): string => `a ${weekday}`;
-  return `\n(Checked for you: ${found.map((f) => `${f.date} is ${a(f.is)}, not ${a(f.said)}`).join('; ')}.)`;
+  // "Can we do the operation on Tuesday the twenty fourth?" with the note in place, both recordings answered "Tuesday
+  // the 24th isn't a surgery day" (Tuesday is one): the weekday was never corrected. Asked to open with it, 24 of 24
+  // replays say Wednesday first (without: 22 say it, 17 first). NATIVELY_STATED_WEEKDAY_OPEN=0 turns this off.
+  const open = process.env.NATIVELY_STATED_WEEKDAY_OPEN === '0' ? '' : ' The answer opens by saying so.';
+  return `\n(Checked for you: ${found.map((f) => `${f.date} is ${a(f.is)}, not ${a(f.said)}`).join('; ')}.${open})`;
 }
