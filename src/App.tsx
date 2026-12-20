@@ -50,6 +50,7 @@ import { trackAppOpen } from "./lib/toasterGating"
 import { PREMIUM_ADS_AVAILABLE, PREMIUM_IN_BUILD } from './premium'
 import { analytics } from "./lib/analytics/analytics.service"
 import { ErrorBoundary } from "./components/ErrorBoundary"
+import type { RendererNotice } from "./types/electron"
 import ModesSettings from "./components/settings/ModesSettings"
 import { GenieModal } from "./components/ui/GenieModal"
 import { GENIE_CLOSE_MS } from "./components/onboarding/useGenieCard"
@@ -649,6 +650,48 @@ const App: React.FC = () => {
       offs.forEach((off) => { try { off?.(); } catch { /* already gone */ } });
     };
   }, [isLauncherWindow, isDefault]);
+
+  // ── Server notices (2026-12-20) ─────────────────────────────────────────
+  // Main holds the messages the server signed (services/notices/NoticeService.ts).
+  // The launcher tells main it is on screen (mount and focus) so main can check
+  // if one is due, and reads the current notice into the orchestrator's user
+  // state; the card itself shows only when the orchestrator activates
+  // 'server_notice'. The check waits for picture downloads, so it is never
+  // awaited here: the current notice is read at once, again when the check is
+  // through, and on every notices:changed.
+  const [serverNotice, setServerNotice] = useState<RendererNotice | null>(null);
+  const refreshServerNoticeRef = useRef<() => Promise<RendererNotice | null>>(async () => null);
+  useEffect(() => {
+    if (!isLauncherWindow && !isDefault) return;
+    const api = window.electronAPI;
+    let disposed = false;
+    // Reads overlap (mount, focus, the check finishing, notices:changed): only the latest writes.
+    let readSeq = 0;
+    const readCurrent = async (): Promise<RendererNotice | null> => {
+      const mine = ++readSeq;
+      const notice = (await api?.noticesGetCurrent?.().catch(() => null)) ?? null;
+      if (disposed || mine !== readSeq) return notice;
+      setServerNotice(notice);
+      setOrchestratorUserState({ serverNotice: notice ? { campaignId: notice.campaignId } : null });
+      return notice;
+    };
+    refreshServerNoticeRef.current = readCurrent;
+    const launcherShown = () => {
+      api?.noticesCheckIfDue?.()
+        .catch(() => undefined)
+        .then(() => { if (!disposed) void readCurrent(); });
+      void readCurrent();
+    };
+    launcherShown();
+    const offChanged = api?.onNoticesChanged?.(() => { void readCurrent(); });
+    window.addEventListener('focus', launcherShown);
+    return () => {
+      disposed = true;
+      window.removeEventListener('focus', launcherShown);
+      try { offChanged?.(); } catch { /* already gone */ }
+    };
+  }, [isLauncherWindow, isDefault]);
+  const refreshServerNotice = useCallback(() => refreshServerNoticeRef.current(), []);
 
   // Profile / JD edits happen in the managers and keys in Settings: re-read
   // the inputs when either closes.
@@ -1613,7 +1656,12 @@ const App: React.FC = () => {
         {/* Not under the first-launch welcome: its cards follow Get started. */}
         {!isolateOnboarding && showWelcome === false && (
           <OrchestratorProvider>
-            <OrchestratedToasterHost onOpenSettings={openSettingsExclusive} onOpenProfile={openProfileExclusive} />
+            <OrchestratedToasterHost
+              onOpenSettings={openSettingsExclusive}
+              onOpenProfile={openProfileExclusive}
+              serverNotice={serverNotice}
+              refreshServerNotice={refreshServerNotice}
+            />
           </OrchestratorProvider>
         )}
         {/* The first-run guide's launcher steps (1 and 5), after the Plans card. */}

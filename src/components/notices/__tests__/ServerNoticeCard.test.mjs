@@ -1,0 +1,228 @@
+/**
+ * ServerNoticeCard.test.mjs
+ *
+ * The server notice card (2026-12-20) draws a message the server signed, so
+ * what it may draw is the security boundary in the renderer. This runner has
+ * no JSX renderer: the wiring is asserted on source text, in the style of
+ * GenieModal.test.mjs. The decisions the card makes (re-validation, which
+ * pictures, countdown, button routes, colours) are pure and EXECUTED in
+ * src/lib/notices/__tests__/noticeView.test.mjs.
+ *
+ * Run: node --test src/components/notices/__tests__/ServerNoticeCard.test.mjs
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve, join } from 'node:path';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const SRC = resolve(__dirname, '../../..');
+const read = rel => readFileSync(resolve(SRC, rel), 'utf8');
+// Source with comments removed, so a comment cannot satisfy (or trip) a check.
+const code = rel => read(rel)
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/^\s*\/\/[^\n]*$/gm, '')
+  .replace(/\{\s*\/\*[\s\S]*?\*\/\s*\}/g, '');
+
+const NOTICES_DIR = resolve(SRC, 'components/notices');
+function noticeFiles(dir = NOTICES_DIR) {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) { if (name !== '__tests__') out.push(...noticeFiles(p)); continue; }
+    if (/\.(tsx?|mjs|js|jsx)$/.test(name)) out.push(p);
+  }
+  return out;
+}
+const CARD = 'components/notices/ServerNoticeCard.tsx';
+const BLOCKS = 'components/notices/noticeBlocks.tsx';
+const HOST = 'components/onboarding/OrchestratedToasterHost.tsx';
+const APP = 'App.tsx';
+
+// ─── What the card may draw ──────────────────────────────────────
+
+test('the notice card files exist', () => {
+  const names = noticeFiles().map(p => p.slice(NOTICES_DIR.length + 1));
+  assert.ok(names.includes('ServerNoticeCard.tsx'), names.join(', '));
+  assert.ok(names.includes('noticeBlocks.tsx'), names.join(', '));
+});
+
+test('no HTML from the server: no dangerouslySetInnerHTML, iframe or webview in the notice card', () => {
+  for (const file of noticeFiles()) {
+    const src = readFileSync(file, 'utf8');
+    assert.doesNotMatch(src, /dangerouslySetInnerHTML/, file);
+    assert.doesNotMatch(src, /<iframe/i, file);
+    assert.doesNotMatch(src, /<webview/i, file);
+    assert.doesNotMatch(src, /\binnerHTML\b|\bouterHTML\b|insertAdjacentHTML|\beval\(|new Function\(/, file);
+  }
+});
+
+test('no class names or CSS strings from the payload: the notice card sets no className at all', () => {
+  for (const file of noticeFiles()) {
+    const src = readFileSync(file, 'utf8');
+    assert.doesNotMatch(src, /className\s*=/, file);
+    assert.doesNotMatch(src, /cssText|style\s*=\s*\{\s*[a-z]+\.style\b/, file);
+  }
+});
+
+test('pictures come only from the data: URLs main handed over', () => {
+  for (const file of noticeFiles()) {
+    const src = code(file.slice(SRC.length + 1));
+    const srcs = src.match(/\bsrc=\{[^}]*\}/g) ?? [];
+    for (const s of srcs) assert.equal(s, 'src={dataUrl}', `${file}: ${s}`);
+    assert.doesNotMatch(src, /backgroundImage|url\(/, file);
+  }
+});
+
+test('every block type the schema accepts has a renderer case', () => {
+  const schema = read('lib/notices/noticeSchema.mjs');
+  const fn = schema.slice(schema.indexOf('function normalizeBlock'), schema.indexOf('function normalizeSidePanel'));
+  const types = [...fn.matchAll(/case '([a-z_]+)':/g)].map(m => m[1]);
+  assert.ok(types.length >= 10, `parsed ${types.length} block types from the schema`);
+  const blocks = code(BLOCKS);
+  const cases = new Set([...blocks.matchAll(/case '([a-z_]+)':/g)].map(m => m[1]));
+  for (const t of types) assert.ok(cases.has(t), `noticeBlocks.tsx has no case '${t}'`);
+  for (const c of cases) assert.ok(types.includes(c), `noticeBlocks.tsx draws '${c}', which the schema does not accept`);
+});
+
+test('text is drawn as text nodes; a newline in text is kept by white-space, not markup', () => {
+  const blocks = code(BLOCKS);
+  assert.match(blocks, /whiteSpace:\s*'pre-line'/);
+});
+
+test('no platform branches in the notice card (CLAUDE.md)', () => {
+  for (const file of noticeFiles()) {
+    assert.doesNotMatch(readFileSync(file, 'utf8'), /process\.platform|electronAPI\??\.platform/, file);
+  }
+});
+
+// ─── The frame ───────────────────────────────────────────────────
+
+test('the card is the fixed 600 x 440 frame, through GenieModal, like the permissions card', () => {
+  const card = code(CARD);
+  assert.match(card, /<GenieModal\b/);
+  assert.match(card, /wrapStyle=\{\{\s*width:\s*'600px',\s*maxWidth:\s*'92vw'\s*\}\}/);
+  assert.match(card, /440/);
+  assert.match(card, /height:\s*`\$\{CARD_H\}px`|height:\s*'440px'/);
+  assert.match(card, /const CARD_H = 440;/);
+});
+
+test('with a side panel: a 60/40 split with the inset panel of the permissions card', () => {
+  const card = code(CARD);
+  assert.match(card, /padding:\s*'8px 8px 8px 0'/);
+  assert.match(card, /borderRadius:\s*'14px'/);
+  assert.match(card, /flex:\s*'0 0 40%'/);
+});
+
+test('long content cannot push the buttons out: the content column hides its overflow and the buttons sit at its bottom', () => {
+  const card = code(CARD);
+  assert.match(card, /overflow:\s*'hidden'/);
+  assert.match(card, /marginTop:\s*'auto'/);
+  assert.match(card, /type === 'buttons'/);
+});
+
+test('the card re-validates before drawing and never draws a failed payload', () => {
+  const card = code(CARD);
+  assert.match(card, /prepareNotice\(/);
+  assert.match(card, /onRenderFailed/);
+  const lib = read('lib/notices/noticeView.mjs');
+  assert.match(lib, /validatePayload\(/);
+});
+
+test('colours come from the validated style for the resolved theme', () => {
+  const card = code(CARD);
+  assert.match(card, /useResolvedTheme\(\)/);
+  assert.match(card, /style\[\s*isLight \? 'light' : 'dark'\s*\]|isLight \? style\.light : style\.dark/);
+});
+
+test('close: a button at the top right, Escape and the backdrop; no focus rings', () => {
+  const card = code(CARD);
+  assert.match(card, /aria-label="Close"/);
+  assert.match(card, /position:\s*'absolute',\s*top:\s*`\$\{inset\}px`,\s*right:\s*`\$\{inset\}px`/);
+  assert.match(card, /inset=\{8\}/);
+  assert.match(card, /e\.key === 'Escape'/);
+  assert.match(card, /removeEventListener\('keydown'/);
+  assert.match(card, /onBackdropClick=/);
+  for (const file of noticeFiles()) {
+    const src = code(file.slice(SRC.length + 1));
+    assert.doesNotMatch(src, /outline:(?!\s*'none')|outlineOffset|focusRing/, file);
+  }
+  assert.match(code(BLOCKS), /outline:\s*'none'/);
+  assert.match(card, /outline:\s*'none'/);
+});
+
+test('buttons are real buttons', () => {
+  const blocks = code(BLOCKS);
+  assert.match(blocks, /<button\b[^>]*type="button"/);
+});
+
+test('the countdown ticks once a second, stops at zero and cleans up', () => {
+  const blocks = code(BLOCKS);
+  assert.match(blocks, /setInterval\([^]*?,\s*1000\)/);
+  assert.match(blocks, /clearInterval\(/);
+  assert.match(blocks, /countdownMsLeft\(/);
+  assert.match(blocks, /formatCountdown\(/);
+});
+
+// ─── The host ────────────────────────────────────────────────────
+
+test('the host renders the card for server_notice', () => {
+  const host = code(HOST);
+  assert.match(host, /case 'server_notice':/);
+  assert.match(host, /<ServerNoticeCard\b/);
+});
+
+test('the host records shown, clicked (with the button id), closed and render_failed', () => {
+  const host = code(HOST);
+  assert.match(host, /noticesRecord\?\.\(/);
+  assert.match(host, /recordNotice\([^)]*'shown'/);
+  assert.match(host, /recordNotice\([^)]*'clicked',\s*\{\s*buttonId:/);
+  assert.match(host, /recordNotice\([^)]*'closed'/);
+  assert.match(host, /recordNotice\([^)]*'render_failed'/);
+});
+
+test('the host routes button actions through the existing openers', () => {
+  const host = code(HOST);
+  assert.match(host, /openExternal\?\.\([^)]*\{\s*surface:\s*'server_notice'\s*\}/);
+  assert.match(host, /noticeActionRoute\(/);
+  assert.match(host, /openSettings\(route\.tab\)/);
+  assert.match(host, /requestUpdateCard\(\)/);
+});
+
+test('every way out dismisses the card in the orchestrator and asks main for the next notice', () => {
+  const host = code(HOST);
+  assert.match(host, /markDismissed\('server_notice'\)/);
+  assert.match(host, /refreshServerNotice/);
+});
+
+test('the generic card recorder leaves server_notice to main (notices:record writes its ledger entry)', () => {
+  const host = code(HOST);
+  assert.match(host, /if \(activeId === 'server_notice'\) \{ recorder\.end\(\); return; \}/);
+});
+
+test('a stale notice is never drawn: a campaign other than the orchestrator\'s is refreshed first', () => {
+  const host = code(HOST);
+  assert.match(host, /serverNotice\?\.campaignId/);
+  assert.match(host, /notice\.campaignId !== /);
+});
+
+// ─── App: where the notice comes from ───────────────────────────
+
+test('the launcher asks main for a check on mount and focus, without awaiting it in a render path', () => {
+  const app = code(APP);
+  assert.match(app, /noticesCheckIfDue\?\.\(\)/);
+  assert.doesNotMatch(app, /await\s+[\w.?]*noticesCheckIfDue/);
+  assert.match(app, /noticesGetCurrent\?\.\(\)/);
+  assert.match(app, /onNoticesChanged\?\.\(/);
+  assert.match(app, /setOrchestratorUserState\(\{\s*serverNotice:/);
+  assert.match(app, /refreshServerNotice=\{/);
+});
+
+test('the update button asks for the update card through UpdateBanner', () => {
+  const banner = code('components/UpdateBanner.tsx');
+  assert.match(banner, /export function requestUpdateCard\(/);
+  assert.match(banner, /checkForUpdates/);
+  assert.match(banner, /UPDATE_REQUESTED_EVENT/);
+});

@@ -40,6 +40,21 @@ interface UpdateBannerProps {
     releaseSlot?: () => void;
 }
 
+/** Window event: something the user pressed asked for the update card (see requestUpdateCard). */
+export const UPDATE_REQUESTED_EVENT = 'natively:update-requested';
+
+/**
+ * Open the update card on request: a server notice's "Update" button
+ * (OrchestratedToasterHost). Runs the same check as Settings' "Check for
+ * updates"; when it finds a release, the card opens even if that version was
+ * closed in the last 7 days, and claims the slot as an expanded corner toast
+ * does. With no release available nothing opens.
+ */
+export function requestUpdateCard(): void {
+    window.dispatchEvent(new Event(UPDATE_REQUESTED_EVENT));
+    window.electronAPI?.checkForUpdates?.()?.catch?.(() => {});
+}
+
 const UpdateBanner: React.FC<UpdateBannerProps> = ({ canOpen = true, claimSlot, releaseSlot }) => {
     const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
     const [parsedNotes, setParsedNotes] = useState<ParsedReleaseNotes | null>(null);
@@ -59,6 +74,14 @@ const UpdateBanner: React.FC<UpdateBannerProps> = ({ canOpen = true, claimSlot, 
     // Hiding a running download shrinks the card to a corner toast instead of
     // closing it; the toast brings the card back or closes it for good.
     const [minimized, setMinimized] = useState(false);
+    // The user asked for the card (requestUpdateCard): the next update-available
+    // opens it past a recent close.
+    const userAskedRef = useRef(false);
+    useEffect(() => {
+        const onAsk = () => { userAskedRef.current = true; };
+        window.addEventListener(UPDATE_REQUESTED_EVENT, onAsk);
+        return () => window.removeEventListener(UPDATE_REQUESTED_EVENT, onAsk);
+    }, []);
 
     useEffect(() => {
         let cancelled = false;
@@ -89,10 +112,14 @@ const UpdateBanner: React.FC<UpdateBannerProps> = ({ canOpen = true, claimSlot, 
             // This version was closed in the last 7 days (updatePromptPolicy.mjs):
             // it does not open the card by itself. A download started from
             // Settings still shows its progress.
-            if (isUpdateDismissed(readUpdateDismissal(localStore()), info?.version, Date.now())) {
+            const asked = userAskedRef.current;
+            userAskedRef.current = false;
+            if (!asked && isUpdateDismissed(readUpdateDismissal(localStore()), info?.version, Date.now())) {
                 console.log('[UpdateBanner] version closed recently; not opening the card:', info?.version);
                 return;
             }
+            // Asked for: take the slot past the spacing, as an expanded corner toast does.
+            if (asked) expandRequestedRef.current = true;
             setIsVisible(true);
         });
 
