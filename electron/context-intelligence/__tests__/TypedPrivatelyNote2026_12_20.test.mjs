@@ -4,6 +4,9 @@
 // "write a three bullet case note for this call" then put the cancellation in the note in 10 of 12 replays. With the
 // typed questions named under the request: 0 of 12, and the note still covered what was said aloud.
 // NATIVELY_TYPED_PRIVATELY_NOTE=0 turns it off.
+// A typed "did I tell him what the pause costs" is about the meeting itself and is NOT listed: listed, its answer was
+// dropped and the note gave the pause cost as told (7 of 16 replays; 4 of 32 left off, 2 of 32 with no line).
+// NATIVELY_TYPED_PRIVATELY_LIST_RECALL=1 lists such questions again.
 // Text only: the same on macOS and Windows. Run: npm run build:electron, then node --test this file.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -61,6 +64,29 @@ describe('the line', () => {
     assert.equal(note(Q, { heard: true }), '');
     assert.equal(note(Q, { typedByUser: false }), '');
     assert.equal(off(() => note(Q)), '');
+  });
+});
+
+describe('a typed question about what was said aloud is not private to the note', () => {
+  const RECALL = `User: did i tell him what the pause costs\nAssistant: No, you did not mention the cost.\n${CONV}`;
+  const about = composer.asksOwnPastSpeech;
+  test('the composer\'s own reading of such a question', () => {
+    for (const q of ['did i tell him what the pause costs', 'did i make it clear the afterburner is extra', 'have i mentioned the deposit']) assert.equal(about(q), true, q);
+    for (const q of ['what do i say if he asks to cancel', 'how much is the pause', "what do i say if he asks whether we'd buy their roasted coffee"]) assert.equal(about(q), false, q);
+  });
+  test('left off the list; the others stay', () => {
+    assert.equal(note(Q, { conversation: RECALL, aboutTheMeeting: about }), LINE);
+    assert.match(note(Q, { conversation: RECALL }), /"did i tell him what the pause costs"; "what do i say if he asks to cancel"/);
+    assert.match(note(Q, { conversation: RECALL, aboutTheMeeting: about, env: { NATIVELY_TYPED_PRIVATELY_LIST_RECALL: '1' } }), /"did i tell him what the pause costs"; "what do i say/);
+  });
+  test('only such questions were typed: no line', () => {
+    assert.equal(note(Q, { conversation: 'User: did i tell him what the pause costs\nAssistant: No.', aboutTheMeeting: about }), '');
+  });
+  test('in the composed prompt the composer passes its reading', () => {
+    const d = decide({ requestId: 'r', requestSequence: 1, surface: 'chat', modeId: 'call-center', scope: { userId: 'u1', sessionId: 's' }, sessionId: 's', manualQuestion: Q });
+    const user = composer.composePrompt({ decision: d, policy: MODE_POLICIES['call-center'], evidence: [], typedByUser: true, heardQuestion: false, conversationSummary: RECALL }).user;
+    assert.equal(user.split(LINE).length, 2);
+    assert.doesNotMatch(user.slice(user.lastIndexOf('# Question')), /happened in it: "did i tell him/);
   });
 });
 
