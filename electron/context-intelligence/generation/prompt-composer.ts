@@ -2742,13 +2742,23 @@ export function compareAskNote(question: string, heard: boolean, ...context: Arr
  * not count. A question that goes on in the greeting's language gets nothing.
  * Only a heard question. NATIVELY_GREETING_LANGUAGE_NOTE=0 turns it off.
  */
-export const FOREIGN_GREETING_RE = new RegExp(String.raw`^\s*(?:(?:ah|oh|so|well|ok|okay)[,!]?\s+)?(?:dzie[nń] dobry|cze[sś][cć]|hola|buenos d[ií]as|buenas (?:tardes|noches)|bonjour|bonsoir|salut|guten (?:tag|morgen|abend)|gr[uü]ezi|servus|moin|hallo|ciao|buongiorno|buonasera|ol[aá]|bom dia|boa (?:tarde|noite)|namaste|namaskar(?:am)?|vanakkam|sat sri akal|as-?salaa?mu? ?alaikum|salaa?m(?: alaikum)?|merhaba|shalom|konnichiwa|ohayou?(?: gozaimasu)?|ni hao|annyeong(?:haseyo)?|xin ch[aà]o|sawasdee|sawubona|jambo|habari|selamat (?:pagi|siang|sore|malam)|kia ora|aloha|hej|god (?:morgen|dag)|goede(?:morgen|middag|navond)|dobr[ýy] den|ahoj|szia|kalimera|yassou|privet|zdravstvuyte|dobar dan|bun[aă] ziua)(?![\p{L}])`, 'iu');
+export const FOREIGN_GREETING_RE = new RegExp(String.raw`^\s*(?:(?:ah|oh|so|well|ok|okay)[,!]?\s+)?(?:dzie[nń] dobry|cze[sś][cć]|hola|buenos d[ií]as|buenas (?:tardes|noches)|bonjour|bonsoir|salut|guten (?:tag|morgen|abend)|gr[uü]ezi|servus|moin|hallo|ciao|buongiorno|buonasera|ol[aá]|bom dia|boa (?:tarde|noite)|namaste|namaskar(?:am)?|vanakkam|sat sri akal|as-?salaa?mu? ?alaikum|salaa?m(?: alaikum)?|merhaba|shalom|konnichiwa|ohayou?(?: gozaimasu)?|ni hao|annyeong(?:haseyo)?|xin ch[aà]o|sawasdee|sawubona|jambo|habari|selamat (?:pagi|siang|sore|malam)|kia ora|aloha|hej|god (?:morgen|dag)|goede(?:morgen|middag|navond)|dobr[ýy] den|ahoj|szia|kalimera|yassou|privet|zdravstvuyte|dobar dan|bun[aă] ziua|j[oó] (?:napot|reggelt|est[eé]t)(?: k[ií]v[aá]nok)?|sziasztok|[uü]dv[oö]zl[oö]m|dobr[eé] r[aá]no|dobr[ýy] ve[cč]er|dobr[ýy] de[nň]|nazdar|dober dan|[zž]ivjo|zdravo|dobro jutro|bok|bun[aă] diminea[tț]a|bun[aă] seara|dobryy? den|pryvit|kalispera|yassas|geia sas|g[uü]nayd[ıi]n|iyi (?:g[uü]nler|ak[sş]amlar)|selam|marhaba|ahlan(?: wa sahlan)?|sabah al-?kh(?:ai|ei)r|boker tov|dorood|nomoshkar|namaskaram|gamarjoba|barev(?: dzez)?|konbanwa|n[ǐi] h[ǎa]o|ch[aà]o|sawatdee|apa kabar|halo|kumusta|magandang (?:umaga|hapon|gabi)|mabuhay|hujambo|sanibonani|goeie (?:more|m[oô]re|dag|middag|naand)|hoi|goddag|god morgon|hejsan|hei|moi|terve|hyv[aä][aä] (?:huomenta|p[aä]iv[aä][aä]|iltaa)|g[oó][dð]an dag(?:inn)?|tere|sveiki|labdien|labas|laba diena|salve|coucou|gr[uü](?:ss|ß) gott|bon dia|bona tarda|kaixo|dia dhuit|bore da|shwmae|t[eē]n[aā] koe|akwaaba|ndewo|sannu|ayubowan|sain baina uu|s[aä]lem|salom|p[eë]rsh[eë]ndetje|mir[eë]dita|bon[gġ]u)(?![\p{L}])`, 'iu');
+/**
+ * A GREETING THE LIST DOES NOT KNOW (2026-12-20). "Jó napot Zsófia, Bence from Hajdú Költöztetés. I have Lajos, our
+ * crew foreman, here with me." Hungarian was not in the list, the answer came back in Hungarian in 3 of 3 recordings,
+ * and two of the three meetings then stayed in Hungarian to the end. No list holds every greeting, so an opening
+ * the list does not know is also read by its letters: a first word with a letter English does not use ("Jó",
+ * "Dzień", "Grüß", "Tēnā"), followed by another word. The rest still has to be English by the same test. A name with
+ * such a letter ("Zoë Kertész, can you hear me?") gets the line too, and it does no harm there.
+ * NATIVELY_GREETING_LANGUAGE_BY_LETTERS=0 turns this part off.
+ */
+export const UNLISTED_GREETING_RE = /^\s*(?:(?:ah|oh|so|well|ok|okay)[,!]?\s+)?(?=[\p{L}'’-]*[^\x00-\x7F])[\p{L}'’-]+(?=\s+\p{L})/iu;
 const ENGLISH_SMALL_WORDS = new Set(['the', 'with', 'you', 'your', 'our', 'us', 'from', 'could', 'would', 'should', 'have', 'has', 'what', 'how', 'when', 'where', 'which', 'that', 'this', 'there', 'and', 'too', 'does', 'did', 'not', 'about', 'they', 'their', 'please', 'are', 'were', 'been', 'my', 'thanks', 'thank', 'here', 'today', 'still', 'any']);
 export const GREETING_LANGUAGE_NOTE = '\n(Apart from its greeting this is in English. A greeting in another language does not change the language to answer in.)';
 export function greetingLanguageNote(question: string, heard: boolean): string {
   if (!heard || process.env.NATIVELY_GREETING_LANGUAGE_NOTE === '0') return '';
   const q = String(question ?? '').replace(RESOLVER_BRACKET_TAIL_RE, '');
-  const greeting = FOREIGN_GREETING_RE.exec(q);
+  const greeting = FOREIGN_GREETING_RE.exec(q) ?? (process.env.NATIVELY_GREETING_LANGUAGE_BY_LETTERS === '0' ? null : UNLISTED_GREETING_RE.exec(q));
   if (!greeting) return '';
   const words = q.slice(greeting[0].length).toLowerCase().match(/[\p{L}'’]+/gu) ?? [];
   const english = words.filter((w) => ENGLISH_SMALL_WORDS.has(w));
