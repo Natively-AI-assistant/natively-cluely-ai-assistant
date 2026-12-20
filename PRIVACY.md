@@ -127,11 +127,11 @@ have a trial or an account, to that trial or account.
 Every event is a fixed name with fixed choices, whole numbers, or yes/no values. No field in it
 can hold text, so an event cannot contain anything you say, see, type or paste, a file name, a
 meeting title, the name of a model, or a key. A count of answers is a number; the answers are
-never sent. We do not store your IP address with these events.
+never sent. We do not store your IP address with usage events.
 
 **Country.** Our server reads the address a request arrives from once, to look up the country in
 a database it keeps on its own disk (IP geolocation by [DB-IP](https://db-ip.com)), and stores the
-two-letter country code with the event. The address is not stored and is not sent to anyone for
+two-letter country code with the event. The address is not stored with the event and is not sent to anyone for
 this lookup. Nothing finer than the country is kept: no region, city or network.
 
 **Plans & Billing and the purchase question.** While Settings › Plans & Billing is open, the app
@@ -264,7 +264,11 @@ when you have one, your trial, Natively key or Pro licence.
 
 ### 3.3 What payment processors handle
 
-Payments are processed by **Dodo Payments**. Card details, bank details, and similar payment-instrument data are handled by Dodo and are subject to Dodo's privacy policy. We receive transaction metadata from Dodo (order ID, amount, currency, status, billing email, and the installation identifier and screen name the app attached to the checkout link — see §3.2.1) but we do **not** receive or store full card or bank details on our servers.
+Payments are processed by **Dodo Payments**. Card details, bank details, and similar payment-instrument data are handled by Dodo and are subject to Dodo's privacy policy. We receive transaction metadata from Dodo (order ID, amount, currency, status, billing email, and the installation identifier and screen name the app attached to the checkout link — see §3.2.1) but we do **not** receive or store full card or bank details on our servers. Dodo Payments records your acceptance of our terms, with your network address and browser, when you buy.
+
+### 3.3.1 Purchase and licence security
+
+When you start a checkout, activate a licence, and once a day while a licence or Natively key is active, we store your network (IP) address, your browser or app version, and your country. We keep this for 180 days and use it only to prevent fraud and to answer payment disputes. It is not used for analytics or marketing, and it is not shared, except with our payment provider (Dodo Payments) when a payment is disputed. Checkout links from the app and these licence check-ins carry your install id even when Usage statistics is off.
 
 ### 3.4 What software updates send
 
