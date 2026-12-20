@@ -77,6 +77,45 @@ export function weekdayFixContext(...material: Array<string | undefined>): Weekd
   if (!t) return null;
   const today = realDate(Number(t[4]), MONTHS.indexOf(t[3]), Number(t[2]));
   if (!today) return null;
+  return contextFrom(today, text);
+}
+
+/** The same context from a known "today" (year, month from 0, day) and the material, for the note at the question. */
+export function weekdayContextFor(today: { year: number; month: number; day: number }, ...material: Array<string | undefined>): WeekdayFixContext | null {
+  const date = realDate(today.year, today.month, today.day);
+  return date ? contextFrom(date, material.filter((m): m is string => typeof m === 'string' && m.length > 0).join('\n')) : null;
+}
+
+/** Every weekday written straight before a day and a month, in the order written. */
+export function weekdayDatePairs(text: string): Array<{ weekday: string; day: number; month: number; year?: string }> {
+  const found: Array<{ at: number; weekday: string; day: number; month: number; year?: string }> = [];
+  for (const m of text.matchAll(DAY_FIRST_RE())) found.push({ at: m.index ?? 0, weekday: m[1], day: dayNumber(m[4]), month: monthIndex(m[6]), year: m[8] });
+  for (const m of text.matchAll(MONTH_FIRST_RE())) found.push({ at: m.index ?? 0, weekday: m[1], day: dayNumber(m[5]), month: monthIndex(m[3]), year: m[7] });
+  return found.filter((p) => p.day > 0 && p.month >= 0).sort((a, b) => a.at - b.at).map(({ at: _at, ...p }) => p);
+}
+
+/**
+ * A weekday straight before a day with NO month: "on Tuesday the twenty fourth", "Monday the 13th". Only an ordinal
+ * ("24th", "twenty fourth"): "Tuesday 2 pm" and "Monday 3 people" are not dates. Not when a month follows (that is a
+ * pair above).
+ */
+export function weekdayDayOnly(text: string): Array<{ weekday: string; day: number }> {
+  const ord = `(\\d{1,2}(?:st|nd|rd|th)|${ORDINAL_WORDS.map((w) => w.replace('-', '[- ]')).join('|')})`;
+  const re = new RegExp(`\\b${WD}${GAP}(?:the\\s+)?${ord}\\b(?!(?:\\s+of)?\\s+${MONTH})`, 'gi');
+  return [...text.matchAll(re)].map((m) => ({ weekday: m[1], day: dayNumber(m[3]) })).filter((p) => p.day > 0);
+}
+
+/** Every month the text gives with a year ("March 2027", "2 March 2027"), as [year, month from 0]. */
+export function monthsWithYear(text: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const m of text.matchAll(new RegExp(`\\b${MONTH},?\\s+((?:19|20)\\d{2})\\b`, 'gi'))) { const month = monthIndex(m[1]); if (month >= 0) out.push([Number(m[2]), month]); }
+  return out;
+}
+
+/** A real calendar date at UTC midnight, or null ("31 April"). */
+export function calendarDate(year: number, month: number, day: number): Date | null { return realDate(year, month, day); }
+
+function contextFrom(today: Date, text: string): WeekdayFixContext {
   const years = new Map<string, Set<number>>();
   const addYear = (day: number, month: number, year: number): void => {
     if (!realDate(year, month, day)) return;
@@ -97,6 +136,15 @@ export function weekdayFixContext(...material: Array<string | undefined>): Weekd
 function rightWeekday(ctx: WeekdayFixContext, said: string, day: number, month: number, yearSaid: string | undefined): string | null {
   if (month < 0 || !day) return null;
   if (ctx.quoted.has(`${said.toLowerCase()}|${day}|${month}`)) return null;
+  const date = dateMeant(ctx, day, month, yearSaid);
+  if (!date) return null;
+  const right = WEEKDAYS[date.getUTCDay()];
+  return right.toLowerCase() === said.toLowerCase() ? null : likeOriginal(right, said);
+}
+
+/** WHICH YEAR (see the top of the file). Null when the date could be in more than one. */
+export function dateMeant(ctx: WeekdayFixContext, day: number, month: number, yearSaid: string | undefined): Date | null {
+  if (month < 0 || !day) return null;
   let date: Date | null = null;
   if (yearSaid) date = realDate(Number(yearSaid), month, day);
   else {
@@ -112,9 +160,7 @@ function rightWeekday(ctx: WeekdayFixContext, said: string, day: number, month: 
       }
     }
   }
-  if (!date) return null;
-  const right = WEEKDAYS[date.getUTCDay()];
-  return right.toLowerCase() === said.toLowerCase() ? null : likeOriginal(right, said);
+  return date;
 }
 
 /** Corrects every wrong weekday in a finished answer, outside fenced code. Returns the text and how many were corrected. */

@@ -22,6 +22,10 @@ import { markedLabelRewriteFor, rewriteMarkedEvidence, rewriteMarkedText } from 
 import { ownAnswerShapeSection, ownAnswerShapeSystemSection, ownAnswerDecidedForTurn, ownAnswerDecidedNote, userSideEvidence, OWN_ANSWER_QUESTION_NOTE, asksHoursWorked, PRESENCE_ASK_NOTE_OPENING } from './ownAnswerShape';
 import { privateTypedNote } from './privateFacts';
 import { statedCountNote } from './statedCount';
+import { statedWeekdayNote } from './statedWeekday';
+import { questionDateSumNote } from './questionDateSum';
+import { notDecidedNote } from './notDecidedYet';
+import { askersOwnNote } from './askersOwnSide';
 import { supposedNoticeNote } from './supposedNotice';
 import { askedCategoryNote, jobPostingText } from './askedCategory';
 import { spokenLanguageNote } from './spokenLanguage';
@@ -1997,17 +2001,60 @@ export function asksOwnPastSpeech(question: string | undefined): boolean {
  */
 export const SAID_ALOUD_AS_YOU = ' The user asked this privately: answer them as "you", not as "I".';
 const saidAloudAsYou = (): string => (process.env.NATIVELY_SAID_ALOUD_AS_YOU === '0' ? '' : SAID_ALOUD_AS_YOU);
-export function saidAloudNote(input: { typedByUser: boolean; heard: boolean; question: string | undefined; ownSpeech: string | undefined; conversation: string | undefined }): string {
+/**
+ * "I WILL CHECK" IS NOT TELLING THEM (2026-12-20). "did i tell her how long he'll be under anaesthetic" after the user
+ * had said "How long he is under, I will ask the vet." came back as "Yes, you covered it"; the same with "how the
+ * relocation grant is taxed" ("Yes, you did ... you'd check how it is taxed") and "whether we need a permit". 4 of 48
+ * replays opened with yes, 0 of 48 with this sentence, and questions whose true answer is yes kept it (24 of 24).
+ * NATIVELY_SAID_ALOUD_ONLY_CHECK=0 turns it off.
+ */
+export const SAID_ALOUD_ONLY_CHECK = ' Where the user said only that they would check, ask or find out, they have not told them the thing itself: the answer to "did I tell them" is then no, with what they did say.';
+/**
+ * WHO ASKED IS NOT KNOWN (2026-12-20). Everyone on the other side arrives as one voice, and these answers still named
+ * a speaker: "When Joaquín asked if you were starting on Monday the thirteenth" (nothing says it was Joaquín), "When
+ * Wen Jie asked about Airflow", "the lecturer answered it himself" (a student had). 32 of 32 replays in a meeting of
+ * five named a person; 0 of 32 with this sentence. A first wording ("say nothing about who asked a question or who gave
+ * an answer that was not the user's") still let "the lecturer answered it himself" through in 7 of 8 replays of the
+ * lecture; naming the roles outright left 1 of 12. NATIVELY_SAID_ALOUD_NO_SPEAKER=0 turns it off.
+ */
+export const SAID_ALOUD_NO_SPEAKER = ' The other lines of the conversation are not labelled by speaker and may come from several people, so never say who asked a question. A question that opens with someone\'s name was put to that person, not to the user; any other one is "when you were asked ...". An answer that was not the user\'s is "someone else answered", never a named person and never "the lecturer", "the interviewer" or another role.';
+const saidAloudTail = (): string => saidAloudAsYou() + (process.env.NATIVELY_SAID_ALOUD_ONLY_CHECK === '0' ? '' : SAID_ALOUD_ONLY_CHECK) + (process.env.NATIVELY_SAID_ALOUD_NO_SPEAKER === '0' ? '' : SAID_ALOUD_NO_SPEAKER);
+/**
+ * A QUESTION PUT TO SOMEONE ELSE IS NOT WHAT THE USER ANSWERED (2026-12-20). In a lecture: "Bilal, how many moles of
+ * water are there in forty five grams?" / "Two point five moles?" / "Correct, two point five moles. Well done, Bilal.
+ * Now yield ..." / "... What is the percentage yield?" and then the user: "Seventy eight percent." Every question
+ * since the user's last line went into the bracket, so the list read: Seventy eight percent [answering: "Bilal, how
+ * many moles of water ...? Two point five moles? What is the percentage yield?"], and "did i answer the water
+ * question" came back as "when you were asked how many moles of water ..., you said seventy eight percent".
+ * Narrow rule: a question that opens with a name that is not the user's, followed before the user speaks by a line
+ * that asks nothing (the exchange was closed), is dropped together with everything up to that line. Without a known
+ * user name nothing is dropped, and a question the user jumps in on (no closing line) stays.
+ * NATIVELY_SAID_ALOUD_OTHERS_EXCHANGE=0 turns it off.
+ */
+const NOT_A_NAME_OPENING = new Set(['so', 'well', 'now', 'okay', 'ok', 'right', 'yes', 'no', 'and', 'but', 'sorry', 'thanks', 'look', 'listen', 'actually', 'also', 'first', 'then', 'finally', 'great', 'good', 'fine', 'sure', 'please',
+  'hi', 'hello', 'hey', 'oh', 'ah', 'alright', 'anyway', 'still', 'again', 'next', 'today', 'tomorrow', 'everyone', 'everybody', 'team', 'guys', 'folks', 'class', 'honestly', 'frankly', 'basically', 'obviously', 'clearly', 'correct', 'exactly', 'true', 'indeed']);
+export function linesTheUserAnswered(others: readonly string[], userName: string | undefined): string[] {
+  const own = String(userName ?? '').toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
+  if (process.env.NATIVELY_SAID_ALOUD_OTHERS_EXCHANGE === '0' || own.length === 0) return [...others];
+  let from = 0;
+  for (let i = 0; i < others.length; i++) {
+    const m = /^\s*([A-ZÀ-Þ][\p{L}'’-]+),\s/u.exec(others[i]);
+    if (!m || !/\?/.test(others[i]) || NOT_A_NAME_OPENING.has(m[1].toLowerCase()) || own.includes(m[1].toLowerCase())) continue;
+    for (let j = i + 1; j < others.length; j++) if (!/\?/.test(others[j])) { from = j + 1; break; }
+  }
+  return others.slice(from);
+}
+export function saidAloudNote(input: { typedByUser: boolean; heard: boolean; question: string | undefined; ownSpeech: string | undefined; conversation: string | undefined; userName?: string }): string {
   if (process.env.NATIVELY_SAID_ALOUD_NOTE === '0' || !input.typedByUser || input.heard || !asksOwnPastSpeech(input.question)) return '';
   const withQuestions = process.env.NATIVELY_SAID_ALOUD_ANSWERING !== '0';
   const all: Array<{ text: string; entry: string; answers: boolean; replies: boolean }> = [];
-  let other = '';
+  let others: string[] = [];
   for (const raw of String(input.ownSpeech ?? '').split('\n')) {
-    if (/^\[INTERVIEWER\]: /.test(raw)) { other = `${other} ${raw.slice(15)}`.trim(); continue; }
+    if (/^\[INTERVIEWER\]: /.test(raw)) { others.push(raw.slice(15).trim()); continue; }
     if (!/^\[ME\]: /.test(raw)) continue;
     const text = raw.slice(6).trim();
-    const asked = questionsIn(other);
-    other = '';
+    const asked = questionsIn(linesTheUserAnswered(others, input.userName).join(' ').trim());
+    others = [];
     if (text) all.push({ text, entry: asked && withQuestions ? `${text} [answering: "${asked}"]` : text, answers: Boolean(asked) && withQuestions, replies: Boolean(asked) });
   }
   if (!all.length) return '';
@@ -2026,9 +2073,9 @@ export function saidAloudNote(input: { typedByUser: boolean; heard: boolean; que
   const suggestions = /^Assistant:/m.test(conversation) || /^\[ASSISTANT\b[^\]\n]*\]:/m.test(conversation);
   const lines = said.map((line) => `- ${line}`).join('\n');
   if (capped) {
-    return `\n(The meeting is long. Only the later part of what the user said aloud is listed here, in order${key}; what they said before the first line is NOT available to you.\n- [earlier speech: not available]\n${lines}\nIf these lines hold the answer, give it. If they do not, it may have been said in the earlier part: say that you cannot see that part of the meeting, and give no yes or no from the documents${suggestions ? ' or from an Assistant line, which is a suggestion and may not have been said' : ''}.${saidAloudAsYou()})`;
+    return `\n(The meeting is long. Only the later part of what the user said aloud is listed here, in order${key}; what they said before the first line is NOT available to you.\n- [earlier speech: not available]\n${lines}\nIf these lines hold the answer, give it. If they do not, it may have been said in the earlier part: say that you cannot see that part of the meeting, and give no yes or no from the documents${suggestions ? ' or from an Assistant line, which is a suggestion and may not have been said' : ''}.${saidAloudTail()})`;
   }
-  return `\n(What the user has said aloud so far, in order, and nothing else${key}:\n${lines}${suggestions ? '\nAn Assistant line is a suggestion, which may not have been said.' : ''}${saidAloudAsYou() && !suggestions ? '\n' + saidAloudAsYou().trim() : saidAloudAsYou()})`;
+  return `\n(What the user has said aloud so far, in order, and nothing else${key}:\n${lines}${suggestions ? '\nAn Assistant line is a suggestion, which may not have been said.' : ''}${saidAloudTail() && !suggestions ? '\n' + saidAloudTail().trim() : saidAloudTail()})`;
 }
 
 /**
@@ -2495,6 +2542,45 @@ export function userIntroducesAnother(name: string, conversation: string | undef
   ].join('|'), 'u');
   return [...String(conversation ?? '').matchAll(/^\[ME\]:\s*(.*)$/gm)].some((m) => re.test(m[1]));
 }
+/**
+ * THE OTHER SIDE SAID THEY ARE HERE (2026-12-20). A talk: "Thank you, Wara. Her co-author, Rodrigo Quispe, is here
+ * too, so questions to either of them." Later: "Rodrigo, you ran the field work. How did you keep the llamas out of
+ * the plots?" and the app answered it as the presenter, with field details nobody had given ("We didn't fence them
+ * out ... both were dropped from the analysis"), which two later answers then repeated. A talk has no group greeting
+ * and no round of questions, and Rodrigo had not spoken. Someone on the other side saying that a named person is
+ * present is the same proof as that person saying their own name: "Rodrigo Quispe is here too", "Hana from our
+ * platform team is with me", "with me is Sanne". A sentence that asks ("Is Rodrigo here?") does not count.
+ * It is one of the signs of a meeting of several people, so like the others it only speaks once the user's own name
+ * is known to be another. NATIVELY_NAME_GATE_SAID_PRESENT=0 switches this sign off.
+ */
+export function saidToBePresent(line: string, name: string): boolean {
+  if (!/^\p{Lu}[\p{L}'’-]+$/u.test(name)) return false;
+  const n = name; // letters, apostrophes and hyphens only (checked above)
+  const here = String.raw`(?:here|with (?:me|us)|joining (?:me|us)|on the (?:call|line)|in the room|sitting in)`;
+  const re = new RegExp([
+    String.raw`(?<![\p{L}])${n}(?:\s+\p{Lu}[\p{L}'’-]+)?(?:,?\s+[^.?!,]{0,60}?)?,?\s+(?:is|will be)\s+(?:also\s+)?${here}(?![\p{L}])`,
+    String.raw`(?:[Ww]ith me|[Bb]eside me|[Jj]oining (?:me|us)|[Jj]oined by)\s+(?:(?:today|here|now)\s+)?(?:is\s+)?(?:[\p{L}-]+\s+){0,5}${n}(?![\p{L}])`,
+  ].join('|'), 'u');
+  return String(line ?? '').split(/(?<=[.?!])\s+/).some((sentence) => !sentence.trim().endsWith('?') && !/^(?:is|are|will|when|if|once)\b/i.test(sentence.trim()) && re.test(sentence));
+}
+/**
+ * THE USER GREETED THEM (2026-12-20). "I am Joost, and Sanne Bakker, one of our senior planners, is with me." The
+ * user: "Good morning, Joost, good morning, Sanne." Later: "Sanne, could you tell Elif how the planning team is set
+ * up?" and the app answered it as the user in 4 of 4 recordings of two interviews ("Thank you, Sanne, I'd like to
+ * hear how the team is set up. I'm used to planning 46 refrigerated trucks ..."). No other sign applies: an
+ * interview has no group greeting, no round of questions, and the colleague did not say their own name. Nobody
+ * greets themself, so a name the user has greeted aloud is someone else's. Over 18,487 recorded prompts three
+ * questions open with such a name, and each is to another person.
+ * Only a greeting or thanks straight before the name ("hi Hana", "good morning, Sanne", "thanks, Lajos"), and not
+ * where the user goes on to give that name as their own ("Hello, Maria here", "Hi, Maria from Acme").
+ * NATIVELY_NAME_GREETED_BY_USER=0 turns it off.
+ */
+export function userGreeted(name: string, conversation: string | undefined): boolean {
+  if (!/^\p{Lu}[\p{L}'’-]+$/u.test(name)) return false;
+  const n = name; // letters, apostrophes and hyphens only (checked above)
+  const re = new RegExp(String.raw`(?<![\p{L}])(?:hi|hello|hey|good (?:morning|afternoon|evening)|morning|thanks|thank you|nice to meet you|pleased to meet you)(?: again| too| both)?,?\s+${n}(?![\p{L}'’-])(?!,?\s+(?:here|speaking|from|at|calling|with)(?![\p{L}]))`, 'iu');
+  return [...String(conversation ?? '').matchAll(/^\[ME\]:\s*(.*)$/gm)].some((m) => re.test(m[1]) && !introducesThemself(m[1], n));
+}
 export function namedAddresseeNote(question: string, heard: boolean, conversation?: string, material?: string, known?: KnownUser): string {
   if (!heard || process.env.NATIVELY_NAMED_ADDRESSEE_NOTE === '0') return '';
   const given = NAME_NOT_TAKEN_MODES.has(String(known?.modeId)) ? undefined : known?.userName;
@@ -2565,6 +2651,7 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
     // the user's own in 2 of 2 recordings ("I'll confirm I can be there"). Not "Is Piotr here?": that asks after
     // them. NATIVELY_NAME_GATE_SELF_INTRO=0 switches this sign off.
     if (process.env.NATIVELY_NAME_GATE_SELF_INTRO !== '0' && lines.some((line) => !line.me && introducesThemself(line.text, name))) return true;
+    if (process.env.NATIVELY_NAME_GATE_SAID_PRESENT !== '0' && lines.some((line) => !line.me && saidToBePresent(line.text, name))) return true;
     const proof = `${conversation ?? ''}\n${material ?? ''}`;
     if (process.env.NATIVELY_NAME_GATE_ROUND_TABLE === '0') return false;
     const person = (word: string | undefined): boolean => Boolean(word) && !mine.some((part) => sameName(part, word!)) && !DAY_OR_MONTH.has(word!.toLowerCase())
@@ -2587,7 +2674,8 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
     // would the price be?"), so on a one-to-one call it proves nothing either.
     : said && (owner || (someoneElse() && (seen.userName || spokenTo()))) ? `The user is "${said}"`
     : ownerBeforeNameSaid ? `The user is "${mine[0]}"`
-    : process.env.NATIVELY_NAME_INTRODUCED_BY_USER !== '0' && !seen.userAnsweredToIt && userIntroducesAnother(name, conversation) ? `The user introduced "${name}" to the others` : '';
+    : process.env.NATIVELY_NAME_INTRODUCED_BY_USER !== '0' && !seen.userAnsweredToIt && userIntroducesAnother(name, conversation) ? `The user introduced "${name}" to the others`
+    : process.env.NATIVELY_NAME_GREETED_BY_USER !== '0' && !seen.userAnsweredToIt && userGreeted(name, conversation) ? `The user greeted "${name}" by name` : '';
   if (!reason) return '';
   const comma = new RegExp(String.raw`\b${name},`).test(question) ? ',' : '';
   return `\n(It opens with "${name}${comma}". ${reason}, so "${name}" is not the user. `
@@ -2686,8 +2774,16 @@ export function heardQuestionAnswerSide(question: string, heard: boolean, commit
  *   what the user expects or wants to be paid is not a sum: the record stays out;
  * - "the difference between" with a price, plan or period cue ("the difference between the annual and monthly plan
  *   over a year") compares amounts, not concepts, so the concept guard yields and the figures come from the evidence.
+ * - "what would I earn", "before tax", "take-home" (2026-12-20): "And in a month with fourteen nights, what would I
+ *   earn before tax?" has no "how much", so the instruction was not given and the answer listed the three pay items
+ *   and stopped ("I'll confirm the exact monthly figure with payroll"): 2 of 2 recordings, and 0 of 24 replays gave
+ *   the total (7 gave a wrong one, such as 840,800). With the instruction 22 of 24 give NOK 71,280. Over 21,420
+ *   recorded questions these words newly reach five, each of them a sum.
  */
 const QUANT_ASK_RE = /\b(?:how much|how many|totals?|owes?|owed|split|ballpark|costs?|prices?|priced|pricing|budget|percent(?:age)?|discounts?|payback|margin|multiplier|difference|average|sum|adds? up|comes? to|come out to|run (?:us|me|you|them)|work (?:it |that |this )?out|calculate|compute|figure out|charged?|charges|bill(?:ed|ing)?|refund(?:ed)?|deposit|break[- ]even|savings|per (?:month|year|seat|user|person|head|day|week|night|unit|hour))\b|%/i;
+/** "what would I earn", "before tax", "take-home": see the note above. NATIVELY_CALC_EARN_ASK=0 turns these off. */
+const EARN_ASK_RE = /\b(?:(?:before|after) tax(?:es)?|take[- ]home|what (?:would|will|do|does|did|could|should) (?:I|we|you|he|she|they) (?:earn|be paid|get paid|owe|save))\b/i;
+const asksASum = (q: string): boolean => QUANT_ASK_RE.test(q) || (process.env.NATIVELY_CALC_EARN_ASK !== '0' && EARN_ASK_RE.test(q));
 const QUANT_CODE_RE = /\b(?:complexity|big[- ]?o|O\(|algorithm|code|function|implement|array|linked list|recursion|runtime|sql|query|regex|leetcode)\b/i;
 const NUMBER_TOKEN_RE = /\$?\d[\d,]*(?:\.\d+)?%?|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)\b/gi;
 export const CALCULATION_NOTICE = '# Calculation\n'
@@ -2737,7 +2833,7 @@ export const GAP_ASK_NOTE = '\n(It asks how far from a target: give the gap itse
 export function gapAskNote(question: string, heard: boolean, ...context: Array<string | undefined>): string {
   if (!heard || process.env.NATIVELY_GAP_ASK_NOTE === '0') return '';
   const q = String(question ?? '');
-  if (!GAP_ASK_RE.test(q) || QUANT_ASK_RE.test(q) || QUANT_CODE_RE.test(q)) return '';
+  if (!GAP_ASK_RE.test(q) || asksASum(q) || QUANT_CODE_RE.test(q)) return '';
   return figureCount(q) + context.reduce((n, c) => n + figureCount(String(c ?? '')), 0) >= 2 ? GAP_ASK_NOTE : '';
 }
 /**
@@ -2761,7 +2857,7 @@ export const COMPARE_ASK_NOTE = '\n(It gives a figure and asks how it compares: 
 export function compareAskNote(question: string, heard: boolean, ...context: Array<string | undefined>): string {
   if (!heard || process.env.NATIVELY_COMPARE_ASK_NOTE === '0') return '';
   const q = String(question ?? '');
-  if (!COMPARE_ASK_RE.test(q) || QUANT_ASK_RE.test(q) || QUANT_CODE_RE.test(q) || GAP_ASK_RE.test(q)) return '';
+  if (!COMPARE_ASK_RE.test(q) || asksASum(q) || QUANT_CODE_RE.test(q) || GAP_ASK_RE.test(q)) return '';
   const inQuestion = figureCount(q);
   if (inQuestion === 0) return '';
   return inQuestion + context.reduce((n, c) => n + figureCount(String(c ?? '')), 0) >= 2 ? COMPARE_ASK_NOTE : '';
@@ -2793,6 +2889,15 @@ export const FOREIGN_GREETING_RE = new RegExp(String.raw`^\s*(?:(?:ah|oh|so|well
  */
 export const UNLISTED_GREETING_RE = /^\s*(?:(?:ah|oh|so|well|ok|okay)[,!]?\s+)?(?=[\p{L}'’-]*[^\x00-\x7F])[\p{L}'’-]+(?=\s+\p{L})/iu;
 const ENGLISH_SMALL_WORDS = new Set(['the', 'with', 'you', 'your', 'our', 'us', 'from', 'could', 'would', 'should', 'have', 'has', 'what', 'how', 'when', 'where', 'which', 'that', 'this', 'there', 'and', 'too', 'does', 'did', 'not', 'about', 'they', 'their', 'please', 'are', 'were', 'been', 'my', 'thanks', 'thank', 'here', 'today', 'still', 'any']);
+/**
+ * A SHORT OPENING (2026-12-20). "Buenos días, everyone is on. Daniela, the shoot plan is yours." Nine words after the
+ * greeting and only "the" among the small words above, so no line was given: the opening answer came back in Spanish
+ * in 2 of 2 recordings and one of the two meetings stayed in Spanish for 11 of its 19 answers. A short English
+ * sentence has few small words, so more words that only English has count, and two different ones are enough.
+ * NATIVELY_GREETING_LANGUAGE_SHORT=0 goes back to three of the first list.
+ */
+const ENGLISH_MORE_WORDS = new Set(['everyone', 'everybody', 'anyone', 'yours', 'mine', 'shall', 'can', 'will', "let's", "i'm", "it's", "we're", "you're", "that's", 'hello', 'welcome', 'ready', 'good', 'morning',
+  'afternoon', 'evening', 'hear', 'see', 'start', 'begin', 'call', 'meeting', 'everything', 'nice', 'meet', 'come', 'sit', 'through', 'who', 'why', 'yes', 'right', 'just', 'first', 'before', 'then', 'now']);
 export const GREETING_LANGUAGE_NOTE = '\n(Apart from its greeting this is in English. A greeting in another language does not change the language to answer in.)';
 export function greetingLanguageNote(question: string, heard: boolean): string {
   if (!heard || process.env.NATIVELY_GREETING_LANGUAGE_NOTE === '0') return '';
@@ -2800,8 +2905,46 @@ export function greetingLanguageNote(question: string, heard: boolean): string {
   const greeting = FOREIGN_GREETING_RE.exec(q) ?? (process.env.NATIVELY_GREETING_LANGUAGE_BY_LETTERS === '0' ? null : UNLISTED_GREETING_RE.exec(q));
   if (!greeting) return '';
   const words = q.slice(greeting[0].length).toLowerCase().match(/[\p{L}'’]+/gu) ?? [];
-  const english = words.filter((w) => ENGLISH_SMALL_WORDS.has(w));
-  return new Set(english).size >= 3 && english.length >= words.length / 5 ? GREETING_LANGUAGE_NOTE : '';
+  const short = process.env.NATIVELY_GREETING_LANGUAGE_SHORT !== '0';
+  const english = words.filter((w) => ENGLISH_SMALL_WORDS.has(w) || (short && ENGLISH_MORE_WORDS.has(w.replace(/’/g, "'"))));
+  return new Set(english).size >= (short ? 2 : 3) && english.length >= words.length / 5 ? GREETING_LANGUAGE_NOTE : '';
+}
+/**
+ * ONE ANSWER IN THE WRONG LANGUAGE, THEN SIX MORE (2026-12-20). An English residents' meeting that opened with
+ * "Dzień dobry everyone". The line above was given and the opening answer still came back in Polish once in 33 tries;
+ * in that recording six later answers to plain English questions were Polish too. Nothing in those questions was
+ * Polish: the only Polish on the page was the app's own earlier suggestion in the conversation. So when a heard
+ * question is English by its small words and an earlier suggested line is not, one line says so. Replayed on the four
+ * drifting questions, eight times each way: Polish 2 of 32 without it, 0 of 32 with it. Like the line above it states
+ * the language of the question and orders none.
+ * A suggested line counts as not English when, code blocks aside, it has at least eight words, under 8% of them
+ * words that English has and its neighbours mostly do not, and a letter English does not use. A first test, with
+ * the short list used for questions, took 232 English answers in older recordings for another language (sums, code,
+ * "120 farms in each group"); with this list and the letter, the scan over 18,954 recorded questions finds 35
+ * suggested lines, all of them Polish, Hungarian, Norwegian or Spanish.
+ * NATIVELY_LANGUAGE_DRIFT_NOTE=0 turns it off.
+ */
+const ENGLISH_ANSWER_WORDS = new Set(['the', 'and', 'with', 'that', 'this', 'it', 'for', 'you', 'your', 'my', 'our', 'their', 'each', 'than', 'then', 'there', 'from', 'would', 'have', 'which', 'what', 'when', 'are', 'were',
+  'not', 'but', 'if', 'we', 'yes', 'about', 'between', 'against', 'will', 'can', "i'd", "i'll", "i'm", "it's", "that's", "there's", "we've", "i've", "don't", "isn't", "haven't", "didn't", "doesn't", "you'd", "we'd", "i",
+  'comes', 'gives', 'two', 'three', 'of', 'they', 'them', 'these', 'those', 'should', 'could', 'been', 'because', 'while', 'where', 'how', 'who', 'into', 'over', 'after', 'before', 'still', 'only', 'also', 'here']);
+export const LANGUAGE_DRIFT_NOTE = '\n(This was asked in English. An earlier suggested line in another language does not change the language to answer in.)';
+const isEnglishSmallWord = (w: string): boolean => ENGLISH_SMALL_WORDS.has(w) || ENGLISH_MORE_WORDS.has(w.replace(/’/g, "'"));
+export function suggestedLineNotEnglish(line: string): boolean {
+  const text = String(line ?? '').replace(/\[\[GIST\]\][^\n]*/g, ' ').replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ');
+  const words = (text.toLowerCase().match(/[\p{L}'’]+/gu) ?? []).map((w) => w.replace(/’/g, "'"));
+  if (words.length < 8) return false;
+  if (words.filter((w) => ENGLISH_ANSWER_WORDS.has(w)).length >= words.length * 0.08) return false;
+  return /[^\x00-\x7F]/.test(words.join(''));
+}
+export function languageDriftNote(question: string, heard: boolean, conversation: string | undefined): string {
+  if (!heard || process.env.NATIVELY_LANGUAGE_DRIFT_NOTE === '0') return '';
+  const q = String(question ?? '').replace(RESOLVER_BRACKET_TAIL_RE, '');
+  if (greetingLanguageNote(q, true)) return '';
+  const words = q.toLowerCase().match(/[\p{L}'’]+/gu) ?? [];
+  const english = words.filter(isEnglishSmallWord);
+  if (new Set(english).size < 2 || english.length < words.length / 5) return '';
+  const suggested = String(conversation ?? '').match(/^Assistant:[^\n]*(?:\n(?!\n|Question heard in the meeting:|\[[A-Z]+\]:)[^\n]*)*/gm) ?? [];
+  return suggested.some((line) => suggestedLineNotEnglish(line.replace(/^Assistant:/, ''))) ? LANGUAGE_DRIFT_NOTE : '';
 }
 /**
  * "IS PIOTR WITH US TOO?" (2026-12-20). Who is on the call or in the room is something only the user can see. Asked
@@ -2861,7 +3004,7 @@ export function presenceAskNote(question: string, heard: boolean, conversation?:
 }
 export function calculationNotice(question: string, ...context: Array<string | undefined>): string {
   const q = String(question ?? '');
-  if (!q.trim() || !QUANT_ASK_RE.test(q) || QUANT_CODE_RE.test(q)) return '';
+  if (!q.trim() || !asksASum(q) || QUANT_CODE_RE.test(q)) return '';
   const inQuestion = figureCount(q);
   if (inQuestion === 0 && QUANT_CONCEPT_RE.test(q)) return '';
   if (inQuestion === 0 && DIFFERENCE_BETWEEN_RE.test(q) && !AMOUNT_COMPARISON_CUE_RE.test(q)) return '';
@@ -3613,13 +3756,16 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // general own-side note: "say what is typical" and "do not ask back" are the wrong instructions for it.
     // Any other question on a turn that carries the section is asked, right here, to decide which kind it is.
     // A "have you used X?" the code already settled from the résumé (toolVerdict) carries only that verdict.
-    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + compareAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + greetingLanguageNote(d.resolvedQuestion, true) + presenceAskNote(d.resolvedQuestion, true, input.conversationSummary, policy.id) + statedCountNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: packed.evidenceBlock, modeId: policy.id })
+    push('question', `# Question\n${d.resolvedQuestion}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + compareAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + greetingLanguageNote(d.resolvedQuestion, true) + languageDriftNote(d.resolvedQuestion, true, input.conversationSummary) + presenceAskNote(d.resolvedQuestion, true, input.conversationSummary, policy.id) + statedCountNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: packed.evidenceBlock, modeId: policy.id }) + (toolVerdict ? '' : statedWeekdayNote({ question: String(d.resolvedQuestion ?? ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), conversation: input.conversationSummary, now: input.now ?? new Date() }))
       + supposedNoticeNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, now: input.now })
+      + questionDateSumNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), conversation: input.conversationSummary, now: input.now })
+      + (toolVerdict ? '' : notDecidedNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n') }))
+      + (toolVerdict ? '' : askersOwnNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id }))
       // Which of a kind the user has used, when the job posting asks for the kind and the record does not name it (askedCategory.ts).
       + (toolVerdict ? '' : askedCategoryNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id, record: recordEvidence, wholeRecord,
         posting: jobPostingText(packed.evidenceBlock) }))
       + (toolVerdict ? '' : spokenLanguageNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id, record: recordEvidence, wholeRecord,
-        conversation: `${input.conversationSummary ?? ''}\n${packed.evidenceBlock}` })) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary })) + (input.askedByApp || input.questionSpokenByUser ? '' : writeUpNextStepsNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech })) + (input.askedByApp || input.questionSpokenByUser ? '' : typedPrivatelyNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, aboutTheMeeting: asksOwnPastSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
+        conversation: `${input.conversationSummary ?? ''}\n${packed.evidenceBlock}` })) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary, userName: input.userName })) + (input.askedByApp || input.questionSpokenByUser ? '' : writeUpNextStepsNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech })) + (input.askedByApp || input.questionSpokenByUser ? '' : typedPrivatelyNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, aboutTheMeeting: asksOwnPastSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,

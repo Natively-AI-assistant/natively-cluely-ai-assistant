@@ -17,6 +17,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+// The two sentences added to the end of this note on 2026-12-20 have their own file (SaidAloudCheckAndSpeaker2026_12_20);
+// this file checks the note as it was before them.
+process.env.NATIVELY_SAID_ALOUD_ONLY_CHECK = '0';
+process.env.NATIVELY_SAID_ALOUD_NO_SPEAKER = '0';
+
 const dist = path.resolve(process.cwd(), 'dist-electron/electron');
 const load = (p) => import(pathToFileURL(path.join(dist, p)).href);
 const { MODE_POLICIES } = await load('context-intelligence/policies/mode-policy-registry.js');

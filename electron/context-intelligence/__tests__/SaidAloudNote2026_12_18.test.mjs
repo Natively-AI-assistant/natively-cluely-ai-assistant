@@ -22,6 +22,11 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.resolve(HERE, '../../../dist-electron/electron');
 const env = (name, value, fn) => { const before = process.env[name]; if (value === undefined) delete process.env[name]; else process.env[name] = value; try { return fn(); } finally { if (before === undefined) delete process.env[name]; else process.env[name] = before; } };
 import fs from 'node:fs';
+
+// The two sentences added to the end of this note on 2026-12-20 have their own file (SaidAloudCheckAndSpeaker2026_12_20);
+// this file checks the note as it was before them.
+process.env.NATIVELY_SAID_ALOUD_ONLY_CHECK = '0';
+process.env.NATIVELY_SAID_ALOUD_NO_SPEAKER = '0';
 const composer = require(path.join(DIST, 'context-intelligence/generation/prompt-composer.js'));
 const { decide } = require(path.join(DIST, 'context-intelligence/orchestration/orchestrator.js'));
 const { MODE_POLICIES } = require(path.join(DIST, 'context-intelligence/policies/mode-policy-registry.js'));
