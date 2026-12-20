@@ -238,9 +238,10 @@ export function dayOneOver(ledger, now) {
  * Milliseconds until the ledger allows this card (0 = now), or null when it
  * never will (retired, or not a card). Promotional cards also wait for day one
  * and the promo budget; onboarding cards for 24 hours after the last onboarding
- * card; survey cards only for their own wait. Promotional cards also wait 24 hours
- * after a server notice; a server notice waits only 24 hours after a promotional card. The scheduler turns this into
- * its next deadline and adds the per-launch cap, which the ledger cannot know.
+ * card; survey cards only for their own wait. Promotional cards also wait 24
+ * hours after a server notice; a server notice waits only 24 hours after a
+ * promotional card. The scheduler turns this into its next deadline and adds the
+ * per-launch cap, which the ledger cannot know.
  */
 export function msUntilCardAllowed(ledger, id, now) {
   if (!Object.prototype.hasOwnProperty.call(CARDS, id)) return null;

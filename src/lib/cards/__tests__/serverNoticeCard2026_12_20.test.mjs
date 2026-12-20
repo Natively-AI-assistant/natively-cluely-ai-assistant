@@ -133,6 +133,13 @@ test('the stage predicate: true with a notice, false without, false during a mee
   assert.equal(stage.customPredicate(ctx(withNotice, { meetingActive: true })), false);
 });
 
+test('the stage predicate: false on the Welcome launch, true otherwise', () => {
+  const withNotice = { serverNotice: { campaignId: 'c1' } };
+  assert.equal(stage.customPredicate(ctx(withNotice, { welcomeLaunch: true })), false);
+  assert.equal(stage.customPredicate(ctx(withNotice, { welcomeLaunch: false })), true);
+  assert.equal(stage.customPredicate(ctx(withNotice)), true, 'a ctx without the flag is not a Welcome launch');
+});
+
 test('the stage passes the one-card-per-launch cap only while a notice waits', () => {
   assert.equal(stage.bypassesLaunchCap({ serverNotice: { campaignId: 'c1' } }, {}), true);
   assert.equal(stage.bypassesLaunchCap({ serverNotice: null }, {}), false);

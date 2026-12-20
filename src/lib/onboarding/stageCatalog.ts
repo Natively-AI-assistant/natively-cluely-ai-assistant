@@ -158,13 +158,15 @@ export const STAGES: StageConfig[] = [
   // 72 h promo budget (the ledger's `server` class) and may pass this launch's
   // one card. The slot, the 60 s spacing and the no-meeting rule still apply, and
   // it is kept 24 h from promo cards both ways (cardPolicy.mjs). Per-campaign
-  // limits live in the notice client.
+  // limits live in the notice client. Never on the Welcome launch: the first run
+  // belongs to Welcome → permissions → Plans (ctx.welcomeLaunch is latched for the
+  // launch, renderer reloads included).
   {
     id: 'server_notice',
     order: 1.6,
     card: 'server_notice',
     triggers: home(4_000),
-    customPredicate: (ctx) => ctx.userState.serverNotice !== null && !ctx.meetingActive,
+    customPredicate: (ctx) => ctx.userState.serverNotice !== null && !ctx.meetingActive && ctx.welcomeLaunch !== true,
     bypassesLaunchCap: (s) => s.serverNotice !== null,
   },
 
