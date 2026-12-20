@@ -78,6 +78,10 @@ function httpsUrl(v, path) {
   let u;
   try { u = new URL(v); } catch { fail(path); }
   if (u.protocol !== 'https:' || !u.hostname || u.username || u.password) fail(path);
+  // Strict: the canonical form must equal the input. The WHATWG parser silently
+  // rewrites stray whitespace, newlines, backslashes and "https:/x", and a
+  // consumer must never see a string other than the one validated here.
+  if (u.href !== v) fail(path);
   return v;
 }
 

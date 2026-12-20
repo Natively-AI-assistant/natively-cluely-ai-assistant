@@ -270,3 +270,24 @@ test('errors name the path of the offending field', () => {
   const p = samplePayload(); p.message.blocks[1].text = 'x'.repeat(81);
   assert.equal(validatePayload(p).error, 'invalid:message.blocks[1].text');
 });
+test('URLs must already be in canonical form (open_url and images[].url)', () => {
+  const bad = [
+    ' https://x.test/',
+    'https://x.test/ ',
+    'https://x.test/\n',
+    'https://x.test/\nfoo',
+    'https://x.\ttest/',
+    'https:\\\\x.test/',
+    'https:/x.test',
+    'https://X.test/',
+    'https://x.test:443/',
+  ];
+  for (const url of bad) {
+    const a = samplePayload(); buttons(a).items[0].action = { type: 'open_url', url };
+    assert.equal(validatePayload(a).ok, false, `open_url ${JSON.stringify(url)}`);
+    const b = samplePayload(); b.images[0].url = url;
+    assert.equal(validatePayload(b).ok, false, `image ${JSON.stringify(url)}`);
+  }
+  const a = samplePayload(); buttons(a).items[0].action = { type: 'open_url', url: 'https://x.test/' };
+  assert.equal(validatePayload(a).payload.message.blocks.at(-1).items[0].action.url, 'https://x.test/');
+});
