@@ -10,6 +10,14 @@ import { NOTICE_IMAGE_BASE } from './noticeKeys.mjs';
 // Ed25519 signature = 64 bytes = 86 base64url characters, no padding.
 const SIG_RE = /^[A-Za-z0-9_-]{86}$/;
 
+// The rest of the url after the base must be a single plain file name: no
+// slash, no percent escapes, no dot segments (belt and braces: the schema
+// already requires canonical urls, which collapses "../" and "%2e%2e").
+const IMAGE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+function imageUrlAllowed(url) {
+  return typeof url === 'string' && url.startsWith(NOTICE_IMAGE_BASE) && IMAGE_NAME_RE.test(url.slice(NOTICE_IMAGE_BASE.length));
+}
+
 const fail = (error) => ({ ok: false, error });
 
 function isPlainObject(v) {
@@ -35,7 +43,8 @@ export function openEnvelope(envelope, ctx) {
     if (!nonEmptyString(keyId) || !nonEmptyString(payloadText) || !nonEmptyString(sig)) return fail('shape');
     // The signature covers UTF-8 bytes; a string with lone surrogates would be
     // re-encoded lossily, so two different strings could share one signature.
-    if (typeof payloadText.isWellFormed === 'function' && !payloadText.isWellFormed()) return fail('shape');
+    // No feature guard: if isWellFormed were missing this throws and fails closed ('internal').
+    if (!payloadText.isWellFormed()) return fail('shape');
 
     if (!ctx || typeof ctx.verify !== 'function' || !Array.isArray(ctx.keys)) return fail('unknown_key');
     const revoked = Array.isArray(ctx.revokedKeyIds) ? ctx.revokedKeyIds : [];
@@ -56,25 +65,28 @@ export function openEnvelope(envelope, ctx) {
     }
     if (!verified) return fail('bad_signature');
 
+    // A valid signature by a higher rank retires every lower-ranked key, even
+    // when the message itself then cannot be shown. `revokes` is therefore
+    // returned on failures after this point, and only after them.
+    const revokes = keys.filter((k) => k.rank < key.rank).map((k) => k.id);
+    const failVerified = (error) => ({ ok: false, error, revokes });
+
     let parsed;
     try {
       parsed = JSON.parse(payloadText);
     } catch {
-      return fail('bad_json');
+      return failVerified('bad_json');
     }
     const checked = validatePayload(parsed, { maxSchema: ctx.maxSchema });
     if (!checked || checked.ok !== true) {
-      return fail(checked && typeof checked.error === 'string' ? checked.error : 'invalid:payload');
+      return failVerified(checked && typeof checked.error === 'string' ? checked.error : 'invalid:payload');
     }
     const payload = checked.payload;
     for (const img of payload.images) {
-      if (typeof img.url !== 'string' || !img.url.startsWith(NOTICE_IMAGE_BASE)) return fail('image_origin');
+      if (!imageUrlAllowed(img.url)) return failVerified('image_origin');
     }
-
-    // Signing with a higher rank retires every lower-ranked key.
-    const revokes = keys.filter((k) => k.rank < key.rank).map((k) => k.id);
     return { ok: true, payload, keyId, revokes };
   } catch {
-    return fail('shape');
+    return fail('internal');
   }
 }

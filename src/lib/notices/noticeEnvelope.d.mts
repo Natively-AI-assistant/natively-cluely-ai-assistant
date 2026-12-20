@@ -21,6 +21,11 @@ export interface OpenEnvelopeContext {
 
 export type OpenEnvelopeResult =
   | { ok: true; payload: NoticePayload; keyId: string; revokes: string[] }
-  | { ok: false; error: 'shape' | 'unknown_key' | 'revoked_key' | 'bad_signature' | 'bad_json' | 'image_origin' | (string & {}) };
+  | {
+      ok: false;
+      error: 'shape' | 'unknown_key' | 'revoked_key' | 'bad_signature' | 'bad_json' | 'image_origin' | 'internal' | (string & {});
+      /** Present only after the signature verified: lower-rank key ids to retire, even though the message cannot be shown. */
+      revokes?: string[];
+    };
 
 export function openEnvelope(envelope: unknown, ctx: OpenEnvelopeContext): OpenEnvelopeResult;

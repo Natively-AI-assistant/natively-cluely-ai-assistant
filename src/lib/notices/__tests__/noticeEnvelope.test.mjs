@@ -93,7 +93,75 @@ test('an image outside NOTICE_IMAGE_BASE is image_origin', () => {
   const p = samplePayload();
   p.images[0].url = `https://evil.example.com/${'a'.repeat(64)}.png`;
   const r = openEnvelope(sign(k1, JSON.stringify(p)), ctxFor([k1]));
-  assert.deepEqual(r, { ok: false, error: 'image_origin' });
+  assert.deepEqual(r, { ok: false, error: 'image_origin', revokes: [] });
+});
+
+test('rank-2 valid signature with schema_too_new still revokes rank 1', () => {
+  const k1 = makeKey('k1', 1);
+  const k2 = makeKey('k2', 2);
+  const p = samplePayload();
+  p.schema_version = 2;
+  const r = openEnvelope(sign(k2, JSON.stringify(p)), ctxFor([k1, k2]));
+  assert.deepEqual(r, { ok: false, error: 'schema_too_new', revokes: ['k1'] });
+});
+
+test('rank-2 valid signature with bad_json, unknown block and image_origin still revokes rank 1', () => {
+  const k1 = makeKey('k1', 1);
+  const k2 = makeKey('k2', 2);
+  const ctx = ctxFor([k1, k2]);
+  assert.deepEqual(openEnvelope(sign(k2, 'not json'), ctx), { ok: false, error: 'bad_json', revokes: ['k1'] });
+  const blk = samplePayload(); blk.message.blocks.push({ type: 'video', src: 'x' });
+  assert.deepEqual(openEnvelope(sign(k2, JSON.stringify(blk)), ctx), { ok: false, error: 'unknown_block:video', revokes: ['k1'] });
+  const img = samplePayload(); img.images[0].url = `https://evil.example.com/${'a'.repeat(64)}.png`;
+  assert.deepEqual(openEnvelope(sign(k2, JSON.stringify(img)), ctx), { ok: false, error: 'image_origin', revokes: ['k1'] });
+});
+
+test('a claimed rank-2 key_id with a bad signature revokes nothing', () => {
+  const k1 = makeKey('k1', 1);
+  const k2 = makeKey('k2', 2);
+  const attacker = makeKey('k2', 2);
+  const r = openEnvelope(sign(attacker, JSON.stringify(samplePayload())), ctxFor([k1, k2]));
+  assert.deepEqual(r, { ok: false, error: 'bad_signature' });
+  assert.equal('revokes' in r, false);
+});
+
+test('failures before verification carry no revokes', () => {
+  const k1 = makeKey('k1', 1);
+  const k2 = makeKey('k2', 2);
+  const env = sign(k2, JSON.stringify(samplePayload()));
+  for (const r of [
+    openEnvelope({ ...env, v: 2 }, ctxFor([k1, k2])),
+    openEnvelope(env, ctxFor([k1])),
+    openEnvelope(env, ctxFor([k1, k2], { revokedKeyIds: ['k2'] })),
+  ]) assert.equal('revokes' in r, false);
+});
+
+test('look-alike folder, dot segments and escaped dot segments are refused as image origins', () => {
+  const k1 = makeKey('k1', 1);
+  const hex = 'a'.repeat(64);
+  const base = NOTICE_IMAGE_BASE;
+  const urls = [
+    base.replace('notice-images/', 'notice-images-x/') + `${hex}.png`,
+    `${base}../private/${hex}.png`,
+    `${base}%2e%2e/private/${hex}.png`,
+    `${base}%2E%2E/${hex}.png`,
+    `${base}sub/${hex}.png`,
+    `${base}${hex}.png?x=1`,
+  ];
+  for (const url of urls) {
+    const p = samplePayload(); p.images[0].url = url;
+    const r = openEnvelope(sign(k1, JSON.stringify(p)), ctxFor([k1]));
+    assert.equal(r.ok, false, url);
+    assert.match(r.error, /^(image_origin|invalid:.*)$/, url);
+  }
+});
+
+test('an unexpected exception reports internal, not shape', () => {
+  const k1 = makeKey('k1', 1);
+  const keys = [k1.entry];
+  Object.defineProperty(keys, 'filter', { get() { throw new Error('boom'); } });
+  const r = openEnvelope(sign(k1, JSON.stringify(samplePayload())), { keys, revokedKeyIds: [], verify: verifyEd25519, maxSchema: 1 });
+  assert.deepEqual(r, { ok: false, error: 'internal' });
 });
 
 test('a payload that fails schema reports the schema error', () => {
@@ -101,7 +169,7 @@ test('a payload that fails schema reports the schema error', () => {
   const p = samplePayload();
   p.message.blocks.push({ type: 'video', src: 'x' });
   const r = openEnvelope(sign(k1, JSON.stringify(p)), ctxFor([k1]));
-  assert.deepEqual(r, { ok: false, error: 'unknown_block:video' });
+  assert.deepEqual(r, { ok: false, error: 'unknown_block:video', revokes: [] });
 });
 
 test('a schema newer than maxSchema is reported', () => {
@@ -113,7 +181,7 @@ test('a schema newer than maxSchema is reported', () => {
 
 test('signed text that is not JSON is bad_json', () => {
   const k1 = makeKey('k1', 1);
-  assert.deepEqual(openEnvelope(sign(k1, 'not json {'), ctxFor([k1])), { ok: false, error: 'bad_json' });
+  assert.deepEqual(openEnvelope(sign(k1, 'not json {'), ctxFor([k1])), { ok: false, error: 'bad_json', revokes: [] });
 });
 
 test('malformed envelopes return shape and never throw', () => {
