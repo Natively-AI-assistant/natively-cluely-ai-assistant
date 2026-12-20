@@ -29,6 +29,8 @@ export const WRITE_UP_REQUEST_RE = new RegExp(
   + '|\\b(?:summari[sz]e|recap|sum\\s+up)\\b[^.?!\\n]{0,40}\\b(?:call|meeting|conversation|interview|session|lecture|talk|seminar|so\\s+far)\\b', 'i');
 /** "give me the short version of my notes" is about the user's notes, not a write-up of the meeting. */
 const OWN_NOTES_RE = /\b(?:my|the|your|these|those|our)\s+notes\b/i;
+/** A typed request to write up the meeting: a note, summary, recap, follow-up, message or email. Not "my notes". */
+export const isWriteUpRequest = (question: string): boolean => WRITE_UP_REQUEST_RE.test(question) && !OWN_NOTES_RE.test(question);
 const MAX_LISTED = 6;
 const MAX_CHARS = 110;
 

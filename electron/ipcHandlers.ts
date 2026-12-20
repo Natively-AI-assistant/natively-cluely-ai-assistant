@@ -3396,7 +3396,10 @@ export function initializeIpcHandlers(appState: AppState): void {
               ownSpeech: answerSurface === 'live' ? (() => {
                 try {
                   const { asksOwnPastSpeech } = require('./context-intelligence/generation/prompt-composer') as typeof import('./context-intelligence/generation/prompt-composer');
-                  if (!asksOwnPastSpeech(v3Question)) return undefined;
+                  // A request to write the meeting up gets it too: the composer lists the user's own spoken next
+                  // steps from it (writeUpNextSteps.ts).
+                  const { writeUpNeedsOwnSpeech } = require('./context-intelligence/generation/writeUpNextSteps') as typeof import('./context-intelligence/generation/writeUpNextSteps');
+                  if (!asksOwnPastSpeech(v3Question) && !writeUpNeedsOwnSpeech(v3Question)) return undefined;
                   const im: any = appState.getIntelligenceManager?.();
                   if (typeof im?.getFormattedSpeech !== 'function') return undefined;
                   const own = String(im.getFormattedSpeech(Number.POSITIVE_INFINITY) ?? '').split('\n').filter((line) => /^\[(?:ME|INTERVIEWER)\]: /.test(line)).join('\n');

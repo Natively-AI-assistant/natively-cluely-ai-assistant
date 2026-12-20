@@ -157,8 +157,8 @@ describe('the typing box sends the whole meeting\'s own lines, and only for this
     const s = src('ipcHandlers.ts');
     const at = s.indexOf('ownSpeech: answerSurface === \'live\'');
     assert.ok(at > 0);
-    const block = s.slice(at, at + 900);
-    assert.match(block, /if \(!asksOwnPastSpeech\(v3Question\)\) return undefined;/);
+    const block = s.slice(at, at + 1400);
+    assert.match(block, /if \(!asksOwnPastSpeech\(v3Question\) && !writeUpNeedsOwnSpeech\(v3Question\)\) return undefined;/);
     assert.match(block, /getFormattedSpeech\(Number\.POSITIVE_INFINITY\)/);
     assert.match(block, /\^\\\[\(\?:ME\|INTERVIEWER\)\\\]: /);
   });
