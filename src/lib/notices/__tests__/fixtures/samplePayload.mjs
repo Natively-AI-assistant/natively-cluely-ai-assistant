@@ -1,3 +1,5 @@
+import { NOTICE_IMAGE_BASE } from '../../noticeKeys.mjs';
+
 // A valid sale notice: eyebrow, heading, price, list, countdown, buttons and an
 // image side panel. Returns a fresh object on every call so tests may mutate it.
 const HEX = 'a'.repeat(64);
@@ -13,7 +15,7 @@ export function samplePayload() {
     images: [
       {
         id: 'hero',
-        url: `https://example.supabase.co/storage/v1/object/public/notice-images/${HEX}.png`,
+        url: `${NOTICE_IMAGE_BASE}${HEX}.png`,
         sha256: HEX,
       },
     ],

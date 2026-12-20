@@ -1,0 +1,80 @@
+// Opens a signed notice envelope. Pure JS: the signature check is injected
+// (ctx.verify) so renderer code can import this module without node:crypto.
+// Main-process code passes verifyEd25519 from ed25519Node.mjs.
+//
+// Trust rule: nothing the server sends is used unless it verifies against a
+// public key shipped in the app. Every failure is returned, never thrown.
+import { validatePayload } from './noticeSchema.mjs';
+import { NOTICE_IMAGE_BASE } from './noticeKeys.mjs';
+
+// Ed25519 signature = 64 bytes = 86 base64url characters, no padding.
+const SIG_RE = /^[A-Za-z0-9_-]{86}$/;
+
+const fail = (error) => ({ ok: false, error });
+
+function isPlainObject(v) {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+function nonEmptyString(v) {
+  return typeof v === 'string' && v.length > 0;
+}
+
+/**
+ * @param {unknown} envelope
+ * @param {{ keys: { id: string, rank: number, x: string }[], revokedKeyIds: string[],
+ *           verify: (x: string, data: string, sig: string) => boolean, maxSchema: number }} ctx
+ */
+export function openEnvelope(envelope, ctx) {
+  try {
+    if (!isPlainObject(envelope)) return fail('shape');
+    if (envelope.v !== 1) return fail('shape');
+    const { key_id: keyId, payload: payloadText, sig } = envelope;
+    if (!nonEmptyString(keyId) || !nonEmptyString(payloadText) || !nonEmptyString(sig)) return fail('shape');
+    // The signature covers UTF-8 bytes; a string with lone surrogates would be
+    // re-encoded lossily, so two different strings could share one signature.
+    if (typeof payloadText.isWellFormed === 'function' && !payloadText.isWellFormed()) return fail('shape');
+
+    if (!ctx || typeof ctx.verify !== 'function' || !Array.isArray(ctx.keys)) return fail('unknown_key');
+    const revoked = Array.isArray(ctx.revokedKeyIds) ? ctx.revokedKeyIds : [];
+    if (revoked.includes(keyId)) return fail('revoked_key');
+
+    const keys = ctx.keys.filter(
+      (k) => isPlainObject(k) && nonEmptyString(k.id) && nonEmptyString(k.x) && Number.isInteger(k.rank),
+    );
+    const key = keys.find((k) => k.id === keyId);
+    if (!key) return fail('unknown_key');
+
+    if (!SIG_RE.test(sig)) return fail('bad_signature');
+    let verified = false;
+    try {
+      verified = ctx.verify(key.x, payloadText, sig) === true;
+    } catch {
+      verified = false;
+    }
+    if (!verified) return fail('bad_signature');
+
+    let parsed;
+    try {
+      parsed = JSON.parse(payloadText);
+    } catch {
+      return fail('bad_json');
+    }
+    const checked = validatePayload(parsed, { maxSchema: ctx.maxSchema });
+    if (!checked || checked.ok !== true) {
+      return fail(checked && typeof checked.error === 'string' ? checked.error : 'invalid:payload');
+    }
+    const payload = checked.payload;
+    for (const img of payload.images) {
+      if (typeof img.url !== 'string' || !img.url.startsWith(NOTICE_IMAGE_BASE)) return fail('image_origin');
+    }
+
+    // Signing with a higher rank retires every lower-ranked key.
+    const revokes = keys.filter((k) => k.rank < key.rank).map((k) => k.id);
+    return { ok: true, payload, keyId, revokes };
+  } catch {
+    return fail('shape');
+  }
+}
