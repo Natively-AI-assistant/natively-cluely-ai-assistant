@@ -18,7 +18,19 @@ import { NOTICE_PUBLIC_KEYS, NOTICE_IMAGE_BASE } from '../../src/lib/notices/not
 import { defaultKeyDir, keyIdFromX } from './keygen.mjs';
 
 const KEY_ID_RE = /^[0-9a-f]{16}$/;
-const EXT_RE = /^\.[A-Za-z0-9]{1,8}$/;
+
+/**
+ * The stored file extension for the picture the bytes really are: png, jpg or
+ * webp, the same names natively-api gives an upload (`<sha256>.<ext>`, jpeg
+ * stored as jpg). null for anything else.
+ */
+export function imageExtFor(bytes) {
+  const b = bytes;
+  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'png';
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
+  if (b.length >= 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'webp';
+  return null;
+}
 
 function assertKeyId(keyId) {
   if (typeof keyId !== 'string' || !KEY_ID_RE.test(keyId)) {
@@ -43,15 +55,18 @@ export function fillImages(payload, imagesDir) {
       throw new Error(`image "${id}": expected exactly one file named ${id}.* in ${imagesDir}, found ${files.length}`);
     }
     const file = files[0];
-    const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(imagesDir, file))).digest('hex');
+    const bytes = fs.readFileSync(path.join(imagesDir, file));
+    const sha = crypto.createHash('sha256').update(bytes).digest('hex');
     if (img.sha256 === 'auto') img.sha256 = sha;
     else if (String(img.sha256).toLowerCase() !== sha) {
       throw new Error(`image "${id}": sha256 in the payload does not match ${file}`);
     }
     if (img.url === 'auto') {
-      const ext = path.extname(file).toLowerCase();
-      if (!EXT_RE.test(ext)) throw new Error(`image "${id}": file ${file} needs a plain extension such as .png`);
-      img.url = `${NOTICE_IMAGE_BASE}${sha}${ext}`;
+      // From the bytes, not the file name: the server stores the upload under
+      // the sniffed type, so hero.jpeg (or a PNG saved as .jpg) still matches.
+      const ext = imageExtFor(bytes);
+      if (!ext) throw new Error(`image "${id}": ${file} is not a PNG, JPEG or WebP picture`);
+      img.url = `${NOTICE_IMAGE_BASE}${sha}.${ext}`;
     }
   }
   return out;

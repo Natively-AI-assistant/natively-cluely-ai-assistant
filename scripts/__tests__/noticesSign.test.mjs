@@ -7,7 +7,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { generateKey } from '../notices/keygen.mjs';
-import { buildEnvelope, fillImages } from '../notices/sign.mjs';
+import { buildEnvelope, fillImages, imageExtFor } from '../notices/sign.mjs';
 import { openEnvelope } from '../../src/lib/notices/noticeEnvelope.mjs';
 import { verifyEd25519 } from '../../src/lib/notices/ed25519Node.mjs';
 import { NOTICE_IMAGE_BASE } from '../../src/lib/notices/noticeKeys.mjs';
@@ -24,6 +24,10 @@ function tmp() {
 function newPair() {
   return crypto.generateKeyPairSync('ed25519');
 }
+// The first bytes of each picture type, then filler: enough for the type sniff.
+const PNG = (tail = 'pixels') => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from(tail)]);
+const JPEG = (tail = 'pixels') => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(tail)]);
+const WEBP = (tail = 'pixels') => Buffer.concat([Buffer.from('RIFF'), Buffer.from([0, 0, 0, 0]), Buffer.from('WEBP'), Buffer.from(tail)]);
 function openCtx(entry) {
   return { keys: [entry], revokedKeyIds: [], verify: verifyEd25519, maxSchema: 1 };
 }
@@ -113,7 +117,7 @@ test('buildEnvelope refuses a missing key id', () => {
 
 test('fillImages: "auto" takes the sha256 of <dir>/<image id>.* and can fill the url', () => {
   const dir = tmp();
-  const bytes = Buffer.from('not really a png');
+  const bytes = PNG('not really a png');
   fs.writeFileSync(path.join(dir, 'hero.png'), bytes);
   fs.writeFileSync(path.join(dir, 'other.png'), 'x');
   const sha = crypto.createHash('sha256').update(bytes).digest('hex');
@@ -168,7 +172,7 @@ test('CLI: keygen then sign produce an envelope that opens, and warn about an un
 
   const imgDir = path.join(work, 'images');
   fs.mkdirSync(imgDir);
-  fs.writeFileSync(path.join(imgDir, 'hero.png'), 'pixels');
+  fs.writeFileSync(path.join(imgDir, 'hero.png'), PNG());
   const payload = samplePayload();
   payload.images[0].sha256 = 'auto';
   payload.images[0].url = 'auto';
@@ -188,7 +192,7 @@ test('CLI: keygen then sign produce an envelope that opens, and warn about an un
   const r = openEnvelope(env, openCtx(entry));
   assert.equal(r.ok, true);
   assert.equal(r.keyId, entry.id);
-  const sha = crypto.createHash('sha256').update('pixels').digest('hex');
+  const sha = crypto.createHash('sha256').update(PNG()).digest('hex');
   assert.equal(r.payload.images[0].sha256, sha);
   assert.equal(r.payload.images[0].url, `${NOTICE_IMAGE_BASE}${sha}.png`);
 });
@@ -275,4 +279,50 @@ test('CLI still runs when the script is reached through a symlink', { skip: proc
   const out = execFileSync(process.execPath, [path.join(link, 'keygen.mjs'), '--rank', '1', '--dir', keyDir], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   const entry = JSON.parse(out);
   assert.ok(fs.existsSync(path.join(keyDir, `key-${entry.id}.pem`)));
+});
+
+// ---------- final review M3: stored picture names ----------
+
+test('imageExtFor names the picture by its bytes: png, jpg (for JPEG) or webp, nothing else', () => {
+  assert.equal(imageExtFor(PNG()), 'png');
+  assert.equal(imageExtFor(JPEG()), 'jpg');
+  assert.equal(imageExtFor(WEBP()), 'webp');
+  assert.equal(imageExtFor(Buffer.from('GIF89a......')), null);
+  assert.equal(imageExtFor(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')), null);
+  assert.equal(imageExtFor(Buffer.alloc(0)), null);
+});
+
+test('fillImages: url "auto" takes the extension from the bytes, so it matches the server\'s <sha256>.<ext>', () => {
+  for (const [file, bytes, ext] of [['hero.jpeg', JPEG(), 'jpg'], ['hero.JPG', JPEG(), 'jpg'], ['hero.webp', WEBP(), 'webp'], ['hero.jpg', PNG(), 'png']]) {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, file), bytes);
+    const p = samplePayload();
+    p.images[0].sha256 = 'auto';
+    p.images[0].url = 'auto';
+    const out = fillImages(p, dir);
+    const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+    assert.equal(out.images[0].url, `${NOTICE_IMAGE_BASE}${sha}.${ext}`, file);
+  }
+});
+
+test('fillImages: url "auto" refuses a picture that is not PNG, JPEG or WebP', () => {
+  for (const [file, bytes] of [['hero.gif', Buffer.from('GIF89a......')], ['hero.png', Buffer.from('not a picture')]]) {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, file), bytes);
+    const p = samplePayload();
+    p.images[0].sha256 = 'auto';
+    p.images[0].url = 'auto';
+    assert.throws(() => fillImages(p, dir), /not a PNG, JPEG or WebP/, file);
+  }
+});
+
+test('buildEnvelope self-check refuses an image name the server would never store', () => {
+  const { privateKey } = newPair();
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const hex = 'a'.repeat(64);
+  for (const name of [`${hex}.jpeg`, `${hex}.gif`, 'hero.png', `${'A'.repeat(64)}.png`, `${hex.slice(1)}.png`]) {
+    const p = samplePayload();
+    p.images[0].url = `${NOTICE_IMAGE_BASE}${name}`;
+    assert.throws(() => buildEnvelope({ payload: p, privateKeyPem: pem, keyId: 'abcd1234abcd1234' }), /image_origin|invalid/, name);
+  }
 });

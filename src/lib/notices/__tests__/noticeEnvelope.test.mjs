@@ -278,3 +278,18 @@ test('envelope module has no node:crypto or ed25519Node import', () => {
   const imports = src.split('\n').filter((l) => /^\s*import\b|\brequire\(/.test(l)).join('\n');
   assert.doesNotMatch(imports, /crypto|ed25519Node/);
 });
+
+test('image names must be <sha256 hex>.<png|jpg|webp>, the name natively-api stores', () => {
+  const k1 = makeKey('k1', 1);
+  const hex = 'b'.repeat(64);
+  for (const ext of ['png', 'jpg', 'webp']) {
+    const p = samplePayload(); p.images[0].url = `${NOTICE_IMAGE_BASE}${hex}.${ext}`;
+    assert.equal(openEnvelope(sign(k1, JSON.stringify(p)), ctxFor([k1])).ok, true, ext);
+  }
+  for (const name of [`${hex}.jpeg`, `${hex}.gif`, `${hex}.PNG`, `${'B'.repeat(64)}.png`, `${hex}0.png`, 'hero.png', `${hex}`, `${hex}.png.png`]) {
+    const p = samplePayload(); p.images[0].url = `${NOTICE_IMAGE_BASE}${name}`;
+    const r = openEnvelope(sign(k1, JSON.stringify(p)), ctxFor([k1]));
+    assert.equal(r.ok, false, name);
+    assert.match(r.error, /^(image_origin|invalid:.*)$/, name);
+  }
+});

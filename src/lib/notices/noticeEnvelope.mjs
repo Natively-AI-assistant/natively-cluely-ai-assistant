@@ -10,10 +10,10 @@ import { NOTICE_IMAGE_BASE } from './noticeKeys.mjs';
 // Ed25519 signature = 64 bytes = 86 base64url characters, no padding.
 const SIG_RE = /^[A-Za-z0-9_-]{86}$/;
 
-// The rest of the url after the base must be a single plain file name: no
-// slash, no percent escapes, no dot segments (belt and braces: the schema
-// already requires canonical urls, which collapses "../" and "%2e%2e").
-const IMAGE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+// The rest of the url after the base must be exactly the name natively-api
+// stores an upload under: `<sha256 hex>.<png|jpg|webp>` (jpeg is stored as jpg).
+// So no slash, no percent escapes, no dot segments, no other file types.
+const IMAGE_NAME_RE = /^[0-9a-f]{64}\.(png|jpg|webp)$/;
 function imageUrlAllowed(url) {
   return typeof url === 'string' && url.startsWith(NOTICE_IMAGE_BASE) && IMAGE_NAME_RE.test(url.slice(NOTICE_IMAGE_BASE.length));
 }
