@@ -25,6 +25,8 @@ import { statedCountNote } from './statedCount';
 import { ownSlipNote } from './ownSlip';
 import { statedWeekdayNote } from './statedWeekday';
 import { questionDateSumNote } from './questionDateSum';
+import { windowCheckNote } from './windowCheck';
+import { questionDateRangeNote } from './questionDateRange';
 import { notDecidedNote } from './notDecidedYet';
 import { askersOwnNote } from './askersOwnSide';
 import { supposedNoticeNote } from './supposedNotice';
@@ -3239,9 +3241,20 @@ export function dateDistancesNote(now: Date, documents: string | undefined): str
   return ` (Worked out in code: ${items.map(say).join('; ')}.)`;
 }
 
+/**
+ * A year said in words (2026-12-21). "Halley's comet last came close to the Sun in nineteen eighty six", then "How many
+ * years ago was its last visit?": no written date anywhere, so no "# Today", and both recordings counted from 2025 or
+ * 2026 ("39 years", "40 years"; it is 41). A year in words now counts like a written one.
+ * NATIVELY_TODAY_SPOKEN_YEARS=0 turns this off.
+ */
+const TENS_WORD = '(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?';
+const TEENS_WORD = '(?:ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)';
+export const SPOKEN_YEAR_RE = new RegExp(`\\b(?:nineteen|twenty)\\s+(?:${TENS_WORD}|${TEENS_WORD}|oh[- ](?:one|two|three|four|five|six|seven|eight|nine))\\b|\\btwo thousand(?:\\s+and)?\\s+(?:${TEENS_WORD}|one|two|three|four|five|six|seven|eight|nine|${TENS_WORD})\\b`, 'i');
+
 export function todayNotice(now: Date, ...material: Array<string | undefined>): string {
   const spoken = process.env.NATIVELY_TODAY_SPOKEN_DATES !== '0';
-  if (!material.some((m) => DATE_MENTION_RE.test(String(m ?? '')) || (spoken && SPOKEN_DATE_RE.test(String(m ?? ''))))) return '';
+  const years = process.env.NATIVELY_TODAY_SPOKEN_YEARS !== '0';
+  if (!material.some((m) => DATE_MENTION_RE.test(String(m ?? '')) || (spoken && SPOKEN_DATE_RE.test(String(m ?? ''))) || (years && SPOKEN_YEAR_RE.test(String(m ?? ''))))) return '';
   const d = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
   return `# Today\nIt is ${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()} where the user is. `
     + 'Read validity dates, deadlines, ages and which version is current against it.';
@@ -3793,6 +3806,8 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     push('question', `# Question\n${questionAsShown(d.resolvedQuestion)}${input.heardQuestion ? heardQuestionPerspective(policy.id) + (toolVerdict || (ownDecided.length ? ownAnswerDecidedNote(ownDecided) : heardQuestionAnswerSide(d.resolvedQuestion, true, commitmentNotice, Boolean(packed.evidenceBlock) || hasOwnWords) + (ownSection ? OWN_ANSWER_QUESTION_NOTE : ''))) + ownNotesSaid + generalClosingNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial, visualTurn: Boolean(input.diagramTurn) }) + notKnownLine({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) + lecturerAskedNote({ modeId: policy.id, heard: true }) + seminarPresenterNote({ modeId: policy.id, heard: true }) + gapAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + compareAskNote(d.resolvedQuestion, true, input.conversationSummary, packed.evidenceBlock) + greetingLanguageNote(d.resolvedQuestion, true) + languageDriftNote(d.resolvedQuestion, true, input.conversationSummary) + presenceAskNote(d.resolvedQuestion, true, input.conversationSummary, policy.id) + statedCountNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: packed.evidenceBlock, modeId: policy.id }) + ownSlipNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, conversation: input.conversationSummary, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n') }) + (toolVerdict ? '' : statedWeekdayNote({ question: String(d.resolvedQuestion ?? ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), conversation: input.conversationSummary, now: input.now ?? new Date() }))
       + supposedNoticeNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, now: input.now })
       + questionDateSumNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), conversation: input.conversationSummary, now: input.now })
+      + windowCheckNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), now: input.now })
+      + questionDateRangeNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), now: input.now })
       + (toolVerdict ? '' : notDecidedNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n') }))
       + (toolVerdict ? '' : askersOwnNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id }))
       // Which of a kind the user has used, when the job posting asks for the kind and the record does not name it (askedCategory.ts).

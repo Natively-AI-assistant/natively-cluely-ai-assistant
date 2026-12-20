@@ -22,20 +22,34 @@ const EVIDENCE_BLOCK_RE = /<evidence\b([^>]*)>([\s\S]*?)<\/evidence>/g;
 const NOT_THE_USERS_RE = /\bsource_type="(?:MEETING_TRANSCRIPT|SCREEN_CONTEXT|JOB_DESCRIPTION)"/;
 const RESOLVER_TAIL_RE = /\s*\(referring to:[^)]*\)\s*$/i;
 /** Words a question and a line share without being about the same thing. */
-const COMMON = new Set(['would', 'could', 'should', 'there', 'their', 'about', 'which', 'where', 'wheth', 'decid', 'still', 'first', 'thing', 'going', 'these', 'those', 'every', 'never', 'again', 'think', 'right', 'might',
+// "start": "could you start by the first of August?" is not about "whether my family moves with me at the start".
+const COMMON = new Set(['would', 'could', 'should', 'there', 'their', 'about', 'which', 'where', 'wheth', 'decid', 'start', 'begin', 'early', 'later', 'still', 'first', 'thing', 'going', 'these', 'those', 'every', 'never', 'again', 'think', 'right', 'might',
   'other', 'under', 'until', 'while', 'being', 'reall', 'maybe', 'whole', 'somet', 'anyth', 'peopl', 'years', 'month', 'weeks']);
 const stems = (text: string): Set<string> => new Set((text.toLowerCase().match(/[\p{L}]{5,}/gu) ?? []).map((w) => w.slice(0, 5)).filter((w) => !COMMON.has(w)));
+/**
+ * Four-letter words too (2026-12-21): "Would your family move to Doha with you?" shares only "move" and "Doha" with "Not
+ * decided: whether my husband and our son move to Doha with me at the start", so the line never reached the question
+ * and both recordings offered two options, one a yes. Two shared four-letter words now count like one longer one (one
+ * alone, "Doha" in "Here in Doha it's lovely", does not). NATIVELY_NOT_DECIDED_SHORT_WORDS=0 keeps five letters.
+ */
+const SHORT_COMMON = new Set(['that', 'this', 'with', 'from', 'have', 'will', 'when', 'what', 'your', 'they', 'them', 'then', 'than', 'been', 'were', 'into', 'just', 'like', 'some', 'more',
+  'also', 'only', 'over', 'here', 'such', 'each', 'very', 'does', 'make', 'take', 'time', 'year', 'next', 'last', 'much', 'many', 'sure', 'well', 'good', 'need', 'want', 'know', 'said', 'yet',
+  'mine', 'ours', 'work', 'days', 'week', 'whet', 'deci', 'stil', 'star', 'begi', 'firs', 'thin', 'goin', 'thes', 'thos', 'ever', 'neve', 'agai', 'othe', 'unde', 'unti', 'whil', 'bein', 'real',
+  'mayb', 'whol', 'some', 'anyt', 'peop', 'mont', 'woul', 'coul', 'shou', 'ther', 'thei', 'abou', 'whic', 'wher', 'earl', 'late']);
+const shortStems = (text: string): Set<string> => new Set((text.toLowerCase().match(/[\p{L}]{4,}/gu) ?? []).map((w) => w.slice(0, 4)).filter((w) => !SHORT_COMMON.has(w)));
+const sharesWord = (question: string, line: string): boolean => (process.env.NATIVELY_NOT_DECIDED_SHORT_WORDS === '0'
+  ? [...stems(line)].some((w) => stems(question).has(w))
+  : [...stems(line)].some((w) => stems(question).has(w)) || [...shortStems(line)].filter((w) => shortStems(question).has(w)).length >= 2);
 
 /** The one line of the user's own documents that says the thing asked about is not decided, or null. */
 export function notDecidedLine(question: string | undefined, material: string | undefined): string | null {
-  const asked = stems(String(question ?? '').replace(RESOLVER_TAIL_RE, ''));
-  if (asked.size === 0) return null;
+  if (shortStems(String(question ?? '').replace(RESOLVER_TAIL_RE, '')).size === 0) return null;
   const own = String(material ?? '').replace(EVIDENCE_BLOCK_RE, (block, attrs) => (NOT_THE_USERS_RE.test(String(attrs)) ? ' ' : block));
   const found: string[] = [];
   for (const line of own.split('\n')) {
     if (SPOKEN_LINE_RE.test(line)) continue;
     const m = OPEN_RE.exec(line);
-    if (!m || ![...stems(m[2])].some((w) => asked.has(w))) continue;
+    if (!m || !sharesWord(String(question ?? '').replace(RESOLVER_TAIL_RE, ''), m[2])) continue;
     found.push(m[1].trim());
   }
   return found.length === 1 ? found[0] : null;
