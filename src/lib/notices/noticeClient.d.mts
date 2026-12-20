@@ -11,6 +11,7 @@ export const DEFAULT_GLOBAL_GAP_HOURS: 24;
 export const OUTBOX_MAX: 500;
 export const EVENT_BATCH_MAX: 50;
 export const MAX_IMAGE_BYTES: 1048576;
+export const HISTORY_MARGIN_MS: 86400000;
 
 export type NoticeEventName = 'received' | 'shown' | 'clicked' | 'closed' | 'retired' | 'render_failed' | 'signature_failed';
 
@@ -42,6 +43,8 @@ export interface NoticeHistory {
   retired: boolean;
   /** `received` was queued once for this campaign id */
   received: boolean;
+  /** ends_at (ms) of the held message; the entry is pruned a day after it. Absent on legacy entries (kept). */
+  endsAt?: number;
 }
 
 export interface NoticeState {
@@ -93,6 +96,7 @@ export interface NoticeClient {
   checkIfDue(reason: NoticeCheckReason, opts?: { force?: boolean }): Promise<void>;
   noteServerVersion(version: string): void;
   current(nowMs?: number): CurrentNotice | null;
+  /** Ignored for campaign ids this device does not hold. */
   record(campaignId: string, event: NoticeRecordEvent, meta?: { buttonId?: string }): void;
   /** Sends queued events (batches of 50, one flush at a time). Joins a flush already running. */
   flush(): Promise<void>;

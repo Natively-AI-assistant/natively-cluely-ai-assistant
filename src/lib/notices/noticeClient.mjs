@@ -19,6 +19,7 @@ export const OUTBOX_MAX = 500;
 export const EVENT_BATCH_MAX = 50;
 // Same cap as the admin upload route; a larger picture is treated as missing.
 export const MAX_IMAGE_BYTES = 1024 * 1024;
+export const HISTORY_MARGIN_MS = 24 * HOUR_MS;
 
 const EVENTS = Object.freeze(['received', 'shown', 'clicked', 'closed', 'retired', 'render_failed', 'signature_failed']);
 const RECORDABLE = Object.freeze(['shown', 'clicked', 'closed', 'render_failed']);
@@ -191,6 +192,7 @@ export function createNoticeClient(deps) {
             retired: h.retired === true,
             received: h.received === true,
           };
+          if (finite(h.endsAt)) s.history[id].endsAt = h.endsAt;
         }
       }
       if (Array.isArray(raw.outbox)) s.outbox = raw.outbox.filter(isEvent).slice(-OUTBOX_MAX).map((e) => ({ ...e }));
@@ -250,8 +252,18 @@ export function createNoticeClient(deps) {
     return changed;
   }
 
-  /** Deletes campaigns whose ends_at has passed. Returns true when anything changed. */
+  /** Deletes campaigns whose ends_at has passed. Returns true when the held set changed. */
   function pruneEnded(t) {
+    // history outlives its campaign by a day (late records, clock wobble);
+    // entries without endsAt are kept
+    let historyChanged = false;
+    for (const [id, h] of Object.entries(state.history)) {
+      if (finite(h.endsAt) && t >= h.endsAt + HISTORY_MARGIN_MS && !state.held[id]) {
+        delete state.history[id];
+        historyChanged = true;
+      }
+    }
+    if (historyChanged) save();
     let changed = false;
     for (const [id, h] of Object.entries(state.held)) {
       if (t >= Date.parse(h.payload.ends_at)) {
@@ -332,6 +344,9 @@ export function createNoticeClient(deps) {
     const next = {};
     const failed = new Set();
     let imagesMissing = false;
+    // a campaign skipped as ended by this device's clock: if the clock is
+    // ahead, the next answer must be a full one so it can come back
+    let skippedAsEnded = false;
     for (const o of opened) {
       const id = o.payload.campaign_id;
       // signed by a key that a later message in this answer revoked
@@ -341,7 +356,10 @@ export function createNoticeClient(deps) {
       }
       if (next[id]) continue; // one message per campaign id: the first wins
       if (!testAllowed(o.payload)) continue;
-      if (t >= Date.parse(o.payload.ends_at)) continue;
+      if (t >= Date.parse(o.payload.ends_at)) {
+        skippedAsEnded = true;
+        continue;
+      }
       if (isDead(o.payload)) continue;
       let all = true;
       for (const img of o.payload.images) {
@@ -353,10 +371,9 @@ export function createNoticeClient(deps) {
       }
       next[id] = { envelope: o.envelope, payload: o.payload, keyId: o.keyId, receivedAt: prev[id]?.receivedAt ?? t };
       const h = historyOf(id);
-      if (!h.received) {
-        state.history[id] = { ...h, received: true };
-        queue(id, 'received');
-      }
+      // endsAt lets the entry be pruned once the campaign is over for good
+      state.history[id] = { ...h, received: true, endsAt: Date.parse(o.payload.ends_at) };
+      if (!h.received) queue(id, 'received');
     }
     state.held = next;
     dropUnreferencedImages();
@@ -366,11 +383,13 @@ export function createNoticeClient(deps) {
       ? clampCheckS(body.next_check_after_s)
       : DEFAULT_CHECK_S;
     state.intervalMs = s * 1000;
-    state.nextCheckAt = t2 + state.intervalMs;
+    // a campaign left out for a missing picture is tried again within an hour
+    state.nextCheckAt = t2 + (imagesMissing ? Math.min(state.intervalMs, ERROR_RETRY_MS) : state.intervalMs);
     applyGlobalGap(body.global_gap_hours);
-    // a campaign left out for a missing picture is fetched again next time:
-    // no etag, so the server cannot answer 304
-    state.etag = !imagesMissing && typeof res.etag === 'string' && res.etag.length > 0 ? res.etag : null;
+    // a campaign left out (missing picture, or ended by a clock that may be
+    // ahead) is fetched again next time: no etag, so the server cannot answer 304
+    const keepEtag = !imagesMissing && !skippedAsEnded && typeof res.etag === 'string' && res.etag.length > 0;
+    state.etag = keepEtag ? res.etag : null;
     return true;
   }
 
@@ -439,8 +458,8 @@ export function createNoticeClient(deps) {
     }
     if (pruneEnded(t)) notifyChange();
     const next = state.nextCheckAt;
-    // a nextCheckAt further away than the longest interval means the clock moved back
-    const due = force || next === null || t >= next || next > t + CHECK_MAX_S * 1000;
+    // a nextCheckAt further away than the current interval means the clock moved back
+    const due = force || next === null || t >= next || next > t + Math.max(state.intervalMs, ERROR_RETRY_MS);
     if (!due) {
       void flush();
       return Promise.resolve();
@@ -501,6 +520,8 @@ export function createNoticeClient(deps) {
     try {
       if (typeof campaignId !== 'string' || !CAMPAIGN_RE.test(campaignId)) return;
       if (!RECORDABLE.includes(event)) return;
+      // only campaigns this device holds have limits to keep
+      if (!state.held[campaignId]) return;
       const t = now();
       const h = { ...historyOf(campaignId) };
       if (event === 'shown') {
@@ -513,7 +534,7 @@ export function createNoticeClient(deps) {
         const raw = isObject(meta) ? meta.buttonId : undefined;
         const buttonId = typeof raw === 'string' && BUTTON_RE.test(raw) ? raw : undefined;
         queue(campaignId, 'clicked', buttonId);
-        const button = buttonId ? buttonsOf(state.held[campaignId]?.payload).find((b) => b.id === buttonId) : undefined;
+        const button = buttonId ? buttonsOf(state.held[campaignId].payload).find((b) => b.id === buttonId) : undefined;
         if (button?.retires && !h.retired) {
           h.retired = true;
           state.history[campaignId] = h;
@@ -536,15 +557,13 @@ export function createNoticeClient(deps) {
   // ---------- event delivery ----------
 
   async function drain() {
-    if (!telemetryOn()) {
-      // Usage statistics switched off: nothing queued earlier is sent
-      if (state.outbox.length > 0) {
+    while (state.outbox.length > 0) {
+      if (!telemetryOn()) {
+        // Usage statistics switched off: nothing queued earlier is sent
         state.outbox = [];
         save();
+        return true;
       }
-      return true;
-    }
-    while (state.outbox.length > 0) {
       const batch = state.outbox.slice(0, EVENT_BATCH_MAX);
       let sent = false;
       try {

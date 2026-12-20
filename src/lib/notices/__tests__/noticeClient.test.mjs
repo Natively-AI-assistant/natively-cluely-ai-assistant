@@ -288,16 +288,51 @@ test('a clock set backwards does not stall checks', async () => {
   d.responses = [{ status: 304, nextCheckAfterS: 999_999_999 }];
   const client = createNoticeClient(d.deps);
   await client.checkIfDue('launcher_shown');
-  assert.equal(d.requests.length, 1, 'nextCheckAt beyond now + 7 days counts as due');
+  assert.equal(d.requests.length, 1, 'nextCheckAt beyond now + the interval counts as due');
   assert.equal(d.stored.nextCheckAt, T0 + CHECK_MAX_S * 1000, 'clamp applies from now');
-  // a nextCheckAt within the clamp is still respected after the clock moves back
+  d.clock += HOUR;
+  await client.checkIfDue('launcher_shown');
+  assert.equal(d.requests.length, 1, 'within the interval: not due');
+
+  // the bound is the current interval, not a fixed 7 days
   d.clock += CHECK_MAX_S * 1000;
   d.responses = [{ status: 304, nextCheckAfterS: 86400 }];
   await client.checkIfDue('launcher_shown');
   assert.equal(d.requests.length, 2);
-  d.clock -= 2 * DAY;
+  d.clock -= 2 * DAY; // nextCheckAt is now 3 days ahead with a 1 day interval
+  await client.checkIfDue('launcher_shown');
+  assert.equal(d.requests.length, 3);
+  await client.checkIfDue('launcher_shown');
+  assert.equal(d.requests.length, 3, 'and then back on schedule');
+
+  // an error retry (now + 1 h) stays within the bound after a small step back
+  d.clock += DAY;
+  d.responses = [{ status: 'error' }];
+  await client.checkIfDue('launcher_shown');
+  assert.equal(d.requests.length, 4);
+  d.clock -= 2 * HOUR;
+  await client.checkIfDue('launcher_shown');
+  assert.equal(d.requests.length, 4);
+});
+
+test('a clock ahead at fetch time does not lose a live campaign behind a 304', async () => {
+  const a = campaign('campaign-a'); // ends T0 + 10 days
+  const d = makeDeps();
+  d.images.set(a.pic.url, a.pic.bytes);
+  d.clock = T0 + 20 * DAY;
+  d.responses = [ok([sign(K1, a.payload)])];
+  const client = createNoticeClient(d.deps);
+  await client.checkIfDue('launch');
+  assert.deepEqual(heldIds(d), []);
+  assert.equal(d.stored.etag, null);
+  // clock corrected
+  d.clock = T0 + HOUR;
+  d.responses = [(opts) => (opts.etag === '"e1"' ? { status: 304 } : ok([sign(K1, a.payload)]))];
   await client.checkIfDue('launcher_shown');
   assert.equal(d.requests.length, 2);
+  assert.deepEqual(d.requests.at(-1), { etag: null });
+  assert.deepEqual(heldIds(d), ['campaign-a']);
+  assert.equal(client.current().campaignId, 'campaign-a');
 });
 
 test('lastShownAt in the future counts as the gap having passed', async () => {
@@ -390,11 +425,16 @@ test('image mismatch → campaign not held, others are', async () => {
   assert.equal(d.stored.etag, null, 'no etag kept, so the next check is a full answer');
   assert.deepEqual(Object.keys(d.stored.images), [good.pic.hash]);
 
-  // retried at the next check
+  // retried within an hour, not after the full interval
+  assert.equal(d.stored.nextCheckAt, T0 + HOUR);
   d.images.set(wrong.pic.url, wrong.pic.bytes);
   d.images.set(missing.pic.url, missing.pic.bytes);
-  d.clock += DAY;
+  d.clock += HOUR - 1;
   await client.checkIfDue('launch');
+  assert.equal(d.requests.length, 1);
+  d.clock += 1;
+  await client.checkIfDue('launch');
+  assert.equal(d.requests.length, 2);
   assert.deepEqual(d.requests.at(-1), { etag: null });
   assert.deepEqual(heldIds(d), ['campaign-good', 'campaign-missing', 'campaign-wrong']);
   assert.equal(d.stored.etag, '"e1"');
@@ -753,4 +793,69 @@ test('pictures no held campaign refers to are dropped on load', () => {
   d.stored = { images: { [pic.hash]: Buffer.from(pic.bytes).toString('base64') } };
   createNoticeClient(d.deps);
   assert.deepEqual(d.stored.images, {});
+});
+
+test('telemetry switched off between batches clears the rest of the outbox', async () => {
+  const d = makeDeps();
+  d.stored = {
+    outbox: Array.from({ length: 120 }, (_, i) => ({ campaign_id: 'campaign-a', event: 'closed', occurred_at: iso(T0 + i) })),
+  };
+  d.postResult = () => {
+    d.telemetry = false;
+    return true;
+  };
+  const client = createNoticeClient(d.deps);
+  await client.flush();
+  assert.equal(d.posted.length, 1);
+  assert.deepEqual(d.stored.outbox, []);
+});
+
+test('record ignores campaigns this device does not hold', async () => {
+  const a = campaign('campaign-a');
+  const { d, client } = await heldClient([a]);
+  const saves = d.saved.length;
+  client.record('campaign-zzz', 'shown');
+  client.record('campaign-zzz', 'render_failed');
+  await client.flush();
+  assert.equal(d.saved.length, saves);
+  assert.equal(d.stored.history['campaign-zzz'], undefined);
+  assert.equal(d.stored.lastServerNoticeAt, null);
+  assert.deepEqual(events(d), ['received:campaign-a']);
+  assert.equal(client.current().campaignId, 'campaign-a');
+});
+
+test('history survives a campaign leaving the answer, so max_shows still holds when it returns', async () => {
+  const a = campaign('campaign-a'); // max_shows 1
+  const { d, client } = await heldClient([a]);
+  client.record('campaign-a', 'shown');
+  d.clock += DAY;
+  d.responses = [{ ...ok([]), etag: '"e2"' }];
+  await client.checkIfDue('identity_changed', { force: true });
+  assert.deepEqual(heldIds(d), []);
+  assert.equal(d.stored.history['campaign-a'].shows, 1);
+  d.clock += DAY;
+  d.responses = [{ ...ok([sign(K1, a.payload)]), etag: '"e3"' }];
+  await client.checkIfDue('identity_changed', { force: true });
+  assert.equal(client.current(), null);
+  assert.equal(client.current(T0 + 5 * DAY), null);
+});
+
+test('history is pruned a day after the campaign ended; entries without endsAt are kept', async () => {
+  const b = campaign('campaign-b', { ends_at: iso(T0 + 3 * DAY) });
+  const d = makeDeps();
+  d.images.set(b.pic.url, b.pic.bytes);
+  d.stored = { history: { 'legacy-campaign': { shows: 1, lastShownAt: T0 - DAY, retired: true } } };
+  d.responses = [ok([sign(K1, b.payload)])];
+  const client = createNoticeClient(d.deps);
+  await client.checkIfDue('launch');
+  client.record('campaign-b', 'shown');
+  assert.equal(d.stored.history['campaign-b'].endsAt, T0 + 3 * DAY);
+  assert.equal(client.current(T0 + 3 * DAY), null); // ended: held pruned
+  assert.deepEqual(heldIds(d), []);
+  client.current(T0 + 4 * DAY - 1);
+  assert.equal(d.stored.history['campaign-b'].shows, 1, 'kept inside the one-day margin');
+  client.current(T0 + 4 * DAY);
+  assert.equal(d.stored.history['campaign-b'], undefined);
+  client.current(T0 + 400 * DAY);
+  assert.equal(d.stored.history['legacy-campaign'].retired, true);
 });
