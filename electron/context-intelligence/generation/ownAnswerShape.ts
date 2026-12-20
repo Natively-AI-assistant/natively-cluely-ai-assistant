@@ -35,6 +35,7 @@
  * no platform branches, the same on macOS and Windows. Off: NATIVELY_OWN_ANSWER_SHAPE=0.
  */
 
+import { supposedNotice } from './supposedNotice';
 import { AnswerPartReader, OWN_NOTES_SOURCE_TYPES } from './privateFacts';
 
 interface OwnAnswerTopic {
@@ -543,6 +544,8 @@ export function ownAnswerShapeSection(input: OwnAnswerShapeInput): string {
   if ((input.env ?? process.env).NATIVELY_OWN_ANSWER_SHAPE === '0') return '';
   if (!input.heard || !input.modeId || !JOB_MODES.has(input.modeId)) return '';
   if (!addressedToCandidate(input.question, input.modeId, input.env ?? process.env)) return '';
+  // The question supplies the length of the notice itself: what is left is a sum, done in code (supposedNotice.ts).
+  if ((input.env ?? process.env).NATIVELY_SUPPOSED_NOTICE !== '0' && supposedNotice(String(input.question ?? '').replace(RESOLVER_TAIL_RE, ''))) return '';
   const settled = settledOwnTopics(input);
   // Everything is on record: there is nothing left for the section to protect, and the saved answers need no competition.
   if (settled.length === OWN_ANSWER_TOPICS.length) return '';
