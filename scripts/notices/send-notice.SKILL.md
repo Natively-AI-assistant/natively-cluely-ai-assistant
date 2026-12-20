@@ -114,7 +114,10 @@ Nothing in it is committed.
        node scripts/notices/notice.mjs create envelope.test.json audience.json --test
        node scripts/notices/notice.mjs count <id>
 
-   Tell Evin to open the app with the launcher in view. A test needs "Usage
+   The app picks up a new or edited test through its next paid usage call
+   (it needs a Natively key in use), usually within about 10 minutes; without
+   one it waits for its next daily check. Then tell Evin to bring the launcher
+   into view: the card shows there. A test needs "Usage
    statistics" on in his app: with it off the app sends no install id and shows
    no test. Evin looks at the real card on his Mac, then says what to change.
    Change the payload, re-sign and `update <id> --envelope envelope.test.json`.
