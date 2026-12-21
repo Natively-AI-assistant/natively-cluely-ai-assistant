@@ -667,6 +667,14 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     // transcript scope or not at all. The note is app text and always rides.
     // (A model on this device is sent it either way: the same rule the
     // resolver decided the turn by — see activeDesignShareable.)
+    // What was said aloud in the whole meeting (typed "did I tell him the price?", typed write-ups) is transcript
+    // data like the history block: it leaves with the transcript scope or not at all. A model on this device is
+    // sent it either way, the same rule as the design below. Withheld, it is recorded in the audit set only: it is
+    // not this turn's evidence, so the composer's withheld-evidence notices must not describe it.
+    const ownSpeechText = input.surface === 'manual-chat' ? input.ownSpeech : undefined;
+    const ownSpeechAllowed = Boolean(ownSpeechText) && (answeredOnThisDevice() || !isScopeDenied('transcript', scopePolicy));
+    if (ownSpeechText && !ownSpeechAllowed) auditWithheldScopes.add('transcript');
+
     const diagramDesignAllowed = Boolean(input.diagramTurn?.activeDesignBlock) && (answeredOnThisDevice() || !isScopeDenied('transcript', scopePolicy));
     const diagramTurn = input.diagramTurn
       ? { note: input.diagramTurn.note, ...(diagramDesignAllowed ? { activeDesignBlock: input.diagramTurn.activeDesignBlock } : {}) }
@@ -693,7 +701,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       questionSpokenByUser: input.surface === 'what-to-answer' && input.questionSpeaker === 'user',
       askedByApp: input.surface === 'what-to-answer' && input.questionSpeaker === 'app',
       typedByUser: input.surface === 'manual-chat',
-      ownSpeech: input.surface === 'manual-chat' ? input.ownSpeech : undefined,
+      ownSpeech: ownSpeechAllowed ? ownSpeechText : undefined,
       // The label is used only on a turn that carries nothing the user wrote (ownAnswerShape decidedTopics). With
       // their notes among the evidence it would be discarded, so the answer does not wait for it. The request was
       // started before the evidence was known and is left to finish on its own.
@@ -726,6 +734,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     );
     if (convoSummary) packedDataScopes.add('transcript');
     if (diagramDesignAllowed) packedDataScopes.add('transcript');
+    if (ownSpeechAllowed) packedDataScopes.add('transcript');
     if (userBio) packedDataScopes.add('profile_history');
     // The name is profile data. It leaves only inside the one note that says which name is the user's.
     if (userName && composed.user.includes('. The user is "')) packedDataScopes.add('profile_history');
