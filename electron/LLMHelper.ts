@@ -1,5 +1,6 @@
 import { nativelyApiBase } from './services/nativelyApiBase'
 import { nativelyIdentityHeaders } from './services/nativelyIdentity'
+import { noteNoticesVersion } from './services/notices/noticeHooks'
 import { GoogleGenAI, ThinkingLevel } from "@google/genai"
 import Groq from "groq-sdk"
 import OpenAI from "openai"
@@ -8137,6 +8138,8 @@ let isMultimodal = !!(imagePaths?.length);
     // The overall-deadline timer must be cleared on EVERY post-connect exit
     // (http-error, parse-error, success) so it never fires after we're done and
     // never leaks. The reads below are covered by overallController.signal.
+    // Server notices: the server's notice set version, on a keyed answer.
+    noteNoticesVersion(response);
     try {
       const serverRequestId = response.headers.get('x-request-id');
       if (!response.ok) {
@@ -14389,6 +14392,9 @@ let isMultimodal = !!(imagePaths?.length);
       // have reached the server, so a probe it held keeps the normal interval.
       if (!response) this.noteNativelyNoAnswer(nativelyProbe, true);
     }
+
+    // Server notices: the server's notice set version, on a keyed answer.
+    noteNoticesVersion(response);
 
     if (!response.ok) {
       abortSignal?.removeEventListener('abort', onCallerAbort);

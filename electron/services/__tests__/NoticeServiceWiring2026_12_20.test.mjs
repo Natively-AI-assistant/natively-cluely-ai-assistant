@@ -63,8 +63,40 @@ test('preload exposes the four functions and the renderer types match', () => {
 
 test('fetchKeyUsage reads the x-natively-notices header into noteServerVersion', () => {
   const h = section(IPC, 'const fetchKeyUsage = async', 'const resyncNativelyKeyInUse');
-  assert.match(h, /res\.headers\.get\('x-natively-notices'\)/);
-  assert.match(h, /noteServerVersion\(/);
+  assert.match(h, /noteNoticesVersion\(res\)/);
+  const hooks = read('electron/services/notices/noticeHooks.ts');
+  assert.match(hooks, /NOTICES_VERSION_HEADER = 'x-natively-notices'/);
+  assert.match(hooks, /headers\?\.get\?\.\(NOTICES_VERSION_HEADER\)/);
+  assert.match(hooks, /noteServerVersion\(v\)/);
+});
+
+test('finding 3: every keyed natively-api response in electron/ passes x-natively-notices on', () => {
+  // the regular usage read (most paying users), not only the pack fallback's
+  const usage = section(IPC, "safeHandle('get-natively-usage'", "safeHandle('get-natively-upgrade-link'");
+  assert.match(usage, /const res = await fetch\(`\$\{NATIVELY_API_BASE\}\/v1\/usage`[\s\S]{0,600}observeKeyUsage\(key, res\.status\);\s*\/\/[^\n]*\n\s*noteNoticesVersion\(res\);/);
+  assert.match(section(IPC, "safeHandle('get-natively-upgrade-link'", "safeHandle('natively-yearly-upgrade'"), /noteNoticesVersion\(res\)/);
+  assert.match(section(IPC, "safeHandle('natively-yearly-upgrade'", "safeHandle('invalidate-natively-usage-cache'"), /noteNoticesVersion\(res\)/);
+  for (const [file, count] of [
+    ['electron/services/proEntitlementWiring.ts', 1],
+    ['electron/services/packs/packClockWiring.ts', 2],
+    ['electron/services/UsageOutbox.ts', 1],
+    ['electron/rag/providers/NativelyEmbeddingProvider.ts', 1],
+    ['electron/LLMHelper.ts', 2],
+  ]) {
+    const src = read(file);
+    assert.match(src, /from '[./]+(?:services\/)?notices\/noticeHooks'/, `${file} imports the hook`);
+    assert.equal((src.match(/noteNoticesVersion\((res|response)\)/g) || []).length, count, file);
+  }
+  // the hook imports nothing, so any module may call it
+  assert.doesNotMatch(read('electron/services/notices/noticeHooks.ts'), /^import /m);
+  assert.match(SERVICE, /const SLOT = NOTICE_SERVICE_SLOT;/);
+});
+
+test('finding 6: every stored-licence write or removal reaches the identity trigger', () => {
+  const id = read('electron/services/nativelyIdentity.ts');
+  const fn = section(id, 'export function storedLicenceChanged', '\n}\n');
+  assert.match(fn, /setLicence\(licence\)[\s\S]*noticeCredentialsChanged\(\)/, 'after the licence header is updated');
+  assert.match(read('electron/services/notices/noticeHooks.ts'), /export function noticeCredentialsChanged\(\): void \{\s*try \{ service\(\)\?\.noteCredentialsChanged\(\); \}/);
 });
 
 test('a credentials change reaches the identity trigger without flapping', () => {
@@ -97,7 +129,7 @@ test('development launches never call production: only NATIVELY_NOTICES_URL, and
   assert.match(ep, /if \(this\.dev\)[\s\S]*NATIVELY_NOTICES_URL/);
   assert.match(ep, /\/v1\/notices/);
   const k = section(SERVICE, 'private loadKeys(): readonly NoticeKeyEntry[] {', '\n  }\n');
-  assert.match(k, /if \(!this\.dev\) return NOTICE_PUBLIC_KEYS/);
+  assert.match(k, /const compiled = this\.opts\.keys \?\? NOTICE_PUBLIC_KEYS;\s*if \(!this\.dev\) return compiled;/);
   assert.match(k, /NATIVELY_NOTICES_TEST_KEYS/);
 });
 
@@ -107,9 +139,12 @@ test('request headers follow the brief', () => {
     "'x-natively-app-version'", "'x-natively-build'", "'x-natively-own-keys'",
     "'x-natively-notice-schema'", "'If-None-Match'",
   ]) assert.ok(SERVICE.includes(h), h);
-  assert.match(SERVICE, /nativelyIdentityHeaders\(/);
+  assert.match(SERVICE, /nativelyIdentityHeaders\)\(url\)/);
+  // finding 7: never the whole identity set (it carries x-natively-device)
+  assert.doesNotMatch(SERVICE, /Object\.assign\(h, nativelyIdentityHeaders/);
+  assert.doesNotMatch(SERVICE, /\.\.\.nativelyIdentityHeaders\(/);
   assert.match(SERVICE, /String\(RENDERER_SCHEMA_VERSION\)/);
-  assert.match(SERVICE, /buildKind\(\) === 'dev' \? 'dev' : 'release'/);
+  assert.match(SERVICE, /noticeBuild\(buildKind\(\), isCoreOnlyBuild\(\)\)/);
   // install id and token only with Usage statistics on
   assert.match(SERVICE, /get\('telemetryEnabled'\) !== false/);
 });

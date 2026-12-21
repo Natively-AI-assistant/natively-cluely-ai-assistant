@@ -45,6 +45,7 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseManager } from '../db/DatabaseManager';
 import { nativelyApiBase } from './nativelyApiBase';
 import { nativelyIdentityHeaders } from './nativelyIdentity';
+import { noteNoticesVersion } from './notices/noticeHooks';
 
 /**
  * Install id, resolved lazily.
@@ -319,6 +320,7 @@ export class UsageOutbox {
                 db.markUsageEventsFailed(ids, this.backoffFor(live[0].attempt_count), e?.message || 'network');
                 return { sent: live.length, delivered: 0, rejected: 0 };
             }
+            noteNoticesVersion(res);
 
             // 401/403: the key is wrong or the licence lapsed. Retryable — the
             // user may paste a valid key later, and these events are still the

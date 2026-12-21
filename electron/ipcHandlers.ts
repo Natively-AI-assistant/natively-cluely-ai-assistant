@@ -26,6 +26,7 @@ import { onNativelyPlanLimit } from './llm/nativelyPlanLimitEvents';
 import { stripGistTrailer } from '../src/lib/displayMarkup';
 import { CardLedger } from './services/cards/CardLedger';
 import { NoticeService } from './services/notices/NoticeService';
+import { noteNoticesVersion } from './services/notices/noticeHooks';
 import { funnelTelemetry } from './services/FunnelTelemetry';
 import { checkFunnelProps, SURFACES as FUNNEL_SURFACES } from '../src/lib/funnel/funnelCatalog.mjs';
 import { mapTrialStartResult, resolveEntitlement, resolveMeetingAi, trialCardActionForChoice, usesLocalModel } from '../src/lib/funnel/funnelState.mjs';
@@ -14176,6 +14177,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       // a key saved without a check (a lifetime licence kept, no premium module) gets
       // its verdict from the usage card's read.
       observeKeyUsage(key, res.status);
+      // Server notices: the server's notice set changed since the last check.
+      noteNoticesVersion(res);
       // The plan read says this key's Pro is gone (cancelled, refunded, dropped
       // to Standard): ask the licence server now rather than at the next 6-hour
       // check. A reason to ask only; the licence check decides.
@@ -14299,6 +14302,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
         signal: AbortSignal.timeout(2500),
       });
+      noteNoticesVersion(res);
       const body = (await res.json().catch(() => ({}))) as any;
       if (!res.ok || body?.ok !== true) return { ok: false, error: body?.error || `http_${res.status}` };
       return {
@@ -14329,6 +14333,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(20_000),
       });
+      noteNoticesVersion(res);
       const out = (await res.json().catch(() => ({}))) as any;
       const preview = out?.preview && Number.isFinite(out.preview.amount) && typeof out.preview.currency === 'string'
         ? { plan: String(out.preview.plan), amount: Number(out.preview.amount), currency: out.preview.currency }
@@ -14357,10 +14362,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         signal: AbortSignal.timeout(8000),
       });
       // Server notices: the server's notice set changed since the last check.
-      try {
-        const noticesVersion = res.headers.get('x-natively-notices');
-        if (noticesVersion) NoticeService.getInstance().noteServerVersion(noticesVersion);
-      } catch { /* best effort */ }
+      noteNoticesVersion(res);
       const body = (await res.json().catch(() => ({}))) as any;
       // The server's verdict on this key, for key_entered (/v1/usage authenticates it).
       observeKeyUsage(key, res.status);

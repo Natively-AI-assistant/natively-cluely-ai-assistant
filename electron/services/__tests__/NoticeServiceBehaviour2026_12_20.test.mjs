@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-const { NoticeService, mimeForImageUrl, devServerTrusted } = require(path.join(root, 'dist-electron/electron/services/notices/NoticeService.js'));
+const { NoticeService, mimeForImageUrl, devServerTrusted, noticeBuild, NOTICE_IDENTITY_HEADERS } = require(path.join(root, 'dist-electron/electron/services/notices/NoticeService.js'));
 const { NOTICE_IMAGE_BASE, NOTICE_PUBLIC_KEYS } = await import(new URL('../../../src/lib/notices/noticeKeys.mjs', import.meta.url).href);
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'notice-service-'));
@@ -45,10 +45,15 @@ after(() => {
 });
 
 const lastCheck = () => [...seen].reverse().find((s) => s.url === '/v1/notices');
+// A build with no public keys makes no checks (finding 10, 2026-12-21), so the
+// services here trust the public test key (its private half is not needed:
+// nothing in this file is signed).
+const TEST_KEY = JSON.parse(fs.readFileSync(path.join(root, 'src/lib/notices/__tests__/fixtures/test-key.json'), 'utf8'));
 const service = (over = {}) => new NoticeService({
   dev: true,
   env: { NATIVELY_NOTICES_URL: NOTICES_URL },
   dir: freshDir(),
+  keys: [TEST_KEY],
   telemetryOn: () => true,
   installId: () => 'install-1',
   installToken: async () => 'token-1',
@@ -80,11 +85,14 @@ test('an unpackaged run without NATIVELY_NOTICES_URL is inert', async () => {
 
 test('a packaged run uses the API base, never NATIVELY_NOTICES_URL, and ignores test keys', async () => {
   const keyFile = path.join(root, 'src/lib/notices/__tests__/fixtures/test-key.json');
+  const compiled = [{ id: 'compiled1', rank: 1, x: TEST_KEY.x }];
   const s = service({
     dev: false,
+    keys: compiled,
     env: { NATIVELY_API_URL: origin, NATIVELY_NOTICES_URL: 'http://127.0.0.1:1/v1/notices', NATIVELY_NOTICES_TEST_KEYS: keyFile },
   });
-  assert.deepEqual(s.loadKeys(), NOTICE_PUBLIC_KEYS);
+  assert.deepEqual(s.loadKeys(), compiled, 'the compiled keys, not the test key file');
+  assert.deepEqual(service({ dev: false, keys: undefined }).loadKeys(), NOTICE_PUBLIC_KEYS, 'default: NOTICE_PUBLIC_KEYS');
   const before = seen.length;
   s.start();
   await s.checkIfDue('launcher_shown');
@@ -92,7 +100,7 @@ test('a packaged run uses the API base, never NATIVELY_NOTICES_URL, and ignores 
   assert.equal(lastCheck().url, '/v1/notices');
   s.shutdown();
 
-  const d = service({ env: { NATIVELY_NOTICES_URL: NOTICES_URL, NATIVELY_NOTICES_TEST_KEYS: keyFile } });
+  const d = service({ keys: undefined, env: { NATIVELY_NOTICES_URL: NOTICES_URL, NATIVELY_NOTICES_TEST_KEYS: keyFile } });
   assert.deepEqual(d.loadKeys().map((k) => k.id), ['test1'], 'an unpackaged run reads the test key file');
 });
 
@@ -279,4 +287,112 @@ test('quit during an async write with nothing pending writes the latest state at
   assert.equal(s.writeInFlight, false);
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).etag, '"e1"');
   assert.equal(fs.existsSync(`${file}.tmp`), false, 'the older async write stood down');
+});
+
+// ---------- review fixes 2026-12-21 ----------
+
+test('finding 10: no public keys (and no test keys) → no checks, no events, nothing sent', async () => {
+  for (const over of [
+    { dev: false, keys: [], env: { NATIVELY_API_URL: origin } },
+    { keys: [] }, // an unpackaged run with a server but no NATIVELY_NOTICES_TEST_KEYS
+  ]) {
+    const before = seen.length;
+    const s = service(over);
+    let changes = 0;
+    s.setOnChange(() => { changes += 1; });
+    s.start();
+    await s.checkIfDue('launcher_shown', { force: true });
+    s.noteServerVersion('v-new');
+    s.noteCredentialsChanged();
+    await sleep(20);
+    assert.equal(s.current(), null);
+    assert.equal(s.record('campaign-aaaa', 'shown'), false);
+    s.shutdown();
+    assert.equal(seen.length, before, 'no request at all');
+    assert.equal(changes, 0);
+  }
+  // the shipped list is still empty (Evin makes the keys): this is the release case
+  assert.deepEqual([...NOTICE_PUBLIC_KEYS], []);
+});
+
+test('finding 1: start() tells the launcher to read again, at once and after the launch check', async () => {
+  let changes = 0;
+  const s = service();
+  s.setOnChange(() => { changes += 1; });
+  // a 304: the held set does not change, so the client itself reports nothing
+  checkHandler = (req, res) => { res.writeHead(304, { etag: '"e1"' }); res.end(); };
+  try {
+    s.start();
+    assert.equal(changes, 1, 'once the stored state is loaded');
+    await sleep(50);
+    assert.equal(changes, 2, 'again once the launch check is through');
+  } finally {
+    checkHandler = (req, res) => {
+      res.writeHead(200, { etag: '"e1"', 'content-type': 'application/json' });
+      res.end(JSON.stringify({ v: 1, campaigns: [], next_check_after_s: 86400, global_gap_hours: 24 }));
+    };
+    s.shutdown();
+  }
+});
+
+test('finding 7: of the identity headers only the licence hash goes; never x-natively-device', async () => {
+  assert.deepEqual([...NOTICE_IDENTITY_HEADERS], ['x-natively-licence']);
+  for (const telemetry of [true, false]) {
+    const s = service({
+      telemetryOn: () => telemetry,
+      identityHeaders: () => ({ 'x-natively-device': 'HW-1234567890', 'x-natively-licence': 'a'.repeat(64), 'x-other': '1' }),
+    });
+    s.start();
+    await s.checkIfDue('launcher_shown', { force: true });
+    const h = lastCheck().headers;
+    assert.equal(h['x-natively-device'], undefined, `no device id (Usage statistics ${telemetry ? 'on' : 'off'})`);
+    assert.equal(h['x-other'], undefined);
+    assert.equal(h['x-natively-licence'], 'a'.repeat(64));
+    s.shutdown();
+  }
+});
+
+test('finding 8: the trial placeholder key is no key, so the trial token goes', async () => {
+  const s = service({ credentials: () => ({ key: '__trial__', trial: 'trial-tok', ownKeys: false }) });
+  s.start();
+  await s.checkIfDue('launcher_shown', { force: true });
+  const h = lastCheck().headers;
+  assert.equal(h['x-natively-key'], undefined);
+  assert.equal(h['x-trial-token'], 'trial-tok');
+  s.shutdown();
+});
+
+test('finding 9: x-natively-build is dev, unofficial (packaged without premium) or release', async () => {
+  assert.equal(noticeBuild('dev', false), 'dev');
+  assert.equal(noticeBuild('dev', true), 'dev');
+  assert.equal(noticeBuild('release', true), 'unofficial');
+  assert.equal(noticeBuild('release', false), 'release');
+  const s = service({ build: () => 'unofficial' });
+  s.start();
+  await s.checkIfDue('launcher_shown', { force: true });
+  assert.equal(lastCheck().headers['x-natively-build'], 'unofficial');
+  s.shutdown();
+});
+
+test('finding 3 + 6: the hooks reach the one service through globalThis', async () => {
+  const hooks = require(path.join(root, 'dist-electron/electron/services/notices/noticeHooks.js'));
+  const slot = Symbol.for('natively.notices.service');
+  const prev = globalThis[slot];
+  const calls = [];
+  globalThis[slot] = {
+    noteServerVersion: (v) => calls.push(['version', v]),
+    noteCredentialsChanged: () => calls.push(['credentials']),
+  };
+  try {
+    hooks.noteNoticesVersion(new Response('', { headers: { 'x-natively-notices': 'abc123' } }));
+    hooks.noteNoticesVersion(new Response('')); // no header: nothing
+    hooks.noteNoticesVersion(null);
+    hooks.noticeCredentialsChanged();
+    assert.deepEqual(calls, [['version', 'abc123'], ['credentials']]);
+    delete globalThis[slot];
+    hooks.noteNoticesVersion(new Response('', { headers: { 'x-natively-notices': 'abc123' } })); // no service yet: harmless
+    hooks.noticeCredentialsChanged();
+  } finally {
+    if (prev) globalThis[slot] = prev; else delete globalThis[slot];
+  }
 });

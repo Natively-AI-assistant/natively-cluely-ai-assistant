@@ -11,6 +11,9 @@
 // Development and agent launches (!app.isPackaged) never call the production
 // /v1/notices: they call NATIVELY_NOTICES_URL (the full .../v1/notices URL of a
 // local server) when it is set, and do nothing otherwise.
+//
+// A build with no public keys (NOTICE_PUBLIC_KEYS empty, and no development
+// test keys) could verify nothing, so it makes no checks and sends nothing.
 
 import { app } from 'electron';
 import * as fs from 'node:fs';
@@ -31,11 +34,16 @@ import { RENDERER_SCHEMA_VERSION, type NoticePayload } from '../../../src/lib/no
 import { hasOwnAiKey } from '../../../src/lib/trialPolicy.mjs';
 import { nativelyApiBase } from '../nativelyApiBase';
 import { nativelyIdentityHeaders } from '../nativelyIdentity';
-import { buildKind } from '../telemetry/buildInfo';
+import { buildKind, type BuildKind } from '../telemetry/buildInfo';
+import { isCoreOnlyBuild } from '../coreBuild';
 import { SettingsManager } from '../SettingsManager';
+import { TRIAL_SENTINEL_KEY } from '../../config/constants';
+import { NOTICE_SERVICE_SLOT } from './noticeHooks';
 
 export interface RendererNotice {
   campaignId: string;
+  /** changes with every signed version of the campaign (an edit keeps the campaign id) */
+  version: string;
   payload: NoticePayload;
   /** image id → data: URL (png, jpeg or webp only) */
   images: Record<string, string>;
@@ -51,6 +59,28 @@ const FILE_NAME = 'server-notices.json';
 // picture cap is ample; a larger answer is treated as a server error.
 const MAX_RESPONSE_BYTES = MAX_IMAGE_BYTES;
 const RECORDABLE: readonly NoticeRecordEvent[] = ['shown', 'clicked', 'closed', 'render_failed'];
+/**
+ * The identity headers the check sends: only those the server's caller profile
+ * reads (natively-api lib/notices/callerProfile.js, through funnelIdentity:
+ * x-natively-key, x-trial-token, x-natively-licence). The key and trial token
+ * are added on their own below; of nativelyIdentityHeaders() only the licence
+ * hash goes. Never x-natively-device (the hardware id): the profile does not
+ * use it, and the check goes daily whether Usage statistics is on or off.
+ */
+export const NOTICE_IDENTITY_HEADERS: readonly string[] = Object.freeze(['x-natively-licence']);
+
+export type NoticeBuild = 'dev' | 'release' | 'unofficial';
+
+/**
+ * x-natively-build: 'dev' for a development build, 'unofficial' for a package
+ * built without premium/ (no Pro feature can be used in it, so it must not get
+ * Pro offers; the server's default audience leaves it out), else 'release'.
+ */
+export function noticeBuild(kind: BuildKind, coreOnly: boolean): NoticeBuild {
+  if (kind === 'dev') return 'dev';
+  return coreOnly ? 'unofficial' : 'release';
+}
+
 const MIME_BY_EXT: Readonly<Record<string, string>> = Object.freeze({
   png: 'image/png',
   jpg: 'image/jpeg',
@@ -76,6 +106,12 @@ export interface NoticeServiceOptions {
   credentials?: () => NoticeCredentials;
   /** first retry after a failed save; doubles up to 5 minutes */
   saveRetryMs?: number;
+  /** the public keys a packaged run trusts; default NOTICE_PUBLIC_KEYS (tests only) */
+  keys?: readonly NoticeKeyEntry[];
+  /** default nativelyIdentityHeaders(url); only NOTICE_IDENTITY_HEADERS of it are sent */
+  identityHeaders?: (url?: string) => Record<string, string>;
+  /** default noticeBuild(buildKind(), isCoreOnlyBuild()) */
+  build?: () => NoticeBuild;
 }
 
 export interface NoticeCredentials {
@@ -153,8 +189,9 @@ export function mimeForImageUrl(url: string): string | null {
 
 // Each main-process file is its own esbuild bundle, so a module-level singleton
 // could exist once per bundle (main.ts starts it, ipcHandlers.ts reads it). The
-// one instance lives on globalThis instead, as nativelyIdentity.ts does.
-const SLOT = Symbol.for('natively.notices.service');
+// one instance lives on globalThis instead, as nativelyIdentity.ts does; the
+// hooks other modules call (noticeHooks.ts) find it there.
+const SLOT = NOTICE_SERVICE_SLOT;
 const holder = globalThis as unknown as Record<symbol, NoticeService | undefined>;
 
 export class NoticeService {
@@ -215,6 +252,13 @@ export class NoticeService {
       return;
     }
     this.started = true;
+    const keys = this.loadKeys();
+    if (keys.length === 0) {
+      // Nothing could verify: every campaign would come back signature_failed,
+      // every day. No checks, no events, nothing sent.
+      console.log('[Notices] off: no public keys in this build, so nothing could verify');
+      return;
+    }
     try {
       this.client = createNoticeClient({
         now: () => this.nowFn(),
@@ -223,14 +267,12 @@ export class NoticeService {
         fetchImage: (url) => this.fetchImage(url),
         sha256Hex: (bytes) => createHash('sha256').update(bytes).digest('hex'),
         verify: verifyEd25519,
-        keys: this.loadKeys(),
+        keys,
         load: () => this.load(),
         save: (state) => this.scheduleSave(state),
         installId: () => this.installId(),
         telemetryOn: () => this.telemetryOn(),
-        onChange: () => {
-          try { this.onChangeFn?.(); } catch { /* a closed window */ }
-        },
+        onChange: () => this.emitChange(),
       });
     } catch (e: any) {
       console.warn('[Notices] could not start:', e?.message);
@@ -238,7 +280,17 @@ export class NoticeService {
       return;
     }
     this.lastIdentity = this.identityFingerprint();
-    void this.checkIfDue('launch');
+    // The launcher asked for the current notice before the service started (it
+    // starts 5 s after launch) and got nothing. A notice held from an earlier
+    // run is in the loaded state now, and a 304 or an unchanged answer reports
+    // no change, so the launcher is told to read again: now, and once the
+    // launch check is through (it may have brought back missing pictures).
+    this.emitChange();
+    void this.checkIfDue('launch').then(() => this.emitChange());
+  }
+
+  private emitChange(): void {
+    try { this.onChangeFn?.(); } catch { /* a closed window */ }
   }
 
   async checkIfDue(reason: NoticeCheckReason, opts?: { force?: boolean }): Promise<void> {
@@ -279,7 +331,7 @@ export class NoticeService {
         if (!bytes || !mime) continue;
         images[ref.id] = `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
       }
-      return { campaignId: c.campaignId, payload: c.payload, images };
+      return { campaignId: c.campaignId, version: typeof c.version === 'string' ? c.version : '', payload: c.payload, images };
     } catch {
       return null;
     }
@@ -321,9 +373,10 @@ export class NoticeService {
   }
 
   private loadKeys(): readonly NoticeKeyEntry[] {
-    if (!this.dev) return NOTICE_PUBLIC_KEYS;
+    const compiled = this.opts.keys ?? NOTICE_PUBLIC_KEYS;
+    if (!this.dev) return compiled;
     const file = this.env.NATIVELY_NOTICES_TEST_KEYS;
-    if (!file) return NOTICE_PUBLIC_KEYS;
+    if (!file) return compiled;
     try {
       const raw = JSON.parse(fs.readFileSync(path.resolve(file), 'utf8'));
       const list = (Array.isArray(raw) ? raw : [raw]).filter(isKeyEntry);
@@ -352,7 +405,16 @@ export class NoticeService {
     } catch { return null; }
   }
 
+  /** The Natively key, trial token and own-keys flag; the trial placeholder key is no key. */
   private credentials(): NoticeCredentials {
+    const c = this.rawCredentials();
+    // During a trial the store holds TRIAL_SENTINEL_KEY as the key; the server
+    // knows the caller by the trial token instead (as LLMHelper sends it).
+    if (c.key === TRIAL_SENTINEL_KEY) return { ...c, key: null };
+    return c;
+  }
+
+  private rawCredentials(): NoticeCredentials {
     if (this.opts.credentials) {
       try {
         const c = this.opts.credentials();
@@ -373,18 +435,36 @@ export class NoticeService {
     }
   }
 
-  /** Who is calling, hashed: the Natively key, the trial token and the licence headers. */
+  /** Who is calling, hashed: the Natively key, the trial token and the licence header the check sends. */
   private identityFingerprint(): string {
     const { key, trial } = this.credentials();
-    let licence: Record<string, string> = {};
-    try { licence = nativelyIdentityHeaders(); } catch { licence = {}; }
+    const licence = this.identityHeaders();
     const lic = Object.keys(licence).sort().map((k) => `${k}=${licence[k]}`).join('&');
     return createHash('sha256').update(`${key ?? ''}\n${trial ?? ''}\n${lic}`).digest('hex');
   }
 
+  /** NOTICE_IDENTITY_HEADERS of nativelyIdentityHeaders(url), nothing else (never the device id). */
+  private identityHeaders(url?: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    try {
+      const all = (this.opts.identityHeaders ?? nativelyIdentityHeaders)(url) ?? {};
+      for (const name of NOTICE_IDENTITY_HEADERS) {
+        const v = all[name];
+        if (typeof v === 'string' && v) out[name] = v;
+      }
+    } catch { /* best effort */ }
+    return out;
+  }
+
+  private build(): NoticeBuild {
+    try {
+      if (this.opts.build) return this.opts.build();
+      return noticeBuild(buildKind(), isCoreOnlyBuild());
+    } catch { return 'release'; }
+  }
+
   private async headers(url: string): Promise<Record<string, string>> {
-    const h: Record<string, string> = {};
-    try { Object.assign(h, nativelyIdentityHeaders(url)); } catch { /* best effort */ }
+    const h: Record<string, string> = { ...this.identityHeaders(url) };
     const { key, trial, ownKeys } = this.credentials();
     // a development server gets the key or trial token only over https or on this machine
     const mayAuth = !this.dev || devServerTrusted(url);
@@ -398,7 +478,7 @@ export class NoticeService {
     }
     try { h['x-natively-app-version'] = app.getVersion(); } catch { /* unknown */ }
     h['x-natively-platform'] = process.platform;
-    try { h['x-natively-build'] = buildKind() === 'dev' ? 'dev' : 'release'; } catch { h['x-natively-build'] = 'release'; }
+    h['x-natively-build'] = this.build();
     if (ownKeys) h['x-natively-own-keys'] = '1';
     h['x-natively-notice-schema'] = String(RENDERER_SCHEMA_VERSION);
     return h;

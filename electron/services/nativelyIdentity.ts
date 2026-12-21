@@ -15,6 +15,7 @@
 
 import { isSameServer } from './nativelyIdentityCore.mjs';
 import { DEFAULT_NATIVELY_API_URL, nativelyApiBase } from './nativelyApiBase';
+import { noticeCredentialsChanged } from './notices/noticeHooks';
 
 export type StoredLicence = { key?: string; provider?: string } | null;
 
@@ -48,9 +49,17 @@ export function nativelyIdentityHeaders(url?: string): Record<string, string> {
   } catch { return {}; }
 }
 
-/** LicenseManager wrote this licence to disk, or removed the one that was there (null). */
+/**
+ * LicenseManager wrote this licence to disk, or removed the one that was there
+ * (null). Every write and removal of the stored licence comes through here
+ * (activation, a rewrite, removal on deactivation or revocation), so this is
+ * also where server notices learn that who is calling may have changed: a
+ * purchase must stop the offer it bought straight away (noticeHooks.ts; the
+ * service checks again only if its identity fingerprint moved).
+ */
 export function storedLicenceChanged(licence: StoredLicence): void {
   try { holder[SLOT]?.setLicence(licence); } catch { /* the header is best effort */ }
+  noticeCredentialsChanged();
 }
 
 /** Gumroad just said this licence is valid. Returns at once; the licence check never waits for it. */
