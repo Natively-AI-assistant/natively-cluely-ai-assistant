@@ -50,6 +50,7 @@ test('no release: the request ends, the fallback runs once, and a later update-a
   const latch = make(clock);
   let fallbacks = 0;
   latch.request(() => { fallbacks++; });
+  latch.checkStarted();
   clock.advance(2_000);
   latch.noRelease();
   assert.equal(fallbacks, 1);
@@ -79,6 +80,7 @@ test('a request older than the window is never honoured, even if its timer never
   t.v = UPDATE_REQUEST_WINDOW_MS + 1;
   assert.equal(latch.available(), false);
   latch.request(() => { fallbacks++; });
+  latch.checkStarted();
   t.v += UPDATE_REQUEST_WINDOW_MS + 1;
   latch.noRelease();
   assert.equal(fallbacks, 0, 'a stale request does not open anything');
@@ -90,6 +92,7 @@ test('a new request replaces the old one (one fallback, the newest)', () => {
   const seen = [];
   latch.request(() => seen.push('first'));
   latch.request(() => seen.push('second'));
+  latch.checkStarted();
   latch.noRelease();
   clock.advance(UPDATE_REQUEST_FALLBACK_MS * 2);
   assert.deepEqual(seen, ['second']);
@@ -102,5 +105,87 @@ test('a request with no fallback is fine', () => {
   latch.noRelease();
   latch.request();
   clock.advance(UPDATE_REQUEST_FALLBACK_MS);
+  assert.equal(latch.available(), false);
+});
+
+// ---------- 2026-12-21: whose answer it is, and unmount ----------
+
+test('item 17: a no-release answer from a check that was already running does not end the request early', () => {
+  const clock = fakeClock();
+  const latch = make(clock);
+  let fallbacks = 0;
+  const req = latch.request(() => { fallbacks++; });
+  // a background check started before the press answers now
+  latch.noRelease();
+  assert.equal(fallbacks, 0, 'held back: not the request\'s own check');
+  // the request's own check starts and finds a release
+  latch.checkStarted();
+  clock.advance(1_000);
+  assert.equal(latch.available(), true, 'the card opens as asked for');
+  latch.checkFinished(req, true);
+  clock.advance(UPDATE_REQUEST_FALLBACK_MS * 2);
+  assert.equal(fallbacks, 0);
+});
+
+test('item 17: the request\'s own check finding nothing runs the fallback', () => {
+  const clock = fakeClock();
+  const latch = make(clock);
+  let fallbacks = 0;
+  const req = latch.request(() => { fallbacks++; });
+  latch.noRelease(); // stale answer: noted only
+  latch.checkStarted();
+  latch.noRelease(); // its own
+  assert.equal(fallbacks, 1);
+  latch.checkFinished(req, true);
+  assert.equal(fallbacks, 1, 'once');
+});
+
+test('item 17: a call that joined the running check (no check of its own) takes that check\'s no-release answer', () => {
+  const clock = fakeClock();
+  const latch = make(clock);
+  let fallbacks = 0;
+  const req = latch.request(() => { fallbacks++; });
+  latch.noRelease();
+  assert.equal(fallbacks, 0);
+  latch.checkFinished(req, true);
+  assert.equal(fallbacks, 1, 'the shared check found nothing: fallback now, not after the timeout');
+  assert.equal(clock.pendingTimers(), 0);
+});
+
+test('item 17: a call that returns without any answer waits (a release may still be on its way)', () => {
+  const clock = fakeClock();
+  const latch = make(clock);
+  let fallbacks = 0;
+  const req = latch.request(() => { fallbacks++; });
+  latch.checkFinished(req, true); // update-available is sent after the release notes load
+  assert.equal(fallbacks, 0);
+  clock.advance(1_000);
+  assert.equal(latch.available(), true);
+});
+
+test('item 17: a failed check call ends the request with its fallback; an old request\'s answer is ignored', () => {
+  const clock = fakeClock();
+  const latch = make(clock);
+  const seen = [];
+  const first = latch.request(() => seen.push('first'));
+  const second = latch.request(() => seen.push('second'));
+  latch.checkFinished(first, false);
+  assert.deepEqual(seen, [], 'the replaced request\'s call changes nothing');
+  latch.checkFinished(second, false);
+  assert.deepEqual(seen, ['second']);
+});
+
+test('item 17: cancel (the banner unmounted) ends the request and clears its timer, no fallback', () => {
+  const clock = fakeClock();
+  const latch = make(clock);
+  let fallbacks = 0;
+  const req = latch.request(() => { fallbacks++; });
+  latch.cancel();
+  assert.equal(clock.pendingTimers(), 0);
+  clock.advance(UPDATE_REQUEST_FALLBACK_MS * 2);
+  latch.checkStarted();
+  latch.noRelease();
+  latch.checkFinished(req, false);
+  assert.equal(fallbacks, 0);
   assert.equal(latch.available(), false);
 });

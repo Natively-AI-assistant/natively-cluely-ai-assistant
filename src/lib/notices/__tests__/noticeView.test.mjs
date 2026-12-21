@@ -7,7 +7,7 @@ import { validatePayload } from '../noticeSchema.mjs';
 import { samplePayload } from './fixtures/samplePayload.mjs';
 import {
   prepareNotice, formatCountdown, countdownMsLeft, noticeActionRoute,
-  parseColor, withAlpha, inkOn, spacingGap, SPACING_GAP, noticeIdentity,
+  parseColor, withAlpha, inkOn, spacingGap, SPACING_GAP, noticeIdentity, panelColor,
 } from '../noticeView.mjs';
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
@@ -186,4 +186,23 @@ test('finding 4: an edited message of the same campaign (new version) changes th
   const edited = { ...rendererNotice(), version: 'BBBBBBBBBBBBBBBB' };
   assert.notEqual(noticeIdentity(a), noticeIdentity(edited));
   assert.equal(noticeIdentity(a), noticeIdentity({ ...rendererNotice(), version: 'AAAAAAAAAAAAAAAA' }), 'the same version read again is the same notice');
+});
+
+test('item 18: a color side panel may give a second colour for the dark theme', () => {
+  const p = samplePayload();
+  p.message.side_panel = { kind: 'color', color: '#E8E4FF', color_dark: '#2A2550' };
+  const v = validatePayload(p);
+  assert.equal(v.ok, true);
+  const panel = v.payload.message.side_panel;
+  assert.equal(panelColor(panel, 'light'), '#E8E4FF');
+  assert.equal(panelColor(panel, 'dark'), '#2A2550');
+  // without color_dark, one colour for both themes, as before
+  const one = { kind: 'color', color: '#6B5BD6' };
+  assert.equal(panelColor(one, 'light'), '#6B5BD6');
+  assert.equal(panelColor(one, 'dark'), '#6B5BD6');
+  assert.equal(panelColor({ kind: 'image', image_id: 'hero' }, 'dark'), null);
+  assert.equal(panelColor(undefined, 'dark'), null);
+  // the close button's ink follows the fill of the theme
+  assert.equal(inkOn(panelColor(panel, 'light')), inkOn('#E8E4FF'));
+  assert.equal(inkOn(panelColor(panel, 'dark')), inkOn('#2A2550'));
 });

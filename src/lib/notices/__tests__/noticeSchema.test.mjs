@@ -291,3 +291,47 @@ test('URLs must already be in canonical form (open_url and images[].url)', () =>
   const a = samplePayload(); buttons(a).items[0].action = { type: 'open_url', url: 'https://x.test/' };
   assert.equal(validatePayload(a).payload.message.blocks.at(-1).items[0].action.url, 'https://x.test/');
 });
+
+test('item 18: side_panel color_dark is optional, validated like color, and dropped when absent', () => {
+  const c = samplePayload(); c.message.side_panel = { kind: 'color', color: '#112233', color_dark: 'rgba(10,20,30,0.9)' };
+  assert.deepEqual(validatePayload(c).payload.message.side_panel, { kind: 'color', color: '#112233', color_dark: 'rgba(10,20,30,0.9)' });
+  for (const bad of ['navy', '', 12, null]) {
+    const p = samplePayload(); p.message.side_panel = { kind: 'color', color: '#112233', color_dark: bad };
+    assert.deepEqual(validatePayload(p), { ok: false, error: 'invalid:message.side_panel.color_dark' }, String(bad));
+  }
+  const one = samplePayload(); one.message.side_panel = { kind: 'color', color: '#112233' };
+  assert.equal('color_dark' in validatePayload(one).payload.message.side_panel, false);
+  // an image panel takes no colours
+  const img = samplePayload(); img.message.side_panel = { kind: 'image', image_id: img.images[0].id, color_dark: '#000000' };
+  assert.deepEqual(validatePayload(img).payload.message.side_panel, { kind: 'image', image_id: img.images[0].id });
+});
+
+test('item 20: style values are read only from the style object itself, never from a prototype', () => {
+  // a prototype carrying style fields (a polluted Object.prototype, or a crafted object)
+  const p = samplePayload();
+  p.message.style = Object.create({ align: 'center', spacing: 'roomy', light: { background: '#000000' }, dark: { text: '#FF0000' } });
+  const out = validatePayload(p).payload.message.style;
+  assert.equal(out.align, DEFAULT_STYLE.align);
+  assert.equal(out.spacing, DEFAULT_STYLE.spacing);
+  assert.equal(out.light.background, DEFAULT_STYLE.light.background);
+  assert.equal(out.dark.text, DEFAULT_STYLE.dark.text);
+  // "__proto__" as a JSON key is an own property named __proto__, not a prototype: ignored
+  const q = JSON.parse(JSON.stringify(samplePayload()));
+  q.message.style = JSON.parse('{"__proto__": {"align": "center", "light": {"background": "#000000"}}}');
+  const out2 = validatePayload(q).payload.message.style;
+  assert.equal(out2.align, DEFAULT_STYLE.align);
+  assert.equal(out2.light.background, DEFAULT_STYLE.light.background);
+  assert.equal(Object.getPrototypeOf(out2), Object.prototype);
+  // Object.prototype itself polluted for the length of the check
+  Object.prototype.align = 'center';
+  Object.prototype.spacing = 'roomy';
+  try {
+    const r = samplePayload(); delete r.message.style.align; delete r.message.style.spacing;
+    const out3 = validatePayload(r).payload.message.style;
+    assert.equal(out3.align, DEFAULT_STYLE.align);
+    assert.equal(out3.spacing, DEFAULT_STYLE.spacing);
+  } finally {
+    delete Object.prototype.align;
+    delete Object.prototype.spacing;
+  }
+});

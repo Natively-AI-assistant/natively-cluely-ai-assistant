@@ -234,6 +234,8 @@ const NoticeButtonView: React.FC<{
       onPointerUp={() => setPressed(false)}
       onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setActive(true); }}
       onBlur={() => setActive(false)}
+      // the card moves focus to its first primary button when it opens
+      data-notice-primary={button.style === 'primary' ? '' : undefined}
       style={{ ...base, ...look }}
     >
       {button.label}

@@ -54,11 +54,13 @@ const updateRequest = createUpdateRequestLatch();
  * the press always shows something. The request is used once either way.
  */
 export function requestUpdateCard(onNoRelease?: () => void): void {
-    updateRequest.request(onNoRelease);
-    // The handler answers { success: false } when the check itself failed.
+    const req = updateRequest.request(onNoRelease);
+    // The handler answers { success: false } when the check itself failed. The
+    // call answers once its check is over; whether that check was its own
+    // (update-checking after the request) decides which answers count.
     Promise.resolve(window.electronAPI?.checkForUpdates?.() as unknown)
-        .then((r) => { if ((r as { success?: boolean } | undefined)?.success === false) updateRequest.noRelease(); })
-        .catch(() => updateRequest.noRelease());
+        .then((r) => updateRequest.checkFinished(req, (r as { success?: boolean } | undefined)?.success !== false))
+        .catch(() => updateRequest.checkFinished(req, false));
 }
 
 const UpdateBanner: React.FC<UpdateBannerProps> = ({ canOpen = true, claimSlot, releaseSlot }) => {
@@ -154,6 +156,9 @@ const UpdateBanner: React.FC<UpdateBannerProps> = ({ canOpen = true, claimSlot, 
             }
         });
 
+        // A check started: from now on a no-release answer is the request's own.
+        const unsubChecking = window.electronAPI.onUpdateChecking?.(() => updateRequest.checkStarted());
+
         // Listen for update errors
         // No release for an open request: it ends, and its fallback runs.
         const unsubNotAvailable = window.electronAPI.onUpdateNotAvailable?.(() => updateRequest.noRelease());
@@ -171,8 +176,12 @@ const UpdateBanner: React.FC<UpdateBannerProps> = ({ canOpen = true, claimSlot, 
             unsubAvailable();
             unsubProgress();
             unsubDownloaded();
+            unsubChecking?.();
             unsubNotAvailable?.();
             unsubError();
+            // No card to open any more: the request ends, and its fallback
+            // timer with it.
+            updateRequest.cancel();
         };
     }, []);
 

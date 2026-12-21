@@ -16,6 +16,8 @@ export function noticeActionRoute(action: NoticeAction | unknown): NoticeRoute |
 export function parseColor(c: string): { r: number; g: number; b: number; a: number } | null;
 export function withAlpha(c: string, alpha: number): string;
 export function inkOn(fill: string): string;
+/** The fill of a `color` side panel in that theme (`color_dark` in dark when given); null for other panels. */
+export function panelColor(panel: unknown, theme: 'light' | 'dark'): string | null;
 
 export const SPACING_GAP: Readonly<{ compact: number; normal: number; roomy: number }>;
 export function spacingGap(spacing: string): number;

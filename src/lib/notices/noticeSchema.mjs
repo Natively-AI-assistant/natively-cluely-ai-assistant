@@ -89,14 +89,17 @@ function normalizeStyle(raw) {
   const style = isObject(raw) ? raw : {};
   const out = { light: {}, dark: {}, align: DEFAULT_STYLE.align, spacing: DEFAULT_STYLE.spacing };
   for (const mode of ['light', 'dark']) {
-    const given = isObject(style[mode]) ? style[mode] : {};
+    // own() throughout: nothing inherited (a polluted prototype) is read
+    const given = isObject(own(style, mode)) ? own(style, mode) : {};
     for (const k of PALETTE_KEYS) {
       const v = own(given, k);
       out[mode][k] = isColor(v) ? v : DEFAULT_STYLE[mode][k];
     }
   }
-  if (style.align === 'left' || style.align === 'center') out.align = style.align;
-  if (['compact', 'normal', 'roomy'].includes(style.spacing)) out.spacing = style.spacing;
+  const align = own(style, 'align');
+  const spacing = own(style, 'spacing');
+  if (align === 'left' || align === 'center') out.align = align;
+  if (['compact', 'normal', 'roomy'].includes(spacing)) out.spacing = spacing;
   return out;
 }
 
@@ -226,9 +229,13 @@ function normalizeSidePanel(raw, imageIds) {
     return { kind, image_id: id };
   }
   if (kind === 'color') {
+    // `color` for the light theme (and the dark one when `color_dark` is absent)
     const color = own(raw, 'color');
     if (!isColor(color)) fail(`${path}.color`);
-    return { kind, color };
+    const colorDark = own(raw, 'color_dark');
+    if (colorDark === undefined) return { kind, color };
+    if (!isColor(colorDark)) fail(`${path}.color_dark`);
+    return { kind, color, color_dark: colorDark };
   }
   return fail(`${path}.kind`);
 }

@@ -26,6 +26,8 @@
 //
 // Each card lives in an iframe of this same page (?frame=light|dark), so the
 // two themes are real <html data-theme> documents, as in the app.
+// A `color` side panel draws `color` in the light frame and `color_dark`
+// (when the payload gives one) in the dark frame, as the app does.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../index.css';

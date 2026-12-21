@@ -136,6 +136,19 @@ function luminance({ r, g, b }) {
   return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
 }
 
+/**
+ * The fill of a `color` side panel in the resolved theme: `color_dark` in the
+ * dark theme when the payload gives one, else `color`. null for any other panel.
+ * @param {unknown} panel validated side_panel
+ * @param {'light' | 'dark'} theme
+ * @returns {string | null}
+ */
+export function panelColor(panel, theme) {
+  const p = /** @type {any} */ (panel);
+  if (!p || p.kind !== 'color' || typeof p.color !== 'string') return null;
+  return theme === 'dark' && typeof p.color_dark === 'string' ? p.color_dark : p.color;
+}
+
 /** Text colour for a label on a `fill`: whichever of dark and white contrasts more. */
 export function inkOn(fill) {
   const p = parseColor(fill);

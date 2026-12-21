@@ -47,7 +47,8 @@ export type NoticeBlock =
 
 export interface NoticeMessage {
   style: NoticeStyle;
-  side_panel?: { kind: 'image'; image_id: string } | { kind: 'color'; color: string };
+  /** a color panel: `color` in the light theme, `color_dark` (when given, else `color`) in the dark one */
+  side_panel?: { kind: 'image'; image_id: string } | { kind: 'color'; color: string; color_dark?: string };
   blocks: NoticeBlock[];
 }
 

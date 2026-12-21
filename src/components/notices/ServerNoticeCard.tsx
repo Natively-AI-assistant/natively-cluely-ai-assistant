@@ -22,7 +22,7 @@ import { GenieModal } from '../ui/GenieModal';
 import { useResolvedTheme } from '../../hooks/useResolvedTheme';
 import type { RendererNotice } from '../../types/electron';
 import type { NoticeButton } from '../../lib/notices/noticeSchema.mjs';
-import { prepareNotice, spacingGap, inkOn } from '../../lib/notices/noticeView.mjs';
+import { prepareNotice, spacingGap, inkOn, panelColor } from '../../lib/notices/noticeView.mjs';
 import { NoticeBlockView, NOTICE_FONT, type BlockContext } from './noticeBlocks';
 
 const CARD_H = 440;
@@ -80,6 +80,32 @@ export const ServerNoticeCard: React.FC<ServerNoticeCardProps> = ({
     if (visible) cb.current.onShown?.();
   }, [visible, notice.campaignId]);
 
+  // Focus moves into the dialog (it is aria-modal): onto its first primary
+  // button, else the card itself, once it is drawn. When the card closes, focus
+  // goes back to where it was, unless the user has since put it elsewhere.
+  // No focus ring anywhere: the buttons show their hover look on keyboard
+  // focus, and the card has no outline.
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!visible) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const frame = requestAnimationFrame(() => {
+      const card = cardRef.current;
+      if (!card) return;
+      const target = card.querySelector<HTMLElement>('button[data-notice-primary]') ?? card;
+      try { target.focus({ preventScroll: true }); } catch { /* not focusable now */ }
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      const card = cardRef.current;
+      const active = document.activeElement;
+      const focusStillOurs = !active || active === document.body || (!!card && card.contains(active));
+      if (previous && previous.isConnected && focusStillOurs) {
+        try { previous.focus({ preventScroll: true }); } catch { /* gone */ }
+      }
+    };
+  }, [visible, notice.campaignId]);
+
   useEffect(() => {
     if (!visible) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
@@ -110,10 +136,12 @@ export const ServerNoticeCard: React.FC<ServerNoticeCardProps> = ({
   // The close sits on the panel when there is one, as on the permissions and
   // support cards; the panel's own colour decides its ink. On a picture of
   // unknown brightness it gets a small dark chip so it reads on any image.
+  // A colour panel may give a second colour for the dark theme (color_dark).
+  const panelFill = panelColor(panel, isLight ? 'light' : 'dark');
   const closeLook: CloseLook = !panel
     ? { ink: palette.muted, chip: false }
-    : panel.kind === 'color'
-    ? { ink: inkOn(panel.color), chip: false }
+    : panelFill !== null
+    ? { ink: inkOn(panelFill), chip: false }
     : { ink: '#FFFFFF', chip: true };
 
   return (
@@ -136,10 +164,14 @@ export const ServerNoticeCard: React.FC<ServerNoticeCardProps> = ({
           : 'inset 0 0 0 1px rgba(255,255,255,0.08), ' + SHADOW_DARK,
         fontFamily: NOTICE_FONT,
         WebkitFontSmoothing: 'antialiased',
+        outline: 'none',
       } as React.CSSProperties}
+      cardRef={cardRef}
       cardProps={{
         role: 'dialog',
         'aria-modal': true,
+        // focusable from code only (the fallback focus target), never by Tab
+        tabIndex: -1,
         'aria-labelledby': firstHeading >= 0 ? headingId : undefined,
         'data-genie-view': view,
       }}
@@ -179,7 +211,7 @@ export const ServerNoticeCard: React.FC<ServerNoticeCardProps> = ({
             <div style={{
               position: 'relative', flex: 1,
               borderRadius: '14px', overflow: 'hidden',
-              background: panel.kind === 'color' ? panel.color : (isLight ? '#EEEFF2' : 'rgba(0,0,0,0.3)'),
+              background: panelFill ?? (isLight ? '#EEEFF2' : 'rgba(0,0,0,0.3)'),
               boxShadow: isLight ? 'inset 0 0 0 1px rgba(11,16,32,0.07)' : 'none',
             }}>
               {panel.kind === 'image' && <PanelImage dataUrl={images[panel.image_id]} />}

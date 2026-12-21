@@ -136,6 +136,14 @@ test('colours come from the validated style for the resolved theme', () => {
   assert.match(card, /style\[\s*isLight \? 'light' : 'dark'\s*\]|isLight \? style\.light : style\.dark/);
 });
 
+test('item 18: a colour panel draws color_dark in the dark theme (panelColor), and its close ink follows', () => {
+  const card = code(CARD);
+  assert.match(card, /const panelFill = panelColor\(panel, isLight \? 'light' : 'dark'\)/);
+  assert.match(card, /background: panelFill \?\?/);
+  assert.match(card, /ink: inkOn\(panelFill\)/);
+  assert.doesNotMatch(card, /panel\.color\b/, 'never the light colour alone');
+});
+
 test('close: a button at the top right, Escape and the backdrop; no focus rings', () => {
   const card = code(CARD);
   assert.match(card, /aria-label="Close"/);
@@ -150,6 +158,23 @@ test('close: a button at the top right, Escape and the backdrop; no focus rings'
   }
   assert.match(code(BLOCKS), /outline:\s*'none'/);
   assert.match(card, /outline:\s*'none'/);
+});
+
+test('item 16: focus moves into the dialog on open (first primary button, else the card) and goes back on close; still no ring', () => {
+  const card = code(CARD);
+  assert.match(card, /cardRef=\{cardRef\}/);
+  assert.match(card, /tabIndex: -1/);
+  assert.match(card, /querySelector<HTMLElement>\('button\[data-notice-primary\]'\) \?\? card/);
+  assert.match(card, /target\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(card, /const previous = document\.activeElement instanceof HTMLElement/);
+  assert.match(card, /previous\.isConnected && focusStillOurs[\s\S]{0,80}previous\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(card, /cancelAnimationFrame\(frame\)/);
+  // the focus target never draws a ring
+  assert.match(card, /outline: 'none',\s*\} as React\.CSSProperties\}\s*cardRef=\{cardRef\}/);
+  const blocks = code(BLOCKS);
+  assert.match(blocks, /data-notice-primary=\{button\.style === 'primary' \? '' : undefined\}/);
+  assert.match(blocks, /outline: 'none'/);
+  for (const src of [card, blocks]) assert.doesNotMatch(src, /focus-visible:ring|outline: '[1-9]|boxShadow:[^\n]*focus/);
 });
 
 test('buttons are real buttons', () => {
@@ -180,6 +205,15 @@ test('the host records shown, clicked (with the button id), closed and render_fa
   assert.match(host, /recordNotice\([^)]*'clicked',\s*\{\s*buttonId:/);
   assert.match(host, /recordNotice\([^)]*'closed'/);
   assert.match(host, /recordNotice\([^)]*'render_failed'/);
+});
+
+test('item 4: every record carries the version the host drew (the pinned notice), not the latest one', () => {
+  const host = code(HOST);
+  assert.match(host, /noticesRecord\?\.\(drawn\.campaignId, event, \{ \.\.\.meta, version: drawn\.version \}\)/);
+  for (const ev of ['shown', 'clicked', 'closed', 'render_failed']) {
+    assert.match(host, new RegExp(`recordNotice\\(forced, drawn, '${ev}'`), ev);
+  }
+  assert.match(host, /const drawn = pinnedRef\.current;/);
 });
 
 test('the host routes button actions through the existing openers', () => {
@@ -243,6 +277,16 @@ test('the update button asks for the update card through UpdateBanner, with Sett
   const onError = banner.slice(banner.indexOf('onUpdateError('), banner.indexOf('onUpdateError(') + 400);
   assert.match(onError, /updateRequest\.noRelease\(\)/);
   assert.doesNotMatch(banner, /userAskedRef/);
+});
+
+test('item 17: the request is tied to its own check and ends when UpdateBanner unmounts', () => {
+  const banner = code('components/UpdateBanner.tsx');
+  assert.match(banner, /const req = updateRequest\.request\(onNoRelease\);/);
+  assert.match(banner, /\.then\(\(r\) => updateRequest\.checkFinished\(req, [\s\S]{0,80}?success !== false\)\)/);
+  assert.match(banner, /\.catch\(\(\) => updateRequest\.checkFinished\(req, false\)\)/);
+  assert.match(banner, /onUpdateChecking\?\.\(\(\) => updateRequest\.checkStarted\(\)\)/);
+  const cleanup = banner.slice(banner.indexOf('unsubChecking?.();'), banner.indexOf('unsubChecking?.();') + 300);
+  assert.match(cleanup, /updateRequest\.cancel\(\);/);
 });
 
 test('App reads a notice into state only when it changed (campaign or picture set)', () => {
