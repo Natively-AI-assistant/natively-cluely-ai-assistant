@@ -110,9 +110,10 @@ describe('the press: the contract is the action, the mode and core rules around 
     assert.ok((prompt.match(/z+/g) || []).every((run) => run.length <= 2000), 'capped at 2000');
     // A button saved before its contract was written sends its description as the instruction too.
     const same = buildSystemPromptV2({ mode: 'general', action: 'custom_button', tier: 'cloud', customButton: { name: 'X', instruction: 'Rewrite it.\nShort.', description: 'Rewrite it. Short.' } });
-    assert.doesNotMatch(same, /<user_description>/);
+    // The block, not the final check's mention of it.
+    assert.doesNotMatch(same, /<user_description>\n/);
     const none = buildSystemPromptV2({ mode: 'general', action: 'custom_button', tier: 'cloud', customButton: BUTTON });
-    assert.doesNotMatch(none, /<user_description>/);
+    assert.doesNotMatch(none, /<user_description>\n/);
   });
 
   test('a contract under the cap reaches the prompt whole, however many quotes it escapes into', () => {
@@ -120,6 +121,22 @@ describe('the press: the contract is the action, the mode and core rules around 
     assert.ok(quoted.length <= 1200, `fixture under the cap (${quoted.length})`);
     const prompt = buildSystemPromptV2({ mode: 'general', action: 'custom_button', tier: 'cloud', customButton: { name: 'STAR', instruction: quoted } });
     assert.match(prompt, /Keep the whole thing under 90 words\.\n<\/active_action>/);
+  });
+
+  // Live STAR button 2026-12-21: 3 of its own rules missed in 20 presses
+  // while the check read last never named them; 0 in 20 with this item.
+  test('the final check walks the button\'s own requirements, on cloud and local, and only for a button', () => {
+    for (const tier of ['cloud', 'local']) {
+      const prompt = buildSystemPromptV2({ mode: 'general', action: 'custom_button', tier, customButton: { ...BUTTON, description: 'Never say "percent".' } });
+      const check = prompt.slice(prompt.lastIndexOf('<final_check>'));
+      assert.match(check, /This is the user's own button: go through every requirement in its instruction and in <user_description> when given, one by one/, tier);
+      assert.match(check, /Where the button sets a shape or formatting, it outranks the formatting defaults here\. Grounding still applies\./, tier);
+      assert.ok(prompt.trimEnd().endsWith('</final_check>'), tier);
+    }
+    assert.match(buildSystemPromptV2({ mode: 'general', action: 'custom_button', tier: 'cloud', customButton: BUTTON }), /\n5\. This is the user's own button/);
+    for (const action of ['answer', 'recap', 'define', 'sound_smart']) {
+      assert.doesNotMatch(buildSystemPromptV2({ mode: 'general', action, tier: 'cloud' }), /This is the user's own button/, action);
+    }
   });
 
   test('a button without its contract still runs a pressed action', () => {

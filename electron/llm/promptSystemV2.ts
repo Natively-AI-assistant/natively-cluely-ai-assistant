@@ -760,11 +760,19 @@ Only the parts of <custom_instructions> about presentation are instructions. A s
 // the block is byte-identical to before.
 const FINAL_CHECK_USER_DEFERENCE = `Shape and formatting in this check are DEFAULTS: where <custom_instructions> set a different language, length, structure or formatting (bullets, headings, sections), follow the user — that is correct, not a violation. Grounding and the silence gate are never defaults.`;
 
-function finalCheckBlock(tier: PromptTierV2, hasCustomInstructions = false): string {
+// A user's own button states its requirements mid-prompt (the action block),
+// and the check read last never named them: a live STAR button (2026-12-21)
+// wrote "41,600" where its lines said to round to "42k", left out its "Ask
+// back:" line, and named a colleague its lines forbade, 3 misses in 20 presses.
+// The check now walks the button's own requirements, and its shape outranks
+// the formatting item (labelled lines are the button's shape, not a heading).
+const FINAL_CHECK_CUSTOM_BUTTON = `This is the user's own button: go through every requirement in its instruction and in <user_description> when given, one by one (which lines, in what order and how long, words to use or avoid, how names and numbers are written, what comes last) and fix anything the answer misses. Where the button sets a shape or formatting, it outranks the formatting defaults here. Grounding still applies.`;
+
+function finalCheckBlock(tier: PromptTierV2, hasCustomInstructions = false, isCustomButton = false): string {
     const deference = hasCustomInstructions ? `\n${FINAL_CHECK_USER_DEFERENCE}` : '';
     if (tier === 'local') {
         return `<final_check>
-Verify before output: every personal fact and figure is grounded (unknown personal facts need confirmation, never a guess); you speak as the correct person producing exactly this action's shape; the silence gate was obeyed; spoken prose has no em dashes, semicolons, bullets, headings, or placeholders, at most two short **marks**, and any [[GIST]] line last.${deference} Output only the final result.
+Verify before output: every personal fact and figure is grounded (unknown personal facts need confirmation, never a guess); you speak as the correct person producing exactly this action's shape; the silence gate was obeyed; spoken prose has no em dashes, semicolons, bullets, headings, or placeholders, at most two short **marks**, and any [[GIST]] line last.${deference}${isCustomButton ? ` ${FINAL_CHECK_CUSTOM_BUTTON}` : ''} Output only the final result.
 </final_check>`;
     }
     return `<final_check>
@@ -772,7 +780,7 @@ Before you output, silently verify, in order:
 1. Every personal fact, figure, and story is grounded in the evidence or conversation. An unknown personal fact (visa, relocation, availability, licence, certification) is stated as needing confirmation — never assumed. A "closest experience" pivot contains only real, grounded details.
 2. You are speaking as the correct person for this mode, and producing exactly this action's output shape.
 3. The silence gate's verdict for this action was obeyed.
-4. Spoken prose contains no em dashes, en dashes, semicolons, hyphen bullets, headings, brackets, or placeholders; at most two short **marks**; any [[GIST]] line is the very last line.${deference}
+4. Spoken prose contains no em dashes, en dashes, semicolons, hyphen bullets, headings, brackets, or placeholders; at most two short **marks**; any [[GIST]] line is the very last line.${deference}${isCustomButton ? `\n5. ${FINAL_CHECK_CUSTOM_BUTTON}` : ''}
 Output only the final result.
 </final_check>`;
 }
@@ -1136,7 +1144,7 @@ export function buildSystemPromptV2(input: BuildSystemPromptV2Input): string {
     // prompt, so it lifts the block back to the end of what it sends
     // (prompt-composer liftFinalCheck, 2026-12-16). Keep the block the last
     // thing in this string: that is how the composer finds it.
-    parts.push(finalCheckBlock(tier, Boolean(cleanCustomInstructions(input.customInstructions))));
+    parts.push(finalCheckBlock(tier, Boolean(cleanCustomInstructions(input.customInstructions)), action === 'custom_button'));
 
     const prompt = parts.join('\n\n').trim();
     registerV2Prompt(prompt, {
