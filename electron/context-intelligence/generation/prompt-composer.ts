@@ -2827,7 +2827,16 @@ const EARN_ASK_RE = /\b(?:(?:before|after) tax(?:es)?|take[- ]home|what (?:would
  * about 4 of 8 without). NATIVELY_CALC_FINAL_ASK=0 turns these off.
  */
 const FINAL_ASK_RE = /\b(?:final (?:number|figure|price|amount|total|cost)|all[- ]in|everything in|grand total|in (?:dollars|euros|pounds|usd|eur|gbp|us dollars)|(?:what'?s|what is|how much is) (?:that|it|this) in|(?:would|will) (?:\w+ ){0,3}just about do(?: it)?|(?:is|are|would|will) (?:\w+ ){0,3}big enough|(?:does|do|would|will) (?:\w+ ){0,2}(?:still )?fit|(?:is|would) (?:that|it|this) (?:be )?enough|worth it|worth the (?:money|cost|price|investment)|pays? (?:for )?itself|pays? off|come out ahead)\b/i;
+/**
+ * A TARGET WORKED BACK FROM SCORES (2026-12-21). "if i get 80 in quizzes 55 in the midterm and 70 on the project what do
+ * i need in the exam for 70 overall": the answer said "31.5 divided by 0.4 is 77.5" (78.75) in 3 of 4 recordings of both
+ * prompts, and "if I got eighty ..., what's my mark?" under the lecturer's weights was 61.5 or 66.5 for 64.5. Only a
+ * question that names three or more figures and asks for a mark, a grade or what is needed for a target.
+ * NATIVELY_CALC_TARGET_ASK=0 turns it off.
+ */
+const TARGET_ASK_RE = /\b(?:what do i need|what would i need|what will i need|how much do i need|what (?:do|would) (?:we|you) need)\b[^?]{0,60}\b(?:for|to (?:get|reach|hit|make|pass))\s+(?:an? )?\d|\bwhat(?:'s| is| would be) (?:my|the|her|his|their) (?:final |overall |course |total )?(?:mark|grade|score|average)\b/i;
 const asksASum = (q: string): boolean => QUANT_ASK_RE.test(q) || (process.env.NATIVELY_CALC_EARN_ASK !== '0' && EARN_ASK_RE.test(q))
+  || (process.env.NATIVELY_CALC_TARGET_ASK !== '0' && TARGET_ASK_RE.test(q) && (q.match(NUMBER_TOKEN_RE) ?? []).length >= 3)
   || (process.env.NATIVELY_CALC_FINAL_ASK !== '0' && FINAL_ASK_RE.test(q));
 const QUANT_CODE_RE = /\b(?:complexity|big[- ]?o|O\(|algorithm|code|function|implement|array|linked list|recursion|runtime|sql|query|regex|leetcode)\b/i;
 const NUMBER_TOKEN_RE = /\$?\d[\d,]*(?:\.\d+)?%?|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)\b/gi;

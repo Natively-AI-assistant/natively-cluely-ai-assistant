@@ -101,6 +101,71 @@ export function dateSums(now: Date, documents: string | undefined): string[] {
     const said = `${n} ${working ? 'working ' : ''}day${n === 1 ? '' : 's'} after ${label(from)} is ${label(to)}${working ? `, counting Monday to ${sixDays ? 'Saturday' : 'Friday'}` : ''}`;
     if (!out.includes(said)) out.push(said);
   }
+  if (process.env.NATIVELY_DATE_SUMS_CROSS_LINE !== '0') for (const said of crossLineSums(d0, documents)) if (out.length < DATE_SUMS_MAX_ITEMS && !out.includes(said)) out.push(said);
+  return out;
+}
+
+const NOT_HOLIDAYS_RE = /\b(?:not|excluding|except|without|skipping)\s+(?:the\s+)?(?:public\s+|bank\s+)?holidays\b|\bpublic\s+holidays\s+(?:are\s+)?(?:not|excluded)\b/i;
+const HOLIDAY_DATE_RE = new RegExp(String.raw`(?<![\p{L}\d])(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?${MONTH}\b|\b${MONTH}\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?![\p{L}\d])`, 'giu');
+
+/**
+ * THE DATE ON ONE LINE, THE PERIOD ON ANOTHER, THE HOLIDAYS ON A THIRD (2026-12-21).
+ * The account: "Refund RF-2291 ... in the refund batch starting Thursday 25 March 2027." The sheet: "Refunds are paid
+ * within 10 working days after the start date of the refund batch. Working days are Monday to Friday, not public
+ * holidays." and, elsewhere, "Public holidays in March and April 2027: Good Friday 26 March, Easter Monday 29 March."
+ * Monday 12 April is the answer; Thursday 8 April (holidays counted) and Friday 9 April were given instead, in every
+ * recording of both prompts, and then repeated in the summary and the write-up of the same meeting (7 serious flaws).
+ * Only: one period "N working days after <event>" on a line that has no date, the event's last two words (here
+ * "refund batch") on exactly ONE other line that holds exactly one date, and, when the period line says that public
+ * holidays do not count, the dates of the lines that name holidays. NATIVELY_DATE_SUMS_CROSS_LINE=0 turns it off.
+ */
+function crossLineSums(d0: Date, documents: string | undefined): string[] {
+  const lines = String(documents ?? '').split('\n').filter((l) => l.trim() && !SPOKEN_LINE_RE.test(l));
+  const out: string[] = [];
+  for (const line of lines) {
+    if (out.length >= DATE_SUMS_MAX_ITEMS) break;
+    const periods = [...line.matchAll(PERIOD_RE)];
+    if (periods.length !== 1 || oneDate(line, d0.getFullYear())) continue;
+    const p = periods[0];
+    // "within 10 working days after the start date of the refund batch": the period matched is "within 10 working
+    // days" and "after <event>" follows it; "10 working days after <event>" ends in the word itself.
+    const tail = line.slice((p.index ?? 0) + p[0].length);
+    const afterEvent = /(?:after|later)$/i.test(p[0]) ? tail : /^\s+after\b/i.exec(tail) ? tail.replace(/^\s+after\b/i, '') : null;
+    if (afterEvent === null) continue;
+    const kind = (p[2] ?? p[4] ?? '').toLowerCase();
+    if (kind !== 'working' && kind !== 'business') continue;
+    const raw = (p[1] ?? p[3] ?? '').toLowerCase();
+    const n = /^\d+$/.test(raw) ? Number(raw) : WORDS[raw];
+    if (!n || n < 1 || n > DATE_SUMS_MAX_DAYS) continue;
+    const phrase = (afterEvent.split(/[.;,(]/)[0].match(/\p{L}{4,}/gu) ?? []).filter((w) => !/^(?:date|that|this|the|then)$/i.test(w));
+    if (phrase.length < 2) continue;
+    const keys = phrase.slice(-2).map((w) => w.toLowerCase().slice(0, 5));
+    const dated = lines.filter((l) => l !== line && keys.every((k) => l.toLowerCase().includes(k)) && oneDate(l, d0.getFullYear()));
+    if (dated.length !== 1) continue;
+    const from = oneDate(dated[0], d0.getFullYear());
+    if (!from) continue;
+    const sixDays = SIX_DAY_RE.test(line);
+    const skipHolidays = NOT_HOLIDAYS_RE.test(line);
+    const holidays: Date[] = [];
+    if (skipHolidays) for (const l of lines) {
+      if (!/holiday/i.test(l)) continue;
+      for (const m of l.matchAll(HOLIDAY_DATE_RE)) {
+        const day = Number(m[1] ?? m[4]); const month = monthIndex(m[2] ?? m[3]);
+        const h = real(from.getUTCFullYear(), month, day);
+        if (h && h.getTime() > from.getTime() && !holidays.some((x) => x.getTime() === h.getTime())) holidays.push(h);
+      }
+    }
+    const to = new Date(from.getTime());
+    const skipped: Date[] = [];
+    for (let left = n; left > 0;) {
+      to.setUTCDate(to.getUTCDate() + 1);
+      const dow = to.getUTCDay();
+      if (dow === 0 || (!sixDays && dow === 6)) continue;
+      if (holidays.some((h) => h.getTime() === to.getTime())) { skipped.push(new Date(to.getTime())); continue; }
+      left -= 1;
+    }
+    out.push(`${n} working days after ${label(from)} is ${label(to)}, counting Monday to ${sixDays ? 'Saturday' : 'Friday'}${skipped.length ? ` and skipping the public holidays the documents name (${skipped.map(label).join(', ')})` : ''}`);
+  }
   return out;
 }
 

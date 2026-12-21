@@ -118,7 +118,11 @@ function daysNote(question: string, lines: string[], now: Date): string {
   for (const m of line.matchAll(DAYS_IN_RANGE_RE)) { const k = /^week/i.test(m[3]) ? 7 : 1; counts.add(Number(m[1]) * k); counts.add(Number(m[2]) * k); }
   if (!event || !counts.size) return '';
   // The event's date: a line of the documents that names the event and one full date.
-  const dated = lines.filter((l) => l !== line && new RegExp(String.raw`\b${event.slice(0, 5)}`, 'i').test(l)).map((l) => [...l.matchAll(FULL_DATE_RE)]).filter((ms) => ms.length === 1);
+  // A line that holds a range ("Dates: Friday 9 April to Sunday 11 April 2027") gives no single date for the event: only
+  // the end carries a year, and the sum was counted back from 11 April instead of the start on 9 April (2026-12-21, a
+  // wrong balance date in 2 of 2 recordings where the original prompt had it right). Any line with two dates is left out.
+  const MENTIONS_RE = /\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b/gi;
+  const dated = lines.filter((l) => l !== line && new RegExp(String.raw`\b${event.slice(0, 5)}`, 'i').test(l) && (l.match(MENTIONS_RE) ?? []).length === 1).map((l) => [...l.matchAll(FULL_DATE_RE)]).filter((ms) => ms.length === 1);
   if (dated.length !== 1) return '';
   const [, d, month, y] = dated[0][0];
   const eventDate = new Date(Number(y), MONTHS.indexOf(month), Number(d));
