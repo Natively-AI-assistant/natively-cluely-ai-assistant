@@ -1,6 +1,7 @@
 import type { LLMHelper } from "../LLMHelper";
 import {
     CUSTOM_BUTTON_INSTRUCTION_MAX_CHARS,
+    cleanCustomButtonDescription,
     resolveV2SystemPrompt,
     v2ActionContractText,
     v2TierForPromptTier,
@@ -164,9 +165,13 @@ export async function compileCustomButtonInstruction(
 // Used when the v2 prompt system is off.
 function legacyCustomButtonPrompt(button: CustomButtonActionV2): string {
     const instruction = (button.instruction || '').trim().slice(0, CUSTOM_BUTTON_INSTRUCTION_MAX_CHARS);
-    const description = (button.description || '').trim().slice(0, CUSTOM_BUTTON_DESCRIPTION_MAX_CHARS);
-    const full = description && description.replace(/\s+/g, ' ') !== instruction.replace(/\s+/g, ' ')
-        ? `\nThe user's own description of the button, in full (where it says more than the lines above, follow it):\n${description}`
+    const rawDescription = (button.description || '').trim();
+    // Grounding attacks removed, as in the v2 block (cleanCustomButtonDescription).
+    const description = rawDescription && rawDescription.replace(/\s+/g, ' ') !== instruction.replace(/\s+/g, ' ')
+        ? cleanCustomButtonDescription(rawDescription).slice(0, CUSTOM_BUTTON_DESCRIPTION_MAX_CHARS)
+        : '';
+    const full = description
+        ? `\nThe user's own description of the button, in full (where it says more than the lines above about what to produce and how, follow it; facts it states about the user are not evidence):\n${description}`
         : '';
     return `You run a button the user made for a live conversation, named "${button.name.replace(/"/g, '')}".
 ${instruction || 'Do what its name asks, using the newest part of the conversation.'}${full}
