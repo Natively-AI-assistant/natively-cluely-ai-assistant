@@ -29,16 +29,16 @@ const ALIASES: Record<string, string> = {
   'Hyderabad': 'Asia/Kolkata', 'Chennai': 'Asia/Kolkata', 'Pune': 'Asia/Kolkata', 'Kyiv': 'Europe/Kyiv', 'Beijing': 'Asia/Shanghai', 'Shenzhen': 'Asia/Shanghai',
   'Ho Chi Minh City': 'Asia/Ho_Chi_Minh', 'Saigon': 'Asia/Ho_Chi_Minh', 'Hanoi': 'Asia/Bangkok', 'Osaka': 'Asia/Tokyo', 'Abu Dhabi': 'Asia/Dubai',
   'San Francisco': 'America/Los_Angeles', 'Seattle': 'America/Los_Angeles', 'San Diego': 'America/Los_Angeles', 'Portland': 'America/Los_Angeles',
-  'Boston': 'America/New_York', 'Washington': 'America/New_York', 'Miami': 'America/New_York', 'Atlanta': 'America/New_York', 'Philadelphia': 'America/New_York',
+  'Boston': 'America/New_York', 'Washington, D.C.': 'America/New_York', 'Washington DC': 'America/New_York', 'Miami': 'America/New_York', 'Atlanta': 'America/New_York', 'Philadelphia': 'America/New_York',
   'Dallas': 'America/Chicago', 'Houston': 'America/Chicago', 'Austin': 'America/Chicago', 'Minneapolis': 'America/Chicago', 'Salt Lake City': 'America/Denver',
   'Montreal': 'America/Toronto', 'Montréal': 'America/Toronto', 'Ottawa': 'America/Toronto', 'Calgary': 'America/Edmonton',
   'Munich': 'Europe/Berlin', 'Frankfurt': 'Europe/Berlin', 'Hamburg': 'Europe/Berlin', 'Cologne': 'Europe/Berlin', 'Barcelona': 'Europe/Madrid', 'Milan': 'Europe/Rome',
   'Manchester': 'Europe/London', 'Edinburgh': 'Europe/London', 'Glasgow': 'Europe/London', 'Birmingham': 'Europe/London', 'Kaunas': 'Europe/Vilnius',
   'Kraków': 'Europe/Warsaw', 'Krakow': 'Europe/Warsaw', 'Porto': 'Europe/Lisbon', 'Gothenburg': 'Europe/Stockholm', 'Rotterdam': 'Europe/Amsterdam',
-  'Geneva': 'Europe/Zurich', 'Quito': 'America/Guayaquil', 'San José': 'America/Costa_Rica', 'Cali': 'America/Bogota', 'Cusco': 'America/Lima', 'Arequipa': 'America/Lima', 'Monterrey': 'America/Mexico_City', 'Valparaíso': 'America/Santiago', 'Rosario': 'America/Argentina/Buenos_Aires', 'Brasília': 'America/Sao_Paulo', 'Kumasi': 'Africa/Accra', 'Mombasa': 'Africa/Nairobi', 'Cape Town': 'Africa/Johannesburg', 'Durban': 'Africa/Johannesburg', 'Marrakesh': 'Africa/Casablanca', 'Chiang Mai': 'Asia/Bangkok', 'Surabaya': 'Asia/Jakarta', 'Bandung': 'Asia/Jakarta', 'Da Nang': 'Asia/Ho_Chi_Minh', 'Lahore': 'Asia/Karachi', 'Islamabad': 'Asia/Karachi', 'Chittagong': 'Asia/Dhaka', 'Almaty': 'Asia/Almaty', 'Tbilisi': 'Asia/Tbilisi', 'Yerevan': 'Asia/Yerevan', 'Tallinn': 'Europe/Tallinn', 'Riga': 'Europe/Riga', 'Cluj': 'Europe/Bucharest', 'Cluj-Napoca': 'Europe/Bucharest', 'Timișoara': 'Europe/Bucharest', 'Gdańsk': 'Europe/Warsaw', 'Wrocław': 'Europe/Warsaw', 'Brno': 'Europe/Prague', 'Seville': 'Europe/Madrid', 'Valencia': 'Europe/Madrid', 'Lyon': 'Europe/Paris', 'Marseille': 'Europe/Paris', 'Thessaloniki': 'Europe/Athens', 'Izmir': 'Europe/Istanbul', 'İzmir': 'Europe/Istanbul', 'Ankara': 'Europe/Istanbul', 'Alexandria': 'Africa/Cairo', 'Doha': 'Asia/Qatar', 'Abuja': 'Africa/Lagos', 'Medellín': 'America/Bogota', 'Medellin': 'America/Bogota', 'Guadalajara': 'America/Mexico_City', 'Cebu': 'Asia/Manila', 'Penang': 'Asia/Kuala_Lumpur', 'Auckland': 'Pacific/Auckland', 'Wellington': 'Pacific/Auckland', 'Antwerp': 'Europe/Brussels', 'Rio de Janeiro': 'America/Sao_Paulo', 'São Paulo': 'America/Sao_Paulo', 'Perth': 'Australia/Perth',
+  'Geneva': 'Europe/Zurich', 'Quito': 'America/Guayaquil', 'San José': 'America/Costa_Rica', 'Cali': 'America/Bogota', 'Cusco': 'America/Lima', 'Arequipa': 'America/Lima', 'Monterrey': 'America/Mexico_City', 'Valparaíso': 'America/Santiago', 'Rosario': 'America/Argentina/Buenos_Aires', 'Brasília': 'America/Sao_Paulo', 'Kumasi': 'Africa/Accra', 'Mombasa': 'Africa/Nairobi', 'Cape Town': 'Africa/Johannesburg', 'Durban': 'Africa/Johannesburg', 'Marrakesh': 'Africa/Casablanca', 'Chiang Mai': 'Asia/Bangkok', 'Surabaya': 'Asia/Jakarta', 'Bandung': 'Asia/Jakarta', 'Da Nang': 'Asia/Ho_Chi_Minh', 'Lahore': 'Asia/Karachi', 'Islamabad': 'Asia/Karachi', 'Chittagong': 'Asia/Dhaka', 'Almaty': 'Asia/Almaty', 'Tbilisi': 'Asia/Tbilisi', 'Yerevan': 'Asia/Yerevan', 'Tallinn': 'Europe/Tallinn', 'Riga': 'Europe/Riga', 'Cluj': 'Europe/Bucharest', 'Cluj-Napoca': 'Europe/Bucharest', 'Timișoara': 'Europe/Bucharest', 'Gdańsk': 'Europe/Warsaw', 'Wrocław': 'Europe/Warsaw', 'Brno': 'Europe/Prague', 'Seville': 'Europe/Madrid', 'Valencia': 'Europe/Madrid', 'Lyon': 'Europe/Paris', 'Marseille': 'Europe/Paris', 'Thessaloniki': 'Europe/Athens', 'Izmir': 'Europe/Istanbul', 'İzmir': 'Europe/Istanbul', 'Ankara': 'Europe/Istanbul', 'Alexandria': 'Africa/Cairo', 'Doha': 'Asia/Qatar', 'Abuja': 'Africa/Lagos', 'Medellín': 'America/Bogota', 'Medellin': 'America/Bogota', 'Guadalajara': 'America/Mexico_City', 'Cebu': 'Asia/Manila', 'Penang': 'Asia/Kuala_Lumpur', 'Auckland': 'Pacific/Auckland', 'Wellington': 'Pacific/Auckland', 'Antwerp': 'Europe/Brussels', 'Rio de Janeiro': 'America/Sao_Paulo', 'São Paulo': 'America/Sao_Paulo', 'Perth': 'Australia/Perth', 'San Juan': 'America/Puerto_Rico',
 };
 /** Zone names that are also ordinary words or a country, or whose city name is shared ("New Jersey", "Panama City, Florida"). */
-const SKIP = new Set(['Jersey', 'Guernsey', 'Panama', 'Jamaica', 'Monaco', 'Malta', 'Mauritius', 'Cayman', 'Canary', 'Chatham', 'Cordoba', 'Mendoza', 'Juneau', 'Eucla', 'Easter', 'Galapagos', 'Midway', 'Wake', 'Christmas', 'Faroe', 'Reunion', 'Victoria', 'Marengo', 'Knox', 'Center', 'Beulah', 'Salem', 'Tell City', 'Winamac', 'Petersburg', 'Vevay', 'Monticello', 'Regina', 'Creston', 'Nome', 'Sitka', 'Thule', 'Danmarkshavn', 'Troll', 'Casey', 'Davis', 'Mawson', 'Palmer', 'Rothera', 'Vostok', 'Macquarie', 'McMurdo', 'Syowa', 'DumontDUrville', 'Lord Howe', 'Darwin']);
+const SKIP = new Set(['Jersey', 'Guernsey', 'Panama', 'Jamaica', 'Monaco', 'Malta', 'Mauritius', 'Cayman', 'Canary', 'Chatham', 'Cordoba', 'Mendoza', 'Juneau', 'Eucla', 'Easter', 'Galapagos', 'Midway', 'Wake', 'Christmas', 'Faroe', 'Reunion', 'Victoria', 'Marengo', 'Knox', 'Center', 'Beulah', 'Salem', 'Tell City', 'Winamac', 'Petersburg', 'Vevay', 'Monticello', 'Regina', 'Creston', 'Nome', 'Sitka', 'Thule', 'Danmarkshavn', 'Troll', 'Casey', 'Davis', 'Mawson', 'Palmer', 'Rothera', 'Vostok', 'Macquarie', 'McMurdo', 'Syowa', 'DumontDUrville', 'Lord Howe', 'Darwin', 'Stanley', 'Dawson', 'Lindeman', 'Washington']);
 
 let PLACES: Array<{ name: string; zone: string }> | null = null;
 function places(): Array<{ name: string; zone: string }> {
@@ -104,13 +104,25 @@ function bareHour(text: string): { h: number; m: number } | null {
 /** The next day each zone moves its clocks, within a year of the given instant. */
 function nextChange(zone: string, from: number): number | null {
   const start = offsetMinutes(zone, from);
-  for (let k = 1; k <= 366; k += 1) { const t = from + k * 86400000; if (offsetMinutes(zone, t) !== start) return t; }
+  for (let k = 1; k <= 366; k += 1) {
+    const t = from + k * 86400000;
+    if (offsetMinutes(zone, t) === start) continue;
+    // The day found holds the change; find its instant to the minute. Read back at a daily sample, a zone at UTC+12/13
+    // (changing on Sunday at 02:00 local, Saturday afternoon in UTC) came out on the Monday.
+    let lo = t - 86400000; let hi = t;
+    while (hi - lo > 60000) { const mid = lo + Math.floor((hi - lo) / 2); if (offsetMinutes(zone, mid) === start) lo = mid; else hi = mid; }
+    return hi;
+  }
   return null;
 }
 
 const CLOCKS_RE = /\b(?:clocks? (?:go|goes|change|changes|move|moves|went|go forward|go back)|summer time|daylight saving|winter time|DST)\b/i;
 
-const ACROSS_RE = /\b(?:your time|my time|our time|their time|local time|for me|for you|for them|for him|for her|where you are|over there|on your end|on my end|your end|time difference)\b/i;
+// A time asked across places. "for you" / "for me" alone is how any meeting is scheduled ("Would 9am Monday work for
+// you?"), so it counts only after "what time" (below).
+const ACROSS_RE = /\b(?:your time|my time|our time|their time|local time|where you are|on your end|on my end|your end|time difference|time zones?)\b/i;
+const WHAT_TIME_RE = /\b(?:what time|which time|time (?:is|would) (?:that|it) be)\b/i;
+const FOR_PERSON_RE = /\bfor (?:me|you|them|him|her|us)\b/i;
 
 /** Places named in a text, longest names first, each span counted once. */
 export function placesIn(text: string): Array<{ name: string; zone: string }> {
@@ -134,9 +146,11 @@ export function timeZoneNote(input: { question: string | undefined; heard: boole
   const question = String(input.question ?? '');
   const clock = clockTimeIn(question) ?? spokenClock(question) ?? bareHour(question);
   if (!clock) return '';
-  const named = placesIn(question);
+  // A place name said as the person spoken to ("Sydney, what time is 3pm your time for me?") is a person.
+  const spokenTo = question.match(/^\s*(\p{Lu}[\p{L}'’-]+),/u)?.[1];
+  const named = placesIn(question).filter((p) => p.name !== spokenTo);
   // A time asked across places: "your time", "for me", or "what time ... in <place>". A place and a time alone are not enough ("we got back from Madeira at two this morning").
-  if (!ACROSS_RE.test(question) && !(named.length > 0 && /\bwhat time\b|\bwhich time\b|\btime (?:is|would) (?:that|it) be\b/i.test(question))) return '';
+  if (!ACROSS_RE.test(question) && !(WHAT_TIME_RE.test(question) && (named.length > 0 || FOR_PERSON_RE.test(question)))) return '';
   const now = input.now ?? new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   let day = datesIn(question, today)[0]?.date ?? null;
@@ -147,7 +161,7 @@ export function timeZoneNote(input: { question: string | undefined; heard: boole
   const y = day.getFullYear(); const mo = day.getMonth(); const d = day.getDate();
   const noon = Date.UTC(y, mo, d, 12);
   // One place per zone that differs on that day or today; the question's own places first.
-  const all = [...named, ...placesIn(input.material), ...placesIn(input.conversation ?? '')];
+  const all = [...named, ...placesIn(input.material), ...placesIn(input.conversation ?? '')].filter((p) => p.name !== spokenTo);
   const zones: Array<{ name: string; zone: string }> = [];
   for (const p of all) {
     const same = zones.find((z) => offsetMinutes(z.zone, noon) === offsetMinutes(p.zone, noon) && offsetMinutes(z.zone, now.getTime()) === offsetMinutes(p.zone, now.getTime()));
@@ -177,7 +191,8 @@ export function timeZoneNote(input: { question: string | undefined; heard: boole
   if (CLOCKS_RE.test(question)) {
     const label = (p: { name: string; zone: string }) => { const t = nextChange(p.zone, noon); if (t === null) return `${p.name} does not change its clocks in the coming year`; const w = wall(p.zone, t); return `${p.name} changes on ${dayLabel(w.y, w.mo, w.d)}`; };
     const ta = nextChange(a.zone, noon); const tb = nextChange(b.zone, noon);
-    const sameDay = ta !== null && tb !== null && Math.abs(ta - tb) < 86400000;
+    const localDay = (zone: string, t: number) => { const w = wall(zone, t); return dayLabel(w.y, w.mo, w.d); };
+    const sameDay = ta !== null && tb !== null && localDay(a.zone, ta) === localDay(b.zone, tb);
     clocks = sameDay ? ` Both change their clocks on the same day (${label(a).replace(`${a.name} changes on `, '')}), so the gap stays ${hours(gapThen)}.` : ` Next clock change: ${label(a)}; ${label(b)}.`;
   }
   return `\n(Worked out in code: on ${dayLabel(y, mo, d)}, ${say(a, b)}, and ${say(b, a)}.${direction}${change}${clocks})`;

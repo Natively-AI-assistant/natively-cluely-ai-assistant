@@ -46,6 +46,13 @@ export function deliverySlotNote(input: { question: string | undefined; heard: b
   PLURAL_DAYS_RE.lastIndex = 0;
   if (lines.length !== 1 || HOLIDAY_RE.test(lines[0])) return '';
   const line = lines[0];
+  // About this delivery: "the <thing>" asked about must be a word of the delivery line ("When will the refund arrive?"
+  // is not), and an order placed on another day ("If we order on Monday ...") is not counted from now.
+  const stem = (w: string) => w.toLowerCase().slice(0, 5);
+  const lineStems = new Set((line.match(/\p{L}{4,}/gu) ?? []).map(stem));
+  const thing = question.match(/\bwhen (?:does|do|would|will|could|can) the (\p{L}+)/iu)?.[1];
+  if (thing && !lineStems.has(stem(thing)) && !/^(?:order|goods|stock|feed|parcel|package|shipment|items?|bags?|boxes?|pallets?)$/i.test(thing)) return '';
+  if (/\b(?:order|ordered|ordering|place it|put it in)\b[^?.]{0,30}\b(?:on|by|next) (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week|month)\b|\b(?:on|by) (?:the )?\d{1,2}(?:st|nd|rd|th)?\b/i.test(question)) return '';
   const days = [...new Set((line.match(PLURAL_DAYS_RE) ?? []).map((w) => WEEKDAYS.findIndex((x) => x === w.slice(0, -1))))].filter((i) => i >= 0);
   const lead = line.match(LEAD_RE)!;
   const count = NUM[lead[1].toLowerCase()] ?? Number(lead[1]);

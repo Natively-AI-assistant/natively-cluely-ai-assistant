@@ -46,7 +46,9 @@ function phraseRe(phrase: string): RegExp {
   const words = phrase.toLowerCase().split(/\s+/);
   const last = words.pop() as string;
   const stem = last.length > 3 ? last.replace(/(?:ies|es|s)$/u, (end) => (end === 'ies' ? 'y' : '')) : last;
-  const lastRe = stem === last ? `${escapeRe(last)}(?:e?s)?` : `${escapeRe(stem)}(?:y|ies|e?s)?`;
+  // "queues", "databases", "services" lose their own "e" with the "es" cut, so the pattern lets it back in: queue,
+  // queues, database and databases all match (2026-12-21 review).
+  const lastRe = stem === last ? `${escapeRe(last)}(?:e?s)?` : `${escapeRe(stem)}(?:y|ies|e?s|e)?`;
   return new RegExp(`(?<![\\p{L}\\p{N}])${[...words.map(escapeRe), lastRe].join('[\\s-]+')}(?![\\p{L}\\p{N}])`, 'iu');
 }
 

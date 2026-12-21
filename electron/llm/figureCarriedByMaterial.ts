@@ -155,6 +155,8 @@ export interface Material {
   /** Each line of the notes as the set of numbers on it, for "do these two stand together". */
   rows: Array<Set<number>>;
   question: Figure[];
+  /** The question asks yes or no ("Is the warranty 3 years?"): a figure in it is supposed, not given. */
+  questionSupposes?: boolean;
   values: Set<number>;
   dates: Set<number>;
   year: number;
@@ -167,6 +169,7 @@ export function readMaterial(block: string, question: string): Material {
   const q = [...figuresIn(question || ''), ...wordFigures(question || '')];
   return {
     lines, rows, question: q,
+    questionSupposes: /^\s*(?:so,?\s+|and\s+|but\s+)?(?:is|are|was|were|does|do|did|will|would|can|could|has|have|had|isn['’]t|aren['’]t|doesn['’]t|don['’]t)\b/i.test(question || ''),
     values: new Set([...lines.flatMap((l) => l.figures.map((f) => f.v)), ...q.map((f) => f.v)]),
     dates: new Set([...datesIn(text), ...datesIn(question || '')]),
     year: Number((text.match(/\b(20\d\d)\b/) || [])[1] || 2001),
@@ -189,7 +192,10 @@ function standTogether(m: Material, a: number, b: number): boolean {
  */
 export function figureCarriedBy(figure: Figure, answer: string, m: Material): string | null {
   const n = figure;
-  if (m.question.some((f) => f.v === n.v)) return 'question';
+  // A figure the question gives is carried, with its unit: "what is 15% of 2,400?" gives the 15%. Not when the
+  // question only supposes it ("Is the warranty 3 years?" with 2 years in the notes): "Yes, it is 3 years" would then
+  // ship unchecked (2026-12-21 review). The notes still carry it below when they say it.
+  if (!m.questionSupposes && m.question.some((f) => f.v === n.v && (f.unit === n.unit || !f.unit || !n.unit))) return 'question';
   if (m.lines.some((l) => l.figures.some((f) => f.v === n.v
     && (f.unit === n.unit || (!f.unit && !f.inDate && ((n.unit === 'm' && f.scale) || (n.unit !== '' && bareCarriesUnit(l, f, n.unit)))))))) return 'stated';
   const prose = (answer || '').replace(SCRATCH_RE, ' ');

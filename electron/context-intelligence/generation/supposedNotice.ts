@@ -22,6 +22,8 @@ const DAY = String.raw`(\d{1,2})(?:st|nd|rd|th)?|(${[...ORDINALS].reverse().map(
 const DAY_MONTH_RE = new RegExp(String.raw`(?<![\p{L}\d])(?:the\s+)?(?:${DAY})\s+(?:of\s+)?${MONTH}(?![\p{L}])`, 'iu');
 const MONTH_DAY_RE = new RegExp(String.raw`(?<![\p{L}])${MONTH}\s+(?:the\s+)?(?:${DAY})(?![\p{L}\d])`, 'iu');
 const SUPPOSED_LENGTH_RE = new RegExp(String.raw`(?<![\p{L}])(?:if|suppose|supposing|say|assuming|let['’]?s say|what if|with)(?![\p{L}])[^?.]{0,60}?(?<![\p{L}\d])(\d{1,3}|${Object.keys(ONES).join('|')})\s+(day|week|month)s?(?![\p{L}])`, 'iu');
+const OTHER_PERIOD_RE = /(?<![\p{L}])(?:\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[\s-]+(?:day|week|month)s?[\s-]+(?:probation|handover|hand-over|trial|training|course|contract|lease|holiday|leave|warranty|delivery|induction|onboarding|notice of termination)(?![\p{L}])/iu;
+const COULD_START_RE = /(?<![\p{L}])(?:could|can|would|will)\s+(?:you|I|she|he|they|we)\s+(?:still\s+)?(?:be able to\s+)?(?:start|join|begin|be (?:with us|on board|in post|available))(?![\p{L}])/iu;
 const STARTS_RE = /(?<![\p{L}])(?:start|starting|join|joining|begin|beginning|be (?:with us|on board|in post|available))(?![\p{L}])/iu;
 
 export interface SupposedNotice { count: number; unit: 'day' | 'week' | 'month'; month: number; day: number }
@@ -31,6 +33,12 @@ export function supposedNotice(question: string | undefined): SupposedNotice | n
   const q = String(question ?? '');
   const length = q.match(SUPPOSED_LENGTH_RE);
   if (!length || !STARTS_RE.test(q)) return null;
+  // Only "could you (still) start on <date>?" with the length supposed ("... and when?" may follow): not a question
+  // asking when something ends ("If we start on 2 August, when does the 3 month probation end?"), nor a length of the
+  // something other than the notice ("with a 2 week handover"), which got a yes/no about the notice and lost the date
+  // sum (2026-12-21 review).
+  if (OTHER_PERIOD_RE.test(q) || !COULD_START_RE.test(q)) return null;
+  if (/^with$/i.test(length[0].trim().split(/\s+/)[0]) && !/\bnotice\b/i.test(q)) return null;
   const count = /^\d/.test(length[1]) ? Number(length[1]) : ONES[length[1].toLowerCase()];
   if (!count || count > 366) return null;
   const dm = q.match(DAY_MONTH_RE); const md = dm ? null : q.match(MONTH_DAY_RE);

@@ -20,7 +20,8 @@ const OPEN_RE = /^\s*(?:[-*•]\s*)?((?:not\s+(?:yet\s+)?decided(?:\s+yet)?|unde
 const SPOKEN_LINE_RE = /^\s*(?:\[[^\]\n]{1,40}\]:|Assistant:|User:|Question heard in the meeting:)/;
 const EVIDENCE_BLOCK_RE = /<evidence\b([^>]*)>([\s\S]*?)<\/evidence>/g;
 const NOT_THE_USERS_RE = /\bsource_type="(?:MEETING_TRANSCRIPT|SCREEN_CONTEXT|JOB_DESCRIPTION)"/;
-const RESOLVER_TAIL_RE = /\s*\(referring to:[^)]*\)\s*$/i;
+// Every tail the resolver adds: "(follow-up to: \"<the previous question>\")" carries the previous question's dates.
+const RESOLVER_TAIL_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/i;
 /** Words a question and a line share without being about the same thing. */
 // "start": "could you start by the first of August?" is not about "whether my family moves with me at the start".
 const COMMON = new Set(['would', 'could', 'should', 'there', 'their', 'about', 'which', 'where', 'wheth', 'decid', 'start', 'begin', 'early', 'later', 'still', 'first', 'thing', 'going', 'these', 'those', 'every', 'never', 'again', 'think', 'right', 'might',

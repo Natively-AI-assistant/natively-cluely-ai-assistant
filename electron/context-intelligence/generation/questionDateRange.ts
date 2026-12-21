@@ -118,7 +118,6 @@ export function questionDateRangeNote(input: { question: string | undefined; hea
   const weeks = /^week/i.test(r[4]);
   const working = !weeks && /^(?:working|business)$/i.test(r[3] ?? '');
   const sixDayWeek = working && /\bmon(?:day)?\s*(?:to|through|[-–])\s*sat(?:urday)?\b/i.test(line);
-  const holidays = /holiday/i.test(line) ? datesIn(line, new Date(today.getFullYear(), 0, 1)).map((x) => x.date) : [];
   // What the range counts from, and the date in the question that goes with it.
   const what = AFTER_WHAT_RE.exec(line.slice((r.index ?? 0) + r[0].length))?.[1]?.toLowerCase();
   let start: Date | null = null; let fromToday = false;
@@ -131,6 +130,10 @@ export function questionDateRangeNote(input: { question: string | undefined; hea
   } else {
     start = today; fromToday = true;
   }
+  // Holidays the line names, read from the day the range starts, so that a range across New Year finds "Friday 1
+  // January" in the year it falls in (read against 1 January of this year, it failed its weekday and was counted as
+  // a working day; 2026-12-21 review).
+  const holidays = /holiday/i.test(line) ? datesIn(line, start).map((x) => x.date) : [];
   const unit = weeks ? 7 : 1;
   const a = step(start, low * unit, working, sixDayWeek, holidays);
   const b = step(start, high * unit, working, sixDayWeek, holidays);

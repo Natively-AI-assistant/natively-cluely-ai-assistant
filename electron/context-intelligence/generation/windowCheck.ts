@@ -26,8 +26,8 @@ const TRANSCRIPT_EVIDENCE_RE = /<evidence\b[^>]*\bsource_type="(?:MEETING_TRANSC
 const SPEECH_LINE_RE = /^\s*(?:\[[^\]\n]{1,40}\]:|Question heard in the meeting:|Assistant:)/;
 const DAYS_BEFORE_RE = /\b(\d{1,3})\s+(days?|weeks?)\s+before\s+(?:the\s+|your\s+|our\s+|their\s+)?(\p{L}{3,})/giu;
 const DAYS_IN_RANGE_RE = /\b(?:from|between)\s+(\d{1,3})\s+(?:to|and|-|–)\s+(\d{1,3})\s+(days?|weeks?)\s+before\b/gi;
-const HOURS_BEFORE_RE = /\b(\d{1,3})\s+hours?\s+before\s+(?:the\s+)?(departure|the\s+boat|the\s+flight|the\s+trip|the\s+tour|the\s+appointment|the\s+start|the\s+event|the\s+class|the\s+session|pick-?up|arrival|check-?in)\b/gi;
-const HOURS_IN_RANGE_RE = /\b(?:from|between)\s+(\d{1,3})\s+(?:to|and|-|–)\s+(\d{1,3})\s+hours?\s+before\b/gi;
+const HOURS_BEFORE_RE = /\b(\d{1,3})\s+hours?\s+before\s+(?:the\s+)?(departure|the\s+boat|the\s+flight|the\s+trip|the\s+tour|the\s+appointment|the\s+start|the\s+event|the\s+class|the\s+session|pick-?up|arrival|check-?in)\b/i;
+const HOURS_IN_RANGE_RE = /\b(?:from|between)\s+(\d{1,3})\s+(?:to|and|-|–)\s+(\d{1,3})\s+hours?\s+before\b/i;
 const FULL_DATE_RE = new RegExp(String.raw`(?:(?:${WEEKDAYS.join('|')}),?\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(${MONTHS.join('|')}),?\s+(\d{4})`, 'g');
 const COMMON = new Set(['about', 'after', 'again', 'before', 'being', 'could', 'every', 'their', 'there', 'these', 'thing', 'which', 'would', 'should', 'where',
   'while', 'hours', 'weeks', 'month', 'today', 'tomorrow']);
@@ -48,10 +48,13 @@ function docLines(material: string): string[] {
 /** "eight in the morning", "8am", "08:00", "half past seven", "two in the afternoon". */
 export function clockTimeIn(text: string): { h: number; m: number } | null {
   const t = String(text ?? '').toLowerCase();
-  let m = t.match(/\b([01]?\d|2[0-3])[:.]([0-5]\d)\b/);
-  if (m) return { h: Number(m[1]), m: Number(m[2]) };
-  m = t.match(/\b(1[0-2]|[1-9])\s*(?:([0-5]\d)\s*)?(a\.?m\.?|p\.?m\.?)(?![\p{L}])/u);
+  // An am/pm time first ("8am", "8.30 pm"), then a 24-hour one. Not a price or a decimal: "the $19.50 ticket" is not
+  // 19:50, so no money sign, digit or decimal point may stand before it.
+  let m = t.match(/(?<![\p{Sc}\d.,])\b(1[0-2]|[1-9])\s*(?:[:.]?([0-5]\d)\s*)?(a\.?m\.?|p\.?m\.?)(?![\p{L}])/u);
   if (m) { const h = Number(m[1]) % 12 + (m[3].startsWith('p') ? 12 : 0); return { h, m: Number(m[2] ?? 0) }; }
+  // "the 19.30 ferry" is a time too, but not with a money sign before it or a currency after it ("19.50 euros").
+  m = t.match(/(?<![\p{Sc}\d.,])\b([01]?\d|2[0-3])([:.])([0-5]\d)\b(?![.,]?\d)(?!\s*(?:[a-z]{3}\b(?<=\b(?:eur|usd|gbp|chf|sek|nok|dkk|pln|czk|aud|cad|nzd|inr|jpy))|euros?|dollars?|pounds?|francs?|kronor|kroner|krona|zloty|złoty|rupees?|yen|cents?|pence|percent|%))/u);
+  if (m) return { h: Number(m[1]), m: Number(m[3]) };
   const word = `(${Object.keys(NUM_WORDS).join('|')}|1[0-2]|[1-9])`;
   m = t.match(new RegExp(String.raw`\b(?:(half|quarter)\s+past\s+)?${word}(?:\s+o'?clock)?\s+(?:in the|at)\s+(morning|afternoon|evening|night)\b`));
   if (m) {
@@ -76,7 +79,6 @@ function dayIn(question: string, now: Date): Date | null {
 function hoursNote(question: string, lines: string[], now: Date): string {
   const asked = stems(question);
   const windows = lines.filter((l) => (HOURS_BEFORE_RE.test(l) || HOURS_IN_RANGE_RE.test(l)) && [...stems(condition(l))].some((w) => asked.has(w)));
-  HOURS_BEFORE_RE.lastIndex = 0; HOURS_IN_RANGE_RE.lastIndex = 0;
   if (windows.length !== 1) return '';
   const day = dayIn(question, now);
   const time = clockTimeIn(question);
@@ -84,8 +86,10 @@ function hoursNote(question: string, lines: string[], now: Date): string {
   const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), time.h, time.m);
   const hours = (at.getTime() - now.getTime()) / 3_600_000;
   if (!(hours > 0) || hours > 24 * 14) return '';
-  const whole = Math.floor(hours);
-  const minutes = Math.round((hours - whole) * 60);
+  // Whole minutes first, then hours and minutes: rounding the fraction alone gave "45 hours and 60 minutes".
+  const totalMinutes = Math.round(hours * 60);
+  const whole = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
   const span = minutes ? `${whole} hours and ${minutes} minutes` : `${whole} hours`;
   // The points the bands turn on ("at least 48 hours before"): an answer added "if you had cancelled by eight tomorrow
   // morning" for a point that was 08:00 today. NATIVELY_WINDOW_CHECK_POINTS=0 leaves them out.
@@ -93,8 +97,9 @@ function hoursNote(question: string, lines: string[], now: Date): string {
     : [...new Set((windows[0].match(/\b\d{1,3}(?=\s*(?:to|-|–)?\s*\d{0,3}\s*hours?\b)/gi) ?? []).map(Number))].filter((n) => n > 0 && n <= 24 * 14).sort((x, y) => y - x);
   const points = counts.map((n) => {
     const p = new Date(at.getTime() - n * 3_600_000);
-    const left = (p.getTime() - now.getTime()) / 3_600_000;
-    return `${n} hours before it is ${label(p)} at ${hhmm(p)}, ${left <= 0 ? 'already past' : `in ${Math.floor(left)} hours${Math.round((left % 1) * 60) ? ` and ${Math.round((left % 1) * 60)} minutes` : ''}`}`;
+    const leftMinutes = Math.round((p.getTime() - now.getTime()) / 60_000);
+    const lh = Math.floor(leftMinutes / 60); const lm = leftMinutes % 60;
+    return `${n} hours before it is ${label(p)} at ${hhmm(p)}, ${leftMinutes <= 0 ? 'already past' : `in ${lh} hours${lm ? ` and ${lm} minutes` : ''}`}`;
   });
   return `\n(Worked out in code: it is now ${label(now)}, ${hhmm(now)}; ${label(at)} at ${hhmm(at)} is ${span} from now.${points.length ? ` ${points.join('; ')}.` : ''})`;
 }

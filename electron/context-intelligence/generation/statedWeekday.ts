@@ -42,7 +42,8 @@ import { calendarDate, dateMeant, monthsWithYear, weekdayContextFor, weekdayDate
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const TRANSCRIPT_EVIDENCE_RE = /<evidence\b[^>]*\bsource_type="(?:MEETING_TRANSCRIPT|SCREEN_CONTEXT)"[^>]*>[\s\S]*?<\/evidence>/g;
-const RESOLVER_TAIL_RE = /\s*\(referring to:[^)]*\)\s*$/i;
+// Every tail the resolver adds: "(follow-up to: \"<the previous question>\")" carries the previous question's dates.
+const RESOLVER_TAIL_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/i;
 const MAX_DATES = 2;
 
 export interface StatedWeekdayConflict {

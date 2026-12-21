@@ -184,6 +184,9 @@ describe('the typing box sends the whole meeting\'s own lines, and only for this
       /so far, in order, and nothing else:\n- Delivery is two working days\.\n- The minimum is six months\.\n- Two hundred and forty a month\.\)$/);
   });
   test('the bridge passes them on for a typed question only', () => {
-    assert.match(src('context-intelligence/orchestration/engine-bridge.ts'), /ownSpeech: input\.surface === 'manual-chat' \? input\.ownSpeech : undefined,/);
+    const bridge = src('context-intelligence/orchestration/engine-bridge.ts');
+    assert.match(bridge, /const ownSpeechText = input\.surface === 'manual-chat' \? input\.ownSpeech : undefined;/);
+    // And only with the transcript scope (OwnSpeechScope2026_12_21.test.mjs runs it).
+    assert.match(bridge, /ownSpeech: ownSpeechAllowed \? ownSpeechText : undefined,/);
   });
 });

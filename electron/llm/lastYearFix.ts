@@ -146,6 +146,10 @@ const capitalised = (s: string): string => s.replace(/^((?:\*\*)?)(\p{Ll})/u, (_
 /** Rewrites the phrase at [at, at+len) of `sentence`; `opens` says the phrase is the sentence's first words. */
 function rewrite(sentence: string, at: number, len: number, verdict: number | 'drop'): string | null {
   const before = sentence.slice(0, at); const phrase = sentence.slice(at, at + len); const after = sentence.slice(at + len);
+  // A word before the phrase that ties it into the sentence: "more than last year", "since last year", "for the past
+  // year", "throughout the last year". Neither "in 2025" nor taking the phrase out reads right there ("For the in 2025",
+  // "more than in 2025" turns the comparison round), so the sentence is left as it is (2026-12-21 review).
+  if (/(?<![\p{L}])(?:than|since|until|till|from|of|by|for|the|this|that|all|throughout|across|as of|compared (?:to|with)|versus|vs\.?)\s*$/iu.test(before)) return null;
   const opens = /^[\s*_>"'(-]*$/.test(before);
   const upper = /^\p{Lu}/u.test(phrase);
   if (verdict !== 'drop') return before + (upper ? 'In ' : 'in ') + verdict + after;
