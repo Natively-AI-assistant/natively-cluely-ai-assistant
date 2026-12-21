@@ -57,4 +57,10 @@ describe('a question put by name to someone else, the name written with accents 
     assert.match(pc.namedAddresseeNote('Jussi, how long are the tours, usually?', true, conv, '', { userName: 'Aino', modeId: 'recruiting' }), /It opens with "Jussi,"/);
     assert.equal(pc.userIntroducesAnother('Aino', "[ME]: Aino here, is everyone with me?"), false);
   });
+  test('an honorific after the name: "Ishida-san," is a person, and "Fujita-san," calls the user', () => {
+    const conv = "[INTERVIEWER]: Good morning, everyone. Fujita-san, the open day first, please.\n[ME]: Good morning. Yes, let's start with the open day.\n[INTERVIEWER]: Ishida-san, which sake are we pouring this year?";
+    assert.match(pc.namedAddresseeNote('Ishida-san, which sake are we pouring this year?', true, conv, '', { userName: 'Fujita Emi', modeId: 'team-meet' }), /"Ishida" is not the user/);
+    assert.equal(pc.namedAddresseeNote('Fujita-san, which sake are we pouring this year?', true, conv, '', { userName: 'Fujita Emi', modeId: 'team-meet' }), '');
+  });
 });
+

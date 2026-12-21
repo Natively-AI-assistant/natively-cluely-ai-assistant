@@ -2248,7 +2248,7 @@ export function writtenAsProperName(word: string, spoken: string | undefined): b
   for (const line of String(spoken ?? '').split('\n')) {
     for (const sentence of line.replace(/^\[(?:INTERVIEWER|ME)\]:\s*/, '').split(/(?<=[.!?:])\s+/)) {
       const words = sentence.trim().split(/\s+/);
-      if (words.slice(1).some((w) => w.replace(/[^\p{L}]+$/u, '').replace(/['’]s$/, '') === word)) return true;
+      if (words.slice(1).some((w) => w.replace(/[^\p{L}]+$/u, '').replace(/-(?:san|sama|sensei|kun|chan|ji|ssi|nim)$/i, '').replace(/['’]s$/, '') === word)) return true;
     }
   }
   return false;
@@ -2271,10 +2271,11 @@ export function usedAsOrdinaryWord(word: string, spoken?: string, material?: str
 }
 // A name with a letter outside A to Z is a name too (2026-12-21): "Rūta, have you decided what cake you're making?"
 // was answered as the user, because "Rūta" never matched [A-Z][a-z]+. The name words here and in the helpers below
-// read any capital letter and any small letter; the form without a comma keeps A to Z, as measured.
+// read any capital letter and any small letter; the form without a comma keeps A to Z, as measured. An honorific
+// after the name ("Ishida-san, which sake are we pouring?", "Fujita-san, the open day first") is part of the call.
 export function namedAddressee(question: string, spoken?: string, material?: string): string | undefined {
   const q = String(question ?? '').trim();
-  const m = q.match(new RegExp('^' + NAME_OPENER_FILLERS + String.raw`(\p{Lu}\p{Ll}+),\s+(.+)$`, 'su'));
+  const m = q.match(new RegExp('^' + NAME_OPENER_FILLERS + String.raw`(\p{Lu}\p{Ll}+)(?:-(?:san|sama|sensei|kun|chan|ji|ssi|nim))?,\s+(.+)$`, 'su'));
   if (m) {
     if (usedAsOrdinaryWord(m[1], `${spoken ?? ''}\n${q}`, material)) return undefined;
     if (!/\b(?:you|your)\b/i.test(m[2]) && !/\?\s*(?:\(|$)/.test(m[2])) return undefined;
@@ -2299,7 +2300,7 @@ export function namedAddressee(question: string, spoken?: string, material?: str
  */
 const GREETING_WORDS = 'and|so|okay|ok|right|well|now|hey|hi|hello|thanks|thank you|sorry|morning|good morning|good afternoon|good evening|afternoon|evening|um|uh';
 // "Lena, could you ..."  |  "Morning Jonah."  "Thanks, Stefan."  |  "... are you set, Farah?"
-const CALLED_WITH_COMMA = new RegExp('^(?:(?:' + GREETING_WORDS + ')[,\\s]+)*(\\p{Lu}\\p{Ll}+),\\s', 'iu');
+const CALLED_WITH_COMMA = new RegExp('^(?:(?:' + GREETING_WORDS + ')[,\\s]+)*(\\p{Lu}\\p{Ll}+)(?:-(?:san|sama|sensei|kun|chan|ji|ssi|nim))?,\\s', 'iu');
 const CALLED_AFTER_GREETING = new RegExp('^(?:(?:' + GREETING_WORDS + ')[,\\s]+)+(\\p{Lu}\\p{Ll}+)[.!?]', 'iu');
 const CALLED_AT_THE_END = /,\s+(\p{Lu}\p{Ll}+)\?$/u;
 const NOT_A_CALLED_NAME = new Set(['morning', 'afternoon', 'evening', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
@@ -2630,6 +2631,8 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
   const ownerBeforeNameSaid = !said && owner && !seen.userAnsweredToIt && !seen.userName && mine.length > 0
     && notesUseTheName(mine[0], material) && process.env.NATIVELY_NAME_OWNER_BEFORE_NAME_SAID !== '0';
   const spokenTo = (): boolean => {
+    // An honorific after the name ("Ishida-san,") is only ever put on a person.
+    if (new RegExp(String.raw`(?<![\p{L}])${name}-(?:san|sama|sensei|kun|chan|ji|ssi|nim)(?![\p{L}])`, 'iu').test(question)) return true;
     const rest = question.slice(question.search(new RegExp(String.raw`(?<![\p{L}])${name}(?![\p{L}])`, 'u')) + name.length).replace(/^,?\s+/, '');
     if (ASKED_TO_DO_RE.test(rest)) return true;
     if (wordIn(material, name) && CALLED_IT_RE.test(rest)) return false;

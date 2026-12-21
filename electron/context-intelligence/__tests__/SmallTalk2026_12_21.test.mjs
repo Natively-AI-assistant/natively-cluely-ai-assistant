@@ -44,3 +44,17 @@ describe('small talk: social remarks', () => {
     try { assert.equal(isSmallTalk('Oh, and Élodie Martin says hello!'), false); } finally { if (before === undefined) delete process.env.NATIVELY_SMALL_TALK_SOCIAL; else process.env.NATIVELY_SMALL_TALK_SOCIAL = before; }
   });
 });
+
+describe('small talk: an apology or a "before we start" that opens on the speaker\'s own life', () => {
+  test('caught', () => {
+    for (const q of ['Sorry I was a few minutes late. I picked up our new car this morning, and I still can\'t work out how to stop all the beeping.', 'Forgive me if I sound half asleep. We only got back from a week in Madeira at two this morning.',
+      'Before we start: I\'ve taken up pottery on Saturdays. My first sake cup leaks, but I\'m very proud of it.', 'Excuse the boxes behind me. I moved flat on Saturday and I still can\'t find my kettle.',
+      'Excuse me if I\'m a bit slow today. I was at a concert until one in the morning.', 'Before questions: I hear we share a hobby, birdwatching.']) assert.ok(isSmallTalk(q), q);
+  });
+  test('not an apology about the meeting itself, and the switch', () => {
+    for (const q of ['Sorry, could you repeat that?', 'Sorry, I missed the second number. Was it twelve or twenty?', 'Before we start, can you confirm the delivery date?', 'Excuse me, how much is the deposit?']) assert.equal(isSmallTalk(q), false, q);
+    const before = process.env.NATIVELY_SMALL_TALK_ASIDE; process.env.NATIVELY_SMALL_TALK_ASIDE = '0';
+    try { assert.equal(isSmallTalk('Excuse the boxes behind me. I moved flat on Saturday.'), false); } finally { if (before === undefined) delete process.env.NATIVELY_SMALL_TALK_ASIDE; else process.env.NATIVELY_SMALL_TALK_ASIDE = before; }
+  });
+});
+

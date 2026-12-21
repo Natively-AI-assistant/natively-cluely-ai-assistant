@@ -44,7 +44,16 @@ const SOCIAL_RE = new RegExp([
   String.raw`\byou run the (?:cleanest|nicest|best|friendliest|tidiest)\b`,
   String.raw`\bwe (?:just )?had a (?:baby|little)\b`, String.raw`\b(?:it's|it is) your birthday\b`, String.raw`\bhappy birthday\b`, String.raw`\bfeliz cumpleaños\b`, String.raw`\bnew glasses\b`, String.raw`\bnew haircut\b`,
   String.raw`\bI was in \p{Lu}[\p{L}-]+ (?:last|this) (?:summer|winter|spring|autumn|year|month|week)\b.{0,60}\bwhat a (?:beautiful|lovely|great|wonderful)\b`,
+  String.raw`\bI hear we share\b`, String.raw`\bwe share a (?:hobby|love|passion)\b`,
 ].join('|'), 'iu');
+/**
+ * An apology or a "before we start" that opens on the speaker's own life (2026-12-21): "Sorry I was a few minutes
+ * late. I picked up our new car this morning ...", "Forgive me if I sound half asleep. We only got back from a week in
+ * Madeira ...", "Before we start: I've taken up pottery on Saturdays." The opening, then a sentence about the
+ * speaker's own day or doings ("I ...", "we ...", "my ..."), and nothing asked of the meeting.
+ */
+const ASIDE_OPENER_RE = /^(?:(?:oh|ah|well|okay|ok|so|hi|hello),?\s+)?(?:sorry(?: about| for| if| I(?:'m| am| was))|forgive me(?: if| for)?|excuse (?:me|the|my|all the)|pardon (?:me|the|my)|before (?:we (?:start|begin|get (?:going|started)|talk \w+|dive in)|questions|anything else|business))\b/i;
+const OWN_LIFE_RE = /\b(?:I|we)(?:'ve| have| had| was| were| just| only| finally)?\s+(?:picked up|got back|moved|took up|taken up|sang|was at|were at|went|came back|bought|adopted|started|spent|stayed|ran|cycled|hiked|painted|baked)\b|\bmy (?:daughter|son|kids?|wife|husband|partner|mother|father|mum|dad|family|first|new)\b|\bthis morning\b|\blast night\b|\bthe weekend\b|\ball weekend\b|\bon saturday\b|\buntil (?:one|two|three|midnight)\b|\bI'm (?:still )?(?:a bit|so|very) (?:tired|slow|emotional|rough|sleepy)\b|\bstop at \p{Lu}/iu;
 /** A taught or worked question about weather or seasons ("what is that in Celsius?", "is melting exothermic?"). */
 const SUBJECT_RE = /\b(?:what is|what's|what would|what percentage|in (?:fahrenheit|celsius)|exothermic|endothermic|control for|effect|how did .{1,30} do|cold (?:start|chain|storage|call)|tariff)\b/i;
 const BUSINESS_RE = /\b(?:cost|price|pay|book(?:ed|ing)?|permit|how far|how long|how many|how much|cancel(?:led|ed)?|what then|what happens|deliver(?:y|ed)?|deadline|refund|schedule|contract|quote|invoice|ticket)\b/i;
@@ -54,7 +63,8 @@ export const SMALL_TALK_NOTE = '\n(This is small talk. Write one or two short se
 export function isSmallTalk(question: string | undefined): boolean {
   const q = String(question ?? '').replace(/\s*\((?:referring to|follow-up to|rephrasing request):[\s\S]*\)\s*$/, '');
   if (!(q.length > 0 && q.length <= 220) || BUSINESS_RE.test(q) || SUBJECT_RE.test(q)) return false;
-  return (TOPIC_RE.test(q) && ASKS_RE.test(q) && FRAME_RE.test(q)) || (process.env.NATIVELY_SMALL_TALK_SOCIAL !== '0' && SOCIAL_RE.test(q));
+  return (TOPIC_RE.test(q) && ASKS_RE.test(q) && FRAME_RE.test(q)) || (process.env.NATIVELY_SMALL_TALK_SOCIAL !== '0' && SOCIAL_RE.test(q))
+    || (process.env.NATIVELY_SMALL_TALK_ASIDE !== '0' && ASIDE_OPENER_RE.test(q.trim()) && OWN_LIFE_RE.test(q));
 }
 
 export function smallTalkNote(input: { question: string | undefined; heard: boolean }): string {
