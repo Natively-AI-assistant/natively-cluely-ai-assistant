@@ -328,8 +328,8 @@ test('finding 10: no public keys (and no test keys) → no checks, no events, no
     assert.equal(seen.length, before, 'no request at all');
     assert.equal(changes, 0);
   }
-  // the shipped list is still empty (Evin makes the keys): this is the release case
-  assert.deepEqual([...NOTICE_PUBLIC_KEYS], []);
+  // the shipped list holds the real keys now (rank 1 signs, rank 2 is the next key)
+  assert.deepEqual(NOTICE_PUBLIC_KEYS.map((k) => k.rank), [1, 2]);
 });
 
 test('finding 1: start() tells the launcher to read again, at once and after the launch check', async () => {

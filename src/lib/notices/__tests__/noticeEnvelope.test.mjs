@@ -249,6 +249,10 @@ test('NOTICE_PUBLIC_KEYS is a frozen list of well formed entries', () => {
     assert.match(k.x, /^[A-Za-z0-9_-]{43}$/);
     assert.ok(!ids.has(k.id));
     ids.add(k.id);
+    // keygen's id: the first 16 hex of sha256 over the raw 32-byte public key
+    const raw = Buffer.from(k.x, 'base64url');
+    assert.equal(raw.length, 32);
+    assert.equal(k.id, crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16));
   }
 });
 
