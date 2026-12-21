@@ -34,8 +34,25 @@ const server = http.createServer((req, res) => {
   if (req.url === '/img/ok.png') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(Buffer.from([1, 2, 3, 4])); }
   if (req.url === '/img/big.png') { res.writeHead(200); return res.end(Buffer.alloc(1024 * 1024 + 1)); }
   if (req.url === '/img/redirect.png') { res.writeHead(302, { location: '/img/ok.png' }); return res.end(); }
+  // no content-length: the 1 MiB cap must hold while the body streams
+  if (req.url === '/img/stream-big.png') { res.writeHead(200, { 'content-type': 'image/png' }); return streamBytes(res, 1024 * 1024 + 1); }
   res.writeHead(404); res.end();
 });
+/** Writes `total` bytes in 64 KiB chunks with no content-length (chunked), then ends. */
+function streamBytes(res, total) {
+  let left = total;
+  const chunk = Buffer.alloc(64 * 1024, 32);
+  const next = () => {
+    while (left > 0) {
+      const n = Math.min(left, chunk.length);
+      left -= n;
+      if (!res.write(chunk.subarray(0, n))) { res.once('drain', next); return; }
+    }
+    res.end();
+  };
+  res.on('error', () => {});
+  next();
+}
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 const NOTICES_URL = `${origin}/v1/notices`;
@@ -395,4 +412,77 @@ test('finding 3 + 6: the hooks reach the one service through globalThis', async 
   } finally {
     if (prev) globalThis[slot] = prev; else delete globalThis[slot];
   }
+});
+
+// ---------- leftover fixes 2026-12-21 ----------
+
+test('item 23: the 1 MiB cap holds mid-stream (no content-length) for the check body and for a picture', async () => {
+  const s = service({ fetchImpl: undefined });
+  checkHandler = (req, res) => { res.writeHead(200, { etag: '"stream"', 'content-type': 'application/json' }); streamBytes(res, 1024 * 1024 + 1); };
+  try {
+    assert.deepEqual(await s.request({ etag: null }), { status: 'error' });
+  } finally {
+    checkHandler = (req, res) => {
+      res.writeHead(200, { etag: '"e1"', 'content-type': 'application/json' });
+      res.end(JSON.stringify({ v: 1, campaigns: [], next_check_after_s: 86400, global_gap_hours: 24 }));
+    };
+  }
+  const p = service({ fetchImpl: imageFetch() });
+  assert.equal(await p.fetchImage(`${NOTICE_IMAGE_BASE}stream-big.png`), null, 'a streamed picture over 1 MiB');
+  assert.deepEqual([...(await p.fetchImage(`${NOTICE_IMAGE_BASE}ok.png`))], [1, 2, 3, 4], 'a small one still loads');
+});
+
+test('item 23: a plain-http development server that is not this machine gets no key and no trial token', async () => {
+  const sent = [];
+  const capture = async (url, init) => {
+    sent.push({ url: String(url), headers: { ...(init?.headers ?? {}) } });
+    return new Response(JSON.stringify({ v: 1, campaigns: [], next_check_after_s: 86400, global_gap_hours: 24 }), { status: 200, headers: { etag: '"x"' } });
+  };
+  for (const creds of [{ key: 'nk_test_key', trial: null, ownKeys: false }, { key: null, trial: 'trial-tok', ownKeys: false }]) {
+    for (const url of ['http://192.168.1.20:8787/v1/notices', 'http://example.com/v1/notices']) {
+      sent.length = 0;
+      const s = service({ env: { NATIVELY_NOTICES_URL: url }, fetchImpl: capture, credentials: () => creds });
+      await s.request({ etag: null });
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].url, url);
+      assert.equal(sent[0].headers['x-natively-key'], undefined, `${url}: no key`);
+      assert.equal(sent[0].headers['x-trial-token'], undefined, `${url}: no trial token`);
+    }
+  }
+  // https and this machine do get them
+  for (const url of ['https://staging.example.com/v1/notices', 'http://127.0.0.1:9/v1/notices']) {
+    sent.length = 0;
+    const s = service({ env: { NATIVELY_NOTICES_URL: url }, fetchImpl: capture });
+    await s.request({ etag: null });
+    assert.equal(sent[0].headers['x-natively-key'], 'nk_test_key', url);
+  }
+});
+
+test('item 9: withNoticesVersion passes the header on and returns the answer untouched', async () => {
+  const hooks = require(path.join(root, 'dist-electron/electron/services/notices/noticeHooks.js'));
+  const slot = Symbol.for('natively.notices.service');
+  const prev = globalThis[slot];
+  const calls = [];
+  globalThis[slot] = { noteServerVersion: (v) => calls.push(v), noteCredentialsChanged: () => {} };
+  try {
+    const answer = new Response('body', { headers: { 'x-natively-notices': 'v-share' } });
+    const wrapped = hooks.withNoticesVersion(async (url, init) => { assert.equal(url, 'u'); assert.deepEqual(init, { method: 'POST' }); return answer; });
+    assert.equal(await wrapped('u', { method: 'POST' }), answer);
+    assert.deepEqual(calls, ['v-share']);
+    const failing = hooks.withNoticesVersion(async () => { throw new Error('offline'); });
+    await assert.rejects(failing(), /offline/);
+    assert.deepEqual(calls, ['v-share']);
+  } finally {
+    if (prev) globalThis[slot] = prev; else delete globalThis[slot];
+  }
+});
+
+test('items 2 + 4: the service tells a test showing apart and records against the drawn version', async () => {
+  const s = service();
+  s.start();
+  await s.checkIfDue('launcher_shown');
+  // nothing held: neither a test nor recordable
+  assert.equal(s.isTestShowing('campaign-aaaa', { version: 'x' }), false);
+  assert.equal(s.record('campaign-aaaa', 'shown', { version: 'x' }), false);
+  s.shutdown();
 });

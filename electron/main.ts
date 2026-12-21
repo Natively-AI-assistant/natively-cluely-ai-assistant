@@ -4550,9 +4550,12 @@ export class AppState {
     const T = loadAutoAnswerPremium();
     const { nativelyApiBase } = require('./services/nativelyApiBase');
     const { nativelyIdentityHeaders } = require('./services/nativelyIdentity') as typeof import('./services/nativelyIdentity');
+    const { withNoticesVersion } = require('./services/notices/noticeHooks') as typeof import('./services/notices/noticeHooks');
     const up = T.createTrainingUploader({
       dir: path.join(app.getPath('userData'), 'training-outbox'),
       apiBase: () => nativelyApiBase(),
+      // a keyed answer carries the server's notice set version (server notices)
+      fetchImpl: withNoticesVersion((...args: Parameters<typeof fetch>) => fetch(...args)),
       installId: () => { try { return require('./services/InstallPingManager').getOrCreateInstallId(); } catch { return undefined; } },
       // The same callers the shared-notes route accepts: key, trial token, or the
       // signed install token (free users without a trial).

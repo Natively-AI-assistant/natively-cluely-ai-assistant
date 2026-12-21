@@ -401,7 +401,7 @@ interface ElectronAPI {
   noticesGetCurrent: () => Promise<{ campaignId: string; payload: import('../src/lib/notices/noticeSchema.mjs').NoticePayload; images: Record<string, string> } | null>;
   /** The launcher is on screen: ask the server if a check is due. */
   noticesCheckIfDue: () => Promise<{ ok: boolean }>;
-  noticesRecord: (campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId?: string }) => Promise<{ ok: boolean; error?: string }>;
+  noticesRecord: (campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId?: string; version?: string }) => Promise<{ ok: boolean; error?: string }>;
   onNoticesChanged: (cb: () => void) => () => void;
   /** Emitted by `trial:start` so a trial claimed mid-session unlocks without a relaunch. */
   onTrialStarted: (cb: (data: {
@@ -2155,7 +2155,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   noticesGetCurrent: () => ipcRenderer.invoke('notices:get-current'),
   noticesCheckIfDue: () => ipcRenderer.invoke('notices:check-if-due'),
-  noticesRecord: (campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId?: string }) => ipcRenderer.invoke('notices:record', campaignId, event, meta),
+  noticesRecord: (campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId?: string; version?: string }) => ipcRenderer.invoke('notices:record', campaignId, event, meta),
   onNoticesChanged: (cb: () => void) => {
     const sub = () => cb();
     ipcRenderer.on('notices:changed', sub);

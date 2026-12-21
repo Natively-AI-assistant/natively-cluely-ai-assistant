@@ -77,7 +77,14 @@ export function openEnvelope(envelope, ctx) {
     } catch {
       return failVerified('bad_json');
     }
-    const checked = validatePayload(parsed, { maxSchema: ctx.maxSchema });
+    // validatePayload returns its failures; anything it throws is unexpected,
+    // but the signature has verified, so the revokes still apply.
+    let checked;
+    try {
+      checked = validatePayload(parsed, { maxSchema: ctx.maxSchema });
+    } catch {
+      return failVerified('validate_internal');
+    }
     if (!checked || checked.ok !== true) {
       return failVerified(checked && typeof checked.error === 'string' ? checked.error : 'invalid:payload');
     }

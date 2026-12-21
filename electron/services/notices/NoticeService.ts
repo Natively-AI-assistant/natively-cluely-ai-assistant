@@ -337,10 +337,20 @@ export class NoticeService {
     }
   }
 
-  /** True when the client accepted it (a campaign this device holds, a known event). */
-  record(campaignId: string, event: NoticeRecordEvent, meta?: { buttonId?: string }): boolean {
+  /**
+   * True when the client accepted it (a campaign this device holds, a known
+   * event). `meta.version` is the version the renderer drew: the event counts
+   * against it even if an edited version arrived while the card was open.
+   */
+  record(campaignId: string, event: NoticeRecordEvent, meta?: { buttonId?: string; version?: string }): boolean {
     if (!this.client || !RECORDABLE.includes(event)) return false;
     try { return this.client.record(campaignId, event, meta) === true; } catch { return false; }
+  }
+
+  /** Whether that showing (the drawn version) is a test campaign's, shown on the tester's install only. */
+  isTestShowing(campaignId: string, meta?: { version?: string }): boolean {
+    if (!this.client) return false;
+    try { return this.client.isTestShowing(campaignId, meta) === true; } catch { return false; }
   }
 
   /**

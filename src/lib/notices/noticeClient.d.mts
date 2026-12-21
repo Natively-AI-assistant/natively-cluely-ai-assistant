@@ -12,6 +12,8 @@ export const OUTBOX_MAX: 500;
 export const EVENT_BATCH_MAX: 50;
 export const MAX_IMAGE_BYTES: 1048576;
 export const HISTORY_MARGIN_MS: 86400000;
+export const DEAD_HISTORY_KEEP_MS: 7776000000;
+export const HISTORY_MAX: 1000;
 
 export type NoticeEventName = 'received' | 'shown' | 'clicked' | 'closed' | 'retired' | 'render_failed' | 'signature_failed';
 
@@ -45,6 +47,8 @@ export interface NoticeHistory {
   received: boolean;
   /** ends_at (ms) of the held message; the entry is pruned a day after it. Absent on legacy entries (kept). */
   endsAt?: number;
+  /** last listed in an answer or recorded (ms); a shown or retired entry is kept 90 days past it */
+  touchedAt?: number;
 }
 
 export interface NoticeState {
@@ -99,8 +103,14 @@ export interface NoticeClient {
   checkIfDue(reason: NoticeCheckReason, opts?: { force?: boolean }): Promise<void>;
   noteServerVersion(version: string): void;
   current(nowMs?: number): CurrentNotice | null;
-  /** Ignored (false) for campaign ids this device does not hold or unknown events; true when recorded. */
-  record(campaignId: string, event: NoticeRecordEvent, meta?: { buttonId?: string }): boolean;
+  /**
+   * Ignored (false) for campaign ids this device does not hold or unknown events; true when recorded.
+   * `meta.version` (CurrentNotice.version of what was drawn) counts the event against that version,
+   * even if an edited version arrived meanwhile; an unknown version is ignored (false).
+   */
+  record(campaignId: string, event: NoticeRecordEvent, meta?: { buttonId?: string; version?: string }): boolean;
+  /** Whether that showing (same resolution as record) is a test campaign's. */
+  isTestShowing(campaignId: string, meta?: { version?: string }): boolean;
   /** Sends queued events (batches of 50, one flush at a time). Joins a flush already running. */
   flush(): Promise<void>;
 }

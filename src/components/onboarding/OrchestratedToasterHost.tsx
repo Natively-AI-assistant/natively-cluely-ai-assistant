@@ -389,10 +389,14 @@ export const OrchestratedToasterHost: React.FC<HostProps> = ({ onOpenSettings, o
 };
 // ─── Server notice ────────────────────────────────────────────────
 
-/** One notice event to main (notices:record). A forced (dev) showing sends nothing, like the ledger. */
-function recordNotice(forced: boolean, campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId: string }): void {
+/**
+ * One notice event to main (notices:record), with the version that was drawn
+ * (main counts it against that version even if an edit arrived meanwhile). A
+ * forced (dev) showing sends nothing, like the ledger.
+ */
+function recordNotice(forced: boolean, drawn: RendererNotice, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId: string }): void {
   if (forced) return;
-  window.electronAPI?.noticesRecord?.(campaignId, event, meta)?.catch?.(() => {});
+  window.electronAPI?.noticesRecord?.(drawn.campaignId, event, { ...meta, version: drawn.version })?.catch?.(() => {});
 }
 
 /**
@@ -484,11 +488,11 @@ const ServerNoticeSlot: React.FC<{
         requestUpdateCard(() => openSettings('about'));
       }
     });
-    if (started) recordNotice(forced, campaignId, 'clicked', { buttonId: button.id });
+    if (started) recordNotice(forced, drawn, 'clicked', { buttonId: button.id });
   };
 
   const onClose = () => {
-    if (closeThen(() => {})) recordNotice(forced, campaignId, 'closed');
+    if (closeThen(() => {})) recordNotice(forced, drawn, 'closed');
   };
 
   return (
@@ -501,7 +505,7 @@ const ServerNoticeSlot: React.FC<{
       onShown={() => {
         if (shownRef.current === campaignId) return;
         shownRef.current = campaignId;
-        recordNotice(forced, campaignId, 'shown');
+        recordNotice(forced, drawn, 'shown');
       }}
       onClosed={() => {
         const after = afterCloseRef.current;
@@ -513,7 +517,7 @@ const ServerNoticeSlot: React.FC<{
         if (failedRef.current === campaignId) return;
         failedRef.current = campaignId;
         console.warn('[Notices] not drawn:', error);
-        recordNotice(forced, campaignId, 'render_failed');
+        recordNotice(forced, drawn, 'render_failed');
         finish();
       }}
     />

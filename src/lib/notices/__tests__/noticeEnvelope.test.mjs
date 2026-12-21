@@ -6,6 +6,7 @@ import { openEnvelope } from '../noticeEnvelope.mjs';
 import { NOTICE_PUBLIC_KEYS, NOTICE_IMAGE_BASE } from '../noticeKeys.mjs';
 import { verifyEd25519, signEd25519 } from '../ed25519Node.mjs';
 import { samplePayload } from './fixtures/samplePayload.mjs';
+import { moduleSpecifiers } from './fixtures/moduleSpecifiers.mjs';
 
 const fixture = (name) => new URL(`./fixtures/${name}`, import.meta.url);
 
@@ -275,8 +276,29 @@ test('the shipped fixture envelope does not open with the shipped production key
 
 test('envelope module has no node:crypto or ed25519Node import', () => {
   const src = readFileSync(new URL('../noticeEnvelope.mjs', import.meta.url), 'utf8');
-  const imports = src.split('\n').filter((l) => /^\s*import\b|\brequire\(/.test(l)).join('\n');
-  assert.doesNotMatch(imports, /crypto|ed25519Node/);
+  const specs = moduleSpecifiers(src);
+  assert.ok(specs.includes('./noticeSchema.mjs'), `sees the real imports: ${specs.join(', ')}`);
+  for (const s of specs) assert.doesNotMatch(s, /crypto|ed25519Node|<computed>/, s);
+});
+
+test('item 23: the import scan is not line-based', () => {
+  const multi = "import {\n  createHash,\n} from 'node:crypto';\n";
+  assert.deepEqual(moduleSpecifiers(multi), ['node:crypto']);
+  assert.deepEqual(moduleSpecifiers("const c = await import(\n 'node:crypto');"), ['node:crypto']);
+  assert.deepEqual(moduleSpecifiers("const c = require( 'crypto' )"), ['crypto']);
+  assert.deepEqual(moduleSpecifiers("export { verifyEd25519 } from './ed25519Node.mjs'"), ['./ed25519Node.mjs']);
+  assert.deepEqual(moduleSpecifiers("import 'node:crypto'"), ['node:crypto']);
+  assert.ok(moduleSpecifiers("const m = 'node:' + 'crypto'; await import(m)").includes('<computed>'));
+  assert.deepEqual(moduleSpecifiers("// import x from 'node:crypto'\n/* require('crypto') */"), []);
+});
+
+test('item 21: a validator that throws after a verified signature still returns the revokes', () => {
+  const k1 = makeKey('k1', 1);
+  const k2 = makeKey('k2', 2);
+  const ctx = ctxFor([k1, k2]);
+  Object.defineProperty(ctx, 'maxSchema', { get() { throw new Error('boom'); } });
+  const r = openEnvelope(sign(k2, JSON.stringify(samplePayload())), ctx);
+  assert.deepEqual(r, { ok: false, error: 'validate_internal', revokes: ['k1'] });
 });
 
 test('image names must be <sha256 hex>.<png|jpg|webp>, the name natively-api stores', () => {

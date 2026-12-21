@@ -6,6 +6,7 @@ import { createNoticeClient, CHECK_MIN_S, CHECK_MAX_S, OUTBOX_MAX, EVENT_BATCH_M
 import { NOTICE_IMAGE_BASE } from '../noticeKeys.mjs';
 import { verifyEd25519, signEd25519 } from '../ed25519Node.mjs';
 import { samplePayload } from './fixtures/samplePayload.mjs';
+import { moduleSpecifiers } from './fixtures/moduleSpecifiers.mjs';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -168,6 +169,8 @@ test('ten launcher_shown calls in a minute → one request', async () => {
 test('server_version forces at most once per 10 minutes', async () => {
   const { d, client } = await heldClient([]);
   d.responses = [{ status: 304 }];
+  // past the window in which a first-ever value is only stored (item 8 below)
+  d.clock += 11 * MIN;
   client.noteServerVersion('v1');
   await client.checkIfDue('launcher_shown'); // joins the in-flight forced check
   assert.equal(d.requests.length, 2);
@@ -782,8 +785,9 @@ test('a throwing save or onChange does not break the client', async () => {
 
 test('the client imports no node:* module', () => {
   const src = readFileSync(new URL('../noticeClient.mjs', import.meta.url), 'utf8');
-  assert.doesNotMatch(src, /from\s+['"]node:/);
-  assert.doesNotMatch(src, /require\(/);
+  const specs = moduleSpecifiers(src);
+  assert.ok(specs.includes('./noticeEnvelope.mjs'), `sees the real imports: ${specs.join(', ')}`);
+  for (const s of specs) assert.ok(s.startsWith('./') && !/crypto|ed25519Node/.test(s), s);
   assert.doesNotMatch(src, /process\.platform/);
 });
 
@@ -840,7 +844,7 @@ test('history survives a campaign leaving the answer, so max_shows still holds w
   assert.equal(client.current(T0 + 5 * DAY), null);
 });
 
-test('history is pruned a day after the campaign ended; entries without endsAt are kept', async () => {
+test('history is pruned a day after the campaign ended (90 days after its last touch once shown); entries without endsAt are kept', async () => {
   const b = campaign('campaign-b', { ends_at: iso(T0 + 3 * DAY) });
   const d = makeDeps();
   d.images.set(b.pic.url, b.pic.bytes);
@@ -855,6 +859,10 @@ test('history is pruned a day after the campaign ended; entries without endsAt a
   client.current(T0 + 4 * DAY - 1);
   assert.equal(d.stored.history['campaign-b'].shows, 1, 'kept inside the one-day margin');
   client.current(T0 + 4 * DAY);
+  assert.equal(d.stored.history['campaign-b'].shows, 1, 'shown: kept 90 days after it was last touched');
+  client.current(T0 + 90 * DAY - 1);
+  assert.equal(d.stored.history['campaign-b'].shows, 1);
+  client.current(T0 + 90 * DAY);
   assert.equal(d.stored.history['campaign-b'], undefined);
   client.current(T0 + 400 * DAY);
   assert.equal(d.stored.history['legacy-campaign'].retired, true);
@@ -892,10 +900,12 @@ test('finding 5: extending a finished campaign keeps its history, so it does not
     assert.equal(d.stored.history['campaign-ext']?.shows, 1, `history kept at +${(t - T0) / DAY} d`);
     assert.equal(client.current(t), null, 'not shown again');
   }
-  // a day after the new end date it is pruned as usual
+  // shown: kept 90 days after the answer that last listed it (T0 + 10 d)
   d.clock = T0 + 31 * DAY + HOUR;
   d.responses = [{ ...ok([]), etag: '"e-late"' }];
   await client.checkIfDue('launch', { force: true });
+  assert.equal(d.stored.history['campaign-ext']?.shows, 1);
+  client.current(T0 + 100 * DAY);
   assert.equal(d.stored.history['campaign-ext'], undefined);
 });
 
@@ -980,4 +990,161 @@ test('finding 12: going live after the test shows the live card once on the test
   assert.equal(d.stored.history['campaign-trial'].shows, 1);
   assert.equal(d.stored.lastServerNoticeAt, d.clock);
   assert.equal(client.current(d.clock + 30 * DAY), null, 'and only once (max_shows 1)');
+});
+
+// ---------- leftover fixes 2026-12-21 ----------
+
+test('item 1: a held test is not shown once Usage statistics is off (no install id)', async () => {
+  const t = testPayload();
+  const { d, client } = await heldClient([t]);
+  assert.equal(client.current()?.campaignId, 'campaign-trial');
+  d.install = null; // NoticeService answers null while Usage statistics is off
+  assert.equal(client.current(), null, 'still held, but not shown');
+  d.install = 'install-2';
+  assert.equal(client.current(), null, 'another install id');
+  d.install = 'install-1';
+  assert.equal(client.current()?.campaignId, 'campaign-trial', 'on again: shows');
+});
+
+test('item 3: received is queued once for all test versions of a campaign, and once for its live version', async () => {
+  const t1 = testPayload();
+  const { d, client } = await heldClient([t1]);
+  const received = () => d.posted.flat().filter((e) => e.event === 'received' && e.campaign_id === 'campaign-trial').length;
+  assert.equal(received(), 1);
+  for (let i = 0; i < 3; i++) {
+    d.clock += 10 * MIN;
+    d.responses = [{ ...ok([sign(K1, { ...t1.payload, priority: 60 + i })]), etag: `"t${i}"` }];
+    await client.checkIfDue('identity_changed', { force: true });
+    await client.flush();
+  }
+  assert.equal(received(), 1, 'edited test versions do not queue received again');
+  const live = { ...t1.payload };
+  delete live.test_install_ids;
+  d.clock += HOUR;
+  d.responses = [{ ...ok([sign(K1, live)]), etag: '"live"' }];
+  await client.checkIfDue('identity_changed', { force: true });
+  await client.flush();
+  assert.equal(received(), 2, 'the live version (the campaign\'s live phase) reports its own');
+});
+
+test('item 4: a showing is counted against the version that was drawn, not one that arrived meanwhile', async () => {
+  const t1 = testPayload();
+  const { d, client } = await heldClient([t1]);
+  const drawn = client.current();
+  const k1 = `campaign-trial#t:${drawn.version}`;
+  // an edited test version arrives while v1 is on screen
+  const t2 = { ...t1.payload, priority: 61 };
+  d.clock += MIN;
+  d.responses = [{ ...ok([sign(K1, t2)]), etag: '"e2"' }];
+  await client.checkIfDue('identity_changed', { force: true });
+  const v2 = sign(K1, t2).sig.slice(0, 16);
+  assert.equal(client.record('campaign-trial', 'shown', { version: drawn.version }), true);
+  assert.equal(d.stored.history[k1].shows, 1, 'counted for the drawn version');
+  assert.equal(d.stored.history[`campaign-trial#t:${v2}`].shows, 0, 'the new version is not counted');
+  assert.equal(client.current(d.clock)?.version, v2, 'so the edit still shows for review');
+  // a version this run never handed out is ignored
+  assert.equal(client.record('campaign-trial', 'shown', { version: 'AAAAAAAAAAAAAAAA' }), false);
+  // without a version the held one is used (older renderer)
+  assert.equal(client.record('campaign-trial', 'shown'), true);
+  assert.equal(d.stored.history[`campaign-trial#t:${v2}`].shows, 1);
+});
+
+test('item 2 support: isTestShowing tells a test showing from a live one, by the drawn version', async () => {
+  const t = testPayload();
+  const live = campaign('campaign-live', {}, 6);
+  const { d, client } = await heldClient([t, live]);
+  const drawn = client.current();
+  assert.equal(drawn.campaignId, 'campaign-trial');
+  assert.equal(client.isTestShowing('campaign-trial', { version: drawn.version }), true);
+  assert.equal(client.isTestShowing('campaign-live'), false);
+  assert.equal(client.isTestShowing('campaign-not-held'), false);
+  // the test went live while the test card was on screen: still a test showing
+  const lp = { ...t.payload };
+  delete lp.test_install_ids;
+  d.clock += MIN;
+  d.responses = [{ ...ok([sign(K1, lp), sign(K1, live.payload)]), etag: '"e2"' }];
+  await client.checkIfDue('identity_changed', { force: true });
+  assert.equal(client.isTestShowing('campaign-trial', { version: drawn.version }), true);
+  assert.equal(client.isTestShowing('campaign-trial'), false, 'the held version is live now');
+  client.record('campaign-trial', 'shown', { version: drawn.version });
+  assert.equal(d.stored.lastServerNoticeAt, null, 'the test showing started no global gap');
+});
+
+test('item 7: a shown campaign extended only after its old end (+1 d) passed still does not show again', async () => {
+  const a = campaign('campaign-late', { ends_at: iso(T0 + 2 * DAY) });
+  const { d, client } = await heldClient([a]);
+  client.record('campaign-late', 'shown');
+  // the campaign leaves the answers when it ends
+  d.clock = T0 + 3 * DAY;
+  d.responses = [{ ...ok([]), etag: '"gone"' }];
+  await client.checkIfDue('launch', { force: true });
+  // weeks later the operator extends it (window still within 90 days of start)
+  d.clock = T0 + 40 * DAY;
+  const extended = { ...a.payload, ends_at: iso(T0 + 80 * DAY) };
+  d.responses = [{ ...ok([sign(K1, extended)]), etag: '"back"' }];
+  await client.checkIfDue('launch', { force: true });
+  assert.equal(d.stored.history['campaign-late']?.shows, 1, 'history kept past the old end date');
+  assert.equal(client.current(d.clock), null, 'not shown again');
+});
+
+test('item 7: history stays bounded', async () => {
+  const d = makeDeps();
+  const history = {};
+  for (let i = 0; i < 1100; i++) history[`old-campaign-${String(i).padStart(4, '0')}`] = { shows: 1, lastShownAt: T0 - DAY + i, retired: false, received: true, endsAt: T0 + 50 * DAY, touchedAt: T0 - DAY + i };
+  d.stored = { history };
+  const client = createNoticeClient(d.deps);
+  client.current();
+  const kept = Object.keys(d.stored.history);
+  assert.equal(kept.length, 1000);
+  assert.ok(!kept.includes('old-campaign-0000'), 'the entries touched longest ago go first');
+  assert.ok(kept.includes('old-campaign-1099'));
+});
+
+test('item 8: the first header value seen during or just after a check is only stored', async () => {
+  const d = makeDeps();
+  d.responses = [ok([])];
+  const client = createNoticeClient(d.deps);
+  const first = client.checkIfDue('launch');
+  client.noteServerVersion('v-first'); // arrives while the launch check runs
+  await first;
+  assert.equal(d.requests.length, 1, 'no second request');
+  assert.equal(d.stored.serverVersion, 'v-first');
+
+  // a fresh install whose first header comes right after its first check
+  const e = makeDeps();
+  e.responses = [ok([])];
+  const c2 = createNoticeClient(e.deps);
+  await c2.checkIfDue('launch');
+  e.clock += 2 * MIN;
+  c2.noteServerVersion('v-first');
+  await c2.checkIfDue('launcher_shown');
+  assert.equal(e.requests.length, 1);
+  // a later change does force
+  e.clock += 20 * MIN;
+  c2.noteServerVersion('v-second');
+  await c2.checkIfDue('launcher_shown');
+  assert.equal(e.requests.length, 2);
+});
+
+test('item 8: a first value long after the last answer still forces a check', async () => {
+  const d = makeDeps();
+  d.responses = [ok([])];
+  const client = createNoticeClient(d.deps);
+  await client.checkIfDue('launch');
+  d.clock += 30 * MIN;
+  client.noteServerVersion('v1');
+  await client.checkIfDue('launcher_shown');
+  assert.equal(d.requests.length, 2);
+});
+
+test('item 21 (client side): revokes of a verified but unusable message apply, reported as render_failed', async () => {
+  // a rank-2 message with a payload that fails validation still revokes rank 1
+  const bad = campaign('campaign-bad', { trigger: 'nope' });
+  const d = makeDeps();
+  d.responses = [ok([sign(K2, bad.payload)])];
+  const client = createNoticeClient(d.deps);
+  await client.checkIfDue('launch');
+  await client.flush();
+  assert.deepEqual(d.stored.revokedKeyIds, ['k1']);
+  assert.deepEqual(d.posted.flat().map((e) => e.event), ['render_failed']);
 });

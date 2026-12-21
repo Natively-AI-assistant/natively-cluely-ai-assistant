@@ -20,6 +20,16 @@ export const EVENT_BATCH_MAX = 50;
 // Same cap as the admin upload route; a larger picture is treated as missing.
 export const MAX_IMAGE_BYTES = 1024 * 1024;
 export const HISTORY_MARGIN_MS = 24 * HOUR_MS;
+// A shown or retired campaign's history is kept this long after it was last
+// listed in an answer (or last recorded), whatever its end date said: a
+// campaign window is at most 90 days, so an end date extended after the old
+// one passed still finds the history and the campaign does not show again.
+export const DEAD_HISTORY_KEEP_MS = 90 * 24 * HOUR_MS;
+// Bound on history entries; past it the entries touched longest ago go first.
+export const HISTORY_MAX = 1000;
+// Versions handed to the renderer, remembered so a showing is counted against
+// the version that was drawn (record), not one that arrived meanwhile.
+const SERVED_MAX = 32;
 
 const EVENTS = Object.freeze(['received', 'shown', 'clicked', 'closed', 'retired', 'render_failed', 'signature_failed']);
 const RECORDABLE = Object.freeze(['shown', 'clicked', 'closed', 'render_failed']);
@@ -150,6 +160,10 @@ export function createNoticeClient(deps) {
   let followUp = null;
   let flushing = null;
   let flushAgain = false;
+  // when a check last got an answer (200 or 304) in this run; see noteServerVersion
+  let lastAnsweredAt = null;
+  /** `${campaign id}|${version}` → what current() handed out: { hk, test, payload } */
+  const served = new Map();
   // pictures no held campaign refers to (left by an older run) are not kept
   if (dropUnreferencedImages()) save();
 
@@ -185,6 +199,11 @@ export function createNoticeClient(deps) {
     const h = historyOf(historyKeyFor(payload, envelope));
     return h.retired || h.shows >= payload.max_shows;
   }
+  /** Whether any signed test version of this campaign already queued 'received'. */
+  function testReceived(campaignId) {
+    const prefix = `${campaignId}#t:`;
+    return Object.entries(state.history).some(([k, h]) => k.startsWith(prefix) && h.received);
+  }
   function hasAllImages(payload) {
     return payload.images.every((img) => imageBytes.has(img.sha256));
   }
@@ -217,6 +236,7 @@ export function createNoticeClient(deps) {
             received: h.received === true,
           };
           if (finite(h.endsAt)) s.history[id].endsAt = h.endsAt;
+          if (finite(h.touchedAt)) s.history[id].touchedAt = h.touchedAt;
         }
       }
       if (Array.isArray(raw.outbox)) s.outbox = raw.outbox.filter(isEvent).slice(-OUTBOX_MAX).map((e) => ({ ...e }));
@@ -278,14 +298,29 @@ export function createNoticeClient(deps) {
 
   /** Deletes campaigns whose ends_at has passed. Returns true when the held set changed. */
   function pruneEnded(t) {
-    // history outlives its campaign by a day (late records, clock wobble);
-    // entries without endsAt are kept
+    // History outlives its campaign by a day (late records, clock wobble).
+    // A shown or retired one is kept DEAD_HISTORY_KEEP_MS after it was last
+    // touched (listed in an answer, or recorded), so an end date extended
+    // later still finds it. Entries without endsAt are kept (bounded below).
     let historyChanged = false;
     for (const [id, h] of Object.entries(state.history)) {
-      if (finite(h.endsAt) && t >= h.endsAt + HISTORY_MARGIN_MS && !state.held[campaignOfKey(id)]) {
+      if (!finite(h.endsAt) || state.held[campaignOfKey(id)]) continue;
+      let until = h.endsAt + HISTORY_MARGIN_MS;
+      if ((h.shows > 0 || h.retired) && finite(h.touchedAt)) until = Math.max(until, h.touchedAt + DEAD_HISTORY_KEEP_MS);
+      if (t >= until) {
         delete state.history[id];
         historyChanged = true;
       }
+    }
+    const keys = Object.keys(state.history);
+    if (keys.length > HISTORY_MAX) {
+      const age = (k) => {
+        const h = state.history[k];
+        return Math.max(finite(h.touchedAt) ? h.touchedAt : -Infinity, finite(h.endsAt) ? h.endsAt : -Infinity, finite(h.lastShownAt) ? h.lastShownAt : -Infinity);
+      };
+      const removable = keys.filter((k) => !state.held[campaignOfKey(k)]).sort((a, b) => age(a) - age(b));
+      for (const k of removable.slice(0, keys.length - HISTORY_MAX)) delete state.history[k];
+      historyChanged = true;
     }
     if (historyChanged) save();
     let changed = false;
@@ -358,7 +393,9 @@ export function createNoticeClient(deps) {
       }
       if (!r.ok) {
         const id = unverifiedCampaignId(envelope);
-        if (id) queue(id, PRE_VERIFY_ERRORS.includes(r.error) ? 'signature_failed' : 'render_failed');
+        // a failure after the signature verified (revokes is set) is never a signature failure
+        const preVerify = !Array.isArray(r.revokes) && PRE_VERIFY_ERRORS.includes(r.error);
+        if (id) queue(id, preVerify ? 'signature_failed' : 'render_failed');
         continue;
       }
       opened.push({ envelope, payload: r.payload, keyId: r.keyId });
@@ -386,7 +423,7 @@ export function createNoticeClient(deps) {
       // (shown out or retired) one included: otherwise extending a finished
       // campaign would let its history be pruned at the old end date, and the
       // campaign would show again.
-      if (state.history[hk] && state.history[hk].endsAt !== endsAt) state.history[hk] = { ...state.history[hk], endsAt };
+      if (state.history[hk]) state.history[hk] = { ...state.history[hk], endsAt, touchedAt: t };
       if (t >= endsAt) {
         skippedAsEnded = true;
         continue;
@@ -402,9 +439,13 @@ export function createNoticeClient(deps) {
       }
       next[id] = { envelope: o.envelope, payload: o.payload, keyId: o.keyId, receivedAt: prev[id]?.receivedAt ?? t };
       const h = historyOf(hk);
+      // 'received' once per campaign on this device: each edited test version
+      // has its own history (limits) but shares one 'received' (the live
+      // version, a different phase of the campaign, reports its own)
+      const alreadyReceived = h.received || (isTest(o.payload) && testReceived(id));
       // endsAt lets the entry be pruned once the campaign is over for good
-      state.history[hk] = { ...h, received: true, endsAt };
-      if (!h.received) queue(id, 'received');
+      state.history[hk] = { ...h, received: true, endsAt, touchedAt: t };
+      if (!alreadyReceived) queue(id, 'received');
     }
     state.held = next;
     dropUnreferencedImages();
@@ -454,6 +495,7 @@ export function createNoticeClient(deps) {
     }
     // error, garbage or anything unexpected: keep everything, try again in an hour
     if (!handled) state.nextCheckAt = now() + ERROR_RETRY_MS;
+    else lastAnsweredAt = now();
     pruneEnded(now());
     save();
     if (heldFingerprint() !== before) notifyChange();
@@ -511,9 +553,20 @@ export function createNoticeClient(deps) {
   function noteServerVersion(version) {
     if (typeof version !== 'string' || version.length === 0 || version.length > 200) return;
     if (version === state.serverVersion) return;
+    // The first value this device ever sees, while a check runs or just after
+    // one answered: that check has (or is getting) the current set, so the
+    // value is only stored. Forcing would send a fresh install a second
+    // request straight after its first.
+    const t = now();
+    const recentAnswer = lastAnsweredAt !== null && t >= lastAnsweredAt && t - lastAnsweredAt < SERVER_VERSION_FORCE_MS;
+    if (state.serverVersion === null && (inflight || recentAnswer)) {
+      state.serverVersion = version;
+      save();
+      return;
+    }
     // stored only when the forced check is allowed, so a refused change is
     // picked up by a later header
-    if (!forceAllowed('server_version', now())) return;
+    if (!forceAllowed('server_version', t)) return;
     state.serverVersion = version;
     save();
     void checkIfDue('server_version', { force: true });
@@ -532,6 +585,9 @@ export function createNoticeClient(deps) {
     const candidates = Object.values(state.held)
       .filter(({ payload: p, envelope }) => {
         if (p.trigger !== 'launcher_shown') return false;
+        // a held test is shown only while this install may still see it
+        // (Usage statistics switched off since: no install id, no test)
+        if (isTest(p) && !testAllowed(p)) return false;
         if (!isTest(p) && !globalGapPassed) return false;
         if (!(Date.parse(p.starts_at) <= t && t < Date.parse(p.ends_at))) return false;
         const h = historyOf(historyKeyFor(p, envelope));
@@ -543,35 +599,61 @@ export function createNoticeClient(deps) {
       if (!hasAllImages(p)) continue;
       const images = {};
       for (const img of p.images) images[img.id] = new Uint8Array(imageBytes.get(img.sha256));
-      return { campaignId: p.campaign_id, version: versionOf(envelope), payload: p, images };
+      const version = versionOf(envelope);
+      const key = `${p.campaign_id}|${version}`;
+      served.delete(key);
+      served.set(key, { hk: historyKeyFor(p, envelope), test: isTest(p), payload: p });
+      while (served.size > SERVED_MAX) served.delete(served.keys().next().value);
+      return { campaignId: p.campaign_id, version, payload: p, images };
     }
     return null;
   }
 
   // ---------- results ----------
 
+  /**
+   * The campaign version a record is for: the one the renderer drew (meta
+   * version, remembered from current()), else the held one. null when this
+   * device does not hold the campaign, or the drawn version is unknown.
+   */
+  function targetOf(campaignId, meta) {
+    if (typeof campaignId !== 'string' || !CAMPAIGN_RE.test(campaignId)) return null;
+    // only campaigns this device holds have limits to keep
+    const held = state.held[campaignId];
+    if (!held) return null;
+    const v = isObject(meta) && typeof meta.version === 'string' && meta.version ? meta.version : null;
+    if (v !== null && v !== versionOf(held.envelope)) return served.get(`${campaignId}|${v}`) ?? null;
+    return { hk: historyKeyFor(held.payload, held.envelope), test: isTest(held.payload), payload: held.payload };
+  }
+
+  function isTestShowing(campaignId, meta) {
+    try {
+      return targetOf(campaignId, meta)?.test === true;
+    } catch {
+      return false;
+    }
+  }
+
   function record(campaignId, event, meta) {
     try {
-      if (typeof campaignId !== 'string' || !CAMPAIGN_RE.test(campaignId)) return false;
       if (!RECORDABLE.includes(event)) return false;
-      // only campaigns this device holds have limits to keep
-      const held = state.held[campaignId];
-      if (!held) return false;
+      const target = targetOf(campaignId, meta);
+      if (!target) return false;
       const t = now();
-      const hk = historyKeyFor(held.payload, held.envelope);
-      const h = { ...historyOf(hk) };
+      const hk = target.hk;
+      const h = { ...historyOf(hk), touchedAt: t };
       if (event === 'shown') {
         h.shows += 1;
         h.lastShownAt = t;
         // a test's showing starts no gap between server notices (see current)
-        if (!isTest(held.payload)) state.lastServerNoticeAt = t;
+        if (!target.test) state.lastServerNoticeAt = t;
         state.history[hk] = h;
         queue(campaignId, 'shown');
       } else if (event === 'clicked') {
         const raw = isObject(meta) ? meta.buttonId : undefined;
         const buttonId = typeof raw === 'string' && BUTTON_RE.test(raw) ? raw : undefined;
         queue(campaignId, 'clicked', buttonId);
-        const button = buttonId ? buttonsOf(held.payload).find((b) => b.id === buttonId) : undefined;
+        const button = buttonId ? buttonsOf(target.payload).find((b) => b.id === buttonId) : undefined;
         if (button?.retires && !h.retired) {
           h.retired = true;
           state.history[hk] = h;
@@ -637,5 +719,5 @@ export function createNoticeClient(deps) {
     return flushing;
   }
 
-  return { checkIfDue, noteServerVersion, current, record, flush };
+  return { checkIfDue, noteServerVersion, current, record, isTestShowing, flush };
 }

@@ -180,3 +180,50 @@ test('the renderer gets only data: URLs of allowed picture types, never envelope
   const cur = section(SERVICE, 'current(): RendererNotice | null {', '\n  }\n');
   assert.doesNotMatch(cur, /envelope/);
 });
+
+test('item 2: a test showing writes no card-ledger entry (no 24 h promo hold); its events still go', () => {
+  const full = section(IPC, "safeHandle('notices:record'", '\n  });\n');
+  assert.match(full, /const test = notices\.isTestShowing\(campaignId, noticeMeta\);/);
+  const ledger = full.indexOf("record('server_notice', 'shown')");
+  assert.ok(ledger > 0);
+  assert.match(full.slice(0, ledger), /if \(event === 'shown' && !test\) \{[\s\S]*$/);
+  // the record itself (the notice events) is not gated on test
+  assert.match(full, /const accepted = notices\.record\(campaignId, event as [^,]+, noticeMeta\);/);
+});
+
+test('item 4: notices:record passes the drawn version on to the service (bounded string only)', () => {
+  const full = section(IPC, "safeHandle('notices:record'", '\n  });\n');
+  assert.match(full, /typeof rawVersion === 'string' && rawVersion\.length <= 64\) noticeMeta\.version = rawVersion/);
+  assert.match(PRELOAD, /meta\?: \{ buttonId\?: string; version\?: string \}\) => ipcRenderer\.invoke\('notices:record', campaignId, event, meta\)/);
+  assert.match(TYPES, /noticesRecord: \(campaignId: string, event: [^)]*meta\?: \{ buttonId\?: string; version\?: string \}\)/);
+  assert.match(SERVICE, /isTestShowing\(campaignId: string, meta\?: \{ version\?: string \}\): boolean/);
+});
+
+test('item 9: the remaining keyed calls pass x-natively-notices on too (reviews, share link, repo briefs, training upload)', () => {
+  const review = read('electron/services/ReviewService.ts');
+  assert.match(review, /import \{ noteNoticesVersion \} from "\.\/notices\/noticeHooks"/);
+  // every call (prompt state, usage, events, submit, testimonial) passes its answer on;
+  // each stays a plain fetch(url, ...) so the identity-header contract scan
+  // (NativelyIdentity2026_12_17) still sees where the headers go
+  const awaits = review.match(/\bawait fetch\(/g) || []
+  assert.ok(awaits.length >= 6, `found ${awaits.length}`)
+  assert.equal((review.match(/noteNoticesVersion\(await fetch\(/g) || []).length, awaits.length, 'no bare fetch left')
+  assert.doesNotMatch(review, /return fetch\(/);
+  assert.doesNotMatch(review, /keyedFetch/);
+
+  const share = read('electron/services/outputs/shareLink.ts');
+  const create = section(share, 'export async function createShareLink', '\n}\n');
+  assert.match(create, /fetchImpl: withNoticesVersion\(opts\.fetchImpl \?\? /);
+
+  const repo = read('electron/services/repoBrief/repoBriefClient.ts');
+  assert.match(repo, /const fetchImpl = withNoticesVersion\(rawFetch\);/);
+
+  const up = section(MAIN, 'public trainingUploader(): TrainingUploader {', 'T.setTrainingMeetingSink');
+  assert.match(up, /fetchImpl: withNoticesVersion\(/);
+
+  // the wrapper returns the answer untouched and reads only the header
+  const hooks = read('electron/services/notices/noticeHooks.ts');
+  const w = section(hooks, 'export function withNoticesVersion', '\n}\n');
+  assert.match(w, /const res = await fetchImpl\(\.\.\.args\);\s*noteNoticesVersion\(/);
+  assert.match(w, /return res;/);
+});

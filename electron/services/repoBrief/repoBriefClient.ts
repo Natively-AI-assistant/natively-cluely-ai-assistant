@@ -8,6 +8,7 @@
 // never clones anything. Injectable fetch so tests run without a network.
 
 import { nativelyIdentityHeaders } from '../nativelyIdentity';
+import { withNoticesVersion } from '../notices/noticeHooks';
 
 export interface RepoBriefIndexSymbol {
   name: string;
@@ -104,8 +105,10 @@ export interface RepoBriefClientOptions {
   timeoutMs?: number;
 }
 
-export function createRepoBriefClient({ baseUrl, getKey, getLicence, getTrialToken, fetchImpl = globalThis.fetch, timeoutMs = 20_000 }: RepoBriefClientOptions) {
+export function createRepoBriefClient({ baseUrl, getKey, getLicence, getTrialToken, fetchImpl: rawFetch = globalThis.fetch, timeoutMs = 20_000 }: RepoBriefClientOptions) {
   const base = baseUrl.replace(/\/+$/, '');
+  // keyed answers carry the server's notice set version (server notices)
+  const fetchImpl = withNoticesVersion(rawFetch);
 
   async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<RepoBriefJob> {
     const key = getKey();

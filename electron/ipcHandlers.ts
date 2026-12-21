@@ -15405,11 +15405,19 @@ export function initializeIpcHandlers(appState: AppState): void {
     if (typeof campaignId !== 'string' || typeof event !== 'string') return { ok: false, error: 'invalid' };
     if (!['shown', 'clicked', 'closed', 'render_failed'].includes(event)) return { ok: false, error: 'unknown_event' };
     const rawButton = meta && typeof meta === 'object' ? (meta as { buttonId?: unknown }).buttonId : undefined;
-    const noticeMeta = typeof rawButton === 'string' ? { buttonId: rawButton } : undefined;
-    const accepted = NoticeService.getInstance().record(campaignId, event as 'shown' | 'clicked' | 'closed' | 'render_failed', noticeMeta);
+    const rawVersion = meta && typeof meta === 'object' ? (meta as { version?: unknown }).version : undefined;
+    const noticeMeta: { buttonId?: string; version?: string } = {};
+    if (typeof rawButton === 'string') noticeMeta.buttonId = rawButton;
+    // the version the renderer drew: counted against it, not one that arrived meanwhile
+    if (typeof rawVersion === 'string' && rawVersion.length <= 64) noticeMeta.version = rawVersion;
+    const notices = NoticeService.getInstance();
+    const test = notices.isTestShowing(campaignId, noticeMeta);
+    const accepted = notices.record(campaignId, event as 'shown' | 'clicked' | 'closed' | 'render_failed', noticeMeta);
     // A campaign this device does not hold: no ledger entry, no card event.
     if (!accepted) return { ok: false, error: 'not_held' };
-    if (event === 'shown') {
+    // A test (shown on the tester's install only, for review) does not keep
+    // promo cards away for 24 h: no ledger entry. Its notice events still go.
+    if (event === 'shown' && !test) {
       // The 24 h separation from promo cards (cardPolicy) reads this.
       try { broadcastCardsChanged(CardLedger.getInstance().record('server_notice', 'shown')); } catch (e: any) {
         console.warn('[Notices] card ledger not updated:', e?.message);

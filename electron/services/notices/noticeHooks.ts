@@ -27,12 +27,29 @@ function service(): NoticeServiceHooks | undefined {
  * Any keyed natively-api response: pass its x-natively-notices header (the
  * server's notice set version) on, so a changed set is checked within minutes
  * instead of at the next daily check. Never throws, never reads the body.
+ * Returns the response it was given, so a call can read
+ * `noteNoticesVersion(await fetch(url, init))`.
  */
-export function noteNoticesVersion(res: { headers?: { get(name: string): string | null } } | null | undefined): void {
+export function noteNoticesVersion<T extends { headers?: { get(name: string): string | null } } | null | undefined>(res: T): T {
   try {
     const v = res?.headers?.get?.(NOTICES_VERSION_HEADER);
     if (typeof v === 'string' && v) service()?.noteServerVersion(v);
   } catch { /* the header is a hint, never in the caller's way */ }
+  return res;
+}
+
+/**
+ * A fetch (or fetch-like) whose answers pass x-natively-notices on, for keyed
+ * natively-api calls that hand a fetch to code that reads the response itself
+ * (the share link, repository briefs, the training uploader in premium/).
+ * The answer is returned untouched; a failed request is not seen here.
+ */
+export function withNoticesVersion<A extends unknown[], R>(fetchImpl: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+  return async (...args: A): Promise<R> => {
+    const res = await fetchImpl(...args);
+    noteNoticesVersion(res as unknown as { headers?: { get(name: string): string | null } });
+    return res;
+  };
 }
 
 /**

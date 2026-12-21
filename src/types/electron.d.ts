@@ -472,7 +472,7 @@ export interface ElectronAPI {
   noticesGetCurrent: () => Promise<RendererNotice | null>
   /** The launcher is on screen: ask the server if a check is due. */
   noticesCheckIfDue: () => Promise<{ ok: boolean }>
-  noticesRecord: (campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId?: string }) => Promise<{ ok: boolean; error?: string }>
+  noticesRecord: (campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId?: string; version?: string }) => Promise<{ ok: boolean; error?: string }>
   onNoticesChanged: (cb: () => void) => () => void
   onTrialEnded:   (cb: (data: { choice: string; expiresAt?: string; showEndedCard?: boolean }) => void) => () => void
   onTrialAllowanceLow?: (cb: (data: { expiresAt?: string | null }) => void) => () => void
