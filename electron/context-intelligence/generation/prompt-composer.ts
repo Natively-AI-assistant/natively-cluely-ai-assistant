@@ -2580,6 +2580,9 @@ export function saidToBePresent(line: string, name: string): boolean {
   const here = String.raw`(?:here|with (?:me|us)|joining (?:me|us)|on the (?:call|line)|in the room|sitting in)`;
   const re = new RegExp([
     String.raw`(?<![\p{L}])${n}(?:\s+\p{Lu}[\p{L}'’-]+)?(?:,?\s+[^.?!,]{0,60}?)?,?\s+(?:is|will be)\s+(?:also\s+)?${here}(?![\p{L}])`,
+    // "Dimitri, our clinical nurse lead, will join us in a few minutes" (2026-12-21): someone who is to join is a
+    // named person on the call once they are spoken to. NATIVELY_NAME_WILL_JOIN=0 turns this form off.
+    ...(process.env.NATIVELY_NAME_WILL_JOIN === '0' ? [] : [String.raw`(?<![\p{L}])${n}(?:\s+\p{Lu}[\p{L}'’-]+)?(?:,?\s+[^.?!,]{0,60}?)?,?\s+(?:will|['’]ll|is going to|is about to)\s+(?:also\s+)?join\s+(?:us|me|the (?:call|meeting|interview))(?![\p{L}])`]),
     String.raw`(?:[Ww]ith me|[Bb]eside me|[Jj]oining (?:me|us)|[Jj]oined by)\s+(?:(?:today|here|now)\s+)?(?:is\s+)?(?:[\p{L}-]+\s+){0,5}${n}(?![\p{L}])`,
   ].join('|'), 'u');
   return String(line ?? '').split(/(?<=[.?!])\s+/).some((sentence) => !sentence.trim().endsWith('?') && !/^(?:is|are|will|when|if|once)\b/i.test(sentence.trim()) && re.test(sentence));

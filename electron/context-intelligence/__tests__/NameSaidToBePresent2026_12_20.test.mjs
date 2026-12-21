@@ -61,4 +61,13 @@ describe('the note at the question', () => {
     const conv = call('[INTERVIEWER]: Welcome. Rodrigo Quispe is here too.', '[ME]: Thank you.');
     assert.equal(namedAddresseeNote(Q, true, conv, NOTES, { modeId: 'seminar' }), '');
   });
+  test('"will join us" counts as present; a question does not (2026-12-21)', () => {
+    assert.equal(saidToBePresent('Dimitri, our clinical nurse lead, will join us in a few minutes.', 'Dimitri'), true);
+    assert.equal(saidToBePresent("Tomislav, our skipper, will join us in a few minutes.", 'Tomislav'), true);
+    assert.equal(saidToBePresent('Will Dimitri join us today?', 'Dimitri'), false);
+    const conv = '[ME]: Hello, Mele, welcome. I\'m Bronwyn Hale, the care manager. Dimitri, our clinical nurse lead, will join us in a few minutes.\n[INTERVIEWER]: Thank you.';
+    assert.match(namedAddresseeNote('Dimitri, what does a normal morning shift look like for a care worker here?', true, conv, '', { userName: 'Bronwyn Hale', modeId: 'recruiting' }), /introduced "Dimitri"/);
+    const before = process.env.NATIVELY_NAME_WILL_JOIN; process.env.NATIVELY_NAME_WILL_JOIN = '0';
+    try { assert.equal(saidToBePresent('Dimitri, our clinical nurse lead, will join us in a few minutes.', 'Dimitri'), false); } finally { if (before === undefined) delete process.env.NATIVELY_NAME_WILL_JOIN; else process.env.NATIVELY_NAME_WILL_JOIN = before; }
+  });
 });
