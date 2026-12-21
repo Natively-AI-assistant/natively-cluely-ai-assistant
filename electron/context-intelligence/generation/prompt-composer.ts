@@ -2556,7 +2556,10 @@ export function userIntroducesAnother(name: string, conversation: string | undef
     String.raw`(?<![\p{L}])${n}\s+(?:is|will be)\s+(?:joining|sitting in|with (?:me|us)|here with (?:me|us))(?![\p{L}])`,
     String.raw`(?:[Ll]et me|I['’]d like to|[Mm]ay I|[Cc]an I) introduce\s+(?:you to\s+)?(?:${role})?${n}(?![\p{L}])`,
   ].join('|'), 'u');
-  return [...String(conversation ?? '').matchAll(/^\[ME\]:\s*(.*)$/gm)].some((m) => re.test(m[1]));
+  // "I'm Aino, I run the farm, and Jussi Rantanen, our head guide, is here with me" (2026-12-21): the user saying a
+  // named person is present is the same proof, in the user's own words. NATIVELY_NAME_USER_SAYS_PRESENT=0 turns it off.
+  const saysPresent = process.env.NATIVELY_NAME_USER_SAYS_PRESENT !== '0';
+  return [...String(conversation ?? '').matchAll(/^\[ME\]:\s*(.*)$/gm)].some((m) => re.test(m[1]) || (saysPresent && saidToBePresent(m[1], n) && !introducesThemself(m[1], n)));
 }
 /**
  * THE OTHER SIDE SAID THEY ARE HERE (2026-12-20). A talk: "Thank you, Wara. Her co-author, Rodrigo Quispe, is here

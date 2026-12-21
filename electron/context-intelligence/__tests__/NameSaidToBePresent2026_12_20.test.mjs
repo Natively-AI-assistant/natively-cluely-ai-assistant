@@ -47,8 +47,11 @@ describe('the note at the question', () => {
     assert.equal(off(() => namedAddresseeNote(Q, true, call(...TALK), NOTES, KNOWN)), '');
   });
   test('said on the user\'s own channel: not this sign', () => {
+    // The user saying it is its own sign since 2026-12-21 (NATIVELY_NAME_USER_SAYS_PRESENT); with that off too, this one
+    // still ignores the user's channel.
     const conv = call('[INTERVIEWER]: Thank you, Wara.', '[ME]: Rodrigo Quispe is here too.', '[INTERVIEWER]: Good.');
-    assert.equal(off(() => namedAddresseeNote(Q, true, conv, NOTES, KNOWN)), '');
+    process.env.NATIVELY_NAME_USER_SAYS_PRESENT = '0';
+    try { assert.equal(off(() => namedAddresseeNote(Q, true, conv, NOTES, KNOWN)), ''); } finally { delete process.env.NATIVELY_NAME_USER_SAYS_PRESENT; }
   });
   test('the user\'s own question is untouched', () => {
     assert.equal(namedAddresseeNote('Wara, how did you keep the llamas out of the plots?', true, call(...TALK), NOTES, KNOWN), '');

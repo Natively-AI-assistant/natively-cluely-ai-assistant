@@ -52,4 +52,9 @@ describe('a question put by name to someone else, the name written with accents 
     const conv = "[INTERVIEWER]: Okay, everyone's here. Oyunaa, the trip is first on the list.\n[ME]: Thank you.\n[INTERVIEWER]: Petr, can you send the bus quote?";
     assert.match(pc.namedAddresseeNote('Petr, can you send the bus quote?', true, conv, '', { userName: 'Oyunaa', modeId: 'team-meet' }), /It opens with "Petr,"/);
   });
+  test('the user said the named person is here with them', () => {
+    const conv = "[ME]: Hello, Lucas, yes. I'm Aino Kallio, I run the farm, and Jussi Rantanen, our head guide, is here with me.\n[INTERVIEWER]: Jussi, how long are the tours, usually?";
+    assert.match(pc.namedAddresseeNote('Jussi, how long are the tours, usually?', true, conv, '', { userName: 'Aino', modeId: 'recruiting' }), /It opens with "Jussi,"/);
+    assert.equal(pc.userIntroducesAnother('Aino', "[ME]: Aino here, is everyone with me?"), false);
+  });
 });
