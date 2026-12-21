@@ -27,6 +27,7 @@ import { statedWeekdayNote } from './statedWeekday';
 import { questionDateSumNote } from './questionDateSum';
 import { windowCheckNote } from './windowCheck';
 import { questionDateRangeNote } from './questionDateRange';
+import { smallTalkNote } from './smallTalk';
 import { notDecidedNote } from './notDecidedYet';
 import { askersOwnNote } from './askersOwnSide';
 import { supposedNoticeNote } from './supposedNotice';
@@ -3818,6 +3819,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
       + questionDateSumNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), conversation: input.conversationSummary, now: input.now })
       + windowCheckNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), now: input.now })
       + questionDateRangeNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), now: input.now })
+      + smallTalkNote({ question: String(d.resolvedQuestion ?? ''), heard: true })
       + (toolVerdict ? '' : notDecidedNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n') }))
       + (toolVerdict ? '' : askersOwnNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id }))
       // Which of a kind the user has used, when the job posting asks for the kind and the record does not name it (askedCategory.ts).

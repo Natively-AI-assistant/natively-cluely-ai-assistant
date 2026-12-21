@@ -1,0 +1,50 @@
+/**
+ * SMALL TALK: A SHORT REPLY THAT CLAIMS NOTHING (2026-12-21, owner's decision "Short, claim nothing").
+ *
+ * "Did anyone else get caught in that rain last night?", "How was the drive up from Medellín?", "Is it getting warm in
+ * Lahore yet?": the answers made up a detail about the user ("I stayed indoors all evening", "the fog cleared by
+ * Rionegro") or turned straight to the meeting's business. Across three fresh test sets of nine meetings that was the
+ * most common minor flaw left. PERSONAL_LIFE_NOTICE in the composer covers questions about the user's habits and
+ * tastes in four modes; this covers the weather, the journey, the day and the season, in every mode.
+ *
+ * Read in code, kept narrow:
+ *  - the question names a weather, journey, day or season topic, asks or hopes something, and is put as small talk
+ *    (here and now, the journey in, the season: "here it's", "this morning", "did anyone", "how was the drive");
+ *  - it is not a taught or worked question about weather ("what is that in Celsius?", "cold start", "winter tariff");
+ *  - it asks nothing of the meeting's business: no cost, booking, permit, distance or what happens if.
+ * The note gives a shape and quotes no sentence to copy. Replayed on all 27 recorded small-talk questions, two answers
+ * each way, judged blind: no note 9 of 54 fine; advice ("a sentence or two that stays true whatever their day was")
+ * 33 of 54, and 20 of 54 in a second round; the shape (a reaction to what they said, then the same question back)
+ * 42 of 54 in that round.
+ * NATIVELY_SMALL_TALK_NOTE=0 turns it off. Text only: the same on macOS and Windows.
+ */
+
+const TOPIC_RE = new RegExp([
+  String.raw`\b(?:weather|warm|warmer|hot|cold|chilly|freezing|snow(?:ing|ed|y)?|rain(?:ing|ed|y)?|sunny|sunshine|windy|wind|fog(?:gy)?|spray|soaked|degrees|heat|melting|summer|winter|storm|clear sky|northern lights|the moon)\b`,
+  String.raw`\b(?:the drive|your drive|drive (?:up|over|in|down)|the road|the traffic|traffic this|the ferry|early ferry|the tram|the commute|your commute|your flight|the flight|the trip over|the journey|find (?:us|the \w+) all right|get(?:s)? lost)\b`,
+  String.raw`\b(?:easter|christmas|paddy'?s day|new year|the holidays|your weekend|the weekend|hungry yet|your (?:morning|day) going|morning going|day going)\b`,
+].join('|'), 'i');
+const ASKS_RE = /\?|\bI hope\b/i;
+/** How small talk is put: about here and now, the journey in, or the season, not a subject being taught or sold. */
+const FRAME_RE = new RegExp([
+  String.raw`\bhere (?:it is|it's|it has|in \p{Lu})`, String.raw`\bover there\b`, String.raw`\bthis morning\b`, String.raw`\blast night\b`, String.raw`\bin here\b`, String.raw`\bin this (?:room|stairwell|hall)\b`,
+  String.raw`\b(?:already|yet)\?`, String.raw`\btoday\?`, String.raw`\bI hope\b`, String.raw`\bdid (?:you|everyone|anyone|anybody) (?:else )?(?:survive|bring|find|come|catch|get caught|see)\b`,
+  String.raw`\b(?:who else|did anyone|did anybody|did everyone)\b`, String.raw`\bhow was (?:the|your) (?:drive|road|trip|flight|journey|ferry|commute)\b`, String.raw`\bhow is your (?:morning|day)\b`,
+  String.raw`\bare you (?:doing|going|planning) (?:anything|to|something)\b.*\b(?:for|over) (?:easter|christmas|paddy'?s day|the holidays|new year|the weekend)\b`,
+  String.raw`\bdo you (?:ever )?get (?:used to|much)\b`, String.raw`\bis it (?:always|still|very|getting|warm|hot|cold)\b`, String.raw`\bis there still\b`, String.raw`\bhow is the weather\b`,
+].join('|'), 'iu');
+/** A taught or worked question about weather or seasons ("what is that in Celsius?", "is melting exothermic?"). */
+const SUBJECT_RE = /\b(?:what is|what's|what would|what percentage|in (?:fahrenheit|celsius)|exothermic|endothermic|control for|effect|how did .{1,30} do|cold (?:start|chain|storage|call)|tariff)\b/i;
+const BUSINESS_RE = /\b(?:cost|price|pay|book(?:ed|ing)?|permit|how far|how long|how many|how much|cancel(?:led|ed)?|what then|what happens|deliver(?:y|ed)?|deadline|refund|schedule|contract|quote|invoice|ticket)\b/i;
+
+export const SMALL_TALK_NOTE = '\n(This is small talk. Write one or two short sentences in this shape: a friendly reaction to what they just said about themselves or their place, then the same kind of question back to them. Say nothing at all about the user\'s own day, journey, weather, plans, habits or feelings, and nothing about the meeting\'s business.)';
+
+export function isSmallTalk(question: string | undefined): boolean {
+  const q = String(question ?? '').replace(/\s*\((?:referring to|follow-up to|rephrasing request):[\s\S]*\)\s*$/, '');
+  return q.length > 0 && q.length <= 220 && TOPIC_RE.test(q) && ASKS_RE.test(q) && FRAME_RE.test(q) && !BUSINESS_RE.test(q) && !SUBJECT_RE.test(q);
+}
+
+export function smallTalkNote(input: { question: string | undefined; heard: boolean }): string {
+  if (process.env.NATIVELY_SMALL_TALK_NOTE === '0' || !input.heard) return '';
+  return isSmallTalk(input.question) ? SMALL_TALK_NOTE : '';
+}
