@@ -10542,7 +10542,12 @@ export class AppState {
     if (typeof native?.getFrontWindows !== 'function') {
       throw new Error('Active window screenshot needs an app update (the native module has no window list).');
     }
-    const target = pickActiveWindow(native.getFrontWindows(24), platform, process.pid);
+    // macOS: the frontmost app, so its window is taken and never a background
+    // app's (Windows marks the foreground window in the list itself).
+    const frontmostPid = platform === 'darwin' && typeof native.getFrontmostAppPid === 'function'
+      ? native.getFrontmostAppPid()
+      : null;
+    const target = pickActiveWindow(native.getFrontWindows(24), platform, process.pid, frontmostPid);
     const area = target
       ? activeWindowCaptureArea(target, platform, screen.getAllDisplays(), (r) => screen.screenToDipRect(null, r))
       : null;

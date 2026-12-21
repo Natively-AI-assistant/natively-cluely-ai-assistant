@@ -45,15 +45,26 @@ const MIN_DISPLAY_PART = 16;
  * skipped: the launcher or Settings can have focus when the shortcut is
  * pressed, and then the window behind them is the one meant.
  *
- *   darwin — the front window. The list holds only normal-layer windows, and
- *            the active app's window is the front one of those.
+ *   darwin — the frontmost app's front window (`frontmostPid`, from the native
+ *            getFrontmostAppPid, read before the capture). When that app has no
+ *            window on screen (Finder after a click on the desktop, every
+ *            window minimised) there is nothing to capture: null, never a
+ *            background app's window. When Natively is the frontmost app, or
+ *            the pid is unknown (a native module without the call), the front
+ *            window of any other app: the list holds only normal-layer
+ *            windows, front to back.
  *   win32  — the foreground window when it is not Natively's; otherwise the
- *            next window down the z-order.
+ *            next window down the z-order. The native list already leaves out
+ *            the taskbar and the desktop, and below the foreground window
+ *            always-on-top, no-activate and click-through windows
+ *            (native-module/src/front_window_rules.rs), so that next window is
+ *            the app the user was in. `frontmostPid` is not used.
  */
 export function pickActiveWindow(
   windows: readonly FrontWindowInfo[] | null | undefined,
   platform: NodeJS.Platform,
   ownPid: number,
+  frontmostPid?: number | null,
 ): FrontWindowInfo | null {
   if (platform !== 'darwin' && platform !== 'win32') {
     throw new Error(`Active window screenshot is not supported on ${platform}`);
@@ -69,6 +80,9 @@ export function pickActiveWindow(
   );
   if (platform === 'win32') {
     return candidates.find((w) => w.foreground) ?? candidates[0] ?? null;
+  }
+  if (typeof frontmostPid === 'number' && frontmostPid > 0 && frontmostPid !== ownPid) {
+    return candidates.find((w) => w.pid === frontmostPid) ?? null;
   }
   return candidates[0] ?? null;
 }

@@ -339,6 +339,14 @@ export declare function getDefaultOutputDeviceId(): string
  */
 export declare function getFrontWindows(limit: number): Array<FrontWindow> | null
 
+/**
+ * macOS: the pid of the frontmost app (NSWorkspace frontmostApplication, the
+ * app that gets key events), read before the capture. Null on other
+ * platforms (Windows marks the foreground window in getFrontWindows instead)
+ * and when AppKit can't say.
+ */
+export declare function getFrontmostAppPid(): number | null
+
 export declare function getHardwareId(): string
 
 export declare function getInputDevices(): Array<AudioDeviceInfo>

@@ -7,15 +7,20 @@
 //!             normal layer (0) only, in the order CoreGraphics gives it: front
 //!             to back. Bounds and owner need no permission; titles are empty
 //!             without Screen Recording (the capture needs that grant anyway).
-//!             No window is marked foreground: the front layer-0 window is the
-//!             active app's (overlays, the menu bar and the Dock sit on other
-//!             layers).
+//!             No window is marked foreground; get_frontmost_app_pid names the
+//!             frontmost app (NSWorkspace), and the caller takes that app's
+//!             front window, or none when it has no window on screen (the
+//!             desktop clicked, every window minimised) rather than a
+//!             background app's.
 //!   Windows — GetForegroundWindow first (marked foreground), then the rest in
 //!             z-order (EnumWindows, top to bottom). Visible, not minimised, not
-//!             cloaked (other virtual desktops, suspended Store apps); below the
-//!             foreground window also titled and not tool windows. Bounds are DWMWA_EXTENDED_FRAME_BOUNDS
-//!             (without the invisible resize border), in physical pixels; JS
-//!             converts them with screen.screenToDipRect.
+//!             cloaked (other virtual desktops, suspended Store apps), never the
+//!             taskbar or the desktop; below the foreground window also titled,
+//!             not tool windows, not always-on-top, not WS_EX_NOACTIVATE and not
+//!             click-through (the rules: front_window_rules.rs). Bounds are
+//!             DWMWA_EXTENDED_FRAME_BOUNDS (without the invisible resize
+//!             border), in physical pixels; JS converts them with
+//!             screen.screenToDipRect.
 //!
 //! The caller drops Natively's own windows (by pid) and picks the window.
 
@@ -46,6 +51,15 @@ pub struct FrontWindow {
 #[napi]
 pub fn get_front_windows(limit: u32) -> Option<Vec<FrontWindow>> {
     imp::front_windows(limit.clamp(1, 64) as usize)
+}
+
+/// macOS: the pid of the frontmost app (NSWorkspace frontmostApplication, the
+/// app that gets key events), read before the capture. Null on other
+/// platforms (Windows marks the foreground window in getFrontWindows instead)
+/// and when AppKit can't say.
+#[napi]
+pub fn get_frontmost_app_pid() -> Option<i32> {
+    imp::frontmost_app_pid()
 }
 
 #[cfg(target_os = "macos")]
@@ -119,11 +133,37 @@ mod imp {
         }
         Some(out)
     }
+
+    pub fn frontmost_app_pid() -> Option<i32> {
+        use objc2::msg_send;
+        use objc2::rc::autoreleasepool;
+        use objc2::runtime::{AnyClass, AnyObject};
+        autoreleasepool(|_| {
+            let class = AnyClass::get("NSWorkspace")?;
+            // SAFETY: +[NSWorkspace sharedWorkspace], -frontmostApplication and
+            // -[NSRunningApplication processIdentifier] take no arguments and
+            // return an object (or nil) and a pid_t; nil is checked before use,
+            // and the autoreleased app object lives until the pool drains.
+            unsafe {
+                let workspace: *mut AnyObject = msg_send![class, sharedWorkspace];
+                if workspace.is_null() {
+                    return None;
+                }
+                let app: *mut AnyObject = msg_send![workspace, frontmostApplication];
+                if app.is_null() {
+                    return None;
+                }
+                let pid: i32 = msg_send![app, processIdentifier];
+                (pid > 0).then_some(pid)
+            }
+        })
+    }
 }
 
 #[cfg(target_os = "windows")]
 mod imp {
     use super::FrontWindow;
+    use crate::front_window_rules::{self as rules, WindowFacts};
     use windows::core::PWSTR;
     use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, RECT};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
@@ -131,9 +171,30 @@ mod imp {
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-        GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+        EnumWindows, GetClassNameW, GetForegroundWindow, GetShellWindow, GetWindowLongW, GetWindowRect,
+        GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE,
+        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     };
+
+    // The pure rules carry their own WS_EX_* values: kept equal to the SDK's.
+    const _: () = assert!(
+        rules::WS_EX_TOPMOST == WS_EX_TOPMOST.0
+            && rules::WS_EX_TRANSPARENT == WS_EX_TRANSPARENT.0
+            && rules::WS_EX_TOOLWINDOW == WS_EX_TOOLWINDOW.0
+            && rules::WS_EX_LAYERED == WS_EX_LAYERED.0
+            && rules::WS_EX_NOACTIVATE == WS_EX_NOACTIVATE.0
+    );
+
+    pub fn frontmost_app_pid() -> Option<i32> {
+        None
+    }
+
+    fn class_name(hwnd: HWND) -> String {
+        let mut buf = [0u16; 256];
+        // SAFETY: the buffer length is the slice's; the call writes at most that.
+        let n = unsafe { GetClassNameW(hwnd, &mut buf) };
+        String::from_utf16_lossy(&buf[..n.max(0) as usize])
+    }
 
     fn exe_name(pid: u32) -> String {
         // SAFETY: a query-only handle, closed below; the buffer length is passed in `size`.
@@ -154,16 +215,25 @@ mod imp {
     }
 
     /// The window as a FrontWindow, or None when it is not an app window the
-    /// user can see (hidden, minimised, cloaked, empty). The windows below the
-    /// foreground one must also be titled and not tool windows; the foreground
-    /// window is the one the user is working in, whatever its styles, so it
-    /// skips those two checks (dropping it would hand the pick to whatever
-    /// always-on-top window heads the z-order).
-    unsafe fn describe(hwnd: HWND, foreground: bool) -> Option<FrontWindow> {
+    /// user can see (hidden, minimised, cloaked, empty) or fails the rules in
+    /// front_window_rules.rs: never the taskbar or the desktop; below the
+    /// foreground window also titled, not a tool window, not always-on-top,
+    /// not WS_EX_NOACTIVATE, not click-through. The foreground window is the
+    /// one the user is working in, whatever its styles, so it skips the
+    /// below-foreground checks (dropping it would hand the pick to whatever
+    /// window heads the z-order).
+    unsafe fn describe(hwnd: HWND, foreground: bool, shell: HWND) -> Option<FrontWindow> {
         if hwnd.0 == 0 || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
             return None;
         }
-        if !foreground && (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32) & WS_EX_TOOLWINDOW.0 != 0 {
+        let class = class_name(hwnd);
+        let facts = WindowFacts {
+            class_name: &class,
+            ex_style: GetWindowLongW(hwnd, GWL_EXSTYLE) as u32,
+            titled: GetWindowTextLengthW(hwnd) > 0,
+            is_shell_window: shell.0 != 0 && hwnd == shell,
+        };
+        if !rules::keep_window(&facts, foreground) {
             return None;
         }
         let mut cloaked = 0u32;
@@ -212,6 +282,7 @@ mod imp {
 
     struct Walk {
         skip: HWND,
+        shell: HWND,
         limit: usize,
         out: Vec<FrontWindow>,
     }
@@ -222,7 +293,7 @@ mod imp {
             return BOOL(0);
         }
         if hwnd != walk.skip {
-            if let Some(w) = describe(hwnd, false) {
+            if let Some(w) = describe(hwnd, false, walk.shell) {
                 walk.out.push(w);
             }
         }
@@ -234,8 +305,9 @@ mod imp {
         // callback only touches it through the LPARAM it was given.
         unsafe {
             let fg = GetForegroundWindow();
-            let mut walk = Walk { skip: fg, limit, out: Vec::new() };
-            if let Some(w) = describe(fg, true) {
+            let shell = GetShellWindow();
+            let mut walk = Walk { skip: fg, shell, limit, out: Vec::new() };
+            if let Some(w) = describe(fg, true, shell) {
                 walk.out.push(w);
             }
             let _ = EnumWindows(Some(visit), LPARAM(&mut walk as *mut Walk as isize));
@@ -248,6 +320,9 @@ mod imp {
 mod imp {
     use super::FrontWindow;
     pub fn front_windows(_limit: usize) -> Option<Vec<FrontWindow>> {
+        None
+    }
+    pub fn frontmost_app_pid() -> Option<i32> {
         None
     }
 }

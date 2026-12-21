@@ -42,8 +42,11 @@ pub mod display_mirror;
 pub mod meeting_signals;
 
 // The active-window screenshot: the on-screen app windows, front to back, with
-// their bounds. macOS and Windows implementations side by side.
+// their bounds. macOS and Windows implementations side by side; the Windows
+// window rules are pure (front_window_rules) so they are tested on any OS.
 pub mod front_windows;
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub mod front_window_rules;
 
 // Who speaks in a desktop call: the meeting app's (Zoom, Teams) accessibility
 // tree, flattened for the JS solvers. macOS AX and Windows UI Automation side

@@ -60,6 +60,11 @@ export interface NativeModule {
     id: number; pid: number; owner: string; title: string;
     x: number; y: number; width: number; height: number; foreground: boolean;
   }> | null;
+  // macOS: the frontmost app's pid (NSWorkspace), so the active-window
+  // screenshot takes that app's window and never a background app's. Null on
+  // Windows and when AppKit can't say. Optional: a binary without it means the
+  // front window of any app is taken, as before.
+  getFrontmostAppPid?: () => number | null;
   // Undetectable while presenting (native-module/src/display_mirror.rs, #630):
   // whether the screen is mirrored to a projector or another display. macOS
   // CGDisplayIsInMirrorSet, Windows QueryDisplayConfig clone paths. Optional:
