@@ -9,9 +9,9 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resolveV2SystemPrompt } from '../../../dist-electron/electron/llm/promptSystemV2.js';
+import { resolveSystemPrompt } from '../../../dist-electron/electron/llm/promptSystem.js';
 
-const cc = () => resolveV2SystemPrompt({ action: 'what_to_say', tier: 'cloud', activeMode: { templateType: 'call-center', isCustom: false } });
+const cc = () => resolveSystemPrompt({ action: 'what_to_say', tier: 'cloud', activeMode: { templateType: 'call-center', isCustom: false } });
 
 test('the Call Center mode answers a gated ask with the rule and then the verification', () => {
   const p = cc();
@@ -22,7 +22,7 @@ test('the Call Center mode answers a gated ask with the rule and then the verifi
 
 test('only the Call Center mode carries it', () => {
   for (const templateType of ['sales', 'general', 'team-meet', 'recruiting', 'looking-for-work']) {
-    const p = resolveV2SystemPrompt({ action: 'what_to_say', tier: 'cloud', activeMode: { templateType, isCustom: false } });
+    const p = resolveSystemPrompt({ action: 'what_to_say', tier: 'cloud', activeMode: { templateType, isCustom: false } });
     assert.doesNotMatch(p, /stating the rule is not a promise/, templateType);
   }
 });

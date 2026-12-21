@@ -1,4 +1,4 @@
-import { buildAssembledTurnContentV2, buildTurnContentV2, carriesV2Core, type EvidenceBlockV2 } from "./promptSystemV2";
+import { buildAssembledTurnContent, buildTurnContent, carriesCore, type EvidenceBlock } from "./promptSystem";
 import { analyzeUserInstructions, removeGroundingOverrides, userInstructionsOverrideAppLength, type UserLengthBound } from "./userInstructionContract";
 
 /**
@@ -134,7 +134,7 @@ const IF_THEY_ARE_TEACHING = '. If they are giving a class or a talk and none of
 /** The request for one press: what was asked, how long, in which language. */
 function requestFor(action: QuickAction, extras: QuickActionTurnExtras | undefined): string {
     // What the prompt will actually carry: sentences that try to lift the
-    // grounding rules are removed on every carrier (promptSystemV2
+    // grounding rules are removed on every carrier (promptSystem
     // cleanCustomInstructions), and instructions that were nothing else leave
     // no block to point at.
     const standing = extras?.standingInstructions ? removeGroundingOverrides(extras.standingInstructions).text.trim() : '';
@@ -163,7 +163,7 @@ export function responseLanguageIsPinned(helper: { getAiResponseLanguage?: () =>
 
 export interface QuickActionTurnExtras {
     /** Ranked ahead of the transcript and escaped like it: Brainstorm's problem statement. */
-    evidence?: readonly EvidenceBlockV2[];
+    evidence?: readonly EvidenceBlock[];
     /**
      * An app-rendered block placed verbatim just before the request, so the
      * request is still what the model reads last: the design on the table when
@@ -239,13 +239,13 @@ function withRenderedEvidence(turn: string, renderedEvidence: string | undefined
  */
 export function buildQuickActionTurn(action: QuickAction, systemPrompt: string, context: string, extras?: QuickActionTurnExtras): string {
     try {
-        if (carriesV2Core(systemPrompt)) {
+        if (carriesCore(systemPrompt)) {
             const request = requestFor(action, extras);
             if (extras?.contextIsRendered) {
-                return buildAssembledTurnContentV2({ assembledContext: context, currentTurn: request, directRequest: request });
+                return buildAssembledTurnContent({ assembledContext: context, currentTurn: request, directRequest: request });
             }
             const turn = withRenderedEvidence(
-                buildTurnContentV2({ evidence: extras?.evidence, recentTranscript: context, currentTurn: request, directRequest: request }),
+                buildTurnContent({ evidence: extras?.evidence, recentTranscript: context, currentTurn: request, directRequest: request }),
                 extras?.renderedEvidence,
             );
             const block = extras?.beforeRequest?.trim();

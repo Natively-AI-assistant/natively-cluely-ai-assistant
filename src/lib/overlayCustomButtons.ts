@@ -30,7 +30,7 @@ export type OverlayCustomButton = {
 export const OVERLAY_CUSTOM_NAME_MAX = 10;
 /** How long a prompt may be. */
 export const OVERLAY_CUSTOM_PROMPT_MAX = 2000;
-/** How long the written contract may be (promptSystemV2 CUSTOM_BUTTON_INSTRUCTION_MAX_CHARS). */
+/** How long the written contract may be (promptSystem CUSTOM_BUTTON_INSTRUCTION_MAX_CHARS). */
 export const OVERLAY_CUSTOM_INSTRUCTION_MAX = 1200;
 /** How many buttons a user may make. */
 export const OVERLAY_CUSTOM_MAX = 4;
@@ -52,7 +52,7 @@ export function cleanOverlayCustomName(name: string): string {
 
 /**
  * The parts every description starts from: the parts Natively's own buttons
- * are written in (electron/llm/promptSystemV2.ts ACTIONS): what it does, what
+ * are written in (electron/llm/promptSystem.ts ACTIONS): what it does, what
  * to read, how the answer looks (order, length, voice), what never to do, and
  * what to say when there is nothing to work from. The user writes each as a
  * plain sentence; on save a model rewrites them into the button's contract

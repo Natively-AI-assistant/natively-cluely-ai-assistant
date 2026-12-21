@@ -28,7 +28,7 @@ delete process.env.NATIVELY_DIAGRAM_EXAMPLES;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = (p) => pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/', p)).href;
-const { buildSystemPromptV2, getV2PromptDescriptor, resolveV2SystemPrompt } = await import(dist('llm/promptSystemV2.js'));
+const { buildSystemPrompt, getPromptDescriptor, resolveSystemPrompt } = await import(dist('llm/promptSystem.js'));
 const dps = await import(dist('llm/diagramPromptSignals.js'));
 const planner = await import(dist('llm/AnswerPlanner.js'));
 const { validateAnswerStructure } = await import(dist('llm/AnswerValidator.js'));
@@ -49,7 +49,7 @@ describe('the contract in the composed system prompt', () => {
 
   test('a design turn carries exactly one contract, in every mode', () => {
     for (const mode of ['general', 'technical-interview', 'team-meet', 'lecture', 'sales', 'custom', 'looking-for-work']) {
-      const p = buildSystemPromptV2({ mode, action: 'answer', tier: 'cloud', diagram: signals });
+      const p = buildSystemPrompt({ mode, action: 'answer', tier: 'cloud', diagram: signals });
       assert.equal(count(p, '<diagram_contract>'), 1, mode);
       assert.equal(count(p, '</diagram_contract>'), 1, mode);
     }
@@ -59,7 +59,7 @@ describe('the contract in the composed system prompt', () => {
   // a node called `graph`, and eleven-node diagrams with long connection labels
   // that had to be scaled down until nothing in them could be read.
   test('warns off Mermaid keywords as ids and says the card is small', () => {
-    const p = buildSystemPromptV2({ mode: 'technical-interview', action: 'answer', tier: 'cloud', diagram: signals });
+    const p = buildSystemPrompt({ mode: 'technical-interview', action: 'answer', tier: 'cloud', diagram: signals });
     assert.match(p, /never a Mermaid keyword \(end, graph, subgraph, class, style, click, call\)/);
     assert.match(p, /shown in a small card/);
     assert.match(p, /no path longer than five nodes/);
@@ -69,14 +69,14 @@ describe('the contract in the composed system prompt', () => {
   test('no mode attaches it on its own', () => {
     for (const mode of ['general', 'technical-interview', 'team-meet', 'lecture', 'custom']) {
       for (const action of ['answer', 'what_to_say', 'brainstorm', 'followup']) {
-        assert.equal(count(buildSystemPromptV2({ mode, action, tier: 'cloud' }), '<diagram_contract>'), 0, `${mode}/${action}`);
+        assert.equal(count(buildSystemPrompt({ mode, action, tier: 'cloud' }), '<diagram_contract>'), 0, `${mode}/${action}`);
       }
     }
   });
 
   test('it comes after the coding contract and the chat layout, before the final check', () => {
     const mixed = turn('Design a payment system and implement the idempotency handler', { answerType: 'coding_question_answer' }).signals;
-    const p = buildSystemPromptV2({ mode: 'technical-interview', action: 'answer', tier: 'cloud', surface: 'chat', codingTask: true, codingTaskKind: 'impl', diagram: mixed });
+    const p = buildSystemPrompt({ mode: 'technical-interview', action: 'answer', tier: 'cloud', surface: 'chat', codingTask: true, codingTaskKind: 'impl', diagram: mixed });
     const coding = p.indexOf('</coding_contract>');
     const layout = p.indexOf('</chat_layout>');
     const diagram = p.indexOf('<diagram_contract>');
@@ -87,30 +87,30 @@ describe('the contract in the composed system prompt', () => {
 
   test('attaching it does not change a byte of the coding contract', () => {
     const base = { mode: 'technical-interview', action: 'answer', tier: 'cloud', codingTask: true, codingTaskKind: 'dsa' };
-    const without = buildSystemPromptV2(base);
-    const withDiagram = buildSystemPromptV2({ ...base, diagram: signals });
+    const without = buildSystemPrompt(base);
+    const withDiagram = buildSystemPrompt({ ...base, diagram: signals });
     const block = (p) => p.slice(p.indexOf('<coding_contract>'), p.indexOf('</coding_contract>'));
     assert.equal(block(withDiagram), block(without));
   });
 
   test('actions whose output is not an answer never carry it', () => {
     for (const action of ['summary_json', 'followup_email', 'follow_up_questions', 'clarify']) {
-      assert.equal(count(buildSystemPromptV2({ mode: 'general', action, tier: 'cloud', diagram: signals }), '<diagram_contract>'), 0, action);
+      assert.equal(count(buildSystemPrompt({ mode: 'general', action, tier: 'cloud', diagram: signals }), '<diagram_contract>'), 0, action);
     }
   });
 
   test('the live surface asks for spoken sentences; the reading surface allows short labelled lines', () => {
-    const live = buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'live', diagram: signals });
-    const chat = buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'chat', diagram: signals });
+    const live = buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'live', diagram: signals });
+    const chat = buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'chat', diagram: signals });
     assert.match(live, /Short enough to say aloud\. No headings\./);
     assert.match(chat, /A few short labelled lines are fine/);
   });
 
   test('a cloud → local rebuild recomposes the SAME contract from the registry descriptor', () => {
-    const cloud = buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud', diagram: signals });
-    const desc = getV2PromptDescriptor(cloud);
+    const cloud = buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud', diagram: signals });
+    const desc = getPromptDescriptor(cloud);
     assert.deepEqual(desc.diagram, signals);
-    const local = buildSystemPromptV2({ ...desc, tier: 'local' });
+    const local = buildSystemPrompt({ ...desc, tier: 'local' });
     assert.equal(count(local, '<diagram_contract>'), 1);
     assert.match(local, /flowchart LR/);
     assert.ok(local.length < cloud.length, 'the local variant is the compact one');
@@ -125,14 +125,14 @@ describe('the contract in the composed system prompt', () => {
     assert.notEqual(a.turnBlock, b.turnBlock, 'the turn blocks differ');
     assert.deepEqual(a.signals, b.signals);
     assert.equal(
-      buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud', diagram: a.signals }),
-      buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud', diagram: b.signals }),
+      buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud', diagram: a.signals }),
+      buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud', diagram: b.signals }),
     );
-    assert.ok(!buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud', diagram: a.signals }).includes('Producer Service'));
+    assert.ok(!buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud', diagram: a.signals }).includes('Producer Service'));
   });
 
-  test('resolveV2SystemPrompt passes the signals through', () => {
-    const p = resolveV2SystemPrompt({ action: 'answer', tier: 'cloud', activeMode: null, diagram: signals });
+  test('resolveSystemPrompt passes the signals through', () => {
+    const p = resolveSystemPrompt({ action: 'answer', tier: 'cloud', activeMode: null, diagram: signals });
     assert.equal(count(p, '<diagram_contract>'), 1);
   });
 });
@@ -210,7 +210,7 @@ describe('resolveDiagramTurn (the main-process resolver)', () => {
     const t = dps.alternativeDesignTurn(DESIGN);
     assert.equal(t.signals.operation, 'alternative');
     assert.ok(t.turnBlock.includes(NOTIFY));
-    assert.match(buildSystemPromptV2({ mode: 'general', action: 'brainstorm', tier: 'cloud', diagram: t.signals }), /asks for alternatives to it/);
+    assert.match(buildSystemPrompt({ mode: 'general', action: 'brainstorm', tier: 'cloud', diagram: t.signals }), /asks for alternatives to it/);
     assert.equal(dps.alternativeDesignTurn(null), null);
   });
 });

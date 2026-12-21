@@ -452,7 +452,7 @@ ${NO_LEAK_RULES}
 /**
  * The imperative body for ONE explicit format constraint, without any wrapper.
  *
- * Exported so the live/WTA surfaces (promptSystemV2's coding contract block)
+ * Exported so the live/WTA surfaces (promptSystem's coding contract block)
  * state the SAME constraint as the manual-chat `<answer_contract>` instead of
  * writing a second copy that can drift. Before this, "just give me the code"
  * was honoured in chat and ignored on every live surface — the six-section

@@ -27,7 +27,7 @@ const distLlm = (p) => path.resolve(__dirname, '../../../dist-electron/electron/
 const { registerUserInstructionProvider } = cjs(distLlm('userInstructionContract.js'));
 const { resolveCodingPromptSignals } = cjs(distLlm('codingPromptSignals.js'));
 const { validateAnswerStructure } = cjs(distLlm('AnswerValidator.js'));
-const { resolveV2SystemPrompt } = cjs(distLlm('promptSystemV2.js'));
+const { resolveSystemPrompt } = cjs(distLlm('promptSystem.js'));
 
 const CONTRACT = 'Pair programming contract: for every coding question respond in exactly this format. '
   + 'First restate the problem in one line. Then list the approach as numbered steps. '
@@ -124,14 +124,14 @@ describe('the repair layer stands down for the user’s format', () => {
 
 describe('the prompt asks for the user’s format instead of the six sections', () => {
   test('custom_format replaces the mandatory-headings contract', () => {
-    const prompt = resolveV2SystemPrompt({ action: 'answer', tier: 'cloud', codingTask: true, codingTaskKind: 'dsa', codingFormat: 'custom_format' });
+    const prompt = resolveSystemPrompt({ action: 'answer', tier: 'cloud', codingTask: true, codingTaskKind: 'dsa', codingFormat: 'custom_format' });
     assert.ok(prompt, 'v2 prompt resolves');
     assert.match(prompt, /standing instructions/i);
     assert.doesNotMatch(prompt, /Every heading is mandatory/);
   });
 
   test('CONTROL: without it the six-section contract is still attached', () => {
-    const prompt = resolveV2SystemPrompt({ action: 'answer', tier: 'cloud', codingTask: true, codingTaskKind: 'dsa' });
+    const prompt = resolveSystemPrompt({ action: 'answer', tier: 'cloud', codingTask: true, codingTaskKind: 'dsa' });
     assert.match(prompt, /Every heading is mandatory/);
   });
 });

@@ -166,7 +166,7 @@ function resolveManualChatBasePrompt(
   opts?: import('./llm/codingPromptSignals').CodingPromptSignals,
   // 'live' for the overlay's typed box and the phone mirror (the user says the
   // answer aloud), 'chat' for the launcher's reading surfaces. See
-  // BuildSystemPromptV2Input.surface.
+  // BuildSystemPromptInput.surface.
   surface: 'live' | 'chat' = 'chat',
   // The turn's diagram decision (diagramPromptSignals.ts). Omitted by callers
   // that have none — the result is then exactly what it was before.
@@ -174,10 +174,10 @@ function resolveManualChatBasePrompt(
 ): string {
   const tier = llmHelper?.getPromptTier?.() === 'tiny' ? 'local' as const : 'cloud' as const;
   try {
-    const { resolveV2SystemPrompt, v2TierForPromptTier } = require('./llm/promptSystemV2');
-    const v2 = resolveV2SystemPrompt({
+    const { resolveSystemPrompt, tierForPromptTier } = require('./llm/promptSystem');
+    const v2 = resolveSystemPrompt({
       action: 'answer',
-      tier: v2TierForPromptTier(llmHelper?.getPromptTier?.()),
+      tier: tierForPromptTier(llmHelper?.getPromptTier?.()),
       // Semantic coding activation: a coding turn gets the coding contract in
       // ANY mode (universal coding-answer contract, 2026-08-02).
       codingTask: opts?.codingTask,
@@ -3491,7 +3491,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               // lazy `require` (any), so the literal gets no contextual type.
               // Mirrors BridgeInput.personaBase in engine-bridge.ts.
               personaBase: ({ codingTask }: { codingTask: boolean }) => {
-                const { resolveV2SystemPrompt, v2TierForPromptTier } = require('./llm/promptSystemV2');
+                const { resolveSystemPrompt, tierForPromptTier } = require('./llm/promptSystem');
                 // BARE CODE REQUEST on the V3 path. The legacy handler's
                 // prior-problem recall lives ~500 lines below and this path
                 // `return null`s long before reaching it, so on the DEFAULT
@@ -3581,9 +3581,9 @@ export function initializeIpcHandlers(appState: AppState): void {
                     return resolved;
                   } catch { return { codingTask: false } as import('./llm/codingPromptSignals').CodingPromptSignals; }
                 })();
-                const base = resolveV2SystemPrompt({
+                const base = resolveSystemPrompt({
                   action: 'answer',
-                  tier: v2TierForPromptTier(llmHelper?.getPromptTier?.()),
+                  tier: tierForPromptTier(llmHelper?.getPromptTier?.()),
                   activeMode: modeInfo,
                   codingTask: codingTask || codingSignals.codingTask || !!priorProblem,
                   codingTaskKind: codingSignals.codingTaskKind,
@@ -5961,7 +5961,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             // Restores the promotion the old `codingTask: isCodingChat`
             // argument carried (code review 2026-08-19). A bare "code?" /
             // "now optimize it" is PLANNED follow_up_answer, so answerType
-            // alone yields codingTask:false and promptSystemV2's
+            // alone yields codingTask:false and promptSystem's
             // coding_contract gate drops the block from the SYSTEM prompt
             // even though the user-channel contract is attached below.
             codingTurnPromoted: isCodingChat,
@@ -6162,7 +6162,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           // misfires with "[[NO_ACTION]] real text…", the leading sentinel is
           // stripped before painting. Cheap prefix checks; helpers never throw.
           const { couldBecomeNoActionSentinel: _couldBeNoAction, stripLeadingNoActionSentinel: _stripNoAction } =
-            require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+            require('./llm/promptSystem') as typeof import('./llm/promptSystem');
           let sentinelHold = true;
           // sendChunkGated: routes tokens through the defer buffer while deferring,
           // flushing to the real sendChunk once we've decided the first pass is a
@@ -7976,7 +7976,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           // memory. The streaming sentinel-hold above guarantees nothing was
           // painted, so the substitute is the first thing the user sees.
           try {
-            const { shouldSuppressModelOutput: _isNoActionOut } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+            const { shouldSuppressModelOutput: _isNoActionOut } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
             if (_isNoActionOut(rawResponseForVerify) || _isNoActionOut(fullResponse)) {
               const fb = "I don't have enough context from the conversation to answer that yet.";
               fullResponse = fb;
@@ -20027,8 +20027,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       // skipSystemPrompt=true). Flag off → legacy constants, unchanged.
       let v2EmailPrompt: string | null = null;
       try {
-        const { resolveV2SystemPrompt } = require('./llm/promptSystemV2');
-        v2EmailPrompt = resolveV2SystemPrompt({ action: 'followup_email', tier: 'cloud', activeMode: null });
+        const { resolveSystemPrompt } = require('./llm/promptSystem');
+        v2EmailPrompt = resolveSystemPrompt({ action: 'followup_email', tier: 'cloud', activeMode: null });
       } catch { /* legacy fallback below */ }
 
       // Build prompts

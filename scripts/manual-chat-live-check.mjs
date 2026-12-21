@@ -24,7 +24,7 @@ const D = path.join(ROOT, 'dist-electron/electron');
 
 const { planAnswer, isCodingAnswerType } = await import(`${D}/llm/index.js`);
 const { buildV3Prompt } = await import(`${D}/context-intelligence/orchestration/engine-bridge.js`);
-const { resolveV2SystemPrompt, v2TierForPromptTier } = await import(`${D}/llm/promptSystemV2.js`);
+const { resolveSystemPrompt, tierForPromptTier } = await import(`${D}/llm/promptSystem.js`);
 
 const env = Object.fromEntries(
   fs.readFileSync(path.join(ROOT, '.env'), 'utf8')
@@ -37,8 +37,8 @@ if (!KEY) { console.error('DEEPSEEK_API_KEY missing from .env'); process.exit(1)
 
 // EXACT mirror of ipcHandlers.ts — the six-section contract is injected by THIS
 // callback, not by `codingTask` alone. Omit it and every prompt looks empty.
-const personaBase = ({ codingTask }) => resolveV2SystemPrompt({
-  action: 'answer', tier: v2TierForPromptTier(undefined),
+const personaBase = ({ codingTask }) => resolveSystemPrompt({
+  action: 'answer', tier: tierForPromptTier(undefined),
   activeMode: undefined, codingTask, chatSurface: true,
 });
 

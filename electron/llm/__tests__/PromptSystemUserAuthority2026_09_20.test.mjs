@@ -1,4 +1,4 @@
-// electron/llm/__tests__/PromptSystemV2UserAuthority2026_09_20.test.mjs
+// electron/llm/__tests__/PromptSystemUserAuthority2026_09_20.test.mjs
 //
 // The v2 system prompt is the carrier for the legacy live path and V3's
 // fallback. It rendered the user's Real-time prompt as a bare
@@ -21,8 +21,8 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cjs = createRequire(import.meta.url);
-const v2 = cjs(path.resolve(__dirname, '../../../dist-electron/electron/llm/promptSystemV2.js'));
-const build = (extra) => v2.buildSystemPromptV2({ mode: 'sales', action: 'answer', tier: 'cloud', ...extra });
+const v2 = cjs(path.resolve(__dirname, '../../../dist-electron/electron/llm/promptSystem.js'));
+const build = (extra) => v2.buildSystemPrompt({ mode: 'sales', action: 'answer', tier: 'cloud', ...extra });
 
 describe('the user’s instructions are declared binding on presentation', () => {
   const p = build({ customInstructions: 'Answer in 100 words.\nAlways answer coding problems in Java even if the screenshot has Python.', codingTask: true });

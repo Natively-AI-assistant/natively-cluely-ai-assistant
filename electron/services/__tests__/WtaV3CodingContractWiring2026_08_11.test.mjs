@@ -99,11 +99,11 @@ describe('the WTA path supplies the coding contract to V3', () => {
   });
 
   test('it resolves through the shared v2 prompt system, not a hand-rolled string', () => {
-    // resolveV2SystemPrompt is the single source that injects CODING_CONTRACT;
+    // resolveSystemPrompt is the single source that injects CODING_CONTRACT;
     // duplicating the contract text here would let the two drift apart.
     assert.ok(
-      /resolveV2SystemPrompt/.test(wtaCall),
-      'the contract must come from resolveV2SystemPrompt, never a copied literal',
+      /resolveSystemPrompt/.test(wtaCall),
+      'the contract must come from resolveSystemPrompt, never a copied literal',
     );
   });
 });

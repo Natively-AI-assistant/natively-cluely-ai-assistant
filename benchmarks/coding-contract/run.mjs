@@ -1,8 +1,8 @@
 // benchmarks/coding-contract/run.mjs
 //
 // LIVE coding-contract benchmark. Puts every scenario through the REAL
-// pipeline — planAnswer → resolveCodingPromptSignals → buildSystemPromptV2 →
-// buildTurnContentV2 → a real model → validateAnswerStructure repair — and
+// pipeline — planAnswer → resolveCodingPromptSignals → buildSystemPrompt →
+// buildTurnContent → a real model → validateAnswerStructure repair — and
 // grades the ACTUAL returned text.
 //
 // This is the instrument for the audit in
@@ -53,7 +53,7 @@ if (!API_KEY) {
 const dist = (rel) => path.join(ROOT, 'dist-electron/electron/llm', rel);
 const { planAnswer, validateAnswerStructure } = await import(dist('index.js'));
 const { resolveCodingPromptSignals } = await import(dist('codingPromptSignals.js'));
-const { buildSystemPromptV2, buildTurnContentV2, splitGistLine } = await import(dist('promptSystemV2.js'));
+const { buildSystemPrompt, buildTurnContent, splitGistLine } = await import(dist('promptSystem.js'));
 
 // ── model call ──────────────────────────────────────────────────────────────
 const URL = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
@@ -140,7 +140,7 @@ async function runOne(scenario) {
     surroundingText: scenario.screen,
     priorCodingTurnExists: scenario.priorCodingTurnExists,
   });
-  const system = buildSystemPromptV2({
+  const system = buildSystemPrompt({
     mode: scenario.mode, action: 'answer', tier: scenario.tier || 'cloud', ...signals,
   });
   const evidence = [];
@@ -151,7 +151,7 @@ async function runOne(scenario) {
       content: `Previous question: ${scenario.prior.question}\n\nPrevious answer:\n${scenario.prior.answer}`,
     });
   }
-  const user = buildTurnContentV2({ evidence, currentTurn: scenario.question });
+  const user = buildTurnContent({ evidence, currentTurn: scenario.question });
 
   let answer = '';
   let error = null;

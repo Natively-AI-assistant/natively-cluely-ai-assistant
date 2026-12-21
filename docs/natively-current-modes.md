@@ -35,7 +35,7 @@ The brief's "Grounding source" column is described as listing defaults. Two of i
 
 ### general
 
-Trigger is the default active mode. Prompt is `MODE_GENERAL_PROMPT` at `prompts.ts:1272` on the legacy path, and the `general` mode contract in `promptSystemV2.ts` on the live path.
+Trigger is the default active mode. Prompt is `MODE_GENERAL_PROMPT` at `prompts.ts:1272` on the legacy path, and the `general` mode contract in `promptSystem.ts` on the live path.
 
 Adaptive sensing is prompt only. The `<context_sensing>` block at `prompts.ts:1290` lists five scenarios and instructs the model to infer which applies. No code senses the scenario. `modeProfiles.ts` gives General a `NEUTRAL` prior, meaning it contributes nothing to routing. This answers audit question 1 directly. The brief's premise that General "senses" is a prompt instruction with no runtime counterpart, which is exactly why the proposed router needs `mode_intent` to carry a sensed scenario for this mode.
 
@@ -49,7 +49,7 @@ Prompt is `MODE_TECHNICAL_INTERVIEW_PROMPT` at `prompts.ts:2026`. It composes `S
 
 The six section DSA contract is not in this prompt. It lives in `electron/llm/codingContract.ts` as `CODING_CONTRACT`, `CODING_CONTRACT_TINY` and `CODING_CONTRACT_IMPL`, and it is appended by `promptSystemV2` whenever the caller flags `codingTask`, regardless of mode. The V2 header states this explicitly: a coding question in General, Lecture or a custom mode gets the same contract. So the six section shape is a turn property, not a mode property.
 
-Which contract is chosen is a second decision, and it is only half wired. `promptSystemV2.ts:629` reads `input.codingTaskKind ?? 'dsa'` and picks `CODING_CONTRACT_IMPL` for `'impl'`, otherwise the six section walkthrough. The producer is real: `codingPromptSignals.ts:348` and `:371` resolve `'impl'` from `isBuildTask(question)` and `codingTaskKindFor(answerType, question)`. But four fallback branches hardcode the discriminator to `'dsa'` before the producer runs, at `LLMHelper.ts:3077`, `LLMHelper.ts:6113`, `ipcHandlers.ts:1489` and `WhatToAnswerLLM.ts:282`, and `IntelligenceEngine.ts:3283` defaults to `'dsa'` on promotion. So a build task ("write a React stopwatch") reaching the prompt through any of those branches is handed the DSA interview walkthrough.
+Which contract is chosen is a second decision, and it is only half wired. `promptSystem.ts:629` reads `input.codingTaskKind ?? 'dsa'` and picks `CODING_CONTRACT_IMPL` for `'impl'`, otherwise the six section walkthrough. The producer is real: `codingPromptSignals.ts:348` and `:371` resolve `'impl'` from `isBuildTask(question)` and `codingTaskKindFor(answerType, question)`. But four fallback branches hardcode the discriminator to `'dsa'` before the producer runs, at `LLMHelper.ts:3077`, `LLMHelper.ts:6113`, `ipcHandlers.ts:1489` and `WhatToAnswerLLM.ts:282`, and `IntelligenceEngine.ts:3283` defaults to `'dsa'` on promotion. So a build task ("write a React stopwatch") reaching the prompt through any of those branches is handed the DSA interview walkthrough.
 
 This matters for Phase 5. A `coding` label that is correct at the intent layer can still produce the wrong answer shape, so those turns will present as classifier errors in the error analysis when the defect is downstream. That is the "should never have been classified" and "overlapping labels" boundary the brief asks to be categorised, and it needs to be separated from genuine label error before any taxonomy conclusion is drawn.
 

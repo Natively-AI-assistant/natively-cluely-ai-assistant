@@ -6,7 +6,7 @@
 import { LLMHelper } from "../LLMHelper";
 import { UNIVERSAL_ASSIST_PROMPT } from "./prompts";
 import { TINY_ASSIST_PROMPT } from "./tinyPrompts";
-import { resolveV2SystemPrompt, v2TierForPromptTier } from "./promptSystemV2";
+import { resolveSystemPrompt, tierForPromptTier } from "./promptSystem";
 
 export class AssistLLM {
     private llmHelper: LLMHelper;
@@ -39,7 +39,7 @@ export class AssistLLM {
             // prompt replaces the legacy constant. V3 still wins when present;
             // flag off → legacy constant, unchanged.
             const promptOverride = v3?.system
-                ?? resolveV2SystemPrompt({ action: 'assist', tier: v2TierForPromptTier(this.llmHelper.getPromptTier()) })
+                ?? resolveSystemPrompt({ action: 'assist', tier: tierForPromptTier(this.llmHelper.getPromptTier()) })
                 ?? (this.llmHelper.getPromptTier() === 'tiny' ? TINY_ASSIST_PROMPT : UNIVERSAL_ASSIST_PROMPT);
             const fittedContext = v3 ? undefined : this.llmHelper.fitContextForCurrentModel(context);
             const message = v3?.user ?? instruction;

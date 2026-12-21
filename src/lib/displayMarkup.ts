@@ -1,5 +1,5 @@
 // Teleprompter display markup — renderer-side twin of the helpers in
-// electron/llm/promptSystemV2.ts (splitGistLine / stripDisplayMarkup).
+// electron/llm/promptSystem.ts (splitGistLine / stripDisplayMarkup).
 // The renderer cannot import main-process modules, so the [[GIST]] split
 // logic is duplicated here; keep the semantics in lockstep with the main
 // process: the marker is honored ONLY when it starts the LAST non-empty

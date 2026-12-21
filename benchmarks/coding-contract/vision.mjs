@@ -38,7 +38,7 @@ if (!API_KEY) { console.error('No GEMINI_API_KEY'); process.exit(1); }
 const MODEL = process.env.VISION_MODEL || 'gemini-3.7-flash';
 
 const dist = (rel) => path.join(ROOT, 'dist-electron/electron/llm', rel);
-const { buildSystemPromptV2, buildTurnContentV2 } = await import(dist('promptSystemV2.js'));
+const { buildSystemPrompt, buildTurnContent } = await import(dist('promptSystem.js'));
 const { SCREEN_DIRECT_VISION_INSTRUCTION, SCREEN_DOM_INSTRUCTION } = await import(dist('WhatToAnswerLLM.js'));
 const { planAnswer } = await import(dist('index.js'));
 const { resolveCodingPromptSignals, isDeicticAsk } = await import(dist('codingPromptSignals.js'));
@@ -214,7 +214,7 @@ The attached image is the current screen. Treat visible code, problem statements
   const signals = (!resolved.codingTask && screenIsTheSubject)
     ? { codingTask: true, codingTaskKind: 'dsa' }
     : resolved;
-  const system = buildSystemPromptV2({
+  const system = buildSystemPrompt({
     mode: 'general',
     action: s.chat ? 'answer' : 'what_to_say',
     tier: 'cloud',
@@ -230,7 +230,7 @@ The attached image is the current screen. Treat visible code, problem statements
   const REPEAT_DIRECTIVE = promoted
     ? `\n\n<repeat_press_directive>\nThe user triggered this action with a coding problem on screen and NO new question. That is a request for the COMPLETE solution to the on-screen problem, following the coding contract's full section shape — even if a previous answer in this conversation already covered it. Never respond with commentary on, agreement with, or a summary of an earlier answer.\n</repeat_press_directive>`
     : '';
-  const user = buildTurnContentV2({
+  const user = buildTurnContent({
     evidence: historyEvidence,
     currentTurn: [
       BASELINE ? OLD_INSTRUCTION : (s.dom ? SCREEN_DOM_INSTRUCTION : SCREEN_DIRECT_VISION_INSTRUCTION),

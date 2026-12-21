@@ -21,7 +21,7 @@ import {
   detectCodingShape,
   resolveCodingPromptSignals,
   screenPromotedCodingSignals,
-  buildSystemPromptV2,
+  buildSystemPrompt,
   validateAnswerStructure,
   planAnswer,
   formatAnswerPlanForPrompt,
@@ -31,7 +31,7 @@ import {
 import { buildCodingContractPrompt } from '../../../dist-electron/electron/llm/codingFollowup.js';
 
 const SRC = (rel) => fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
-const build = (over = {}) => buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'live', codingTask: true, ...over });
+const build = (over = {}) => buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'live', codingTask: true, ...over });
 const contractOf = (prompt) => (prompt.match(/<coding_contract>[\s\S]*?<\/coding_contract>/) || [''])[0];
 
 const BRUTE = '```python\ndef two_sum(nums, target):\n    for i in range(len(nums)):\n        for j in range(i + 1, len(nums)):\n            if nums[i] + nums[j] == target:\n                return [i, j]\n    return []\n```';
@@ -243,7 +243,7 @@ describe('the composed v2 prompt carries the shape, not six mandatory headings',
   });
 
   test('the local tier gets the same shape block', () => {
-    const c = contractOf(buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'local', codingTask: true, codingShape: 'complexity' }));
+    const c = contractOf(buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'local', codingTask: true, codingShape: 'complexity' }));
     assert.ok(c.includes('<coding_shape name="complexity">'));
   });
 });
@@ -368,7 +368,7 @@ describe('wiring: every surface hands the same shape to its prompt and its valid
 
   test('the Code Hint fallback asks for a nudge, not the six sections', () => {
     assert.match(SRC('electron/llm/CodeHintLLM.ts'), /action: 'code_hint', tier: [^\n]*codingShape: 'approach' \}/);
-    const c = contractOf(buildSystemPromptV2({ mode: 'general', action: 'code_hint', tier: 'cloud', codingShape: 'approach' }));
+    const c = contractOf(buildSystemPrompt({ mode: 'general', action: 'code_hint', tier: 'cloud', codingShape: 'approach' }));
     assert.ok(c.includes('<coding_shape name="approach">'));
     assert.ok(!c.includes('Every heading is mandatory'));
   });

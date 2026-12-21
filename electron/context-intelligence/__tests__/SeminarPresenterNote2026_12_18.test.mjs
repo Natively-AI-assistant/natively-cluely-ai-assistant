@@ -83,7 +83,7 @@ describe('the composed request', () => {
 });
 
 describe('the Seminar mode text', () => {
-  const built = fs.readFileSync(path.join(dist, 'llm/promptSystemV2.js'), 'utf8');
+  const built = fs.readFileSync(path.join(dist, 'llm/promptSystem.js'), 'utf8');
   const block = built.slice(built.indexOf('<active_mode name="seminar">'), built.indexOf('</active_mode>', built.indexOf('<active_mode name="seminar">')));
   test('it words an absent fact as the presenter would, and does not ask for the file to be cited', () => {
     assert.ok(block.length > 100, 'the seminar block is in the built prompt file');

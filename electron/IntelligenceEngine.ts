@@ -5,7 +5,7 @@
 import type { SessionWriteDecision } from './llm/FinalAnswerGenerationPolicy';
 import { LiveHelperLLM, LIVE_HELPER_EMPTY, LIVE_HELPER_WINDOW_SECONDS, catchUpWindowSeconds, liveHelperDisplayKind, type LiveHelperAction } from './llm/liveHelpers';
 import { CustomButtonLLM, CUSTOM_BUTTON_EMPTY, CUSTOM_BUTTON_WINDOW_SECONDS } from './llm/customButtons';
-import type { CustomButtonActionV2 } from './llm/promptSystemV2';
+import type { CustomButtonAction } from './llm/promptSystem';
 import { repairCapReached, endsInsideFence, looksCutOff } from './llm/repairCap';
 import { CODE_HINT_STREAM_FAILED } from './llm/CodeHintLLM';
 import { BRAINSTORM_STREAM_FAILED } from './llm/BrainstormLLM';
@@ -474,8 +474,8 @@ export class IntelligenceEngine extends EventEmitter {
     private repairBaseForDiagramTurn(v2Base: string | null, turn: import('./llm/diagramPromptSignals').DiagramTurn | null | undefined): string | null {
         if (!v2Base || !turn?.signals) return v2Base;
         try {
-            const { resolveV2SystemPrompt, v2TierForPromptTier } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
-            return resolveV2SystemPrompt({ action: 'answer', surface: 'live', tier: v2TierForPromptTier(this.llmHelper.getPromptTier?.()), diagram: turn.signals }) ?? v2Base;
+            const { resolveSystemPrompt, tierForPromptTier } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
+            return resolveSystemPrompt({ action: 'answer', surface: 'live', tier: tierForPromptTier(this.llmHelper.getPromptTier?.()), diagram: turn.signals }) ?? v2Base;
         } catch {
             return v2Base;
         }
@@ -945,7 +945,7 @@ export class IntelligenceEngine extends EventEmitter {
         // existing speculative-discard / manual-press-substitution branches
         // apply identically to either prompt generation. Never throws.
         try {
-            const { shouldSuppressModelOutput } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+            const { shouldSuppressModelOutput } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
             if (shouldSuppressModelOutput(answer)) return true;
         } catch { /* legacy detection below */ }
         const normalized = answer.trim().toLowerCase().replace(/[.!?]+$/g, '');
@@ -5183,13 +5183,13 @@ export class IntelligenceEngine extends EventEmitter {
                         //
                         // This is the hook the bridge already exposes for exactly this
                         // (BridgeInput.personaBase), and it mirrors the manual-chat call
-                        // site in ipcHandlers. Resolved through resolveV2SystemPrompt so
+                        // site in ipcHandlers. Resolved through resolveSystemPrompt so
                         // the contract text has ONE source and cannot drift. Param
                         // annotated inline because buildV3Prompt arrives via a lazy
                         // require (any), so the literal gets no contextual type.
                         personaBase: ({ codingTask }: { codingTask: boolean }) => {
                             try {
-                                const { resolveV2SystemPrompt, v2TierForPromptTier } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+                                const { resolveSystemPrompt, tierForPromptTier } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
                                 const { resolveCodingPromptSignals } = require('./llm/codingPromptSignals') as typeof import('./llm/codingPromptSignals');
                                 // Contract SHAPE + explicit format + supplied
                                 // template, from the one resolver every surface
@@ -5347,14 +5347,14 @@ export class IntelligenceEngine extends EventEmitter {
                                 // carries states its own precedence for the turn that
                                 // does.
                                 const _liveDiagram = Boolean(wtaDiagramTurn?.signals) && wtaDiagramTurn?.request.enabled === true;
-                                const _base = resolveV2SystemPrompt({
+                                const _base = resolveSystemPrompt({
                                     action: (_liveCoding || _explanatoryMode) ? 'answer' : 'what_to_say',
                                     // The live overlay: whatever General answers,
                                     // the user reads it to say aloud. Lecture keeps
                                     // its own study-partner speaker (surface only
                                     // resolves General's text).
                                     surface: 'live',
-                                    tier: v2TierForPromptTier(this.llmHelper.getPromptTier?.()),
+                                    tier: tierForPromptTier(this.llmHelper.getPromptTier?.()),
                                     activeMode: snapshotModeInfo ?? undefined,
                                     codingTask: codingTask || _promoted,
                                     codingTaskKind: codingSignals.codingTaskKind ?? _promotedSignals?.codingTaskKind,
@@ -5749,7 +5749,7 @@ export class IntelligenceEngine extends EventEmitter {
                     // itself must never paint.
                     let visiblePrefix = streamingTokenBuffer;
                     try {
-                        const { stripLeadingNoActionSentinel } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+                        const { stripLeadingNoActionSentinel } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
                         visiblePrefix = stripLeadingNoActionSentinel(visiblePrefix) || visiblePrefix;
                     } catch { /* emit unmodified */ }
                     try {
@@ -6973,7 +6973,7 @@ export class IntelligenceEngine extends EventEmitter {
                                     // substitutes it for the answer's V3 prompt — so a repaired
                                     // answer came from the pre-v2 prompt. Mirrors the manual-chat
                                     // regeneration: a v2 base already carries the mode contract.
-                                    const { resolveV2SystemPrompt: _rv2, v2TierForPromptTier: _rtier } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+                                    const { resolveSystemPrompt: _rv2, tierForPromptTier: _rtier } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
                                     const _repairV2Base = _rv2({ action: 'answer', surface: 'live', tier: _rtier(this.llmHelper.getPromptTier?.()) });
                                     wtaRepairSystemPrompt = appendCustomModeSystemPromptLayer({
                                         baseSystemPrompt: this.repairBaseForDiagramTurn(_repairV2Base, wtaDiagramTurn) ?? HARD_SYSTEM_PROMPT,
@@ -9346,7 +9346,7 @@ export class IntelligenceEngine extends EventEmitter {
      * line (customButtonReadSeconds). Past the rolling three minutes it reads
      * the durable transcript.
      */
-    async runCustomButton(button: CustomButtonActionV2, imagePaths: string[] = [], readSeconds: number = CUSTOM_BUTTON_WINDOW_SECONDS): Promise<string | null> {
+    async runCustomButton(button: CustomButtonAction, imagePaths: string[] = [], readSeconds: number = CUSTOM_BUTTON_WINDOW_SECONDS): Promise<string | null> {
         this.setMode('recap');
         let generationId: number | null = null;
         const startedUnder = this.conversationSessionId();

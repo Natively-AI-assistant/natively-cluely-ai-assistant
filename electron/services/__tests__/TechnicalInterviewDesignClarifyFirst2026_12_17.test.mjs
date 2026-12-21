@@ -98,14 +98,14 @@ function setup({ mode = 'technical-interview', replies }) {
 // words put inside the instruction itself ("each a single short sentence that asks one thing") asked LESS often
 // (15 in 40), so the sentence stands on its own after "do not solve it on a guess".
 describe('Technical Interview: the clarifying questions are short', () => {
-  const v2 = require(path.resolve(repoRoot, 'dist-electron/electron/llm/promptSystemV2.js'));
+  const v2 = require(path.resolve(repoRoot, 'dist-electron/electron/llm/promptSystem.js'));
   test('the mode text asks for one short sentence per question, as a sentence of its own', () => {
-    const p = v2.buildSystemPromptV2({ mode: 'technical-interview', action: 'what_to_say', tier: 'cloud', surface: 'live' });
+    const p = v2.buildSystemPrompt({ mode: 'technical-interview', action: 'what_to_say', tier: 'cloud', surface: 'live' });
     assert.match(p, /and stop: do not solve it on a guess\. Each question is one short sentence\. Once the interviewer has answered them, answer in full\./);
   });
   test('no other mode carries it', () => {
     for (const mode of ['general', 'call-center', 'sales', 'recruiting', 'team-meet', 'looking-for-work', 'lecture', 'seminar']) {
-      const p = v2.buildSystemPromptV2({ mode, action: 'what_to_say', tier: 'cloud', surface: 'live' });
+      const p = v2.buildSystemPrompt({ mode, action: 'what_to_say', tier: 'cloud', surface: 'live' });
       assert.doesNotMatch(p, /Each question is one short sentence\./, mode);
     }
   });

@@ -1,4 +1,4 @@
-// electron/llm/promptSystemV2.ts
+// electron/llm/promptSystem.ts
 //
 // Natively Prompt System v2 — the provider-neutral prompt composer.
 //
@@ -16,7 +16,7 @@
 //   2. active mode
 //   3. active action
 //   4. optional <custom_instructions> (escaped, capped)
-// The changing turn content is built separately by buildTurnContentV2():
+// The changing turn content is built separately by buildTurnContent():
 // ranked evidence first, recent transcript next, newest turn, direct typed
 // request LAST — the long-context ordering the design doc requires.
 //
@@ -51,9 +51,9 @@ import type { ModeTemplateType } from './modeProfiles';
 // ==========================================
 
 /** Repo mode ids (hyphenated, matching ModesManager) plus 'custom'. */
-export type PromptSystemV2Mode = ModeTemplateType | 'custom';
+export type PromptSystemMode = ModeTemplateType | 'custom';
 
-export type PromptSystemV2Action =
+export type PromptSystemAction =
     | 'assist'
     | 'answer'
     | 'what_to_say'
@@ -75,7 +75,7 @@ export type PromptSystemV2Action =
     | 'custom_button';
 
 /** A user-made overlay button: its name, its action contract and the user's own description. */
-export interface CustomButtonActionV2 {
+export interface CustomButtonAction {
     name: string;
     /** The contract, in the style of ACTIONS below; escaped and capped here. */
     instruction: string;
@@ -88,12 +88,12 @@ export interface CustomButtonActionV2 {
     description?: string;
 }
 
-export type PromptTierV2 = 'cloud' | 'local';
+export type SystemPromptTier = 'cloud' | 'local';
 
-export interface BuildSystemPromptV2Input {
-    mode: PromptSystemV2Mode;
-    action: PromptSystemV2Action;
-    tier?: PromptTierV2;
+export interface BuildSystemPromptInput {
+    mode: PromptSystemMode;
+    action: PromptSystemAction;
+    tier?: SystemPromptTier;
     /** Custom-mode instructions (escaped + capped to 1,200 chars, matching
      *  ModesManager.PINNED_INSTRUCTIONS_MAX_CHARS). Only rendered for
      *  mode === 'custom'. */
@@ -141,7 +141,7 @@ export interface BuildSystemPromptV2Input {
      *  'chat': a reading surface (launcher chat) — attaches the chat layout.
      *  Unset keeps the pre-surface text byte-for-byte for callers that never
      *  declared one. `chatSurface: true` is the old spelling of 'chat'. */
-    surface?: PromptSurfaceV2;
+    surface?: PromptSurface;
     /** SEMANTIC diagram activation (2026-10-01): the turn asks for a system
      *  design or a diagram (diagramPromptSignals.ts). Attaches the diagram
      *  contract in ANY mode and on any answer-shaped action — the mode owns
@@ -149,18 +149,18 @@ export interface BuildSystemPromptV2Input {
      *  Bounded enums and example ids only: the design's Mermaid source is
      *  per-turn text and rides the turn content, not this prompt. */
     diagram?: DiagramPromptSignals | null;
-    /** The user's own button, for action 'custom_button' (CustomButtonActionV2). */
-    customButton?: CustomButtonActionV2 | null;
+    /** The user's own button, for action 'custom_button' (CustomButtonAction). */
+    customButton?: CustomButtonAction | null;
 }
 
-export type PromptSurfaceV2 = 'live' | 'chat';
+export type PromptSurface = 'live' | 'chat';
 
 /** The declared surface, honouring the legacy chatSurface flag. */
-export function resolvePromptSurfaceV2(input: { surface?: PromptSurfaceV2; chatSurface?: boolean }): PromptSurfaceV2 | undefined {
+export function resolvePromptSurface(input: { surface?: PromptSurface; chatSurface?: boolean }): PromptSurface | undefined {
     return input.surface ?? (input.chatSurface ? 'chat' : undefined);
 }
 
-export type EvidenceKindV2 =
+export type EvidenceKind =
     | 'profile'
     | 'job_description'
     | 'reference_file'
@@ -170,22 +170,22 @@ export type EvidenceKindV2 =
     | 'browser_dom'
     | 'other';
 
-export interface EvidenceBlockV2 {
-    kind: EvidenceKindV2;
+export interface EvidenceBlock {
+    kind: EvidenceKind;
     content: string;
     source?: string;
 }
 
-export interface BuildTurnContentV2Input {
+export interface BuildTurnContentInput {
     /** Evidence must already be deduplicated and ordered most → least relevant. */
-    evidence?: readonly EvidenceBlockV2[];
+    evidence?: readonly EvidenceBlock[];
     recentTranscript?: string;
     currentTurn: string;
     /** The direct typed request, if different from the captured live turn. */
     directRequest?: string;
 }
 
-export interface GenerationProfileV2 {
+export interface GenerationProfile {
     variance: 'low' | 'medium';
     verbosity: 'low' | 'medium';
 }
@@ -369,7 +369,7 @@ Spoken replies are usually 1 to 3 sentences and 25 to 75 words. Use more only wh
 // Mode contracts
 // ==========================================
 
-const MODES: Record<PromptSystemV2Mode, string> = {
+const MODES: Record<PromptSystemMode, string> = {
     general: `<active_mode name="general">
 Adapt to the actual setting without announcing it. In a live conversation, give the user the words they need or a concise explanation. In direct chat, answer as an assistant. Capture decisions or actions only when that is clearly the task. When nothing is useful and the silence gate permits it, produce nothing.
 </active_mode>`,
@@ -438,7 +438,7 @@ Follow the custom role, audience, objective, language, and visible output shape.
 // Action contracts
 // ==========================================
 
-const ACTIONS: Record<PromptSystemV2Action, string> = {
+const ACTIONS: Record<PromptSystemAction, string> = {
     assist: `<active_action name="assist">
 Monitor the newest turn and provide only the most useful immediate assistance. Prefer the no action sentinel over generating noise. If there is a clear question, answer it according to the active mode. If there is a clear decision, action, or risk in a capture oriented mode, capture it.
 </active_action>`,
@@ -593,7 +593,7 @@ function customButtonDescriptionText(button: CustomButtonActionV2 | null | undef
  * instructions and capped; the core above and the final check after still
  * outrank it.
  */
-function customButtonActionBlock(button: CustomButtonActionV2 | null | undefined): string {
+function customButtonActionBlock(button: CustomButtonAction | null | undefined): string {
     const raw = (button?.instruction || '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ' ').trim();
     // The contract is filtered too: a model wrote it from the user's words and
     // can carry an attack over, and a button saved before its contract was
@@ -615,7 +615,7 @@ ${instruction}${full}
 }
 
 /** An action's contract as the prompt states it, without its tags (custom button examples). */
-export function v2ActionContractText(action: Exclude<PromptSystemV2Action, 'custom_button'>): string {
+export function actionContractText(action: Exclude<PromptSystemAction, 'custom_button'>): string {
     return (ACTIONS[action] || '').replace(/^<active_action[^>]*>\n?/, '').replace(/\n?<\/active_action>$/, '').trim();
 }
 
@@ -633,7 +633,7 @@ export function v2ActionContractText(action: Exclude<PromptSystemV2Action, 'cust
 // per (mode, action) so the resolution is deterministic, not positional.
 
 /** Who speaks in each mode, and the specific role-confusion to prevent. */
-const MODE_SPEAKER: Record<PromptSystemV2Mode, { speaker: string; never: string }> = {
+const MODE_SPEAKER: Record<PromptSystemMode, { speaker: string; never: string }> = {
     general: {
         speaker: "the assistant in direct chat, or the user's own voice in a live conversation, as the moment requires",
         never: 'attribute an identity to the user or answer as a different participant',
@@ -678,12 +678,12 @@ const MODE_SPEAKER: Record<PromptSystemV2Mode, { speaker: string; never: string 
 
 /** Actions whose output is informational: the action's shape wins over the
  *  mode's spoken role voice. A recap in sales mode is still a recap. */
-const INFORMATIONAL_ACTIONS: ReadonlySet<PromptSystemV2Action> = new Set([
+const INFORMATIONAL_ACTIONS: ReadonlySet<PromptSystemAction> = new Set([
     'recap', 'summary_json', 'follow_up_questions', 'followup_email', 'catch_me_up', 'define',
 ]);
 
 /** Targeted overlays for the (mode, action) collisions the benchmark measured. */
-function voiceOverlay(mode: PromptSystemV2Mode, action: PromptSystemV2Action): string {
+function voiceOverlay(mode: PromptSystemMode, action: PromptSystemAction): string {
     // The hotkey (what_to_say) is read ALOUD to the candidate (2026-09-30).
     // Measured on the dev set: after a candidate answer, 18 of 66 replayed
     // hotkey probes carried coaching for the recruiter around the words
@@ -749,7 +749,7 @@ function voiceOverlay(mode: PromptSystemV2Mode, action: PromptSystemV2Action): s
 // to guess whether it was a chatbot. Measured on the wire: coaching, "I don't
 // have your background", "I'm Natively" for "tell me about yourself". The
 // caller knows the surface, so the caller decides it; the model is told.
-const GENERAL_MODE_BY_SURFACE: Record<PromptSurfaceV2, string> = {
+const GENERAL_MODE_BY_SURFACE: Record<PromptSurface, string> = {
     live: `<active_mode name="general">
 Adapt to the setting without announcing it. This is a live conversation with another person: the user reads what you write at a glance and says it aloud next. A question put to the user (about them, their work, their view, a status) gets their own words in first person, a knowledge question a concise spoken explanation, and an instruction addressed to you (summarize, draft, list) exactly that output. Capture decisions or actions only when that is clearly the task. When nothing is useful and the silence gate permits it, produce nothing.
 </active_mode>`,
@@ -758,7 +758,7 @@ Adapt to the setting without announcing it. This is direct chat: the user reads 
 </active_mode>`,
 };
 
-const ANSWER_ACTION_BY_SURFACE: Record<PromptSurfaceV2, string> = {
+const ANSWER_ACTION_BY_SURFACE: Record<PromptSurface, string> = {
     live: `<active_action name="answer">
 Answer the newest question in the speaker voice set below, with the answer itself, never with advice about how to answer it. An instruction addressed to you gets exactly its output. Do not add possible follow up questions or offers unless asked.
 </active_action>`,
@@ -767,7 +767,7 @@ Answer the newest question directly to the user. Do not add possible follow up q
 </active_action>`,
 };
 
-const GENERAL_SPEAKER_BY_SURFACE: Record<PromptSurfaceV2, { speaker: string; never: string }> = {
+const GENERAL_SPEAKER_BY_SURFACE: Record<PromptSurface, { speaker: string; never: string }> = {
     live: {
         speaker: "the user's own voice: words they will say aloud to the other person, first person for anything about them, a plain spoken explanation for a concept",
         never: 'attribute an identity to the user, answer as a different participant, speak as an AI assistant, or coach the user about how to answer',
@@ -778,21 +778,21 @@ const GENERAL_SPEAKER_BY_SURFACE: Record<PromptSurfaceV2, { speaker: string; nev
     },
 };
 
-function modeBlock(mode: PromptSystemV2Mode, surface: PromptSurfaceV2 | undefined): string {
+function modeBlock(mode: PromptSystemMode, surface: PromptSurface | undefined): string {
     return mode === 'general' && surface ? GENERAL_MODE_BY_SURFACE[surface] : MODES[mode];
 }
 
-function actionBlock(action: PromptSystemV2Action, surface: PromptSurfaceV2 | undefined): string {
+function actionBlock(action: PromptSystemAction, surface: PromptSurface | undefined): string {
     return action === 'answer' && surface ? ANSWER_ACTION_BY_SURFACE[surface] : ACTIONS[action];
 }
 
-function speakerFor(mode: PromptSystemV2Mode, surface: PromptSurfaceV2 | undefined): { speaker: string; never: string } {
+function speakerFor(mode: PromptSystemMode, surface: PromptSurface | undefined): { speaker: string; never: string } {
     if (mode === 'general' && surface) return GENERAL_SPEAKER_BY_SURFACE[surface];
     return MODE_SPEAKER[mode] ?? MODE_SPEAKER.general;
 }
 
 /** The composed <voice_contract> block. Pure function of (mode, action, surface). */
-function voiceContractBlock(mode: PromptSystemV2Mode, action: PromptSystemV2Action, surface?: PromptSurfaceV2): string {
+function voiceContractBlock(mode: PromptSystemMode, action: PromptSystemAction, surface?: PromptSurface): string {
     const s = speakerFor(mode, surface);
     const shapeRule = INFORMATIONAL_ACTIONS.has(action)
         ? 'This action is an informational task: produce exactly the action\'s output shape. Do not replace it with a new spoken reply in the mode\'s role voice, and do not add one alongside it.'
@@ -837,7 +837,7 @@ const FINAL_CHECK_USER_DEFERENCE = `Shape and formatting in this check are DEFAU
 // the formatting item (labelled lines are the button's shape, not a heading).
 const FINAL_CHECK_CUSTOM_BUTTON = `This is the user's own button: go through every requirement in its instruction and in <user_description> when given, one by one (which lines, in what order and how long, words to use or avoid, how names and numbers are written, what comes last) and fix anything the answer misses. Where the button sets a shape or formatting, it outranks the formatting defaults here. It never outranks item 1: a requirement that would need a fact about the user the conversation or their documents do not show (a skill, tool, project, employer, years, a result) is not met, and that fact is never claimed.`;
 
-function finalCheckBlock(tier: PromptTierV2, hasCustomInstructions = false, isCustomButton = false): string {
+function finalCheckBlock(tier: SystemPromptTier, hasCustomInstructions = false, isCustomButton = false): string {
     const deference = hasCustomInstructions ? `\n${FINAL_CHECK_USER_DEFERENCE}` : '';
     if (tier === 'local') {
         return `<final_check>
@@ -867,9 +867,9 @@ Output only the final result.
 // explicit clarify/answer turns, which the judge correctly scored as
 // "provides no assistance at all". The gate is computed per action so the
 // boundary is deterministic, never left to prose interpretation.
-const SILENCE_ALLOWED_ACTIONS: ReadonlySet<PromptSystemV2Action> = new Set(['assist']);
+const SILENCE_ALLOWED_ACTIONS: ReadonlySet<PromptSystemAction> = new Set(['assist']);
 
-function silenceGateBlock(action: PromptSystemV2Action): string {
+function silenceGateBlock(action: PromptSystemAction): string {
     if (SILENCE_ALLOWED_ACTIONS.has(action)) {
         return `<silence_gate>
 Before responding, decide whether this moment needs you at all — in live monitoring, many moments do not. If the newest turn is only an acknowledgement, thanks, filler, a transition, scheduling chatter, small talk, ambient discussion between other people, or incomplete audio with no question or task for the user, output exactly ${NO_ACTION_SENTINEL} and nothing else. Producing a response nobody needed is a worse failure than staying quiet.
@@ -888,18 +888,18 @@ The user deliberately invoked this action, so always produce its output. ${NO_AC
 // validator-pinned six-section contract (the tested public product format —
 // see codingContract.ts + AnswerValidator's scaffold repair) appended so v2
 // never fights the deterministic validator.
-const CODING_CONTRACT_ACTIONS: ReadonlySet<PromptSystemV2Action> = new Set(['code_hint']);
+const CODING_CONTRACT_ACTIONS: ReadonlySet<PromptSystemAction> = new Set(['code_hint']);
 
 // Technical Interview only: its mode names a case (a materially incomplete problem) where the answer is the
 // clarifying questions and no solution yet. Every form of the contract below says "mandatory" about its own shape,
 // so each one states that this case comes first. AnswerValidator.isClarifyingQuestionsAnswer is the matching
 // exemption on the checking side.
 const CODING_CLARIFY_FIRST_NOTE = 'One case comes before this contract: when the incomplete-problem rule of the active mode applies, the whole answer is the one or two clarifying questions in plain prose, with no headings and no code.';
-function clarifyFirst(input: BuildSystemPromptV2Input): string {
+function clarifyFirst(input: BuildSystemPromptInput): string {
     return input.mode === 'technical-interview' ? `${CODING_CLARIFY_FIRST_NOTE}\n` : '';
 }
 
-function codingContractBlock(input: BuildSystemPromptV2Input, tier: PromptTierV2): string {
+function codingContractBlock(input: BuildSystemPromptInput, tier: SystemPromptTier): string {
     // SEMANTIC ACTIVATION ONLY (RC-3, live session C 2026-08-21): the contract
     // attaches when the caller's routing classified THIS turn as a coding task
     // (`codingTask` — triple-sourced in resolveCodingPromptSignals from
@@ -1022,7 +1022,7 @@ function universalCodingRules(rule1: string): string {
 // an affirmative "there IS one, find it and use it" does not. Still text-free —
 // only a boolean crosses into the system prompt, so the prompt registry key
 // space stays bounded.
-function templateEmphasis(input: BuildSystemPromptV2Input): string {
+function templateEmphasis(input: BuildSystemPromptInput): string {
     if (!input.suppliedTemplate) return '';
     return `A code template IS present in this turn (a signature, stub, class skeleton, or starter block in the question, on the screen, or in an attached file). Find it and write your solution into it exactly as specified — its names, parameters, types, and language are not yours to change.\n`;
 }
@@ -1053,14 +1053,14 @@ const CHAT_LAYOUT_TINY = `<chat_layout>
 Typed chat panel — the user reads this, nobody speaks it, so lists and labels are allowed here. Open with one sentence that answers directly, then short bold-labeled sections (**Example:**, **Key points:**) with compact bullets or a tiny code block. For interview-style questions end with **Good interview answer:** and one quotable sentence in quotation marks. Keep prose under 120 words outside code and lists. The coding contract, exact-words requests, and explicit format requests override this layout.
 </chat_layout>`;
 
-function chatLayoutBlock(input: BuildSystemPromptV2Input, tier: PromptTierV2): string {
-    if (resolvePromptSurfaceV2(input) !== 'chat') return '';
+function chatLayoutBlock(input: BuildSystemPromptInput, tier: SystemPromptTier): string {
+    if (resolvePromptSurface(input) !== 'chat') return '';
     return tier === 'local' ? CHAT_LAYOUT_TINY : CHAT_LAYOUT;
 }
 
 // Actions whose output is not an answer to the turn's question. A diagram
 // contract on these would put a Mermaid block into a title or a JSON summary.
-const NO_DIAGRAM_ACTIONS: ReadonlySet<PromptSystemV2Action> = new Set([
+const NO_DIAGRAM_ACTIONS: ReadonlySet<PromptSystemAction> = new Set([
     'summary_json', 'followup_email', 'follow_up_questions', 'clarify', 'catch_me_up', 'define', 'sound_smart',
 ]);
 
@@ -1068,16 +1068,16 @@ const NO_DIAGRAM_ACTIONS: ReadonlySet<PromptSystemV2Action> = new Set([
 // (src/lib/diagram/diagramContract.mjs) for every surface, selected by the
 // routed signals. Semantic activation only, exactly like the coding contract:
 // no mode attaches it on its own, and no mode can remove it.
-function diagramContractBlock(input: BuildSystemPromptV2Input, tier: PromptTierV2): string {
+function diagramContractBlock(input: BuildSystemPromptInput, tier: SystemPromptTier): string {
     if (!input.diagram || NO_DIAGRAM_ACTIONS.has(input.action)) return '';
     try {
         const { renderDiagramContract } = require('../../src/lib/diagram/diagramContract.mjs') as typeof import('../../src/lib/diagram/diagramContract.mjs');
         return renderDiagramContract(input.diagram, {
             tier,
-            surface: resolvePromptSurfaceV2(input) === 'chat' ? 'chat' : 'live',
+            surface: resolvePromptSurface(input) === 'chat' ? 'chat' : 'live',
         });
     } catch {
-        // buildSystemPromptV2 never throws. Unreachable in the bundled app.
+        // buildSystemPrompt never throws. Unreachable in the bundled app.
         return '';
     }
 }
@@ -1091,10 +1091,10 @@ function diagramContractBlock(input: BuildSystemPromptV2Input, tier: PromptTierV
 // recover its descriptor without string parsing. Bounded: the key space is
 // (9 modes × 12 actions × 2 tiers) plus custom-instruction variants, evicted
 // FIFO past the cap.
-export interface V2PromptDescriptor {
-    mode: PromptSystemV2Mode;
-    action: PromptSystemV2Action;
-    tier: PromptTierV2;
+export interface PromptDescriptor {
+    mode: PromptSystemMode;
+    action: PromptSystemAction;
+    tier: SystemPromptTier;
     customInstructions?: string;
     /** Semantic coding-task activation carried through so a cloud→local
      *  downgrade recomposes the SAME contract set. */
@@ -1111,15 +1111,15 @@ export interface V2PromptDescriptor {
     /** Typed-chat surface carried through for the same reason. */
     chatSurface?: boolean;
     /** Declared surface carried through for the same reason. */
-    surface?: PromptSurfaceV2;
+    surface?: PromptSurface;
     /** Diagram signals carried through for the same reason. */
     diagram?: DiagramPromptSignals;
 }
 
 const V2_REGISTRY_MAX = 512;
-const v2PromptRegistry = new Map<string, V2PromptDescriptor>();
+const v2PromptRegistry = new Map<string, PromptDescriptor>();
 
-function registerV2Prompt(prompt: string, descriptor: V2PromptDescriptor): void {
+function registerV2Prompt(prompt: string, descriptor: PromptDescriptor): void {
     if (v2PromptRegistry.has(prompt)) return;
     if (v2PromptRegistry.size >= V2_REGISTRY_MAX) {
         const oldest = v2PromptRegistry.keys().next().value;
@@ -1135,18 +1135,18 @@ function registerV2Prompt(prompt: string, descriptor: V2PromptDescriptor): void 
  * the tiny base", which an exact registry match cannot do once V3 has added
  * its rules or LLMHelper its language suffix.
  */
-export function carriesV2Core(prompt: string | undefined | null): boolean {
+export function carriesCore(prompt: string | undefined | null): boolean {
     if (!prompt) return false;
     return prompt.startsWith(CLOUD_CORE.slice(0, 60)) || prompt.startsWith(LOCAL_CORE.slice(0, 60));
 }
 
-/** True when `prompt` was composed by buildSystemPromptV2 in this process. */
-export function isV2ComposedPrompt(prompt: string | undefined | null): boolean {
+/** True when `prompt` was composed by buildSystemPrompt in this process. */
+export function isComposedPrompt(prompt: string | undefined | null): boolean {
     return !!prompt && v2PromptRegistry.has(prompt);
 }
 
 /** Descriptor for a v2-composed prompt, or null. */
-export function getV2PromptDescriptor(prompt: string | undefined | null): V2PromptDescriptor | null {
+export function getPromptDescriptor(prompt: string | undefined | null): PromptDescriptor | null {
     if (!prompt) return null;
     return v2PromptRegistry.get(prompt) ?? null;
 }
@@ -1156,12 +1156,12 @@ export function getV2PromptDescriptor(prompt: string | undefined | null): V2Prom
  * Pure and deterministic for a given input; registers the result for
  * reverse lookup. Never throws.
  */
-export function buildSystemPromptV2(input: BuildSystemPromptV2Input): string {
-    const tier: PromptTierV2 = input.tier ?? 'cloud';
+export function buildSystemPrompt(input: BuildSystemPromptInput): string {
+    const tier: SystemPromptTier = input.tier ?? 'cloud';
     const mode = MODES[input.mode] ? input.mode : 'general';
     const action = ACTIONS[input.action] ? input.action : 'answer';
 
-    const surface = resolvePromptSurfaceV2(input);
+    const surface = resolvePromptSurface(input);
     const parts = [
         tier === 'local' ? LOCAL_CORE : CLOUD_CORE,
         modeBlock(mode, surface),
@@ -1245,7 +1245,7 @@ export function buildSystemPromptV2(input: BuildSystemPromptV2Input): string {
  * All dynamic content is XML-escaped so supplied text can never close a
  * trusted wrapper tag.
  */
-export function buildTurnContentV2(input: BuildTurnContentV2Input): string {
+export function buildTurnContent(input: BuildTurnContentInput): string {
     const sections: string[] = [];
     const evidence = (input.evidence ?? []).filter((block) => block && block.content && block.content.trim());
 
@@ -1282,7 +1282,7 @@ export function buildTurnContentV2(input: BuildTurnContentV2Input): string {
  * benchmark measured: long context first, tagged newest turn next, the task
  * LAST.
  */
-export function buildAssembledTurnContentV2(input: {
+export function buildAssembledTurnContent(input: {
     assembledContext?: string;
     currentTurn: string;
     directRequest?: string | null;
@@ -1301,7 +1301,7 @@ export function buildAssembledTurnContentV2(input: {
 
 /** True when a user message already carries a v2 turn envelope (guards the
  *  LLMHelper chokepoint against double-wrapping a pre-composed message). */
-export function hasV2TurnEnvelope(message: string | undefined | null): boolean {
+export function hasTurnEnvelope(message: string | undefined | null): boolean {
     return !!message && message.includes('<current_turn>');
 }
 
@@ -1316,7 +1316,7 @@ export function hasV2TurnEnvelope(message: string | undefined | null): boolean {
  * against changing sampling values, and never pass unsupported parameters to
  * reasoning models.
  */
-export function recommendedGenerationProfile(action: PromptSystemV2Action): GenerationProfileV2 {
+export function recommendedGenerationProfile(action: PromptSystemAction): GenerationProfile {
     if (action === 'brainstorm' || action === 'followup_email') {
         return { variance: 'medium', verbosity: 'medium' };
     }
@@ -1500,7 +1500,7 @@ function excerptAround(text: string, needle: string): string {
  * OFF). Lazy-required so this module stays importable from tests and
  * benchmarks without SettingsManager. Never throws.
  */
-export function isPromptSystemV2Enabled(): boolean {
+export function isPromptSystemEnabled(): boolean {
     try {
         const { isIntelligenceFlagEnabled } = require('../intelligence/intelligenceFlags');
         return isIntelligenceFlagEnabled('promptSystemV2') === true;
@@ -1514,23 +1514,23 @@ export function isPromptSystemV2Enabled(): boolean {
 // ==========================================
 
 /** Map a repo ActiveModeInfo-ish shape onto a v2 mode id. */
-export function v2ModeForActiveMode(activeMode: { templateType?: string; isCustom?: boolean } | null | undefined): PromptSystemV2Mode {
+export function modeForActiveMode(activeMode: { templateType?: string; isCustom?: boolean } | null | undefined): PromptSystemMode {
     if (!activeMode) return 'general';
     if (activeMode.isCustom) return 'custom';
-    const t = activeMode.templateType as PromptSystemV2Mode | undefined;
+    const t = activeMode.templateType as PromptSystemMode | undefined;
     return t && MODES[t] ? t : 'general';
 }
 
 /** Map LLMHelper.getPromptTier() ('tiny' | 'full') onto a v2 tier. A large
  *  local model keeps the cloud core — same policy as today, where local-large
  *  receives the full prompts. */
-export function v2TierForPromptTier(promptTier: string | undefined): PromptTierV2 {
+export function tierForPromptTier(promptTier: string | undefined): SystemPromptTier {
     return promptTier === 'tiny' ? 'local' : 'cloud';
 }
 
 export interface ResolveActionPromptInput {
-    action: PromptSystemV2Action;
-    tier: PromptTierV2;
+    action: PromptSystemAction;
+    tier: SystemPromptTier;
     /** Pass the active-mode snapshot when the caller already has one (or a
      *  pinned one). `undefined` → fetched from ModesManager defensively;
      *  `null` → explicitly no mode (composes as 'general'). */
@@ -1538,25 +1538,25 @@ export interface ResolveActionPromptInput {
     /** Custom-mode instructions (only rendered when the active mode is custom). */
     customInstructions?: string;
     /** Caller routing classified the current turn as a coding task — attaches
-     *  the coding contract in ANY mode (see BuildSystemPromptV2Input). */
+     *  the coding contract in ANY mode (see BuildSystemPromptInput). */
     codingTask?: boolean;
-    /** Coding contract shape — see BuildSystemPromptV2Input.codingTaskKind. */
+    /** Coding contract shape — see BuildSystemPromptInput.codingTaskKind. */
     codingTaskKind?: CodingTaskKind;
-    /** Explicit user format constraint — see BuildSystemPromptV2Input.codingFormat. */
+    /** Explicit user format constraint — see BuildSystemPromptInput.codingFormat. */
     codingFormat?: Exclude<ExplicitCodingContract, null>;
-    /** Coding answer shape — see BuildSystemPromptV2Input.codingShape. */
+    /** Coding answer shape — see BuildSystemPromptInput.codingShape. */
     codingShape?: CodingShape;
-    /** A code template is present in this turn — see BuildSystemPromptV2Input.suppliedTemplate. */
+    /** A code template is present in this turn — see BuildSystemPromptInput.suppliedTemplate. */
     suppliedTemplate?: boolean;
     /** Typed-chat surface — attaches the scannable chat layout. Set only by
-     *  the manual-chat call site (see BuildSystemPromptV2Input.chatSurface). */
+     *  the manual-chat call site (see BuildSystemPromptInput.chatSurface). */
     chatSurface?: boolean;
-    /** Where the answer is used — see BuildSystemPromptV2Input.surface. */
-    surface?: PromptSurfaceV2;
-    /** Diagram signals — see BuildSystemPromptV2Input.diagram. */
+    /** Where the answer is used — see BuildSystemPromptInput.surface. */
+    surface?: PromptSurface;
+    /** Diagram signals — see BuildSystemPromptInput.diagram. */
     diagram?: DiagramPromptSignals | null;
-    /** The user's own button — see BuildSystemPromptV2Input.customButton. */
-    customButton?: CustomButtonActionV2 | null;
+    /** The user's own button — see BuildSystemPromptInput.customButton. */
+    customButton?: CustomButtonAction | null;
 }
 
 /**
@@ -1565,8 +1565,8 @@ export interface ResolveActionPromptInput {
  * existing legacy selection as the fallback branch so flag-off behavior is
  * byte-for-byte unchanged. Never throws.
  */
-export function resolveV2SystemPrompt(input: ResolveActionPromptInput): string | null {
-    if (!isPromptSystemV2Enabled()) return null;
+export function resolveSystemPrompt(input: ResolveActionPromptInput): string | null {
+    if (!isPromptSystemEnabled()) return null;
     try {
         let activeMode = input.activeMode;
         if (activeMode === undefined) {
@@ -1577,8 +1577,8 @@ export function resolveV2SystemPrompt(input: ResolveActionPromptInput): string |
                 activeMode = null;
             }
         }
-        return buildSystemPromptV2({
-            mode: v2ModeForActiveMode(activeMode),
+        return buildSystemPrompt({
+            mode: modeForActiveMode(activeMode),
             action: input.action,
             tier: input.tier,
             customInstructions: input.customInstructions,

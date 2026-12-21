@@ -6,9 +6,9 @@
 // in a chain the next answers copied the phrase from the user's own prior line.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { resolveV2SystemPrompt } from '../../../dist-electron/electron/llm/promptSystemV2.js';
+import { resolveSystemPrompt } from '../../../dist-electron/electron/llm/promptSystem.js';
 
-const prompt = (templateType) => resolveV2SystemPrompt({ action: 'what_to_say', tier: 'cloud', activeMode: { templateType, isCustom: false } });
+const prompt = (templateType) => resolveSystemPrompt({ action: 'what_to_say', tier: 'cloud', activeMode: { templateType, isCustom: false } });
 
 test('Team Meet asks the settling question or proposes the check, and never describes access', () => {
   const p = prompt('team-meet');

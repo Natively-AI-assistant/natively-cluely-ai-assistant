@@ -56,7 +56,7 @@ Post stream, `validateAnswerStructure` can rewrite the answer, `answerPolish` st
 
 This section was wrong when first written and is corrected here rather than rewritten, because the error is instructive. See `docs/natively-routing-correction-v3-2026-09-05.md` for the full account.
 
-The original claim was that the live prompt path is `electron/llm/promptSystemV2.ts`, on the strength of `promptSystemV2: { default: true }` in `intelligenceFlags.ts`.
+The original claim was that the live prompt path is `electron/llm/promptSystem.ts`, on the strength of `promptSystemV2: { default: true }` in `intelligenceFlags.ts`.
 
 The flag default is real. The conclusion is not. **Context Intelligence V3 is the main answer system.** Its flag is in `electron/context-intelligence/contracts/flag.ts` with `DEFAULT_ENABLED = true`, above which the comment reads: "ROLLOUT: flipped to `true` on 2026-07-30 at the owner's direction, V3 is the main answer system, not an opt-in."
 

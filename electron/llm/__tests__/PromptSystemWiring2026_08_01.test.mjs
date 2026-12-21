@@ -1,8 +1,8 @@
-// electron/llm/__tests__/PromptSystemV2Wiring2026_08_01.test.mjs
+// electron/llm/__tests__/PromptSystemWiring2026_08_01.test.mjs
 //
 // Prompt System v2 — WIRING invariants (source assertions, the repo's
 // established pattern for pinning call-site structure). Guards:
-//   1. every legacy action LLM consults resolveV2SystemPrompt with the right
+//   1. every legacy action LLM consults resolveSystemPrompt with the right
 //      action id and keeps its legacy constant as the ?? fallback,
 //   2. LLMHelper treats a v2-composed prompt as a universal override and never
 //      stacks the legacy ## ACTIVE MODE template on top of it,
@@ -43,12 +43,12 @@ describe('action LLMs consult the v2 resolver with the correct action', () => {
   for (const [rel, action, legacyConstant] of cases) {
     test(`${path.basename(rel)} → action '${action}' with legacy fallback ${legacyConstant}`, () => {
       const src = read(rel);
-      assert.match(src, /import\s*\{[^}]*resolveV2SystemPrompt[^}]*\}\s*from\s*["']\.\/promptSystemV2["']/,
-        `${rel}: missing resolveV2SystemPrompt import`);
+      assert.match(src, /import\s*\{[^}]*resolveSystemPrompt[^}]*\}\s*from\s*["']\.\/promptSystem["']/,
+        `${rel}: missing resolveSystemPrompt import`);
       assert.ok(src.includes(`action: '${action}'`), `${rel}: does not request action '${action}'`);
       assert.ok(src.includes(legacyConstant), `${rel}: legacy fallback constant removed prematurely`);
       // The v2 resolver must be a soft override (?? legacy), never a hard replacement.
-      const idx = src.indexOf('resolveV2SystemPrompt({');
+      const idx = src.indexOf('resolveSystemPrompt({');
       assert.ok(idx > -1 && src.slice(idx, idx + 1400).includes('??'),
         `${rel}: v2 resolver is not nullish-chained to the legacy fallback`);
     });
@@ -75,12 +75,12 @@ describe('LLMHelper compatibility hooks', () => {
   });
 
   test('resolveLocalSystemPrompt downgrades a v2 cloud prompt to the v2 LOCAL composition', () => {
-    assert.match(llmHelperSrc, /getV2PromptDescriptor[\s\S]{0,600}buildSystemPromptV2\(\{ \.\.\.desc, tier: 'local' \}\)/,
+    assert.match(llmHelperSrc, /getPromptDescriptor[\s\S]{0,600}buildSystemPrompt\(\{ \.\.\.desc, tier: 'local' \}\)/,
       'tiny-tier fallback must recompose the same route with the local core, not concatenate cores');
   });
 
   test('prompt-cache prewarm warms the v2 base when the flag is on', () => {
-    assert.match(llmHelperSrc, /prewarmBase[\s\S]{0,400}resolveV2SystemPrompt\(\{ action: 'answer'/,
+    assert.match(llmHelperSrc, /prewarmBase[\s\S]{0,400}resolveSystemPrompt\(\{ action: 'answer'/,
       'prewarm must prime the same prefix the live path sends');
   });
 
@@ -140,7 +140,7 @@ describe('persistence + phone surface backstops', () => {
   });
 });
 
-describe('turn-composer production wiring (buildTurnContentV2)', () => {
+describe('turn-composer production wiring (buildTurnContent)', () => {
   test('WTA dispatches V3 > v2 envelope > legacy packet, in that order', () => {
     const src = read('../WhatToAnswerLLM.ts');
     assert.match(src, /_v3p\?\.user \?\? _v2TurnUser \?\? packet\.userMessage/,
@@ -163,13 +163,13 @@ describe('turn-composer production wiring (buildTurnContentV2)', () => {
   test('WTA pinned instructions ride the v2 SYSTEM prompt, not the envelope', () => {
     const src = read('../WhatToAnswerLLM.ts');
     assert.match(src, /customInstructions: pinnedModeInstructions \|\| undefined/,
-      'pinned mode instructions must be passed to resolveV2SystemPrompt');
+      'pinned mode instructions must be passed to resolveSystemPrompt');
   });
 
   test('LLMHelper chokepoint wraps ONLY the plain branch, against the LIVE prompt, with double-wrap and coding gates', () => {
-    assert.match(llmHelperSrc, /isV2ComposedPrompt\(systemPromptOverride\)[\s\S]{0,220}!hasV2TurnEnvelope\(message\)[\s\S]{0,220}isCodingAnswerType/,
+    assert.match(llmHelperSrc, /isComposedPrompt\(systemPromptOverride\)[\s\S]{0,220}!hasTurnEnvelope\(message\)[\s\S]{0,220}isCodingAnswerType/,
       'chokepoint gates missing');
-    assert.match(llmHelperSrc, /buildAssembledTurnContentV2\(\{ assembledContext: combinedContext, currentTurn: message \}\)/,
+    assert.match(llmHelperSrc, /buildAssembledTurnContent\(\{ assembledContext: combinedContext, currentTurn: message \}\)/,
       'chokepoint must use the assembled-context envelope');
     // Transport normalization mirrors the governed path.
     assert.match(llmHelperSrc, /if \(v2Turn\) \{[\s\S]{0,200}message = userContent;[\s\S]{0,200}context = undefined;/,
@@ -178,7 +178,7 @@ describe('turn-composer production wiring (buildTurnContentV2)', () => {
 
   test('FollowUpLLM composes the refinement envelope from the unmodified resolved prompt', () => {
     const src = read('../FollowUpLLM.ts');
-    assert.match(src, /isV2ComposedPrompt\(prompt\)/);
+    assert.match(src, /isComposedPrompt\(prompt\)/);
     assert.match(src, /kind: 'other', content: previousAnswer, source: 'previous_answer'/);
     assert.ok(src.includes('PREVIOUS ANSWER:\\n'), 'legacy fallback shape must remain');
   });
@@ -241,7 +241,7 @@ describe('flag + meeting surfaces', () => {
     // 2026-10-18: naming a meeting is no longer a call of its own (and so no longer
     // resolves the v2 'title' action): the notes call writes "title" in its reply and
     // MeetingPersistence only vets it (MeetingTitleInNotesCall2026_10_18).
-    assert.doesNotMatch(meetingSrc, /resolveV2SystemPrompt\(\{ action: 'title'/,
+    assert.doesNotMatch(meetingSrc, /resolveSystemPrompt\(\{ action: 'title'/,
       'a separate title call would spend a request the notes call already covers');
     assert.match(meetingSrc, /vetProposedTitle\(proposedTitle, summaryData\)/);
     // The structured-summary prompt is DELIBERATELY untouched: its JSON shape

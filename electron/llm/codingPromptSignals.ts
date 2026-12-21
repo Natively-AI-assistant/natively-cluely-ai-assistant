@@ -12,7 +12,7 @@
 // wired, some do not, and the difference is invisible until a live turn.
 //
 // Everything returned is a BOUNDED enum or boolean. No question text is
-// returned for the system prompt, deliberately: promptSystemV2 registers every
+// returned for the system prompt, deliberately: promptSystem registers every
 // composed prompt in a Map for reverse lookup, and per-turn text in the system
 // prompt would make that key space unbounded.
 

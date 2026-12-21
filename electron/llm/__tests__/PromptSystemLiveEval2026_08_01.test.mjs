@@ -1,4 +1,4 @@
-// electron/llm/__tests__/PromptSystemV2LiveEval2026_08_01.test.mjs
+// electron/llm/__tests__/PromptSystemLiveEval2026_08_01.test.mjs
 //
 // Prompt System v2 — LIVE model-output evaluation over the 16 required
 // behavior scenarios (fixtures/promptV2BehaviorScenarios.json).
@@ -6,13 +6,13 @@
 // OPT-IN ONLY: runs the real provider, so it is skipped unless BOTH
 //   RUN_PROMPT_V2_EVAL=1   and   GEMINI_API_KEY (or GOOGLE_API_KEY) are set.
 // This is the shadow-evaluation harness the migration plan calls for: it
-// exercises the v2 composer end-to-end (buildSystemPromptV2 +
-// buildTurnContentV2) against a live model and applies deterministic checks
+// exercises the v2 composer end-to-end (buildSystemPrompt +
+// buildTurnContent) against a live model and applies deterministic checks
 // (regexes + the spoken-format lint). It never runs in CI by default and
 // never doubles production traffic — it is a standalone offline harness.
 //
 //   RUN_PROMPT_V2_EVAL=1 GEMINI_API_KEY=... \
-//     node --test electron/llm/__tests__/PromptSystemV2LiveEval2026_08_01.test.mjs
+//     node --test electron/llm/__tests__/PromptSystemLiveEval2026_08_01.test.mjs
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,7 +25,7 @@ const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '';
 const enabled = process.env.RUN_PROMPT_V2_EVAL === '1' && apiKey;
 
 const v2 = await import(
-  pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/llm/promptSystemV2.js')).href
+  pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/llm/promptSystem.js')).href
 );
 const { scenarios } = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, 'fixtures/promptV2BehaviorScenarios.json'), 'utf8')
@@ -47,8 +47,8 @@ async function generate(system, user) {
 describe(`Prompt System v2 live behavior eval (${enabled ? `model=${MODEL}` : 'SKIPPED — set RUN_PROMPT_V2_EVAL=1 + GEMINI_API_KEY'})`, () => {
   for (const s of scenarios) {
     test(`${s.id}`, { skip: !enabled }, async () => {
-      const system = v2.buildSystemPromptV2({ mode: s.mode, action: s.action, tier: 'cloud' });
-      const user = v2.buildTurnContentV2({
+      const system = v2.buildSystemPrompt({ mode: s.mode, action: s.action, tier: 'cloud' });
+      const user = v2.buildTurnContent({
         evidence: s.evidence,
         recentTranscript: s.recentTranscript,
         currentTurn: s.currentTurn,

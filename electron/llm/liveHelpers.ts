@@ -1,5 +1,5 @@
 import type { LLMHelper } from "../LLMHelper";
-import { resolveV2SystemPrompt, v2TierForPromptTier } from "./promptSystemV2";
+import { resolveSystemPrompt, tierForPromptTier } from "./promptSystem";
 import { buildQuickActionTurn, responseLanguageIsPinned, type QuickActionContextOptions } from "./quickActionTurn";
 
 /**
@@ -20,7 +20,7 @@ import { buildQuickActionTurn, responseLanguageIsPinned, type QuickActionContext
  * settings), and a press is superseded by any answer that starts after it.
  *
  * The system prompt is the v2 action prompt when the v2 prompt system is on
- * (promptSystemV2 ACTIONS: catch_me_up, define, sound_smart); otherwise the
+ * (promptSystem ACTIONS: catch_me_up, define, sound_smart); otherwise the
  * short prompts below, written for this feature.
  */
 export type LiveHelperAction = 'catch_me_up' | 'define' | 'sound_smart' | 'follow_up_questions';
@@ -88,7 +88,7 @@ Never generic praise, never a summary of the conversation, and nothing the trans
 export function liveHelperSystemPrompt(action: LiveHelperAction, promptTier: string | undefined): string {
     // The v2 prompt system has no action for follow-up questions; its own prompt applies on every tier.
     if (action === 'follow_up_questions') return LEGACY_PROMPTS[action];
-    return resolveV2SystemPrompt({ action, tier: v2TierForPromptTier(promptTier) }) ?? LEGACY_PROMPTS[action];
+    return resolveSystemPrompt({ action, tier: tierForPromptTier(promptTier) }) ?? LEGACY_PROMPTS[action];
 }
 
 export class LiveHelperLLM {

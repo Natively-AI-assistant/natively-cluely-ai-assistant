@@ -35,7 +35,7 @@ const MODEL = process.env.E2E_GEMINI_MODEL || 'gemini-3.1-flash-lite';
 const BASELINE = process.argv.includes('--baseline');
 
 const dist = (rel) => path.join(ROOT, 'dist-electron/electron/llm', rel);
-const { buildSystemPromptV2, buildTurnContentV2 } = await import(dist('promptSystemV2.js'));
+const { buildSystemPrompt, buildTurnContent } = await import(dist('promptSystem.js'));
 const { planAnswer, isBareCodeRequest, isCodingContinuation, looksLikeCodingAnswer, buildPriorCodingContextBlock } = await import(dist('index.js'));
 const { resolveCodingPromptSignals } = await import(dist('codingPromptSignals.js'));
 
@@ -100,13 +100,13 @@ for (const c of [...CASES, CONTROL]) {
   const signalsWithPrior = resolveCodingPromptSignals({
     answerType: plan.answerType, question: c.message, priorCodingTurnExists: !!priorProblem,
   });
-  const system = buildSystemPromptV2({
+  const system = buildSystemPrompt({
     mode: 'general', action: 'answer', tier: 'cloud', chatSurface: true,
     codingTask: signalsWithPrior.codingTask || !!priorProblem,
     codingTaskKind: signalsWithPrior.codingTaskKind,
     codingFormat: (priorProblem && bare) ? 'code_only' : signalsWithPrior.codingFormat,
   }) + priorProblem;
-  const user = buildTurnContentV2({ evidence: [], currentTurn: c.message });
+  const user = buildTurnContent({ evidence: [], currentTurn: c.message });
 
   const answer = await ask(system, user);
   const failures = [];

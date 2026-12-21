@@ -74,8 +74,8 @@ const taskOf = (message) => message.slice(message.lastIndexOf('<task>'));
 
 describe('1. the request says what to ask in a class, only when told the other person spoke alone', () => {
   const { buildQuickActionTurn } = require(dist('llm/quickActionTurn.js'));
-  const { buildSystemPromptV2 } = require(dist('llm/promptSystemV2.js'));
-  const system = buildSystemPromptV2({ mode: 'general', action: 'follow_up_questions', tier: 'cloud' });
+  const { buildSystemPrompt } = require(dist('llm/promptSystem.js'));
+  const system = buildSystemPrompt({ mode: 'general', action: 'follow_up_questions', tier: 'cloud' });
 
   test('told: the clause follows the ask and the language still closes the request', () => {
     const task = taskOf(buildQuickActionTurn('follow_up_questions', system, LECTURE, { otherPersonSpokeAlone: true }));
@@ -126,7 +126,7 @@ describe('2. Follow-up questions passes it on in General, and only there', () =>
   test('the gate is the mode the prompt was composed for', () => {
     // Looking for work and Technical interview say the user is the one being
     // interviewed; Lecture already has the user as the listener.
-    assert.match(read('electron/llm/FollowUpQuestionsLLM.ts'), /otherPersonSpokeAlone: options\?\.otherPersonSpokeAlone === true && getV2PromptDescriptor\(prompt\)\?\.mode === 'general'/);
+    assert.match(read('electron/llm/FollowUpQuestionsLLM.ts'), /otherPersonSpokeAlone: options\?\.otherPersonSpokeAlone === true && getPromptDescriptor\(prompt\)\?\.mode === 'general'/);
   });
 
   test('Clarify is handed the same options and does not use this one', async () => {

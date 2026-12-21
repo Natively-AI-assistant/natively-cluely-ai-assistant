@@ -24,9 +24,9 @@ const __tdir = path.dirname(fileURLToPath(import.meta.url));
 const fsReadFile = (rel) => fs.readFileSync(path.resolve(__tdir, rel), 'utf8');
 import { test, describe } from 'node:test';
 import {
-  buildSystemPromptV2,
-  getV2PromptDescriptor,
-} from '../../../dist-electron/electron/llm/promptSystemV2.js';
+  buildSystemPrompt,
+  getPromptDescriptor,
+} from '../../../dist-electron/electron/llm/promptSystem.js';
 import {
   resolveCodingPromptSignals,
   detectSuppliedCodeTemplate,
@@ -43,7 +43,7 @@ import {
 
 const DSA_HEADINGS = ['## Approach', '## Technique', '## Code', '## Dry Run', '## Complexity', '## Interviewer Follow-up Points'];
 
-const build = (over = {}) => buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud', ...over });
+const build = (over = {}) => buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud', ...over });
 
 // The eight built-in modes plus 'custom' — the full v2 mode surface.
 const ALL_MODES = ['general', 'sales', 'recruiting', 'team-meet', 'looking-for-work', 'technical-interview', 'lecture', 'seminar', 'custom'];
@@ -516,7 +516,7 @@ describe('C5 — channel audit: every screen transport reaches the contract (202
   });
 
   test('code_hint stays contract-by-action (the always-covered channel)', () => {
-    const src = read('../promptSystemV2.ts');
+    const src = read('../promptSystem.ts');
     assert.match(src, /CODING_CONTRACT_ACTIONS.*=.*new Set\(\['code_hint'\]\)/, 'code_hint left the always-contract action set');
   });
 });
@@ -590,7 +590,7 @@ describe('resolver contract', () => {
 
   test('signals survive into the prompt descriptor (cloud→local recomposition)', () => {
     const prompt = build({ codingTask: true, codingTaskKind: 'impl', codingFormat: 'code_only', suppliedTemplate: true });
-    const descriptor = getV2PromptDescriptor(prompt);
+    const descriptor = getPromptDescriptor(prompt);
     assert.equal(descriptor.codingTaskKind, 'impl');
     assert.equal(descriptor.codingFormat, 'code_only');
     assert.equal(descriptor.suppliedTemplate, true);

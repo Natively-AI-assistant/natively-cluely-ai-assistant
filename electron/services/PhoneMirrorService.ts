@@ -566,7 +566,7 @@ export class PhoneMirrorService {
     // Prompt System v2 no-action sentinel: never display or record on the
     // phone surface (a second live sink parallel to the renderer).
     try {
-      const { shouldSuppressModelOutput, stripLeadingNoActionSentinel } = require('../llm/promptSystemV2') as typeof import('../llm/promptSystemV2');
+      const { shouldSuppressModelOutput, stripLeadingNoActionSentinel } = require('../llm/promptSystem') as typeof import('../llm/promptSystem');
       if (shouldSuppressModelOutput(content)) content = '';
       else content = stripLeadingNoActionSentinel(content) || content;
     } catch { /* non-fatal */ }
@@ -629,7 +629,7 @@ export class PhoneMirrorService {
     if (!this.isRunning() || !content?.trim()) return;
     // Prompt System v2 no-action sentinel: suppress on the phone surface.
     try {
-      const { shouldSuppressModelOutput } = require('../llm/promptSystemV2') as typeof import('../llm/promptSystemV2');
+      const { shouldSuppressModelOutput } = require('../llm/promptSystem') as typeof import('../llm/promptSystem');
       if (shouldSuppressModelOutput(content)) return;
     } catch { /* non-fatal */ }
     const createdAt = new Date().toISOString();

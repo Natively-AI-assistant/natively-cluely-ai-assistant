@@ -2,11 +2,11 @@ import type { LLMHelper } from "../LLMHelper";
 import {
     CUSTOM_BUTTON_INSTRUCTION_MAX_CHARS,
     cleanCustomButtonDescription,
-    resolveV2SystemPrompt,
-    v2ActionContractText,
-    v2TierForPromptTier,
-    type CustomButtonActionV2,
-} from "./promptSystemV2";
+    resolveSystemPrompt,
+    actionContractText,
+    tierForPromptTier,
+    type CustomButtonAction,
+} from "./promptSystem";
 import { buildQuickActionTurn, responseLanguageIsPinned, type QuickActionContextOptions } from "./quickActionTurn";
 
 /**
@@ -16,7 +16,7 @@ import { buildQuickActionTurn, responseLanguageIsPinned, type QuickActionContext
  * The user describes a button in plain sentences: what it does, what to read,
  * how the answer looks, what it must never do, what to say when there is
  * nothing to work with. When the button is saved, a model rewrites that into
- * an action contract in the style of the built-in buttons (promptSystemV2
+ * an action contract in the style of the built-in buttons (promptSystem
  * ACTIONS: Recap, Define, Sound smart...), and a press then runs exactly like
  * a live helper: that contract is the action block of the v2 system prompt,
  * followed by the user's description in full (the contract is short and used
@@ -58,7 +58,7 @@ const STYLE_EXAMPLES = ['recap', 'define', 'sound_smart', 'clarify'] as const;
  */
 export function customButtonCompileSystemPrompt(): string {
     const examples = STYLE_EXAMPLES
-        .map((action) => `<example name="${action}">\n${v2ActionContractText(action)}\n</example>`)
+        .map((action) => `<example name="${action}">\n${actionContractText(action)}\n</example>`)
         .join('\n');
     return `You write the instruction for one button in Natively, a live conversation assistant. The user pressed nothing yet: they are describing a button they want on their meeting overlay, and you turn their description into the instruction the button will run with, written exactly like Natively's own buttons.
 
@@ -175,7 +175,7 @@ export async function compileCustomButtonInstruction(
 }
 
 // Used when the v2 prompt system is off.
-function legacyCustomButtonPrompt(button: CustomButtonActionV2): string {
+function legacyCustomButtonPrompt(button: CustomButtonAction): string {
     const rawInstruction = (button.instruction || '').trim();
     // Filtered as in the v2 block: no grounding attack reaches the prompt on any carrier.
     const instruction = cleanCustomButtonDescription(rawInstruction).slice(0, CUSTOM_BUTTON_INSTRUCTION_MAX_CHARS);
@@ -193,8 +193,8 @@ Use only what the conversation and any screenshot show, and never invent anythin
 }
 
 /** The system prompt for one press: v2 with the button as its action, or the legacy prompt. */
-export function customButtonSystemPrompt(button: CustomButtonActionV2, promptTier: string | undefined): string {
-    return resolveV2SystemPrompt({ action: 'custom_button', tier: v2TierForPromptTier(promptTier), customButton: button })
+export function customButtonSystemPrompt(button: CustomButtonAction, promptTier: string | undefined): string {
+    return resolveSystemPrompt({ action: 'custom_button', tier: tierForPromptTier(promptTier), customButton: button })
         ?? legacyCustomButtonPrompt(button);
 }
 
@@ -202,7 +202,7 @@ export class CustomButtonLLM {
     constructor(private readonly llmHelper: LLMHelper) {}
 
     /** The system prompt and the turn one press sends. Exposed for tests. */
-    buildRequest(button: CustomButtonActionV2, context: string, options?: QuickActionContextOptions): { systemPrompt: string; message: string } {
+    buildRequest(button: CustomButtonAction, context: string, options?: QuickActionContextOptions): { systemPrompt: string; message: string } {
         const systemPrompt = customButtonSystemPrompt(button, this.llmHelper.getPromptTier());
         const fitted = this.llmHelper.fitContextForCurrentModel(context);
         const message = buildQuickActionTurn('custom_button', systemPrompt, fitted, {
@@ -214,7 +214,7 @@ export class CustomButtonLLM {
         return { systemPrompt, message: message === fitted ? `${message}\n\nTask: do what my "${button.name}" button asks.` : message };
     }
 
-    async *generateStream(button: CustomButtonActionV2, context: string, imagePaths?: string[], options?: QuickActionContextOptions): AsyncGenerator<string> {
+    async *generateStream(button: CustomButtonAction, context: string, imagePaths?: string[], options?: QuickActionContextOptions): AsyncGenerator<string> {
         const { systemPrompt, message } = this.buildRequest(button, context, options);
         // ignoreKnowledgeMode=true, as the live helpers: the context is a
         // transcript blob, not a question.

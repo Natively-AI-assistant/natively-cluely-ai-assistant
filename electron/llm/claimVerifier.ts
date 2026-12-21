@@ -19,7 +19,7 @@
 // contract). Every edit must pass deterministic rails (acceptVerifiedAnswer);
 // anything doubtful keeps the original. Pure module: the engine owns the call.
 
-import { splitGistLine } from './promptSystemV2';
+import { splitGistLine } from './promptSystem';
 import { assessAnswerCoverage } from './answerCoverage';
 import { raceStreamWithDeadline, type StreamObserver } from './liveDeadlines';
 import { isCommitmentQuestion } from './commitmentQuestion';
@@ -415,7 +415,7 @@ const STUDY_SCOPE = ' The one exception is the scope of a study the material des
  * THE EDIT KEEPS THE ANSWER'S SHAPE (2026-11-21). The pass saw only the spoken body and an accepted edit dropped the
  * [[GIST]] chip (it summarised the removed claims too), so no edited answer had one: live, 0 of 29 edited What to
  * Answer replies against 29 of 36 untouched. It also never saw the answer's format rules. Now the spoken edit follows
- * the same rules as the answer (promptSystemV2's final check) and, when it changes the reply, ends with its own gist
+ * the same rules as the answer (promptSystem's final check) and, when it changes the reply, ends with its own gist
  * line; acceptVerifiedAnswer checks that line like the reply and otherwise keeps the old one only if its words survived.
  */
 const SPOKEN_FORMAT = `

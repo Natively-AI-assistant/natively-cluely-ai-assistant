@@ -391,7 +391,7 @@ const PERMANENT_RULES = [
   // No exception for floors (owner decision 2026-12-16, every mode). From 2026-09-30 a private floor, walk-away number,
   // lowest acceptable price or BATNA was never stated. The owner then decided that nothing in the user's material is
   // withheld (2026-12-01, notes) and, asked about floors and about Sales, chose the same for both: a number the
-  // material states is said when it is asked for. The persona's confidentiality block went with it (promptSystemV2).
+  // material states is said when it is asked for. The persona's confidentiality block went with it (promptSystem).
   'When the other party asks for a value, name or fact that the evidence states — a salary band, a rate, a deadline, a target, a floor or lowest price — give that value plainly first, then any coaching about whether or how to say it. The user reads this privately and decides what to disclose.',
   // Measured 2026-09-08: asked for the key points of a six-chunk speaker-notes
   // file, the model was handed its top two chunks and answered "the file
@@ -2128,7 +2128,7 @@ export function lecturerAskedNote(input: { modeId: string | undefined; heard: bo
  * put straight at the slides ("which slide is that on?") names the slide in 12 of 12 either way, and a question
  * the presenter types ("what do my notes say about wet springs") is still answered about the notes, 18 of 18.
  *
- * The mode text (promptSystemV2.ts) no longer asks for the file to be cited and words the absent fact as the
+ * The mode text (promptSystem.ts) no longer asks for the file to be cited and words the absent fact as the
  * presenter would. Seminar only, heard questions only: a typed question is the presenter asking about their own
  * material and may be answered about the notes. NATIVELY_SEMINAR_PRESENTER_NOTE=0 turns the line off (the mode text
  * stays).
@@ -3450,7 +3450,7 @@ export function aboutUserSection(bio: string): string {
 
 /**
  * THE FINAL CHECK STAYS LAST (2026-12-16). The persona ends on a <final_check> block, placed last on purpose: the hard
- * rules restated where the model reads them last (promptSystemV2 buildSystemPromptV2). This composer then appends its
+ * rules restated where the model reads them last (promptSystem buildSystemPrompt). This composer then appends its
  * own rules, source authority, grounding and capability lines after the persona, so in the prompt that is sent 8,400 to
  * 10,500 characters followed the "last" block (measured on nine composed turns). The block is lifted out of the persona
  * and rendered at the end of the system prompt instead. A persona without one (a legacy prompt) is left as it is.

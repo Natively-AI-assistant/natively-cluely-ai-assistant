@@ -680,7 +680,7 @@ export class SessionTracker {
         // meeting persistence), lastAssistantMessage, or response history —
         // regardless of which of the ~23 call sites forgot to gate it.
         try {
-            const { shouldSuppressModelOutput } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+            const { shouldSuppressModelOutput } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
             if (shouldSuppressModelOutput(text)) {
                 console.warn(`[SessionTracker] Suppressed no-action sentinel (never stored)`);
                 return false;

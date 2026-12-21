@@ -1,7 +1,7 @@
 import { LLMHelper } from "../LLMHelper";
 import { CODE_HINT_PROMPT, buildCodeHintMessage } from "./prompts";
 import { TINY_CODE_HINT_PROMPT } from "./tinyPrompts";
-import { resolveV2SystemPrompt, v2TierForPromptTier } from "./promptSystemV2";
+import { resolveSystemPrompt, tierForPromptTier } from "./promptSystem";
 
 /** Shown when the provider call fails; it is not a hint, so it is never recorded as one. */
 export const CODE_HINT_STREAM_FAILED = "I couldn't analyze the screenshot. Make sure your code is visible and try again.";
@@ -57,7 +57,7 @@ export class CodeHintLLM {
                 // A hint is a nudge, not a solution (2026-09-29): code_hint attaches
                 // the coding contract by itself, and without a shape that was the
                 // six mandatory sections beside "give the smallest useful nudge".
-                ?? resolveV2SystemPrompt({ action: 'code_hint', tier: v2TierForPromptTier(this.llmHelper.getPromptTier()), codingShape: 'approach' })
+                ?? resolveSystemPrompt({ action: 'code_hint', tier: tierForPromptTier(this.llmHelper.getPromptTier()), codingShape: 'approach' })
                 ?? (this.llmHelper.getPromptTier() === 'tiny' ? TINY_CODE_HINT_PROMPT : CODE_HINT_PROMPT);
             // V3 composed the turn content too, evidence and all, so it must not
             // be re-fitted: fitContextForCurrentModel would truncate a governed

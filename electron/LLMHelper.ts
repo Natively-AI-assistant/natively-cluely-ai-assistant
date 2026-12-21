@@ -5488,8 +5488,8 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       // otherwise. A mismatched warm prompt wastes the entire warmup.
       const prewarmBase = (() => {
         try {
-          const { resolveV2SystemPrompt, v2TierForPromptTier } = require('./llm/promptSystemV2');
-          return resolveV2SystemPrompt({ action: 'answer', tier: v2TierForPromptTier(this.getPromptTier()) }) ?? HARD_SYSTEM_PROMPT;
+          const { resolveSystemPrompt, tierForPromptTier } = require('./llm/promptSystem');
+          return resolveSystemPrompt({ action: 'answer', tier: tierForPromptTier(this.getPromptTier()) }) ?? HARD_SYSTEM_PROMPT;
         } catch { return HARD_SYSTEM_PROMPT; }
       })();
       const staticPrompt = this.resolveLocalSystemPrompt(this.injectLanguageInstruction(prewarmBase));
@@ -5752,12 +5752,12 @@ const forceDocumentGrounding = activeModeGroundingInfo?.strictDocumentGroundedAc
 // Flag OFF → false, and everything below is byte-for-byte legacy.
 let v2BasePromptActive = false;
 try {
-  const { isPromptSystemV2Enabled, resolveV2SystemPrompt, isV2ComposedPrompt, v2TierForPromptTier } = require('./llm/promptSystemV2');
-  if (isPromptSystemV2Enabled() && !skipSystemPrompt) {
+  const { isPromptSystemEnabled, resolveSystemPrompt, isComposedPrompt, tierForPromptTier } = require('./llm/promptSystem');
+  if (isPromptSystemEnabled() && !skipSystemPrompt) {
     if (!systemPromptOverride) {
-      systemPromptOverride = resolveV2SystemPrompt({
+      systemPromptOverride = resolveSystemPrompt({
             action: 'answer',
-            tier: v2TierForPromptTier(this.getPromptTier()),
+            tier: tierForPromptTier(this.getPromptTier()),
             // Universal coding contract: attach when the routed answer type is
             // coding-shaped, regardless of the active mode (2026-08-02). The
             // contract SHAPE, an explicit user format request, and a code
@@ -5796,7 +5796,7 @@ try {
             })(),
           }) ?? systemPromptOverride;
     }
-    v2BasePromptActive = isV2ComposedPrompt(systemPromptOverride);
+    v2BasePromptActive = isComposedPrompt(systemPromptOverride);
   }
 } catch { /* non-fatal: legacy prompt selection */ }
 const isModeScopedAnswer = routeOptions?.answerType === 'sales_answer'
@@ -10712,8 +10712,8 @@ let isMultimodal = !!(imagePaths?.length);
     // entry point. Flag off → null, and every provider keeps its constant.
     const v2StreamBase: string | null = (() => {
       try {
-        const { resolveV2SystemPrompt, v2TierForPromptTier } = require('./llm/promptSystemV2');
-        return resolveV2SystemPrompt({ action: 'answer', tier: v2TierForPromptTier(this.getPromptTier()) });
+        const { resolveSystemPrompt, tierForPromptTier } = require('./llm/promptSystem');
+        return resolveSystemPrompt({ action: 'answer', tier: tierForPromptTier(this.getPromptTier()) });
       } catch { return null; }
     })();
 
@@ -11910,12 +11910,12 @@ let isMultimodal = !!(imagePaths?.length);
     // this; the mode-injection skip decision is unchanged.
     let callerPromptCarriesV2Core = false;
     try {
-      const { isPromptSystemV2Enabled, resolveV2SystemPrompt, isV2ComposedPrompt, carriesV2Core, v2TierForPromptTier } = require('./llm/promptSystemV2');
-      if (isPromptSystemV2Enabled()) {
+      const { isPromptSystemEnabled, resolveSystemPrompt, isComposedPrompt, carriesCore, tierForPromptTier } = require('./llm/promptSystem');
+      if (isPromptSystemEnabled()) {
         if (!systemPromptOverride) {
-          systemPromptOverride = resolveV2SystemPrompt({
+          systemPromptOverride = resolveSystemPrompt({
             action: 'answer',
-            tier: v2TierForPromptTier(this.getPromptTier()),
+            tier: tierForPromptTier(this.getPromptTier()),
             // Universal coding contract: attach when the routed answer type is
             // coding-shaped, regardless of the active mode (2026-08-02). The
             // contract SHAPE, an explicit user format request, and a code
@@ -11954,8 +11954,8 @@ let isMultimodal = !!(imagePaths?.length);
             })(),
           }) ?? systemPromptOverride;
         }
-        callerPassedV2Prompt = isV2ComposedPrompt(systemPromptOverride);
-        callerPromptCarriesV2Core = carriesV2Core(systemPromptOverride);
+        callerPassedV2Prompt = isComposedPrompt(systemPromptOverride);
+        callerPromptCarriesV2Core = carriesCore(systemPromptOverride);
       }
     } catch { /* non-fatal: legacy prompt selection */ }
 
@@ -13045,13 +13045,13 @@ let isMultimodal = !!(imagePaths?.length);
       // Any failure falls through to the legacy CONTEXT: shape.
       let v2Turn: string | null = null;
       try {
-        const { isV2ComposedPrompt, buildAssembledTurnContentV2, hasV2TurnEnvelope } = require('./llm/promptSystemV2');
+        const { isComposedPrompt, buildAssembledTurnContent, hasTurnEnvelope } = require('./llm/promptSystem');
         const { isCodingAnswerType } = require('./llm/AnswerPlanner');
         if (combinedContext
-            && isV2ComposedPrompt(systemPromptOverride)
-            && !hasV2TurnEnvelope(message)
+            && isComposedPrompt(systemPromptOverride)
+            && !hasTurnEnvelope(message)
             && !(routeOptions?.answerType && isCodingAnswerType(routeOptions.answerType))) {
-          v2Turn = buildAssembledTurnContentV2({ assembledContext: combinedContext, currentTurn: message });
+          v2Turn = buildAssembledTurnContent({ assembledContext: combinedContext, currentTurn: message });
         }
       } catch { v2Turn = null; }
       userContent = v2Turn ?? (combinedContext
@@ -17610,24 +17610,24 @@ let isMultimodal = !!(imagePaths?.length);
     // of being concatenated onto TINY_SYSTEM_PROMPT — which would stack two
     // competing cores. Never throws; falls through to legacy on any error.
     try {
-      const { getV2PromptDescriptor, buildSystemPromptV2, carriesV2Core } = require('./llm/promptSystemV2');
+      const { getPromptDescriptor, buildSystemPrompt, carriesCore } = require('./llm/promptSystem');
       // Every call site hands this the prompt AFTER injectLanguageInstruction,
       // and the registry lookup is an exact match, so it never matched and a
       // v2 prompt got TINY_SYSTEM_PROMPT stacked in front of it (2026-09-29).
       const suffix = systemPrompt ? this.buildLanguageInstructionSuffix() : '';
       const bare = systemPrompt && suffix && systemPrompt.endsWith(suffix)
         ? systemPrompt.slice(0, -suffix.length) : systemPrompt;
-      const desc = bare ? getV2PromptDescriptor(bare) : null;
+      const desc = bare ? getPromptDescriptor(bare) : null;
       if (desc) {
         return tier === 'tiny'
-          ? `${buildSystemPromptV2({ ...desc, tier: 'local' })}${bare !== systemPrompt ? suffix : ''}`
+          ? `${buildSystemPrompt({ ...desc, tier: 'local' })}${bare !== systemPrompt ? suffix : ''}`
           : systemPrompt as string;
       }
       // A V3 composition already carries its persona's core (composed for the
       // local tier upstream). Prepending the legacy tiny base would stack two
       // cores, and that base asks behavioral answers for "a specific" personal
       // example — the invention every other layer forbids.
-      if (carriesV2Core(bare)) return systemPrompt as string;
+      if (carriesCore(bare)) return systemPrompt as string;
     } catch { /* legacy resolution below */ }
     const base = tier === 'tiny' ? TINY_SYSTEM_PROMPT : HARD_SYSTEM_PROMPT;
     // If the caller already provided a non-empty, non-universal prompt, keep it.

@@ -1,7 +1,7 @@
 import { LLMHelper } from "../LLMHelper";
 import { UNIVERSAL_FOLLOW_UP_QUESTIONS_PROMPT } from "./prompts";
 import { TINY_FOLLOW_UP_QUESTIONS_PROMPT } from "./tinyPrompts";
-import { getV2PromptDescriptor, resolveV2SystemPrompt, v2TierForPromptTier } from "./promptSystemV2";
+import { getPromptDescriptor, resolveSystemPrompt, tierForPromptTier } from "./promptSystem";
 import { buildQuickActionTurn, responseLanguageIsPinned, type QuickActionContextOptions } from "./quickActionTurn";
 
 export class FollowUpQuestionsLLM {
@@ -12,7 +12,7 @@ export class FollowUpQuestionsLLM {
     }
 
     private resolvePrompt(): string {
-        return resolveV2SystemPrompt({ action: 'follow_up_questions', tier: v2TierForPromptTier(this.llmHelper.getPromptTier()) })
+        return resolveSystemPrompt({ action: 'follow_up_questions', tier: tierForPromptTier(this.llmHelper.getPromptTier()) })
             ?? (this.llmHelper.getPromptTier() === 'tiny' ? TINY_FOLLOW_UP_QUESTIONS_PROMPT : UNIVERSAL_FOLLOW_UP_QUESTIONS_PROMPT);
     }
 
@@ -23,7 +23,7 @@ export class FollowUpQuestionsLLM {
             // General alone reads the conversation to tell who the user is.
             // The interview modes say the user is being interviewed, and
             // Lecture already has the user as the listener.
-            otherPersonSpokeAlone: options?.otherPersonSpokeAlone === true && getV2PromptDescriptor(prompt)?.mode === 'general',
+            otherPersonSpokeAlone: options?.otherPersonSpokeAlone === true && getPromptDescriptor(prompt)?.mode === 'general',
         });
     }
 
