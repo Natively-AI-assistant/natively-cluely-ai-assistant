@@ -9,7 +9,9 @@
 //                       licence is the API key, sent as x-natively-key.
 //   daily               the identity headers as they are (with the stored
 //                       licence's hash, if any) and the API key, if any.
-//                       Nothing when there is neither.
+//                       Nothing when there is neither. A trial's placeholder
+//                       ('__trial__', TRIAL_SENTINEL_KEY) is not a key: only a
+//                       natively_sk_ key counts, as the server reads them.
 //
 // Switched by `isEnabled` (a packaged app, or one pointed at its own server),
 // never by Usage statistics (Evin, spec §8). Fire-and-forget: one retry 60 s
@@ -27,6 +29,17 @@ const utcDay = (ms) => new Date(ms).toISOString().slice(0, 10)
 
 /** @param {unknown} v */
 const trimmed = (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
+
+// natively-api's own test for a key (lib/funnelIdentity.js KEY_SHAPE).
+const API_KEY_SHAPE = /^natively_sk_[A-Za-z0-9_-]{8,200}$/
+
+/**
+ * A Natively API key, or undefined for anything else: a free trial keeps the
+ * placeholder '__trial__' where the key goes, and a trial user has no licence
+ * and no key, so sends nothing.
+ * @param {unknown} v
+ */
+const apiKeyOf = (v) => { const k = trimmed(v); return k && API_KEY_SHAPE.test(k) ? k : undefined }
 
 /**
  * @param {{
@@ -112,7 +125,13 @@ export function createEvidencePresence({ endpoint, fetchImpl, headers, installId
         if (!licence || !isEnabled()) return
         const key = trimmed(licence.key)
         if (!key) return
-        const caller = licence.provider === 'natively_api' ? callerHeaders({}, key) : callerHeaders(licence, undefined)
+        let caller = null
+        if (licence.provider === 'natively_api') {
+          const apiKey = apiKeyOf(key)
+          if (apiKey) caller = callerHeaders({}, apiKey)
+        } else {
+          caller = callerHeaders(licence, undefined)
+        }
         const id = trimmed(attempt(installId))
         if (!caller || !id) return
         void send('licence_activated', caller, id)
@@ -133,7 +152,7 @@ export function createEvidencePresence({ endpoint, fetchImpl, headers, installId
           lastDay = attempt(() => store.load()?.lastDay)
         }
         if (lastDay === day) return
-        const caller = callerHeaders(null, trimmed(attempt(apiKey)))
+        const caller = callerHeaders(null, apiKeyOf(attempt(apiKey)))
         const id = trimmed(attempt(installId))
         if (!caller || !id) return
         dailyRunning = true

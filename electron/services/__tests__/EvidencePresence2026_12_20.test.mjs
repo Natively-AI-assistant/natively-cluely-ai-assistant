@@ -185,6 +185,34 @@ describe('createEvidencePresence', () => {
     assert.equal(store.data, null);
   });
 
+  test('daily: a free trial (the __trial__ placeholder where the key goes) and no licence: nothing is sent, the day is not used up', async () => {
+    for (const apiKey of ['__trial__', ' __trial__ ', 'not-a-key', 'natively_sk_', 'natively_sk_short', `natively_sk_${'x'.repeat(8)} trailing`]) {
+      const store = memoryStore();
+      const h = harness({ store, apiKey });
+      h.presence.dailyTick();
+      await settle();
+      assert.equal(h.calls.length, 0, apiKey);
+      assert.equal(store.data, null, apiKey);
+    }
+  });
+
+  test('daily: a free trial with a Dodo licence stored sends the licence, never the placeholder', async () => {
+    const h = harness({ apiKey: '__trial__', identity: { 'x-natively-device': HWID, 'x-natively-licence': DODO_HASH } });
+    h.presence.dailyTick();
+    await settle();
+    assert.equal(h.calls.length, 1);
+    assert.equal(h.calls[0].headers['x-natively-licence'], DODO_HASH);
+    assert.equal(h.calls[0].headers['x-natively-key'], undefined);
+  });
+
+  test('natively_api activation with something that is not a key (the trial placeholder): nothing is sent', async () => {
+    const h = harness();
+    h.presence.licenceActivated({ key: '__trial__', provider: 'natively_api' });
+    h.presence.licenceActivated({ key: 'lk_not_a_natively_key', provider: 'natively_api' });
+    await settle();
+    assert.equal(h.calls.length, 0);
+  });
+
   test('daily: no install id: nothing is sent', async () => {
     const h = harness({ apiKey: API_KEY, installId: null });
     h.presence.dailyTick();
