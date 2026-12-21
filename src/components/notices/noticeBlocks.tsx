@@ -232,8 +232,9 @@ const NoticeButtonView: React.FC<{
       onPointerLeave={() => { setActive(false); setPressed(false); }}
       onPointerDown={() => setPressed(true)}
       onPointerUp={() => setPressed(false)}
-      onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) setActive(true); }}
-      onBlur={() => setActive(false)}
+      // the card's own focus move on open (data-notice-scripted-focus) shows no hover look
+      onFocus={(e) => { if (!e.currentTarget.dataset.noticeScriptedFocus && e.currentTarget.matches(':focus-visible')) setActive(true); }}
+      onBlur={(e) => { delete e.currentTarget.dataset.noticeScriptedFocus; setActive(false); }}
       // the card moves focus to its first primary button when it opens
       data-notice-primary={button.style === 'primary' ? '' : undefined}
       style={{ ...base, ...look }}

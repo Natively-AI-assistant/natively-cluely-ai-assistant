@@ -38,7 +38,8 @@ and never commit it. Back up the rank 2 key somewhere offline.
 
     node scripts/notices/sign.mjs notice.json --key <id> --out envelope.json
 
-Add `--key-dir <folder>` if the keys are not in the default folder.
+Add `--key-dir <folder>` if the keys are not in the default folder. On Windows
+a custom key folder is not permission-checked, so keep it inside your user profile.
 
 The script checks the notice against the same rules the app uses, signs it,
 then opens the result the way the app does. If any step fails it stops and says

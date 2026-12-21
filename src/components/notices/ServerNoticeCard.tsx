@@ -81,22 +81,27 @@ export const ServerNoticeCard: React.FC<ServerNoticeCardProps> = ({
   }, [visible, notice.campaignId]);
 
   // Focus moves into the dialog (it is aria-modal): onto its first primary
-  // button, else the card itself, once it is drawn. When the card closes, focus
-  // goes back to where it was, unless the user has since put it elsewhere.
-  // No focus ring anywhere: the buttons show their hover look on keyboard
-  // focus, and the card has no outline.
+  // button, else the card itself. It moves from GenieModal's onOpened, once the
+  // card has poured out: while the genie plays the card is visibility:hidden
+  // and cannot take focus (as CheckoutHelpPrompt and KeyArrivalPrompt do).
+  // When the card closes, focus goes back to where it was, unless the user has
+  // since put it elsewhere. No focus ring anywhere, and a button focused by
+  // this script does not show its hover look (data-notice-scripted-focus,
+  // cleared on blur); a keyboard focus later still does.
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const focusIntoCard = () => {
+    const card = cardRef.current;
+    if (!card) return;
+    const target = card.querySelector<HTMLElement>('button[data-notice-primary]') ?? card;
+    try {
+      if (target !== card) target.dataset.noticeScriptedFocus = '1';
+      target.focus({ preventScroll: true });
+    } catch { /* not focusable now */ }
+  };
   useEffect(() => {
     if (!visible) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const frame = requestAnimationFrame(() => {
-      const card = cardRef.current;
-      if (!card) return;
-      const target = card.querySelector<HTMLElement>('button[data-notice-primary]') ?? card;
-      try { target.focus({ preventScroll: true }); } catch { /* not focusable now */ }
-    });
     return () => {
-      cancelAnimationFrame(frame);
       const card = cardRef.current;
       const active = document.activeElement;
       const focusStillOurs = !active || active === document.body || (!!card && card.contains(active));
@@ -154,6 +159,7 @@ export const ServerNoticeCard: React.FC<ServerNoticeCardProps> = ({
       keepPictures={false}
       zIndex={9998}
       onBackdropClick={close}
+      onOpened={focusIntoCard}
       onClosed={onClosed}
       backdropStyle={{ background: isLight ? 'rgba(0,0,0,0.3)' : 'rgba(0,0,0,0.6)' }}
       wrapStyle={{ width: '600px', maxWidth: '92vw' }}

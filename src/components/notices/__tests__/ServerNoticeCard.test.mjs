@@ -168,13 +168,30 @@ test('item 16: focus moves into the dialog on open (first primary button, else t
   assert.match(card, /target\.focus\(\{ preventScroll: true \}\)/);
   assert.match(card, /const previous = document\.activeElement instanceof HTMLElement/);
   assert.match(card, /previous\.isConnected && focusStillOurs[\s\S]{0,80}previous\.focus\(\{ preventScroll: true \}\)/);
-  assert.match(card, /cancelAnimationFrame\(frame\)/);
   // the focus target never draws a ring
   assert.match(card, /outline: 'none',\s*\} as React\.CSSProperties\}\s*cardRef=\{cardRef\}/);
   const blocks = code(BLOCKS);
   assert.match(blocks, /data-notice-primary=\{button\.style === 'primary' \? '' : undefined\}/);
   assert.match(blocks, /outline: 'none'/);
   for (const src of [card, blocks]) assert.doesNotMatch(src, /focus-visible:ring|outline: '[1-9]|boxShadow:[^\n]*focus/);
+});
+
+test('review 2 item 2: focus moves from GenieModal onOpened (the card is hidden while the genie plays), the restore stays in cleanup, scripted focus shows no hover look', () => {
+  const card = code(CARD);
+  // the move runs when the card has landed, not on a frame after visible flips
+  assert.match(card, /onOpened=\{focusIntoCard\}/);
+  const effect = card.slice(card.indexOf('const previous = document.activeElement'), card.indexOf('}, [visible, notice.campaignId]);', card.indexOf('const previous = document.activeElement')));
+  assert.doesNotMatch(effect, /requestAnimationFrame|\.focus\(\{ preventScroll: true \}\);\s*\} catch \{ \/\* not focusable/, 'the effect only remembers and restores');
+  assert.match(effect, /return \(\) => \{[\s\S]*previous\.focus\(/);
+  assert.doesNotMatch(card, /requestAnimationFrame\(/);
+  const move = card.slice(card.indexOf('const focusIntoCard = () => {'), card.indexOf('useEffect(', card.indexOf('const focusIntoCard = () => {')));
+  assert.match(move, /target\.dataset\.noticeScriptedFocus = '1';\s*target\.focus\(/);
+  const blocks = code(BLOCKS);
+  assert.match(blocks, /onFocus=\{\(e\) => \{ if \(!e\.currentTarget\.dataset\.noticeScriptedFocus && e\.currentTarget\.matches\(':focus-visible'\)\) setActive\(true\); \}\}/);
+  assert.match(blocks, /onBlur=\{\(e\) => \{ delete e\.currentTarget\.dataset\.noticeScriptedFocus; setActive\(false\); \}\}/);
+  // GenieModal really calls onOpened once the card has poured out
+  const genie = read('components/ui/GenieModal.tsx');
+  assert.match(genie, /onOpened: \(\) => \{ landedRef\.current = true; onOpened\?\.\(\); \}/);
 });
 
 test('buttons are real buttons', () => {
