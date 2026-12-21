@@ -26,6 +26,9 @@ const RECORDABLE = Object.freeze(['shown', 'clicked', 'closed', 'render_failed']
 // openEnvelope errors raised before (or by) the signature check.
 const PRE_VERIFY_ERRORS = Object.freeze(['shape', 'unknown_key', 'revoked_key', 'bad_signature', 'internal']);
 const CAMPAIGN_RE = /^[a-z0-9-]{8,64}$/;
+// A history entry is kept per campaign id, and per signed version for a test
+// (`<campaign id>#t:<first 16 signature characters>`), see historyKeyFor.
+const HISTORY_KEY_RE = /^[a-z0-9-]{8,64}(#t:[A-Za-z0-9_-]{16})?$/;
 const BUTTON_RE = /^[a-z0-9_]{1,24}$/;
 const SHA_RE = /^[0-9a-f]{64}$/;
 
@@ -83,6 +86,27 @@ function unverifiedCampaignId(envelope) {
     return null;
   }
 }
+
+/** A test: a signed list of the installs that may show it. */
+const isTest = (payload) => !!payload?.test_install_ids;
+
+/**
+ * Where a campaign's per-device limits (shows, gap, retirement) are kept.
+ * A live campaign: its campaign id. A test: its campaign id plus the start of
+ * its signature, so each edited (re-signed) test version shows again, and the
+ * live version of the same campaign (no test list, plain id) starts with a
+ * clean history on the tester's device too.
+ */
+function historyKeyFor(payload, envelope) {
+  const id = payload.campaign_id;
+  if (!isTest(payload)) return id;
+  const sig = typeof envelope?.sig === 'string' ? envelope.sig : '';
+  return `${id}#t:${sig.slice(0, 16)}`;
+}
+const campaignOfKey = (key) => key.split('#')[0];
+
+/** Changes with every signed version of a campaign (the start of its signature). */
+const versionOf = (envelope) => (typeof envelope?.sig === 'string' ? envelope.sig.slice(0, 16) : '');
 
 function buttonsOf(payload) {
   const out = [];
@@ -157,8 +181,8 @@ export function createNoticeClient(deps) {
   function historyOf(id) {
     return state.history[id] ?? { shows: 0, lastShownAt: null, retired: false, received: false };
   }
-  function isDead(payload) {
-    const h = historyOf(payload.campaign_id);
+  function isDead(payload, envelope) {
+    const h = historyOf(historyKeyFor(payload, envelope));
     return h.retired || h.shows >= payload.max_shows;
   }
   function hasAllImages(payload) {
@@ -185,7 +209,7 @@ export function createNoticeClient(deps) {
       s.lastServerNoticeAt = timeOrNull(raw.lastServerNoticeAt);
       if (isObject(raw.history)) {
         for (const [id, h] of Object.entries(raw.history)) {
-          if (!CAMPAIGN_RE.test(id) || !isObject(h)) continue;
+          if (!HISTORY_KEY_RE.test(id) || !isObject(h)) continue;
           s.history[id] = {
             shows: Number.isInteger(h.shows) && h.shows >= 0 ? h.shows : 0,
             lastShownAt: timeOrNull(h.lastShownAt),
@@ -258,7 +282,7 @@ export function createNoticeClient(deps) {
     // entries without endsAt are kept
     let historyChanged = false;
     for (const [id, h] of Object.entries(state.history)) {
-      if (finite(h.endsAt) && t >= h.endsAt + HISTORY_MARGIN_MS && !state.held[id]) {
+      if (finite(h.endsAt) && t >= h.endsAt + HISTORY_MARGIN_MS && !state.held[campaignOfKey(id)]) {
         delete state.history[id];
         historyChanged = true;
       }
@@ -356,11 +380,18 @@ export function createNoticeClient(deps) {
       }
       if (next[id]) continue; // one message per campaign id: the first wins
       if (!testAllowed(o.payload)) continue;
-      if (t >= Date.parse(o.payload.ends_at)) {
+      const hk = historyKeyFor(o.payload, o.envelope);
+      const endsAt = Date.parse(o.payload.ends_at);
+      // The end date of every campaign this answer lists is kept, a dead
+      // (shown out or retired) one included: otherwise extending a finished
+      // campaign would let its history be pruned at the old end date, and the
+      // campaign would show again.
+      if (state.history[hk] && state.history[hk].endsAt !== endsAt) state.history[hk] = { ...state.history[hk], endsAt };
+      if (t >= endsAt) {
         skippedAsEnded = true;
         continue;
       }
-      if (isDead(o.payload)) continue;
+      if (isDead(o.payload, o.envelope)) continue;
       let all = true;
       for (const img of o.payload.images) {
         if (!(await fetchImageChecked(img, failed))) all = false;
@@ -370,9 +401,9 @@ export function createNoticeClient(deps) {
         continue;
       }
       next[id] = { envelope: o.envelope, payload: o.payload, keyId: o.keyId, receivedAt: prev[id]?.receivedAt ?? t };
-      const h = historyOf(id);
+      const h = historyOf(hk);
       // endsAt lets the entry be pruned once the campaign is over for good
-      state.history[id] = { ...h, received: true, endsAt: Date.parse(o.payload.ends_at) };
+      state.history[hk] = { ...h, received: true, endsAt };
       if (!h.received) queue(id, 'received');
     }
     state.held = next;
@@ -494,22 +525,25 @@ export function createNoticeClient(deps) {
     const t = finite(nowMs) ? nowMs : now();
     if (pruneEnded(t)) notifyChange();
     const gapPassed = (last, gapMs) => last === null || last > t || t >= last + gapMs;
-    if (!gapPassed(state.lastServerNoticeAt, state.globalGapMs)) return null;
+    // A test (shown only on the tester's install) skips the gap between server
+    // notices, and its showing does not start one (record), so a reviewed fix
+    // shows at once and the live card is not held back by the test.
+    const globalGapPassed = gapPassed(state.lastServerNoticeAt, state.globalGapMs);
     const candidates = Object.values(state.held)
-      .map((h) => h.payload)
-      .filter((p) => {
+      .filter(({ payload: p, envelope }) => {
         if (p.trigger !== 'launcher_shown') return false;
+        if (!isTest(p) && !globalGapPassed) return false;
         if (!(Date.parse(p.starts_at) <= t && t < Date.parse(p.ends_at))) return false;
-        const h = historyOf(p.campaign_id);
+        const h = historyOf(historyKeyFor(p, envelope));
         if (h.retired || h.shows >= p.max_shows) return false;
         return gapPassed(h.lastShownAt, p.gap_hours * HOUR_MS);
       })
-      .sort((a, b) => b.priority - a.priority || Date.parse(a.ends_at) - Date.parse(b.ends_at));
-    for (const p of candidates) {
+      .sort((a, b) => b.payload.priority - a.payload.priority || Date.parse(a.payload.ends_at) - Date.parse(b.payload.ends_at));
+    for (const { payload: p, envelope } of candidates) {
       if (!hasAllImages(p)) continue;
       const images = {};
       for (const img of p.images) images[img.id] = new Uint8Array(imageBytes.get(img.sha256));
-      return { campaignId: p.campaign_id, payload: p, images };
+      return { campaignId: p.campaign_id, version: versionOf(envelope), payload: p, images };
     }
     return null;
   }
@@ -521,30 +555,33 @@ export function createNoticeClient(deps) {
       if (typeof campaignId !== 'string' || !CAMPAIGN_RE.test(campaignId)) return false;
       if (!RECORDABLE.includes(event)) return false;
       // only campaigns this device holds have limits to keep
-      if (!state.held[campaignId]) return false;
+      const held = state.held[campaignId];
+      if (!held) return false;
       const t = now();
-      const h = { ...historyOf(campaignId) };
+      const hk = historyKeyFor(held.payload, held.envelope);
+      const h = { ...historyOf(hk) };
       if (event === 'shown') {
         h.shows += 1;
         h.lastShownAt = t;
-        state.lastServerNoticeAt = t;
-        state.history[campaignId] = h;
+        // a test's showing starts no gap between server notices (see current)
+        if (!isTest(held.payload)) state.lastServerNoticeAt = t;
+        state.history[hk] = h;
         queue(campaignId, 'shown');
       } else if (event === 'clicked') {
         const raw = isObject(meta) ? meta.buttonId : undefined;
         const buttonId = typeof raw === 'string' && BUTTON_RE.test(raw) ? raw : undefined;
         queue(campaignId, 'clicked', buttonId);
-        const button = buttonId ? buttonsOf(state.held[campaignId].payload).find((b) => b.id === buttonId) : undefined;
+        const button = buttonId ? buttonsOf(held.payload).find((b) => b.id === buttonId) : undefined;
         if (button?.retires && !h.retired) {
           h.retired = true;
-          state.history[campaignId] = h;
+          state.history[hk] = h;
           queue(campaignId, 'retired');
         }
       } else if (event === 'closed') {
         queue(campaignId, 'closed');
       } else if (event === 'render_failed') {
         h.retired = true;
-        state.history[campaignId] = h;
+        state.history[hk] = h;
         queue(campaignId, 'render_failed');
       }
       save();

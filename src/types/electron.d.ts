@@ -5,6 +5,8 @@ import type { AssistCatchUp, AssistDailyBrief, AssistEvent, AssistLiveRecap, Ass
 /** A server notice as the renderer receives it (electron/services/notices/NoticeService.ts): no envelope, pictures as data: URLs. */
 export interface RendererNotice {
   campaignId: string
+  /** changes with every signed version of the campaign (an edit keeps the campaign id) */
+  version: string
   payload: import('../lib/notices/noticeSchema.mjs').NoticePayload
   /** image id → data:image/(png|jpeg|webp);base64,... */
   images: Record<string, string>

@@ -20,4 +20,4 @@ export function inkOn(fill: string): string;
 export const SPACING_GAP: Readonly<{ compact: number; normal: number; roomy: number }>;
 export function spacingGap(spacing: string): number;
 
-export function noticeIdentity(notice: { campaignId: string; images: Record<string, string> } | null | undefined): string;
+export function noticeIdentity(notice: { campaignId: string; version?: string; images: Record<string, string> } | null | undefined): string;

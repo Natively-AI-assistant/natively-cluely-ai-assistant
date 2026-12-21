@@ -180,3 +180,10 @@ test('picture order does not matter', () => {
   const y = { ...rendererNotice(), images: { b: PNG, a: PNG } };
   assert.equal(noticeIdentity(x), noticeIdentity(y));
 });
+
+test('finding 4: an edited message of the same campaign (new version) changes the identity', () => {
+  const a = { ...rendererNotice(), version: 'AAAAAAAAAAAAAAAA' };
+  const edited = { ...rendererNotice(), version: 'BBBBBBBBBBBBBBBB' };
+  assert.notEqual(noticeIdentity(a), noticeIdentity(edited));
+  assert.equal(noticeIdentity(a), noticeIdentity({ ...rendererNotice(), version: 'AAAAAAAAAAAAAAAA' }), 'the same version read again is the same notice');
+});

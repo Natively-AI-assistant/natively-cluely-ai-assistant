@@ -59,6 +59,7 @@ export interface NoticeState {
   held: Record<string, NoticeHeld>;
   /** sha256 hex → base64 picture bytes */
   images: Record<string, string>;
+  /** by campaign id; a test campaign's by `<campaign id>#t:<first 16 signature characters>` (one entry per signed version) */
   history: Record<string, NoticeHistory>;
   lastServerNoticeAt: number | null;
   outbox: NoticeEvent[];
@@ -87,6 +88,8 @@ export type NoticeRecordEvent = 'shown' | 'clicked' | 'closed' | 'render_failed'
 
 export interface CurrentNotice {
   campaignId: string;
+  /** changes with every signed version of the campaign (the first 16 signature characters) */
+  version: string;
   payload: NoticePayload;
   /** picture bytes by image id (copies) */
   images: Record<string, Uint8Array>;

@@ -869,3 +869,115 @@ test('record answers whether it was accepted (2026-12-20 follow-up)', async () =
   assert.equal(client.record('campaign-a', 'retired'), false);
   assert.equal(client.record('BAD ID', 'shown'), false);
 });
+
+// ---------- review fixes 2026-12-21 ----------
+
+test('finding 5: extending a finished campaign keeps its history, so it does not show again', async () => {
+  // shown once (max_shows 1), ends in 2 days
+  const a = campaign('campaign-ext', { ends_at: iso(T0 + 2 * DAY) });
+  const { d, client } = await heldClient([a]);
+  client.record('campaign-ext', 'shown');
+  assert.equal(d.stored.history['campaign-ext'].shows, 1);
+  // the operator extends the end date to 30 days (a new signed message, same id)
+  const extended = { ...a.payload, ends_at: iso(T0 + 30 * DAY) };
+  d.clock = T0 + DAY;
+  d.responses = [{ ...ok([sign(K1, extended)]), etag: '"e2"' }];
+  await client.checkIfDue('launch', { force: true });
+  assert.equal(d.stored.history['campaign-ext'].endsAt, T0 + 30 * DAY, 'the dead campaign\'s end date follows the answer');
+  // past the old end date plus the margin: the history must survive
+  for (const t of [T0 + 4 * DAY, T0 + 10 * DAY]) {
+    d.clock = t;
+    d.responses = [{ ...ok([sign(K1, extended)]), etag: `"e-${t}"` }];
+    await client.checkIfDue('launch', { force: true });
+    assert.equal(d.stored.history['campaign-ext']?.shows, 1, `history kept at +${(t - T0) / DAY} d`);
+    assert.equal(client.current(t), null, 'not shown again');
+  }
+  // a day after the new end date it is pruned as usual
+  d.clock = T0 + 31 * DAY + HOUR;
+  d.responses = [{ ...ok([]), etag: '"e-late"' }];
+  await client.checkIfDue('launch', { force: true });
+  assert.equal(d.stored.history['campaign-ext'], undefined);
+});
+
+test('finding 4: current() carries a version that changes with each signed copy of a campaign', async () => {
+  const a = campaign('campaign-ver');
+  const { d, client } = await heldClient([a]);
+  const v1 = client.current().version;
+  assert.match(v1, /^[A-Za-z0-9_-]{16}$/);
+  const edited = { ...a.payload, priority: 77 };
+  d.clock += DAY;
+  d.responses = [{ ...ok([sign(K1, edited)]), etag: '"e2"' }];
+  await client.checkIfDue('launch', { force: true });
+  const v2 = client.current().version;
+  assert.equal(client.current().campaignId, 'campaign-ver');
+  assert.notEqual(v2, v1);
+  assert.equal(v2, sign(K1, edited).sig.slice(0, 16));
+});
+
+/** A test campaign for install-1, re-signed on every edit. */
+const testPayload = (over = {}) => campaign('campaign-trial', { test_install_ids: ['install-1'], ...over }, 5);
+
+test('finding 12: an edited test (same id, max_shows 1) shows again; each signed version once', async () => {
+  const t1 = testPayload();
+  const { d, client } = await heldClient([t1]);
+  assert.equal(client.current().campaignId, 'campaign-trial');
+  client.record('campaign-trial', 'shown');
+  assert.equal(client.current(T0 + MIN), null, 'the same version shows once');
+  const key1 = `campaign-trial#t:${sign(K1, t1.payload).sig.slice(0, 16)}`;
+  assert.equal(d.stored.history[key1].shows, 1);
+  assert.equal(d.stored.history['campaign-trial'], undefined, 'a test leaves the campaign id history alone');
+  assert.equal(d.stored.lastServerNoticeAt, null, 'a test starts no global gap');
+
+  // Evin asks for a fix: edited and re-signed, minutes later
+  const t2 = { ...t1.payload, priority: 60 };
+  d.clock = T0 + 10 * MIN;
+  d.responses = [{ ...ok([sign(K1, t2)]), etag: '"e2"' }];
+  await client.checkIfDue('server_version', { force: true });
+  assert.equal(client.current(d.clock)?.campaignId, 'campaign-trial', 'the edited test shows at once');
+  client.record('campaign-trial', 'shown');
+  assert.equal(client.current(d.clock + MIN), null);
+
+  // the state file round-trips the versioned history keys
+  const reloaded = createNoticeClient({ ...d.deps });
+  assert.equal(reloaded.current(d.clock + MIN), null, 'still shown out after a restart');
+});
+
+test('finding 12: a test showing does not hold a live notice back through the global gap', async () => {
+  const t = testPayload({ priority: 90 });
+  const live = campaign('campaign-live', { priority: 10 }, 6);
+  const { client } = await heldClient([t, live]);
+  assert.equal(client.current().campaignId, 'campaign-trial');
+  client.record('campaign-trial', 'shown');
+  assert.equal(client.current(T0 + MIN)?.campaignId, 'campaign-live', 'the live notice may show straight after a test');
+  client.record('campaign-live', 'shown');
+  assert.equal(client.current(T0 + 2 * MIN), null, 'a live showing still starts the global gap');
+});
+
+test('finding 12: a test skips the global gap left by a live notice', async () => {
+  const live = campaign('campaign-live', { priority: 10 }, 6);
+  const { d, client } = await heldClient([live]);
+  client.record('campaign-live', 'shown');
+  const t = testPayload();
+  d.images.set(t.pic.url, t.pic.bytes);
+  d.clock = T0 + HOUR;
+  d.responses = [{ ...ok([sign(K1, live.payload), sign(K1, t.payload)]), etag: '"e2"' }];
+  await client.checkIfDue('server_version', { force: true });
+  assert.equal(client.current(d.clock)?.campaignId, 'campaign-trial');
+});
+
+test('finding 12: going live after the test shows the live card once on the tester\'s device too', async () => {
+  const t = testPayload();
+  const { d, client } = await heldClient([t]);
+  client.record('campaign-trial', 'shown');
+  // re-signed without test_install_ids: same campaign id, now live
+  const livePayload = { ...t.payload };
+  delete livePayload.test_install_ids;
+  d.clock = T0 + 2 * HOUR;
+  d.responses = [{ ...ok([sign(K1, livePayload)]), etag: '"e2"' }];
+  await client.checkIfDue('server_version', { force: true });
+  assert.equal(client.current(d.clock)?.campaignId, 'campaign-trial', 'the live card shows on the tester\'s device');
+  client.record('campaign-trial', 'shown');
+  assert.equal(d.stored.history['campaign-trial'].shows, 1);
+  assert.equal(d.stored.lastServerNoticeAt, d.clock);
+  assert.equal(client.current(d.clock + 30 * DAY), null, 'and only once (max_shows 1)');
+});

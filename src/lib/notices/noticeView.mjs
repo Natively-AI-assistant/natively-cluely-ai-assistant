@@ -159,11 +159,14 @@ export function spacingGap(spacing) {
 
 /**
  * What App compares before writing a freshly read notice into state: the
- * campaign and the set of pictures it carries. The same campaign read again
- * on focus is the same notice, so nothing re-renders.
+ * campaign, its signed version (an edited message keeps its campaign id but
+ * gets a new version, and must replace the old copy) and the set of pictures it
+ * carries. The same notice read again on focus has the same identity, so
+ * nothing re-renders.
  */
 export function noticeIdentity(notice) {
   if (!notice || typeof notice !== 'object') return 'none';
   const images = notice.images && typeof notice.images === 'object' ? Object.keys(notice.images).sort() : [];
-  return JSON.stringify([String(notice.campaignId), images]);
+  const version = typeof notice.version === 'string' ? notice.version : '';
+  return JSON.stringify([String(notice.campaignId), version, images]);
 }
