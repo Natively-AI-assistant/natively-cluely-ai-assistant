@@ -531,7 +531,10 @@ function customButtonDescriptionText(button: CustomButtonActionV2 | null | undef
 function customButtonActionBlock(button: CustomButtonActionV2 | null | undefined): string {
     const raw = (button?.instruction || '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ' ').trim();
     if (!raw) return ACTIONS.custom_button;
-    const instruction = escapeXmlV2(raw).slice(0, CUSTOM_BUTTON_INSTRUCTION_MAX_CHARS).replace(/&(?:#\d*|[a-z]*)?$/i, '');
+    // Capped before escaping: escaping first let a contract under the cap
+    // (1,144 characters, many quoted phrases) grow past it, and the cap then
+    // cut its last sentence (live run 2026-12-21).
+    const instruction = escapeXmlV2(raw.slice(0, CUSTOM_BUTTON_INSTRUCTION_MAX_CHARS));
     const name = escapeXmlV2((button?.name || '').trim()).slice(0, 40);
     const description = customButtonDescriptionText(button, raw);
     const full = description

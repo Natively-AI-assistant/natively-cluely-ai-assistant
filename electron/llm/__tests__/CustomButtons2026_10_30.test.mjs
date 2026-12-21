@@ -115,6 +115,13 @@ describe('the press: the contract is the action, the mode and core rules around 
     assert.doesNotMatch(none, /<user_description>/);
   });
 
+  test('a contract under the cap reaches the prompt whole, however many quotes it escapes into', () => {
+    const quoted = 'Start lines with "S:", "T:", "A:" and "R:". '.repeat(24) + 'Keep the whole thing under 90 words.';
+    assert.ok(quoted.length <= 1200, `fixture under the cap (${quoted.length})`);
+    const prompt = buildSystemPromptV2({ mode: 'general', action: 'custom_button', tier: 'cloud', customButton: { name: 'STAR', instruction: quoted } });
+    assert.match(prompt, /Keep the whole thing under 90 words\.\n<\/active_action>/);
+  });
+
   test('a button without its contract still runs a pressed action', () => {
     const prompt = buildSystemPromptV2({ mode: 'general', action: 'custom_button', tier: 'cloud', customButton: { name: 'X', instruction: '  ' } });
     assert.match(prompt, /<active_action name="custom">\nThe user pressed a button they made/);
