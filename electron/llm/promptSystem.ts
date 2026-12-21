@@ -576,7 +576,7 @@ export function cleanCustomButtonDescription(raw: string): string {
 }
 
 /** A description cleaned of control characters and grounding attacks, capped and escaped; empty when it adds nothing to the contract. */
-function customButtonDescriptionText(button: CustomButtonActionV2 | null | undefined, instruction: string): string {
+function customButtonDescriptionText(button: CustomButtonAction | null | undefined, instruction: string): string {
     const raw = (button?.description || '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ' ').trim();
     if (!raw) return '';
     // A button saved before its contract was written runs on the description
