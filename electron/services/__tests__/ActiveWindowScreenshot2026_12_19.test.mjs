@@ -265,7 +265,7 @@ describe('wiring', () => {
     // The rules' own WS_EX_* values are pinned to the SDK's at compile time.
     assert.match(win, /rules::WS_EX_TOPMOST == WS_EX_TOPMOST\.0/);
     const rules = read('native-module/src/front_window_rules.rs');
-    for (const c of ['Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Progman', 'WorkerW']) assert.ok(rules.includes(`"${c}"`), c);
+    for (const c of ['Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Progman', 'WorkerW', 'Windows.UI.Core.CoreWindow', 'TopLevelWindowForOverflowXamlIsland', 'NotifyIconOverflowWindow', 'XamlExplorerHostIslandWindow']) assert.ok(rules.includes(`"${c}"`), c);
     assert.match(rules, /#\[cfg\(test\)\]/);
     assert.match(read('native-module/src/lib.rs'), /pub mod front_window_rules;/);
   });

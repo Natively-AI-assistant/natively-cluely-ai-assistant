@@ -4,10 +4,15 @@
 //! the rules are unit-tested on any OS (`cargo test --lib` runs on both CI legs).
 //!
 //!   - The shell is never the window: the taskbars (Shell_TrayWnd,
-//!     Shell_SecondaryTrayWnd) and the desktop (Progman, WorkerW, or whatever
-//!     GetShellWindow names). Right after a click on the taskbar or the
-//!     desktop one of them is the foreground window; dropped, the pick falls
-//!     through to the next window down the z-order.
+//!     Shell_SecondaryTrayWnd), the desktop (Progman, WorkerW, or whatever
+//!     GetShellWindow names), and the Windows 11 shell surfaces: Start and
+//!     Search (Windows.UI.Core.CoreWindow as a top-level window; a Store
+//!     app's own CoreWindow is a child of its ApplicationFrameWindow, which
+//!     EnumWindows lists instead), the tray overflow
+//!     (TopLevelWindowForOverflowXamlIsland, NotifyIconOverflowWindow) and
+//!     Task View / Alt+Tab (XamlExplorerHostIslandWindow). Right after a
+//!     click on one of them it is the foreground window; dropped, the pick
+//!     falls through to the next window down the z-order.
 //!   - The foreground window is the one the user is working in, whatever its
 //!     other styles.
 //!   - Below the foreground window only a window the user could have been
@@ -26,8 +31,18 @@ pub const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
 pub const WS_EX_LAYERED: u32 = 0x0008_0000;
 pub const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 
-/// The window classes of the taskbars and the desktop.
-pub const SHELL_CLASSES: [&str; 4] = ["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"];
+/// The window classes of the taskbars, the desktop and the Windows 11 shell
+/// surfaces (Start/Search, tray overflow, Task View/Alt+Tab).
+pub const SHELL_CLASSES: [&str; 8] = [
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "Progman",
+    "WorkerW",
+    "Windows.UI.Core.CoreWindow",
+    "TopLevelWindowForOverflowXamlIsland",
+    "NotifyIconOverflowWindow",
+    "XamlExplorerHostIslandWindow",
+];
 
 /// What front_windows.rs reads about a window to decide whether it counts.
 pub struct WindowFacts<'a> {
@@ -41,7 +56,7 @@ pub struct WindowFacts<'a> {
     pub is_shell_window: bool,
 }
 
-/// The taskbar or the desktop.
+/// The taskbar, the desktop or another shell surface.
 pub fn is_shell(f: &WindowFacts) -> bool {
     f.is_shell_window || SHELL_CLASSES.iter().any(|c| c.eq_ignore_ascii_case(f.class_name))
 }
@@ -74,6 +89,20 @@ mod tests {
             assert!(!keep_window(&f, true), "{class} as foreground");
             assert!(!keep_window(&f, false), "{class} below");
         }
+        // Windows 11: Start and Search, the tray overflow, Task View / Alt+Tab.
+        for class in [
+            "Windows.UI.Core.CoreWindow",
+            "TopLevelWindowForOverflowXamlIsland",
+            "NotifyIconOverflowWindow",
+            "XamlExplorerHostIslandWindow",
+        ] {
+            let f = WindowFacts { class_name: class, ex_style: 0, titled: true, is_shell_window: false };
+            assert!(!keep_window(&f, true), "{class} as foreground");
+            assert!(!keep_window(&f, false), "{class} below");
+        }
+        // A Store app's top-level frame is an app window, not the shell.
+        let frame = WindowFacts { class_name: "ApplicationFrameWindow", ex_style: 0, titled: true, is_shell_window: false };
+        assert!(keep_window(&frame, true) && keep_window(&frame, false));
         // GetShellWindow() whatever its class.
         let f = WindowFacts { class_name: "SomethingElse", ex_style: 0, titled: true, is_shell_window: true };
         assert!(!keep_window(&f, true));
