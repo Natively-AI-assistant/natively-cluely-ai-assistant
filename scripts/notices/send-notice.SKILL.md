@@ -130,7 +130,11 @@ is what goes live. Nothing in the folder is committed.
 
    A test is counted per signed version, not per campaign id: each version
    Evin's app receives shows on his install up to `max_shows` times (once, by
-   default), so every re-signed edit shows again for review. A test also skips
+   default), so every edit shows again for review once it is re-signed. The
+   version is the signature, and signing is deterministic: the same payload
+   signed again gives the same signature, so an UNCHANGED test that has
+   already shown will not show again. To show Evin the same card once more,
+   change the payload before re-signing (set `issued_at` to now). A test also skips
    the gap between server notices (`global_gap_hours`) and does not start it, so
    an edit can show minutes after the last one, and a test never holds back a
    live notice. The live version (step 7, no `test_install_ids`) is counted

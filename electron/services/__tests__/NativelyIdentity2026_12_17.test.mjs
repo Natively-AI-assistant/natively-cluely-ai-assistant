@@ -717,6 +717,21 @@ const HANDED_ON = {
   'electron/services/evidencePresenceCore.mjs': [/fetchImpl\(endpoint, \{/],
   'electron/rag/providers/NativelyEmbeddingProvider.ts': [/nativelyIdentityHeaders\(this\.baseUrl\)/, /fetch\(`\$\{this\.baseUrl\}\/v1\/embed`/],
   'src/lib/funnel/funnelClient.mjs': [/fetchImpl\(deps\.endpoint, \{/],
+  // Server notices (2026-12-21): the daily check takes only the licence hash
+  // out of the identity headers (NOTICE_IDENTITY_HEADERS), never the device id,
+  // because the server's caller profile reads nothing else and the check goes
+  // with Usage statistics off too. It asks nativelyIdentityHeaders(url) with
+  // the check's own URL, so a development server that is not ours gets nothing,
+  // and production is nativelyApiBase()/v1/notices.
+  'electron/services/notices/NoticeService.ts': [/return `\$\{nativelyApiBase\(this\.env\)\}\/v1\/notices`/, /\(this\.opts\.identityHeaders \?\? nativelyIdentityHeaders\)\(url\)/, /for \(const name of NOTICE_IDENTITY_HEADERS\)/],
+};
+/**
+ * Files that name an identity header by hand, and which names: each one only
+ * picks that header out of nativelyIdentityHeaders(), never writes a value.
+ */
+const NAMED_BY_HAND = {
+  // the one header the notice check keeps (see HANDED_ON above); never x-natively-device
+  'electron/services/notices/NoticeService.ts': ['x-natively-licence'],
 };
 const DEFINED_IN = ['electron/services/nativelyIdentityCore.mjs', 'electron/services/nativelyIdentity.ts'];
 
@@ -768,7 +783,10 @@ function inspect(rel, text) {
         problems.push(`${line(s)} sends the device header to ${url}, which is not plainly our server`);
       }
     }
-    for (const n of all(sf, (x) => ts.isStringLiteralLike(x) && /^x-natively-(device|licence)$/i.test(x.text))) problems.push(`${line(n)} writes an identity header by hand`);
+    for (const n of all(sf, (x) => ts.isStringLiteralLike(x) && /^x-natively-(device|licence)$/i.test(x.text))) {
+      if (NAMED_BY_HAND[rel]?.includes(n.text.toLowerCase())) continue;
+      problems.push(`${line(n)} writes an identity header by hand`);
+    }
   }
   return problems;
 }
@@ -791,6 +809,14 @@ describe('contract', () => {
       assert.match(text, IDENTITY_CALL, rel);
       for (const re of lines) assert.match(text, re, rel);
     }
+  });
+  test('the notice check keeps the licence hash only, never the device id', () => {
+    const text = read('electron/services/notices/NoticeService.ts');
+    assert.match(text, /export const NOTICE_IDENTITY_HEADERS: readonly string\[\] = Object\.freeze\(\['x-natively-licence'\]\);/);
+    assert.doesNotMatch(text, /x-natively-device'/, 'the device header is never named, so never picked');
+    assert.doesNotMatch(text, /\.\.\.nativelyIdentityHeaders\(|Object\.assign\([^)]*nativelyIdentityHeaders/, 'the identity set is never copied whole');
+    // the allowance does not cover the device header
+    assert.equal(inspect('electron/services/notices/NoticeService.ts', "const h = { 'x-natively-device': id };").length, 1);
   });
   test('the scan sees what it is for', () => {
     const t = (text) => inspect('x.ts', text).length;
