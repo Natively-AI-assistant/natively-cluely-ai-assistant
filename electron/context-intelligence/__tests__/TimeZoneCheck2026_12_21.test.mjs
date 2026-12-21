@@ -41,3 +41,15 @@ describe('time zones worked out in code', () => {
     assert.deepEqual(placesIn('the cleanest storage place in Panama City, and my cousin in New Jersey').map((p) => p.name), []);
   });
 });
+
+const pc = await import(pathToFileURL(path.join(dist, 'context-intelligence/generation/prompt-composer.js')).href);
+describe('a question put by name to someone else, the name written with accents (2026-12-21)', () => {
+  test('"Rūta," after the user greeted Rūta is put to Rūta', () => {
+    const conv = "[INTERVIEWER]: Can you both hear me?\n[ME]: Hi Rūta, hi Darius. Yes, I can hear you both.\n[INTERVIEWER]: Rūta, have you decided what cake you're making?";
+    assert.match(pc.namedAddresseeNote("Rūta, have you decided what cake you're making?", true, conv, '', { userName: 'Gintarė', modeId: 'general' }), /It opens with "Rūta,"/);
+  });
+  test('"everyone\'s here" shows a meeting of several people', () => {
+    const conv = "[INTERVIEWER]: Okay, everyone's here. Oyunaa, the trip is first on the list.\n[ME]: Thank you.\n[INTERVIEWER]: Petr, can you send the bus quote?";
+    assert.match(pc.namedAddresseeNote('Petr, can you send the bus quote?', true, conv, '', { userName: 'Oyunaa', modeId: 'team-meet' }), /It opens with "Petr,"/);
+  });
+});

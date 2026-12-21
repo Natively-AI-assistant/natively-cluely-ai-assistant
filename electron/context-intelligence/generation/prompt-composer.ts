@@ -2244,11 +2244,11 @@ const NAME_WITHOUT_COMMA_RE = new RegExp('^' + NAME_OPENER_FILLERS + '([A-Z][a-z
 const nameWithoutCommaOn = (): boolean => process.env.NATIVELY_NAME_WITHOUT_COMMA !== '0';
 /** Written with a capital where no sentence starts: a proper name. Sentence starts prove nothing. */
 export function writtenAsProperName(word: string, spoken: string | undefined): boolean {
-  if (!/^[A-Z][a-z]+$/.test(word)) return false;
+  if (!/^\p{Lu}\p{Ll}+$/u.test(word)) return false;
   for (const line of String(spoken ?? '').split('\n')) {
     for (const sentence of line.replace(/^\[(?:INTERVIEWER|ME)\]:\s*/, '').split(/(?<=[.!?:])\s+/)) {
       const words = sentence.trim().split(/\s+/);
-      if (words.slice(1).some((w) => w.replace(/[^A-Za-z]+$/, '').replace(/['’]s$/, '') === word)) return true;
+      if (words.slice(1).some((w) => w.replace(/[^\p{L}]+$/u, '').replace(/['’]s$/, '') === word)) return true;
     }
   }
   return false;
@@ -2265,13 +2265,16 @@ export function usedAsOrdinaryWord(word: string, spoken?: string, material?: str
   // On a line without capitals a name is in lower case too ("yeah ask lena"), so only a line that has capitals can
   // show a word to be ordinary. And a word the talk writes as a proper name is one, whatever else is written.
   if (writtenAsProperName(word, spoken)) return false;
-  const re = new RegExp(String.raw`(?:^|[^A-Za-z])${lower}(?![A-Za-z])`);
-  const hasCapitals = (line: string): boolean => /[A-Z]/.test(line.replace(/^(?:\[(?:INTERVIEWER|ME)\]|Question heard in the meeting|Assistant):/, '').replace(/\bI\b/g, ''));
+  const re = new RegExp(String.raw`(?:^|[^\p{L}])${lower}(?![\p{L}])`, 'u');
+  const hasCapitals = (line: string): boolean => /\p{Lu}/u.test(line.replace(/^(?:\[(?:INTERVIEWER|ME)\]|Question heard in the meeting|Assistant):/, '').replace(/\bI\b/g, ''));
   return `${spoken ?? ''}\n${material ?? ''}`.split('\n').some((line) => re.test(line) && hasCapitals(line));
 }
+// A name with a letter outside A to Z is a name too (2026-12-21): "Rūta, have you decided what cake you're making?"
+// was answered as the user, because "Rūta" never matched [A-Z][a-z]+. The name words here and in the helpers below
+// read any capital letter and any small letter; the form without a comma keeps A to Z, as measured.
 export function namedAddressee(question: string, spoken?: string, material?: string): string | undefined {
   const q = String(question ?? '').trim();
-  const m = q.match(new RegExp('^' + NAME_OPENER_FILLERS + String.raw`([A-Z][a-z]+),\s+(.+)$`, 's'));
+  const m = q.match(new RegExp('^' + NAME_OPENER_FILLERS + String.raw`(\p{Lu}\p{Ll}+),\s+(.+)$`, 'su'));
   if (m) {
     if (usedAsOrdinaryWord(m[1], `${spoken ?? ''}\n${q}`, material)) return undefined;
     if (!/\b(?:you|your)\b/i.test(m[2]) && !/\?\s*(?:\(|$)/.test(m[2])) return undefined;
@@ -2296,9 +2299,9 @@ export function namedAddressee(question: string, spoken?: string, material?: str
  */
 const GREETING_WORDS = 'and|so|okay|ok|right|well|now|hey|hi|hello|thanks|thank you|sorry|morning|good morning|good afternoon|good evening|afternoon|evening|um|uh';
 // "Lena, could you ..."  |  "Morning Jonah."  "Thanks, Stefan."  |  "... are you set, Farah?"
-const CALLED_WITH_COMMA = new RegExp('^(?:(?:' + GREETING_WORDS + ')[,\\s]+)*([A-Z][a-z]+),\\s', 'i');
-const CALLED_AFTER_GREETING = new RegExp('^(?:(?:' + GREETING_WORDS + ')[,\\s]+)+([A-Z][a-z]+)[.!?]', 'i');
-const CALLED_AT_THE_END = /,\s+([A-Z][a-z]+)\?$/;
+const CALLED_WITH_COMMA = new RegExp('^(?:(?:' + GREETING_WORDS + ')[,\\s]+)*(\\p{Lu}\\p{Ll}+),\\s', 'iu');
+const CALLED_AFTER_GREETING = new RegExp('^(?:(?:' + GREETING_WORDS + ')[,\\s]+)+(\\p{Lu}\\p{Ll}+)[.!?]', 'iu');
+const CALLED_AT_THE_END = /,\s+(\p{Lu}\p{Ll}+)\?$/u;
 const NOT_A_CALLED_NAME = new Set(['morning', 'afternoon', 'evening', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday',
   'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']);
 function calledNames(text: string, spoken?: string, material?: string, theName?: string): string[] {
@@ -2307,7 +2310,7 @@ function calledNames(text: string, spoken?: string, material?: string, theName?:
   for (const sentence of String(text ?? '').replace(/^\[(?:INTERVIEWER|ME)\]:\s*/gm, '').split(/(?<=[.!?])\s+|\n+/)) {
     for (const pattern of [CALLED_WITH_COMMA, CALLED_AFTER_GREETING, CALLED_AT_THE_END]) {
       const name = sentence.match(pattern)?.[1];
-      if (name && /^[A-Z][a-z]+$/.test(name) && !ordinary(name)) names.push(name);
+      if (name && /^\p{Lu}\p{Ll}+$/u.test(name) && !ordinary(name)) names.push(name);
     }
     // Without its comma: only for a word the transcript writes as a proper name (see NAME_WITHOUT_COMMA_RE).
     // The name being asked about counts wherever it opens a question, so that "the user answered to it" is seen.
@@ -2344,7 +2347,7 @@ export function addresseeEvidence(name: string, conversation: string | undefined
     for (const called of calledNames(line.text, String(conversation ?? ''), material, name)) {
       if (!sameName(called, name)) anotherNameCalled = true;
       const reply = lines[i + 1];
-      if (!reply?.me || new RegExp(String.raw`\b${called}\b`, 'i').test(reply.text)) continue;
+      if (!reply?.me || new RegExp(String.raw`(?<![\p{L}])${called}(?![\p{L}])`, 'iu').test(reply.text)) continue;
       const entry = answered.find((e) => sameName(e.name, called));
       if (entry) entry.times += 1; else answered.push({ name: called, times: 1 });
     }
@@ -2374,8 +2377,8 @@ export function ownRepliesAfterQuestionsTo(name: string, conversation: string | 
     if (line.me) return;
     for (const called of calledNames(line.text, String(conversation ?? ''), material, name)) {
       const reply = lines[i + 1];
-      if (!sameName(called, name) || !reply?.me || new RegExp(String.raw`\b${called}\b`, 'i').test(reply.text)) continue;
-      const rest = line.text.slice(line.text.search(new RegExp(String.raw`\b${called}\b`, 'i')) + called.length);
+      if (!sameName(called, name) || !reply?.me || new RegExp(String.raw`(?<![\p{L}])${called}(?![\p{L}])`, 'iu').test(reply.text)) continue;
+      const rest = line.text.slice(line.text.search(new RegExp(String.raw`(?<![\p{L}])${called}(?![\p{L}])`, 'iu')) + called.length);
       if (ASKS_ABOUT_THEM_RE.test(rest) && !/\b(?:you|your)\b/i.test(rest)) continue;
       const after = lines[i + 2];
       if (after && !after.me && answeredForThemself(after.text)) continue;
@@ -2425,7 +2428,7 @@ const NOT_A_NAME_PART = new Set(['dr', 'mr', 'mrs', 'ms', 'miss', 'mx', 'prof', 
 // cost you two hundred", "that gets you two for seventy five", "Thanks, all okay here", "I owe you both and more".
 // The price: a greeting in a line with no punctuation ("morning all dario how did the release go") is not seen.
 const CLAUSE_ENDS = String.raw`(?=\s*(?:[,.!?;]|$))`;
-const GROUP_GREETING_RE = new RegExp(String.raw`\b(?:hi|hello|hey|morning|afternoon|evening|thanks|thank you|welcome)[, ]+(?:all|both|everyone|everybody|team|folks|guys)\b(?:${CLAUSE_ENDS}|(?=\s+for\b))|\byou (?:both|two|three)\b${CLAUSE_ENDS}|\b(?:both|two|three|all) of you\b`, 'i');
+const GROUP_GREETING_RE = new RegExp(String.raw`\b(?:hi|hello|hey|morning|afternoon|evening|thanks|thank you|welcome)[, ]+(?:all|both|everyone|everybody|team|folks|guys)\b(?:${CLAUSE_ENDS}|(?=\s+for\b))|\byou (?:both|two|three)\b${CLAUSE_ENDS}|\b(?:both|two|three|all) of you\b|\b(?:everyone|everybody)(?:['’]s| is) here\b|\bwe['’]re all here\b`, 'i');
 const ASKED_TO_DO_RE = /^(?:can|could|would|will|should|shall|do|did|are|were|have)\s+(?:you|we)\b/i;
 const DAY_OR_MONTH = new Set(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'today', 'tomorrow', 'yesterday', 'tonight',
   'january', 'february', 'march', 'july', 'september', 'october', 'november', 'december']);
@@ -2481,7 +2484,7 @@ const NOT_AN_OWNER_PERSON = new Set(['marketing', 'finance', 'legal', 'sales', '
   'customer', 'customers', 'client', 'clients', 'vendor', 'supplier', 'agency', 'contractor', 'management', 'leadership', 'board', 'team', 'everyone']);
 const ASKS_ABOUT_THEM_RE = /\b(?:he|she|him|her|his|hers)\b/i;
 export function notedAsOwner(name: string, material: string | undefined): boolean {
-  if (process.env.NATIVELY_NAME_NOTED_OWNER === '0' || !material || !/^[A-Z][a-z]+$/.test(name) || NOT_AN_OWNER_PERSON.has(name.toLowerCase())) return false;
+  if (process.env.NATIVELY_NAME_NOTED_OWNER === '0' || !material || !/^\p{Lu}\p{Ll}+$/u.test(name) || NOT_AN_OWNER_PERSON.has(name.toLowerCase())) return false;
   const notes = String(material);
   return new RegExp(String.raw`\b${OWNER_LABELS}\s*[:\-–]?\s*${name}(?=\s*(?:[.,;)\n]|$))`).test(notes)
     || new RegExp(String.raw`(?:^|[^\p{L}])${name}\s+(?:${OWNER_VERBS})(?![\p{L}])`, 'u').test(notes)
@@ -2494,7 +2497,7 @@ export function notesUseTheName(name: string | undefined, material: string | und
 /** The owner sign, for this question: Team meeting, and the words after the name are put TO that person. */
 function ownerIsAsked(name: string, question: string, material: string | undefined, modeId: string | undefined): boolean {
   if (modeId !== 'team-meet' || !notedAsOwner(name, material)) return false;
-  const rest = question.slice(question.search(new RegExp(String.raw`\b${name}\b`)) + name.length).replace(/^,?\s+/, '');
+  const rest = question.slice(question.search(new RegExp(String.raw`(?<![\p{L}])${name}(?![\p{L}])`, 'u')) + name.length).replace(/^,?\s+/, '');
   if (CALLED_IT_RE.test(rest)) return false;
   return !ASKS_ABOUT_THEM_RE.test(rest) || /\b(?:you|your)\b/i.test(rest);
 }
@@ -2511,7 +2514,7 @@ function ownerIsAsked(name: string, question: string, material: string | undefin
  *   - NATIVELY_USER_NAMED_IN_NOTES=0 turns it off.
  */
 export function notesGiveTheNameAnItem(name: string | undefined, notes: string | undefined): boolean {
-  if (!name || !/^[A-Z][a-z]+$/.test(name)) return false;
+  if (!name || !/^\p{Lu}\p{Ll}+$/u.test(name)) return false;
   const body = String(notes ?? '').split('\n').filter((line) => !/^\s*(?:#|<)/.test(line)).join('\n');
   return notedAsOwner(name, body) || new RegExp(String.raw`:\s*${name}\s*(?=[.,;)\n]|$)`).test(body);
 }
@@ -2624,7 +2627,7 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
   const ownerBeforeNameSaid = !said && owner && !seen.userAnsweredToIt && !seen.userName && mine.length > 0
     && notesUseTheName(mine[0], material) && process.env.NATIVELY_NAME_OWNER_BEFORE_NAME_SAID !== '0';
   const spokenTo = (): boolean => {
-    const rest = question.slice(question.search(new RegExp(String.raw`\b${name}\b`)) + name.length).replace(/^,?\s+/, '');
+    const rest = question.slice(question.search(new RegExp(String.raw`(?<![\p{L}])${name}(?![\p{L}])`, 'u')) + name.length).replace(/^,?\s+/, '');
     if (ASKED_TO_DO_RE.test(rest)) return true;
     if (wordIn(material, name) && CALLED_IT_RE.test(rest)) return false;
     if (writtenAsProperName(name, `${conversation ?? ''}\n${material ?? ''}\n${question}`)) return true;
@@ -2699,7 +2702,7 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
     : process.env.NATIVELY_NAME_INTRODUCED_BY_USER !== '0' && !seen.userAnsweredToIt && userIntroducesAnother(name, conversation) ? `The user introduced "${name}" to the others`
     : process.env.NATIVELY_NAME_GREETED_BY_USER !== '0' && !seen.userAnsweredToIt && userGreeted(name, conversation) ? `The user greeted "${name}" by name` : '';
   if (!reason) return '';
-  const comma = new RegExp(String.raw`\b${name},`).test(question) ? ',' : '';
+  const comma = new RegExp(String.raw`(?<![\p{L}])${name},`, 'u').test(question) ? ',' : '';
   return `\n(It opens with "${name}${comma}". ${reason}, so "${name}" is not the user. `
     + `When "${name}" is a person, it was put to that person and not to the user: do not answer it as `
     + 'that person and do not take the task on for the user. ' + leaveItWithThem() + ')';
