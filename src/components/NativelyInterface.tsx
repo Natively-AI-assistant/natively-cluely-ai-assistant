@@ -357,6 +357,7 @@ import {
 } from '../lib/directAssistFailure.mjs';
 import { addAttachment, revealsOverlay, withoutFormulaImages } from '../lib/attachmentTray.mjs';
 import { createPendingScreenshots } from '../lib/pendingScreenshots.mjs';
+import { runActiveWindowShot } from '../lib/activeWindowShot.mjs';
 import { imageFilesFromDrop, overlayPasteAction } from '../lib/overlayImageDrop.mjs';
 import { shouldSkipLiveRagForChatFollowUp, spokenTurnAsksAboutMeeting } from '../lib/liveRagFollowUpGate.mjs';
 import {
@@ -11761,6 +11762,27 @@ Provide only the answer, nothing else.`;
   // 'toggle-visibility' is NOT Global in default config (isGlobal: false), so it depends on focus.
   // So we MUST listen for them here.
 
+  // Active Window Screenshot (#849): one handler for the initial ref and the
+  // per-render update below. Tracked like takeScreenshot (a send pressed while
+  // it captures takes it along; src/lib/activeWindowShot.mjs). A failure
+  // expands the overlay, as an attached capture does: collapsed, the notice
+  // would expire unseen.
+  const activeWindowScreenshot = async () => {
+    try {
+      await runActiveWindowShot({
+        capture: () => window.electronAPI.takeActiveWindowScreenshot(),
+        pending: pendingShotsRef.current,
+        attach: handleScreenshotAttach,
+        failed: (error) => {
+          setIsExpanded(true);
+          setCaptureFallback({ kind: 'error', label: 'Capture failed: nothing was attached', detail: error, reason: error, at: Date.now() });
+        },
+      });
+    } catch (err) {
+      console.error('Error triggering active window screenshot:', err);
+    }
+  };
+
   const generalHandlersRef = useRef({
     toggleVisibility: () => window.electronAPI.toggleWindow(),
     processScreenshots: handleWhatToSay,
@@ -11798,18 +11820,7 @@ Provide only the answer, nothing else.`;
         console.error('Error triggering selective screenshot:', err);
       }
     },
-    activeWindowScreenshot: async () => {
-      try {
-        const data = await window.electronAPI.takeActiveWindowScreenshot();
-        if (data && 'error' in data) {
-          setCaptureFallback({ kind: 'error', label: 'Capture failed: nothing was attached', detail: data.error, reason: data.error, at: Date.now() });
-        } else if (data?.path) {
-          handleScreenshotAttach(data);
-        }
-      } catch (err) {
-        console.error('Error triggering active window screenshot:', err);
-      }
-    },
+    activeWindowScreenshot,
   });
 
   // Update ref
@@ -11850,18 +11861,7 @@ Provide only the answer, nothing else.`;
         console.error('Error triggering selective screenshot:', err);
       }
     },
-    activeWindowScreenshot: async () => {
-      try {
-        const data = await window.electronAPI.takeActiveWindowScreenshot();
-        if (data && 'error' in data) {
-          setCaptureFallback({ kind: 'error', label: 'Capture failed: nothing was attached', detail: data.error, reason: data.error, at: Date.now() });
-        } else if (data?.path) {
-          handleScreenshotAttach(data);
-        }
-      } catch (err) {
-        console.error('Error triggering active window screenshot:', err);
-      }
-    },
+    activeWindowScreenshot,
   };
 
   useEffect(() => {
