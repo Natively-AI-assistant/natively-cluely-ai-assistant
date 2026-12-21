@@ -120,22 +120,10 @@ is what goes live. Nothing in the folder is committed.
        node scripts/notices/notice.mjs create envelope.test.json audience.test.json --test
        node scripts/notices/notice.mjs count <id>
 
-   When the test reaches Evin's app: the server's notice version header
-   (`x-natively-notices`) includes a test campaign only for a request that
-   carries an install id the test lists, and the usage poll carries none, so
-   a new or edited test does NOT reach his app within minutes any more (it
-   no longer makes every keyed install check again). His app picks it up at
-   its next daily check, or sooner after a keyed request that carries his
-   install id (making a share link, or the Auto Answer training upload). To
-   see it now: have Evin quit Natively, then remove `nextCheckAt` from
-   `server-notices.json` in the same user-data folder as `install_id.txt`
-   (below), with a node one-liner so it works on macOS and Windows alike:
-
-       node -e "const f=process.argv[1],fs=require('fs'),s=JSON.parse(fs.readFileSync(f,'utf8'));delete s.nextCheckAt;fs.writeFileSync(f,JSON.stringify(s))" "<path to server-notices.json>"
-
-   Never delete the file: it holds his per-device limits (shows, gaps). On the
-   next start the app checks about 5 seconds after launch. Then tell Evin to
-   bring the launcher into view: the card shows there. A test needs "Usage
+   The app picks up a new or edited test through its next paid usage call
+   (it needs a Natively key in use), usually within about 10 minutes; without
+   one it waits for its next daily check. Then tell Evin to bring the launcher
+   into view: the card shows there. A test needs "Usage
    statistics" on in his app: with it off the app sends no install id, holds
    no test, and stops showing a test it already holds. Evin looks at the real card on his Mac, then says what to change.
    Change the payload, re-sign and `update <id> --envelope envelope.test.json`.
