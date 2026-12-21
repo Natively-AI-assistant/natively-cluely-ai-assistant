@@ -25,6 +25,13 @@ describe('time zones worked out in code', () => {
     assert.match(note, /09:30 in Berlin is 10:30 in Cluj/);
     assert.match(note, /same day \(Sunday 28 March 2027\), so the gap stays 1 hour/);
   });
+  test('a bare hour after "at", and cities that are not zone names', () => {
+    assert.match(timeZoneNote({ question: 'Our stand-up is at nine in San José. What time is that for you in Quito?', heard: true, material: '', now }), /09:00 in San José is 10:00 in Quito/);
+    assert.match(timeZoneNote({ question: 'Our daily stand-up is at nine thirty Dubai time. What time is that for you in Lahore?', heard: true, material: '', now }), /09:30 in Dubai is 10:30 in Lahore/);
+  });
+  test('a place and a time with no time question: nothing', () => {
+    assert.equal(timeZoneNote({ question: 'Forgive me if I sound half asleep. We only got back from a week in Madeira at two this morning.', heard: true, material: 'Riga office', now }), '');
+  });
   test('the day changes across the date line', () => {
     const note = timeZoneNote({ question: 'If I call at eleven in the evening my time in London, what time is that for you in Tokyo?', heard: true, material: '', now });
     assert.match(note, /23:00 in London is 08:00 in Tokyo on Friday 12 March 2027/);

@@ -35,7 +35,7 @@ const ALIASES: Record<string, string> = {
   'Munich': 'Europe/Berlin', 'Frankfurt': 'Europe/Berlin', 'Hamburg': 'Europe/Berlin', 'Cologne': 'Europe/Berlin', 'Barcelona': 'Europe/Madrid', 'Milan': 'Europe/Rome',
   'Manchester': 'Europe/London', 'Edinburgh': 'Europe/London', 'Glasgow': 'Europe/London', 'Birmingham': 'Europe/London', 'Kaunas': 'Europe/Vilnius',
   'Kraków': 'Europe/Warsaw', 'Krakow': 'Europe/Warsaw', 'Porto': 'Europe/Lisbon', 'Gothenburg': 'Europe/Stockholm', 'Rotterdam': 'Europe/Amsterdam',
-  'Geneva': 'Europe/Zurich', 'Cluj': 'Europe/Bucharest', 'Cluj-Napoca': 'Europe/Bucharest', 'Timișoara': 'Europe/Bucharest', 'Gdańsk': 'Europe/Warsaw', 'Wrocław': 'Europe/Warsaw', 'Brno': 'Europe/Prague', 'Seville': 'Europe/Madrid', 'Valencia': 'Europe/Madrid', 'Lyon': 'Europe/Paris', 'Marseille': 'Europe/Paris', 'Thessaloniki': 'Europe/Athens', 'Izmir': 'Europe/Istanbul', 'İzmir': 'Europe/Istanbul', 'Ankara': 'Europe/Istanbul', 'Alexandria': 'Africa/Cairo', 'Doha': 'Asia/Qatar', 'Abuja': 'Africa/Lagos', 'Medellín': 'America/Bogota', 'Medellin': 'America/Bogota', 'Guadalajara': 'America/Mexico_City', 'Cebu': 'Asia/Manila', 'Penang': 'Asia/Kuala_Lumpur', 'Auckland': 'Pacific/Auckland', 'Wellington': 'Pacific/Auckland', 'Antwerp': 'Europe/Brussels', 'Rio de Janeiro': 'America/Sao_Paulo', 'São Paulo': 'America/Sao_Paulo', 'Perth': 'Australia/Perth',
+  'Geneva': 'Europe/Zurich', 'Quito': 'America/Guayaquil', 'San José': 'America/Costa_Rica', 'Cali': 'America/Bogota', 'Cusco': 'America/Lima', 'Arequipa': 'America/Lima', 'Monterrey': 'America/Mexico_City', 'Valparaíso': 'America/Santiago', 'Rosario': 'America/Argentina/Buenos_Aires', 'Brasília': 'America/Sao_Paulo', 'Kumasi': 'Africa/Accra', 'Mombasa': 'Africa/Nairobi', 'Cape Town': 'Africa/Johannesburg', 'Durban': 'Africa/Johannesburg', 'Marrakesh': 'Africa/Casablanca', 'Chiang Mai': 'Asia/Bangkok', 'Surabaya': 'Asia/Jakarta', 'Bandung': 'Asia/Jakarta', 'Da Nang': 'Asia/Ho_Chi_Minh', 'Lahore': 'Asia/Karachi', 'Islamabad': 'Asia/Karachi', 'Chittagong': 'Asia/Dhaka', 'Almaty': 'Asia/Almaty', 'Tbilisi': 'Asia/Tbilisi', 'Yerevan': 'Asia/Yerevan', 'Tallinn': 'Europe/Tallinn', 'Riga': 'Europe/Riga', 'Cluj': 'Europe/Bucharest', 'Cluj-Napoca': 'Europe/Bucharest', 'Timișoara': 'Europe/Bucharest', 'Gdańsk': 'Europe/Warsaw', 'Wrocław': 'Europe/Warsaw', 'Brno': 'Europe/Prague', 'Seville': 'Europe/Madrid', 'Valencia': 'Europe/Madrid', 'Lyon': 'Europe/Paris', 'Marseille': 'Europe/Paris', 'Thessaloniki': 'Europe/Athens', 'Izmir': 'Europe/Istanbul', 'İzmir': 'Europe/Istanbul', 'Ankara': 'Europe/Istanbul', 'Alexandria': 'Africa/Cairo', 'Doha': 'Asia/Qatar', 'Abuja': 'Africa/Lagos', 'Medellín': 'America/Bogota', 'Medellin': 'America/Bogota', 'Guadalajara': 'America/Mexico_City', 'Cebu': 'Asia/Manila', 'Penang': 'Asia/Kuala_Lumpur', 'Auckland': 'Pacific/Auckland', 'Wellington': 'Pacific/Auckland', 'Antwerp': 'Europe/Brussels', 'Rio de Janeiro': 'America/Sao_Paulo', 'São Paulo': 'America/Sao_Paulo', 'Perth': 'Australia/Perth',
 };
 /** Zone names that are also ordinary words or a country, or whose city name is shared ("New Jersey", "Panama City, Florida"). */
 const SKIP = new Set(['Jersey', 'Guernsey', 'Panama', 'Jamaica', 'Monaco', 'Malta', 'Mauritius', 'Cayman', 'Canary', 'Chatham', 'Cordoba', 'Mendoza', 'Juneau', 'Eucla', 'Easter', 'Galapagos', 'Midway', 'Wake', 'Christmas', 'Faroe', 'Reunion', 'Victoria', 'Marengo', 'Knox', 'Center', 'Beulah', 'Salem', 'Tell City', 'Winamac', 'Petersburg', 'Vevay', 'Monticello', 'Regina', 'Creston', 'Nome', 'Sitka', 'Thule', 'Danmarkshavn', 'Troll', 'Casey', 'Davis', 'Mawson', 'Palmer', 'Rothera', 'Vostok', 'Macquarie', 'McMurdo', 'Syowa', 'DumontDUrville', 'Lord Howe', 'Darwin']);
@@ -93,6 +93,13 @@ function spokenClock(text: string): { h: number; m: number } | null {
   const n = NUM[m[1]] ?? Number(m[1]);
   return { h: n >= 7 && n <= 11 ? n : n === 12 ? 12 : n + 12, m: MIN[m[2]] };
 }
+/** "at nine in San José": a bare hour after "at", read as working hours like the spoken form above. */
+function bareHour(text: string): { h: number; m: number } | null {
+  const m = String(text).toLowerCase().match(new RegExp(String.raw`\bat (${Object.keys(NUM).join('|')}|1[0-2]|[1-9])(?![\p{L}\d:.,]|\s+(?:percent|per|days?|weeks?|months?|years?|hours?|minutes?|people|of|kilos?|euros?|dollars?))`, 'u'));
+  if (!m) return null;
+  const n = NUM[m[1]] ?? Number(m[1]);
+  return { h: n >= 7 && n <= 11 ? n : n === 12 ? 12 : n + 12, m: 0 };
+}
 
 /** The next day each zone moves its clocks, within a year of the given instant. */
 function nextChange(zone: string, from: number): number | null {
@@ -125,10 +132,11 @@ export function placesIn(text: string): Array<{ name: string; zone: string }> {
 export function timeZoneNote(input: { question: string | undefined; heard: boolean; material: string; conversation?: string; now?: Date }): string {
   if (process.env.NATIVELY_TIME_ZONE_CHECK === '0' || !input.heard) return '';
   const question = String(input.question ?? '');
-  const clock = clockTimeIn(question) ?? spokenClock(question);
+  const clock = clockTimeIn(question) ?? spokenClock(question) ?? bareHour(question);
   if (!clock) return '';
   const named = placesIn(question);
-  if (!ACROSS_RE.test(question) && named.length === 0) return '';
+  // A time asked across places: "your time", "for me", or "what time ... in <place>". A place and a time alone are not enough ("we got back from Madeira at two this morning").
+  if (!ACROSS_RE.test(question) && !(named.length > 0 && /\bwhat time\b|\bwhich time\b|\btime (?:is|would) (?:that|it) be\b/i.test(question))) return '';
   const now = input.now ?? new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   let day = datesIn(question, today)[0]?.date ?? null;
@@ -161,6 +169,10 @@ export function timeZoneNote(input: { question: string | undefined; heard: boole
   const change = !isToday && gapNow !== gapThen
     ? ` A clock change falls in between: today ${a.name} is ${hours(gapNow)} ${gapNow > 0 ? 'ahead of' : 'behind'} ${b.name}, on that day ${hours(gapThen)} ${gapThen > 0 ? 'ahead' : 'behind'}.`
     : '';
+  // Which way the gap runs, said plainly: with only the times, answers got the time right and then explained it backwards
+  // ("10:30 in Lahore, since Dubai is an hour ahead").
+  const ahead = gapThen > 0 ? a : b; const behind = gapThen > 0 ? b : a;
+  const direction = change ? '' : ` ${ahead.name} is ${hours(gapThen)} ahead of ${behind.name}.`;
   let clocks = '';
   if (CLOCKS_RE.test(question)) {
     const label = (p: { name: string; zone: string }) => { const t = nextChange(p.zone, noon); if (t === null) return `${p.name} does not change its clocks in the coming year`; const w = wall(p.zone, t); return `${p.name} changes on ${dayLabel(w.y, w.mo, w.d)}`; };
@@ -168,5 +180,5 @@ export function timeZoneNote(input: { question: string | undefined; heard: boole
     const sameDay = ta !== null && tb !== null && Math.abs(ta - tb) < 86400000;
     clocks = sameDay ? ` Both change their clocks on the same day (${label(a).replace(`${a.name} changes on `, '')}), so the gap stays ${hours(gapThen)}.` : ` Next clock change: ${label(a)}; ${label(b)}.`;
   }
-  return `\n(Worked out in code: on ${dayLabel(y, mo, d)}, ${say(a, b)}, and ${say(b, a)}.${change}${clocks})`;
+  return `\n(Worked out in code: on ${dayLabel(y, mo, d)}, ${say(a, b)}, and ${say(b, a)}.${direction}${change}${clocks})`;
 }
