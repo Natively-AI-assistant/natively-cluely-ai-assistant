@@ -400,8 +400,16 @@ function recordNotice(forced: boolean, campaignId: string, event: 'shown' | 'cli
  * (2026-12-20). Draws only the campaign the orchestrator was told about: any
  * other (or none) is read from main again first, and if main has nothing the
  * card is done. Every way out closes the card first (the genie), then
- * dismisses it in the orchestrator, carries out the button and asks main for
+ * completes it in the orchestrator, carries out the button and asks main for
  * the next notice.
+ *
+ * Completed, not dismissed for the launch (2026-12-21): main's notice client
+ * owns the limits. It recorded the showing (shown, at onShown) before any close,
+ * so its current() answers null for this notice from then on (the per-campaign
+ * limit, and the global gap for a live campaign), and the refresh below empties
+ * serverNotice well inside the orchestrator's 60 s spacing. A later campaign
+ * may then still show in the same launch. A forced (dev) showing records
+ * nothing in main, so it alone is dismissed for the launch.
  */
 const ServerNoticeSlot: React.FC<{
   notice: RendererNotice | null;
@@ -428,7 +436,8 @@ const ServerNoticeSlot: React.FC<{
   const drawn = pinnedRef.current;
 
   const finish = () => {
-    orch.markDismissed('server_notice');
+    if (forced) orch.markDismissed('server_notice');
+    else orch.markCompleted('server_notice');
     void refreshServerNotice?.();
   };
 
@@ -441,7 +450,15 @@ const ServerNoticeSlot: React.FC<{
     triedRefreshRef.current = true;
     Promise.resolve(refreshServerNotice?.() ?? null)
       .catch(() => null)
-      .then((n) => { if (live && (!n || second)) orch.markDismissed('server_notice'); });
+      .then((n) => {
+        if (!live) return;
+        // Main has nothing: serverNotice is empty now, so the stage cannot
+        // come back until main holds a notice again.
+        if (!n) orch.markCompleted('server_notice');
+        // Still not the notice asked for after a second read: something is
+        // out of step, so it waits for the next launch rather than loop.
+        else if (second) orch.markDismissed('server_notice');
+      });
     return () => { live = false; };
   }, [drawn, stale, notice?.campaignId, wanted, refreshServerNotice, orch]);
 

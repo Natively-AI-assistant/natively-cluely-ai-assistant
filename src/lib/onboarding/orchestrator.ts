@@ -837,6 +837,19 @@ export class OnboardingOrchestrator {
     this.completeToaster(id, true);
   }
 
+  /**
+   * The card closed, and something outside this launch's dismiss list decides
+   * whether it comes back: the stage completes (the slot frees, the 60 s
+   * spacing starts) but is NOT put in launch.dismissed. For the server notice
+   * (2026-12-21): main's notice client owns its limits (per-campaign shows and
+   * gaps, the global gap between notices), and its current() answers null for
+   * a notice just shown, so a closed notice cannot come straight back, while
+   * another campaign may still show later in the same launch.
+   */
+  markCompleted(id: ToasterId): void {
+    this.completeToaster(id, false);
+  }
+
   private completeToaster(id: ToasterId, explicitSkip: boolean): void {
     // Gate-only stages can be "completed" without being the active toaster
     // (they're auto-completed inside evaluateAndDispatch).

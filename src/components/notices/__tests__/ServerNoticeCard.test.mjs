@@ -198,10 +198,16 @@ test('server_notice is a known funnel surface, so a notice\'s checkout link is n
   assert.match(ipc, /\(FUNNEL_SURFACES as readonly string\[\]\)\.includes\(v\) \? v : 'other'/);
 });
 
-test('every way out dismisses the card in the orchestrator and asks main for the next notice', () => {
+test('every way out completes the card in the orchestrator and asks main for the next notice', () => {
   const host = code(HOST);
-  assert.match(host, /markDismissed\('server_notice'\)/);
   assert.match(host, /refreshServerNotice/);
+  // finding 2 (2026-12-21): a closed notice completes the stage without the
+  // per-launch dismissal, so another campaign can show later in the launch;
+  // only a forced (dev) showing, which main does not record, is dismissed
+  const finish = host.slice(host.indexOf('const finish = () => {'), host.indexOf('const finish = () => {') + 300);
+  assert.match(finish, /if \(forced\) orch\.markDismissed\('server_notice'\);\s*else orch\.markCompleted\('server_notice'\);/);
+  // main has nothing on the stale path: completed, not dismissed
+  assert.match(host, /if \(!n\) orch\.markCompleted\('server_notice'\);/);
 });
 
 test('the generic card recorder leaves server_notice to main (notices:record writes its ledger entry)', () => {
