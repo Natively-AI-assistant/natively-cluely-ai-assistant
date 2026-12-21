@@ -306,13 +306,14 @@ test('fillImages: url "auto" takes the extension from the bytes, so it matches t
 });
 
 test('fillImages: url "auto" refuses a picture that is not PNG, JPEG or WebP', () => {
-  for (const [file, bytes] of [['hero.gif', Buffer.from('GIF89a......')], ['hero.png', Buffer.from('not a picture')]]) {
+  // hero.gif is not even looked at (item 22: only .png/.jpg/.jpeg/.webp names)
+  for (const [file, bytes, error] of [['hero.gif', Buffer.from('GIF89a......'), /exactly one file named hero\.png/], ['hero.png', Buffer.from('not a picture'), /not a PNG, JPEG or WebP/]]) {
     const dir = tmp();
     fs.writeFileSync(path.join(dir, file), bytes);
     const p = samplePayload();
     p.images[0].sha256 = 'auto';
     p.images[0].url = 'auto';
-    assert.throws(() => fillImages(p, dir), /not a PNG, JPEG or WebP/, file);
+    assert.throws(() => fillImages(p, dir), error, file);
   }
 });
 
@@ -325,4 +326,83 @@ test('buildEnvelope self-check refuses an image name the server would never stor
     p.images[0].url = `${NOTICE_IMAGE_BASE}${name}`;
     assert.throws(() => buildEnvelope({ payload: p, privateKeyPem: pem, keyId: 'abcd1234abcd1234' }), /image_origin|invalid/, name);
   }
+});
+
+// ---------- leftover fixes 2026-12-21 ----------
+
+test('item 19: one shared sniffer for sign.mjs and notice.mjs, with the full 8-byte PNG signature', async () => {
+  const shared = await import('../notices/imageType.mjs');
+  const cli = await import('../notices/notice.mjs');
+  assert.equal(cli.sniffImageType, shared.sniffImageType, 'notice.mjs re-exports the shared one');
+  assert.equal(imageExtFor, shared.imageExtFor, 'sign.mjs re-exports the shared one');
+  assert.equal(shared.sniffImageType(PNG()), 'image/png');
+  assert.equal(imageExtFor(PNG()), 'png');
+  // "\x89PNG" alone (bytes 5 to 8 wrong) is not a PNG any more
+  const fake = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]), Buffer.from('xx')]);
+  assert.equal(shared.sniffImageType(fake), null);
+  assert.equal(imageExtFor(fake), null);
+  assert.equal(shared.sniffImageType(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), 'image/png', 'a Uint8Array works too');
+  assert.equal(shared.sniffImageType(null), null);
+  for (const file of ['sign.mjs', 'notice.mjs']) {
+    const src = fs.readFileSync(fileURLToPath(new URL(`../notices/${file}`, import.meta.url)), 'utf8');
+    assert.match(src, /from '\.\/imageType\.mjs'/, file);
+    assert.doesNotMatch(src, /0x89/, `${file} has no sniffer of its own`);
+  }
+});
+
+test('item 22: fillImages matches <id>.<png|jpg|jpeg|webp> with the extension in any case, and nothing else', () => {
+  const dir = tmp();
+  const bytes = PNG('upper');
+  fs.writeFileSync(path.join(dir, 'hero.PNG'), bytes);
+  fs.writeFileSync(path.join(dir, 'hero.psd'), 'layers');
+  fs.writeFileSync(path.join(dir, 'hero.png.bak'), 'old');
+  fs.writeFileSync(path.join(dir, 'heroic.png'), PNG('other'));
+  const p = samplePayload();
+  p.images[0].sha256 = 'auto';
+  p.images[0].url = 'auto';
+  const out = fillImages(p, dir);
+  const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+  assert.equal(out.images[0].sha256, sha);
+  assert.equal(out.images[0].url, `${NOTICE_IMAGE_BASE}${sha}.png`);
+  fs.writeFileSync(path.join(dir, 'hero.Jpeg'), JPEG());
+  assert.throws(() => fillImages(p, dir), /exactly one file named hero\.png, \.jpg, \.jpeg or \.webp/);
+});
+
+test('item 22: keygen makes the key folder owner-only (0700) and warns when an existing one is open', async () => {
+  const { ensureKeyDir, checkKeyDir } = await import('../notices/keygen.mjs');
+  const warnings = [];
+  const warn = (m) => warnings.push(m);
+  const parent = tmp();
+  const fresh = path.join(parent, 'keys here');
+  const r = ensureKeyDir(fresh, { platform: 'darwin', warn });
+  assert.equal(r.created, true);
+  assert.equal(warnings.length, 0);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(fresh).mode & 0o777, 0o700, 'created 0700 whatever the umask');
+    const open = path.join(parent, 'open');
+    fs.mkdirSync(open);
+    fs.chmodSync(open, 0o755);
+    const k = generateKey({ rank: 1, dir: open, warn });
+    assert.match(k.id, /^[0-9a-f]{16}$/);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /readable by other users \(mode 755\)/);
+    assert.match(warnings[0], /chmod 700/);
+    assert.equal(fs.statSync(open).mode & 0o777, 0o755, 'an existing folder is not changed, only reported');
+  }
+  // on Windows the mode bits mean nothing: never a warning there
+  warnings.length = 0;
+  const w = checkKeyDir(parent, { platform: 'win32', warn });
+  assert.deepEqual(w, { mode: null, warned: false });
+  assert.equal(warnings.length, 0);
+});
+
+test('item 22: sign warns about an open key folder', { skip: process.platform === 'win32' }, () => {
+  const keyDir = tmp();
+  const { id } = generateKey({ rank: 1, dir: keyDir });
+  fs.chmodSync(keyDir, 0o750);
+  const payloadFile = path.join(tmp(), 'payload.json');
+  fs.writeFileSync(payloadFile, JSON.stringify(samplePayload()));
+  const r = spawnSync(process.execPath, [SIGN, payloadFile, '--key', id, '--key-dir', keyDir], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /readable by other users \(mode 750\)/);
 });

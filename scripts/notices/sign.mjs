@@ -15,22 +15,13 @@ import { validatePayload, RENDERER_SCHEMA_VERSION } from '../../src/lib/notices/
 import { openEnvelope } from '../../src/lib/notices/noticeEnvelope.mjs';
 import { signEd25519, verifyEd25519 } from '../../src/lib/notices/ed25519Node.mjs';
 import { NOTICE_PUBLIC_KEYS, NOTICE_IMAGE_BASE } from '../../src/lib/notices/noticeKeys.mjs';
-import { defaultKeyDir, keyIdFromX } from './keygen.mjs';
+import { defaultKeyDir, keyIdFromX, checkKeyDir } from './keygen.mjs';
+import { imageExtFor } from './imageType.mjs';
+
+// The one shared sniffer (imageType.mjs), re-exported for existing callers.
+export { imageExtFor };
 
 const KEY_ID_RE = /^[0-9a-f]{16}$/;
-
-/**
- * The stored file extension for the picture the bytes really are: png, jpg or
- * webp, the same names natively-api gives an upload (`<sha256>.<ext>`, jpeg
- * stored as jpg). null for anything else.
- */
-export function imageExtFor(bytes) {
-  const b = bytes;
-  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'png';
-  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
-  if (b.length >= 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'webp';
-  return null;
-}
 
 function assertKeyId(keyId) {
   if (typeof keyId !== 'string' || !KEY_ID_RE.test(keyId)) {
@@ -38,9 +29,14 @@ function assertKeyId(keyId) {
   }
 }
 
+/** `<image id>.<png|jpg|jpeg|webp>`, the extension in any case (hero.PNG). */
+const pictureFileFor = (id) => new RegExp(`^${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(png|jpe?g|webp)$`, 'i');
+
 /**
  * Returns a copy of the payload with images[].sha256 (and url) filled in where
- * they say "auto". The file for image `hero` is the one file named `hero.*` in `imagesDir`.
+ * they say "auto". The file for image `hero` is the one picture file named
+ * `hero.png|jpg|jpeg|webp` (extension in any case) in `imagesDir`; other
+ * files (hero.psd, hero.png.bak) are not looked at.
  */
 export function fillImages(payload, imagesDir) {
   const out = structuredClone(payload);
@@ -50,9 +46,10 @@ export function fillImages(payload, imagesDir) {
     if (img.sha256 !== 'auto' && img.url !== 'auto') continue;
     if (!imagesDir) throw new Error(`image "${img.id}" uses "auto": pass --images <folder>`);
     const id = String(img.id);
-    const files = fs.readdirSync(imagesDir).filter((n) => n.startsWith(`${id}.`) && fs.statSync(path.join(imagesDir, n)).isFile());
+    const name = pictureFileFor(id);
+    const files = fs.readdirSync(imagesDir).filter((n) => name.test(n) && fs.statSync(path.join(imagesDir, n)).isFile());
     if (files.length !== 1) {
-      throw new Error(`image "${id}": expected exactly one file named ${id}.* in ${imagesDir}, found ${files.length}`);
+      throw new Error(`image "${id}": expected exactly one file named ${id}.png, .jpg, .jpeg or .webp in ${imagesDir}, found ${files.length}`);
     }
     const file = files[0];
     const bytes = fs.readFileSync(path.join(imagesDir, file));
@@ -133,8 +130,10 @@ function main(argv) {
   const keyId = values.key;
   assertKeyId(keyId);
 
-  const keyFile = path.join(values['key-dir'] ?? defaultKeyDir(), `key-${keyId}.pem`);
+  const keyDir = values['key-dir'] ?? defaultKeyDir();
+  const keyFile = path.join(keyDir, `key-${keyId}.pem`);
   if (!fs.existsSync(keyFile)) throw new Error(`key file not found: ${keyFile}`);
+  checkKeyDir(keyDir);
   const privateKeyPem = fs.readFileSync(keyFile, 'utf8');
   const actualId = keyIdFromX(publicX(privateKeyPem));
   if (actualId !== keyId) {

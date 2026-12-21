@@ -53,10 +53,13 @@ is what goes live. Nothing in the folder is committed.
    (default 1), `gap_hours` (default 24), `images`, `message`.
    `message` = `style` (light and dark palettes, align, spacing), optional
    `side_panel` (`image` or `color`), `blocks` (1 to 12; needs a `heading` or
-   `text`). A `side_panel` of kind `color` is ONE colour for both themes (it is
-   not part of the light and dark palettes), so pick one that reads well next
-   to the light card and the dark card alike, a mid-tone such as the Natively
-   periwinkle, not near-white or near-black. Blocks: `eyebrow`, `heading`, `text`, `list`, `price`, `countdown`,
+   `text`). A `side_panel` of kind `color` takes `color` (the light theme) and
+   an optional `color_dark` (the dark theme); without `color_dark` the one
+   `color` is used in both themes, so then pick one that reads well next to the
+   light card and the dark card alike, a mid-tone such as the Natively
+   periwinkle, not near-white or near-black. Give `color_dark` whenever the
+   light colour is pale (it would glare on the dark card). The close button's
+   colour follows the panel colour of each theme. Blocks: `eyebrow`, `heading`, `text`, `list`, `price`, `countdown`,
    `divider`, `spacer`, `image`, `buttons`. Button actions: `open_url` (https
    only) or `open_app` (a Settings tab id, `plans`, or the update screen).
    `src/lib/notices/noticeSchema.mjs` is the exact rulebook and
@@ -117,12 +120,24 @@ is what goes live. Nothing in the folder is committed.
        node scripts/notices/notice.mjs create envelope.test.json audience.test.json --test
        node scripts/notices/notice.mjs count <id>
 
-   The app picks up a new or edited test through its next paid usage call
-   (it needs a Natively key in use), usually within about 10 minutes; without
-   one it waits for its next daily check. Then tell Evin to bring the launcher
-   into view: the card shows there. A test needs "Usage
-   statistics" on in his app: with it off the app sends no install id and shows
-   no test. Evin looks at the real card on his Mac, then says what to change.
+   When the test reaches Evin's app: the server's notice version header
+   (`x-natively-notices`) includes a test campaign only for a request that
+   carries an install id the test lists, and the usage poll carries none, so
+   a new or edited test does NOT reach his app within minutes any more (it
+   no longer makes every keyed install check again). His app picks it up at
+   its next daily check, or sooner after a keyed request that carries his
+   install id (making a share link, or the Auto Answer training upload). To
+   see it now: have Evin quit Natively, then remove `nextCheckAt` from
+   `server-notices.json` in the same user-data folder as `install_id.txt`
+   (below), with a node one-liner so it works on macOS and Windows alike:
+
+       node -e "const f=process.argv[1],fs=require('fs'),s=JSON.parse(fs.readFileSync(f,'utf8'));delete s.nextCheckAt;fs.writeFileSync(f,JSON.stringify(s))" "<path to server-notices.json>"
+
+   Never delete the file: it holds his per-device limits (shows, gaps). On the
+   next start the app checks about 5 seconds after launch. Then tell Evin to
+   bring the launcher into view: the card shows there. A test needs "Usage
+   statistics" on in his app: with it off the app sends no install id, holds
+   no test, and stops showing a test it already holds. Evin looks at the real card on his Mac, then says what to change.
    Change the payload, re-sign and `update <id> --envelope envelope.test.json`.
    The test must use Evin's installed (packaged) app: a development or agent run
    (`npm run dev`, `dev:agent`) never calls the production server, whatever the
@@ -187,9 +202,13 @@ is what goes live. Nothing in the folder is committed.
    stored the notice (it can still be waiting for its start, the gap or a free
    slot); `shown` is what the user saw. Row counts are events; the `distinct`
    numbers are devices (one per install, key, licence or trial). Events sent
-   while the campaign was still in `test` (Evin's own test shows) ARE included:
-   the events table does not record the status. Say so when the numbers are
-   small, and subtract the test device's events by hand if it matters. Report plainly: how many saw it, how many
+   while the campaign was still in `test` (Evin's own test shows) are left out
+   (`test_rows_excluded` says how many); `stats <id> --include-test` counts
+   them too. Events from a caller whose plan could not be worked out have no
+   kinds (they appear in `by_event` but in no `by_kind` group). The app
+   reports `received` once per campaign per device for the whole test phase
+   (edits included) and once for the live phase; a test showing does not keep
+   promo cards away on Evin's device. Report plainly: how many saw it, how many
    clicked, how many closed it, and any `render_failed` or `signature_failed`
    (those mean a broken card or key: tell Evin first). Limits and retirements are
    per device.

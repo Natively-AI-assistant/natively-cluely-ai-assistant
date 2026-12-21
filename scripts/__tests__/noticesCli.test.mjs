@@ -189,3 +189,13 @@ describe('the secret stays out of everything the CLI could print', () => {
     }
   });
 });
+
+test('item 6: stats leaves test events out unless --include-test', () => {
+  const plain = buildRequest('stats', ['campaign-aaaa'], ENV);
+  assert.equal(plain.url, 'https://api.example.test/admin/notices/campaign-aaaa/stats');
+  const all = buildRequest('stats', ['campaign-aaaa', '--include-test'], ENV);
+  assert.equal(all.url, 'https://api.example.test/admin/notices/campaign-aaaa/stats?include_test=1');
+  assert.equal(all.method, 'GET');
+  assert.throws(() => buildRequest('stats', ['campaign-aaaa', '--everything'], ENV));
+  assert.equal(buildRequest('count', ['campaign-aaaa'], ENV).url, 'https://api.example.test/admin/notices/campaign-aaaa/audience-count');
+});

@@ -6,7 +6,7 @@
 //   node scripts/notices/notice.mjs status <id> draft|test|live|stopped
 //   node scripts/notices/notice.mjs list
 //   node scripts/notices/notice.mjs count <id>
-//   node scripts/notices/notice.mjs stats <id>
+//   node scripts/notices/notice.mjs stats <id> [--include-test]
 //   node scripts/notices/notice.mjs settings [--interval-s <3600..604800>] [--gap-h <1..720>]
 //
 // Environment: NATIVELY_ADMIN_SECRET (required, never printed) and
@@ -15,6 +15,7 @@
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { sniffImageType } from './imageType.mjs';
 
 export const DEFAULT_API_URL = 'https://api.natively.software';
 export const MAX_IMAGE_BYTES = 1024 * 1024;
@@ -26,13 +27,8 @@ const INTERVAL_MAX = 604800;
 const GAP_MIN = 1;
 const GAP_MAX = 720;
 
-/** @param {Buffer} bytes @returns {'image/png'|'image/jpeg'|'image/webp'|null} */
-export function sniffImageType(bytes) {
-  if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
-  if (bytes.length >= 12 && bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
-  return null;
-}
+// The one shared sniffer (imageType.mjs), re-exported for existing callers.
+export { sniffImageType };
 
 function baseUrl(env) {
   const raw = (env.NATIVELY_API_URL ?? '').trim() || DEFAULT_API_URL;
@@ -141,12 +137,18 @@ export function buildRequest(command, args, env) {
       parse(args, {}, false);
       return make('GET', '/admin/notices');
     }
-    case 'count':
-    case 'stats': {
+    case 'count': {
       const { positionals } = parse(args, {});
-      if (positionals.length !== 1) throw new Error(`usage: ${command} <id>`);
+      if (positionals.length !== 1) throw new Error('usage: count <id>');
+      return make('GET', `/admin/notices/${needId(positionals[0])}/audience-count`);
+    }
+    case 'stats': {
+      // Events sent while the campaign was a test (the tester's own showings)
+      // are left out unless --include-test is given.
+      const { positionals, values } = parse(args, { 'include-test': { type: 'boolean' } });
+      if (positionals.length !== 1) throw new Error('usage: stats <id> [--include-test]');
       const id = needId(positionals[0]);
-      return make('GET', `/admin/notices/${id}/${command === 'count' ? 'audience-count' : 'stats'}`);
+      return make('GET', `/admin/notices/${id}/stats${values['include-test'] ? '?include_test=1' : ''}`);
     }
     case 'settings': {
       const { values } = parse(args, { 'interval-s': { type: 'string' }, 'gap-h': { type: 'string' } }, false);

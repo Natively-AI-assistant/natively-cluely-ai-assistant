@@ -108,7 +108,10 @@ A campaign holds one message in v1 (several when variants arrive).
 - **Free ride for paying users:** authenticated API responses carry
   `x-natively-notices: <version>`. When it differs from the app's, the app checks
   at once, ignoring `nextCheckAt`. No extra requests. Free and own-key users rely
-  on the daily check.
+  on the daily check. The version covers live campaigns only; a test campaign is
+  added to it only for a request whose `x-install-id` the test lists (worked out
+  per request, review fix 2026-12-21), so editing a test does not make every
+  keyed install check again.
 - **Stopping a campaign:** it disappears from the next answer; apps that already
   hold it drop it at their next check. For something urgent, the version header
   reaches paying users within minutes. (A campaign can also be given a short
