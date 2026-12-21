@@ -217,7 +217,9 @@ without delay (as Braze does).
   new release then ships a fresh "next" key.
 - **Tests:** a test is signed too, with a signed `test_install_ids` list; an app
   shows a test message only if its own install id is in that list. A leaked test
-  envelope therefore shows nowhere else.
+  envelope therefore shows nowhere else. On the tester's device a test's limits are
+  counted per signed version (so each re-signed edit shows again), and a test
+  skips the global cap and does not start it (review fix 2026-12-21).
 - **What signing does not cover:** the audience. Someone with server access could
   send an already approved campaign to a wider audience until its signed
   `ends_at`. They could not change a word, picture, link or date in it, nor make

@@ -35,8 +35,10 @@ Windows. All commands are run from the repo root.
 
 Work in a scratch folder outside the repo, for example
 `<os.tmpdir()>/notice-<campaign_id>/` (use `node -e "console.log(require('os').tmpdir())"`
-for the path), holding `payload.json`, `images/`, `envelope.json`, `audience.json`.
-Nothing in it is committed.
+for the path), holding `payload.json`, `images/`, `envelope.json`, `audience.json` (the real
+audience), and for the test `payload.test.json`, `envelope.test.json` and
+`audience.test.json`. Keep the test audience out of `audience.json`: that file
+is what goes live. Nothing in the folder is committed.
 
 ## The flow
 
@@ -107,11 +109,12 @@ Nothing in it is committed.
 6. **Create as a test for Evin's install.** A test is a payload that carries
    `test_install_ids: ["<Evin's install id>"]`; the app shows it only on that
    install. Add it to a copy of the payload (`payload.test.json`), sign that
-   copy to `envelope.test.json`, write `audience.json` for a test as
+   copy to `envelope.test.json`, write the test audience to
+   `audience.test.json` (never to `audience.json`) as
    `{ "include": { "install_ids": ["<Evin's install id>"] } }` (see Audience
    below), then:
 
-       node scripts/notices/notice.mjs create envelope.test.json audience.json --test
+       node scripts/notices/notice.mjs create envelope.test.json audience.test.json --test
        node scripts/notices/notice.mjs count <id>
 
    The app picks up a new or edited test through its next paid usage call
@@ -125,11 +128,14 @@ Nothing in it is committed.
    (`npm run dev`, `dev:agent`) never calls the production server, whatever the
    audience says.
 
-   Limits are per device and per campaign id: once the test has been shown
-   `max_shows` times on Evin's install (once, by default), the live version of
-   the same campaign will NOT show on his device again. Tell him so before the
-   test; if he wants to see the live card too, give the test payload a higher
-   `max_shows` than the live one, or accept that his device will not show it.
+   A test is counted per signed version, not per campaign id: each version
+   Evin's app receives shows on his install up to `max_shows` times (once, by
+   default), so every re-signed edit shows again for review. A test also skips
+   the gap between server notices (`global_gap_hours`) and does not start it, so
+   an edit can show minutes after the last one, and a test never holds back a
+   live notice. The live version (step 7, no `test_install_ids`) is counted
+   under the plain campaign id, so Evin sees the live card once on his device
+   too, as everyone else does; the usual gap then applies to it.
 
    **Evin's install id** is the single line in `install_id.txt` inside the app's
    user-data folder (written by `getOrCreateInstallId` in
@@ -147,19 +153,28 @@ Nothing in it is committed.
    The install id is not a secret key, but treat it as personal: do not paste it
    anywhere outside the payload and the CLI.
 
-7. **Wait for Evin's explicit yes to go live** (rule 1). When it comes:
+7. **Prepare the live campaign, count it, then ask for Evin's explicit yes**
+   (rule 1). Steps a to d need no yes: while the status is `test` the server
+   serves the campaign only to installs in the envelope's signed
+   `test_install_ids`, and the live envelope has none, so after step c the
+   campaign reaches nobody until step f sets it `live`. Do not expect Evin's app
+   to show it before then.
    a. Make the live payload: the tested payload **without** `test_install_ids`
       (same `campaign_id`). It is a different signed message, so sign it again
       (`sign.mjs`) to `envelope.json`. The only change from what Evin saw must be
       the removed test list; if anything else changed, show it and ask again.
-   b. `node scripts/notices/notice.mjs update <id> --envelope envelope.json --audience audience.json`
-   c. `node scripts/notices/notice.mjs count <id>` and read the number back.
-   d. `node scripts/notices/notice.mjs status <id> live`
-   e. Tell Evin it is live, to how many, from when to when.
-   While the status is `test`, the server serves the campaign only to installs
-   listed in the envelope's signed `test_install_ids`. After step b the envelope
-   has none, so the campaign reaches nobody until step d sets it `live`: do not
-   expect Evin's app to show it before then.
+   b. Write the real audience from the brief to `audience.json` (see Audience
+      below). Never reuse `audience.test.json`: going live with it would send
+      the campaign to Evin's install alone.
+   c. `node scripts/notices/notice.mjs update <id> --envelope envelope.json --audience audience.json`
+   d. `node scripts/notices/notice.mjs count <id>` on that real audience.
+   e. Ask Evin in one line, naming the campaign, this count and the end time,
+      and wait for his yes. If the count is not what he meant (zero, or
+      "everyone" for a group), fix `audience.json`, repeat c and d, and ask
+      again. If he says no or asks for changes, go back to step 6 (a new test
+      version shows again on his install).
+   f. Only after the yes: `node scripts/notices/notice.mjs status <id> live`
+   g. Tell Evin it is live, to how many, from when to when.
    Stop it any time with `status <id> stopped`.
 
 8. **Measure later.** `node scripts/notices/notice.mjs stats <id>` gives counts by
@@ -193,7 +208,7 @@ everything, `include` included.
 | `platforms` | `darwin`, `win32` |
 | `app_version` | `{ "min": "3.3.0", "max": "3.4.0" }`: `x.y.z`, both ends inclusive, either may be left out |
 | `countries` | uppercase two-letter ISO codes, for example `DE` |
-| `builds` | `release`, `dev`; absent means release builds only. `dev` is a packaged build marked as a development build; unpackaged runs (`npm run dev`, `dev:agent`) never call the production server at all, so no audience reaches them |
+| `builds` | `release`, `dev`, `unofficial`; absent means release builds only. `dev` is a packaged build marked as a development build. `unofficial` is a package built without the premium code (from the public repository alone): no Pro feature works in it, so never send it a Pro or plan offer; list it only for messages that suit it (privacy, an update). Unpackaged runs (`npm run dev`, `dev:agent`) never call the production server at all, so no audience reaches them |
 | `include` | `{ "key_ids": [...], "install_ids": [...] }`: only these (each list non-empty if given) |
 | `exclude` | `{ "key_ids": [...], "install_ids": [...] }`: never these |
 
