@@ -409,7 +409,14 @@ describe('the app: LicenseManager, the wiring, the relay and the funnel', { skip
     assert.equal(reported().length, 1, 'a re-check is not an activation');
     globalThis.__identityTest.native.verifyDodoKey = async () => 'OK:lki_1';
     await h.lm.deactivate();
+    // The app activating by itself (re-checks, the pack switch, a restore:
+    // the 'app' default) is not the person's activation (review 2026-12-21).
     assert.equal((await h.lm.activateWithApiKey(API_KEY)).success, true);
+    await settle();
+    assert.equal(reported().length, 1, 'an activation the app ran is not reported');
+    await h.lm.deactivate();
+    // A key the person saved under AI Providers is (set-natively-api-key).
+    assert.equal((await h.lm.activateWithApiKey(API_KEY, 'entry', 'user')).success, true);
     await settle();
     assert.equal(reported().length, 2);
     assert.equal(reported()[1].headers['x-natively-key'], API_KEY);

@@ -13783,6 +13783,10 @@ export function initializeIpcHandlers(appState: AppState): void {
         const { normalizePastedKey } = require('../premium/electron/services/licenseVerifyPolicy') as LicenseVerifyPolicyModule;
         apiKey = normalizePastedKey(apiKey);
       }
+      // The key the person pasted, before routing: a removal (empty paste) can
+      // hand the held pack key in as the key to save, and re-activating that
+      // is the app's doing, not a new activation by the person.
+      const pastedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
       const routed = await routePastedNativelyKey(cm, apiKey); // a pack key may be held
       if (routed.done) return routed.done;
       apiKey = routed.apiKey;
@@ -13851,7 +13855,14 @@ export function initializeIpcHandlers(appState: AppState): void {
       if (apiKey) {
         try {
           const { LicenseManager } = require('../premium/electron/services/LicenseManager');
-          const result = await LicenseManager.getInstance().activateWithApiKey(apiKey);
+          // Purchase evidence records only the person's own activation
+          // (premium LicenseManager ActivationOrigin): the pasted key is
+          // 'user'; the held pack key put in its place is 'app'.
+          const result = await LicenseManager.getInstance().activateWithApiKey(
+            apiKey,
+            'entry',
+            pastedKey && apiKey.trim() === pastedKey ? 'user' : 'app',
+          );
           keyAuthenticated = !!result.success || (!result.keyRejected && /does not include Natively Pro/i.test(result.error || ''));
           // The check activateWithApiKey made (its key_check); a build whose premium code
           // does not report it falls back to reading the answer. Skipped: never asked.

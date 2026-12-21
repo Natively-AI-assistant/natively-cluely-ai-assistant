@@ -366,9 +366,34 @@ describe('wiring', () => {
   test('LicenseManager reports an activation, and only an activation', { skip: !fs.existsSync(lm) && 'the private premium folder is not in this checkout' }, () => {
     const src = fs.readFileSync(lm, 'utf8');
     assert.equal(src.match(/licenceActivated\(/g)?.length, 1, 'one call');
-    assert.match(src, /storedLicenceChanged\(payload\);\s*(?:\/\/.*\n\s*)*licenceActivated\(payload\);/, 'right after the stored licence changed');
+    // Only the person's own activation (review 2026-12-21): the app's
+    // re-checks, the pack switch and restores rewrite the licence too.
+    assert.match(src, /storedLicenceChanged\(payload\);\s*(?:\/\/.*\n\s*)*if \(options\?\.origin === 'user'\) licenceActivated\(payload\);/, 'right after the stored licence changed, for the person\'s activation only');
+    assert.match(src, /origin: ActivationOrigin = 'app',/, 'activateWithApiKey: the app unless the caller says the person');
     const rewrite = src.slice(src.indexOf('private rewriteStoredLicense('));
     assert.doesNotMatch(rewrite.slice(0, rewrite.indexOf('\n    }\n')), /licenceActivated/);
     assert.match(src, /import \{[^}]*\blicenceActivated\b[^}]*\} from '\.\.\/\.\.\/\.\.\/electron\/services\/nativelyIdentity';/);
+  });
+
+  // The app's callers of activateWithApiKey (review 2026-12-21): only a key the
+  // person pasted under AI Providers is theirs. The held pack key put in place
+  // of a removed key, the pack switch, the restore after a failed pack save,
+  // Pro moved after a pack key is removed and the entitlement reconciler leave
+  // the origin at the 'app' default.
+  test('the app reports an activation only for the key the person pasted', () => {
+    const ipc = fs.readFileSync(path.join(ROOT, 'electron/ipcHandlers.ts'), 'utf8');
+    const handler = ipc.slice(ipc.indexOf("safeHandle('set-natively-api-key'"));
+    const body = handler.slice(0, handler.indexOf('\n  });\n'));
+    const pasted = body.indexOf("const pastedKey = typeof apiKey === 'string' ? apiKey.trim() : '';");
+    assert.ok(pasted > 0, 'the pasted key is kept');
+    assert.ok(pasted < body.indexOf('routePastedNativelyKey(cm, apiKey)'), 'captured before routing swaps in the held key');
+    assert.match(body, /activateWithApiKey\(\s*apiKey,\s*'entry',\s*pastedKey && apiKey\.trim\(\) === pastedKey \? 'user' : 'app',\s*\)/);
+    // The arguments of every call (up to its closing line), wherever it is.
+    const calls = ipc.split('activateWithApiKey(').slice(1).map((rest) => rest.slice(0, rest.search(/\)(?:\)|\.catch|;|\n\s*\);)/) + 1));
+    assert.ok(calls.length >= 5, `found ${calls.length} calls`);
+    assert.equal(calls.filter((c) => /'user'/.test(c)).length, 1, 'only set-natively-api-key can say the person');
+    for (const rel of ['electron/services/proEntitlementWiring.ts']) {
+      assert.doesNotMatch(fs.readFileSync(path.join(ROOT, rel), 'utf8'), /activateWithApiKey\([^)]*'user'/, rel);
+    }
   });
 });
