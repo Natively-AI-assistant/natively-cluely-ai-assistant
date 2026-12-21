@@ -10,6 +10,8 @@
  * Read in code, kept narrow:
  *  - the question names a weather, journey, day or season topic, asks or hopes something, and is put as small talk
  *    (here and now, the journey in, the season: "here it's", "this morning", "did anyone", "how was the drive");
+ *  - or it is a social remark: a pet, a sports result, a greeting passed on, a compliment on the place ("Élodie says
+ *    hello!", "Did you catch the race on Sunday?"; NATIVELY_SMALL_TALK_SOCIAL=0 leaves these out);
  *  - it is not a taught or worked question about weather ("what is that in Celsius?", "cold start", "winter tariff");
  *  - it asks nothing of the meeting's business: no cost, booking, permit, distance or what happens if.
  * The note gives a shape and quotes no sentence to copy. Replayed on all 27 recorded small-talk questions, two answers
@@ -33,6 +35,16 @@ const FRAME_RE = new RegExp([
   String.raw`\bare you (?:doing|going|planning) (?:anything|to|something)\b.*\b(?:for|over) (?:easter|christmas|paddy'?s day|the holidays|new year|the weekend)\b`,
   String.raw`\bdo you (?:ever )?get (?:used to|much)\b`, String.raw`\bis it (?:always|still|very|getting|warm|hot|cold)\b`, String.raw`\bis there still\b`, String.raw`\bhow is the weather\b`,
 ].join('|'), 'iu');
+/** Small talk that is a remark rather than a question: a pet, a sports result, a greeting passed on, a compliment on the place. */
+const SOCIAL_RE = new RegExp([
+  String.raw`\b(?:our|my|the) (?:new )?(?:puppy|dog|kitten|cat|baby|parrot)\b.{0,80}\b(?:barking|thinks|loves|keeps|sorry|meet)\b`, String.raw`\bsorry about (?:the|all the) (?:barking|noise|dog|baby)\b`,
+  String.raw`\bdid you (?:catch|see|watch) (?:the|that|last night's|yesterday's|sunday's|saturday's) (?:\w+ )?(?:match|game|race|final|derby|stage|fight|tournament)\b`,
+  String.raw`\b(?:says|said to say) (?:hello|hi)\b`, String.raw`\bsends? (?:his|her|their|you (?:his|her|their)) (?:regards|best|love)\b`,
+  String.raw`\bcan I just say\b`, String.raw`\b(?:this|the|your) new (?:office|staff room|room|building|kitchen|place|studio|shop|sign)\b.{0,60}\b(?:wonderful|lovely|beautiful|amazing|gorgeous|great|nice|bright)\b`,
+  String.raw`\byou run the (?:cleanest|nicest|best|friendliest|tidiest)\b`,
+  String.raw`\bwe (?:just )?had a (?:baby|little)\b`, String.raw`\b(?:it's|it is) your birthday\b`, String.raw`\bhappy birthday\b`, String.raw`\bfeliz cumpleaños\b`, String.raw`\bnew glasses\b`, String.raw`\bnew haircut\b`,
+  String.raw`\bI was in \p{Lu}[\p{L}-]+ (?:last|this) (?:summer|winter|spring|autumn|year|month|week)\b.{0,60}\bwhat a (?:beautiful|lovely|great|wonderful)\b`,
+].join('|'), 'iu');
 /** A taught or worked question about weather or seasons ("what is that in Celsius?", "is melting exothermic?"). */
 const SUBJECT_RE = /\b(?:what is|what's|what would|what percentage|in (?:fahrenheit|celsius)|exothermic|endothermic|control for|effect|how did .{1,30} do|cold (?:start|chain|storage|call)|tariff)\b/i;
 const BUSINESS_RE = /\b(?:cost|price|pay|book(?:ed|ing)?|permit|how far|how long|how many|how much|cancel(?:led|ed)?|what then|what happens|deliver(?:y|ed)?|deadline|refund|schedule|contract|quote|invoice|ticket)\b/i;
@@ -41,7 +53,8 @@ export const SMALL_TALK_NOTE = '\n(This is small talk. Write one or two short se
 
 export function isSmallTalk(question: string | undefined): boolean {
   const q = String(question ?? '').replace(/\s*\((?:referring to|follow-up to|rephrasing request):[\s\S]*\)\s*$/, '');
-  return q.length > 0 && q.length <= 220 && TOPIC_RE.test(q) && ASKS_RE.test(q) && FRAME_RE.test(q) && !BUSINESS_RE.test(q) && !SUBJECT_RE.test(q);
+  if (!(q.length > 0 && q.length <= 220) || BUSINESS_RE.test(q) || SUBJECT_RE.test(q)) return false;
+  return (TOPIC_RE.test(q) && ASKS_RE.test(q) && FRAME_RE.test(q)) || (process.env.NATIVELY_SMALL_TALK_SOCIAL !== '0' && SOCIAL_RE.test(q));
 }
 
 export function smallTalkNote(input: { question: string | undefined; heard: boolean }): string {

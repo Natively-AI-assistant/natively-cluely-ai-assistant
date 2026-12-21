@@ -31,3 +31,16 @@ describe('small talk', () => {
     try { assert.equal(smallTalkNote({ question: 'How was the drive up from Medellín?', heard: true }), ''); } finally { if (before === undefined) delete process.env.NATIVELY_SMALL_TALK_NOTE; else process.env.NATIVELY_SMALL_TALK_NOTE = before; }
   });
 });
+
+describe('small talk: social remarks', () => {
+  test('a pet, a sports result, a greeting passed on, a compliment, a baby, a birthday', () => {
+    for (const q of ['Sorry about the barking, that\'s Pupa, our new puppy. She thinks the laptop is another dog.', 'Oh, and Élodie Martin says hello! She guided for you two winters ago and told me to apply.',
+      'Did you catch the cycling race on Sunday? The kid from Musanze won the mountain stage.', 'First off, you run the cleanest storage place in Panama City.', 'Can I just say, this new staff room is wonderful.',
+      'Forgive me if I yawn: we had a baby girl three weeks ago, so sleep is a memory.', 'And I\'m told it\'s your birthday today. Feliz cumpleaños!', 'I was in Cluj last summer for a film festival. What a beautiful old town!']) assert.ok(isSmallTalk(q), q);
+  });
+  test('not when it asks the business, and the switch', () => {
+    assert.equal(isSmallTalk('Did you catch the price on the new kitchen? How much is the worktop?'), false);
+    const before = process.env.NATIVELY_SMALL_TALK_SOCIAL; process.env.NATIVELY_SMALL_TALK_SOCIAL = '0';
+    try { assert.equal(isSmallTalk('Oh, and Élodie Martin says hello!'), false); } finally { if (before === undefined) delete process.env.NATIVELY_SMALL_TALK_SOCIAL; else process.env.NATIVELY_SMALL_TALK_SOCIAL = before; }
+  });
+});

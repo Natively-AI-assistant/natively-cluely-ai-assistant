@@ -1,0 +1,43 @@
+// A clock time asked across two time zones is worked out in code (2026-12-21). The zone rules come from the ICU data
+// Electron ships on macOS and Windows alike; the test fixes "now" and names the places, so it does not depend on the
+// machine's own zone. NATIVELY_TIME_ZONE_CHECK=0 turns it off.
+//
+// Run: npm run build:electron && node --test electron/context-intelligence/__tests__/TimeZoneCheck2026_12_21.test.mjs
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const dist = path.resolve(process.cwd(), 'dist-electron/electron');
+const { timeZoneNote, placesIn } = await import(pathToFileURL(path.join(dist, 'context-intelligence/generation/timeZoneCheck.js')).href);
+const now = new Date(2027, 2, 11, 10, 0);
+
+describe('time zones worked out in code', () => {
+  test('a clock change between now and the day: the US has moved, Lithuania has not', () => {
+    const note = timeZoneNote({ question: "Let's talk again on Thursday the twenty fifth, four in the afternoon your time. What time is that for me?", heard: true, material: 'Darius lives in Chicago, normally 8 hours behind Vilnius.', now });
+    assert.match(note, /Thursday 25 March 2027/);
+    assert.match(note, /16:00 in Vilnius is 09:00 in Chicago/);
+    assert.match(note, /16:00 in Chicago is 23:00 in Vilnius/);
+    assert.match(note, /today Chicago is 8 hours behind Vilnius, on that day 7 hours behind/);
+  });
+  test('a spoken time, a city by another name, and both changing on the same day', () => {
+    const note = timeZoneNote({ question: 'Our stand-up is at nine thirty Berlin time. What time is that for you in Cluj, and does it change when the clocks go forward?', heard: true, material: '', now });
+    assert.match(note, /09:30 in Berlin is 10:30 in Cluj/);
+    assert.match(note, /same day \(Sunday 28 March 2027\), so the gap stays 1 hour/);
+  });
+  test('the day changes across the date line', () => {
+    const note = timeZoneNote({ question: 'If I call at eleven in the evening my time in London, what time is that for you in Tokyo?', heard: true, material: '', now });
+    assert.match(note, /23:00 in London is 08:00 in Tokyo on Friday 12 March 2027/);
+  });
+  test('not without a clock time, without a second zone, with three zones, or switched off', () => {
+    assert.equal(timeZoneNote({ question: 'What time works for you?', heard: true, material: 'Chicago and Vilnius', now }), '');
+    assert.equal(timeZoneNote({ question: 'Is four in the afternoon your time all right?', heard: true, material: 'We are both in Vilnius.', now }), '');
+    assert.equal(timeZoneNote({ question: 'Is four in the afternoon your time all right?', heard: true, material: 'Chicago, Vilnius, Tokyo', now }), '');
+    assert.equal(timeZoneNote({ question: 'Is four in the afternoon your time all right?', heard: false, material: 'Chicago and Vilnius', now }), '');
+    const before = process.env.NATIVELY_TIME_ZONE_CHECK; process.env.NATIVELY_TIME_ZONE_CHECK = '0';
+    try { assert.equal(timeZoneNote({ question: 'Is four in the afternoon your time all right?', heard: true, material: 'Chicago and Vilnius', now }), ''); } finally { if (before === undefined) delete process.env.NATIVELY_TIME_ZONE_CHECK; else process.env.NATIVELY_TIME_ZONE_CHECK = before; }
+  });
+  test('places: "Panama City" in Florida and "New Jersey" are not zones', () => {
+    assert.deepEqual(placesIn('the cleanest storage place in Panama City, and my cousin in New Jersey').map((p) => p.name), []);
+  });
+});
