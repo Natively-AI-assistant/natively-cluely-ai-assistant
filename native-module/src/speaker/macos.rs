@@ -21,20 +21,20 @@ impl SpeakerInput {
 
         if !force_sck {
             // Try CoreAudio Tap first (Default)
-            println!("[SpeakerInput] Initializing CoreAudio Tap backend...");
+            crate::capture_log::record("[SpeakerInput] Initializing CoreAudio Tap backend...".to_string());
             match core_audio::SpeakerInput::new(device_id.clone()) {
                 Ok(input) => {
-                    println!("[SpeakerInput] CoreAudio Tap backend initialized.");
+                    crate::capture_log::record("[SpeakerInput] CoreAudio Tap backend initialized.".to_string());
                     return Ok(Self {
                         backend: BackendInput::CoreAudio(input),
                     });
                 }
                 Err(e) => {
-                    println!("[SpeakerInput] CoreAudio Tap initialization failed: {}. Falling back to ScreenCaptureKit.", e);
+                    crate::capture_log::record(format!("[SpeakerInput] CoreAudio Tap initialization failed: {}. Falling back to ScreenCaptureKit.", e));
                 }
             }
         } else {
-            println!("[SpeakerInput] SCK backend explicitly requested.");
+            crate::capture_log::record("[SpeakerInput] SCK backend explicitly requested.".to_string());
         }
 
         // Fallback to ScreenCaptureKit

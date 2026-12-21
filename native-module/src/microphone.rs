@@ -232,13 +232,13 @@ impl MicrophoneStream {
         let sample_rate = config.sample_rate().0;
         let channels = config.channels() as usize;
 
-        println!(
+        crate::capture_log::record(format!(
             "[Microphone] Device: {}, Rate: {}Hz, Channels: {}, Format: {:?}",
             device.name().unwrap_or_default(),
             sample_rate,
             channels,
             config.sample_format()
-        );
+        ));
 
         // Create lock-free SPSC ring buffer
         let rb = HeapRb::<f32>::new(RING_BUFFER_SAMPLES);
@@ -255,6 +255,7 @@ impl MicrophoneStream {
         let err_signal_clone = err_signal.clone();
 
         // Build the stream with minimal callback
+        crate::capture_log::record("[Microphone] Building input stream...".to_string());
         let stream = build_input_stream(
             &device,
             &config,
@@ -283,7 +284,7 @@ impl MicrophoneStream {
                 .play()
                 .map_err(|e| anyhow::anyhow!("Failed to start stream: {}", e))?;
             self.is_running.store(true, Ordering::SeqCst);
-            println!("[Microphone] Stream started");
+            crate::capture_log::record("[Microphone] Stream started".to_string());
         }
         Ok(())
     }

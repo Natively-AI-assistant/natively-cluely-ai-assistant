@@ -259,6 +259,26 @@ function powerProps(marker, last) {
   return out
 }
 
+/**
+ * Which audio channels were mid-start when the run died (2026-12-21,
+ * electron/audio/captureStartGuard.ts): 'system', 'mic' or 'both'. Only for a
+ * run that did not end cleanly; a native crash in a capture start leaves it.
+ */
+export const AUDIO_START = Object.freeze(['system', 'mic', 'both'])
+
+function audioStartProps(marker, how) {
+  if (how !== 'vanished' && how !== 'crash') return {}
+  const a = marker.audioStart
+  if (!a || typeof a !== 'object') return {}
+  const pending = (p) => !!p && typeof p === 'object' && typeof p.at === 'string'
+  const system = pending(a.system)
+  const mic = pending(a.mic)
+  if (system && mic) return { audio_start: 'both' }
+  if (system) return { audio_start: 'system' }
+  if (mic) return { audio_start: 'mic' }
+  return {}
+}
+
 /** Renderer and helper exit reasons (Electron), as the catalogue spells them. */
 export const PROCESS_GONE_REASONS = Object.freeze([
   'crashed', 'oom', 'abnormal_exit', 'launch_failed', 'integrity_failure', 'memory_eviction', 'killed', 'other',
@@ -388,6 +408,7 @@ export function summarizeRunEnd(marker, currentVersion, evidence = {}) {
   if (reason === 'fatal-main-error') Object.assign(props, fatalProps(marker.quitMeta, marker.startedUp))
   Object.assign(props, contextProps(marker))
   Object.assign(props, powerProps(marker, last))
+  Object.assign(props, audioStartProps(marker, how))
 
   // Only known for markers that carry their version (2026-11-14 on).
   if (fromThisBuild && typeof currentVersion === 'string' && currentVersion) {

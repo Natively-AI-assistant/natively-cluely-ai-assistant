@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { CaptureStartWatch, effectiveSystemAudioDevice, systemAudioForceSck } from './captureStartGuard';
 import { loadNativeModule } from './nativeModuleLoader';
 import { normalizeSpeechEdge } from './speechEdge';
 import { rendererCaptureFallbackActive } from './fallback/fallbackPolicy';
@@ -50,10 +51,20 @@ export class SystemAudioCapture extends EventEmitter {
     // Tap / SCK / WASAPI handle has been released before the caller
     // constructs a new instance or restarts capture.
     private _teardownPromise: Promise<void> | null = null;
+    // Start breadcrumb (captureStartGuard): set just before the native start,
+    // cleared at the first chunk, an error, stop(), or after the start window.
+    private readonly startWatch = new CaptureStartWatch('system', flushNativeCaptureLog);
 
     constructor(deviceId?: string | null) {
         super();
-        this.deviceId = deviceId || null;
+        // A run that died while system audio was starting on the Core Audio tap
+        // moves it to ScreenCaptureKit for this app version (macOS only; see
+        // captureStartGuard). Every construction site goes through here.
+        const effective = effectiveSystemAudioDevice(process.platform, deviceId || null, systemAudioForceSck());
+        if (effective !== (deviceId || null)) {
+            console.warn(`[SystemAudioCapture] Using ScreenCaptureKit instead of "${deviceId || 'default'}": a previous run closed while system audio was starting.`);
+        }
+        this.deviceId = effective;
         if (!RustAudioCapture) {
             console.error('[SystemAudioCapture] Rust class implementation not found.');
         } else {
@@ -165,10 +176,12 @@ export class SystemAudioCapture extends EventEmitter {
 
             this.isRecording = true; // Set BEFORE start() to prevent re-entrant calls
 
+            this.startWatch.begin(this.deviceId);
             this.monitor.start((err: Error | null, chunk: Buffer) => {
                 // napi v3 ThreadsafeFunction passes (err, arg) format
                 if (err) {
                     flushNativeCaptureLog();
+                    this.startWatch.settle('error');
                     console.error('[SystemAudioCapture] Callback error:', err);
                     this.isRecording = false; // Allow recovery via restart
                     // The Rust DSP thread has exited (a fatal init failure, or the
@@ -212,7 +225,10 @@ export class SystemAudioCapture extends EventEmitter {
                     if (!this.isRecording) return;
                     this.chunkCount++;
                     // Init has finished by the first chunk: log how it went.
-                    if (this.chunkCount === 1) flushNativeCaptureLog();
+                    if (this.chunkCount === 1) {
+                        flushNativeCaptureLog();
+                        this.startWatch.settle('flowing');
+                    }
                     if (this.chunkCount <= 3 || this.chunkCount % 500 === 0) {
                         console.log(`[SystemAudioCapture] Chunk #${this.chunkCount}: ${chunk.length} bytes from Rust`);
                     }
@@ -271,6 +287,7 @@ export class SystemAudioCapture extends EventEmitter {
         } catch (error) {
             console.error('[SystemAudioCapture] Failed to start:', error);
             this.isRecording = false;
+            this.startWatch.settle('error');
             // ORPHAN-HANDLE FIX: monitor.start() can throw AFTER the Rust
             // constructor has allocated CoreAudio Tap / aggregate-device /
             // SCK resources and possibly spun up its DSP thread. The
@@ -336,6 +353,7 @@ export class SystemAudioCapture extends EventEmitter {
 
         console.log('[SystemAudioCapture] Stopping capture (deferred native teardown)...');
         this.isRecording = false;
+        this.startWatch.settle('stopped');
         const monitor = this.monitor;
         // Null the field synchronously so the next start() takes the lazy-init
         // branch and constructs a fresh Rust monitor. The Rust monitor.stop()

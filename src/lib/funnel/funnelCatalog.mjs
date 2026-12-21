@@ -392,6 +392,9 @@ export const FUNNEL_CATALOG = Object.freeze({
     // window hears a shutdown ('session-end'): with none open, a shutdown
     // reads as vanished.
     windows_open: INT,
+    // Which audio channels were mid-start when it died (2026-12-21): a native
+    // crash in the microphone or system-audio start. src/lib/funnel/runEnd.mjs.
+    audio_start: ['system', 'mic', 'both'],
   },
   // A window or helper process died while the app kept running (2026-12-07),
   // sent at once: app_run_ended only reaches us if the app is opened again, so

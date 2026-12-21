@@ -193,7 +193,7 @@ impl SpeakerInput {
             ));
         }
 
-        println!("[SpeakerInput] Initializing ScreenCaptureKit audio capture...");
+        crate::capture_log::record("[SpeakerInput] Initializing ScreenCaptureKit audio capture...".to_string());
 
         // ScreenCaptureKit captures ALL system audio, not per-device. If the
         // user picked a non-default output device they should be told that
@@ -321,7 +321,7 @@ impl SpeakerInput {
             ));
         }
 
-        println!("[SpeakerInput] Starting ScreenCaptureKit stream...");
+        crate::capture_log::record("[SpeakerInput] Starting ScreenCaptureKit stream...".to_string());
 
         use std::sync::{Condvar, Mutex};
 
@@ -336,7 +336,7 @@ impl SpeakerInput {
                 println!("[SpeakerInput] Check Screen Recording permission in System Settings!");
                 Err(anyhow::anyhow!("SCK start failed: {:?}", e))
             } else {
-                println!("[SpeakerInput] ✅ Stream started successfully!");
+                crate::capture_log::record("[SpeakerInput] ScreenCaptureKit stream started".to_string());
                 Ok(())
             };
             let (lock, cvar) = &*pair_clone;

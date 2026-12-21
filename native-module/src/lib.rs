@@ -362,7 +362,7 @@ impl SystemAudioCapture {
                 speaker::SpeakerInput::new(id)
             };
             // 1. SpeakerInput Init (takes 5-7 seconds — runs OFF main thread)
-            println!("[SystemAudioCapture] Background init starting...");
+            capture_log::record(format!("[SystemAudioCapture] {}: background init starting", tag));
             let input = match open(device_id.clone()) {
                 Ok(i) => i,
                 Err(e) => {

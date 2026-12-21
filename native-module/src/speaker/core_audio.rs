@@ -107,7 +107,7 @@ impl SpeakerInput {
         let Some(mode) = tap_mode(os_at_least(14, 4), os_at_least(14, 2), force_global) else {
             return Err(anyhow::anyhow!("CoreAudio process tap requires macOS 14.2+"));
         };
-        println!("[CoreAudioTap] Tap mode: {:?}", mode);
+        crate::capture_log::record(format!("[CoreAudioTap] Tap mode: {:?}", mode));
         let device_id = if force_global { None } else { device_id };
 
         // 1. Find the target output device
@@ -134,7 +134,7 @@ impl SpeakerInput {
         };
 
         let output_uid = output_device.uid()?;
-        println!("[CoreAudioTap] Target device UID: {}", output_uid);
+        crate::capture_log::record(format!("[CoreAudioTap] Target device UID: {}", output_uid));
         let output_uid_ns = ns::String::with_str(&output_uid.to_string());
 
         // 2. Create a device-scoped tap with explicit mute behavior.
@@ -159,7 +159,7 @@ impl SpeakerInput {
             TapMode::Global => global_tap_desc()?,
         };
         let tap = tap_desc.create_process_tap()?;
-        println!("[CoreAudioTap] Tap created: {:?}", tap.uid());
+        crate::capture_log::record(format!("[CoreAudioTap] Tap created: {:?}", tap.uid()));
 
         let sub_tap = cf::DictionaryOf::with_keys_values(
             &[ca::sub_device_keys::uid()],
@@ -230,10 +230,10 @@ impl SpeakerInput {
             .map_err(|_| anyhow::anyhow!("Failed to get ASBD from tap"))?;
         let format = av::AudioFormat::with_asbd(&asbd).unwrap();
         let channels = asbd.channels_per_frame;
-        println!(
+        crate::capture_log::record(format!(
             "[CoreAudioTap] Format: {}Hz, {}ch",
             asbd.sample_rate, channels
-        );
+        ));
 
         let buffer_size = 1024 * 128;
         let rb = HeapRb::<f32>::new(buffer_size);
@@ -251,7 +251,7 @@ impl SpeakerInput {
                 .unwrap_or(0),
             TapMode::Global => 0,
         };
-        println!("[CoreAudioTap] Output device input streams: {} (tap buffer index {})", tap_index, tap_index);
+        crate::capture_log::record(format!("[CoreAudioTap] Output device input streams: {} (tap buffer index {})", tap_index, tap_index));
 
         let mut ctx = Box::new(Ctx {
             format,
@@ -261,11 +261,14 @@ impl SpeakerInput {
             current_sample_rate: current_sample_rate.clone(),
         });
 
+        crate::capture_log::record("[CoreAudioTap] Creating aggregate device...".to_string());
         let agg_device = ca::AggregateDevice::with_desc(&agg_desc)?;
 
+        crate::capture_log::record("[CoreAudioTap] Aggregate device created; creating IO proc...".to_string());
         let proc_id = agg_device.create_io_proc_id(proc, Some(&mut *ctx))?;
+        crate::capture_log::record("[CoreAudioTap] Starting aggregate device...".to_string());
         let started_device = ca::device_start(agg_device, Some(proc_id))?;
-        println!("[CoreAudioTap] Aggregate device started successfully");
+        crate::capture_log::record("[CoreAudioTap] Aggregate device started successfully".to_string());
 
         // We now return the fully started device inside Ok.
         // If anything above fails, it yields an Err(), triggering SCK fallback smoothly!

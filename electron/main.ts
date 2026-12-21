@@ -8,6 +8,7 @@
 // ============================================================================
 import './nativeArchGate';
 import { summarizeRunEnd } from '../src/lib/funnel/runEnd.mjs';
+import { applyCaptureFallback, captureFallbackPath, setCaptureStartSink, type AudioStartState } from './audio/captureStartGuard';
 import { speechFailureCause } from '../src/lib/funnel/speechFailure.mjs';
 import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
 // Dev-only prompt recorder: must wrap fetch before any SDK client exists (inert unless NATIVELY_PROMPT_DEBUG=1, never when packaged).
@@ -12109,6 +12110,10 @@ if (!gotSingleInstanceLock) {
 
 ensureNativeModuleAbi();
 
+// What the previous run left about its audio starts (captureStartGuard), read
+// with its lifecycle marker before app ready and acted on after.
+let previousRunForCaptureGuard: { crashed: boolean; audioStart: AudioStartState | undefined } = { crashed: false, audioStart: undefined };
+
 async function initializeApp() {
   logStartupPhase('initializeApp:start');
 
@@ -12225,6 +12230,15 @@ async function initializeApp() {
     // diagnostics UI, and free insurance for the very report that triggered
     // this work.
     const prev = LifecycleTracker.getInstance().readPreviousSessionMarker();
+    previousRunForCaptureGuard = {
+      crashed: !!prev && LifecycleTracker.getInstance().didPreviousSessionCrash(),
+      audioStart: prev?.audioStart,
+    };
+    // Audio capture start breadcrumbs go on this run's marker (captureStartGuard).
+    setCaptureStartSink({
+      starting: (channel, route) => LifecycleTracker.getInstance().noteAudioStart(channel, route),
+      settled: (channel) => LifecycleTracker.getInstance().clearAudioStart(channel),
+    });
     if (prev && LifecycleTracker.getInstance().didPreviousSessionCrash()) {
       console.warn(
         `[Lifecycle] previous session ended unexpectedly: ` +
@@ -12242,6 +12256,21 @@ async function initializeApp() {
   // 2. Wait for app to be ready
   logStartupPhase('before-app-whenReady');
   await app.whenReady()
+  // A run that died while system audio was starting moves macOS system audio
+  // to ScreenCaptureKit for this app version (captureStartGuard). Before any
+  // meeting can start.
+  try {
+    applyCaptureFallback({
+      file: captureFallbackPath(app.getPath('userData')),
+      platform: process.platform,
+      previousRunCrashed: previousRunForCaptureGuard.crashed,
+      previousAudioStart: previousRunForCaptureGuard.audioStart,
+      currentVersion: app.getVersion(),
+      log: (line) => console.warn(line),
+    });
+  } catch (err) {
+    console.warn('[CaptureStartGuard] fallback decision failed (non-fatal):', err);
+  }
   nativeOomTrace.initialize()
   nativeOomTrace.record('app-ready', {
     pid: process.pid,
