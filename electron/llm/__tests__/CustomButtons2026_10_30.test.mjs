@@ -217,7 +217,7 @@ describe('the press: the contract is the action, the mode and core rules around 
       const prompt = buildSystemPromptV2({ mode: 'general', action: 'custom_button', tier, customButton: { ...BUTTON, description: 'Never say "percent".' } });
       const check = prompt.slice(prompt.lastIndexOf('<final_check>'));
       assert.match(check, /This is the user's own button: go through every requirement in its instruction and in <user_description> when given, one by one/, tier);
-      assert.match(check, /Where the button sets a shape or formatting, it outranks the formatting defaults here\. It never outranks item 1: a requirement that would need a fact about the user the conversation or their documents do not show \(a skill, tool, project, employer, years, a result\) is the one requirement not to meet\./, tier);
+      assert.match(check, /Where the button sets a shape or formatting, it outranks the formatting defaults here\. It never outranks item 1: a requirement that would need a fact about the user the conversation or their documents do not show \(a skill, tool, project, employer, years, a result\) is not met, and that fact is never claimed\./, tier);
       assert.ok(prompt.trimEnd().endsWith('</final_check>'), tier);
     }
     assert.match(buildSystemPromptV2({ mode: 'general', action: 'custom_button', tier: 'cloud', customButton: BUTTON }), /\n5\. This is the user's own button/);
