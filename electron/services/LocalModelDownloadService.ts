@@ -896,15 +896,16 @@ function prepareLocalSttDownload(modelId: string, deletePartial: (id: string) =>
 
 /**
  * A download worker, started with the system's proxy when there is one (see
- * utils/systemProxy.ts). With no proxy the Worker is created exactly as
- * before — no `env` option at all.
+ * utils/systemProxy.ts). With no proxy the worker gets no `env` option at all.
+ * It loads the model to check it, so it runs in its own utility process where
+ * that works, like every speech worker (utils/modelWorkerHost.ts).
  */
 function spawnLocalSttDownloadWorker(): Worker {
-  const { Worker } = require('worker_threads') as typeof import('worker_threads');
+  const { SPEECH_WORKER, spawnModelWorker } = require('../utils/modelWorkerHost') as typeof import('../utils/modelWorkerHost');
   const { resolveWhisperWorkerPath } = require('../audio/whisper/workerPathResolver') as typeof import('../audio/whisper/workerPathResolver');
   const { getCachedSystemProxy, workerEnvForProxy } = require('../utils/systemProxy') as typeof import('../utils/systemProxy');
   const env = workerEnvForProxy(getCachedSystemProxy());
-  return trackOnnxWorker(env ? new Worker(resolveWhisperWorkerPath(), { env }) : new Worker(resolveWhisperWorkerPath()), 'model_check');
+  return trackOnnxWorker(spawnModelWorker(resolveWhisperWorkerPath(), env ? { ...SPEECH_WORKER, env } : SPEECH_WORKER), 'model_check');
 }
 
 async function prepareLocalSttDownloadEnvironment(): Promise<void> {

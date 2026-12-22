@@ -3143,6 +3143,57 @@
       }
     },
     {
+      "name": "child_gone",
+      "tells": "A helper process of the app crashed: the graphics process, or a utility process such as the local speech model's own process (electron/utils/modelWorkerHost.ts) or the network service. Sent at once, also when no crash dump was written (out of memory, a helper that could not start); native_crash follows when there is a dump. Crashes only, never while the app quits. One per time it happens.",
+      "fields": {
+        "process": {
+          "type": "string",
+          "meaning": "Which kind of helper: 'gpu' (graphics), 'utility' (a service process), 'other'.",
+          "values": [
+            "gpu",
+            "utility",
+            "other"
+          ]
+        },
+        "service": {
+          "type": "string",
+          "meaning": "Which utility process, by the name it was started with: 'speech' (the local speech model), 'auto_answer' (the Auto Answer decider), 'network', 'storage', 'audio', 'video_capture' (Chromium's own services), 'other'. Only for process 'utility'.",
+          "values": [
+            "speech",
+            "auto_answer",
+            "network",
+            "storage",
+            "audio",
+            "video_capture",
+            "other"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "Why it ended, as Electron says on both systems: 'crashed', 'oom' (out of memory), 'abnormal-exit', 'launch-failed' (it could not start, for example blocked by a security product), 'integrity-failure', 'unknown'.",
+          "values": [
+            "crashed",
+            "oom",
+            "abnormal-exit",
+            "launch-failed",
+            "integrity-failure",
+            "killed",
+            "clean-exit",
+            "memory-eviction",
+            "unknown"
+          ]
+        },
+        "exit_code": {
+          "type": "number",
+          "meaning": "The process's exit code: on macOS the signal for a crash (11 a bad memory access, 6 an abort), on Windows the exception code as a signed number (for example -1073741819, which is 0xC0000005, a bad memory access)."
+        },
+        "meeting": {
+          "type": "boolean",
+          "meaning": "A meeting was running."
+        }
+      }
+    },
+    {
       "name": "native_crash",
       "tells": "A process of the app crashed in native code (the audio module, a local model's runtime, Electron, a graphics driver): the summary the app read from the crash dump at its next scan, minutes or a launch later. Never the dump itself, which stays on the computer. One per dump. electron/diagnostics/crashReports.ts.",
       "fields": {

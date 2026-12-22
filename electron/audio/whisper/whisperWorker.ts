@@ -14,7 +14,8 @@
  * the compiler never sees the import expression and Node.js handles it
  * natively as a true dynamic ESM import at runtime.
  */
-import { parentPort } from 'worker_threads';
+import { parentPort as threadPort } from 'worker_threads';
+import { announceToHost, endWorkerAfterFailure, hostPortFor } from '../../utils/workerHostPort';
 import { createWhisperTaskQueue } from './whisperTaskQueue';
 import { WhisperProgressAggregator } from './whisperProgressAggregator';
 import { downloadModelFilesResumable } from './resumableDownload';
@@ -41,6 +42,19 @@ import { trustSystemCertificates } from '../../utils/systemCertificates';
 
 // Model downloads run on this thread, and the CA list is per thread.
 trustSystemCertificates();
+
+// A worker thread or its own utility process (utils/modelWorkerHost.ts): the
+// same messages either way. In a utility process the host waits for the hello
+// on the last line of this file before it sends anything.
+const parentPort = hostPortFor(threadPort, process as { parentPort?: any });
+
+// What was said stays out of this worker's log lines unless asked for
+// (NATIVELY_STT_LOG_TEXT=1, for tuning the filters): in a utility process these
+// lines are written to natively_debug.log, which users send to support.
+const LOG_SPEECH_TEXT = process.env.NATIVELY_STT_LOG_TEXT === '1';
+function speechForLog(text: string, max: number): string {
+  return LOG_SPEECH_TEXT ? JSON.stringify(text.slice(0, max)) : `(${text.length} chars)`;
+}
 
 let pipe: any = null;
 let loadedModelId = '';
@@ -182,7 +196,7 @@ async function updatePromptCache(promptText: string): Promise<void> {
   }
 }
 
-if (!parentPort) throw new Error('whisperWorker must be run as a Worker thread');
+if (!parentPort) throw new Error('whisperWorker must be run as a Worker thread or a utility process');
 
 // Loads @huggingface/transformers via a real dynamic import() at runtime.
 // Using new Function prevents TypeScript from rewriting import() → require()
@@ -277,7 +291,9 @@ async function initParakeetChannel(msg: any, channelId: string): Promise<void> {
           // request failing quietly.
           onUnexpectedExit: (error: Error) => {
             parentPort!.postMessage({ type: 'error', message: `Parakeet Neural Engine helper stopped: ${error.message}` });
-            process.exit(1);
+            // process.exit(1) in a thread; killed in a utility process, whose own
+            // exit aborts in onnxruntime's teardown (utils/workerHostPort.ts).
+            endWorkerAfterFailure(parentPort, 1);
           },
         });
       }
@@ -1098,17 +1114,17 @@ async function runWhisperTranscribe(msg: any): Promise<void> {
       }
     }
     if (text && noSpeechProb !== null && noSpeechProb > NO_SPEECH_THRESHOLD) {
-      console.log(`[WhisperWorker] Dropped as no speech (p=${noSpeechProb.toFixed(2)}, logprob ${logprob === null ? 'n/a' : logprob.toFixed(2)}): ${JSON.stringify(text.slice(0, 80))}`);
+      console.log(`[WhisperWorker] Dropped as no speech (p=${noSpeechProb.toFixed(2)}, logprob ${logprob === null ? 'n/a' : logprob.toFixed(2)}): ${speechForLog(text, 80)}`);
       text = '';
     } else if (text && logprobFloor !== null && logprob !== null && logprob < logprobFloor) {
-      console.log(`[WhisperWorker] Dropped as low confidence (logprob ${logprob.toFixed(2)}, no_speech p=${noSpeechProb?.toFixed(2) ?? 'n/a'}): ${JSON.stringify(text.slice(0, 80))}`);
+      console.log(`[WhisperWorker] Dropped as low confidence (logprob ${logprob.toFixed(2)}, no_speech p=${noSpeechProb?.toFixed(2) ?? 'n/a'}): ${speechForLog(text, 80)}`);
       text = '';
     } else if (text && looksLikeLoop(text)) {
-      console.log(`[WhisperWorker] Dropped as a repetition loop: ${JSON.stringify(text.slice(0, 80))}`);
+      console.log(`[WhisperWorker] Dropped as a repetition loop: ${speechForLog(text, 80)}`);
       text = '';
     } else if (!streaming && noSpeechProb !== null) {
       // One line per final: a model slower than speech shows here first.
-      console.log(`[WhisperWorker] final ${(msg.audio.length / 16000).toFixed(1)}s audio in ${Date.now() - startedAt}ms, no_speech p=${noSpeechProb.toFixed(2)}, logprob ${logprob === null ? 'n/a' : logprob.toFixed(2)}: ${JSON.stringify(text.slice(0, 60))}`);
+      console.log(`[WhisperWorker] final ${(msg.audio.length / 16000).toFixed(1)}s audio in ${Date.now() - startedAt}ms, no_speech p=${noSpeechProb.toFixed(2)}, logprob ${logprob === null ? 'n/a' : logprob.toFixed(2)}: ${speechForLog(text, 60)}`);
     }
     parentPort!.postMessage({
       type: streaming ? 'partial' : 'result',
@@ -1123,3 +1139,7 @@ async function runWhisperTranscribe(msg: any): Promise<void> {
     });
   }
 }
+
+// Last line: every listener above is attached, so a utility process host may
+// send now (utils/workerHostPort.ts). A thread gets no hello.
+announceToHost(parentPort);

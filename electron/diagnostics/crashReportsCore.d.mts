@@ -18,3 +18,7 @@ export function crashEventProps(
   live?: { meeting: boolean; models: string[] } | null,
 ): Record<string, string | number | boolean | string[]>;
 export function crashLogLine(summary: MinidumpSummary, fileName: string): string;
+export function childGoneProps(
+  details: { type?: string; reason?: string; exitCode?: number; name?: string } | null | undefined,
+  live?: { meeting: boolean } | null,
+): { process: 'gpu' | 'utility' | 'other'; reason: string; exit_code: number; meeting: boolean; service?: string } | null;

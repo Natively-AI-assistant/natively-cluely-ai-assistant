@@ -16,6 +16,7 @@
  */
 
 import { Worker } from 'worker_threads';
+import { SPEECH_WORKER, spawnModelWorker } from '../../utils/modelWorkerHost';
 import fs from 'fs';
 import { app } from 'electron';
 import path from 'path';
@@ -527,7 +528,8 @@ class ModelPreloader {
         // acquireOnnxSlot's contract), so the empty .catch() is genuinely
         // unreachable, kept purely as a chain guard.
         writeLoadSentinel(modelId);
-        const w = trackOnnxWorker(new Worker(workerPath), 'stt_preload');
+        // Own utility process where that works (utils/modelWorkerHost.ts).
+        const w = trackOnnxWorker(spawnModelWorker(workerPath, SPEECH_WORKER), 'stt_preload');
         this.loadingWorker = w;
         this.attachSlotToWorker(w, acquireOnnxSlot('high', 1));
         w.on('exit', (code) => {

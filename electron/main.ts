@@ -34,6 +34,7 @@ import { FatalMainProcessCoordinator } from "./utils/fatalMainProcess"
 import { APPLE_SILICON_NOTICE_DELAY_MS, maybeShowAppleSiliconNotice } from "./utils/appleSiliconNotice"
 import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, GpuCrashLoopDetector, isProcessCrashReason, recordGpuFallback, type GpuFallbackReason, type GpuRecordOutcome } from "./utils/gpuFallback"
 import { recordFreezeLocally, scanCrashDumps, startCrashReporter } from "./diagnostics/crashReports"
+import { childGoneProps } from "./diagnostics/crashReportsCore.mjs"
 import { getDiagnosticState, noteAudioStarting, onDiagnosticState, updateDiagnosticState, type DiagnosticState } from "./diagnostics/diagnosticState"
 import { holdFreezeWatch, setFreezeWatchState, startFreezeWatch, type FreezeState } from "./diagnostics/freezeWatch"
 import { onLocalModelsChanged } from "./utils/onnxWorkerShutdown"
@@ -14073,7 +14074,15 @@ if (process.env.THINKING_MATRIX === '1') {
     if (details?.type === 'GPU' && isProcessCrashReason(details?.reason) && gpuCrashLoop.note()) {
       recordGpuFallbackSafely('gpu_crash_loop');
     }
-    if (isProcessCrashReason(details?.reason)) scheduleCrashScan(20_000);
+    if (isProcessCrashReason(details?.reason)) {
+      // child_gone at once (which helper, why, its exit code; the local speech
+      // model's own process is 'speech', utils/modelWorkerHost.ts), then the dump.
+      try {
+        const props = childGoneProps(details, getDiagnosticState());
+        if (props) require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'child_gone', status: 'error', properties: props });
+      } catch { /* telemetry never into crash handling */ }
+      scheduleCrashScan(20_000);
+    }
   });
 
   // TODO(electron43): dead event on Electron 43; remove after verifying child-process-gone covers GPU crashes on macOS+Windows
