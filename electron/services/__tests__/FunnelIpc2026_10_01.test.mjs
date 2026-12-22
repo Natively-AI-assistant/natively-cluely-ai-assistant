@@ -346,7 +346,7 @@ describe('funnel telemetry through the real IPC handlers', { skip: HAVE_BUILD ? 
     assert.equal(await call('get-usage-statistics'), true);
   });
 
-  test('turning it off stops events, stops link tagging, and discards what was queued', async () => {
+  test('turning it off stops events and discards what was queued; a checkout link stays tagged as purchase evidence', async () => {
     assert.ok(queue().length > 0, 'precondition: events are waiting');
     // The diagnostics relay's unsent events (telemetry/desktopRelay.ts) go in the same step, relay running or
     // not. The day's routine budget stays (final fix wave M3): off and on again must not restart the allowance.
@@ -366,7 +366,19 @@ describe('funnel telemetry through the real IPC handlers', { skip: HAVE_BUILD ? 
     assert.deepEqual(tracked.result, { ok: true, result: 'disabled' });
     const link = await during(() => call('open-external', PRO_LINK, { surface: 'trial_card' }));
     assert.deepEqual(link.result, { ok: true }, 'the link still opens');
-    assert.equal(opened.at(-1), PRO_LINK, 'exactly as written: no install id on it');
+    // Whatever Usage statistics says, a checkout link carries the install id and
+    // goes by way of heynatively.com/checkout: it is the purchase evidence should
+    // the payment be disputed (Evin, 2026-12-20; 15caad757 FunnelTelemetry
+    // tagOutgoingUrl). Only counting it (checkout_opened) is switched off,
+    // asserted by the zero events below.
+    const offLink = dodoLink(opened.at(-1));
+    assert.equal(offLink.searchParams.get('metadata_install_id'), installId(), 'the install id still rides on a checkout link');
+    assert.equal(offLink.searchParams.get('metadata_surface'), 'trial_card');
+    assert.ok(!opened.at(-1).includes('funnel-ipc-test-hardware-id'), 'the hardware id is never put on a link');
+    const plain = await during(() => call('open-external', 'https://heynatively.com/help', { surface: 'trial_card' }));
+    assert.deepEqual(plain.result, { ok: true });
+    assert.equal(opened.at(-1), 'https://heynatively.com/help', 'any other link leaves exactly as written');
+    assert.equal(plain.events.length, 0);
     const card = await during(() => call('cards:record', 'support', 'shown'));
     assert.equal(card.result.ok, true, 'the card ledger itself is unaffected');
     assert.equal(tracked.events.length + link.events.length + card.events.length, 0);
