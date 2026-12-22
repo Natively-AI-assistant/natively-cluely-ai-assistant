@@ -186,6 +186,11 @@ function installEarlyStartupExitSafely(): void {
       : {};
     const repoRoot = packaged ? undefined : findRepoRoot(__dirname);
     const result = nativeArch.verifyAll(repoRoot, verifyOpts);
+    if (result.translated) {
+      // 2026-12-22: allowed. The x64 binaries load in this x64 (Rosetta)
+      // process; main.ts offers the Apple Silicon build once per version.
+      console.warn('[nativeArch] Intel build running under Rosetta on Apple Silicon: starting; the Apple Silicon build will be offered');
+    }
     if (result.ok || result.skipped) return;
     const detail = packaged
       ? `Detected: ${result.hardware}\n` +

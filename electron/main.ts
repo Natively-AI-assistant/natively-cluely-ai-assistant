@@ -31,6 +31,7 @@ import { SttReconnectNotice } from "./audio/sttReconnectNotice.mjs"
 import { CaptureRecoveryLatch } from "./audio/captureRecoveryLatch.mjs"
 import { OutputRouteMismatchDetector } from "./audio/outputRouteMismatch.mjs"
 import { FatalMainProcessCoordinator } from "./utils/fatalMainProcess"
+import { APPLE_SILICON_NOTICE_DELAY_MS, maybeShowAppleSiliconNotice } from "./utils/appleSiliconNotice"
 import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, GpuCrashLoopDetector, isProcessCrashReason, recordGpuFallback, type GpuFallbackReason, type GpuRecordOutcome } from "./utils/gpuFallback"
 import { installResilientDnsLookup } from "./utils/resilientDnsLookup"
 import { trustSystemCertificates } from "./utils/systemCertificates"
@@ -13644,6 +13645,25 @@ if (process.env.THINKING_MATRIX === '1') {
   logStartupPhase('initializeApp:complete');
   try { require('./utils/lifecycleTracker').LifecycleTracker.getInstance().markStartedUp(); } catch { /* best-effort */ }
   markStartupComplete();
+
+  // An Intel build on an Apple Silicon Mac now starts (lib/nativeArch.cjs
+  // verifyAll); once per version it offers the Apple Silicon build, never
+  // while Undetectable is on or a meeting runs (utils/appleSiliconNotice.ts).
+  const appleSiliconNoticeTimer = setTimeout(() => {
+    void maybeShowAppleSiliconNotice({
+      platform: process.platform,
+      isPackaged: app.isPackaged,
+      translated: () => (app as any).runningUnderARM64Translation === true,
+      undetectableOn: () => appState.getUndetectable(),
+      meetingActive: () => appState.getIsMeetingActive(),
+      currentVersion: app.getVersion(),
+      userDataDir: app.getPath('userData'),
+      showMessageBox: (opts) => require('electron').dialog.showMessageBox(opts),
+      openExternal: (url) => shell.openExternal(url),
+      log: (line) => console.log(line),
+    });
+  }, APPLE_SILICON_NOTICE_DELAY_MS);
+  appleSiliconNoticeTimer.unref?.();
 
   // Refresh each keyed provider's model catalogue once it is older than its TTL
   // (LiveModelCatalogService.ttlFor), off the launch path, then re-check hourly:
