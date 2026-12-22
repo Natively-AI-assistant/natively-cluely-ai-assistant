@@ -26,6 +26,19 @@ impl EndingFlag {
     }
 }
 
+/// What `join_within()` did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JoinOutcome {
+    /// No thread was owned.
+    Idle,
+    /// The thread returned within the limit and was joined.
+    Joined,
+    /// The thread was still running at the limit. Its handle was dropped: it
+    /// finishes on its own, and the slot is free for a new run. The caller
+    /// must have told it to stop with a flag only that run reads.
+    Detached,
+}
+
 /// What `check()` found in the slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SlotState {
@@ -95,6 +108,29 @@ impl CaptureThread {
         let ending = EndingFlag(Arc::new(AtomicBool::new(false)));
         self.ending = ending.clone();
         self.handle = Some(thread::spawn(move || body(ending)));
+    }
+
+    /// Waits at most `limit` for the thread to return, then joins it; past the
+    /// limit, lets it go (Detached). The caller signals it to stop first.
+    ///
+    /// stop() used to join with no limit on the JS thread, so stopping system
+    /// audio while it was still setting up froze the app for the rest of the
+    /// set-up (5-7 s on macOS) and for good if a Windows audio driver hung.
+    pub(crate) fn join_within(&mut self, limit: Duration) -> JoinOutcome {
+        let Some(handle) = &self.handle else {
+            return JoinOutcome::Idle;
+        };
+        let deadline = Instant::now() + limit;
+        while !handle.is_finished() {
+            if Instant::now() >= deadline {
+                // Dropping a JoinHandle detaches its thread.
+                self.handle = None;
+                return JoinOutcome::Detached;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        self.join();
+        JoinOutcome::Joined
     }
 
     /// Waits for the thread to return; the caller signals it to stop first.
@@ -213,6 +249,71 @@ mod tests {
         let mut slot = CaptureThread::new();
         slot.spawn(|_ending| {});
         slot.spawn(|_ending| {});
+    }
+
+    #[test]
+    fn join_within_joins_a_thread_that_returns_in_time() {
+        let mut slot = CaptureThread::new();
+        assert_eq!(slot.join_within(Duration::from_millis(10)), JoinOutcome::Idle);
+        slot.spawn(|_ending| thread::sleep(Duration::from_millis(20)));
+        assert_eq!(slot.join_within(Duration::from_secs(2)), JoinOutcome::Joined);
+        assert_eq!(slot.check(), SlotState::Idle);
+    }
+
+    #[test]
+    fn join_within_lets_a_stuck_thread_go_and_frees_the_slot() {
+        let mut slot = CaptureThread::new();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        slot.spawn(move |_ending| {
+            let _ = release_rx.recv();
+        });
+        let started = Instant::now();
+        assert_eq!(slot.join_within(Duration::from_millis(30)), JoinOutcome::Detached);
+        assert!(started.elapsed() < Duration::from_millis(500), "the limit holds");
+        assert_eq!(slot.check(), SlotState::Idle, "a new run can start at once");
+        slot.spawn(|_ending| {});
+        assert_eq!(slot.join_within(Duration::from_secs(2)), JoinOutcome::Joined);
+        release_tx.send(()).unwrap();
+    }
+
+    #[test]
+    fn a_zero_limit_still_joins_a_thread_that_already_returned() {
+        let mut slot = CaptureThread::new();
+        slot.spawn(|_ending| {});
+        while slot.handle.as_ref().is_some_and(|h| !h.is_finished()) {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(slot.join_within(Duration::ZERO), JoinOutcome::Joined);
+    }
+
+    // The pattern SystemAudioCapture::stop() relies on: each run reads its own
+    // stop flag, so a run let go during set-up neither publishes nor reports
+    // once a newer run has started, and the newer run is unaffected.
+    #[test]
+    fn a_run_let_go_during_set_up_stays_out_of_the_next_run() {
+        let published = Arc::new(AtomicUsize::new(0));
+        let mut slot = CaptureThread::new();
+        let run = |slot: &mut CaptureThread, published: Arc<AtomicUsize>, setup: Duration| {
+            let stop = Arc::new(AtomicBool::new(false));
+            let flag = stop.clone();
+            slot.spawn(move |_ending| {
+                thread::sleep(setup); // stands in for SpeakerInput::new + stream()
+                if flag.load(Ordering::SeqCst) {
+                    return; // stopped during set-up: drop the stream, publish nothing
+                }
+                published.fetch_add(1, Ordering::SeqCst);
+            });
+            stop
+        };
+        let first = run(&mut slot, published.clone(), Duration::from_millis(150));
+        first.store(true, Ordering::SeqCst);
+        let started = Instant::now();
+        assert_eq!(slot.join_within(Duration::ZERO), JoinOutcome::Detached);
+        assert!(started.elapsed() < Duration::from_millis(50), "stop during set-up does not wait for it");
+        let _second = run(&mut slot, published.clone(), Duration::from_millis(10));
+        assert_eq!(slot.join_within(Duration::from_secs(2)), JoinOutcome::Joined);
+        thread::sleep(Duration::from_millis(250)); // the first run finishes its set-up
+        assert_eq!(published.load(Ordering::SeqCst), 1, "only the second run published");
     }
 
     // The thread ending without raising the flag (a path that forgot to)

@@ -343,6 +343,11 @@ export class SystemAudioCapture extends EventEmitter {
      * the libuv event loop. The Electron main process returns to the IPC caller
      * (renderer's "Stop" button) without waiting on the native teardown.
      *
+     * Since 2026-12-22 the native stop waits at most 3 s for a run that is
+     * capturing and not at all for one still setting up: that run reads its
+     * own stop flag when set-up ends and drops what it opened. "Released"
+     * below then means "will be released when its set-up ends".
+     *
      * Safety: once `isRecording = false`, no more `'data'` events will be wired
      * (the JS-side guard short-circuits) and the native callback is a no-op
      * after the Rust side flips its own atomic. So deferring the native stop is
@@ -381,13 +386,21 @@ export class SystemAudioCapture extends EventEmitter {
             // begins. The resolve() at the end of this body is what makes
             // `await capture.stop()` mean "native HAL handle is now released".
             setImmediate(() => {
+                // No backend yet: the run is still setting up, and the native
+                // stop lets it finish that in the background instead of
+                // waiting for it (lib.rs SystemAudioCapture::stop).
+                let settingUp = false;
+                try { settingUp = startToken !== null && typeof monitor?.getActiveBackend === 'function' && String(monitor.getActiveBackend() ?? '') === ''; } catch { settingUp = false; }
                 try {
                     monitor?.stop();
                 } catch (e) {
                     console.error('[SystemAudioCapture] Error stopping (deferred):', e);
                 }
-                flushNativeCaptureLog();
-                if (startToken !== null) this.startWatch.settle('stopped', startToken);
+                const flushed = flushNativeCaptureLog();
+                if (startToken !== null) {
+                    if (settingUp) this.startWatch.settleAfterDetachedSetup(startToken, flushed);
+                    else this.startWatch.settle('stopped', startToken);
+                }
                 resolve();
             });
         });

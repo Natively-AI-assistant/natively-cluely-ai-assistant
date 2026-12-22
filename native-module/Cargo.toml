@@ -124,3 +124,8 @@ strip = "debuginfo"
 [features]
 # Dev-only: see src/fault_injection.rs. Never enabled for shipped builds.
 fault-injection = []
+
+# cpal 0.15.3 with the macOS chosen-device stream leak fixed (the fix cpal
+# 0.16.0 shipped). See vendor/cpal/NATIVELY-PATCH.md.
+[patch.crates-io]
+cpal = { path = "vendor/cpal" }

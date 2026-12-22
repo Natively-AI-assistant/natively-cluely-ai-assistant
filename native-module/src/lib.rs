@@ -4,7 +4,7 @@
 extern crate napi_derive;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use capture_thread::{CaptureThread, SlotState};
+use capture_thread::{CaptureThread, JoinOutcome, SlotState};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -236,9 +236,18 @@ fn is_strict_device(device_id: Option<&str>) -> bool {
     device_id == Some("sck-strict")
 }
 
+/// How long stop() waits for a run that is already capturing to drop its
+/// stream (SpeakerStream's own stop wait is 2 s). A run still setting up is
+/// not waited for at all: it reads its stop flag when set-up ends and goes.
+const STOP_JOIN_LIMIT: Duration = Duration::from_millis(3000);
+
 #[napi]
 pub struct SystemAudioCapture {
+    /// The current run's stop flag. Each start() makes a new one, so a run
+    /// stop() let go during set-up cannot be revived by the next start().
     stop_signal: Arc<AtomicBool>,
+    /// Raised by the current run once set-up is done and it is capturing.
+    capturing: Arc<AtomicBool>,
     capture_thread: CaptureThread,
     /// Shared atomic EMITTED sample rate — the rate of the PCM actually handed to
     /// JS/STT. Equals CANONICAL_STT_RATE (16000) when the resampler is active,
@@ -274,6 +283,7 @@ impl SystemAudioCapture {
 
         Ok(SystemAudioCapture {
             stop_signal: Arc::new(AtomicBool::new(false)),
+            capturing: Arc::new(AtomicBool::new(false)),
             capture_thread: CaptureThread::new(),
             // Emitted rate is the canonical STT rate by default (resampler active).
             sample_rate: Arc::new(AtomicU32::new(CANONICAL_STT_RATE)),
@@ -349,8 +359,17 @@ impl SystemAudioCapture {
         // A (re)start means this channel is silent until proven otherwise.
         report_speech_edge(channel_state::Channel::Interviewer, false, &speech_edge_tsfn);
 
-        self.stop_signal.store(false, Ordering::SeqCst);
+        // Everything this run writes is its own (2026-12-22): a run that stop()
+        // let go during set-up may still be finishing it when this one starts,
+        // and must neither be revived by a reset flag nor publish its rate or
+        // backend over this run's.
+        self.stop_signal = Arc::new(AtomicBool::new(false));
+        self.capturing = Arc::new(AtomicBool::new(false));
+        self.sample_rate = Arc::new(AtomicU32::new(CANONICAL_STT_RATE));
+        self.native_sample_rate = Arc::new(AtomicU32::new(48000));
+        self.active_backend = Arc::new(Mutex::new(String::new()));
         let stop_signal = self.stop_signal.clone();
+        let capturing = self.capturing.clone();
         let sample_rate_shared = self.sample_rate.clone();
         let native_rate_shared = self.native_sample_rate.clone();
         let active_backend_shared = self.active_backend.clone();
@@ -388,10 +407,14 @@ impl SystemAudioCapture {
                         e,
                         if retry_default { "Trying default..." } else { "Strict device: no retry on the default." }
                     ));
-                    let retried = if retry_default { open(None) } else { Err(e) };
+                    // No retry for a run that was stopped meanwhile.
+                    let retried = if retry_default && !stop_signal.load(Ordering::SeqCst) { open(None) } else { Err(e) };
                     match retried {
                         Ok(i) => i,
                         Err(e2) => {
+                            if stopped_during_setup(&stop_signal, &tag, "a failed set-up") {
+                                return;
+                            }
                             let msg = format!(
                                 "[SystemAudioCapture] FATAL: All init attempts failed: {}",
                                 e2
@@ -414,9 +437,15 @@ impl SystemAudioCapture {
                 }
             };
 
+            if stopped_during_setup(&stop_signal, &tag, "opening the stream") {
+                return;
+            }
             let mut stream = match input.stream() {
                 Ok(s) => s,
                 Err(e) => {
+                    if stopped_during_setup(&stop_signal, &tag, "a failed stream()") {
+                        return;
+                    }
                     let msg = format!(
                         "[SystemAudioCapture] FATAL: stream() failed: {}",
                         e
@@ -431,6 +460,9 @@ impl SystemAudioCapture {
                     return;
                 }
             };
+            if stopped_during_setup(&stop_signal, &tag, "publishing the stream") {
+                return; // the stream is dropped here, which stops it
+            }
             if let Ok(mut b) = active_backend_shared.lock() {
                 *b = stream.backend_name().to_string();
             }
@@ -508,6 +540,7 @@ impl SystemAudioCapture {
             // PERF: coalesce up to CHUNK_BATCH_COUNT frames into one tsfn call.
             // Cuts V8 boundary crossings 3× with no perceptible STT-side latency.
             let mut emitter = BatchEmitter::new(chunk_size * 2);
+            capturing.store(true, Ordering::SeqCst);
 
             loop {
                 if stop_signal.load(Ordering::Relaxed) {
@@ -641,19 +674,45 @@ impl SystemAudioCapture {
         Ok(())
     }
 
+    /// Stops the current run without holding the JS thread for long: a run
+    /// still setting up is let go at once (it reads its own stop flag when
+    /// set-up ends, drops what it opened and returns, reporting nothing); a
+    /// run that is capturing gets STOP_JOIN_LIMIT to drop its stream.
     #[napi]
     pub fn stop(&mut self) {
         self.stop_signal.store(true, Ordering::SeqCst);
+        let capturing = self.capturing.load(Ordering::SeqCst);
+        let limit = if capturing { STOP_JOIN_LIMIT } else { Duration::ZERO };
         let started = Instant::now();
-        if self.capture_thread.join() {
-            capture_log::record(format!(
+        match self.capture_thread.join_within(limit) {
+            JoinOutcome::Idle => {}
+            JoinOutcome::Joined => capture_log::record(format!(
                 "[SystemAudioCapture] {} stop: run {} joined in {} ms",
                 self.log_id,
                 self.runs,
                 started.elapsed().as_millis()
-            ));
+            )),
+            JoinOutcome::Detached => capture_log::record(format!(
+                "[SystemAudioCapture] {} stop: run {} was still {} after {} ms; it finishes on its own",
+                self.log_id,
+                self.runs,
+                if capturing { "stopping its stream" } else { "setting up" },
+                started.elapsed().as_millis()
+            )),
         }
     }
+}
+
+/// For the capture thread: true (and logged) when stop() came while this run
+/// was still setting up, so it should drop what it opened and return quietly.
+/// A stopped run reports no error: the wrapper would read one as a failed
+/// capture and rebuild it.
+fn stopped_during_setup(stop_signal: &AtomicBool, tag: &str, at: &str) -> bool {
+    if !stop_signal.load(Ordering::SeqCst) {
+        return false;
+    }
+    capture_log::record(format!("[SystemAudioCapture] {}: stopped during set-up, before {}; ends quietly", tag, at));
+    true
 }
 
 impl Drop for SystemAudioCapture {

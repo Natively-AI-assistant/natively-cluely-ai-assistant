@@ -154,6 +154,7 @@
       "!**/native-module/target",
       "!**/native-module/src",
       "!**/native-module/.cargo",
+      "!**/native-module/vendor",
       "!**/native-module/*.node.stale-*",
       "!**/native-module/*.node.rejected-*",
       "!**/.env",
