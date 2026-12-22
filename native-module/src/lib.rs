@@ -225,6 +225,12 @@ fn report_speech_edge(
     }
 }
 
+/// A system-audio device id whose init failure must not be retried on the default
+/// device (see lib.rs start). Only macOS issues one ("sck-strict"); Windows never does.
+fn is_strict_device(device_id: Option<&str>) -> bool {
+    device_id == Some("sck-strict")
+}
+
 #[napi]
 pub struct SystemAudioCapture {
     stop_signal: Arc<AtomicBool>,
@@ -366,13 +372,19 @@ impl SystemAudioCapture {
             let input = match open(device_id.clone()) {
                 Ok(i) => i,
                 Err(e) => {
+                    // "sck-strict" (macOS) is the app's fallback after a crash in a
+                    // Core Audio tap start; the default device is that tap, so a
+                    // retry there could crash again. Its failure is final.
+                    let retry_default = !is_strict_device(device_id.as_deref());
                     capture_log::record(format!(
-                        "[SystemAudioCapture] {}: init on requested device failed after {} ms: {}. Trying default...",
+                        "[SystemAudioCapture] {}: init on requested device failed after {} ms: {}. {}",
                         tag,
                         run_started.elapsed().as_millis(),
-                        e
+                        e,
+                        if retry_default { "Trying default..." } else { "Strict device: no retry on the default." }
                     ));
-                    match open(None) {
+                    let retried = if retry_default { open(None) } else { Err(e) };
+                    match retried {
                         Ok(i) => i,
                         Err(e2) => {
                             let msg = format!(
@@ -1092,4 +1104,17 @@ impl napi::Task for OutputRouteProbeTask {
 #[napi]
 pub fn probe_output_routes() -> napi::bindgen_prelude::AsyncTask<OutputRouteProbeTask> {
     napi::bindgen_prelude::AsyncTask::new(OutputRouteProbeTask)
+}
+
+#[cfg(test)]
+mod strict_device_tests {
+    use super::is_strict_device;
+
+    #[test]
+    fn only_the_strict_sck_id_skips_the_default_retry() {
+        assert!(is_strict_device(Some("sck-strict")));
+        assert!(!is_strict_device(Some("sck")));
+        assert!(!is_strict_device(Some("default")));
+        assert!(!is_strict_device(None));
+    }
 }

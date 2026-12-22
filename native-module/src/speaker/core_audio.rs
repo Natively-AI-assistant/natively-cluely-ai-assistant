@@ -107,7 +107,12 @@ fn global_tap_desc() -> Result<arc::R<ca::TapDesc>> {
     if responds(&desc, c"setPrivate:") {
         desc.set_private(true);
     }
-    // Mute behavior is left at its default (unmuted); its setter is the 14.4 API.
+    // Unmuted on purpose where the setter exists (14.4+ that lacks the device-bound
+    // init lands here too): some macOS versions shipped other defaults, and a muted
+    // tap silences the meeting on the user's speakers. 14.2/14.3 have no setter.
+    if responds(&desc, c"setMuteBehavior:") {
+        desc.set_mute_behavior(ca::TapMuteBehavior::Unmuted);
+    }
     Ok(desc)
 }
 
