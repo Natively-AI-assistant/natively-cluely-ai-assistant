@@ -86,9 +86,11 @@ function quote(text: string, category: string): KnowledgeCardQuote {
   return { text: text.trim(), page: 0, section: category };
 }
 
+// "2020-01" is how the résumé reader writes a year with no month: shown as the year (see profile-retrieval-port.ts).
+const shownDate = (v: unknown): string => (process.env.NATIVELY_PROFILE_YEAR_ONLY_JAN === '0' ? str(v) : str(v).replace(/^(\d{4})-01$/, '$1'));
 function dateRange(start: unknown, end: unknown): string {
-  const s = str(start);
-  const e = str(end) || 'present';
+  const s = shownDate(start);
+  const e = shownDate(end) || 'present';
   if (!s) return '';
   return `${s} to ${e}`;
 }
