@@ -176,7 +176,12 @@ export function timeZoneNote(input: { question: string | undefined; heard: boole
   const y = day.getFullYear(); const mo = day.getMonth(); const d = day.getDate();
   const noon = Date.UTC(y, mo, d, 12);
   // One place per zone that differs on that day or today; the question's own places first.
-  const all = [...named, ...placesIn(input.material), ...placesIn(input.conversation ?? '')].filter((p) => p.name !== spokenTo);
+  // Two places named in the question itself are the two asked about. Live (fr8 technical interview, both builds): "Our stand-up is
+  // at nine in San José. What time is that for you in Quito?" got no note because the documents also mention Nice (a third zone), and
+  // both answers gave the wrong hour (7 and 8, right: 10). NATIVELY_TIME_ZONE_QUESTION_PLACES=0 restores the old mix.
+  const askedZones = new Set(named.map((p) => p.zone));
+  const all = (process.env.NATIVELY_TIME_ZONE_QUESTION_PLACES !== '0' && askedZones.size === 2 ? [...named]
+    : [...named, ...placesIn(input.material), ...placesIn(input.conversation ?? '')]).filter((p) => p.name !== spokenTo);
   const zones: Array<{ name: string; zone: string }> = [];
   for (const p of all) {
     const same = zones.find((z) => offsetMinutes(z.zone, noon) === offsetMinutes(p.zone, noon) && offsetMinutes(z.zone, now.getTime()) === offsetMinutes(p.zone, now.getTime()));
