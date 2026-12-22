@@ -77,6 +77,8 @@ export interface NoticeClientDeps {
   sha256Hex(bytes: Uint8Array): string;
   verify: VerifyFn;
   keys: readonly NoticeKeyEntry[];
+  /** The one folder pictures may come from (noticeImageBase.mjs); NOTICE_IMAGE_BASE when absent. */
+  imageBase?: string;
   /** null or anything malformed starts from a fresh state */
   load(): unknown;
   save(state: NoticeState): void;

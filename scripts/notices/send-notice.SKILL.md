@@ -53,18 +53,57 @@ is what goes live. Nothing in the folder is committed.
    (default 1), `gap_hours` (default 24), `images`, `message`.
    `message` = `style` (light and dark palettes, align, spacing), optional
    `side_panel` (`image` or `color`), `blocks` (1 to 12; needs a `heading` or
-   `text`). A `side_panel` of kind `color` takes `color` (the light theme) and
+   `text`). Each palette must suit its theme, because the buttons and the X
+   keep the theme's own inks: the light palette's background needs relative
+   luminance 0.40 or more, the dark one's 0.08 or less; `text` and `muted`
+   need 4.5:1 on it, `accent` 3:1. sign.mjs refuses a palette that misses,
+   naming the field and the number; an app given one draws that theme's
+   default palette. A pale grey light background usually needs its own darker
+   `accent`. A `side_panel` of kind `color` takes `color` (the light theme) and
    an optional `color_dark` (the dark theme); without `color_dark` the one
    `color` is used in both themes, so then pick one that reads well next to the
    light card and the dark card alike, a mid-tone such as the Natively
    periwinkle, not near-white or near-black. Give `color_dark` whenever the
    light colour is pale (it would glare on the dark card). The close button's
-   colour follows the panel colour of each theme. Blocks: `eyebrow`, `heading`, `text`, `list`, `price`, `countdown`,
+   colour follows the panel colour of each theme. A colour panel without a
+   picture shows the permissions card's grid and the Natively mark in its
+   middle. Buttons are the other launcher toasters' row (the extension,
+   demo-video and support cards): the first `style: "primary"` is the outlined
+   button with an arrow, drawn first; every other button (`"secondary"`,
+   `"plain"`, a second primary) is a quiet text button such as "Not now". The
+   palette never colours a button. Blocks: `eyebrow`, `heading`, `text`, `list`, `price`, `countdown`,
    `divider`, `spacer`, `image`, `buttons`. Button actions: `open_url` (https
-   only) or `open_app` (a Settings tab id, `plans`, or the update screen).
+   only), `open_app` (a Settings tab id, `plans`, or the update screen) or
+   `dismiss` (just closes the card, recorded as closed like the X: use it for
+   "Not now"; with `retires: true` it is a "Don't show again").
    `src/lib/notices/noticeSchema.mjs` is the exact rulebook and
    `src/lib/notices/__tests__/fixtures/samplePayload.mjs` a complete example.
-   The card is a fixed 600 x 440: long copy gets cut, so keep it short.
+   The card is 600 wide. With a picture panel it is always 440 tall; with a
+   colour panel or no panel it is as tall as its words, from 260 to 440, the
+   buttons 34px under the last block. Copy past 440 gets cut (its last lines
+   fade above the buttons), so keep it short.
+
+   **Layout choices** (all optional; a value outside the list fails at signing):
+
+   | Field | Values | Default |
+   |---|---|---|
+   | `heading.weight` | `light`, `bold` | `light`, the large light heading of the other launcher toasters |
+   | `heading.size` | `md`, `lg`, `xl` | `lg`. Light: 24 / 34 / 44 px; bold: 19 / 24 / 30 px |
+   | `eyebrow.caps`, `countdown.caps` | `true` | plain small label (12 px), as on the other toasters; `true` = spaced capitals |
+   | `eyebrow.size`, `text.size`, `list.size`, `price.size`, `countdown.size` | `sm`, `md`, `lg` | `md` |
+   | `side_panel.position` | `right`, `left` | `right` |
+
+   Sizes in px (sm / md / lg): eyebrow 11 / 12 / 13 (caps 10 / 11 / 12), text
+   12.5 / 13.5 / 15, list 12 / 13 / 14.5, price amount 24 / 30 / 38, countdown
+   13 / 15 / 18. The space between blocks is 12 px (normal spacing), 20 px
+   under the eyebrow and 16 px under the heading, like the other toasters;
+   `style.spacing` compact or roomy scales all three. With the panel on the left the card is mirrored and the close
+   X sits at the card's top right, over the words. Without a `side_panel` the
+   words use the full width. Pick by use: a sale keeps a picture panel on the
+   right; a warning usually has no panel, one button and a `bold` or `md`
+   heading if it is long; an update reads well with a `color` panel on the left
+   and "Update now" (`open_app` `update`) plus "Later" (`dismiss`). The
+   harness has these three as built-in examples (`?example=sale|warning|update`).
 
 3. **Upload pictures** (only if the payload has `images`). Put each picture in
    `images/` named `<image id>.png|jpg|webp`, at most 1 MiB. PNG, JPEG and WebP

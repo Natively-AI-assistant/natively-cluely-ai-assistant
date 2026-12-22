@@ -201,6 +201,26 @@ test('pictures: only the allowed origin, no redirects, at most 1 MiB', async () 
   assert.equal(await moved.fetchImage(`${NOTICE_IMAGE_BASE}ok.png`), null, 'answer from another URL');
 });
 
+test('2026-12-21: NATIVELY_NOTICES_IMAGE_BASE: a development run fetches pictures from it, a packaged run ignores it', async () => {
+  const localBase = `${origin}/img/`;
+  const dev = service({ env: { NATIVELY_NOTICES_URL: NOTICES_URL, NATIVELY_NOTICES_IMAGE_BASE: localBase } });
+  assert.equal(dev.imageBase(), localBase);
+  assert.deepEqual([...(await dev.fetchImage(`${localBase}ok.png`))], [1, 2, 3, 4], 'the local folder, straight from the server');
+  assert.equal(await dev.fetchImage(`${NOTICE_IMAGE_BASE}ok.png`), null, 'only the one folder this run trusts');
+
+  const packaged = service({
+    dev: false,
+    fetchImpl: imageFetch(),
+    env: { NATIVELY_API_URL: origin, NATIVELY_NOTICES_IMAGE_BASE: localBase },
+  });
+  assert.equal(packaged.imageBase(), NOTICE_IMAGE_BASE);
+  assert.equal(await packaged.fetchImage(`${localBase}ok.png`), null, 'the override is refused');
+  assert.deepEqual([...(await packaged.fetchImage(`${NOTICE_IMAGE_BASE}ok.png`))], [1, 2, 3, 4]);
+
+  const unset = service({ fetchImpl: imageFetch() });
+  assert.equal(unset.imageBase(), NOTICE_IMAGE_BASE, 'a development run without it uses the bucket');
+});
+
 test('picture types come from the extension: png, jpg, jpeg, webp only', () => {
   assert.equal(mimeForImageUrl(`${NOTICE_IMAGE_BASE}a.png`), 'image/png');
   assert.equal(mimeForImageUrl(`${NOTICE_IMAGE_BASE}a.JPG`), 'image/jpeg');

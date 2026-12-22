@@ -14,8 +14,8 @@ const SIG_RE = /^[A-Za-z0-9_-]{86}$/;
 // stores an upload under: `<sha256 hex>.<png|jpg|webp>` (jpeg is stored as jpg).
 // So no slash, no percent escapes, no dot segments, no other file types.
 const IMAGE_NAME_RE = /^[0-9a-f]{64}\.(png|jpg|webp)$/;
-function imageUrlAllowed(url) {
-  return typeof url === 'string' && url.startsWith(NOTICE_IMAGE_BASE) && IMAGE_NAME_RE.test(url.slice(NOTICE_IMAGE_BASE.length));
+function imageUrlAllowed(url, base) {
+  return typeof url === 'string' && url.startsWith(base) && IMAGE_NAME_RE.test(url.slice(base.length));
 }
 
 const fail = (error) => ({ ok: false, error });
@@ -33,7 +33,10 @@ function nonEmptyString(v) {
 /**
  * @param {unknown} envelope
  * @param {{ keys: { id: string, rank: number, x: string }[], revokedKeyIds: string[],
- *           verify: (x: string, data: string, sig: string) => boolean, maxSchema: number }} ctx
+ *           verify: (x: string, data: string, sig: string) => boolean, maxSchema: number,
+ *           imageBase?: string }} ctx
+ *   imageBase: the one folder pictures may come from (noticeImageBase.mjs);
+ *   NOTICE_IMAGE_BASE when absent. A packaged app always passes NOTICE_IMAGE_BASE.
  */
 export function openEnvelope(envelope, ctx) {
   try {
@@ -89,8 +92,9 @@ export function openEnvelope(envelope, ctx) {
       return failVerified(checked && typeof checked.error === 'string' ? checked.error : 'invalid:payload');
     }
     const payload = checked.payload;
+    const imageBase = typeof ctx.imageBase === 'string' && ctx.imageBase.length > 0 ? ctx.imageBase : NOTICE_IMAGE_BASE;
     for (const img of payload.images) {
-      if (!imageUrlAllowed(img.url)) return failVerified('image_origin');
+      if (!imageUrlAllowed(img.url, imageBase)) return failVerified('image_origin');
     }
     return { ok: true, payload, keyId, revokes };
   } catch {

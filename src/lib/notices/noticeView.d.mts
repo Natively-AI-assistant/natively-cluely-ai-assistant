@@ -10,7 +10,8 @@ export function formatCountdown(ms: number): string;
 export type NoticeRoute =
   | { kind: 'url'; url: string }
   | { kind: 'settings'; tab: string }
-  | { kind: 'update' };
+  | { kind: 'update' }
+  | { kind: 'dismiss' };
 export function noticeActionRoute(action: NoticeAction | unknown): NoticeRoute | null;
 
 export function parseColor(c: string): { r: number; g: number; b: number; a: number } | null;
@@ -21,5 +22,8 @@ export function panelColor(panel: unknown, theme: 'light' | 'dark'): string | nu
 
 export const SPACING_GAP: Readonly<{ compact: number; normal: number; roomy: number }>;
 export function spacingGap(spacing: string): number;
+export const GAP_AFTER: Readonly<Record<'eyebrow' | 'heading', Readonly<{ compact: number; normal: number; roomy: number }>>>;
+/** The space above a block, from the block before it (px). */
+export function gapAfter(prevType: string, spacing: string): number;
 
 export function noticeIdentity(notice: { campaignId: string; version?: string; images: Record<string, string> } | null | undefined): string;

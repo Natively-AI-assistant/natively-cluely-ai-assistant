@@ -17,6 +17,8 @@ export interface OpenEnvelopeContext {
   revokedKeyIds: readonly string[];
   verify: VerifyFn;
   maxSchema: number;
+  /** The one folder pictures may come from; NOTICE_IMAGE_BASE when absent. */
+  imageBase?: string;
 }
 
 export type OpenEnvelopeResult =

@@ -17,7 +17,9 @@
 // outlined action and a quiet "Not now".
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { X, ArrowRight, Play } from 'lucide-react';
+import { X, Play } from 'lucide-react';
+import { ToasterCta, ToasterTextButton, TOASTER_ACTION_ROW } from './toasterActions';
+import { TOASTER_STAGGER, TOASTER_ITEM, TOASTER_ITEM_REDUCED } from './toasterMotion';
 import { useResolvedTheme } from '../../hooks/useResolvedTheme';
 import { GenieModal } from '../ui/GenieModal';
 // The YouTube thumbnail recomposed for this portrait panel (232 × 458, drawn at
@@ -43,7 +45,6 @@ const INK_LIGHT = {
 };
 
 const EASE_CSS = 'cubic-bezier(0.23, 1, 0.32, 1)';
-const EASE_FM  = [0.23, 1, 0.32, 1] as const;
 
 const SHADOW_LIGHT = '0 30px 70px -28px rgba(16,24,40,0.40)';
 const SHADOW_DARK  = '0 40px 90px -30px rgba(0,0,0,0.85)';
@@ -52,18 +53,11 @@ const SHADOW_DARK  = '0 40px 90px -30px rgba(0,0,0,0.85)';
 const PLATE_ZOOM     = 0.04;
 const PLATE_ZOOM_IN  = 1100;
 const PLATE_ZOOM_OUT = 700;
-const CTA_IN  = 420;
-const CTA_OUT = 280;
 
-const STAGGER = { hidden: {}, show: { transition: { staggerChildren: 0.04, delayChildren: 0.3 } } };
-const ITEM = {
-  hidden: { opacity: 0, y: 12, filter: 'blur(3px)' },
-  show:   { opacity: 1, y: 0,  filter: 'blur(0px)', transition: { duration: 0.5, ease: EASE_FM as any } },
-};
-const ITEM_REDUCED = {
-  hidden: { opacity: 0 },
-  show:   { opacity: 1, transition: { duration: 0.3 } },
-};
+// Entrance: the toasters' shared one (toasterMotion.ts).
+const STAGGER = TOASTER_STAGGER;
+const ITEM = TOASTER_ITEM;
+const ITEM_REDUCED = TOASTER_ITEM_REDUCED;
 
 interface Props {
   isOpen:    boolean;
@@ -75,8 +69,6 @@ export const DemoVideoToaster: React.FC<Props> = ({ isOpen, onDismiss }) => {
   const [opening, setOpening]       = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
   const [plateHover, setPlateHover] = useState(false);
-  const [ctaActive, setCtaActive]   = useState(false);
-  const [ctaPressed, setCtaPressed] = useState(false);
   const reduced = useReducedMotion() ?? false;
   const isLight = useResolvedTheme() === 'light';
   const INK = isLight ? INK_LIGHT : INK_DARK;
@@ -121,11 +113,10 @@ export const DemoVideoToaster: React.FC<Props> = ({ isOpen, onDismiss }) => {
   }, [visible, handleDismiss]);
 
   useEffect(() => {
-    if (!visible) { setPlateHover(false); setCtaActive(false); setCtaPressed(false); }
+    if (!visible) { setPlateHover(false); }
   }, [visible]);
 
   const item = reduced ? ITEM_REDUCED : ITEM;
-  const ctaDur = ctaActive ? CTA_IN : CTA_OUT;
 
   return (
     <GenieModal
@@ -189,10 +180,7 @@ export const DemoVideoToaster: React.FC<Props> = ({ isOpen, onDismiss }) => {
           </motion.p>
 
           {/* marginTop: auto pins the actions to the bottom of the column. */}
-          <motion.div variants={item} style={{
-            marginTop: 'auto', paddingTop: '30px',
-            display: 'flex', alignItems: 'center', gap: '22px', flexWrap: 'wrap',
-          }}>
+          <motion.div variants={item} style={{ ...TOASTER_ACTION_ROW, paddingTop: '30px' }}>
             {openFailed && (
               <p role="alert" style={{
                 flexBasis: '100%', margin: 0, fontSize: '12px', lineHeight: 1.45,
@@ -201,59 +189,8 @@ export const DemoVideoToaster: React.FC<Props> = ({ isOpen, onDismiss }) => {
                 Couldn't open your browser. The video is also in Settings › Setup & Help.
               </p>
             )}
-            <button
-              type="button"
-              onClick={handleWatch}
-              disabled={opening}
-              onPointerEnter={e => { if (e.pointerType === 'mouse') setCtaActive(true); }}
-              onPointerLeave={() => { setCtaActive(false); setCtaPressed(false); }}
-              onPointerDown={() => setCtaPressed(true)}
-              onPointerUp={() => setCtaPressed(false)}
-              onFocus={e => { if (e.currentTarget.matches(':focus-visible')) setCtaActive(true); }}
-              onBlur={() => setCtaActive(false)}
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: '8px',
-                padding: '9px 14px', borderRadius: '9px',
-                border: `1px solid ${isLight
-                  ? (ctaActive ? 'rgba(11,16,32,0.46)' : 'rgba(11,16,32,0.22)')
-                  : (ctaActive ? 'rgba(255,255,255,0.44)' : 'rgba(255,255,255,0.24)')}`,
-                background: isLight
-                  ? (ctaActive ? 'rgba(11,16,32,0.04)' : 'rgba(11,16,32,0)')
-                  : (ctaActive ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0)'),
-                outline: 'none',
-                cursor: opening ? 'progress' : 'pointer',
-                fontFamily: FONT, fontSize: '13px', fontWeight: 500, letterSpacing: '-0.01em',
-                color: ctaActive ? INK.strong : (isLight ? 'rgba(11,16,32,0.84)' : 'rgba(255,255,255,0.88)'),
-                opacity: opening ? 0.55 : 1,
-                transform: ctaPressed && !reduced ? 'scale(0.97)' : 'none',
-                transition:
-                  `border-color ${ctaDur}ms ${EASE_CSS}, background-color ${ctaDur}ms ${EASE_CSS},`
-                  + ` color ${ctaDur}ms ${EASE_CSS}, opacity 200ms ${EASE_CSS}, transform 120ms ${EASE_CSS}`,
-              }}
-            >
-              <span>{opening ? 'Opening YouTube' : 'Watch on YouTube'}</span>
-              <ArrowRight size={14} strokeWidth={1.9} aria-hidden style={{
-                flex: 'none',
-                transform: ctaActive && !reduced ? 'translateX(3px)' : 'translateX(0)',
-                transition: `transform ${ctaDur}ms ${EASE_CSS}`,
-              }} />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleDismiss}
-              style={{
-                background: 'none', border: 0, padding: '9px 0', cursor: 'pointer', fontFamily: FONT,
-                fontSize: '13px', fontWeight: 500, letterSpacing: '-0.008em', color: INK.faint,
-                transition: `color 200ms ${EASE_CSS}`,
-              }}
-              onMouseEnter={e => (e.currentTarget.style.color = INK.body)}
-              onMouseLeave={e => (e.currentTarget.style.color = INK.faint)}
-              onFocus={e => (e.currentTarget.style.color = INK.body)}
-              onBlur={e => (e.currentTarget.style.color = INK.faint)}
-            >
-              Not now
-            </button>
+            <ToasterCta isLight={isLight} label={opening ? 'Opening YouTube' : 'Watch on YouTube'} onClick={handleWatch} busy={opening} open={visible} />
+            <ToasterTextButton isLight={isLight} label="Not now" onClick={handleDismiss} />
           </motion.div>
         </motion.div>
 

@@ -7,6 +7,7 @@
 // (__tests__/noticeView.test.mjs); the card only renders what this returns.
 
 import { validatePayload, SETTINGS_TAB_IDS } from './noticeSchema.mjs';
+import { parseColor, luminance } from './noticeColor.mjs';
 
 // Pictures main hands over (NoticeService.current): base64 data: URLs of the
 // three raster types it downloads. Nothing else is ever put in an <img>.
@@ -70,10 +71,11 @@ export function formatCountdown(ms) {
  * Where a button goes. The schema already refused anything else; this checks
  * again so a route is never built from an unchecked string.
  *
- * @returns {{ kind: 'url', url: string } | { kind: 'settings', tab: string } | { kind: 'update' } | null}
+ * @returns {{ kind: 'url', url: string } | { kind: 'settings', tab: string } | { kind: 'update' } | { kind: 'dismiss' } | null}
  */
 export function noticeActionRoute(action) {
   if (!action || typeof action !== 'object') return null;
+  if (action.type === 'dismiss') return { kind: 'dismiss' };
   if (action.type === 'open_url') {
     if (typeof action.url !== 'string') return null;
     try {
@@ -96,30 +98,9 @@ export function noticeActionRoute(action) {
 }
 
 // ─── Colours ──────────────────────────────────────────────────────
-// Only the two forms the schema lets through: #RRGGBB(AA) and rgba(r,g,b,a).
+// The arithmetic lives in noticeColor.mjs (the schema uses it too).
 
-const HEX_RE = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})?$/i;
-const RGBA_RE = /^rgba\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(0|1|0?\.\d+)\s*\)$/;
-
-/** @returns {{ r: number, g: number, b: number, a: number } | null} */
-export function parseColor(c) {
-  if (typeof c !== 'string') return null;
-  const h = HEX_RE.exec(c);
-  if (h) {
-    return {
-      r: parseInt(h[1], 16), g: parseInt(h[2], 16), b: parseInt(h[3], 16),
-      a: h[4] === undefined ? 1 : parseInt(h[4], 16) / 255,
-    };
-  }
-  const m = RGBA_RE.exec(c);
-  if (m) {
-    const [r, g, b, a] = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
-    if (r > 255 || g > 255 || b > 255 || a > 1) return null;
-    return { r, g, b, a };
-  }
-  return null;
-}
-
+export { parseColor };
 /** The colour with its alpha multiplied by `alpha`; the colour itself when it cannot be read. */
 export function withAlpha(c, alpha) {
   const p = parseColor(c);
@@ -131,10 +112,6 @@ export function withAlpha(c, alpha) {
 const INK_DARK = '#0B1020';
 const INK_LIGHT = '#FFFFFF';
 
-function luminance({ r, g, b }) {
-  const lin = (v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-}
 
 /**
  * The fill of a `color` side panel in the resolved theme: `color_dark` in the
@@ -163,6 +140,22 @@ export function inkOn(fill) {
 
 /** Gap between blocks (px) for the style's spacing. */
 export const SPACING_GAP = Object.freeze({ compact: 8, normal: 12, roomy: 18 });
+
+// The other launcher toasters leave more air under the eyebrow (22px) and
+// under the heading (16 to 20px) than between body pieces; the notice keeps
+// that rhythm at each spacing, a little tighter (20 and 16 at normal) because
+// a notice holds more blocks in the same 440.
+export const GAP_AFTER = Object.freeze({
+  eyebrow: Object.freeze({ compact: 12, normal: 20, roomy: 26 }),
+  heading: Object.freeze({ compact: 10, normal: 16, roomy: 22 }),
+});
+
+/** The space above a block, from the block before it (px). */
+export function gapAfter(prevType, spacing) {
+  const s = Object.hasOwn(SPACING_GAP, spacing) ? spacing : 'normal';
+  const row = Object.hasOwn(GAP_AFTER, prevType) ? GAP_AFTER[prevType] : null;
+  return row ? row[s] : SPACING_GAP[s];
+}
 
 export function spacingGap(spacing) {
   return Object.hasOwn(SPACING_GAP, spacing) ? SPACING_GAP[spacing] : SPACING_GAP.normal;

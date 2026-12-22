@@ -9,6 +9,13 @@
 // fields are dropped; an invalid *style* value falls back to DEFAULT_STYLE;
 // any other invalid field is an error naming its path. No I/O, no platform
 // branches.
+//
+// Palette readability (2026-12-22): the buttons and the X use fixed theme inks,
+// so each theme's palette must suit its theme. A palette that does not (see
+// paletteProblem) is replaced whole by that theme's DEFAULT_STYLE palette when
+// the app draws; signing (`strictStyle`, scripts/notices/sign.mjs) refuses it.
+
+import { parseColor, luminance, over, contrast } from './noticeColor.mjs';
 
 export const RENDERER_SCHEMA_VERSION = 1;
 
@@ -29,6 +36,50 @@ export const DEFAULT_STYLE = Object.freeze({
   align: 'left',
   spacing: 'normal',
 });
+
+// Relative luminance (WCAG) the card background needs per theme, and the
+// contrast the inks need against it. The bounds keep the toasters' quiet
+// "Not now" button at 3:1 or more on the background; text and muted (the
+// eyebrow, the countdown label) at 4.5:1, AA for body text; accent (countdown
+// digits, list bullets) at 3:1. A background with alpha is judged over the
+// theme's default background.
+export const PALETTE_LIMITS = Object.freeze({
+  lightBackgroundMin: 0.4,
+  darkBackgroundMax: 0.08,
+  text: 4.5,
+  muted: 4.5,
+  accent: 3,
+});
+
+/**
+ * Why this theme's palette is unreadable, or null when it is fine.
+ * @param {{ background: string, text: string, muted: string, accent: string }} palette valid colours
+ * @param {'light' | 'dark'} mode
+ * @returns {{ key: 'background' | 'text' | 'muted' | 'accent', reason: string } | null}
+ */
+export function paletteProblem(palette, mode) {
+  const base = parseColor(DEFAULT_STYLE[mode].background);
+  const given = parseColor(palette.background);
+  if (!base || !given) return { key: 'background', reason: 'not a colour' };
+  const bg = over(given, base);
+  const L = luminance(bg);
+  const r2 = (n) => n.toFixed(2);
+  if (mode === 'light' && L < PALETTE_LIMITS.lightBackgroundMin) {
+    return { key: 'background', reason: `too dark for the light theme: luminance ${r2(L)}, needs ${r2(PALETTE_LIMITS.lightBackgroundMin)} or more` };
+  }
+  if (mode === 'dark' && L > PALETTE_LIMITS.darkBackgroundMax) {
+    return { key: 'background', reason: `too light for the dark theme: luminance ${r2(L)}, needs ${r2(PALETTE_LIMITS.darkBackgroundMax)} or less` };
+  }
+  for (const key of /** @type {const} */ (['text', 'muted', 'accent'])) {
+    const c = parseColor(palette[key]);
+    if (!c) return { key, reason: 'not a colour' };
+    const ratio = contrast(over(c, bg), bg);
+    if (ratio < PALETTE_LIMITS[key]) {
+      return { key, reason: `contrast ${ratio.toFixed(1)}:1 on the ${mode} background, needs ${PALETTE_LIMITS[key]}:1` };
+    }
+  }
+  return null;
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_WINDOW_MS = 90 * DAY_MS;
@@ -85,7 +136,24 @@ function httpsUrl(v, path) {
   return v;
 }
 
-function normalizeStyle(raw) {
+// A picture address: https, or plain http on this machine only. The loopback
+// form exists for a development run's local mock (NATIVELY_NOTICES_IMAGE_BASE,
+// src/lib/notices/noticeImageBase.mjs). It cannot reach a packaged app's card:
+// openEnvelope still requires the picture to sit under the trusted base, which
+// in a packaged app is always the https NOTICE_IMAGE_BASE. Button links stay
+// https only.
+const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '[::1]'];
+function imageUrl(v, path) {
+  if (typeof v === 'string' && v.startsWith('http:')) {
+    let u;
+    try { u = new URL(v); } catch { fail(path); }
+    if (!LOOPBACK_HOSTS.includes(u.hostname) || u.username || u.password || u.href !== v || v.length > MAX_URL_LENGTH) fail(path);
+    return v;
+  }
+  return httpsUrl(v, path);
+}
+
+function normalizeStyle(raw, strict) {
   const style = isObject(raw) ? raw : {};
   const out = { light: {}, dark: {}, align: DEFAULT_STYLE.align, spacing: DEFAULT_STYLE.spacing };
   for (const mode of ['light', 'dark']) {
@@ -94,6 +162,11 @@ function normalizeStyle(raw) {
     for (const k of PALETTE_KEYS) {
       const v = own(given, k);
       out[mode][k] = isColor(v) ? v : DEFAULT_STYLE[mode][k];
+    }
+    const problem = paletteProblem(out[mode], mode);
+    if (problem) {
+      if (strict) throw new Invalid(`invalid:message.style.${mode}.${problem.key} (${problem.reason})`);
+      out[mode] = { ...DEFAULT_STYLE[mode] };
     }
   }
   const align = own(style, 'align');
@@ -114,7 +187,7 @@ function normalizeImages(raw) {
     seen.add(id);
     const sha = own(img, 'sha256');
     if (typeof sha !== 'string' || !SHA256_RE.test(sha)) fail(`${p}.sha256`);
-    return { id, url: httpsUrl(own(img, 'url'), `${p}.url`), sha256: sha.toLowerCase() };
+    return { id, url: imageUrl(own(img, 'url'), `${p}.url`), sha256: sha.toLowerCase() };
   });
 }
 
@@ -122,6 +195,8 @@ function normalizeAction(raw, path) {
   if (!isObject(raw)) fail(path);
   const type = own(raw, 'type');
   if (type === 'open_url') return { type, url: httpsUrl(own(raw, 'url'), `${path}.url`) };
+  // Closes the card and records it as closed, like the X ("Not now").
+  if (type === 'dismiss') return { type };
   if (type === 'open_app') {
     const t = own(raw, 'target');
     const ok = t === 'plans' || t === 'update'
@@ -161,23 +236,45 @@ function normalizeBlock(b, path, ctx) {
   const type = own(b, 'type');
   if (typeof type !== 'string') fail(`${path}.type`);
   const omitUndefined = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
+  // An optional choice from a fixed list: absent stays absent (the renderer's
+  // default), anything else outside the list refuses the message, so a typo
+  // fails at signing rather than drawing a default.
+  const optOneOf = (k, allowed) => {
+    const v = own(b, k);
+    return v === undefined ? undefined : oneOf(v, `${path}.${k}`, allowed);
+  };
+  const SIZES = ['sm', 'md', 'lg'];
+  // Spaced capitals on a small label (eyebrow, countdown): true only; false = absent.
+  const optCaps = () => {
+    const caps = own(b, 'caps');
+    if (caps !== undefined && typeof caps !== 'boolean') fail(`${path}.caps`);
+    return caps === true ? true : undefined;
+  };
   switch (type) {
     case 'eyebrow':
-      return { type, text: str(own(b, 'text'), `${path}.text`, 40) };
-    case 'heading': {
-      const size = own(b, 'size');
+      return omitUndefined({
+        type,
+        text: str(own(b, 'text'), `${path}.text`, 40),
+        size: optOneOf('size', SIZES),
+        caps: optCaps(),
+      });
+    case 'heading':
       return omitUndefined({
         type,
         text: str(own(b, 'text'), `${path}.text`, 80),
-        size: size === undefined ? undefined : oneOf(size, `${path}.size`, ['md', 'lg', 'xl']),
+        size: optOneOf('size', ['md', 'lg', 'xl']),
+        weight: optOneOf('weight', ['light', 'bold']),
       });
-    }
     case 'text':
-      return { type, text: str(own(b, 'text'), `${path}.text`, 400) };
+      return omitUndefined({ type, text: str(own(b, 'text'), `${path}.text`, 400), size: optOneOf('size', SIZES) });
     case 'list': {
       const items = own(b, 'items');
       if (!Array.isArray(items) || items.length < 1 || items.length > 6) fail(`${path}.items`);
-      return { type, items: items.map((s, i) => str(s, `${path}.items[${i}]`, 80)) };
+      return omitUndefined({
+        type,
+        items: items.map((s, i) => str(s, `${path}.items[${i}]`, 80)),
+        size: optOneOf('size', SIZES),
+      });
     }
     case 'price':
       return omitUndefined({
@@ -185,6 +282,7 @@ function normalizeBlock(b, path, ctx) {
         amount: str(own(b, 'amount'), `${path}.amount`, 12),
         was: optStr(b, 'was', path, 12),
         period: optStr(b, 'period', path, 16),
+        size: optOneOf('size', SIZES),
       });
     case 'countdown': {
       const to = own(b, 'to');
@@ -192,6 +290,8 @@ function normalizeBlock(b, path, ctx) {
         type,
         to: to === undefined ? ctx.endsAt : iso(to, `${path}.to`),
         label: optStr(b, 'label', path, 24),
+        size: optOneOf('size', SIZES),
+        caps: optCaps(),
       });
     }
     case 'divider':
@@ -223,19 +323,23 @@ function normalizeSidePanel(raw, imageIds) {
   const path = 'message.side_panel';
   if (!isObject(raw)) fail(path);
   const kind = own(raw, 'kind');
+  // Which side the panel sits on; absent = right (the permissions card's side).
+  const position = own(raw, 'position');
+  if (position !== undefined && position !== 'right' && position !== 'left') fail(`${path}.position`);
+  const at = position === 'left' ? { position } : {};
   if (kind === 'image') {
     const id = own(raw, 'image_id');
     if (typeof id !== 'string' || !imageIds.has(id)) fail(`${path}.image_id`);
-    return { kind, image_id: id };
+    return { kind, image_id: id, ...at };
   }
   if (kind === 'color') {
     // `color` for the light theme (and the dark one when `color_dark` is absent)
     const color = own(raw, 'color');
     if (!isColor(color)) fail(`${path}.color`);
     const colorDark = own(raw, 'color_dark');
-    if (colorDark === undefined) return { kind, color };
+    if (colorDark === undefined) return { kind, color, ...at };
     if (!isColor(colorDark)) fail(`${path}.color_dark`);
-    return { kind, color, color_dark: colorDark };
+    return { kind, color, color_dark: colorDark, ...at };
   }
   return fail(`${path}.kind`);
 }
@@ -247,13 +351,13 @@ function normalizeMessage(raw, ctx) {
   const blocks = blocksIn.map((b, i) => normalizeBlock(b, `message.blocks[${i}]`, ctx));
   if (!blocks.some((b) => b.type === 'heading' || b.type === 'text')) fail('message.blocks');
   const sidePanel = normalizeSidePanel(own(raw, 'side_panel'), ctx.imageIds);
-  const message = { style: normalizeStyle(own(raw, 'style')) };
+  const message = { style: normalizeStyle(own(raw, 'style'), ctx.strictStyle) };
   if (sidePanel) message.side_panel = sidePanel;
   message.blocks = blocks;
   return message;
 }
 
-function normalize(payload, maxSchema) {
+function normalize(payload, maxSchema, strictStyle) {
   if (!isObject(payload)) fail('payload');
   const version = own(payload, 'schema_version');
   if (!Number.isInteger(version) || version < 1) fail('schema_version');
@@ -288,20 +392,21 @@ function normalize(payload, maxSchema) {
   }
 
   out.images = normalizeImages(own(payload, 'images'));
-  const ctx = { imageIds: new Set(out.images.map((i) => i.id)), buttonIds: new Set(), endsAt };
+  const ctx = { imageIds: new Set(out.images.map((i) => i.id)), buttonIds: new Set(), endsAt, strictStyle };
   out.message = normalizeMessage(own(payload, 'message'), ctx);
   return out;
 }
 
 /**
  * @param {unknown} payload parsed, signature-verified JSON
- * @param {{ maxSchema?: number }} [opts]
+ * @param {{ maxSchema?: number, strictStyle?: boolean }} [opts] strictStyle: refuse an
+ *   unreadable palette (signing) instead of drawing the theme's default one (the app)
  * @returns {{ ok: true, payload: object } | { ok: false, error: string }}
  */
 export function validatePayload(payload, opts = {}) {
   const maxSchema = Number.isInteger(opts.maxSchema) ? opts.maxSchema : RENDERER_SCHEMA_VERSION;
   try {
-    return { ok: true, payload: normalize(payload, maxSchema) };
+    return { ok: true, payload: normalize(payload, maxSchema, opts.strictStyle === true) };
   } catch (e) {
     if (e instanceof Invalid) return { ok: false, error: e.message };
     throw e;

@@ -83,6 +83,35 @@ server can serve (files outside the repo are refused by Vite: paste them).
 same way. A picture you did not give is drawn as a grey placeholder. Nothing is
 uploaded and the page is dev-only (not part of the build).
 
+Built-in examples (the Example menu, or `?example=sale|warning|update`): a sale
+with a picture panel on the right, a warning with no panel (full width, one
+button) and an update with a colour panel on the left and a `dismiss` "Later".
+
+## What a notice can ask for
+
+The exact rules are in `src/lib/notices/noticeSchema.mjs`; a full example is
+`src/lib/notices/__tests__/fixtures/samplePayload.mjs`. The layout choices,
+all optional (a value outside the list fails at signing):
+
+- `heading.weight`: `light` (default, the large light heading of the other
+  launcher toasters) or `bold`. `heading.size`: `md`, `lg` (default) or `xl`;
+  light is 24 / 34 / 44 px, bold 19 / 24 / 30 px.
+- `eyebrow.caps: true` and `countdown.caps: true`: spaced capitals. Without it
+  the eyebrow and the countdown label are a plain small line, as on the other
+  toasters.
+- `size` on `eyebrow`, `text`, `list`, `price` and `countdown`: `sm`, `md`
+  (default, the original look) or `lg`.
+- `side_panel.position`: `right` (default) or `left`. Left mirrors the card;
+  the close X stays at the card's top right, over the words. No `side_panel`:
+  the words use the full width.
+- Height: with a picture panel the card is always 440 tall. With a colour
+  panel or none it is as tall as its words (260 to 440) and the buttons sit
+  34px under the last block. Words past 440 are cut, fading out above the
+  buttons.
+- Button action `{ "type": "dismiss" }`: closes the card and is recorded as
+  closed, like the X ("Not now"). With `retires: true` it is a "Don't show
+  again". The other actions are `open_url` (https) and `open_app`.
+
 ## The picture bucket (once)
 
 Pictures are served from the Supabase Storage bucket `notice-images`. Create it
@@ -117,5 +146,14 @@ The step-by-step flow, including Evin's yes before `live`, is in
 
 Serves `GET /v1/notices` (with ETag and 304) from every `*.json` envelope in the
 folder and accepts `POST /v1/notices/events` (printed to stdout). Run the dev app
-with `NATIVELY_NOTICES_URL=http://127.0.0.1:<port>/v1/notices`. Pictures are not
-served: the app loads them only from the one allowed bucket.
+with `NATIVELY_NOTICES_URL=http://127.0.0.1:<port>/v1/notices`.
+
+Pictures in a local demo: add `--images <folder>` and the server also serves
+that folder under `/notice-images/<sha256>.<png|jpg|webp>` (each file is found
+by the hash of its bytes, so `hero.png` answers to its own hash). Its ready line
+then carries `imageBase`. Sign with `--images <folder> --image-base <imageBase>`
+(`sign.mjs` takes an https base, or http on 127.0.0.1 or localhost only) and run
+the dev app with `NATIVELY_NOTICES_IMAGE_BASE=<imageBase>` as well. Only an
+unpackaged run reads that variable (the same gate as `NATIVELY_NOTICES_URL`): a
+packaged app always loads pictures from the one bucket in `NOTICE_IMAGE_BASE`
+and refuses such an envelope.

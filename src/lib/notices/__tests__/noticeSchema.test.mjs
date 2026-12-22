@@ -84,9 +84,9 @@ test('valid style values are kept; invalid align and spacing fall back', () => {
 });
 test('colour forms: 8-digit hex ok, out-of-range rgba channels fall back', () => {
   const p = samplePayload();
-  p.message.style = { light: { background: '#11223344', text: 'rgba(300,0,0,1)', muted: 'rgba(0,0,0,1.5)', accent: 'red' } };
+  p.message.style = { light: { background: '#FFFFFF80', text: 'rgba(300,0,0,1)', muted: 'rgba(0,0,0,1.5)', accent: 'red' } };
   const l = validatePayload(p).payload.message.style.light;
-  assert.equal(l.background, '#11223344');
+  assert.equal(l.background, '#FFFFFF80');
   assert.equal(l.text, DEFAULT_STYLE.light.text);
   assert.equal(l.muted, DEFAULT_STYLE.light.muted);
   assert.equal(l.accent, DEFAULT_STYLE.light.accent);

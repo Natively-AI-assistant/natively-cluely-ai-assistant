@@ -183,7 +183,7 @@ export function createNoticeClient(deps) {
   }
 
   function openCtx() {
-    return { keys: deps.keys, revokedKeyIds: state.revokedKeyIds, verify: deps.verify, maxSchema: RENDERER_SCHEMA_VERSION };
+    return { keys: deps.keys, revokedKeyIds: state.revokedKeyIds, verify: deps.verify, maxSchema: RENDERER_SCHEMA_VERSION, imageBase: deps.imageBase };
   }
 
   function testAllowed(payload) {
@@ -257,7 +257,7 @@ export function createNoticeClient(deps) {
       // Held campaigns are opened again: a stored message is trusted only if
       // it still verifies with the keys and revocations of this run.
       if (isObject(raw.held)) {
-        const ctx = { keys: deps.keys, revokedKeyIds: s.revokedKeyIds, verify: deps.verify, maxSchema: RENDERER_SCHEMA_VERSION };
+        const ctx = { keys: deps.keys, revokedKeyIds: s.revokedKeyIds, verify: deps.verify, maxSchema: RENDERER_SCHEMA_VERSION, imageBase: deps.imageBase };
         for (const [id, entry] of Object.entries(raw.held)) {
           if (!isObject(entry)) continue;
           const r = openEnvelope(entry.envelope, ctx);
@@ -660,7 +660,17 @@ export function createNoticeClient(deps) {
           queue(campaignId, 'retired');
         }
       } else if (event === 'closed') {
-        queue(campaignId, 'closed');
+        // The X, Escape and the backdrop carry no button; a `dismiss` button
+        // ("Not now") names itself, and may retire the campaign like any button.
+        const raw = isObject(meta) ? meta.buttonId : undefined;
+        const buttonId = typeof raw === 'string' && BUTTON_RE.test(raw) ? raw : undefined;
+        queue(campaignId, 'closed', buttonId);
+        const button = buttonId ? buttonsOf(target.payload).find((b) => b.id === buttonId) : undefined;
+        if (button?.action?.type === 'dismiss' && button.retires && !h.retired) {
+          h.retired = true;
+          state.history[hk] = h;
+          queue(campaignId, 'retired');
+        }
       } else if (event === 'render_failed') {
         h.retired = true;
         state.history[hk] = h;

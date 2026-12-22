@@ -110,16 +110,34 @@ test('the card is the fixed 600 x 440 frame, through GenieModal, like the permis
 
 test('with a side panel: a 60/40 split with the inset panel of the permissions card', () => {
   const card = code(CARD);
-  assert.match(card, /padding:\s*'8px 8px 8px 0'/);
+  assert.match(card, /padding: panelLeft \? '8px 0 8px 8px' : '8px 8px 8px 0'/);
   assert.match(card, /borderRadius:\s*'14px'/);
   assert.match(card, /flex:\s*'0 0 40%'/);
+  // 2026-12-21: the panel may sit on the left (mirrored); the X is on the panel only on the right
+  assert.match(card, /const panelLeft = panel\?\.position === 'left';/);
+  assert.match(card, /const closeOnPanel = !!panel && !panelLeft;/);
+  assert.match(card, /\{closeOnPanel && <CloseButton look=\{closeLook\} onClick=\{close\} inset=\{8\} reduced=\{reduced\} \/>\}/);
+  assert.match(card, /\{!closeOnPanel && <CloseButton look=\{closeLook\} onClick=\{close\} inset=\{16\} reduced=\{reduced\} \/>\}/);
+});
+
+test('2026-12-21: a dismiss button closes the card and is recorded as closed (naming the button), never as a click', () => {
+  const host = code('components/onboarding/OrchestratedToasterHost.tsx');
+  const onAction = host.slice(host.indexOf('const onAction = (button: NoticeButton) => {'), host.indexOf('const onClose = () => {'));
+  assert.match(onAction, /if \(route\?\.kind === 'dismiss'\) \{\s*if \(closeThen\(\(\) => \{\}\)\) recordNotice\(forced, drawn, 'closed', \{ buttonId: button\.id \}\);\s*return;\s*\}/);
+  assert.ok(onAction.indexOf("route?.kind === 'dismiss'") < onAction.indexOf("'clicked'"), 'decided before the click path');
+  // the X records closed the same way, with no button
+  assert.match(host, /const onClose = \(\) => \{\s*if \(closeThen\(\(\) => \{\}\)\) recordNotice\(forced, drawn, 'closed'\);/);
+  // main passes the button through to the client (preload meta carries buttonId for any event)
+  assert.match(read('../electron/preload.ts'), /noticesRecord: \(campaignId: string, event: 'shown' \| 'clicked' \| 'closed' \| 'render_failed', meta\?: \{ buttonId\?: string; version\?: string \}\)/);
 });
 
 test('long content cannot push the buttons out: the content column hides its overflow and the buttons sit at its bottom', () => {
   const card = code(CARD);
   assert.match(card, /overflow:\s*'hidden'/);
-  assert.match(card, /marginTop:\s*'auto'/);
-  assert.match(card, /type === 'buttons'/);
+  assert.match(card, /b\.type === 'buttons' \? b\.items : \[\]/);
+  // the row pins itself to the bottom: the toasters' row style has marginTop auto
+  assert.match(code('components/onboarding/toasterActions.tsx'), /marginTop: 'auto', paddingTop: '34px'/);
+  assert.match(code(BLOCKS), /\.\.\.TOASTER_ACTION_ROW, alignSelf: 'stretch', flex: 'none',/);
 });
 
 test('the card re-validates before drawing and never draws a failed payload', () => {
@@ -156,8 +174,12 @@ test('close: a button at the top right, Escape and the backdrop; no focus rings'
     const src = code(file.slice(SRC.length + 1));
     assert.doesNotMatch(src, /outline:(?!\s*'none')|outlineOffset|focusRing/, file);
   }
-  assert.match(code(BLOCKS), /outline:\s*'none'/);
   assert.match(card, /outline:\s*'none'/);
+  // the buttons are the toasters' shared row: the CTA sets outline none and
+  // shows its hover look on keyboard focus, never a ring
+  const actions = code('components/onboarding/toasterActions.tsx');
+  assert.match(actions, /outline: 'none'/);
+  assert.doesNotMatch(actions, /outline:(?!\s*'none')|outlineOffset|focusRing|focus-visible:ring/);
 });
 
 test('item 16: focus moves into the dialog on open (first primary button, else the card) and goes back on close; still no ring', () => {
@@ -165,14 +187,14 @@ test('item 16: focus moves into the dialog on open (first primary button, else t
   assert.match(card, /cardRef=\{cardRef\}/);
   assert.match(card, /tabIndex: -1/);
   assert.match(card, /querySelector<HTMLElement>\('button\[data-notice-primary\]'\) \?\? card/);
-  assert.match(card, /target\.focus\(\{ preventScroll: true \}\)/);
+  assert.match(card, /if \(target === card\) target\.focus\(\{ preventScroll: true \}\);\s*else focusFromScript\(target\);/);
   assert.match(card, /const previous = document\.activeElement instanceof HTMLElement/);
   assert.match(card, /previous\.isConnected && focusStillOurs[\s\S]{0,80}previous\.focus\(\{ preventScroll: true \}\)/);
   // the focus target never draws a ring
   assert.match(card, /outline: 'none',\s*\} as React\.CSSProperties\}\s*cardRef=\{cardRef\}/);
   const blocks = code(BLOCKS);
-  assert.match(blocks, /data-notice-primary=\{button\.style === 'primary' \? '' : undefined\}/);
-  assert.match(blocks, /outline: 'none'/);
+  assert.match(blocks, /\{cta && \(\s*<ToasterCta[\s\S]*?buttonProps=\{\{ 'data-notice-primary': '' \}\}/);
+  assert.match(code('components/onboarding/toasterActions.tsx'), /<button\s+\{\.\.\.buttonProps\}\s+type="button"/, 'the data hook reaches the <button>');
   for (const src of [card, blocks]) assert.doesNotMatch(src, /focus-visible:ring|outline: '[1-9]|boxShadow:[^\n]*focus/);
 });
 
@@ -185,18 +207,46 @@ test('review 2 item 2: focus moves from GenieModal onOpened (the card is hidden 
   assert.match(effect, /return \(\) => \{[\s\S]*previous\.focus\(/);
   assert.doesNotMatch(card, /requestAnimationFrame\(/);
   const move = card.slice(card.indexOf('const focusIntoCard = () => {'), card.indexOf('useEffect(', card.indexOf('const focusIntoCard = () => {')));
-  assert.match(move, /target\.dataset\.noticeScriptedFocus = '1';\s*target\.focus\(/);
-  const blocks = code(BLOCKS);
-  assert.match(blocks, /onFocus=\{\(e\) => \{ if \(!e\.currentTarget\.dataset\.noticeScriptedFocus && e\.currentTarget\.matches\(':focus-visible'\)\) setActive\(true\); \}\}/);
-  assert.match(blocks, /onBlur=\{\(e\) => \{ delete e\.currentTarget\.dataset\.noticeScriptedFocus; setActive\(false\); \}\}/);
+  // 2026-12-22: the scripted focus asks for focusVisible:false AND marks the
+  // button, so the CTA never takes its hover look (toasterFocus2026_12_22.test.mjs)
+  assert.match(move, /else focusFromScript\(target\);/);
+  assert.match(code('components/onboarding/toasterActions.tsx'), /onFocus=\{e => \{ if \(focusShowsLook\(e\.currentTarget\)\) setCtaActive\(true\); \}\}/);
   // GenieModal really calls onOpened once the card has poured out
   const genie = read('components/ui/GenieModal.tsx');
   assert.match(genie, /onOpened: \(\) => \{ landedRef\.current = true; onOpened\?\.\(\); \}/);
 });
 
 test('buttons are real buttons', () => {
+  const actions = code('components/onboarding/toasterActions.tsx');
+  assert.match(actions, /<button\s+\{\.\.\.buttonProps\}\s+type="button"/);
+  assert.equal((actions.match(/type="button"/g) || []).length, 2, 'the CTA and the text button');
+});
+
+test('2026-12-21: the buttons are the launcher toasters\' row: one outlined CTA with its arrow, the rest quiet text buttons', async () => {
   const blocks = code(BLOCKS);
-  assert.match(blocks, /<button\b[^>]*type="button"/);
+  assert.match(blocks, /import \{ ToasterCta, ToasterTextButton, TOASTER_ACTION_ROW \} from '\.\.\/onboarding\/toasterActions';/);
+  const row = blocks.slice(blocks.indexOf('export const NoticeActionRow'));
+  assert.match(row, /const \{ cta, rest \} = orderNoticeButtons\(items\);/);
+  assert.match(row, /\{cta && \(\s*<ToasterCta\s+isLight=\{isLight\}\s+label=\{cta\.label\}\s+onClick=\{\(\) => onPress\(cta\)\}/, 'the primary is the outlined CTA');
+  assert.match(row, /<ToasterTextButton key=\{b\.id\} isLight=\{isLight\} label=\{b\.label\} onClick=\{\(\) => onPress\(b\)\} \/>/, 'every other button is a text button');
+  // no palette reaches a button
+  assert.doesNotMatch(row, /palette|accent/);
+  // the card draws every button of the message in that one row
+  const card = code(CARD);
+  assert.match(card, /<NoticeActionRow items=\{buttons\} isLight=\{isLight\} align=\{align\} onPress=\{press\} pinned=\{!fits\} variants=\{item\} \/>/);
+  assert.match(card, /palette, align, images, reduced, isLight, quiet, onButton: press,/);
+  // the ordering, executed: at most one CTA, placed first; the rest keep payload order
+  const src = readFileSync(resolve(SRC, BLOCKS), 'utf8');
+  const fn = src.slice(src.indexOf('export function orderNoticeButtons'), src.indexOf('export const NoticeActionRow'))
+    .replace('export function', 'function').replace(/\(items: readonly NoticeButton\[\]\): \{ cta: NoticeButton \| null; rest: NoticeButton\[\] \}/, '(items)');
+  const orderNoticeButtons = new Function(`${fn}; return orderNoticeButtons;`)();
+  const b = (id, style) => ({ id, style, label: id });
+  const one = orderNoticeButtons([b('later', 'secondary'), b('buy', 'primary'), b('more', 'primary'), b('x', 'plain')]);
+  assert.equal(one.cta.id, 'buy');
+  assert.deepEqual(one.rest.map((x) => x.id), ['later', 'more', 'x'], 'a second primary is a text button');
+  const none = orderNoticeButtons([b('ok', 'secondary')]);
+  assert.equal(none.cta, null);
+  assert.deepEqual(none.rest.map((x) => x.id), ['ok']);
 });
 
 test('the countdown ticks once a second, stops at zero and cleans up', () => {
@@ -312,4 +362,27 @@ test('App reads a notice into state only when it changed (campaign or picture se
   const read = app.slice(app.indexOf('const readCurrent'), app.indexOf('refreshServerNoticeRef.current = readCurrent'));
   assert.ok(read.indexOf('identity === lastIdentity') > -1 && read.indexOf('identity === lastIdentity') < read.indexOf('setServerNotice('),
     'unchanged notices return before any state write');
+});
+
+test('2026-12-21: a colour panel without a picture carries the permissions card grid and the Natively mark, never an empty slab', async () => {
+  const card = code(CARD);
+  assert.match(card, /\{panel\.kind === 'color' && panelFill !== null && <ColorPanelFace fill=\{panelFill\} \/>\}/);
+  const face = card.slice(card.indexOf('const ColorPanelFace'), card.indexOf('const PanelImage'));
+  assert.match(face, /<div aria-hidden style=\{cardPanelGridStyle\(lightSurface\)\} \/>/);
+  assert.match(face, /<NativelyLogoMark size=\{52\} \/>/);
+  assert.match(face, /alignItems: 'center', justifyContent: 'center'/, 'the mark sits in the middle');
+  assert.match(face, /const ink = inkOn\(fill\);/, 'the panel\'s own ink, so any server colour keeps it readable');
+  // the grid values are the permissions card's guide panel's
+  const perm = code('components/onboarding/PermissionsToaster.tsx');
+  assert.ok(perm.includes("gridOpacity: isLight ? 0.14 : 0.10,"));
+  assert.ok(perm.includes("gridLineColor: isLight ? 'rgba(88, 90, 98, 0.55)' : 'rgba(228, 229, 234, 0.42)',"));
+  assert.ok(perm.includes("backgroundSize: '24px 24px',"));
+  const grid = code('components/onboarding/cardPanelGrid.ts');
+  assert.match(grid, /light: \{ opacity: 0\.14, line: 'rgba\(88, 90, 98, 0\.55\)' \}/);
+  assert.match(grid, /dark: \{ opacity: 0\.10, line: 'rgba\(228, 229, 234, 0\.42\)' \}/);
+  assert.match(grid, /backgroundSize: '24px 24px'/);
+  // the ink decides the grid for both kinds of fill (executed)
+  const { inkOn } = await import('../../../lib/notices/noticeView.mjs');
+  assert.notEqual(inkOn('#EDEAFE'), '#FFFFFF', 'a light periwinkle panel gets the light-surface grid');
+  assert.equal(inkOn('#2F2A66'), '#FFFFFF', 'a deep periwinkle panel gets the dark-surface grid');
 });

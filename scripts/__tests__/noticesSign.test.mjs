@@ -406,3 +406,46 @@ test('item 22: sign warns about an open key folder', { skip: process.platform ==
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /readable by other users \(mode 750\)/);
 });
+
+test('2026-12-21: --image-base points url "auto" at a local folder; a non-local http base is refused', () => {
+  const dir = tmp();
+  const bytes = PNG('demo');
+  fs.writeFileSync(path.join(dir, 'hero.png'), bytes);
+  const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+  const local = 'http://127.0.0.1:4555/notice-images/';
+  const p = samplePayload();
+  p.images[0].sha256 = 'auto';
+  p.images[0].url = 'auto';
+  const filled = fillImages(p, dir, local);
+  assert.equal(filled.images[0].url, `${local}${sha}.png`);
+
+  const { publicKey, privateKey } = newPair();
+  const x = publicKey.export({ format: 'jwk' }).x;
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const env = buildEnvelope({ payload: filled, privateKeyPem: pem, keyId: 'abcd1234abcd1234', imageBase: local });
+  // the app's own check: only a run that trusts that folder opens it
+  assert.equal(openEnvelope(env, { ...openCtx({ id: env.key_id, rank: 1, x }), imageBase: local }).ok, true);
+  assert.equal(openEnvelope(env, openCtx({ id: env.key_id, rank: 1, x })).error, 'image_origin', 'the default (packaged) base refuses it');
+  // without the base the self-check refuses the local url
+  assert.throws(() => buildEnvelope({ payload: filled, privateKeyPem: pem, keyId: 'abcd1234abcd1234' }), /image_origin/);
+
+  for (const bad of ['http://example.com/notice-images/', 'http://192.168.1.5:80/x/', 'ftp://127.0.0.1/x/', 'http://127.0.0.1:4555/no-slash', 'not a url']) {
+    assert.throws(() => fillImages(p, dir, bad), /--image-base/, bad);
+    assert.throws(() => buildEnvelope({ payload: samplePayload(), privateKeyPem: pem, keyId: 'abcd1234abcd1234', imageBase: bad }), /--image-base/, bad);
+  }
+  assert.doesNotThrow(() => fillImages(p, dir, 'http://localhost:9/i/'));
+  assert.doesNotThrow(() => fillImages(p, dir, 'https://cdn.example.com/i/'));
+});
+
+test('2026-12-21: CLI sign --image-base refuses a non-local http base and writes nothing', () => {
+  const work = tmp();
+  const keyDir = path.join(work, 'keys');
+  const entry = JSON.parse(execFileSync(process.execPath, [KEYGEN, '--rank', '1', '--dir', keyDir], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+  const payloadFile = path.join(work, 'payload.json');
+  fs.writeFileSync(payloadFile, JSON.stringify(samplePayload()));
+  const outFile = path.join(work, 'envelope.json');
+  const res = spawnSync(process.execPath, [SIGN, payloadFile, '--key', entry.id, '--key-dir', keyDir, '--image-base', 'http://example.com/i/', '--out', outFile], { encoding: 'utf8' });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /--image-base must be an https address, or http on 127\.0\.0\.1 or localhost/);
+  assert.equal(fs.existsSync(outFile), false);
+});

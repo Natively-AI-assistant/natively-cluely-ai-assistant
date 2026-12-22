@@ -7,7 +7,7 @@
 //   npm run dev, then open http://127.0.0.1:5180/noticeHarness.html
 //
 // Draws the REAL ServerNoticeCard from a payload, light and dark side by side
-// at 1:1 (600 x 440 cards, each in its own 720 x 560 window so the dim and the
+// at 1:1 (600 wide cards up to 440 tall, each in its own 720 x 560 window so the dim and the
 // centring are the app's). The check above the cards is the app's own:
 // validatePayload, then prepareNotice.
 //
@@ -18,6 +18,10 @@
 //   - ?file=<url>  a file the dev server can serve: a path inside this repo
 //     such as /scratch/payload.json. Vite refuses files outside the repo, so a
 //     file in your temp folder needs the paste box or the file chooser.
+//
+//   - pick a built-in example (or ?example=sale|warning|update|long): a sale
+//     with a picture panel, a warning with no panel (full width), an update
+//     with a colour panel on the left, and every length limit at once
 //
 // Pictures (preview only; nothing is uploaded and the app never does this):
 //   - choose picture files named <image id>.png / .jpg / .webp
@@ -92,6 +96,86 @@ async function fetchImageFolder(base: string, ids: string[]): Promise<Record<str
     }
   }
   return out;
+}
+
+// ---------------------------------------------------------------- examples
+
+function example(kind: string): string {
+  const now = Date.now();
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const base = {
+    schema_version: 1, issued_at: iso(now), starts_at: iso(now), ends_at: iso(now + 2 * 86_400_000),
+    trigger: 'launcher_shown', images: [] as unknown[],
+  };
+  const dismiss = (id: string, label: string) => ({ id, label, style: 'secondary', action: { type: 'dismiss' } });
+  const payloads: Record<string, object> = {
+    sale: {
+      ...base, campaign_id: 'example-sale', images: [{ id: 'hero', url: 'https://notices.heynatively.com/i/example.jpg', sha256: '0'.repeat(64) }],
+      message: {
+        side_panel: { kind: 'image', image_id: 'hero' },
+        blocks: [
+          { type: 'eyebrow', text: 'New Year sale, two days only' },
+          { type: 'heading', text: 'Pro at half price' },
+          { type: 'text', text: 'Start the year with every mode unlocked, at half the usual price.' },
+          { type: 'price', amount: '$9.99', was: '$19.99', period: 'per month' },
+          { type: 'countdown', label: 'Ends in' },
+          { type: 'buttons', items: [
+            { id: 'get_offer', label: 'Get the offer', style: 'primary', action: { type: 'open_url', url: 'https://heynatively.com/' } },
+            dismiss('not_now', 'Not now'),
+          ] },
+        ],
+      },
+    },
+    warning: {
+      ...base, campaign_id: 'example-warning',
+      message: {
+        blocks: [
+          { type: 'eyebrow', text: 'Billing' },
+          { type: 'heading', text: 'Action needed: update your payment method' },
+          { type: 'text', text: 'Your last renewal did not go through. Update your card to keep Pro running without a break.' },
+          { type: 'buttons', items: [
+            { id: 'update_card', label: 'Update payment method', style: 'primary', action: { type: 'open_app', target: 'plans' } },
+          ] },
+        ],
+      },
+    },
+    update: {
+      ...base, campaign_id: 'example-update',
+      message: {
+        side_panel: { kind: 'color', color: '#E6E3FA', color_dark: '#2B2747', position: 'left' },
+        blocks: [
+          { type: 'eyebrow', text: 'Version 3.4' },
+          { type: 'heading', text: 'A new version is ready' },
+          { type: 'text', text: 'Faster answers in long meetings, and calendar events that start on time.' },
+          { type: 'list', items: ['Answers start sooner', 'Calendar reminders fixed', 'Smaller download'] },
+          { type: 'buttons', items: [
+            { id: 'update_now', label: 'Update now', style: 'primary', action: { type: 'open_app', target: 'update' } },
+            dismiss('later', 'Later'),
+          ] },
+        ],
+      },
+    },
+  };
+  // The limits at once: an 80-character heading, 400 characters of text, six
+  // list items, a 28-character button label and three buttons.
+  payloads.long = {
+    ...base, campaign_id: 'example-long',
+    message: {
+      side_panel: { kind: 'color', color: '#E6E3FA', color_dark: '#2B2747' },
+      blocks: [
+        { type: 'eyebrow', text: 'Everything at the limits, all at once' },
+        { type: 'heading', text: 'A heading that runs all the way to the eighty character limit, to see it wrap ok' },
+        { type: 'text', text: 'This paragraph is four hundred characters long, the most a text block may hold. It is here to show what the card does when the words need more room than it has: the card grows to its full height, the words past it are cut, and the last lines fade out above the buttons, which always stay where they can be pressed. Nothing scrolls, and nothing spills out of the card at the bottom. That is all of it.' },
+        { type: 'list', items: ['First item of six', 'Second item of six', 'Third item of six', 'Fourth item of six', 'Fifth item of six', 'Sixth item of six'] },
+        { type: 'buttons', items: [
+          { id: 'long_label', label: 'A label of twenty eight char', style: 'primary', action: { type: 'open_url', url: 'https://heynatively.com/' } },
+          { id: 'second', label: 'See plans', style: 'secondary', action: { type: 'open_app', target: 'plans' } },
+          dismiss('not_now', 'Not now'),
+        ] },
+      ],
+    },
+  };
+  return payloads[kind] ? JSON.stringify(payloads[kind], null, 2) : '';
 }
 
 // ----------------------------------------------------------------- parsing
@@ -172,7 +256,7 @@ const Frame: React.FC<{ theme: 'light' | 'dark' }> = ({ theme }) => {
 const FIELD: React.CSSProperties = { font: '12px ui-monospace, Menlo, Consolas, monospace' };
 
 const Page: React.FC = () => {
-  const [text, setText] = useState('');
+  const [text, setText] = useState(() => example(query.get('example') ?? ''));
   const [local, setLocal] = useState<Record<string, string>>({});
   const [folder, setFolder] = useState<Record<string, string>>({});
   const [log, setLog] = useState<string[]>([]);
@@ -261,6 +345,13 @@ const Page: React.FC = () => {
           style={{ ...FIELD, width: 520, height: 150 }}
         />
         <div style={{ display: 'grid', gap: 8 }}>
+          <label>Example <select id="notice-example" defaultValue={query.get('example') ?? ''} onChange={(e) => setText(example(e.target.value))}>
+            <option value="">(none)</option>
+            <option value="sale">Sale, picture panel</option>
+            <option value="warning">Warning, no panel</option>
+            <option value="update">Update, colour panel on the left</option>
+            <option value="long">Long text, every limit at once</option>
+          </select></label>
           <label>JSON file <input type="file" accept=".json,application/json" onChange={(e) => onJsonFile(e.target.files?.[0])} /></label>
           <label>Pictures (named by image id) <input type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={(e) => onImageFiles(e.target.files)} /></label>
         </div>

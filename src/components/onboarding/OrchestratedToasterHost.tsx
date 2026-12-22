@@ -478,6 +478,12 @@ const ServerNoticeSlot: React.FC<{
 
   const onAction = (button: NoticeButton) => {
     const route = noticeActionRoute(button.action);
+    // A `dismiss` button ("Not now") is the X with a label: it only closes,
+    // and is recorded as closed (naming the button), not as a click.
+    if (route?.kind === 'dismiss') {
+      if (closeThen(() => {})) recordNotice(forced, drawn, 'closed', { buttonId: button.id });
+      return;
+    }
     const started = closeThen(() => {
       if (route?.kind === 'url') {
         window.electronAPI?.openExternal?.(route.url, { surface: 'server_notice' })?.catch?.(() => {});

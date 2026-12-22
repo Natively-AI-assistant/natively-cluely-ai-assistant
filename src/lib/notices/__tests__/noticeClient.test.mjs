@@ -541,6 +541,37 @@ test('retiring button ends it', async () => {
   assert.deepEqual(heldIds(d), []);
 });
 
+test('2026-12-21: a dismiss button records closed, naming the button; it retires only when the button says so', async () => {
+  const p = campaign('campaign-a', { max_shows: 5, gap_hours: 1 });
+  const items = p.payload.message.blocks.at(-1).items;
+  items[1] = { id: 'later', label: 'Not now', style: 'secondary', action: { type: 'dismiss' } };
+  const { d, client } = await heldClient([p]);
+  client.record('campaign-a', 'shown');
+  client.record('campaign-a', 'closed', { buttonId: 'later' });
+  await client.flush();
+  assert.equal(d.stored.history['campaign-a'].retired ?? false, false);
+  assert.equal(client.current(T0 + 2 * DAY).campaignId, 'campaign-a', 'like the X: the campaign may show again');
+  // the X carries no button
+  client.record('campaign-a', 'closed');
+  await client.flush();
+  assert.deepEqual(events(d), ['received:campaign-a', 'shown:campaign-a', 'closed:campaign-a:later', 'closed:campaign-a']);
+});
+
+test('2026-12-21: a retiring dismiss button ("Don\'t show again") ends the campaign', async () => {
+  const p = campaign('campaign-a', { max_shows: 5, gap_hours: 1 });
+  p.payload.message.blocks.at(-1).items[1] = { id: 'never', label: 'Don\'t show again', style: 'secondary', retires: true, action: { type: 'dismiss' } };
+  p.payload.message.blocks.at(-1).items[0].retires = true;
+  const { d, client } = await heldClient([p]);
+  client.record('campaign-a', 'shown');
+  client.record('campaign-a', 'closed', { buttonId: 'plans' }); // not a dismiss button: no retire
+  assert.equal(d.stored.history['campaign-a'].retired ?? false, false);
+  client.record('campaign-a', 'closed', { buttonId: 'never' });
+  await client.flush();
+  assert.equal(d.stored.history['campaign-a'].retired, true);
+  assert.equal(client.current(T0 + 4 * DAY), null);
+  assert.deepEqual(events(d), ['received:campaign-a', 'shown:campaign-a', 'closed:campaign-a:plans', 'closed:campaign-a:never', 'retired:campaign-a']);
+});
+
 test('render_failed retires the campaign', async () => {
   const a = campaign('campaign-a', { max_shows: 3 });
   const { d, client } = await heldClient([a]);

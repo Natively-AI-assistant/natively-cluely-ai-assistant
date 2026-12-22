@@ -7,17 +7,50 @@
 // Colours are the validated palette's (#hex or rgba(), checked by the schema).
 // Pictures are the data: URLs main handed over, never a remote address.
 //
-// Type sizes follow the permissions card (PermissionsToaster.tsx): 11px
-// uppercase eyebrow, a 24px bold title, 13px body at 1.65.
+// Type follows the other launcher toasters (BrowserExtensionToaster,
+// SupportToaster): by default a plain 12px eyebrow and a large light heading;
+// `caps` gives the eyebrow spaced capitals, `weight: 'bold'` the heading the
+// permissions card's bold title. Every text block takes an optional size, and
+// 'md' (the default) is each piece's look before sizes existed (heading: 'lg').
 
 import React, { useEffect, useState } from 'react';
-import type { NoticeBlock, NoticeButton, Palette } from '../../lib/notices/noticeSchema.mjs';
-import { countdownMsLeft, formatCountdown, inkOn, withAlpha } from '../../lib/notices/noticeView.mjs';
+import { motion, type Variants } from 'framer-motion';
+import type { NoticeBlock, NoticeButton, NoticeTextSize, Palette } from '../../lib/notices/noticeSchema.mjs';
+import { countdownMsLeft, formatCountdown, withAlpha } from '../../lib/notices/noticeView.mjs';
+import { ToasterCta, ToasterTextButton, TOASTER_ACTION_ROW } from '../onboarding/toasterActions';
 
 export const NOTICE_FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif';
-const EASE_CSS = 'cubic-bezier(0.23, 1, 0.32, 1)';
 
-const HEADING_SIZE = { md: 19, lg: 24, xl: 30 } as const;
+// Light: 34px is the support and demo cards' heading, 44px the extension card's.
+// Bold: the permissions-card scale the notice card had before weights.
+const HEADING = {
+  light: { md: { px: 24, track: '-0.025em', lead: 1.15 }, lg: { px: 34, track: '-0.032em', lead: 1.08 }, xl: { px: 44, track: '-0.035em', lead: 1.02 } },
+  bold:  { md: { px: 19, track: '-0.03em', lead: 1.2 },   lg: { px: 24, track: '-0.03em', lead: 1.2 },   xl: { px: 30, track: '-0.03em', lead: 1.12 } },
+} as const;
+// Plain is the toasters' 12px line; caps the 11px spaced capitals.
+const EYEBROW_PX = { plain: { sm: 11, md: 12, lg: 13 }, caps: { sm: 10, md: 11, lg: 12 } } as const;
+const TEXT_PX = { sm: 12.5, md: 13.5, lg: 15 } as const;
+const LIST_PX = { sm: 12, md: 13, lg: 14.5 } as const;
+const PRICE_PX = {
+  sm: { amount: 24, was: 13, period: 12 },
+  md: { amount: 30, was: 14, period: 13 },
+  lg: { amount: 38, was: 16, period: 14 },
+} as const;
+const COUNTDOWN_PX = { sm: 13, md: 15, lg: 18 } as const;
+// Body copy stops at a readable measure on the full-width card (the toasters
+// stop theirs at 300px in a 58% column).
+const TEXT_MEASURE = '440px';
+
+/** A small label: plain (the toasters' eyebrow) or spaced capitals. */
+function labelStyle(size: NoticeTextSize, caps: boolean | undefined, color: string): React.CSSProperties {
+  return caps ? {
+    fontSize: `${EYEBROW_PX.caps[size]}px`, fontWeight: 600, letterSpacing: '0.1em', textTransform: 'uppercase',
+    color, lineHeight: 1.3,
+  } : {
+    fontSize: `${EYEBROW_PX.plain[size]}px`, fontWeight: 500, letterSpacing: '-0.005em',
+    color, lineHeight: 1.3,
+  };
+}
 const SPACER_SIZE = { sm: 4, md: 12, lg: 24 } as const;
 const IMAGE_HEIGHT = { sm: 72, md: 112, lg: 160 } as const;
 
@@ -27,6 +60,10 @@ export interface BlockContext {
   /** image id → data: URL, every one checked by prepareNotice. */
   images: Record<string, string>;
   reduced: boolean;
+  /** The resolved theme: the buttons take the toasters' look for it. */
+  isLight: boolean;
+  /** Small labels' ink (eyebrow, countdown label): the toasters' quiet role, a step under muted. */
+  quiet: string;
   onButton: (button: NoticeButton) => void;
   /** The id the dialog is labelled by, on the first heading. */
   headingId?: string;
@@ -37,22 +74,21 @@ export const NoticeBlockView: React.FC<{ block: NoticeBlock; ctx: BlockContext }
   switch (block.type) {
     case 'eyebrow':
       return (
-        <div style={{
-          fontSize: '11px', fontWeight: 600, letterSpacing: '0.1em', textTransform: 'uppercase',
-          color: palette.muted, lineHeight: 1.3,
-        }}>
+        <div style={{ ...labelStyle(block.size ?? 'md', block.caps, ctx.quiet), overflowWrap: 'anywhere' }}>
           {block.text}
         </div>
       );
 
     case 'heading': {
-      const px = HEADING_SIZE[block.size ?? 'lg'];
+      const weight = block.weight ?? 'light';
+      const t = HEADING[weight][block.size ?? 'lg'];
       return (
         <h2 id={ctx.headingId} style={{
-          fontSize: `${px}px`, fontWeight: 700, letterSpacing: '-0.03em',
-          lineHeight: px >= 30 ? 1.12 : 1.2, color: palette.text, margin: 0,
-          overflowWrap: 'anywhere',
-        }}>
+          fontSize: `${t.px}px`, fontWeight: weight === 'light' ? 300 : 700, letterSpacing: t.track,
+          lineHeight: t.lead, color: palette.text, margin: 0,
+          // balanced lines: a wrapped heading never leaves one word alone
+          overflowWrap: 'anywhere', textWrap: 'balance',
+        } as React.CSSProperties}>
           {block.text}
         </h2>
       );
@@ -61,9 +97,9 @@ export const NoticeBlockView: React.FC<{ block: NoticeBlock; ctx: BlockContext }
     case 'text':
       return (
         <p style={{
-          fontSize: '13px', lineHeight: 1.65, color: palette.muted, margin: 0,
-          whiteSpace: 'pre-line', overflowWrap: 'anywhere',
-        }}>
+          fontSize: `${TEXT_PX[block.size ?? 'md']}px`, lineHeight: 1.55, letterSpacing: '-0.008em', color: palette.muted, margin: 0,
+          maxWidth: TEXT_MEASURE, whiteSpace: 'pre-line', overflowWrap: 'anywhere', textWrap: 'pretty',
+        } as React.CSSProperties}>
           {block.text}
         </p>
       );
@@ -76,7 +112,7 @@ export const NoticeBlockView: React.FC<{ block: NoticeBlock; ctx: BlockContext }
           alignSelf: ctx.align === 'center' ? 'center' : 'stretch', textAlign: 'left',
         }}>
           {block.items.map((item, i) => (
-            <li key={i} style={{ display: 'flex', alignItems: 'baseline', gap: '10px', fontSize: '13px', lineHeight: 1.5, color: palette.text }}>
+            <li key={i} style={{ display: 'flex', alignItems: 'baseline', gap: '10px', fontSize: `${LIST_PX[block.size ?? 'md']}px`, lineHeight: 1.5, color: palette.text }}>
               <span aria-hidden style={{
                 flex: 'none', width: '5px', height: '5px', borderRadius: '50%',
                 background: palette.accent, transform: 'translateY(-2px)',
@@ -87,25 +123,27 @@ export const NoticeBlockView: React.FC<{ block: NoticeBlock; ctx: BlockContext }
         </ul>
       );
 
-    case 'price':
+    case 'price': {
+      const px = PRICE_PX[block.size ?? 'md'];
       return (
         <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '30px', fontWeight: 700, letterSpacing: '-0.03em', lineHeight: 1.1, color: palette.text }}>
+          <span style={{ fontSize: `${px.amount}px`, fontWeight: 600, letterSpacing: '-0.03em', lineHeight: 1.1, color: palette.text }}>
             {block.amount}
           </span>
           {block.was && (
-            <span style={{ fontSize: '14px', color: palette.muted, textDecoration: 'line-through' }}>
+            <span style={{ fontSize: `${px.was}px`, color: palette.muted, textDecoration: 'line-through' }}>
               {block.was}
             </span>
           )}
           {block.period && (
-            <span style={{ fontSize: '13px', color: palette.muted }}>{block.period}</span>
+            <span style={{ fontSize: `${px.period}px`, color: palette.muted }}>{block.period}</span>
           )}
         </div>
       );
+    }
 
     case 'countdown':
-      return <CountdownBlock to={block.to} label={block.label} palette={palette} />;
+      return <CountdownBlock to={block.to} label={block.label} size={block.size ?? 'md'} caps={block.caps} quiet={ctx.quiet} palette={palette} />;
 
     case 'divider':
       return <div aria-hidden style={{ alignSelf: 'stretch', height: '1px', flex: 'none', background: withAlpha(palette.text, 0.12) }} />;
@@ -132,16 +170,7 @@ export const NoticeBlockView: React.FC<{ block: NoticeBlock; ctx: BlockContext }
     }
 
     case 'buttons':
-      return (
-        <div role="group" style={{
-          display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap',
-          justifyContent: ctx.align === 'center' ? 'center' : 'flex-start',
-        }}>
-          {block.items.map((item) => (
-            <NoticeButtonView key={item.id} button={item} palette={palette} reduced={ctx.reduced} onPress={ctx.onButton} />
-          ))}
-        </div>
-      );
+      return <NoticeActionRow items={block.items} isLight={ctx.isLight} align={ctx.align} onPress={ctx.onButton} />;
 
     default:
       // validatePayload refuses any other type before the card draws.
@@ -151,7 +180,10 @@ export const NoticeBlockView: React.FC<{ block: NoticeBlock; ctx: BlockContext }
 
 // ─── Countdown ────────────────────────────────────────────────────
 
-const CountdownBlock: React.FC<{ to: string; label?: string; palette: Palette }> = ({ to, label, palette }) => {
+const CountdownBlock: React.FC<{
+  to: string; label?: string; size: NoticeTextSize; caps?: boolean; quiet: string; palette: Palette;
+}> = ({ to, label, size, caps, quiet, palette }) => {
+  const px = COUNTDOWN_PX[size];
   const [left, setLeft] = useState(() => countdownMsLeft(to, Date.now()));
   useEffect(() => {
     const first = countdownMsLeft(to, Date.now());
@@ -168,12 +200,12 @@ const CountdownBlock: React.FC<{ to: string; label?: string; palette: Palette }>
   return (
     <div style={{ display: 'inline-flex', alignItems: 'baseline', gap: '8px', flexWrap: 'wrap' }}>
       {label && (
-        <span style={{ fontSize: '11px', fontWeight: 600, letterSpacing: '0.1em', textTransform: 'uppercase', color: palette.muted }}>
+        <span style={labelStyle(size, caps, quiet)}>
           {label}
         </span>
       )}
       <span role="timer" style={{
-        fontSize: '15px', fontWeight: 600, letterSpacing: '-0.01em', color: palette.accent,
+        fontSize: `${px}px`, fontWeight: 600, letterSpacing: '-0.01em', color: palette.accent,
         fontVariantNumeric: 'tabular-nums',
       }}>
         {formatCountdown(left)}
@@ -183,63 +215,57 @@ const CountdownBlock: React.FC<{ to: string; label?: string; palette: Palette }>
 };
 
 // ─── Buttons ──────────────────────────────────────────────────────
-// The three styles of the existing cards: a filled primary in the accent, the
-// outlined button of the support and extension cards, and the quiet text
-// button ("Maybe later"). Keyboard focus shows the hover state, never a ring.
+// The launcher toasters' own action row (onboarding/toasterActions.tsx, shared
+// with the extension, demo-video and support cards): the outlined button with
+// its arrow, then quiet text buttons ("Not now"), 22px apart, pinned to the
+// bottom of the column. The server only picks which button is the primary;
+// its palette never colours a button. At most one outlined button: the first
+// `primary` is drawn outlined and placed first, every other button (a
+// secondary, a plain, a second primary) is a text button, in payload order.
 
-const NoticeButtonView: React.FC<{
-  button: NoticeButton;
-  palette: Palette;
-  reduced: boolean;
+/** Every button of the message, in the order the row draws them. */
+export function orderNoticeButtons(items: readonly NoticeButton[]): { cta: NoticeButton | null; rest: NoticeButton[] } {
+  const cta = items.find((b) => b.style === 'primary') ?? null;
+  return { cta, rest: items.filter((b) => b !== cta) };
+}
+
+export const NoticeActionRow: React.FC<{
+  items: readonly NoticeButton[];
+  isLight: boolean;
+  align: 'left' | 'center';
   onPress: (button: NoticeButton) => void;
-}> = ({ button, palette, reduced, onPress }) => {
-  const [active, setActive] = useState(false);
-  const [pressed, setPressed] = useState(false);
-
-  const base: React.CSSProperties = {
-    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    height: '36px', borderRadius: '9px', cursor: 'pointer',
-    fontFamily: NOTICE_FONT, fontSize: '13px', letterSpacing: '-0.01em', whiteSpace: 'nowrap',
-    outline: 'none',
-    transform: pressed && !reduced ? 'scale(0.97)' : 'none',
-    transition: `background-color 240ms ${EASE_CSS}, border-color 240ms ${EASE_CSS}, color 200ms ${EASE_CSS}, opacity 200ms ${EASE_CSS}, transform 120ms ${EASE_CSS}`,
-  };
-  const look: React.CSSProperties =
-    button.style === 'primary'
-      ? {
-          padding: '0 16px', fontWeight: 600,
-          background: palette.accent, color: inkOn(palette.accent),
-          border: '1px solid transparent', opacity: active ? 0.9 : 1,
-        }
-      : button.style === 'secondary'
-      ? {
-          padding: '0 14px', fontWeight: 500,
-          background: active ? withAlpha(palette.text, 0.05) : 'transparent',
-          color: palette.text,
-          border: `1px solid ${withAlpha(palette.text, active ? 0.46 : 0.22)}`,
-        }
-      : {
-          padding: '0 4px', fontWeight: 500,
-          background: 'none', border: '1px solid transparent',
-          color: active ? palette.text : palette.muted,
-        };
-
+  /**
+   * Pinned to the bottom of a full-height card (marginTop auto, as on the
+   * toasters, with 28px kept above it); otherwise it sits the row's fixed
+   * 34px under the last block, on a card as tall as its content.
+   */
+  pinned?: boolean;
+  /** The entrance tier the row is (the toasters' item variants). */
+  variants?: Variants;
+}> = ({ items, isLight, align, onPress, pinned = true, variants }) => {
+  const { cta, rest } = orderNoticeButtons(items);
   return (
-    <button
-      type="button"
-      onClick={() => onPress(button)}
-      onPointerEnter={(e) => { if (e.pointerType === 'mouse') setActive(true); }}
-      onPointerLeave={() => { setActive(false); setPressed(false); }}
-      onPointerDown={() => setPressed(true)}
-      onPointerUp={() => setPressed(false)}
-      // the card's own focus move on open (data-notice-scripted-focus) shows no hover look
-      onFocus={(e) => { if (!e.currentTarget.dataset.noticeScriptedFocus && e.currentTarget.matches(':focus-visible')) setActive(true); }}
-      onBlur={(e) => { delete e.currentTarget.dataset.noticeScriptedFocus; setActive(false); }}
-      // the card moves focus to its first primary button when it opens
-      data-notice-primary={button.style === 'primary' ? '' : undefined}
-      style={{ ...base, ...look }}
-    >
-      {button.label}
-    </button>
+    <motion.div variants={variants} role="group" style={{
+      ...TOASTER_ACTION_ROW, alignSelf: 'stretch', flex: 'none',
+      // pinned: at least 28px over the buttons when the words fill the card
+      // (marginTop auto gives more whenever there is room); fitted: always 34
+      ...(pinned ? { paddingTop: '28px' } : { marginTop: 0 }),
+      // a row that wraps (three buttons, a long label) stays one group
+      rowGap: '6px',
+      justifyContent: align === 'center' ? 'center' : 'flex-start',
+    }}>
+      {cta && (
+        <ToasterCta
+          isLight={isLight}
+          label={cta.label}
+          onClick={() => onPress(cta)}
+          // the card moves focus to its primary button when it opens
+          buttonProps={{ 'data-notice-primary': '' }}
+        />
+      )}
+      {rest.map((b) => (
+        <ToasterTextButton key={b.id} isLight={isLight} label={b.label} onClick={() => onPress(b)} />
+      ))}
+    </motion.div>
   );
 };

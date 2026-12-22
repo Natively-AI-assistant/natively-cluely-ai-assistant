@@ -152,7 +152,10 @@ test('request headers follow the brief', () => {
 test('timeouts, image origin and size cap', () => {
   assert.match(SERVICE, /REQUEST_TIMEOUT_MS = 10_000/);
   assert.match(SERVICE, /IMAGE_TIMEOUT_MS = 15_000/);
-  assert.match(SERVICE, /startsWith\(NOTICE_IMAGE_BASE\)/);
+  // the one trusted folder: NOTICE_IMAGE_BASE in a packaged app (noticeImageBase, 2026-12-21)
+  assert.match(SERVICE, /noticeImageBase\(\{ packaged: !this\.dev, env: /);
+  assert.match(SERVICE, /const base = this\.imageBase\(\);\s*if \(typeof url !== 'string' \|\| !url\.startsWith\(base\)\) return null;/);
+  assert.match(SERVICE, /res\.url && !res\.url\.startsWith\(base\)/);
   assert.match(SERVICE, /MAX_IMAGE_BYTES/);
   assert.match(SERVICE, /new AbortController\(\)/);
   assert.match(SERVICE, /redirect: 'error'/);

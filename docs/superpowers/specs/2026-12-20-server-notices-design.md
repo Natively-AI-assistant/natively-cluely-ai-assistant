@@ -181,20 +181,41 @@ Schema 1 blocks:
 - `image` (from our storage only, with alt text and the sha256 of its bytes)
 - `buttons` (one or more; label, style primary | secondary | plain, action)
 - layout: `side_panel` (picture or colour, 40 % width, inset as in the
-  permissions card) or none (text takes the full width)
+  permissions card; `position` right, the default, or left, mirrored) or none
+  (text takes the full width)
+- type choices (added 2026-12-21, schema 1 grown in place before any release):
+  `size` sm | md | lg on `eyebrow`, `text`, `list`, `price`, `countdown` (md =
+  the original look); `heading` keeps md | lg | xl and takes `weight` light
+  (default, like the other launcher toasters) | bold; `eyebrow` is a plain small
+  line by default, `caps: true` for spaced capitals (the countdown label too,
+  2026-12-22). Any other value fails validation, so a typo fails at signing.
+- height (2026-12-22): a picture panel keeps the full 440; a colour panel or
+  none sizes the card to its words, 260 to 440, buttons 34px under the last
+  block; overflow past 440 is cut with a fade above the buttons.
+- entrance (2026-12-22): the launcher toasters' own (toasterMotion.ts). The
+  genie pours the card out whole; with reduced motion there is no genie and
+  each block and the button row fade in one after another. The side panel has
+  no entrance of its own, as on the extension card.
 
 Card style: background, text colours, accent, alignment, spacing, with separate
 values for light and dark theme. Colours as hex or rgba, sizes from a fixed
 scale. The server validates on create; the app validates again before drawing.
+Each palette must suit its theme (2026-12-22), since the buttons and the X keep
+the theme's inks: light background luminance 0.40 or more, dark 0.08 or less;
+text and muted 4.5:1 on it, accent 3:1 (PALETTE_LIMITS, noticeSchema.mjs).
+Signing refuses a palette that misses; the app draws that theme's default
+palette instead.
 
-Fixed frame 600 × 440: the builder picks the overflow rule; the on-device test
+Frame 600 wide, at most 440 tall (exactly 440 with a picture panel): the builder picks the overflow rule; the on-device test
 (below) is where an overflowing message is caught before going live.
 
 **Button actions:** `open_url` (https only, opened in the default browser
 through the app's existing safe external-open path) or `open_app` (a fixed list:
-a Settings tab id from `SETTINGS_NAV_ORDER`, the update screen, the Plans tab).
-A button may be marked `retires: true`. Close and Escape always work and record
-`closed`.
+a Settings tab id from `SETTINGS_NAV_ORDER`, the update screen, the Plans tab)
+or `dismiss` (added 2026-12-21: only closes the card, recorded as `closed` with
+the button's id, like the X; for "Not now"). A button may be marked
+`retires: true` (for a dismiss button: "Don't show again"). Close and Escape
+always work and record `closed`.
 
 **Pictures:** uploaded to our own storage when Claude makes the message; the app
 loads pictures only from that origin, checks each file's sha256 against the

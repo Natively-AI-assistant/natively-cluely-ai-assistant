@@ -1,11 +1,16 @@
 // Signs a server notice.
 //
 //   node scripts/notices/sign.mjs <payload.json> --key <id> [--key-dir <folder>]
-//        [--images <folder>] [--out <envelope.json>]
+//        [--images <folder>] [--image-base <url>] [--out <envelope.json>]
 //
 // Reads the payload, fills images[].sha256 (and url) when they say "auto",
 // validates it with the same schema the app uses, signs it, opens the result
 // again exactly as the app would (self-check) and writes the envelope.
+//
+// --image-base is for a local demo only: url "auto" then points at that folder
+// (https, or http on 127.0.0.1/localhost, e.g. mockServer.mjs --images), and
+// the self-check trusts it. Only a development run with the same
+// NATIVELY_NOTICES_IMAGE_BASE shows such a picture; packaged apps refuse it.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,6 +20,7 @@ import { validatePayload, RENDERER_SCHEMA_VERSION } from '../../src/lib/notices/
 import { openEnvelope } from '../../src/lib/notices/noticeEnvelope.mjs';
 import { signEd25519, verifyEd25519 } from '../../src/lib/notices/ed25519Node.mjs';
 import { NOTICE_PUBLIC_KEYS, NOTICE_IMAGE_BASE } from '../../src/lib/notices/noticeKeys.mjs';
+import { isAllowedImageBase } from '../../src/lib/notices/noticeImageBase.mjs';
 import { defaultKeyDir, keyIdFromX, checkKeyDir } from './keygen.mjs';
 import { imageExtFor } from './imageType.mjs';
 
@@ -29,6 +35,13 @@ function assertKeyId(keyId) {
   }
 }
 
+/** https anywhere, or plain http on this machine only, ending in "/" (noticeImageBase.mjs). */
+export function assertImageBase(base) {
+  if (!isAllowedImageBase(base)) {
+    throw new Error('--image-base must be an https address, or http on 127.0.0.1 or localhost, ending with "/"');
+  }
+}
+
 /** `<image id>.<png|jpg|jpeg|webp>`, the extension in any case (hero.PNG). */
 const pictureFileFor = (id) => new RegExp(`^${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(png|jpe?g|webp)$`, 'i');
 
@@ -38,7 +51,8 @@ const pictureFileFor = (id) => new RegExp(`^${id.replace(/[.*+?^${}()|[\]\\]/g, 
  * `hero.png|jpg|jpeg|webp` (extension in any case) in `imagesDir`; other
  * files (hero.psd, hero.png.bak) are not looked at.
  */
-export function fillImages(payload, imagesDir) {
+export function fillImages(payload, imagesDir, imageBase = NOTICE_IMAGE_BASE) {
+  assertImageBase(imageBase);
   const out = structuredClone(payload);
   if (!Array.isArray(out.images)) return out;
   for (const img of out.images) {
@@ -63,7 +77,7 @@ export function fillImages(payload, imagesDir) {
       // the sniffed type, so hero.jpeg (or a PNG saved as .jpg) still matches.
       const ext = imageExtFor(bytes);
       if (!ext) throw new Error(`image "${id}": ${file} is not a PNG, JPEG or WebP picture`);
-      img.url = `${NOTICE_IMAGE_BASE}${sha}.${ext}`;
+      img.url = `${imageBase}${sha}.${ext}`;
     }
   }
   return out;
@@ -83,9 +97,12 @@ function publicX(privateKeyPem) {
  * @returns {{ v: 1, key_id: string, payload: string, sig: string }}
  * @throws when the payload fails the schema or the finished envelope does not open
  */
-export function buildEnvelope({ payload, privateKeyPem, keyId, knownKeys = NOTICE_PUBLIC_KEYS }) {
+export function buildEnvelope({ payload, privateKeyPem, keyId, knownKeys = NOTICE_PUBLIC_KEYS, imageBase = NOTICE_IMAGE_BASE }) {
+  assertImageBase(imageBase);
   if (typeof keyId !== 'string' || keyId.length === 0) throw new Error('key id is required');
-  const checked = validatePayload(payload, { maxSchema: RENDERER_SCHEMA_VERSION });
+  // strictStyle: a palette that does not suit its theme fails here, at signing,
+  // rather than being swapped for the default palette on every device.
+  const checked = validatePayload(payload, { maxSchema: RENDERER_SCHEMA_VERSION, strictStyle: true });
   if (!checked.ok) throw new Error(`invalid payload: ${checked.error}`);
 
   // The app verifies these exact UTF-8 bytes, so sign the string we ship.
@@ -104,6 +121,7 @@ export function buildEnvelope({ payload, privateKeyPem, keyId, knownKeys = NOTIC
     revokedKeyIds: [],
     verify: verifyEd25519,
     maxSchema: RENDERER_SCHEMA_VERSION,
+    imageBase,
   });
   if (!opened.ok) throw new Error(`self-check failed: ${opened.error}`);
   if (opened.revokes.length > 0) {
@@ -119,13 +137,14 @@ function main(argv) {
       key: { type: 'string' },
       'key-dir': { type: 'string' },
       images: { type: 'string' },
+      'image-base': { type: 'string' },
       out: { type: 'string' },
     },
     allowPositionals: true,
     strict: true,
   });
   if (positionals.length !== 1 || !values.key) {
-    throw new Error('usage: sign.mjs <payload.json> --key <id> [--key-dir <folder>] [--images <folder>] [--out <envelope.json>]');
+    throw new Error('usage: sign.mjs <payload.json> --key <id> [--key-dir <folder>] [--images <folder>] [--image-base <url>] [--out <envelope.json>]');
   }
   const keyId = values.key;
   assertKeyId(keyId);
@@ -140,8 +159,13 @@ function main(argv) {
     throw new Error(`key file ${keyFile} does not match its name: the key inside has id ${actualId}`);
   }
 
-  const payload = fillImages(JSON.parse(fs.readFileSync(positionals[0], 'utf8')), values.images);
-  const envelope = buildEnvelope({ payload, privateKeyPem, keyId });
+  const imageBase = values['image-base'] ?? NOTICE_IMAGE_BASE;
+  assertImageBase(imageBase);
+  const payload = fillImages(JSON.parse(fs.readFileSync(positionals[0], 'utf8')), values.images, imageBase);
+  const envelope = buildEnvelope({ payload, privateKeyPem, keyId, imageBase });
+  if (imageBase !== NOTICE_IMAGE_BASE) {
+    console.error(`Note: pictures point at ${imageBase}. Only a development run with NATIVELY_NOTICES_IMAGE_BASE set to it shows them; packaged apps refuse this envelope.`);
+  }
 
   if (!NOTICE_PUBLIC_KEYS.some((k) => k.id === keyId)) {
     console.error(`Warning: key ${keyId} is not in NOTICE_PUBLIC_KEYS (src/lib/notices/noticeKeys.mjs). Apps will reject this envelope until the key is added and released.`);

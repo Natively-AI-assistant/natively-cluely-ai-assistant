@@ -29,7 +29,8 @@ import type {
   NoticeState,
 } from '../../../src/lib/notices/noticeClient.d.mts';
 import { verifyEd25519 } from '../../../src/lib/notices/ed25519Node.mjs';
-import { NOTICE_IMAGE_BASE, NOTICE_PUBLIC_KEYS, type NoticeKeyEntry } from '../../../src/lib/notices/noticeKeys.mjs';
+import { NOTICE_PUBLIC_KEYS, type NoticeKeyEntry } from '../../../src/lib/notices/noticeKeys.mjs';
+import { noticeImageBase } from '../../../src/lib/notices/noticeImageBase.mjs';
 import { RENDERER_SCHEMA_VERSION, type NoticePayload } from '../../../src/lib/notices/noticeSchema.mjs';
 import { hasOwnAiKey } from '../../../src/lib/trialPolicy.mjs';
 import { nativelyApiBase } from '../nativelyApiBase';
@@ -268,6 +269,7 @@ export class NoticeService {
         sha256Hex: (bytes) => createHash('sha256').update(bytes).digest('hex'),
         verify: verifyEd25519,
         keys,
+        imageBase: this.imageBase(),
         load: () => this.load(),
         save: (state) => this.scheduleSave(state),
         installId: () => this.installId(),
@@ -380,6 +382,15 @@ export class NoticeService {
       return /^https?:\/\//i.test(url) ? url.replace(/\/+$/, '') : null;
     }
     return `${nativelyApiBase(this.env)}/v1/notices`;
+  }
+
+  /**
+   * The one folder pictures may come from: NOTICE_IMAGE_BASE in a packaged
+   * app, always. A development run may set NATIVELY_NOTICES_IMAGE_BASE (https,
+   * or http on this machine, e.g. the mock server's --images folder).
+   */
+  private imageBase(): string {
+    return noticeImageBase({ packaged: !this.dev, env: this.env as Record<string, string | undefined> });
   }
 
   private loadKeys(): readonly NoticeKeyEntry[] {
@@ -568,13 +579,14 @@ export class NoticeService {
   }
 
   private async fetchImage(url: string): Promise<Uint8Array | null> {
-    if (typeof url !== 'string' || !url.startsWith(NOTICE_IMAGE_BASE)) return null;
+    const base = this.imageBase();
+    if (typeof url !== 'string' || !url.startsWith(base)) return null;
     const t = timed(IMAGE_TIMEOUT_MS);
     try {
       // a redirect could lead off the one allowed origin: refused
       const res = await this.fetchImpl(url, { method: 'GET', redirect: 'error', signal: t.signal });
       if (!res.ok) return null;
-      if (res.url && !res.url.startsWith(NOTICE_IMAGE_BASE)) { t.abort(); return null; }
+      if (res.url && !res.url.startsWith(base)) { t.abort(); return null; }
       const bytes = await readCapped(res, MAX_IMAGE_BYTES, t);
       return bytes && bytes.length > 0 ? bytes : null;
     } catch {
