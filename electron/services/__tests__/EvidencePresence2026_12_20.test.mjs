@@ -364,7 +364,10 @@ describe('wiring', () => {
 
   const lm = path.join(ROOT, 'premium/electron/services/LicenseManager.ts');
   test('LicenseManager reports an activation, and only an activation', { skip: !fs.existsSync(lm) && 'the private premium folder is not in this checkout' }, () => {
-    const src = fs.readFileSync(lm, 'utf8');
+    // premium is a submodule outside this repo's .gitattributes (eol=lf), so a
+    // Windows runner checks it out with CRLF: '.' stops at '\r' and the
+    // patterns below would never match there.
+    const src = fs.readFileSync(lm, 'utf8').replace(/\r\n/g, '\n');
     assert.equal(src.match(/licenceActivated\(/g)?.length, 1, 'one call');
     // Only the person's own activation (review 2026-12-21): the app's
     // re-checks, the pack switch and restores rewrite the licence too.
