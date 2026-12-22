@@ -83,7 +83,7 @@ server can serve (files outside the repo are refused by Vite: paste them).
 same way. A picture you did not give is drawn as a grey placeholder. Nothing is
 uploaded and the page is dev-only (not part of the build).
 
-Built-in examples (the Example menu, or `?example=sale|warning|update`): a sale
+Built-in examples (the Example buttons, or `?example=sale|warning|update`): a sale
 with a picture panel on the right, a warning with no panel (full width, one
 button) and an update with a colour panel on the left and a `dismiss` "Later".
 

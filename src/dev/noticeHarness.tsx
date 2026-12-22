@@ -255,7 +255,16 @@ const Frame: React.FC<{ theme: 'light' | 'dark' }> = ({ theme }) => {
 
 const FIELD: React.CSSProperties = { font: '12px ui-monospace, Menlo, Consolas, monospace' };
 
+const EXAMPLES: ReadonlyArray<readonly [string, string]> = [
+  ['', '(none)'],
+  ['sale', 'Sale, picture panel'],
+  ['warning', 'Warning, no panel'],
+  ['update', 'Update, colour panel on the left'],
+  ['long', 'Long text, every limit at once'],
+];
+
 const Page: React.FC = () => {
+  const [picked, setPicked] = useState(() => query.get('example') ?? '');
   const [text, setText] = useState(() => example(query.get('example') ?? ''));
   const [local, setLocal] = useState<Record<string, string>>({});
   const [folder, setFolder] = useState<Record<string, string>>({});
@@ -345,13 +354,15 @@ const Page: React.FC = () => {
           style={{ ...FIELD, width: 520, height: 150 }}
         />
         <div style={{ display: 'grid', gap: 8 }}>
-          <label>Example <select id="notice-example" defaultValue={query.get('example') ?? ''} onChange={(e) => setText(example(e.target.value))}>
-            <option value="">(none)</option>
-            <option value="sale">Sale, picture panel</option>
-            <option value="warning">Warning, no panel</option>
-            <option value="update">Update, colour panel on the left</option>
-            <option value="long">Long text, every limit at once</option>
-          </select></label>
+          {/* Buttons, not a <select>: a native popup leaks into screen shares (NoNativePopups test). */}
+          <div id="notice-example" role="group" aria-label="Example" style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+            Example
+            {EXAMPLES.map(([value, label]) => (
+              <button key={value} type="button" data-example={value} aria-pressed={picked === value} onClick={() => { setPicked(value); setText(example(value)); }}>
+                {label}
+              </button>
+            ))}
+          </div>
           <label>JSON file <input type="file" accept=".json,application/json" onChange={(e) => onJsonFile(e.target.files?.[0])} /></label>
           <label>Pictures (named by image id) <input type="file" accept="image/png,image/jpeg,image/webp" multiple onChange={(e) => onImageFiles(e.target.files)} /></label>
         </div>
