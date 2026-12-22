@@ -34,5 +34,5 @@ export function percentChangeNote(input: { question: string | undefined; heard: 
   const word = (b < a ? 'drop' : 'rise');
   const fmt = (n: number) => n.toLocaleString('en-US');
   if (Math.abs(real - said) <= 1.5) return `\n(Worked out in code: ${fmt(a)} to ${fmt(b)} is a ${word} of ${fmt(Math.abs(b - a))}, ${shown}% of ${fmt(a)}. The figure said, ${said}%, is right: say yes and give the figure.)`;
-  return `\n(Worked out in code: ${fmt(a)} to ${fmt(b)} is a ${word} of ${fmt(Math.abs(b - a))}, which is ${shown}% of ${fmt(a)}, not ${said}%. The figure just said is wrong: open with the right figure in plain words ("It's about ${Math.round(real)} percent, actually"), then one line of how it comes out. Do not open with "you're right", "good catch" or "I should correct myself", and do not say that anyone, the user included, got it wrong earlier.)`;
+  return `\n(Worked out in code: ${fmt(a)} to ${fmt(b)} is a ${word} of ${fmt(Math.abs(b - a))}, which is ${shown}% of ${fmt(a)}, not ${said}%. The figure just said is wrong: open with the right figure in plain words ("It's about ${Math.round(real)} percent, actually"), then one line of how it comes out. Do not open with "you're right", "good catch" or "I should correct myself", and do not say that anyone, the user included, got it wrong or misspoke earlier. Two sentences at most, then stop.)`;
 }

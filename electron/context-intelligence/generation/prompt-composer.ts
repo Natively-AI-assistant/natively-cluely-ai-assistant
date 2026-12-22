@@ -2724,7 +2724,9 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
     // A first name AND a surname before the comma ("Pieter Wouters, how long will you need ..."), and the other side has
     // called the user by a different name: a person is addressed by full name when it is not the person being talked to.
     // NATIVELY_NAMED_ADDRESSEE_FULL_NAME=0 turns it off.
-    : said && /\s/.test(name) && process.env.NATIVELY_NAMED_ADDRESSEE_FULL_NAME !== '0' && !seen.userAnsweredToIt ? `The user is "${said}"`
+    // Without the user's name known (a live call that has none loaded), the sentence that said the full name joined the call
+    // is the proof (see namedAddressee): the user is not introduced to themselves.
+    : /\s/.test(name) && process.env.NATIVELY_NAMED_ADDRESSEE_FULL_NAME !== '0' && !seen.userAnsweredToIt ? (said ? `The user is "${said}"` : `The others said "${name}" is on the call, a person of their own`)
     : ownerBeforeNameSaid ? `The user is "${mine[0]}"`
     // THE OTHERS SAID THEY ARE HERE, AND THE USER IS SOMEONE ELSE (2026-12-20). "Merci, Dr Ndiaye. ... Her co-author,
     // Moussa Sarr, who led the roof work, is also here." Then "Moussa, how long did it take your team to coat one

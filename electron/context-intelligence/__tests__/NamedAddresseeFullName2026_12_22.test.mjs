@@ -15,6 +15,10 @@ test('a full name of a person who joined the call is not the user', () => {
   assert.match(n, /The user is "Lotte"/);
   assert.match(n, /leaves it with them/);
 });
+test('with no user name known on the call, the sentence that said the full name joined is the proof', () => {
+  const n = namedAddresseeNote('Pieter Wouters, how long will you need for the floor itself?', true, CONV, '', { modeId: 'general' });
+  assert.match(n, /The others said "Pieter Wouters" is on the call/);
+});
 test('two capitalised words that are a company, a street or a product get nothing', () => {
   for (const q of ['Castle Flour, what do you pay them a month?', 'Harbour Mutual, can you confirm the cover?', 'Mill Lane, should we send the card reader there first?']) assert.equal(note(q), '', q);
 });
