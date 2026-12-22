@@ -24,7 +24,7 @@ import { buildWorkerInitMessage } from './inferenceConfig';
 import { resolveWhisperWorkerPath } from './workerPathResolver';
 import { acquireSharedNemotronWorker } from './nemotron/sharedWorkerRegistry';
 import { acquireSharedCohereWorker, cohereChannelsShareWorker, retainSharedCohereWorker } from './cohere/sharedWorker';
-import { retireOnnxWorker, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
+import { keepExitTracked, retireOnnxWorker, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
 
 // Stable channelId for the preloader's warm hold. Distinct from LocalWhisperSTT's
 // per-channel ids ('mic' / 'system'), so it occupies its own registry slot and
@@ -798,6 +798,7 @@ class ModelPreloader {
         w.removeAllListeners('message');
         w.removeAllListeners('error');
         w.removeAllListeners('exit');
+        keepExitTracked(w);
         (w as any).__slotRelease?.();
         // 'error' must keep a listener until the thread has really exited —
         // an unhandled Worker 'error' is an uncaught exception in main.
@@ -811,6 +812,7 @@ class ModelPreloader {
             w.removeAllListeners('message');
             w.removeAllListeners('error');
             w.removeAllListeners('exit');
+            keepExitTracked(w);
             this.warmWorker = null;
             this.warmModelId = null;
             console.log(`[ModelPreloader] Handing off warm worker for ${modelId}`);
