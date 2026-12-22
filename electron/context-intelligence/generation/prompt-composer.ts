@@ -2289,6 +2289,15 @@ export function usedAsOrdinaryWord(word: string, spoken?: string, material?: str
 // after the name ("Ishida-san, which sake are we pouring?", "Fujita-san, the open day first") is part of the call.
 export function namedAddressee(question: string, spoken?: string, material?: string): string | undefined {
   const q = String(question ?? '').trim();
+  // "Pieter Wouters, how long will you need for the floor itself?": a first name and a surname before the comma. Two
+  // people called Pieter were on the call; the first-name pattern below never matched, so the question was answered as the
+  // user's own (a repeating minor error in every live run). NATIVELY_NAMED_ADDRESSEE_FULL_NAME=0 turns it off.
+  if (process.env.NATIVELY_NAMED_ADDRESSEE_FULL_NAME !== '0') {
+    const full = q.match(new RegExp('^' + NAME_OPENER_FILLERS + String.raw`(\p{Lu}\p{Ll}+\s+\p{Lu}\p{Ll}+),\s+(.+)$`, 'su'));
+    if (full && (/\b(?:you|your)\b/i.test(full[2]) || /\?\s*(?:\(|$)/.test(full[2])) && !usedAsOrdinaryWord(full[1].split(/\s+/)[0], `${spoken ?? ''}\n${q}`, material)
+      && String(spoken ?? '').split(/(?<=[.?!])\s+|\n/).some((sentence) => new RegExp(String.raw`(?<![\p{L}])${full[1]}(?![\p{L}])`, 'u').test(sentence)
+        && /\b(?:joined|joining|joins|is here|are here|here too|here as well|with me|with us|on the (?:call|line|phone)|introduc\w*|meet)\b/i.test(sentence))) return full[1];
+  }
   const m = q.match(new RegExp('^' + NAME_OPENER_FILLERS + String.raw`(\p{Lu}\p{Ll}+)(?:-(?:san|sama|sensei|kun|chan|ji|ssi|nim))?,\s+(.+)$`, 'su'));
   if (m) {
     if (usedAsOrdinaryWord(m[1], `${spoken ?? ''}\n${q}`, material)) return undefined;
@@ -2712,6 +2721,10 @@ export function namedAddresseeNote(question: string, heard: boolean, conversatio
     // A name the transcript "learned" that is not the user's real one is a product asked about twice ("Tallyo, what
     // would the price be?"), so on a one-to-one call it proves nothing either.
     : said && (owner || (someoneElse() && (seen.userName || spokenTo()))) ? `The user is "${said}"`
+    // A first name AND a surname before the comma ("Pieter Wouters, how long will you need ..."), and the other side has
+    // called the user by a different name: a person is addressed by full name when it is not the person being talked to.
+    // NATIVELY_NAMED_ADDRESSEE_FULL_NAME=0 turns it off.
+    : said && /\s/.test(name) && process.env.NATIVELY_NAMED_ADDRESSEE_FULL_NAME !== '0' && !seen.userAnsweredToIt ? `The user is "${said}"`
     : ownerBeforeNameSaid ? `The user is "${mine[0]}"`
     // THE OTHERS SAID THEY ARE HERE, AND THE USER IS SOMEONE ELSE (2026-12-20). "Merci, Dr Ndiaye. ... Her co-author,
     // Moussa Sarr, who led the roof work, is also here." Then "Moussa, how long did it take your team to coat one
