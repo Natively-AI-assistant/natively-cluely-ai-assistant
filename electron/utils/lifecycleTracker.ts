@@ -112,6 +112,14 @@ export interface LifecycleMarker {
   // native start began and was not yet seen through. Left behind by a run that
   // died while starting a capture.
   audioStart?: AudioStartState;
+  // Added 2026-12-22 (diagnostics/diagnosticState.ts): the kinds of local model
+  // loaded at the last change, and memory at the last heartbeat, so a run that
+  // vanished (out of memory, a native crash in a model) says what it carried.
+  models?: string[];
+  /** The main process's resident memory (MB) at the last heartbeat. */
+  rssMb?: number;
+  /** Every process of the app together (MB, app.getAppMetrics) at the last heartbeat. */
+  appMb?: number;
 }
 
 /** A renderer, GPU or helper process that died while the app kept running (process_gone). */
@@ -239,6 +247,7 @@ export class LifecycleTracker {
       this.marker.aliveAt = new Date().toISOString();
       const n = countOpenWindows();
       if (n !== undefined) this.marker.windows = n;
+      this.noteMemory();
       try { this.writeMarker(); } catch { /* best-effort */ }
     }, HEARTBEAT_MS);
     this.heartbeat.unref?.();
@@ -654,6 +663,29 @@ export class LifecycleTracker {
   }
 
   /** This run started with hardware acceleration off (utils/gpuFallback.ts). */
+  /** The kinds of local model loaded now (diagnosticState). Written at once: a model's native crash gives no later chance. */
+  noteModels(models: string[]): void {
+    const next = Array.isArray(models) ? models.filter((m) => typeof m === 'string').slice(0, 12) : [];
+    const prev = this.marker.models ?? [];
+    if (prev.length === next.length && prev.every((m, i) => m === next[i])) return;
+    this.marker.models = next;
+    if (this.previous === undefined) return;
+    try { this.writeMarker(); } catch { /* best-effort */ }
+  }
+
+  /** Memory now, onto the marker (written with the next write). */
+  private noteMemory(): void {
+    try { this.marker.rssMb = Math.round(process.memoryUsage().rss / 1048576); } catch { /* */ }
+    try {
+      const all = (app as any)?.getAppMetrics?.();
+      if (Array.isArray(all)) {
+        let kb = 0;
+        for (const m of all) { const ws = m?.memory?.workingSetSize; if (typeof ws === 'number' && Number.isFinite(ws) && ws >= 0) kb += ws; }
+        if (kb > 0) this.marker.appMb = Math.round(kb / 1024);
+      }
+    } catch { /* */ }
+  }
+
   noteGpuOff(): void {
     if (!this.marker.env) return;
     this.marker.env.gpuOff = true;

@@ -14,6 +14,9 @@ export type TelemetryEventName =
   | 'update_error'
   | 'main_error'
   | 'renderer_error'
+  // A native crash's summary, read from its dump; a main-process freeze (electron/diagnostics/).
+  | 'native_crash'
+  | 'main_freeze'
   | 'resource_summary'
   | 'memory_high'
   | 'diagnostics_dropped'

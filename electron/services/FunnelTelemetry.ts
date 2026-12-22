@@ -445,8 +445,11 @@ export class FunnelTelemetry {
             const tracker = LifecycleTracker.getInstance();
             let bootAt: number | null = null;
             try { bootAt = Date.now() - os.uptime() * 1000; } catch { /* unknown */ }
+            // A freeze the run never came out of (diagnostics/freezeWatch.ts): read once, here or by the watch.
+            let freeze = null;
+            try { freeze = require('../diagnostics/freezeWatch').takePreviousRunFreeze(app.getPath('userData')); } catch { /* none */ }
             const summary = summarizeRunEnd(tracker.readPreviousSessionMarker(), app.getVersion(), {
-                lastLogAt: tracker.getPriorLogWrite(), bootAt,
+                lastLogAt: tracker.getPriorLogWrite(), bootAt, freeze,
             });
             if (!summary || summary.key === st.runEndReported) { this.previousRunChecked = true; return false; }
             const inMeeting = cutOffMeeting(st.openMeeting, this.bootId) !== null;

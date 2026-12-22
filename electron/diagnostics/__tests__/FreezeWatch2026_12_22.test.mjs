@@ -1,0 +1,184 @@
+// 2026-12-22: the main-thread freeze watch (electron/diagnostics/freezeWatch.ts).
+// A worker thread watches a heartbeat in shared memory. These tests block the
+// real main thread (busy loops) with short thresholds: a freeze is reported
+// with its length and what began just before it; a short stall, or a dialog
+// the app holds on purpose, is not; a process killed mid-freeze leaves a marker
+// the next launch reads (app_run_ended frozen / freeze_sec). Plain Node worker
+// threads: the same on macOS and Windows (the kill uses child.kill, which is
+// TerminateProcess on Windows).
+//
+// Run: node scripts/build-electron.js && node --test electron/diagnostics/__tests__/FreezeWatch2026_12_22.test.mjs
+
+import { test, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fork } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { summarizeRunEnd } from '../../../src/lib/funnel/runEnd.mjs';
+import { checkFunnelProps } from '../../../src/lib/funnel/funnelCatalog.mjs';
+import { filterByCatalogue } from '../../services/telemetry/catalogueCore.mjs';
+
+const require = createRequire(import.meta.url);
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const DIST = path.join(repoRoot, 'dist-electron/electron/diagnostics/freezeWatch.js');
+const FW = require(DIST);
+const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+const CATALOGUE = JSON.parse(read('electron/services/telemetry/eventCatalogue.json'));
+
+const TIMING = { reportMs: 300, markerMs: 600, tickMs: 50, beatMs: 25 };
+const STATE = { meeting: true, models: ['stt_whisper'], phase: 'running' };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const busy = (ms) => { const end = Date.now() + ms; while (Date.now() < end) { /* the main thread is stuck */ } };
+
+function userData() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'natively-freeze-'));
+}
+
+function start(dir, freezes) {
+  return FW.startFreezeWatch({
+    userDataDir: dir, pid: process.pid, runStartedAt: new Date().toISOString(), version: '3.3.3',
+    initialState: STATE, timing: TIMING,
+    onFreeze: (ms, state, suspects) => freezes.push({ ms, state, suspects }),
+  });
+}
+
+afterEach(() => FW.__resetFreezeWatchForTests());
+
+test('a freeze is reported once the main thread answers again: how long, what ran, what began just before', { timeout: 15_000 }, async () => {
+  const dir = userData();
+  const freezes = [];
+  assert.equal(start(dir, freezes), true);
+  await sleep(200);
+  FW.setFreezeWatchState({ meeting: true, models: ['embed', 'stt_whisper'], phase: 'running' });
+  await sleep(100);
+  FW.noteWorkStart('export-debug-logs');
+  busy(1200);
+  // The marker was written while it lasted, and is gone once it ended.
+  await sleep(400);
+  assert.equal(freezes.length, 1, JSON.stringify(freezes));
+  assert.ok(freezes[0].ms >= 1000 && freezes[0].ms < 2500, `measured ${freezes[0].ms} ms`);
+  assert.deepEqual(freezes[0].state, { meeting: true, models: ['embed', 'stt_whisper'], phase: 'running' });
+  assert.deepEqual(freezes[0].suspects, ['export-debug-logs']);
+  assert.equal(fs.existsSync(path.join(dir, FW.FREEZE_MARKER_FILE)), false);
+});
+
+test('a stall shorter than the threshold is not a freeze', { timeout: 15_000 }, async () => {
+  const freezes = [];
+  start(userData(), freezes);
+  await sleep(150);
+  busy(150);
+  await sleep(300);
+  assert.equal(freezes.length, 0);
+});
+
+test('a dialog the app holds on purpose (holdFreezeWatch) is not a freeze', { timeout: 15_000 }, async () => {
+  const freezes = [];
+  start(userData(), freezes);
+  await sleep(150);
+  const out = FW.holdFreezeWatch(() => { busy(900); return 'ok'; });
+  assert.equal(out, 'ok');
+  await sleep(400);
+  assert.equal(freezes.length, 0);
+});
+
+test('suspects: only work begun from just before the last beat to just after it', () => {
+  const at = 10_000;
+  const entries = [
+    { label: 'long-before', at: at - 2_000 },
+    { label: 'just-before', at: at - 50 },
+    { label: 'at-the-beat', at: at + 100 },
+    { label: 'just-before', at: at + 120 },
+    { label: 'long-after', at: at + 5_000 },
+  ];
+  assert.deepEqual(FW.suspectsFor(at, entries), ['just-before', 'at-the-beat']);
+});
+
+test('a process killed mid-freeze leaves a marker; the next launch reads it once and app_run_ended says frozen', { timeout: 30_000 }, async () => {
+  const dir = userData();
+  const script = path.join(dir, 'freeze-child.cjs');
+  fs.writeFileSync(script, `
+    const FW = require(${JSON.stringify(DIST)});
+    FW.startFreezeWatch({
+      userDataDir: ${JSON.stringify(dir)}, pid: process.pid, runStartedAt: new Date().toISOString(), version: '3.3.3',
+      initialState: { meeting: true, models: ['decider'], phase: 'running' },
+      timing: ${JSON.stringify(TIMING)}, onFreeze: () => {},
+    });
+    // The message goes out first (a send is flushed by the event loop), then the main thread sticks.
+    setTimeout(() => process.send('frozen', () => { const end = Date.now() + 30000; while (Date.now() < end) {} }), 200);
+  `);
+  const child = fork(script, [], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+  const cleanup = () => { try { child.kill('SIGKILL'); } catch { /* gone */ } };
+  process.once('exit', cleanup);
+  const startedAt = new Date().toISOString();
+  await new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('the child never said it was frozen')), 10_000);
+    child.once('message', () => { clearTimeout(t); resolve(); });
+    child.once('error', reject);
+  });
+  const marker = path.join(dir, FW.FREEZE_MARKER_FILE);
+  const until = Date.now() + 8_000;
+  while (!fs.existsSync(marker) && Date.now() < until) await sleep(50);
+  assert.ok(fs.existsSync(marker), 'the worker wrote the marker while the main thread was stuck');
+  await sleep(700); // a refresh or two of lastSeenAt
+  const exited = new Promise((r) => child.once('exit', r));
+  child.kill('SIGKILL');
+  await exited;
+
+  FW.__resetFreezeWatchForTests();
+  const prev = FW.takePreviousRunFreeze(dir);
+  assert.equal(prev.pid, child.pid);
+  assert.deepEqual(prev.state, { meeting: true, models: ['decider'], phase: 'running' });
+  assert.equal(fs.existsSync(marker), false, 'read once, then removed');
+  assert.equal(FW.takePreviousRunFreeze(dir), prev, 'a second reader gets the same');
+
+  const runMarker = { pid: child.pid, startedAt, lastEvent: 'app-start', lastEventAt: startedAt, quitReason: null, version: '3.3.3' };
+  const r = summarizeRunEnd(runMarker, '3.3.3', { freeze: prev });
+  assert.equal(r.props.how, 'vanished');
+  assert.equal(r.props.frozen, true);
+  assert.ok(Number.isInteger(r.props.freeze_sec) && r.props.freeze_sec >= 0, `freeze_sec ${r.props.freeze_sec}`);
+  assert.deepEqual(checkFunnelProps('app_run_ended', r.props), { ok: true, props: r.props });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a freeze marker is not another run\'s, and not said of a run that quit', () => {
+  const startedAt = '2026-12-22T10:00:00.000Z';
+  const freeze = { pid: 77, runStartedAt: '2026-12-22T10:00:01.000Z', startedAt: '2026-12-22T10:30:00.000Z', lastSeenAt: '2026-12-22T10:30:25.000Z' };
+  const marker = (o = {}) => ({ pid: 77, startedAt, lastEvent: 'app-start', lastEventAt: startedAt, quitReason: null, version: '3.3.3', ...o });
+  assert.equal(summarizeRunEnd(marker(), '3.3.3', { freeze }).props.freeze_sec, 25);
+  assert.equal(summarizeRunEnd(marker({ pid: 78 }), '3.3.3', { freeze }).props.frozen, undefined, 'another pid');
+  assert.equal(summarizeRunEnd(marker({ startedAt: '2026-12-21T10:00:00.000Z' }), '3.3.3', { freeze }).props.frozen, undefined, 'a reused pid, another day');
+  assert.equal(summarizeRunEnd(marker({ lastEvent: 'clean-exit' }), '3.3.3', { freeze }).props.frozen, undefined, 'a run that quit');
+  assert.equal(summarizeRunEnd(marker(), '3.3.3', { freeze: null }).props.frozen, undefined);
+});
+
+test('the main_freeze event fits its catalogue entry', () => {
+  const props = { freeze_sec: 12.4, meeting: true, models: ['stt_whisper'], phase: 'running', ipc_before: ['export-debug-logs'] };
+  const { droppedFields, event } = filterByCatalogue({ name: 'main_freeze', properties: props }, CATALOGUE);
+  assert.deepEqual(droppedFields, []);
+  assert.equal(event.properties.ipc_before, 'export-debug-logs');
+});
+
+test('wiring: started after startup, the IPC handlers note their channel, deliberate dialogs hold the watch', () => {
+  const main = read('electron/main.ts');
+  assert.match(main, /function startFreezeWatchSafely\(\): void \{/);
+  assert.match(main, /name: 'main_freeze',\n[^\n]*\n\s+\.\.\.\(ms >= 10_000 \? \{ status: 'error' \} : \{\}\),/);
+  assert.match(main, /holdFreezeWatch\(\(\) => dialog\.showErrorBox\('Natively — display error', crashLoopDialogMessage\(gpuOutcome\)\)\)/);
+  const ipc = read('electron/ipcHandlers.ts');
+  assert.match(ipc, /\(\(event: any, \.\.\.args: any\[\]\) => \{ noteWorkStart\(channel\); return fn\(event, \.\.\.args\); \}\) as F;/);
+  assert.match(ipc, /ipcMain\.handle\(channel, notingWork\(channel, listener\)\);/);
+  assert.match(ipc, /listener = notingWork\(channel, listener\);\n\s+ipcMain\.on\(channel, listener\);/);
+  assert.match(ipc, /holdFreezeWatch\(\(\) => dialog\.showMessageBoxSync\(win, lanBindDialogOptions\)\)/);
+  assert.match(read('electron/services/FunnelTelemetry.ts'), /takePreviousRunFreeze\(app\.getPath\('userData'\)\)/);
+  // Every synchronous dialog in the main process holds the watch, or runs before it starts.
+  for (const rel of ['electron/main.ts', 'electron/ipcHandlers.ts']) {
+    const src = read(rel);
+    for (const m of src.matchAll(/dialog\.(showMessageBoxSync|showErrorBox|showOpenDialogSync|showSaveDialogSync)\(/g)) {
+      const line = src.slice(src.lastIndexOf('\n', m.index) + 1, src.indexOf('\n', m.index));
+      const early = rel === 'electron/main.ts' && m.index < main.indexOf('function startFreezeWatchSafely');
+      assert.ok(line.includes('holdFreezeWatch(') || early, `${rel}: ${line.trim()}`);
+    }
+  }
+});

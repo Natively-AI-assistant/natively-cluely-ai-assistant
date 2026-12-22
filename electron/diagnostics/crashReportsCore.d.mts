@@ -1,0 +1,20 @@
+import type { MinidumpSummary } from './minidumpCore.mjs';
+
+export interface DumpFile { name: string; path: string; size: number; mtimeMs: number }
+
+export const MAX_REPORTS_PER_LAUNCH: number;
+export const MAX_DUMP_BYTES: number;
+export const MIN_DUMP_AGE_MS: number;
+export const MAX_DUMP_AGE_MS: number;
+
+export function dumpFolders(platform: NodeJS.Platform | string, crashDumpsDir: string): string[];
+export function parseSeen(raw: string): Set<string>;
+export function serializeSeen(seen: Set<string>): string;
+export function pickDumps(files: DumpFile[], seen: Set<string>, nowMs: number): { report: DumpFile[]; skip: DumpFile[] };
+export function crashSignature(summary: MinidumpSummary): string;
+export function crashEventProps(
+  summary: MinidumpSummary,
+  nowMs: number,
+  live?: { meeting: boolean; models: string[] } | null,
+): Record<string, string | number | boolean | string[]>;
+export function crashLogLine(summary: MinidumpSummary, fileName: string): string;

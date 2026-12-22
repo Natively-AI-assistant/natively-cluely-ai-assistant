@@ -3143,6 +3143,155 @@
       }
     },
     {
+      "name": "native_crash",
+      "tells": "A process of the app crashed in native code (the audio module, a local model's runtime, Electron, a graphics driver): the summary the app read from the crash dump at its next scan, minutes or a launch later. Never the dump itself, which stays on the computer. One per dump. electron/diagnostics/crashReports.ts.",
+      "fields": {
+        "signature": {
+          "type": "string",
+          "meaning": "The crash site: the process, then the crashing file and offset (or the exception when no frame was found), for example 'gpu:Electron Framework+0x5fb5584'. The same crash on another computer with the same version has the same signature."
+        },
+        "process": {
+          "type": "string",
+          "meaning": "Which process: 'browser' (the app's own main process), 'renderer' (a window), 'gpu', 'utility' (a helper: the network or audio service, a Node helper), 'crashpad' (the crash handler), 'other', 'unknown'.",
+          "values": [
+            "browser",
+            "renderer",
+            "gpu",
+            "utility",
+            "crashpad",
+            "other",
+            "unknown"
+          ]
+        },
+        "cpu": {
+          "type": "string",
+          "meaning": "The crashed process's CPU. x64 on an Apple Silicon Mac is the Intel build under Rosetta.",
+          "values": [
+            "arm64",
+            "x64",
+            "ia32",
+            "other"
+          ]
+        },
+        "exception": {
+          "type": "string",
+          "meaning": "macOS: the Mach exception ('EXC_BAD_ACCESS', 'EXC_CRASH' for an abort, 'EXC_BREAKPOINT' for a trap, 'EXC_BAD_INSTRUCTION', 'EXC_ARITHMETIC', 'EXC_RESOURCE', 'EXC_GUARD'). Windows: the exception's own name ('EXCEPTION_ACCESS_VIOLATION', 'STATUS_STACK_BUFFER_OVERRUN' (a deliberate stop, a fast fail), 'EXCEPTION_STACK_OVERFLOW', 'STATUS_HEAP_CORRUPTION', 'EXCEPTION_ILLEGAL_INSTRUCTION', 'EXCEPTION_BREAKPOINT', 'STATUS_NO_MEMORY', 'CPP_EXCEPTION', ...). 'dump_without_crash': written without a crash (a window ended because it stopped answering). 'code_0x...' (Windows) or 'exc_N' (macOS) for a code without a name."
+        },
+        "exception_kind": {
+          "type": "string",
+          "meaning": "macOS: the signal ('SIGABRT', 'SIGSEGV', ...) for EXC_CRASH, or the kernel code ('KERN_INVALID_ADDRESS', 'KERN_PROTECTION_FAILURE', 'KERN_CODESIGN_ERROR') for EXC_BAD_ACCESS. Windows: 'read', 'write' or 'exec' for an access violation, 'fast_fail_N' for a deliberate stop (N its FAST_FAIL code)."
+        },
+        "near_null": {
+          "type": "boolean",
+          "meaning": "The bad address was within the first 64 KB: a null pointer was used."
+        },
+        "module": {
+          "type": "string",
+          "meaning": "The file the crash happened in, its name only (for example 'Electron Framework', 'natively-audio.darwin-arm64.node', 'onnxruntime.dll', 'libsystem_kernel.dylib')."
+        },
+        "offset": {
+          "type": "string",
+          "meaning": "Where in that file, hex. With the version and cpu it names one instruction of a released file (symbols: Electron's for Electron, ours for natively-audio)."
+        },
+        "frames": {
+          "type": "string",
+          "meaning": "The calls below the crash, nearest first, as file+0xoffset (up to 8). '<jit>' stands for JavaScript compiled by V8.",
+          "list": true
+        },
+        "frames_more": {
+          "type": "string",
+          "meaning": "The next 8 calls, when there are more.",
+          "list": true
+        },
+        "frame_method": {
+          "type": "string",
+          "meaning": "How the calls were found: 'fp' (frame records, exact; macOS and Apple Silicon) or 'scan' (return addresses found on the stack, Windows x64; can include stale ones).",
+          "values": [
+            "fp",
+            "scan"
+          ]
+        },
+        "thread": {
+          "type": "string",
+          "meaning": "The crashing thread's name (for example 'CrBrowserMain', 'Chrome_ChildIOThread', 'ThreadPoolForegroundWorker'), when it had one."
+        },
+        "crash_version": {
+          "type": "string",
+          "meaning": "The app version that crashed, from the dump. A dump read after an update is older than the reporting app."
+        },
+        "utility": {
+          "type": "string",
+          "meaning": "For a helper process: its service, for example 'node.mojom.NodeService' (a Node helper: the Auto Answer decider, extensions), 'network.mojom.NetworkService', 'audio.mojom.AudioService'."
+        },
+        "process_age_sec": {
+          "type": "number",
+          "meaning": "How long the crashed process had run, seconds."
+        },
+        "minutes_ago": {
+          "type": "number",
+          "meaning": "How long before this report the crash happened."
+        },
+        "meeting": {
+          "type": "boolean",
+          "meaning": "A meeting was running."
+        },
+        "models": {
+          "type": "string",
+          "meaning": "Kinds of local model loaded: 'stt_whisper', 'stt_nemotron' (local speech-to-text), 'stt_preload' (a speech model loading ahead of a meeting), 'model_check' (a downloaded speech model being checked), 'embed', 'rerank' (local search over documents), 'router' (the question router), 'decider' (the Auto Answer decider), 'other' (a model worker started without a label: today the Auto Answer decider when it runs as a thread). Empty: none.",
+          "list": true
+        },
+        "phase": {
+          "type": "string",
+          "meaning": "The app's phase, from the app's own process: a startup phase name (for example 'initializeapp_start'), 'running' or 'quitting'."
+        },
+        "audio_start": {
+          "type": "string",
+          "meaning": "Audio channels whose native start was under way: a crash while starting the microphone or the system sound.",
+          "values": [
+            "system",
+            "mic"
+          ],
+          "list": true
+        },
+        "rss_mb": {
+          "type": "number",
+          "meaning": "The app's main process memory at its last note (once a minute), MB."
+        },
+        "state_now": {
+          "type": "boolean",
+          "meaning": "true: meeting and models are the app's state when it read the dump, seconds after a window's or helper's crash during the same run, not notes from the crashed process itself."
+        }
+      }
+    },
+    {
+      "name": "main_freeze",
+      "tells": "The app's main process did not answer for at least 6 s and then came back: every window stopped meanwhile (a spinning cursor, 'Not responding'). Measured from a worker thread; a computer asleep or a dialog the app opened on purpose is not counted. 10 s or more is an error. electron/diagnostics/freezeWatch.ts.",
+      "fields": {
+        "freeze_sec": {
+          "type": "number",
+          "meaning": "How long it did not answer, seconds (one decimal)."
+        },
+        "meeting": {
+          "type": "boolean",
+          "meaning": "A meeting was running."
+        },
+        "models": {
+          "type": "string",
+          "meaning": "Kinds of local model loaded: 'stt_whisper', 'stt_nemotron' (local speech-to-text), 'stt_preload' (a speech model loading ahead of a meeting), 'model_check' (a downloaded speech model being checked), 'embed', 'rerank' (local search over documents), 'router' (the question router), 'decider' (the Auto Answer decider), 'other' (a model worker started without a label: today the Auto Answer decider when it runs as a thread). Empty: none.",
+          "list": true
+        },
+        "phase": {
+          "type": "string",
+          "meaning": "The app's phase: a startup phase name, 'running' or 'quitting'."
+        },
+        "ipc_before": {
+          "type": "string",
+          "meaning": "Window requests (IPC channel names) that began just before the freeze, newest last: most likely the one whose work froze it. Empty when none did.",
+          "list": true
+        }
+      }
+    },
+    {
       "name": "renderer_unresponsive",
       "tells": "A window stopped answering (its page was busy for several seconds). Once until it answers again (renderer_responsive), reloads, crashes or closes. At most 20 a launch.",
       "fields": {

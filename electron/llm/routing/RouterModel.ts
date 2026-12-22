@@ -153,7 +153,7 @@ export class RouterModel {
   private getWorker(): Worker {
     if (this.worker) return this.worker;
     writeLoadSentinel('router', ROUTER_MODEL_ID);
-    const w = trackOnnxWorker(new Worker(this.workerPath()));
+    const w = trackOnnxWorker(new Worker(this.workerPath()), 'router');
     w.on('message', (msg: any) => {
       if (msg?.type === 'status') {
         this.status = msg.status;

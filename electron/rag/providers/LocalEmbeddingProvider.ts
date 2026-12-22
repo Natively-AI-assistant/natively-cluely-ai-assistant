@@ -246,7 +246,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
       // ORT abort that kills the process before the JS `ready` arrives
       // leaves a recoverable breadcrumb for the next launch's consume.
       writeOnnxLoadSentinel('embeddings', this.model);
-      const spawned = trackOnnxWorker(new Worker(this.getWorkerPath()));
+      const spawned = trackOnnxWorker(new Worker(this.getWorkerPath()), 'embed');
       this.worker = spawned;
       liveProviders().add(this);
       spawned.once('exit', () => { if (this.worker === spawned || this.worker === null) liveProviders().delete(this); });

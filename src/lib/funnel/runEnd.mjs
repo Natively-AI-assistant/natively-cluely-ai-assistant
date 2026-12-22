@@ -360,6 +360,55 @@ function contextProps(marker) {
 
 const isCount = (v) => Number.isInteger(v) && v >= 0
 
+/**
+ * What the run carried (2026-12-22, diagnostics/diagnosticState.ts): which
+ * kinds of local model were loaded at its last change, and its memory at the
+ * last heartbeat. Absent from markers written before.
+ */
+const MODEL_GROUPS = Object.freeze({
+  stt_whisper: 'local_stt', stt_nemotron: 'local_stt', stt_preload: 'local_stt', model_check: 'local_stt',
+  embed: 'local_rag', rerank: 'local_rag',
+  router: 'local_router',
+  decider: 'local_other', other: 'local_other',
+})
+function loadProps(marker) {
+  const out = {}
+  if (Array.isArray(marker.models)) {
+    out.local_stt = false
+    out.local_rag = false
+    out.local_router = false
+    out.local_other = false
+    for (const m of marker.models) {
+      const group = typeof m === 'string' && Object.prototype.hasOwnProperty.call(MODEL_GROUPS, m) ? MODEL_GROUPS[m] : 'local_other'
+      out[group] = true
+    }
+  }
+  if (isCount(marker.rssMb)) out.rss_mb = Math.min(marker.rssMb, 1_000_000)
+  if (isCount(marker.appMb)) out.app_mb = Math.min(marker.appMb, 1_000_000)
+  return out
+}
+
+/**
+ * The run's main process had stopped answering when it ended (2026-12-22,
+ * diagnostics/freezeWatch.ts): the freeze marker it left, if it is this run's
+ * (same pid, same start). Not said of a run that quit, restarted or updated:
+ * those finished their own way.
+ */
+function freezeProps(freeze, marker, how) {
+  if (!freeze || typeof freeze !== 'object') return {}
+  if (how === 'quit' || how === 'restart' || how === 'update') return {}
+  if (freeze.pid !== marker.pid) return {}
+  const runStart = ms(freeze.runStartedAt)
+  const markerStart = ms(marker.startedAt)
+  // The two clocks were read moments apart at launch: the same run within a minute.
+  if (!Number.isFinite(runStart) || !Number.isFinite(markerStart) || Math.abs(runStart - markerStart) > 60_000) return {}
+  const from = ms(freeze.startedAt)
+  const to = ms(freeze.lastSeenAt)
+  const out = { frozen: true }
+  if (Number.isFinite(from) && Number.isFinite(to) && to >= from) out.freeze_sec = Math.min(Math.round((to - from) / 1000), 10_000_000)
+  return out
+}
+
 /** powerMonitor's event names (lifecycleTracker.ts), as the catalogue spells them. */
 const POWER_BY_EVENT = Object.freeze({
   suspend: 'suspend',
@@ -535,6 +584,8 @@ export function summarizeRunEnd(marker, currentVersion, evidence = {}) {
   Object.assign(props, contextProps(marker))
   Object.assign(props, powerProps(marker, last))
   Object.assign(props, audioStartProps(marker, how))
+  Object.assign(props, loadProps(marker))
+  Object.assign(props, freezeProps(evidence?.freeze, marker, how))
 
   // Only known for markers that carry their version (2026-11-14 on).
   if (fromThisBuild && typeof currentVersion === 'string' && currentVersion) {

@@ -904,7 +904,7 @@ function spawnLocalSttDownloadWorker(): Worker {
   const { resolveWhisperWorkerPath } = require('../audio/whisper/workerPathResolver') as typeof import('../audio/whisper/workerPathResolver');
   const { getCachedSystemProxy, workerEnvForProxy } = require('../utils/systemProxy') as typeof import('../utils/systemProxy');
   const env = workerEnvForProxy(getCachedSystemProxy());
-  return trackOnnxWorker(env ? new Worker(resolveWhisperWorkerPath(), { env }) : new Worker(resolveWhisperWorkerPath()));
+  return trackOnnxWorker(env ? new Worker(resolveWhisperWorkerPath(), { env }) : new Worker(resolveWhisperWorkerPath()), 'model_check');
 }
 
 async function prepareLocalSttDownloadEnvironment(): Promise<void> {

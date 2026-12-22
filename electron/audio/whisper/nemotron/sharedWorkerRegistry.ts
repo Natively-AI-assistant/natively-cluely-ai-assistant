@@ -283,7 +283,7 @@ export async function acquireSharedWorker(
       // down and emits 'error'.
       const slotRelease = await acquireOnnxSlotWithin('high', 1, 20_000, family.slotLabel);
       console.log(`[sharedWorkerRegistry] ONNX slot acquired after ${Date.now() - slotWaitStartedAt}ms — spawning worker for ${modelId}`);
-      capturedWorker = trackOnnxWorker(new Worker(workerPath));
+      capturedWorker = trackOnnxWorker(new Worker(workerPath), 'stt_nemotron');
       state.worker = capturedWorker;
       state.modelId = modelId;
       state.refCount = 1;

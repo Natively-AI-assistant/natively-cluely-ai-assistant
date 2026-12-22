@@ -267,7 +267,7 @@ class LocalRerankerImpl {
             // consume. Closes the cross-launch crashloop the previous version
             // shared with the Whisper bug.
             writeOnnxLoadSentinel('reranker', this.modelId);
-            this.worker = trackOnnxWorker(new Worker(this.getWorkerPath()));
+            this.worker = trackOnnxWorker(new Worker(this.getWorkerPath()), 'rerank');
 
             this.worker.on('message', (msg: { type: string; requestId: number; scores?: number[]; error?: string }) => {
                 const pending = this.pendingRequests.get(msg.requestId);

@@ -33,6 +33,10 @@ import { OutputRouteMismatchDetector } from "./audio/outputRouteMismatch.mjs"
 import { FatalMainProcessCoordinator } from "./utils/fatalMainProcess"
 import { APPLE_SILICON_NOTICE_DELAY_MS, maybeShowAppleSiliconNotice } from "./utils/appleSiliconNotice"
 import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, GpuCrashLoopDetector, isProcessCrashReason, recordGpuFallback, type GpuFallbackReason, type GpuRecordOutcome } from "./utils/gpuFallback"
+import { recordFreezeLocally, scanCrashDumps, startCrashReporter } from "./diagnostics/crashReports"
+import { getDiagnosticState, noteAudioStarting, onDiagnosticState, updateDiagnosticState, type DiagnosticState } from "./diagnostics/diagnosticState"
+import { holdFreezeWatch, setFreezeWatchState, startFreezeWatch, type FreezeState } from "./diagnostics/freezeWatch"
+import { onLocalModelsChanged } from "./utils/onnxWorkerShutdown"
 import { installResilientDnsLookup } from "./utils/resilientDnsLookup"
 import { trustSystemCertificates } from "./utils/systemCertificates"
 import { resolveDebugLogPath } from "./utils/debugLogPath.mjs"
@@ -675,6 +679,8 @@ function logStartupPhase(phase: string, meta: Record<string, unknown> = {}): voi
   logToFile(`[STARTUP:${phase}] ${safeJsonForLog(getCrashDiagnostics(meta))}`);
   // The crash report says how far startup got (app_run_ended startup_phase).
   try { require('./utils/lifecycleTracker').LifecycleTracker.getInstance().noteStartupPhase(phase); } catch { /* best-effort */ }
+  // And a native crash's own notes (diagnostics/crashReports.ts).
+  try { updateDiagnosticState({ phase }); } catch { /* best-effort */ }
 }
 
 // Lazy redactor import — pulled at first call so this file can boot even if
@@ -2981,6 +2987,8 @@ export class AppState {
 
   public setQuitting(value: boolean): void {
     this._isQuitting = value;
+    // A native crash or a freeze from here on happened while quitting (diagnostics/).
+    if (value) { try { updateDiagnosticState({ phase: 'quitting' }); } catch { /* diagnostics only */ } }
   }
 
   /**
@@ -8721,6 +8729,7 @@ export class AppState {
     // What it opened on, and whether the notepad is up from the start (a notepad
     // meeting, or the user left it open), for the notepad's demand (2026-11-01).
     try { require('./services/FunnelTelemetry').funnelTelemetry.meetingStarted(this.intelligenceManager.getAnswerCount(), this.meetingSurface, startPlan.openNotes || this.notesWindowHelper.isVisible(), !!resumeBase); } catch { /* analytics never blocks a meeting */ }
+    try { updateDiagnosticState({ meeting: true }); } catch { /* diagnostics never block a meeting */ }
     // No AI set up: the free trial starts by itself. Below the funnel line on
     // purpose, so `meeting_started.ai` still says what the meeting began with.
     // Fire and forget: the overlay is told when it starts or cannot.
@@ -9168,6 +9177,7 @@ export class AppState {
     this.autoAnswerUsage.meetingEnded();
     this.meetingAutoStop.end();
     try { require('./services/FunnelTelemetry').funnelTelemetry.meetingEnded(this.intelligenceManager.getAnswerCount()); } catch { /* analytics never blocks a meeting */ }
+    try { updateDiagnosticState({ meeting: false }); } catch { /* diagnostics never block a meeting */ }
     // Cover the window between here and `_pendingTeardown` assignment, during which
     // the new in-flight-audio-init await below yields the event loop.
     this._endMeetingInFlight = true;
@@ -12180,6 +12190,84 @@ if (!gotSingleInstanceLock) {
   process.exit(0);
 }
 
+// Native crashes write a minidump from here on, in every process; the app reads
+// each one at its next scan and reports a content-free summary
+// (diagnostics/crashReports.ts). After the lock, so a second instance that
+// exits above starts nothing, and after the userData override above, which the
+// dump folder follows. Before app ready, so the GPU and every window are watched.
+const RUN_STARTED_AT_MS = Date.now();
+startCrashReporter((line) => console.warn(line));
+// Which local models are loaded, for the crash notes, the freeze watch and the
+// lifecycle marker (a run that vanishes says so).
+try {
+  onLocalModelsChanged((models) => {
+    updateDiagnosticState({ models });
+    try { require('./utils/lifecycleTracker').LifecycleTracker.getInstance().noteModels(models); } catch { /* telemetry only */ }
+  });
+} catch { /* diagnostics only */ }
+
+let crashScanTimer: ReturnType<typeof setTimeout> | null = null;
+let crashScanDueAt = 0;
+/**
+ * Reads new crash dumps after `delayMs` (debounced: a later request moves the
+ * scan later, so a burst of crashes is read once, after the last). Never throws.
+ */
+function scheduleCrashScan(delayMs: number): void {
+  try {
+    const due = Date.now() + delayMs;
+    if (crashScanTimer && due <= crashScanDueAt) return;
+    if (crashScanTimer) clearTimeout(crashScanTimer);
+    crashScanDueAt = due;
+    crashScanTimer = setTimeout(() => {
+      crashScanTimer = null;
+      void scanCrashDumps({
+        platform: process.platform,
+        crashDumpsDir: app.getPath('crashDumps'),
+        userDataDir: app.getPath('userData'),
+        runStartedAtMs: RUN_STARTED_AT_MS,
+        report: (props) => {
+          try {
+            require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'native_crash', status: 'error', properties: props });
+          } catch { /* telemetry only */ }
+        },
+        log: (line) => logToFile(line),
+      });
+    }, delayMs);
+    crashScanTimer.unref?.();
+  } catch { /* diagnostics only */ }
+}
+
+const freezeStateOf = (s: DiagnosticState): FreezeState => ({ meeting: s.meeting, models: s.models, phase: s.phase });
+
+/** The main-thread freeze watch (diagnostics/freezeWatch.ts), once startup is done. Never throws. */
+function startFreezeWatchSafely(): void {
+  try {
+    const userDataDir = app.getPath('userData');
+    const started = startFreezeWatch({
+      userDataDir,
+      pid: process.pid,
+      runStartedAt: new Date(RUN_STARTED_AT_MS).toISOString(),
+      version: app.getVersion(),
+      initialState: freezeStateOf(getDiagnosticState()),
+      onFreeze: (ms, state, suspects) => {
+        const sec = Math.round(ms / 100) / 10;
+        logToFile(`[FreezeWatch] the main process did not answer for ${sec} s (meeting=${state.meeting}, models=${state.models.join(',') || 'none'}, phase=${state.phase}${suspects.length ? `; began as ${suspects.join(', ')} started` : ''})`);
+        recordFreezeLocally(userDataDir, { freeze_sec: sec, meeting: state.meeting, models: state.models, phase: state.phase, ipc_before: suspects });
+        try {
+          require('./services/telemetry/TelemetryService').telemetryService.track({
+            name: 'main_freeze',
+            // Ten seconds and more is a bug to look at (Sentry); a shorter one is kept with the rest.
+            ...(ms >= 10_000 ? { status: 'error' } : {}),
+            properties: { freeze_sec: sec, meeting: state.meeting, models: state.models, phase: state.phase, ipc_before: suspects },
+          });
+        } catch { /* telemetry only */ }
+      },
+      log: (line) => logToFile(line),
+    });
+    if (started) onDiagnosticState((s) => setFreezeWatchState(freezeStateOf(s)));
+  } catch { /* diagnostics only */ }
+}
+
 ensureNativeModuleAbi();
 
 // The 'second-instance' handler in initializeApp. Shows the window from a
@@ -12318,9 +12406,9 @@ async function initializeApp() {
     };
     // Audio capture start breadcrumbs go on this run's marker (captureStartGuard).
     setCaptureStartSink({
-      starting: (channel, route) => LifecycleTracker.getInstance().noteAudioStart(channel, route),
+      starting: (channel, route) => { LifecycleTracker.getInstance().noteAudioStart(channel, route); noteAudioStarting(channel, true); },
       stage: (channel, stage) => LifecycleTracker.getInstance().noteAudioStage(channel, stage),
-      settled: (channel) => LifecycleTracker.getInstance().clearAudioStart(channel),
+      settled: (channel) => { LifecycleTracker.getInstance().clearAudioStart(channel); noteAudioStarting(channel, false); },
     });
     if (prev && LifecycleTracker.getInstance().didPreviousSessionCrash()) {
       console.warn(
@@ -13645,6 +13733,11 @@ if (process.env.THINKING_MATRIX === '1') {
   logStartupPhase('initializeApp:complete');
   try { require('./utils/lifecycleTracker').LifecycleTracker.getInstance().markStartedUp(); } catch { /* best-effort */ }
   markStartupComplete();
+  updateDiagnosticState({ phase: 'running' });
+  // A freeze from here on is reported; dumps left by earlier crashes are read
+  // once the launch has settled (diagnostics/).
+  startFreezeWatchSafely();
+  scheduleCrashScan(30_000);
 
   // An Intel build on an Apple Silicon Mac now starts (lib/nativeArch.cjs
   // verifyAll); once per version it offers the Apple Silicon build, never
@@ -13834,6 +13927,8 @@ if (process.env.THINKING_MATRIX === '1') {
     console.warn('[main] render-process-gone:', details);
     // renderer_gone: the window's ?window= name, the reason, the exit code. Never throws.
     tellRendererGone(urlNow, details);
+    // A crash left a dump: read it once it is written (diagnostics/crashReports.ts).
+    if (isProcessCrashReason(details?.reason)) scheduleCrashScan(20_000);
     stopAppManagedHindsight('render-process-gone');
 
     // RECOVERY (2026-07-10): a renderer crash (e.g. the Fontations font trap on
@@ -13932,7 +14027,7 @@ if (process.env.THINKING_MATRIX === '1') {
           // dialog is not imported at module top — require it lazily (matches
           // the native-arch gate handler's pattern above).
           const { dialog } = require('electron');
-          dialog.showErrorBox('Natively — display error', crashLoopDialogMessage(gpuOutcome));
+          holdFreezeWatch(() => dialog.showErrorBox('Natively — display error', crashLoopDialogMessage(gpuOutcome)));
         } catch { /* dialog best-effort */ }
       }
       // showErrorBox is modal and blocks until the user clicks OK, so the
@@ -13978,6 +14073,7 @@ if (process.env.THINKING_MATRIX === '1') {
     if (details?.type === 'GPU' && isProcessCrashReason(details?.reason) && gpuCrashLoop.note()) {
       recordGpuFallbackSafely('gpu_crash_loop');
     }
+    if (isProcessCrashReason(details?.reason)) scheduleCrashScan(20_000);
   });
 
   // TODO(electron43): dead event on Electron 43; remove after verifying child-process-gone covers GPU crashes on macOS+Windows

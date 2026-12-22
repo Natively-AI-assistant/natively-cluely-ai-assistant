@@ -22,6 +22,14 @@ export interface RunEndProps {
   arch?: string;
   translated?: boolean;
   gpu_off?: boolean;
+  local_stt?: boolean;
+  local_rag?: boolean;
+  local_router?: boolean;
+  local_other?: boolean;
+  rss_mb?: number;
+  app_mb?: number;
+  frozen?: boolean;
+  freeze_sec?: number;
   os_version?: number;
   last_power?: 'suspend' | 'resume' | 'lock_screen' | 'unlock_screen';
   power_min?: number;
@@ -55,7 +63,12 @@ export const LOG_REACH_MS: number;
 export function summarizeRunEnd(
   marker: unknown,
   currentVersion?: string,
-  evidence?: { lastLogAt?: number | null; bootAt?: number | null },
+  evidence?: {
+    lastLogAt?: number | null;
+    bootAt?: number | null;
+    /** The freeze marker the run left (diagnostics/freezeWatch.ts takePreviousRunFreeze). */
+    freeze?: { pid: number; runStartedAt: string; startedAt: string; lastSeenAt: string } | null;
+  },
 ): { key: string; props: RunEndProps } | null;
 
 export const POWER_EVENTS: readonly string[];

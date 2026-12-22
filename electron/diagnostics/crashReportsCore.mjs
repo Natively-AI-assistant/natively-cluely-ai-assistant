@@ -1,0 +1,134 @@
+// Crash dumps on disk → one content-free report each (2026-12-22).
+//
+// Pure helpers for crashReports.ts: where crashpad keeps its dumps on each
+// system, which dumps are new since the last launch, and the telemetry event
+// one dump becomes (minidumpCore.summarizeMinidump decides what a dump may
+// say). Platform and file access are parameters, so both systems' branches
+// run in tests.
+
+import path from 'node:path'
+
+/**
+ * The crashpad database's report folders, under app.getPath('crashDumps').
+ * macOS: new/ (being written), pending/ (complete, not uploaded: ours, since
+ * uploads are off), completed/. Windows: reports/ (all of them; the state is
+ * kept in the database's own metadata file).
+ */
+export function dumpFolders(platform, crashDumpsDir) {
+  switch (platform) {
+    case 'darwin':
+      return ['pending', 'completed', 'new'].map((d) => path.join(crashDumpsDir, d))
+    case 'win32':
+      return [path.join(crashDumpsDir, 'reports')]
+    default:
+      return []
+  }
+}
+
+export const MAX_REPORTS_PER_LAUNCH = 5
+export const MAX_DUMP_BYTES = 64 * 1024 * 1024
+/** A dump younger than this may still be being written. */
+export const MIN_DUMP_AGE_MS = 15_000
+/** Older dumps are noted as seen without a report: stale for anyone fixing it. */
+export const MAX_DUMP_AGE_MS = 30 * 24 * 60 * 60 * 1000
+const MAX_SEEN = 300
+
+/** The seen-list file's contents as a Set of dump file names. */
+export function parseSeen(raw) {
+  try {
+    const v = JSON.parse(raw)
+    return new Set(Array.isArray(v?.seen) ? v.seen.filter((s) => typeof s === 'string').slice(-MAX_SEEN) : [])
+  } catch {
+    return new Set()
+  }
+}
+
+export function serializeSeen(seen) {
+  return JSON.stringify({ v: 1, seen: [...seen].slice(-MAX_SEEN) })
+}
+
+/**
+ * Which dumps to read now, newest first: `files` are { name, path, size,
+ * mtimeMs } from every folder. Returns { report, skip }: `skip` are dumps to
+ * mark seen without reading (too old or too large).
+ */
+export function pickDumps(files, seen, nowMs) {
+  const fresh = files
+    .filter((f) => f && typeof f.name === 'string' && f.name.endsWith('.dmp') && !seen.has(f.name))
+    .sort((a, b) => b.mtimeMs - a.mtimeMs)
+  const report = []
+  const skip = []
+  for (const f of fresh) {
+    const age = nowMs - f.mtimeMs
+    if (age < MIN_DUMP_AGE_MS) continue // next launch
+    if (age > MAX_DUMP_AGE_MS || f.size > MAX_DUMP_BYTES || f.size < 32) { skip.push(f); continue }
+    if (report.length < MAX_REPORTS_PER_LAUNCH) report.push(f)
+    // The rest wait for the next launch, so one bad day does not flood the queue.
+  }
+  return { report, skip }
+}
+
+const SPLIT = 8
+
+/**
+ * The crash site in one short string: process, then the crashing file and
+ * offset (or, with no frame, the exception). The same crash on another
+ * machine has the same signature, as long as the version is the same.
+ */
+export function crashSignature(summary) {
+  const proc = summary.process || 'unknown'
+  if (summary.module) return `${proc}:${summary.module}+${summary.offset}`.slice(0, 120)
+  return `${proc}:${summary.exception || 'unknown'}`.slice(0, 120)
+}
+
+/**
+ * The native_crash event's properties from a summary (minidumpCore). Every
+ * value is from the dump's fixed reading: no path, no memory, no page address.
+ */
+export function crashEventProps(summary, nowMs, live) {
+  const a = summary.annotations || {}
+  const frames = Array.isArray(summary.frames) ? summary.frames : []
+  const props = {
+    signature: crashSignature(summary),
+    process: summary.process,
+    cpu: summary.cpu,
+    exception: summary.exception,
+    module: summary.module ?? undefined,
+    offset: summary.offset ?? undefined,
+    frames: frames.slice(0, SPLIT),
+    frames_more: frames.length > SPLIT ? frames.slice(SPLIT, SPLIT * 2) : undefined,
+    frame_method: summary.frame_method ?? undefined,
+    exception_kind: summary.detail ?? undefined,
+    near_null: typeof summary.near_null === 'boolean' ? summary.near_null : undefined,
+    thread: summary.thread ?? undefined,
+    crash_version: a._version,
+    utility: a['utility-sub-type'],
+    process_age_sec: typeof summary.process_age_sec === 'number' ? summary.process_age_sec : undefined,
+    meeting: a.natively_meeting === 'yes' ? true : a.natively_meeting === 'no' ? false : undefined,
+    models: typeof a.natively_models === 'string' ? (a.natively_models ? a.natively_models.split(',') : []) : undefined,
+    phase: a.natively_phase,
+    audio_start: a.natively_capture ? a.natively_capture.split(',') : undefined,
+    rss_mb: a.natively_rss_mb ? Number(a.natively_rss_mb) : undefined,
+  }
+  const at = Date.parse(summary.crashed_at || '')
+  if (Number.isFinite(at)) props.minutes_ago = Math.max(0, Math.round((nowMs - at) / 60000))
+  // Only the app's own (browser) process carries our notes. A window's or a
+  // helper's crash from this run gets the app's state as it is now, seconds
+  // after the crash, and says so.
+  if (live && props.meeting === undefined) {
+    props.meeting = live.meeting === true
+    props.models = Array.isArray(live.models) ? live.models.slice(0, 12) : []
+    props.state_now = true
+  }
+  for (const k of Object.keys(props)) if (props[k] === undefined) delete props[k]
+  return props
+}
+
+/** One line for natively_debug.log, so a log a customer sends carries it too. */
+export function crashLogLine(summary, fileName) {
+  const where = summary.module ? `${summary.module}+${summary.offset}` : 'unknown'
+  const frames = (summary.frames || []).slice(0, 6).join(' < ')
+  return `[CrashReports] ${summary.process} process crashed (${summary.exception}${summary.detail ? `/${summary.detail}` : ''}) at ${where}` +
+    `${summary.thread ? ` on thread ${summary.thread}` : ''}${frames ? `; called from ${frames}` : ''}` +
+    `${summary.annotations?._version ? `; app ${summary.annotations._version}` : ''} [${fileName}]`
+}

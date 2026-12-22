@@ -527,7 +527,7 @@ class ModelPreloader {
         // acquireOnnxSlot's contract), so the empty .catch() is genuinely
         // unreachable, kept purely as a chain guard.
         writeLoadSentinel(modelId);
-        const w = trackOnnxWorker(new Worker(workerPath));
+        const w = trackOnnxWorker(new Worker(workerPath), 'stt_preload');
         this.loadingWorker = w;
         this.attachSlotToWorker(w, acquireOnnxSlot('high', 1));
         w.on('exit', (code) => {

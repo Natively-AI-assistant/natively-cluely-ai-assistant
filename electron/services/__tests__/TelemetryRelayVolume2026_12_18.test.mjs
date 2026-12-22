@@ -58,6 +58,8 @@ const EXPECTED_FAILURE_NAMES = ['answer_regeneration_failed', 'validation_failed
 const FAULT_NAMES = [
   'update_error', 'main_error', 'renderer_error', 'post_call_summary_failed', 'stt_error', 'relay_failed',
   'provider_error', 'code_correction_error', 'code_verify_error', 'capture_failed',
+  // 2026-12-22: a native crash read from its dump (electron/diagnostics/crashReports.ts).
+  'native_crash',
 ]
 /** The server's isErrorShaped, by name (lib/desktopTelemetry.js). */
 const SERVER_FAILURE_NAME = /error|fail|crash|reject/

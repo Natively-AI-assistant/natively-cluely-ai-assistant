@@ -407,6 +407,19 @@ export const FUNNEL_CATALOG = Object.freeze({
       'init_failed', 'missing_symbol', 'out_of_memory', 'blocked_by_policy', 'blocked_by_antivirus',
       'code_signature', 'file_corrupt', 'path_too_long', 'other',
     ],
+    // What the run carried (2026-12-22, electron/diagnostics/diagnosticState.ts):
+    // the kinds of local model loaded at its last change, and memory at its
+    // last heartbeat. A run that vanished with a model loaded points there.
+    local_stt: BOOL,        // local speech-to-text (Whisper, Nemotron, the preload or a model check)
+    local_rag: BOOL,        // local embeddings or reranker
+    local_router: BOOL,     // the local question router
+    local_other: BOOL,      // the Auto Answer decider, or a model started without a label
+    rss_mb: INT,            // the main process's memory
+    app_mb: INT,            // every process of the app together
+    // Its main process had stopped answering for at least 10 s when it ended
+    // (2026-12-22, electron/diagnostics/freezeWatch.ts), and for how long.
+    frozen: BOOL,
+    freeze_sec: INT,
   },
   // A window or helper process died while the app kept running (2026-12-07),
   // sent at once: app_run_ended only reaches us if the app is opened again, so

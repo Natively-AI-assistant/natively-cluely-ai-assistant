@@ -1,5 +1,7 @@
 // ipcHandlers.ts
 
+import { holdFreezeWatch, noteWorkStart } from './diagnostics/freezeWatch';
+import { CRASH_HISTORY_FILE } from './diagnostics/crashReports';
 import * as crypto from 'crypto';
 import { prewarmPreparedJpeg } from './services/screen/preparedJpeg';
 import { repairCapReached, endsInsideFence, looksCutOff } from './llm/repairCap';
@@ -405,12 +407,17 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Each handler as registered, so main can run the very flow a window asks
   // for (the Pro pack restore re-selects a mode through modes:set-active).
   const registeredHandlers = new Map<string, (event: any, ...args: any[]) => any>();
+  // Each call notes its channel (never its arguments) for the freeze watch:
+  // a main-thread freeze that began as a handler started names it
+  // (diagnostics/freezeWatch.ts noteWorkStart).
+  const notingWork = <F extends (event: any, ...args: any[]) => any>(channel: string, fn: F): F =>
+    ((event: any, ...args: any[]) => { noteWorkStart(channel); return fn(event, ...args); }) as F;
   const safeHandle = (
     channel: string,
     listener: (event: any, ...args: any[]) => Promise<any> | any,
   ) => {
     ipcMain.removeHandler(channel);
-    ipcMain.handle(channel, listener);
+    ipcMain.handle(channel, notingWork(channel, listener));
     registeredHandlers.set(channel, listener);
   };
   const applyActiveMode = async (id: string | null): Promise<any> => {
@@ -423,6 +430,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     listener: (event: any, ...args: any[]) => void,
   ) => {
     ipcMain.removeAllListeners(channel);
+    listener = notingWork(channel, listener);
     ipcMain.on(channel, listener);
   };
 
@@ -8699,6 +8707,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       const docs = app.getPath('documents');
       copyIfPresent(path.join(docs, 'natively_debug.log'), 'natively_debug.log');
       copyIfPresent(path.join(docs, 'natively_debug.log.prev'), 'natively_debug.log.prev');
+      // Native crash summaries and main-thread freezes (diagnostics/crashReports.ts):
+      // file names, offsets and timings, never the dumps themselves.
+      copyIfPresent(path.join(app.getPath('userData'), CRASH_HISTORY_FILE), CRASH_HISTORY_FILE);
 
       // 2. Structured per-turn JSONL records.
       try {
@@ -23072,8 +23083,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     // Electron types (options) and (parent, options) but not (undefined, options);
     // picking the overload by parent presence leaves the runtime call unchanged.
     const response = win
-      ? dialog.showMessageBoxSync(win, lanBindDialogOptions)
-      : dialog.showMessageBoxSync(lanBindDialogOptions);
+      ? holdFreezeWatch(() => dialog.showMessageBoxSync(win, lanBindDialogOptions))
+      : holdFreezeWatch(() => dialog.showMessageBoxSync(lanBindDialogOptions));
     if (response !== 1) return 'declined';
     service.markLanBindDialogShown();
     return 'allowed';
