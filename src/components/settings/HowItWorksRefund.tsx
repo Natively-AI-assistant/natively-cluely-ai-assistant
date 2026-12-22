@@ -86,7 +86,7 @@ const STEPS: ReadonlyArray<{ title: string; body: string }> = [
 const RULES: ReadonlyArray<{ icon: React.ElementType; title: string; body: string; figure?: string }> = [
   { icon: Clock3, title: 'Natively API refund window', body: 'Counts from your first purchase; renewals aren\'t covered.', figure: '24 hours' },
   { icon: KeyRound, title: 'Pro license refund window', body: 'Only before you activate it. Try the free trial first.', figure: '1 hour' },
-  { icon: Receipt, title: 'Refund processing fee', body: 'Deducted when you request a refund.', figure: '$2.50' },
+  { icon: Receipt, title: 'Refund processing fee', body: 'Deducted when you request a refund. Depends on your plan.', figure: 'From $2.50' },
   { icon: Gauge, title: 'Heavy use is deducted', body: 'Used over 10% of AI, Voice, Knowledge or Research? Usage cost comes off.' },
   { icon: CalendarClock, title: 'Renewals aren\'t refunded', body: 'Cancel before your renewal date. Final even if you miss our reminder.' },
   { icon: Ticket, title: 'Promo purchases are final sale', body: 'Coupons, vouchers, referral credit and limited-time offers.' },

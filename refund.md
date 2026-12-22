@@ -1,6 +1,6 @@
 # Refund Policy
 
-_Last updated: 7 November 2026_
+_Last updated: 22 December 2026_
 
 This is the full refund policy for **Natively Pro** and the **Natively API** service. We've tried to write it like a person, not a lawyer — please give it a read before purchasing.
 
@@ -32,11 +32,11 @@ Once a license is activated and Pro features have been used, the value can't rea
 
 ### 1.3 1-hour grace window for honest mistakes
 
-Mistakes happen — wrong plan, accidental click, second thoughts the moment after checkout. If that's you, please email us within **1 hour of the order** and **before the license is activated**. We review each request individually, and where it's clearly an honest mistake (no activation, no usage, prompt contact) we're glad to refund it, less the $2.50 refund processing fee (section 3.7).
+Mistakes happen — wrong plan, accidental click, second thoughts the moment after checkout. If that's you, please email us within **1 hour of the order** and **before the license is activated**. We review each request individually, and where it's clearly an honest mistake (no activation, no usage, prompt contact) we're glad to refund it, less the refund processing fee for your plan (section 3.7).
 
 For the avoidance of doubt, **"activation" means the moment your license key is successfully validated by our license server** — which is the moment you click *Activate License* in **Settings → Natively Pro** and see the "Activated" confirmation. Once activation has succeeded, or any Pro feature has been used, the order is final. This window covers your original order only — it doesn't apply to renewal charges (see section 3.6).
 
-If you accidentally **bought the wrong product** (for example, Pro when you meant Natively API, or Lifetime when you meant Yearly), please tell us in that same email and we'll either refund it (less the $2.50 fee in section 3.7) or, where you'd prefer, swap you to the right product (any difference in price is settled in either direction).
+If you accidentally **bought the wrong product** (for example, Pro when you meant Natively API, or Lifetime when you meant Yearly), please tell us in that same email and we'll either refund it (less the fee in section 3.7) or, where you'd prefer, swap you to the right product (any difference in price is settled in either direction).
 
 ### 1.4 Yearly subscriptions
 
@@ -90,12 +90,24 @@ We don't refund the unused portion of a cycle that's already started, and a rene
 
 ### 2.4 Mid-cycle plan changes
 
-- **Upgrades** (e.g., Standard → Pro) take effect immediately. You'll either be charged a prorated difference for the remainder of the current cycle, or have the upgrade take effect at the next billing date — depending on what your account dashboard offers at the time.
-- **Downgrades** (e.g., Ultra → Standard) take effect at the **end of the current cycle**, so you keep what you paid for. We don't issue automatic refunds for the unused portion of a higher tier when you downgrade.
+- **Monthly plans, up or down** (e.g., Standard → Max, or Ultra → Pro): you keep the same API key, and the new plan starts right away. The AI, voice and knowledge allowance you hadn't used yet carries over until your new plan's first reset; research starts fresh. Your old plan is cancelled for you. Natively Pro follows the new plan.
+- **Pro packs** stack: another pack adds its hours to your pack key, carries over what you had left, and ends with whichever pack ends later. A pack and a monthly or yearly plan use separate keys, and buying one never ends the other.
+- **Yearly plans** can't be changed until the year is up, see section 2.6.
+- **Plan changes are never refunded.** What you had left carries over instead, as above.
 
 ### 2.5 Quota disputes
 
 If you believe your quota counters look wrong (for example, charges for requests that didn't complete, or a counter that jumped during a known outage), please email us with a description of when you noticed it. Where we agree there was a billing or counter error on our side, we'll **credit the affected quota or issue a refund for the difference** at our discretion. Disputes about counter accuracy must be raised within **30 days** of the affected billing cycle.
+
+### 2.6 Yearly plans
+
+A yearly Natively API plan (Standard, Pro, Max or Ultra, billed yearly) is paid once for the year. Its allowance still refills every month.
+
+- **First 14 days: refund minus what you used.** Within 14 days of your first yearly purchase, you can ask for a refund of the yearly price, minus what you used, priced at the monthly plan, minus the refund processing fee for that plan (section 3.7). What you used is the larger of your AI use and your voice use, as a share of one month's allowance, times the plan's monthly price. For example, on Max ($250 a year, $25 a month), using a quarter of a month's AI in your first week means a refund of $250 − $6.25 − $24 = $219.75. This replaces the 24-hour window and the usage deduction in section 3.7 for yearly plans.
+- **After 14 days: no refund.** You can turn off renewal at any time, and you keep everything until the end of the year you paid for.
+- **No plan change before the year ends.** To move to another plan, turn off renewal and choose the new plan when your year ends. Pro packs still work alongside a yearly plan. Where the app offers it, you can move **up** to a higher yearly plan straight away: the unused part of your current year is credited against a full year of the new plan, the new year starts that day, and your API key stays the same. The app shows the exact charge before anything is billed.
+- **Renewal reminder.** We email you 7 days before a yearly plan renews. A renewal you don't turn off in time is final (section 3.6); the 14-day window covers your first yearly purchase, not renewals.
+- Voucher and promo-code purchases stay final sale (section 2.2), and the abuse rules in section 3.3 still apply.
 
 ---
 
@@ -103,7 +115,7 @@ If you believe your quota counters look wrong (for example, charges for requests
 
 ### 3.1 Taxes &amp; fees
 
-When a refund is approved, sales tax / GST / VAT is usually returned along with the price. Payment processing and transaction costs are covered by the $2.50 refund processing fee, which is deducted from the refund (section 3.7).
+When a refund is approved, sales tax / GST / VAT is usually returned along with the price. Payment processing and transaction costs are covered by the refund processing fee, which is deducted from the refund (section 3.7).
 
 Bank-side currency-conversion losses sometimes aren't recoverable — those happen at your bank, not on our side — and we wanted to be upfront so there's no surprise.
 
@@ -163,7 +175,7 @@ If you don't cancel before the renewal date, the renewal charge is **final and w
 
 The reminder is a courtesy — cancelling in time is your responsibility, and this rule applies whether or not the reminder reached you. **Cancelling is self-service:** use the [customer portal](https://customer.dodopayments.com/). It takes about a minute, needs no reply from us, and stops future renewals immediately.
 
-**The one exception: a cancellation you sent us in time.** If you write to **refund@heynatively.com** (or any other `@heynatively.com` mailbox) **before the renewal date**, and the renewal goes through anyway because we hadn't got to your email, **that renewal is cancelled and refunded in full** — no $2.50 fee, no usage deduction, and no need to argue about it. Reply with the order ID and we'll refund the renewal charge through the original payment method. The 24–72 hour reply time doesn't affect this: what counts is the date you sent the email, not the date we answer it.
+**The one exception: a cancellation you sent us in time.** If you write to **refund@heynatively.com** (or any other `@heynatively.com` mailbox) **before the renewal date**, and the renewal goes through anyway because we hadn't got to your email, **that renewal is cancelled and refunded in full** — no processing fee, no usage deduction, and no need to argue about it. Reply with the order ID and we'll refund the renewal charge through the original payment method. The 24–72 hour reply time doesn't affect this: what counts is the date you sent the email, not the date we answer it.
 
 This exists so that nobody ends up charged after asking us to stop. It is the one place the "no refund after renewal" rule above doesn't apply. Requests sent to old or unofficial addresses are covered by the domain rule at the top of this policy: those mailboxes are not monitored, so nothing sent there counts as a cancellation.
 
@@ -171,17 +183,31 @@ This doesn't change the cases where the charge itself was our mistake: a duplica
 
 ### 3.7 Refund processing fee and usage deductions
 
-A **$2.50 refund processing fee** is deducted when a refund is requested. This fee covers payment processing and transaction costs associated with the original transaction and the refund. It comes off the amount we send back — asking for a refund never costs you anything on top.
+A **refund processing fee** is deducted when a refund is requested. This fee covers payment processing and transaction costs associated with the original transaction and the refund. It comes off the amount we send back — asking for a refund never costs you anything on top.
 
-**If you've used more than 10% of any resource on your plan, what that usage cost us is deducted too.** Natively API plans meter **AI, Voice (speech-to-text), Knowledge, and Research**. If your usage of **any one** of them — or of any other metered resource on your plan — is above 10% of that resource's allowance for the billing period, your refund is the amount you paid, minus the $2.50 fee, minus the cost Natively incurred for your usage in that period.
+The fee depends on the plan, because our payment processor charges a percentage of each order and keeps it when we refund:
 
-"The cost Natively incurred" means what we paid our AI, speech-to-text, search, and other providers for **all** of your usage in that period, not just the part above 10%. If every resource is at or below 10%, only the $2.50 fee is deducted.
+| Plan | Fee, bought monthly or once | Fee, billed yearly |
+|---|---|---|
+| Pro packs (Light, Heavy) | $2.50 | – |
+| Natively API Standard | $2.50 | $9 |
+| Natively API Pro | $3 | $15 |
+| Natively API Max | $4 | $24 |
+| Natively API Ultra | $5 | $32 |
+| Natively API Unlimited | $6 | $41 |
+| Natively Pro Yearly | – | $4.25 |
+| Natively Pro Lifetime | $6.50 | – |
+
+**If you've used more than 10% of any resource on your plan, what that usage cost us is deducted too.** Natively API plans meter **AI, Voice (speech-to-text), Knowledge, and Research**. If your usage of **any one** of them — or of any other metered resource on your plan — is above 10% of that resource's allowance for the billing period, your refund is the amount you paid, minus the processing fee, minus the cost Natively incurred for your usage in that period.
+
+"The cost Natively incurred" means what we paid our AI, speech-to-text, search, and other providers for **all** of your usage in that period, not just the part above 10%. If every resource is at or below 10%, only the processing fee is deducted.
 
 A few more details:
 
 - **Complete cancellation refunds end access immediately; partial or goodwill refunds do not cancel subscriptions.** When an order is refunded in full pursuant to an explicit cancellation request, the Natively API key and any Pro license on that order are deactivated and the subscription is cancelled, even though the fee and any usage cost were deducted. However, partial, courtesy, or discretionary refunds (such as goodwill billing adjustments under section 3.5) on an individual invoice do not automatically terminate recurring subscription mandates; active subscriptions continue to renew per schedule until explicitly cancelled by the customer in the [customer portal](https://customer.dodopayments.com/) (section 2.3). (Refunds for our own mistakes, below, are the exception: you keep access.)
 - Ask us and we'll send you a breakdown of any usage deduction.
-- Yearly and Lifetime Pro licenses run on your own AI keys, so there's no Natively usage to deduct — only the $2.50 fee applies.
+- Yearly and Lifetime Pro licenses run on your own AI keys, so there's no Natively usage to deduct — only the processing fee applies.
+- A yearly Natively API plan refunded in its first 14 days is priced as in section 2.6 (use at the monthly price) instead of the cost-based deduction above. The processing fee for that plan still applies.
 - If the deductions equal or exceed what you paid, no refund is due. You'll never owe us anything extra.
 - The fee is in US dollars. If you paid in another currency, we deduct the equivalent in that currency.
 - This section only sets **how much** a refund is. Whether you qualify for one is still decided by the sections above — for example, voucher purchases stay final sale.
