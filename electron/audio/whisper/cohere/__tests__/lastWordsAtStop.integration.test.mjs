@@ -23,6 +23,7 @@ import os from 'node:os';
 import path from 'node:path';
 import Module from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { removeTreeWithLinks } from '../../../../services/__tests__/isolatedDistTree.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = (...p) => path.resolve(__dirname, '../../../../../dist-electron/electron', ...p);
@@ -46,7 +47,9 @@ let linked = false;
 try {
   if (fs.existsSync(modelsDir)) { fs.symlinkSync(modelsDir, path.join(userData, 'whisper-models'), 'junction'); linked = true; }
 } catch { /* reported as a skip below */ }
-after(() => { try { fs.rmSync(userData, { recursive: true, force: true }); } catch { /* temp folder */ } });
+// The link goes first: under Electron on Windows a recursive delete follows it
+// and removes the person's downloaded models.
+after(() => { try { removeTreeWithLinks(userData, ['whisper-models']); } catch { /* temp folder */ } });
 
 const origLoad = Module._load;
 Module._load = function patched(request) {
