@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  childExitReport, electronArgs, isLiveDevToolsReply, isReservedPort, killPlan, previousCdpPort, resolveDevPort, RESERVED_PORTS,
+  agentBrowserCommand, agentBrowserSessionId, childExitReport, launcherPageLoaded, electronArgs, isLiveDevToolsReply, isReservedPort, killPlan, previousCdpPort, resolveDevPort, RESERVED_PORTS,
 } from '../devAgentSupport.mjs';
 
 describe('reserved ports', () => {
@@ -50,6 +50,79 @@ describe('killPlan — both platform branches', () => {
     for (const bad of [0, -1, 1.5, NaN, undefined]) {
       assert.throws(() => killPlan('darwin', bad), /refusing to act on pid/);
     }
+  });
+});
+
+describe('agentBrowserCommand — both platform branches', () => {
+  // npm installs agent-browser on Windows as a .cmd shim, which spawn() cannot
+  // run without a shell (ENOENT, or EINVAL when named outright). The launcher
+  // then said "agent-browser not found" on a machine that had it (2026-12-22).
+  const node = 'C:\\Program Files\\nodejs\\node.exe';
+  const has = (...files) => (f) => files.includes(f);
+
+  test('win32: a global npm install runs through node, past the .cmd shim', () => {
+    const js = 'C:\\Users\\A B\\npm\\node_modules\\agent-browser\\bin\\agent-browser.js';
+    assert.deepEqual(
+      agentBrowserCommand({ platform: 'win32', env: { Path: 'C:\\Windows;"C:\\Users\\A B\\npm"' }, exists: has(js), execPath: node }),
+      { command: node, args: [js] },
+    );
+  });
+
+  test('win32: a project install, found through node_modules\\.bin', () => {
+    const js = 'D:\\repo\\node_modules\\agent-browser\\bin\\agent-browser.js';
+    assert.deepEqual(
+      agentBrowserCommand({ platform: 'win32', env: { PATH: 'D:\\repo\\node_modules\\.bin' }, exists: has(js), execPath: node }),
+      { command: node, args: [js] },
+    );
+  });
+
+  test('win32: a real .exe on the path is run as it is', () => {
+    const exe = 'C:\\tools\\agent-browser.exe';
+    assert.deepEqual(agentBrowserCommand({ platform: 'win32', env: { PATH: 'C:\\tools' }, exists: has(exe), execPath: node }), { command: exe, args: [] });
+  });
+
+  test('win32: not installed, or no path at all, is null', () => {
+    assert.equal(agentBrowserCommand({ platform: 'win32', env: { PATH: 'C:\\Windows;;' }, exists: () => false, execPath: node }), null);
+    assert.equal(agentBrowserCommand({ platform: 'win32', env: {}, exists: () => true, execPath: node }), null);
+  });
+
+  test('darwin and linux: the plain command, as before, without touching the disk', () => {
+    for (const platform of ['darwin', 'linux']) {
+      const exists = () => { throw new Error('must not look'); };
+      assert.deepEqual(agentBrowserCommand({ platform, env: { PATH: '/opt/homebrew/bin' }, exists, execPath: '/usr/local/bin/node' }), { command: 'agent-browser', args: [] });
+    }
+  });
+});
+
+describe('launcherPageLoaded', () => {
+  // agent-browser attached to a launcher still at about:blank cost the page its
+  // preload bridge in 6 starts of 6 (Windows, 2026-12-22): the launcher says
+  // "ready" only once this is true.
+  const page = (url, title) => ({ type: 'page', url, title });
+  const url = 'http://127.0.0.1:52764/?window=launcher';
+
+  test('true once the launcher document has its own title', () => {
+    assert.equal(launcherPageLoaded([page('http://127.0.0.1:52764/?window=overlay', 'Natively'), page(url, 'Natively')]), true);
+    assert.equal(launcherPageLoaded([page(`${url}&review=off`, 'Natively')]), true);
+  });
+
+  test('false while it is blank, still loading, or only other windows are there', () => {
+    assert.equal(launcherPageLoaded([page('about:blank', ''), page('http://127.0.0.1:52764/?window=overlay', 'Natively')]), false);
+    // Until the document is parsed, DevTools lists the address as the title.
+    assert.equal(launcherPageLoaded([page(url, '127.0.0.1:52764/?window=launcher')]), false);
+    assert.equal(launcherPageLoaded([page(url, '')]), false);
+    assert.equal(launcherPageLoaded([page('http://127.0.0.1:52764/?window=launcher-x', 'Natively')]), false);
+    for (const junk of [null, undefined, {}, [null], [{ type: 'page' }]]) assert.equal(launcherPageLoaded(junk), false);
+  });
+});
+
+describe('agentBrowserSessionId', () => {
+  test('takes the id, and nothing that is not one', () => {
+    assert.equal(agentBrowserSessionId(0, 'natively-5944fe1ef522\r\n'), 'natively-5944fe1ef522');
+    assert.equal(agentBrowserSessionId(0, 'a warning about the config\nnatively-5944fe1ef522\n'), 'natively-5944fe1ef522');
+    for (const out of ['', 'a warning about the config', null, undefined]) assert.equal(agentBrowserSessionId(0, out), null);
+    assert.equal(agentBrowserSessionId(1, 'natively-5944fe1ef522'), null);
+    assert.equal(agentBrowserSessionId(null, 'natively-5944fe1ef522'), null);
   });
 });
 

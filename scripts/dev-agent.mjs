@@ -30,7 +30,7 @@ import { connect } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electronPath from 'electron';
-import { childExitReport, electronArgs, isLiveDevToolsReply, isReservedPort, killPlan, previousCdpPort } from './devAgentSupport.mjs';
+import { agentBrowserCommand, agentBrowserSessionId, childExitReport, electronArgs, isLiveDevToolsReply, isReservedPort, killPlan, launcherPageLoaded, previousCdpPort } from './devAgentSupport.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const AGENT_DIR = path.join(ROOT, '.agent');
@@ -59,12 +59,16 @@ function reservePort() {
  * anything depends on.
  */
 function sessionId() {
-  const r = spawnSync('agent-browser', ['session', 'id', '--scope', 'worktree', '--prefix', 'natively'], {
-    encoding: 'utf8',
-    shell: false,
-  });
-  const out = r.status === 0 ? String(r.stdout || '').trim() : '';
-  if (out) return out;
+  const cli = agentBrowserCommand({ platform: process.platform, env: process.env, exists: existsSync, execPath: process.execPath });
+  if (cli) {
+    const r = spawnSync(cli.command, [...cli.args, 'session', 'id', '--scope', 'worktree', '--prefix', 'natively'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      shell: false,
+    });
+    const id = agentBrowserSessionId(r.status, r.stdout);
+    if (id) return id;
+  }
   const hash = createHash('sha256').update(ROOT).digest('hex').slice(0, 8);
   console.warn('[dev:agent] agent-browser not found; derived session id from the worktree path');
   return `natively-${hash}`;
@@ -89,6 +93,19 @@ function waitForPort(port, timeoutMs = 60_000) {
     };
     tick();
   });
+}
+
+/** Wait for the launcher's page, so nobody attaches to a blank window (launcherPageLoaded). */
+async function waitForLauncher(cdpPort, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!shuttingDown && Date.now() < deadline) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${cdpPort}/json`, { signal: AbortSignal.timeout(1500) });
+      if (launcherPageLoaded(await res.json())) return true;
+    } catch { /* not listening yet */ }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return false;
 }
 
 const children = [];
@@ -198,13 +215,19 @@ async function main() {
   });
   children.push(app);
 
-  console.log(`[dev:agent] ready — agent-browser tab`);
   app.on('exit', (code, signal) => {
     if (shuttingDown) return;
     const r = childExitReport('the app', code, signal);
     if (r.message) console.error(r.message);
     shutdown(r.exitCode);
   });
+
+  const loaded = await waitForLauncher(cdpPort);
+  if (shuttingDown) return;
+  if (!loaded) console.warn('[dev:agent] the launcher page did not load within 60 s; attaching now can leave it without its preload');
+  // Named outright: agent-browser does not take cdp or session from a config
+  // file it only found in the folder, and opens a browser of its own instead.
+  console.log('[dev:agent] ready — agent-browser --config ./agent-browser.json tab');
 }
 
 main().catch((err) => {
