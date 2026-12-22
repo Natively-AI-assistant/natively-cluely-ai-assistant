@@ -44,8 +44,13 @@ enum TapMode {
     Global,
 }
 
-fn tap_mode(at_least_14_4: bool, at_least_14_2: bool, force_global: bool) -> Option<TapMode> {
-    if at_least_14_4 && !force_global {
+/// `device_bound_available`: this macOS answers every selector the device-bound
+/// path sends (device_bound_selectors_present). The version alone is not enough:
+/// macOS 14.4.1 (23E224) lacks -initExcludingProcesses:andDeviceUID:withStream:
+/// and the call raised "unrecognized selector", an Objective-C exception that
+/// killed the app at every meeting start (customer crash report, 2026-12-21).
+fn tap_mode(at_least_14_4: bool, at_least_14_2: bool, force_global: bool, device_bound_available: bool) -> Option<TapMode> {
+    if at_least_14_4 && !force_global && device_bound_available {
         Some(TapMode::DeviceBound)
     } else if at_least_14_2 {
         Some(TapMode::Global)
@@ -60,6 +65,25 @@ fn os_at_least(major: isize, minor: isize) -> bool {
 
 fn responds(obj: &ca::TapDesc, sel: &std::ffi::CStr) -> bool {
     obj.responds_to_sel(unsafe { objc::sel_reg_name(sel.as_ptr()) })
+}
+
+/// Every selector the device-bound path sends, checked on a plain instance
+/// before any is called (see tap_mode).
+const DEVICE_BOUND_SELECTORS: [&std::ffi::CStr; 4] = [
+    c"initExcludingProcesses:andDeviceUID:withStream:",
+    c"setMono:",
+    c"setMixdown:",
+    c"setMuteBehavior:",
+];
+
+fn device_bound_selectors_present() -> Result<(), &'static str> {
+    let probe = ca::TapDesc::new();
+    for sel in DEVICE_BOUND_SELECTORS {
+        if !responds(&probe, sel) {
+            return Err(sel.to_str().unwrap_or("?"));
+        }
+    }
+    Ok(())
 }
 
 /// The 14.2 global tap. Every selector is checked first: calling one this
@@ -97,14 +121,32 @@ pub struct SpeakerInput {
 
 impl SpeakerInput {
     pub fn new(device_id: Option<String>) -> Result<Self> {
-        // 0. Gate on macOS 14.4+. -[CATapDescription initExcludingProcesses:andDeviceUID:withStream:]
-        // was introduced in macOS 14.4 (Sonoma). The class itself exists from 14.2, so
-        // [CATapDescription alloc] succeeds on 14.2/14.3 but invoking this initializer there
-        // throws `unrecognized selector` and tears down the process before our Err can trigger
-        // the SCK fallback in macos.rs. See issue #249.
-        // 14.2 and 14.3 build the global tap instead (TapMode::Global).
+        // 0. Gate on macOS 14.4+ AND on the selectors themselves. The class exists from 14.2,
+        // so [CATapDescription alloc] succeeds there, but invoking
+        // -initExcludingProcesses:andDeviceUID:withStream: on a macOS that lacks it throws
+        // `unrecognized selector` and tears down the process before our Err can trigger the
+        // SCK fallback in macos.rs (issue #249). 14.4 by version is not enough: 14.4.1 (23E224)
+        // lacks it too (customer crash report, 2026-12-21). Where it is missing, the global
+        // tap is built instead (TapMode::Global), as on 14.2 and 14.3.
         let force_global = device_id.as_deref() == Some(GLOBAL_TAP_DEVICE_ID);
-        let Some(mode) = tap_mode(os_at_least(14, 4), os_at_least(14, 2), force_global) else {
+        let at_least_14_4 = os_at_least(14, 4);
+        let at_least_14_2 = os_at_least(14, 2);
+        // Probe only where it can matter: below 14.2 CATapDescription may not exist at all.
+        let device_bound_available = if at_least_14_4 && !force_global {
+            match device_bound_selectors_present() {
+                Ok(()) => true,
+                Err(missing) => {
+                    crate::capture_log::record(format!(
+                        "[CoreAudioTap] This macOS lacks -[CATapDescription {}]: using the global tap",
+                        missing
+                    ));
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        let Some(mode) = tap_mode(at_least_14_4, at_least_14_2, force_global, device_bound_available) else {
             return Err(anyhow::anyhow!("CoreAudio process tap requires macOS 14.2+"));
         };
         crate::capture_log::record(format!("[CoreAudioTap] Tap mode: {:?}", mode));
@@ -490,12 +532,27 @@ mod tests {
     /// `SpeakerInput::new` is wired correctly. Test host is macOS 14.4+ (Darwin 25.x).
     #[test]
     fn tap_mode_device_bound_from_14_4_global_on_14_2_and_14_3_none_below() {
-        assert_eq!(tap_mode(true, true, false), Some(TapMode::DeviceBound));
-        assert_eq!(tap_mode(false, true, false), Some(TapMode::Global));
-        assert_eq!(tap_mode(false, false, false), None);
+        assert_eq!(tap_mode(true, true, false, true), Some(TapMode::DeviceBound));
+        assert_eq!(tap_mode(false, true, false, false), Some(TapMode::Global));
+        assert_eq!(tap_mode(false, false, false, false), None);
         // The harness can force the 14.2 path on a newer macOS, never below 14.2.
-        assert_eq!(tap_mode(true, true, true), Some(TapMode::Global));
-        assert_eq!(tap_mode(false, false, true), None);
+        assert_eq!(tap_mode(true, true, true, true), Some(TapMode::Global));
+        assert_eq!(tap_mode(false, false, true, false), None);
+    }
+
+    #[test]
+    fn tap_mode_global_when_this_macos_lacks_the_device_bound_selectors() {
+        // macOS 14.4.1 (23E224): 14.4 by version, no -initExcludingProcesses:andDeviceUID:withStream:.
+        assert_eq!(tap_mode(true, true, false, false), Some(TapMode::Global));
+    }
+
+    #[test]
+    fn device_bound_selectors_present_on_this_development_mac() {
+        // This Mac runs a macOS where the device-bound tap works; the probe must agree,
+        // or every user on a current macOS would silently lose the device-bound tap.
+        if os_at_least(14, 4) {
+            assert_eq!(device_bound_selectors_present(), Ok(()));
+        }
     }
 
     #[test]
