@@ -22,7 +22,7 @@
 
 <div align="center">
 
-**A free-for-personal-use alternative to Cluely, Final Round AI, LockedIn AI and Interview Coder, with the same overlay workflow as Cluely.**
+**A free-for-personal-use alternative to Cluely, Final Round AI, LockedIn AI and Interview Coder, with the same overlay workflow as Cluely. $0 with your own keys, $5 for a one-time pack, or $8 a month hosted.**
 <br/>
 **The most advanced stealth of any tool we compare, Visual Answers that draw the system design for you, and, new in 3.3, answers that know your GitHub projects and a better Auto Answer model.**
 <br/>
@@ -130,11 +130,11 @@ Natively is for people in live conversations where a good answer matters: job se
 
 ### How does Natively compare on price?
 
-Natively is free for personal use with no time limit when it runs on your own API keys or a local model; the hosted interview copilots below start at about $25 a month for live help. Prices come from each vendor's pricing page as read on 9 and 10 December 2026 for our [comparison of AI interview copilots](https://heynatively.com/blog/best-ai-interview-copilots-2027), so check the vendor's page before you buy.
+**Natively is the lowest-priced option in this comparison.** It is free for personal use with no time limit on your own API keys or a local model, a one-time pack is $5 for 2 hours, and hosted plans start at $8 a month. The other hosted interview copilots below start at about $17 to $25 a month for live help, and only when billed yearly. Prices come from each vendor's pricing page as read on 9 and 10 December 2026 for our [comparison of AI interview copilots](https://heynatively.com/blog/best-ai-interview-copilots-2027), so check the vendor's page before you buy.
 
 | Tool | Free option | Paid price | Platforms | Source |
 | :-- | :-- | :-- | :-- | :-- |
-| **Natively** | Free for personal use on your own keys or Ollama, no time limit; 30-minute free trial on Natively's AI | Pro license $30 a year or $60 lifetime; Natively API plans from $8 a month | macOS 12+ (Apple Silicon and Intel) and Windows 10/11 desktop | [heynatively.com/pricing](https://heynatively.com/pricing) |
+| **Natively** | Free for personal use on your own keys or Ollama, no time limit; 30-minute free trial on Natively's AI | Natively API plans from $8 a month; one-time packs from $5; Pro license $30 a year or $60 lifetime | macOS 12+ (Apple Silicon and Intel) and Windows 10/11 desktop | [heynatively.com/pricing](https://heynatively.com/pricing) |
 | **Cluely** | Starter plan; its limits are not published | Pro $24.99 a month billed yearly ($299.88). Hiding from screen sharing is a separate Pro + Undetectability plan at $79.99 a month billed yearly (holiday-sale prices) | macOS, Windows, iOS | [cluely.com/pricing](https://cluely.com/pricing) |
 | **Final Round AI** | Preparation tools only; no free live sessions and no trial | Pro $150 a month, $83.33 a month billed quarterly, or $25 a month billed yearly ($300), read 13 December 2026 | macOS 14.4+ and Windows desktop | [finalroundai.com/subscription](https://www.finalroundai.com/subscription) |
 | **LockedIn AI** | Free plan with no card; its site states the limit two different ways | $49.99 a month billed quarterly (half-price offer), or $69.99 billed monthly | Windows, macOS, iOS, Android, web | [lockedinai.com/pricing](https://www.lockedinai.com/pricing) |
@@ -324,7 +324,7 @@ Final Round AI starts at $25 a month. LockedIn AI is $49.99 a month billed quart
 
 | Feature                   | Natively                   | Cluely               | Pluely     | LockedIn AI      | Final Round AI         |
 | :------------------------ | :------------------------- | :------------------- | :--------- | :--------------- | :--------------------- |
-| **Price**                 | ✅ Free (BYOK) or from $8/mo | ⚠️ $24.99/mo (yearly) | ✅ Free | ❌ $49.99–69.99/mo | ⚠️ From $25/mo     |
+| **Price**                 | ✅ Free (BYOK), $5 pack or from $8/mo | ⚠️ $24.99/mo (yearly) | ✅ Free | ❌ $49.99–69.99/mo | ⚠️ From $25/mo     |
 | **Ready to use, no API keys** | ✅ Free trial + Natively plans | ✅ Yes        | ⚠️         | ✅ Yes           | ✅ Yes                 |
 | **Source license**         | Personal-use source license | ❌                   | ✅         | ❌               | ❌                     |
 | **Local data / private**  | ✅ Yes                     | ❌ Cloud servers     | ✅ Yes     | ❌ Cloud servers | ❌ Cloud servers       |
