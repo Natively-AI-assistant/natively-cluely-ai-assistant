@@ -28,6 +28,15 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { fatalErrorFacts } from '../../src/lib/funnel/runEnd.mjs';
+
+// A failed dlopen on Windows reads the same whether the file is gone or a DLL
+// it needs is missing; whether the file is there tells them apart. The path
+// is only looked at here, never written to the marker (runEnd.mjs).
+const LOCAL_FILE_CHECK = {
+  fileExists: (file: string): boolean => {
+    try { return fs.existsSync(file); } catch { return true; }
+  },
+};
 import type { AudioStartState, CaptureChannel, SystemStartStage } from '../audio/captureStartGuard';
 
 // PHASE-2E: a tiny local LogFn alias. We intentionally do NOT import from
@@ -486,7 +495,7 @@ export class LifecycleTracker {
       record('uncaughtException', 'fatal-main-error', {
         ...(prior ?? {}),
         message: err instanceof Error ? err.message : String(err),
-        ...fatalErrorFacts(err),
+        ...fatalErrorFacts(err, LOCAL_FILE_CHECK),
       });
     });
 
@@ -590,7 +599,7 @@ export class LifecycleTracker {
       const meta: Record<string, unknown> = { ...(this.marker.quitMeta ?? {}) };
       if (meta.source === undefined) meta.source = String(source).slice(0, 80);
       if (error !== undefined) {
-        for (const [k, v] of Object.entries(fatalErrorFacts(error))) if (meta[k] === undefined) meta[k] = v;
+        for (const [k, v] of Object.entries(fatalErrorFacts(error, LOCAL_FILE_CHECK))) if (meta[k] === undefined) meta[k] = v;
       }
       this.marker.quitMeta = meta;
       try { this.writeMarker(); } catch { /* best-effort */ }
@@ -598,7 +607,7 @@ export class LifecycleTracker {
     }
     this.setQuitReason('fatal-main-error', {
       source: String(source).slice(0, 80),
-      ...(error !== undefined ? fatalErrorFacts(error) : {}),
+      ...(error !== undefined ? fatalErrorFacts(error, LOCAL_FILE_CHECK) : {}),
     });
   }
 

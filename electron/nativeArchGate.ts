@@ -32,6 +32,14 @@
  * from running, which includes the one that would otherwise dlopen
  * better-sqlite3.
  */
+/** utils/startupFailureNotice.ts: never lets its own loading stop the gate. */
+function installEarlyStartupExitSafely(): void {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    require('./utils/startupFailureNotice').installEarlyStartupExit();
+  } catch { /* best-effort: main.ts's handler still covers a later failure */ }
+}
+
 (() => {
   // ESCAPE HATCH: this gate's only failure mode of last resort is a
   // FALSE POSITIVE — misclassifying a healthy `.node` as wrong-arch and
@@ -45,6 +53,7 @@
   // "run this and reopen" lever, not a normal-operation flag.)
   if (process.env.NATIVELY_SKIP_ARCH_GATE === '1') {
     try { console.warn('[nativeArch] NATIVELY_SKIP_ARCH_GATE=1 — boot arch gate DISABLED'); } catch { /* best-effort */ }
+    installEarlyStartupExitSafely();
     return;
   }
 
@@ -70,6 +79,11 @@
     // Tracker not loadable (very early failure path). Swallow — the
     // existing uncaughtException handler below still shows the dialog.
   }
+
+  // 2026-12-22: after the tracker (so the run is marked fatal first), the
+  // handler that ends a launch whose imports fail before main.ts registers its
+  // own: it used to stay alive with no window (utils/startupFailureNotice.ts).
+  installEarlyStartupExitSafely();
 
   /**
    * Walk up from a starting directory until we find a directory that

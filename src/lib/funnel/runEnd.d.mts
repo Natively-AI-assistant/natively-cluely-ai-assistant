@@ -25,6 +25,9 @@ export interface RunEndProps {
   last_power?: 'suspend' | 'resume' | 'lock_screen' | 'unlock_screen';
   power_min?: number;
   windows_open?: number;
+  audio_start?: 'system' | 'mic' | 'both';
+  error_module?: string;
+  load_error?: string;
 }
 
 export const FATAL_SOURCES: readonly string[];
@@ -37,7 +40,13 @@ export const CRASH_FILES: readonly string[];
 export const ARCHES: readonly string[];
 export function toSnake(label: string): string;
 export function stackFacts(stack: unknown): { where?: string; file?: string; line?: number; col?: number };
-export function fatalErrorFacts(err: unknown): { name?: string; code?: string; where?: string; file?: string; line?: number; col?: number };
+export function fatalErrorFacts(err: unknown, opts?: { fileExists?: (path: string) => boolean }): { name?: string; code?: string; where?: string; file?: string; line?: number; col?: number; module?: string; load?: string };
+
+export const LOAD_MODULES: readonly string[];
+export const LOAD_ERRORS: readonly string[];
+export function loadFailureFacts(message: unknown, code: unknown, opts?: { fileExists?: (path: string) => boolean }): { module?: string; load?: string };
+export function dlopenPathOf(message: string): string | null;
+export function loadFailureFactsOf(err: unknown, opts?: { fileExists?: (path: string) => boolean }): { module?: string; load?: string };
 
 export const STALE_MARKER_MS: number;
 export const LOG_REACH_MS: number;

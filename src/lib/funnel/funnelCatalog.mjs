@@ -395,6 +395,17 @@ export const FUNNEL_CATALOG = Object.freeze({
     // Which audio channels were mid-start when it died (2026-12-21): a native
     // crash in the microphone or system-audio start. src/lib/funnel/runEnd.mjs.
     audio_start: ['system', 'mic', 'both'],
+    // A module that failed to load (2026-12-22): which one and why, from fixed
+    // lists (runEnd.mjs LOAD_MODULES / LOAD_ERRORS), never the loader's message.
+    error_module: [
+      'better_sqlite3', 'keytar', 'sharp', 'sqlite_vec', 'onnxruntime', 'onnxruntime_decider',
+      'node_llama_cpp', 'natively_audio', 'app', 'other_package', 'other',
+    ],
+    load_error: [
+      'abi_mismatch', 'file_missing', 'missing_dependency', 'wrong_arch', 'access_denied', 'file_in_use',
+      'init_failed', 'missing_symbol', 'out_of_memory', 'blocked_by_policy', 'blocked_by_antivirus',
+      'code_signature', 'file_corrupt', 'path_too_long', 'other',
+    ],
   },
   // A window or helper process died while the app kept running (2026-12-07),
   // sent at once: app_run_ended only reaches us if the app is opened again, so

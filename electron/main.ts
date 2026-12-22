@@ -259,12 +259,19 @@ process.on('uncaughtException', (err) => {
   }
   logToFile('[CRITICAL] Uncaught Exception: ' + redactArgsForLog([err]));
 
+  // Before start-up finished: tell the person what to try instead of closing
+  // without a word (utils/startupFailureNotice.ts). Blocks until they click OK.
+  showStartupFailureNotice(err);
+
   // The database handle was destroyed above and cannot be reopened. Staying
   // alive here is the worst outcome: the window keeps working, the user keeps
   // holding meetings, and every one of them is silently discarded. End the
   // process so the next launch comes back with a working database.
   terminateAfterFatalError('uncaughtException', 1, err);
 });
+// From here on this handler owns uncaught exceptions; the early one that
+// nativeArchGate.ts registered (a failing import) stands down.
+markMainHandlerReady();
 
 // Crash-loop guard for unhandledRejection, mirroring the render-process-gone
 // recovery pattern above (RENDERER_RELOAD_MAX / RENDERER_RELOAD_WINDOW_MS).
@@ -1562,6 +1569,7 @@ import { decideOpenAtLoginDefault } from './utils/openAtLoginDefault'
 import { shouldOpenExternally, isSameDocumentNavigation } from './utils/windowOpenPolicy'
 import { ensureNativeModuleAbi } from './utils/nativeModuleGuard'
 import { createSecondInstanceGate } from './utils/secondInstanceGate'
+import { markMainHandlerReady, markStartupComplete, showStartupFailureNotice } from './utils/startupFailureNotice'
 import { getPackMeetingClock } from './services/packs/packClockWiring'
 import { applyGuideEvent, guideScreenshotTaken } from './services/firstRunGuideStore'
 
@@ -13592,6 +13600,7 @@ if (process.env.THINKING_MATRIX === '1') {
 
   logStartupPhase('initializeApp:complete');
   try { require('./utils/lifecycleTracker').LifecycleTracker.getInstance().markStartedUp(); } catch { /* best-effort */ }
+  markStartupComplete();
 
   // Refresh each keyed provider's model catalogue once it is older than its TTL
   // (LiveModelCatalogService.ttlFor), off the launch path, then re-check hourly:
@@ -14198,6 +14207,7 @@ initializeApp().catch((err) => {
   // gate renders its own dialog and exits from its dedicated handler, so skip
   // it here and let that path own the user-facing message.
   if (!isNativeArchGateCrash(err)) {
+    showStartupFailureNotice(err);
     terminateAfterFatalError('initializeApp-failed', 1, err);
   }
 })

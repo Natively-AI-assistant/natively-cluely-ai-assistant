@@ -156,12 +156,134 @@ const NAME_RE = /^[A-Za-z_$][\w$]{0,63}$/
 const CODE_RE = /^[A-Za-z0-9_.-]{1,64}$/
 
 /**
+ * A module that failed to load (2026-12-22): which one, from a fixed list,
+ * and why, from the loader's message. Windows 3.3.x launches died on
+ * err_dlopen_failed (33 installs) and module_not_found (24) with nothing
+ * saying which file or why. The message itself is never kept: it holds the
+ * install path, which holds the user's name.
+ */
+export const LOAD_MODULES = Object.freeze([
+  'better_sqlite3', 'keytar', 'sharp', 'sqlite_vec', 'onnxruntime', 'onnxruntime_decider',
+  'node_llama_cpp', 'natively_audio', 'app', 'other_package', 'other',
+])
+export const LOAD_ERRORS = Object.freeze([
+  'abi_mismatch', 'file_missing', 'missing_dependency', 'wrong_arch', 'access_denied', 'file_in_use',
+  'init_failed', 'missing_symbol', 'out_of_memory', 'blocked_by_policy', 'blocked_by_antivirus',
+  'code_signature', 'file_corrupt', 'path_too_long', 'other',
+])
+
+/** First match wins: the module named in a dlopen path, a "Cannot find module" specifier or a loader's own message. */
+const LOAD_MODULE_PATTERNS = Object.freeze([
+  ['better_sqlite3', /better[-_]sqlite3/i],
+  ['keytar', /keytar/i],
+  ['sharp', /@img[\\/]sharp|[\\/]sharp[\\/]|^sharp$|"sharp" module|libvips/i],
+  ['sqlite_vec', /sqlite[-_]vec|vec0\.(?:dylib|dll|so)/i],
+  ['onnxruntime_decider', /onnxruntime-node-decider/i],
+  ['onnxruntime', /onnxruntime/i],
+  ['node_llama_cpp', /node-llama-cpp|llama-addon|llama\.node/i],
+  ['natively_audio', /natively[-_]audio|native-module[\\/]|index\.(?:darwin|win32)-[a-z0-9-]+\.node|native binding/i],
+  ['app', /dist-electron|app\.asar[\\/]dist|^\.{1,2}[\\/]/i],
+  ['other_package', /node_modules|^(?:@[\w.-]+\/)?[\w.-]+(?:\/|$)/i],
+])
+
+/**
+ * Why it failed, from the loader's text: Windows system messages (libuv asks
+ * Windows for them in US English, and gets the local language only where
+ * English is not installed: those read as 'other'), macOS dyld, Node's own.
+ */
+const LOAD_ERROR_PATTERNS = Object.freeze([
+  ['abi_mismatch', /NODE_MODULE_VERSION/],
+  ['blocked_by_antivirus', /contains a virus|potentially unwanted software/i],
+  ['blocked_by_policy', /Application Control policy|blocked by group policy|system administrator has blocked|library load disallowed by system policy/i],
+  ['code_signature', /code signature|not valid for use in process|verify the digital signature|signature.{0,40}(?:invalid|not valid)/i],
+  ['wrong_arch', /not a valid Win32 application|incompatible architecture|wrong ELF class/i],
+  ['access_denied', /Access is denied|Operation not permitted|permission denied/i],
+  ['file_in_use', /being used by another process/i],
+  ['init_failed', /initialization routine failed/i],
+  ['missing_symbol', /specified procedure could not be found|symbol not found/i],
+  ['out_of_memory', /paging file is too small|Not enough memory|not enough storage|Cannot allocate memory/i],
+  ['file_corrupt', /corrupted and unreadable|is corrupt|malformed mach-o|truncated mach-o/i],
+  ['path_too_long', /filename or extension is too long|name too long/i],
+  ['missing_dependency', /Library not loaded|specified module could not be found/i],
+  ['file_missing', /Cannot find module|cannot find the (?:file|path) specified|no such file|image not found|ENOENT/i],
+])
+
+const LOAD_CODES = new Set(['ERR_DLOPEN_FAILED', 'MODULE_NOT_FOUND', 'ERR_MODULE_NOT_FOUND'])
+const LOADER_MESSAGE = /NODE_MODULE_VERSION|^Cannot find module |^Cannot find native binding|^Failed to load native binding|^Could not load the "sharp" module/
+
+/**
+ * The file a failed dlopen named, for a local existence check only (never
+ * reported): Windows puts it on the message's last line (with a \\?\ prefix),
+ * macOS inside dlopen(…, flags).
+ * @param {string} message
+ * @returns {string | null}
+ */
+export function dlopenPathOf(message) {
+  const mac = /dlopen\(([^,()]{1,1000}),\s*0x[0-9a-f]+\)/i.exec(message)
+  if (mac) return mac[1]
+  const lines = message.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  const last = lines.length > 1 ? lines[lines.length - 1] : ''
+  if (/^(?:\\\\\?\\)?[A-Za-z]:\\.+\.node$/i.test(last)) return last.replace(/^\\\\\?\\/, '')
+  return null
+}
+
+/**
+ * For a module-load failure: { module, load } from the fixed lists above.
+ * Anything else: {}. The message is read here and never returned.
+ *
+ * Windows says "The specified module could not be found" both when the file
+ * is gone (an antivirus quarantine) and when a DLL it needs is missing; with
+ * opts.fileExists (a local check, main process only) the two read apart.
+ * @param {unknown} message
+ * @param {unknown} code
+ * @param {{ fileExists?: (path: string) => boolean }} [opts]
+ */
+export function loadFailureFacts(message, code, opts = {}) {
+  if (typeof message !== 'string') return {}
+  const isLoad = (typeof code === 'string' && LOAD_CODES.has(code)) || LOADER_MESSAGE.test(message)
+  if (!isLoad) return {}
+  const text = message.slice(0, 4000)
+  const named = /Cannot find module '([^']{1,300})'/.exec(text)
+  const subject = named ? named[1] : text
+  const module = (LOAD_MODULE_PATTERNS.find(([, re]) => re.test(subject)) || ['other'])[0]
+  let load = (LOAD_ERROR_PATTERNS.find(([, re]) => re.test(text)) || ['other'])[0]
+  if (load === 'other' && (code === 'MODULE_NOT_FOUND' || code === 'ERR_MODULE_NOT_FOUND')) load = 'file_missing'
+  if (load === 'missing_dependency' && /specified module could not be found/i.test(text) && typeof opts.fileExists === 'function') {
+    const file = dlopenPathOf(text)
+    try { if (file && opts.fileExists(file) === false) load = 'file_missing' } catch { /* keep missing_dependency */ }
+  }
+  return { module, load }
+}
+
+/**
+ * The same for a thrown value, following `cause` (a loader that wraps the
+ * real dlopen error, as the napi-rs loader of natively-audio does): the module
+ * comes from the outermost error that names one, the reason from the first
+ * error in the chain that gives one.
+ * @param {unknown} err
+ */
+export function loadFailureFactsOf(err, opts = {}) {
+  let module
+  let load
+  let cur = err
+  for (let depth = 0; depth < 6 && cur !== null && typeof cur === 'object'; depth++) {
+    let facts = {}
+    try { facts = loadFailureFacts(cur.message, cur.code, opts) } catch { /* a throwing getter */ }
+    if (facts.module && (module === undefined || module === 'other')) module = facts.module
+    if (facts.load && (load === undefined || load === 'other')) load = facts.load
+    if (module && module !== 'other' && load && load !== 'other') break
+    try { cur = cur.cause } catch { break }
+  }
+  return module ? { module, load: load || 'other' } : {}
+}
+
+/**
  * The parts of a thrown value the marker keeps for the crash report: its class
  * and its code, bounded. Never the message (it can hold paths, names, keys).
  * @param {unknown} err
  * @returns {{ name?: string, code?: string }}
  */
-export function fatalErrorFacts(err) {
+export function fatalErrorFacts(err, opts = {}) {
   if (err === null || (typeof err !== 'object' && typeof err !== 'function')) return { name: 'not_an_error' }
   const out = {}
   try {
@@ -170,6 +292,7 @@ export function fatalErrorFacts(err) {
     const code = err.code
     if (typeof code === 'string' && CODE_RE.test(code)) out.code = code
     Object.assign(out, stackFacts(err.stack))
+    Object.assign(out, loadFailureFactsOf(err, opts))
   } catch { /* a throwing getter: nothing to keep */ }
   return out
 }
@@ -206,6 +329,8 @@ function fatalProps(meta, startedUp) {
     out.crash_line = m.line
     out.crash_col = m.col
   }
+  if (typeof m.module === 'string') out.error_module = oneOf(LOAD_MODULES, m.module)
+  if (typeof m.load === 'string') out.load_error = oneOf(LOAD_ERRORS, m.load)
   return out
 }
 
