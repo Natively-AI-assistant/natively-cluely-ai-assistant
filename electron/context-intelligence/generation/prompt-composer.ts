@@ -654,8 +654,17 @@ export function lineCountLine(question: string, gistInUse = false): string {
     : `This question asks for ${n} lines: the answer is exactly ${n} short lines, each on its own line, with none added. "${n[0].toUpperCase()}${n.slice(1)}" counts the lines, not the things in them: do not say how many things there are, and fit every one of them into those lines.`) + gist;
 }
 
+/**
+ * "turn that into an email to them (rephrasing request: how to phrase the answer to "list the three things still open")":
+ * the glued-on previous question holds "list" and "three things", so the form line said "answer as a short numbered
+ * list" and the email came out as a bare list (6 of 6 live recordings, old and new build). When the user's own words
+ * name another written form, the form of the earlier question does not carry over. NATIVELY_LIST_FORM_OWN_FORM=0 turns it off.
+ */
+const OWN_WRITTEN_FORM_RE = /\b(?:e-?mails?|letters?|messages?|texts?|reply|replies|note|paragraph|summary|sms|whatsapp|post|tweet|caption)\b/i;
 export function listFormLine(d: Readonly<TurnDecision>, typedByUser = false): string {
   if (d.questionTypes.includes('CODING_TASK' as never)) return '';
+  if (process.env.NATIVELY_LIST_FORM_OWN_FORM !== '0' && /\((?:rephrasing request|follow-up to|referring to):/.test(d.resolvedQuestion)
+    && OWN_WRITTEN_FORM_RE.test(d.resolvedQuestion.replace(/\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/, ''))) return '';
   const typed = typedByUser && process.env.NATIVELY_TYPED_LIST_FORM !== '0';
   // "Bullets" counts in the user's own words only, not in a previous question the resolver glued on in a bracket.
   const saysBullets = /\bbullet/i.test(d.resolvedQuestion.replace(/\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/, ''));
