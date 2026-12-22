@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -45,7 +45,7 @@ function packagedTree(arch) {
 }
 
 async function bothTwins(fn) {
-  const esm = await import(path.join(repoRoot, 'electron/lib/nativeArch.mjs'));
+  const esm = await import(pathToFileURL(path.join(repoRoot, 'electron/lib/nativeArch.mjs')).href);
   for (const [name, mod] of [['cjs', cjs], ['esm', esm]]) fn(name, mod);
 }
 

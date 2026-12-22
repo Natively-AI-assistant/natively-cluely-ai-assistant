@@ -6,11 +6,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(HERE, '../../..')
-const mod = await import(path.join(ROOT, 'dist-electron/electron/utils/startupFailureNotice.js'))
+const mod = await import(pathToFileURL(path.join(ROOT, 'dist-electron/electron/utils/startupFailureNotice.js')).href)
 const { startupFailureText, startupFailureFactsOf, createStartupFailureNotice, earlyStartupExitApplies, isNativeArchError } = mod.default ?? mod
 
 const WIN_DLOPEN = (text, file) => Object.assign(new Error(`${text}\r\n\\\\?\\C:\\Users\\Jo Smith\\AppData\\Local\\Programs\\natively\\resources\\app.asar.unpacked\\node_modules\\${file}`), { code: 'ERR_DLOPEN_FAILED' })
