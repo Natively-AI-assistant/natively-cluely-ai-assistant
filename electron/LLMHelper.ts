@@ -18612,8 +18612,12 @@ let isMultimodal = !!(imagePaths?.length);
   }
   /**
    * Universal Chat (Non-streaming)
+   *
+   * `ignoreKnowledgeMode`: true for a task that is not a question to the user
+   * (rewriting text they wrote). Left false, Profile Intelligence reads the
+   * message as an interview question and replaces `systemPromptOverride`.
    */
-  public async chat(message: string, imagePaths?: string[], context?: string, systemPromptOverride?: string, skipModeInjection: boolean = false): Promise<string> {
+  public async chat(message: string, imagePaths?: string[], context?: string, systemPromptOverride?: string, skipModeInjection: boolean = false, ignoreKnowledgeMode: boolean = false): Promise<string> {
     // F3 (code-review 2026-08-14): this is a BUFFERED caller — nothing is
     // shown to a user mid-stream, so the streaming path's "end by returning,
     // never throw" contract does not apply here. When the post-commit
@@ -18621,7 +18625,7 @@ let isMultimodal = !!(imagePaths?.length);
     // cap), a partial buffer must surface as an ERROR — callers like
     // modes:generate-from-brief persist this return value as a completed
     // generation, which is exactly how mid-sentence artifacts were saved.
-    const { stream, outcome } = this.streamChatWithOutcome(message, imagePaths, context, systemPromptOverride, false, skipModeInjection);
+    const { stream, outcome } = this.streamChatWithOutcome(message, imagePaths, context, systemPromptOverride, ignoreKnowledgeMode, skipModeInjection);
     let fullResponse = "";
     for await (const chunk of stream) {
       fullResponse += chunk;

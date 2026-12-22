@@ -161,7 +161,7 @@ export function wireDictation(w: DictationWiring): DictationController {
         format: async (raw) => {
             const llm = w.llm();
             const complete = llm
-                ? (system: string, user: string) => llm.chat(user, undefined, undefined, system, true /* skipModeInjection */)
+                ? (system: string, user: string) => llm.chat(user, undefined, undefined, system, true /* skipModeInjection */, true /* ignoreKnowledgeMode: dictation is text to tidy, not a question to answer */)
                 : null;
             return (await formatDictation(raw, complete)).text;
         },
