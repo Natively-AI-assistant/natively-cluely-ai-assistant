@@ -14230,6 +14230,9 @@ export function initializeIpcHandlers(appState: AppState): void {
           ok: false,
           error: body.error || 'request_failed',
           status: res.status,
+          // A running trial's placeholder, not a key anyone entered: refused by
+          // its format, which says nothing about a saved key (keyRefusedByServer).
+          ...(key === TRIAL_SENTINEL_KEY ? { placeholder_key: true } : {}),
           ...(typeof body?.reason === 'string' ? { reason: body.reason } : {}),
           ...(body?.pack_ended_reason !== undefined ? { pack_ended_reason: body.pack_ended_reason } : {}),
           ...(body?.pack && typeof body.pack === 'object' ? { pack: body.pack } : {}),
