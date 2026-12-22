@@ -656,7 +656,7 @@ describe('repair prompts keep the contract inside a v2 base', () => {
   test('both sites compose it in the builder and append only on the legacy base', () => {
     const engine = fs.readFileSync(path.join(root, 'electron/IntelligenceEngine.ts'), 'utf8');
     assert.match(engine, /baseSystemPrompt: this\.repairBaseForDiagramTurn\(_repairV2Base, wtaDiagramTurn\) \?\? HARD_SYSTEM_PROMPT,/);
-    assert.match(engine, /resolveV2SystemPrompt\(\{ action: 'answer', surface: 'live', tier: v2TierForPromptTier\(this\.llmHelper\.getPromptTier\?\.\(\)\), diagram: turn\.signals \}\)/);
+    assert.match(engine, /resolveSystemPrompt\(\{ action: 'answer', surface: 'live', tier: tierForPromptTier\(this\.llmHelper\.getPromptTier\?\.\(\)\), diagram: turn\.signals \}\)/);
     assert.match(engine, /if \(!_repairV2Base\) wtaRepairSystemPrompt = this\.withLegacyDiagramContract\(wtaRepairSystemPrompt, wtaDiagramTurn\);/);
     const ipc = fs.readFileSync(path.join(root, 'electron/ipcHandlers.ts'), 'utf8');
     assert.match(ipc, /resolveManualChatBasePrompt\(llmHelper, undefined, answerSurface, legacyDiagramTurn\)/);
@@ -742,7 +742,7 @@ describe("the overlay's spoken question is a turn of the session", () => {
     assert.match(ipc, /const legacyDiagramTurn: DiagramTurn \| null = \(options\?\.skipSystemPrompt && !liveQuestionDraws\) \? null : \(\(\) => \{/);
     const src = fs.readFileSync(path.join(root, 'electron/llm/diagramPromptSignals.ts'), 'utf8');
     const fn = src.slice(src.indexOf('export function spokenRouteCarriesContract'), src.indexOf('export function withMeetingSpeechForDiagramTurn'));
-    assert.match(fn, /return isPromptSystemV2Enabled\(\);/);
+    assert.match(fn, /return isPromptSystemEnabled\(\);/);
     assert.equal(typeof dps.spokenRouteCarriesContract(), 'boolean');
   });
 

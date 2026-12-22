@@ -34,6 +34,8 @@ export interface ShortcutConfig {
     resetCancel: string[];
     takeScreenshot: string[];
     selectiveScreenshot: string[];
+    // The focused window only (#849). No key by default: the user picks one.
+    activeWindowScreenshot: string[];
     // Dictation (Settings › Audio): mic to clipboard
     dictation: string[];
 }
@@ -70,6 +72,7 @@ function buildDefaultShortcuts(): ShortcutConfig {
         resetCancel: [mod, 'R'],
         takeScreenshot: [mod, 'H'],
         selectiveScreenshot: [mod, shift, 'H'],
+        activeWindowScreenshot: [],
         dictation: [mod, shift, 'D'],
     };
 }
@@ -123,6 +126,7 @@ const BACKEND_ID_TO_ACTION: Partial<Record<string, keyof ShortcutConfig>> = {
     'general:reset-cancel': 'resetCancel',
     'general:take-screenshot': 'takeScreenshot',
     'general:selective-screenshot': 'selectiveScreenshot',
+    'general:active-window-screenshot': 'activeWindowScreenshot',
     'dictation:toggle': 'dictation',
 };
 
@@ -322,6 +326,7 @@ export const useShortcuts = () => {
             case 'resetCancel': backendId = 'general:reset-cancel'; break;
             case 'takeScreenshot': backendId = 'general:take-screenshot'; break;
             case 'selectiveScreenshot': backendId = 'general:selective-screenshot'; break;
+            case 'activeWindowScreenshot': backendId = 'general:active-window-screenshot'; break;
             case 'dictation': backendId = 'dictation:toggle'; break;
             default: break;
         }

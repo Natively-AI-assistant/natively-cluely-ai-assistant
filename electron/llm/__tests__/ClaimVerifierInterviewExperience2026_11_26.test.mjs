@@ -107,9 +107,10 @@ describe('the tool a question asks about', () => {
 
 describe('one question pattern for the notice and the gate', () => {
   test('the composer takes it from the shared module', () => {
-    assert.match(COMPOSER, /import \{[^}]*\bEXPERIENCE_QUESTION_RE\b[^}]*\} from '\.\.\/\.\.\/llm\/experienceQuestion';/);
+    // 2026-12-18: through isExperienceQuestion, which also reads "How is your Python?" (HowIsYourTool2026_12_18).
+    assert.match(COMPOSER, /import \{[^}]*\bisExperienceQuestion\b[^}]*\} from '\.\.\/\.\.\/llm\/experienceQuestion';/);
     // In the modes it was measured in; the rest keep the pattern they had (2026-11-30).
-    assert.match(COMPOSER, /WIDE_EXPERIENCE_MODES\.has\(modeId\) \? EXPERIENCE_QUESTION_RE : LEGACY_PERSONAL_EXPERIENCE_RE/);
+    assert.match(COMPOSER, /WIDE_EXPERIENCE_MODES\.has\(modeId\) \? isExperienceQuestion\(q\) : LEGACY_PERSONAL_EXPERIENCE_RE\.test\(q\)/);
   });
   test('the tool test takes the thing asked about, whatever the wording', () => {
     for (const q of [...LIVE, 'Have you used the AWS console?', 'Do you use C#?', 'Have you used Java with Spring Boot?', 'Okay, great. So have you used Redis?', 'We run Kafka heavily here. Have you used it?']) {

@@ -1,4 +1,5 @@
 import { EventEmitter } from 'events';
+import { CaptureStartWatch, effectiveSystemAudioDevice, systemAudioForceSck } from './captureStartGuard';
 import { loadNativeModule } from './nativeModuleLoader';
 import { normalizeSpeechEdge } from './speechEdge';
 import { rendererCaptureFallbackActive } from './fallback/fallbackPolicy';
@@ -20,22 +21,25 @@ const RustAudioCapture: any = rendererCaptureFallbackActive(!!NativeModule?.Syst
  * never reaches natively_debug.log, least of all in a packaged Windows build,
  * so without this a capture failure there left only the final error string.
  */
-function flushNativeCaptureLog(): void {
+function flushNativeCaptureLog(): string[] {
     const take = NativeModule?.takeNativeCaptureLog;
-    if (typeof take !== 'function') return; // a .node older than #729, or no native module
+    if (typeof take !== 'function') return []; // a .node older than #729, or no native module
     let lines: Array<{ atMs: number; message: string }>;
     try {
         lines = take();
     } catch (e) {
         console.warn('[SystemAudioCapture] Reading the native capture log failed:', e);
-        return;
+        return [];
     }
     const now = Date.now();
+    const messages: string[] = [];
     for (const line of lines) {
         // Lines are drained at checkpoints, so say when one is old news.
         const lagMs = Math.round(now - line.atMs);
         console.log(lagMs > 1000 ? `${line.message} (${lagMs} ms ago)` : line.message);
+        messages.push(String(line.message));
     }
+    return messages;
 }
 
 export class SystemAudioCapture extends EventEmitter {
@@ -50,10 +54,25 @@ export class SystemAudioCapture extends EventEmitter {
     // Tap / SCK / WASAPI handle has been released before the caller
     // constructs a new instance or restarts capture.
     private _teardownPromise: Promise<void> | null = null;
+    // Start breadcrumb (captureStartGuard): set just before the native start,
+    // cleared at the first chunk, an error, stop(), or after the start window.
+    // The window stays open while the native init is still running (no active
+    // backend yet), up to START_HARD_CAP_MS.
+    private readonly startWatch = new CaptureStartWatch('system', {
+        flush: flushNativeCaptureLog,
+        stillStarting: () => !!this.monitor && this.getActiveBackend() === '',
+    });
 
     constructor(deviceId?: string | null) {
         super();
-        this.deviceId = deviceId || null;
+        // A run that died while system audio was starting on the Core Audio tap
+        // moves it to ScreenCaptureKit for this app version (macOS only; see
+        // captureStartGuard). Every construction site goes through here.
+        const effective = effectiveSystemAudioDevice(process.platform, deviceId || null, systemAudioForceSck());
+        if (effective !== (deviceId || null)) {
+            console.warn(`[SystemAudioCapture] Using ScreenCaptureKit instead of "${deviceId || 'default'}": a previous run closed while system audio was starting.`);
+        }
+        this.deviceId = effective;
         if (!RustAudioCapture) {
             console.error('[SystemAudioCapture] Rust class implementation not found.');
         } else {
@@ -165,10 +184,12 @@ export class SystemAudioCapture extends EventEmitter {
 
             this.isRecording = true; // Set BEFORE start() to prevent re-entrant calls
 
+            this.startWatch.begin(this.deviceId);
             this.monitor.start((err: Error | null, chunk: Buffer) => {
                 // napi v3 ThreadsafeFunction passes (err, arg) format
                 if (err) {
                     flushNativeCaptureLog();
+                    this.startWatch.settle('error');
                     console.error('[SystemAudioCapture] Callback error:', err);
                     this.isRecording = false; // Allow recovery via restart
                     // The Rust DSP thread has exited (a fatal init failure, or the
@@ -212,7 +233,10 @@ export class SystemAudioCapture extends EventEmitter {
                     if (!this.isRecording) return;
                     this.chunkCount++;
                     // Init has finished by the first chunk: log how it went.
-                    if (this.chunkCount === 1) flushNativeCaptureLog();
+                    if (this.chunkCount === 1) {
+                        flushNativeCaptureLog();
+                        this.startWatch.settle('flowing');
+                    }
                     if (this.chunkCount <= 3 || this.chunkCount % 500 === 0) {
                         console.log(`[SystemAudioCapture] Chunk #${this.chunkCount}: ${chunk.length} bytes from Rust`);
                     }
@@ -271,6 +295,7 @@ export class SystemAudioCapture extends EventEmitter {
         } catch (error) {
             console.error('[SystemAudioCapture] Failed to start:', error);
             this.isRecording = false;
+            this.startWatch.settle('error');
             // ORPHAN-HANDLE FIX: monitor.start() can throw AFTER the Rust
             // constructor has allocated CoreAudio Tap / aggregate-device /
             // SCK resources and possibly spun up its DSP thread. The
@@ -336,6 +361,10 @@ export class SystemAudioCapture extends EventEmitter {
 
         console.log('[SystemAudioCapture] Stopping capture (deferred native teardown)...');
         this.isRecording = false;
+        // Keep the start breadcrumb until the deferred native stop returns: it
+        // joins the init thread, which may still be inside the tap or SCK start.
+        const startToken = this.startWatch.token();
+        this.startWatch.holdForStop();
         const monitor = this.monitor;
         // Null the field synchronously so the next start() takes the lazy-init
         // branch and constructs a fresh Rust monitor. The Rust monitor.stop()
@@ -358,6 +387,7 @@ export class SystemAudioCapture extends EventEmitter {
                     console.error('[SystemAudioCapture] Error stopping (deferred):', e);
                 }
                 flushNativeCaptureLog();
+                if (startToken !== null) this.startWatch.settle('stopped', startToken);
                 resolve();
             });
         });

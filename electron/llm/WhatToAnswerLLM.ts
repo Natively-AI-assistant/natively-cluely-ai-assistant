@@ -1,7 +1,7 @@
 import { LLMHelper } from "../LLMHelper";
 import { UNIVERSAL_WHAT_TO_ANSWER_PROMPT } from "./prompts";
 import { TINY_WHAT_TO_ANSWER_PROMPT } from "./tinyPrompts";
-import { resolveV2SystemPrompt, v2TierForPromptTier } from "./promptSystemV2";
+import { resolveSystemPrompt, tierForPromptTier } from "./promptSystem";
 import { composeWtaSystemPrompt } from "./wtaSystemPrompt";
 import { estimateTokens } from "./modelCapabilities";
 import { TemporalContext } from "./TemporalContextBuilder";
@@ -812,8 +812,8 @@ The user triggered this action with a coding problem on screen and NO new questi
             // The engine's diagram decision for this turn (system design / an
             // explicit diagram ask / a follow-up on the design on the table).
             const diagramTurn = requestSnapshot?.diagramTurn;
-            const v2Tier = v2TierForPromptTier(this.llmHelper.getPromptTier());
-            const v2BasePrompt = resolveV2SystemPrompt({
+            const v2Tier = tierForPromptTier(this.llmHelper.getPromptTier());
+            const v2BasePrompt = resolveSystemPrompt({
                 action: 'what_to_say',
                 surface: 'live',
                 tier: v2Tier,
@@ -1150,7 +1150,7 @@ The user triggered this action with a coding problem on screen and NO new questi
             let _v2TurnUser: string | null = null;
             try {
                 if (v2BasePrompt && !_v3p && !cogGovernedTurn && answerPlan?.question?.trim()) {
-                    const { buildTurnContentV2 } = require('./promptSystemV2') as typeof import('./promptSystemV2');
+                    const { buildTurnContent } = require('./promptSystem') as typeof import('./promptSystem');
                     const screenText = screenContext?.ocrText || '';
                     const screenForEnvelope = screenText
                         ? (PromptAssembler.hasPromptInjection(escapeUserContent(screenText))
@@ -1165,7 +1165,7 @@ The user triggered this action with a coding problem on screen and NO new questi
                         (!documentGroundedCustomModeActiveForPrompt && temporalContext?.hasRecentResponses && temporalContext.previousResponses?.length)
                             ? { kind: 'other' as const, content: temporalContext.previousResponses.join('\n'), source: 'prior_assistant_responses' } : null,
                     ].filter((e): e is NonNullable<typeof e> => e !== null);
-                    _v2TurnUser = buildTurnContentV2({
+                    _v2TurnUser = buildTurnContent({
                         evidence,
                         recentTranscript: transcriptForPrompt || undefined,
                         currentTurn: answerPlan.question,

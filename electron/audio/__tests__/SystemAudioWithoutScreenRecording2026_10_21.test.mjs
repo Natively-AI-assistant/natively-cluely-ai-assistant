@@ -62,11 +62,17 @@ test('every system-audio start path uses the tap-aware gate; the raw Screen Reco
 
 test('native: the tap is built from macOS 14.2, with the global tap on 14.2 and 14.3 and every selector checked first', () => {
   const rs = read('native-module/src/speaker/core_audio.rs');
-  assert.match(rs, /tap_mode\(os_at_least\(14, 4\), os_at_least\(14, 2\), force_global\)/);
+  // 2026-12-22: the device-bound tap also needs its selectors present (macOS 14.4.1
+  // lacks -initExcludingProcesses:andDeviceUID:withStream:), not only 14.4 by version.
+  assert.match(rs, /tap_mode\(at_least_14_4, at_least_14_2, force_global, device_bound_available\)/);
+  assert.match(rs, /let at_least_14_4 = os_at_least\(14, 4\);/);
+  assert.match(rs, /let at_least_14_2 = os_at_least\(14, 2\);/);
   assert.match(rs, /requires macOS 14\.2\+/);
   const global = rs.slice(rs.indexOf('fn global_tap_desc()'), rs.indexOf('pub struct SpeakerInput'));
   for (const sel of ['setProcesses:', 'setExclusive:', 'setMono:', 'setMixdown:']) assert.ok(global.includes(`c"${sel}"`), sel);
-  assert.doesNotMatch(global, /set_mute_behavior|init_excluding_processes_and_device/, 'no 14.4 API on the 14.2 path');
+  assert.doesNotMatch(global, /init_excluding_processes_and_device/, 'no device-bound init on the global path');
+  // The mute setter (14.4) runs on the global path only where it responds.
+  assert.match(global, /if responds\(&desc, c"setMuteBehavior:"\) \{\s*desc\.set_mute_behavior\(ca::TapMuteBehavior::Unmuted\);/);
   // setMuteBehavior stays on the 14.4 branch only.
   const deviceBound = rs.slice(rs.indexOf('TapMode::DeviceBound => {'), rs.indexOf('TapMode::Global => global_tap_desc()?'));
   assert.match(deviceBound, /set_mute_behavior\(ca::TapMuteBehavior::Unmuted\)/);

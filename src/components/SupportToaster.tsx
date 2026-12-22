@@ -15,7 +15,8 @@
 // popup (GenieModal).
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { X, ArrowRight } from 'lucide-react';
+import { X } from 'lucide-react';
+import { ToasterCta, ToasterTextButton, TOASTER_ACTION_ROW } from './onboarding/toasterActions';
 import { GenieModal } from './ui/GenieModal';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import supportArt from '../assets/cards/support.jpg';
@@ -58,10 +59,6 @@ const PLATE_ZOOM     = 0.05;
 const PLATE_ZOOM_IN  = 1100;
 const PLATE_ZOOM_OUT = 700;
 
-// CTA hover. The exit is quicker than the entrance.
-const CTA_IN  = 420;
-const CTA_OUT = 280;
-
 // The close sits on the image panel, which is light in both themes. Rest
 // clears the 3:1 WCAG 1.4.11 asks of a control, as on the extension card.
 const CLOSE_INK = { rest: 'rgba(11,16,32,0.55)', hover: 'rgba(11,16,32,0.92)' };
@@ -87,8 +84,6 @@ interface SupportToasterProps {
 
 export const SupportToaster: React.FC<SupportToasterProps> = ({ isOpen, onDismiss, className }) => {
   const [plateHover, setPlateHover] = useState(false);
-  const [ctaActive, setCtaActive]   = useState(false);
-  const [ctaPressed, setCtaPressed] = useState(false);
   const reduced = useReducedMotion() ?? false;
   const isLight = useResolvedTheme() === 'light';
   const INK = isLight ? INK_LIGHT : INK_DARK;
@@ -114,7 +109,7 @@ export const SupportToaster: React.FC<SupportToasterProps> = ({ isOpen, onDismis
 
   // Reset transient interaction state whenever the card closes.
   useEffect(() => {
-    if (!isOpen || !open) { setPlateHover(false); setCtaActive(false); setCtaPressed(false); }
+    if (!isOpen || !open) { setPlateHover(false); }
   }, [isOpen, open]);
 
   // "Support the Builder" is the card's action: the page opens and the card
@@ -128,8 +123,6 @@ export const SupportToaster: React.FC<SupportToasterProps> = ({ isOpen, onDismis
     }
     dismiss('acted');
   };
-
-  const ctaDur = ctaActive ? CTA_IN : CTA_OUT;
 
   return (
     <GenieModal
@@ -209,73 +202,9 @@ export const SupportToaster: React.FC<SupportToasterProps> = ({ isOpen, onDismis
 
           {/* marginTop: auto pins the action row to the bottom of the
               column however short the copy above it runs. */}
-          <motion.div variants={ITEM} style={{
-            marginTop: 'auto', paddingTop: '34px',
-            display: 'flex', alignItems: 'center', gap: '22px', flexWrap: 'wrap',
-          }}>
-            {/*
-              Outlined, matching the extension card. Hover strengthens the
-              outline and label, adds a faint fill and moves the arrow 3px;
-              press compresses the whole button.
-            */}
-            <button
-              type="button"
-              onClick={handleSupport}
-              onPointerEnter={e => { if (e.pointerType === 'mouse') setCtaActive(true); }}
-              onPointerLeave={() => { setCtaActive(false); setCtaPressed(false); }}
-              onPointerDown={() => setCtaPressed(true)}
-              onPointerUp={() => setCtaPressed(false)}
-              onFocus={e => { if (e.currentTarget.matches(':focus-visible')) setCtaActive(true); }}
-              onBlur={() => setCtaActive(false)}
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: '8px',
-                padding: '9px 14px',
-                borderRadius: '9px',
-                border: `1px solid ${isLight
-                  ? (ctaActive ? 'rgba(11,16,32,0.46)' : 'rgba(11,16,32,0.22)')
-                  : (ctaActive ? 'rgba(255,255,255,0.44)' : 'rgba(255,255,255,0.24)')}`,
-                background: isLight
-                  ? (ctaActive ? 'rgba(11,16,32,0.04)' : 'rgba(11,16,32,0)')
-                  : (ctaActive ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0)'),
-                outline: 'none',
-                cursor: 'pointer',
-                fontFamily: FONT,
-                fontSize: '13px', fontWeight: 500, letterSpacing: '-0.01em',
-                color: ctaActive ? INK.strong : (isLight ? 'rgba(11,16,32,0.84)' : 'rgba(255,255,255,0.88)'),
-                transform: ctaPressed && !reduced ? 'scale(0.97)' : 'none',
-                transition:
-                  `border-color ${ctaDur}ms ${EASE_CSS}, background-color ${ctaDur}ms ${EASE_CSS},`
-                  + ` color ${ctaDur}ms ${EASE_CSS}, transform 120ms ${EASE_CSS}`,
-              }}
-            >
-              <span>Support the Builder</span>
-              <ArrowRight
-                size={14} strokeWidth={1.9} aria-hidden
-                style={{
-                  flex: 'none',
-                  transform: ctaActive && !reduced ? 'translateX(3px)' : 'translateX(0)',
-                  transition: `transform ${ctaDur}ms ${EASE_CSS}`,
-                }}
-              />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => dismiss()}
-              style={{
-                background: 'none', border: 0, padding: '9px 0',
-                cursor: 'pointer', fontFamily: FONT,
-                fontSize: '13px', fontWeight: 500, letterSpacing: '-0.008em',
-                color: INK.faint,
-                transition: `color 200ms ${EASE_CSS}`,
-              }}
-              onMouseEnter={e => (e.currentTarget.style.color = INK.body)}
-              onMouseLeave={e => (e.currentTarget.style.color = INK.faint)}
-              onFocus={e => (e.currentTarget.style.color = INK.body)}
-              onBlur={e => (e.currentTarget.style.color = INK.faint)}
-            >
-              Maybe later
-            </button>
+          <motion.div variants={ITEM} style={TOASTER_ACTION_ROW}>
+            <ToasterCta isLight={isLight} label={'Support the Builder'} onClick={handleSupport} open={isOpen && open} />
+            <ToasterTextButton isLight={isLight} label="Maybe later" onClick={() => dismiss()} />
           </motion.div>
         </motion.div>
 

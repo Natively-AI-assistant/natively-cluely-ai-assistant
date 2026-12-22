@@ -6,6 +6,14 @@
  * in src/ never need to know where the real code lives.
  *
  * In a source-available build (no premium/ folder), the premium loader
- * returns a NullComponent and this panel simply renders nothing.
+ * has no Modes Manager, so this shows ModesCoreGate: the Modes paywall,
+ * pointing to the official build on heynatively.com.
  */
-export { ModesSettings as default } from '../../premium';
+import type { ComponentType } from 'react';
+import { ModesSettings as PremiumModesSettings, MODES_SETTINGS_AVAILABLE } from '../../premium';
+import { ModesCoreGate } from './ModesCoreGate';
+
+// Typed like the loader's export: callers pass the premium panel's props, which the gate ignores.
+const ModesSettings: ComponentType<any> = MODES_SETTINGS_AVAILABLE ? PremiumModesSettings : ModesCoreGate;
+
+export default ModesSettings;

@@ -1,7 +1,7 @@
 import { LLMHelper } from "../LLMHelper";
 import { CLARIFY_MODE_PROMPT } from "./prompts";
 import { TINY_CLARIFY_PROMPT } from "./tinyPrompts";
-import { resolveV2SystemPrompt, v2TierForPromptTier } from "./promptSystemV2";
+import { resolveSystemPrompt, tierForPromptTier } from "./promptSystem";
 import { buildQuickActionTurn, responseLanguageIsPinned, type QuickActionContextOptions } from "./quickActionTurn";
 
 export class ClarifyLLM {
@@ -23,7 +23,7 @@ export class ClarifyLLM {
      * its to adopt here.
      */
     private resolvePrompt(): string {
-        return resolveV2SystemPrompt({ action: 'clarify', tier: v2TierForPromptTier(this.llmHelper.getPromptTier()) })
+        return resolveSystemPrompt({ action: 'clarify', tier: tierForPromptTier(this.llmHelper.getPromptTier()) })
             ?? (this.llmHelper.getPromptTier() === 'tiny' ? TINY_CLARIFY_PROMPT : CLARIFY_MODE_PROMPT);
     }
 

@@ -352,7 +352,7 @@ export type IntelligenceFlagKey =
   // real-traffic validation of this gate's false-positive rate exists.
   | 'contextOsImpossibleStateGateEnforceForbidden'
   // ── Prompt System v2 (2026-08-01) ─────────────────────────────────────────
-  // One provider-neutral composer (electron/llm/promptSystemV2.ts) replaces the
+  // One provider-neutral composer (electron/llm/promptSystem.ts) replaces the
   // legacy UNIVERSAL_*/TINY_*/GROQ_*/OPENAI_*/CLAUDE_* constants and the
   // ## ACTIVE MODE template suffix on every legacy-prompt surface (the
   // Context-Intelligence-V3-null fallback plus the surfaces V3 never adopted:
@@ -789,7 +789,7 @@ const FLAGS: Record<IntelligenceFlagKey, FlagSpec> = {
   // production — the 2026-07-14 flag-parity incident is why dev/test must
   // exercise what ships. Kill-switch: NATIVELY_PROMPT_SYSTEM_V2=0 or the
   // promptSystemV2Enabled setting reverts to the legacy constants everywhere
-  // (every call site is `resolveV2SystemPrompt(...) ?? legacy`).
+  // (every call site is `resolveSystemPrompt(...) ?? legacy`).
   promptSystemV2: { env: 'NATIVELY_PROMPT_SYSTEM_V2', setting: 'promptSystemV2Enabled', default: true },
   // Literal `true`, NOT isInternalDevTestContext — see the union member's note.
   wtaGovernanceYieldsToV3: { env: 'NATIVELY_WTA_GOVERNANCE_YIELDS_TO_V3', setting: 'wtaGovernanceYieldsToV3Enabled', default: true },

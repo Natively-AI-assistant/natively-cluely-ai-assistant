@@ -147,7 +147,7 @@ const GIST_LINE_RE = /^\s*[-*•–—>]*\s*\[\[GIST\]\]\s*(.+?)\s*$/m;
 
 /**
  * The one-line essence of an answer: its [[GIST]] line when the model wrote
- * one (promptSystemV2 asks for it on every answer past ~40 words), otherwise
+ * one (promptSystem asks for it on every answer past ~40 words), otherwise
  * its first sentence. Never the whole answer — the condensed tier exists to be
  * small.
  */

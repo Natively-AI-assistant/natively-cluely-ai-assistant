@@ -697,7 +697,7 @@ const HelpPane: React.FC<{
                         items={[
                             { term: 'What to read', detail: 'The last 3 minutes of the conversation unless you say otherwise, up to an hour.' },
                             { term: 'Screenshot every press', detail: 'Attaches the screen each time the button is pressed.' },
-                            { term: 'How Natively runs it', detail: 'Shows, once saved, what Natively understood from your description.' },
+                            { term: 'How Natively runs it', detail: 'Shows, once saved, a short version of your description. Every press reads it together with your full description, so nothing you wrote is dropped.' },
                         ]}
                     />
                     <p>
@@ -1298,6 +1298,9 @@ const HelpPane: React.FC<{
                     <SettingsRow icon={<Crop size={20} />} title={t('Selective screenshot')}
                         description={t('Drag over part of the screen to attach it to your next question.')}
                         control={<HelpKeys keys={shortcuts.selectiveScreenshot ?? []} />} />
+                    <SettingsRow icon={<AppWindow size={20} />} title={t('Active window screenshot')}
+                        description={t('Attaches only the window you are working in. Set its key in Keybinds.')}
+                        control={<HelpKeys keys={shortcuts.activeWindowScreenshot ?? []} />} />
                     <SettingsRow icon={<Globe size={20} />} title={t('Send this web page')}
                         description={t('Sends the page in your browser, through the Companion extension.')}
                         control={<HelpKeys keys={shortcuts.capturePage ?? []} />} />

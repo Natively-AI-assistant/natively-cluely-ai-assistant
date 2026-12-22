@@ -41,7 +41,7 @@ after(() => { try { fs.rmSync(userData, { recursive: true, force: true }); } cat
 
 const helpers = require(dist('llm/liveHelpers.js'));
 const { buildQuickActionTurn } = require(dist('llm/quickActionTurn.js'));
-const { buildSystemPromptV2, recommendedGenerationProfile } = require(dist('llm/promptSystemV2.js'));
+const { buildSystemPrompt, recommendedGenerationProfile } = require(dist('llm/promptSystem.js'));
 
 const ACTIONS = ['catch_me_up', 'define', 'sound_smart'];
 const TRANSCRIPT = '[INTERVIEWER]: We moved the launch to the 3rd because the SOC 2 audit slipped.\n[INTERVIEWER]: Can you own the vendor questionnaire?';
@@ -49,7 +49,7 @@ const TRANSCRIPT = '[INTERVIEWER]: We moved the launch to the 3rd because the SO
 describe('registration', () => {
   test('each helper is a v2 action with its own contract, no diagram, a user-pressed silence gate', () => {
     for (const action of ACTIONS) {
-      const prompt = buildSystemPromptV2({ mode: 'general', action, tier: 'cloud' });
+      const prompt = buildSystemPrompt({ mode: 'general', action, tier: 'cloud' });
       assert.match(prompt, new RegExp(`<active_action name="${action}">`));
       assert.match(prompt, /deliberately invoked this action/);
       assert.equal(recommendedGenerationProfile(action).variance, 'low');
@@ -57,9 +57,9 @@ describe('registration', () => {
   });
 
   test('What did I miss? and Define are informational; Sound smart speaks in the user\'s voice', () => {
-    assert.match(buildSystemPromptV2({ mode: 'sales', action: 'catch_me_up', tier: 'cloud' }), /informational task/);
-    assert.match(buildSystemPromptV2({ mode: 'sales', action: 'define', tier: 'cloud' }), /informational task/);
-    assert.match(buildSystemPromptV2({ mode: 'sales', action: 'sound_smart', tier: 'cloud' }), /in the mode's speaker voice/);
+    assert.match(buildSystemPrompt({ mode: 'sales', action: 'catch_me_up', tier: 'cloud' }), /informational task/);
+    assert.match(buildSystemPrompt({ mode: 'sales', action: 'define', tier: 'cloud' }), /informational task/);
+    assert.match(buildSystemPrompt({ mode: 'sales', action: 'sound_smart', tier: 'cloud' }), /in the mode's speaker voice/);
   });
 
   test('the action names are recognised and nothing else is', () => {
@@ -77,7 +77,7 @@ describe('registration', () => {
 describe('prompt inputs', () => {
   test('the request is the last thing in the turn, the transcript background', () => {
     for (const action of ACTIONS) {
-      const system = buildSystemPromptV2({ mode: 'general', action, tier: 'cloud' });
+      const system = buildSystemPrompt({ mode: 'general', action, tier: 'cloud' });
       const turn = buildQuickActionTurn(action, system, TRANSCRIPT);
       const task = turn.slice(turn.lastIndexOf('<current_turn>'));
       assert.ok(turn.indexOf('SOC 2') < turn.lastIndexOf('<current_turn>'), 'transcript before the request');
@@ -87,7 +87,7 @@ describe('prompt inputs', () => {
   });
 
   test('each request carries its own length, and a standing length replaces it', () => {
-    const system = buildSystemPromptV2({ mode: 'general', action: 'define', tier: 'cloud' });
+    const system = buildSystemPrompt({ mode: 'general', action: 'define', tier: 'cloud' });
     assert.match(buildQuickActionTurn('define', system, TRANSCRIPT), /Under 50 words/);
     const withOwn = buildQuickActionTurn('define', system, TRANSCRIPT, { standingInstructions: 'Keep every answer under 20 words.' });
     assert.doesNotMatch(withOwn, /Under 50 words/);

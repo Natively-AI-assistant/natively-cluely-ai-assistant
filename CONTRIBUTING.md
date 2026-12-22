@@ -82,6 +82,8 @@ Enhancement suggestions are tracked as GitHub issues. When you are creating an e
 4. Set up your `.env` file (refer to the README for template).
 5. Start the development server: `npm start`
 
+`premium/` is a private submodule, so a clone of the public repository leaves it empty. You don't need it: `npm start` then builds the open-source core on its own and the app runs without the features whose code lives in `premium/`. Such a build cannot be packaged into an installer.
+
 On macOS, build the Apple Speech helper explicitly if you want to test that provider locally:
 
 ```bash

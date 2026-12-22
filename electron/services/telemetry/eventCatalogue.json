@@ -3222,6 +3222,7 @@
             "general:reset-cancel",
             "general:take-screenshot",
             "general:selective-screenshot",
+            "general:active-window-screenshot",
             "general:capture-dom",
             "chat:whatToAnswer",
             "chat:clarify",

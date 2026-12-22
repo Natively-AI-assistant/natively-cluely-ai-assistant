@@ -379,7 +379,7 @@ export class IntelligenceManager extends EventEmitter {
         return this.engine.runLiveHelper(action, opts);
     }
 
-    async runCustomButton(button: import('./llm/promptSystemV2').CustomButtonActionV2, imagePaths?: string[], readSeconds?: number): Promise<string | null> {
+    async runCustomButton(button: import('./llm/promptSystem').CustomButtonAction, imagePaths?: string[], readSeconds?: number): Promise<string | null> {
         return this.engine.runCustomButton(button, imagePaths, readSeconds);
     }
 

@@ -16,7 +16,7 @@
 // substantive turns never enter this path.
 
 import { SOCIAL_PLEASANTRY } from './questionShapes';
-import { splitGistLine, GIST_MARKER } from './promptSystemV2';
+import { splitGistLine, GIST_MARKER } from './promptSystem';
 
 /** Greeting shapes SOCIAL_PLEASANTRY deliberately does not cover (it is a
  *  commute/weather/how-are-you list). "Hey Even, good to meet you." was the

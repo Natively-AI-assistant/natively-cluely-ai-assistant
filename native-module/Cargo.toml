@@ -97,6 +97,11 @@ windows = { version = "0.52.0", features = [
     #                                       duplicated to a projector (display_mirror.rs).
     "Win32_Devices",
     "Win32_Devices_Display",
+    #   Win32_Graphics_Dwm                — DwmGetWindowAttribute: a window's frame without the
+    #                                       invisible resize border, and whether it is cloaked
+    #                                       (front_windows.rs, the active-window screenshot).
+    "Win32_Graphics",
+    "Win32_Graphics_Dwm",
 ] }
 tracing = "0.1.44"
 

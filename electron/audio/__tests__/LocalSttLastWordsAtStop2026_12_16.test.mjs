@@ -207,10 +207,19 @@ test('after: a channel with nothing on its way holds the save up for no time at 
   lws.finalize();
   w.emit('message', { type: 'result', taskId: w.finals[0].taskId, text: 'Done already.' });
   await tick();
-  const startedAt = Date.now();
-  const r = await waitForPendingWork([{ stt: lws, limitMs: lws.meetingEndWaitMs }]);
-  assert.equal(r.waitedMs, 0);
-  assert.ok(Date.now() - startedAt < 50);
+  // "No time at all" means the wait never sleeps a single poll. Counted on the
+  // stand-in clock: with the real clock, waitedMs is Date.now() taken twice,
+  // and a slow runner can cross a millisecond between the two reads (CI macOS
+  // saw waitedMs 1), which says nothing about the wait.
+  let polls = 0;
+  const c = clock(() => { polls++; });
+  const r = await waitForPendingWork([{ stt: lws, limitMs: lws.meetingEndWaitMs }], c);
+  assert.deepEqual(r, { waitedMs: 0, timedOut: false });
+  assert.equal(polls, 0, 'not one poll');
+  // And the real clock, as endMeeting() calls it: back before a first poll (100 ms) could end.
+  const real = await waitForPendingWork([{ stt: lws, limitMs: lws.meetingEndWaitMs }]);
+  assert.equal(real.timedOut, false);
+  assert.ok(real.waitedMs < 100, `waited ${real.waitedMs} ms`);
 });
 
 // ── endMeeting() ────────────────────────────────────────────────────────────

@@ -33,6 +33,7 @@ test('catalog order and card links', () => {
       ['permissions', 1, null],
       ['auto_answer_paid', 1.2, 'auto_answer_paid'],
       ['auto_answer_free', 1.4, 'auto_answer_free'],
+      ['server_notice', 1.6, 'server_notice'],
       ['plans', 2, 'plans'],
       ['demo_video', 3, 'demo_video'],
       ['natively_api_new', 4, 'natively_api_new'],

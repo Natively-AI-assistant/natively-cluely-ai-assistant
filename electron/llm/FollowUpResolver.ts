@@ -118,6 +118,109 @@ const NEW_SUBJECT_DEMONSTRATIVE_RE = /\b(?:this|that|these|those)\s+(?:meeting|c
 const refersPrior = (q: string): boolean => PRIOR_PRONOUN_RE.test(q.replace(NEW_SUBJECT_DEMONSTRATIVE_RE, ' ')) || PRIOR_NOUN_RE.test(q);
 
 /**
+ * A request that names WHAT to work on is a new request, not an edit of the previous answer (2026-12-18).
+ * "Give me the short version of the Bradford plan", typed after an answer about the study's limits, was read as a
+ * refinement ("give me" + "short version"): it went out as a request to rephrase the previous answer, with a notice
+ * to give that reply again in half the words, and the user got the limits again, shorter, and nothing about
+ * Bradford (2 of 2 recordings; the same for "give me the short version of my notes"). "List the limits as bullets"
+ * and "more on the funding please" came back with the previous question answered alongside (4 of 4).
+ * Read as naming its own object, when nothing in it points back ("it", "that", "the answer", "the last sentence"):
+ *   - "more on / about <something>";
+ *   - summarise / list / explain / describe / give me / write / draft / tell me / show me / name / outline, and then
+ *     "... of <something>" ("the short version of my notes", "more examples of Python projects"), or an object that
+ *     is not a word for the answer itself ("the study", "my projects", "three questions", "a shorter name").
+ * "Give me a shorter version", "give me more examples", "summarise in two sentences", "list them as bullets", "make
+ * the intro punchier" stay edits of the previous answer. NATIVELY_REFINEMENT_OWN_OBJECT=0 turns this off.
+ * This is the wide reading, used by the live resolver. isRefinementFollowUp uses refinementNamesItsObject below.
+ */
+const ANSWER_WORD_RE = /^(?:answer|response|reply|intro|introduction|version|wording|phrasing|tone|claim|sentences?|paragraphs?|opening|closing|ending|lines?|part|bit|pitch|summary|bullets?|list|story|hook|points?|ones?|take|variant|option|draft|examples?|details?|one-liner|above|rest|same|more|less|shorter|longer|simpler|clearer|briefer|better|another|again|differently|please)$/i;
+const OBJECT_VERB_RE = /^(?:(?:ok(?:ay)?|so|and|now|also|please)\s+)*(?:summari[sz]e|list|explain|describe|give me|write|draft|tell me|show me|name|outline)\s+(.*)$/i;
+const SHAPE_PHRASE_RE = /\b(?:in\s+(?:one|two|three|four|five|\d+|a few|a couple of)\s+(?:lines?|sentences?|words?|bullets?|points?|paragraphs?)|as\s+(?:a\s+)?(?:bullets?|bullet points?|list|table|one[- ]liner)|more\s+(?:simply|briefly|clearly|formally|casually|politely|concisely)|in\s+(?:simple|plain|simpler|plainer)\s+(?:words|terms|english|language)|briefly|quickly|simply|please)\b/gi;
+const PEOPLE_THEM_RE = /\b(?:ask|tell|to|for|with|send|email|give|show)\s+them\b/gi;
+/**
+ * "The claim rules" is not "the claim" (2026-12-18). PRIOR_NOUN_RE reads "the <answer word>" as a pointer at the
+ * previous answer ("soften the claim", "make the intro punchier"). When that word is the first half of a compound
+ * ("the claim rules", "the list price", "the response time", "the opening hours", "the pitch deck") the request names
+ * a thing of its own. On a support call the agent typed "give me the claim rules in two sentences" after a question
+ * about the payout: it went out as a request to rephrase the payout answer, and both recorded answers gave the payout
+ * again instead of the rules.
+ * The pointer stands when the answer word ends the request or is followed by an edit word: a preposition, a pronoun,
+ * a comparative ("punchier"), an adverb ("again", "simply"). Only a plain following word makes a compound.
+ * NATIVELY_PRIOR_NOUN_COMPOUND=0 turns this off.
+ */
+const PRIOR_NOUN_G_RE = new RegExp(PRIOR_NOUN_RE.source, 'gi');
+const AFTER_ANSWER_WORD_KEEPS_POINTER_RE = /^(?:a|an|the|bit|little|lot|more|less|much|too|so|as|in|into|to|with|for|about|on|of|from|at|by|like|than|over|under|after|before|without|and|but|or|if|when|please|pls|again|now|out|up|down|is|was|are|be|sound|sounds|feel|feels|read|reads|first|last|instead|here|there|though|thanks|i|you|he|she|we|they|it|that|this|those|them|which|who|one|two|three|four|five|\d+)$/;
+const ER_NOUN_RE = /^(?:number|order|offer|owner|paper|letter|header|footer|counter|user|server|customer|manager|folder|filter|tracker|timer|partner|buyer|driver|cover|provider|supplier|carrier|member)s?$/;
+export function pointsAtAnswerNoun(q: string): boolean {
+  if (process.env.NATIVELY_PRIOR_NOUN_COMPOUND === '0') return PRIOR_NOUN_RE.test(q);
+  for (const m of q.matchAll(PRIOR_NOUN_G_RE)) {
+    const next = q.slice((m.index ?? 0) + m[0].length).trim().split(/\s+/)[0] ?? '';
+    if (!next || AFTER_ANSWER_WORD_KEEPS_POINTER_RE.test(next)) return true;
+    if (ER_NOUN_RE.test(next)) continue;
+    if (/(?:er|ly)$/.test(next)) return true;
+  }
+  return false;
+}
+export function requestNamesItsObject(question: string): boolean {
+  if (process.env.NATIVELY_REFINEMENT_OWN_OBJECT === '0') return false;
+  const q = lc(question).replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!q) return false;
+  // A pointer back wins: the request is about the previous answer whatever else it names.
+  if (PRIOR_PRONOUN_RE.test(q.replace(NEW_SUBJECT_DEMONSTRATIVE_RE, ' ').replace(PEOPLE_THEM_RE, ' ')) || pointsAtAnswerNoun(q)) return false;
+  if (/^(?:(?:ok(?:ay)?|so|and|now|also|please)\s+)*(?:a bit |some |any )?more\s+(?:(?:detail|details|info|information|context|background)\s+)?(?:on|about)\s+\S/.test(q)) return true;
+  const m = q.match(OBJECT_VERB_RE);
+  if (!m) return false;
+  if (/\bof\s+(?:(?:my|our|their|his|her|the|an?|your|all)\s+)?[a-z0-9]/.test(m[1])) return true;
+  const object = m[1].replace(SHAPE_PHRASE_RE, ' ').replace(/\s+/g, ' ').trim().split(/\s+(?:for|to|about|on|in|with|from|as|so)\s+/)[0].trim();
+  if (!object) return false;
+  const words = object.split(' ');
+  if (ANSWER_WORD_RE.test(words[words.length - 1])) return false;
+  return words.length >= 2 && /^(?:my|our|their|his|her|the|an?|your|all|what|how|why|who|\d+|one|two|three|four|five|six|some|every|each)$/.test(words[0]);
+}
+
+/**
+ * The part of requestNamesItsObject that takes a request OUT of the refinement class. Narrower on purpose: a request
+ * with "more", "another" or the like ("more on the funding", "give me more examples of Python projects") is relative
+ * to what was already said, and the manual chat window sends the previous answer to the model only for a message
+ * read as a follow-up or a refinement. Those stay refinements here; the live resolver, whose request always carries
+ * the conversation, still sends them as typed (conversation-state.ts, namesItsOwnSubject).
+ */
+const RELATIVE_QUANTITY_RE = /\b(?:more|less|fewer|another|other|else|additional|further|extra)\b/i;
+export function refinementNamesItsObject(question: string): boolean {
+  return requestNamesItsObject(question) && !RELATIVE_QUANTITY_RE.test(lc(question));
+}
+
+/**
+ * A short QUESTION whose comparative belongs to a thing (2026-12-18): "What about more users?", "Are there more
+ * fees?", "Is a longer contract possible?", "Do you support more locations?". Any message of five words or fewer
+ * with "more / less / shorter / longer / simpler / clearer" counts as a refinement ("shorter please", "more
+ * confident"), so on a sales call "What about more users?", heard after a question about integrations, went out as a
+ * request to rephrase the integrations answer, and the reply led with the integrations again in 7 of 12 replays (0 of
+ * 12 sent as heard). Harm was measured on that one question; three others with the same mark were answered on their
+ * own subject 36 of 36 times, so the mark does not always mislead.
+ * Read only inside a question frame (is there, do you, any, can we, what about, a wh-word ...), with nothing that
+ * points back, and only when the word after the comparative is a thing: not a manner ("more concise", "more
+ * simply") and not a word for the answer itself ("more detail", "a shorter version", "a simpler way").
+ * "Can you be more specific?", "Could you be more concise?", "Shorter please", "More examples please" and "Can you
+ * say that more simply?" are not matched. NATIVELY_COMPARATIVE_THING=0 turns this off.
+ *
+ * Used ONLY by the live resolver, and there only for a question HEARD from the other side (resolveReference,
+ * opts.heard). isRefinementFollowUp does not read it: the manual chat window sends the previous answer only for a
+ * message read as a refinement, and a typed "any more ideas?" or "how about less jargon?" is one.
+ */
+const QUESTION_FRAME_RE = /^(?:(?:ok(?:ay)?|so|and|but|now|also|sorry)\s+)*(?:(?:is|are|was|were) there|is (?:a|an|the|more|less|fewer)|(?:do|does|did) (?:you|we|they|it|i)|(?:have|has) (?:you|we|they|it)|any|got|need|(?:can|could|may|should|shall|will|would) (?:we|i|they)|(?:how|what) about|what|which|who|when|where|why|how)\b/;
+const MANNER_OR_ANSWER_WORD = '(?:confident|concise|formal|casual|detailed|specific|concrete|natural|polished|direct|positive|professional|technical|friendly|assertive|humble|energetic|enthusiastic|polite|simple|clear|brief|precise|punchy|human|conversational|structured|persuasive|neutral|serious|relaxed|warm|firm|diplomatic|general|generic|specifically|simply|briefly|clearly|formally|casually|politely|concisely|slowly|detail|details|examples?|context|info|information|background|depth|like|of|or|and|than|but|please|then|now|version|answer|response|reply|one|ones|summary|wording|phrasing|tone|words|terms|language|english|sentences?|way|ways|explanation|take|option|options)';
+const COMPARATIVE_THING_RE = new RegExp(`\\b(?:more|less|fewer|shorter|longer|briefer|tighter|punchier|simpler|clearer)\\s+(?!${MANNER_OR_ANSWER_WORD}\\b)[a-z][a-z'’-]*`);
+export function comparativeNamesAThing(question: string): boolean {
+  if (process.env.NATIVELY_COMPARATIVE_THING === '0') return false;
+  const q = lc(question).replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!q || !QUESTION_FRAME_RE.test(q)) return false;
+  if (PRIOR_PRONOUN_RE.test(q.replace(NEW_SUBJECT_DEMONSTRATIVE_RE, ' ')) || PRIOR_NOUN_RE.test(q)) return false;
+  // 'longer terms', 'shorter terms' are contract terms; 'in simpler terms' is a way of speaking.
+  return COMPARATIVE_THING_RE.test(q) || /\b(?:longer|shorter)\s+terms?\b/.test(q);
+}
+
+/**
  * Is `question` a REFINEMENT/editing follow-up that operates on the prior answer
  * ("make that shorter", "remove the exaggeration", "give me the final spoken version")?
  * SHAPE test only (the caller confirms a prior turn exists). Bounded to short messages
@@ -128,6 +231,7 @@ export function isRefinementFollowUp(question: string): boolean {
   if (!q) return false;
   const words = q.replace(/[?.!,]/g, '').split(/\s+/).filter(Boolean);
   if (words.length === 0 || words.length > 9) return false;
+  if (refinementNamesItsObject(q)) return false;
   const hasEditVerb = REFINEMENT_RE.test(q);
   const hasComparative = REFINEMENT_COMPARATIVE_RE.test(q);
   // A refinement is: an edit verb that refers to the prior answer, OR a comparative/

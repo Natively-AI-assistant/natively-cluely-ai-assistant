@@ -175,6 +175,7 @@ interface ElectronAPI {
   onDebugError: (callback: (error: string) => void) => () => void;
   takeScreenshot: () => Promise<void>;
   takeSelectiveScreenshot: () => Promise<{ path: string; preview: string; cancelled?: boolean }>;
+  takeActiveWindowScreenshot: () => Promise<{ path: string; preview: string } | { error: string }>;
   /** Paste a clipboard image into the overlay tray (issue #351). */
   attachClipboardImage: () => Promise<{ empty?: true; success?: true; path?: string; error?: string }>;
   /** Drag-drop a local image file into the overlay tray (issue #351). */
@@ -396,6 +397,12 @@ interface ElectronAPI {
   funnelEnabled: () => Promise<boolean>;
   cardsImportLegacy: (legacy: Record<string, unknown>) => Promise<{ ok: boolean; ledger?: any; error?: string }>;
   onCardsChanged: (cb: (ledger: any) => void) => () => void;
+  // Server notices (2026-12-20): the message to show now, if any; pictures are data: URLs.
+  noticesGetCurrent: () => Promise<{ campaignId: string; payload: import('../src/lib/notices/noticeSchema.mjs').NoticePayload; images: Record<string, string> } | null>;
+  /** The launcher is on screen: ask the server if a check is due. */
+  noticesCheckIfDue: () => Promise<{ ok: boolean }>;
+  noticesRecord: (campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId?: string; version?: string }) => Promise<{ ok: boolean; error?: string }>;
+  onNoticesChanged: (cb: () => void) => () => void;
   /** Emitted by `trial:start` so a trial claimed mid-session unlocks without a relaunch. */
   onTrialStarted: (cb: (data: {
     expiresAt: string;
@@ -618,7 +625,7 @@ interface ElectronAPI {
   /** A notepad recipe (electron/llm/noteRecipes.ts) over the live or finished meeting. */
   runNoteRecipe: (input: { recipeId: string; extra?: string; meetingId?: string | null; phase: 'live' | 'ended'; notes?: string }) => Promise<{ text: string | null; error?: string }>;
   compileCustomButton: (input: { name: string; description: string }) => Promise<{ instruction: string; source: 'model' | 'fallback' }>;
-  generateCustomButton: (input: { name: string; instruction: string; imagePaths?: string[]; readMinutes?: number }) => Promise<{ text: string | null; error?: string }>;
+  generateCustomButton: (input: { name: string; instruction: string; description?: string; imagePaths?: string[]; readMinutes?: number }) => Promise<{ text: string | null; error?: string }>;
   submitManualQuestion: (question: string) => Promise<{ answer: string | null; question: string }>;
   getIntelligenceContext: () => Promise<{
     context: string;
@@ -1731,6 +1738,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getRecognitionLanguages: () => ipcRenderer.invoke('get-recognition-languages'),
   takeScreenshot: () => ipcRenderer.invoke('take-screenshot'),
   takeSelectiveScreenshot: () => ipcRenderer.invoke('take-selective-screenshot'),
+  takeActiveWindowScreenshot: () => ipcRenderer.invoke('take-active-window-screenshot'),
   attachClipboardImage: () => ipcRenderer.invoke('attach-clipboard-image'),
   // The path stays out of the renderer: Electron 32 removed File.path, and
   // only a File the user dropped has one (getPathForFile gives '' otherwise).
@@ -2145,6 +2153,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('cards:changed', sub);
     return () => ipcRenderer.removeListener('cards:changed', sub);
   },
+  noticesGetCurrent: () => ipcRenderer.invoke('notices:get-current'),
+  noticesCheckIfDue: () => ipcRenderer.invoke('notices:check-if-due'),
+  noticesRecord: (campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId?: string; version?: string }) => ipcRenderer.invoke('notices:record', campaignId, event, meta),
+  onNoticesChanged: (cb: () => void) => {
+    const sub = () => cb();
+    ipcRenderer.on('notices:changed', sub);
+    return () => ipcRenderer.removeListener('notices:changed', sub);
+  },
   onTrialStarted: (cb: (data: any) => void) => {
     const sub = (_: any, data: any) => cb(data);
     ipcRenderer.on('trial-started', sub);
@@ -2478,7 +2494,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('note-recipe:run', input),
   compileCustomButton: (input: { name: string; description: string }) =>
     ipcRenderer.invoke('custom-button:compile', input),
-  generateCustomButton: (input: { name: string; instruction: string; imagePaths?: string[]; readMinutes?: number }) =>
+  generateCustomButton: (input: { name: string; instruction: string; description?: string; imagePaths?: string[]; readMinutes?: number }) =>
     ipcRenderer.invoke('generate-custom-button', input),
   submitManualQuestion: (question: string) =>
     ipcRenderer.invoke('submit-manual-question', question),

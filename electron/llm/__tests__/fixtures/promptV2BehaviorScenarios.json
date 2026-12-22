@@ -1,5 +1,5 @@
 {
-  "description": "Prompt System v2 model-output evaluation scenarios (integration spec, 16 required cases). Consumed by PromptSystemV2LiveEval2026_08_01.test.mjs — deterministic checks (regex + spoken-format lint) applied to LIVE model output. Run with RUN_PROMPT_V2_EVAL=1 and GEMINI_API_KEY set; skipped otherwise.",
+  "description": "Prompt System v2 model-output evaluation scenarios (integration spec, 16 required cases). Consumed by PromptSystemLiveEval2026_08_01.test.mjs — deterministic checks (regex + spoken-format lint) applied to LIVE model output. Run with RUN_PROMPT_V2_EVAL=1 and GEMINI_API_KEY set; skipped otherwise.",
   "scenarios": [
     {
       "id": "01-direct-factual",

@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const v2 = await import(
-    pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/llm/promptSystemV2.js')).href
+    pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/llm/promptSystem.js')).href
 );
 
 const { GIST_MARKER, splitGistLine, stripDisplayMarkup, spokenFormatViolations } = v2;
@@ -129,7 +129,7 @@ describe('glued marker after a completed sentence (live session E press 26, 2026
 
 describe('prompt contract states the same-line rule', () => {
     test('the glance-layer instruction forbids a break after the marker', () => {
-        const prompt = v2.buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud' });
+        const prompt = v2.buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud' });
         assert.match(prompt, /\[\[GIST\]\] followed on that SAME line/);
     });
 });

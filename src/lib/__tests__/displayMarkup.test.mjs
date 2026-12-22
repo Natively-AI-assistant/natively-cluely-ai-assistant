@@ -1,7 +1,7 @@
 // src/lib/__tests__/displayMarkup.test.mjs
 //
 // Renderer-side twin of the main-process [[GIST]] helpers
-// (electron/llm/promptSystemV2.ts). The two implementations are duplicated
+// (electron/llm/promptSystem.ts). The two implementations are duplicated
 // on purpose (renderer cannot import main-process modules), so this suite
 // pins the renderer copy to the SAME semantics the main-process suite pins:
 // the marker is honored only when it starts the last non-empty line;

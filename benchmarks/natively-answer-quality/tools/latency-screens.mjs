@@ -58,8 +58,8 @@ async function render(title, body) {
 let app = null;
 try {
   const imp = (f) => import(pathToFileURL(path.join(DIST, f)).href);
-  const [{ buildSystemPromptV2, buildTurnContentV2 }, { SCREEN_DIRECT_VISION_INSTRUCTION }, { planAnswer }, { resolveCodingPromptSignals, isDeicticAsk }] = await Promise.all([imp('promptSystemV2.js'), imp('WhatToAnswerLLM.js'), imp('index.js'), imp('codingPromptSignals.js')]);
-  app = { buildSystemPromptV2, buildTurnContentV2, SCREEN_DIRECT_VISION_INSTRUCTION, planAnswer, resolveCodingPromptSignals, isDeicticAsk };
+  const [{ buildSystemPrompt, buildTurnContent }, { SCREEN_DIRECT_VISION_INSTRUCTION }, { planAnswer }, { resolveCodingPromptSignals, isDeicticAsk }] = await Promise.all([imp('promptSystem.js'), imp('WhatToAnswerLLM.js'), imp('index.js'), imp('codingPromptSignals.js')]);
+  app = { buildSystemPrompt, buildTurnContent, SCREEN_DIRECT_VISION_INSTRUCTION, planAnswer, resolveCodingPromptSignals, isDeicticAsk };
 } catch (e) { console.error(`app prompt modules not loaded from ${DIST} (${String(e?.message ?? e).slice(0, 120)}) — using a plain instruction`); }
 
 const outRows = [];
@@ -71,8 +71,8 @@ for (const s of SCREENS) {
     const resolved = app.resolveCodingPromptSignals({ answerType: plan.answerType, question: s.question });
     const screenIsTheSubject = !s.question.trim() || app.isDeicticAsk(s.question);
     const signals = (!resolved.codingTask && screenIsTheSubject) ? { codingTask: true, codingTaskKind: 'dsa' } : resolved;
-    system = app.buildSystemPromptV2({ mode: 'general', action: 'what_to_say', tier: 'cloud', ...signals });
-    user = app.buildTurnContentV2({ evidence: [], currentTurn: [app.SCREEN_DIRECT_VISION_INSTRUCTION, s.question || '(no transcript available — the screen is the subject)'].filter(Boolean).join('\n\n') });
+    system = app.buildSystemPrompt({ mode: 'general', action: 'what_to_say', tier: 'cloud', ...signals });
+    user = app.buildTurnContent({ evidence: [], currentTurn: [app.SCREEN_DIRECT_VISION_INSTRUCTION, s.question || '(no transcript available — the screen is the subject)'].filter(Boolean).join('\n\n') });
   } else {
     system = 'You are a real-time assistant. The attached image is the user\'s current screen. Answer what the user needs about it: for a coding problem give the full solution with a short approach, for an error name the cause and the fix, otherwise answer the question in a few spoken sentences.';
     user = s.question || '(no question — the screen is the subject)';

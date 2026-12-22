@@ -69,6 +69,9 @@ function setup({ mode = 'technical-interview', replies }) {
   const press = async () => {
     const before = prompts.length;
     const answer = await engine.runWhatShouldISay(undefined, 0.9, undefined, { skipCooldown: true });
+    // A reply counts only when it is heard AFTER the questions reached the screen. Said in the same millisecond it was
+    // skipped, and this file failed about one run in three on a fast machine (seen 2026-12-17). Real speech is later.
+    await new Promise((resolve) => setTimeout(resolve, 4));
     return { answer, prompt: prompts.slice(before).join('\n'), calls: prompts.length - before };
   };
   return { session, engine, say, press, prompts };

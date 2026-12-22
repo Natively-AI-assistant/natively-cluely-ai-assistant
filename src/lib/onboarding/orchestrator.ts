@@ -69,7 +69,8 @@ export type ToasterId =
   | 'purchase_reason'
   | 'found_us'
   | 'auto_answer_paid'
-  | 'auto_answer_free';
+  | 'auto_answer_free'
+  | 'server_notice';
 
 export interface OrchestratorState {
   version: string;
@@ -133,12 +134,20 @@ export interface UserState {
   lastCheckout: LastCheckout | null;
   /** The Auto Answer offer card waiting to show (main: auto-answer:offer); null when none. */
   autoAnswerOffer: 'paid' | 'free' | null;
+  /** The server notice waiting to show (notice client, src/lib/notices/); null when none. */
+  serverNotice: { campaignId: string } | null;
   /**
    * The premium ad components are in this build (src/premium/index.tsx). An
    * ad stage without its component would hold the single card slot while
    * rendering nothing, so ads only schedule when this is true.
    */
   adsAvailable: boolean;
+  /**
+   * premium/ is in this build (src/premium/index.tsx PREMIUM_IN_BUILD). False in
+   * an unofficial build from the public repository alone, where no plan can
+   * unlock Pro, so the plans card is not offered there.
+   */
+  premiumInBuild: boolean;
   /** A free trial was ever claimed on this device (one per device). */
   trialClaimed: boolean;
   /** The main-process card ledger (cards:get); null until it has loaded. */
@@ -278,7 +287,9 @@ export const DEFAULT_USER_STATE: UserState = {
   nativelyQuotaResetsAt: null,
   lastCheckout: null,
   autoAnswerOffer: null,
+  serverNotice: null,
   adsAvailable: false,
+  premiumInBuild: true,
   trialClaimed: false,
   cardLedger: null,
   trialEndedOpen: false,
@@ -824,6 +835,19 @@ export class OnboardingOrchestrator {
 
   markSkipped(id: ToasterId): void {
     this.completeToaster(id, true);
+  }
+
+  /**
+   * The card closed, and something outside this launch's dismiss list decides
+   * whether it comes back: the stage completes (the slot frees, the 60 s
+   * spacing starts) but is NOT put in launch.dismissed. For the server notice
+   * (2026-12-21): main's notice client owns its limits (per-campaign shows and
+   * gaps, the global gap between notices), and its current() answers null for
+   * a notice just shown, so a closed notice cannot come straight back, while
+   * another campaign may still show later in the same launch.
+   */
+  markCompleted(id: ToasterId): void {
+    this.completeToaster(id, false);
   }
 
   private completeToaster(id: ToasterId, explicitSkip: boolean): void {

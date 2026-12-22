@@ -15,8 +15,130 @@
  */
 export const EXPERIENCE_QUESTION_RE = /\bhave you (?:ever )?(?:used|run|built|worked|done|managed|led|shipped|deployed|written|dealt|handled|operated|taken|studied|completed|attended)\b|\b(?:your|any|much|some) (?:\w+ )?experience (?:with|in|using|on)\b|\bdo you have (?:[\w-]+ ){0,3}experience (?:with|in|using|on)\b|\bhow much (?:[\w-]+ )?experience (?:do you have|have you (?:got|had)) (?:with|in|using|on)\b|\bhow (?:comfortable|familiar|experienced|proficient|confident|strong) are you (?:with|in|using|at)\b|\bdo you (?:know|use)\s+(?!(?:what|how|where|who|whom|why|when|which|if|whether|about|anyone|someone|anything|anybody|somebody|that|this|it|them|him|her|me|us|each|the answer|yet|already)\b)[\w.+#-]+(?:\s[\w.+#-]+)?\s*\??\s*$|\bhow long have you (?:been|worked|done)\b|\b(?:what'?s|tell me about|what is) your (?:own )?background\b|\bwere you (?:ever )?(?:an?|in)\b|\bare you familiar with\b|\bare you (?:comfortable|experienced|proficient|confident|good|strong) (?:with|in|using|at) (?!(?:the|a|an|that|this|it|them|us|me|him|her|being|working|travel\w*|relocat\w*|remote|hybrid|on-?site|weekends?|overtime|nights?|shifts?|ambiguity|change|feedback|conflict|pressure|deadlines?|people|teams?|leading|managing|public)\b)(?![\w-]+ing\b)|\bdo you know (?:much about )?(?:the |our )?\w+ (?:space|industry|market|well)\b/i;
 
+/**
+ * Plain one-word names people use for tools, languages and services. "Do you know X?" asks about a person as often as
+ * about a tool ("Do you know John?", "Do you know Maria from payments?"), and a name such as "Kafka" or "John" looks the
+ * same. So under "do you know" a name counts as a tool only when it is written like one (GraphQL, AWS, Node.js, C#, K8s,
+ * a vendor in front) or is one of these. "Have you used X?" needs no such check: nobody uses John.
+ */
+const KNOWN_TOOL_WORDS = new Set(`kafka docker kubernetes terraform jenkins redis snowflake python rust java spark airflow django flask
+react angular vue svelte elasticsearch opensearch cassandra jest ansible grafana prometheus kotlin swift scala ruby rails perl php haskell
+elixir erlang clojure go golang dart flutter linux unix bash powershell git jira confluence figma tableau looker excel salesforce hubspot
+zendesk stripe twilio heroku vercel netlify firebase supabase postgres postgresql mysql oracle sqlite mariadb redshift bigquery databricks
+hadoop hive presto trino dbt kinesis lambda fargate azure nginx tomcat kibana logstash splunk datadog sentry pagerduty helm istio envoy
+consul vault nomad packer pulumi chef puppet circleci travis teamcity gitlab github bitbucket webpack vite babel rollup npm yarn pnpm
+maven gradle cargo pip conda numpy pandas scipy matplotlib pytorch tensorflow keras sklearn langchain spacy nltk opencv unity unreal
+blender selenium cypress playwright puppeteer mocha jasmine pytest junit postman swagger graphql grpc protobuf rabbitmq activemq zeromq
+nats pulsar celery sidekiq redux mobx rxjs jquery bootstrap tailwind sass storybook nextjs nuxt gatsby remix express fastapi spring
+hibernate laravel symfony dotnet blazor xamarin electron tauri matlab julia fortran cobol solidity ethereum cloudformation openshift
+rancher argo argocd flux spinnaker sonarqube nexus artifactory jfrog memcached mongodb mongo dynamodb couchdb neo4j influxdb clickhouse
+cockroachdb timescaledb fivetran segment amplitude mixpanel optimizely contentful strapi wordpress shopify magento drupal sharepoint
+servicenow workday sap netsuite quickbooks okta auth0 keycloak cloudflare akamai fastly twilio sendgrid mailchimp slack notion asana
+trello linear clickup miro canva photoshop illustrator sketch invision zeplin webflow framer bubble zapier airtable retool metabase
+superset powerbi qlik alteryx informatica talend nifi beam flink storm samza hbase kudu impala druid pinot vespa solr lucene pinecone
+weaviate milvus qdrant chroma faiss ollama llama mistral claude gemini openai anthropic copilot cursor vscode intellij eclipse xcode
+android ios swiftui jetpack compose`.split(/\s+/).filter(Boolean));
+/**
+ * "How is your Python?" (2026-12-18). Asked in a job interview of a candidate whose résumé never names Python, it
+ * matched none of the forms above, so the code gave no verdict and both recorded answers said "My Python is still at
+ * an early stage, I'm building it up now": a level and a study plan the résumé does not hold.
+ * Read only when the word after "your" is a known tool or language and ends the question (or is followed by "skills",
+ * "these days" and the like): "How is your week looking?" and "How is your team set up?" are other questions.
+ * NATIVELY_HOW_IS_YOUR_TOOL=0 turns this off.
+ */
+const HOW_IS_YOUR_EXTRA_TOOLS = ['sql', 'html', 'css', 'javascript', 'typescript', 'nosql', 'aws', 'gcp', 'vba', 'sas', 'spss', 'stata', 'latex', 'c\\+\\+', 'c#', 'node\\.js', 'power bi', 'r'];
+const HOW_IS_YOUR_TOOL_RE = new RegExp(
+  '\\bhow(?:\'s|\u2019s| is| are| good is| good are| strong is| strong are| solid is| rusty is| fluent is| would you rate| do you rate| would you describe) your\\s+'
+  + `(?=(?:${[...KNOWN_TOOL_WORDS].join('|')}|${HOW_IS_YOUR_EXTRA_TOOLS.join('|')})(?![\\w+#.-]*\\w)\\s*(?:skills?|knowledge|level|these days|nowadays|lately|now|at the moment|currently|today)?[\\s?.!,]*(?:\\((?:follow-up to|referring to|rephrasing request):[^]*\\)\\s*)?$)`, 'i');
+/** The match of an experience question: the forms in EXPERIENCE_QUESTION_RE, then "how is your <tool>?". */
+/**
+ * Tools whose name is also an ordinary word. "How is your Go?" is the language; "how's your cargo?" on a freight call
+ * is not the Rust tool, and a wrong "not on the résumé" is enforced on the answer. In this one form such a name counts
+ * only when the question writes it with a capital.
+ */
+const ORDINARY_WORD_TOOLS = new Set(`go swift ruby rust spark flask spring vault flux unity celery hive express remix helm envoy consul chef puppet cargo
+oracle lambda sentry nomad packer stripe julia dart nexus pulsar bash git jest react vue unreal blender electron conda pip yarn maven presto argo
+rancher nats tomcat babel rollup bootstrap tailwind sass storybook travis mocha jasmine postman swagger sidekiq gatsby symfony`.split(/\s+/));
+/**
+ * The short spoken forms (2026-12-18): "Any gRPC experience?", "gRPC experience?", "What's your Kafka experience?",
+ * "Ever used Redis?", "Used Redis before?", "Have you ever touched Rust?", "Familiar with Kafka?". None matched, so in
+ * a technical interview "Any gRPC experience?" (gRPC nowhere on the résumé) got neither the code's verdict nor the
+ * full-record note, and both recorded answers added a claim the résumé does not hold ("I'm comfortable with
+ * protobuf-style contracts", "haven't used gRPC in production").
+ * As with "how is your X": only a known tool or language, ending the question, and an ordinary-word name only when
+ * written with a capital. NATIVELY_SHORT_TOOL_ASK=0 turns this off.
+ */
+const TOOL_ALT = `(?:${[...KNOWN_TOOL_WORDS].join('|')}|${HOW_IS_YOUR_EXTRA_TOOLS.join('|')})(?![\\w+#.-]*\\w)`;
+const TOOL_ENDS = '[\\s?.!,]*(?:\\((?:follow-up to|referring to|rephrasing request):[^]*\\)\\s*)?$';
+const SHORT_TOOL_ASK_RE = new RegExp(
+  `\\b(?:any|much|some|what(?:'s|\u2019s| is) your|do you have(?: any| much| some)?|got any)\\s+(?=${TOOL_ALT}\\s+experience\\b${TOOL_ENDS})`
+  + `|(?:^|[.?!,]\\s+)(?:(?:and|so|ok(?:ay)?)[\\s,]+)?(?=${TOOL_ALT}\\s+experience\\s*\\?${TOOL_ENDS})`
+  + `|(?:^|[.?!,]\\s+)(?:(?:and|so|ok(?:ay)?)[\\s,]+)?(?:ever\\s+)?used\\s+(?=${TOOL_ALT}\\s*(?:before|at all|much|professionally|in production)?${TOOL_ENDS})`
+  + `|\\bhave you (?:ever\\s+)?(?:touched|tried|played with|picked up)\\s+(?=${TOOL_ALT}\\s*(?:before|at all|much|professionally|in production)?${TOOL_ENDS})`
+  + `|(?:^|[.?!,]\\s+)(?:(?:and|so|ok(?:ay)?)[\\s,]+)?(?:you\\s+)?familiar with\\s+(?=${TOOL_ALT}${TOOL_ENDS})`, 'i');
+function howIsYourTool(q: string): RegExpExecArray | null {
+  const m = HOW_IS_YOUR_TOOL_RE.exec(q) ?? (process.env.NATIVELY_SHORT_TOOL_ASK === '0' ? null : SHORT_TOOL_ASK_RE.exec(q));
+  if (!m) return null;
+  const word = /^[\w+#.-]+/.exec(q.slice(m.index + m[0].length))?.[0] ?? '';
+  return ORDINARY_WORD_TOOLS.has(word.toLowerCase()) && !/^[A-Z]/.test(word) ? null : m;
+}
+/** A previous question the resolver glued on in a bracket: "Any gRPC experience? (follow-up to: "Have you used Redis?")". */
+export const RESOLVER_BRACKET_TAIL_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/;
+/** The question was read by one of the loose forms ("how is your X", "any X experience"), not by EXPERIENCE_QUESTION_RE. */
+function usesLooseToolForm(q: string): boolean {
+  if (process.env.NATIVELY_SHORT_TOOL_ASK !== '0') {
+    const own = q.replace(RESOLVER_BRACKET_TAIL_RE, '');
+    // Loose only when the question's OWN words are a loose form. When they hold no form at all, the match comes
+    // from the bracket and is read exactly as before.
+    if (own !== q && (EXPERIENCE_QUESTION_RE.exec(own) !== null || (process.env.NATIVELY_HOW_IS_YOUR_TOOL !== '0' && howIsYourTool(own) !== null))) return EXPERIENCE_QUESTION_RE.exec(own) === null;
+  }
+  return EXPERIENCE_QUESTION_RE.exec(q) === null;
+}
+function execExperience(q: string): RegExpExecArray | null {
+  const loose = (text: string): RegExpExecArray | null => (process.env.NATIVELY_HOW_IS_YOUR_TOOL === '0' ? null : howIsYourTool(text));
+  // The question's own words first: with a bracket glued on, the pattern used to match the PREVIOUS question inside
+  // it, and the verdict was then about that question's tool (Redis, for a question about gRPC).
+  if (process.env.NATIVELY_SHORT_TOOL_ASK !== '0') {
+    const own = q.replace(RESOLVER_BRACKET_TAIL_RE, '');
+    if (own !== q) { const m = EXPERIENCE_QUESTION_RE.exec(own) ?? loose(own) ?? loose(q); if (m) return m; }
+  }
+  return EXPERIENCE_QUESTION_RE.exec(q) ?? loose(q);
+}
+
+/**
+ * "Have you owned a budget before?", "Have you held P and L responsibility?", "Have you presented to a board before?"
+ * (2026-12-18). Asked the same way as "have you managed a budget?", with a verb EXPERIENCE_QUESTION_RE does not list.
+ * Kept apart from that pattern on purpose: its match is also where the tool reading starts ("have you used X"), and
+ * nobody owns, holds or presents a tool. Read only by the composer's note for a non-tool experience question in
+ * Looking for work. Verbs of work only: "have you seen our website?", "have you had lunch?" are not here.
+ */
+const OWNERSHIP_QUESTION_RE = /\bhave you (?:ever |actually |personally )?(?:owned|held|overseen|supervised|presented|reported|hired|recruited|trained|mentored|coached|negotiated|launched|implemented|introduced|chaired|audited|taught|been (?:responsible|accountable) for|been in charge of|had (?:responsibility|ownership|accountability|oversight) (?:for|of|over))\b/i;
+export function isOwnershipExperienceQuestion(question: string): boolean {
+  return OWNERSHIP_QUESTION_RE.test(String(question ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''));
+}
+
+/**
+ * "Have you planned weekend cover?" (2026-12-18). "Planned" is in neither list above, so the question got no note
+ * about work done at all, only the general one for the user's own side ("you may say how the user generally
+ * approaches it"), and the answer explained how they would plan it and never said they have not: 9 of 9 recordings.
+ * A further list of verbs for a duty someone has carried out. The same words also ask about the interview itself
+ * ("have you prepared any questions for us?", "have you reviewed the job description?", "have you interviewed
+ * elsewhere?"): those are left out, and so is a question whose object only points back ("I sent the case study. Have
+ * you reviewed it?"): what "it" is decides whether a résumé could say. NATIVELY_EXPERIENCE_DUTY_VERBS=0 turns this off.
+ */
+const DUTY_VERBS = 'planned|organi[sz]ed|scheduled|rostered|designed|created|set up|prepared|delivered|produced|developed|co-?ordinated|budgeted|forecast(?:ed)?|drafted|analy[sz]ed|reviewed|tested|procured|sourced|purchased|installed|maintained|processed|monitored|tracked|resolved|investigated|assessed|approved|signed off|administered|inducted|onboarded|appraised|interviewed|facilitated|hosted|pitched|invoiced|reconciled|migrated|automated|configured|documented|scoped|estimated|escalated|sold';
+const DUTY_QUESTION_RE = new RegExp(`\\bhave you (?:ever |actually |personally )?(?:${DUTY_VERBS})\\b`, 'i');
+/** After the verb: a word that only points back, alone or before a word that is no noun ("it before", "this in production", "one already"). */
+const POINTS_BACK_OBJECT_RE = new RegExp(`\\bhave you (?:ever |actually |personally )?(?:${DUTY_VERBS})\\s+(?:(?:it|them)\\b|(?:that|this|those|these|one|any|some)(?=\\s*(?:[?.,!]|$)|\\s+(?:before|yet|already|all|too|then|now|again|yourself|personally|recently|lately|properly|fully|here|there|in|on|at|for|with|by|to|from|out|up|much|often|either|as|so|and|or|though|ever|together|alone|through|over|since|when|while|of)\\b))`, 'i');
+const NOT_A_DUTY_RE = /\b(?:interviewed (?:with|at|for|here|before|anywhere)\b|for (?:us|me|today|this (?:interview|role|job|meeting|position))|with us\b|(?:our|this company['’]s) (?:[\w-]+ ){0,2}(?:products?|site|website|app|company|job|role|posting|ad|advert|description|values|process|offer|package|team|accounts?|report)|the (?:job description|job spec|posting|role description|advert|website|offer|package|contract)|elsewhere|anything\b|any (?:questions|others?)\b|your (?:notice|move|commute|start date|references?|questions|availability|diary|calendar|cv|résumé|resume|house|home|flat|car|visa|paperwork)|with your (?:current |present |old |last )?(?:employer|manager|boss|company|agency|recruiter))/i;
+export function isDutyExperienceQuestion(question: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.NATIVELY_EXPERIENCE_DUTY_VERBS === '0') return false;
+  const q = String(question ?? '').replace(RESOLVER_BRACKET_TAIL_RE, '');
+  return DUTY_QUESTION_RE.test(q) && !NOT_A_DUTY_RE.test(q) && !POINTS_BACK_OBJECT_RE.test(q);
+}
+
 export function isExperienceQuestion(question: string): boolean {
-  return EXPERIENCE_QUESTION_RE.test(String(question ?? ''));
+  return execExperience(String(question ?? '')) !== null;
 }
 
 /**
@@ -34,7 +156,7 @@ const NOT_A_TOOL = new Set([
 
 /** The first word of what an experience question asks about ("kafka", "it", "people"), or '' when it is none. */
 function experienceObject(q: string): { object: string; index: number } {
-  const m = EXPERIENCE_QUESTION_RE.exec(q);
+  const m = execExperience(q);
   if (!m) return { object: '', index: -1 };
   const after = q.slice(m.index + m[0].length).replace(/^\s*(?:with|in|on|using|anything with|something with|any)?\s*/i, '');
   // "do you know X" ends the match at the question's end: X is inside it.
@@ -87,7 +209,7 @@ export function experienceThing(question: string): string {
   const q = String(question ?? '');
   const pointing = pronounExperienceSubject(q);
   if (pointing) return pointing.subject;
-  const m = EXPERIENCE_QUESTION_RE.exec(q);
+  const m = execExperience(q);
   if (!m) return '';
   const after = q.slice(m.index + m[0].length).replace(/^\s*(?:with|in|on|using|anything with|something with|any)?\s*/i, '');
   const text = after || m[0].replace(/^.*\bdo you (?:know|use)\s+/i, '');
@@ -273,6 +395,8 @@ export type ToolRecordVerdict = { thing: string; verdict: 'absent' | 'listed' | 
 const NAME_SHAPED_RE = /^(?:\p{Lu}[\p{L}\p{N}.+#-]*|\p{Ll}+\p{Lu}[\p{L}\p{N}.+#-]*|\p{Ll}[\p{L}\p{N}-]*[.+#][\p{L}\p{N}.+#]*|\.\p{Lu}[\p{L}\p{N}]*)$/u;
 /** What may follow the tool's name without changing which tool is asked about ("a lot", "recently", "as a cache"). */
 const QUALIFIER_RE = /^(?:(?:a lot|a bit|a little|much|before|recently|lately|yet|at all|well|extensively|professionally|personally|yourself|hands-on|in production|in prod|at work|at scale|day to day|day-to-day|here|there|too|either|though)(?:\s+|$))*(?:(?:for|in|on|at|with|as|to|from|during|when|while|since|before|after)\b.*)?$/i;
+/** After "how is your <tool>": "How are your Python skills?", "How is your Python these days?". Used only for that form (NATIVELY_HOW_IS_YOUR_TOOL), so "Have you used Docker currently?" is read as before. */
+const HOW_IS_YOUR_QUALIFIER_RE = /^(?:(?:skills?|knowledge|level|these days|nowadays|lately|now|at the moment|currently|today|experience|before|at all|much|professionally|in production)(?:\s+|$))*$/i;
 /** The company in front of a product's name: "AWS Lambda" is Lambda, "Apache Spark" is Spark. */
 const VENDOR_WORDS = new Set(['aws', 'amazon', 'apache', 'google', 'azure', 'microsoft', 'gcp', 'oracle', 'ibm', 'hashicorp']);
 /** Two spellings of one tool, each side a name people say for the other. Kept to exact synonyms. */
@@ -323,7 +447,7 @@ function askedTool(question: string): { name: string[]; lower: string; rest: str
   const q = String(question ?? '');
   const pointing = pronounExperienceSubject(q);
   if (pointing) return { name: pointing.subject.split(/\s+/), lower: '', rest: '', determiner: false };
-  const m = EXPERIENCE_QUESTION_RE.exec(q);
+  const m = execExperience(q);
   if (!m) return null;
   const after = q.slice(m.index + m[0].length).replace(/^\s*(?:with|in|on|using|anything with|something with|any)?\s*/i, '');
   const text = (after || m[0].replace(/^.*\bdo you (?:know|use)\s+/i, '')).split(/[?!]|\.(?=\s|$)/)[0];
@@ -338,30 +462,24 @@ function askedTool(question: string): { name: string[]; lower: string; rest: str
   return { name: [], lower: words[i].toLowerCase(), rest: words.slice(i + 1).join(' '), determiner };
 }
 
-/**
- * Plain one-word names people use for tools, languages and services. "Do you know X?" asks about a person as often as
- * about a tool ("Do you know John?", "Do you know Maria from payments?"), and a name such as "Kafka" or "John" looks the
- * same. So under "do you know" a name counts as a tool only when it is written like one (GraphQL, AWS, Node.js, C#, K8s,
- * a vendor in front) or is one of these. "Have you used X?" needs no such check: nobody uses John.
- */
-const KNOWN_TOOL_WORDS = new Set(`kafka docker kubernetes terraform jenkins redis snowflake python rust java spark airflow django flask
-react angular vue svelte elasticsearch opensearch cassandra jest ansible grafana prometheus kotlin swift scala ruby rails perl php haskell
-elixir erlang clojure go golang dart flutter linux unix bash powershell git jira confluence figma tableau looker excel salesforce hubspot
-zendesk stripe twilio heroku vercel netlify firebase supabase postgres postgresql mysql oracle sqlite mariadb redshift bigquery databricks
-hadoop hive presto trino dbt kinesis lambda fargate azure nginx tomcat kibana logstash splunk datadog sentry pagerduty helm istio envoy
-consul vault nomad packer pulumi chef puppet circleci travis teamcity gitlab github bitbucket webpack vite babel rollup npm yarn pnpm
-maven gradle cargo pip conda numpy pandas scipy matplotlib pytorch tensorflow keras sklearn langchain spacy nltk opencv unity unreal
-blender selenium cypress playwright puppeteer mocha jasmine pytest junit postman swagger graphql grpc protobuf rabbitmq activemq zeromq
-nats pulsar celery sidekiq redux mobx rxjs jquery bootstrap tailwind sass storybook nextjs nuxt gatsby remix express fastapi spring
-hibernate laravel symfony dotnet blazor xamarin electron tauri matlab julia fortran cobol solidity ethereum cloudformation openshift
-rancher argo argocd flux spinnaker sonarqube nexus artifactory jfrog memcached mongodb mongo dynamodb couchdb neo4j influxdb clickhouse
-cockroachdb timescaledb fivetran segment amplitude mixpanel optimizely contentful strapi wordpress shopify magento drupal sharepoint
-servicenow workday sap netsuite quickbooks okta auth0 keycloak cloudflare akamai fastly twilio sendgrid mailchimp slack notion asana
-trello linear clickup miro canva photoshop illustrator sketch invision zeplin webflow framer bubble zapier airtable retool metabase
-superset powerbi qlik alteryx informatica talend nifi beam flink storm samza hbase kudu impala druid pinot vespa solr lucene pinecone
-weaviate milvus qdrant chroma faiss ollama llama mistral claude gemini openai anthropic copilot cursor vscode intellij eclipse xcode
-android ios swiftui jetpack compose`.split(/\s+/).filter(Boolean));
 const TOOL_SHAPED_RE = /[\p{Ll}\p{N}][\p{Lu}]|[\p{N}.+#]|^\p{Lu}{2,}$|^\p{Ll}+\p{Lu}/u;
+
+/**
+ * Any word of the question, a resolver bracket included, is a known tool or language ("Python, how long have you
+ * used it?", "Kubernetes, have you run it in production? (referring to: ...)", "have you worked with dbt?").
+ * Known names only: a word merely written like a tool is not one ("the UK", "an IT team", "a 2m budget", "SEO").
+ * A name that is also an ordinary word ("go", "express", "spring") counts only when it is capitalised.
+ */
+const EXTRA_TOOL_WORD_RE = new RegExp(`^(?:${HOW_IS_YOUR_EXTRA_TOOLS.filter((t) => t !== 'r' && !t.includes(' ')).join('|')})$`, 'i');
+export function mentionsToolWord(question: string): boolean {
+  const q = String(question ?? '');
+  if (/\bpower bi\b/i.test(q)) return true;
+  return (q.match(/[\p{L}\p{N}][\p{L}\p{N}.+#-]*/gu) ?? []).some((raw) => {
+    const w = raw.replace(/[.-]+$/, ''); const lower = w.toLowerCase();
+    if (!KNOWN_TOOL_WORDS.has(lower) && !EXTRA_TOOL_WORD_RE.test(w)) return false;
+    return !ORDINARY_WORD_TOOLS.has(lower) || /^\p{Lu}/u.test(w);
+  });
+}
 
 /** "Do you know Maria?", "Do you know Sarah Chen?": a name under "do you know" that is not written like a tool, nor a known one. */
 export function asksAboutPerson(question: string): boolean {
@@ -380,7 +498,7 @@ export function asksAboutPerson(question: string): boolean {
  */
 export function asksAboutNamedTool(question: string): boolean {
   const asked = askedTool(question);
-  return Boolean(asked && asked.name.length && !asked.determiner && !asked.name.some((w) => CALENDAR_WORDS.has(w.toLowerCase())));
+  return Boolean(asked && asked.name.length && !asked.determiner && !asked.name.some(isCalendarWord));
 }
 
 /** Where the record names the tool: in a skills list (`listed`), and the lines of work that name it (`where`). */
@@ -392,8 +510,23 @@ function locateInRecord(named: RegExp, text: string): { listed: boolean; where: 
   for (const raw of text.split(/\n+/)) {
     if (/^\s*#{1,6}\s/.test(raw)) { heading = plain(raw); if (!named.test(raw)) continue; }
     const parts = isListLine(raw) ? [raw] : raw.split(/(?<=[.!?])\s+/);
-    for (const part of parts) {
+    // A bare list inside a line of work ("2023 to now: Tern Logistics. Python, PostgreSQL, RabbitMQ. Built the tracking
+    // API.") is that job's stack, not the skills list (2026-12-17: "Have you worked with RabbitMQ?" was told "no job
+    // or project names it" and the answer left the employer out, in every recording). Read that way only when the
+    // line is plainly a line of work: it opens with something that is neither a list nor a skills label, no sentence
+    // before the list is a skills sentence ("Skills: Python, SQL. Also Terraform, AWS, Kafka." stays a skills list),
+    // and the opening carries a year or the line also has a sentence that says what was done.
+    const isSkills = (p: string) => isListLine(p) || SKILLS_SENTENCE_RE.test(p);
+    const opening = parts.length > 1 && !isSkills(parts[0]) && !SKILLS_SENTENCE_RE.test(raw) ? plain(parts[0]).replace(/[.!?]+$/, '') : '';
+    const saysWork = (p: string) => !isSkills(p) && plain(p).split(/\s+/).length >= 4;
+    const entryOpening = opening && (/\b(?:19|20)\d{2}\b/.test(opening) || parts.slice(1).some(saysWork)) ? opening : '';
+    for (const [index, part] of parts.entries()) {
       if (!named.test(part)) continue;
+      if (entryOpening && index > 0 && isListLine(part) && !SKILLS_SENTENCE_RE.test(part) && !parts.slice(0, index).some((p) => SKILLS_SENTENCE_RE.test(p))) {
+        const entry = `${entryOpening}: ${plain(part)}`.slice(0, 220);
+        if (where.length < 2 && !where.includes(entry)) where.push(entry);
+        continue;
+      }
       if ((isListLine(part) || SKILLS_SENTENCE_RE.test(part)) && !PROJECT_LIST_RE.test(part)) { listed = true; continue; }
       const line = plain(part).slice(0, 220);
       const entry = heading && heading !== line ? `${heading}: ${line}` : line;
@@ -405,6 +538,18 @@ function locateInRecord(named: RegExp, text: string): { listed: boolean; where: 
 
 const CALENDAR_WORDS = new Set(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'january', 'february', 'march',
   'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']);
+/**
+ * A day, a month or a holiday, written with a capital like a name. The plural counts too (2026-12-18): "Have you worked
+ * Sundays?" was read as a tool called Sundays, and the request said "Sundays is nowhere in the user's record, so they
+ * have not used it. First: 'No, I haven't used Sundays.'" NATIVELY_CALENDAR_PLURAL_NOT_TOOL=0 reads only the singular.
+ */
+const HOLIDAY_WORDS = new Set(['christmas', 'easter', 'holiday', 'holidays', 'weekend', 'weekends']);
+function isCalendarWord(word: string): boolean {
+  const w = word.toLowerCase();
+  if (CALENDAR_WORDS.has(w)) return true;
+  if (process.env.NATIVELY_CALENDAR_PLURAL_NOT_TOOL === '0') return false;
+  return HOLIDAY_WORDS.has(w) || (w.endsWith('s') && CALENDAR_WORDS.has(w.slice(0, -1)));
+}
 
 /**
  * `wholeRecord` false: the record text is only part of the résumé (a large one handed over in passages, or one cut to
@@ -422,7 +567,7 @@ export function toolRecordVerdict(question: string, record: string, wholeRecord 
   if (!asked || !String(record ?? '').trim()) return null;
   if (asksAboutPerson(question)) return null;
   const text = recordText(record);
-  if (!QUALIFIER_RE.test(asked.rest.trim())) return null;
+  if (!QUALIFIER_RE.test(asked.rest.trim()) && !(usesLooseToolForm(String(question ?? '')) && HOW_IS_YOUR_QUALIFIER_RE.test(asked.rest.trim()))) return null;
   const found = (thing: string, named: RegExp): ToolRecordVerdict | null => {
     const at = locateInRecord(named, text);
     if (at.where.length) return { thing, verdict: 'used', where: at.where };
@@ -450,7 +595,7 @@ export function toolRecordVerdict(question: string, record: string, wholeRecord 
   }
   const full = asked.name.join(' ');
   // A day or a month is written like a name and is never a tool ("Are you good with Friday?").
-  if (asked.name.some((w) => CALENDAR_WORDS.has(w.toLowerCase()))) return null;
+  if (asked.name.some(isCalendarWord)) return null;
   const vendorless = asked.name.filter((w, i) => !(i < asked.name.length - 1 && VENDOR_WORDS.has(w.toLowerCase()))).join(' ');
   const names = [...new Set([full, vendorless])];
   for (const name of names) {
@@ -492,6 +637,9 @@ const ABSENT_VERDICT_RE = /\(Checked for you: (.{1,80}?) is nowhere in the user'
  * each opens in a way unbackedYesOpening reads as a no, so the stream shows it at once.
  */
 const ABSENT_OPENINGS: Array<{ asked: RegExp; say: Array<(t: string) => string> }> = [
+  // "How is your Python?" (2026-12-18). Its own wordings: "so not very" answers "how comfortable", not "how is".
+  { asked: /\bhow(?:'s|\u2019s| is| are| good is| good are| strong is| strong are| solid is| rusty is| fluent is| would you rate| do you rate| would you describe) your\b/i,
+    say: [(t) => `Honestly, I'm not hands-on with ${t}.`, (t) => `${t} isn't something I've worked with.`, (t) => `I haven't worked with ${t} myself.`, (t) => `I haven't used ${t}, to be honest.`] },
   { asked: /\bhow (?:comfortable|familiar|experienced|proficient|confident|strong) are you\b|\bare you (?:comfortable|familiar|experienced|proficient|confident)\b/i,
     say: [(t) => `Honestly, I'm not hands-on with ${t}.`, (t) => `Not hands-on, I haven't used ${t} myself.`, (t) => `I haven't used ${t} myself, so not very.`] },
   { asked: /\bexperience (?:(?:do you have|have you (?:got|had)) )?(?:with|in|using|on)\b/i,
@@ -521,7 +669,7 @@ export function absentOpening(question: string, thing: string): string {
   // The question itself, not what the interviewer said before it ("We run Kafka here. Have you used it?").
   // and not anything that follows it: the last sentence that asks, else the last sentence.
   const sentences = String(question ?? '').split(/(?<=[.!?])\s+/).filter(Boolean);
-  const asked = sentences.filter((x) => EXPERIENCE_QUESTION_RE.test(x)).pop() ?? sentences.pop() ?? '';
+  const asked = sentences.filter((x) => execExperience(x) !== null).pop() ?? sentences.pop() ?? '';
   const pool = ABSENT_OPENINGS.find((o) => o.asked.test(asked))?.say ?? ABSENT_OPENINGS_USED;
   return pool[wordingIndex(thing, 7, pool.length)](thing);
 }

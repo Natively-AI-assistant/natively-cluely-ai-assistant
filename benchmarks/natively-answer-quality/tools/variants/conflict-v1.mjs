@@ -1,4 +1,4 @@
-// Replay transform: conflicts WITHIN one document count (mirrors the promptSystemV2 wording change).
+// Replay transform: conflicts WITHIN one document count (mirrors the promptSystem wording change).
 const PAIRS = [
   ['When sources conflict, name the conflict briefly; never silently choose one.',
    'When sources conflict, or two parts of one document give different values for the same thing (a summary and its table, a rule and its worked example, a draft and a decision), name the conflict briefly and say which you would stand behind and why; never silently choose one.'],

@@ -21,7 +21,7 @@ const ci = path.join(base, 'context-intelligence');
 const composer = await import(pathToFileURL(path.join(ci, 'generation/prompt-composer.js')).href);
 const { decide } = await import(pathToFileURL(path.join(ci, 'orchestration/orchestrator.js')).href);
 const { MODE_POLICIES, MODE_IDS } = await import(pathToFileURL(path.join(ci, 'policies/mode-policy-registry.js')).href);
-const v2 = await import(pathToFileURL(path.join(base, 'llm/promptSystemV2.js')).href);
+const v2 = await import(pathToFileURL(path.join(base, 'llm/promptSystem.js')).href);
 const coding = await import(pathToFileURL(path.join(base, 'llm/codingContract.js')).href);
 
 const heard = (q, modeId) => decide({
@@ -51,7 +51,7 @@ describe("the user's own facts", () => {
 
 describe('Sales grounds company claims', () => {
   test('capabilities/terms only as the material states; no decide-now push', () => {
-    const p = v2.buildSystemPromptV2({ mode: 'sales', action: 'what_to_say', tier: 'cloud', surface: 'live' });
+    const p = v2.buildSystemPrompt({ mode: 'sales', action: 'what_to_say', tier: 'cloud', surface: 'live' });
     assert.match(p, /Capabilities, integrations, security, compliance, SLAs, support, timelines, prices/);
     assert.match(p, /never guess or commit: offer to confirm/);
     assert.ok(!/give the decision now/.test(p));

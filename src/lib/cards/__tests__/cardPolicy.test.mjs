@@ -34,12 +34,13 @@ test('card classes and priorities match the spec', () => {
       found_us: ['survey', null],
       auto_answer_paid: ['survey', null],
       auto_answer_free: ['survey', null],
+      server_notice: ['server', null],
     },
   );
 });
 
 test('a fresh ledger starts at the first launch with no cards', () => {
-  assert.deepEqual(emptyLedger(T0), { version: 1, firstLaunchAt: T0, launchCount: 0, lastPromoShownAt: null, imported: {}, cards: {} });
+  assert.deepEqual(emptyLedger(T0), { version: 1, firstLaunchAt: T0, launchCount: 0, lastPromoShownAt: null, lastServerNoticeShownAt: null, imported: {}, cards: {} });
 });
 
 test('entryOf gives defaults for a card never seen', () => {

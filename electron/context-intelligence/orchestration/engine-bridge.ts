@@ -170,6 +170,11 @@ export interface BridgeInput {
    */
   userBio?: string;
   /**
+   * The user's own name (services/userNameSource.ts). Profile data, so it is dropped under the same scope as About
+   * you. See ComposeInput.userName.
+   */
+  userName?: string;
+  /**
    * Facts from the active mode's Real-time prompt (ModesManager.getActiveModeUserNotes).
    * Mode configuration, like realtimeInstruction, so no provider scope removes
    * it. See ComposeInput.modeNotes.
@@ -194,6 +199,8 @@ export interface BridgeInput {
    */
   diagramTurn?: { note?: string; activeDesignBlock?: string };
   conversationSummary?: string;
+  /** The speech of the whole meeting, for a typed question about what the user said. See ComposeInput.ownSpeech. */
+  ownSpeech?: string;
   /**
    * Multi-turn chat history (Settings > Intelligence > Memory > "Chat history").
    *
@@ -357,6 +364,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       ...(input.questionSource === 'transcript'
         ? { transcriptQuestion: question }
         : { manualQuestion: question }),
+      questionHeard: input.surface === 'what-to-answer' && input.questionSpeaker !== 'user' && input.questionSpeaker !== 'app',
       questionConfidence: input.questionConfidence,
       userAnswerPolicy,
       isFollowUp: input.isFollowUp,
@@ -635,6 +643,9 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     const userBioText = input.userBio?.trim() ?? '';
     const userBio = userBioText && !isScopeDenied('profile_history', scopePolicy) ? userBioText : undefined;
     if (userBioText && !userBio) auditWithheldScopes.add('profile_history');
+    const userNameText = input.userName?.trim() ?? '';
+    const userName = userNameText && !isScopeDenied('profile_history', scopePolicy) ? userNameText : undefined;
+    if (userNameText && !userName) auditWithheldScopes.add('profile_history');
     const codeReposText = (await codeReposPromise).trim();
     const codeRepos = codeReposText && !isScopeDenied('profile_history', scopePolicy) ? codeReposText : undefined;
     if (codeReposText && !codeRepos) auditWithheldScopes.add('profile_history');
@@ -656,6 +667,14 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     // transcript scope or not at all. The note is app text and always rides.
     // (A model on this device is sent it either way: the same rule the
     // resolver decided the turn by — see activeDesignShareable.)
+    // What was said aloud in the whole meeting (typed "did I tell him the price?", typed write-ups) is transcript
+    // data like the history block: it leaves with the transcript scope or not at all. A model on this device is
+    // sent it either way, the same rule as the design below. Withheld, it is recorded in the audit set only: it is
+    // not this turn's evidence, so the composer's withheld-evidence notices must not describe it.
+    const ownSpeechText = input.surface === 'manual-chat' ? input.ownSpeech : undefined;
+    const ownSpeechAllowed = Boolean(ownSpeechText) && (answeredOnThisDevice() || !isScopeDenied('transcript', scopePolicy));
+    if (ownSpeechText && !ownSpeechAllowed) auditWithheldScopes.add('transcript');
+
     const diagramDesignAllowed = Boolean(input.diagramTurn?.activeDesignBlock) && (answeredOnThisDevice() || !isScopeDenied('transcript', scopePolicy));
     const diagramTurn = input.diagramTurn
       ? { note: input.diagramTurn.note, ...(diagramDesignAllowed ? { activeDesignBlock: input.diagramTurn.activeDesignBlock } : {}) }
@@ -670,6 +689,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       realtimeInstruction: input.realtimeInstruction,
       defaultLengthDirective: input.defaultLengthDirective,
       userBio,
+      userName,
       modeNotes: input.modeNotes,
       standingSkills: input.standingSkills,
       answeringRules: input.answeringRules,
@@ -681,6 +701,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       questionSpokenByUser: input.surface === 'what-to-answer' && input.questionSpeaker === 'user',
       askedByApp: input.surface === 'what-to-answer' && input.questionSpeaker === 'app',
       typedByUser: input.surface === 'manual-chat',
+      ownSpeech: ownSpeechAllowed ? ownSpeechText : undefined,
       // The label is used only on a turn that carries nothing the user wrote (ownAnswerShape decidedTopics). With
       // their notes among the evidence it would be discarded, so the answer does not wait for it. The request was
       // started before the evidence was known and is left to finish on its own.
@@ -713,7 +734,10 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     );
     if (convoSummary) packedDataScopes.add('transcript');
     if (diagramDesignAllowed) packedDataScopes.add('transcript');
+    if (ownSpeechAllowed) packedDataScopes.add('transcript');
     if (userBio) packedDataScopes.add('profile_history');
+    // The name is profile data. It leaves only inside the one note that says which name is the user's.
+    if (userName && composed.user.includes('. The user is "')) packedDataScopes.add('profile_history');
     if (codeRepos) packedDataScopes.add('profile_history');
     // Declared separately from `transcript`: an audit that asks "did screen
     // content leave the device this turn?" must not have to know that screen

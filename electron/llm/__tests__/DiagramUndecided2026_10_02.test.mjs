@@ -37,7 +37,7 @@ delete process.env.NATIVELY_DIAGRAM_EXAMPLES;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '../../..');
 const dist = (p) => pathToFileURL(path.resolve(root, 'dist-electron/electron/', p)).href;
-const { buildSystemPromptV2 } = await import(dist('llm/promptSystemV2.js'));
+const { buildSystemPrompt } = await import(dist('llm/promptSystem.js'));
 const dps = await import(dist('llm/diagramPromptSignals.js'));
 const scope = await import(dist('context-intelligence/policies/provider-scope-policy.js'));
 const { prepareDirectAssistPrompt } = await import(dist('direct-assist/requestBuilder.js'));
@@ -91,13 +91,13 @@ describe('an undecided turn in the main process', () => {
 
   test('the live persona stays "what_to_say", with the contract on it exactly once', () => {
     const t = turn(EDIT, { activeDesign: DESIGN });
-    const prompt = buildSystemPromptV2({ mode: 'general', action: 'what_to_say', tier: 'cloud', surface: 'live', diagram: t.signals });
+    const prompt = buildSystemPrompt({ mode: 'general', action: 'what_to_say', tier: 'cloud', surface: 'live', diagram: t.signals });
     assert.equal(count(prompt, '<diagram_contract>'), 1);
     assert.match(prompt, /<active_action name="what_to_say">/);
     assert.match(prompt, /could not tell from the words of this turn/);
     // A decided edit is told to change it; an undecided one is given the way out too.
     assert.match(prompt, /answer as you normally would/);
-    const local = buildSystemPromptV2({ mode: 'general', action: 'what_to_say', tier: 'local', surface: 'live', diagram: t.signals });
+    const local = buildSystemPrompt({ mode: 'general', action: 'what_to_say', tier: 'local', surface: 'live', diagram: t.signals });
     assert.equal(count(local, '<diagram_contract>'), 1);
     assert.ok(local.length < prompt.length);
   });
@@ -168,7 +168,7 @@ describe('a decision the rules made on weak evidence', () => {
     assert.equal(dps.liveQuestionWantsADrawing(t), dps.spokenRouteCarriesContract());
     assert.equal(dps.turnStartsAFreshDesign(t), false);
     // The contract: once, conditional, on the persona a decided diagram turn has.
-    const prompt = buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'live', diagram: t.signals });
+    const prompt = buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'live', diagram: t.signals });
     assert.equal(count(prompt, '<diagram_contract>'), 1);
     assert.match(prompt, /could not tell from the words of this turn/);
     // Answered in words (the model judged it was not a change): tidied like any answer.

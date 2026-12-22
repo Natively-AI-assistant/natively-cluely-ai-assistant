@@ -1,7 +1,7 @@
 import { LLMHelper } from "../LLMHelper";
 import { UNIVERSAL_FOLLOWUP_PROMPT } from "./prompts";
 import { TINY_FOLLOWUP_PROMPT } from "./tinyPrompts";
-import { resolveV2SystemPrompt, v2TierForPromptTier, isV2ComposedPrompt, buildTurnContentV2 } from "./promptSystemV2";
+import { resolveSystemPrompt, tierForPromptTier, isComposedPrompt, buildTurnContent } from "./promptSystem";
 
 export class FollowUpLLM {
     private llmHelper: LLMHelper;
@@ -11,7 +11,7 @@ export class FollowUpLLM {
     }
 
     private resolvePrompt(): string {
-        return resolveV2SystemPrompt({ action: 'followup', tier: v2TierForPromptTier(this.llmHelper.getPromptTier()) })
+        return resolveSystemPrompt({ action: 'followup', tier: tierForPromptTier(this.llmHelper.getPromptTier()) })
             ?? (this.llmHelper.getPromptTier() === 'tiny' ? TINY_FOLLOWUP_PROMPT : UNIVERSAL_FOLLOWUP_PROMPT);
     }
 
@@ -21,8 +21,8 @@ export class FollowUpLLM {
      *  PREVIOUS ANSWER/REQUEST shape, byte-for-byte. */
     private buildMessage(prompt: string, previousAnswer: string, refinementRequest: string): string {
         try {
-            if (isV2ComposedPrompt(prompt)) {
-                return buildTurnContentV2({
+            if (isComposedPrompt(prompt)) {
+                return buildTurnContent({
                     evidence: [{ kind: 'other', content: previousAnswer, source: 'previous_answer' }],
                     currentTurn: refinementRequest,
                     directRequest: refinementRequest,

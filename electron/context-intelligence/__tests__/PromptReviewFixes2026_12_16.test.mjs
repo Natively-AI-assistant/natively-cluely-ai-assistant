@@ -27,7 +27,7 @@ const ci = path.join(base, 'context-intelligence');
 const composer = await import(pathToFileURL(path.join(ci, 'generation/prompt-composer.js')).href);
 const { decide } = await import(pathToFileURL(path.join(ci, 'orchestration/orchestrator.js')).href);
 const { MODE_POLICIES } = await import(pathToFileURL(path.join(ci, 'policies/mode-policy-registry.js')).href);
-const v2 = await import(pathToFileURL(path.join(base, 'llm/promptSystemV2.js')).href);
+const v2 = await import(pathToFileURL(path.join(base, 'llm/promptSystem.js')).href);
 const xp = await import(pathToFileURL(path.join(base, 'llm/experienceQuestion.js')).href);
 const av = await import(pathToFileURL(path.join(base, 'llm/AnswerValidator.js')).href);
 const followup = await import(pathToFileURL(path.join(base, 'llm/codingFollowup.js')).href);
@@ -48,7 +48,7 @@ describe('the final check is the last thing in the composed system prompt', () =
   for (const tier of ['cloud', 'local']) {
     test(`${tier}: nothing follows </final_check>, in every mode`, () => {
       for (const mode of MODES) {
-        const persona = v2.buildSystemPromptV2({ mode, action: 'what_to_say', tier, surface: 'live' });
+        const persona = v2.buildSystemPrompt({ mode, action: 'what_to_say', tier, surface: 'live' });
         const p = compose('Can you walk me through how you would approach that?', mode, { personaBase: persona });
         assert.ok(p.system.trimEnd().endsWith('</final_check>'), `${mode}: something follows the final check`);
         assert.equal(p.system.split('<final_check>').length - 1, 1, `${mode}: the block must appear once`);
@@ -60,14 +60,14 @@ describe('the final check is the last thing in the composed system prompt', () =
   }
 
   test('the persona is otherwise carried whole: only the block moves', () => {
-    const persona = v2.buildSystemPromptV2({ mode: 'looking-for-work', action: 'what_to_say', tier: 'cloud', surface: 'live' });
+    const persona = v2.buildSystemPrompt({ mode: 'looking-for-work', action: 'what_to_say', tier: 'cloud', surface: 'live' });
     const { body, finalCheck } = composer.liftFinalCheck(persona);
     assert.ok(finalCheck.startsWith('<final_check>') && finalCheck.endsWith('</final_check>'));
     assert.ok(!body.includes('<final_check>'));
     assert.equal(`${body}\n\n${finalCheck}`, persona);
     const p = compose('Tell me about yourself.', 'looking-for-work', { personaBase: persona });
     assert.ok(p.system.startsWith(body), 'the persona body still opens the system prompt');
-    assert.ok(v2.carriesV2Core(p.system), 'the local-model path still recognises the core');
+    assert.ok(v2.carriesCore(p.system), 'the local-model path still recognises the core');
   });
 
   test('a persona without the block (a legacy prompt) is left as it is', () => {
@@ -79,7 +79,7 @@ describe('the final check is the last thing in the composed system prompt', () =
   });
 
   test('with the user\'s own instructions on the turn, the check says its format items defer to them', () => {
-    const persona = v2.buildSystemPromptV2({ mode: 'general', action: 'what_to_say', tier: 'cloud', surface: 'live' });
+    const persona = v2.buildSystemPrompt({ mode: 'general', action: 'what_to_say', tier: 'cloud', surface: 'live' });
     const withUser = compose('What changed in the plan?', 'general', { personaBase: persona, realtimeInstruction: 'Always answer as three bullet points.' });
     const fc = withUser.system.slice(withUser.system.indexOf('<final_check>'));
     assert.ok(withUser.user.includes('<user_instructions'), 'this turn must carry the user block for the test to mean anything');
@@ -97,7 +97,7 @@ describe('the final check is the last thing in the composed system prompt', () =
   });
 
   test('the local tier\'s one-line check takes the line too', () => {
-    const persona = v2.buildSystemPromptV2({ mode: 'general', action: 'what_to_say', tier: 'local', surface: 'live' });
+    const persona = v2.buildSystemPrompt({ mode: 'general', action: 'what_to_say', tier: 'local', surface: 'live' });
     const out = composer.finalCheckForTurn(composer.liftFinalCheck(persona).finalCheck, true);
     assert.match(out, /are DEFAULTS/);
     assert.match(out, /Output only the final result\.\n<\/final_check>$/);
@@ -212,11 +212,11 @@ describe('the arithmetic notice: which figures are in play', () => {
 describe('the small pairs now say one thing', () => {
   test('two highlight marks: core, final check and local core agree', () => {
     for (const mode of MODES) {
-      const cloud = v2.buildSystemPromptV2({ mode, action: 'what_to_say', tier: 'cloud', surface: 'live' });
+      const cloud = v2.buildSystemPrompt({ mode, action: 'what_to_say', tier: 'cloud', surface: 'live' });
       assert.match(cloud, /At most two marks, each at most four words/);
       assert.match(cloud.slice(cloud.indexOf('<final_check>')), /at most two short \*\*marks\*\*/);
       assert.doesNotMatch(cloud, /at most three (?:short \*\*marks|load-bearing)/);
-      const local = v2.buildSystemPromptV2({ mode, action: 'what_to_say', tier: 'local', surface: 'live' });
+      const local = v2.buildSystemPrompt({ mode, action: 'what_to_say', tier: 'local', surface: 'live' });
       assert.match(local, /at most two load-bearing words or short terms/);
       assert.doesNotMatch(local, /at most three (?:short \*\*marks|load-bearing)/);
     }
@@ -230,7 +230,7 @@ describe('the small pairs now say one thing', () => {
   });
   test('Sound smart asks for the line itself, with no lead line', () => {
     for (const tier of ['cloud', 'local']) {
-      const p = v2.buildSystemPromptV2({ mode: 'general', action: 'sound_smart', tier });
+      const p = v2.buildSystemPrompt({ mode: 'general', action: 'sound_smart', tier });
       assert.doesNotMatch(p.slice(p.indexOf('<active_action')), /lead line|You could say:|sharper way to say it/);
       assert.match(p, /Output the line itself as a "> " quote, with nothing before it/);
     }
@@ -238,11 +238,11 @@ describe('the small pairs now say one thing', () => {
     assert.ok(!/You could say:|sharper way to say it:/.test(helper), 'the fallback helper prompt must match');
   });
   test('Technical Interview: an incomplete problem gets the clarifying questions to read aloud', () => {
-    const p = v2.buildSystemPromptV2({ mode: 'technical-interview', action: 'what_to_say', tier: 'cloud', surface: 'live' });
+    const p = v2.buildSystemPrompt({ mode: 'technical-interview', action: 'what_to_say', tier: 'cloud', surface: 'live' });
     assert.match(p, /output the one or two clarifying questions that decide the solution, worded for the user to read aloud to the interviewer, and stop/);
     assert.match(p, /Once the interviewer has answered them, answer in full\./);
     assert.match(p, /The one exception is a case the active mode names where the answer IS a clarifying question for the user to say aloud: there the mode wins\./);
-    const local = v2.buildSystemPromptV2({ mode: 'technical-interview', action: 'what_to_say', tier: 'local', surface: 'live' });
+    const local = v2.buildSystemPrompt({ mode: 'technical-interview', action: 'what_to_say', tier: 'local', surface: 'live' });
     assert.match(local, /state an assumption rather than ask, unless the active mode names a case to ask in/);
   });
   test('the composer\'s "never ask the user to clarify" rule makes room for it, in Technical Interview only', () => {
@@ -300,7 +300,7 @@ describe('Technical Interview: the clarifying questions survive a coding turn', 
     const forms = [{}, { codingShape: 'code' }, { codingShape: 'explain' }, { codingFormat: 'code_only' }, { codingTaskKind: 'impl' }];
     for (const tier of ['cloud', 'local']) {
       for (const extra of forms) {
-        const p = v2.buildSystemPromptV2({ mode: 'technical-interview', action: 'answer', tier, surface: 'live', codingTask: true, ...extra });
+        const p = v2.buildSystemPrompt({ mode: 'technical-interview', action: 'answer', tier, surface: 'live', codingTask: true, ...extra });
         assert.ok(p.includes('<coding_contract>'), `${tier} ${JSON.stringify(extra)}: no contract rendered`);
         assert.match(contractOf(p), NOTE, `${tier} ${JSON.stringify(extra)}`);
         assert.ok(contractOf(p).indexOf('One case comes before') < 40, 'it opens the contract');
@@ -308,12 +308,12 @@ describe('Technical Interview: the clarifying questions survive a coding turn', 
     }
   });
   test('the mode no longer says "follow the coding contract exactly" about an incomplete problem', () => {
-    const p = v2.buildSystemPromptV2({ mode: 'technical-interview', action: 'answer', tier: 'cloud', surface: 'live', codingTask: true });
+    const p = v2.buildSystemPrompt({ mode: 'technical-interview', action: 'answer', tier: 'cloud', surface: 'live', codingTask: true });
     assert.match(p, /For a coding problem that is complete, follow the coding contract exactly\./);
   });
   test('no other mode carries it', () => {
     for (const mode of MODES.filter((m) => m !== 'technical-interview')) {
-      const p = v2.buildSystemPromptV2({ mode, action: 'answer', tier: 'cloud', surface: 'live', codingTask: true });
+      const p = v2.buildSystemPrompt({ mode, action: 'answer', tier: 'cloud', surface: 'live', codingTask: true });
       assert.doesNotMatch(p, /One case comes before this contract/, mode);
     }
   });
@@ -440,7 +440,8 @@ describe('Technical Interview: the interviewer\'s reply to the clarifying questi
     // An adopted draft: from its first paint, in the mode its prompt was built with (second code review 2026-12-17).
     assert.match(engine, /const modeTemplateType = finished\.modeTemplateType !== undefined \? finished\.modeTemplateType : \(this\.getActiveModeInfo\(\)\?\.templateType \?\? null\);\s*this\.noteShownCodingAnswer\(finished\.answerType, text, modeTemplateType, finished\.firstPaintAt \?\? Date\.now\(\)\);/);
     // Read at the active-coding-problem step, for heard turns only, judged on the turn alone.
-    assert.match(engine, /const repliesToClarification = !isContinuation && !question && [^\n]*\n\s*&& isClarificationReply\(\{\s*asked: this\.clarifyingQuestionsAsked,/);
+    // Heard turns: a press (no question passed in), and since 2026-12-17 Auto Answer and its prefetch, which pass the heard line in.
+    assert.match(engine, /const heardRun = !question \|\| \(\(runIsAutomatic \|\| isSpeculative\) && process\.env\.NATIVELY_CLARIFY_REPLY_AUTO !== '0'\);\s*const repliesToClarification = !isContinuation && heardRun && [^\n]*\n\s*&& isClarificationReply\(\{\s*asked: this\.clarifyingQuestionsAsked,/);
     assert.match(engine, /bareAnswerType: planAnswer\(\{ question: latestAsk, source: 'what_to_answer' \}\)\.answerType,/);
     assert.match(engine, /\? withAnsweredClarification\(latestAsk, problem, heardSinceAsked\)\s*: withActiveCodingProblem\(latestAsk, problem, activeCoding\.saidAfter\);/);
   });
@@ -456,7 +457,7 @@ describe('what the server reads', () => {
   test('every mode carries one mode tag, on both tiers and after composing', () => {
     for (const mode of MODES) {
       for (const tier of ['cloud', 'local']) {
-        const persona = v2.buildSystemPromptV2({ mode, action: 'what_to_say', tier, surface: 'live' });
+        const persona = v2.buildSystemPrompt({ mode, action: 'what_to_say', tier, surface: 'live' });
         assert.equal((persona.match(/<active_mode name="[a-z_]+">/g) ?? []).length, 1, `${mode} ${tier}`);
         const p = compose('Can you walk me through that?', mode, { personaBase: persona });
         assert.equal((p.system.match(/<active_mode name="[a-z_]+">/g) ?? []).length, 1, `${mode} ${tier} composed`);
@@ -480,7 +481,7 @@ describe('the mode tag the server reads', () => {
   for (const [mode, tag] of [['looking-for-work', '<active_mode name="looking_for_work">'], ['technical-interview', '<active_mode name="technical_interview">']]) {
     test(`${mode} carries ${tag} once, on both tiers and after composing`, () => {
       for (const tier of ['cloud', 'local']) {
-        const persona = v2.buildSystemPromptV2({ mode, action: 'what_to_say', tier, surface: 'live' });
+        const persona = v2.buildSystemPrompt({ mode, action: 'what_to_say', tier, surface: 'live' });
         assert.equal(persona.split(tag).length - 1, 1, tier);
         assert.equal((persona.match(/<active_mode name="/g) ?? []).length, 1, tier);
         const p = compose('Can you walk me through that?', mode, { personaBase: persona });

@@ -36,6 +36,9 @@ const stripComments = (text) => text
   .replace(/\/\*[\s\S]*?\*\//g, '')
   .replace(/^[^\n]*?\/\/[^\n]*$/gm, '');
 const rendered = stripComments(source);
+// The action row is the launcher toasters' shared one (2026-12-21).
+const actionsSource = readFileSync(resolve(__dirname, '../toasterActions.tsx'), 'utf8');
+const actions = stripComments(actionsSource);
 
 // The card opens and closes through GenieModal, like every other popup; the
 // genie itself lives in useGenieCard underneath it. Their contracts are
@@ -374,7 +377,7 @@ test('dialog semantics point at elements that exist', () => {
 test('respects prefers-reduced-motion', () => {
   assert.ok(source.includes('useReducedMotion()'));
   assert.ok(source.includes('const item = reduced ? ITEM_REDUCED : ITEM;'));
-  assert.ok(rendered.includes("transform: ctaActive && !reduced ? 'translateX(3px)'"),
+  assert.ok(actions.includes("transform: ctaActive && !reduced ? 'translateX(3px)'"),
     'the arrow does not travel under reduced motion');
 });
 
@@ -452,19 +455,27 @@ test('close sits on the image panel with dark ink in both themes', () => {
 
 test('CTA is outlined, and every hover channel moves', () => {
   assert.ok(rendered.includes('Add to Chrome'));
-  assert.ok(rendered.includes("ctaActive ? 'rgba(255,255,255,0.44)' : 'rgba(255,255,255,0.24)'"),
+  // the launcher toasters' shared row (toasterActions.tsx)
+  assert.ok(rendered.includes("import { ToasterCta, ToasterTextButton, TOASTER_ACTION_ROW } from './toasterActions';"));
+  assert.ok(rendered.includes("<ToasterCta isLight={isLight} label={opening ? 'Opening Chrome Web Store' : 'Add to Chrome'} onClick={handleInstall} busy={opening} open={visible} />"));
+  assert.ok(rendered.includes('<ToasterTextButton isLight={isLight} label="Not now" onClick={handleNotNow} />'));
+  assert.ok(rendered.includes('style={TOASTER_ACTION_ROW}'));
+  assert.ok(actions.includes("ctaActive ? 'rgba(255,255,255,0.44)' : 'rgba(255,255,255,0.24)'"),
     'dark outline brightens on hover');
-  assert.ok(rendered.includes("ctaActive ? 'rgba(11,16,32,0.46)' : 'rgba(11,16,32,0.22)'"),
+  assert.ok(actions.includes("ctaActive ? 'rgba(11,16,32,0.46)' : 'rgba(11,16,32,0.22)'"),
     'light outline darkens on hover');
-  assert.ok(rendered.includes('color: ctaActive ? INK.strong'), 'label strengthens on hover');
-  assert.ok(rendered.includes("transform: ctaPressed && !reduced ? 'scale(0.97)' : 'none'"),
+  assert.ok(actions.includes('color: ctaActive ? INK.strong'), 'label strengthens on hover');
+  assert.ok(actions.includes("transform: ctaPressed && !reduced ? 'scale(0.97)' : 'none'"),
     'press compresses the button');
-  assert.ok(!/transition:[^`']*\ball\b/.test(rendered), 'never transition all');
+  assert.ok(actions.includes("...(waits ? { opacity: busy ? 0.55 : 1 } : null)") && actions.includes("cursor: busy ? 'progress' : 'pointer'"),
+    'while the store opens the button dims and shows progress');
+  assert.ok(!/transition:[^`']*\ball\b/.test(rendered) && !/transition:[^`']*\ball\b/.test(actions), 'never transition all');
 });
 
 test('exits are quicker than entrances', () => {
   const n = name => Number(source.match(new RegExp(`const ${name}\\s*=\\s*(\\d+)`))[1]);
-  assert.ok(n('CTA_OUT') < n('CTA_IN'));
+  const a = name => Number(actionsSource.match(new RegExp(`const ${name}\\s*=\\s*(\\d+)`))[1]);
+  assert.ok(a('CTA_OUT') < a('CTA_IN'));
   assert.ok(n('PLATE_ZOOM_OUT') < n('PLATE_ZOOM_IN'));
 });
 

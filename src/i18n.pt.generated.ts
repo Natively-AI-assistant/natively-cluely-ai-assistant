@@ -1808,7 +1808,7 @@ export const PT_GENERATED: Record<string, string> = {
     "Screenshot every press": "Captura de tela a cada toque",
     "Writing…": "Escrevendo…",
     "How Natively runs it": "Como o Natively o executa",
-    "Written from your lines. Change one and it is written again when you save.": "Escrito a partir das suas linhas. Altere uma e ele será reescrito quando você salvar.",
+    "A short version of your lines, written again when you change one. Every press also reads your lines in full.": "Uma versão curta das suas linhas, reescrita quando você altera uma. Cada toque também lê suas linhas por completo.",
     "Your buttons": "Seus botões",
     "Up to 4. New ones wait in the tray above; drag them into the row.": "Até 4. Os novos ficam na bandeja acima; arraste-os para a linha.",
     "4 of 4": "4 de 4",

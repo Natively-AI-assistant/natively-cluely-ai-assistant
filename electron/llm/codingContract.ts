@@ -159,7 +159,7 @@ export const CODING_CONTRACT_IMPL = `IMPLEMENTATION RESPONSE CONTRACT:
  * Deliberately STATIC and conditional (no per-turn text): the question, screen
  * context, and supplied files are already in the turn content, so the model can
  * see the template — it just was never told the template outranks the default.
- * Keeping it text-free also keeps promptSystemV2's prompt registry bounded.
+ * Keeping it text-free also keeps promptSystem's prompt registry bounded.
  */
 export const CODING_TEMPLATE_CONFORMANCE = `TEMPLATE CONFORMANCE — outranks every default here:
 - If the question, screen, transcript, or an attached file already shows a function signature, method stub, class skeleton, or starter block, WRITE YOUR SOLUTION INTO IT: keep its names, parameter order, type hints, class wrapper, and return type exactly. Never rename, re-order, "improve", or re-wrap the given entry point.

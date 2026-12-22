@@ -34,7 +34,7 @@ delete process.env.NATIVELY_DIAGRAM_EXAMPLES;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = (p) => pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/', p)).href;
 const dps = await import(dist('llm/diagramPromptSignals.js'));
-const { buildSystemPromptV2, getV2PromptDescriptor, resolveV2SystemPrompt } = await import(dist('llm/promptSystemV2.js'));
+const { buildSystemPrompt, getPromptDescriptor, resolveSystemPrompt } = await import(dist('llm/promptSystem.js'));
 const planner = await import(dist('llm/AnswerPlanner.js'));
 const { renderPhoneAnswer, setPhoneDiagramProvider } = await import(dist('services/phoneMirrorMarkdown.js'));
 const { diagramExportBytes, isDiagramExportFormat, DIAGRAM_EXPORT_FILTERS } = await import(dist('services/diagram/diagramExport.js'));
@@ -112,7 +112,7 @@ describe('one contract per request, in the registered system prompt', () => {
     const { signals } = turn('What would revenue look like at 5% monthly growth?', { mode: 'sales' });
     assert.equal(signals.view, 'chart');
     for (const mode of ['general', 'technical-interview', 'team-meet', 'lecture', 'sales', 'custom', 'looking-for-work', 'recruiting', 'seminar', 'call-center']) {
-      const p = buildSystemPromptV2({ mode, action: 'answer', tier: 'cloud', diagram: signals });
+      const p = buildSystemPrompt({ mode, action: 'answer', tier: 'cloud', diagram: signals });
       assert.equal(count(p, '<diagram_contract>'), 1, mode);
       assert.equal(count(p, '</diagram_contract>'), 1, mode);
       assert.match(p, /Rules for the chart:/, mode);
@@ -121,9 +121,9 @@ describe('one contract per request, in the registered system prompt', () => {
 
   test('the registered prompt is found again by identity, with its signals', () => {
     const { signals } = turn('Model users, orders, and payments.', { mode: 'technical-interview' });
-    const resolved = resolveV2SystemPrompt({ mode: 'technical-interview', action: 'answer', tier: 'cloud', diagram: signals });
+    const resolved = resolveSystemPrompt({ mode: 'technical-interview', action: 'answer', tier: 'cloud', diagram: signals });
     assert.ok(resolved, 'the v2 prompt resolves');
-    const descriptor = getV2PromptDescriptor(resolved);
+    const descriptor = getPromptDescriptor(resolved);
     assert.ok(descriptor, 'and is recognised as a v2 prompt');
     assert.deepEqual(descriptor.diagram, signals);
     assert.equal(count(dps.withDiagramContract(resolved, { request: {}, signals, turnBlock: '' }), '<diagram_contract>'), 1, 'never appended twice');
@@ -142,7 +142,7 @@ describe('one contract per request, in the registered system prompt', () => {
     assert.deepEqual([t.request.operation, t.request.view, t.request.chartIntent], ['update', 'chart', 'forecast']);
     assert.ok(t.turnBlock.includes('```natively-chart\n' + FORECAST));
     assert.ok(!t.turnBlock.includes('```mermaid'));
-    const system = buildSystemPromptV2({ mode: 'sales', action: 'answer', tier: 'cloud', diagram: t.signals });
+    const system = buildSystemPrompt({ mode: 'sales', action: 'answer', tier: 'cloud', diagram: t.signals });
     assert.ok(!system.includes(FORECAST), 'the chart itself is not in the system prompt');
     assert.ok(!system.includes('"baseline":10000'));
     assert.deepEqual(t.signals.exampleIds, [], 'no reference example on an update');
@@ -243,7 +243,7 @@ describe('a calculation whose input nobody stated', () => {
     assert.equal(t.request.missingInput, 'baseline');
     assert.equal(t.signals.missingInput, 'baseline');
     assert.deepEqual(t.signals.exampleIds, [], 'no reference whose numbers could be borrowed');
-    const text = buildSystemPromptV2({ mode: 'sales', action: 'answer', tier: 'cloud', diagram: t.signals });
+    const text = buildSystemPrompt({ mode: 'sales', action: 'answer', tier: 'cloud', diagram: t.signals });
     assert.equal(count(text, 'CHECKED BEFORE THIS TURN: the request does not state a starting value'), 1);
     assert.equal(count(text, 'DIAGRAM REFERENCE'), 0);
 

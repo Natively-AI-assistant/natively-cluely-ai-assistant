@@ -24,6 +24,7 @@
 //     restatement at the end keeps the model anchored on the actual ask.
 
 import { renderUserInstructionSystemLayer } from './userInstructionContract';
+import { carriedFigureTokens, plainWordFigureTokens } from './figureCarriedByMaterial';
 import { extractPositionParts, missingPositionLabels } from './positionList';
 import { detectRequestedProperty } from '../intelligence/context-os/requestedPropertyDetector';
 import { textCanProveProperty } from '../intelligence/context-os/requestedProperty';
@@ -983,7 +984,13 @@ export function extractNamedEntityClaims(text: string): Set<string> {
 export function detectUnsupportedDocumentAnswer(params: { answer: string; retrievedBlock: string; question?: string }): { unsupported: boolean; reason: string; unsupportedTokens: string[] } {
   const answerVals = extractNumericUnitTokens(params.answer || '');
   const blockVals = extractNumericUnitTokens(params.retrievedBlock || '');
-  const unsupportedTokens = [...answerVals].filter(v => !blockVals.has(v));
+  const notInBlock = [...answerVals].filter(v => !blockVals.has(v));
+  // A figure the notes do not print letter for letter can still be carried by them: the question's own number, the
+  // same number with its unit a few words away, a difference the answer works out from two figures it quotes
+  // (figureCarriedByMaterial.ts, 2026-12-19). Those are not inventions and no longer send the answer to a rewrite.
+  const carried = carriedFigureTokens(notInBlock, params.answer || '', params.retrievedBlock || '', params.question || '',
+    [...(params.answer || '').matchAll(NUM_UNIT_RE)].map((m) => ({ text: m[0], at: m.index ?? 0 })), normalizeNumericToken);
+  const unsupportedTokens = notInBlock.filter((v) => !carried.has(v));
   if (unsupportedTokens.length > 0) return { unsupported: true, reason: 'unsupported_numeric_value', unsupportedTokens };
   // The QUESTION's own subject is not a claim (2026-09-07). "How many hours is
   // milestone 2?" → "Milestone 2 is 80 hours." restates the subject the user
@@ -1008,8 +1015,14 @@ export function detectUnsupportedDocumentAnswer(params: { answer: string; retrie
   const answerEntities = extractNamedEntityClaims(params.answer || '');
   const blockEntities = extractNamedEntityClaims(params.retrievedBlock || '');
   const blockLower = (params.retrievedBlock || '').toLowerCase();
-  const unsupportedEntities = [...answerEntities].filter((e) => !blockEntities.has(e) && !blockLower.includes(e)
-    && !questionEntities.has(e) && !questionLower.includes(e));
+  // "Two MR-30s" where the notes say "MR-30": the plural of a name the notes hold is that name (2026-12-20).
+  const pluralOfHeld = (e: string): boolean => process.env.NATIVELY_DOC_CHECK_MONEY_NAME !== '0' && /\ds$/.test(e)
+    && (blockLower.includes(e.slice(0, -1)) || questionLower.includes(e.slice(0, -1)));
+  const nameShaped = [...answerEntities].filter((e) => !blockEntities.has(e) && !blockLower.includes(e)
+    && !questionEntities.has(e) && !questionLower.includes(e) && !pluralOfHeld(e));
+  // "The 95", "Cutover 20", "With 24" have the shape of a name and are an ordinary word before a figure.
+  const plainWords = plainWordFigureTokens(nameShaped, params.retrievedBlock || '', params.question || '');
+  const unsupportedEntities = nameShaped.filter((e) => !plainWords.has(e));
   if (unsupportedEntities.length > 0) {
     return { unsupported: true, reason: 'unsupported_named_entity', unsupportedTokens: unsupportedEntities };
   }

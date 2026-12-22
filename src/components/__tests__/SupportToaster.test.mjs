@@ -28,6 +28,11 @@ const source = readFileSync(resolve(__dirname, '../SupportToaster.tsx'), 'utf8')
 const rendered = source
   .replace(/\/\*[\s\S]*?\*\//g, '')
   .replace(/^[^\n]*?\/\/[^\n]*$/gm, '');
+// The action row is the launcher toasters' shared one (2026-12-21).
+const actionsSource = readFileSync(resolve(__dirname, '../onboarding/toasterActions.tsx'), 'utf8');
+const actions = actionsSource
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/^[^\n]*?\/\/[^\n]*$/gm, '');
 
 // ─── Behaviour ──────────────────────────────────────────────────
 
@@ -87,7 +92,8 @@ test('respects prefers-reduced-motion', () => {
   // The genie is the entrance; with reduced motion there is no genie, so
   // the column fades in instead.
   assert.ok(rendered.includes("initial={reduced ? 'hidden' : false}"));
-  assert.ok(rendered.includes("transform: ctaActive && !reduced ? 'translateX(3px)'"));
+  assert.ok(actions.includes("transform: ctaActive && !reduced ? 'translateX(3px)'"));
+  assert.ok(actions.includes('const reduced = useReducedMotion() ?? false;'), 'the shared CTA reads reduced motion itself');
 });
 
 function hexToRgb(hex) {
@@ -152,13 +158,19 @@ test('nothing animates forever', () => {
 test('CTA is outlined and neutral; the image carries the colour', () => {
   assert.ok(rendered.includes('Support the Builder'));
   assert.ok(!/#FF6A5C|#E55B4D|rose-500/i.test(rendered), 'no coral left in the chrome');
-  assert.ok(rendered.includes("transform: ctaPressed && !reduced ? 'scale(0.97)' : 'none'"));
-  assert.ok(!/transition:[^`']*\ball\b/.test(rendered), 'never transition all');
+  // the launcher toasters' shared row: the outlined CTA and the quiet decline
+  assert.ok(rendered.includes("import { ToasterCta, ToasterTextButton, TOASTER_ACTION_ROW } from './onboarding/toasterActions';"));
+  assert.ok(rendered.includes("<ToasterCta isLight={isLight} label={'Support the Builder'} onClick={handleSupport} open={isOpen && open} />"), 'never busy: no dimming state');
+  assert.ok(rendered.includes('<ToasterTextButton isLight={isLight} label="Maybe later" onClick={() => dismiss()} />'));
+  assert.ok(rendered.includes('style={TOASTER_ACTION_ROW}'));
+  assert.ok(actions.includes("transform: ctaPressed && !reduced ? 'scale(0.97)' : 'none'"));
+  assert.ok(!/transition:[^`']*\ball\b/.test(rendered) && !/transition:[^`']*\ball\b/.test(actions), 'never transition all');
 });
 
 test('exits are quicker than entrances', () => {
   const n = name => Number(source.match(new RegExp(`const ${name}\\s*=\\s*(\\d+)`))[1]);
-  assert.ok(n('CTA_OUT') < n('CTA_IN'));
+  const a = name => Number(actionsSource.match(new RegExp(`const ${name}\\s*=\\s*(\\d+)`))[1]);
+  assert.ok(a('CTA_OUT') < a('CTA_IN'));
   assert.ok(n('PLATE_ZOOM_OUT') < n('PLATE_ZOOM_IN'));
 });
 

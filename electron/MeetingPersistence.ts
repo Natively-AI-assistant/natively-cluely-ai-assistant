@@ -164,9 +164,9 @@ export function vetProposedTitle(
     let isRefusal: ((text: string) => boolean) | null = null;
     let stripRefusal: ((text: string) => string) | null = null;
     try {
-        const promptSystemV2 = require('./llm/promptSystemV2');
-        if (typeof promptSystemV2.shouldSuppressModelOutput === 'function') isRefusal = promptSystemV2.shouldSuppressModelOutput;
-        if (typeof promptSystemV2.stripLeadingNoActionSentinel === 'function') stripRefusal = promptSystemV2.stripLeadingNoActionSentinel;
+        const promptSystem = require('./llm/promptSystem');
+        if (typeof promptSystem.shouldSuppressModelOutput === 'function') isRefusal = promptSystem.shouldSuppressModelOutput;
+        if (typeof promptSystem.stripLeadingNoActionSentinel === 'function') stripRefusal = promptSystem.stripLeadingNoActionSentinel;
     } catch { /* the shape guards below still run */ }
 
     // REFUSAL, not a bad title. Detect it explicitly: routed through the guards below it

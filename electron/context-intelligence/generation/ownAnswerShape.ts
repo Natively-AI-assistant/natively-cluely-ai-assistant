@@ -35,6 +35,7 @@
  * no platform branches, the same on macOS and Windows. Off: NATIVELY_OWN_ANSWER_SHAPE=0.
  */
 
+import { supposedNotice } from './supposedNotice';
 import { AnswerPartReader, OWN_NOTES_SOURCE_TYPES } from './privateFacts';
 
 interface OwnAnswerTopic {
@@ -92,6 +93,8 @@ export const OWN_ANSWER_TOPICS: readonly OwnAnswerTopic[] = [
 
 /** The section's heading: how a caller tells that a composed prompt carried it. */
 export const OWN_ANSWER_SHAPE_HEADING = '# Only if this question asks for something only the user knows';
+/** How the line under a "who is on the call?" question opens (prompt-composer.ts): its answer is two options too. */
+export const PRESENCE_ASK_NOTE_OPENING = '(It asks who is on the call or in the room.';
 
 // The condition is a test the model can apply to ANY wording ("would you have to guess their answer?"), not a list of
 // topics to recognise. With the topic list alone, a fresh set of oddly worded questions in the real app was split 8 of
@@ -165,10 +168,16 @@ export function ownAnswerDecidedLine(labels: readonly string[]): string {
  * Under the question itself on a decided turn, in place of the general own-side note (which allows "what is
  * typical" and forbids asking back: right for "how many services do you run", wrong here).
  */
-export function ownAnswerDecidedNote(labels: readonly string[]): string {
+export function ownAnswerDecidedNote(labels: readonly string[], env: Record<string, string | undefined> = process.env): string {
   if (!labels.length) return '';
   return `\n(This asks for the user's own answer about ${labels.join('; ')}: something only they know. If their notes or their own words above state it, `
-    + 'say that, as written. Otherwise do not state it or pick it for them, and do not answer a different question: write what the last section below says.)';
+    + 'say that, as written. Otherwise do not state it or pick it for them, and do not answer a different question: write what the last section below says.)'
+    // 2026-12-18: 4 of 12 recorded hours answers ended both options on a promise ("and I'm happy to keep that up here").
+    // Replayed at six such questions, with and without the line at the same moment: a promise or a word on what they
+    // are comfortable with in 13 of 18 answers without it, 0 of 18 with it; two labelled options 18 of 18 each. A
+    // looser wording ("each option says only that") still left some. NATIVELY_HOURS_OPTION_PAST=0 leaves the line out.
+    + (labels.includes(HOURS_WORKED_LABEL) && env.NATIVELY_HOURS_OPTION_PAST !== '0'
+      ? '\n(It asks what they have done so far. Each option states that one fact and stops: no word on what they are comfortable with, open to or would do in this job.)' : '');
 }
 
 /**
@@ -198,7 +207,23 @@ export function ownAnswerSaidLine(lines: readonly string[]): string {
 }
 
 const JOB_MODES = new Set(['looking-for-work', 'technical-interview']);
+const PAY_LABEL = 'pay';
 const ADDRESSED_TO_CANDIDATE_RE = /\b(?:you|your|yours|yourself|you're|you'd|you've|you'll)\b/i;
+/**
+ * "Why Bristol?", said by the interviewer about the place the job is in (2026-12-18). It holds no "you", so the
+ * section and its check line were left off, and every recording invented where the user lives ("I'm already based in
+ * Bristol... I'm not in Bristol yet": the two options of the system section, run together with no labels).
+ * A short "Why X?" in Looking for work is a question to the candidate about their own reasons. The check line still
+ * decides whether the answer is theirs alone: "Why us?" is answered as before. NATIVELY_SHORT_WHY_OWN_ANSWER=0 turns it off.
+ */
+const SHORT_WHY_RE = /^(?:(?:and|so|but|okay|ok|right|well)[,\s]+)*why\s+(?!not\b|so\b|is\b|was\b|were\b|are\b|did\b|do\b|does\b|would\b|that\b|it\b|then\b)[^?.!]{1,40}\?\s*$/i;
+export function addressedToCandidate(question: string, modeId: string | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
+  const q = String(question ?? '');
+  if (ADDRESSED_TO_CANDIDATE_RE.test(q)) return true;
+  if (env.NATIVELY_SHORT_WHY_OWN_ANSWER === '0' || modeId !== 'looking-for-work') return false;
+  const bare = q.replace(/\s*\((?:referring to|follow-up to)\b[^)]*\)\s*$/i, '').trim();
+  return bare.split(/\s+/).length <= 4 && SHORT_WHY_RE.test(bare);
+}
 const EVIDENCE_ITEM_RE = /<evidence\b([^>]*)>([\s\S]*?)<\/evidence>/g;
 /** The user's typed lines in the conversation block: what they told the assistant on purpose. Read with the loose vocabulary. */
 const TYPED_CONVERSATION_LINE_RE = /^(?:\[ME TYPED\]|User):.*$/gm;
@@ -220,6 +245,92 @@ const RESUME_SOURCE_RE = /source_type="(?:RESUME|PROFILE_FACT)"/;
 const TRANSCRIPT_SOURCE_RE = /source_type="MEETING_TRANSCRIPT"/;
 /** The user's own lines in a transcript evidence item ("ME: …"; the other side is "THEM: …"). */
 const TRANSCRIPT_OWN_LINE_RE = /^[ \t]*ME:.*$/gm;
+
+/**
+ * A JOB POSTING IS THE EMPLOYER'S DOCUMENT (2026-12-17).
+ *
+ * "What salary are you looking for?" with a posting on the turn that says "Salary: 70,000 to 85,000" was answered
+ * "I'd rather hear what range is set for this role before I put a number on it": the section tells the model to end
+ * by asking for the range set for the role, and here the other side has already published it. Two causes:
+ *   - a job description gives no word on what the user wants, so the turn is decided as "only they know" and the
+ *     answer asks for the range: 15 of 16 replays of that request, 0 of 16 naming the posted range;
+ *   - a posting loaded as one of the mode's own files was read as the user's own notes, and its "Salary:" line
+ *     marked pay as already settled by them ("say what they state once, as written"): asked for the range 11 of 16.
+ * So a posting is not the user's own notes: nothing in it settles what only they know (its "three days in the
+ * office" line had marked office days as settled by them in the same way), and when the question asks what pay they
+ * want and nothing of theirs states it, one line in the section names the posted range. With that line, the conditions alternating
+ * request by request (deepseek-v4.1-flash): the posted range named 36 of 36, asked for 0. With a note of the user's
+ * own that states a figure ("I want at least 82,000") that figure was said 20 of 20, with and without the line.
+ *
+ * What counts as a posting: a job description item, or one of the user's files that reads as a posting (its name
+ * or its text says so) and has no first-person word in it. A pay line with "my", "current", "target", "minimum" or
+ * "expectation" in it is theirs. A file the user wrote about themselves is never read as a posting: wrong that
+ * way round, the answer would present their own figure as the employer's.
+ * NATIVELY_JOB_POSTING_READ=0 turns both parts off.
+ */
+const POSTING_SOURCE_RE = /source_type="JOB_DESCRIPTION"/;
+const POSTING_NAME_RE = /source_name="[^"]*(?:\bjobs?\b|\bjd\b|posting|vacancy|job[-_ ]?(?:description|spec|ad)|\bopening\b)[^"]*"/i;
+const POSTING_TEXT_RE = /\b(?:requirements?|requires|responsibilities|qualifications|must[- ]haves?|nice[- ]to[- ]haves?|we(?:['’]re| are) (?:looking for|hiring)|you will|reports? to|about the role|job description|what you(?:['’]ll| will) do)\b/i;
+const FIRST_PERSON_RE = /(?:^|[^\p{L}\p{N}'’])(?:I|I['’](?:m|ve|d|ll)|my|me|mine|myself)(?![\p{L}\p{N}])/u;
+const PAY_LINE_RE = /^[^\n]*\b(?:salary|compensation|remuneration|base pay|pay (?:range|band|scale)|OTE)\b[^\n]*$/gim;
+/** On a pay line, the words that make it the user's own figure. */
+const OWN_PAY_LINE_RE = /\b(?:current(?:ly)?|target(?:ing)?|floor|walk[- ]away|minimum|at least|expect(?:ed|ing|ations?)?|asking|ask\b|want|looking for|hoping|aim(?:ing)?|ideal(?:ly)?|if (?:they|asked))\b/i;
+/** A figure that reads as money: a currency sign, thousands, or a number with k / LPA / lakh. "Reviewed every 12 months" is not one. */
+const MONEY_RE = /(?:[$£€₹]\s?\d|\b\d{1,3}(?:[,.\s]\d{3})+\b|\b\d{4,}\b|\b\d+(?:\.\d+)?\s?(?:k|lpa|lakhs?|crores?)\b)/i;
+const RANGE_START_RE = /(?:(?:up to|from|between|around|circa|about|starting (?:at|from))\s+)?(?:[$£€₹]|(?:USD|GBP|EUR|INR|Rs\.?)\s?)?\s?\d/i;
+const POSTED_RANGE_MAX_CHARS = 60;
+
+export function jobPostingReadOn(env: Record<string, string | undefined> = process.env): boolean {
+  return env.NATIVELY_JOB_POSTING_READ !== '0';
+}
+
+/** A job description, or one of the mode's files that reads as a posting and has no first-person word in it. */
+function isJobPosting(attrs: string, text: string): boolean {
+  return POSTING_SOURCE_RE.test(attrs)
+    || (NOTES_SOURCE_RE.test(attrs) && (POSTING_NAME_RE.test(attrs) || POSTING_TEXT_RE.test(text)) && !FIRST_PERSON_RE.test(text));
+}
+
+/** The files the user wrote, without a posting that was loaded as one of them. */
+function ownNotesWithoutPostings(evidenceBlock: string): string {
+  let notes = '';
+  for (const m of String(evidenceBlock ?? '').matchAll(EVIDENCE_ITEM_RE)) {
+    if (NOTES_SOURCE_RE.test(m[1]) && !isJobPosting(m[1], m[2])) notes += `${m[2]}\n`;
+  }
+  return notes;
+}
+
+/**
+ * The pay lines of every job posting on the turn, and the range the first of them states, as written.
+ * `lines` also holds a line with no figure ("Competitive salary"): it is still the posting's, not the user's.
+ */
+export function postedPay(evidenceBlock: string): { range: string | null; lines: string[] } {
+  const lines: string[] = [];
+  let range: string | null = null;
+  for (const m of String(evidenceBlock ?? '').matchAll(EVIDENCE_ITEM_RE)) {
+    const attrs = m[1];
+    const text = m[2];
+    if (!isJobPosting(attrs, text)) continue;
+    for (const raw of text.match(PAY_LINE_RE) ?? []) {
+      if (OWN_PAY_LINE_RE.test(raw)) continue;
+      lines.push(raw);
+      if (range) continue;
+      const after = raw.slice(raw.search(/\b(?:salary|compensation|remuneration|base pay|pay (?:range|band|scale)|OTE)\b/i));
+      const start = RANGE_START_RE.exec(after);
+      if (!start) continue;
+      const stated = after.slice(start.index).replace(/\*+/g, '').replace(/[\s.;,]+$/, '').trim();
+      if (!MONEY_RE.test(stated) || stated.length > POSTED_RANGE_MAX_CHARS) continue;
+      range = stated;
+    }
+  }
+  return { range, lines };
+}
+
+/** In the section, on a turn that asks what pay the user wants while the posting already states the range. */
+export function ownAnswerPostedPayLine(range: string): string {
+  return `\nThe pay range for this role is already posted in the material above: ${range}. So when nothing above states what the user wants, `
+    + 'the sentence does not ask for the range: it names that range as the one they posted, says nothing on whether it suits the user, and ends by '
+    + 'asking what decides where in it an offer lands.';
+}
 
 /**
  * What the user provided, split three ways: the résumé (a history, not a set of preferences), the files they
@@ -262,9 +373,12 @@ export interface OwnAnswerShapeInput {
 }
 
 /** Labels of the topics the user's own material already speaks to. */
-export function settledOwnTopics(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords' | 'conversation'>): string[] {
+export function settledOwnTopics(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords' | 'conversation' | 'env'>): string[] {
   const side = userSideEvidence(input.evidenceBlock);
-  const { resume, notes } = side;
+  const { resume } = side;
+  // A posting's "Salary: 70,000 to 85,000" or "three days in the office" is the employer's line, also when the
+  // posting is one of the mode's files.
+  const notes = jobPostingReadOn(input.env ?? process.env) ? ownNotesWithoutPostings(input.evidenceBlock) : side.notes;
   const conversation = String(input.conversation ?? '');
   const typed = (conversation.match(TYPED_CONVERSATION_LINE_RE) ?? []).join('\n');
   const spoken = `${(conversation.match(SPOKEN_CONVERSATION_LINE_RE) ?? []).join('\n')}\n${side.spoken}`;
@@ -288,9 +402,103 @@ export function saidOwnLines(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 
   return out.slice(-SAID_LINES_MAX);
 }
 
+/**
+ * The hours the CANDIDATE worked, or where from: "have you worked split shifts?", "did you work weekends there?",
+ * "have you done much overtime?", "have you worked remotely?", "have you travelled for work?". Tied to "you" as the
+ * one working: "how many of your staff work part-time?", "have you managed people working nights?" and "have you
+ * relocated a depot?" are about duties, which a résumé does list, as are "have you run shifts?" and "done shift planning?".
+ */
+const HOURS_ADVERBS = '(?:(?:ever|actually|personally|also|previously|always|regularly|often|mostly|mainly|usually|normally) ){0,2}';
+const HOURS_WORDS = '(?:nights?|night[- ]shifts?|weekends?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|christmas|easter|new year|(?:public |school )?holidays|evenings?|split shifts?|shift work|shifts|overtime|bank holidays?|unsoci(?:al|able) hours|long hours|part[- ]time|full[- ]time|remote(?:ly)?|from home|abroad|overseas|away from home)';
+export const HOURS_WORKED_RE = new RegExp(
+  `\\b(?:have|had|did|do) you ${HOURS_ADVERBS}(?:work(?:ed|ing)?|done|doing|do|cover(?:ed|ing)?)\\s+(?:any |many |much |a lot of |regular |the odd )?${HOURS_WORDS}\\b`
+  + '(?!\\s+(?:planning|plans?|rotas?|scheduling|schedules?|management|patterns?|handovers?|reports?|managers?|supervisors?|leaders?|teams?|staff|workers?|crews?)\\b)'
+  + `|\\b(?:have|had|did|do) you ${HOURS_ADVERBS}(?:travell?ed|travel|commuted|commute|relocated|relocate)(?=\\s+(?:for|to|before|much|a lot|abroad|overseas|with|in|around|between)\\b|\\s*[?.,]|\\s*$)`, 'i');
+const HOURS_WORKED_LABEL = 'the hours, shifts or places they have worked';
+/** What the resolver appends: "(referring to: ...)", "(follow-up to: ...)". An earlier question quoted there is not this one. */
+const RESOLVER_TAIL_RE = /\s*\((?:follow-up to|referring to|rephrasing request):[\s\S]*\)\s*$/;
+/** The question itself asks what hours the candidate has worked (an earlier such question quoted in the resolver's bracket does not count). */
+export function asksHoursWorked(question: string): boolean {
+  return HOURS_WORKED_RE.test(String(question ?? '').replace(RESOLVER_TAIL_RE, ''));
+}
+const WHERE_BASED_LABEL = 'where they live and whether they would move';
+const RELOCATION_LABEL = 'relocating';
+const HOURS_TERM_RE = /\b(?:night|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day|christmas|easter|new year|holidays|evening|split shift|shift|overtime|bank holiday|unsoci(?:al|able) hours|long hours|part[- ]time|full[- ]time|remote|from home|abroad|overseas|away from home|travel|commut|relocat)/gi;
+const JOB_PLACE_RE = /\b(?:[Bb]ased (?:in|at|out of)|[Ll]ocated in|[Ll]ocation\s*[:\-]|[Oo]ffice in|[Ss]ite in)\s*((?:\p{Lu}[\p{L}'’-]+)(?:[ -]\p{Lu}[\p{L}'’-]+){0,2})/gu;
+/**
+ * A posting, for deciding what the user's own material states. Stricter than `isJobPosting` on one point: a file
+ * whose name says it is notes ("harrowgate-job-notes.md", "interview-prep.md") is the user's, however terse its lines
+ * are ("Lives in Leeds, 20 minutes away"). Dropping such a file would replace a note with two options, and nothing
+ * in the user's notes is ever withheld.
+ */
+const NOTES_FILE_NAME_RE = /source_name="[^"]*(?:notes?|prep|cheat[-_ ]?sheet|answers|about[-_ ]?me|talking[-_ ]?points)[^"]*"/i;
+function isPostingNotNotes(attrs: string, text: string): boolean {
+  return isJobPosting(attrs, text) && !NOTES_FILE_NAME_RE.test(attrs);
+}
+/**
+ * The places the job posting gives for the role: "Based in Bristol", "Location: Leeds". Not read from the résumé, the
+ * notes or the meeting. What a posting is: `isJobPosting` above (a posting attached to the mode is often typed as a
+ * plain reference file, the same as the user's notes: all three postings of the 2026-12-18 recordings were).
+ */
+function jobPlaces(evidenceBlock: string): string[] {
+  const out: string[] = [];
+  for (const doc of String(evidenceBlock ?? '').matchAll(EVIDENCE_ITEM_RE)) {
+    if (!isPostingNotNotes(doc[1], doc[2])) continue;
+    for (const m of doc[2].matchAll(JOB_PLACE_RE)) out.push(m[1].toLowerCase());
+  }
+  return out;
+}
+const count = (text: string, needle: string): number => text.toLowerCase().split(needle.toLowerCase()).length - 1;
+/**
+ * Everything on the turn that could state the user's answer: their résumé, their notes, what they wrote, and their
+ * own spoken lines. Left out: the meeting transcript but for those lines (it holds the interviewer's question itself),
+ * and the job posting ("weekend cover one week in four" there is the employer's ask, not what the candidate has done).
+ */
+function statedMaterial(input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords'>): string {
+  const ev = String(input.evidenceBlock ?? '');
+  let documents = '';
+  for (const doc of ev.matchAll(EVIDENCE_ITEM_RE)) {
+    if (TRANSCRIPT_SOURCE_RE.test(doc[1]) || isPostingNotNotes(doc[1], doc[2])) continue;
+    documents += `${doc[2]}\n`;
+  }
+  return `${documents}\n${userSideEvidence(ev).spoken}\n${input.ownWords ?? ''}`;
+}
+/**
+ * "Why Bristol?" where the posting says the job is based in Bristol, and Bristol comes up nowhere in what the user
+ * loaded, wrote or said (a résumé naming Bristol, or a note about it, leaves the question to the model as before).
+ */
+function asksWhyJobPlace(question: string, input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords'>): boolean {
+  const bare = String(question ?? '').replace(RESOLVER_TAIL_RE, '').trim();
+  const m = /^(?:(?:and|so|but|okay|ok|right|well)[,\s]+)*why\s+([^?.!]{1,40})\?\s*$/i.exec(bare);
+  if (!m) return false;
+  const place = m[1].trim().toLowerCase();
+  return jobPlaces(input.evidenceBlock).includes(place) && count(statedMaterial(input), place) === 0;
+}
+/** The hours words of the question appear nowhere in what the user loaded, wrote or said: nothing states their answer. */
+function hoursUnstated(question: string, input: Pick<OwnAnswerShapeInput, 'evidenceBlock' | 'ownWords'>): boolean {
+  const own = statedMaterial(input);
+  const terms = [...new Set((String(question ?? '').match(HOURS_TERM_RE) ?? []).map((t) => t.toLowerCase()))];
+  return terms.length > 0 && terms.every((t) => count(own, t) === 0);
+}
+/**
+ * Two questions the code reads as the user's own to answer, beside the topics above (2026-12-18), in Looking for work:
+ * - the hours they have worked ("Have you worked split shifts?"): 8 of 8 recordings said "I haven't worked split
+ *   shifts", which nothing backs. Only when no document, note or line of theirs uses the question's hours words;
+ * - "Why Bristol?" when a posting bases the job in Bristol: every recording invented where the user lives. Not when
+ *   their notes settle relocating, nor when Bristol is named anywhere else in their material.
+ * NATIVELY_HOURS_NOT_ON_RECORD=0 and NATIVELY_SHORT_WHY_OWN_ANSWER=0 turn them off.
+ */
+function alsoDecided(input: OwnAnswerShapeInput, settled: readonly string[]): string[] {
+  if (input.modeId !== 'looking-for-work') return [];
+  const env = input.env ?? process.env; const q = String(input.question ?? '').replace(RESOLVER_TAIL_RE, ''); const out: string[] = [];
+  if (env.NATIVELY_HOURS_NOT_ON_RECORD !== '0' && asksHoursWorked(q) && hoursUnstated(q, input)) out.push(HOURS_WORKED_LABEL);
+  if (env.NATIVELY_SHORT_WHY_OWN_ANSWER !== '0' && !settled.includes(RELOCATION_LABEL) && asksWhyJobPlace(q, input)) out.push(WHERE_BASED_LABEL);
+  return out;
+}
+
 /** The topics decided for this turn: read from the question's words in code, else the pre-check's, never a settled one. */
 function decidedTopics(input: OwnAnswerShapeInput, settled: readonly string[]): string[] {
-  const read = decidedOwnTopics(input.question, settled);
+  const read = [...decidedOwnTopics(input.question, settled), ...alsoDecided(input, settled)];
   if (read.length || !input.precheckedTopic) return read;
   // Only with a résumé and a job description and nothing the user wrote themselves. The settled topics are found by
   // vocabulary, and a saved answer worded another way ("Remote from Somerville, happy to come to Minneapolis once a
@@ -335,12 +543,16 @@ export function wantsOwnAnswerPrecheck(input: Pick<OwnAnswerShapeInput, 'questio
 export function ownAnswerShapeSection(input: OwnAnswerShapeInput): string {
   if ((input.env ?? process.env).NATIVELY_OWN_ANSWER_SHAPE === '0') return '';
   if (!input.heard || !input.modeId || !JOB_MODES.has(input.modeId)) return '';
-  if (!ADDRESSED_TO_CANDIDATE_RE.test(String(input.question ?? ''))) return '';
+  if (!addressedToCandidate(input.question, input.modeId, input.env ?? process.env)) return '';
+  // The question supplies the length of the notice itself: what is left is a sum, done in code (supposedNotice.ts).
+  if ((input.env ?? process.env).NATIVELY_SUPPOSED_NOTICE !== '0' && supposedNotice(String(input.question ?? '').replace(RESOLVER_TAIL_RE, ''))) return '';
   const settled = settledOwnTopics(input);
   // Everything is on record: there is nothing left for the section to protect, and the saved answers need no competition.
   if (settled.length === OWN_ANSWER_TOPICS.length) return '';
   const body = ownAnswerShapeInSystem(input.env ?? process.env) ? OWN_ANSWER_SHAPE_POINTER : OWN_ANSWER_SHAPE;
-  return body + ownAnswerDecidedLine(decidedTopics(input, settled)) + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidOwnLines(input));
+  const decided = decidedTopics(input, settled);
+  const posted = decided.includes(PAY_LABEL) && jobPostingReadOn(input.env ?? process.env) ? postedPay(input.evidenceBlock).range : null;
+  return body + ownAnswerDecidedLine(decided) + (posted ? ownAnswerPostedPayLine(posted) : '') + (settled.length ? ownAnswerSettledLine(settled) : '') + ownAnswerSaidLine(saidOwnLines(input));
 }
 
 /**
@@ -401,7 +613,11 @@ function alreadyPassed(prompt: string, text: string): boolean {
  * labels. A short sentence in front of the options (afterOptionLeadIn) does not change that.
  */
 export function keepsTwoOptionShape(composedUserPrompt: string | undefined, answer: string): boolean {
-  if (!String(composedUserPrompt ?? '').includes(OWN_ANSWER_SHAPE_HEADING)) return false;
+  const prompt = String(composedUserPrompt ?? '');
+  // The line for "who is on the call?" (prompt-composer.ts presenceAskNote) asks for the same two options in every
+  // mode, after a greeting on a line of its own. Recorded 2026-12-20 before this: "Good morning, Marek. Yes, Piotr's
+  // here with me, so we can go through the quote together. No, it's just me today." (2 of 2, the labels deleted).
+  if (!prompt.includes(OWN_ANSWER_SHAPE_HEADING) && !prompt.includes(PRESENCE_ASK_NOTE_OPENING)) return false;
   // What the stream gate showed on such a turn stays as shown: one labelled option on its own was painted with its
   // label and then repainted without it (1 of 100 answers in the app on release 3.3.0, 2 of 3 on a small set here).
   if (alreadyPassed(String(composedUserPrompt ?? ''), answer)) return true;

@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: December 18th 2026_
+_Last updated: December 20th 2026_
 
 This policy describes how **Natively** — the desktop application, the **Natively Pro** licensed features, and the **Natively API** managed service — handles your data. We've tried to write it like a person, not a lawyer.
 
@@ -31,6 +31,7 @@ We've designed Natively to keep as much of your data on your device as possible.
 - For the **Free Trial**, we additionally store anti-abuse signals (rate-limited IP, trial tokens, basic usage counters). The trial **starts by itself** the first time you start a meeting with no AI of your own set up, and the meeting overlay tells you when it does. It then runs for 30 minutes on the clock, across meetings. While it runs, your meetings' audio and your questions are processed through the Natively API (§4.4).
 - **Every installation**, paid or not, reports **product-usage events** to our own servers: that the app was opened on a given day, that a meeting was held, which features were used, that a trial was started, that a plan page was opened, and the like. They are **linked to your device and, if you have one, your trial, Natively key or Pro licence**. They cannot contain anything you say, see or type. They are on by default, and you can turn them off. See §3.2.1.
 - Installed copies also send **diagnostics** to our servers: timings, errors, which provider and model answered, how much sound each audio channel picked up in a meeting, and which settings were changed. They are **linked to your device and account**, so we can find them when you contact us, and our server passes them to our log, error-tracking and analytics services (Axiom, Sentry, PostHog). They are built so they don't contain anything you say, see or type, and they never contain a key; error messages are sent with personal details removed. They are on by default, and the same switch turns them off. See §3.2.2.
+- When you buy or activate a licence, we keep your IP address, country and browser or app details for **180 days** to protect against card fraud and chargebacks. See §3.3.1.
 - We **do not sell** your data. We **do not use your content to train AI models**, except the meeting transcripts you choose to share to improve Auto Answer (§3.7). The desktop app also sends anonymous usage events to **Google Analytics**: that the app was opened or closed, which feature or AI model was used, and how long a session lasted. These events never contain anything you say, see or type, and IP addresses are anonymised. We don't use advertising or marketing trackers inside the desktop app.
 
 The rest of this document explains those flows in detail.
@@ -75,6 +76,7 @@ For Natively Pro, the Natively API, and the Free Trial we maintain a small opera
 | Diagnostics — timings and counts from the answer pipeline (how long a step took, how many documents were consulted, whether re-ranking ran) | Diagnose slow or failing behaviour | 30 days in Axiom; error events up to 90 days in Sentry; the short list sent to PostHog for as long as our PostHog plan keeps data (§3.2.2) |
 | Free Trial token, started_at / expires_at | Provide and time-limit the trial | Until 90 days after trial expiry |
 | Anti-abuse signals (rate-limited IP, multi-account heuristics) | Prevent trial farming, refund-rebuy abuse, license sharing | Up to 12 months from last signal |
+| Purchase and licence security records: IP address, country, user agent, times (§3.3.1) | Prevent card fraud and answer payment disputes | 180 days, then deleted |
 | Support correspondence | Answer your questions and keep a record of what we agreed | Up to 3 years from the last message in the thread |
 
 We do **not** store the audio you capture, the screen content you capture, your transcripts, your prompts, or your generated outputs on our servers, except the meeting transcripts you choose to share to improve Auto Answer (§3.7) and the short transcript excerpts our server logs when you use Natively speech-to-text (§4.4).
@@ -127,11 +129,11 @@ have a trial or an account, to that trial or account.
 Every event is a fixed name with fixed choices, whole numbers, or yes/no values. No field in it
 can hold text, so an event cannot contain anything you say, see, type or paste, a file name, a
 meeting title, the name of a model, or a key. A count of answers is a number; the answers are
-never sent. We do not store your IP address with these events.
+never sent. We do not store your IP address with usage events.
 
 **Country.** Our server reads the address a request arrives from once, to look up the country in
 a database it keeps on its own disk (IP geolocation by [DB-IP](https://db-ip.com)), and stores the
-two-letter country code with the event. The address is not stored and is not sent to anyone for
+two-letter country code with the event. The address is not stored with the event and is not sent to anyone for
 this lookup. Nothing finer than the country is kept: no region, city or network.
 
 **Plans & Billing and the purchase question.** While Settings › Plans & Billing is open, the app
@@ -208,9 +210,8 @@ before this version of the app. We can look up one person's history by their ema
 need to, for example to answer a support question.
 
 **Turning it off.** Open **Settings › General › Advanced** and turn off **Usage statistics**. That
-stops these events, discards any that had not been sent yet, and stops the identifier being added
-to checkout links. It is on by default. It also stops the diagnostics in §3.2.2. It does not stop the request
-log, device links and Pro licence link in §3.2: those are part of running the service. If you email **privacy@heynatively.com**, we will also
+stops these events and discards any that had not been sent yet. It is on by default. It also stops the diagnostics in §3.2.2. It does not stop the request
+log, device links and Pro licence link in §3.2: those are part of running the service. Checkout links from the app and licence check-ins carry your install id even when Usage statistics is off. If you email **privacy@heynatively.com**, we will also
 delete the events already reported for your device and account.
 
 The switch does not change the records described in §3.2 (the usage ledger, licence activity, the
@@ -237,7 +238,7 @@ when you have one, your trial, Natively key or Pro licence.
   them, how many transcript lines came out (a count, never the text), which speech service was used
   and the kind of audio device; when a setting changes, which one (the AI or speech service, Auto
   Answer, the mode, Undetectable) and what it changed to, never a key; whether the app has permission to use the microphone and to record the screen, and when that changes; the kind of audio devices in use (never their names), when they change, and when capture starts, stops or fails; when app windows open, close, stop responding or crash, and when click-through or Undetectable is turned on or off; whether each keyboard shortcut could be registered; the results of key, licence and update checks; a summary of how much memory and processor time the app used during each meeting and each run, and a note when memory use gets very high; an identifier for each launch of the app and each meeting, and the order of events within a launch; the app version, the operating system and its version, the processor type, the random installation identifier, your hardware identifier, and the country your
-  connection comes from (worked out from the address, which is not kept).
+  connection comes from (worked out from the address, which is not kept with the event).
 - **What they never contain:** anything you say, see or type: no audio, transcript, prompt, answer,
   note, document, résumé, screenshot or clipboard content, and no API key, password, licence key
   or hash of one. The app removes these before sending, and our server removes them again before
@@ -264,7 +265,11 @@ when you have one, your trial, Natively key or Pro licence.
 
 ### 3.3 What payment processors handle
 
-Payments are processed by **Dodo Payments**. Card details, bank details, and similar payment-instrument data are handled by Dodo and are subject to Dodo's privacy policy. We receive transaction metadata from Dodo (order ID, amount, currency, status, billing email, and the installation identifier and screen name the app attached to the checkout link — see §3.2.1) but we do **not** receive or store full card or bank details on our servers.
+Payments are processed by **Dodo Payments**. Card details, bank details, and similar payment-instrument data are handled by Dodo and are subject to Dodo's privacy policy. We receive transaction metadata from Dodo (order ID, amount, currency, status, billing email, and the installation identifier and screen name the app attached to the checkout link — see §3.2.1) but we do **not** receive or store full card or bank details on our servers. Dodo Payments records your acceptance of our terms, with your network address and browser, when you buy.
+
+### 3.3.1 Purchase and licence security
+
+When you start a checkout, activate a licence, and once a day while a licence or Natively key is saved in the app, we store your network (IP) address, your browser or app details (the user agent), and your country. We keep this for 180 days and use it only to prevent fraud and to answer payment disputes. It is not used for analytics or marketing, and it is not shared, except with our payment provider (Dodo Payments) when a payment is disputed. Checkout links from the app and these licence check-ins carry your install id even when Usage statistics is off.
 
 ### 3.4 What software updates send
 
@@ -274,6 +279,10 @@ The desktop application periodically checks for updates. Update checks reach **G
 - Your operating-system family and architecture (e.g., macOS arm64, Windows x64, Linux x64).
 
 This is the standard data sent by any GitHub-hosted update check and is governed by GitHub's privacy policy. No personal identifiers are sent.
+
+### 3.4.1 In-app messages
+
+The app asks our server once a day (by default) which messages it should show, sending the same account details it sends for other requests, its version and platform. When Usage statistics is on, we record which messages were sent to, shown to and clicked by your account or install, to measure them. With Usage statistics off, nothing about messages is recorded.
 
 ### 3.5 Phone Mirror (Beta)
 

@@ -69,7 +69,7 @@ export class CardLedger {
     try {
       const parsed = JSON.parse(raw);
       if (!isLedgerShape(parsed)) throw new Error('unexpected shape');
-      return { ...parsed, imported: parsed.imported ?? {}, lastPromoShownAt: parsed.lastPromoShownAt ?? null };
+      return { ...parsed, imported: parsed.imported ?? {}, lastPromoShownAt: parsed.lastPromoShownAt ?? null, lastServerNoticeShownAt: parsed.lastServerNoticeShownAt ?? null };
     } catch (e: any) {
       console.warn(`[CardLedger] Unreadable ${FILE_NAME} (${e?.message}); keeping it as .bak and starting fresh`);
       try { fs.renameSync(this.filePath, this.filePath + '.bak'); } catch { /* best effort */ }
@@ -103,6 +103,7 @@ export class CardLedger {
         ...parsed,
         imported: parsed.imported ?? {},
         lastPromoShownAt: parsed.lastPromoShownAt ?? null,
+        lastServerNoticeShownAt: parsed.lastServerNoticeShownAt ?? null,
         launchCount: parsed.launchCount + this.pendingLaunches,
       };
       this.pendingLaunches = 0;

@@ -14,7 +14,7 @@
 // design on the table — and returns:
 //
 //   signals    BOUNDED enums + example ids, safe for the registered/cached
-//              system prompt (promptSystemV2 keys a Map by prompt text);
+//              system prompt (promptSystem keys a Map by prompt text);
 //   turnBlock  the DYNAMIC part (the current design's Mermaid source), for the
 //              turn's user content — never the system prompt.
 //
@@ -635,8 +635,8 @@ export function liveQuestionWantsADrawing(turn: DiagramTurn | null | undefined):
  */
 export function spokenRouteCarriesContract(): boolean {
   try {
-    const { isPromptSystemV2Enabled } = require('./promptSystemV2') as typeof import('./promptSystemV2');
-    return isPromptSystemV2Enabled();
+    const { isPromptSystemEnabled } = require('./promptSystem') as typeof import('./promptSystem');
+    return isPromptSystemEnabled();
   } catch {
     return false;
   }

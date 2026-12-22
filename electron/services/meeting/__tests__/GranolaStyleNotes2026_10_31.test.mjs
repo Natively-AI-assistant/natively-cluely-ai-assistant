@@ -24,7 +24,7 @@ const { MeetingSummaryReducer, AUTO_ACTION_ITEMS_SECTION_ID } = await load('serv
 const { TranscriptNormalizer } = await load('services/meeting/TranscriptNormalizer.js');
 const { buildChunkPrompt, autoHeadingsTask } = await load('services/meeting/ChunkSummaryGenerator.js');
 const { buildNotesDocument } = await load('services/outputs/notesDocument.js');
-const { resolveV2SystemPrompt } = await load('llm/promptSystemV2.js');
+const { resolveSystemPrompt } = await load('llm/promptSystem.js');
 
 const ev = [{ speakerName: 'Mei', quote: 'said so', timestampMs: 1000 }];
 const atom = (over = {}) => ({
@@ -96,7 +96,7 @@ test('exports skip the action items section; they list the action items themselv
 });
 
 test('"What did I miss" is two or three plain bullets with the figures said, no labels, no "the interviewer"', () => {
-    const prompt = resolveV2SystemPrompt({ action: 'catch_me_up', tier: 'cloud' }) ?? '';
+    const prompt = resolveSystemPrompt({ action: 'catch_me_up', tier: 'cloud' }) ?? '';
     assert.match(prompt, /two or three "- " bullets/);
     assert.match(prompt, /never call anyone "the interviewer"/);
     assert.match(prompt, /No labels, headings or bold/);

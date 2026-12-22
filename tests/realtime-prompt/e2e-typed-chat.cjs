@@ -52,14 +52,14 @@ const all = (c) => `${c?.systemPrompt ?? ''}\n${c?.context ?? ''}\n${c?.message 
 // PRODUCTION-FAITHFUL (ipcHandlers gemini-chat-stream): the base prompt is the v2
 // system prompt from resolveManualChatBasePrompt, and skipModeInjection is
 // `isCodingChat` — TRUE on every coding turn.
-const { resolveV2SystemPrompt } = require(d('llm/promptSystemV2.js'));
+const { resolveSystemPrompt } = require(d('llm/promptSystem.js'));
 const { isCodingAnswerType } = require(d('llm/AnswerPlanner.js'));
 async function drive(via, message, answerType) {
   const helper = new LLMHelper(undefined, false);
   const calls = spy(helper);
   const coding = isCodingAnswerType(answerType);
   // NO override: LLMHelper resolves the v2 prompt ITSELF, inside its own bundle's
-  // registry, so isV2ComposedPrompt() is true — as in production's single bundle.
+  // registry, so isComposedPrompt() is true — as in production's single bundle.
   // (Passing a prompt resolved in ANOTHER bundle is not recognised as v2 and the
   // 40k legacy mode template gets appended: a harness artefact, not production.)
   const base = undefined;

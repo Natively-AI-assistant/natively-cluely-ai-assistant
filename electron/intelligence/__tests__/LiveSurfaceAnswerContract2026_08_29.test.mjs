@@ -46,15 +46,15 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '../../..');
 const cjsRequire = createRequire(import.meta.url);
-const { resolveV2SystemPrompt } = cjsRequire(
-  path.resolve(repoRoot, 'dist-electron/electron/llm/promptSystemV2.js'));
+const { resolveSystemPrompt } = cjsRequire(
+  path.resolve(repoRoot, 'dist-electron/electron/llm/promptSystem.js'));
 
 const SPOKEN_WORDS = /exact words the user should say/;
 const CODING_SECTIONS = /Complexity|Dry Run/i;
 const ADDRESSED_RULE = /directly addressed/;
 
 const compose = (action, codingTask, templateType = 'team-meet') =>
-  String(resolveV2SystemPrompt({
+  String(resolveSystemPrompt({
     action, codingTask, tier: 'standard',
     activeMode: { id: 'm', templateType, name: templateType },
   }) || '');

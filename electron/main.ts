@@ -8,6 +8,7 @@
 // ============================================================================
 import './nativeArchGate';
 import { summarizeRunEnd } from '../src/lib/funnel/runEnd.mjs';
+import { applyCaptureFallback, captureFallbackPath, setCaptureStartSink, systemAudioForceSck, type AudioStartState } from './audio/captureStartGuard';
 import { speechFailureCause } from '../src/lib/funnel/speechFailure.mjs';
 import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
 // Dev-only prompt recorder: must wrap fetch before any SDK client exists (inert unless NATIVELY_PROMPT_DEBUG=1, never when packaged).
@@ -1361,6 +1362,7 @@ import { MicrophoneCapture } from "./audio/MicrophoneCapture"
 import { AudioDevices } from "./audio/AudioDevices"
 import { isInternalCaptureDevice, resolveRequestedInputDevice } from "./audio/audioDeviceSelection.mjs"
 import { loadNativeModule } from "./audio/nativeModuleLoader"
+import { pickActiveWindow, activeWindowCaptureArea } from "./activeWindowCapture"
 import { GoogleSTT } from "./audio/GoogleSTT"
 import { MissingKeySTT } from "./audio/MissingKeySTT"
 import { MicEchoGuard } from "./audio/micEchoGuard"
@@ -1908,6 +1910,8 @@ export class AppState {
     // Before any local speech channel is built or warmed: both read it once,
     // when they are created (Settings > Audio > Local Models).
     setCohereSharedWorkerChoice(settingsManager.get('localCohereSharedWorker'));
+    // The user's name for answer code that must not load this file (services/userNameSource.ts).
+    try { (require('./services/userNameSource') as typeof import('./services/userNameSource')).setUserNameSource(() => this.currentUserName()); } catch { /* answers then compose without it */ }
     this._ambientChatEnabled = settingsManager.get('ambientChatEnabled') ?? false;
     this._autoAnswerEnabled = settingsManager.get('autoAnswerEnabled') ?? false;
     // Send any shared Auto Answer meeting left over from an earlier run (quit
@@ -2340,6 +2344,9 @@ export class AppState {
         } else if (actionId === 'general:selective-screenshot') {
           const mainWindow = this.getMainWindow();
           this.sendToWindow(mainWindow, 'global-shortcut', { action: 'selectiveScreenshot' });
+        } else if (actionId === 'general:active-window-screenshot') {
+          const mainWindow = this.getMainWindow();
+          this.sendToWindow(mainWindow, 'global-shortcut', { action: 'activeWindowScreenshot' });
         } else if (actionId === 'general:capture-and-process') {
           // Single-trigger: capture current screen then immediately request AI analysis
           await this.captureScreenAndProcess();
@@ -4544,9 +4551,12 @@ export class AppState {
     const T = loadAutoAnswerPremium();
     const { nativelyApiBase } = require('./services/nativelyApiBase');
     const { nativelyIdentityHeaders } = require('./services/nativelyIdentity') as typeof import('./services/nativelyIdentity');
+    const { withNoticesVersion } = require('./services/notices/noticeHooks') as typeof import('./services/notices/noticeHooks');
     const up = T.createTrainingUploader({
       dir: path.join(app.getPath('userData'), 'training-outbox'),
       apiBase: () => nativelyApiBase(),
+      // a keyed answer carries the server's notice set version (server notices)
+      fetchImpl: withNoticesVersion((...args: Parameters<typeof fetch>) => fetch(...args)),
       installId: () => { try { return require('./services/InstallPingManager').getOrCreateInstallId(); } catch { return undefined; } },
       // The same callers the shared-notes route accepts: key, trial token, or the
       // signed install token (free users without a trial).
@@ -7436,6 +7446,12 @@ export class AppState {
       // Only watch when we're on the default route. If the user explicitly
       // picked an output device, respect that choice.
       if (this._lastRequestedOutputDeviceId) return;
+      // The crash fallback (captureStartGuard, macOS) opens system audio on
+      // strict ScreenCaptureKit whatever was requested: it captures every
+      // output already, so an output change needs no rebuild (each would be a
+      // full SCK teardown and restart, an audio gap of seconds). It never lands
+      // on the tap either, so the SCK re-probe watcher has nothing to undo.
+      if (systemAudioForceSck()) return;
       if (this._defaultOutputSwitchInProgress) return;
       if (!this.systemAudioCapture) return;
 
@@ -10519,6 +10535,38 @@ export class AppState {
     })
   }
 
+  /**
+   * Active Window Screenshot (#849): the screen cropped to the window the user
+   * is working in. The window is read BEFORE the capture session hides
+   * Natively's windows: hiding a focused launcher hands focus to another app.
+   */
+  public async takeActiveWindowScreenshot(restoreFocus: boolean = true): Promise<string> {
+    const platform = process.platform;
+    if (platform !== 'darwin' && platform !== 'win32') {
+      throw new Error(`Active window screenshot is not supported on ${platform}`);
+    }
+    const native = loadNativeModule();
+    if (typeof native?.getFrontWindows !== 'function') {
+      throw new Error('Active window screenshot needs an app update (the native module has no window list).');
+    }
+    // macOS: the frontmost app, so its window is taken and never a background
+    // app's (Windows marks the foreground window in the list itself).
+    const frontmostPid = platform === 'darwin' && typeof native.getFrontmostAppPid === 'function'
+      ? native.getFrontmostAppPid()
+      : null;
+    const target = pickActiveWindow(native.getFrontWindows(24), platform, process.pid, frontmostPid);
+    const area = target
+      ? activeWindowCaptureArea(target, platform, screen.getAllDisplays(), (r) => screen.screenToDipRect(null, r))
+      : null;
+    if (!target || !area) {
+      throw new Error('No window to capture. Click the window you want, then press the shortcut again.');
+    }
+    console.log(`[AppState] Active window screenshot: ${target.owner || 'unknown app'} at ${JSON.stringify(area)}`);
+    return this.withScreenshotCaptureSession('selective', restoreFocus, () =>
+      this.screenshotHelper.takeSelectiveScreenshot(area)
+    )
+  }
+
   public async getImagePreview(filepath: string): Promise<string> {
     return this.screenshotHelper.getImagePreview(filepath)
   }
@@ -12068,6 +12116,10 @@ if (!gotSingleInstanceLock) {
 
 ensureNativeModuleAbi();
 
+// What the previous run left about its audio starts (captureStartGuard), read
+// with its lifecycle marker before app ready and acted on after.
+let previousRunForCaptureGuard: { crashed: boolean; audioStart: AudioStartState | undefined } = { crashed: false, audioStart: undefined };
+
 async function initializeApp() {
   logStartupPhase('initializeApp:start');
 
@@ -12184,6 +12236,16 @@ async function initializeApp() {
     // diagnostics UI, and free insurance for the very report that triggered
     // this work.
     const prev = LifecycleTracker.getInstance().readPreviousSessionMarker();
+    previousRunForCaptureGuard = {
+      crashed: !!prev && LifecycleTracker.getInstance().didPreviousSessionCrash(),
+      audioStart: prev?.audioStart,
+    };
+    // Audio capture start breadcrumbs go on this run's marker (captureStartGuard).
+    setCaptureStartSink({
+      starting: (channel, route) => LifecycleTracker.getInstance().noteAudioStart(channel, route),
+      stage: (channel, stage) => LifecycleTracker.getInstance().noteAudioStage(channel, stage),
+      settled: (channel) => LifecycleTracker.getInstance().clearAudioStart(channel),
+    });
     if (prev && LifecycleTracker.getInstance().didPreviousSessionCrash()) {
       console.warn(
         `[Lifecycle] previous session ended unexpectedly: ` +
@@ -12201,6 +12263,25 @@ async function initializeApp() {
   // 2. Wait for app to be ready
   logStartupPhase('before-app-whenReady');
   await app.whenReady()
+  // A run that died while system audio was starting moves macOS system audio
+  // to ScreenCaptureKit for this app version (captureStartGuard). Before any
+  // meeting can start.
+  try {
+    applyCaptureFallback({
+      file: captureFallbackPath(app.getPath('userData')),
+      platform: process.platform,
+      previousRunCrashed: previousRunForCaptureGuard.crashed,
+      previousAudioStart: previousRunForCaptureGuard.audioStart,
+      currentVersion: app.getVersion(),
+      // Read only on macOS, and only consulted when the crashed step is unknown.
+      screenRecordingGranted: process.platform === 'darwin' && (() => {
+        try { return systemPreferences.getMediaAccessStatus('screen') === 'granted'; } catch { return false; }
+      })(),
+      log: (line) => console.warn(line),
+    });
+  } catch (err) {
+    console.warn('[CaptureStartGuard] fallback decision failed (non-fatal):', err);
+  }
   nativeOomTrace.initialize()
   nativeOomTrace.record('app-ready', {
     pid: process.pid,
@@ -13518,6 +13599,26 @@ if (process.env.THINKING_MATRIX === '1') {
   }, 4000);
   mcpStartTimer.unref?.();
   app.once('before-quit', () => clearTimeout(mcpStartTimer));
+
+  // Server notices (2026-12-20): the first check is off the launch path, after
+  // the identity source and credentials above are ready. A development run
+  // without NATIVELY_NOTICES_URL leaves it off. On quit the pending state is
+  // written at once and queued events are sent if the network allows.
+  const noticesStartTimer = setTimeout(() => {
+    try { require('./services/notices/NoticeService').NoticeService.getInstance().start(); } catch (err) {
+      console.warn('[Init] server notices not started (non-fatal):', (err as Error)?.message);
+    }
+  }, 5000);
+  noticesStartTimer.unref?.();
+  const stopNotices = () => {
+    try { require('./services/notices/NoticeService').NoticeService.getInstance().shutdown(); } catch { /* never in the way of the exit */ }
+  };
+  app.once('before-quit', () => {
+    clearTimeout(noticesStartTimer);
+    stopNotices();
+  });
+  // restart-app and a Windows session end can exit without before-quit
+  process.once('exit', stopNotices);
 
   maybeForceDevPermissionBanner(appState);
 

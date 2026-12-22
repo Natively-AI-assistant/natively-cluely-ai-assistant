@@ -394,6 +394,34 @@ describe('the app: LicenseManager, the wiring, the relay and the funnel', { skip
     assert.equal((await h.lm.activateWithApiKey(API_KEY)).success, true);
     assert.deepEqual(h.headers(), { 'x-natively-device': HWID }, 'the API key is never hashed into the licence header');
   });
+  test('activating a licence reports it to /v1/evidence/presence; the seller check that rewrites the file does not', async () => {
+    const h = await launch(profile(null));
+    const reported = () => h.to('/v1/evidence/presence').filter((c) => JSON.parse(c.body).kind === 'licence_activated');
+    assert.deepEqual(await h.lm.activateLicense(GUMROAD), { success: true });
+    await settle();
+    assert.equal(reported().length, 1);
+    assert.deepEqual(JSON.parse(reported()[0].body), { kind: 'licence_activated', install_id: INSTALL });
+    assert.equal(reported()[0].headers['x-natively-licence'], GUMROAD_HASH);
+    assert.equal(reported()[0].headers['x-natively-device'], HWID);
+    assert.ok(!JSON.stringify(reported()[0]).includes(GUMROAD), 'never the key');
+    await h.lm.isPremiumAsync();
+    await settle();
+    assert.equal(reported().length, 1, 'a re-check is not an activation');
+    globalThis.__identityTest.native.verifyDodoKey = async () => 'OK:lki_1';
+    await h.lm.deactivate();
+    // The app activating by itself (re-checks, the pack switch, a restore:
+    // the 'app' default) is not the person's activation (review 2026-12-21).
+    assert.equal((await h.lm.activateWithApiKey(API_KEY)).success, true);
+    await settle();
+    assert.equal(reported().length, 1, 'an activation the app ran is not reported');
+    await h.lm.deactivate();
+    // A key the person saved under AI Providers is (set-natively-api-key).
+    assert.equal((await h.lm.activateWithApiKey(API_KEY, 'entry', 'user')).success, true);
+    await settle();
+    assert.equal(reported().length, 2);
+    assert.equal(reported()[1].headers['x-natively-key'], API_KEY);
+    assert.equal(reported()[1].headers['x-natively-licence'], undefined);
+  });
   test('a licence file that names no seller: no licence header until the seller check names it', async () => {
     const h = await launch(profile({ key: GUMROAD }));
     assert.deepEqual(h.headers(), { 'x-natively-device': HWID });
@@ -691,9 +719,26 @@ const HANDED_ON = {
   'electron/services/FunnelTelemetry.ts': [/endpoint: this\.endpoint\('funnel'\)/, /nativelyIdentityHeaders\(this\.endpoint\('funnel'\)\)/, /if \(!dev\) return `\$\{NATIVELY_API_URL\}\/v1\/telemetry\/\$\{name\}`/, /const NATIVELY_API_URL = nativelyApiBase\(\)/],
   'electron/services/telemetry/desktopRelay.ts': [/process\.env\.NATIVELY_TELEMETRY_ENDPOINT \|\| `\$\{nativelyApiBase\(\)\}\/v1\/telemetry\/desktop`/],
   'electron/services/diagnosticReportWiring.ts': [/endpoint: `\$\{nativelyApiBase\(\)\}\/v1\/diagnostics\/report`/],
-  'electron/services/nativelyIdentityWiring.ts': [/endpoint: `\$\{nativelyApiBase\(\)\}\/v1\/licence\/identify`/],
+  'electron/services/nativelyIdentityWiring.ts': [/endpoint: `\$\{nativelyApiBase\(\)\}\/v1\/licence\/identify`/, /endpoint: `\$\{nativelyApiBase\(\)\}\/v1\/evidence\/presence`/],
+  // The pure presence core posts to the endpoint the wiring gives it (above).
+  'electron/services/evidencePresenceCore.mjs': [/fetchImpl\(endpoint, \{/],
   'electron/rag/providers/NativelyEmbeddingProvider.ts': [/nativelyIdentityHeaders\(this\.baseUrl\)/, /fetch\(`\$\{this\.baseUrl\}\/v1\/embed`/],
   'src/lib/funnel/funnelClient.mjs': [/fetchImpl\(deps\.endpoint, \{/],
+  // Server notices (2026-12-21): the daily check takes only the licence hash
+  // out of the identity headers (NOTICE_IDENTITY_HEADERS), never the device id,
+  // because the server's caller profile reads nothing else and the check goes
+  // with Usage statistics off too. It asks nativelyIdentityHeaders(url) with
+  // the check's own URL, so a development server that is not ours gets nothing,
+  // and production is nativelyApiBase()/v1/notices.
+  'electron/services/notices/NoticeService.ts': [/return `\$\{nativelyApiBase\(this\.env\)\}\/v1\/notices`/, /\(this\.opts\.identityHeaders \?\? nativelyIdentityHeaders\)\(url\)/, /for \(const name of NOTICE_IDENTITY_HEADERS\)/],
+};
+/**
+ * Files that name an identity header by hand, and which names: each one only
+ * picks that header out of nativelyIdentityHeaders(), never writes a value.
+ */
+const NAMED_BY_HAND = {
+  // the one header the notice check keeps (see HANDED_ON above); never x-natively-device
+  'electron/services/notices/NoticeService.ts': ['x-natively-licence'],
 };
 const DEFINED_IN = ['electron/services/nativelyIdentityCore.mjs', 'electron/services/nativelyIdentity.ts'];
 
@@ -745,7 +790,10 @@ function inspect(rel, text) {
         problems.push(`${line(s)} sends the device header to ${url}, which is not plainly our server`);
       }
     }
-    for (const n of all(sf, (x) => ts.isStringLiteralLike(x) && /^x-natively-(device|licence)$/i.test(x.text))) problems.push(`${line(n)} writes an identity header by hand`);
+    for (const n of all(sf, (x) => ts.isStringLiteralLike(x) && /^x-natively-(device|licence)$/i.test(x.text))) {
+      if (NAMED_BY_HAND[rel]?.includes(n.text.toLowerCase())) continue;
+      problems.push(`${line(n)} writes an identity header by hand`);
+    }
   }
   return problems;
 }
@@ -768,6 +816,14 @@ describe('contract', () => {
       assert.match(text, IDENTITY_CALL, rel);
       for (const re of lines) assert.match(text, re, rel);
     }
+  });
+  test('the notice check keeps the licence hash only, never the device id', () => {
+    const text = read('electron/services/notices/NoticeService.ts');
+    assert.match(text, /export const NOTICE_IDENTITY_HEADERS: readonly string\[\] = Object\.freeze\(\['x-natively-licence'\]\);/);
+    assert.doesNotMatch(text, /x-natively-device'/, 'the device header is never named, so never picked');
+    assert.doesNotMatch(text, /\.\.\.nativelyIdentityHeaders\(|Object\.assign\([^)]*nativelyIdentityHeaders/, 'the identity set is never copied whole');
+    // the allowance does not cover the device header
+    assert.equal(inspect('electron/services/notices/NoticeService.ts', "const h = { 'x-natively-device': id };").length, 1);
   });
   test('the scan sees what it is for', () => {
     const t = (text) => inspect('x.ts', text).length;

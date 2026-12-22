@@ -19,6 +19,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import type { NotesDocument } from './notesDocument';
 import { nativelyIdentityHeaders } from '../nativelyIdentity';
+import { withNoticesVersion } from '../notices/noticeHooks';
 import { ConnectionError, httpRequest, type FetchLike } from './httpRequest';
 import { readTextFileSync, writeFileAtomicSync, type AtomicFileDeps } from './atomicFile';
 import type { MeetingDeleteHandle, MeetingDeleteTarget } from '../../db/meetingDeleteObservers';
@@ -331,7 +332,8 @@ export async function createShareLink(payload: SharePayload, opts: ShareApiOptio
             json: { notes: payload },
             headers: { ...nativelyIdentityHeaders(opts.apiBase), ...callerHeaders(opts) },
             timeoutMs: opts.timeoutMs ?? 20_000,
-            fetchImpl: opts.fetchImpl,
+            // a keyed answer carries the server's notice set version (server notices)
+            fetchImpl: withNoticesVersion(opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike)),
         });
         const d = res.data;
         if (!d?.ok || typeof d.id !== 'string' || typeof d.url !== 'string' || typeof d.revokeToken !== 'string') {

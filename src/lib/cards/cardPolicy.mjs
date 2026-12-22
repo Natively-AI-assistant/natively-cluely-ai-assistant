@@ -42,6 +42,12 @@ export const CARDS = Object.freeze({
   // after "Not now", 3 times at most. Two ids, so retiring one keeps the other.
   auto_answer_paid: Object.freeze({ cls: 'survey', priority: null, gapMs: 3 * DAY_MS, maxShows: 3 }),
   auto_answer_free: Object.freeze({ cls: 'survey', priority: null, gapMs: 3 * DAY_MS, maxShows: 3 }),
+  // A message from the server (2026-12-20, src/lib/notices/). Skips the promo budget and
+  // day one; keeps the single slot, the card spacing and the no-meeting rule (the
+  // scheduler's); is separated from promo cards by SERVER_PROMO_SEPARATION_MS both ways.
+  // Per-campaign limits (max shows, gaps, retirement) are the notice client's, per device,
+  // so later / never / acted change nothing here.
+  server_notice: Object.freeze({ cls: 'server', priority: null }),
 });
 
 export const OUTCOMES = Object.freeze(['shown', 'acted', 'later', 'never', 'interrupted']);
@@ -66,6 +72,9 @@ export const DAY_ONE_MS = DAY_MS;
  */
 export const ONBOARDING_GAP_MS = DAY_MS;
 
+/** A server notice and a promotional card never show within 24 hours of each other. */
+export const SERVER_PROMO_SEPARATION_MS = DAY_MS;
+
 const DEFAULT_ENTRY = Object.freeze({
   shows: 0,
   strikes: 0,
@@ -79,7 +88,7 @@ const DEFAULT_ENTRY = Object.freeze({
 
 /** @returns {import('./cardPolicy.d.mts').Ledger} */
 export function emptyLedger(now) {
-  return { version: 1, firstLaunchAt: now, launchCount: 0, lastPromoShownAt: null, imported: {}, cards: {} };
+  return { version: 1, firstLaunchAt: now, launchCount: 0, lastPromoShownAt: null, lastServerNoticeShownAt: null, imported: {}, cards: {} };
 }
 
 /** A card's record, with defaults for a card never seen. */
@@ -107,12 +116,20 @@ function withEntry(ledger, id, entry) {
  *   its own gap.
  * - never: retires at once.
  * - interrupted (app quit or crashed while open): nothing changes.
+ * - server notice: only `shown` changes anything (counts, and stamps
+ *   lastServerNoticeShownAt for the 24 h separation from promo cards).
  */
 export function applyOutcome(ledger, id, outcome, now, meta = {}) {
   assertCard(id);
   if (!OUTCOMES.includes(outcome)) throw new Error(`unknown outcome: ${outcome}`);
   const card = CARDS[id];
   const e = entryOf(ledger, id);
+
+  // A server notice's own limits live in the notice client: only a showing is recorded.
+  if (card.cls === 'server') {
+    if (outcome !== 'shown') return ledger;
+    return { ...withEntry(ledger, id, { ...e, shows: e.shows + 1, lastShownAt: now }), lastServerNoticeShownAt: now };
+  }
 
   switch (outcome) {
     case 'interrupted':
@@ -221,8 +238,10 @@ export function dayOneOver(ledger, now) {
  * Milliseconds until the ledger allows this card (0 = now), or null when it
  * never will (retired, or not a card). Promotional cards also wait for day one
  * and the promo budget; onboarding cards for 24 hours after the last onboarding
- * card; survey cards only for their own wait. The scheduler turns this into
- * its next deadline and adds the per-launch cap, which the ledger cannot know.
+ * card; survey cards only for their own wait. Promotional cards also wait 24
+ * hours after a server notice; a server notice waits only 24 hours after a
+ * promotional card. The scheduler turns this into its next deadline and adds the
+ * per-launch cap, which the ledger cannot know.
  */
 export function msUntilCardAllowed(ledger, id, now) {
   if (!Object.prototype.hasOwnProperty.call(CARDS, id)) return null;
@@ -234,6 +253,10 @@ export function msUntilCardAllowed(ledger, id, now) {
   if (CARDS[id].cls === 'promo') {
     at = Math.max(at, ledger.firstLaunchAt + DAY_ONE_MS);
     if (isNum(ledger.lastPromoShownAt)) at = Math.max(at, ledger.lastPromoShownAt + PROMO_BUDGET_MS);
+    at = Math.max(at, serverSeparationEndsAt(ledger) ?? at);
+  } else if (CARDS[id].cls === 'server') {
+    // Not day one, not the 72 h budget: only the 24 h after a promo card.
+    if (isNum(ledger.lastPromoShownAt)) at = Math.max(at, ledger.lastPromoShownAt + SERVER_PROMO_SEPARATION_MS);
   } else if (CARDS[id].cls === 'onboarding') {
     const lastOnboarding = lastOnboardingShownAt(ledger);
     if (lastOnboarding !== null) at = Math.max(at, lastOnboarding + ONBOARDING_GAP_MS);
@@ -241,12 +264,21 @@ export function msUntilCardAllowed(ledger, id, now) {
   return at - now;
 }
 
+/** When promo cards may show again after a server notice (ms), or null when none has shown. */
+function serverSeparationEndsAt(ledger) {
+  const t = ledger?.lastServerNoticeShownAt;
+  return isNum(t) ? t + SERVER_PROMO_SEPARATION_MS : null;
+}
+
 /**
- * The promotional card to show now, or null: past day one, budget open, and
+ * The promotional card to show now, or null: past day one, budget open, 24 hours
+ * clear of the last server notice, and
  * the highest-priority available card among the eligible candidates.
  */
 export function pickPromotional(candidateIds, ledger, now) {
   if (!dayOneOver(ledger, now) || !promoBudgetOpen(ledger, now)) return null;
+  const clearAt = serverSeparationEndsAt(ledger);
+  if (clearAt !== null && now < clearAt) return null;
   const promos = candidateIds
     .filter((id) => CARDS[id]?.cls === 'promo' && isCardAvailable(ledger, id, now))
     .sort((a, b) => CARDS[a].priority - CARDS[b].priority);

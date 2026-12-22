@@ -193,7 +193,7 @@ impl SpeakerInput {
             ));
         }
 
-        println!("[SpeakerInput] Initializing ScreenCaptureKit audio capture...");
+        crate::capture_log::record("[SpeakerInput] Initializing ScreenCaptureKit audio capture...".to_string());
 
         // ScreenCaptureKit captures ALL system audio, not per-device. If the
         // user picked a non-default output device they should be told that
@@ -321,7 +321,7 @@ impl SpeakerInput {
             ));
         }
 
-        println!("[SpeakerInput] Starting ScreenCaptureKit stream...");
+        crate::capture_log::record("[SpeakerInput] Starting ScreenCaptureKit stream...".to_string());
 
         use std::sync::{Condvar, Mutex};
 
@@ -336,7 +336,7 @@ impl SpeakerInput {
                 println!("[SpeakerInput] Check Screen Recording permission in System Settings!");
                 Err(anyhow::anyhow!("SCK start failed: {:?}", e))
             } else {
-                println!("[SpeakerInput] ✅ Stream started successfully!");
+                crate::capture_log::record("[SpeakerInput] ScreenCaptureKit stream started".to_string());
                 Ok(())
             };
             let (lock, cvar) = &*pair_clone;
@@ -422,13 +422,24 @@ impl Drop for SpeakerStream {
         let stop_pair = Arc::new((Mutex::new(false), Condvar::new()));
         let pair_clone = stop_pair.clone();
 
-        self.stream.stop_with_ch(move |_| {
-            println!("[SpeakerStream] Stream stopped");
-            let (lock, cvar) = &*pair_clone;
-            let mut stopped = lock.lock().unwrap();
-            *stopped = true;
-            cvar.notify_one();
-        });
+        // An NSException here would be uncaught on this thread and end the app
+        // (see macos.rs objc_guard); a failed stop only skips the wait below.
+        let stream = &self.stream;
+        if let Err(ex) = cidre::ns::try_catch(|| {
+            stream.stop_with_ch(move |_| {
+                println!("[SpeakerStream] Stream stopped");
+                let (lock, cvar) = &*pair_clone;
+                let mut stopped = lock.lock().unwrap();
+                *stopped = true;
+                cvar.notify_one();
+            })
+        }) {
+            crate::capture_log::record(format!(
+                "[SpeakerStream] stopCapture raised an Objective-C exception: {}",
+                ex.reason().map(|r| r.to_string()).unwrap_or_default()
+            ));
+            return;
+        }
 
         // Wait for stop completion (max 2 seconds)
         let (lock, cvar) = &*stop_pair;

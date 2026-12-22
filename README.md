@@ -535,28 +535,28 @@ For a single interview week or a few calls. Each pack is Natively Pro plus AI, t
 **Don't start the long way.** Skip the 20-minute manual setup. One Natively plan skips all of it: AI, transcription and web search are ready immediately. Yearly plans and packs are in the app under **Settings → Plans & Billing**.
 
 <p align="center">
-  <a href="https://checkout.dodopayments.com/buy/pdt_0NbFixGmD8CSeawb5qvVl">
+  <a href="https://heynatively.com/checkout?to=https%3A%2F%2Fcheckout.dodopayments.com%2Fbuy%2Fpdt_0NbFixGmD8CSeawb5qvVl">
     <img src="https://img.shields.io/badge/Standard_Plan-Subscribe_Now-94a3b8?style=for-the-badge&logo=fastapi&logoColor=white" />
   </a>
-  <a href="https://checkout.dodopayments.com/buy/pdt_0NcM6Aw0IWdspbsgUeCLA">
+  <a href="https://heynatively.com/checkout?to=https%3A%2F%2Fcheckout.dodopayments.com%2Fbuy%2Fpdt_0NcM6Aw0IWdspbsgUeCLA">
     <img src="https://img.shields.io/badge/Pro_Plan-Subscribe_Now-8b5cf6?style=for-the-badge&logo=fastapi&logoColor=white" />
   </a>
-  <a href="https://checkout.dodopayments.com/buy/pdt_0NcM7JElX4Af6LNVFS1Yf">
+  <a href="https://heynatively.com/checkout?to=https%3A%2F%2Fcheckout.dodopayments.com%2Fbuy%2Fpdt_0NcM7JElX4Af6LNVFS1Yf">
     <img src="https://img.shields.io/badge/Max_Plan-Subscribe_Now-6366f1?style=for-the-badge&logo=fastapi&logoColor=white" />
   </a>
-  <a href="https://checkout.dodopayments.com/buy/pdt_0NcM7rC2kAb69TFKsZnUU">
+  <a href="https://heynatively.com/checkout?to=https%3A%2F%2Fcheckout.dodopayments.com%2Fbuy%2Fpdt_0NcM7rC2kAb69TFKsZnUU">
     <img src="https://img.shields.io/badge/Ultra_Plan-Subscribe_Now-fbbf24?style=for-the-badge&logo=fastapi&logoColor=white" />
   </a>
-  <a href="https://checkout.dodopayments.com/buy/pdt_0NtIl4rC1vZobRVHwTyl2">
+  <a href="https://heynatively.com/checkout?to=https%3A%2F%2Fcheckout.dodopayments.com%2Fbuy%2Fpdt_0NtIl4rC1vZobRVHwTyl2">
     <img src="https://img.shields.io/badge/Unlimited_Plan-Subscribe_Now-7c83db?style=for-the-badge&logo=fastapi&logoColor=white" />
   </a>
 </p>
 
 <p align="center">
-  <a href="https://checkout.dodopayments.com/buy/pdt_0NrMWztmLVYzyt4L9SQJd">
+  <a href="https://heynatively.com/checkout?to=https%3A%2F%2Fcheckout.dodopayments.com%2Fbuy%2Fpdt_0NrMWztmLVYzyt4L9SQJd">
     <img src="https://img.shields.io/badge/Light_Pack-$5_one--time-22c55e?style=for-the-badge&logo=fastapi&logoColor=white" />
   </a>
-  <a href="https://checkout.dodopayments.com/buy/pdt_0NrMX0EGK6xaJYhsWRIla">
+  <a href="https://heynatively.com/checkout?to=https%3A%2F%2Fcheckout.dodopayments.com%2Fbuy%2Fpdt_0NrMX0EGK6xaJYhsWRIla">
     <img src="https://img.shields.io/badge/Heavy_Pack-$10_one--time-16a34a?style=for-the-badge&logo=fastapi&logoColor=white" />
   </a>
 </p>
@@ -614,10 +614,10 @@ While Natively is **free for personal, educational, research, and non-commercial
 | **Priority Feature Access & Support**               |      ❌       |      ✅      |
 
 <p align="center">
-  <a href="https://checkout.dodopayments.com/buy/pdt_0NbHo6EnXlNPqNcZ14OTi">
+  <a href="https://heynatively.com/checkout?to=https%3A%2F%2Fcheckout.dodopayments.com%2Fbuy%2Fpdt_0NbHo6EnXlNPqNcZ14OTi">
     <img src="https://img.shields.io/badge/Lifetime_License-Unlock_Premium-facc15?style=for-the-badge&logo=fastapi&logoColor=black" />
   </a>
-  <a href="https://checkout.dodopayments.com/buy/pdt_0NcM4QBwy0CDcPV9CXaNP">
+  <a href="https://heynatively.com/checkout?to=https%3A%2F%2Fcheckout.dodopayments.com%2Fbuy%2Fpdt_0NcM4QBwy0CDcPV9CXaNP">
     <img src="https://img.shields.io/badge/Yearly_License-Unlock_Premium-black?style=for-the-badge&logo=fastapi&logoColor=white" />
   </a>
 </p>

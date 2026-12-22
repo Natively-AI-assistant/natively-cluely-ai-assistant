@@ -22,6 +22,7 @@ import appIconWin from '../../../assets/about/app-icon-win.webp';
 import { isMac } from '../../../utils/platformUtils';
 import type { McpServerStatus } from '../../../types/meetingOutputs';
 import { copyText } from '../../../lib/copyText';
+import { PREMIUM_IN_BUILD } from '../../../premium';
 
 type Snippets = NonNullable<McpServerStatus['snippets']>;
 
@@ -256,7 +257,9 @@ export const McpCard: React.FC<{ mcp: McpServerStatus; onStatus: (s: McpServerSt
         lastError.current = now;
     }, [failed, mcp.error]);
     const status = locked
-        ? (mcp.enabled ? t('Paused. Connectors are part of Natively Pro.') : t('Part of Natively Pro.'))
+        ? (!PREMIUM_IN_BUILD
+            ? t('Not available in this unofficial build.')
+            : mcp.enabled ? t('Paused. Connectors are part of Natively Pro.') : t('Part of Natively Pro.'))
         : !mcp.enabled
         ? t('Off. Nothing can read your meetings.')
         : mcp.running ? t('On. Only apps on this computer can connect.') : (mcp.error || t('Starting…'));

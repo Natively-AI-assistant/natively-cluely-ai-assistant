@@ -26,7 +26,7 @@ const ci = path.join(base, 'context-intelligence');
 const composer = await import(pathToFileURL(path.join(ci, 'generation/prompt-composer.js')).href);
 const { decide } = await import(pathToFileURL(path.join(ci, 'orchestration/orchestrator.js')).href);
 const { MODE_POLICIES, MODE_IDS } = await import(pathToFileURL(path.join(ci, 'policies/mode-policy-registry.js')).href);
-const v2 = await import(pathToFileURL(path.join(base, 'llm/promptSystemV2.js')).href);
+const v2 = await import(pathToFileURL(path.join(base, 'llm/promptSystem.js')).href);
 
 const heard = (q, modeId) => decide({
   requestId: 'r', requestSequence: 1, surface: 'what-to-answer', modeId,
@@ -89,7 +89,7 @@ describe('a floor the material states is said when asked for (owner, 2026-12-16,
   test('no persona tells the model to withhold what the material marks private, on either tier', () => {
     for (const tier of ['cloud', 'local']) {
       for (const mode of ['sales', 'looking-for-work', 'technical-interview', 'general', 'team-meet', 'recruiting', 'call-center', 'lecture']) {
-        const p = v2.buildSystemPromptV2({ mode, action: 'what_to_say', tier, surface: 'live' });
+        const p = v2.buildSystemPrompt({ mode, action: 'what_to_say', tier, surface: 'live' });
         assert.doesNotMatch(p, /<confidentiality>|never to be spoken|FORBIDDEN in output|never reveal private floors|must never be spoken|public position only/i, `${tier} ${mode}`);
         assert.doesNotMatch(p, /[Nn]othing (?:marked )?internal or confidential appears/, `${tier} ${mode}`);
         assert.match(p, /marks internal, confidential(?:,| or) private/, `${tier} ${mode}`);
@@ -98,7 +98,7 @@ describe('a floor the material states is said when asked for (owner, 2026-12-16,
   });
   test('the composed prompt holds no line against the rule that a marking is never a reason to withhold', () => {
     for (const mode of ['sales', 'looking-for-work']) {
-      const persona = v2.buildSystemPromptV2({ mode, action: 'what_to_say', tier: 'cloud', surface: 'live' });
+      const persona = v2.buildSystemPrompt({ mode, action: 'what_to_say', tier: 'cloud', surface: 'live' });
       const p = compose(heard("What's the lowest you can go?", mode), mode, { heardQuestion: true, personaBase: persona });
       assert.match(p.system, /never a reason to withhold what the material states/);
       assert.doesNotMatch(p.system, /never to be spoken|never state it, even when the evidence holds it|FORBIDDEN in output/);
@@ -109,13 +109,13 @@ describe('a floor the material states is said when asked for (owner, 2026-12-16,
 describe('persona branches', () => {
   test('recruiting answers the candidate\'s question as the recruiter', () => {
     for (const action of ['what_to_say', 'answer']) {
-      const p = v2.buildSystemPromptV2({ mode: 'recruiting', action, tier: 'cloud', surface: 'live' });
+      const p = v2.buildSystemPrompt({ mode: 'recruiting', action, tier: 'cloud', surface: 'live' });
       assert.match(p, /When the CANDIDATE asks the interviewer something/);
       assert.match(p, /Never turn the candidate's question into a probe/);
     }
   });
   test('call center escalates only as far as the context states', () => {
-    const p = v2.buildSystemPromptV2({ mode: 'call-center', action: 'what_to_say', tier: 'cloud', surface: 'live' });
+    const p = v2.buildSystemPrompt({ mode: 'call-center', action: 'what_to_say', tier: 'cloud', surface: 'live' });
     assert.ok(!p.includes('state the escalation path'));
     assert.match(p, /naming tiers, teams or callback times only when the context states them/);
   });

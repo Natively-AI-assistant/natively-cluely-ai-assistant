@@ -7,7 +7,7 @@
  * just dispatches.
  */
 
-import React, { useEffect, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 // Explicit `.ts` extension is load-bearing — see App.tsx's import of the
 // same module for why (Vite resolves the sibling orchestrator.mjs test
 // companion first on an unqualified specifier, silently loading a no-op
@@ -22,6 +22,11 @@ import { DemoVideoToaster } from './DemoVideoToaster';
 import { PurchaseReasonToaster, type PurchaseReasonChoice } from './PurchaseReasonToaster';
 import { FoundUsToaster, type FoundUsChoice } from './FoundUsToaster';
 import { SupportToaster } from '../SupportToaster';
+import { ServerNoticeCard } from '../notices/ServerNoticeCard';
+import { requestUpdateCard } from '../UpdateBanner';
+import { noticeActionRoute } from '../../lib/notices/noticeView.mjs';
+import type { NoticeButton } from '../../lib/notices/noticeSchema.mjs';
+import type { RendererNotice } from '../../types/electron';
 import ReviewPromptHost from '../ReviewPromptHost';
 import {
   NativelyApiPromoToaster,
@@ -54,6 +59,10 @@ interface HostProps {
   onOpenSettings?: (tab: string) => void;
   /** Open the Profile manager (résumé / JD). */
   onOpenProfile?: () => void;
+  /** The server notice to draw (App.tsx reads it from main), or null. */
+  serverNotice?: RendererNotice | null;
+  /** Read main's current notice again and push it into the orchestrator's user state; resolves to it. */
+  refreshServerNotice?: () => Promise<RendererNotice | null>;
 }
 
 // ─── Event channel ────────────────────────────────────────────────
@@ -102,7 +111,7 @@ export const OrchestratorProvider: React.FC<ProviderProps> = ({ children }) => {
 
 // ─── Host ─────────────────────────────────────────────────────────
 
-export const OrchestratedToasterHost: React.FC<HostProps> = ({ onOpenSettings, onOpenProfile }) => {
+export const OrchestratedToasterHost: React.FC<HostProps> = ({ onOpenSettings, onOpenProfile, serverNotice = null, refreshServerNotice }) => {
   const orch = getOrchestrator();
   // Stable subscribe/snapshot refs — .bind() would re-allocate every render.
   const orchSubscribe = React.useCallback((cb: () => void) => orch.subscribe(cb), [orch]);
@@ -112,10 +121,13 @@ export const OrchestratedToasterHost: React.FC<HostProps> = ({ onOpenSettings, o
 
   // Card ledger (toaster policy): record each showing and the first definite
   // outcome of it. A card the app takes away (unmount) records nothing.
+  // A server notice is left out: main writes its ledger entry and card event
+  // from notices:record (ipcHandlers.ts), so recording it here would count it twice.
   const recorder = React.useRef(createShowingRecorder(recordCard)).current;
   // A card a DEV override forced (devOverrides.ts) records nothing (spec §10).
   const forced = state.forcedToasterId === activeId;
   useEffect(() => {
+    if (activeId === 'server_notice') { recorder.end(); return; }
     if (activeId && !forced && Object.prototype.hasOwnProperty.call(CARDS, activeId)) recorder.start(activeId);
     else recorder.end();
   }, [activeId, forced, recorder]);
@@ -351,6 +363,16 @@ export const OrchestratedToasterHost: React.FC<HostProps> = ({ onOpenSettings, o
     case 'found_us':
       return <FoundUsToaster isOpen={true} onChoice={chooseFoundUs} onClose={onDismiss('found_us')} />;
 
+    case 'server_notice':
+      return (
+        <ServerNoticeSlot
+          notice={serverNotice}
+          forced={forced}
+          refreshServerNotice={refreshServerNotice}
+          openSettings={openSettings}
+        />
+      );
+
     case 'review_prompt':
       return (
         <ReviewPromptHost
@@ -364,4 +386,146 @@ export const OrchestratedToasterHost: React.FC<HostProps> = ({ onOpenSettings, o
     default:
       return null;
   }
+};
+// ─── Server notice ────────────────────────────────────────────────
+
+/**
+ * One notice event to main (notices:record), with the version that was drawn
+ * (main counts it against that version even if an edit arrived meanwhile). A
+ * forced (dev) showing sends nothing, like the ledger.
+ */
+function recordNotice(forced: boolean, drawn: RendererNotice, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId: string }): void {
+  if (forced) return;
+  window.electronAPI?.noticesRecord?.(drawn.campaignId, event, { ...meta, version: drawn.version })?.catch?.(() => {});
+}
+
+/**
+ * The server notice while the orchestrator has 'server_notice' active
+ * (2026-12-20). Draws only the campaign the orchestrator was told about: any
+ * other (or none) is read from main again first, and if main has nothing the
+ * card is done. Every way out closes the card first (the genie), then
+ * completes it in the orchestrator, carries out the button and asks main for
+ * the next notice.
+ *
+ * Completed, not dismissed for the launch (2026-12-21): main's notice client
+ * owns the limits. It recorded the showing (shown, at onShown) before any close,
+ * so its current() answers null for this notice from then on (the per-campaign
+ * limit, and the global gap for a live campaign), and the refresh below empties
+ * serverNotice well inside the orchestrator's 60 s spacing. A later campaign
+ * may then still show in the same launch. A forced (dev) showing records
+ * nothing in main, so it alone is dismissed for the launch.
+ */
+const ServerNoticeSlot: React.FC<{
+  notice: RendererNotice | null;
+  forced: boolean;
+  refreshServerNotice?: () => Promise<RendererNotice | null>;
+  openSettings: (tab: string) => void;
+}> = ({ notice, forced, refreshServerNotice, openSettings }) => {
+  const orch = getOrchestrator();
+  const [open, setOpen] = useState(true);
+  const afterCloseRef = useRef<(() => void) | null>(null);
+  const shownRef = useRef<string | null>(null);
+  const failedRef = useRef<string | null>(null);
+  const triedRefreshRef = useRef(false);
+
+  const wanted = orch.getUserState().serverNotice?.campaignId ?? null;
+  const stale = notice === null || wanted === null || notice.campaignId !== wanted;
+
+  // The notice this showing draws, fixed once drawn: a click records at once,
+  // main may retire the campaign and App reads the next one while the card is
+  // still closing, and swapping or dropping it then would cut the close short
+  // (and with it the button's action, which runs once the close has played).
+  const pinnedRef = useRef<RendererNotice | null>(null);
+  if (pinnedRef.current === null && !stale) pinnedRef.current = notice;
+  const drawn = pinnedRef.current;
+
+  const finish = () => {
+    if (forced) orch.markDismissed('server_notice');
+    else orch.markCompleted('server_notice');
+    void refreshServerNotice?.();
+  };
+
+  // Never draw a stale notice: read main's current one first. Nothing there
+  // (or still not the one asked for after a second read) ends the showing.
+  useEffect(() => {
+    if (drawn !== null || !stale) return;
+    let live = true;
+    const second = triedRefreshRef.current;
+    triedRefreshRef.current = true;
+    Promise.resolve(refreshServerNotice?.() ?? null)
+      .catch(() => null)
+      .then((n) => {
+        if (!live) return;
+        // Main has nothing: serverNotice is empty now, so the stage cannot
+        // come back until main holds a notice again.
+        if (!n) orch.markCompleted('server_notice');
+        // Still not the notice asked for after a second read: something is
+        // out of step, so it waits for the next launch rather than loop.
+        else if (second) orch.markDismissed('server_notice');
+      });
+    return () => { live = false; };
+  }, [drawn, stale, notice?.campaignId, wanted, refreshServerNotice, orch]);
+
+  if (drawn === null) return null;
+  const campaignId = drawn.campaignId;
+
+  const closeThen = (after: () => void): boolean => {
+    if (afterCloseRef.current) return false;
+    afterCloseRef.current = after;
+    setOpen(false);
+    return true;
+  };
+
+  const onAction = (button: NoticeButton) => {
+    const route = noticeActionRoute(button.action);
+    // A `dismiss` button ("Not now") is the X with a label: it only closes,
+    // and is recorded as closed (naming the button), not as a click.
+    if (route?.kind === 'dismiss') {
+      if (closeThen(() => {})) recordNotice(forced, drawn, 'closed', { buttonId: button.id });
+      return;
+    }
+    const started = closeThen(() => {
+      if (route?.kind === 'url') {
+        window.electronAPI?.openExternal?.(route.url, { surface: 'server_notice' })?.catch?.(() => {});
+      } else if (route?.kind === 'settings') {
+        openSettings(route.tab);
+      } else if (route?.kind === 'update') {
+        // No release (or no answer): Settings > About, where "Check for updates" lives.
+        requestUpdateCard(() => openSettings('about'));
+      }
+    });
+    if (started) recordNotice(forced, drawn, 'clicked', { buttonId: button.id });
+  };
+
+  const onClose = () => {
+    if (closeThen(() => {})) recordNotice(forced, drawn, 'closed');
+  };
+
+  return (
+    <ServerNoticeCard
+      key={campaignId}
+      open={open}
+      notice={drawn}
+      onAction={onAction}
+      onClose={onClose}
+      onShown={() => {
+        if (shownRef.current === campaignId) return;
+        shownRef.current = campaignId;
+        recordNotice(forced, drawn, 'shown');
+      }}
+      onClosed={() => {
+        const after = afterCloseRef.current;
+        afterCloseRef.current = null;
+        finish();
+        after?.();
+      }}
+      onRenderFailed={(error) => {
+        if (failedRef.current === campaignId) return;
+        failedRef.current = campaignId;
+        console.warn('[Notices] not drawn:', error);
+        recordNotice(forced, drawn, 'render_failed');
+        finish();
+      }}
+    />
+  );
 };

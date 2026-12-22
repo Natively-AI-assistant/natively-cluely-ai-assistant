@@ -2,6 +2,16 @@ import type { AssistCatchUp, AssistDailyBrief, AssistEvent, AssistLiveRecap, Ass
 // Phase 3 — DynamicActionPayload mirrors electron/services/dynamic-actions/DynamicAction.ts.
 // Kept as a structural interface (not a class import) to preserve the strict main↔renderer
 // type boundary — the renderer never imports from electron/* directly.
+/** A server notice as the renderer receives it (electron/services/notices/NoticeService.ts): no envelope, pictures as data: URLs. */
+export interface RendererNotice {
+  campaignId: string
+  /** changes with every signed version of the campaign (an edit keeps the campaign id) */
+  version: string
+  payload: import('../lib/notices/noticeSchema.mjs').NoticePayload
+  /** image id → data:image/(png|jpeg|webp);base64,... */
+  images: Record<string, string>
+}
+
 /** Mirrors DeciderInstallState (electron/premium/autoAnswer.ts, AutoAnswerModelInstall). */
 export type AutoAnswerModelInstall =
   | { state: 'unsupported' }
@@ -264,6 +274,7 @@ export interface ElectronAPI {
   onDebugError: (callback: (error: string) => void) => () => void
   takeScreenshot: () => Promise<{ path: string; preview: string }>
   takeSelectiveScreenshot: () => Promise<{ path: string; preview: string; cancelled?: boolean }>
+  takeActiveWindowScreenshot: () => Promise<{ path: string; preview: string } | { error: string }>
   /** Paste a clipboard image into the overlay tray (issue #351). */
   attachClipboardImage: () => Promise<{ empty?: true; success?: true; path?: string; error?: string }>
   /** Drag-drop a local image file into the overlay tray (issue #351). */
@@ -457,6 +468,12 @@ export interface ElectronAPI {
   funnelEnabled: () => Promise<boolean>
   cardsImportLegacy: (legacy: import('../lib/cards/cardPolicy.mjs').LegacyCardHistory) => Promise<{ ok: boolean; ledger?: import('../lib/cards/cardPolicy.mjs').Ledger; error?: string }>
   onCardsChanged: (cb: (ledger: import('../lib/cards/cardPolicy.mjs').Ledger) => void) => () => void
+  // Server notices (2026-12-20): the message to show now, if any; pictures are data: URLs, never remote.
+  noticesGetCurrent: () => Promise<RendererNotice | null>
+  /** The launcher is on screen: ask the server if a check is due. */
+  noticesCheckIfDue: () => Promise<{ ok: boolean }>
+  noticesRecord: (campaignId: string, event: 'shown' | 'clicked' | 'closed' | 'render_failed', meta?: { buttonId?: string; version?: string }) => Promise<{ ok: boolean; error?: string }>
+  onNoticesChanged: (cb: () => void) => () => void
   onTrialEnded:   (cb: (data: { choice: string; expiresAt?: string; showEndedCard?: boolean }) => void) => () => void
   onTrialAllowanceLow?: (cb: (data: { expiresAt?: string | null }) => void) => () => void
   /** Emitted by `trial:start`, so a trial claimed mid-session unlocks Pro surfaces without a relaunch. */
@@ -573,7 +590,7 @@ export interface ElectronAPI {
   /** Settings › Overlay › Your buttons: rewrite the user's description into the button's contract (a fallback when no model answers). */
   compileCustomButton?: (input: { name: string; description: string }) => Promise<{ instruction: string; source: 'model' | 'fallback' }>
   /** A press of a custom button: runs like a live helper and streams into Recap's card. */
-  generateCustomButton?: (input: { name: string; instruction: string; imagePaths?: string[]; readMinutes?: number }) => Promise<{ text: string | null; error?: string }>
+  generateCustomButton?: (input: { name: string; instruction: string; description?: string; imagePaths?: string[]; readMinutes?: number }) => Promise<{ text: string | null; error?: string }>
   submitManualQuestion: (question: string) => Promise<{ answer: string | null; question: string }>
   getIntelligenceContext: () => Promise<{ context: string; lastAssistantMessage: string | null; activeMode: string }>
   resetIntelligence: () => Promise<{ success: boolean; error?: string }>

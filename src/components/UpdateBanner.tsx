@@ -2,6 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import UpdateModal, { UpdateCornerToast, LATEST_RELEASE_URL, type DownloadDetail } from './UpdateModal';
 import { isUpdateDismissed, readUpdateDismissal, writeUpdateDismissal } from '../lib/updatePromptPolicy.mjs';
 import { useCornerSlot } from '../hooks/useCornerSlot';
+import { createUpdateRequestLatch } from '../lib/updateRequest.mjs';
 
 /** This window's localStorage, or null where it refuses. */
 function localStore(): Storage | null {
@@ -38,6 +39,28 @@ interface UpdateBannerProps {
     claimSlot?: (force?: boolean) => boolean;
     /** Give the slot back once the card is closed or shrunk to its corner toast. */
     releaseSlot?: () => void;
+}
+
+/** This window's request for the update card, if one is open (src/lib/updateRequest.mjs). */
+const updateRequest = createUpdateRequestLatch();
+
+/**
+ * Open the update card on request: a server notice's "Update" button
+ * (OrchestratedToasterHost). Runs the same check as Settings' "Check for
+ * updates". When it finds a release within two minutes, the card opens even
+ * if that version was closed in the last 7 days, and claims the slot as an
+ * expanded corner toast does. When it finds none, fails, or does not answer
+ * in time, `onNoRelease` runs instead (the host opens Settings > About), so
+ * the press always shows something. The request is used once either way.
+ */
+export function requestUpdateCard(onNoRelease?: () => void): void {
+    const req = updateRequest.request(onNoRelease);
+    // The handler answers { success: false } when the check itself failed. The
+    // call answers once its check is over; whether that check was its own
+    // (update-checking after the request) decides which answers count.
+    Promise.resolve(window.electronAPI?.checkForUpdates?.() as unknown)
+        .then((r) => updateRequest.checkFinished(req, (r as { success?: boolean } | undefined)?.success !== false))
+        .catch(() => updateRequest.checkFinished(req, false));
 }
 
 const UpdateBanner: React.FC<UpdateBannerProps> = ({ canOpen = true, claimSlot, releaseSlot }) => {
@@ -89,10 +112,14 @@ const UpdateBanner: React.FC<UpdateBannerProps> = ({ canOpen = true, claimSlot, 
             // This version was closed in the last 7 days (updatePromptPolicy.mjs):
             // it does not open the card by itself. A download started from
             // Settings still shows its progress.
-            if (isUpdateDismissed(readUpdateDismissal(localStore()), info?.version, Date.now())) {
+            // Asked for in the last two minutes (requestUpdateCard): opens past a recent close.
+            const asked = updateRequest.available();
+            if (!asked && isUpdateDismissed(readUpdateDismissal(localStore()), info?.version, Date.now())) {
                 console.log('[UpdateBanner] version closed recently; not opening the card:', info?.version);
                 return;
             }
+            // Asked for: take the slot past the spacing, as an expanded corner toast does.
+            if (asked) expandRequestedRef.current = true;
             setIsVisible(true);
         });
 
@@ -129,9 +156,16 @@ const UpdateBanner: React.FC<UpdateBannerProps> = ({ canOpen = true, claimSlot, 
             }
         });
 
+        // A check started: from now on a no-release answer is the request's own.
+        const unsubChecking = window.electronAPI.onUpdateChecking?.(() => updateRequest.checkStarted());
+
         // Listen for update errors
+        // No release for an open request: it ends, and its fallback runs.
+        const unsubNotAvailable = window.electronAPI.onUpdateNotAvailable?.(() => updateRequest.noRelease());
+
         const unsubError = window.electronAPI.onUpdateError((err: string) => {
             console.error('[UpdateBanner] Update error:', err);
+            updateRequest.noRelease();
             setStatus('error');
             setErrorMessage(err);
             // The corner toast has no error view; bring the full card back.
@@ -142,7 +176,12 @@ const UpdateBanner: React.FC<UpdateBannerProps> = ({ canOpen = true, claimSlot, 
             unsubAvailable();
             unsubProgress();
             unsubDownloaded();
+            unsubChecking?.();
+            unsubNotAvailable?.();
             unsubError();
+            // No card to open any more: the request ends, and its fallback
+            // timer with it.
+            updateRequest.cancel();
         };
     }, []);
 

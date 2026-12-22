@@ -256,7 +256,7 @@ describe('3. the legacy mode template is not stacked on a v2 prompt that had a r
       },
     };
     ({ LLMHelper } = require(dist('LLMHelper.js')));
-    v2 = require(dist('llm/promptSystemV2.js'));
+    v2 = require(dist('llm/promptSystem.js'));
   });
   after(() => { try { fs.rmSync(userData, { recursive: true, force: true }); } catch { /* best effort */ } });
   withFlag('1');
@@ -273,8 +273,8 @@ describe('3. the legacy mode template is not stacked on a v2 prompt that had a r
   };
 
   test('a v2 recap prompt with the source rule appended reaches the provider without ## ACTIVE MODE', async () => {
-    const base = v2.resolveV2SystemPrompt({ action: 'recap', tier: 'cloud', activeMode: null });
-    assert.ok(base && v2.carriesV2Core(base));
+    const base = v2.resolveSystemPrompt({ action: 'recap', tier: 'cloud', activeMode: null });
+    assert.ok(base && v2.carriesCore(base));
     const sent = await dispatch(`${base}\n\n## SOURCE CONTRACT (recap)\nSummarize ONLY what was actually said.`);
     assert.ok(sent.includes('## SOURCE CONTRACT (recap)'), 'the rule is still delivered');
     assert.ok(!sent.includes('## ACTIVE MODE\n'), 'the legacy mode template must not follow a v2 prompt');

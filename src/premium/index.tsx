@@ -85,6 +85,10 @@ function get<T>(mods: Record<string, any>, name: string, fallback: T): T {
 // ─── Exports (always safe to import) ─────────────────────────────────
 export const ProfileVisualizer: React.FC<any> =
   get(_profileVis, 'ProfileVisualizer', NullComponent);
+/** Profile Intelligence's premium parts are in this build (premium/ checked out). Without them its panel shows the gate pointing to the official build. */
+export const PROFILE_INTELLIGENCE_AVAILABLE = Object.keys(_profileVis).length > 0;
+/** premium/ is in this build. False in a build from the public repository alone ("unofficial build"): no Pro feature can be activated there. */
+export const PREMIUM_IN_BUILD = PROFILE_INTELLIGENCE_AVAILABLE || Object.keys(_modesSettings).length > 0;
 
 export const ProfileFeatureToaster: React.FC<any> =
   get(_profileToaster, 'ProfileFeatureToaster', NullComponent);
@@ -106,6 +110,8 @@ export const MaxUltraUpgradeToaster: React.FC<any> =
 
 export const ModesSettings: React.FC<any> =
   get(_modesSettings, 'default', NullComponent);
+/** The Modes Manager is in this build (premium/ checked out). Without it, settings/ModesSettings shows ModesCoreGate. */
+export const MODES_SETTINGS_AVAILABLE = Object.keys(_modesSettings).length > 0;
 
 export const RoleInsightPanel: React.FC<any> =
   get(_roleInsight, 'RoleInsightPanel', NullComponent);

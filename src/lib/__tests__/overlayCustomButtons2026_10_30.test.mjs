@@ -169,7 +169,8 @@ test('the overlay runs a custom button like Define: its contract to main, screen
   assert.match(fn, /window\.electronAPI\.takeScreenshot\(\)/);
   assert.match(fn, /prepareIntelligenceStreamPlaceholder\('recap'\)/);
   assert.match(fn, /const instruction = button\.instruction \|\| button\.prompt;/);
-  assert.match(fn, /generateCustomButton\?\.\(\{ name: button\.name, instruction, imagePaths, readMinutes: overlayCustomReadMinutes\(button\.prompt\) \}\)/);
+  // The description goes in full with every press: the contract is a short rewrite (2026-12-20).
+  assert.match(fn, /generateCustomButton\?\.\(\{ name: button\.name, instruction, description: button\.prompt, imagePaths, readMinutes: overlayCustomReadMinutes\(button\.prompt\) \}\)/);
   assert.match(fn, /endOverlayAction\(actionKey\)/);
   // Not the ask bar any more, and the user's words never go to analytics.
   assert.doesNotMatch(fn, /sendChatTurn|handleManualSubmit\(/);

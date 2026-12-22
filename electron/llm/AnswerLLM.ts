@@ -5,7 +5,7 @@ import { formatAnswerPlanForPrompt, isCodingAnswerType } from "./AnswerPlanner";
 import { resolveCodingPromptSignals } from "./codingPromptSignals";
 import type { AnswerPlan } from "./AnswerPlanner";
 import { isCodeVerificationEnabled } from "./codeVerification/verificationEnabled";
-import { resolveV2SystemPrompt, v2TierForPromptTier } from "./promptSystemV2";
+import { resolveSystemPrompt, tierForPromptTier } from "./promptSystem";
 import { withDiagramContract, withDiagramTurnBlock, type DiagramTurn } from "./diagramPromptSignals";
 
 export class AnswerLLM {
@@ -36,10 +36,10 @@ export class AnswerLLM {
             // One resolution for both the system contract and the planner
             // template below, so they ask for the same coding shape.
             const codingSignals = resolveCodingPromptSignals({ answerType: answerPlan?.answerType, question: answerPlan?.question || question });
-            const v2Tier = v2TierForPromptTier(this.llmHelper.getPromptTier());
+            const v2Tier = tierForPromptTier(this.llmHelper.getPromptTier());
             const promptOverride = withDiagramContract(
                 systemPromptOverride
-                    ?? resolveV2SystemPrompt({ action: 'answer', tier: v2Tier, ...codingSignals, diagram: diagramTurn?.signals ?? null })
+                    ?? resolveSystemPrompt({ action: 'answer', tier: v2Tier, ...codingSignals, diagram: diagramTurn?.signals ?? null })
                     ?? (this.llmHelper.getPromptTier() === 'tiny' ? TINY_ANSWER_PROMPT : UNIVERSAL_ANSWER_PROMPT),
                 diagramTurn,
                 { tier: v2Tier, surface: 'live' },

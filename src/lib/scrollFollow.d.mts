@@ -27,3 +27,19 @@ export function isClampToBottom(input: {
   clientHeight: number;
   tolerancePx?: number;
 }): boolean;
+export const ANSWER_START_TOP_GAP_PX: number;
+export function answerStartFollowTarget(input: {
+  maxScroll: number;
+  anchorTop: number | null;
+  gapPx?: number;
+}): number;
+export function answerStartHoldState(input: {
+  holdId: string | null;
+  streamingId: string | null;
+}): 'none' | 'active' | 'stale';
+export function detectExternalDownwardScroll(input: {
+  scrollTop: number;
+  lastScrollTop: number;
+  tolerancePx?: number;
+  viewportResized?: boolean;
+}): boolean;

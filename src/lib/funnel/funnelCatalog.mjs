@@ -56,6 +56,7 @@ export const SURFACES = Object.freeze([
   'meeting_start',         // the trial that starts by itself with a meeting
   'overlay',               // the meeting overlay's trial notice
   'trial_meter',           // the launcher's small card: trial clock, voice and AI used
+  'server_notice',         // a card the server sent (lib/notices), its buttons' links
   'other',
 ])
 
@@ -73,6 +74,8 @@ export const CARD_IDS = Object.freeze([
   'found_us',
   // 2026-12-13: the Auto Answer offer after a purchase (paid) or the own-keys choice (free).
   'auto_answer_paid', 'auto_answer_free',
+  // 2026-12-20: a message from the server (the notice cards).
+  'server_notice',
 ])
 
 /**
@@ -389,6 +392,9 @@ export const FUNNEL_CATALOG = Object.freeze({
     // window hears a shutdown ('session-end'): with none open, a shutdown
     // reads as vanished.
     windows_open: INT,
+    // Which audio channels were mid-start when it died (2026-12-21): a native
+    // crash in the microphone or system-audio start. src/lib/funnel/runEnd.mjs.
+    audio_start: ['system', 'mic', 'both'],
   },
   // A window or helper process died while the app kept running (2026-12-07),
   // sent at once: app_run_ended only reaches us if the app is opened again, so

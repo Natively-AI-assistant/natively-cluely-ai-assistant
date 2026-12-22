@@ -4,7 +4,9 @@
 //
 // The switches are the part that matters most. A development or agent launch
 // must never report to production, and a user who turned telemetry off must
-// not have a single event recorded or a single link tagged.
+// not have a single event recorded. The one exception: a checkout link always
+// carries the install id and goes through heynatively.com/checkout (purchase
+// evidence, 2026-12-20).
 //
 // Each case loads a FRESH copy of the bundle against its own user-data
 // directory, so the singletons inside (settings, install id, queue) start
@@ -89,6 +91,17 @@ function load({ packaged = true, settings, env = {}, state } = {}) {
   };
 }
 
+// A tagged checkout link goes to Dodo by way of heynatively.com/checkout,
+// which adds the affiliate referral (checkoutLinks.mjs viaWebsiteCheckout).
+// Returns the Dodo link it carries.
+const throughWebsite = (opened) => {
+  const hop = new URL(opened);
+  assert.equal(hop.origin + hop.pathname, 'https://heynatively.com/checkout');
+  const to = new URL(hop.searchParams.get('to'));
+  assert.equal(to.origin + to.pathname, PRO_LINK);
+  return to;
+};
+
 const SNAPSHOT = { entitlement: 'byok', hasOwnAi: true, hasApiKey: false, hasPro: false, meetingAi: 'own' };
 
 describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:electron` first' }, () => {
@@ -100,11 +113,17 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
 
   // ── The switches ───────────────────────────────────────────────────────────
 
-  test('an unpackaged build records nothing, tags nothing and sends nothing', async () => {
+  // Checkout links are the exception to the switches (2026-12-20, Evin): they
+  // always go by way of heynatively.com/checkout with the install id on them,
+  // so a purchase can be tied to this install if it is disputed. Recording a
+  // checkout_opened event stays gated.
+  test('an unpackaged build records nothing and sends nothing; its checkout link is still tagged and routed', async () => {
     const h = load({ packaged: false });
     assert.equal(h.ft.isEnabled(), false);
     assert.equal(h.ft.track('app_first_run'), 'disabled');
-    assert.deepEqual(h.ft.tagOutgoingUrl(PRO_LINK, 'trial_card'), { url: PRO_LINK, checkout: false, product: null, surface: 'trial_card' });
+    const tagged = h.ft.tagOutgoingUrl(PRO_LINK, 'trial_card');
+    assert.deepEqual([tagged.checkout, tagged.surface], [true, 'trial_card']);
+    assert.equal(throughWebsite(tagged.url).searchParams.get('metadata_install_id'), h.installId());
     h.ft.setSnapshotResolver(() => SNAPSHOT);
     h.ft.meetingStarted();
     h.ft.meetingEnded();
@@ -128,7 +147,9 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     const h = load({ packaged: true, settings: { telemetryEnabled: false } });
     assert.equal(h.ft.isEnabled(), false);
     assert.equal(h.ft.track('trial_expired'), 'disabled');
-    assert.equal(h.ft.tagOutgoingUrl(PRO_LINK, 'trial_card').url, PRO_LINK, 'the checkout link is not tagged either');
+    const tagged = h.ft.tagOutgoingUrl(PRO_LINK, 'trial_card');
+    assert.equal(tagged.checkout, true);
+    assert.equal(throughWebsite(tagged.url).searchParams.get('metadata_install_id'), h.installId(), 'the checkout link carries the install id whatever Usage statistics says');
     await h.ft.tick();
     assert.equal(h.posts.length, 0);
   });
@@ -251,17 +272,6 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     assert.equal(h.queue().at(-1).props.kind, 'pro_licence');
   });
 
-  // A tagged checkout link goes to Dodo by way of heynatively.com/checkout,
-  // which adds the affiliate referral (checkoutLinks.mjs viaWebsiteCheckout).
-  // Returns the Dodo link it carries.
-  const throughWebsite = (opened) => {
-    const hop = new URL(opened);
-    assert.equal(hop.origin + hop.pathname, 'https://heynatively.com/checkout');
-    const to = new URL(hop.searchParams.get('to'));
-    assert.equal(to.origin + to.pathname, PRO_LINK);
-    return to;
-  };
-
   test('a checkout link is tagged with this install; other links and odd surfaces are handled', () => {
     const h = load({ packaged: true });
     const tagged = h.ft.tagOutgoingUrl(PRO_LINK, 'quota_banner');
@@ -307,12 +317,13 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     assert.equal(await h.ft.openOutgoing('https://natively.software/', 'other', async () => { throw new Error('no browser'); }), false);
   });
 
-  test('with Usage statistics off the link opens exactly as given and nothing is recorded', async () => {
+  test('with Usage statistics off the checkout link still leaves tagged and routed, and nothing is recorded', async () => {
     const h = load({ packaged: true, settings: { telemetryEnabled: false } });
     const openedUrls = [];
     assert.equal(await h.ft.openOutgoing(PRO_LINK, 'other', async (u) => { openedUrls.push(u); }), true);
-    assert.deepEqual(openedUrls, [PRO_LINK]);
-    assert.deepEqual(h.queue(), []);
+    assert.equal(openedUrls.length, 1);
+    assert.equal(throughWebsite(openedUrls[0]).searchParams.get('metadata_install_id'), h.installId());
+    assert.deepEqual(h.queue(), [], 'no checkout_opened event');
   });
 
   test('the window-open handler sends https links through that opener, on every window', () => {

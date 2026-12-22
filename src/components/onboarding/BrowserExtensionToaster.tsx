@@ -14,7 +14,9 @@
 // Chrome Web Store URL canonical source: src/components/settings/HelpSettings.tsx
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { X, ArrowRight } from 'lucide-react';
+import { X } from 'lucide-react';
+import { ToasterCta, ToasterTextButton, TOASTER_ACTION_ROW } from './toasterActions';
+import { TOASTER_STAGGER, TOASTER_ITEM, TOASTER_ITEM_REDUCED } from './toasterMotion';
 import { useResolvedTheme } from '../../hooks/useResolvedTheme';
 import chromeArt from '../../assets/cards/chrome.jpg';
 import { GenieModal } from '../ui/GenieModal';
@@ -88,7 +90,6 @@ const INK_LIGHT = {
 // One curve for every eased property on the card, so all motion shares a
 // temperament. Strong ease-out: movement lands early, then drifts.
 const EASE_CSS = 'cubic-bezier(0.23, 1, 0.32, 1)';
-const EASE_FM  = [0.23, 1, 0.32, 1] as const;
 
 // Panel zoom. The image pushes in under the pointer while the type holds
 // still; the difference between the two is the whole effect. It is allowed
@@ -98,12 +99,6 @@ const PLATE_ZOOM     = 0.05;
 const PLATE_ZOOM_IN  = 1100;
 const PLATE_ZOOM_OUT = 700;
 
-// CTA. Inside the band where a hover still feels attached to the pointer.
-// The exit is quicker than the entrance: the user deciding may take its
-// time, the system letting go should not.
-const CTA_IN  = 420;
-const CTA_OUT = 280;
-
 // Close ink on the light image panel (#E6E8EE). Rest clears the 3:1 that
 // WCAG 1.4.11 asks of a control (3.97:1); at 0.34 it was 2.17:1.
 // The card's drop shadow, shared with the stand-in that carries it mid-genie.
@@ -112,16 +107,10 @@ const SHADOW_DARK  = '0 40px 90px -30px rgba(0,0,0,0.85)';
 
 const CLOSE_LIGHT = { rest: 'rgba(11,16,32,0.55)', hover: 'rgba(11,16,32,0.92)' };
 
-// Entrance: once the card has poured out, the column arrives tier by tier.
-const STAGGER = { hidden: {}, show: { transition: { staggerChildren: 0.04, delayChildren: 0.3 } } };
-const ITEM = {
-  hidden: { opacity: 0, y: 12, filter: 'blur(3px)' },
-  show:   { opacity: 1, y: 0,  filter: 'blur(0px)', transition: { duration: 0.5, ease: EASE_FM as any } },
-};
-const ITEM_REDUCED = {
-  hidden: { opacity: 0 },
-  show:   { opacity: 1, transition: { duration: 0.3 } },
-};
+// Entrance: the toasters' shared one (toasterMotion.ts).
+const STAGGER = TOASTER_STAGGER;
+const ITEM = TOASTER_ITEM;
+const ITEM_REDUCED = TOASTER_ITEM_REDUCED;
 
 /*
   Each figure is stacked: numeral above, one word or two below,
@@ -159,8 +148,6 @@ export const BrowserExtensionToaster: React.FC<Props> = ({ isOpen, onDismiss }) 
   const [storeFailed, setStoreFailed] = useState(false);
   const [copied, setCopied]           = useState(false);
   const [plateHover, setPlateHover] = useState(false);
-  const [ctaActive, setCtaActive]   = useState(false);
-  const [ctaPressed, setCtaPressed] = useState(false);
   const reduced = useReducedMotion() ?? false;
   const isLight = useResolvedTheme() === 'light';
   const INK = isLight ? INK_LIGHT : INK_DARK;
@@ -238,11 +225,10 @@ export const BrowserExtensionToaster: React.FC<Props> = ({ isOpen, onDismiss }) 
   // stays set through the close, so a picture of the card opening the store
   // is never kept for the next open.
   useEffect(() => {
-    if (!visible) { setPlateHover(false); setCtaActive(false); setCtaPressed(false); }
+    if (!visible) { setPlateHover(false); }
   }, [visible]);
 
   const item = reduced ? ITEM_REDUCED : ITEM;
-  const ctaDur = ctaActive ? CTA_IN : CTA_OUT;
 
   return (
     <GenieModal
@@ -372,10 +358,7 @@ export const BrowserExtensionToaster: React.FC<Props> = ({ isOpen, onDismiss }) 
 
           {/* marginTop: auto pins the action row to the bottom of the
               column however short the copy above it runs. */}
-          <motion.div variants={item} style={{
-            marginTop: 'auto', paddingTop: '34px',
-            display: 'flex', alignItems: 'center', gap: '22px', flexWrap: 'wrap',
-          }}>
+          <motion.div variants={item} style={TOASTER_ACTION_ROW}>
             {storeFailed && (
               <p role="alert" style={{
                 // Its own line at the top of the action row, right above the buttons.
@@ -395,74 +378,8 @@ export const BrowserExtensionToaster: React.FC<Props> = ({ isOpen, onDismiss }) 
                 </button>
               </p>
             )}
-            {/*
-              Outlined, not filled. On a flat card a filled button is the
-              strongest object on the page and pulls the eye off the
-              image; a hairline outline says "button" at a fraction of the
-              weight. Hover is three quiet channels on one curve: the
-              outline and label brighten, a faint fill arrives, and the
-              arrow travels 3px. Press compresses the whole thing.
-            */}
-            <button
-              type="button"
-              onClick={handleInstall}
-              disabled={opening}
-              onPointerEnter={e => { if (e.pointerType === 'mouse') setCtaActive(true); }}
-              onPointerLeave={() => { setCtaActive(false); setCtaPressed(false); }}
-              onPointerDown={() => setCtaPressed(true)}
-              onPointerUp={() => setCtaPressed(false)}
-              onFocus={e => { if (e.currentTarget.matches(':focus-visible')) setCtaActive(true); }}
-              onBlur={() => setCtaActive(false)}
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: '8px',
-                padding: '9px 14px',
-                borderRadius: '9px',
-                border: `1px solid ${isLight
-                  ? (ctaActive ? 'rgba(11,16,32,0.46)' : 'rgba(11,16,32,0.22)')
-                  : (ctaActive ? 'rgba(255,255,255,0.44)' : 'rgba(255,255,255,0.24)')}`,
-                background: isLight
-                  ? (ctaActive ? 'rgba(11,16,32,0.04)' : 'rgba(11,16,32,0)')
-                  : (ctaActive ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0)'),
-                outline: 'none',
-                cursor: opening ? 'progress' : 'pointer',
-                fontFamily: FONT,
-                fontSize: '13px', fontWeight: 500, letterSpacing: '-0.01em',
-                color: ctaActive ? INK.strong : (isLight ? 'rgba(11,16,32,0.84)' : 'rgba(255,255,255,0.88)'),
-                opacity: opening ? 0.55 : 1,
-                transform: ctaPressed && !reduced ? 'scale(0.97)' : 'none',
-                transition:
-                  `border-color ${ctaDur}ms ${EASE_CSS}, background-color ${ctaDur}ms ${EASE_CSS},`
-                  + ` color ${ctaDur}ms ${EASE_CSS}, opacity 200ms ${EASE_CSS}, transform 120ms ${EASE_CSS}`,
-              }}
-            >
-              <span>{opening ? 'Opening Chrome Web Store' : 'Add to Chrome'}</span>
-              <ArrowRight
-                size={14} strokeWidth={1.9} aria-hidden
-                style={{
-                  flex: 'none',
-                  transform: ctaActive && !reduced ? 'translateX(3px)' : 'translateX(0)',
-                  transition: `transform ${ctaDur}ms ${EASE_CSS}`,
-                }}
-              />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleNotNow}
-              style={{
-                background: 'none', border: 0, padding: '9px 0',
-                cursor: 'pointer', fontFamily: FONT,
-                fontSize: '13px', fontWeight: 500, letterSpacing: '-0.008em',
-                color: INK.faint,
-                transition: `color 200ms ${EASE_CSS}`,
-              }}
-              onMouseEnter={e => (e.currentTarget.style.color = INK.body)}
-              onMouseLeave={e => (e.currentTarget.style.color = INK.faint)}
-              onFocus={e => (e.currentTarget.style.color = INK.body)}
-              onBlur={e => (e.currentTarget.style.color = INK.faint)}
-            >
-              Not now
-            </button>
+            <ToasterCta isLight={isLight} label={opening ? 'Opening Chrome Web Store' : 'Add to Chrome'} onClick={handleInstall} busy={opening} open={visible} />
+            <ToasterTextButton isLight={isLight} label="Not now" onClick={handleNotNow} />
           </motion.div>
         </motion.div>
 

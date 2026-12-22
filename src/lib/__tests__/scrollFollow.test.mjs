@@ -8,6 +8,10 @@ import {
   detectExternalUpwardScroll,
   shouldArmFromWheel,
   canScrollUp,
+  ANSWER_START_TOP_GAP_PX,
+  answerStartFollowTarget,
+  answerStartHoldState,
+  detectExternalDownwardScroll,
 } from '../scrollFollow.mjs';
 
 describe('suppressionKeyForArm', () => {
@@ -179,5 +183,64 @@ describe('isClampToBottom (2026-12-13)', () => {
   test('moving down or staying put is never a clamp (so a scroll back down still resumes)', () => {
     assert.equal(isClampToBottom({ scrollTop: 827, lastScrollTop: 827, scrollHeight: 1387, clientHeight: 560 }), false);
     assert.equal(isClampToBottom({ scrollTop: 840, lastScrollTop: 827, scrollHeight: 1400, clientHeight: 560 }), false);
+  });
+});
+
+// Issue #854: Settings › Overlay › "Keep the answer's start in view".
+describe('answerStartFollowTarget', () => {
+  test('nothing held: the bottom, exactly as without the option', () => {
+    assert.equal(answerStartFollowTarget({ maxScroll: 900, anchorTop: null }), 900);
+  });
+
+  test('follows the bottom while the answer still fits below its start', () => {
+    // Row top at 1000: parking it at the top would be scrollTop 976, past the bottom.
+    assert.equal(answerStartFollowTarget({ maxScroll: 700, anchorTop: 1000 }), 700);
+  });
+
+  test('stops at the first line, clear of the top fade, once the answer outgrows the view', () => {
+    assert.equal(ANSWER_START_TOP_GAP_PX, 24);
+    assert.equal(answerStartFollowTarget({ maxScroll: 2400, anchorTop: 1000 }), 976);
+  });
+
+  test('never above the top, and an empty scroller stays at 0', () => {
+    assert.equal(answerStartFollowTarget({ maxScroll: 2400, anchorTop: 10 }), 0);
+    assert.equal(answerStartFollowTarget({ maxScroll: -3, anchorTop: 10 }), 0);
+    assert.equal(answerStartFollowTarget({ maxScroll: -3, anchorTop: null }), 0);
+  });
+
+  test('a non-finite anchor falls back to the bottom', () => {
+    assert.equal(answerStartFollowTarget({ maxScroll: 500, anchorTop: Number.NaN }), 500);
+  });
+});
+
+describe('answerStartHoldState', () => {
+  test('none without a hold', () => {
+    assert.equal(answerStartHoldState({ holdId: null, streamingId: 'a' }), 'none');
+    assert.equal(answerStartHoldState({ holdId: null, streamingId: null }), 'none');
+  });
+
+  test('active while the held answer streams, and after it finished', () => {
+    assert.equal(answerStartHoldState({ holdId: 'a', streamingId: 'a' }), 'active');
+    assert.equal(answerStartHoldState({ holdId: 'a', streamingId: null }), 'active');
+  });
+
+  test('stale once another answer streams (an Auto Answer is followed as usual)', () => {
+    assert.equal(answerStartHoldState({ holdId: 'a', streamingId: 'b' }), 'stale');
+  });
+});
+
+describe('detectExternalDownwardScroll', () => {
+  test('a rise above our last write is the reader', () => {
+    assert.equal(detectExternalDownwardScroll({ scrollTop: 520, lastScrollTop: 500 }), true);
+  });
+
+  test('our own position, or within the tolerance, is not', () => {
+    assert.equal(detectExternalDownwardScroll({ scrollTop: 500, lastScrollTop: 500 }), false);
+    assert.equal(detectExternalDownwardScroll({ scrollTop: 502, lastScrollTop: 500 }), false);
+    assert.equal(detectExternalDownwardScroll({ scrollTop: 400, lastScrollTop: 500 }), false);
+  });
+
+  test('a frame where the viewport resized is not judged', () => {
+    assert.equal(detectExternalDownwardScroll({ scrollTop: 600, lastScrollTop: 500, viewportResized: true }), false);
   });
 });

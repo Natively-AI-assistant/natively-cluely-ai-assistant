@@ -309,5 +309,5 @@ test('the permissions, review and found-us stages alone may pass the launch limi
     assert.equal(st.bypassesLaunchCap({ autoAnswerOffer: null }, {}), false);
     assert.equal(st.bypassesLaunchCap({ autoAnswerOffer: kind === 'paid' ? 'free' : 'paid' }, {}), false);
   }
-  assert.ok(STAGES.filter((s) => !['permissions', 'review_prompt', 'found_us', 'auto_answer_paid', 'auto_answer_free'].includes(s.id)).every((s) => !s.bypassesLaunchCap), 'no other stage passes it');
+  assert.ok(STAGES.filter((s) => !['permissions', 'review_prompt', 'found_us', 'auto_answer_paid', 'auto_answer_free', 'server_notice'].includes(s.id)).every((s) => !s.bypassesLaunchCap), 'no other stage passes it');
 });

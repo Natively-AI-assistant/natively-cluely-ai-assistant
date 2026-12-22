@@ -24,7 +24,7 @@ const { decide } = await import(pathToFileURL(path.join(ci, 'orchestration/orche
 const { MODE_POLICIES } = await import(pathToFileURL(path.join(ci, 'policies/mode-policy-registry.js')).href);
 const { createLiveTranscriptRetrievalPort, windowOnlyRestatesQuery } =
   await import(pathToFileURL(path.join(ci, 'retrieval/live-transcript-port.js')).href);
-const v2 = await import(pathToFileURL(path.join(base, 'llm/promptSystemV2.js')).href);
+const v2 = await import(pathToFileURL(path.join(base, 'llm/promptSystem.js')).href);
 const { adaptLegacyChunks } = await import(pathToFileURL(path.join(ci, 'retrieval/legacy-adapter.js')).href);
 const { isEnumerableAsk, ENUMERABLE_FORM_LINE, ENUMERABLE_DETAIL_FORM_LINE } = await import(pathToFileURL(path.join(base, 'llm/answerStyle.js')).href);
 
@@ -125,7 +125,7 @@ describe('nothing attached + a question about the user\'s past', () => {
     assert.match(p.user, /tell no story: no "I once", no project, incident, employer or date/);
   });
   test('Looking for work tells a story only from the résumé or profile', () => {
-    const p = v2.buildSystemPromptV2({ mode: 'looking-for-work', action: 'what_to_say', tier: 'cloud' });
+    const p = v2.buildSystemPrompt({ mode: 'looking-for-work', action: 'what_to_say', tier: 'cloud' });
     assert.match(p, /one compact story from the résumé or profile/);
     assert.match(p, /never an invented event or employer/);
     assert.doesNotMatch(p, /one compact grounded story/);
@@ -297,7 +297,7 @@ describe('Prompt System v2 carries the same contract', () => {
   // the reading layout with a quoted "Good interview answer" close.
   test('live: General speaks as the user, with no chat layout and no "as an assistant"', () => {
     for (const tier of ['cloud', 'local']) {
-      const p = v2.buildSystemPromptV2({ mode: 'general', action: 'answer', tier, surface: 'live' });
+      const p = v2.buildSystemPrompt({ mode: 'general', action: 'answer', tier, surface: 'live' });
       assert.doesNotMatch(p, /<chat_layout>/, `${tier}: live surface got the reading layout`);
       assert.doesNotMatch(p, /In direct chat, answer as an assistant/, `${tier}`);
       assert.doesNotMatch(p, /the assistant in direct chat/, `${tier}`);
@@ -309,21 +309,21 @@ describe('Prompt System v2 carries the same contract', () => {
     }
   });
   test('chat: the launcher keeps its reading layout (coaching is allowed off the live surface)', () => {
-    const p = v2.buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'chat' });
+    const p = v2.buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'chat' });
     assert.match(p, /<chat_layout>/);
     assert.match(p, /Good interview answer:/);
     assert.match(p, /This is direct chat: the user reads the answer themselves/);
     // the legacy spelling still means chat
-    assert.equal(v2.buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud', chatSurface: true }), p);
+    assert.equal(v2.buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud', chatSurface: true }), p);
   });
   test('no surface declared: byte-identical to the pre-surface text (callers not yet classified)', () => {
-    const p = v2.buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud' });
+    const p = v2.buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud' });
     assert.match(p, /In a live conversation, give the user the words they need or a concise explanation\. In direct chat, answer as an assistant\./);
     assert.match(p, /In a live role mode, output the exact words that role should say\. In direct chat or an explanatory mode, answer the user directly\./);
     assert.doesNotMatch(p, /<chat_layout>/);
   });
   test('surface only resolves General: Lecture keeps its study-partner speaker live', () => {
-    const p = v2.buildSystemPromptV2({ mode: 'lecture', action: 'answer', tier: 'cloud', surface: 'live' });
+    const p = v2.buildSystemPrompt({ mode: 'lecture', action: 'answer', tier: 'cloud', surface: 'live' });
     assert.match(p, /a quiet study partner explaining to the student/);
     assert.doesNotMatch(p, /words they will say aloud to the other person/);
   });
@@ -345,16 +345,16 @@ describe('Prompt System v2 carries the same contract', () => {
   });
 
   test('"tell me about yourself" can never be read as a question about Natively', () => {
-    const cloud = v2.buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud' });
+    const cloud = v2.buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud' });
     assert.doesNotMatch(cloud, /If asked who you are, say: "I'm Natively/);
     assert.match(cloud, /Only when the user asks what YOU are/);
     assert.match(cloud, /"tell me about yourself", "introduce yourself", "why should we hire you"\) is about the user, never about you/);
-    const local = v2.buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'local' });
+    const local = v2.buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'local' });
     assert.match(local, /"Tell me about yourself" means the user, never Natively/);
   });
 
   test('no-story personal questions are answered as the user\'s approach, never as a disclaimer', () => {
-    const p = v2.buildSystemPromptV2({ mode: 'looking-for-work', action: 'what_to_say', tier: 'cloud' });
+    const p = v2.buildSystemPrompt({ mode: 'looking-for-work', action: 'what_to_say', tier: 'cloud' });
     assert.doesNotMatch(p, /I haven't handled that exact situation directly/);
     assert.match(p, /never claim the user lacks the experience \(you do not know that\)/);
   });
@@ -362,13 +362,13 @@ describe('Prompt System v2 carries the same contract', () => {
   test('one cohesive paragraph, but steps and sets still get a numbered list', () => {
     // Measured 2026-09-29: without the exception, "walk me through the steps"
     // lost its numbered list on the typed box (3/3 → 0/3 on both models).
-    const p = v2.buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'live' });
+    const p = v2.buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'live' });
     assert.match(p, /write one cohesive paragraph/);
     assert.match(p, /A request for steps or a set \("walk me through the steps", "three reasons"\) is the exception: use the numbered list/);
   });
 
   test('a normal live answer targets ~30 seconds', () => {
-    const p = v2.buildSystemPromptV2({ mode: 'general', action: 'what_to_say', tier: 'cloud' });
+    const p = v2.buildSystemPrompt({ mode: 'general', action: 'what_to_say', tier: 'cloud' });
     assert.match(p, /a normal live answer is 40 to 80 words, about 30 seconds spoken/);
     assert.doesNotMatch(p, /80 to 160 words/);
   });
@@ -397,14 +397,14 @@ describe('provider paths no longer swap in a legacy persona', () => {
     assert.match(body, /const groqSystem = finalSystemPrompt;/);
   });
   test('a prompt that already carries a v2 core is recognised (no tiny base stacked in front)', () => {
-    const cloud = v2.buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'live' });
-    const local = v2.buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'local', surface: 'live' });
-    assert.equal(v2.carriesV2Core(cloud), true);
-    assert.equal(v2.carriesV2Core(local), true);
+    const cloud = v2.buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'cloud', surface: 'live' });
+    const local = v2.buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'local', surface: 'live' });
+    assert.equal(v2.carriesCore(cloud), true);
+    assert.equal(v2.carriesCore(local), true);
     // a V3 composition starts with its persona base
-    assert.equal(v2.carriesV2Core(`${local}\n\n# Rules\n- x\n\n[LANGUAGE INSTRUCTION — HIGHEST PRIORITY]\n...`), true);
-    assert.equal(v2.carriesV2Core('You are a helpful assistant.'), false);
-    assert.equal(v2.carriesV2Core(''), false);
+    assert.equal(v2.carriesCore(`${local}\n\n# Rules\n- x\n\n[LANGUAGE INSTRUCTION — HIGHEST PRIORITY]\n...`), true);
+    assert.equal(v2.carriesCore('You are a helpful assistant.'), false);
+    assert.equal(v2.carriesCore(''), false);
   });
 });
 

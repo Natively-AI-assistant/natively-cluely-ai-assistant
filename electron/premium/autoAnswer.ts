@@ -228,6 +228,8 @@ export interface TrainingUploaderDeps {
     platform: string;
     access: () => { allowed: boolean; basis: 'pro' | 'sharing' | 'none'; uploads: boolean };
     consent: () => TrainingConsent | null | undefined;
+    /** premium's UploaderDeps takes it (default: the global fetch); the app passes one that reads x-natively-notices */
+    fetchImpl?: typeof fetch;
 }
 
 export interface TrainingUploader {

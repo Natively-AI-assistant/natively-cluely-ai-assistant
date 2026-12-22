@@ -1,7 +1,7 @@
 import { LLMHelper } from "../LLMHelper";
 import { UNIVERSAL_RECAP_PROMPT } from "./prompts";
 import { TINY_RECAP_PROMPT } from "./tinyPrompts";
-import { resolveV2SystemPrompt, v2TierForPromptTier } from "./promptSystemV2";
+import { resolveSystemPrompt, tierForPromptTier } from "./promptSystem";
 import { buildQuickActionTurn, responseLanguageIsPinned } from "./quickActionTurn";
 
 export class RecapLLM {
@@ -17,7 +17,7 @@ export class RecapLLM {
     async generate(context: string): Promise<string> {
         if (!context.trim()) return "";
         try {
-            const promptOverride = resolveV2SystemPrompt({ action: 'recap', tier: v2TierForPromptTier(this.llmHelper.getPromptTier()) })
+            const promptOverride = resolveSystemPrompt({ action: 'recap', tier: tierForPromptTier(this.llmHelper.getPromptTier()) })
                 ?? (this.llmHelper.getPromptTier() === 'tiny' ? TINY_RECAP_PROMPT : UNIVERSAL_RECAP_PROMPT);
             // Sent as it is, not through buildQuickActionTurn. The one caller is
             // SessionTracker's transcript compaction, whose message opens with
@@ -46,7 +46,7 @@ export class RecapLLM {
     async *generateStream(context: string, options?: { contractRule?: string }): AsyncGenerator<string> {
         if (!context.trim()) return;
         try {
-            let promptOverride = resolveV2SystemPrompt({ action: 'recap', tier: v2TierForPromptTier(this.llmHelper.getPromptTier()) })
+            let promptOverride = resolveSystemPrompt({ action: 'recap', tier: tierForPromptTier(this.llmHelper.getPromptTier()) })
                 ?? (this.llmHelper.getPromptTier() === 'tiny' ? TINY_RECAP_PROMPT : UNIVERSAL_RECAP_PROMPT);
             // CONTEXT OS (Phase 11): the caller may pass a source-contract rule
             // (built from the active mode's TurnContextContract) so the recap is

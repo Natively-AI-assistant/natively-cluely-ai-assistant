@@ -1,7 +1,7 @@
 import { LLMHelper } from "../LLMHelper";
 import { BRAINSTORM_MODE_PROMPT } from "./prompts";
 import { TINY_BRAINSTORM_PROMPT } from "./tinyPrompts";
-import { resolveV2SystemPrompt, v2TierForPromptTier, carriesV2Core } from "./promptSystemV2";
+import { resolveSystemPrompt, tierForPromptTier, carriesCore } from "./promptSystem";
 import { withDiagramContract, withDiagramTurnBlock, type DiagramTurn } from "./diagramPromptSignals";
 import { buildQuickActionTurn, responseLanguageIsPinned } from "./quickActionTurn";
 
@@ -75,10 +75,10 @@ export class BrainstormLLM {
         const problem = problemStatement?.trim() || '';
         if (!context.trim() && !problem && !imagePaths?.length) return;
         try {
-            const v2Tier = v2TierForPromptTier(this.llmHelper.getPromptTier());
+            const v2Tier = tierForPromptTier(this.llmHelper.getPromptTier());
             const evidence = decisionEvidence?.trim() || '';
             const realTime = this.readRealTimePrompt();
-            const basePrompt = resolveV2SystemPrompt({
+            const basePrompt = resolveSystemPrompt({
                 action: 'brainstorm', tier: v2Tier, diagram: diagramTurn?.signals ?? null,
                 // Left out in the one case LLMHelper adds them itself, or they
                 // would be stated twice: a custom mode with no decision-layer
@@ -93,7 +93,7 @@ export class BrainstormLLM {
             // design on the table are its background (quickActionTurn.ts). A
             // legacy prompt keeps the message it was written for, byte for byte.
             const designBlock = withDiagramTurnBlock('', diagramTurn);
-            const v2 = carriesV2Core(basePrompt);
+            const v2 = carriesCore(basePrompt);
             const message = v2
                 ? buildQuickActionTurn(designBlock ? 'brainstorm_alternatives' : 'brainstorm', basePrompt, fit(context), {
                     evidence: problem ? [{ kind: 'other', source: 'problem statement', content: fit(problem) }] : undefined,

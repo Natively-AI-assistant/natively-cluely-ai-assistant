@@ -193,7 +193,7 @@ describe('1. Brainstorm is sent with the brainstorm prompt and the request in th
   test('the small-model tier gets the same turn', async () => {
     const [call] = await send([TRANSCRIPT, undefined, null, PROBLEM], 'tiny');
     assert.match(call[0], /<task>\nBrainstorm this out loud/);
-    assert.ok(require(dist('llm/promptSystemV2.js')).carriesV2Core(call[3]));
+    assert.ok(require(dist('llm/promptSystem.js')).carriesCore(call[3]));
   });
 });
 
@@ -265,7 +265,7 @@ describe('4. the Real-time prompt and the reference files reach Brainstorm', () 
     // LLMHelper's registry knows, so it skips mode injection and adds no
     // second copy (seen on the wire through the real LLMHelper: one copy in
     // General, Sales and a custom mode, with and without the decision layer).
-    assert.ok(require(dist('llm/promptSystemV2.js')).carriesV2Core(system));
+    assert.ok(require(dist('llm/promptSystem.js')).carriesCore(system));
     assert.ok(system.trimEnd().endsWith('</final_check>'));
     assert.match(taskOf(message), /Under 100 words, in the language the conversation is in\. My standing instructions come first where they differ\.\n<\/task>$/);
     assert.equal(call.length, 5, 'no decision evidence: the call is the one it always was');
@@ -381,8 +381,8 @@ describe('4. the Real-time prompt and the reference files reach Brainstorm', () 
 
 describe('5. how the request states a length the user set', () => {
   const { buildQuickActionTurn } = require(dist('llm/quickActionTurn.js'));
-  const { buildSystemPromptV2 } = require(dist('llm/promptSystemV2.js'));
-  const system = buildSystemPromptV2({ mode: 'general', action: 'brainstorm', tier: 'cloud' });
+  const { buildSystemPrompt } = require(dist('llm/promptSystem.js'));
+  const system = buildSystemPrompt({ mode: 'general', action: 'brainstorm', tier: 'cloud' });
   const task = (standingInstructions, action = 'brainstorm') => taskOf(buildQuickActionTurn(action, system, TRANSCRIPT, { standingInstructions }));
 
   for (const [instructions, expected] of [
@@ -449,7 +449,7 @@ describe('3. with the v2 prompt off, the legacy call is byte-for-byte what it wa
   test('transcript only: the message is the context', async () => {
     const [call] = await send([TRANSCRIPT]);
     assert.equal(call[0], TRANSCRIPT);
-    assert.ok(!require(dist('llm/promptSystemV2.js')).carriesV2Core(call[3]), 'the legacy prompt');
+    assert.ok(!require(dist('llm/promptSystem.js')).carriesCore(call[3]), 'the legacy prompt');
     assert.equal(call[4], true);
   });
 

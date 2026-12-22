@@ -87,7 +87,7 @@ A run missing from a table is not fully judged under that charter (300 of 360 an
 
 - **Commit:** `8c0ba3f2` · **first run containing it:** fix1
 - **Why:** The no-context rule told the model to say "what it would check" even for the user's own biography ("let me check my résumé").
-- **Change:** Own-life rule in the persona prompt (`promptSystemV2.ts`).
+- **Change:** Own-life rule in the persona prompt (`promptSystem.ts`).
 - **Evidence:** Epistemic / source-exposure phrasing 12 → 4 of 120 replayed answers.
 - **Decision:** Caused a Team Meet regression → narrowed by I5.
 
@@ -95,7 +95,7 @@ A run missing from a table is not fully judged under that charter (300 of 360 an
 
 - **Commit:** `35d548bf` · **first run containing it:** fix1
 - **Why:** Spoken recruiting replies were wrapped in coaching ("The candidate is asking…").
-- **Change:** Recruiting spoken contract: only the words to say. `promptSystemV2.ts`.
+- **Change:** Recruiting spoken contract: only the words to say. `promptSystem.ts`.
 - **Evidence:** Coaching / meta wrappers 18 → 2 of 66 replayed answers.
 - **Decision:** Kept.
 
@@ -103,7 +103,7 @@ A run missing from a table is not fully judged under that charter (300 of 360 an
 
 - **Commit:** `44418214` · **first run containing it:** fix2
 - **Why:** I3's rule made Team Meet deny things ("I don't have a payments migration in my background", 6 of 6).
-- **Change:** Rule limited to Looking for work and Technical interview; a leading "I don't have a specific story…, so let me…" bridge is removed. `promptSystemV2.ts`, `planningPreamble.ts`.
+- **Change:** Rule limited to Looking for work and Technical interview; a leading "I don't have a specific story…, so let me…" bridge is removed. `promptSystem.ts`, `planningPreamble.ts`.
 - **Evidence:** Judged: baseline 7.78 → 7.86 overall.
 - **Decision:** Kept.
 

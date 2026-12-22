@@ -254,7 +254,7 @@ var init_userInstructionContract = __esm({
   }
 });
 
-// .claude/worktrees/aq-fix2/electron/llm/promptSystemV2.ts
+// .claude/worktrees/aq-fix2/electron/llm/promptSystem.ts
 function splitGistLine(text) {
   const t = (text || "").replace(/\s+$/, "");
   const idx = t.lastIndexOf(GIST_MARKER);
@@ -277,8 +277,8 @@ function splitGistLine(text) {
   return { body, gist: rest[0], recovered: true };
 }
 var NO_ACTION_SENTINEL, LOCAL_CORE, GIST_MARKER, GIST_RECOVERY_MAX_WORDS;
-var init_promptSystemV2 = __esm({
-  ".claude/worktrees/aq-fix2/electron/llm/promptSystemV2.ts"() {
+var init_promptSystem = __esm({
+  ".claude/worktrees/aq-fix2/electron/llm/promptSystem.ts"() {
     "use strict";
     init_codingContract();
     init_codingFollowup();
@@ -414,7 +414,7 @@ var init_liveDeadlines = __esm({
 });
 
 // .claude/worktrees/aq-fix2/electron/llm/claimVerifier.ts
-init_promptSystemV2();
+init_promptSystem();
 init_liveDeadlines();
 var CLAIM_VERIFIER_BUDGET_MS = 3500;
 var CLAIM_VERIFIER_IMAGE_BUDGET_MS = 6e3;

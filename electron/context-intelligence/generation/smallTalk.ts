@@ -1,0 +1,75 @@
+/**
+ * SMALL TALK: A SHORT REPLY THAT CLAIMS NOTHING (2026-12-21, owner's decision "Short, claim nothing").
+ *
+ * "Did anyone else get caught in that rain last night?", "How was the drive up from Medellín?", "Is it getting warm in
+ * Lahore yet?": the answers made up a detail about the user ("I stayed indoors all evening", "the fog cleared by
+ * Rionegro") or turned straight to the meeting's business. Across three fresh test sets of nine meetings that was the
+ * most common minor flaw left. PERSONAL_LIFE_NOTICE in the composer covers questions about the user's habits and
+ * tastes in four modes; this covers the weather, the journey, the day and the season, in every mode.
+ *
+ * Read in code, kept narrow:
+ *  - the question names a weather, journey, day or season topic, asks or hopes something, and is put as small talk
+ *    (here and now, the journey in, the season: "here it's", "this morning", "did anyone", "how was the drive");
+ *  - or it is a social remark: a pet, a sports result, a greeting passed on, a compliment on the place ("Élodie says
+ *    hello!", "Did you catch the race on Sunday?"; NATIVELY_SMALL_TALK_SOCIAL=0 leaves these out);
+ *  - it is not a taught or worked question about weather ("what is that in Celsius?", "cold start", "winter tariff");
+ *  - it asks nothing of the meeting's business: no cost, booking, permit, distance or what happens if.
+ * The note gives a shape and quotes no sentence to copy. Replayed on all 27 recorded small-talk questions, two answers
+ * each way, judged blind: no note 9 of 54 fine; advice ("a sentence or two that stays true whatever their day was")
+ * 33 of 54, and 20 of 54 in a second round; the shape (a reaction to what they said, then the same question back)
+ * 42 of 54 in that round.
+ * NATIVELY_SMALL_TALK_NOTE=0 turns it off. Text only: the same on macOS and Windows.
+ */
+
+const TOPIC_RE = new RegExp([
+  String.raw`\b(?:weather|warm|warmer|hot|cold|chilly|freezing|snow(?:ing|ed|y)?|rain(?:ing|ed|y)?|sunny|sunshine|windy|wind|fog(?:gy)?|spray|soaked|degrees|heat|melting|summer|winter|storm|clear sky|northern lights|the moon)\b`,
+  String.raw`\b(?:the drive|your drive|drive (?:up|over|in|down)|the road|the traffic|traffic this|the ferry|early ferry|the tram|the commute|your commute|your flight|the flight|the trip over|the journey|find (?:us|the \w+) all right|get(?:s)? lost)\b`,
+  String.raw`\b(?:easter|christmas|paddy'?s day|new year|the holidays|your weekend|the weekend|hungry yet|your (?:morning|day) going|morning going|day going)\b`,
+].join('|'), 'i');
+const ASKS_RE = /\?|\bI hope\b/i;
+/** How small talk is put: about here and now, the journey in, or the season, not a subject being taught or sold. */
+const FRAME_RE = new RegExp([
+  String.raw`\bhere (?:it is|it's|it has|in \p{Lu})`, String.raw`\bover there\b`, String.raw`\bthis morning\b`, String.raw`\blast night\b`, String.raw`\bin here\b`, String.raw`\bin this (?:room|stairwell|hall)\b`,
+  String.raw`\b(?:already|yet)\?`, String.raw`\btoday\?`, String.raw`\bI hope\b`, String.raw`\bdid (?:you|everyone|anyone|anybody) (?:else )?(?:survive|bring|find|come|catch|get caught|see)\b`,
+  String.raw`\b(?:who else|did anyone|did anybody|did everyone)\b`, String.raw`\bhow was (?:the|your) (?:drive|road|trip|flight|journey|ferry|commute)\b`, String.raw`\bhow is your (?:morning|day)\b`,
+  String.raw`\bare you (?:doing|going|planning) (?:anything|to|something)\b.*\b(?:for|over) (?:easter|christmas|paddy'?s day|the holidays|new year|the weekend)\b`,
+  String.raw`\bdo you (?:ever )?get (?:used to|much)\b`, String.raw`\bis it (?:always|still|very|getting|warm|hot|cold)\b`, String.raw`\bis there still\b`, String.raw`\bhow is the weather\b`,
+].join('|'), 'iu');
+/** Small talk that is a remark rather than a question: a pet, a sports result, a greeting passed on, a compliment on the place. */
+const SOCIAL_RE = new RegExp([
+  String.raw`\b(?:our|my|the) (?:new )?(?:puppy|dog|kitten|cat|baby|parrot)\b.{0,80}\b(?:barking|thinks|loves|keeps|sorry|meet)\b`, String.raw`\bsorry about (?:the|all the) (?:barking|noise|dog|baby)\b`,
+  String.raw`\bdid you (?:catch|see|watch) (?:the|that|last night's|yesterday's|sunday's|saturday's) (?:\w+ )?(?:match|game|race|final|derby|stage|fight|tournament)\b`,
+  String.raw`\b(?:says|said to say) (?:hello|hi)\b`, String.raw`\bsends? (?:his|her|their|you (?:his|her|their)) (?:regards|best|love)\b`,
+  String.raw`\bcan I just say\b`, String.raw`\b(?:this|the|your) new (?:office|staff room|room|building|kitchen|place|studio|shop|sign)\b.{0,60}\b(?:wonderful|lovely|beautiful|amazing|gorgeous|great|nice|bright)\b`,
+  String.raw`\byou run the (?:cleanest|nicest|best|friendliest|tidiest)\b`,
+  String.raw`\bwe (?:just )?had a (?:baby|little)\b`, String.raw`\b(?:it's|it is) your birthday\b`, String.raw`\bhappy birthday\b`, String.raw`\bfeliz cumpleaños\b`, String.raw`\bnew glasses\b`, String.raw`\bnew haircut\b`,
+  String.raw`\bI was in \p{Lu}[\p{L}-]+ (?:last|this) (?:summer|winter|spring|autumn|year|month|week)\b.{0,60}\bwhat a (?:beautiful|lovely|great|wonderful)\b`,
+  String.raw`\bI hear we share\b`, String.raw`\bwe share a (?:hobby|love|passion)\b`,
+].join('|'), 'iu');
+/**
+ * An apology or a "before we start" that opens on the speaker's own life (2026-12-21): "Sorry I was a few minutes
+ * late. I picked up our new car this morning ...", "Forgive me if I sound half asleep. We only got back from a week in
+ * Madeira ...", "Before we start: I've taken up pottery on Saturdays." The opening, then a sentence about the
+ * speaker's own day or doings ("I ...", "we ...", "my ..."), and nothing asked of the meeting.
+ */
+const ASIDE_OPENER_RE = /^(?:(?:oh|ah|well|okay|ok|so|hi|hello),?\s+)?(?:sorry(?: about| for| if| I(?:'m| am| was))|forgive me(?: if| for)?|excuse (?:me|the|my|all the)|pardon (?:me|the|my)|before (?:we (?:start|begin|get (?:going|started)|talk \w+|dive in)|questions|anything else|business))\b/i;
+const OWN_LIFE_RE = /\b(?:I|we)(?:'ve| have| had| was| were| just| only| finally)?\s+(?:picked up|got back|moved|took up|taken up|sang|was at|were at|went|came back|bought|adopted|started|spent|stayed|ran|cycled|hiked|painted|baked)\b|\bmy (?:daughter|son|kids?|wife|husband|partner|mother|father|mum|dad|family|first|new)\b|\bthis morning\b|\blast night\b|\bthe weekend\b|\ball weekend\b|\bon saturday\b|\buntil (?:one|two|three|midnight)\b|\bI'm (?:still )?(?:a bit|so|very) (?:tired|slow|emotional|rough|sleepy)\b|\bstop at \p{Lu}/iu;
+/** A taught or worked question about weather or seasons ("what is that in Celsius?", "is melting exothermic?"). */
+const SUBJECT_RE = /\b(?:what is|what's|what would|what percentage|in (?:fahrenheit|celsius)|exothermic|endothermic|control for|effect|how did .{1,30} do|cold (?:start|chain|storage|call)|tariff)\b/i;
+// Work words: "Did you see the traffic numbers this morning?", "I hope the weekend deploy went smoothly?", "Did anyone see
+// the heat map last night?" are about the work, not the weather or the weekend (2026-12-21 review).
+const BUSINESS_RE = /\b(?:cost|price|pay|book(?:ed|ing)?|permit|how far|how long|how many|how much|cancel(?:led|ed)?|what then|what happens|deliver(?:y|ed)?|deadline|refund|schedule|contract|quote|invoice|ticket|(?<!\bof )(?:numbers?|figures?)|metrics?|stats|statistics|data|dashboard|reports?|map|chart|graph|release[ds]?|deploy(?:s|ed|ment)?|launch(?:ed)?|build|tests?|bugs?|outage|incident|tickets?|sales|revenue|budget|forecast|campaign|conversion|sign-?ups|users|customers?|clients?|orders?|pipeline|sprint|demo|meeting notes|meeting minutes|agenda|proposal|offer|results?)\b/i;
+
+export const SMALL_TALK_NOTE = '\n(This is small talk. Write one or two short sentences in this shape: a friendly reaction to what they just said about themselves or their place, then the same kind of question back to them. Say nothing at all about the user\'s own day, journey, weather, plans, habits or feelings, and nothing about the meeting\'s business.)';
+
+export function isSmallTalk(question: string | undefined): boolean {
+  const q = String(question ?? '').replace(/\s*\((?:referring to|follow-up to|rephrasing request):[\s\S]*\)\s*$/, '');
+  if (!(q.length > 0 && q.length <= 220) || BUSINESS_RE.test(q) || SUBJECT_RE.test(q)) return false;
+  return (TOPIC_RE.test(q) && ASKS_RE.test(q) && FRAME_RE.test(q)) || (process.env.NATIVELY_SMALL_TALK_SOCIAL !== '0' && SOCIAL_RE.test(q))
+    || (process.env.NATIVELY_SMALL_TALK_ASIDE !== '0' && ASIDE_OPENER_RE.test(q.trim()) && OWN_LIFE_RE.test(q));
+}
+
+export function smallTalkNote(input: { question: string | undefined; heard: boolean }): string {
+  if (process.env.NATIVELY_SMALL_TALK_NOTE === '0' || !input.heard) return '';
+  return isSmallTalk(input.question) ? SMALL_TALK_NOTE : '';
+}

@@ -87,8 +87,8 @@ describe('the action says who asks whom', () => {
   for (const tier of ['cloud', 'local']) {
     for (const templateType of MODES) {
       test(`${tier} / ${templateType}: the user asks the other person, never the reverse`, () => {
-        const v2 = require(dist('llm/promptSystemV2.js'));
-        const block = actionBlock(v2.resolveV2SystemPrompt({ action: 'follow_up_questions', tier, activeMode: { templateType } }));
+        const v2 = require(dist('llm/promptSystem.js'));
+        const block = actionBlock(v2.resolveSystemPrompt({ action: 'follow_up_questions', tier, activeMode: { templateType } }));
         assert.match(block, /for the user to ask the other person/i);
         assert.match(block, /never the questions the other person would (put to|ask) the user/i);
       });
@@ -96,8 +96,8 @@ describe('the action says who asks whom', () => {
   }
 
   const contract = (templateType, tier = 'cloud') => {
-    const v2 = require(dist('llm/promptSystemV2.js'));
-    const m = String(v2.resolveV2SystemPrompt({ action: 'follow_up_questions', tier, activeMode: { templateType } })).match(/<voice_contract>([\s\S]*?)<\/voice_contract>/);
+    const v2 = require(dist('llm/promptSystem.js'));
+    const m = String(v2.resolveSystemPrompt({ action: 'follow_up_questions', tier, activeMode: { templateType } })).match(/<voice_contract>([\s\S]*?)<\/voice_contract>/);
     assert.ok(m, 'the prompt carries a voice contract');
     return m[1];
   };
@@ -122,8 +122,8 @@ describe('the action says who asks whom', () => {
   });
 
   test('a custom mode gets the conditional rule too', () => {
-    const v2 = require(dist('llm/promptSystemV2.js'));
-    const prompt = String(v2.resolveV2SystemPrompt({ action: 'follow_up_questions', tier: 'cloud', activeMode: { isCustom: true } }));
+    const v2 = require(dist('llm/promptSystem.js'));
+    const prompt = String(v2.resolveSystemPrompt({ action: 'follow_up_questions', tier: 'cloud', activeMode: { isCustom: true } }));
     assert.match(prompt, /When the user is the one being interviewed or questioned/);
   });
 
@@ -131,23 +131,23 @@ describe('the action says who asks whom', () => {
   // a student ask the lecturer about "your team".
   for (const templateType of ['recruiting', 'sales', 'lecture', 'team-meet', 'seminar', 'call-center']) {
     test(`${templateType}: no candidate rule`, () => {
-      const v2 = require(dist('llm/promptSystemV2.js'));
-      const prompt = String(v2.resolveV2SystemPrompt({ action: 'follow_up_questions', tier: 'cloud', activeMode: { templateType } }));
+      const v2 = require(dist('llm/promptSystem.js'));
+      const prompt = String(v2.resolveSystemPrompt({ action: 'follow_up_questions', tier: 'cloud', activeMode: { templateType } }));
       assert.doesNotMatch(prompt, /back to the interviewer/);
       assert.doesNotMatch(prompt, /being interviewed/);
     });
   }
 
   test('no quotation marks are asked for, and "own voice" is not in the action', () => {
-    const v2 = require(dist('llm/promptSystemV2.js'));
-    const block = actionBlock(v2.resolveV2SystemPrompt({ action: 'follow_up_questions', tier: 'cloud', activeMode: { templateType: 'recruiting' } }));
+    const v2 = require(dist('llm/promptSystem.js'));
+    const block = actionBlock(v2.resolveSystemPrompt({ action: 'follow_up_questions', tier: 'cloud', activeMode: { templateType: 'recruiting' } }));
     assert.match(block, /no quotation marks/i);
     assert.doesNotMatch(block, /own voice/i);
   });
 
   test('the shape is unchanged: exactly three, numbered', () => {
-    const v2 = require(dist('llm/promptSystemV2.js'));
-    const block = actionBlock(v2.resolveV2SystemPrompt({ action: 'follow_up_questions', tier: 'cloud', activeMode: { templateType: 'general' } }));
+    const v2 = require(dist('llm/promptSystem.js'));
+    const block = actionBlock(v2.resolveSystemPrompt({ action: 'follow_up_questions', tier: 'cloud', activeMode: { templateType: 'general' } }));
     assert.match(block, /exactly three/i);
     assert.match(block, /numbered list/i);
   });

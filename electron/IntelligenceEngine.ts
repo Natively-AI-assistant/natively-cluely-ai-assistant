@@ -5,7 +5,7 @@
 import type { SessionWriteDecision } from './llm/FinalAnswerGenerationPolicy';
 import { LiveHelperLLM, LIVE_HELPER_EMPTY, LIVE_HELPER_WINDOW_SECONDS, catchUpWindowSeconds, liveHelperDisplayKind, type LiveHelperAction } from './llm/liveHelpers';
 import { CustomButtonLLM, CUSTOM_BUTTON_EMPTY, CUSTOM_BUTTON_WINDOW_SECONDS } from './llm/customButtons';
-import type { CustomButtonActionV2 } from './llm/promptSystemV2';
+import type { CustomButtonAction } from './llm/promptSystem';
 import { repairCapReached, endsInsideFence, looksCutOff } from './llm/repairCap';
 import { CODE_HINT_STREAM_FAILED } from './llm/CodeHintLLM';
 import { BRAINSTORM_STREAM_FAILED } from './llm/BrainstormLLM';
@@ -15,6 +15,10 @@ import { finalCompletesPressedQuestion, type PressTranscriptSnapshot } from './l
 import { EventEmitter } from 'events';
 import { LLMHelper } from './LLMHelper';
 import { SessionTracker, TranscriptSegment, SuggestionTrigger, ContextItem } from './SessionTracker';
+import {
+    DESIGN_CLARIFY_MODE, designClarifyFirstOn, isBareDesignPrompt, withDesignClarifyFirst, isDesignClarifyFirstTurn, isDesignQuestionsAnswer,
+    isDesignClarificationReply, withAnsweredDesignClarification, isAnsweredDesignClarification,
+} from './llm/designClarifyFirst';
 import {
     AnswerLLM, AssistLLM, BrainstormLLM, ClarifyLLM, CodeHintLLM, FollowUpLLM, RecapLLM,
     FollowUpQuestionsLLM, WhatToAnswerLLM,
@@ -281,7 +285,11 @@ interface SpeculativeAnswer {
     modeTemplateType?: string | null;
     /** The draft as an answer request, for the one diagnostic event it sends if it is adopted. */
     answerRef?: AnswerRef;
+    /** What this run did to its question for an open design prompt (llm/designClarifyFirst): carried with the draft, as above. */
+    designTurn?: DesignTurn | null;
 }
+/** A Technical Interview run that asked the clarifying questions for an open design prompt, or answered the reply to them. */
+type DesignTurn = { kind: 'ask' | 'reply'; problem: string };
 
 interface DeferredClaimCheck {
     modeId: string | null;
@@ -332,6 +340,23 @@ export class IntelligenceEngine extends EventEmitter {
      * (codingFollowup.isClarificationReply). Cleared by the next coding answer that is not questions.
      */
     private clarifyingQuestionsAsked: { problem: string; at: number; questions: string } | null = null;
+    /**
+     * Technical Interview, an open design question (2026-12-17, llm/designClarifyFirst): set when the shown answer to
+     * a design prompt with no requirements was the clarifying questions, so what the interviewer says next brings the
+     * design. `at` is when the questions reached the screen, as for the coding questions above.
+     */
+    private designQuestionsAsked: { problem: string; at: number } | null = null;
+    /**
+     * Called when an answer reaches the screen. `turn` is what THAT run did to its question, carried by the run itself
+     * (a local of the live run, a field of a prepared draft), never engine state: a draft prepared ahead can be
+     * revealed after another run has started (advisor review 2026-12-17; the coding flow carries its details the same
+     * way since the code review of that day). A run that did neither leaves the state alone, so a different question
+     * answered between the questions and the reply does not end it.
+     */
+    private noteShownDesignAnswer(turn: DesignTurn | null | undefined, text: string, modeTemplateType: string | null | undefined, shownAt: number = Date.now()): void {
+        if (!turn || modeTemplateType !== DESIGN_CLARIFY_MODE) return;
+        this.designQuestionsAsked = turn.kind === 'ask' && isDesignQuestionsAnswer(text) ? { problem: turn.problem, at: shownAt } : null;
+    }
 
     /**
      * Called with every coding answer the user is shown on the live path: the one a press generated, and the one
@@ -449,8 +474,8 @@ export class IntelligenceEngine extends EventEmitter {
     private repairBaseForDiagramTurn(v2Base: string | null, turn: import('./llm/diagramPromptSignals').DiagramTurn | null | undefined): string | null {
         if (!v2Base || !turn?.signals) return v2Base;
         try {
-            const { resolveV2SystemPrompt, v2TierForPromptTier } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
-            return resolveV2SystemPrompt({ action: 'answer', surface: 'live', tier: v2TierForPromptTier(this.llmHelper.getPromptTier?.()), diagram: turn.signals }) ?? v2Base;
+            const { resolveSystemPrompt, tierForPromptTier } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
+            return resolveSystemPrompt({ action: 'answer', surface: 'live', tier: tierForPromptTier(this.llmHelper.getPromptTier?.()), diagram: turn.signals }) ?? v2Base;
         } catch {
             return v2Base;
         }
@@ -523,7 +548,7 @@ export class IntelligenceEngine extends EventEmitter {
             opts.trace.mark('claim_verifier_skipped' as any, { reason: 'no_documents' });
             return opts.answer;
         }
-        const system = cv.claimVerifierSystemPrompt(opts.modeId, 'spoken', { noDocuments });
+        const system = cv.claimVerifierInstructionsForDraft(cv.claimVerifierSystemPrompt(opts.modeId, 'spoken', { noDocuments }), opts.modeId, opts.answer);
         // The replayed answer call carries the material itself (its own user
         // message comes first); without one, the V3 user message stands in.
         const h: any = this.llmHelper;
@@ -549,6 +574,7 @@ export class IntelligenceEngine extends EventEmitter {
             // the right edit of an invented capability or policy.
             question: cv.OWN_RECORD_MODES.has(opts.modeId) ? opts.question : undefined,
             allowDenial: cv.FULL_RECORD_MODES.has(opts.modeId) && !noDocuments,
+            dropNotKnownAside: cv.editMayDropNotKnownAside(opts.modeId, opts.answer),
         });
         // What an edit did, without its text (#776: a report said the pass edited
         // an answer that came out missing a requested part, and nothing showed
@@ -919,7 +945,7 @@ export class IntelligenceEngine extends EventEmitter {
         // existing speculative-discard / manual-press-substitution branches
         // apply identically to either prompt generation. Never throws.
         try {
-            const { shouldSuppressModelOutput } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+            const { shouldSuppressModelOutput } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
             if (shouldSuppressModelOutput(answer)) return true;
         } catch { /* legacy detection below */ }
         const normalized = answer.trim().toLowerCase().replace(/[.!?]+$/g, '');
@@ -1939,7 +1965,7 @@ export class IntelligenceEngine extends EventEmitter {
         generationId: number, question: string | undefined, confidence: number, text: string,
         writeDecision: SessionWriteDecision | undefined,
         streamed?: SpeculativeStreamed,
-        plan?: { answerType?: AnswerType; answerStyle?: string; stopReason?: string; sourceLabel?: string; firstPaintAt?: number; modeTemplateType?: string | null; answerRef?: AnswerRef },
+        plan?: { answerType?: AnswerType; answerStyle?: string; stopReason?: string; sourceLabel?: string; firstPaintAt?: number; modeTemplateType?: string | null; answerRef?: AnswerRef; designTurn?: DesignTurn | null },
         deferredClaimCheck?: DeferredClaimCheck,
     ): string {
         const finished: SpeculativeAnswer = {
@@ -1952,6 +1978,7 @@ export class IntelligenceEngine extends EventEmitter {
             ...(typeof plan?.firstPaintAt === 'number' ? { firstPaintAt: plan.firstPaintAt } : {}),
             ...(plan && plan.modeTemplateType !== undefined ? { modeTemplateType: plan.modeTemplateType } : {}),
             ...(plan?.answerRef ? { answerRef: plan.answerRef } : {}),
+            ...(plan?.designTurn ? { designTurn: plan.designTurn } : {}),
         };
         const adoptedInFlight = this.speculativeAdoptedGenerationId === generationId && this.currentGenerationId === generationId;
         if (this.speculativeAdoptedGenerationId === generationId) this.speculativeAdoptedGenerationId = null;
@@ -2060,6 +2087,7 @@ export class IntelligenceEngine extends EventEmitter {
         try {
             const modeTemplateType = finished.modeTemplateType !== undefined ? finished.modeTemplateType : (this.getActiveModeInfo()?.templateType ?? null);
             this.noteShownCodingAnswer(finished.answerType, text, modeTemplateType, finished.firstPaintAt ?? Date.now());
+            this.noteShownDesignAnswer(finished.designTurn, text, modeTemplateType, finished.firstPaintAt ?? Date.now());
         } catch { /* never blocks the reveal */ }
         // "Repetition guard" covers THIS path too. An adopted prefetch (the most
         // common Auto Answer path) returned before runWhatShouldISayInner's guard,
@@ -2737,6 +2765,8 @@ export class IntelligenceEngine extends EventEmitter {
         // Stamp the run's identity before any await: a manual press racing in
         // mints a newer id and the automatic/speculative one is no longer live.
         this.automaticGenerationId = this.nextRunIsAutomatic ? generationId : null;
+        /** Auto Answer started this run: its question is the judge's text of a HEARD line, not something the user typed. */
+        const runIsAutomatic = this.automaticGenerationId === generationId;
         this.speculativeGenerationId = isSpeculative ? generationId : null;
         this.nextRunIsAutomatic = false;
         // A question passed in by Auto Answer (the judge's text) or a prefetch
@@ -3468,6 +3498,8 @@ export class IntelligenceEngine extends EventEmitter {
             // reached every later turn's history, and a behavioural question
             // asked next went out carrying "(follow-up to the coding problem…)".
             let askAsHeard: string | undefined;
+            /** Set by the open-design-question step below; applied when this run's answer is shown. */
+            let designTurn: DesignTurn | null = null;
             try {
                 const activeCoding = this.session.getActiveCodingProblem(IntelligenceEngine.ACTIVE_CODING_PROBLEM_MAX_AGE_MS);
                 const problem = activeCoding?.question.trim() ?? '';
@@ -3480,7 +3512,12 @@ export class IntelligenceEngine extends EventEmitter {
                 // Only what the interviewer said after the questions appeared is the reply (code review 2026-12-17): a
                 // second press with nothing said since is not one.
                 const heardSinceAsked = this.clarifyingQuestionsAsked ? this.session.interviewerSpeechSince(this.clarifyingQuestionsAsked.at, this.clarifyingQuestionsAsked.problem) : '';
-                const repliesToClarification = !isContinuation && !question && Boolean(this.clarifyingQuestionsAsked && activeCoding && problem && latestAsk)
+                // Auto Answer and its prefetch pass the heard line in as `question`, so "no question passed" alone
+                // left them out: recorded 2026-12-17, the reply picked up by Auto Answer got "Got it. I'll keep a
+                // set of values..." and no code. The owner's words were "then you can answer automatically".
+                // NATIVELY_CLARIFY_REPLY_AUTO=0 goes back to presses only.
+                const heardRun = !question || ((runIsAutomatic || isSpeculative) && process.env.NATIVELY_CLARIFY_REPLY_AUTO !== '0');
+                const repliesToClarification = !isContinuation && heardRun && Boolean(this.clarifyingQuestionsAsked && activeCoding && problem && latestAsk)
                     && isClarificationReply({
                         asked: this.clarifyingQuestionsAsked,
                         heardSinceAsked,
@@ -3499,9 +3536,41 @@ export class IntelligenceEngine extends EventEmitter {
                             ? withAnsweredClarification(latestAsk, problem, heardSinceAsked)
                             : withActiveCodingProblem(latestAsk, problem, activeCoding.saidAfter);
                         extractedQuestion.isFollowUp = true;
+                    } else if (repliesToClarification) {
+                        askAsHeard = latestAsk;
+                        question = withAnsweredClarification(latestAsk, problem, heardSinceAsked);
+                        extractedQuestion.isFollowUp = true;
                     }
                     trace.mark('repair_used', { reason: repliesToClarification ? 'clarification_answered' : 'active_coding_problem', spliced: !inWindow, source: activeCoding.source });
                     console.log('[IntelligenceEngine] coding continuation resolved against the active coding problem', { spliced: !inWindow, source: activeCoding.source, ageMs: Date.now() - activeCoding.setAt, saidAfterStatements: activeCoding.saidAfter.length });
+                }
+            } catch { /* keep extractor result */ }
+            // AN OPEN DESIGN QUESTION in Technical Interview (2026-12-17, llm/designClarifyFirst). A heard design prompt
+            // that states no requirement is answered with the clarifying questions for the user to read aloud; what
+            // the interviewer says after them brings the full design. Decided here so the diagram contract, which
+            // requires a drawing, is left off the first of the two turns.
+            // Heard turns: a press (no question passed in), Auto Answer and its prefetch (both pass the heard line in).
+            // The owner's words were "then you can answer automatically", so Auto Answer has to be covered.
+            try {
+                const heardTurn = !question || isSpeculative || runIsAutomatic;
+                const heardAsk = (question || extractedQuestion.latestQuestion || '').trim();
+                if (heardTurn && !askAsHeard && heardAsk && designClarifyFirstOn() && (snapshotModeInfo?.templateType ?? null) === DESIGN_CLARIFY_MODE) {
+                    const asked = this.designQuestionsAsked;
+                    const heardSinceAsked = asked ? this.session.interviewerSpeechSince(asked.at, asked.problem) : '';
+                    const put = (decorated: string): void => {
+                        askAsHeard = heardAsk;
+                        if (question) question = decorated; else extractedQuestion.latestQuestion = decorated;
+                    };
+                    if (asked && isDesignClarificationReply({ asked, heardSinceAsked, latestAsk: heardAsk, bareAnswerType: planAnswer({ question: heardAsk, source: 'what_to_answer' }).answerType, modeTemplateType: DESIGN_CLARIFY_MODE, now: Date.now() })) {
+                        put(withAnsweredDesignClarification(heardAsk, asked.problem, heardSinceAsked));
+                        extractedQuestion.isFollowUp = true;
+                        designTurn = { kind: 'reply', problem: asked.problem };
+                        trace.mark('repair_used', { reason: 'design_clarification_answered' });
+                    } else if (isBareDesignPrompt(heardAsk)) {
+                        put(withDesignClarifyFirst(heardAsk));
+                        designTurn = { kind: 'ask', problem: heardAsk };
+                        trace.mark('repair_used', { reason: 'design_clarify_first' });
+                    }
                 }
             } catch { /* keep extractor result */ }
             trace.mark('latest_question_extracted', {
@@ -4885,6 +4954,9 @@ export class IntelligenceEngine extends EventEmitter {
             const wtaDiagramTurn = (() => {
                 try {
                     const dps = require('./llm/diagramPromptSignals') as typeof import('./llm/diagramPromptSignals');
+                    // Technical Interview, an open design question: this turn is the clarifying questions, so no
+                    // diagram contract (it requires a drawing). The reply turn is the design, whatever its words.
+                    if (isDesignClarifyFirstTurn(answerPlan.question)) return null;
                     const turn = dps.resolveDiagramTurn({
                         question: answerPlan.question,
                         answerType: answerPlan.answerType,
@@ -4892,7 +4964,7 @@ export class IntelligenceEngine extends EventEmitter {
                         pinnedModeId: snapshotModeInfo?.id,
                         // Accepting the system-design action card is a design ask
                         // even when the heard line alone would not route as one.
-                        forceDesign: dps.isSystemDesignActionInstruction(options?.promptInstruction),
+                        forceDesign: dps.isSystemDesignActionInstruction(options?.promptInstruction) || isAnsweredDesignClarification(answerPlan.question),
                         // An accepted visual action card ("Map the workflow") is the request.
                         actionInstruction: options?.promptInstruction,
                         hasVisualContext: (imagePaths?.length ?? 0) > 0 || Boolean(options?.domContext) || Boolean(options?.screenContext),
@@ -5111,13 +5183,13 @@ export class IntelligenceEngine extends EventEmitter {
                         //
                         // This is the hook the bridge already exposes for exactly this
                         // (BridgeInput.personaBase), and it mirrors the manual-chat call
-                        // site in ipcHandlers. Resolved through resolveV2SystemPrompt so
+                        // site in ipcHandlers. Resolved through resolveSystemPrompt so
                         // the contract text has ONE source and cannot drift. Param
                         // annotated inline because buildV3Prompt arrives via a lazy
                         // require (any), so the literal gets no contextual type.
                         personaBase: ({ codingTask }: { codingTask: boolean }) => {
                             try {
-                                const { resolveV2SystemPrompt, v2TierForPromptTier } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+                                const { resolveSystemPrompt, tierForPromptTier } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
                                 const { resolveCodingPromptSignals } = require('./llm/codingPromptSignals') as typeof import('./llm/codingPromptSignals');
                                 // Contract SHAPE + explicit format + supplied
                                 // template, from the one resolver every surface
@@ -5275,14 +5347,14 @@ export class IntelligenceEngine extends EventEmitter {
                                 // carries states its own precedence for the turn that
                                 // does.
                                 const _liveDiagram = Boolean(wtaDiagramTurn?.signals) && wtaDiagramTurn?.request.enabled === true;
-                                const _base = resolveV2SystemPrompt({
+                                const _base = resolveSystemPrompt({
                                     action: (_liveCoding || _explanatoryMode) ? 'answer' : 'what_to_say',
                                     // The live overlay: whatever General answers,
                                     // the user reads it to say aloud. Lecture keeps
                                     // its own study-partner speaker (surface only
                                     // resolves General's text).
                                     surface: 'live',
-                                    tier: v2TierForPromptTier(this.llmHelper.getPromptTier?.()),
+                                    tier: tierForPromptTier(this.llmHelper.getPromptTier?.()),
                                     activeMode: snapshotModeInfo ?? undefined,
                                     codingTask: codingTask || _promoted,
                                     codingTaskKind: codingSignals.codingTaskKind ?? _promotedSignals?.codingTaskKind,
@@ -5677,7 +5749,7 @@ export class IntelligenceEngine extends EventEmitter {
                     // itself must never paint.
                     let visiblePrefix = streamingTokenBuffer;
                     try {
-                        const { stripLeadingNoActionSentinel } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+                        const { stripLeadingNoActionSentinel } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
                         visiblePrefix = stripLeadingNoActionSentinel(visiblePrefix) || visiblePrefix;
                     } catch { /* emit unmodified */ }
                     try {
@@ -6901,7 +6973,7 @@ export class IntelligenceEngine extends EventEmitter {
                                     // substitutes it for the answer's V3 prompt — so a repaired
                                     // answer came from the pre-v2 prompt. Mirrors the manual-chat
                                     // regeneration: a v2 base already carries the mode contract.
-                                    const { resolveV2SystemPrompt: _rv2, v2TierForPromptTier: _rtier } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+                                    const { resolveSystemPrompt: _rv2, tierForPromptTier: _rtier } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
                                     const _repairV2Base = _rv2({ action: 'answer', surface: 'live', tier: _rtier(this.llmHelper.getPromptTier?.()) });
                                     wtaRepairSystemPrompt = appendCustomModeSystemPromptLayer({
                                         baseSystemPrompt: this.repairBaseForDiagramTurn(_repairV2Base, wtaDiagramTurn) ?? HARD_SYSTEM_PROMPT,
@@ -7574,6 +7646,7 @@ export class IntelligenceEngine extends EventEmitter {
                     // review 2026-12-17). The canned line is not an answer and leaves the state alone.
                     if (regenerated) {
                         try { this.noteShownCodingAnswer(answerPlan?.answerType, honestFallback, snapshotModeInfo?.templateType ?? null, firstPaintAt ?? undefined); } catch { /* never blocks the answer */ }
+                        if (!isSpeculative) { try { this.noteShownDesignAnswer(designTurn, honestFallback, snapshotModeInfo?.templateType ?? null, firstPaintAt ?? undefined); } catch { /* never blocks the answer */ } }
                     }
                     // Phase 4 defense-in-depth (forensic-report §6b): carry generationId.
                     this.emit('suggested_answer', honestFallback, question || extractedQuestion.latestQuestion || 'inferred', 0.9, generationId);
@@ -7961,6 +8034,7 @@ export class IntelligenceEngine extends EventEmitter {
                     firstPaintAt: firstPaintAt ?? undefined,
                     modeTemplateType: snapshotModeInfo?.templateType ?? null,
                     answerRef,
+                    designTurn,
                 }, deferredClaimCheck);
             }
 
@@ -8183,6 +8257,7 @@ export class IntelligenceEngine extends EventEmitter {
             // yet: if it is adopted, revealSpeculativeAnswer records it.
             if (!isSpeculative) {
                 try { this.noteShownCodingAnswer(answerPlan.answerType, finalWtaAnswer, snapshotModeInfo?.templateType ?? null, firstPaintAt ?? undefined); } catch { /* never blocks the answer */ }
+                try { this.noteShownDesignAnswer(designTurn, finalWtaAnswer, snapshotModeInfo?.templateType ?? null, firstPaintAt ?? undefined); } catch { /* never blocks the answer */ }
             }
             // Compile-only syntax check of fenced JavaScript (observe-only: the
             // turn trace + telemetry record it, the answer is never changed).
@@ -9271,7 +9346,7 @@ export class IntelligenceEngine extends EventEmitter {
      * line (customButtonReadSeconds). Past the rolling three minutes it reads
      * the durable transcript.
      */
-    async runCustomButton(button: CustomButtonActionV2, imagePaths: string[] = [], readSeconds: number = CUSTOM_BUTTON_WINDOW_SECONDS): Promise<string | null> {
+    async runCustomButton(button: CustomButtonAction, imagePaths: string[] = [], readSeconds: number = CUSTOM_BUTTON_WINDOW_SECONDS): Promise<string | null> {
         this.setMode('recap');
         let generationId: number | null = null;
         const startedUnder = this.conversationSessionId();

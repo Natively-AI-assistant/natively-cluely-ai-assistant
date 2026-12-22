@@ -1,5 +1,6 @@
 import { EventEmitter } from 'events';
 import { loadNativeModule } from './nativeModuleLoader';
+import { CaptureStartWatch } from './captureStartGuard';
 import { normalizeSpeechEdge } from './speechEdge';
 import { rendererCaptureFallbackActive } from './fallback/fallbackPolicy';
 
@@ -51,6 +52,11 @@ export class MicrophoneCapture extends EventEmitter {
     // subsequent meeting benefits from pre-warm (preWarmEnabled flips to true
     // inside start() after a successful monitor.start).
     private preWarmEnabled: boolean = false;
+    // Start breadcrumb (captureStartGuard). Begins before the native monitor is
+    // constructed (construction opens the input stream), clears at the first
+    // chunk, an error, stop(), or after the start window. SystemAudioCapture
+    // drains the native capture log; the microphone has no drain of its own.
+    private readonly startWatch = new CaptureStartWatch('mic');
 
     constructor(deviceId?: string | null) {
         super();
@@ -174,11 +180,13 @@ export class MicrophoneCapture extends EventEmitter {
         // here, where the user has actually requested capture. The branch is
         // also defensive: if the native monitor was externally freed (edge
         // case) we still recover cleanly.
+        this.startWatch.begin(this.deviceId);
         if (!this.monitor) {
             console.log('[MicrophoneCapture] Constructing native monitor (lazy start-time init)...');
             try {
                 this.monitor = new RustMicCapture(this.deviceId);
             } catch (e) {
+                this.startWatch.settle('error');
                 this.emit('error', e);
                 // Preserve the pre-lazy-init contract: native construction
                 // failures are catchable by the caller (startMeeting,
@@ -197,6 +205,7 @@ export class MicrophoneCapture extends EventEmitter {
                 // napi v3 ThreadsafeFunction passes (err, arg) format
                 if (err) {
                     console.error('[MicrophoneCapture] Callback error:', err);
+                    this.startWatch.settle('error');
                     this.isRecording = false; // Allow recovery via restart
                     this.preWarmEnabled = false;
                     this.emit('error', err);
@@ -207,6 +216,7 @@ export class MicrophoneCapture extends EventEmitter {
                     // deferred native stop() means late chunks may arrive on the JS
                     // side; drop them so STT.finalize() sees a clean audio-end.
                     if (!this.isRecording) return;
+                    if (this.startWatch.isActive()) this.startWatch.settle('flowing');
                     // Debug: log occasionally
                     if (Math.random() < 0.05) {
                         console.log(`[MicrophoneCapture] Emitting chunk: ${chunk.length} bytes to JS`);
@@ -242,6 +252,7 @@ export class MicrophoneCapture extends EventEmitter {
             this.emit('start');
         } catch (error) {
             console.error('[MicrophoneCapture] Failed to start:', error);
+            this.startWatch.settle('error');
             this.isRecording = false;
             this.preWarmEnabled = false;
             // ORPHAN-HANDLE FIX (F-106) — mirror of SystemAudioCapture's:
@@ -295,6 +306,10 @@ export class MicrophoneCapture extends EventEmitter {
 
         console.log('[MicrophoneCapture] Stopping capture (deferred native teardown)...');
         this.isRecording = false;
+        // Keep the start breadcrumb until the native stop below returns: it joins
+        // the capture thread, which may still be inside the start.
+        const startToken = this.startWatch.token();
+        this.startWatch.holdForStop();
         const monitor = this.monitor;
         // Null the field so any caller that wins the race against the setImmediate
         // below sees a clean slate. The setImmediate callback will eagerly
@@ -322,6 +337,7 @@ export class MicrophoneCapture extends EventEmitter {
                 } catch (e) {
                     console.error('[MicrophoneCapture] Error stopping (deferred):', e);
                 }
+                if (startToken !== null) this.startWatch.settle('stopped', startToken);
                 resolve();
             });
         });

@@ -14,6 +14,7 @@ import { performance } from 'node:perf_hooks';
 import { TRIAL_SENTINEL_KEY } from '../../config/constants';
 import { nativelyApiBase } from '../nativelyApiBase';
 import { nativelyIdentityHeaders } from '../nativelyIdentity';
+import { noteNoticesVersion } from '../notices/noticeHooks';
 import { createPackMeetingClock, type TickAnswer, type TickBody } from './PackMeetingClock';
 
 const API_BASE = nativelyApiBase();
@@ -37,6 +38,7 @@ async function postTick(key: string, body: TickBody): Promise<TickAnswer> {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(10_000),
   });
+  noteNoticesVersion(res);
   const data = await res.json().catch(() => null);
   return { status: res.status, body: data };
 }
@@ -52,6 +54,7 @@ async function isKeyLive(key: string): Promise<boolean> {
       headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
       signal: AbortSignal.timeout(10_000),
     });
+    noteNoticesVersion(res);
     return res.status === 200;
   } catch (e: any) {
     // Unreachable reads the same as "not topped up" to the clock; say which (#759).

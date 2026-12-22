@@ -4,7 +4,7 @@ Written 2026-09-05, correcting `docs/natively-current-routing-map.md` and `docs/
 
 ## What the audit got wrong
 
-Phase 1 reported that the live prompt path is `electron/llm/promptSystemV2.ts`, on the strength of finding `promptSystemV2: { default: true }` in `intelligenceFlags.ts`.
+Phase 1 reported that the live prompt path is `electron/llm/promptSystem.ts`, on the strength of finding `promptSystemV2: { default: true }` in `intelligenceFlags.ts`.
 
 That flag default is real. The conclusion drawn from it is not.
 

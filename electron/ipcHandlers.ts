@@ -26,6 +26,8 @@ import { shouldEndTrialForUsedAllowance, isTrialAllowanceLow } from '../src/lib/
 import { onNativelyPlanLimit } from './llm/nativelyPlanLimitEvents';
 import { stripGistTrailer } from '../src/lib/displayMarkup';
 import { CardLedger } from './services/cards/CardLedger';
+import { NoticeService } from './services/notices/NoticeService';
+import { noteNoticesVersion } from './services/notices/noticeHooks';
 import { funnelTelemetry } from './services/FunnelTelemetry';
 import { checkFunnelProps, SURFACES as FUNNEL_SURFACES } from '../src/lib/funnel/funnelCatalog.mjs';
 import { mapTrialStartResult, resolveEntitlement, resolveMeetingAi, trialCardActionForChoice, usesLocalModel } from '../src/lib/funnel/funnelState.mjs';
@@ -165,7 +167,7 @@ function resolveManualChatBasePrompt(
   opts?: import('./llm/codingPromptSignals').CodingPromptSignals,
   // 'live' for the overlay's typed box and the phone mirror (the user says the
   // answer aloud), 'chat' for the launcher's reading surfaces. See
-  // BuildSystemPromptV2Input.surface.
+  // BuildSystemPromptInput.surface.
   surface: 'live' | 'chat' = 'chat',
   // The turn's diagram decision (diagramPromptSignals.ts). Omitted by callers
   // that have none — the result is then exactly what it was before.
@@ -173,10 +175,10 @@ function resolveManualChatBasePrompt(
 ): string {
   const tier = llmHelper?.getPromptTier?.() === 'tiny' ? 'local' as const : 'cloud' as const;
   try {
-    const { resolveV2SystemPrompt, v2TierForPromptTier } = require('./llm/promptSystemV2');
-    const v2 = resolveV2SystemPrompt({
+    const { resolveSystemPrompt, tierForPromptTier } = require('./llm/promptSystem');
+    const v2 = resolveSystemPrompt({
       action: 'answer',
-      tier: v2TierForPromptTier(llmHelper?.getPromptTier?.()),
+      tier: tierForPromptTier(llmHelper?.getPromptTier?.()),
       // Semantic coding activation: a coding turn gets the coding contract in
       // ANY mode (universal coding-answer contract, 2026-08-02).
       codingTask: opts?.codingTask,
@@ -790,6 +792,9 @@ export function initializeIpcHandlers(appState: AppState): void {
     // settle it now so an open "Trial ended" card closes at once.
     settleExpiredTrial('credentials changed');
     healOrphanedTrialSentinel('credentials changed');
+    // Server notices: a new key, trial or licence may be offered other
+    // messages. Cheap; checks only when the caller's identity really changed.
+    try { NoticeService.getInstance().noteCredentialsChanged(); } catch { /* best effort */ }
   };
 
   // Separate from credentials-changed: a refreshed catalogue is not a credential
@@ -2524,6 +2529,21 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   });
 
+  // Active Window Screenshot (#849). A window that cannot be found is an
+  // answer, not a crash: the overlay shows `error` in its capture banner.
+  safeHandle('take-active-window-screenshot', async () => {
+    try {
+      const screenshotPath = await appState.takeActiveWindowScreenshot();
+      const preview = await appState.getImagePreview(screenshotPath);
+      prewarmPreparedJpeg(screenshotPath);
+      guideScreenshotTaken();
+      return { path: screenshotPath, preview };
+    } catch (error) {
+      console.warn('[IPC] take-active-window-screenshot failed:', error);
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+  });
+
   safeHandle('get-screenshots', async () => {
     // console.log({ view: appState.getView() })
     try {
@@ -3385,6 +3405,23 @@ export function initializeIpcHandlers(appState: AppState): void {
                   return w.trim() ? w : undefined;
                 } catch { return undefined; }
               })() : undefined,
+              // "list what i have told him so far": the speech of the WHOLE meeting, which the window above (ten
+              // minutes, 6,000 characters) does not hold. The composer lists the user's own lines from it, each with
+              // the question it answered. Only for that kind of question, so no other typed turn pays for it. See
+              // saidAloudNote in prompt-composer.ts.
+              ownSpeech: answerSurface === 'live' ? (() => {
+                try {
+                  const { asksOwnPastSpeech } = require('./context-intelligence/generation/prompt-composer') as typeof import('./context-intelligence/generation/prompt-composer');
+                  // A request to write the meeting up gets it too: the composer lists the user's own spoken next
+                  // steps from it (writeUpNextSteps.ts).
+                  const { writeUpNeedsOwnSpeech } = require('./context-intelligence/generation/writeUpNextSteps') as typeof import('./context-intelligence/generation/writeUpNextSteps');
+                  if (!asksOwnPastSpeech(v3Question) && !writeUpNeedsOwnSpeech(v3Question)) return undefined;
+                  const im: any = appState.getIntelligenceManager?.();
+                  if (typeof im?.getFormattedSpeech !== 'function') return undefined;
+                  const own = String(im.getFormattedSpeech(Number.POSITIVE_INFINITY) ?? '').split('\n').filter((line) => /^\[(?:ME|INTERVIEWER)\]: /.test(line)).join('\n');
+                  return /^\[ME\]: /m.test(own) ? own : undefined;
+                } catch { return undefined; }
+              })() : undefined,
               // Settings > Intelligence > Memory > "Chat history". Read HERE, not
               // in the bridge: context-intelligence has no dependency on the flag
               // registry (see contracts/retrieval-flags.ts for what the first one
@@ -3469,7 +3506,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               // lazy `require` (any), so the literal gets no contextual type.
               // Mirrors BridgeInput.personaBase in engine-bridge.ts.
               personaBase: ({ codingTask }: { codingTask: boolean }) => {
-                const { resolveV2SystemPrompt, v2TierForPromptTier } = require('./llm/promptSystemV2');
+                const { resolveSystemPrompt, tierForPromptTier } = require('./llm/promptSystem');
                 // BARE CODE REQUEST on the V3 path. The legacy handler's
                 // prior-problem recall lives ~500 lines below and this path
                 // `return null`s long before reaching it, so on the DEFAULT
@@ -3559,9 +3596,9 @@ export function initializeIpcHandlers(appState: AppState): void {
                     return resolved;
                   } catch { return { codingTask: false } as import('./llm/codingPromptSignals').CodingPromptSignals; }
                 })();
-                const base = resolveV2SystemPrompt({
+                const base = resolveSystemPrompt({
                   action: 'answer',
-                  tier: v2TierForPromptTier(llmHelper?.getPromptTier?.()),
+                  tier: tierForPromptTier(llmHelper?.getPromptTier?.()),
                   activeMode: modeInfo,
                   codingTask: codingTask || codingSignals.codingTask || !!priorProblem,
                   codingTaskKind: codingSignals.codingTaskKind,
@@ -3774,7 +3811,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 const cvMode = modeInfo?.templateType ?? null;
                 const cvKind = cv.claimVerifierKind({ modeId: cvMode, question: String(message || ''), draft: finalText, surface: 'typed' });
                 if (cvKind && cvMode) {
-                  const cvSystem = cv.claimVerifierSystemPrompt(cvMode, 'typed', { noDocuments: cv.materialHasNoDocuments(composed.user) });
+                  const cvSystem = cv.claimVerifierInstructionsForDraft(cv.claimVerifierSystemPrompt(cvMode, 'typed', { noDocuments: cv.materialHasNoDocuments(composed.user) }), cvMode, finalText);
                   const run = await cv.runClaimVerifier({
                     answer: finalText,
                     material: composed.user,
@@ -3787,6 +3824,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                     isSuperseded: () => !_chatStreams.isLive(senderId, myStreamId),
                     clean: (t) => require('./llm').cleanAnswerArtifacts?.(t) ?? t,
                     observe: secondaryStreamObserver('verification'),
+                    dropNotKnownAside: cv.editMayDropNotKnownAside(cvMode, finalText),
                   });
                   console.log(`[ClaimVerifier] typed kind=${cvKind} ${run.changed ? 'edited' : 'kept'} (${run.outcome}) ${run.ms}ms`);
                   if (run.changed) finalText = run.text;
@@ -5938,7 +5976,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             // Restores the promotion the old `codingTask: isCodingChat`
             // argument carried (code review 2026-08-19). A bare "code?" /
             // "now optimize it" is PLANNED follow_up_answer, so answerType
-            // alone yields codingTask:false and promptSystemV2's
+            // alone yields codingTask:false and promptSystem's
             // coding_contract gate drops the block from the SYSTEM prompt
             // even though the user-channel contract is attached below.
             codingTurnPromoted: isCodingChat,
@@ -6139,7 +6177,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           // misfires with "[[NO_ACTION]] real text…", the leading sentinel is
           // stripped before painting. Cheap prefix checks; helpers never throw.
           const { couldBecomeNoActionSentinel: _couldBeNoAction, stripLeadingNoActionSentinel: _stripNoAction } =
-            require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+            require('./llm/promptSystem') as typeof import('./llm/promptSystem');
           let sentinelHold = true;
           // sendChunkGated: routes tokens through the defer buffer while deferring,
           // flushing to the real sendChunk once we've decided the first pass is a
@@ -7953,7 +7991,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           // memory. The streaming sentinel-hold above guarantees nothing was
           // painted, so the substitute is the first thing the user sees.
           try {
-            const { shouldSuppressModelOutput: _isNoActionOut } = require('./llm/promptSystemV2') as typeof import('./llm/promptSystemV2');
+            const { shouldSuppressModelOutput: _isNoActionOut } = require('./llm/promptSystem') as typeof import('./llm/promptSystem');
             if (_isNoActionOut(rawResponseForVerify) || _isNoActionOut(fullResponse)) {
               const fb = "I don't have enough context from the conversation to answer that yet.";
               fullResponse = fb;
@@ -13760,6 +13798,10 @@ export function initializeIpcHandlers(appState: AppState): void {
         const { normalizePastedKey } = require('../premium/electron/services/licenseVerifyPolicy') as LicenseVerifyPolicyModule;
         apiKey = normalizePastedKey(apiKey);
       }
+      // The key the person pasted, before routing: a removal (empty paste) can
+      // hand the held pack key in as the key to save, and re-activating that
+      // is the app's doing, not a new activation by the person.
+      const pastedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
       const routed = await routePastedNativelyKey(cm, apiKey); // a pack key may be held
       if (routed.done) return routed.done;
       apiKey = routed.apiKey;
@@ -13828,7 +13870,14 @@ export function initializeIpcHandlers(appState: AppState): void {
       if (apiKey) {
         try {
           const { LicenseManager } = require('../premium/electron/services/LicenseManager');
-          const result = await LicenseManager.getInstance().activateWithApiKey(apiKey);
+          // Purchase evidence records only the person's own activation
+          // (premium LicenseManager ActivationOrigin): the pasted key is
+          // 'user'; the held pack key put in its place is 'app'.
+          const result = await LicenseManager.getInstance().activateWithApiKey(
+            apiKey,
+            'entry',
+            pastedKey && apiKey.trim() === pastedKey ? 'user' : 'app',
+          );
           keyAuthenticated = !!result.success || (!result.keyRejected && /does not include Natively Pro/i.test(result.error || ''));
           // The check activateWithApiKey made (its key_check); a build whose premium code
           // does not report it falls back to reading the answer. Skipped: never asked.
@@ -14154,6 +14203,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       // a key saved without a check (a lifetime licence kept, no premium module) gets
       // its verdict from the usage card's read.
       observeKeyUsage(key, res.status);
+      // Server notices: the server's notice set changed since the last check.
+      noteNoticesVersion(res);
       // The plan read says this key's Pro is gone (cancelled, refunded, dropped
       // to Standard): ask the licence server now rather than at the next 6-hour
       // check. A reason to ask only; the licence check decides.
@@ -14277,6 +14328,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
         signal: AbortSignal.timeout(2500),
       });
+      noteNoticesVersion(res);
       const body = (await res.json().catch(() => ({}))) as any;
       if (!res.ok || body?.ok !== true) return { ok: false, error: body?.error || `http_${res.status}` };
       return {
@@ -14307,6 +14359,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(20_000),
       });
+      noteNoticesVersion(res);
       const out = (await res.json().catch(() => ({}))) as any;
       const preview = out?.preview && Number.isFinite(out.preview.amount) && typeof out.preview.currency === 'string'
         ? { plan: String(out.preview.plan), amount: Number(out.preview.amount), currency: out.preview.currency }
@@ -14334,6 +14387,8 @@ export function initializeIpcHandlers(appState: AppState): void {
         headers: { ...nativelyIdentityHeaders(), 'x-natively-key': key },
         signal: AbortSignal.timeout(8000),
       });
+      // Server notices: the server's notice set changed since the last check.
+      noteNoticesVersion(res);
       const body = (await res.json().catch(() => ({}))) as any;
       // The server's verdict on this key, for key_entered (/v1/usage authenticates it).
       observeKeyUsage(key, res.status);
@@ -15349,6 +15404,54 @@ export function initializeIpcHandlers(appState: AppState): void {
     } catch (e: any) {
       return { ok: false, error: e?.message || 'import_failed' };
     }
+  });
+
+  // ── Server notices (2026-12-20) ──────────────────────────────────────────────
+  // Messages the server signs (services/notices/NoticeService.ts). The renderer
+  // gets only RendererNotice (payload + data: URL pictures), never envelopes.
+  NoticeService.getInstance().setOnChange(() => {
+    const launcher = appState.getWindowHelper().getLauncherWindow();
+    if (launcher && !launcher.isDestroyed()) launcher.webContents.send('notices:changed');
+  });
+
+  safeHandle('notices:get-current', async () => {
+    try { return NoticeService.getInstance().current(); } catch { return null; }
+  });
+
+  // The renderer reports only that the launcher is on screen; it cannot pick another trigger.
+  safeHandle('notices:check-if-due', async () => {
+    try { await NoticeService.getInstance().checkIfDue('launcher_shown'); } catch { /* never throws */ }
+    return { ok: true };
+  });
+
+  const NOTICE_CARD_OUTCOME: Readonly<Record<string, 'shown' | 'acted' | 'later'>> = {
+    shown: 'shown', clicked: 'acted', closed: 'later',
+  };
+  safeHandle('notices:record', async (_, campaignId: unknown, event: unknown, meta?: unknown) => {
+    if (typeof campaignId !== 'string' || typeof event !== 'string') return { ok: false, error: 'invalid' };
+    if (!['shown', 'clicked', 'closed', 'render_failed'].includes(event)) return { ok: false, error: 'unknown_event' };
+    const rawButton = meta && typeof meta === 'object' ? (meta as { buttonId?: unknown }).buttonId : undefined;
+    const rawVersion = meta && typeof meta === 'object' ? (meta as { version?: unknown }).version : undefined;
+    const noticeMeta: { buttonId?: string; version?: string } = {};
+    if (typeof rawButton === 'string') noticeMeta.buttonId = rawButton;
+    // the version the renderer drew: counted against it, not one that arrived meanwhile
+    if (typeof rawVersion === 'string' && rawVersion.length <= 64) noticeMeta.version = rawVersion;
+    const notices = NoticeService.getInstance();
+    const test = notices.isTestShowing(campaignId, noticeMeta);
+    const accepted = notices.record(campaignId, event as 'shown' | 'clicked' | 'closed' | 'render_failed', noticeMeta);
+    // A campaign this device does not hold: no ledger entry, no card event.
+    if (!accepted) return { ok: false, error: 'not_held' };
+    // A test (shown on the tester's install only, for review) does not keep
+    // promo cards away for 24 h: no ledger entry. Its notice events still go.
+    if (event === 'shown' && !test) {
+      // The 24 h separation from promo cards (cardPolicy) reads this.
+      try { broadcastCardsChanged(CardLedger.getInstance().record('server_notice', 'shown')); } catch (e: any) {
+        console.warn('[Notices] card ledger not updated:', e?.message);
+      }
+    }
+    const outcome = NOTICE_CARD_OUTCOME[event];
+    if (outcome) funnelTelemetry.track('card', { id: 'server_notice', outcome });
+    return { ok: true };
   });
 
   // Custom Provider Handlers
@@ -19172,7 +19275,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   // (IntelligenceEngine.runCustomButton). The screenshot, when the button
   // takes one, was captured by the renderer through take-screenshot.
   safeHandle('generate-custom-button', async (_, input: unknown) => {
-    const { name, instruction, imagePaths, readMinutes } = (input && typeof input === 'object' ? input : {}) as { name?: unknown; instruction?: unknown; imagePaths?: unknown; readMinutes?: unknown };
+    const { name, instruction, description, imagePaths, readMinutes } = (input && typeof input === 'object' ? input : {}) as { name?: unknown; instruction?: unknown; description?: unknown; imagePaths?: unknown; readMinutes?: unknown };
     if (typeof name !== 'string' || !name.trim() || typeof instruction !== 'string') return { text: null };
     const paths = Array.isArray(imagePaths) ? imagePaths.filter((p): p is string => typeof p === 'string').slice(0, 5) : [];
     if (paths.length) {
@@ -19188,7 +19291,12 @@ export function initializeIpcHandlers(appState: AppState): void {
         }
       }
     }
-    const button = { name: Array.from(name.trim()).slice(0, 10).join(''), instruction: instruction.slice(0, 1200) };
+    // The description rides along in full: the contract is a short rewrite of it.
+    const button = {
+      name: Array.from(name.trim()).slice(0, 10).join(''),
+      instruction: instruction.slice(0, 1200),
+      description: typeof description === 'string' ? description.slice(0, 2000) : '',
+    };
     const { customButtonReadSeconds } = require('./llm/customButtons') as typeof import('./llm/customButtons');
     const readSeconds = customButtonReadSeconds(readMinutes);
     return _tracked(async () => {
@@ -19934,8 +20042,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       // skipSystemPrompt=true). Flag off → legacy constants, unchanged.
       let v2EmailPrompt: string | null = null;
       try {
-        const { resolveV2SystemPrompt } = require('./llm/promptSystemV2');
-        v2EmailPrompt = resolveV2SystemPrompt({ action: 'followup_email', tier: 'cloud', activeMode: null });
+        const { resolveSystemPrompt } = require('./llm/promptSystem');
+        v2EmailPrompt = resolveSystemPrompt({ action: 'followup_email', tier: 'cloud', activeMode: null });
       } catch { /* legacy fallback below */ }
 
       // Build prompts

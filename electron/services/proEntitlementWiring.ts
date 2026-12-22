@@ -10,6 +10,7 @@ import { BrowserWindow } from 'electron';
 import { TRIAL_SENTINEL_KEY } from '../config/constants';
 import { nativelyApiBase } from './nativelyApiBase';
 import { nativelyIdentityHeaders } from './nativelyIdentity';
+import { noteNoticesVersion } from './notices/noticeHooks';
 import { observeKeyUsage } from './telemetry/accountEvents';
 import { getAppConnectivityWatcher } from './connectivityWiring';
 import type { FailureReason } from './connectivityWatcher';
@@ -57,6 +58,7 @@ async function fetchPlan(key: string): Promise<PlanAnswer> {
   }
   // The server's verdict on this key, for key_entered (telemetry/accountEvents.ts).
   observeKeyUsage(key, res.status);
+  noteNoticesVersion(res);
   if (res.status >= 200 && res.status < 300) {
     const data = (await res.json().catch(() => null)) as any;
     return typeof data?.plan === 'string' ? { ok: true, plan: data.plan } : { ok: false, status: res.status };

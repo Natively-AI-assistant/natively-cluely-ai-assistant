@@ -26,25 +26,25 @@ process.env.NATIVELY_PROMPT_SYSTEM_V2 = '1';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = (p) => pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/llm/', p)).href;
-const { buildSystemPromptV2 } = await import(dist('promptSystemV2.js'));
+const { buildSystemPrompt } = await import(dist('promptSystem.js'));
 
 const SCAFFOLD_MARKER = /## Dry Run/;
 
 describe('RC-3 cause: mode alone no longer forces the coding contract', () => {
   test('technical-interview + answer + codingTask:false → NO contract', () => {
-    const p = buildSystemPromptV2({ mode: 'technical-interview', action: 'answer', tier: 'standard', codingTask: false });
+    const p = buildSystemPrompt({ mode: 'technical-interview', action: 'answer', tier: 'standard', codingTask: false });
     assert.doesNotMatch(p, SCAFFOLD_MARKER,
       'a non-coding turn in Technical Interview mode must not carry the DSA template');
   });
 
   test('technical-interview + what_to_say + no codingTask → NO contract', () => {
-    const p = buildSystemPromptV2({ mode: 'technical-interview', action: 'what_to_say', tier: 'standard' });
+    const p = buildSystemPrompt({ mode: 'technical-interview', action: 'what_to_say', tier: 'standard' });
     assert.doesNotMatch(p, SCAFFOLD_MARKER);
   });
 
   test('codingTask flag now actually changes the prompt (was byte-identical live)', () => {
-    const off = buildSystemPromptV2({ mode: 'technical-interview', action: 'answer', tier: 'standard', codingTask: false });
-    const on = buildSystemPromptV2({ mode: 'technical-interview', action: 'answer', tier: 'standard', codingTask: true, codingTaskKind: 'dsa' });
+    const off = buildSystemPrompt({ mode: 'technical-interview', action: 'answer', tier: 'standard', codingTask: false });
+    const on = buildSystemPrompt({ mode: 'technical-interview', action: 'answer', tier: 'standard', codingTask: true, codingTaskKind: 'dsa' });
     assert.notEqual(off.length, on.length);
     assert.match(on, SCAFFOLD_MARKER);
   });
@@ -52,17 +52,17 @@ describe('RC-3 cause: mode alone no longer forces the coding contract', () => {
 
 describe('RC-3 cause: every legitimate contract trigger is preserved', () => {
   test('a coding turn in technical-interview keeps the contract', () => {
-    const p = buildSystemPromptV2({ mode: 'technical-interview', action: 'answer', tier: 'standard', codingTask: true, codingTaskKind: 'dsa' });
+    const p = buildSystemPrompt({ mode: 'technical-interview', action: 'answer', tier: 'standard', codingTask: true, codingTaskKind: 'dsa' });
     assert.match(p, SCAFFOLD_MARKER);
   });
 
   test('a coding turn in ANY mode keeps the contract (universal semantic activation)', () => {
-    const p = buildSystemPromptV2({ mode: 'general', action: 'answer', tier: 'standard', codingTask: true, codingTaskKind: 'dsa' });
+    const p = buildSystemPrompt({ mode: 'general', action: 'answer', tier: 'standard', codingTask: true, codingTaskKind: 'dsa' });
     assert.match(p, SCAFFOLD_MARKER);
   });
 
   test('the code_hint action keeps the contract without an explicit codingTask', () => {
-    const p = buildSystemPromptV2({ mode: 'technical-interview', action: 'code_hint', tier: 'standard' });
+    const p = buildSystemPrompt({ mode: 'technical-interview', action: 'code_hint', tier: 'standard' });
     assert.match(p, SCAFFOLD_MARKER);
   });
 });

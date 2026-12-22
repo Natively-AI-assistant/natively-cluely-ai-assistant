@@ -17,7 +17,7 @@
 // and buttons slide to their new places with a FLIP transform.
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
-import { AlignLeft, AppWindow, Camera, ChevronDown, Layout, Monitor, NotebookPen, RotateCcw } from 'lucide-react';
+import { AlignLeft, AppWindow, ArrowUpToLine, Camera, ChevronDown, Layout, Monitor, NotebookPen, RotateCcw } from 'lucide-react';
 import NotesWindow, { type NotesWindowPreview } from '../NotesWindow';
 import { NOTEPAD_DEMO_PEOPLE, NOTEPAD_DEMO_TEMPLATE, NOTEPAD_DEMO_THEM, NOTEPAD_DEMO_TITLE } from '../notes/notepadDemo';
 import { useT } from '../../i18n';
@@ -41,6 +41,8 @@ import { BOX_FOCUS, CustomButtonsSection, TEXT_BTN } from './OverlayCustomButton
 import { OverlayChipContent, OverlayMockup, overlayChipClass, useOverlayAppearance } from './OverlayMockup';
 import { Presence, SETTINGS_CARD, SettingsMenu, SettingsRow, SettingsSectionHeading } from './SettingsRow';
 import { useScreenshotPresetPrompt, DEFAULT_SCREENSHOT_PROMPT, SCREENSHOT_PRESET_PROMPT_MAX } from '../../lib/screenshotPrompt';
+import { useKeepAnswerStartInView } from '../../lib/answerStartInView';
+import { SettingsToggle } from './SettingsToggle';
 import { failureText } from '../../lib/proRefusal.mjs';
 
 /** The overlay card's width (OverlayMockup's w-[600px]); the preview scales it down to the page. */
@@ -521,6 +523,30 @@ const NotepadPreview: React.FC = () => (
 // `.bg-bg-card .bg-bg-component`); the editor's bg-card box would vanish into it.
 const FIELD = 'rounded-xl border border-border-subtle bg-[color:color-mix(in_srgb,var(--text-primary)_5%,var(--bg-card))] transition-[border-color,background-color] duration-200 ease-out';
 
+// Issue #854: an answer you asked for stops scrolling at its first line
+// (NativelyInterface, answerStartHoldIdRef). Off by default. Overlay only: the
+// meeting notepad has its own chat.
+const AnswerStartInViewRow: React.FC = () => {
+    const t = useT();
+    const [enabled, setEnabled] = useKeepAnswerStartInView();
+    return (
+        <div className={SETTINGS_CARD}>
+            <SettingsRow
+                icon={<ArrowUpToLine size={20} />}
+                title={t("Keep the answer's start in view")}
+                description={t('Stops scrolling when an answer you asked for reaches the top. Scroll down or press the arrow to follow it.')}
+                control={
+                    <SettingsToggle
+                        checked={enabled}
+                        onChange={() => setEnabled(!enabled)}
+                        label={t("Keep the answer's start in view")}
+                    />
+                }
+            />
+        </div>
+    );
+};
+
 const ScreenshotQuestionRow: React.FC = () => {
     const t = useT();
     const [prompt, setPrompt] = useScreenshotPresetPrompt();
@@ -876,6 +902,8 @@ export const OverlaySettings: React.FC<{
             {opacityControl}
 
             <AnswerLengthRow />
+
+            <AnswerStartInViewRow />
 
             <ScreenshotQuestionRow />
 
