@@ -349,6 +349,7 @@ function contextProps(marker) {
   if (env) {
     if (typeof env.arch === 'string') out.arch = oneOf(ARCHES, env.arch)
     if (typeof env.translated === 'boolean') out.translated = env.translated
+    if (env.gpuOff === true) out.gpu_off = true
     // macOS: the Darwin major (25 = macOS 26). Windows: the build (26100 = 24H2).
     const parts = typeof env.osRelease === 'string' ? env.osRelease.split('.').map((n) => parseInt(n, 10)) : []
     const v = env.platform === 'win32' ? parts[2] : parts[0]

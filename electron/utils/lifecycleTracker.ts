@@ -102,7 +102,7 @@ export interface LifecycleMarker {
   /** The last main.ts startup phase reached (logStartupPhase). */
   startupPhase?: string;
   /** The machine, as this run saw it: the crash report's arch, Rosetta and OS version. */
-  env?: { platform: string; arch: string; translated?: boolean; osRelease: string };
+  env?: { platform: string; arch: string; translated?: boolean; osRelease: string; gpuOff?: boolean };
   // Added 2026-12-07: what a run that vanished was doing (runEnd.mjs powerProps).
   /** The computer's last power or session signal (powerMonitor): suspend, resume, lock-screen, unlock-screen. */
   power?: { event: string; at: string };
@@ -649,6 +649,14 @@ export class LifecycleTracker {
     const next: AudioStartState = { ...state };
     delete next[channel];
     this.marker.audioStart = Object.keys(next).length ? next : undefined;
+    if (this.previous === undefined) return;
+    try { this.writeMarker(); } catch { /* best-effort */ }
+  }
+
+  /** This run started with hardware acceleration off (utils/gpuFallback.ts). */
+  noteGpuOff(): void {
+    if (!this.marker.env) return;
+    this.marker.env.gpuOff = true;
     if (this.previous === undefined) return;
     try { this.writeMarker(); } catch { /* best-effort */ }
   }

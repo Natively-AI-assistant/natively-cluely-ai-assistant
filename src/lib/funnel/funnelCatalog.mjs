@@ -382,6 +382,7 @@ export const FUNNEL_CATALOG = Object.freeze({
     ],
     arch: ['arm64', 'x64', 'ia32', 'other'],
     translated: BOOL,       // an Intel build running under Rosetta (or x64 emulation on Windows Arm)
+    gpu_off: BOOL,          // started with graphics acceleration off after a crash loop (Windows, utils/gpuFallback.ts)
     os_version: INT,        // macOS: Darwin major (25 = macOS 26). Windows: build (26100)
     // The computer's last power or session signal the run heard (2026-12-07),
     // and how many whole minutes before its last sign of life. A run that

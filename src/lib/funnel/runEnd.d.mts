@@ -21,6 +21,7 @@ export interface RunEndProps {
   startup_phase?: string;
   arch?: string;
   translated?: boolean;
+  gpu_off?: boolean;
   os_version?: number;
   last_power?: 'suspend' | 'resume' | 'lock_screen' | 'unlock_screen';
   power_min?: number;

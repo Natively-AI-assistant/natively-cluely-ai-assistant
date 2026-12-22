@@ -31,6 +31,7 @@ import { SttReconnectNotice } from "./audio/sttReconnectNotice.mjs"
 import { CaptureRecoveryLatch } from "./audio/captureRecoveryLatch.mjs"
 import { OutputRouteMismatchDetector } from "./audio/outputRouteMismatch.mjs"
 import { FatalMainProcessCoordinator } from "./utils/fatalMainProcess"
+import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, GpuCrashLoopDetector, isProcessCrashReason, recordGpuFallback, type GpuFallbackReason, type GpuRecordOutcome } from "./utils/gpuFallback"
 import { installResilientDnsLookup } from "./utils/resilientDnsLookup"
 import { trustSystemCertificates } from "./utils/systemCertificates"
 import { resolveDebugLogPath } from "./utils/debugLogPath.mjs"
@@ -12120,6 +12121,48 @@ if (agentUserData) {
   app.setPath('userData', agentUserData);
 }
 
+// Graphics acceleration off after a window crash loop (Windows, see
+// utils/gpuFallback.ts). Here because it reads the profile (so after the
+// override above) and can only be turned off before app ready.
+const gpuOffThisRun: boolean = (() => {
+  try {
+    return applyGpuFallbackAtStartup({
+      file: gpuFallbackPath(app.getPath('userData')),
+      platform: process.platform,
+      electronVersion: process.versions.electron,
+      disable: () => app.disableHardwareAcceleration(),
+      log: (line) => console.warn(line),
+    }).apply;
+  } catch {
+    return false;
+  }
+})();
+if (gpuOffThisRun) {
+  try {
+    const { LifecycleTracker } = require('./utils/lifecycleTracker');
+    LifecycleTracker.getInstance().noteGpuOff();
+  } catch { /* telemetry only */ }
+}
+
+/** A crash loop: hardware acceleration off from the next launch (Windows). Never throws. */
+function recordGpuFallbackSafely(reason: GpuFallbackReason): GpuRecordOutcome | null {
+  try {
+    const outcome = recordGpuFallback({
+      file: gpuFallbackPath(app.getPath('userData')),
+      platform: process.platform,
+      electronVersion: process.versions.electron,
+      appVersion: app.getVersion(),
+      reason,
+      runningWithGpuOff: gpuOffThisRun,
+    });
+    logToFile(`[GpuFallback] ${reason}: ${outcome}${outcome === 'recorded' ? ' (graphics acceleration off from the next launch)' : ''}`);
+    return outcome;
+  } catch {
+    return null;
+  }
+}
+const gpuCrashLoop = new GpuCrashLoopDetector();
+
 // Skipping the lock is what lets an agent instance run beside the developer's.
 const gotSingleInstanceLock = agentUserData ? true : app.requestSingleInstanceLock();
 _startupLogLock = gotSingleInstanceLock ? 'held' : 'lost';
@@ -13856,6 +13899,9 @@ if (process.env.THINKING_MATRIX === '1') {
         reloadsInWindow: history.length,
         windowMs: RENDERER_RELOAD_WINDOW_MS,
       });
+      // Windows: the next launch starts with graphics acceleration off
+      // (utils/gpuFallback.ts). Written before the dialog, which blocks.
+      const gpuOutcome = recordGpuFallbackSafely('renderer_crash_loop');
       // A system dialog would show in a screen share (stealthPromptGate.ts),
       // and this one can fire mid-meeting. While Undetectable is on it is
       // logged instead; the app still exits below, just without a message.
@@ -13866,11 +13912,7 @@ if (process.env.THINKING_MATRIX === '1') {
           // dialog is not imported at module top — require it lazily (matches
           // the native-arch gate handler's pattern above).
           const { dialog } = require('electron');
-          dialog.showErrorBox(
-            'Natively — display error',
-            'A window keeps crashing while rendering. Please restart Natively. ' +
-            'If this continues, update to the latest version.'
-          );
+          dialog.showErrorBox('Natively — display error', crashLoopDialogMessage(gpuOutcome));
         } catch { /* dialog best-effort */ }
       }
       // showErrorBox is modal and blocks until the user clicks OK, so the
@@ -13909,6 +13951,12 @@ if (process.env.THINKING_MATRIX === '1') {
     if (appState.isQuitting?.()) {
       stopAppManagedHindsight('child-process-gone');
       emergencyCloseDatabase('child-process-gone');
+      return;
+    }
+    // Three GPU process crashes within an hour (Chromium's own rule): Windows
+    // starts the next launch with graphics acceleration off (utils/gpuFallback.ts).
+    if (details?.type === 'GPU' && isProcessCrashReason(details?.reason) && gpuCrashLoop.note()) {
+      recordGpuFallbackSafely('gpu_crash_loop');
     }
   });
 
