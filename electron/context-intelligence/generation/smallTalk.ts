@@ -18,6 +18,8 @@
  * each way, judged blind: no note 9 of 54 fine; advice ("a sentence or two that stays true whatever their day was")
  * 33 of 54, and 20 of 54 in a second round; the shape (a reaction to what they said, then the same question back)
  * 42 of 54 in that round.
+ * 2026-12-22: "every sentence that starts with I, I'm or my is wrong here" added after a live answer to the language-app aside said "I'm learning
+ * German myself"; replayed on that recorded request: claim or business 5 of 32 with the old text, 0 of 32 with the new.
  * NATIVELY_SMALL_TALK_NOTE=0 turns it off. Text only: the same on macOS and Windows.
  */
 
@@ -73,7 +75,7 @@ const SUBJECT_RE = /\b(?:what is|what's|what would|what percentage|in (?:fahrenh
 // the heat map last night?" are about the work, not the weather or the weekend (2026-12-21 review).
 const BUSINESS_RE = /\b(?:cost|price|pay|book(?:ed|ing)?|permit|how far|how long|how many|how much|cancel(?:led|ed)?|what then|what happens|deliver(?:y|ed)?|deadline|refund|schedule|contract|quote|invoice|ticket|(?<!\bof )(?:numbers?|figures?)|metrics?|stats|statistics|data|dashboard|reports?|map|chart|graph|release[ds]?|deploy(?:s|ed|ment)?|launch(?:ed)?|build|tests?|bugs?|outage|incident|tickets?|sales|revenue|budget|forecast|campaign|conversion|sign-?ups|users|customers?|clients?|orders?|pipeline|sprint|demo|meeting notes|meeting minutes|agenda|proposal|offer|results?)\b/i;
 
-export const SMALL_TALK_NOTE = '\n(This is small talk. Write one or two short sentences in this shape: a friendly reaction to what they just said about themselves or their place, then the same kind of question back to them. Say nothing at all about the user\'s own day, journey, weather, plans, habits or feelings, and nothing about the meeting\'s business.)';
+export const SMALL_TALK_NOTE = '\n(This is small talk. Write one or two short sentences in this shape: a friendly reaction to what they just said about themselves or their place, then the same kind of question back to them. The reply states no fact about the user: no sentence of it starts with I, I\'m or my, so use you and your only. Say nothing at all about the user\'s own day, journey, weather, plans, habits, languages or feelings, and nothing about the meeting\'s business.)';
 
 /** The second aside path (see ASIDE_OPENER2_RE); also tried when a BUSINESS_RE word like "book" or "results" appears in a life story. */
 function asideOnly(q: string): boolean {
