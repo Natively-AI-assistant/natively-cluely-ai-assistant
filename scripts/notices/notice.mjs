@@ -14,7 +14,7 @@
 // server's answer as JSON. Node only, so it runs the same on macOS and Windows.
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { isEntryScript } from '../lib/is-entry-script.mjs';
 import { sniffImageType } from './imageType.mjs';
 
 export const DEFAULT_API_URL = 'https://api.natively.software';
@@ -188,17 +188,8 @@ async function main(argv, env) {
   process.stdout.write(`${JSON.stringify(parsed, null, 2)}\n`);
 }
 
-// import.meta.url is already resolved through symlinks and junctions, argv[1] is not.
-function isMain() {
-  if (process.argv[1] === undefined) return false;
-  try {
-    return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
-  } catch {
-    return import.meta.url === pathToFileURL(process.argv[1]).href;
-  }
-}
 
-if (isMain()) {
+if (isEntryScript(import.meta.url)) {
   main(process.argv.slice(2), process.env).catch((e) => {
     console.error(`notice failed: ${e.message}`);
     process.exitCode = 1;

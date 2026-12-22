@@ -15,7 +15,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { isEntryScript } from '../lib/is-entry-script.mjs';
 import { validatePayload, RENDERER_SCHEMA_VERSION } from '../../src/lib/notices/noticeSchema.mjs';
 import { openEnvelope } from '../../src/lib/notices/noticeEnvelope.mjs';
 import { signEd25519, verifyEd25519 } from '../../src/lib/notices/ed25519Node.mjs';
@@ -179,17 +179,8 @@ function main(argv) {
   }
 }
 
-// import.meta.url is already resolved through symlinks and junctions, argv[1] is not.
-function isMain() {
-  if (process.argv[1] === undefined) return false;
-  try {
-    return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
-  } catch {
-    return import.meta.url === pathToFileURL(process.argv[1]).href;
-  }
-}
 
-if (isMain()) {
+if (isEntryScript(import.meta.url)) {
   try {
     main(process.argv.slice(2));
   } catch (e) {

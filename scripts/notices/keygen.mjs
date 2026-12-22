@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { pathToFileURL } from 'node:url';
+import { isEntryScript } from '../lib/is-entry-script.mjs';
 
 export function defaultKeyDir() {
   return path.join(os.homedir(), '.natively-notices');
@@ -86,17 +86,8 @@ function main(argv) {
   console.error('Keep that file private and back it up offline. Paste the JSON line above into NOTICE_PUBLIC_KEYS.');
 }
 
-// import.meta.url is already resolved through symlinks and junctions, argv[1] is not.
-function isMain() {
-  if (process.argv[1] === undefined) return false;
-  try {
-    return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href;
-  } catch {
-    return import.meta.url === pathToFileURL(process.argv[1]).href;
-  }
-}
 
-if (isMain()) {
+if (isEntryScript(import.meta.url)) {
   try {
     main(process.argv.slice(2));
   } catch (e) {
