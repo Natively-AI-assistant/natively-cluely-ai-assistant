@@ -27,6 +27,13 @@ const compiled = (rel) => path.join(ROOT, 'dist-electron/electron', rel)
 // ── A place of its own: the telemetry log goes to <cwd>/logs until main.ts configures it.
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'answer-trace-wiring-'))
 process.chdir(userData)
+// The database too. `npm test` points NATIVELY_TEST_USERDATA at one folder for
+// every test file, and DatabaseManager prefers it over app.getPath, so without
+// this the modes table was shared with the files running beside this one. On
+// the Windows runner one of them changed the active mode during the 8 s wait
+// below, and the legacy chat box's mode check at the end (correctly) read it
+// as a mode change: 'mode_changed' instead of 'timeout'.
+process.env.NATIVELY_TEST_USERDATA = userData
 const LOG = path.join(userData, 'logs', 'telemetry.jsonl')
 const events = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
 const finished = () => events().filter((e) => e.name === 'answer_finished').map((e) => e.properties)
