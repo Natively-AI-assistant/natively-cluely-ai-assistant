@@ -28,7 +28,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { fatalErrorFacts } from '../../src/lib/funnel/runEnd.mjs';
-import type { AudioStartState, CaptureChannel } from '../audio/captureStartGuard';
+import type { AudioStartState, CaptureChannel, SystemStartStage } from '../audio/captureStartGuard';
 
 // PHASE-2E: a tiny local LogFn alias. We intentionally do NOT import from
 // ./redactForLog here — the tracker is wired into the very first lifecycle
@@ -624,6 +624,15 @@ export class LifecycleTracker {
     try { this.writeMarker(); } catch { /* best-effort */ }
   }
 
+  /** The native step a pending start reached ('tap' or 'sck', system audio). */
+  noteAudioStage(channel: CaptureChannel, stage: SystemStartStage): void {
+    const pending = this.marker.audioStart?.[channel];
+    if (!pending || pending.stage === stage) return;
+    this.marker.audioStart = { ...this.marker.audioStart, [channel]: { ...pending, stage } };
+    if (this.previous === undefined) return;
+    try { this.writeMarker(); } catch { /* best-effort */ }
+  }
+
   /** The channel's start was seen through (audio flowed, it stopped, failed, or was survived). */
   clearAudioStart(channel: CaptureChannel): void {
     const state = this.marker.audioStart;
@@ -778,10 +787,29 @@ export class LifecycleTracker {
     if (!file) return;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, JSON.stringify(this.marker, null, 2));
+      writeFileAtomic(file, JSON.stringify(this.marker, null, 2));
     } catch {
       // best-effort; the log line is the durable signal
     }
+  }
+}
+
+/**
+ * Write a file so a crash mid-write never leaves it empty or half-written:
+ * write a temp file beside it, then rename over it. The marker carries the
+ * audio start breadcrumbs, written at the riskiest moment (a native start on
+ * another thread). rename replaces the file on macOS and Windows alike
+ * (MoveFileEx with replace); if Windows refuses (a scanner holding the file),
+ * the plain write of before is the fallback.
+ */
+export function writeFileAtomic(file: string, data: string): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, data);
+    fs.renameSync(tmp, file);
+  } catch {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+    fs.writeFileSync(file, data);
   }
 }
 

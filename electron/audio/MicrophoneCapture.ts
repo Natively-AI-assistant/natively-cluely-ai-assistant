@@ -306,7 +306,10 @@ export class MicrophoneCapture extends EventEmitter {
 
         console.log('[MicrophoneCapture] Stopping capture (deferred native teardown)...');
         this.isRecording = false;
-        this.startWatch.settle('stopped');
+        // Keep the start breadcrumb until the native stop below returns: it joins
+        // the capture thread, which may still be inside the start.
+        const startToken = this.startWatch.token();
+        this.startWatch.holdForStop();
         const monitor = this.monitor;
         // Null the field so any caller that wins the race against the setImmediate
         // below sees a clean slate. The setImmediate callback will eagerly
@@ -334,6 +337,7 @@ export class MicrophoneCapture extends EventEmitter {
                 } catch (e) {
                     console.error('[MicrophoneCapture] Error stopping (deferred):', e);
                 }
+                if (startToken !== null) this.startWatch.settle('stopped', startToken);
                 resolve();
             });
         });

@@ -46,7 +46,8 @@ test('the culprit names what was mid-start', () => {
 
 test('macOS: a run that died while system audio started on the tap moves it to ScreenCaptureKit for this version', () => {
   for (const audioStart of [both, { system: { at: AT, route: 'default' } }, { system: { at: AT, route: 'BuiltInSpeakerDevice' } }]) {
-    const d = decideCaptureFallback({ platform: 'darwin', previousRunCrashed: true, previousAudioStart: audioStart, currentVersion: '3.3.3', existing: null }, fixedNow);
+    // Both pending needs evidence since 2026-12-22 (CaptureStartGuardReview): Screen Recording granted here.
+    const d = decideCaptureFallback({ platform: 'darwin', previousRunCrashed: true, previousAudioStart: audioStart, currentVersion: '3.3.3', existing: null, screenRecordingGranted: true }, fixedNow);
     assert.equal(d.reason, 'system_start_crashed');
     assert.deepEqual(d.state, { forceSck: true, version: '3.3.3', since: '2026-12-22T09:00:00.000Z', culprit: audioStartCulprit(audioStart) });
   }
@@ -83,8 +84,9 @@ test('Windows: reported only, never a fallback; an unsupported platform is refus
 });
 
 test('the system audio device: ScreenCaptureKit only on macOS with the fallback on', () => {
-  assert.equal(effectiveSystemAudioDevice('darwin', null, true), 'sck');
-  assert.equal(effectiveSystemAudioDevice('darwin', 'BuiltInSpeakerDevice', true), 'sck');
+  // The strict route: never retried on the tap (native lib.rs, 2026-12-22).
+  assert.equal(effectiveSystemAudioDevice('darwin', null, true), 'sck-strict');
+  assert.equal(effectiveSystemAudioDevice('darwin', 'BuiltInSpeakerDevice', true), 'sck-strict');
   assert.equal(effectiveSystemAudioDevice('darwin', 'BuiltInSpeakerDevice', false), 'BuiltInSpeakerDevice');
   assert.equal(effectiveSystemAudioDevice('darwin', undefined, false), null);
   // Windows never takes "sck" as a device id (it would break WASAPI loopback, F-003).
@@ -105,7 +107,7 @@ test('startup: the file is written, kept for the version, removed for a new one;
   const logs = [];
   const run = (over) => applyCaptureFallback({ file, platform: 'darwin', previousRunCrashed: false, previousAudioStart: undefined, currentVersion: '3.3.3', log: (l) => logs.push(l), ...over }, fixedNow);
   try {
-    assert.equal(run({ previousRunCrashed: true, previousAudioStart: both }).reason, 'system_start_crashed');
+    assert.equal(run({ previousRunCrashed: true, previousAudioStart: both, screenRecordingGranted: true }).reason, 'system_start_crashed');
     assert.equal(systemAudioForceSck(), true);
     assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).version, '3.3.3');
     assert.match(logs.at(-1), /audio_start=both decision=system_start_crashed systemAudio=ScreenCaptureKit/);
@@ -132,7 +134,7 @@ test('the start watch: one breadcrumb per start, cleared once, by flow, stop, er
   setCaptureStartSink({ starting: (ch, route) => events.push(['starting', ch, route]), settled: (ch, how) => events.push(['settled', ch, how]) });
   try {
     let flushes = 0;
-    const w = new CaptureStartWatch('system', () => { flushes++; }, 60, 10);
+    const w = new CaptureStartWatch('system', { flush: () => { flushes++; }, windowMs: 60, pollMs: 10 });
     w.begin(null);
     assert.deepEqual(events.shift(), ['starting', 'system', 'default']);
     await new Promise((r) => setTimeout(r, 120));
@@ -157,7 +159,7 @@ test('the start watch: one breadcrumb per start, cleared once, by flow, stop, er
 test('a sink that throws never breaks a capture start', () => {
   setCaptureStartSink({ starting: () => { throw new Error('disk full'); }, settled: () => { throw new Error('disk full'); } });
   try {
-    const w = new CaptureStartWatch('system', null, 10_000);
+    const w = new CaptureStartWatch('system', { windowMs: 10_000 });
     assert.doesNotThrow(() => w.begin('default'));
     assert.doesNotThrow(() => w.settle('stopped'));
   } finally {
@@ -181,11 +183,11 @@ test('wiring: both captures set the breadcrumb before the native start; every sy
   const sys = read('electron/audio/SystemAudioCapture.ts');
   assert.match(sys, /effectiveSystemAudioDevice\(process\.platform, deviceId \|\| null, systemAudioForceSck\(\)\)/);
   assert.ok(sys.indexOf('this.startWatch.begin(this.deviceId);') < sys.indexOf('this.monitor.start('), 'system: breadcrumb before monitor.start');
-  for (const how of ["settle('flowing')", "settle('error')", "settle('stopped')"]) assert.ok(sys.includes(`this.startWatch.${how}`), `system ${how}`);
+  for (const how of ["settle('flowing'", "settle('error'", "settle('stopped'"]) assert.ok(sys.includes(`this.startWatch.${how}`), `system ${how}`);
 
   const mic = read('electron/audio/MicrophoneCapture.ts');
   assert.ok(mic.indexOf('this.startWatch.begin(this.deviceId);') < mic.indexOf('new RustMicCapture(this.deviceId)'), 'mic: breadcrumb before the native monitor opens the input');
-  for (const how of ["settle('flowing')", "settle('error')", "settle('stopped')"]) assert.ok(mic.includes(`this.startWatch.${how}`), `mic ${how}`);
+  for (const how of ["settle('flowing'", "settle('error'", "settle('stopped'"]) assert.ok(mic.includes(`this.startWatch.${how}`), `mic ${how}`);
 
   const main = read('electron/main.ts');
   assert.ok(main.includes('setCaptureStartSink({'), 'breadcrumbs go to the lifecycle marker');

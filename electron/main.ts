@@ -8,7 +8,7 @@
 // ============================================================================
 import './nativeArchGate';
 import { summarizeRunEnd } from '../src/lib/funnel/runEnd.mjs';
-import { applyCaptureFallback, captureFallbackPath, setCaptureStartSink, type AudioStartState } from './audio/captureStartGuard';
+import { applyCaptureFallback, captureFallbackPath, setCaptureStartSink, systemAudioForceSck, type AudioStartState } from './audio/captureStartGuard';
 import { speechFailureCause } from '../src/lib/funnel/speechFailure.mjs';
 import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
 // Dev-only prompt recorder: must wrap fetch before any SDK client exists (inert unless NATIVELY_PROMPT_DEBUG=1, never when packaged).
@@ -7446,6 +7446,12 @@ export class AppState {
       // Only watch when we're on the default route. If the user explicitly
       // picked an output device, respect that choice.
       if (this._lastRequestedOutputDeviceId) return;
+      // The crash fallback (captureStartGuard, macOS) opens system audio on
+      // strict ScreenCaptureKit whatever was requested: it captures every
+      // output already, so an output change needs no rebuild (each would be a
+      // full SCK teardown and restart, an audio gap of seconds). It never lands
+      // on the tap either, so the SCK re-probe watcher has nothing to undo.
+      if (systemAudioForceSck()) return;
       if (this._defaultOutputSwitchInProgress) return;
       if (!this.systemAudioCapture) return;
 
@@ -12237,6 +12243,7 @@ async function initializeApp() {
     // Audio capture start breadcrumbs go on this run's marker (captureStartGuard).
     setCaptureStartSink({
       starting: (channel, route) => LifecycleTracker.getInstance().noteAudioStart(channel, route),
+      stage: (channel, stage) => LifecycleTracker.getInstance().noteAudioStage(channel, stage),
       settled: (channel) => LifecycleTracker.getInstance().clearAudioStart(channel),
     });
     if (prev && LifecycleTracker.getInstance().didPreviousSessionCrash()) {
@@ -12266,6 +12273,10 @@ async function initializeApp() {
       previousRunCrashed: previousRunForCaptureGuard.crashed,
       previousAudioStart: previousRunForCaptureGuard.audioStart,
       currentVersion: app.getVersion(),
+      // Read only on macOS, and only consulted when the crashed step is unknown.
+      screenRecordingGranted: process.platform === 'darwin' && (() => {
+        try { return systemPreferences.getMediaAccessStatus('screen') === 'granted'; } catch { return false; }
+      })(),
       log: (line) => console.warn(line),
     });
   } catch (err) {

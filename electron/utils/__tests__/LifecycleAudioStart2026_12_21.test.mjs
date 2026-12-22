@@ -65,3 +65,42 @@ for (const platform of ['darwin', 'win32']) {
     fs.rmSync(userData, { recursive: true, force: true });
   });
 }
+
+// 2026-12-22 review: the native step reached rides on the pending start, and the
+// marker is written by temp file + rename, so a crash mid-write cannot leave it
+// empty (it carries the breadcrumbs, written while a native start runs).
+const { writeFileAtomic } = skip ? {} : require(COMPILED);
+
+for (const platform of ['darwin', 'win32']) {
+  test(`${platform}: the native step is recorded on a pending start only`, { skip }, async () => {
+    const tracker = await launch(platform);
+    tracker.noteAudioStage('system', 'tap');
+    assert.equal(onDisk().audioStart, undefined, 'no start, no step');
+    tracker.noteAudioStart('system', 'default');
+    tracker.noteAudioStage('system', 'tap');
+    assert.equal(onDisk().audioStart.system.stage, 'tap');
+    assert.equal(onDisk().audioStart.system.route, 'default');
+    tracker.clearAudioStart('system');
+    assert.equal(onDisk().audioStart, undefined);
+    fs.rmSync(userData, { recursive: true, force: true });
+  });
+}
+
+test('the marker write leaves no temp file and replaces the old contents whole', { skip }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-atomic-'));
+  const file = path.join(dir, 'lifecycle-marker.json');
+  try {
+    fs.writeFileSync(file, '{"old":true,"padding":"' + 'x'.repeat(500) + '"}');
+    writeFileAtomic(file, '{"new":true}');
+    assert.equal(fs.readFileSync(file, 'utf8'), '{"new":true}');
+    assert.deepEqual(fs.readdirSync(dir), ['lifecycle-marker.json'], 'the temp file was renamed away');
+    // Rename refused (a Windows scanner holding the file): the plain write still lands.
+    const realRename = fs.renameSync;
+    fs.renameSync = () => { const e = new Error('EPERM'); e.code = 'EPERM'; throw e; };
+    try { writeFileAtomic(file, '{"fallback":true}'); } finally { fs.renameSync = realRename; }
+    assert.equal(fs.readFileSync(file, 'utf8'), '{"fallback":true}');
+    assert.deepEqual(fs.readdirSync(dir), ['lifecycle-marker.json'], 'the temp file was cleaned up');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

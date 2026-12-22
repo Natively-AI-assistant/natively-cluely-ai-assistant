@@ -21,22 +21,25 @@ const RustAudioCapture: any = rendererCaptureFallbackActive(!!NativeModule?.Syst
  * never reaches natively_debug.log, least of all in a packaged Windows build,
  * so without this a capture failure there left only the final error string.
  */
-function flushNativeCaptureLog(): void {
+function flushNativeCaptureLog(): string[] {
     const take = NativeModule?.takeNativeCaptureLog;
-    if (typeof take !== 'function') return; // a .node older than #729, or no native module
+    if (typeof take !== 'function') return []; // a .node older than #729, or no native module
     let lines: Array<{ atMs: number; message: string }>;
     try {
         lines = take();
     } catch (e) {
         console.warn('[SystemAudioCapture] Reading the native capture log failed:', e);
-        return;
+        return [];
     }
     const now = Date.now();
+    const messages: string[] = [];
     for (const line of lines) {
         // Lines are drained at checkpoints, so say when one is old news.
         const lagMs = Math.round(now - line.atMs);
         console.log(lagMs > 1000 ? `${line.message} (${lagMs} ms ago)` : line.message);
+        messages.push(String(line.message));
     }
+    return messages;
 }
 
 export class SystemAudioCapture extends EventEmitter {
@@ -53,7 +56,12 @@ export class SystemAudioCapture extends EventEmitter {
     private _teardownPromise: Promise<void> | null = null;
     // Start breadcrumb (captureStartGuard): set just before the native start,
     // cleared at the first chunk, an error, stop(), or after the start window.
-    private readonly startWatch = new CaptureStartWatch('system', flushNativeCaptureLog);
+    // The window stays open while the native init is still running (no active
+    // backend yet), up to START_HARD_CAP_MS.
+    private readonly startWatch = new CaptureStartWatch('system', {
+        flush: flushNativeCaptureLog,
+        stillStarting: () => !!this.monitor && this.getActiveBackend() === '',
+    });
 
     constructor(deviceId?: string | null) {
         super();
@@ -353,7 +361,10 @@ export class SystemAudioCapture extends EventEmitter {
 
         console.log('[SystemAudioCapture] Stopping capture (deferred native teardown)...');
         this.isRecording = false;
-        this.startWatch.settle('stopped');
+        // Keep the start breadcrumb until the deferred native stop returns: it
+        // joins the init thread, which may still be inside the tap or SCK start.
+        const startToken = this.startWatch.token();
+        this.startWatch.holdForStop();
         const monitor = this.monitor;
         // Null the field synchronously so the next start() takes the lazy-init
         // branch and constructs a fresh Rust monitor. The Rust monitor.stop()
@@ -376,6 +387,7 @@ export class SystemAudioCapture extends EventEmitter {
                     console.error('[SystemAudioCapture] Error stopping (deferred):', e);
                 }
                 flushNativeCaptureLog();
+                if (startToken !== null) this.startWatch.settle('stopped', startToken);
                 resolve();
             });
         });
