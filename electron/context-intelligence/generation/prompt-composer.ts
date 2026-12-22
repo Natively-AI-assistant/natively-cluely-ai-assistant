@@ -35,6 +35,7 @@ import { vagueTargetNote } from './vagueTarget';
 import { callLanguageNote } from './callLanguage';
 import { ratePerSecondNote } from './ratePerSecond';
 import { percentChangeNote } from './percentChange';
+import { ageOnDateNote } from './ageOnDate';
 import { askersOwnNote } from './askersOwnSide';
 import { supposedNoticeNote } from './supposedNotice';
 import { askedCategoryNote, jobPostingText } from './askedCategory';
@@ -3877,6 +3878,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
       + (toolVerdict ? '' : vagueTargetNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id }))
       + callLanguageNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), conversation: input.conversationSummary, heard: true })
       + (toolVerdict ? '' : ratePerSecondNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true }))
+      + (toolVerdict ? '' : ageOnDateNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true, material: [packed.evidenceBlock, input.modeNotes ?? ''].join('\n'), now: input.now }))
       + (toolVerdict ? '' : percentChangeNote({ question: String(d.resolvedQuestion ?? '').replace(RESOLVER_BRACKET_TAIL_RE, ''), heard: true }))
       + (toolVerdict ? '' : askersOwnNote({ question: String(d.resolvedQuestion ?? ''), heard: true, modeId: policy.id }))
       // Which of a kind the user has used, when the job posting asks for the kind and the record does not name it (askedCategory.ts).
