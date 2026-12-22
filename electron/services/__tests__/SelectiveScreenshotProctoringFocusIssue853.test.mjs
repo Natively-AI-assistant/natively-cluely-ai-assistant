@@ -65,19 +65,19 @@ describe('Issue #853: background screenshot hotkeys must not reactivate Natively
 
   test('IPC handlers derive restoreFocus from BrowserWindow focus and pass it to AppState', () => {
     const ipc = read('electron/ipcHandlers.ts');
-    for (const channel of ['take-screenshot', 'take-selective-screenshot']) {
+    assert.match(
+      ipc,
+      /const captureRestoresFocus = \(\) =>\s*shouldRestoreScreenshotFocus\(process\.platform, BrowserWindow\.getFocusedWindow\(\) !== null\);/,
+      'focus is restored only when a Natively window was focused',
+    );
+    for (const channel of ['take-screenshot', 'take-selective-screenshot', 'take-active-window-screenshot']) {
       const start = ipc.indexOf(`safeHandle('${channel}'`);
       assert.notEqual(start, -1, `${channel} handler must exist`);
       const next = ipc.indexOf('safeHandle(', start + 10);
       const body = ipc.slice(start, next === -1 ? ipc.length : next);
       assert.match(
         body,
-        /shouldRestoreScreenshotFocus\(\s*process\.platform,\s*BrowserWindow\.getFocusedWindow\(\) !== null,?\s*\)/,
-        `${channel} must restore focus only when a Natively window was focused`,
-      );
-      assert.match(
-        body,
-        /appState\.take(?:Selective)?Screenshot\(restoreFocus\)/,
+        /appState\.take(?:Selective|ActiveWindow)?Screenshot\(captureRestoresFocus\(\)\)/,
         `${channel} must forward the computed restoreFocus flag into the capture session`,
       );
     }
@@ -101,6 +101,11 @@ describe('Issue #853: background screenshot hotkeys must not reactivate Natively
       assert.match(block, /const preserveFocus = isStealthRef\.current;/, 'must capture the background flag before awaiting');
       assert.match(block, /if \(preserveFocus\) armStealthExpansion\(\);/, 'must re-arm stealth before attaching/expanding');
     }
+    // Active Window Screenshot (#849): one shared handler. Its attach and its
+    // failure notice both expand the overlay, so it re-arms as the capture settles.
+    const activeWindow = ui.match(/const activeWindowScreenshot = async \(\) => \{[\s\S]*?\n  \};/)?.[0] ?? '';
+    assert.match(activeWindow, /const preserveFocus = isStealthRef\.current;/);
+    assert.match(activeWindow, /takeActiveWindowScreenshot\(\)\.finally\(\(\) => \{\s*if \(preserveFocus\) armStealthExpansion\(\);/);
     // The global shortcut listener must use the same timer-managed arming so
     // clearing/resetting cannot race with the async re-arm.
     const listenerStart = ui.indexOf('window.electronAPI.onGlobalShortcut(({ action }) => {');

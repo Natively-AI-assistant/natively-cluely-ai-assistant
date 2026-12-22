@@ -11788,9 +11788,13 @@ Provide only the answer, nothing else.`;
   // expands the overlay, as an attached capture does: collapsed, the notice
   // would expire unseen.
   const activeWindowScreenshot = async () => {
+    const preserveFocus = isStealthRef.current;
     try {
       await runActiveWindowShot({
-        capture: () => window.electronAPI.takeActiveWindowScreenshot(),
+        // Re-armed once the capture settles: attach and failed both expand (#853).
+        capture: () => window.electronAPI.takeActiveWindowScreenshot().finally(() => {
+          if (preserveFocus) armStealthExpansion();
+        }),
         pending: pendingShotsRef.current,
         attach: handleScreenshotAttach,
         failed: (error) => {

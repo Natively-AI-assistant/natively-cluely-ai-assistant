@@ -2460,17 +2460,16 @@ export function initializeIpcHandlers(appState: AppState): void {
     return appState.deleteScreenshot(path.resolve(filePath));
   });
 
+  // Issue #853: a background global-hotkey capture must not reactivate
+  // Natively on Windows — the foreground browser would receive blur/focus
+  // transitions right after the capture. Restore focus only when Natively
+  // itself was focused when the capture was requested.
+  const captureRestoresFocus = () =>
+    shouldRestoreScreenshotFocus(process.platform, BrowserWindow.getFocusedWindow() !== null);
+
   safeHandle('take-screenshot', async () => {
     try {
-      // Issue #853: a background global-hotkey capture must not reactivate
-      // Natively on Windows — the foreground browser would receive blur/focus
-      // transitions right after the capture. Restore focus only when Natively
-      // itself was focused when the capture was requested.
-      const restoreFocus = shouldRestoreScreenshotFocus(
-        process.platform,
-        BrowserWindow.getFocusedWindow() !== null,
-      );
-      const screenshotPath = await appState.takeScreenshot(restoreFocus);
+      const screenshotPath = await appState.takeScreenshot(captureRestoresFocus());
       const preview = await appState.getImagePreview(screenshotPath);
       // Make the upload JPEG now, while the user types, not when they send.
       prewarmPreparedJpeg(screenshotPath);
@@ -2509,13 +2508,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   safeHandle('take-selective-screenshot', async () => {
     try {
-      // Issue #853: keep the proctoring browser's focus untouched when
-      // Ctrl+Shift+H is pressed from another app; see shouldRestoreScreenshotFocus.
-      const restoreFocus = shouldRestoreScreenshotFocus(
-        process.platform,
-        BrowserWindow.getFocusedWindow() !== null,
-      );
-      const screenshotPath = await appState.takeSelectiveScreenshot(restoreFocus);
+      const screenshotPath = await appState.takeSelectiveScreenshot(captureRestoresFocus());
       const preview = await appState.getImagePreview(screenshotPath);
       prewarmPreparedJpeg(screenshotPath);
       guideScreenshotTaken();
@@ -2533,7 +2526,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   // answer, not a crash: the overlay shows `error` in its capture banner.
   safeHandle('take-active-window-screenshot', async () => {
     try {
-      const screenshotPath = await appState.takeActiveWindowScreenshot();
+      const screenshotPath = await appState.takeActiveWindowScreenshot(captureRestoresFocus());
       const preview = await appState.getImagePreview(screenshotPath);
       prewarmPreparedJpeg(screenshotPath);
       guideScreenshotTaken();
