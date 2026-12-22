@@ -373,11 +373,15 @@ test('item 22: keygen makes the key folder owner-only (0700) and warns when an e
   const warnings = [];
   const warn = (m) => warnings.push(m);
   const parent = tmp();
-  const fresh = path.join(parent, 'keys here');
-  const r = ensureKeyDir(fresh, { platform: 'darwin', warn });
-  assert.equal(r.created, true);
-  assert.equal(warnings.length, 0);
+  // The macOS/Linux branch reads real POSIX mode bits, so it can only be run
+  // against a real folder on a POSIX host: on a Windows host fs.statSync
+  // reports 0o666/0o777 whatever the ACLs say, and forcing platform 'darwin'
+  // there would assert macOS behaviour on bits Windows does not have.
   if (process.platform !== 'win32') {
+    const fresh = path.join(parent, 'keys here');
+    const r = ensureKeyDir(fresh, { platform: 'darwin', warn });
+    assert.equal(r.created, true);
+    assert.equal(warnings.length, 0);
     assert.equal(fs.statSync(fresh).mode & 0o777, 0o700, 'created 0700 whatever the umask');
     const open = path.join(parent, 'open');
     fs.mkdirSync(open);
@@ -389,8 +393,14 @@ test('item 22: keygen makes the key folder owner-only (0700) and warns when an e
     assert.match(warnings[0], /chmod 700/);
     assert.equal(fs.statSync(open).mode & 0o777, 0o755, 'an existing folder is not changed, only reported');
   }
-  // on Windows the mode bits mean nothing: never a warning there
+  // on Windows the mode bits mean nothing: the folder is made, never chmod-ed,
+  // never a warning there. Exercised on every host through the injected platform.
   warnings.length = 0;
+  const winFresh = path.join(parent, 'win keys here');
+  const rw = ensureKeyDir(winFresh, { platform: 'win32', warn });
+  assert.deepEqual(rw, { created: true, mode: null, warned: false });
+  assert.ok(fs.statSync(winFresh).isDirectory());
+  assert.equal(warnings.length, 0);
   const w = checkKeyDir(parent, { platform: 'win32', warn });
   assert.deepEqual(w, { mode: null, warned: false });
   assert.equal(warnings.length, 0);
