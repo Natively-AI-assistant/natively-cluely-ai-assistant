@@ -38,7 +38,19 @@ const SHORT_COMMON = new Set(['that', 'this', 'with', 'from', 'have', 'will', 'w
   'mine', 'ours', 'work', 'days', 'week', 'whet', 'deci', 'stil', 'star', 'begi', 'firs', 'thin', 'goin', 'thes', 'thos', 'ever', 'neve', 'agai', 'othe', 'unde', 'unti', 'whil', 'bein', 'real',
   'mayb', 'whol', 'some', 'anyt', 'peop', 'mont', 'woul', 'coul', 'shou', 'ther', 'thei', 'abou', 'whic', 'wher', 'earl', 'late']);
 const shortStems = (text: string): Set<string> => new Set((text.toLowerCase().match(/[\p{L}]{4,}/gu) ?? []).map((w) => w.slice(0, 4)).filter((w) => !SHORT_COMMON.has(w)));
-const sharesWord = (question: string, line: string): boolean => (process.env.NATIVELY_NOT_DECIDED_SHORT_WORDS === '0'
+/**
+ * "Would your family come to Žilina with you?" and the line "Not decided: whether my husband and our daughter move to
+ * Slovakia with me at the start" share no word ("family" is not "husband"; "Žilina" is not "Slovakia"), so the note
+ * never reached the question. Live, in 6 of 6 recordings of both builds (old and new alike) the answer offered two
+ * options and stated each as fact ("Yes, my husband and our daughter would move with me from the start"). A family word
+ * on the question side and another (or the same) on the line side, with a word of moving on both, now counts as sharing.
+ * NATIVELY_NOT_DECIDED_FAMILY=0 turns it off.
+ */
+const FAMILY_RE = /\b(?:family|families|wife|husband|spouse|partner|kids?|child(?:ren)?|daughters?|sons?|parents?|mother|father|fianc[eé]e?)\b/i;
+const MOVE_RE = /\b(?:come|coming|move|moves|moving|relocat\w*|join\w*|follow\w*|travel\w*|settle\w*|go|going|live|living|stay\w*|bring\w*)\b/i;
+const sameFamilyMatter = (question: string, line: string): boolean => process.env.NATIVELY_NOT_DECIDED_FAMILY !== '0'
+  && FAMILY_RE.test(question) && FAMILY_RE.test(line) && MOVE_RE.test(question) && MOVE_RE.test(line);
+const sharesWord = (question: string, line: string): boolean => sameFamilyMatter(question, line) || (process.env.NATIVELY_NOT_DECIDED_SHORT_WORDS === '0'
   ? [...stems(line)].some((w) => stems(question).has(w))
   : [...stems(line)].some((w) => stems(question).has(w)) || [...shortStems(line)].filter((w) => shortStems(question).has(w)).length >= 2);
 
