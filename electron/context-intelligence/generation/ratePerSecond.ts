@@ -21,7 +21,14 @@ export function numberValue(raw: string): number | null {
     const n = parseFloat(s); return /million/.test(s) ? n * 1e6 : /thousand|k$/.test(s) ? n * 1e3 : n;
   }
   let total = 0; let current = 0; let seen = false;
+  // "fifteen three" is not a number ("fifteen thousand three hundred" is): a unit or teen right after a unit or teen, with no
+  // hundred or thousand between, makes the phrase unreadable, not 18.
+  let prev = '';
   for (const w of s.split(/[\s-]+/)) {
+    const kind = w in UNITS ? (UNITS[w] >= 20 ? 'tens' : UNITS[w] >= 10 ? 'teen' : 'unit') : /^\d+$/.test(w) ? 'digits' : w;
+    if ((prev === 'unit' || prev === 'teen') && (kind === 'unit' || kind === 'teen' || kind === 'tens')) return null;
+    if (prev === 'tens' && (kind === 'teen' || kind === 'tens')) return null;
+    if (w !== 'and') prev = kind;
     if (w === 'and') continue;
     if (/^\d+$/.test(w)) { current += parseInt(w, 10); seen = true; continue; }
     if (w in UNITS) { current += UNITS[w]; seen = true; continue; }
