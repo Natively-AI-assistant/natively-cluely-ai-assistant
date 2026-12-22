@@ -19,8 +19,9 @@ function readSrc(relPath) {
 test('LocalReranker writes the onnx load sentinel before new Worker(...)', () => {
     const src = readSrc('electron/rag/LocalReranker.ts');
     const write = src.indexOf("writeOnnxLoadSentinel('reranker',");
-    // Wrapped in trackOnnxWorker() since 2026-10-14 so the quit path can find it.
-    const spawn = src.indexOf('this.worker = trackOnnxWorker(new Worker(this.getWorkerPath()));', src.indexOf('private getWorker'));
+    // Wrapped in trackOnnxWorker() since 2026-10-14 so the quit path can find it,
+    // and labelled with what it runs since 2026-12-22 (crash and freeze reports).
+    const spawn = src.indexOf("this.worker = trackOnnxWorker(new Worker(this.getWorkerPath()), 'rerank');", src.indexOf('private getWorker'));
     assert.ok(write > -1, 'LocalReranker must write the reranker sentinel');
     assert.ok(spawn > -1, 'getWorker() must construct the Worker');
     assert.ok(write < spawn, 'sentinel write must happen BEFORE new Worker(...)');
