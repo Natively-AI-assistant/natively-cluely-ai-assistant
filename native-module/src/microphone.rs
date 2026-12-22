@@ -18,28 +18,62 @@ use std::sync::{Condvar, Mutex};
 
 use crate::audio_config::RING_BUFFER_SAMPLES;
 
+/// Runs a cpal call that may panic, and treats a panic as "not available".
+///
+/// cpal 0.15's WASAPI backend panics instead of returning an error in a few
+/// places: `Device::name()` does `OpenPropertyStore(STGM_READ).expect(..)`, the
+/// device iterator does `collection.Item(i).unwrap()`, and endpoint data-flow
+/// reads `.expect(..)`. An endpoint that goes away between the enumeration and
+/// the read (a Bluetooth headset unpaired, a driver removed) can set one off.
+/// These calls run on the Electron main thread inside napi calls, where a
+/// panic aborts the whole app, and `getDefaultInputDeviceId` is polled every
+/// 4 s during a meeting. The guard is on every platform: it costs nothing
+/// when nothing panics.
+fn without_cpal_panic<T>(what: &str, f: impl FnOnce() -> T) -> Option<T> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(value) => Some(value),
+        Err(_) => {
+            crate::capture_log::record(format!(
+                "[Microphone] {} panicked inside cpal; treated as unavailable",
+                what
+            ));
+            None
+        }
+    }
+}
+
 /// Name of the system default input device ("" if none). The same string the
 /// device list uses as the id, so JS can compare it and reopen by it.
 pub fn default_input_device_name() -> String {
-    cpal::default_host()
-        .default_input_device()
-        .and_then(|d| d.name().ok())
-        .unwrap_or_default()
+    without_cpal_panic("default input device name", || {
+        cpal::default_host()
+            .default_input_device()
+            .and_then(|d| d.name().ok())
+    })
+    .flatten()
+    .unwrap_or_default()
 }
 
 /// List available input devices
 pub fn list_input_devices() -> Result<Vec<(String, String)>> {
-    let host = cpal::default_host();
     let mut list = Vec::new();
     list.push(("default".to_string(), "Default Microphone".to_string()));
 
-    if let Ok(devices) = host.input_devices() {
-        for device in devices {
-            if let Ok(name) = device.name() {
-                list.push((name.clone(), name));
+    // A panic part-way through keeps "Default Microphone" and drops the rest
+    // of this listing; the next poll lists again.
+    let names = without_cpal_panic("input device list", || {
+        let mut names = Vec::new();
+        if let Ok(devices) = cpal::default_host().input_devices() {
+            for device in devices {
+                if let Ok(name) = device.name() {
+                    names.push(name);
+                }
             }
         }
-    }
+        names
+    })
+    .unwrap_or_default();
+    list.extend(names.into_iter().map(|name| (name.clone(), name)));
     Ok(list)
 }
 
@@ -224,6 +258,16 @@ fn pick_supported_config(device: &cpal::Device) -> Result<cpal::SupportedStreamC
 
 impl MicrophoneStream {
     pub fn new(device_id: Option<String>) -> Result<Self> {
+        // Opening a device walks the same cpal calls that can panic (device
+        // names, the iterator, config and stream setup); see without_cpal_panic.
+        without_cpal_panic("opening the microphone", || Self::open(device_id)).unwrap_or_else(|| {
+            Err(anyhow::anyhow!(
+                "the audio backend failed while opening the microphone (device removed?)"
+            ))
+        })
+    }
+
+    fn open(device_id: Option<String>) -> Result<Self> {
         let host = cpal::default_host();
         let device = resolve_input_device(&host, device_id.as_deref())?;
 
@@ -619,5 +663,37 @@ mod tests {
     #[test]
     fn normalize_idempotent_on_clean_name() {
         assert_eq!(normalize_device_name("built-in microphone"), "built-in microphone");
+    }
+}
+
+#[cfg(test)]
+mod cpal_panic_guard_tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_inside_the_guard_is_unavailable_not_an_abort() {
+        let r: Option<String> = without_cpal_panic("test", || panic!("could not open property store"));
+        assert_eq!(r, None);
+    }
+
+    #[test]
+    fn values_and_errors_pass_through() {
+        assert_eq!(without_cpal_panic("test", || 7), Some(7));
+        let r: Option<Result<(), String>> = without_cpal_panic("test", || Err("no device".to_string()));
+        assert_eq!(r, Some(Err("no device".to_string())));
+    }
+
+    #[test]
+    fn the_device_entry_points_go_through_the_guard() {
+        // Every main-thread entry that walks cpal devices: the 4 s default
+        // poll, the device list, and opening the microphone.
+        let src = include_str!("microphone.rs");
+        let body = |name: &str| {
+            let start = src.find(name).unwrap_or_else(|| panic!("{name} not found"));
+            &src[start..start + 400.min(src.len() - start)]
+        };
+        assert!(body("pub fn default_input_device_name()").contains("without_cpal_panic("));
+        assert!(body("pub fn list_input_devices()").contains("without_cpal_panic("));
+        assert!(body("pub fn new(device_id: Option<String>) -> Result<Self>").contains("without_cpal_panic("));
     }
 }

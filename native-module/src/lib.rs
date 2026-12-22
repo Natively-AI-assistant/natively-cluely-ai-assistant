@@ -27,6 +27,11 @@ pub mod speaker;
 #[cfg(target_os = "macos")]
 pub mod stealth_window;
 
+// CFString → String that never panics (core-foundation's to_string() asserts on
+// a lone UTF-16 surrogate, and a panic in a napi call aborts the app).
+#[cfg(target_os = "macos")]
+mod cf_text;
+
 // Undetectable mode: keeps file pickers, message boxes, tooltips and popups
 // (every non-BrowserWindow window of the process) out of screen capture.
 // macOS and Windows implementations live side by side in the module.

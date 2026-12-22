@@ -219,7 +219,19 @@ impl Task for ReadCallTreeTask {
 
     fn compute(&mut self) -> napi::Result<Self::Output> {
         let started = Instant::now();
-        let tree = imp::read(self.pid, &self.limits, started + self.limits.budget);
+        // napi runs compute() on a libuv worker with no catch_unwind: a panic
+        // anywhere in the accessibility walk would abort the whole app. A walk
+        // that panics reads as "no tree" instead.
+        let (pid, limits) = (self.pid, &self.limits);
+        let tree = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            imp::read(pid, limits, started + limits.budget)
+        })) {
+            Ok(tree) => tree,
+            Err(_) => {
+                crate::capture_log::record("[call_tree] read panicked; returning no tree".to_string());
+                None
+            }
+        };
         Ok(tree.map(|mut t| {
             t.elapsed_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
             t
@@ -283,14 +295,15 @@ mod imp {
         element_type: CFTypeID,
     }
 
+    // Lossy: CFString::to_string() panics on a lone surrogate (crate::cf_text).
     fn string_of(value: &CFType) -> String {
-        value.downcast::<CFString>().map(|s| s.to_string()).unwrap_or_default()
+        value.downcast::<CFString>().map(|s| crate::cf_text::cfstring_lossy(&s)).unwrap_or_default()
     }
 
     /// AXURL is a CFURL (some web views hand back a string instead).
     fn url_of(value: &CFType) -> String {
         if let Some(url) = value.downcast::<CFURL>() {
-            return url.get_string().to_string();
+            return crate::cf_text::cfstring_lossy(&url.get_string());
         }
         string_of(value)
     }

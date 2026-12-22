@@ -59,7 +59,9 @@ test('main.ts: the watcher runs with the output watcher and hands a change to th
 
 test('native: the default input is exported on both platforms and declared for JS', () => {
   assert.match(read('native-module/src/lib.rs'), /pub fn get_default_input_device_id\(\) -> String \{\s*microphone::default_input_device_name\(\)/);
-  assert.match(read('native-module/src/microphone.rs'), /pub fn default_input_device_name\(\) -> String \{\s*cpal::default_host\(\)\s*\.default_input_device\(\)/);
+  // Read through without_cpal_panic (2026-12-22): cpal's WASAPI backend can panic
+  // here, and a panic in this 4 s poll aborted the app.
+  assert.match(read('native-module/src/microphone.rs'), /pub fn default_input_device_name\(\) -> String \{\s*without_cpal_panic\("default input device name", \|\| \{\s*cpal::default_host\(\)\s*\.default_input_device\(\)/);
   assert.match(read('native-module/index.js'), /module\.exports\.getDefaultInputDeviceId = nativeBinding\.getDefaultInputDeviceId/);
   assert.match(read('native-module/index.d.ts'), /export declare function getDefaultInputDeviceId\(\): string/);
 });
