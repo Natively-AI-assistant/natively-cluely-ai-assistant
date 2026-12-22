@@ -101,7 +101,7 @@ If you believe your quota counters look wrong (for example, charges for requests
 
 ### 2.6 Yearly plans
 
-A yearly Natively API plan (Standard, Pro, Max or Ultra, billed yearly) is paid once for the year. Its allowance still refills every month.
+A yearly Natively API plan (Standard, Pro, Max, Ultra or Unlimited, billed yearly) is paid once for the year. Its allowance still refills every month.
 
 - **First 14 days: refund minus what you used.** Within 14 days of your first yearly purchase, you can ask for a refund of the yearly price, minus what you used, priced at the monthly plan, minus the refund processing fee for that plan (section 3.7). What you used is the larger of your AI use and your voice use, as a share of one month's allowance, times the plan's monthly price. For example, on Max ($250 a year, $25 a month), using a quarter of a month's AI in your first week means a refund of $250 − $6.25 − $24 = $219.75. This replaces the 24-hour window and the usage deduction in section 3.7 for yearly plans.
 - **After 14 days: no refund.** You can turn off renewal at any time, and you keep everything until the end of the year you paid for.
