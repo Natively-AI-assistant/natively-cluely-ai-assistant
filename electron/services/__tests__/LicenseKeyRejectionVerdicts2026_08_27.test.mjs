@@ -135,6 +135,27 @@ describe('4xx — the server refused the key', () => {
     });
   }
 
+  // The server answers invalid_key_format for a wrong prefix AND for a wrong
+  // length, short or long (natively-api validateKey). The old text said the key
+  // "should start with natively_sk_", also to people whose key did (2026-12-22).
+  for (const [what, key] of [
+    ['cut short', 'natively_sk_abc'],
+    ['with extra characters', `natively_sk_${'a'.repeat(41)}`],
+    ['with another prefix', `sk-${'a'.repeat(40)}`],
+  ]) {
+    test(`invalid_key_format: the message is true for a key ${what}`, async () => {
+      reply(401, { ok: false, error: 'invalid_key_format' });
+
+      const r = await freshManager().activateWithApiKey(key);
+
+      assert.equal(r.keyRejected, true);
+      assert.equal(r.code, 'invalid_key_format');
+      assert.match(r.error, /missing, extra or wrong characters/);
+      assert.match(r.error, /copy the whole key/i, 'what to do next');
+      assert.doesNotMatch(r.error, /should start with/, 'it may well start with it');
+    });
+  }
+
   test('a rate-limited refusal reports the retry window', async () => {
     reply(429, { ok: false, error: 'identity_blocked', retry_after: 42 });
 
