@@ -1561,6 +1561,7 @@ import { appUserModelIdForDisguise, setOpenAtLogin } from './utils/windowsTaskba
 import { decideOpenAtLoginDefault } from './utils/openAtLoginDefault'
 import { shouldOpenExternally, isSameDocumentNavigation } from './utils/windowOpenPolicy'
 import { ensureNativeModuleAbi } from './utils/nativeModuleGuard'
+import { createSecondInstanceGate } from './utils/secondInstanceGate'
 import { getPackMeetingClock } from './services/packs/packClockWiring'
 import { applyGuideEvent, guideScreenshotTaken } from './services/firstRunGuideStore'
 
@@ -1613,6 +1614,7 @@ interface CaptureChannelStartResult {
 
 export class AppState {
   private static instance: AppState | null = null
+  private static constructing = false
 
   private windowHelper: WindowHelper
   public settingsWindowHelper: SettingsWindowHelper
@@ -9937,7 +9939,19 @@ export class AppState {
 
   public static getInstance(): AppState {
     if (!AppState.instance) {
-      AppState.instance = new AppState()
+      // A call made while the constructor is still running (an event Windows
+      // delivers inside a synchronous call, see utils/secondInstanceGate.ts)
+      // would build a second AppState inside the first: every IPC handler
+      // registered twice and a failed launch. The caller fails instead.
+      if (AppState.constructing) {
+        throw new Error('AppState.getInstance() called while AppState is being constructed');
+      }
+      AppState.constructing = true
+      try {
+        AppState.instance = new AppState()
+      } finally {
+        AppState.constructing = false
+      }
     }
     return AppState.instance
   }
@@ -12116,6 +12130,15 @@ if (!gotSingleInstanceLock) {
 
 ensureNativeModuleAbi();
 
+// The 'second-instance' handler in initializeApp. Shows the window from a
+// fresh task once start-up has created it, and never builds AppState
+// (utils/secondInstanceGate.ts: on Windows the event can fire mid-constructor).
+const secondInstanceGate = createSecondInstanceGate({
+  peek: () => AppState.peekInstance(),
+  defer: (fn) => { setImmediate(fn); },
+  onError: (err) => console.error('[Main] second-instance handler failed:', err),
+});
+
 // What the previous run left about its audio starts (captureStartGuard), read
 // with its lifecycle marker before app ready and acted on after.
 let previousRunForCaptureGuard: { crashed: boolean; audioStart: AudioStartState | undefined } = { crashed: false, audioStart: undefined };
@@ -12126,13 +12149,14 @@ async function initializeApp() {
   // When a duplicate launch is attempted (e.g. user invokes Spotlight again
   // while Natively is running), focus and recenter the existing window so the
   // launch is visibly handled instead of silently absorbed.
+  //
+  // Never AppState.getInstance() here: on Windows this event can fire inside a
+  // synchronous call on the main thread, the AppState constructor included,
+  // and building AppState from it nested a second one and failed the launch
+  // (utils/secondInstanceGate.ts). The gate shows the window from a fresh task
+  // once start-up has created it.
   app.on('second-instance', () => {
-    try {
-      const appState = AppState.getInstance();
-      appState.centerAndShowWindow();
-    } catch (err) {
-      console.error('[Main] second-instance handler failed:', err);
-    }
+    secondInstanceGate.onSecondInstance();
   });
 
   // No renderer may open another Electron window: a target="_blank" link used
@@ -12785,6 +12809,8 @@ if (process.env.THINKING_MATRIX === '1') {
   logStartupPhase('create-window:complete', {
     windowCount: BrowserWindow.getAllWindows().length,
   });
+  // A second launch that came in while starting up is shown now.
+  secondInstanceGate.onStartupWindowCreated();
 
   // Apply the disguise NOW that the windows exist. This is the single disguise
   // application; the earlier (pre-createWindow) call was removed to avoid
