@@ -54,6 +54,19 @@ const SOCIAL_RE = new RegExp([
  */
 const ASIDE_OPENER_RE = /^(?:(?:oh|ah|well|okay|ok|so|hi|hello),?\s+)?(?:sorry(?: about| for| if| I(?:'m| am| was))|forgive me(?: if| for)?|excuse (?:me|the|my|all the)|pardon (?:me|the|my)|before (?:we (?:start|begin|get (?:going|started)|talk \w+|dive in)|questions|anything else|business))\b/i;
 const OWN_LIFE_RE = /\b(?:I|we)(?:'ve| have| had| was| were| just| only| finally)?\s+(?:picked up|got back|moved|took up|taken up|sang|was at|were at|went|came back|bought|adopted|started|spent|stayed|ran|cycled|hiked|painted|baked)\b|\bmy (?:daughter|son|kids?|wife|husband|partner|mother|father|mum|dad|family|first|new)\b|\bthis morning\b|\blast night\b|\bthe weekend\b|\ball weekend\b|\bon saturday\b|\buntil (?:one|two|three|midnight)\b|\bI'm (?:still )?(?:a bit|so|very) (?:tired|slow|emotional|rough|sleepy)\b|\bstop at \p{Lu}/iu;
+/**
+ * The same kind of aside with the opener put another way (2026-12-22). Live, in 5 of 6 recordings of the old and the new
+ * build, "Sorry, that ping was my language app. I'm learning Italian ..." got an answer that claimed something about the
+ * user's own Italian or German and then turned to the lease or the résumé: the note never fired because the opener had a
+ * comma ("Sorry, that ..."), or was "Before that, a bit of news", "First, try this bread", "Excuse the drilling", and the
+ * life event was told with "I'm", "we're", "my cousin", "I baked". Opener, then first-person talk about the speaker's own
+ * life, with no question, no work word, and nothing about being heard or repeating. NATIVELY_SMALL_TALK_ASIDE2=0 turns it off.
+ */
+const ASIDE_OPENER2_RE = /^(?:(?:oh|ah|well|okay|ok|so|hi|hello),?\s+)?(?:sorry[,.!:]?|forgive me|excuse (?:me|the|my|all the)|pardon (?:me|the|my)|before (?:that|we (?:start|begin|get (?:going|started)|dive in)|anything|questions)[,:]?|first[,:]|quick (?:news|note)|one (?:more )?thing)(?=\s|$)/i;
+/** Work words that make an aside a work remark ("Sorry, the invoice figures changed"); fewer than BUSINESS_RE: "book club", "in order", "results are out" are life. */
+const ASIDE_BUSINESS_RE = /\b(?:cost|prices?|pay|permit|deadline|refund|schedule|contract|quote|invoice|tickets?|figures?|numbers|metrics?|revenue|budget|forecast|deliver(?:y|ed)?|cancel(?:led|ed)?|deploy(?:s|ed|ment)?|outage|incident|bugs?|sprint|pipeline|proposal|agenda)\b/i;
+const OWN_TALK_RE = /\b(?:I|I'm|I've|I'd|we|we're|we've|my|our)\b/i;
+const NOT_ASIDE_RE = /\b(?:didn't (?:catch|hear|get)|missed|repeat|say that|say it|lost you|cut out|froze|frozen|freez\w*|camera|microphone|mic|connection|audio|mute[d]?|screen|slide|share|going on|rambl\w*|bear with me|let me (?:explain|describe|walk)|describe|explain|can you|could you|would you|will you|do you|did you|have you|are you|what|which|when|where|why|how|who|whether|if you)\b/i;
 /** A taught or worked question about weather or seasons ("what is that in Celsius?", "is melting exothermic?"). */
 const SUBJECT_RE = /\b(?:what is|what's|what would|what percentage|in (?:fahrenheit|celsius)|exothermic|endothermic|control for|effect|how did .{1,30} do|cold (?:start|chain|storage|call)|tariff)\b/i;
 // Work words: "Did you see the traffic numbers this morning?", "I hope the weekend deploy went smoothly?", "Did anyone see
@@ -62,11 +75,19 @@ const BUSINESS_RE = /\b(?:cost|price|pay|book(?:ed|ing)?|permit|how far|how long
 
 export const SMALL_TALK_NOTE = '\n(This is small talk. Write one or two short sentences in this shape: a friendly reaction to what they just said about themselves or their place, then the same kind of question back to them. Say nothing at all about the user\'s own day, journey, weather, plans, habits or feelings, and nothing about the meeting\'s business.)';
 
+/** The second aside path (see ASIDE_OPENER2_RE); also tried when a BUSINESS_RE word like "book" or "results" appears in a life story. */
+function asideOnly(q: string): boolean {
+  return process.env.NATIVELY_SMALL_TALK_ASIDE2 !== '0' && q.length <= 170 && ASIDE_OPENER2_RE.test(q.trim()) && OWN_TALK_RE.test(q.replace(ASIDE_OPENER2_RE, ''))
+    && !q.includes('?') && !ASIDE_BUSINESS_RE.test(q) && !NOT_ASIDE_RE.test(q.replace(/^[^.!:]*[.!:]\s*/, '')) && !NOT_ASIDE_RE.test(q.slice(0, 40).replace(ASIDE_OPENER2_RE, ''));
+}
+
 export function isSmallTalk(question: string | undefined): boolean {
   const q = String(question ?? '').replace(/\s*\((?:referring to|follow-up to|rephrasing request):[\s\S]*\)\s*$/, '');
-  if (!(q.length > 0 && q.length <= 220) || BUSINESS_RE.test(q) || SUBJECT_RE.test(q)) return false;
+  if (!(q.length > 0 && q.length <= 220) || SUBJECT_RE.test(q)) return false;
+  if (BUSINESS_RE.test(q)) return asideOnly(q);
   return (TOPIC_RE.test(q) && ASKS_RE.test(q) && FRAME_RE.test(q)) || (process.env.NATIVELY_SMALL_TALK_SOCIAL !== '0' && SOCIAL_RE.test(q))
-    || (process.env.NATIVELY_SMALL_TALK_ASIDE !== '0' && ASIDE_OPENER_RE.test(q.trim()) && OWN_LIFE_RE.test(q));
+    || (process.env.NATIVELY_SMALL_TALK_ASIDE !== '0' && ASIDE_OPENER_RE.test(q.trim()) && OWN_LIFE_RE.test(q))
+    || asideOnly(q);
 }
 
 export function smallTalkNote(input: { question: string | undefined; heard: boolean }): string {

@@ -54,7 +54,8 @@ describe('small talk: an apology or a "before we start" that opens on the speake
   test('not an apology about the meeting itself, and the switch', () => {
     for (const q of ['Sorry, could you repeat that?', 'Sorry, I missed the second number. Was it twelve or twenty?', 'Before we start, can you confirm the delivery date?', 'Excuse me, how much is the deposit?']) assert.equal(isSmallTalk(q), false, q);
     const before = process.env.NATIVELY_SMALL_TALK_ASIDE; process.env.NATIVELY_SMALL_TALK_ASIDE = '0';
-    try { assert.equal(isSmallTalk('Excuse the boxes behind me. I moved flat on Saturday.'), false); } finally { if (before === undefined) delete process.env.NATIVELY_SMALL_TALK_ASIDE; else process.env.NATIVELY_SMALL_TALK_ASIDE = before; }
+    process.env.NATIVELY_SMALL_TALK_ASIDE2 = '0'; // the second aside path (2026-12-22) also covers this line
+    try { assert.equal(isSmallTalk('Excuse the boxes behind me. I moved flat on Saturday.'), false); } finally { delete process.env.NATIVELY_SMALL_TALK_ASIDE2; if (before === undefined) delete process.env.NATIVELY_SMALL_TALK_ASIDE; else process.env.NATIVELY_SMALL_TALK_ASIDE = before; }
   });
 });
 
