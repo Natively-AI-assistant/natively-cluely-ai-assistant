@@ -92,3 +92,42 @@ export function endWorkerAfterFailure(
     later(() => { proc.kill(proc.pid, 'SIGKILL'); }, FAILURE_EXIT_DELAY_MS);
 }
 
+type UncaughtProc = {
+    pid: number;
+    version: string;
+    stderr: { write(text: string): unknown };
+    on(event: 'uncaughtException' | 'unhandledRejection', listener: (err: unknown) => void): unknown;
+    exit(code?: number): void;
+    kill(pid: number, signal?: string): unknown;
+};
+
+/**
+ * In a utility process, an uncaught exception or an unhandled rejection ends
+ * the worker without Node's own exit, which runs onnxruntime 1.22's teardown:
+ * that aborts (measured on macOS: a crash dump, child-process-gone 'crashed',
+ * exit 6) and files a JavaScript error as a native crash in onnxruntime. The
+ * error is written to stderr the way Node writes it, ending in "Node.js v...",
+ * which the host turns into the worker's 'error' event (uncaughtErrorFrom in
+ * utils/modelWorkerHost.ts), and the process is then killed as after any
+ * other failure. A thread keeps Node's own behaviour.
+ */
+export function endOnUncaughtError(
+    port: HostPort | null,
+    proc: UncaughtProc = process as unknown as UncaughtProc,
+    later: (fn: () => void, ms: number) => unknown = setTimeout,
+): void {
+    if (!port?.utility) return;
+    let ending = false;
+    const fail = (err: unknown): void => {
+        if (ending) return;
+        ending = true;
+        const text = err instanceof Error
+            ? (err.stack || `${err.name}: ${err.message}`)
+            : `Uncaught ${String(err)}`;
+        try { proc.stderr.write(`${text}\n\nNode.js ${proc.version}\n`); } catch { /* the exit code still tells */ }
+        endWorkerAfterFailure(port, 1, proc, later);
+    };
+    proc.on('uncaughtException', fail);
+    proc.on('unhandledRejection', fail);
+}
+

@@ -441,6 +441,42 @@ test('after a failure it reported, a thread exits with its code; a utility proce
   assert.deepEqual(src.match(/^\s*process\.exit\(.*$/gm)?.map((l) => l.trim()), ['process.exit(0);'], 'the one process.exit left is the shutdown answer, which a utility process never receives');
 });
 
+test('an uncaught error in a utility process is written as Node writes it, then the process is killed; a thread keeps Node\'s behaviour', () => {
+  const listeners = {};
+  const written = [];
+  const calls = [];
+  const timers = [];
+  const proc = {
+    pid: 41, version: 'v24.21.0',
+    stderr: { write: (t) => written.push(t) },
+    on: (ev, fn) => { listeners[ev] = fn; },
+    exit: (c) => calls.push(['exit', c]),
+    kill: (pid, sig) => calls.push(['kill', pid, sig]),
+  };
+  const later = (fn, ms) => timers.push([fn, ms]);
+
+  P.endOnUncaughtError(P.hostPortFor({ postMessage() {}, on() {} }, {}), proc, later);
+  assert.deepEqual(Object.keys(listeners), [], 'a thread: no handlers, Node ends it as before');
+
+  P.endOnUncaughtError(P.hostPortFor(null, { parentPort: { postMessage() {}, on() {} } }), proc, later);
+  assert.deepEqual(Object.keys(listeners).sort(), ['uncaughtException', 'unhandledRejection']);
+  listeners.uncaughtException(new TypeError('bad audio frame'));
+  assert.equal(written.length, 1);
+  assert.match(written[0], /^TypeError: bad audio frame\n/);
+  assert.match(written[0], /\n\nNode\.js v24\.21\.0\n$/);
+  assert.equal(H.uncaughtErrorFrom(written[0])?.message, 'TypeError: bad audio frame', 'the host reads it as the worker\'s error');
+  assert.deepEqual(calls, [], 'no exit(): its teardown would abort');
+  timers[0][0]();
+  assert.deepEqual(calls, [['kill', 41, 'SIGKILL']]);
+
+  listeners.unhandledRejection('late');
+  assert.equal(written.length, 1, 'only the first failure is written');
+  assert.equal(timers.length, 1);
+
+  const src = read('electron/audio/whisper/whisperWorker.ts');
+  assert.match(src, /const parentPort = hostPortFor\(threadPort, [^\n]+\n(?:\/\/[^\n]*\n)*endOnUncaughtError\(parentPort\);/, 'installed right after the port, before any model code runs');
+});
+
 test('the four speech worker spawns go through spawnModelWorker and stay registered', () => {
   const spawns = [
     ['electron/audio/LocalWhisperSTT.ts', "trackOnnxWorker(spawnModelWorker(workerPath, SPEECH_WORKER), 'stt_whisper')"],

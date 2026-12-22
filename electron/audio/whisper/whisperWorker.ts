@@ -15,7 +15,7 @@
  * natively as a true dynamic ESM import at runtime.
  */
 import { parentPort as threadPort } from 'worker_threads';
-import { announceToHost, endWorkerAfterFailure, hostPortFor } from '../../utils/workerHostPort';
+import { announceToHost, endOnUncaughtError, endWorkerAfterFailure, hostPortFor } from '../../utils/workerHostPort';
 import { createWhisperTaskQueue } from './whisperTaskQueue';
 import { WhisperProgressAggregator } from './whisperProgressAggregator';
 import { downloadModelFilesResumable } from './resumableDownload';
@@ -47,6 +47,9 @@ trustSystemCertificates();
 // same messages either way. In a utility process the host waits for the hello
 // on the last line of this file before it sends anything.
 const parentPort = hostPortFor(threadPort, process as { parentPort?: any });
+// An uncaught error in a utility process ends it by a kill, not Node's exit,
+// whose onnxruntime teardown aborts and leaves a crash dump for a JS error.
+endOnUncaughtError(parentPort);
 
 // What was said stays out of this worker's log lines unless asked for
 // (NATIVELY_STT_LOG_TEXT=1, for tuning the filters): in a utility process these
