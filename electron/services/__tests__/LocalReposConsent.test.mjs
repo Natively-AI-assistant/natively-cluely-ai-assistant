@@ -558,9 +558,16 @@ describe('from a question to the block', () => {
     ready({ generateQueryRewrite: () => new Promise(() => {}) });
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const late = localRepoContext(model, null, 'Где в коде списываются деньги с клиента?');
-    t.mock.timers.tick(2000);
+    t.mock.timers.tick(3000);
     t.mock.timers.reset();
     assert.match(await late, /could not be put into English/);
+    // As long as a quick model took over a new connection.
+    ready({ generateQueryRewrite: () => new Promise((resolve) => { setTimeout(resolve, 2700, '{"query":"How do we charge a customer?"}'); }) });
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const slow = localRepoContext(model, null, 'Где в коде списываются деньги с клиента?');
+    t.mock.timers.tick(2700);
+    t.mock.timers.reset();
+    assert.ok((await slow).includes('<local_code source="billing/pay.ts"'));
   });
   test('a file name cannot close the tag it stands in', async () => {
     const odd = path.join(dir, 'odd');

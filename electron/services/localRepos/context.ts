@@ -51,9 +51,10 @@ export function foldersForTurn(model: AnsweringModel, mode: ModeOfTurn | null | 
 /** Past this the answer goes out with what was found: sooner when the question could be about anything. */
 const SEARCH_MS = 3000;
 const SEARCH_GENERAL_MS = 1500;
-const REWRITE_MS = 2000;
+/** The first question after a pause opens a new connection as well, and a quick model then needs up to 2.7 s. */
+const REWRITE_MS = 3000;
 /** Both together. */
-const REWRITE_AND_SEARCH_MS = 3500;
+const REWRITE_AND_SEARCH_MS = 4500;
 /** After two rewrites in a row that failed or were late nobody is asked for this long: every question would wait again. */
 const REWRITE_REST_MS = 60_000;
 const MAX_CODE_CHARS = 12_000;
