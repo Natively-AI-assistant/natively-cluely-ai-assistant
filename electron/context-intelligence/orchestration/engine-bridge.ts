@@ -34,6 +34,7 @@ import {
 } from '../policies/provider-scope-policy';
 import type { AnswerSurface, EvidenceScope } from '../contracts/types';
 import type { ProviderDataScope } from '../../llm/ProviderRouter';
+import { withoutLocalRepoText } from '../question/local-repo-text';
 import { describeUserInstructionDelivery } from '../../llm/userInstructionContract';
 import { readSelectionStaysOnDevice } from '../../llm/activeCustomProvider';
 import { SPEECH_WINDOW_HISTORY_CHARGE_MAX } from '../../llm/conversationHistoryPolicy';
@@ -190,6 +191,11 @@ export interface BridgeInput {
    * Profile data: it leaves with the profile_history scope or not at all.
    */
   codeRepos?: string;
+  /**
+   * Code from the user's own Git folders for this question (services/localRepos/context.ts). Only a surface that
+   * passes it has any: nothing is read here. A promise, so the search overlaps retrieval. See ComposeInput.localRepos.
+   */
+  localRepos?: Promise<string>;
   /** The APP's per-turn length default — see ComposeInput.defaultLengthDirective. Never concatenate it onto realtimeInstruction. */
   defaultLengthDirective?: string;
   /**
@@ -649,6 +655,8 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     const codeReposText = (await codeReposPromise).trim();
     const codeRepos = codeReposText && !isScopeDenied('profile_history', scopePolicy) ? codeReposText : undefined;
     if (codeReposText && !codeRepos) auditWithheldScopes.add('profile_history');
+    // The search already checked the scope and the provider. Read last, so a slow disk holds nothing else up.
+    const localRepos = (await (input.localRepos ?? Promise.resolve('')).catch(() => '')).trim() || undefined;
 
     // Persona resolution must never break a turn: a throwing factory or a null
     // return simply composes without one (today's behaviour).
@@ -694,6 +702,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       standingSkills: input.standingSkills,
       answeringRules: input.answeringRules,
       codeRepos,
+      localRepos,
       diagramTurn,
       conversationSummary: convoSummary,
       // What-to-answer answers the OTHER person's question: their "I" is theirs.
@@ -739,6 +748,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
     // The name is profile data. It leaves only inside the one note that says which name is the user's.
     if (userName && composed.user.includes('. The user is "')) packedDataScopes.add('profile_history');
     if (codeRepos) packedDataScopes.add('profile_history');
+    if (localRepos) packedDataScopes.add('reference_files');
     // Declared separately from `transcript`: an audit that asks "did screen
     // content leave the device this turn?" must not have to know that screen
     // text is smuggled inside the conversation summary.
@@ -774,7 +784,8 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
         }),
         sections: composed.sections,
         systemPrompt: composed.system,
-        userPrompt: composed.user,
+        // A log is what people attach to a bug report, so the code from their own folders is left out.
+        userPrompt: withoutLocalRepoText(composed.user),
       });
     } catch { /* diagnostics must never break a turn */ }
 

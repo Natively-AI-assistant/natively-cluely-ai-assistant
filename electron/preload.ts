@@ -98,6 +98,7 @@ interface SessionResumedChatEntry {
   timestamp: number;
   question: string;
   answer: string;
+  fromCode?: string;
   source?: string;
   synthetic?: boolean;
   hasImages?: boolean;
@@ -1235,6 +1236,10 @@ interface ElectronAPI {
   profileDraftOwnAnswers: () => Promise<{ success: boolean; written?: string[]; error?: string }>;
   onProfileOwnAnswersUpdated: (callback: (data: { written: string[] }) => void) => () => void;
   profileGetProfile: () => Promise<any>;
+  localReposGet: () => Promise<import('./services/localRepos/localReposIpc').LocalReposView>;
+  localReposAdd: (modeKey: string) => Promise<import('./services/localRepos/localReposIpc').LocalReposChange>;
+  localReposRemove: (modeKey: string, folder: string) => Promise<import('./services/localRepos/localReposIpc').LocalReposChange>;
+  localReposSetProvider: (key: string, allowed: boolean) => Promise<import('./services/localRepos/localReposIpc').LocalReposChange>;
   repoBriefsList: () => Promise<RepoBriefsState>;
   repoBriefsAdd: (url: string, projectName?: string) => Promise<({ success: true } & RepoBriefsState) | { success: false; error?: string; proRequired?: boolean }>;
   repoBriefsRemove: (key: string) => Promise<{ success: boolean } & Partial<RepoBriefsState>>;
@@ -2530,6 +2535,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   searchInMeeting: (query: string) => ipcRenderer.invoke('search:in-meeting', { query }),
   generateLectureNotes: (opts?: { title?: string; course?: string }) => ipcRenderer.invoke('lecture:generate-notes', opts),
   generateDiagram: (text?: string) => ipcRenderer.invoke('diagram:generate', { text }),
+  localReposGet: () => ipcRenderer.invoke('local-repos:get'),
+  localReposAdd: (modeKey: string) => ipcRenderer.invoke('local-repos:add', modeKey),
+  localReposRemove: (modeKey: string, folder: string) => ipcRenderer.invoke('local-repos:remove', modeKey, folder),
+  localReposSetProvider: (key: string, allowed: boolean) => ipcRenderer.invoke('local-repos:set-provider', key, allowed),
   getDiagramsEnabled: () => ipcRenderer.invoke('diagram:get-enabled'),
   onDiagramsEnabledChanged: (callback: (enabled: boolean) => void) => {
     const subscription = (_e: any, enabled: boolean) => callback(enabled === true);

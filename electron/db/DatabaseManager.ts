@@ -7,6 +7,7 @@ import fs from 'fs';
 import * as sqliteVec from 'sqlite-vec';
 import { buildLegacySpaceCaseSql } from '../rag/embeddingSpace';
 import { decodeUsageMetadata, encodeUsageMetadata } from './usageMetadata';
+import { recallLocalRepoAnswer } from '../context-intelligence/question/local-repo-text';
 import { encodeSavedOrigin, decodeSavedOrigin } from '../intelligence/savedTranscriptOrigin';
 import { parseVecTableName, readPendingVecRebuilds, writePendingVecRebuilds, type PendingVecRebuild } from './vecRebuildPending';
 import { prepareVecRowWriter } from './vecRowWrite';
@@ -72,6 +73,8 @@ export interface Meeting {
         items?: string[];
         /** JPEG data-URL previews of the screenshots the answer used (usagePreviews.ts). */
         images?: string[];
+        /** See usageMetadata.ts: for the meeting's own page and nothing else. */
+        fromCode?: string;
     }>;
     calendarEventId?: string;
     /**
@@ -4779,7 +4782,9 @@ export class DatabaseManager {
 
         const usage = usageRows.map(row => {
             // For 'followup_questions' the answer is usually null and `items` holds the questions.
-            const { items, images } = decodeUsageMetadata(row.metadata_json);
+            const { items, images, fromCode } = decodeUsageMetadata(row.metadata_json);
+            // The page can send a part of it back, as when a diagram in it is repaired.
+            if (fromCode) recallLocalRepoAnswer(fromCode);
             return {
                 type: row.type,
                 timestamp: row.timestamp,
@@ -4788,6 +4793,7 @@ export class DatabaseManager {
                 items,
                 // Previews of the screenshots the answer used (usagePreviews.ts).
                 ...(images ? { images } : {}),
+                ...(fromCode ? { fromCode } : {}),
             };
         });
 

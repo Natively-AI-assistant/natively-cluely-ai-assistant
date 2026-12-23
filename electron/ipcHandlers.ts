@@ -69,6 +69,9 @@ import { resolveDiagramTurn, v3DiagramTurn, withDiagramContract, withDiagramTurn
 import { registerDiagramIpc, broadcastDiagramsEnabled } from './services/diagram/diagramIpc';
 import { registerAssistIpc } from './services/assist/assistIpc';
 import { registerOutputsIpc } from './services/outputs/outputsIpc';
+import { registerLocalReposIpc } from './services/localRepos/localReposIpc';
+import { localRepoContext } from './services/localRepos/context';
+import { answerForRecord, conversationForPrompt, hasLocalRepoText } from './context-intelligence/question/local-repo-text';
 import { registerOrganiseIpc, reindexOrganisePeople, organiseFolderMeetingIds, organiseScopeMeetingIds } from './services/organise/organiseIpc';
 import { isBareCodeRequest, looksLikeCodingAnswer, buildPriorCodingContextBlock as buildPriorCodingBlockForV3 } from './llm/codingFollowup';
 import { planAnswer, formatAnswerPlanForPrompt, isCodingAnswerType, validateAnswerStructure, validateProfileOutput, validateProfileEvidence, buildProfileRepairInstruction, raceStreamWithDeadline, firstUsefulDeadlineMs, totalHardTimeoutMs, repairDeadlineMs, LIVE_LOCAL_FIRST_USEFUL_TIMEOUT_MS, CODING_REGEN_ABORT_CHARS, stripProfileTokensFromCoding, isBareFollowUp, isRefinementFollowUp, buildContextFreeClarification, sanitizeCandidateAnswer, acceptRepairedAnswer, CANDIDATE_VOICE_ANSWER_TYPES, detectAssistantVoiceMisfire, ASSISTANT_VOICE_ANSWER_TYPES, piTelemetry, classifyProviderError, detectExplicitCodingContract, isCodingContinuation, buildPriorCodingContextBlock, buildCodingContractPrompt, explicitContractProducesCode, CODING_VERIFICATION_INSTRUCTION, humanizeDirectiveFor, detectCorporateFiller, humanizeForAnswerType, applySpeakabilityBudget, compressTechnicalConcept, checkCodeCompleteness, varySpokenOpening, type ExplicitCodingContract, type AnswerType } from './llm';
@@ -439,6 +442,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   registerDiagramIpc(appState, safeHandle);
   // Meeting outputs: export, Slack, Notion, CRM notes, the local MCP server, follow-up style.
   registerOutputsIpc(appState, safeHandle);
+  registerLocalReposIpc(appState, safeHandle);
 
   // Folders, tags, People and Companies (services/organise). One module.
   registerOrganiseIpc(appState, safeHandle);
@@ -2826,6 +2830,8 @@ export function initializeIpcHandlers(appState: AppState): void {
         answerLlmHelper = llmHelper;
 
         const senderId = event.sender.id;
+        // A window sends the answers on its screen along, whole, and one of them can quote the user's local code.
+        context = conversationForPrompt(context);
         // Which surface is asking (2026-09-29). The overlay's typed box and the
         // launcher's chat share this handler, which used to hardcode the reading
         // layout for both: an answer the user was about to say aloud mid-
@@ -3362,6 +3368,8 @@ export function initializeIpcHandlers(appState: AppState): void {
                 modeId: modeInfo?.id ?? null,
                 explicitSkillId: activatedSkillId,
               }),
+              // Not on a screenshot turn: the picture is the subject, and it may go to another provider.
+              localRepos: imagePaths?.length ? undefined : localRepoContext(llmHelper, modeInfo, v3Question, v3ConversationKey, myController?.signal),
               surface: 'manual-chat',
               readingSurface: answerSurface === 'chat',
               diagramTurn: v3DiagramTurn(manualDiagramTurn),
@@ -3635,7 +3643,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             })();
             const finishDebug = (finalText: string, committed: boolean, reason: string | null) => {
               try {
-                v3DebugCollector?.recordAnswer(finalText, committed, reason);
+                v3DebugCollector?.recordAnswer(answerForRecord(finalText), committed, reason);
                 v3DebugCollector?.complete();
               } catch { /* logging must never break the request */ }
             };
@@ -3798,6 +3806,8 @@ export function initializeIpcHandlers(appState: AppState): void {
             // as the hotkey pass: one provider call, the answer kept as written).
             if (v3Stream.outcome.truncated !== true && finalText.trim() && !(imagePaths?.length)
                 && !manualDiagramTurn?.signals
+                // Its rules know nothing of the user's own code (see IntelligenceEngine.verifyAnswerClaims).
+                && !hasLocalRepoText(composed.user)
                 && process.env.NATIVELY_CLAIM_VERIFIER !== '0') {
               try {
                 const cv = require('./llm/claimVerifier') as typeof import('./llm/claimVerifier');
@@ -20280,7 +20290,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       activeRAGQueries.set(queryKey, abortController);
 
       try {
-        const stream = ragManager.queryMeeting(meetingId, query, abortController.signal);
+        // The notes window puts its last answers behind the question (see gemini-chat-stream).
+        const stream = ragManager.queryMeeting(meetingId, conversationForPrompt(query), abortController.signal);
 
         for await (const chunk of stream) {
           if (abortController.signal.aborted) break;

@@ -64,6 +64,7 @@ import { DynamicAction } from './services/dynamic-actions/DynamicAction';
 import { ScreenContext } from './services/screen/ScreenContextService';
 import { buildPreparedTranscriptContext as assemblePreparedTranscriptContext } from './utils/preparedTranscriptContext';
 import { PiLatencyTrace } from './services/telemetry/PiLatencyTracer';
+import { answerForRecord, hasLocalRepoText, LOCAL_REPO_ANSWER_NOTE, LOCAL_REPO_REFUSED_MESSAGE, markLocalRepoAnswer } from './context-intelligence/question/local-repo-text';
 import { adoptDraftAnswer, answerModeId, answerTracer, callErrorFields, failedEnding, nameAnsweringAi, settleAnswer, streamEnding, type AnswerEnding, type AnswerRef } from './services/telemetry/answerTrace';
 import { beginTrace, commitTrace } from './intelligence/IntelligenceTrace';
 // Context OS — statically imported (PR #427 §3.3). Previously pulled in via
@@ -538,6 +539,8 @@ export class IntelligenceEngine extends EventEmitter {
                 opts = { ...opts, answer: unlinked };
             }
         }
+        // Its rules know nothing of the user's own code: a number read from it would come back as "typically a few".
+        if (hasLocalRepoText(opts.material)) return opts.answer;
         const noDocuments = cv.materialHasNoDocuments(opts.material);
         const kind = cv.claimVerifierKind({ modeId: opts.modeId, question: opts.question, draft: opts.answer, surface: 'spoken', noDocuments });
         if (!kind || !opts.modeId) return opts.answer;
@@ -5030,6 +5033,9 @@ export class IntelligenceEngine extends EventEmitter {
                         // What the user told the app about themselves: About you (Cue Cards, Pro),
                         // the facts in the mode's Real-time prompt, "Use in every answer" skills.
                         ...(require('./services/answerPersonalContext') as typeof import('./services/answerPersonalContext')).personalContextForAnswers({ answerType: answerPlan.answerType, modeId: snapshotModeInfo?.id, explicitSkillId: options?.activeSkill?.id ?? null }),
+                        // Not on a screenshot turn: the picture is the subject, and it may go to another provider.
+                        localRepos: askedByApp || imagePaths?.length ? undefined
+                            : (require('./services/localRepos/context') as typeof import('./services/localRepos/context')).localRepoContext(this.llmHelper, snapshotModeInfo, String(wtaTurnQuestion || ''), this.conversationSessionId(), whatToAnswerCancellationToken.signal),
                         surface: 'what-to-answer',
                         // The user's own spoken line was chosen above: its "we" is theirs.
                         questionSpeaker: askedByApp ? 'app' : questionSpokenByUser && !question?.trim() ? 'user' : 'other',
@@ -5584,6 +5590,7 @@ export class IntelligenceEngine extends EventEmitter {
             // hands streamChat: the first read pins which model answers and the
             // dispatch uses the pin, so the deadline, the latency map and the
             // profile row name the model that actually answers.
+            this.llmHelper.pinTurnForLocalCode?.(whatToAnswerCancellationToken.signal, wtaV3Prompt?.user);
             const answerLlm: any = typeof (this.llmHelper as any).textTurn === 'function'
                 ? (this.llmHelper as any).textTurn(whatToAnswerCancellationToken.signal)
                 : this.llmHelper;
@@ -8300,7 +8307,7 @@ export class IntelligenceEngine extends EventEmitter {
                         // so the pair reads as one record per press.
                         candidateProfileChars: (candidateProfile || '').length,
                         answerChars: finalWtaAnswer.length,
-                        answer: finalWtaAnswer,
+                        answer: answerForRecord(finalWtaAnswer),
                     })));
                 }
             } catch { /* logging only */ }
@@ -8347,7 +8354,8 @@ export class IntelligenceEngine extends EventEmitter {
             // awaited, so the user sees the answer with zero added latency. On
             // pass → 'code_verified' badge; on a re-verified fix → 'code_correction'
             // new message. Fire-and-forget; failures never affect this return.
-            if (isCoding && isCodeVerificationEnabled()) {
+            // (Not for an answer with the user's local code in its prompt: the tests are written by whichever provider answers.)
+            if (isCoding && isCodeVerificationEnabled() && !hasLocalRepoText(wtaV3Prompt?.user)) {
                 const verificationCancellationToken = new AbortController();
                 this.whatToAnswerBackgroundCancellationTokens.add(verificationCancellationToken);
                 void this.maybeVerifyCoding(
@@ -8847,7 +8855,9 @@ export class IntelligenceEngine extends EventEmitter {
 
     async runFollowUp(intent: string, userRequest?: string): Promise<string | null> {
         console.log(`[IntelligenceEngine] runFollowUp called with intent: ${intent}`);
-        const lastMsg = this.session.getLastAssistantMessage();
+        // Written from the user's local code: the session shows everybody else a note in its place.
+        const fromCode = this.session.getLastAnswerFromCode?.();
+        const lastMsg = fromCode ?? this.session.getLastAssistantMessage();
         if (!lastMsg) {
             console.warn('[IntelligenceEngine] No lastAssistantMessage found for follow-up');
             // Emit the normal completion event so a caller with an open streaming
@@ -8855,6 +8865,10 @@ export class IntelligenceEngine extends EventEmitter {
             // exists — the default state of a fresh Ambient AI Chat session)
             // gets it resolved instead of left spinning forever.
             this.emit('refined_answer', "There's no answer yet to follow up on — ask something first.", intent);
+            return null;
+        }
+        if (lastMsg === LOCAL_REPO_ANSWER_NOTE || (fromCode && !this.llmHelper.localRepoReader())) {
+            this.emit('refined_answer', LOCAL_REPO_REFUSED_MESSAGE, intent);
             return null;
         }
 
@@ -8927,7 +8941,7 @@ export class IntelligenceEngine extends EventEmitter {
                 ...(keepDiagram ? { diagramRule: keepDiagram.refineRuleFor(lastMsg) || keepDiagram.REFINE_DIAGRAM_RULE } : {}),
             };
             const stream = this.followUpLLM.generateStream(
-                lastMsg,
+                fromCode ? markLocalRepoAnswer(fromCode) : lastMsg,
                 refinementRequest,
                 context,
                 Object.keys(followUpOptions).length ? followUpOptions : undefined
