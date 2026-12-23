@@ -1438,6 +1438,15 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     fetchUsage({ force: true, silent: !!usageCache });
   }, [isSaved, isLoading, fetchUsage]);
 
+  // The key card opens over this page and can put a new key in the place of a
+  // refused one, with `isSaved` true all along: ask again, or "Not accepted"
+  // stays beside a key that works. Only while refused, so that saving any other
+  // provider's key does not ask the server about this one.
+  useEffect(() => {
+    if (!isSaved || keyCheck !== 'refused') return;
+    return window.electronAPI?.onCredentialsChanged?.(() => { void fetchUsage({ force: true, silent: true }); });
+  }, [isSaved, keyCheck, fetchUsage]);
+
   // The plan catalog — allowances and prices as the server enforces them.
   //
   // Unauthenticated and cached for 15 minutes in the main process, so this is

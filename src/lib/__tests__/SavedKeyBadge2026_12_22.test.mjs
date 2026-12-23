@@ -71,3 +71,15 @@ test('Settings draws the badge from this and hands it every answer', () => {
   assert.match(src, /setKeyCheck\(\(cur\) => nextKeyCheck\(cur, null\)\)/);
   assert.doesNotMatch(src, /planLabel \?\? 'Connected'/);
 });
+
+test('while a key is refused, Settings asks again when the saved keys change', () => {
+  // The key card saves a new key over this page without `isSaved` changing: the
+  // working key went on reading "Not accepted" (code review of PR 868, 2026-12-23).
+  const src = fs.readFileSync(path.join(ROOT, 'src/components/settings/NativelyApiSettings.tsx'), 'utf8');
+  const at = src.indexOf('onCredentialsChanged?.(');
+  assert.ok(at > 0, 'it listens for the change');
+  const effect = src.slice(src.lastIndexOf('useEffect(', at), src.indexOf('\n  }, [', at) + 60);
+  assert.match(effect, /if \(!isSaved \|\| keyCheck !== 'refused'\) return;/, 'only while refused');
+  assert.match(effect, /return window\.electronAPI\?\.onCredentialsChanged\?\.\(\(\) => \{ void fetchUsage\(\{ force: true, silent: true \}\); \}\);/, 'and stops listening afterwards');
+  assert.match(effect, /\[isSaved, keyCheck, fetchUsage\]/);
+});
