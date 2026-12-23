@@ -8,7 +8,7 @@ import {
     X, Mic, Speaker, Monitor, Keyboard, User, LifeBuoy, LogOut, Upload,
     ArrowUp, ArrowDown, ArrowLeft, ArrowRight,
     Camera, RotateCcw, Eye, Layout, MessageSquare, Crop,
-    ChevronDown, ChevronUp, Check, BadgeCheck, Power, Palette, Calendar, Ghost, Sun, Moon, RefreshCw, Info, Globe, FlaskConical, Terminal, Download, Settings, Activity, ExternalLink, Trash2,
+    ChevronDown, ChevronUp, Check, BadgeCheck, Power, Palette, Calendar, Ghost, Sun, Moon, RefreshCw, Info, Globe, TreePine, FlaskConical, Terminal, Download, Settings, Activity, ExternalLink, Trash2,
     Sparkles, Pencil, Briefcase, Building2, Search, MapPin, CheckCircle, HelpCircle, Zap, SlidersHorizontal, PointerOff,
     Star, AlertCircle, Gift, Smartphone, Cpu, Shield, Code2, Boxes, Languages, Volume2, KeyRound, Loader2, CornerDownRight, PanelBottomClose, PanelBottomDashed, Maximize2, TriangleAlert, MicOff,
     Plug, AppWindow, HardDriveDownload, Share2
@@ -35,6 +35,7 @@ import { useShortcuts } from '../hooks/useShortcuts';
 import { isLinux, isMac, isWindows } from '../utils/platformUtils';
 import { SettingsToggle } from './settings/SettingsToggle';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
+import { useXmasTheme } from '../hooks/useXmasTheme';
 import {
     clampOverlayOpacity,
     getOverlayAppearance,
@@ -807,6 +808,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     // same as the main-process default.
     const [hideDockIcon, setHideDockIcon] = useState(false);
     const [themeMode, setThemeMode] = useState<'system' | 'light' | 'dark'>('system');
+    const xmas = useXmasTheme();
     const [isThemeDropdownOpen, setIsThemeDropdownOpen] = useState(false);
     const [isAiLangDropdownOpen, setIsAiLangDropdownOpen] = useState(false);
     const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'available' | 'uptodate' | 'error'>('idle');
@@ -2991,6 +2993,27 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                         </SettingsMenu>
                                                     </div>
                                                 </div>
+
+                                                {/* Christmas theme: the launcher's, and only while it runs (xmasTheme.mjs) */}
+                                                {xmas.inSeason && (
+                                                    <div className="flex items-center justify-between px-4 py-3">
+                                                        <div className="flex items-center gap-4">
+                                                            <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
+                                                                <TreePine size={20} />
+                                                            </div>
+                                                            <div>
+                                                                <h3 className="settings-title text-text-primary">{t('Christmas theme')}</h3>
+                                                                <p className="text-xs text-text-secondary mt-0.5">{t('Snow, a tree and bells on the home screen until 6 January')}</p>
+                                                            </div>
+                                                        </div>
+                                                        <SettingsToggle
+                                                            checked={xmas.on}
+                                                            label={t('Christmas theme')}
+                                                            onChange={() => xmas.setOn(!xmas.on)}
+                                                            className={xmas.on ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
+                                                        />
+                                                    </div>
+                                                )}
 
                                                 {/* Language */}
                                                 <div className="flex items-center justify-between px-4 py-3">

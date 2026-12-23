@@ -2,6 +2,8 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarCheck } from 'lucide-react';
 import { useT, useLanguage } from '../../i18n';
 import calendarBackdrop from '../../UI_comp/calendar.jpg';
+import crimsonBackdrop from '../../UI_comp/xmas/curtain-crimson.jpg';
+import { XmasSnow } from '../xmas/XmasSnow';
 import demoFaceMaya from '../../assets/demo-faces/maya.webp';
 import demoFaceRavi from '../../assets/demo-faces/ravi.webp';
 import demoFaceDaniel from '../../assets/demo-faces/daniel.webp';
@@ -50,6 +52,8 @@ interface UpcomingCalendarCardProps {
     loading?: boolean;
     /** Opens Settings › Calendar. Without it the linked card has no settings button. */
     onOpenSettings?: () => void;
+    /** The launcher's Christmas theme: a crimson curtain and crimson cards (.cal-xmas). */
+    festive?: boolean;
     className?: string;
 }
 
@@ -700,6 +704,7 @@ const UpcomingCalendarCard: React.FC<UpcomingCalendarCardProps> = ({
     totalCount,
     loading = false,
     onOpenSettings,
+    festive = false,
     className = '',
 }) => {
     const t = useT();
@@ -868,11 +873,11 @@ const UpcomingCalendarCard: React.FC<UpcomingCalendarCardProps> = ({
     };
 
     return (
-        <div ref={rootRef} className={`rounded-xl overflow-hidden bg-bg-elevated relative flex flex-col shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] ${className}`}>
+        <div ref={rootRef} className={`rounded-xl overflow-hidden bg-bg-elevated relative flex flex-col shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]${festive ? ' cal-xmas' : ''} ${className}`}>
             {/* Backdrop image. The curtain is plain, so it needs no tint once meetings stack over it. */}
             <div className="absolute inset-0">
                 <img
-                    src={calendarBackdrop}
+                    src={festive ? crimsonBackdrop : calendarBackdrop}
                     alt=""
                     className="w-full h-full object-cover scale-105 translate-y-[1px]"
                 />
@@ -881,6 +886,7 @@ const UpcomingCalendarCard: React.FC<UpcomingCalendarCardProps> = ({
                     className="absolute inset-0 opacity-[0.05] mix-blend-overlay pointer-events-none"
                     style={{ backgroundImage: "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)' opacity='0.55'/></svg>\")" }}
                 />
+                {festive && <XmasSnow place="calendar" />}
             </div>
 
             {/* Content Layer */}

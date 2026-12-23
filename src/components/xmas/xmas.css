@@ -1,0 +1,126 @@
+/*
+  The launcher's Christmas theme (until 6 January 2027, src/lib/xmasTheme.mjs).
+  docs/superpowers/specs/2026-12-23-christmas-theme-design.md
+
+  Everything that moves is .xmas-move and moves by transform or opacity, each on
+  a layer of its own, so the page is never repainted for it. The launcher's hero
+  section says how much may move (Launcher.tsx):
+    data-xmas="live"     the launcher has focus: all of it
+    data-xmas="still"    another window has focus: paused where it is
+    data-xmas="meeting"  a meeting runs: paused, and the snow is gone
+  Colours here are the ornaments' only. The grey behind the cards stays the app's.
+*/
+
+/* ─── Snow ───────────────────────────────────────────────────────────────── */
+
+.xmas-snow {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.xmas-sway {
+  position: absolute;
+  /* Wider than the box by more than the sway, so no edge shows. */
+  inset: 0 -12px;
+  animation: xmas-sway 9s cubic-bezier(0.45, 0, 0.55, 1) infinite alternate;
+}
+.xmas-fall {
+  position: absolute;
+  inset: calc(var(--xmas-tile) * -1) 0 0;
+  background-repeat: repeat;
+  will-change: transform;
+  animation: xmas-fall 30s linear infinite;
+}
+@keyframes xmas-fall {
+  from { transform: translate3d(0, 0, 0); }
+  to { transform: translate3d(0, var(--xmas-tile), 0); }
+}
+@keyframes xmas-sway {
+  from { transform: translate3d(-7px, 0, 0); }
+  to { transform: translate3d(9px, 0, 0); }
+}
+
+/* ─── The feature card's scene ───────────────────────────────────────────── */
+
+.xmas-scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  container-type: inline-size;
+  background: linear-gradient(180deg, #04130f 0%, #0a2c22 50%, #113f31 86%, #185241 100%);
+}
+.xmas-treeline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 100%;
+}
+.xmas-trees-left {
+  position: absolute;
+  /* The lit tree stands at 68px, clear of that same line. */
+  left: -16px;
+  /* No ground: every tree runs past the card's bottom edge, trunk and all. */
+  bottom: -13px;
+  width: 172px;
+  height: 198px;
+}
+.xmas-trees-left > * {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.xmas-trees-right {
+  position: absolute;
+  right: 0;
+  bottom: -13px;
+  width: 108px;
+  height: 110px;
+}
+.xmas-lights { animation: xmas-twinkle 5s ease-in-out infinite; }
+@keyframes xmas-twinkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+/* The bells hang from the card's top edge: a swing that dies down, then a rest. */
+.xmas-bells {
+  position: absolute;
+  top: 0;
+  /* Clear of the widest line on any slide (Sidrune's, 386px), mid-swing too. */
+  right: 4px;
+  width: 80px;
+  height: 75px;
+  transform-origin: 50% 0;
+  animation: xmas-ring 9s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+@keyframes xmas-ring {
+  0%, 56%, 100% { transform: rotate(0); }
+  6% { transform: rotate(5deg); }
+  15% { transform: rotate(-4.2deg); }
+  24% { transform: rotate(3deg); }
+  33% { transform: rotate(-2deg); }
+  42% { transform: rotate(1.1deg); }
+  50% { transform: rotate(-0.4deg); }
+}
+/* A narrow card has no edge to spare beside the words. */
+@container (max-width: 520px) {
+  .xmas-bells,
+  .xmas-trees-right { display: none; }
+  .xmas-trees-left { left: -46px; }
+}
+
+/* ─── How much may move ──────────────────────────────────────────────────── */
+
+[data-xmas='still'] .xmas-move,
+[data-xmas='meeting'] .xmas-move {
+  animation-play-state: paused;
+}
+[data-xmas='meeting'] .xmas-snow {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .xmas-move { animation: none; }
+}
