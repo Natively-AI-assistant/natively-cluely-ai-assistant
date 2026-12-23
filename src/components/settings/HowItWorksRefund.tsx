@@ -415,7 +415,7 @@ export const HowItWorksRefund: React.FC = () => {
       <IconRow
         icon={<CalendarX size={20} />}
         title="Cancel or change your plan"
-        description="Do it in the customer portal any time before your renewal date."
+        description="Do it in the customer portal any time before your renewal date. Sign in with your email exactly as it appears on your receipt."
         control={(
           // Indigo: .lg-sky, the light Liquid Glass material, fed this
           // section's theme-aware indigo (HowItWorksRefund.css).
