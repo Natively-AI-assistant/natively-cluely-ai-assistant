@@ -225,8 +225,9 @@ async function main() {
   const loaded = await waitForLauncher(cdpPort);
   if (shuttingDown) return;
   if (!loaded) console.warn('[dev:agent] the launcher page did not load within 60 s; attaching now can leave it without its preload');
-  // Named outright: agent-browser does not take cdp or session from a config
-  // file it only found in the folder, and opens a browser of its own instead.
+  // Named outright: in the Windows checks (2026-12-22) agent-browser did not take
+  // cdp or session from a config file it only found in the folder, and opened a
+  // browser of its own. On macOS 0.38.1 takes both; naming the file works on both.
   console.log('[dev:agent] ready — agent-browser --config ./agent-browser.json tab');
 }
 
