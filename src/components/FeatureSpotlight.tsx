@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ArrowRight, Bell, Rocket } from 'lucide-react';
 import mainui from "../UI_comp/mainui.png";
+import { XmasScene } from './xmas/XmasScene';
 import sidruneLogo from '../assets/sponsors/sidrune-logo-white.svg';
 import {
     AFFILIATE_PROGRAM_URL,
@@ -164,7 +165,10 @@ const ARROW_INSET = 24;
 
 // --- Component ---
 
-export const FeatureSpotlight: React.FC = () => {
+export const FeatureSpotlight: React.FC<{
+    /** The launcher's Christmas theme: the card's artwork becomes the fir clearing. */
+    festive?: boolean;
+}> = ({ festive = false }) => {
     const [currentIndex, setCurrentIndex] = useState(0);
     const [isPaused, setIsPaused] = useState(false);
     // Which arrow the pointer is currently near, if either.
@@ -273,12 +277,16 @@ export const FeatureSpotlight: React.FC = () => {
         >
             {/* 1. Background (Ambient) */}
             <div className="absolute inset-0 z-0 pointer-events-none">
-                <img
-                    src={mainui}
-                    alt=""
-                    className="w-full h-full object-cover scale-100 transition-transform duration-[700ms] ease-out group-hover:scale-110 opacity-85"
-                />
-                <div className="absolute inset-0 bg-black/20" />
+                {festive ? <XmasScene /> : (
+                    <>
+                        <img
+                            src={mainui}
+                            alt=""
+                            className="w-full h-full object-cover scale-100 transition-transform duration-[700ms] ease-out group-hover:scale-110 opacity-85"
+                        />
+                        <div className="absolute inset-0 bg-black/20" />
+                    </>
+                )}
             </div>
 
             {/* Side arrows: revealed when the pointer comes within reach of that one
@@ -412,7 +420,7 @@ export const FeatureSpotlight: React.FC = () => {
                                 {currentFeature.footer && (
                                     <div className="w-full text-center pointer-events-none mt-2 translate-y-5">
                                         <p
-                                            className="opacity-65 font-medium tracking-wide"
+                                            className={`${festive ? 'opacity-80' : 'opacity-65'} font-medium tracking-wide`}
                                             style={{
                                                 fontSize: (isPremium || isSupport) ? '13px' : '15px',
                                                 color: '#F5F7FA'

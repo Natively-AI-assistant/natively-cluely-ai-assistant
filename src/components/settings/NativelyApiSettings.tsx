@@ -39,8 +39,8 @@ import { withUpgradeLink, isCheckoutUrl, planChangeNote, carryLine, isYearlyLock
 import type { NativelyPackKeyState } from '../../types/nativelyUsage';
 import { usePlansSeen } from '../../lib/funnel/usePlansSeen';
 import {
-  apiPlanLabel, endedPackFromRefusal, formatMeetingTime, isPackPlan, packStatus, PRO_PACKS, YEARLY_MONTHS_FREE,
-  type BillingCycle, type PackStatus,
+  apiPlanLabel, endedPackFromRefusal, formatMeetingTime, isPackPlan, nextKeyCheck, packStatus, savedKeyBadge, PRO_PACKS, YEARLY_MONTHS_FREE,
+  type BillingCycle, type PackStatus, type SavedKeyCheck,
 } from '../../lib/apiPlans.mjs';
 import {
   formatCompact, formatMeter, formatUsd, normalizeQuota, TRIAL_FALLBACK_LIMITS,
@@ -1171,6 +1171,9 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   const [justActivatedPro, setJustActivatedPro] = useState(false);
   const [usageData, setUsageData] = useState<UsageData | null>(() => usageCache);
   const [isLoadingUsage, setIsLoadingUsage] = useState(false);
+  // What the server last said of the saved key: a refused one stays saved, and
+  // must not read as "Connected" (savedKeyBadge).
+  const [keyCheck, setKeyCheck] = useState<SavedKeyCheck>(null);
   const [planCatalog, setPlanCatalog] = useState<Record<string, NativelyPlanLimits> | null>(null);
   const [selectedPlanId, setSelectedPlanId] = useState<string>('natively_api_pro_monthly');
   const [prevPlanId, setPrevPlanId] = useState<string>('natively_api_pro_monthly');
@@ -1372,6 +1375,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     try {
       // The SAVED key's plan: a pack standing in for it has its own row.
       const r = await window.electronAPI.getNativelyUsage(force, 'main');
+      setKeyCheck((cur) => nextKeyCheck(cur, r));
       // Normalized at the boundary, once, so every component below reads one
       // shape — including when the server is a build older than this one.
       const quota = r.ok ? normalizeQuota(r.quota) : null;
@@ -1406,7 +1410,8 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
         }
       }
     } catch {
-      // no-op — see comment above
+      // see comment above; only the badge stops waiting
+      setKeyCheck((cur) => nextKeyCheck(cur, null));
     } finally {
       if (!silent) setIsLoadingUsage(false);
     }
@@ -1424,6 +1429,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
 
   useEffect(() => {
     if (!isSaved || isLoading) return;
+    setKeyCheck(null); // another key may be saved now
     // First-ever load in this session (no cache yet) shows the spinner and
     // surfaces errors normally. A re-visit with cached numbers already on
     // screen instead revalidates silently in the background — the whole
@@ -1431,6 +1437,15 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     // already seen once this session.
     fetchUsage({ force: true, silent: !!usageCache });
   }, [isSaved, isLoading, fetchUsage]);
+
+  // The key card opens over this page and can put a new key in the place of a
+  // refused one, with `isSaved` true all along: ask again, or "Not accepted"
+  // stays beside a key that works. Only while refused, so that saving any other
+  // provider's key does not ask the server about this one.
+  useEffect(() => {
+    if (!isSaved || keyCheck !== 'refused') return;
+    return window.electronAPI?.onCredentialsChanged?.(() => { void fetchUsage({ force: true, silent: true }); });
+  }, [isSaved, keyCheck, fetchUsage]);
 
   // The plan catalog — allowances and prices as the server enforces them.
   //
@@ -1850,6 +1865,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   const keyPack = usageData && (usageData.billing_period === 'pack' || isPackPlan(usageData.plan))
     ? packStatus(usageData.pack)
     : null;
+  const keyBadge = savedKeyBadge({ planLabel, packEnded: !!keyPack?.ended, check: keyCheck });
   const keyIsPack = !!usageData && (usageData.billing_period === 'pack' || isPackPlan(usageData.plan));
   const fmtDate = (iso: string) => {
     try {
@@ -2376,11 +2392,9 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
         {!isLoading && isSaved && (
           <div className="flex items-center justify-end px-1 mb-2">
               <div className="flex items-center gap-3 shrink-0">
-                {/* An ended pack is still the saved key, but nothing it unlocks
-                    works: amber and "ended", not the green of a live plan. */}
-                <span className={`flex items-center gap-1.5 text-[11px] font-medium ${keyPack?.ended ? 'text-amber-500' : 'text-emerald-500'}`}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${keyPack?.ended ? 'bg-amber-500' : 'bg-emerald-500'}`} />
-                  {keyPack?.ended ? `${planLabel ?? 'Pack'} ended` : (planLabel ?? 'Connected')}
+                <span className={`flex items-center gap-1.5 text-[11px] font-medium ${keyBadge.tone === 'warn' ? 'text-amber-500' : keyBadge.tone === 'ok' ? 'text-emerald-500' : 'text-text-tertiary'}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${keyBadge.tone === 'warn' ? 'bg-amber-500' : keyBadge.tone === 'ok' ? 'bg-emerald-500' : 'bg-text-tertiary'}`} />
+                  {keyBadge.text}
                 </span>
                 <button
                   onClick={handleClear}

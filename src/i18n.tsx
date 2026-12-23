@@ -24,6 +24,7 @@ import { OWN_KEY_REFUSED_RU, OWN_KEY_REFUSED_ZH, OWN_KEY_REFUSED_JA, OWN_KEY_REF
 import { PURCHASE_REASON_RU, PURCHASE_REASON_ZH, PURCHASE_REASON_JA, PURCHASE_REASON_ES, PURCHASE_REASON_PT } from './i18n.purchaseReason';
 import { FOUND_US_RU, FOUND_US_ZH, FOUND_US_JA, FOUND_US_ES, FOUND_US_PT } from './i18n.foundUs';
 import { LOCAL_REPOS_RU, LOCAL_REPOS_ZH, LOCAL_REPOS_JA, LOCAL_REPOS_ES, LOCAL_REPOS_PT } from './i18n.localRepos';
+import { XMAS_THEME_RU, XMAS_THEME_ZH, XMAS_THEME_JA, XMAS_THEME_ES, XMAS_THEME_PT } from './i18n.xmasTheme';
 
 // ─── Lightweight in-house i18n ────────────────────────────────────────────────
 // No external dependency. `t(englishText)` returns the translation for the
@@ -85,6 +86,7 @@ const RU: Record<string, string> = {
     ...PURCHASE_REASON_RU,
     ...FOUND_US_RU,
     ...LOCAL_REPOS_RU,
+    ...XMAS_THEME_RU,
     // ── Settings sidebar / navigation ──
     'General': 'Основные',
     'AI Providers': 'AI-провайдеры',
@@ -345,6 +347,7 @@ const ZH: Record<string, string> = {
     ...PURCHASE_REASON_ZH,
     ...FOUND_US_ZH,
     ...LOCAL_REPOS_ZH,
+    ...XMAS_THEME_ZH,
     'Language': '语言',
     'English': '英语',
     'Russian': '俄语',
@@ -380,6 +383,7 @@ const JA: Record<string, string> = {
     ...PURCHASE_REASON_JA,
     ...FOUND_US_JA,
     ...LOCAL_REPOS_JA,
+    ...XMAS_THEME_JA,
     'Language': '言語',
     'English': '英語',
     'Russian': 'ロシア語',
@@ -414,6 +418,7 @@ const ES: Record<string, string> = {
     ...PURCHASE_REASON_ES,
     ...FOUND_US_ES,
     ...LOCAL_REPOS_ES,
+    ...XMAS_THEME_ES,
     'Language': 'Idioma',
     'English': 'Inglés',
     'Russian': 'Ruso',
@@ -448,6 +453,7 @@ const PT: Record<string, string> = {
     ...PURCHASE_REASON_PT,
     ...FOUND_US_PT,
     ...LOCAL_REPOS_PT,
+    ...XMAS_THEME_PT,
     'Language': 'Idioma',
     'English': 'Inglês',
     'Russian': 'Russo',

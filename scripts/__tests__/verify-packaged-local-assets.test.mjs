@@ -30,6 +30,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import * as gate from '../verify-packaged-local-assets.mjs';
+import { removeTreeWithLinks } from '../../electron/services/__tests__/isolatedDistTree.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.resolve(__dirname, '..', 'verify-packaged-local-assets.mjs');
@@ -268,7 +269,8 @@ test('the gate still runs when the checkout is reached through a link', (t) => {
   // resolves the entry script's real path but leaves argv[1] as typed, so a
   // linked checkout is where the two disagree.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-package-gate-link-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // The link reaches this whole checkout, so it is detached before the delete.
+  t.after(() => removeTreeWithLinks(dir, ['checkout']));
   const link = path.join(dir, 'checkout');
   try {
     // 'junction' needs no privilege on Windows and is ignored elsewhere.

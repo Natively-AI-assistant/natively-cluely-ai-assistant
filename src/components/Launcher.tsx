@@ -19,11 +19,19 @@ import './LauncherCta.css';
 import { analytics } from '../lib/analytics/analytics.service'; // Added analytics import
 import { useShortcuts } from '../hooks/useShortcuts';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
+import { useXmasTheme } from '../hooks/useXmasTheme';
+import { useWindowFocused } from '../hooks/useWindowFocused';
+import { XmasSnow } from './xmas/XmasSnow';
 import { isMac } from '../utils/platformUtils';
 import { APP_FEATURE_VERSION } from '../utils/appVersion';
 import WindowControls from './WindowControls';
 import { LiquidGlassBadge } from '../ui-components/LiquidGlassBadge';
 import { emitOrchestratorEvent, setUserState as setOrchestratorUserState } from './onboarding/OrchestratedToasterHost';
+
+// The Start pill's two colours: idle is blue and a running meeting green. The
+// Christmas theme swaps them (Evin, 2026-12-23), so they still differ.
+const CTA_BLUE = { glow: '14, 165, 233', glowAlpha: '0.4', gradient: 'from-sky-400 via-sky-500 to-blue-600' };
+const CTA_GREEN = { glow: '16, 185, 129', glowAlpha: '0.45', gradient: 'from-emerald-400 via-emerald-500 to-green-600' };
 
 interface Meeting {
     id: string;
@@ -193,6 +201,10 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
     // Keybinds
     const { isShortcutPressed, shortcuts } = useShortcuts();
     const isLight = useResolvedTheme() === 'light';
+    const festive = useXmasTheme().on;
+    const windowFocused = useWindowFocused(festive);
+    const [ctaIdle, ctaMeeting] = festive ? [CTA_GREEN, CTA_BLUE] : [CTA_BLUE, CTA_GREEN];
+    const cta = isMeetingActive ? ctaMeeting : ctaIdle;
     useEffect(() => {
         let mounted = true;
         console.log("Launcher mounted");
@@ -1016,15 +1028,20 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                             {/* Top Section is now effectively static due to parent flex col */}
 
                             {/* TOP SECTION: Grey Background (Scrolls with content) */}
-                            <section className={`${isLight ? 'bg-bg-secondary' : 'bg-bg-elevated'} px-8 pt-6 pb-8 border-b border-border-subtle shrink-0`}>
-                                <div className="max-w-4xl mx-auto space-y-6">
+                            <section
+                                className={`${isLight ? 'bg-bg-secondary' : 'bg-bg-elevated'} px-8 pt-6 pb-8 border-b border-border-subtle shrink-0${festive ? ' relative' : ''}`}
+                                // How much of the Christmas theme may move: components/xmas/xmas.css.
+                                data-xmas={festive ? (isMeetingActive ? 'meeting' : windowFocused ? 'live' : 'still') : undefined}
+                            >
+                                {festive && <XmasSnow place="hero" light={isLight} />}
+                                <div className={`max-w-4xl mx-auto space-y-6${festive ? ' relative' : ''}`}>
                                     {/* 1.5. Hero Header (Title + Controls + CTA) */}
                                     <div className="flex items-center justify-between">
                                         <div className="flex items-center gap-4">
                                             {/* The website's and the extension's "natively" wordmark, at the
                                                 navbar's 27px; currentColor, so it follows the theme. */}
                                             <h1 className="m-0 shrink-0 text-text-primary">
-                                                <NativelyWordmark height={27} className="block" />
+                                                <NativelyWordmark height={27} className="block" starDot={festive ? (isLight ? '#a8741a' : '#e6b852') : undefined} />
                                             </h1>
 
                                             {/* Refresh Button */}
@@ -1038,7 +1055,10 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                                             </button>
 
                                             {/* Detectable Toggle Pill */}
-                                            <div className={`flex items-center gap-3 border rounded-full px-3 py-1.5 min-w-[140px] shrink-0 transition-colors ${isLight ? 'bg-bg-elevated border-border-muted shadow-sm' : 'bg-[#101011] border-border-muted'}`}>
+                                            <div
+                                                className={`flex items-center gap-3 border rounded-full px-3 py-1.5 min-w-[140px] shrink-0 transition-colors ${isLight ? 'bg-bg-elevated border-border-muted shadow-sm' : 'bg-[#101011] border-border-muted'}`}
+                                                style={festive ? { '--toggle-on-track': '#10b981' } as React.CSSProperties : undefined}
+                                            >
                                                 {isDetectable ? (
                                                     <Ghost
                                                         size={14}
@@ -1157,18 +1177,18 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                                             // bloom colour is set here: no inline `transition`, which would
                                             // override the stylesheet's and make the hover jump again.
                                             style={{
-                                                '--cta-glow': isMeetingActive ? '16, 185, 129' : '14, 165, 233',
-                                                '--cta-glow-a': isMeetingActive ? '0.45' : '0.4',
+                                                '--cta-glow': cta.glow,
+                                                '--cta-glow-a': cta.glowAlpha,
                                             } as React.CSSProperties}
                                         >
-                                            {/* Blue gradient layer (idle) */}
+                                            {/* Idle gradient layer (blue; green with the Christmas theme) */}
                                             <div
-                                                className="absolute inset-0 bg-gradient-to-b from-sky-400 via-sky-500 to-blue-600 transition-opacity duration-[360ms] ease-apple-ease"
+                                                className={`absolute inset-0 bg-gradient-to-b ${ctaIdle.gradient} transition-opacity duration-[360ms] ease-apple-ease`}
                                                 style={{ opacity: isMeetingActive ? 0 : 1 }}
                                             />
-                                            {/* Green gradient layer (meeting active) */}
+                                            {/* Meeting gradient layer (green; blue with the Christmas theme) */}
                                             <div
-                                                className="absolute inset-0 bg-gradient-to-b from-emerald-400 via-emerald-500 to-green-600 transition-opacity duration-[360ms] ease-apple-ease"
+                                                className={`absolute inset-0 bg-gradient-to-b ${ctaMeeting.gradient} transition-opacity duration-[360ms] ease-apple-ease`}
                                                 style={{ opacity: isMeetingActive ? 1 : 0 }}
                                             />
 
@@ -1239,7 +1259,7 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                                         {/* Default Intro — natively support & upcoming features.
                                             Calendar "Up Next" lives in Settings → Calendar, not here. */}
                                         <div className="md:col-span-2 h-full">
-                                            <FeatureSpotlight />
+                                            <FeatureSpotlight festive={festive} />
                                         </div>
 
 
@@ -1247,6 +1267,7 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
                                         {/* Right Secondary Card — violet-tinted, "Calendar Connected" + peeking next meeting */}
                                         <UpcomingCalendarCard
                                             className="md:col-span-1"
+                                            festive={festive}
                                             isConnected={isCalendarConnected}
                                             // Re-fetch: the events loaded at mount were fetched before the
                                             // connection existed, so the card would stay empty until a Refresh.

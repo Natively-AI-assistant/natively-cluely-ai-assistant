@@ -45,6 +45,12 @@ export function endedPackFromRefusal(
   answer: { ok?: boolean; error?: string; reason?: string; pack_ended_reason?: string | null; pack?: PackBlock | null } | null | undefined,
   lastKnown: { plan?: string; billing_period?: string; pack?: PackBlock | null } | null | undefined,
 ): { plan: string | null; pack: PackBlock & { ended: true; ended_reason: string | null } } | null;
+export function keyRefusedByServer(
+  answer: { ok?: boolean; status?: number; error?: string; reason?: string; placeholder_key?: boolean } | null | undefined,
+): boolean;
+export type SavedKeyCheck = 'refused' | 'answered' | null;
+export function nextKeyCheck(before: SavedKeyCheck, answer: Parameters<typeof keyRefusedByServer>[0]): 'refused' | 'answered';
+export function savedKeyBadge(key: { planLabel?: string | null; packEnded: boolean; check: SavedKeyCheck }): { text: string; tone: 'ok' | 'warn' | 'idle' };
 export function packMeetingBucket(
   pack: PackBlock | null | undefined,
   thresholdPct?: number,

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -184,7 +184,7 @@ test('main.ts: decided before app ready after the userData override; recorded on
 });
 
 test('the run summary says when a run had the GPU off', async () => {
-  const { summarizeRunEnd } = await import(path.join(repoRoot, 'src/lib/funnel/runEnd.mjs'));
+  const { summarizeRunEnd } = await import(pathToFileURL(path.join(repoRoot, 'src/lib/funnel/runEnd.mjs')).href);
   const base = { pid: 4242, version: '3.3.3', lastEvent: 'will-quit', quitReason: 'user-quit', startedAt: '2026-12-22T10:00:00Z', lastEventAt: '2026-12-22T10:30:00Z' };
   const on = summarizeRunEnd({ ...base, env: { platform: 'win32', arch: 'x64', osRelease: '10.0.26100', gpuOff: true } }, '3.3.3');
   const off = summarizeRunEnd({ ...base, env: { platform: 'win32', arch: 'x64', osRelease: '10.0.26100' } }, '3.3.3');
