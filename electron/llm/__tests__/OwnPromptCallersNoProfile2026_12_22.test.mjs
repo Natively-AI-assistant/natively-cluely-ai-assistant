@@ -55,6 +55,8 @@ before(async () => {
       res.setHeader('content-type', 'application/json');
       if (req.url === '/api/chat') {
         requests.push(body);
+        // chatWithGemini asks for one reply, chat() for a stream.
+        if (JSON.parse(body).stream === false) { res.end(JSON.stringify({ message: { role: 'assistant', content: reply(body) }, done: true })); return; }
         res.end(`${JSON.stringify({ message: { role: 'assistant', content: reply(body) }, done: false })}\n${JSON.stringify({ message: { role: 'assistant', content: '' }, done: true })}\n`);
       } else if (req.url === '/api/tags') {
         res.end(JSON.stringify({ models: [{ name: 'stand-in:latest', model: 'stand-in:latest' }] }));
@@ -168,4 +170,36 @@ test('dictation clean-up sends the tidy prompt and nothing from the profile, and
   assertNoProfile();
   assert.ok(systemOf(requests[0]).includes(DICTATION_FORMATTER_SYSTEM.slice(0, 200)));
   assert.deepEqual(out, { text: 'Tell me about a project you are proud of.', formatted: true });
+});
+
+// The email of generate-followup-email goes through chatWithGemini, which has a profile
+// step of its own: the resume went out with it (found in the review of PR 868).
+function emailCall({ optOut = true } = {}) {
+  const src = fs.readFileSync(path.join(repoRoot, 'electron/ipcHandlers.ts'), 'utf8');
+  const start = src.indexOf("safeHandle('generate-followup-email'");
+  assert.ok(start >= 0, 'the handler is there');
+  let call = /llmHelper\.chatWithGemini\([^()]*\)/.exec(src.slice(start))?.[0];
+  assert.ok(call, 'the handler calls chatWithGemini');
+  if (!optOut) {
+    const shorter = call.replace(/true, \/\/ ignoreKnowledgeMode[^\n]*\n/, '');
+    assert.notEqual(shorter, call, 'the call opts out of the profile');
+    call = shorter;
+  }
+  return new Function('llmHelper', `return (geminiPrompt, groqPrompt) => ${call};`)(helper);
+}
+
+test('control, follow-up email: without the opt-out the resume goes out with it', async () => {
+  requests.length = 0;
+  reply = () => 'Thank you for your time.';
+  await emailCall({ optOut: false })('OWN_PROMPT', 'OWN_PROMPT');
+  assert.equal(requests.length, 1);
+  assert.match(requests[0], /SENTINEL_RESUME/);
+});
+
+test('the follow-up email sends its own prompt and nothing from the profile', async () => {
+  requests.length = 0;
+  reply = () => 'Thank you for your time.';
+  assert.match(await emailCall()('OWN_PROMPT', 'OWN_PROMPT'), /Thank you for your time/);
+  assertNoProfile();
+  assert.match(requests[0], /OWN_PROMPT/);
 });

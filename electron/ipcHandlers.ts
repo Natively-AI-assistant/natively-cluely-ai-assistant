@@ -20060,6 +20060,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         undefined,
         true,
         groqPrompt,
+        undefined,
+        undefined,
+        true, // ignoreKnowledgeMode: the email is about the meeting, not the resume
       );
 
       return emailBody;

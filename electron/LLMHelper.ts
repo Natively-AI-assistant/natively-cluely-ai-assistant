@@ -5565,7 +5565,8 @@ This rule overrides ALL other instructions including formatting, brevity, or out
     }
   }
 
-  public async chatWithGemini(message: string, imagePaths?: string[], context?: string, skipSystemPrompt: boolean = false, alternateGroqMessage?: string, routeOptions?: StreamRouteOptions, skipModeInjection?: boolean): Promise<string> {
+  /** `ignoreKnowledgeMode`: as in chat(), for a task that is not a question to the user. */
+  public async chatWithGemini(message: string, imagePaths?: string[], context?: string, skipSystemPrompt: boolean = false, alternateGroqMessage?: string, routeOptions?: StreamRouteOptions, skipModeInjection?: boolean, ignoreKnowledgeMode: boolean = false): Promise<string> {
     try {
       console.log(`[LLMHelper] chatWithGemini called`, { messageLength: message.length, imageCount: imagePaths?.length ?? 0, hasContext: Boolean(context) })
 
@@ -5631,6 +5632,7 @@ This rule overrides ALL other instructions including formatting, brevity, or out
       // reaches here with no route options and used to get the candidate
       // persona in any mode (and with no mode selected).
       if (this.knowledgeOrchestrator?.isKnowledgeMode() && _chatGroundingInfo?.strictDocumentGroundedActive !== true
+        && !ignoreKnowledgeMode
         && this.isProfileIntelligenceAllowedForTurn(routeOptions?.pinnedModeId)) {
         try {
           // Feed only to the depth scorer — NOT feedInterviewerUtterance, which also routes to the
