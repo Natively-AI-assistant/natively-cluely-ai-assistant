@@ -14230,6 +14230,9 @@ export function initializeIpcHandlers(appState: AppState): void {
           ok: false,
           error: body.error || 'request_failed',
           status: res.status,
+          // A running trial's placeholder, not a key anyone entered: refused by
+          // its format, which says nothing about a saved key (keyRefusedByServer).
+          ...(key === TRIAL_SENTINEL_KEY ? { placeholder_key: true } : {}),
           ...(typeof body?.reason === 'string' ? { reason: body.reason } : {}),
           ...(body?.pack_ended_reason !== undefined ? { pack_ended_reason: body.pack_ended_reason } : {}),
           ...(body?.pack && typeof body.pack === 'object' ? { pack: body.pack } : {}),
@@ -19210,7 +19213,9 @@ export function initializeIpcHandlers(appState: AppState): void {
     const userName = appState.getUserName?.() ?? null;
     const system = recipeSystemPrompt({ userName, today, calendar: calendarLine(new Date()) });
     const extraText = typeof extra === 'string' ? extra.slice(0, 500) : '';
-    const chat = (s: string, u: string) => llmHelper.chat(u, undefined, undefined, s, true /* skipModeInjection */);
+    // A recipe writes from the meeting only. The user's name for a signature is already in
+    // `system`; with the profile step on, the candidate persona replaced that prompt.
+    const chat = (s: string, u: string) => llmHelper.chat(u, undefined, undefined, s, true /* skipModeInjection */, true /* ignoreKnowledgeMode */);
     return _tracked(async () => {
       let recipeContext = context!;
       // Todos, tldr and the follow-up email run in steps (llm/recipePipeline.ts): the model
@@ -19263,8 +19268,10 @@ export function initializeIpcHandlers(appState: AppState): void {
     const cleanDescription = description.slice(0, CUSTOM_BUTTON_DESCRIPTION_MAX_CHARS);
     const llmHelper = appState.processingHelper?.getLLMHelper?.();
     if (!llmHelper) return { instruction: fallbackCustomButtonInstruction(cleanDescription), source: 'fallback' };
+    // The profile stays out of it: with Profile Intelligence on, the description
+    // was answered as an interview question and that answer saved as the button.
     return compileCustomButtonInstruction(cleanName, cleanDescription, (system, user) =>
-      llmHelper.chat(user, undefined, undefined, system, true /* skipModeInjection */));
+      llmHelper.chat(user, undefined, undefined, system, true /* skipModeInjection */, true /* ignoreKnowledgeMode */));
   });
 
   // A press of a custom button: its contract runs as a live helper does
@@ -20053,6 +20060,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         undefined,
         true,
         groqPrompt,
+        undefined,
+        undefined,
+        true, // ignoreKnowledgeMode: the email is about the meeting, not the resume
       );
 
       return emailBody;
@@ -21931,7 +21941,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         // no knowledge-mode intercept — a clean generation call that routes through
         // the backend cascade (MiniMax when NATIVELY_FORCE_PRIMARY_GEN=minimax).
         const complete = async (system: string, user: string): Promise<string> => {
-          return await llmHelper.chat(user, undefined, undefined, system, true /* skipModeInjection */);
+          return await llmHelper.chat(user, undefined, undefined, system, true /* skipModeInjection */, true /* ignoreKnowledgeMode */);
         };
 
         const brief = {

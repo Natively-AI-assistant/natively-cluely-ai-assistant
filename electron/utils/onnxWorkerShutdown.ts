@@ -107,13 +107,29 @@ export function trackOnnxWorker<T>(worker: T, kind?: LocalModelKind): T {
     reg.live.add(worker);
     if (kind) (reg.kinds ||= new Map()).set(worker, kind);
     notifyModels(reg);
+    watchExit(reg, worker);
+    return worker;
+}
+
+function watchExit(reg: WorkerRegistry, worker: ObservableWorker): void {
     worker.once('exit', () => {
         reg.live.delete(worker);
         reg.exited.add(worker);
         reg.kinds?.delete(worker);
         notifyModels(reg);
     });
-    return worker;
+}
+
+/**
+ * Call after removing a tracked worker's 'exit' listeners: removeAllListeners()
+ * takes the registry's own one too. Without it a worker that has since exited
+ * stays in the live set: the quit waits its whole bound (15 s) for a worker
+ * that is gone, and crash and freeze reports go on naming its model. That was
+ * every quit after a meeting that had started on a preloaded model (2026-12-22).
+ */
+export function keepExitTracked(worker: unknown): void {
+    const reg = registry();
+    if (canObserve(worker) && reg.live.has(worker)) watchExit(reg, worker);
 }
 
 /** The kinds of the live workers, sorted, each once ('other' for unlabelled ones). */

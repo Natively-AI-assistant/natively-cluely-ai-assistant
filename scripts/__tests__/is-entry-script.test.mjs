@@ -18,6 +18,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { isEntryScript } from '../lib/is-entry-script.mjs';
+import { removeTreeWithLinks } from '../../electron/services/__tests__/isolatedDistTree.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(__dirname, '..', '..');
@@ -92,7 +93,8 @@ test('an entry path that no longer exists falls back to its name, and errs towar
 
 function linkedCheckout(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-linked-checkout-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // The link reaches this whole checkout, so it is detached before the delete.
+  t.after(() => removeTreeWithLinks(dir, ['checkout']));
   const link = path.join(dir, 'checkout');
   try {
     fs.symlinkSync(REPO, link, 'junction');

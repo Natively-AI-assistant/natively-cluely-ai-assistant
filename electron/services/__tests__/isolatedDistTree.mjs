@@ -22,6 +22,13 @@
 // cannot reach the real tree at all. That is correct regardless of how a given
 // Node version classifies a junction, which is the point — it does not depend
 // on `fs.rmSync` getting reparse points right.
+//
+// Measured 2026-12-22 on Windows: in Electron 43.7.7 (Node 24.21.0) a recursive
+// `fs.rmSync` deletes what a junction points at, whether the junction is inside
+// the folder or is the path itself. Node 22.23.4 does not, so a test that is
+// harmless under `node --test` can destroy data under `electron --test`. That
+// is how a speech-model test deleted the downloaded models. A test that links to
+// anything it does not own cleans up with removeTreeWithLinks().
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,12 +37,11 @@ import path from 'node:path';
 export const NODE_MODULES_LINK_TYPE = process.platform === 'win32' ? 'junction' : 'dir';
 
 /**
- * Detach a node_modules link without following it.
+ * Detach a directory link without following it.
  * `unlink` covers POSIX symlinks; Windows junctions need `rmdir`. A missing
  * link is not an error — cleanup may run after a failed setup.
  */
-export function detachNodeModulesLink(dir) {
-    const linkPath = path.join(dir, 'node_modules');
+export function detachLink(linkPath) {
     try {
         fs.unlinkSync(linkPath);
         return true;
@@ -47,6 +53,31 @@ export function detachNodeModulesLink(dir) {
             return false;
         }
     }
+}
+
+export function detachNodeModulesLink(dir) {
+    return detachLink(path.join(dir, 'node_modules'));
+}
+
+function isLink(p) {
+    try { return fs.lstatSync(p).isSymbolicLink(); } catch { return false; }
+}
+
+/**
+ * Remove a test's own folder that holds links to folders it does not own:
+ * detach every link (given relative to `dir`), THEN delete the folder. A link
+ * that will not detach stops the delete: a leftover temp folder is harmless,
+ * the folder behind the link may not be. `detach` is injectable for the same
+ * reason as below.
+ */
+export function removeTreeWithLinks(dir, links, detach = detachLink) {
+    if (!dir) return;
+    for (const link of links) {
+        const linkPath = path.join(dir, link);
+        detach(linkPath);
+        if (isLink(linkPath)) throw new Error(`not deleting ${dir}: could not detach the link ${link}`);
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
 }
 
 /**

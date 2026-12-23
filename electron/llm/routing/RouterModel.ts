@@ -20,7 +20,7 @@ import { Worker } from 'worker_threads';
 import path from 'path';
 import fs from 'fs';
 import { acquireOnnxSlot, hasEnoughMemoryForOnnxSession } from '../../utils/onnxThreadConfig';
-import { retireOnnxWorker, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
+import { keepExitTracked, retireOnnxWorker, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
 import {
   writeLoadSentinel, clearLoadSentinel, consumePoisonedOnnxLoad, isSentinelWithinTtl,
 } from '../../utils/onnxLoadSentinel';
@@ -310,6 +310,7 @@ export class RouterModel {
     // listens for is an uncaught exception in this process.
     if (!w) return;
     w.removeAllListeners();
+    keepExitTracked(w);
     w.on('error', () => { /* retired */ });
     retireOnnxWorker(w);
   }

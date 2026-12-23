@@ -146,6 +146,7 @@ export const KeyArrivalPrompt: React.FC = () => {
       radius={20}
     >
       <div
+        lang={lang}
         data-key-arrival={phase}
         data-scene={card.scene}
         data-night={card.night}
@@ -164,10 +165,10 @@ export const KeyArrivalPrompt: React.FC = () => {
           <X size={16} strokeWidth={2} />
         </button>
 
-        <h2 id="key-arrival-title" lang={lang}>
+        <h2 id="key-arrival-title">
           {done ? t("You're all set.") : <><span>{t('Paid?')} </span><span>{t('Your key is in your email.')}</span></>}
         </h2>
-        <p id="key-arrival-desc" lang={lang} role={done ? 'status' : undefined}>
+        <p id="key-arrival-desc" role={done ? 'status' : undefined}>
           {!done ? t('Find the email with this card, copy your key and paste it below.')
             : proPending ? t('Your key is saved. Natively Pro turns on by itself in a moment.') : t('Your key is saved and Natively is ready.')}
         </p>
