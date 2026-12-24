@@ -228,8 +228,8 @@ const recordBuildInfo = async () => {
 
 // main.js compiled ahead of time for this computer's platform and CPU
 // (electron/utils/mainCodeCache.ts), so each release gets it by being built on
-// its own platform. A build for another CPU (the Intel Mac app, built on Apple
-// silicon) ships without one and compiles main.js at launch, as before. Never a
+// its own platform. The one for another CPU (the Intel Mac app, built on Apple
+// silicon) is made while packaging, by scripts/code-cache-for-target.cjs. Never a
 // reason to fail the build.
 const writeMainCodeCache = () => {
   const mainFile = path.resolve(outDir, 'electron/main.js');

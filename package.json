@@ -433,7 +433,8 @@
       }
     ],
     "npmRebuild": false,
-    "beforePack": "./scripts/rebuild-native-for-target.cjs"
+    "beforePack": "./scripts/rebuild-native-for-target.cjs",
+    "afterExtract": "./scripts/code-cache-for-target.cjs"
   },
   "keywords": [],
   "author": "",
