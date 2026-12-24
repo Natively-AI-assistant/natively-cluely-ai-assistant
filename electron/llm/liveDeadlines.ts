@@ -753,13 +753,21 @@ export interface StreamObservation {
  * once the accumulated output is user-useful (so the deadline switches to the
  * stall guard). Returns why the loop ended. ALWAYS closes the iterator.
  *
- * `isSpeculative` (prefetch) disables the deadline (no user waiting).
+ * `isSpeculative` (prefetch) disables the deadline (no user waiting), until
+ * `adopted` settles: the draft is the answer on screen from then on.
  */
 export async function raceStreamWithDeadline(opts: {
   stream: AsyncGenerator<string> | AsyncIterable<string>;
   firstUsefulDeadlineMs: number;
   interTokenStallMs?: number;
   isSpeculative?: boolean;
+  /**
+   * Settles when a draft becomes the answer the user is waiting for. Both
+   * budgets start to count then. Without it an adopted draft on a provider that
+   * went quiet hung for as long as the transport allowed (45 s, where the same
+   * question without a draft was answered again after 8 s; 2026-12-24).
+   */
+  adopted?: Promise<void>;
   onToken: (value: string) => void | Promise<void>;
   /** Return true once `accumulated` is user-useful. */
   isUsefulYet: () => boolean;
@@ -805,6 +813,11 @@ export async function raceStreamWithDeadline(opts: {
   } = opts;
   const iterator = (stream as AsyncIterable<string>)[Symbol.asyncIterator]();
   const start = Date.now();
+  // Nobody is waiting yet; `watchedFrom` is the moment somebody was.
+  let unwatched = isSpeculative;
+  let watchedFrom = start;
+  const ADOPTED = Symbol('draft-adopted');
+  const adoption = isSpeculative ? opts.adopted?.then((): typeof ADOPTED => ADOPTED) : undefined;
   let lastTokenAt = start;
   let useful = false;
   // Instrumentation state. `firstTokenAt` is separate from `lastTokenAt`
@@ -825,10 +838,11 @@ export async function raceStreamWithDeadline(opts: {
     heldPastStallMs = Math.max(heldPastStallMs, now - lastTokenAt - interTokenStallMs);
   };
   const stallDeadlineAt = (): number => {
-    const silentAt = lastTokenAt + interTokenStallMs;
+    const quietSince = Math.max(lastTokenAt, watchedFrom);
+    const silentAt = quietSince + interTokenStallMs;
     const activeAt = activity.lastAt;
     if (activeAt == null || activeAt <= lastTokenAt) return silentAt;
-    return Math.max(silentAt, Math.min(activeAt + interTokenStallMs, lastTokenAt + heldOutputMaxMs));
+    return Math.max(silentAt, Math.min(activeAt + interTokenStallMs, quietSince + heldOutputMaxMs));
   };
   // A next() still pending when the guard chose to keep waiting. Racing it
   // again rather than calling next() a second time keeps one pull in flight.
@@ -859,7 +873,7 @@ export async function raceStreamWithDeadline(opts: {
         firstUsefulBudgetMs: fuMs,
         interTokenStallMs,
         heldPastStallMs,
-        speculative: isSpeculative,
+        speculative: unwatched,
       });
     } catch { /* measurement must never break a turn */ }
     try { const p = iterator.return?.(undefined); if (p && typeof (p as any).then === 'function') (p as Promise<unknown>).catch(() => {}); } catch { /* already closed */ }
@@ -869,10 +883,10 @@ export async function raceStreamWithDeadline(opts: {
     while (true) {
       if (shouldAbort?.()) { cleanup('aborted'); return 'aborted'; }
       let res: IteratorResult<string> | typeof DEADLINE;
-      if (!isSpeculative) {
+      if (!unwatched) {
         if (!useful) useful = isUsefulYet();
         const remaining = !useful
-          ? Math.max(50, fuMs - (Date.now() - start))
+          ? Math.max(50, fuMs - (Date.now() - watchedFrom))
           : Math.max(50, stallDeadlineAt() - Date.now());
         let timer: ReturnType<typeof setTimeout> | undefined;
         const deadline = new Promise<typeof DEADLINE>((r) => { timer = setTimeout(() => r(DEADLINE), remaining); });
@@ -904,10 +918,18 @@ export async function raceStreamWithDeadline(opts: {
           return 'stall_timeout';
         }
         pendingNext = null;
+      } else if (adoption) {
+        const nextP: Promise<IteratorResult<string>> = pendingNext ?? withStreamActivity(activity, () => iterator.next());
+        if (!pendingNext) nextP.catch(() => { /* awaited again below */ });
+        const first: IteratorResult<string> | typeof ADOPTED = await Promise.race([nextP, adoption]);
+        // Same pull, now with somebody waiting on it.
+        if (first === ADOPTED) { pendingNext = nextP; unwatched = false; watchedFrom = Date.now(); continue; }
+        pendingNext = null;
+        res = first;
       } else {
         res = await iterator.next();
       }
-      if (useful && !isSpeculative) noteHeld(Date.now());
+      if (useful && !unwatched) noteHeld(Date.now());
       if (res.done) { cleanup('done'); return 'done'; }
       const now = Date.now();
       if (firstTokenAt == null) firstTokenAt = now;
