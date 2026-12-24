@@ -12,8 +12,13 @@
 //     lost its opening tag and the sentence that says what it is, while the
 //     contract in the system prompt still pointed at it by name.
 //
+// Nor is a composed prompt a list with its oldest lines on top: that one is made
+// to fit by composedPromptTrim.ts, and comes here only when it cannot be.
+//
 // Pure: no model, no I/O, so both Ollama entry points share it and it is
 // tested under plain Node.
+
+import { fitComposedPrompt } from './composedPromptTrim';
 
 const DESIGN_OPEN = /^\s*<active_design\b/;
 const DESIGN_CLOSE = /<\/active_design>/;
@@ -72,8 +77,10 @@ const linesOf = (segment: Segment): string[] =>
  * before, whatever is left from the top. One line always remains.
  */
 export function trimUserContentToFit(userContent: string, maxChars: number): string {
-  const text = String(userContent ?? '');
-  if (!(maxChars >= 0) || text.length <= maxChars) return text;
+  const whole = String(userContent ?? '');
+  if (!(maxChars >= 0) || whole.length <= maxChars) return whole;
+  const text = fitComposedPrompt(whole, maxChars);
+  if (text.length <= maxChars) return text;
 
   const segments = segmentsOf(text.split('\n'));
   // Joined length = every line's length + one newline between each pair.

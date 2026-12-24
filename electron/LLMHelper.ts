@@ -30,6 +30,7 @@ import { hasOnDeviceScreenText, ON_DEVICE_SCREEN_REFUSED_MESSAGE } from "./conte
 import { getVisionCapabilityStore, normalizeVisionBaseURL, storedVisionAnswer, storedVisionOverride, storedVisionTest, visionWireModel } from "./llm/visionCapabilityStore"
 import { VisionProbe, VISION_PROBE_QUESTION, VISION_PROBE_SYSTEM } from "./llm/visionProbe"
 import { parseOpenRouterVision } from "./llm/providerVisionData"
+import { COMPOSED_CONVERSATION } from "./llm/composedPromptTrim"
 import { trimUserContentToFit, userContentRoomChars } from "./llm/localContextTrim"
 import { orderNotesRungs, qualifiesForNotes, resolveModelLimits, type ModelLimits } from "./llm/notesModelLimits"
 import { getModelCapabilities, ollamaRequestContext, selectPromptTier, estimateTokens, truncateTranscriptToFit, getOpenAiMaxOutput, getOpenAiReasoningEffort, claudeAcceptsSamplingParams, claudeThinkingParam, claudeLowLatencyEffort, type OpenAiReasoningEffort, type PromptTier, type ModelCapabilities } from "./llm/modelCapabilities"
@@ -1432,7 +1433,8 @@ export class LLMHelper {
     scopes.push(...dataScopesForEvidenceMarkup(message));
     // V3 renders prior-turn continuity as a labelled prose section rather than
     // as evidence; it is CONVERSATION_STATE data, i.e. transcript scope.
-    if (/^# Conversation so far$/m.test(message)) scopes.push('transcript');
+    // Its header line goes on with what the lines below are ("# Conversation so far. Assistant lines are …").
+    if (/^# Conversation so far\b/m.test(message)) scopes.push('transcript');
     // The system design on the table is prior assistant output about the
     // conversation — the same CONVERSATION_STATE class (diagramPromptSignals.ts).
     if (/<active_design\b/.test(message)) scopes.push('transcript');
@@ -1483,30 +1485,27 @@ export class LLMHelper {
         // model is on this device" — and a local model that turns out to be
         // unreachable hands the turn to a provider with the block still in it.
         .replace(/<conversation_so_far>[\s\S]*?<\/conversation_so_far>\s*/gi, '')
-        // V3's prior-turn continuity section (CONVERSATION_STATE data). Runs to
-        // the next top-level section or tag, both of which the composer emits
-        // after a blank line.
+        // V3's prior-turn continuity section (CONVERSATION_STATE data), up to
+        // the section the composer puts after it, whatever headings or tags an
+        // answer or a screen in it has. Evidence stands before it in a composed
+        // prompt; in any other order it is left to the rule below.
+        .replace(COMPOSED_CONVERSATION, (section) => (section.includes('\n<evidence ') ? section : ''))
+        // The same in a prompt without one of those sections: to the next
+        // top-level section or tag after a blank line, so a blank line followed
+        // by `#` or `<` inside it ends the match early.
         //
-        // Start anchor is `(?:^|\n)`, NOT `(?:^|\n\n)`. Detection above is
-        // `/^# Conversation so far$/m`, whose `^` matches after ANY newline, so
-        // a heading preceded by a single `\n` was classified as transcript and
-        // then not stripped at all. `(?:^|\n)` is that same "start of line"
-        // condition written without the `/m` flag — which the flag must stay
-        // off for, because with `/m` the `$` in the lookahead below would match
-        // every line end and the lazy body would stop after the section's FIRST
-        // line: a strictly worse leak than the one being fixed.
+        // Start anchor is `(?:^|\n)`, NOT `(?:^|\n\n)`. Detection above matches
+        // after ANY newline, so a heading preceded by a single `\n` was
+        // classified as transcript and then not stripped at all. `(?:^|\n)` is
+        // that same "start of line" condition written without the `/m` flag —
+        // which the flag must stay off for, because with `/m` the `$` in the
+        // lookahead below would match every line end and the lazy body would
+        // stop after the section's FIRST line.
         //
-        // KNOWN REMAINING GAP, not an oversight: a conversation summary whose
-        // own text contains a blank line followed by `#` or `<` ends the match
-        // early and the remainder survives. The obvious fix — an alternation on
-        // the composer's known following-section literals — was rejected: those
-        // literals are not stable, and any miss silently swallows the whole
-        // `# Evidence` block on a turn where only `transcript` was denied,
-        // turning a privacy strip into a retrieval outage. This regex is a
-        // BACKSTOP; primary enforcement is engine-bridge.ts:190, which nulls
-        // convoSummary before composing, so nothing reaches here on the live
-        // path.
-        .replace(/(?:^|\n)# Conversation so far(?:\n[\s\S]*?)?(?=\n\n[#<]|$)/g, '');
+        // Both are a BACKSTOP; primary enforcement is engine-bridge, which
+        // drops convoSummary before composing, so nothing reaches here on the
+        // live path.
+        .replace(/(?:^|\n)# Conversation so far\b[^\n]*(?:\n[\s\S]*?)?(?=\n\n[#<]|$)/g, '');
     }
 
     // ── Context Intelligence V3 evidence blocks ─────────────────────────────
