@@ -1,5 +1,6 @@
 import { IEmbeddingProvider } from './IEmbeddingProvider';
 import { embeddingSpaceKey } from '../embeddingSpace';
+import { refusesInput, sendToFit } from './inputTooLong';
 
 /** The model this provider shipped with, and the width it outputs. */
 const DEFAULT_MODEL = 'nomic-embed-text';
@@ -79,32 +80,29 @@ export class OllamaEmbeddingProvider implements IEmbeddingProvider {
     // Prepending them to qwen3-embedding, bge-m3, mxbai or snowflake-arctic puts
     // literal instruction text in the strongest position of an input the model
     // never saw in training — retrieval quality drops with no error to show for it.
-    const prefixed = OllamaEmbeddingProvider.usesTaskPrefixes(this.model)
-      ? `search_document: ${text}`
-      : text;
-    const res = await fetch(`${this.baseUrl}/api/embeddings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: this.model, prompt: prefixed })
+    return this.request(OllamaEmbeddingProvider.usesTaskPrefixes(this.model) ? 'search_document: ' : '', text, 'Ollama embedding');
+  }
+
+  /** One text, shortened if it is over the model's window: only that one is sent again, not its batch. */
+  private request(prefix: string, text: string, what: string): Promise<number[]> {
+    return sendToFit([text], async ([t]) => {
+      const res = await fetch(`${this.baseUrl}/api/embeddings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: this.model, prompt: prefix + t })
+      });
+      if (!res.ok) {
+        const body = await res.text().catch(() => '');
+        throw Object.assign(new Error(`${what} failed: ${res.statusText}`), { status: res.status, inputRefused: refusesInput(res.status, body) });
+      }
+      const data = await res.json();
+      return this.validate(data.embedding);
     });
-    if (!res.ok) throw new Error(`Ollama embedding failed: ${res.statusText}`);
-    const data = await res.json();
-    return this.validate(data.embedding);
   }
 
   async embedQuery(text: string): Promise<number[]> {
     // nomic-embed-text is asymmetric — queries get a different prefix
-    const prefixed = OllamaEmbeddingProvider.usesTaskPrefixes(this.model)
-      ? `search_query: ${text}`
-      : text;
-    const res = await fetch(`${this.baseUrl}/api/embeddings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: this.model, prompt: prefixed })
-    });
-    if (!res.ok) throw new Error(`Ollama query embedding failed: ${res.statusText}`);
-    const data = await res.json();
-    return this.validate(data.embedding);
+    return this.request(OllamaEmbeddingProvider.usesTaskPrefixes(this.model) ? 'search_query: ' : '', text, 'Ollama query embedding');
   }
 
   async embedBatch(texts: string[]): Promise<number[][]> {

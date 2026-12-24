@@ -9,7 +9,7 @@ import { EmbeddingPipeline } from '../../rag/EmbeddingPipeline';
 import Database from 'better-sqlite3';
 import { buildDocumentMap, resolveTargetSections, sectionAwareChunksFromMap, selectTableOfContentsEntries, sentenceAwareWindows, tabularChunks } from './DocumentMap';
 import { wordsOf, buildLexicalStats, queryWeights, weightedOverlapScore, anchorTerms, anchorCoverage, corpusAnchorsQuestion, smallPoolAnchorsQuestion, isProbeFunctionWord, type LexicalStats } from './lexicalTokens';
-import { CHUNKER_VERSION, semanticChunks, normalizeLineEndings } from './semanticChunker';
+import { chunkerVersionOf, semanticChunks, normalizeLineEndings } from './semanticChunker';
 import { resolveRerankBudgetMs, rerankBudgetFitsDeadline, type RerankSurface } from '../reranking/rerankBudget';
 import { buildRerankPool, RERANK_CANDIDATE_POOL, resolveRerankPoolSize } from './rerankPool';
 // Round-8 (seminar-fix-2): use the SHARED 6-clause evidence rule so the hybrid
@@ -418,7 +418,8 @@ function indexHash(content: string): string {
     // Normalizing inside the hash rather than at each call site is the point: a
     // fourth caller cannot reintroduce the drift, and `indexFileInner` passing
     // already-trimmed content stays correct because trim is idempotent.
-    return `${hashContent((content || '').trim())}.c${CHUNKER_VERSION}`;
+    const text = (content || '').trim();
+    return `${hashContent(text)}.c${chunkerVersionOf(text)}`;
 }
 
 interface ChunkCandidate {

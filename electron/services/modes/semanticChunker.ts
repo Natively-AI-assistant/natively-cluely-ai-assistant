@@ -41,9 +41,10 @@
 //
 //   HARD CAP (1000 tokens). A single unit above the cap is subdivided at BLANK-
 //   LINE PARAGRAPH BOUNDARIES ONLY — never mid-sentence, never at a character
-//   offset. Fenced code blocks and tables are ATOMIC and are never split even
-//   when that yields one oversized chunk: half a table is not smaller evidence,
-//   it is wrong evidence, and a truncated code block is unreadable.
+//   offset. Fenced code blocks and tables are ATOMIC and may pass the cap: half
+//   a table is not smaller evidence, it is wrong evidence, and a truncated code
+//   block is unreadable. Only one that no prompt has room for is split, into
+//   smaller tables and code blocks (splitBlock).
 //
 // ── THE PREFIX CONTRACT ─────────────────────────────────────────────────────
 //
@@ -74,6 +75,8 @@ export interface SemanticChunkOptions {
   maxTokens?: number;
   /** A merged run stops growing once it crosses this. */
   mergeUntilTokens?: number;
+  /** A table or code block above this is split. */
+  maxBlockTokens?: number;
 }
 
 export const DEFAULT_CHUNK_OPTIONS: Required<SemanticChunkOptions> = {
@@ -81,6 +84,10 @@ export const DEFAULT_CHUNK_OPTIONS: Required<SemanticChunkOptions> = {
   targetTokens: 350,
   maxTokens: 1000,
   mergeUntilTokens: 250,
+  // What a prompt has room for when files are searched (LARGE_PACK_EVIDENCE_TOKENS, 10,000) less the
+  // item's own tags. Measured with tables of 60 to 600 rows: below this the whole table reaches the
+  // prompt and every row asked for is found, so splitting it earlier only loses the overview.
+  maxBlockTokens: 9500,
 };
 
 /**
@@ -105,6 +112,31 @@ export const DEFAULT_CHUNK_OPTIONS: Required<SemanticChunkOptions> = {
 // chunks — the stale-index defect the version exists to prevent.
 export const CHUNKER_VERSION = 4;   // also covers dense (real-PDF) heading detection, added before v4 shipped
 
+/**
+ * The version of the chunks THIS content gets; the index hash is built from it.
+ *
+ * Splitting oversized blocks (2026-12-24) changed the chunks of the few files
+ * that have one. A bump would have every user pay for embedding every file again.
+ */
+export const chunkerVersionOf = (content: string): string => `${CHUNKER_VERSION}${hasOversizedBlock(content) ? 's' : ''}`;
+
+function hasOversizedBlock(content: string): boolean {
+  const cap = DEFAULT_CHUNK_OPTIONS.maxBlockTokens;
+  if (approxTokens(content) <= cap) return false;
+  content = normalizeLineEndings(content);
+  // The running table, and the last fence line: nearly every file ends here.
+  let table = -1, fence = -1, at = 0, maybe = false;
+  for (const line of content.split('\n')) {
+    const end = at + line.length;
+    if (!TABLE_ROW_RE.test(line)) table = -1;
+    else if (table < 0) table = at;
+    if ((table >= 0 && end - table > cap * 4) || (fence >= 0 && end - fence > cap * 4)) { maybe = true; break; }
+    if (FENCE_RE.test(line)) fence = at;
+    at = end + 1;
+  }
+  return maybe && parseSections(content).some((s) => s.units.some((u) => u.atomic && approxTokens(u.text) > cap));
+}
+
 // ── Line endings ────────────────────────────────────────────────────────────
 //
 // WINDOWS LINE ENDINGS BROKE HEADING DETECTION (found 2026-09-19). Everything
@@ -127,6 +159,8 @@ const PAGE_MARKER_RE = /^\s*\[Page\s+\d+\]\s*$/;
 const FENCE_RE = /^\s*(?:```|~~~)/;
 /** A markdown table row. Two in a row make a table. */
 const TABLE_ROW_RE = /^\s*\|.*\|\s*$/;
+/** The line under a table's header: "|---|:--:|". */
+const TABLE_RULE_RE = /^\s*\|[\s:|-]*-[\s:|-]*\|\s*$/;
 
 interface Heading { level: number; text: string }
 
@@ -584,8 +618,9 @@ function hasSingleRoot(sections: Section[]): boolean {
  * A sentence is never split by tiers 1-2, and tier 3 only runs when the text
  * offers no sentence to preserve.
  */
-function subdivide(unit: Unit, maxTokens: number, targetTokens: number): string[] {
-  if (unit.atomic) return [unit.text];
+function subdivide(unit: Unit, o: Required<SemanticChunkOptions>): string[] {
+  const { maxTokens, targetTokens } = o;
+  if (unit.atomic) return approxTokens(unit.text) > o.maxBlockTokens ? splitBlock(unit.text, maxTokens, targetTokens) : [unit.text];
 
   // An UNSTRUCTURED unit — no line breaks and no sentence terminators — is
   // subdivided at the SOFT target rather than the hard cap. This is not a
@@ -626,6 +661,49 @@ function subdivide(unit: Unit, maxTokens: number, targetTokens: number): string[
 }
 
 /**
+ * A table or code block no prompt has room for, as smaller ones.
+ *
+ * Whole, a price list of 2,000 rows was one chunk of 38,000 tokens. The prompt
+ * got its first rows whatever was asked, so a row from the middle on never
+ * reached the model, and an embedder with an input limit refused the file again
+ * on every question (2026-12-24). Every piece of a table has the header, as in a
+ * split CSV file, and every piece of a code block its fence.
+ */
+function splitBlock(text: string, maxTokens: number, targetTokens: number): string[] {
+  const lines = text.split('\n');
+  const mark = /^\s*(`{3,}|~{3,})/.exec(lines[0])?.[1];
+  const closed = mark !== undefined && lines.length > 1 && FENCE_RE.test(lines[lines.length - 1]);
+  const head = mark !== undefined ? 1 : TABLE_RULE_RE.test(lines[1] ?? '') ? 2 : 0;
+  const top = lines.slice(0, head);
+  const tail = mark !== undefined ? [mark] : [];
+  const body = lines.slice(head, closed ? -1 : undefined);
+
+  // A row is found by its own words, so tables take the soft target. Code reads better in longer runs.
+  // Never less than the header itself, or a wide one repeated on every row would multiply the text.
+  const headChars = top.join('\n').length;
+  const limit = Math.max(4 * (mark !== undefined ? maxTokens : targetTokens) - headChars, headChars);
+  const out: string[] = [];
+  let from = 0, size = 0;
+  const cut = (to: number): void => {
+    out.push([...top, ...body.slice(from, to), ...tail].join('\n'));
+    from = to;
+  };
+  for (let i = 0; i < body.length; i++) {
+    if (i > from && size + body[i].length + 1 > limit) {
+      let to = i;
+      // Between two functions rather than inside one, when a blank line is not too far back.
+      if (mark !== undefined) for (let j = i; j > from + (i - from) / 2; j--) if (!body[j - 1].trim()) { to = j; break; }
+      cut(to);
+      size = 0;
+      for (let j = from; j < i; j++) size += body[j].length + 1;
+    }
+    size += body[i].length + 1;
+  }
+  if (from < body.length) cut(body.length);
+  return out;
+}
+
+/**
  * Chunk `content` into boundary-driven, heading-path-prefixed chunks.
  *
  * `tagFor` lets a caller supply the leading `[Section N.N | pX]` token for a
@@ -653,7 +731,7 @@ export function semanticChunks(
     // Split oversized units first, so packing only ever sees packable pieces.
     const pieces: Unit[] = [];
     for (const u of section.units) {
-      for (const part of subdivide(u, o.maxTokens, o.targetTokens)) pieces.push({ text: part, atomic: u.atomic });
+      for (const part of subdivide(u, o)) pieces.push({ text: part, atomic: u.atomic });
     }
 
     const emit = (bodyText: string) => {
