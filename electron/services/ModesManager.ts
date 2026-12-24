@@ -1345,6 +1345,8 @@ export class ModesManager {
      *  retry-eligible state, so a user with many fully-indexed modes doesn't pay
      *  an O(modes × files) re-scan + per-file indexFile entry on every kick. */
     public async retryAllLexicalOnlyFiles(): Promise<void> {
+        const left = this.modeContextRetriever.dropIndexesOfMissingFiles();
+        if (left > 0) console.log(`[ModesManager] removed what the index still held of ${left} deleted file(s)`);
         for (const mode of this.getModes()) {
             const files = this.getReferenceFiles(mode.id);
             if (files.length === 0) continue;
