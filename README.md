@@ -24,7 +24,7 @@
 
 **A free-for-personal-use alternative to Cluely, Final Round AI, LockedIn AI and Interview Coder, with the same overlay workflow as Cluely. $0 with your own keys, $5 for a one-time pack, or $8 a month hosted.**
 <br/>
-**The most advanced stealth of any tool we compare, Visual Answers that draw the system design for you, and, new in 3.3, answers that know your GitHub projects and a better Auto Answer model.**
+**The most advanced stealth of any tool we compare, Visual Answers that draw the system design for you, and, new in 3.3, answers that know your GitHub projects and a sharper Auto Answer model.**
 <br/>
 
 <img src=".github/images/natively-demo.gif" width="900" alt="Natively in a coding interview: Command H takes a screenshot of the problem, Command Enter shows the approach, Python code and complexity in the overlay">
@@ -199,8 +199,10 @@ While other tools act as simple API wrappers, Natively is a complete, native int
 - **Apple Speech STT (On-Device):** On macOS 26, Natively can transcribe through Apple's `SpeechAnalyzer` and `SpeechTranscriber` without an API key or sending audio to a speech provider.
 - **Dual-Channel Intelligence:** Distinct pipelines for system audio (what they say) and your microphone (what you dictate) ensuring perfect transcription without room noise.
 - **The Most Advanced Stealth We Compare:** Hidden from screen shares, the Dock and the taskbar, disguised in the process list, with tooltips, dialogs and notifications kept out of the share too. Hardened release after release, and best-effort like any stealth.
-- **Auto Answer:** Answers appear on their own the moment the other person finishes a question. In 3.2 an on-device model decides whether the question is meant for you, and Natively stays silent when it isn't. Off by default; part of Pro, or free when you share those meetings' transcripts to improve it.
+- **Auto Answer:** Answers appear on their own the moment the other person finishes a question. An on-device model, sharper in 3.3, decides whether the question is meant for you before anything is written, and Natively stays silent when it isn't. Off by default; part of Pro, or free when you share those meetings' transcripts to improve it.
 - **Answer Length:** Shorter, Smart or Longer answers, set once for every mode (Shorter and Longer are Pro).
+- **Text Size:** Answers, code and the transcript from 12 to 20 px, and an open overlay follows at once.
+- **Your Own AI First:** When your model is slow or fails, your other providers step in before Natively AI, and you can switch that last backup off.
 - **Visual Answers:** System designs, flows and charts, drawn live inside the answer, in any mode.
 - **Phone Mirror 2.0:** Follow the meeting from your phone, with the live transcript, every overlay answer (Auto Answer included) streaming in as it is written, and photos sent back to the desktop.
 - **Notepad:** Type your own notes while Natively listens, run recipes like "What did I miss" or "List my todos", and Ask questions that read the whole meeting.
@@ -254,9 +256,9 @@ Natively covers **a complete live meeting scenario**:
 
 ---
 
-## The Stealthiest Free Interview Copilot: Why Natively Leads in 3.2
+## The Stealthiest Free Interview Copilot: Why Natively Leads in 3.3
 
-With 2.9, Natively stopped being "the free Cluely clone" and became the tool to beat. 3.0 added a notepad and the tools that carry your notes out of the meeting. 3.2 makes it ready from the first minute, with no keys to set up, a smarter Auto Answer and faster screenshot answers. Six things set it apart from Interview Coder, Cluely, Final Round AI and LockedIn AI.
+With 2.9, Natively stopped being "the free Cluely clone" and became the tool to beat. 3.0 added a notepad and the tools that carry your notes out of the meeting. 3.2 made it ready from the first minute, with no keys to set up and faster screenshot answers. 3.3 brings answers that know your GitHub projects, a sharper Auto Answer and an overlay you can size to your eyes. Six things set it apart from Interview Coder, Cluely, Final Round AI and LockedIn AI.
 
 ### 1. The most advanced stealth of any tool we compare
 
@@ -295,10 +297,18 @@ Natively is designed to feel like it belongs on your Mac, and the same design ru
 
 In our opinion it is the best-looking and smoothest app in the category. Try it for five minutes and judge for yourself.
 
-### 4. New in 3.2: ready from the first minute, and faster in the moment
+### 4. New in 3.3: a sharper Auto Answer, and an overlay that keeps up
+
+- **Sharper Auto Answer.** The on-device model that decides which questions are meant for you now catches 84% of the real ones in our tests, up from 75%, and it decides before Auto Answer starts writing.
+- **Answers from your own projects.** Add your public GitHub repositories in **Profile Intelligence → Project Intel**, and answers about your code name its real functions and files.
+- **Earlier answers stay.** Ask a new question while one is still being answered, and both answers keep going.
+- **Text size.** Answers, code and the transcript from 12 to 20 px, in **Settings → Overlay**.
+- **Your own AI first.** When your model is slow or fails, your other providers step in before Natively AI.
+- **Active window screenshot.** A shortcut that captures only the window you are working in.
+
+And from 3.2:
 
 - **No setup to start.** The free trial starts on its own at your first meeting, with Natively's own AI and transcription, so there is no key to paste. Keep going with a [Natively plan or a one-time pack](#natively-plans-ready-to-use-no-api-keys), or switch to your own keys any time in **Settings → AI Providers**.
-- **Smarter Auto Answer.** An on-device model decides which questions are meant for you, so Auto Answer answers those and stays quiet for the rest.
 - **Screenshot answers about twice as fast.** The first word arrives in about 4 seconds instead of about 10, and you choose the question a screenshot asks when you type nothing, in **Settings → Overlay**.
 - **Answer length.** Shorter, Smart or Longer answers, set once in **Settings → Overlay** for every mode.
 - **Every answer on your phone.** Each overlay answer, Auto Answer included, streams live to your paired phone.
@@ -532,6 +542,8 @@ For a single interview week or a few calls. Each pack is Natively Pro plus AI, t
 | **Light pack** | $5    | 2 hours      | 2 days     | Natively Pro + AI, transcription & web search |
 | **Heavy pack** | $10   | 5 hours      | 5 days     | Natively Pro + AI, transcription & web search |
 
+In mainland China, each monthly plan and Pro Yearly can also be paid once with WeChat Pay, and that payment never renews.
+
 **Don't start the long way.** Skip the 20-minute manual setup. One Natively plan skips all of it: AI, transcription and web search are ready immediately. Yearly plans and packs are in the app under **Settings → Plans & Billing**.
 
 <p align="center">
@@ -580,10 +592,13 @@ While Natively is **free for personal, educational, research, and non-commercial
 | **Auto Answer (on-device decider)**                 | With transcript sharing |      ✅      |
 | **Answer Length: Smart**                            |      ✅       |      ✅      |
 | **Answer Length: Shorter & Longer**                 |      ❌       |      ✅      |
+| **Overlay Text Size (12 to 20 px)**                 |      ✅       |      ✅      |
+| **Active Window Screenshot**                        |      ✅       |      ✅      |
 | **Browser Companion & Page Capture (Chrome)**       |      ✅       |      ✅      |
 | **9 Built-in Modes (incl. Seminar, Call Center)**   |      ✅       |      ✅      |
 | **Skills — Upload & Manage Custom Personas**        |      ✅       |      ✅      |
 | **Meeting Notes with Follow-Up Email Draft**        |      ✅       |      ✅      |
+| **Meeting Notes on Your Own Model**                 |      ✅       |      ✅      |
 | **Phone Mirror 2.0**                                |      ✅       |      ✅      |
 | **Notepad with Recipes & Live Transcript**          |      ✅       |      ✅      |
 | **Your Own Overlay Buttons**                        |      ✅       |      ✅      |
@@ -635,10 +650,45 @@ While Natively is **free for personal, educational, research, and non-commercial
 | **Text size** | Make answers, code and the transcript larger or smaller, from 12 to 20 px, in **Settings → Overlay**. An open overlay follows at once. New in v3.3.3. |
 | **Your own AI first** | When your own model is slow or fails, your other providers step in before Natively AI. **Natively AI as backup** in **Settings → AI Providers** turns that backup off. New in v3.3.3. |
 | **Active window screenshot** | A shortcut that captures only the window you are working in. Choose its keys in **Settings → Keybinds**. New in v3.3.3. |
+| **Keep the answer's start in view** | An answer you asked for stays at its first line while the rest arrives below. Off by default, in **Settings → Overlay**. New in v3.3.3. |
+| **Cohere Transcribe 2 on your computer** | Two new local speech models in 14 languages, in **Settings → Audio**: Transcribe 2 Nano (790 MB), and Transcribe 2 (2.2 GB), slower and more accurate. New in v3.3.3. |
+| **Meeting notes on your own model** | Your own model writes your meeting notes when it can take a long meeting, OpenCode models included. New in v3.3.3. |
+| **Still in a meeting?** | Before a silent meeting stops itself, a notification asks, with a **Keep listening** button. Not shown while Undetectable or a disguise is on. New in v3.3.3. |
+| **Hide Dock icon** | On macOS, hide the Dock icon alone, without turning on Undetectable. In **Settings → General → Show advanced settings**. New in v3.3.3. |
+| **Português (Brasil)** | The interface in Brazilian Portuguese, in the language picker. New in v3.3.3. |
+| **Christmas theme** | The home screen wears a Christmas look until 6 January. Turn it off in **Settings → General**. New in v3.3.3. |
 | **Pro on your own keys** | **Project Intel** needs only a Pro licence, no Natively key, and **Profile Intelligence** runs on every AI provider, including OpenRouter, NVIDIA NIM, LiteLLM, OpenCode and Groq. New in v3.3.1. |
 | **Your projects in interviews** | Add your public GitHub repositories in **Profile Intelligence → Project Intel**. Natively reads each one before your interview, so answers about your code name its real functions and files. |
 | **Hidden on shared screens** | With Undetectable on, Natively hides while your screen is mirrored to a projector or TV (AirPlay, Miracast, Win+P Duplicate) and comes back when the mirror ends. |
 | **Run results in page capture** | On HackerRank and LeetCode, **⌘/Ctrl+Y** also brings your code's run result: the status, compiler and runtime errors, your output and the expected output. |
+
+#### Improved
+
+- **Auto Answer's model updates itself.** After an app update the new model downloads in the background, and the old one keeps deciding until it is ready.
+- **Technical Interview** asks first: a problem that is missing a detail, or an open design question, gets the clarifying questions to ask, then the full answer once the interviewer replies.
+- **Your own buttons** read everything you wrote under Describe it.
+- **Dates and sums** are worked out by the app more often: weekdays, days since a date, time zones, percentage changes and per-second rates.
+- **Group calls.** A question put to a colleague by name is left with them.
+- **Interviews.** Asked about work or a tool your résumé does not show, the answer says so plainly.
+- **Lower AI usage.** Auto Answer no longer drafts answers nobody sees, and meeting notes take fewer model calls.
+- **Local speech models** run in a process of their own, so a crash in one no longer closes Natively in a meeting.
+- **Models.** Antigravity lists Gemini 4 and Gemini 3.8 Flash, and the Codex list comes live from ChatGPT when you are signed in.
+
+#### Fixed
+
+- **macOS 14.4.1.** Natively no longer closes every time a meeting starts.
+- **Starting on Windows.** Opening Natively again while it was still starting could end it with no window. It now starts normally.
+- **Undetectable on Windows.** Switching back to Detectable no longer leaves a blank white window (#847).
+- **Intel version on Apple Silicon.** It starts again, and offers the Apple Silicon download.
+- **System audio on macOS** listens only to the output you chose, so your own voice through a mixer such as Wave Link is no longer heard as the other person (#870). AirPods and Bluetooth headsets work through a switch to call mode.
+- **Silent meetings** under Undetectable end after 30 minutes instead of running until the app quits.
+- **Real-time prompt.** "Avoid overly brief responses." no longer forces long answers, and a word limit is kept as a limit (#855).
+- **Plans & Billing.** A Natively key the server refused reads "Not accepted" instead of "Connected".
+
+#### Platform
+
+- 3.3.2 was never published, so 3.3.3 brings its changes too.
+- Electron 43.7.7 and Node 22.13 or later, unchanged.
 
 <details>
 <summary><b>What was new in v3.2.0</b></summary>
@@ -687,7 +737,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 </details>
 
-> 📄 [v3.3.3 release notes](docs/releases/v3.3.3.md) · [v3.2.0 release notes](docs/releases/v3.2.0.md) · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
+> 📄 [v3.3.3 release notes](docs/releases/v3.3.3.md) · [v3.3.1 release notes](docs/releases/v3.3.1.md) · [v3.3.0 release notes](docs/releases/v3.3.0.md) · [v3.2.0 release notes](docs/releases/v3.2.0.md) · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
 
 ## Table of Contents
 
@@ -696,11 +746,11 @@ While Natively is **free for personal, educational, research, and non-commercial
 - [What Users Are Saying](#what-users-are-saying)
 - [Why Natively?](#why-natively)
 - [4 things to know](#4-things-you-should-know-before-choosing-an-interview-ai)
-- [Why Natively leads in 3.2](#the-stealthiest-free-interview-copilot-why-natively-leads-in-32)
+- [Why Natively leads in 3.3](#the-stealthiest-free-interview-copilot-why-natively-leads-in-33)
 - [Demo](#demo)
 - [Full comparison](#full-comparison-natively-vs-cluely-vs-final-round-ai-vs-lockedin-ai-vs-interview-coder)
 - [Why Natively wins](#why-natively-wins)
-- [AI Coding Assistant](#free-ai-coding-interview-assistant-undetectable-on-leetcode-hackerrank--coderpad)
+- [AI Coding Assistant](#free-ai-coding-interview-assistant--undetectable-on-leetcode-hackerrank--coderpad)
 - [Natively Plans (no API keys)](#natively-plans-ready-to-use-no-api-keys)
 - [Natively Pro](#natively-pro)
 - [What's New in v3.3.3](#whats-new-in-v333-latest-release)
@@ -964,11 +1014,11 @@ This runs: Vite build → TypeScript compile → native module build → electro
 - **OpenAI:** GPT-5.4 and o3 series support with optimized system prompts.
 - **Anthropic:** Claude 4.6 series support with corrected max_tokens.
 - **Groq:** Ultra-fast text inference with Qwen 3.8, and screenshot analysis using Llama 4 Scout.
-- **Google Antigravity:** Sign in with your Google account to use Gemini models without an API key.
+- **Google Antigravity:** Sign in with your Google account to use Gemini models, Gemini 4 included, without an API key.
 - **Gateways:** OpenRouter, Sidrune (formerly Fluxion), 9Router and AgentRouter are supported as providers.
-- **Codex:** Uses your `codex login` session, with GPT-6 Astra and GPT-5.6 Sol as built-in models.
+- **Codex:** Uses your `codex login` session, with GPT-6 Astra and GPT-5.6 Sol as built-in models and a live model list from ChatGPT when you are signed in.
 - **Background Model:** A second, faster model for Auto Answer, quick decisions and Fast Response Mode.
-- **Provider fallback:** When your model fails or stalls, Natively retries it, moves to your next provider, and tells you which one answered.
+- **Provider fallback, your own AI first:** When your model fails or stalls, Natively retries it, moves to your next provider, and tells you which one answered. Natively AI comes last, and **Natively AI as backup** in **Settings → AI Providers** turns it off entirely.
 - **Reads images:** An Auto, On or Off setting per model decides which ones receive screenshots.
 
 ---
@@ -981,12 +1031,18 @@ This runs: Vite build → TypeScript compile → native module build → electro
 - Instantly hide/show with shortcuts
 - Restoring with Toggle Visibility (`Cmd+B` / `Ctrl+B` by default) brings Natively to the display under the mouse pointer. It centers when changing displays and keeps its previous position on the same display, adjusting the window to fit the usable area. Screenshot and automatic restores keep their existing placement.
 - Works across all applications
+- **Text size:** answers, code, the transcript and the question box from 12 to 20 px, in **Settings → Overlay**
+- **Hide Dock icon (macOS):** hide the Dock icon alone, without turning on Undetectable
 
 ### Real-time Interview Copilot & Coding Help
 
 - Real-time speech-to-text (**<500ms latency**)
 - **Fast Response Mode**: Quicker text responses from your Background Model, or from the fastest available provider.
 - **Answer Length**: Shorter, Smart or Longer answers, one setting in **Settings → Overlay** for every mode (Shorter and Longer are Pro).
+- **Earlier Answers Stay**: A new question, typed or spoken, no longer stops the answer before it. Both keep going, and the overlay follows the newest one.
+- **Keep the Answer's Start in View**: Read an answer from its first line while the rest arrives below. Off by default, in **Settings → Overlay**.
+- **Clarifying Questions First**: In Technical Interview, a problem that is missing a detail or an open design question gets the questions to ask, then the full answer once the interviewer replies.
+- **Dates and Sums Worked Out**: The app works out more of them itself instead of leaving them to the model: weekdays, days since a date, time zones, percentage changes and per-second rates.
 - **Multilingual Support**: Choose from various response languages, and set speech recognition matching specific accents and dialects.
 - **Anti-Chatbot / Human Persona System**: Refined system prompts and negative constraints ensure responses are concise, conversational, and indistinguishable from a real candidate (no robotic preambles or lectures).
 - Context-aware Memory (RAG) for Past Meetings
@@ -998,9 +1054,12 @@ This runs: Vite build → TypeScript compile → native module build → electro
 
 ### Auto Answer — Hands-Free Responses
 
-Natively can answer without being asked. When the other person finishes a question, an on-device model (new in 3.2) and an AI judge decide whether it is genuinely a question aimed at you, and Natively either answers it or stays silent.
+Natively can answer without being asked. When the other person finishes a question, an on-device model and an AI judge decide whether it is genuinely a question aimed at you, and Natively either answers it or stays silent.
 
 - **No prompt, no button.** Nothing to dismiss and nothing to click; the answer is simply there.
+- **Sharper in 3.3.** The on-device model was retrained on about 2,400 more shared meetings and catches 84% of the real questions in our tests, up from 75%.
+- **Decides first.** It settles whether a question is for you before it starts writing, so an answer never starts from half a question.
+- **Installs and updates itself.** The model downloads in the background with Pro, a Natively API key, or free Auto Answer with transcript sharing.
 - **Knows when to stay quiet.** Rhetorical asides, questions aimed at someone else, and restatements of something already answered are ignored.
 - **Waits for the whole question.** Announced lists and scenarios are heard out, and back-to-back questions get one answer that covers both.
 - **Speaker-aware.** It reads speaker labels and splits the conversation by voice, so your own thinking-out-loud doesn't trigger an answer.
@@ -1035,7 +1094,8 @@ A Chrome extension that hands the page you're on to Natively.
 - **Hardware-Accelerated Transitions**: Polished, custom cubic-bezier tweens handle UI growth smoothly, preserving candidate stealth and presentation quality.
 - Invisible overlay never appears on screen share or recordings
 - Multiple screenshot support for multi-part problems
-- **About twice as fast in 3.2:** the first word of a screenshot answer arrives in about 4 seconds instead of about 10
+- **Active window screenshot:** a shortcut that captures only the window you are working in, for ultrawide and second screens. Choose its keys in **Settings → Keybinds**.
+- **About twice as fast since 3.2:** the first word of a screenshot answer arrives in about 4 seconds instead of about 10
 - **Your screenshot question:** choose what a screenshot asks when you type nothing, in **Settings → Overlay**
 - **Screen memory everywhere:** screenshots are remembered in typed chat, What to answer, Code hint, Brainstorm, your own buttons and phone questions
 - **Reads images:** each model has an Auto, On or Off setting for screenshots, and your selected model reads your screenshot first when it can
@@ -1072,7 +1132,7 @@ Create local `SKILL.md` files to give the AI specialized instructions for any ta
 - Recap conversation
 - Suggest follow-up questions
 - Manual or voice-triggered prompts
-- **Your own buttons:** describe a button in plain sentences (what it does, what to read, how the answer looks) and Natively turns it into an overlay action. Up to four of your own, and you pick the five buttons the overlay shows, in **Settings → Overlay**.
+- **Your own buttons:** describe a button in plain sentences (what it does, what to read, how the answer looks) and Natively turns it into an overlay action that reads your full description on every press. Up to four of your own, and you pick the five buttons the overlay shows, in **Settings → Overlay**.
 - **Images:** paste or drop an image into the overlay, and screenshots and page captures stay in context across hotkeys, quick actions and typed chat.
 
 ### Seamless Integrations & Sync
@@ -1097,11 +1157,14 @@ Natively understands that _listening_ to a meeting and _talking_ to an AI are di
 - **Two-Stage Silence Processing**: Combines adaptive RMS thresholds with **WebRTC Machine Learning VAD** to reject typing and fan noise.
 - **Microphone Input (Your Voice):** A dedicated channel for your voice commands and dictation. Toggle it instantly to ask Natively a private question without muting your meeting software.
 - **Apple Speech (macOS 26+):** Processes both channels through Apple's on-device speech framework, with automatic sample-rate conversion and no speech API key.
+- **Local Speech in Its Own Process:** Whisper, Moonshine, Parakeet and Cohere Transcribe 2 run apart from the app, so a crash in one no longer closes Natively in the middle of a meeting. The microphone and system audio can share one loaded Cohere model to save memory.
+- **Only the Output You Chose (macOS):** System audio listens to one output, and Natively warns you when your call app plays on a different one, as it does on Windows.
 
 ### Spotlight Search & Customization
 
 - Global activation shortcut (`Cmd+K` / `Ctrl+K`)
 - **Custom Key Bindings**: Customize global shortcuts for easier control.
+- **Six interface languages:** English, Spanish, Brazilian Portuguese, Russian, Chinese and Japanese
 - Instant answer overlay
 - Upcoming meeting readiness
 
@@ -1135,6 +1198,8 @@ Natively includes a powerful, local-first meeting management system to review, s
 - **Notepad:** Type your own notes during the meeting with a live transcript beside them. Recipes such as "What did I miss", "Write tldr" and "List my todos" run from a chip or from "/" in Ask, and Ask reads the whole meeting once it ends.
 - **Meeting Archives:** Access full transcripts of every past meeting, searchable by keywords or dates.
 - **Adaptive Meeting Notes:** Summaries shaped by the mode you were in, titled from the finished summary rather than the first line of the transcript, and scaled in length to the meeting.
+- **Notes on Your Own Model:** Your own model writes the notes when it can take a long meeting, OpenCode models included.
+- **Still in a Meeting?** Before a silent meeting stops itself, a notification asks, with a Keep listening button. Not shown while Undetectable or a disguise is on.
 - **Follow-Ups in Your Style:** A button in the meeting header opens a compose sheet, and the follow-up email is written in your tone when you click, for older meetings too. Set the style per mode in Modes Manager.
 - **Share as a Link:** Copy, File and Link sit in one Share menu, and Link copies a shareable page of the notes and transcript at once.
 - **Editable Speaker Labels:** Rename speakers once and have it apply across the transcript and notes.
@@ -1166,6 +1231,9 @@ timeline
         Buttons : ✅ Your Own Overlay Buttons
         Connectors : ✅ Connectors and MCP Server
         Sharing : ✅ Share Notes as a Link
+        Projects : ✅ GitHub Projects in Answers
+        Local Speech : ✅ Cohere Transcribe 2
+        Overlay : ✅ Text Size
     section Short-term (1-3 mos)
         Tokens : Integration POC
     section Medium-term (3-6 mos)
@@ -1347,7 +1415,7 @@ Simply install **Ollama**, run a model (e.g., `ollama run llama3`), and Natively
 
 #### What is Auto Answer, and is it on by default?
 
-Auto Answer responds without you asking. When the other person finishes a question, an on-device model and an AI judge decide whether it's genuinely aimed at you, and Natively either answers or stays silent: rhetorical asides and questions meant for someone else are ignored. It is **off by default**; enable it in **Settings → General**. It is part of Natively Pro, or free when you share the transcripts of the meetings where it runs.
+Auto Answer responds without you asking. When the other person finishes a question, an on-device model and an AI judge decide whether it's genuinely aimed at you before anything is written, and Natively either answers or stays silent: rhetorical asides and questions meant for someone else are ignored. It is **off by default**; enable it in **Settings → General**. It is part of Natively Pro, or free when you share the transcripts of the meetings where it runs.
 
 #### Do I need the browser extension?
 
