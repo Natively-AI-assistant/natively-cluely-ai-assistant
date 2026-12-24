@@ -41,7 +41,7 @@
 
 import fs from 'fs';
 import path from 'path';
-import sharp from 'sharp';
+import sharp from '../utils/lazySharp';
 import { CodexOAuthService } from './CodexOAuthService';
 import { isChatGptUnsupportedCodexModel } from './CodexModelCatalog';
 import { readCodexCliAuth, type CodexCliAuthState } from './CodexCliAuth';
