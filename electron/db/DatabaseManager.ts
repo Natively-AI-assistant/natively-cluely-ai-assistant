@@ -447,7 +447,9 @@ export class DatabaseManager {
             // After the migrations (it alters `meetings`); not version-gated.
             this.ensureLiveMeetingSchema();
             this.dropLeftoverLiveIndex();
+            this.dropStoredAnswerSentences();
             this.ensureMeetingNotesSchema();
+            this.ensureScreenshotTextOwner();
             // Folders, tags, people, companies (organiseSchema.ts). Same rule:
             // idempotent and not behind user_version.
             ensureOrganiseSchema(this.db);
@@ -3834,6 +3836,23 @@ export class DatabaseManager {
         }
     }
 
+    /**
+     * The meeting a screenshot's text was read in, so it is deleted with it. The
+     * rows from before cannot say, and some are of deleted meetings or of ones
+     * that were not to be saved: they go once, with the new column. The table is
+     * a cache, so a screenshot sent again is only read again.
+     */
+    private ensureScreenshotTextOwner(): void {
+        if (!this.db) return;
+        const db = this.db;
+        try {
+            db.transaction(() => {
+                db.exec('ALTER TABLE screenshot_descriptions ADD COLUMN meeting_id TEXT REFERENCES meetings(id) ON DELETE CASCADE');
+                db.exec('DELETE FROM screenshot_descriptions');
+            })();
+        } catch (e) { /* Column already exists */ }
+    }
+
     /** Store one blind A/B pick between two versions of a meeting's notes. */
     public saveNotesComparison(r: {
         meetingId: string; aHash: string; bHash: string; aLabel: string; bLabel: string;
@@ -4080,6 +4099,22 @@ export class DatabaseManager {
         } catch (e) {
             // The lists leave the row out in any case, and the next meeting purges it.
             console.warn('[DatabaseManager] the last meeting\'s live index could not be removed:', e);
+        }
+    }
+
+    /**
+     * Up to twenty sentences of each chat answer, and a row about its sources, were
+     * stored until 2026-12-25. Nothing read them and no delete removed them. The
+     * tables stay: an older version of the app writes to them.
+     */
+    private dropStoredAnswerSentences(): void {
+        if (!this.db) return;
+        try {
+            for (const table of ['assistant_claims', 'turn_context_contracts']) {
+                if (this.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) this.db.exec(`DELETE FROM ${table}`);
+            }
+        } catch (e) {
+            console.warn('[DatabaseManager] the stored answer sentences could not be removed:', e);
         }
     }
 
@@ -5029,6 +5064,7 @@ export class DatabaseManager {
                 try { this.db!.exec('DELETE FROM live_meeting_journal'); } catch (_) { /* table may not exist */ }
                 try { this.db!.exec('DELETE FROM live_meeting_usage_overflow'); } catch (_) { /* table may not exist */ }
                 try { this.db!.exec('DELETE FROM live_meeting_images'); } catch (_) { /* table may not exist */ }
+                try { this.db!.exec('DELETE FROM screenshot_descriptions'); } catch (_) { /* table may not exist */ }
                 this.storedLiveImages = new WeakMap();
                 // Folders, tags, people and companies hold what the meetings said
                 // about people (and the user's notes on them): all data.

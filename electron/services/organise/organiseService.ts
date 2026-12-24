@@ -8,7 +8,8 @@
 //   2. folders: file the meeting by every folder's rules (local, no model)
 //   3. facts: one model call proposing titles and companies people stated,
 //      only when the notes may be written at all (the same data scope), and
-//      kept only as suggestions the user accepts.
+//      kept only as suggestions the user accepts. Only when the caller passes
+//      a model: the app does not, it has no page that shows them.
 //
 // Nothing here runs on the live answer path, and nothing leaves the machine
 // except step 3's call to the provider the user already uses for notes.

@@ -3,7 +3,8 @@
 //
 // Post-meeting retain tags each summary `meeting:<id>` (HindsightTagBuilder.retainTags);
 // a recalled fact that carries that tag links back to the saved meeting, so its row can
-// open it. A fact without the tag, or whose meeting is gone, still shows — as text only.
+// open it. A fact without the tag still shows — as text only; one whose meeting is gone
+// does not get here (LongTermMemoryService.recallRelevantMemory).
 // Whether a real Hindsight server copies a document's tags onto the facts it extracts
 // is not verified; unlinked rows are the designed fallback, not an error.
 import type { RecalledMemory } from './MemoryProvider';
@@ -54,7 +55,7 @@ export function linkMemoriesToMeetings(memories: RecalledMemory[], meetings: Mee
   return hits;
 }
 
-function meetingTagOf(m: RecalledMemory): string | null {
+export function meetingTagOf(m: { tags?: string[] | null }): string | null {
   const tag = (m?.tags || []).find((t) => typeof t === 'string' && t.startsWith(MEETING_TAG));
   const id = tag ? tag.slice(MEETING_TAG.length).trim().toLowerCase() : '';
   return id || null;

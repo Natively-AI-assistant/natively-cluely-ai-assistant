@@ -37,6 +37,7 @@ const TELEMETRY_LOG = path.join(process.cwd(), 'logs', 'telemetry.jsonl');
 function readNewLines(startOffset) {
   if (!fs.existsSync(TELEMETRY_LOG)) return [];
   const buf = fs.readFileSync(TELEMETRY_LOG);
+  if (buf.length < startOffset) startOffset = 0; // the log was full and moved away: this one is all new
   if (buf.length <= startOffset) return [];
   return buf
     .subarray(startOffset)

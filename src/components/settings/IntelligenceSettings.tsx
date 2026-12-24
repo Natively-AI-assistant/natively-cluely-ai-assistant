@@ -617,9 +617,9 @@ export const IntelligenceSettings: React.FC<{ autoAnswer?: React.ReactNode; auto
     setFlags((prev) => prev.map((r) => (r.key === row.key ? { ...r, enabled: !r.enabled } : r)));
     try {
       const res = await window.electronAPI.setIntelligenceFlag?.(row.key, !row.enabled);
-      if (res && typeof res.enabled === 'boolean') {
-        setFlags((prev) => prev.map((r) => (r.key === row.key ? { ...r, enabled: res.enabled! } : r)));
-      }
+      // Not saved (the settings file cannot be written): the switch goes back.
+      const enabled = res?.enabled ?? (res?.success === false ? row.enabled : !row.enabled);
+      setFlags((prev) => prev.map((r) => (r.key === row.key ? { ...r, enabled } : r)));
     } catch { await refresh(); }
   }, [refresh]);
 

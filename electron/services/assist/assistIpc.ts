@@ -10,6 +10,7 @@
 // the mail client on Windows (which cuts long mailto links), opened in the
 // user's mail app. Natively never sends mail itself.
 
+import { observeMeetingDeletes } from '../../db/meetingDeleteObservers';
 import { getAssistService } from './AssistService';
 
 type SafeHandle = (channel: string, listener: (event: any, ...args: any[]) => any) => void;
@@ -37,6 +38,7 @@ export function registerAssistIpc(
   },
 ): void {
   const svc = () => getAssistService();
+  observeMeetingDeletes((target) => ({ commit: () => svc()?.meetingsDeleted(target), abort: () => {} }));
 
   safeHandle('assist:get-daily-brief', async (_e, events: unknown) => {
     try { return svc()?.getDailyBrief(events as any) ?? { meetings: [] }; } catch { return { meetings: [] }; }

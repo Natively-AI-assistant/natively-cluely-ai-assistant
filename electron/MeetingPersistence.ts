@@ -30,6 +30,7 @@ import { bioForNotes, isProOrTrialActive } from './services/proAccess';
 import { isArchivableEarlierNotes, isArchivableNotes } from './services/meeting/notesVersions';
 import { applyResumeCarry, fitResumedCallNames, isNotesPendingStatus, resumedPartAddedNothing, isResumePart, isSavedPartLine, mergeResumedMeeting, resumeMergeSuggestions, resumeBaseFrom, resumeCarryFrom, resumedSharedScreens, resumeMetadata, savedPartSpeakerIds, type MeetingSurfaceKind, type ResumeBase, type ResumeCarry, type ResumePart } from './services/meeting/meetingResume';
 import { applyNoteTemplate, noteTemplateById, type NoteTemplate } from './services/meeting/noteTemplates';
+import { setScreenshotMeeting, storeScreenshotTexts } from './services/screen/ScreenshotDescriptionStore';
 const crypto = require('crypto');
 
 /** Longest a derived fallback title may be: the same bound as a generated one. */
@@ -574,6 +575,7 @@ export class MeetingPersistence {
             this.claimWriter(this.resumeBase.meetingId);
         }
         this.liveJournal.begin(id, startedAt);
+        setScreenshotMeeting(id);
         // AI interactions past what memory keeps go to disk once each, so a
         // meeting with thousands of answers loses none (2026-10-16). Same
         // privacy rule as the journal: nothing is written for a meeting that
@@ -822,9 +824,10 @@ export class MeetingPersistence {
     }
 
     /**
-     * After a meeting is saved: who it was with, the folders its rules file it
-     * into, and (when the notes may be written) the titles and companies people
-     * stated, kept as suggestions. Never awaited by the save; never throws.
+     * After a meeting is saved: who it was with and the folders its rules file it
+     * into. No model is passed: the titles and companies it would propose are shown
+     * only on the People page, which is not in the app (one call per meeting until
+     * 2026-12-25). Never awaited by the save; never throws.
      */
     /**
      * Settings › Connectors: the meeting's notes are ready, so webhooks, Zapier
@@ -859,10 +862,7 @@ export class MeetingPersistence {
     protected organiseAfterSave(input: Omit<import('./services/organise/organiseService').AfterSaveInput, 'call'>, afterOrganised?: () => void): void {
         try {
             const { afterMeetingSaved } = require('./services/organise/organiseService') as typeof import('./services/organise/organiseService');
-            void afterMeetingSaved({
-                ...input,
-                call: (system, context) => this.llmHelper.generateMeetingSummary(system, context, system, { timeoutMs: 25_000, purpose: 'extraction' }),
-            }).then((r) => {
+            void afterMeetingSaved(input).then((r) => {
                 if (r.folders.length || r.facts) console.log(`[MeetingPersistence] organise: ${r.people} people, ${r.folders.length} folder(s), ${r.facts} suggested fact(s)`);
                 if (r.folders.length || r.facts) {
                     try { require('electron').BrowserWindow.getAllWindows().forEach((w: any) => w.webContents.send('meetings-updated')); } catch { /* a closed window is not a failure */ }
@@ -916,6 +916,9 @@ export class MeetingPersistence {
      */
     public async stopMeeting(): Promise<{ meetingId: string; memoryEligibleCount: number } | null> {
         console.log('[MeetingPersistence] Stopping meeting and queueing save...');
+
+        // The texts of the screenshots read in it reach the disk with the meeting (below), or not at all.
+        setScreenshotMeeting(null);
 
         // 0. Force-save any pending interim transcript
         this.session.flushInterimTranscript();
@@ -1138,6 +1141,7 @@ export class MeetingPersistence {
             // The older answers are in the saved meeting now (read into the
             // snapshot above), whether or not a live row was ever written.
             DatabaseManager.getInstance().removeLiveUsageOverflow(meetingId);
+            storeScreenshotTexts(meetingId);
             // Auto Answer training data (premium/electron/autoAnswer/training/TrainingTranscriptUploader.ts):
             // shared only if Auto Answer ran in this meeting and the user agreed.
             try {
@@ -2016,10 +2020,9 @@ export class MeetingPersistence {
                 void this.suggestSpeakerNamesAfterSave(meetingId, storedTranscript, summaryData?.speakerLabels, callParticipants, calendarEvent);
             }
 
-            // People, folder rules, proposed titles (services/organise). After the
-            // speaker suggestion is queued, so a name it applies is picked up
-            // the next time the People view syncs; the model call here is the
-            // same data scope as the notes.
+            // People and folder rules (services/organise). After the speaker
+            // suggestion is queued, so a name it applies is picked up the next
+            // time the People view syncs.
             this.organiseAfterSave({
                 meetingId,
                 detectedTemplateType,
@@ -2064,6 +2067,7 @@ export class MeetingPersistence {
                                 : JSON.stringify(summaryData?.keyPoints ?? []));
                         // Per-install scope id (isolates two installs sharing one Cloud
                         // account); mode tag scopes by meeting mode.
+                        _hm.noteMeetingRetained(meetingId);
                         ltm.retainMeetingSummary(meetingId, summaryText, { userId: _hm.localUserId(), meetingId }, modeSnapshot?.templateType);
                         _hindsightRetainQueued = true;
                         console.log('[Hindsight] queued post-meeting summary retain', { meetingId, provider: ltm.providerName });

@@ -225,6 +225,8 @@ export interface TelemetryRecord {
 }
 
 const DEFAULT_FILE_NAME = 'telemetry.jsonl';
+/** A local log of this size becomes telemetry.jsonl.1, the only older copy: natively_debug.log's limit (main.ts). */
+const LOCAL_MAX_BYTES = 10 * 1024 * 1024;
 /** crypto.randomUUID's shape: the only meeting id the server keeps. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The one free-text property an event may carry, scrubbed (see sanitizeObject). */
@@ -590,6 +592,9 @@ export class TelemetryService {
   private appendLocal(record: TelemetryRecord): void {
     try {
       fs.mkdirSync(path.dirname(this.logFilePath), { recursive: true });
+      try {
+        if (fs.statSync(this.logFilePath).size >= LOCAL_MAX_BYTES) fs.renameSync(this.logFilePath, `${this.logFilePath}.1`);
+      } catch { /* no log yet, or another program holds it: the next event tries again */ }
       fs.appendFileSync(this.logFilePath, `${JSON.stringify(record)}\n`, 'utf8');
     } catch (error) {
       // Telemetry must never break app behavior.

@@ -31,6 +31,7 @@
 // then builds a litellm.Router chain from whatever subset is present.
 
 import type { HindsightConfig } from '../intelligence/memory/HindsightClientAdapter';
+import type { MeetingDeleteTarget } from '../db/meetingDeleteObservers';
 import type { ChildProcess } from 'child_process';
 
 interface SettingsLike {
@@ -43,6 +44,10 @@ const AUTH_FAILURE_TTL_MS = 5 * 60_000; // cache 401/403 longer — don't spam a
 const SPAWN_POLL_INTERVAL_MS = 5000;  // poll for readiness (like OllamaManager)
 const SPAWN_MAX_ATTEMPTS = 36;        // 36 * 5s = 180s (first boot downloads embedding models)
 const SYNTHETIC_LOCAL_BASEURL = 'http://localhost:8888'; // bundled dev server's default port
+// app_state: one row per meeting sent to the server, `<prefix><meeting id>`; ';' is the character after ':'.
+const MEETING_KEY_PREFIX = 'hindsight.meeting:';
+const MEETING_KEY_END = 'hindsight.meeting;';
+const STILL_WRITING_MS = 10 * 60_000; // the server extracts a retained summary in the background
 
 /**
  * Classify a baseUrl as local vs remote. Local targets get the auto-spawn + provider-key
@@ -267,6 +272,7 @@ export class HindsightManager {
         this.broadcastStatus(res.ok ? 'ready' : 'unreachable',
           res.ok ? undefined : `server error (HTTP ${res.status})`);
       }
+      if (res.ok) void this.deleteOwedMeetings();
       return res.ok;
     } catch {
       const wasAuthFailed = this.lastAuthFailedAt > 0;
@@ -319,6 +325,60 @@ export class HindsightManager {
     const stale = Date.now() - this.lastCheckedAt > AVAILABILITY_TTL_MS;
     if (stale) { void this.healthCheck(); } // fire-and-forget refresh; never awaited here
     return this.lastHealthy;
+  }
+
+  // ── A deleted meeting's memory ───────────────────────────────────────────
+  // The app_state row of a meeting is empty while the meeting is kept, holds the time
+  // of the delete after that, and goes once the server has deleted its document. The
+  // server is often off and a delete must not wait for it: a later health check sends it.
+
+  private db() {
+    const { DatabaseManager } = require('../db/DatabaseManager') as typeof import('../db/DatabaseManager');
+    return DatabaseManager.getInstance().getDb();
+  }
+
+  /** This meeting's summary is about to be sent to the server (MeetingPersistence). */
+  noteMeetingRetained(meetingId: string): void {
+    this.db()?.prepare("INSERT OR IGNORE INTO app_state (key, value) VALUES (?, '')").run(MEETING_KEY_PREFIX + meetingId);
+  }
+
+  /** These meetings were deleted (meetingDeleteObservers, main.ts). */
+  meetingsDeleted(target: MeetingDeleteTarget): void {
+    const db = this.db();
+    if (!db) return;
+    const now = String(Date.now());
+    if (target === 'all') db.prepare("UPDATE app_state SET value = ? WHERE key > ? AND key < ? AND value = ''").run(now, MEETING_KEY_PREFIX, MEETING_KEY_END);
+    else for (const id of target.ids) db.prepare("UPDATE app_state SET value = ? WHERE key = ? AND value = ''").run(now, MEETING_KEY_PREFIX + id);
+    if (this.isAvailable()) void this.deleteOwedMeetings();
+  }
+
+  private deletingOwed = false;
+  private async deleteOwedMeetings(): Promise<void> {
+    if (this.deletingOwed) return;
+    this.deletingOwed = true;
+    try {
+      const cfg = this.getHindsightConfig();
+      const db = this.db();
+      if (!cfg || !db || !this.memoryFlagOn()) return;
+      const { HindsightClientAdapter } = require('../intelligence/memory/HindsightClientAdapter') as typeof import('../intelligence/memory/HindsightClientAdapter');
+      const server = new HindsightClientAdapter(cfg);
+      const owed = db.prepare("SELECT key, value FROM app_state WHERE key > ? AND key < ? AND value <> ''");
+      const asked = new Set<string>();
+      for (;;) {
+        // Read again each time: more may be deleted meanwhile.
+        const row = (owed.all(MEETING_KEY_PREFIX, MEETING_KEY_END) as Array<{ key: string; value: string }>).find((r) => !asked.has(r.key));
+        if (!row) return;
+        asked.add(row.key);
+        const result = await server.deleteMeeting(row.key.slice(MEETING_KEY_PREFIX.length), { userId: this.localUserId() });
+        if (result === 'failed') return;
+        // Not there may mean not there yet: a meeting deleted right after its notes were written.
+        if (result === 'deleted' || Date.now() - Number(row.value) > STILL_WRITING_MS) db.prepare('DELETE FROM app_state WHERE key = ?').run(row.key);
+      }
+    } catch (e: any) {
+      console.warn('[HindsightManager] a deleted meeting is still on the memory server, tried again later:', e?.message);
+    } finally {
+      this.deletingOwed = false;
+    }
   }
 
   /** Is the memory feature flag enabled? (read fresh, never throws.) */

@@ -42,6 +42,43 @@ type SqliteDb = {
   };
 };
 
+/**
+ * Texts that may not be on the disk, or not yet; follow-ups read them here.
+ * With "Do not save meetings" on that is every one. What is read during a
+ * meeting waits here until the meeting is saved, and is then stored under its
+ * id, so it is deleted with it (screenshot_descriptions.meeting_id cascades).
+ */
+const held = new Map<string, DescriptionRow & { meetingId: string | null }>();
+let runningMeetingId: string | null = null;
+
+/** The meeting that is running, null after Stop (MeetingPersistence). */
+export function setScreenshotMeeting(meetingId: string | null): void {
+  runningMeetingId = meetingId;
+}
+
+/** The running meeting, for a read that starts now and may end after Stop. */
+export function getScreenshotMeeting(): string | null {
+  return runningMeetingId;
+}
+
+/** The meeting is saved, and what was read in it with it. */
+export function storeScreenshotTexts(meetingId: string): void {
+  for (const [sha, text] of [...held]) {
+    if (text.meetingId === meetingId) putScreenshotDescription(sha, text.description, text.provider, text.model, meetingId);
+  }
+}
+
+/** The same rule as for the meeting (MeetingPersistence.mustNotPersist): settings that cannot be read = do not keep. */
+function mustNotStore(meetingId: string | null): boolean {
+  if (meetingId !== null && meetingId === runningMeetingId) return true;
+  try {
+    const { SettingsManager } = require('../SettingsManager');
+    return SettingsManager.getInstance().get('meetingRetention') === 'never';
+  } catch {
+    return true;
+  }
+}
+
 function db(): SqliteDb | null {
   try {
     const { DatabaseManager } = require('../../db/DatabaseManager');
@@ -101,6 +138,8 @@ export async function hashImageFileAsync(imagePath: string): Promise<string | nu
 
 export function getScreenshotDescription(imageSha256: string): DescriptionRow | null {
   if (!imageSha256) return null;
+  const inMemory = held.get(imageSha256);
+  if (inMemory) return inMemory;
   try {
     const row = db()?.prepare(
       'SELECT description, provider, model FROM screenshot_descriptions WHERE image_sha256 = ?',
@@ -116,20 +155,29 @@ export function putScreenshotDescription(
   description: string,
   provider = '',
   model = '',
+  /** The meeting it was read in. One deleted or thrown away meanwhile is not in `meetings`: nothing is stored for it. */
+  meetingId: string | null = runningMeetingId,
 ): void {
   if (!imageSha256 || !description.trim()) return;
+  held.delete(imageSha256);
+  if (mustNotStore(meetingId)) {
+    held.set(imageSha256, { description, provider, model, meetingId });
+    if (held.size > MAX_SCREENSHOT_DESCRIPTIONS) held.delete([...held.keys()][0]);
+    return;
+  }
   try {
     const handle = db();
     if (!handle) return;
     handle.prepare(
-      `INSERT INTO screenshot_descriptions (image_sha256, description, provider, model, created_at)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO screenshot_descriptions (image_sha256, description, provider, model, created_at, meeting_id)
+       VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(image_sha256) DO UPDATE SET
          description = excluded.description,
          provider    = excluded.provider,
          model       = excluded.model,
-         created_at  = excluded.created_at`,
-    ).run(imageSha256, description, provider, model, Date.now());
+         created_at  = excluded.created_at,
+         meeting_id  = COALESCE(excluded.meeting_id, meeting_id)`,
+    ).run(imageSha256, description, provider, model, Date.now(), meetingId);
     // Pruned on write rather than on a timer: the only moment the table can
     // grow is here, so this is the only moment it can need trimming.
     //

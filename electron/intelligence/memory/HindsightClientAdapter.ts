@@ -10,15 +10,18 @@
 // a Promise.race timeout. Isolation = per-scope bank + strict tags (HindsightTagBuilder).
 //
 // Verified against @vectorize-io/hindsight-client@0.8.2 (dist/index.d.ts):
-//   client.retain(bankId, content, { tags, async, timestamp, signal, ... }) → RetainResponse
+//   client.retain(bankId, content, { tags, documentId, async, timestamp, signal, ... }) → RetainResponse
 //   client.recall(bankId, query, { tags, tagsMatch: 'all_strict', maxTokens, signal, ... })
 //     → RecallResponse = { results: Array<{ id, text, type?, context?, ... }> }
 //   tagsMatch 'all_strict' = AND + EXCLUDE untagged (the isolation guarantee).
 //   NOTE: recall has NO `maxResults` (use maxTokens) and RecallResult has NO score/tags.
+// And against 0.8.6: client.deleteDocument(bankId, documentId, { signal }) deletes a document
+//   with its memories; client.getDocument(...) → null when there is none.
 
 import type { MemoryProvider, RetainItem, MemoryScope, RecallOptions, RecalledMemory } from './MemoryProvider';
 import { HindsightTagBuilder } from './HindsightTagBuilder';
 import { HindsightRetainQueue } from './HindsightRetainQueue';
+import { meetingTagOf } from './memorySearch';
 
 export interface HindsightConfig {
   baseUrl: string;
@@ -39,13 +42,19 @@ export interface HindsightConfig {
 // Mirrors the real 0.8.2 RecallResult: { id, text, type?, context?, ... } (no score/tags).
 interface HindsightRecallResult {
   id?: string; text?: string; type?: string | null; context?: string | null;
-  // Read only with options.includeProvenance (see RecallOptions).
+  // Passed on only with options.includeProvenance (see RecallOptions).
   tags?: string[] | null; occurred_start?: string | null; mentioned_at?: string | null;
 }
 interface HindsightClientLike {
   retain(bankId: string, content: string, options?: Record<string, unknown>): Promise<unknown>;
   recall(bankId: string, query: string, options?: Record<string, unknown>): Promise<{ results?: HindsightRecallResult[] }>;
+  deleteDocument(bankId: string, documentId: string, options?: Record<string, unknown>): Promise<void>;
+  getDocument(bankId: string, documentId: string, options?: Record<string, unknown>): Promise<unknown | null>;
 }
+
+/** One document per meeting: saved again it replaces the old one, and it is deleted with the meeting. */
+const meetingDocumentId = (meetingId: string) => `meeting-${meetingId}`;
+const DELETE_TIMEOUT_MS = 10_000;
 
 /** Lazily require the optional client. Returns null when it isn't installed. */
 function loadHindsightClient(): (new (opts: { baseUrl: string; apiKey?: string }) => HindsightClientLike) | null {
@@ -94,11 +103,31 @@ export class HindsightClientAdapter implements MemoryProvider {
     try {
       await this.client.retain(bankId, item.content, {
         tags,
+        documentId: item.scope.meetingId ? meetingDocumentId(item.scope.meetingId) : undefined,
         async: true, // server-side async fact extraction
         timestamp: item.timestamp ? new Date(item.timestamp).toISOString() : undefined,
       });
     } catch {
       // Swallow — a failed retain must never surface. (A real impl would retry later.)
+    }
+  }
+
+  /** Delete what was retained for a meeting. 'absent': the server has no document for it. */
+  async deleteMeeting(meetingId: string, scope: MemoryScope): Promise<'deleted' | 'absent' | 'failed'> {
+    if (!this.client) return 'failed';
+    const bankId = this.tags.bankId(scope, this.config.defaultBank);
+    const documentId = meetingDocumentId(meetingId);
+    const signal = AbortSignal.timeout(DELETE_TIMEOUT_MS);
+    try {
+      await this.client.deleteDocument(bankId, documentId, { signal });
+      return 'deleted';
+    } catch {
+      // The client's error does not say why: not there, or not reached.
+      try {
+        return (await this.client.getDocument(bankId, documentId, { signal })) === null ? 'absent' : 'failed';
+      } catch {
+        return 'failed';
+      }
     }
   }
 
@@ -134,6 +163,8 @@ export class HindsightClientAdapter implements MemoryProvider {
           const ctx = r?.context ? String(r.context).trim() : '';
           const text = ctx && !base.includes(ctx) ? `${base} (${ctx})` : base;
           const memory: RecalledMemory = { text, source: r?.type ? String(r.type) : undefined };
+          const meetingId = meetingTagOf(r);
+          if (meetingId) memory.meetingId = meetingId;
           if (options.includeProvenance) {
             if (Array.isArray(r?.tags)) memory.tags = r.tags.map(String);
             const date = r?.occurred_start || r?.mentioned_at;

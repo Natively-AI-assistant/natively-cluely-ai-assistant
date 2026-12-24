@@ -1417,6 +1417,7 @@ import { configureVisionCapabilityStore } from "./llm/visionCapabilityStore"
 import { ThemeManager } from "./ThemeManager"
 import { RAGManager } from "./rag/RAGManager"
 import { DatabaseManager } from "./db/DatabaseManager"
+import { observeMeetingDeletes } from "./db/meetingDeleteObservers"
 import { isSpokenSavedLine } from "./intelligence/savedTranscriptOrigin"
 import { buildSummaryTextForSearch } from "./rag/summaryTextForSearch"
 
@@ -2642,6 +2643,12 @@ export class AppState {
 
     // Check and prep Ollama embedding model
     this.bootstrapOllamaEmbeddings()
+
+    // A deleted meeting is deleted from the memory server too (now, or when it is next reachable).
+    observeMeetingDeletes((target) => ({
+      commit: () => require('./services/HindsightManager').HindsightManager.getInstance().meetingsDeleted(target),
+      abort: () => {},
+    }));
 
     // Prime the optional Hindsight long-term-memory server health cache (settings/env
     // config; Noop when unconfigured). Fire-and-forget — never blocks startup.

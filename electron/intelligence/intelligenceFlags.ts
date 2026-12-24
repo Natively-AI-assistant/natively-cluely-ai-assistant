@@ -213,6 +213,7 @@ export type IntelligenceFlagKey =
   // Build + trace the typed EvidencePack alongside legacy retrieval.
   | 'contextOsEvidencePackEnabled'
   // Memory safety: assistant-claim extraction + validated-claim reuse gates.
+  // Gates nothing since 2026-12-25: the claims it stored were never read.
   | 'contextOsMemorySafetyEnabled'
   // Enforce capability-scoped retrieval (block, not just log, forbidden fetches).
   // Promoted to unconditional `true` in production (2026-08-30, user-directed
@@ -1110,7 +1111,7 @@ export function intelligenceFlagMeta(key: IntelligenceFlagKey): { setting: strin
 /**
  * Persist a flag's value via its SettingsManager key (the same key the flag reads).
  * Used by the dev/experimental settings UI (Phase 14). Pass `null` to clear the
- * override (revert to env/default). Defensive — never throws.
+ * override (revert to env/default). False when it was not saved. Defensive — never throws.
  *
  * ALSO writes a paired `*Explicit` sibling key (e.g. `hindsightMemoryEnabledExplicit`)
  * so callers can distinguish "default OFF, user hasn't touched it" (auto-flip is OK)
@@ -1132,21 +1133,18 @@ export function setIntelligenceFlag(key: IntelligenceFlagKey, value: boolean | n
     if (spec.settingIgnored) return false;
     const { SettingsManager } = require('../services/SettingsManager');
     const sm = SettingsManager.getInstance();
+    // set() is false when the settings file cannot be written: nothing changed then.
     if (value === null) {
-      sm.set(spec.setting, undefined);
       // Clearing the override also clears the explicit marker — the value reverts to
       // the registry default, which is itself a non-explicit state.
-      sm.set(`${spec.setting}Explicit`, undefined);
-    } else {
-      sm.set(spec.setting, value);
-      // Mark "explicit" only when value DIFFERS from registry default. This is the key
-      // invariant: if the value equals the default, the user hasn't expressed intent
-      // beyond the registry default and the auto-flip should still be free to flip.
-      // Only `hindsightMemory` actually reads this sibling — others ignore it.
-      const isExplicit = value !== resolveFlagDefault(spec);
-      sm.set(`${spec.setting}Explicit`, isExplicit ? true : undefined);
+      return sm.set(spec.setting, undefined) && sm.set(`${spec.setting}Explicit`, undefined);
     }
-    return true;
+    // Mark "explicit" only when value DIFFERS from registry default. This is the key
+    // invariant: if the value equals the default, the user hasn't expressed intent
+    // beyond the registry default and the auto-flip should still be free to flip.
+    // Only `hindsightMemory` actually reads this sibling — others ignore it.
+    const isExplicit = value !== resolveFlagDefault(spec);
+    return sm.set(spec.setting, value) && sm.set(`${spec.setting}Explicit`, isExplicit ? true : undefined);
   } catch {
     return false;
   }

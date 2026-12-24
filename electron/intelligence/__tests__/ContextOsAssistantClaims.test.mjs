@@ -132,15 +132,9 @@ test('buildAssistantClaims stamps turn/owner/property and splits verified vs unv
 
 // ── Wiring + schema ─────────────────────────────────────────────────────────
 
-test('WIRING: manual chat persists VERIFIED claims via buildAssistantClaims (H3)', () => {
+test('WIRING: manual chat stores no sentences of its answers (nothing read them, no delete removed them, 2026-12-25)', () => {
   const ipcSource = fs.readFileSync(path.resolve(repoRoot, 'electron/ipcHandlers.ts'), 'utf8');
-  assert.ok(ipcSource.includes("contextOsMemorySafetyEnabled"), 'memory safety flag not consulted');
-  assert.ok(ipcSource.includes('saveAssistantClaim'), 'claim persistence not wired');
-  assert.ok(ipcSource.includes('saveTurnContextContract'), 'contract snapshot not wired');
-  // H3: claims are now VERIFIED against the captured evidence block via
-  // buildAssistantClaims — not blindly stamped 'unverified'.
-  assert.ok(ipcSource.includes('buildAssistantClaims'), 'claims must be verified via buildAssistantClaims');
-  assert.ok(ipcSource.includes('capturedEvidenceBlock'), 'the exact generation evidence must be captured for verification');
+  assert.doesNotMatch(ipcSource, /saveAssistantClaim|saveTurnContextContract|buildAssistantClaims/);
 });
 
 test('DAO fail-closed: saveAssistantClaim downgrades verified-without-evidence (H3, source guard)', () => {

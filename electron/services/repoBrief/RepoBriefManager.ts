@@ -60,13 +60,18 @@ const WAITING_CODES = new Set(['no_key', 'paid_key_required', 'unavailable', 'no
  */
 const RATE_LIMIT_WAIT_MAX_MS = 65 * 60_000;
 
+/** A saved list that could not be read at launch is read again after this long. */
+const READ_AGAIN_MS = 3_000;
+
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => {
   const t = setTimeout(resolve, ms);
   (t as any).unref?.();
 });
 
 export class RepoBriefManager extends EventEmitter {
-  private repos: StoredRepo[];
+  private repos: StoredRepo[] = [];
+  /** False while the saved list cannot be read. `repos` is then not known, only empty, and nothing is saved over the file. */
+  private loaded = false;
   private readonly results = new Map<string, RepoBriefResult>();
   /** Bumped by remove/refresh so a build already in flight stops writing to the entry. */
   private readonly generation = new Map<string, number>();
@@ -85,10 +90,20 @@ export class RepoBriefManager extends EventEmitter {
     super();
     this.now = deps.now ?? Date.now;
     this.sleep = deps.sleep ?? defaultSleep;
-    this.repos = deps.store.loadList().slice(0, MAX_REPOS);
+    if (!this.load(true)) void this.sleep(READ_AGAIN_MS).then(() => this.load());
+  }
+
+  /** Reads the saved list, unless it is known. After a failure at launch the page and `add` ask again. */
+  private load(atLaunch = false): boolean {
+    if (this.loaded) return true;
+    try { this.repos = this.deps.store.loadList().slice(0, MAX_REPOS); } catch (e: any) {
+      console.warn('[RepoBriefManager] the repository list cannot be read right now:', e?.message);
+      return false;
+    }
+    this.loaded = true;
     for (const r of this.repos) {
       if (r.status === 'ready') {
-        const result = deps.store.loadResult(r.key);
+        const result = this.deps.store.loadResult(r.key);
         if (result) this.results.set(r.key, result);
         else Object.assign(r, { status: 'queued', jobId: null, error: null });
       }
@@ -101,9 +116,15 @@ export class RepoBriefManager extends EventEmitter {
       // nothing to send, the client refuses locally, without a request.
       if (r.status === 'waiting') Object.assign(r, { status: 'queued', error: null });
     }
+    if (!atLaunch) {
+      this.emit('changed', this.list());
+      void this.kick();
+    }
+    return true;
   }
 
   list(): RepoBriefView[] {
+    this.load();
     return this.repos.map((r) => ({
       key: r.key,
       owner: r.owner,
@@ -120,8 +141,9 @@ export class RepoBriefManager extends EventEmitter {
     }));
   }
 
-  /** Briefs ready to use in answers, in the order the user added them. */
+  /** Briefs ready to use in answers, in the order the user added them. Never reads the disk. */
   readyBriefs(): Array<{ entry: RepoBriefView; result: RepoBriefResult }> {
+    if (!this.loaded) return [];
     const views = this.list();
     return views.filter((v) => this.results.has(v.key)).map((entry) => ({ entry, result: this.results.get(entry.key)! }));
   }
@@ -129,6 +151,7 @@ export class RepoBriefManager extends EventEmitter {
   add(input: string, opts: { projectName?: string } = {}): { ok: true; repo: RepoBriefView } | { ok: false; error: string } {
     const ref = parseGithubRepoUrl(input);
     if (!ref) return { ok: false, error: 'Expected a link like github.com/owner/repo' };
+    if (!this.load()) return { ok: false, error: 'Could not add this repository.' };
     const key = repoKey(ref);
     const existing = this.repos.find((r) => r.key === key);
     if (existing) return { ok: true, repo: this.list().find((v) => v.key === key)! };
