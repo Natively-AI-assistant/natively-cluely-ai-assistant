@@ -307,7 +307,8 @@ function notesVocabulary(explicit?: string[]): string[] | undefined {
 /**
  * Thrown inside processAndSaveMeeting when another writer took the meeting
  * over (a Resume, 2026-11-02): it stops before writing anything, and the
- * newer writer saves the meeting.
+ * newer writer saves the meeting. Also when the user deleted the meeting
+ * meanwhile (2026-12-24): nobody saves it.
  */
 /** The title Stop's placeholder row carries until the notes are written. */
 const PLACEHOLDER_TITLE = 'Processing...';
@@ -315,7 +316,7 @@ const PLACEHOLDER_TITLE = 'Processing...';
 const UNTITLED_TITLE = 'Untitled Session';
 
 class SupersededWrite extends Error {
-    constructor(meetingId: string) { super(`notes for ${meetingId} are written by a newer pass`); }
+    constructor(meetingId: string, why = 'resumed before its notes were saved; the resumed Stop writes them.') { super(`${meetingId}: ${why}`); }
 }
 
 /** What processAndSaveMeeting reads from the session's metadata (Stop's snapshot, or a recovery's). */
@@ -633,6 +634,38 @@ export class MeetingPersistence {
             this.notesSavedListener?.(meetingId);
         } catch (e: any) {
             console.warn('[MeetingPersistence] notes-saved listener threw (non-fatal):', e?.message);
+        }
+    }
+
+    /**
+     * The notes about to be saved with the speaker names on the meeting's row: a
+     * speaker renamed while the notes were written is on the row only, and the
+     * final save replaced it (2026-12-24). The user's name wins, in the notes
+     * too, as a rename made after the save puts it there (IPC
+     * update-meeting-speaker-labels). Never throws.
+     */
+    private withNamesGivenMeanwhile(meetingId: string, notes: any, transcript: Array<{ speaker: string; speakerId?: string }>): any {
+        try {
+            const row = DatabaseManager.getInstance().getMeetingDetailedSummary(meetingId)?.detailedSummary as any;
+            const given: Record<string, string> | undefined = row?.speakerLabels;
+            if (!given || typeof given !== 'object' || Object.keys(given).length === 0) return notes;
+            const names = { ...given };
+            // The call has since put every line of the other side under one person's
+            // id: the name the user gave "Speaker 1" is that person's.
+            const { isOtherSide } = require('./services/meetingDetection/attributeSpeakers') as typeof import('./services/meetingDetection/attributeSpeakers');
+            const others = new Set(transcript.filter((l) => isOtherSide(l.speaker)).map((l) => l.speakerId));
+            const [only] = others;
+            if (names.speaker_1 && others.size === 1 && only && !names[only]) names[only] = names.speaker_1;
+
+            const next = { ...(notes.speakerLabels || {}), ...names };
+            const { SpeakerLabelService } = require('./services/meeting/SpeakerLabelService') as typeof import('./services/meeting/SpeakerLabelService');
+            const renamed = isIntelligenceFlagEnabled('speakerLabelsV1')
+                ? new SpeakerLabelService().applyRenamesToSummary(notes, notes.speakerLabels, next)
+                : notes;
+            return { ...renamed, speakerLabels: next };
+        } catch (e: any) {
+            console.warn('[MeetingPersistence] names given while the notes were written not kept:', e?.message);
+            return notes;
         }
     }
 
@@ -1245,7 +1278,17 @@ export class MeetingPersistence {
         writer?: number,
     ): Promise<void> {
         const superseded = () => writer !== undefined && !this.isWriter(meetingId, writer);
-        const stillWriter = () => { if (superseded()) throw new SupersededWrite(meetingId); };
+        // Deleted (or all data cleared) while its notes were written (2026-12-24):
+        // saveMeeting inserts a row that is gone, so the deleted meeting came back,
+        // and its webhooks and automatic sends went out. Only a row that was there
+        // at the start counts: when Stop's placeholder could not be saved, this
+        // pass is the meeting's only save. A read that fails is no deletion either.
+        const hasRow = () => { try { return DatabaseManager.getInstance().getMeetingDetailedSummary(meetingId) !== null; } catch { return undefined; } };
+        const hadRow = hasRow() === true;
+        const stillWriter = () => {
+            if (superseded()) throw new SupersededWrite(meetingId);
+            if (hadRow && hasRow() === false) throw new SupersededWrite(meetingId, 'deleted while its notes were being written; nothing is saved.');
+        };
         // A resumed meeting: the notes are written from both parts' screens.
         const resumeCarry = metadata?.resumeCarry;
         // A resumed meeting: where the resumed part starts, and the speaker ids the saved part uses.
@@ -1385,6 +1428,14 @@ export class MeetingPersistence {
                 const { SpeakerLabelService } = require('./services/meeting/SpeakerLabelService');
                 calendarLabels = { ...(calendarLabels || {}), ...resumeCarry.speakerLabels };
                 llmTranscript = new SpeakerLabelService().applyLabels(data.transcript, calendarLabels);
+                // In the resumed part an id on the other side is the transcription
+                // provider's voice number, not one of the people the saved part names.
+                if (resumePart) {
+                    llmTranscript = llmTranscript.map((seg, i) => {
+                        const raw = data.transcript[i];
+                        return raw.speakerId && raw.speaker !== 'user' && !isSavedPartLine(raw, resumePart) ? raw : seg;
+                    });
+                }
             } catch (e: any) {
                 console.warn('[MeetingPersistence] saved speaker names skipped:', e?.message);
             }
@@ -1683,9 +1734,7 @@ export class MeetingPersistence {
                     modeNoteSections,
                     modeContextBlock,
                     modeMeta: {
-                        ...(modeSnapshot?.id ? { selectedModeId: modeSnapshot.id } : {}),
-                        ...(modeSnapshot?.name ? { selectedModeName: modeSnapshot.name } : {}),
-                        ...(modeSnapshot?.templateType ? { selectedTemplateType: modeSnapshot.templateType } : {}),
+                        ...selectedModeMeta(modeSnapshot),
                         ...(detectedMode ? {
                             ...(detectedMode.modeId ? { detectedModeId: detectedMode.modeId } : {}),
                             detectedModeName: detectedMode.modeName || detectedMode.templateType,
@@ -1882,8 +1931,8 @@ export class MeetingPersistence {
             }
         } catch (e) {
             if (e instanceof SupersededWrite) {
-                // Not a failure: the meeting was resumed, and its Stop writes the notes.
-                console.log(`[MeetingPersistence] ${meetingId}: resumed before its notes were saved; the resumed Stop writes them.`);
+                // Not a failure: the meeting was resumed (its Stop writes the notes) or deleted.
+                console.log(`[MeetingPersistence] ${e.message}`);
                 return;
             }
             console.error("Error generating meeting metadata", e);
@@ -1912,6 +1961,20 @@ export class MeetingPersistence {
                 if (screens.length > 0) summaryData = { ...summaryData, sharedScreens: screens };
                 // A resumed meeting keeps what its saved notes had (names, people, a follow-up draft).
                 summaryData = applyResumeCarry(summaryData, resumeCarry);
+                summaryData = this.withNamesGivenMeanwhile(meetingId, summaryData, storedTranscript);
+                // Failed notes keep the mode and template they were asked for: Try
+                // again reads them here. Without them (until 2026-12-24) it wrote
+                // the notes in the active mode, or in General for a custom one.
+                if (!generationSucceeded && data.transcript.length > 2) {
+                    summaryData = {
+                        ...summaryData,
+                        mode: {
+                            ...selectedModeMeta(modeSnapshot),
+                            summaryModeUsed: modeSnapshot?.templateType || 'general',
+                            ...noteTemplateMeta(noteTemplateById(metadata?.noteTemplateId)),
+                        },
+                    };
+                }
                 // Voices on the mic that came back under a new number: the meeting
                 // page offers to join each to someone from the saved part.
                 const merges = resumeMergeSuggestions(storedTranscript, resumePart, summaryData.speakerLabels);
@@ -2073,8 +2136,8 @@ export class MeetingPersistence {
 
         } catch (error) {
             if (error instanceof SupersededWrite) {
-                // Not a failure: the meeting was resumed, and its Stop writes the notes.
-                console.log(`[MeetingPersistence] ${meetingId}: resumed before its notes were saved; the resumed Stop writes them.`);
+                // Not a failure: the meeting was resumed (its Stop writes the notes) or deleted.
+                console.log(`[MeetingPersistence] ${error.message}`);
                 return;
             }
             console.error('[MeetingPersistence] Failed to save meeting:', error);
@@ -2819,6 +2882,15 @@ function styleGuideReader(llmDraft: boolean, llmHelper: any): (modeId: string) =
     };
 }
 type FollowUpToneArg = 'professional' | 'warm' | 'concise' | 'friendly' | 'your_style';
+
+/** The mode the notes are asked for in, as the saved notes record it (summary.mode). */
+function selectedModeMeta(mode: { id: string; name: string; templateType: string } | null | undefined): { selectedModeId?: string; selectedModeName?: string; selectedTemplateType?: string } {
+    return {
+        ...(mode?.id ? { selectedModeId: mode.id } : {}),
+        ...(mode?.name ? { selectedModeName: mode.name } : {}),
+        ...(mode?.templateType ? { selectedTemplateType: mode.templateType } : {}),
+    };
+}
 
 /** The template's identity as the saved notes record it (summary.mode). */
 function noteTemplateMeta(template: NoteTemplate | null): { noteTemplateId?: string; noteTemplateName?: string } {
