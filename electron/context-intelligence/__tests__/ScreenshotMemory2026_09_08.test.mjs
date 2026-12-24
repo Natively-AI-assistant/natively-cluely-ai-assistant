@@ -237,7 +237,7 @@ test('the history rollback still turns the whole thing off', async () => {
 test('the cache key separates screens that a perceptual hash would merge', async () => {
   const fsmod = (await import('node:fs')).default;
   const osmod = (await import('node:os')).default;
-  const { hashImageFile, hashImageSet } = await import(dist('services/screen/ScreenshotDescriptionStore.js'));
+  const { hashImageFile } = await import(dist('services/screen/ScreenshotDescriptionStore.js'));
 
   const dir = fsmod.mkdtempSync(path.join(osmod.tmpdir(), 'shot-hash-'));
   try {
@@ -258,19 +258,10 @@ test('the cache key separates screens that a perceptual hash would merge', async
     assert.equal(ha, hashImageFile(a), 'the same bytes must key the same entry');
     assert.match(ha, /^[0-9a-f]{64}$/, 'sha256 of the file, not a perceptual hash');
 
-    // A SET is the unit a description describes: one understand() call over N
-    // images returns one result about all of them. Order must not matter, and a
-    // set with an unreadable member is a DIFFERENT set — serving its
-    // description would describe screens that are not in the turn.
-    assert.equal(hashImageSet([a]), ha, 'a one-image set keys as that image');
-    assert.equal(hashImageSet([a, b]), hashImageSet([b, a]), 'order must not change the set');
-    assert.notEqual(hashImageSet([a, b]), ha);
-    assert.equal(hashImageSet([]), null);
-
     // An unlinked screenshot is the EXPECTED case once the queue evicts it.
+    // (Several screenshots in one question: EveryScreenshotIsRead2026_12_25.)
     fsmod.rmSync(a);
     assert.equal(hashImageFile(a), null, 'a missing file yields no key, never a throw');
-    assert.equal(hashImageSet([a, b]), null, 'a partial set must not borrow the full set\'s description');
   } finally {
     fsmod.rmSync(dir, { recursive: true, force: true });
   }
@@ -411,8 +402,8 @@ test('a screenshot that could not be transcribed is still recorded as having exi
   assert.match(engine, /const fallbackText = screenContext \? \(compose\(screenContext as never\) \|\| ''\) : '';/);
   // (2026-10-29: a page captured for the turn is recorded with its screen, so
   // the text attached replaces the placeholder as recorded, page included.)
-  assert.match(engine, /if \(screenText\) attachScreenToAnsweredTurn\(sessionId, answer, withPage\(screenText\)!, \{ turn, placeholder: recorded \}\);/);
-  assert.match(engine, /else if \(placeholder === SCREEN_BEING_READ\) attachScreenToAnsweredTurn\(sessionId, answer, withPage\(SCREEN_NOT_TRANSCRIBED\)!, \{ turn, placeholder: recorded \}\);/);
+  assert.match(engine, /const attach = turnScreenWriter\(sessionId, turn\);/);
+  assert.match(engine, /if \(screenText\) attach\(withPage\(screenText\)!\);\s*else if \(placeholder === SCREEN_BEING_READ\) attach\(withPage\(SCREEN_NOT_TRANSCRIBED\)!\);/);
   assert.match(engine, /this\.recordLiveTurn\(answer, options\?\.screenContext,\s*heard \|\| \(sawScreen \? undefined : IntelligenceEngine\.UNPROMPTED_TURN_QUESTION\),\s*imagePaths\?\.length \?\? 0, imagePaths,/);
   // The recorded text is a DEDICATED transcription, not the answering call's
   // output — that reuse is what stored a paraphrase with no identifiers.

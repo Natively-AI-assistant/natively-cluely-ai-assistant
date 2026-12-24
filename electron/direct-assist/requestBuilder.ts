@@ -1,6 +1,7 @@
 import { DirectAssistError } from './errors';
 import { DIRECT_ASSIST_PROVIDERS } from './types';
 import { getModelCapabilities, hasAssumedContextWindow, ollamaRequestContext } from '../llm/modelCapabilities';
+import { capScreenText } from '../services/screen/screenDescription';
 // The shared diagram modules are required at the point of use (see
 // diagramModules below): LLMHelper imports this file statically, and the
 // per-file tsc trees two test suites build do not emit `.mjs` modules that
@@ -381,7 +382,7 @@ function freezeHistory(
         content: turn.content,
         imagePaths,
         imageCount: Math.max(declared, imagePaths.length),
-        // One transcription for the whole set — see DirectAssistHistoryTurn.
+        // One text for all of them, see DirectAssistHistoryTurn.
         imageDescription: typeof turn.imageDescription === 'string' ? turn.imageDescription.trim() : '',
       });
     }));
@@ -612,7 +613,7 @@ function historyTurnPrefix(
   // Transcribed, carried and absent are three different things to a reader
   // judging an answer. Collapsing "transcribed below" into "not included" would
   // tell the model to disclaim a screen whose full text is right underneath.
-  // A transcription covers the whole set, so nothing is absent when it exists.
+  // The text covers every one of them, so nothing is absent when it exists.
   const transcribed = Boolean(turn.imageDescription);
   const absent = transcribed ? 0 : Math.max(0, turn.imageCount - positions.length);
   const notes = [
@@ -840,6 +841,7 @@ const SHARED_BUDGET_ATTEMPTS = 7;
  * attachment does not fit), and the meeting transcript keeps its most recent
  * turns. Dropping a whole field used to be the only move, which is how a
  * single oversized attachment removed every reference file from every request.
+ * In a long session the oldest chat turns go before either is made smaller.
  *
  * Screenshot-source current-turn speech remains transcript-scoped for privacy,
  * but is part of the current request and is never truncated or silently
@@ -886,6 +888,45 @@ export function prepareDirectAssistPrompt(input: DirectAssistRequestInput | Dire
       )
     : Math.min(DIRECT_ASSIST_REFERENCE_CONTEXT_MAX_CHARS, request.referenceContext.length);
   const meetingWant = request.meetingTranscript.length;
+
+  // Gives up the oldest turn; the last question first gives up part of its
+  // screenshots' text, which can be longer than a small window (2026-12-25).
+  const dropOldestTurn = (overflow: number): void => {
+    const oldest = parts.history[0];
+    const text = oldest.imageDescription;
+    // The overflow counts escaped characters, so it is taken as a share.
+    const left = Math.floor(text.length * (1 - overflow / Math.max(1, escapeXmlData(text).length)));
+    if (parts.history.length === 2 && left >= MIN_SHRUNK_FIELD_CHARS * Math.max(1, oldest.imageCount)) {
+      parts.history[0] = { ...oldest, imageDescription: capScreenText(text, left) };
+      markShortened('history');
+    } else {
+      parts.history.shift();
+    }
+  };
+
+  // In a long session the oldest chat turns give way before the files and the
+  // speech are made smaller: after 11 screenshot questions a fifth of them was
+  // left (2026-12-25). The newest stay: the last exchange up to three quarters
+  // of the room, older turns up to a third, their equal share beside the two.
+  if (parts.history.length > 1 && (referenceWant || meetingWant)) {
+    const withoutChat: MutablePromptParts = { ...parts, history: [] };
+    const baseLength = renderUserPrompt(request, withoutChat).length;
+    withoutChat.referenceContext = request.referenceFiles.length
+      ? allocateNormalizedReferenceFiles(request.referenceFiles, referenceWant).text
+      : truncateToFit(request.referenceContext, referenceWant);
+    withoutChat.meetingTranscript = request.meetingTranscript;
+    const wholeLength = renderUserPrompt(request, withoutChat).length;
+    const room = request.maxContextChars - baseLength;
+    let chatLength = renderUserPrompt(request, parts).length - baseLength;
+    const chatOverflow = (): number => Math.min(
+      wholeLength + chatLength - request.maxContextChars,
+      chatLength - room * (parts.history.length > 2 ? 1 / 3 : 3 / 4),
+    );
+    while (parts.history.length > 1 && chatOverflow() > 0) {
+      dropOldestTurn(chatOverflow());
+      chatLength = renderUserPrompt(request, parts).length - baseLength;
+    }
+  }
 
   const emptyPromptLength = renderUserPrompt(request, parts).length;
   const blockOverhead = (field: 'referenceContext' | 'meetingTranscript'): number => {
@@ -1046,7 +1087,7 @@ export function prepareDirectAssistPrompt(input: DirectAssistRequestInput | Dire
     if (userPrompt.length <= request.maxContextChars) break;
     if (field === 'history') {
       while (userPrompt.length > request.maxContextChars && parts.history.length) {
-        parts.history.shift();
+        dropOldestTurn(userPrompt.length - request.maxContextChars);
         userPrompt = renderUserPrompt(request, parts);
       }
       // Losing the oldest turns is a shortening; losing all of them is a drop.
@@ -1068,6 +1109,8 @@ export function prepareDirectAssistPrompt(input: DirectAssistRequestInput | Dire
     if (shortenedIndex >= 0) shortenedFields.splice(shortenedIndex, 1);
     userPrompt = renderUserPrompt(request, parts);
   }
+  // Turns given up before the sizing are reported as well.
+  if (parts.history.length && parts.history.length < request.history.length) markShortened('history');
 
   if (userPrompt.length > request.maxContextChars) {
     throw new DirectAssistError(

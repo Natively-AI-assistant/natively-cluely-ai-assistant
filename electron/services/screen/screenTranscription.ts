@@ -1,11 +1,11 @@
 import path from 'path';
-import { composeScreenDescription } from './screenDescription';
+import { composeScreenDescription, joinScreenDescriptions, SCREEN_BEING_READ } from './screenDescription';
 import type { ScreenUnderstandingResult, UserAction } from './ScreenUnderstandingService';
 import { hasOnDeviceScreenText } from '../../context-intelligence/question/on-device-screen';
 import {
   getScreenshotDescription,
   getScreenshotMeeting,
-  hashImageSet,
+  hashImageFile,
   putScreenshotDescription,
 } from './ScreenshotDescriptionStore';
 
@@ -31,8 +31,8 @@ import {
  *
  * COST AND LATENCY
  * Off the critical path by contract — every caller invokes this AFTER its answer
- * has been delivered. Cached on the attachment set, so a re-captured screen is
- * free, and skipped entirely when the set is already described.
+ * has been delivered. Cached per screenshot, so a re-captured screen is free,
+ * and a question with several costs one read for each not yet described.
  */
 export interface ScreenMemoryOptions {
   /** `false` for automatic captures (see VisionProviderBuildInputs). */
@@ -51,6 +51,8 @@ export interface ScreenMemoryOptions {
    * the next capture of this screen still gets a real transcription.
    */
   backupDescribe?: BackupRead;
+  /** Of several screenshots, what is read so far: a follow-up asked meanwhile has the latest one already. */
+  onPart?: (text: string) => void;
 }
 
 /**
@@ -95,18 +97,22 @@ function rememberBackupRead(imagePaths: readonly string[], text: string): void {
   }
 }
 
-/** The backup read kept for this set of screenshots, '' when there is none. */
+/** The backup read kept for these screenshots, '' when there is none. Of several,
+ *  one that was transcribed gives its transcription. */
 export function getBackupScreenRead(imagePaths: readonly string[]): string {
+  if (imagePaths.length > 1) {
+    return joinScreenDescriptions(imagePaths.map((p) => getTranscriptionByNames([p]) || getBackupScreenRead([p])));
+  }
   const key = backupReadKey(imagePaths);
   return (key && backupReads.get(key)) || '';
 }
 
 /**
- * Which stored transcription a set of screenshot NAMES has (2026-11-06). The
+ * Which stored transcription a screenshot's NAME has (2026-11-06). The
  * store keys on the files' bytes, so once the screenshot queue deletes a file
  * its transcription can no longer be found from the path: Direct Assist, which
  * looks it up that way for its own history, lost the screen of every turn
- * more than five screenshots back. Remembered whenever a set is transcribed or
+ * more than five screenshots back. Remembered whenever one is transcribed or
  * found already transcribed; in memory, like the backup reads.
  */
 const TRANSCRIBED_NAMES_KEPT = 64;
@@ -124,8 +130,12 @@ function rememberTranscribedNames(imagePaths: readonly string[], sha: string): v
   }
 }
 
-/** The stored transcription of this set of screenshots, found by their names; '' when there is none. */
+/** The stored transcription of these screenshots, found by their names; '' unless every one has one. */
 export function getTranscriptionByNames(imagePaths: readonly string[]): string {
+  if (imagePaths.length > 1) {
+    const texts = imagePaths.map((p) => getTranscriptionByNames([p]));
+    return texts.every(Boolean) ? joinScreenDescriptions(texts) : '';
+  }
   const key = backupReadKey(imagePaths);
   const sha = key ? transcribedByName.get(key) : undefined;
   if (!sha) return '';
@@ -141,16 +151,36 @@ export async function transcribeScreenForMemory(
   /** The turn's question, passed only as disambiguation context. */
   transcriptHint?: string,
   options: ScreenMemoryOptions = {},
+  /** The meeting it was asked in: the text goes with it (see putScreenshotDescription). */
+  meetingId: string | null = getScreenshotMeeting(),
 ): Promise<string> {
   if (!imagePaths.length) return '';
   try {
-    const sha = hashImageSet(imagePaths);
-    if (!sha) return '';
-    const meetingId = getScreenshotMeeting();
     const { getScreenUnderstandingService } = require('./ScreenUnderstandingService');
     const { SettingsManager } = require('../SettingsManager');
     const { CredentialsManager } = require('../CredentialsManager');
     const settings = SettingsManager.getInstance();
+    if (imagePaths.length > 1) {
+      // One read for each (2026-12-25): one call for the set sent only the
+      // last, and its text stood for all. Not one call with all of them: a
+      // full screen of text nearly fills what some readers may write in one
+      // reply, custom endpoints take one image, and an earlier read is reused.
+      // One at a time: on Ollama a new read cancels the one before it. The
+      // latest first, so a run that is cut short still has that one.
+      const askedUnder = settings.getScreenUnderstandingMode();
+      const texts = imagePaths.map(() => '');
+      // Taken under one "Keep screenshots on this device" setting, never read
+      // under another: a switch in between leaves the rest unread.
+      for (let i = texts.length - 1; i >= 0 && settings.getScreenUnderstandingMode() === askedUnder; i -= 1) {
+        texts[i] = await transcribeScreenForMemory([imagePaths[i]], transcriptHint, options, meetingId);
+        if (i > 0 && texts.some(Boolean)) {
+          options.onPart?.(joinScreenDescriptions(texts.map((text, at) => text || (at < i ? SCREEN_BEING_READ : ''))));
+        }
+      }
+      return joinScreenDescriptions(texts);
+    }
+    const sha = hashImageFile(imagePaths[0]);
+    if (!sha) return '';
     const cached = getScreenshotDescription(sha);
     // A description made while this screenshot was being KEPT ON THIS DEVICE
     // is reused only while that setting is still on. With it off, the user is
