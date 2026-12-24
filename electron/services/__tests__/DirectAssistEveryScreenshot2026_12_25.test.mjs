@@ -115,11 +115,13 @@ for (const [what, first, reads] of [
   ['one was read there and the other one not', ['SECRET-1 of the first'], 3],
   ['of one there is only the short read', [undefined, 'SECRET-1 in short'], 4],
 ]) {
-  test(`kept on this device, ${what}: a cloud model gets neither text nor picture, a local one the pictures`, needsStore, async () => {
+  test(`kept on this device, ${what}: a cloud model gets neither text nor picture, a local one the latest picture`, needsStore, async () => {
     selection = LOCAL; setMode('private_vision');
     const history = await shown([await shot(...first), await shot()], reads);
     const local = await ask('What was the limit on k?', { history });
-    assert.equal(local.historyImagePaths.length, 2, 'on this device the follow-up sees both');
+    // A custom endpoint is sent one picture: the latest, and the prompt announces that one.
+    assert.deepEqual([...local.historyImagePaths], history[0].imagePaths.slice(1));
+    assert.match(local.userPrompt, /1 screenshot from earlier turns follows[^]*attached 2 screenshots: re-sent here as earlier screenshot 1; 1 not included in this request/);
     selection = CLOUD; setMode('vision_first');
     for (const when of ['both files are there', 'the first one was deleted']) {
       const cloud = await ask('What was the limit on k?', { history });

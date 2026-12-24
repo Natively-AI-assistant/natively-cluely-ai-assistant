@@ -7,7 +7,7 @@
 // required `type` field per the "Natively Adaptation" rule in
 // docs/investigations/okf-official-spec-notes.md.
 
-import { localDay } from '../outputs/notesDocument';
+import { localDay } from '../../utils/localDay';
 import type { KnowledgeCard, KnowledgePack } from './types';
 
 export interface ExportedFile {

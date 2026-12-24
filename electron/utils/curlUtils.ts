@@ -70,27 +70,27 @@ export function deepVariableReplacer(
     variables: Record<string, string>
 ): any {
     if (typeof node === "string") {
-        let result = node;
-        for (const [key, value] of Object.entries(variables)) {
-            // Global replace of {{KEY}}, tolerating inner whitespace.
-            //
-            // `\s*` is load-bearing, not cosmetic: customProviderSupportsVision
-            // accepts `{{ IMAGE_BASE64 }}` as proof the template can carry an
-            // image, so a template written that way was admitted to the vision
-            // chain and then shipped the LITERAL string `{{ IMAGE_BASE64 }}` as
-            // its image field. Detection and substitution have to agree on the
-            // same shape. validateCurl accepts the spaced {{ TEXT }} for the
-            // same reason.
-            //
-            // The replacement is a FUNCTION, not the raw string. As a string,
-            // `$&`, "$`", `$'` and `$1` are replacement PATTERNS, so a prompt
-            // asking what `$&` means in sed rewrote itself to contain
-            // `{{TEXT}}`, and "$`" spliced in preceding payload text. The
-            // function form takes the value literally. Base64 is unaffected
-            // (no `$` in the alphabet); prompts and context were not.
-            result = result.replace(new RegExp(`\\{\\{\\s*${key}\\s*\\}\\}`, "g"), () => value);
-        }
-        return result;
+        // Global replace of {{KEY}}, tolerating inner whitespace.
+        //
+        // `\s*` is load-bearing, not cosmetic: customProviderSupportsVision
+        // accepts `{{ IMAGE_BASE64 }}` as proof the template can carry an
+        // image, so a template written that way was admitted to the vision
+        // chain and then shipped the LITERAL string `{{ IMAGE_BASE64 }}` as
+        // its image field. Detection and substitution have to agree on the
+        // same shape. validateCurl accepts the spaced {{ TEXT }} for the
+        // same reason.
+        //
+        // The replacement is a FUNCTION, not the raw string. As a string,
+        // `$&`, "$`", `$'` and `$1` are replacement PATTERNS, so a prompt
+        // asking what `$&` means in sed rewrote itself to contain
+        // `{{TEXT}}`, and "$`" spliced in preceding payload text. The
+        // function form takes the value literally. Base64 is unaffected
+        // (no `$` in the alphabet); prompts and context were not.
+        //
+        // One pass for all keys: a question that itself mentions {{CONTEXT}}
+        // or {{IMAGE_BASE64}} is sent as it was typed.
+        const placeholder = new RegExp(`\\{\\{\\s*(${Object.keys(variables).join("|")})\\s*\\}\\}`, "g");
+        return node.replace(placeholder, (_all, key) => variables[key]);
     }
     if (Array.isArray(node)) {
         return node.map((item) => deepVariableReplacer(item, variables));
@@ -127,8 +127,10 @@ export function deepVariableReplacer(
  */
 export function applyCurlVariables(
     config: { url?: any; header?: any; data?: any },
-    variables: Record<string, string>,
+    text: Record<string, string>,
+    pictures: readonly CurlPicture[] = [],
 ): { url: any; headers: any; data: any } {
+    const variables: Record<string, string> = { ...text, IMAGE_BASE64: pictures[0]?.base64 ?? '' };
     // Header values: strip characters a header cannot carry. Removing rather
     // than encoding is right — a header is not a percent-encoded surface, and a
     // prompt's newlines carry no meaning to a gateway reading it as one value.
@@ -146,8 +148,49 @@ export function applyCurlVariables(
         url: deepVariableReplacer(config.url, forUrl),
         headers: deepVariableReplacer(config.header || {}, forHeaders),
         // Raw — see above. The serializer escapes this one.
-        data: deepVariableReplacer(config.data || {}, variables),
+        data: templatePlacesPictures(config.data)
+            ? deepVariableReplacer(placePictures(config.data, pictures), variables)
+            : injectImagesIntoMessages(deepVariableReplacer(config.data || {}, variables), pictures),
     };
+}
+
+/** A picture for a custom endpoint: base64, and the type of exactly those bytes. */
+export interface CurlPicture {
+    base64: string;
+    mimeType: string;
+}
+
+const PICTURE_PLACEHOLDER_RE = /\{\{\s*IMAGE_BASE64\s*\}\}/;
+const TEXT_AROUND_IT_RE = /\{\{\s*(?!IMAGE_BASE64)\w+\s*\}\}/;
+
+const templatePlacesPictures = (data: any): boolean => PICTURE_PLACEHOLDER_RE.test(JSON.stringify(data ?? {}));
+
+/** True for a list entry that is there for the picture alone: {type:"image_url",…}, {type:"image",source:…}, "{{IMAGE_BASE64}}". */
+function isPictureEntry(node: any): boolean {
+    const own = typeof node === 'string' ? node : JSON.stringify(node, (_key, value) => (Array.isArray(value) ? undefined : value)) ?? '';
+    return PICTURE_PLACEHOLDER_RE.test(own) && !TEXT_AROUND_IT_RE.test(JSON.stringify(node));
+}
+
+/**
+ * Fills a template that says itself where the picture goes. A list entry made for it is repeated for
+ * several pictures and left out without one: every API refuses an empty picture, so until 2026-12-25
+ * such a template failed on every typed question. The declared type follows the bytes, which are JPEG
+ * whatever the template says (Anthropic refuses a mismatch).
+ */
+function placePictures(node: any, pictures: readonly CurlPicture[], picture: CurlPicture | undefined = pictures[0]): any {
+    if (typeof node === 'string') {
+        const typed = picture ? node.replace(/data:image\/[\w.+-]+(?=;base64,\s*\{\{\s*IMAGE_BASE64\s*\}\})/g, `data:${picture.mimeType}`) : node;
+        return deepVariableReplacer(typed, { IMAGE_BASE64: picture?.base64 ?? '' });
+    }
+    if (Array.isArray(node)) {
+        return node.flatMap((entry) => (isPictureEntry(entry)
+            ? pictures.map((each) => placePictures(entry, pictures, each))
+            : [placePictures(entry, pictures, picture)]));
+    }
+    if (!node || typeof node !== 'object') return node;
+    const holdsIt = Object.values(node).some((value) => typeof value === 'string' && PICTURE_PLACEHOLDER_RE.test(value));
+    return Object.fromEntries(Object.entries(node).map(([key, value]) => [key,
+        holdsIt && picture && /^(media|mime)_?type$/i.test(key) && /^image\//.test(String(value)) ? picture.mimeType : placePictures(value, pictures, picture)]));
 }
 
 /**
@@ -171,20 +214,15 @@ export function imageMimeTypeFromPath(filePath: string): string {
 
 /**
  * Auto-upgrades the last user message in an OpenAI-compatible `messages` array
- * from a plain string to a multimodal content array when a base64 image is present.
+ * from a plain string to a multimodal content array when there are pictures.
+ * Only for a template without {{IMAGE_BASE64}}: one that has it says itself where they go (placePictures).
  *
  * - If `body.messages` is not an array, returns `body` unchanged (no-op for non-OpenAI formats).
- * - If the last user message already contains an image_url part, it is not duplicated.
- * - If the content is already a multimodal array (e.g. user manually included {{IMAGE_BASE64}}
- *   in an image_url field), the image is appended only if not already present.
+ * - If the last user message already contains an image_url part, nothing is added.
  * - All other messages and body fields are left untouched (fully backward-compatible).
  */
-export function injectImageIntoMessages(
-    body: any,
-    base64Image: string,
-    imagePath: string
-): any {
-    if (!base64Image || !Array.isArray(body?.messages)) return body;
+function injectImagesIntoMessages(body: any, pictures: readonly CurlPicture[]): any {
+    if (!pictures.length || !Array.isArray(body?.messages)) return body;
 
     const messages: any[] = body.messages.slice();
 
@@ -199,8 +237,7 @@ export function injectImageIntoMessages(
     if (lastUserIdx === -1) return body;
 
     const lastUser = messages[lastUserIdx];
-    const mimeType = imageMimeTypeFromPath(imagePath);
-    const imageUrl = `data:${mimeType};base64,${base64Image}`;
+    const parts = pictures.map((p) => ({ type: "image_url", image_url: { url: `data:${p.mimeType};base64,${p.base64}` } }));
 
     if (Array.isArray(lastUser.content)) {
         // Already a multimodal array — append image_url only if absent
@@ -208,22 +245,10 @@ export function injectImageIntoMessages(
             (part: any) => part?.type === "image_url"
         );
         if (alreadyHasImage) return body;
-        messages[lastUserIdx] = {
-            ...lastUser,
-            content: [
-                ...lastUser.content,
-                { type: "image_url", image_url: { url: imageUrl } },
-            ],
-        };
+        messages[lastUserIdx] = { ...lastUser, content: [...lastUser.content, ...parts] };
     } else if (typeof lastUser.content === "string") {
         // Plain string → standard OpenAI multimodal array
-        messages[lastUserIdx] = {
-            ...lastUser,
-            content: [
-                { type: "text", text: lastUser.content },
-                { type: "image_url", image_url: { url: imageUrl } },
-            ],
-        };
+        messages[lastUserIdx] = { ...lastUser, content: [{ type: "text", text: lastUser.content }, ...parts] };
     }
     // Non-string, non-array content (e.g. null/undefined): leave untouched
 

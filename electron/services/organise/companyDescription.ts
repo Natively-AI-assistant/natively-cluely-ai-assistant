@@ -9,7 +9,7 @@
 // Pure apart from the injected call.
 
 import { clipText, readPreviousNotes } from '../meeting/recurringMeetings';
-import { localDay } from '../outputs/notesDocument';
+import { localDay } from '../../utils/localDay';
 
 export const COMPANY_DRAFT_CONTEXT_MAX_CHARS = 8_000;
 export const COMPANY_DRAFT_MAX_CHARS = 400;

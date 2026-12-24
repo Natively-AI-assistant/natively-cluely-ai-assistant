@@ -3,7 +3,7 @@
 // from either machine.
 
 import * as path from 'path';
-import { localDay } from './notesDocument';
+import { localDay } from '../../utils/localDay';
 
 export type NotesExportFormat = 'pdf' | 'html';
 
