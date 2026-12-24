@@ -10783,11 +10783,10 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle('get-os-version', async () => {
     const platform = process.platform;
     if (platform === 'darwin') {
-      const darwinMajor = parseInt(os.release().split('.')[0] || '0', 10);
-      // Darwin 25+ = macOS 26+ (calendar-year scheme), Darwin 20-24 = macOS 11-15
-      const macosMajor =
-        darwinMajor >= 25 ? darwinMajor + 1 : darwinMajor >= 20 ? darwinMajor - 9 : null;
-      return macosMajor ? `macOS ${macosMajor}` : `macOS ${os.release()}`;
+      // The system's own version, not one worked out from the kernel's: Darwin 25 is
+      // macOS 26 but Darwin 27 is macOS 27, so every report from 27 said "macOS 28".
+      const version = (process as NodeJS.Process & { getSystemVersion?: () => string }).getSystemVersion?.() || '';
+      return `macOS ${version.split('.')[0] || os.release()}`;
     }
     if (platform === 'win32') {
       const release = os.release();
@@ -13297,6 +13296,9 @@ export function initializeIpcHandlers(appState: AppState): void {
           try {
             const { detectFluxionProtocol } = require('./utils/modelFetcher');
             const found = await detectFluxionProtocol(normalizedKey);
+            // About THIS key only: a key saved or removed while the probe ran (up to
+            // 21 s) keeps its own format, and the live client is not given this one back.
+            if ((cm.getFluxionApiKey() || '') !== normalizedKey) return;
             if (found && found !== cm.getFluxionProtocol()) {
               cm.setFluxionProtocol(found);
               appState.processingHelper.getLLMHelper().setFluxionConfig(normalizedKey, found);
@@ -22327,7 +22329,13 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       if (!isProOrTrialActive()) return proRefusal();
       const { ModesManager } = require('./services/ModesManager');
-      asUser(() => ModesManager.getInstance().deleteMode(id));
+      const modes = ModesManager.getInstance();
+      const wasActive = modes.getStoredActiveMode?.()?.id === id;
+      asUser(() => modes.deleteMode(id));
+      // The mode in use went with it: do everything a switch to "no mode" does. The
+      // row went alone before, so its session context, Auto Answer thresholds and
+      // running answers stayed, and no window was told.
+      if (wasActive) await applyActiveMode(null);
       return { success: true };
     } catch (e: any) {
       console.error('[IPC] modes:delete error:', e);
