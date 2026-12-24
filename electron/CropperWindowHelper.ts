@@ -46,6 +46,9 @@ const CROPPER_CONFIG = {
 
     /** Delay between load retries in ms */
     LOAD_RETRY_DELAY_MS: 1000,
+
+    /** How long an area screenshot waits for a cropper that is still loading, in ms */
+    READY_LIMIT_MS: 8000,
 }
 
 /**
@@ -646,8 +649,17 @@ export class CropperWindowHelper {
             if (!this.cropperWindow || this.cropperWindow.isDestroyed()) this.createWindow();
             // A window still loading is shown once its page can take a selection,
             // through the same steps as every later one.
-            if (this.readiness && !this.readiness.isReady) this.readiness.whenReady(() => this.beginSelection());
-            else this.beginSelection();
+            const readiness = this.readiness;
+            if (!readiness || readiness.isReady) return this.beginSelection();
+            readiness.whenReady(() => this.beginSelection());
+            // Natively's own windows are hidden meanwhile: not for the whole
+            // selection timeout. The window keeps loading for the next one.
+            setTimeout(() => {
+                if (!readiness.isPending) return;
+                console.warn(`[CropperWindowHelper] still loading after ${CROPPER_CONFIG.READY_LIMIT_MS} ms, selection cancelled`);
+                this.rejectCurrentSelection(null);
+                this.hideOrClose();
+            }, CROPPER_CONFIG.READY_LIMIT_MS).unref?.();
         });
     }
 
@@ -908,12 +920,12 @@ export class CropperWindowHelper {
         }
 
         // Load URL with retry mechanism
-        this.loadCropperUrlWithRetry().catch(err => {
+        this.loadCropperUrlWithRetry(win, readiness).catch(err => {
             console.error('[CropperWindowHelper] Failed to load cropper:', err);
         });
 
-        this.cropperWindow.once('ready-to-show', () => {
-            if (!this.cropperWindow || this.cropperWindow.isDestroyed()) return;
+        win.once('ready-to-show', () => {
+            if (win.isDestroyed()) return;
             // Apply stealth attributes BEFORE any show() so the panel never
             // appears with default activation behavior. Failure is logged
             // but non-fatal — partial stealth (panel type + content
@@ -924,7 +936,7 @@ export class CropperWindowHelper {
                     const { loadNativeModule } = require('./audio/nativeModuleLoader');
                     const native = loadNativeModule();
                     if (native && typeof native.applyStealthToWindow === 'function') {
-                        native.applyStealthToWindow(this.cropperWindow.getNativeWindowHandle());
+                        native.applyStealthToWindow(win.getNativeWindowHandle());
                     }
                 } catch (e) {
                     console.error('[CropperWindowHelper] applyStealthToWindow failed:', e);
@@ -950,7 +962,7 @@ export class CropperWindowHelper {
 
         this.cropperWindow.on('closed', () => {
             readiness.dispose();
-            // A window already replaced (discardDeadWindow) must not end the
+            // A window already replaced (dropWindow) must not end the
             // selection, or drop the reference, of the one that replaced it.
             if (this.cropperWindow !== win) return;
             this.unregisterEscapeShortcut();
@@ -971,23 +983,28 @@ export class CropperWindowHelper {
 
     /**
      * Loads the cropper URL with retry mechanism.
-     * Retries up to MAX_LOAD_RETRIES times with exponential backoff.
+     * Retries up to MAX_LOAD_RETRIES times with exponential backoff. For `win`
+     * only: one that replaced it meanwhile runs its own load.
      */
-    private async loadCropperUrlWithRetry(): Promise<void> {
+    private async loadCropperUrlWithRetry(win: BrowserWindow, readiness: WindowReadiness): Promise<void> {
         const cropperUrl = `${startUrl}?window=cropper`;
         
         for (let attempt = 1; attempt <= CROPPER_CONFIG.MAX_LOAD_RETRIES; attempt++) {
+            if (win.isDestroyed()) return;
             try {
-                await this.cropperWindow!.loadURL(cropperUrl);
+                await win.loadURL(cropperUrl);
                 console.log(`[CropperWindowHelper] URL loaded successfully (attempt ${attempt})`);
+                readiness.markLoaded();
                 return;
             } catch (error) {
+                if (win.isDestroyed()) return;
                 console.error(`[CropperWindowHelper] Failed to load URL (attempt ${attempt}/${CROPPER_CONFIG.MAX_LOAD_RETRIES}):`, error);
                 
                 if (attempt === CROPPER_CONFIG.MAX_LOAD_RETRIES) {
                     console.error('[CropperWindowHelper] All load attempts failed');
-                    this.rejectCurrentSelection(new Error('Failed to load cropper UI after multiple attempts'));
-                    this.hideOrClose();
+                    // Not kept: every later area screenshot would wait on it,
+                    // with Natively hidden. The next one builds a new window.
+                    this.dropWindow(win, 'its page could not be loaded');
                     throw error;
                 }
                 
@@ -1020,12 +1037,13 @@ export class CropperWindowHelper {
         }
     }
 
-    // The cropper's renderer is gone: end any selection in progress (the user
-    // gets a cancelled screenshot, not a dead full-display window), drop the
-    // window, and pre-create its replacement the way startup does.
-    private discardDeadWindow(win: BrowserWindow): void {
-        if (this.isDisposed || this.cropperWindow !== win) return;
-        console.warn('[CropperWindowHelper] renderer gone — replacing the cropper window');
+    // This window will not take a selection: end the one in progress (the user
+    // gets a cancelled screenshot, not a dead full-display window) and let the
+    // window go. False when it is not the current one.
+    private dropWindow(win: BrowserWindow, why: string): boolean {
+        if (this.isDisposed || this.cropperWindow !== win) return false;
+        console.warn(`[CropperWindowHelper] dropping the cropper window: ${why}`);
+        this.stopFollowingCursor();
         this.unregisterEscapeShortcut();
         if (this.isWaitingForSelection) this.rejectCurrentSelection(null);
         if (this.opacityTimeout) {
@@ -1036,6 +1054,13 @@ export class CropperWindowHelper {
         this.readiness?.dispose();
         this.readiness = null;
         if (!win.isDestroyed()) win.destroy();
+        return true;
+    }
+
+    // The cropper's renderer is gone: drop the window and pre-create its
+    // replacement the way startup does.
+    private discardDeadWindow(win: BrowserWindow): void {
+        if (!this.dropWindow(win, 'its renderer is gone')) return;
         // The cropper is pre-created on these two platforms only. Bounded,
         // so a renderer that dies on every start cannot loop; past the limit
         // the window is built by the next screenshot instead.

@@ -443,15 +443,18 @@ export class StealthKeyboardManager {
     }
 
     /**
-     * Hide Settings / ModelSelector / Cropper if they happen to be visible
-     * when the stealth tap engages. Lazy require()'d to avoid pulling those
-     * helpers into early boot.
+     * Hide Settings / ModelSelector if they happen to be visible when the
+     * stealth tap engages, or are still loading and would come up over it (on
+     * macOS their 'show' ends the tap). Lazy require()'d to avoid pulling
+     * those helpers into early boot.
      */
     private hideAuxWindowsForStealth(): void {
         try {
             // eslint-disable-next-line @typescript-eslint/no-var-requires
             const { AppState } = require('../main');
             const app = AppState.getInstance();
+            app?.settingsWindowHelper?.cancelPendingOpen?.();
+            app?.modelSelectorWindowHelper?.cancelPendingOpen?.();
             const settings = app?.settingsWindowHelper?.getSettingsWindow?.();
             if (settings && !settings.isDestroyed() && settings.isVisible()) {
                 app.settingsWindowHelper.closeWindow();
