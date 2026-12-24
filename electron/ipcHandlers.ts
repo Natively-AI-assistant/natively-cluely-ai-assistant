@@ -12526,8 +12526,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     const staged = stageFromDirectory(picked.filePaths[0]);
     if (!staged.ok) return { success: false, error: 'stage_failed', errors: staged.errors };
 
-    // The trust prompt lives inside install(). A refusal there leaves the staged
-    // payload on disk but no registry record, so nothing can load it.
+    // The trust prompt lives inside install(). A refusal there removes the staged
+    // payload; a version that was installed before stays as it is.
     const result = await manager.install({
       manifestJson: staged.manifestJson,
       source: `local:${picked.filePaths[0]}`,
