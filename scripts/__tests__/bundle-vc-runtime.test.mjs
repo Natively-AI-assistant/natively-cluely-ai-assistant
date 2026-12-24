@@ -203,6 +203,7 @@ test('the packaged-asset verifier requires the four DLLs on Windows', () => {
   for (const dll of VC_RUNTIME_DLLS) {
     assert.ok(win.includes(`node_modules/onnxruntime-node/bin/napi-v6/win32/x64/${dll}`), dll);
   }
-  const mac = src.slice(src.indexOf('const REQUIRED_UNPACKED_NATIVE_DARWIN = ['), src.indexOf('const REQUIRED_UNPACKED_NATIVE_WIN32 = ['));
+  const mac = src.slice(src.indexOf('const REQUIRED_UNPACKED_NATIVE_DARWIN = '), src.indexOf('const REQUIRED_UNPACKED_NATIVE_WIN32 = ['));
+  assert.match(mac, /onnxruntime-node/);
   assert.doesNotMatch(mac, /msvcp140|vcruntime140/, 'a macOS package must not be asked for Windows DLLs');
 });
