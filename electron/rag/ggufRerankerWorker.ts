@@ -21,6 +21,7 @@
 //   'listwise' jina-reranker-v3.5 — see jinaListwiseRerank.ts
 
 import { parentPort } from 'worker_threads';
+import { llamaCppOptions } from './llamaCppOptions';
 
 if (!parentPort) throw new Error('ggufRerankerWorker must be run as a Worker thread');
 
@@ -92,10 +93,7 @@ async function ensureLoaded(msg: any): Promise<void> {
   loadingPromise = (async () => {
     const { getLlama } = await loadLlamaCpp();
 
-    // `build: 'never'` — a packaged app must never try to compile llama.cpp on
-    // a user's machine. If the prebuilt binary for this platform is missing,
-    // failing here is the correct outcome; a silent source build is not.
-    llama = await getLlama({ build: 'never', logLevel: 'error' });
+    llama = await getLlama(llamaCppOptions());
     model = await llama.loadModel({ modelPath: msg.modelPath });
 
     if (msg.scoring === 'listwise') {
