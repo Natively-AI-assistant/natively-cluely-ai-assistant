@@ -787,7 +787,7 @@
 
 [data-interface-theme="lavender"] .hlg-button.hlg-sm.hero-bubble {
   --hlg-pill-h: 34px;
-  --hlg-label-size: 13px;
+  --hlg-label-size: calc(13px * var(--ov-text, 1));
   height: auto;
   min-height: var(--hlg-pill-h);
   cursor: default;

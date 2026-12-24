@@ -3660,7 +3660,7 @@ body {
   margin-top: 8px;
   padding: 3px 10px;
   border-radius: 9999px;
-  font-size: 12px;
+  font-size: calc(12px * var(--ov-text, 1));
   line-height: 1.4;
   color: var(--overlay-text-secondary);
   background: color-mix(in srgb, var(--hotword-color, #A9C0FB) 12%, transparent);
@@ -3681,7 +3681,7 @@ body {
 .overlay-gist-chip::before {
   content: 'GIST';
   flex: none;
-  font-size: 9px;
+  font-size: calc(9px * var(--ov-text, 1));
   font-weight: 700;
   letter-spacing: 0.08em;
   color: var(--hotword-color, #A9C0FB);
@@ -3759,6 +3759,18 @@ body {
   .overlay-input-placeholder-full { display: none; }
   .overlay-input-placeholder-compact { display: inline; }
 }
+
+/* A larger Text size (Settings › Overlay) runs out of room sooner: the same
+   560px in proportion at 16px, and from 18px on more than the overlay's default
+   expanded width, so always the short line. */
+@container overlay-shell (max-width: 640px) {
+  [data-overlay-text-size='16'] .overlay-input-placeholder-full { display: none; }
+  [data-overlay-text-size='16'] .overlay-input-placeholder-compact { display: inline; }
+}
+[data-overlay-text-size='18'] .overlay-input-placeholder-full,
+[data-overlay-text-size='20'] .overlay-input-placeholder-full { display: none; }
+[data-overlay-text-size='18'] .overlay-input-placeholder-compact,
+[data-overlay-text-size='20'] .overlay-input-placeholder-compact { display: inline; }
 
 /* Resize handles. The hit strips are invisible; the cursor is the entire
    affordance, so without these rules the feature is undiscoverable. Nothing
@@ -12578,7 +12590,7 @@ html[data-platform="linux"][data-window="launcher"] body {
   overflow: hidden;
   pointer-events: none;
   /* No `font: inherit`. This rule lands after `@tailwind utilities`, so the
-     shorthand overrode the element's own `text-[13px] leading-relaxed` and the
+     shorthand overrode the element's own `text-ov-13 leading-relaxed` and the
      mirror measured the text at the wrapper's 16px while the input drew it at
      13px — the caret drifted ~1.5px further right with every character. The
      family and weight already inherit; the size comes from those classes. */

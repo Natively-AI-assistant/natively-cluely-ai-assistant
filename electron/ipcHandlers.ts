@@ -10670,6 +10670,21 @@ export function initializeIpcHandlers(appState: AppState): void {
     });
   });
 
+  // Settings › Overlay › "Text size" (overlayTextSize.ts): picked in the
+  // launcher, drawn by the overlay, also in the middle of a meeting. Same hop;
+  // only a number is passed on, and each window takes only the sizes it offers.
+  safeOn('overlay-text-size:set', (_event, size: unknown) => {
+    if (typeof size !== 'number' || !Number.isFinite(size)) return;
+    BrowserWindow.getAllWindows().forEach((win) => {
+      if (win.isDestroyed()) return;
+      try {
+        win.webContents.send('overlay-text-size:changed', size);
+      } catch {
+        // Renderer may be tearing down between isDestroyed() and send.
+      }
+    });
+  });
+
   // Settings › Overlay: which buttons the meeting overlay shows and in what
   // order (every button once; the first five are the row), passed on the same
   // way. Only the known ids, each once, are passed on; the renderer

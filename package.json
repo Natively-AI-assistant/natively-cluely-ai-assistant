@@ -137,6 +137,7 @@
     "test:diagram:render": "electron tests/diagram/mermaid-render.check.mjs",
     "test:diagram:card": "electron tests/diagram/diagram-card.check.mjs",
     "test:diagram:overlay": "node tests/diagram/overlay-stream.check.mjs",
+    "test:overlay:text-size": "node tests/overlay/text-size-resize.check.mjs",
     "test:diagram:live": "npm run build:electron && cross-env RUN_DIAGRAM_LIVE=1 ELECTRON_RUN_AS_NODE=1 electron tests/diagram/live-deepseek.cjs && node tests/diagram/live-replay.check.mjs"
   },
   "build": {

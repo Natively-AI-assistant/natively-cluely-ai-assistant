@@ -62,7 +62,7 @@ const RollingTranscript: React.FC<RollingTranscriptProps> = ({
                         }}
                     >
                         {showTranscriptText && (
-                            <span className="inline-flex items-center text-[13px] italic leading-7 text-[var(--overlay-text-muted)] transition-all duration-300">
+                            <span className="inline-flex items-center text-ov-13 italic leading-7 text-[var(--overlay-text-muted)] transition-all duration-300">
                                 {text || preparingMessage || 'Listening…'}
                                 {isActive && isNormal && (
                                     <span className="inline-flex items-center ml-2">

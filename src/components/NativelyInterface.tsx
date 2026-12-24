@@ -202,7 +202,7 @@ const CodeBlockChrome = ({ lang, code }: { lang: string; code: string }) => {
     >
       {lang && (
         <span
-          className="ov-keep-color text-[10px] font-mono tracking-wide pointer-events-none"
+          className="ov-keep-color text-ov-10 font-mono tracking-wide pointer-events-none"
           style={{ '--ov-keep-color': VIVID_DARK_LINE_NUMBER_COLOR } as React.CSSProperties}
         >
           {displayLanguageName(lang)}
@@ -495,6 +495,7 @@ const REHYPE_PLUGINS: any[] = [[rehypeKatex, { throwOnError: false, strict: fals
 
 import { DOM_CONTEXT_MAX_CHARS } from '../constants/domCapture';
 import { isKeepOverlaySizeEnabled, subscribeKeepOverlaySize } from '../lib/overlaySizeSetting';
+import { overlayTextSizeStyle, subscribeOverlayTextSize, useOverlayTextSize } from '../lib/overlayTextSize';
 import {
   EMPTY_AUDIO_WARNINGS,
   audioWarningSeverity,
@@ -772,7 +773,7 @@ const buildConversationContextFromMessages = (items: Message[]): string =>
 const HC_CUSTOM_STYLE = {
   margin: 0,
   borderRadius: 0,
-  fontSize: '13px',
+  fontSize: 'calc(13px * var(--ov-text, 1))',
   lineHeight: '1.6',
   background: 'transparent',
   padding: '16px',
@@ -824,7 +825,7 @@ const HighlightedCode = React.memo(
             style={isSpecialTheme ? undefined : appearance.codeHeaderStyle}
           >
             <span
-              className={`text-[10px] uppercase tracking-widest font-semibold font-mono ${codeHeaderTextClass}`}
+              className={`text-ov-10 uppercase tracking-widest font-semibold font-mono ${codeHeaderTextClass}`}
             >
               {resolved || 'CODE'}
             </span>
@@ -853,7 +854,7 @@ const HighlightedCode = React.memo(
               paddingRight: '1.2em',
               color: codeLineNumberColor,
               textAlign: 'right',
-              fontSize: '11px',
+              fontSize: 'calc(11px * var(--ov-text, 1))',
             }}
           >
             {code}
@@ -912,7 +913,7 @@ const CODE_STREAM_LINE_FONT: React.CSSProperties = {
   padding: 0,
   background: 'transparent',
   display: 'inline',
-  fontSize: '13px',
+  fontSize: 'calc(13px * var(--ov-text, 1))',
   lineHeight: '1.6',
   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
   whiteSpace: 'pre',
@@ -945,7 +946,7 @@ export const CodeStreamLine = React.memo(
             paddingRight: '1.2em',
             color: codeLineNumberColor,
             textAlign: 'right',
-            fontSize: '11px',
+            fontSize: 'calc(11px * var(--ov-text, 1))',
             userSelect: 'none',
             flexShrink: 0,
           }}
@@ -1003,7 +1004,7 @@ export const StreamingHighlightedCode = React.memo(
             style={isSpecialTheme ? undefined : appearance.codeHeaderStyle}
           >
             <span
-              className={`text-[10px] uppercase tracking-widest font-semibold font-mono ${codeHeaderTextClass}`}
+              className={`text-ov-10 uppercase tracking-widest font-semibold font-mono ${codeHeaderTextClass}`}
             >
               {resolved || 'CODE'}
             </span>
@@ -1039,7 +1040,7 @@ export const StreamingHighlightedCode = React.memo(
                   paddingRight: '1.2em',
                   color: codeLineNumberColor,
                   textAlign: 'right',
-                  fontSize: '11px',
+                  fontSize: 'calc(11px * var(--ov-text, 1))',
                   userSelect: 'none',
                   flexShrink: 0,
                 }}
@@ -1270,7 +1271,7 @@ const MessageRow = React.memo(
         >
           <div
             className={`
-              min-w-0 ${bubbleMaxClass} text-[15px] leading-relaxed relative group ${
+              min-w-0 ${bubbleMaxClass} text-ov-15 leading-relaxed relative group ${
                 /* whitespace-pre-wrap must NOT sit on the system bubble: white-space
                    inherits, and system messages render markdown whose renderers
                    (react-markdown AND marked) emit literal "\n" text nodes BETWEEN
@@ -1295,7 +1296,7 @@ const MessageRow = React.memo(
                   ? 'overlay-text-primary font-normal'
                   : ''
               }
-              ${msg.role === 'interviewer' ? 'overlay-text-muted italic pl-0 text-[14px]' : ''}
+              ${msg.role === 'interviewer' ? 'overlay-text-muted italic pl-0 text-ov-14' : ''}
             `}
             style={undefined}
           >
@@ -2670,7 +2671,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       standard: {
         img: MarkdownImage,
         p: ({ node, ...props }: any) => (
-          <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />
+          <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14 whitespace-pre-wrap" {...props} />
         ),
         strong: ({ node, ...props }: any) => (
           <strong className="font-semibold overlay-hotword" {...props} />
@@ -2679,12 +2680,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           <em className="italic opacity-90 overlay-text-secondary" {...props} />
         ),
         ul: ({ node, ...props }: any) => (
-          <ul className="list-disc ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />
+          <ul className="list-disc ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />
         ),
         ol: ({ node, ...props }: any) => (
-          <ol className="list-decimal ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />
+          <ol className="list-decimal ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />
         ),
-        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
+        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14" {...props} />,
         code: ({ node, className, children, ...props }: any) => {
           const match = /language-([\w+#-]+)/.exec(className || '');
           const isBlock = isBlockCode(className, String(children));
@@ -2710,7 +2711,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           }
           return (
             <code
-              className={`overlay-inline-code-surface rounded px-1 py-0.5 text-[13px] font-mono ${isLightSurface ? 'text-slate-800' : ''}`}
+              className={`overlay-inline-code-surface rounded px-1 py-0.5 text-ov-13 font-mono ${isLightSurface ? 'text-slate-800' : ''}`}
               {...props}
             >
               {children}
@@ -2729,7 +2730,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       codeText: {
         img: MarkdownImage,
         p: ({ node, ...props }: any) => (
-          <p className="mb-[2.5px] last:mb-0 leading-[1.45] whitespace-pre-wrap text-[14px]" {...props} />
+          <p className="mb-[2.5px] last:mb-0 leading-[1.45] whitespace-pre-wrap text-ov-14" {...props} />
         ),
         strong: ({ node, ...props }: any) => (
           <strong className="font-bold opacity-100 overlay-text-strong" {...props} />
@@ -2738,24 +2739,24 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           <em className="italic overlay-text-secondary" {...props} />
         ),
         ul: ({ node, ...props }: any) => (
-          <ul className="list-disc ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />
+          <ul className="list-disc ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />
         ),
         ol: ({ node, ...props }: any) => (
-          <ol className="list-decimal ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />
+          <ol className="list-decimal ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />
         ),
-        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
+        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14" {...props} />,
         h1: ({ node, ...props }: any) => (
-          <h1 className="text-[15px] font-bold mb-[2.5px] mt-1.5 leading-[1.45] overlay-text-strong uppercase tracking-wide" {...props} />
+          <h1 className="text-ov-15 font-bold mb-[2.5px] mt-1.5 leading-[1.45] overlay-text-strong uppercase tracking-wide" {...props} />
         ),
         h2: ({ node, ...props }: any) => (
-          <h2 className="text-[13px] font-bold mb-[2.5px] mt-1 leading-[1.45] overlay-text-strong uppercase tracking-wide" {...props} />
+          <h2 className="text-ov-13 font-bold mb-[2.5px] mt-1 leading-[1.45] overlay-text-strong uppercase tracking-wide" {...props} />
         ),
         h3: ({ node, ...props }: any) => (
-          <h3 className="text-[13px] font-semibold mb-[2.5px] mt-1 leading-[1.45] overlay-text-primary" {...props} />
+          <h3 className="text-ov-13 font-semibold mb-[2.5px] mt-1 leading-[1.45] overlay-text-primary" {...props} />
         ),
         code: ({ node, ...props }: any) => (
           <code
-            className="overlay-inline-code-surface rounded px-1 py-0.5 text-[13px] font-mono whitespace-pre-wrap"
+            className="overlay-inline-code-surface rounded px-1 py-0.5 text-ov-13 font-mono whitespace-pre-wrap"
             {...props}
           />
         ),
@@ -2776,7 +2777,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       },
       whatToAnswerText: {
         img: MarkdownImage,
-        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
+        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14 whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
             className="font-semibold overlay-hotword"
@@ -2790,49 +2791,49 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           />
         ),
         ul: ({ node, ...props }: any) => (
-          <ul className="list-disc ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />
+          <ul className="list-disc ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />
         ),
         ol: ({ node, ...props }: any) => (
-          <ol className="list-decimal ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />
+          <ol className="list-decimal ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />
         ),
-        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
+        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14" {...props} />,
       },
       recapText: {
         img: MarkdownImage,
-        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
+        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14 whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
             className="font-bold opacity-100 overlay-text-strong"
             {...props}
           />
         ),
-        ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />,
-        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
+        ul: ({ node, ...props }: any) => <ul className="list-disc ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />,
+        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14" {...props} />,
       },
       followUpQuestionsText: {
         img: MarkdownImage,
-        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
+        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14 whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
             className="font-bold opacity-100 overlay-text-strong"
             {...props}
           />
         ),
-        ul: ({ node, ...props }: any) => <ol className="list-decimal ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />,
-        ol: ({ node, ...props }: any) => <ol className="list-decimal ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />,
-        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
+        ul: ({ node, ...props }: any) => <ol className="list-decimal ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />,
+        ol: ({ node, ...props }: any) => <ol className="list-decimal ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />,
+        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14" {...props} />,
       },
       shortenText: {
         img: MarkdownImage,
-        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-[14px] whitespace-pre-wrap" {...props} />,
+        p: ({ node, ...props }: any) => <p className="mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14 whitespace-pre-wrap" {...props} />,
         strong: ({ node, ...props }: any) => (
           <strong
             className="font-semibold overlay-hotword"
             {...props}
           />
         ),
-        ul: ({ node, ...props }: any) => <ul className="list-disc ml-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-[14px]" {...props} />,
-        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-[14px]" {...props} />,
+        ul: ({ node, ...props }: any) => <ul className="list-disc ml-ov-4 mt-[2.5px] mb-[2.5px] space-y-0 leading-[1.45] text-ov-14" {...props} />,
+        li: ({ node, ...props }: any) => <li className="pl-1 mb-[2.5px] last:mb-0 leading-[1.45] text-ov-14" {...props} />,
       },
     }),
     [isLightSurface],
@@ -3085,6 +3086,58 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // fresh auto-behaviour. NOT cleared on scroll (that would spring it back open
   // the moment the user nudges the wheel — the exact fight we're killing).
   const manualWidthOverrideRef = useRef<number | null>(null);
+  // Settings › Overlay › "Text size" (overlayTextSize.ts): the size of what is
+  // read and typed here. It changes how tall the content is and nothing about
+  // how the panel follows it: widths, scroll limits and curves are the same at
+  // every size.
+  const overlayTextSize = useOverlayTextSize();
+  // A size picked while the chat is open makes every row taller or shorter in
+  // one step. The view keeps its place: still at the newest text (or a held
+  // answer's start, #854) if it was following, else at the same spot of the row
+  // the reader had at the top. The place is noted when the pick arrives, before
+  // React redraws, because the new layout no longer says where the view was.
+  const textSizePlaceRef = useRef<'follow' | { row: Element; part: number } | null>(null);
+  useEffect(() => subscribeOverlayTextSize(() => {
+    const c = scrollContainerRef.current;
+    textSizePlaceRef.current = null;
+    if (!c) return;
+    const atEnd = c.scrollHeight - (c.scrollTop + c.clientHeight) <= 8;
+    if (!isAutoScrollSuppressed() && (atEnd || isAnswerStartHoldBinding(c))) {
+      textSizePlaceRef.current = 'follow';
+      return;
+    }
+    const top = c.getBoundingClientRect().top;
+    for (const row of Array.from(c.querySelectorAll('[data-msg-id]'))) {
+      const box = row.getBoundingClientRect();
+      if (box.bottom <= top || box.height <= 0) continue;
+      textSizePlaceRef.current = { row, part: (top - box.top) / box.height };
+      return;
+    }
+  }), [isAutoScrollSuppressed, isAnswerStartHoldBinding]);
+  useLayoutEffect(() => {
+    const place = textSizePlaceRef.current;
+    textSizePlaceRef.current = null;
+    if (!place) return;
+    const keep = () => {
+      const c = scrollContainerRef.current;
+      if (!c) return;
+      if (place === 'follow') {
+        if (isAutoScrollSuppressed()) return;
+        c.scrollTop = followTargetFor(c);
+      } else {
+        const box = place.row.getBoundingClientRect();
+        c.scrollTop += box.top + place.part * box.height - c.getBoundingClientRect().top;
+      }
+      // Our own write, so it does not read as the user scrolling.
+      lastScrollTopRef.current = c.scrollTop;
+    };
+    keep();
+    if (place !== 'follow') return;
+    // The question box changed height with the text, and the chat's limit is
+    // measured again from it on the next frame.
+    let raf = requestAnimationFrame(() => { raf = requestAnimationFrame(keep); });
+    return () => cancelAnimationFrame(raf);
+  }, [overlayTextSize, isAutoScrollSuppressed, followTargetFor]);
   // Settings → Advanced → "Keep overlay size" (overlaySizeSetting.ts), on by
   // default: the width a code answer opened, a width set with the resize button
   // and a dragged height all stay for the next answers. Off: the overlay narrows
@@ -11005,10 +11058,10 @@ Provide only the answer, nothing else.`;
         return (
           <div
             key="parked-thinking"
-            className="w-full ai-response-card my-2.5 min-h-[24px] transition-opacity duration-200 markdown-content text-[14px] leading-relaxed natively-streaming-answer"
+            className="w-full ai-response-card my-2.5 min-h-[24px] transition-opacity duration-200 markdown-content text-ov-14 leading-relaxed natively-streaming-answer"
           >
             <div className="flex items-center min-h-[24px] py-0.5">
-              <span className="natively-thinking-label text-[13px]">{t('Thinking')}</span>
+              <span className="natively-thinking-label text-ov-13">{t('Thinking')}</span>
             </div>
           </div>
         );
@@ -11064,11 +11117,11 @@ Provide only the answer, nothing else.`;
           return (
             <div
               key="streaming-precode"
-              className="w-full ai-response-card my-2.5 min-h-[24px] transition-opacity duration-200 markdown-content whitespace-pre-wrap text-[14px] leading-relaxed natively-streaming-answer"
+              className="w-full ai-response-card my-2.5 min-h-[24px] transition-opacity duration-200 markdown-content whitespace-pre-wrap text-ov-14 leading-relaxed natively-streaming-answer"
             >
               {isThinking ? (
                 <div className="flex items-center min-h-[24px] py-0.5">
-                  <span className="natively-thinking-label text-[13px]">{t('Thinking')}</span>
+                  <span className="natively-thinking-label text-ov-13">{t('Thinking')}</span>
                 </div>
               ) : (
                 msg.text
@@ -11094,7 +11147,7 @@ Provide only the answer, nothing else.`;
             <div
               key="streaming"
               ref={(el) => registerStreamingNode(msg.id, el)}
-              className="w-full ai-response-card my-2.5 min-h-[24px] transition-opacity duration-200 markdown-content whitespace-pre-wrap text-[14px] leading-relaxed natively-streaming-answer"
+              className="w-full ai-response-card my-2.5 min-h-[24px] transition-opacity duration-200 markdown-content whitespace-pre-wrap text-ov-14 leading-relaxed natively-streaming-answer"
             >
               {/*
                * Shimmering "Thinking..." label INSIDE the streaming bubble. Renders
@@ -11129,7 +11182,7 @@ Provide only the answer, nothing else.`;
                */}
               {!msg.text && (
                 <div className="flex items-center min-h-[24px] py-0.5">
-                  <span className="natively-thinking-label text-[13px]">{t('Thinking')}</span>
+                  <span className="natively-thinking-label text-ov-13">{t('Thinking')}</span>
                 </div>
               )}
             </div>
@@ -11142,7 +11195,7 @@ Provide only the answer, nothing else.`;
         // never registering streamingMsgIdRef — see ragRevealTick above).
         if (msg.text) {
           return (
-            <div key="streaming" className="w-full ai-response-card my-2.5 transition-opacity duration-200 markdown-content whitespace-pre-wrap text-[14px] leading-relaxed">
+            <div key="streaming" className="w-full ai-response-card my-2.5 transition-opacity duration-200 markdown-content whitespace-pre-wrap text-ov-14 leading-relaxed">
               {msg.text}
             </div>
           );
@@ -11380,7 +11433,7 @@ Provide only the answer, nothing else.`;
             {/* Answer cards carry no copy button; the only copy action is
                 the code block's own (CodeBlockChrome, on the headerless dark
                 code theme). */}
-            <div className={`space-y-2 text-[14.5px] leading-relaxed${hasDiagram ? ' diagram-answer-parts' : ''}`}>
+            <div className={`space-y-2 text-ov-15 leading-relaxed${hasDiagram ? ' diagram-answer-parts' : ''}`}>
               {renderedParts}
               {codeGistLine ? <div className="overlay-gist-chip">{codeGistLine}</div> : null}
             </div>
@@ -11399,7 +11452,7 @@ Provide only the answer, nothing else.`;
       if (msg.intent === 'shorten') {
         return (
           <div className="w-full ai-response-card my-2.5 transition-opacity duration-200 relative group">
-            <div className="text-[14px] leading-relaxed markdown-content">
+            <div className="text-ov-14 leading-relaxed markdown-content">
               <ReactMarkdown
                 remarkPlugins={REMARK_PLUGINS}
                 rehypePlugins={REHYPE_PLUGINS}
@@ -11416,7 +11469,7 @@ Provide only the answer, nothing else.`;
       if (msg.intent === 'recap') {
         return (
           <div className="w-full ai-response-card my-2.5 transition-opacity duration-200 relative group">
-            <div className="text-[14px] leading-relaxed markdown-content">
+            <div className="text-ov-14 leading-relaxed markdown-content">
               <ReactMarkdown
                 remarkPlugins={REMARK_PLUGINS}
                 rehypePlugins={REHYPE_PLUGINS}
@@ -11433,7 +11486,7 @@ Provide only the answer, nothing else.`;
       if (msg.intent === 'follow_up_questions') {
         return (
           <div className="w-full ai-response-card my-2.5 transition-opacity duration-200 relative group">
-            <div className="text-[14px] leading-relaxed markdown-content">
+            <div className="text-ov-14 leading-relaxed markdown-content">
               <ReactMarkdown
                 remarkPlugins={REMARK_PLUGINS}
                 rehypePlugins={REHYPE_PLUGINS}
@@ -11453,7 +11506,7 @@ Provide only the answer, nothing else.`;
 
         return (
           <div className="w-full ai-response-card my-2.5 transition-opacity duration-200 relative group">
-            <div className="text-[14px] leading-relaxed">
+            <div className="text-ov-14 leading-relaxed">
               {parts.map((part, i) => {
                 if (part.startsWith('```')) {
                   // Robust matching: handles unclosed blocks for streaming (```...$)
@@ -11516,7 +11569,7 @@ Provide only the answer, nothing else.`;
       if (msg.role === 'system' && !msg.isNegotiationCoaching) {
         return (
           <div className="w-full ai-response-card my-2.5 transition-opacity duration-200 relative group">
-            <div className="text-[14px] leading-relaxed markdown-content">
+            <div className="text-ov-14 leading-relaxed markdown-content">
               <ReactMarkdown
                 remarkPlugins={REMARK_PLUGINS}
                 rehypePlugins={REHYPE_PLUGINS}
@@ -12778,6 +12831,9 @@ Provide only the answer, nothing else.`;
     <div
       ref={contentRef}
       data-interface-theme={interfaceTheme}
+      // Settings › Overlay › Text size: every text-ov-* size below reads it.
+      data-overlay-text-size={overlayTextSize}
+      style={overlayTextSizeStyle(overlayTextSize)}
       // CENTERED (mx-auto) in the fixed-width window: the window never
       // width-resizes, so centering is stable — the panel's center (and the
       // pill window centered over this window) never moves as the panel
@@ -13692,7 +13748,7 @@ Provide only the answer, nothing else.`;
                       {/* Live transcription preview */}
                       {(manualTranscript || voiceInput) && (
                         <div className={`max-w-[85%] px-3.5 py-2.5 bg-emerald-500/10 border rounded-[18px] rounded-tr-[4px] ${isLightSurface ? 'border-emerald-600/30' : 'border-emerald-500/20'}`}>
-                          <span className={`text-[13px] ${isLightSurface ? 'text-emerald-900' : 'text-emerald-300'}`}>
+                          <span className={`text-ov-13 ${isLightSurface ? 'text-emerald-900' : 'text-emerald-300'}`}>
                             {voiceInput}
                             {voiceInput && manualTranscript ? ' ' : ''}
                             {manualTranscript}
@@ -13731,7 +13787,7 @@ Provide only the answer, nothing else.`;
                       (m) => m.role === 'system' && m.isStreaming,
                     ) && (
                     <div className="flex justify-start my-2.5 min-h-[24px] items-center">
-                      <span className="natively-thinking-label text-[13px]">{t('Thinking')}</span>
+                      <span className="natively-thinking-label text-ov-13">{t('Thinking')}</span>
                     </div>
                   )}
                   <div ref={messagesEndRef} />
@@ -14263,7 +14319,7 @@ Provide only the answer, nothing else.`;
                     // since every click there engages the stealth hook. Drive
                     // the same aurora glow with a class instead, and drop the
                     // green, so both platforms look identical on click.
-                    className={`w-full border rounded-xl pl-3 pr-10 py-2.5 text-[13px] leading-relaxed ${inputClass} ${stealthTapActive && isWindows ? 'aurora-focus-active' : ''} ${stealthTapActive && !isWindows ? 'ring-2 ring-emerald-400/30 border-emerald-400/40 shadow-[0_0_12px_rgba(52,211,153,0.15)]' : ''}`}
+                    className={`w-full border rounded-xl pl-3 pr-10 py-2.5 text-ov-13 leading-relaxed ${inputClass} ${stealthTapActive && isWindows ? 'aurora-focus-active' : ''} ${stealthTapActive && !isWindows ? 'ring-2 ring-emerald-400/30 border-emerald-400/40 shadow-[0_0_12px_rgba(52,211,153,0.15)]' : ''}`}
                     style={appearance.inputStyle}
                   />
 
@@ -14283,7 +14339,7 @@ Provide only the answer, nothing else.`;
                     <div
                       ref={caretMirrorRef}
                       aria-hidden="true"
-                      className="nat-caret-mirror pl-3 pr-10 py-2.5 text-[13px] leading-relaxed"
+                      className="nat-caret-mirror pl-3 pr-10 py-2.5 text-ov-13 leading-relaxed"
                     >
                       <span className={`nat-caret-text ${stealthAllSelected ? 'nat-caret-selected' : ''}`}>{inputValue}</span>
                       <span className="nat-caret" />
@@ -14305,7 +14361,7 @@ Provide only the answer, nothing else.`;
 
                   {/* Custom Rich Placeholder */}
                   {!inputValue && (
-                    <div className="absolute inset-x-3 top-1/2 -translate-y-1/2 min-w-0 overflow-hidden whitespace-nowrap pointer-events-none text-[13px] overlay-text-muted">
+                    <div className="absolute inset-x-3 top-1/2 -translate-y-1/2 min-w-0 overflow-hidden whitespace-nowrap pointer-events-none text-ov-13 overlay-text-muted">
                       <span className="overlay-input-placeholder-full inline-flex items-center gap-1.5">
                         <span>{t('Ask anything on screen or conversation, or')}</span>
                       <span className="flex items-center gap-1 opacity-80">

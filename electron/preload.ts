@@ -1610,6 +1610,9 @@ interface ElectronAPI {
   // Settings → Advanced → "Keep overlay size", passed to every window the same way.
   setKeepOverlaySizeEnabled: (enabled: boolean) => void;
   onKeepOverlaySizeChanged: (callback: (enabled: boolean) => void) => () => void;
+  // Settings › Overlay: the meeting overlay's text size in px, passed to every window the same way.
+  setOverlayTextSize: (size: number) => void;
+  onOverlayTextSizeChanged: (callback: (size: number) => void) => () => void;
   // Settings › Overlay: the meeting overlay's button order, passed to every window the same way.
   setOverlayButtonOrder: (order: string[]) => void;
   onOverlayButtonOrderChanged: (callback: (order: string[]) => void) => () => void;
@@ -4051,6 +4054,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('keep-overlay-size:changed', handler);
     return () => {
       ipcRenderer.removeListener('keep-overlay-size:changed', handler);
+    };
+  },
+  setOverlayTextSize: (size: number) => {
+    ipcRenderer.send('overlay-text-size:set', size);
+  },
+  onOverlayTextSizeChanged: (callback: (size: number) => void) => {
+    const handler = (_evt: unknown, size: number) => callback(size);
+    ipcRenderer.on('overlay-text-size:changed', handler);
+    return () => {
+      ipcRenderer.removeListener('overlay-text-size:changed', handler);
     };
   },
   setOverlayButtonOrder: (order: string[]) => {

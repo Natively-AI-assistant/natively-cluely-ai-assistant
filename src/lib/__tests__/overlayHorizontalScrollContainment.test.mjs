@@ -50,7 +50,7 @@ test('message flex boundaries allow code scroller to shrink inside the chat view
   );
   assert.match(
     source,
-    /min-w-0 \$\{bubbleMaxClass\} text-\[15px\]/,
+    /min-w-0 \$\{bubbleMaxClass\} text-ov-15/,
     'BUG: the message bubble must use min-w-0 so intrinsic code width does not escape the row.',
   );
 });

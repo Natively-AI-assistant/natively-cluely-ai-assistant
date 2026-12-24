@@ -944,6 +944,8 @@ export interface ElectronAPI {
   onGenieAnimationChanged: (callback: (enabled: boolean) => void) => () => void
   setKeepOverlaySizeEnabled: (enabled: boolean) => void
   onKeepOverlaySizeChanged: (callback: (enabled: boolean) => void) => () => void
+  setOverlayTextSize: (size: number) => void
+  onOverlayTextSizeChanged: (callback: (size: number) => void) => () => void
   setOverlayButtonOrder: (order: string[]) => void
   onOverlayButtonOrderChanged: (callback: (order: string[]) => void) => () => void
   setOverlayCustomButtons: (buttons: { id: string; name: string; prompt: string; instruction: string; screenshot: boolean }[]) => void
