@@ -7,6 +7,7 @@ import { notesLabel, notesWereEdited } from '../meeting/notesView';
 import { templatePickerOptions } from '../meeting/notesFeedback';
 import { enhancedNotesMarkdown, enhancedOverview, enhancedSections, notesOutcome } from './notepadView';
 import { NotesTemplateMenu, type TemplatePick } from './NotesTemplateMenu';
+import { notesSweepLines } from './notesEditorModel';
 
 /**
  * The notes after Stop, in the notepad (2026-10-20), as Granola turns the same
@@ -77,26 +78,6 @@ export const WRITE_SETTLE_MS = 900;
 /** How long the writing runs: every line out, then the last one's settle. */
 export function revealDurationMs(lines: number): number {
     return Math.max(0, lines) * revealStepMs(lines) + WRITE_SETTLE_MS;
-}
-
-type SweepLine = { kind: 'heading' | 'bullet' | 'task' | 'text'; text: string; indent: number };
-/** The user's notes (the editor's Markdown) as plain lines for the sweep: no marks, no empty lines. */
-export function notesSweepLines(markdown: string): SweepLine[] {
-    const out: SweepLine[] = [];
-    for (const raw of markdown.split('\n')) {
-        if (!raw.trim()) continue;
-        const indent = Math.min(4, Math.floor((raw.match(/^\s*/)?.[0].length ?? 0) / 2));
-        let line = raw.trim();
-        let kind: SweepLine['kind'] = 'text';
-        if (/^#{1,6}\s+/.test(line)) { kind = 'heading'; line = line.replace(/^#{1,6}\s+/, ''); }
-        else if (/^[-*+]\s+\[[ xX]\]\s*/.test(line)) { kind = 'task'; line = line.replace(/^[-*+]\s+\[[ xX]\]\s*/, ''); }
-        else if (/^[-*+]\s+/.test(line)) { kind = 'bullet'; line = line.replace(/^[-*+]\s+/, ''); }
-        else if (/^\d+[.)]\s+/.test(line)) { kind = 'bullet'; line = line.replace(/^\d+[.)]\s+/, ''); }
-        line = line.replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1').replace(/`([^`]+)`/g, '$1');
-        if (line) out.push({ kind, text: line, indent });
-        if (out.length >= 80) break;
-    }
-    return out;
 }
 
 export interface NotesEnhancedHandle {

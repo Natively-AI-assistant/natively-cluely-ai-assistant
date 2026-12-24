@@ -8,6 +8,8 @@
 // action items, which every output offers explicitly. Older notes (before
 // schema 3) give their overview, key points and action items.
 
+import { notesAsText } from '../../../src/lib/notesText.mjs';
+
 export interface InlineSpan {
     text: string;
     bold?: boolean;
@@ -255,6 +257,8 @@ export function buildNotesDocument(meeting: MeetingLike, opts: BuildNotesOptions
     }
 
     const dateIso = clean(meeting.date) || new Date(0).toISOString();
+    // The notepad's Markdown carries escapes ("foo\_bar", "R&amp;D"); outputs show the notes as typed.
+    const userNotes = clean(notesAsText(clean(meeting.userNotes)));
     return {
         meetingId: meeting.id,
         title: plainTitle(meeting.title),
@@ -266,7 +270,7 @@ export function buildNotesDocument(meeting: MeetingLike, opts: BuildNotesOptions
         sections,
         actionItems,
         transcript,
-        ...(clean(meeting.userNotes) ? { userNotes: clean(meeting.userNotes) } : {}),
+        ...(userNotes ? { userNotes } : {}),
     };
 }
 
