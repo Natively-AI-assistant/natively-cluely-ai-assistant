@@ -435,6 +435,35 @@ describe('the prompt', () => {
   });
 });
 
+describe('what was said right before the question', () => {
+  const { saidBefore } = dist('services/localRepos/spoken');
+  const situation = 'The gateway could not write the result to the queue.', question = 'What does the core see then?';
+  const said = (lines, asked = question) => saidBefore(lines.map(([text, timestamp, role = 'interviewer']) => ({ role, text, timestamp })), asked);
+  test('is the rest of what the same person was saying', () => {
+    assert.equal(said([[situation, 0], [question, 2500]]), situation);
+    assert.equal(said([['The gateway could not write', 0], ['the result to the queue.', 1500], [question, 4000]]), situation);
+    assert.equal(said([[situation, 0, 'user'], [question, 2500, 'user']]), situation, 'whoever says it');
+    assert.equal(said([[situation, 0], ['Mhm.', 1000, 'user'], [question, 2500]]), situation, 'the one who listens does not end it');
+    // A long sentence arrives when it is over.
+    const long = 'How many more times does the service try to send the same letter before it gives up on the customer?';
+    assert.equal(said([[situation, 0], [long, 9000]], long), situation);
+    assert.equal(said([[situation, 0], ['What does the core', 1500], ['see then?', 2500]]), situation, 'without the pieces of the question');
+  });
+  test('and not what was said earlier, by someone else, typed, or answered', () => {
+    for (const [why, lines, asked] of [
+      ['a pause', [[situation, 0], [question, 8000]]],
+      ['another speaker', [[situation, 0], ['No, it was the other one.', 1000, 'user'], [question, 2500]]],
+      ['an answer in between', [[situation, 0], ['It is lost.', 1000, 'assistant'], [question, 2500]]],
+      ['nothing before it', [[question, 0]]],
+      ['a typed question', [[situation, 0], [question, 2500]], 'Where is the limit?'],
+      ['no question', [[situation, 0]], ''],
+    ]) assert.equal(said(lines, asked), '', why);
+    assert.equal(saidBefore([{ role: 'user', text: situation, timestamp: 0, typed: true }, { role: 'user', text: question, timestamp: 100 }], question), '');
+    const speech = Array.from({ length: 12 }, (_, i) => [`${situation} It was attempt number ${i} of that long night.`, i * 5000]);
+    assert.ok(said([...speech, [question, 60_000]]).length < 600, 'a long speech is not about one question');
+  });
+});
+
 describe('from a question to the block', () => {
   const repo = path.join(dir, 'billing');
   const run = (...args) => execFileSync(git, ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { stdio: 'pipe' });
@@ -610,6 +639,23 @@ describe('from a question to the block', () => {
       assert.ok((await localRepoContext(model, null, next, 's:1')).includes('<local_code source="billing/pay.ts"'), next);
     }
     assert.ok(asked.length === 2 && asked.every((p) => p.includes('How do we charge a customer?') && !p.includes(SECRET)), 'with the question before it, and no name from the code');
+  });
+  test('of a question said in two sentences the first one is searched for as well', async () => {
+    ready();
+    const next = 'What does the client see then?', situation = `The gateway calls ${SECRET} and gets no reply.`;
+    const search = (asked, before, key = '') => localRepoContext(model, null, asked, key, undefined, before);
+    assert.equal(await search(next, ''), '');
+    assert.ok((await search(next, situation)).includes('<local_code source="billing/pay.ts"'));
+    for (const nothing of ['Okay, thanks.', 'Great, that makes sense.', 'I see.']) assert.equal(await search(next, nothing), '', nothing);
+    // After an answer about the code it is about what was just said, and thanks before a question change nothing.
+    const asked = [];
+    ready({ generateQueryRewrite: async (p) => { asked.push(p); return JSON.stringify({ query: 'What does the client see when the gateway gets no reply?', words: ['gateway'] }); } });
+    conversation('s:1', ANSWER);
+    await search('А почему?', 'Шлюз отправил запрос и не получил ответа.', 's:1');
+    assert.match(asked[0], /<question>\s*Шлюз отправил запрос и не получил ответа\. А почему\?\s*<\/question>/);
+    assert.ok(asked[0].includes('How do we charge a customer?'), 'whoever translates it decides what it goes on from');
+    ready();
+    assert.equal(await search('And who calls that?', 'Okay, thanks.', 's:1'), await search('And who calls that?', '', 's:1'));
   });
   test('a provider that does not translate in time is left alone for a while, and a replaced turn is not searched to the end', async () => {
     let times = 0;

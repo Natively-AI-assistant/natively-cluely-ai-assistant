@@ -142,9 +142,9 @@ function earlierAnswers(question: string, state: ConversationState | null): stri
 }
 
 /** The part of the prompt with the code. Never rejects: the caller starts it long before it waits for it. `turn` ends
- *  the search when the turn is replaced. */
+ *  the search when the turn is replaced, and `saidBefore` is from spoken.ts. */
 export async function localRepoContext(
-  model: AnsweringModel, mode: ModeOfTurn | null | undefined, question: string, conversationKey = '', turn?: AbortSignal,
+  model: AnsweringModel, mode: ModeOfTurn | null | undefined, question: string, conversationKey = '', turn?: AbortSignal, saidBefore = '',
 ): Promise<string> {
   try {
     const folders = question.trim() ? foldersForTurn(model, mode) : [];
@@ -154,7 +154,7 @@ export async function localRepoContext(
     const answers = fitting(earlierAnswers(question, state).map((answer) => answer.slice(0, room / 2)), room / 2);
     // The user can take away a folder or a permission while the question is put into English or a choice is made.
     const stillAllowed = () => { const now = foldersForTurn(model, mode); return folders.every((folder) => now.includes(folder)); };
-    const { excerpts, issues, notice, asked } = await searchFor(model, folders, question, state, stillAllowed, turn);
+    const { excerpts, issues, notice, asked } = await searchFor(model, folders, question, saidBefore, state, stillAllowed, turn);
     if (!stillAllowed()) return '';
     const code = fitting(excerpts.map(render), room - answers.join('').length);
     const parts = [
@@ -246,31 +246,36 @@ const placesOf = (files: readonly FoundFile[], chosen = false): Excerpt[] =>
 /** `notice` is for the prompt outside the marks: there is no code in it, so any provider may get it. `asked`: the question
  *  is about this code, and not one that some code was found for. */
 async function searchFor(
-  model: AnsweringModel, folders: string[], question: string, state: ConversationState | null, stillAllowed: () => boolean, turn?: AbortSignal,
+  model: AnsweringModel, folders: string[], question: string, saidBefore: string, state: ConversationState | null, stillAllowed: () => boolean, turn?: AbortSignal,
 ): Promise<SearchResult & { notice?: string; asked: boolean }> {
   const startedAt = performance.now();
   const enough = (text: string) => folders.some((folder) => wordsNeeded(text, searchTerms(text), path.basename(folder))
     || asksWhatFolderIs(text, searchTerms(text), path.basename(folder)));
-  const terms = searchTerms(question);
-  const aboutCode = asksAboutCode(question, terms) || folders.some((folder) => namesFolder(question, path.basename(folder)));
+  // "Okay, thanks." has nothing to search for. The question goes first: of a long text not every word is searched for.
+  const lead = searchTerms(saidBefore).length > 1 ? saidBefore : '';
+  const whole = lead ? `${question} ${lead}` : question;
+  const asSaidAloud = lead ? `${lead} ${question}` : question;
+  const terms = searchTerms(whole);
+  const aboutCode = asksAboutCode(whole, terms) || folders.some((folder) => namesFolder(whole, path.basename(folder)));
 
   // "Who calls that?" says nothing to search for. The question before it does, and so do the names in its answer. Only
   // English has its pointing words known here: in another language a question that short may go on from an answer about the
   // code, and whoever puts it into English says whether it does.
-  const inOwnWords = isEnglish(question);
+  const inOwnWords = isEnglish(whole);
   const last = state?.turns.at(-1);
   const goesOn = last && (resolveReference(question, state).usedState || ((aboutCode || (last.fromCode && !inOwnWords)) && !enough(question)));
-  const said = goesOn ? `${question} ${last.q}` : question;
-  const names = goesOn ? searchTerms(last.fromCode ?? '').filter((t) => t.kind === 'symbol').slice(0, 3).map((t) => t.text) : [];
+  const said = goesOn && !lead ? `${question} ${last.q}` : whole;
+  const names = goesOn && !lead ? searchTerms(last.fromCode ?? '').filter((t) => t.kind === 'symbol').slice(0, 3).map((t) => t.text) : [];
   const inFull = [said, ...names].join(' ');
   // "Why is that slow?" after an answer about the code asks about it too, and "Can you send that by email?" does not.
   const means = (text: string) => meansThisCode(text, folders.map((folder) => path.basename(folder)));
-  const isAsked = means(question) || Boolean(goesOn && last.fromCode && (inOwnWords ? pointsBack(question, terms) : saysLittle(terms)));
+  const own = searchTerms(question);
+  const isAsked = means(whole) || Boolean(goesOn && last.fromCode && (inOwnWords ? pointsBack(question, own) : saysLittle(own)));
   const nothing = { excerpts: [], issues: [], asked: isAsked };
   if (!enough(inFull)) return nothing;
 
   // Any provider may be the one that is asked for the translation, so it gets what people said and never a name from the code.
-  const translated = inOwnWords ? null : await inEnglish(model, question, goesOn ? last.q : undefined);
+  const translated = inOwnWords ? null : await inEnglish(model, asSaidAloud, goesOn ? last.q : undefined);
   const english = translated && translated.query;
   // Two words can stand in one entry.
   const more = english ? searchTerms(translated!.words.join(' '), 2 * translated!.words.length) : [];
@@ -305,7 +310,7 @@ async function searchFor(
   // The words of a translation were chosen for the code. Those of an ordinary question meet by accident as well, so of it only
   // what stands together is shown, unless whoever saw the list picks more.
   const together = excerpts;
-  const picked = waits || together.length ? await pickFiles(model, english || question, goesOn ? last.q : undefined, files, turn) : null;
+  const picked = waits || together.length ? await pickFiles(model, english || asSaidAloud, goesOn ? last.q : undefined, files, turn) : null;
   // A product can have the look of a name from code, and a folder the name of an ordinary word.
   if (picked && !picked.length && !asked) excerpts = [];
   else {
@@ -318,7 +323,7 @@ async function searchFor(
     asked ||= hasName && excerpts.some((e) => e.introduces);
   }
   // An ordinary question that merely shares words with nothing is not told about a search it never asked for.
-  if (!aboutCode && !((issues.length || notTranslated) && pointsAtCode(question))) return { excerpts, issues, asked };
+  if (!aboutCode && !((issues.length || notTranslated) && pointsAtCode(whole))) return { excerpts, issues, asked };
   if (excerpts.length) return { excerpts, issues, asked, notice: 'If this prompt shows no code of the user, say in a few words that the answer does not come from it.' };
   return {
     excerpts, issues, asked,

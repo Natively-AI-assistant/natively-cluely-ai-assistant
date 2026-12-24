@@ -99,6 +99,23 @@ const records = ({ session, engine }) => ({
 
 beforeEach(() => { allow('openai'); globalThis.__nativelyV3ConversationStateV1__?.clear(); });
 
+describe('a question said in two sentences', () => {
+  const prompts = async (role, lines) => {
+    // Not GENERAL: an answer that had the code in its prompt is known by its text from then on.
+    const app = setUp({ openai: 'It is parked until somebody looks at it.' });
+    lines.forEach((text, i) => app.session.addTranscript({ speaker: role, text, timestamp: Date.now() - (lines.length - i) * 1000, final: true, origin: 'stt' }));
+    await app.engine.runWhatShouldISay(undefined, 0.9, undefined, { skipCooldown: true });
+    return to(app.sent, 'openai').join('\n');
+  };
+  test('is answered with the code that its first sentence is about, whoever says it', async () => {
+    for (const role of ['interviewer', 'user']) {
+      const asked = 'What does the client see then?';
+      assert.match(await prompts(role, ['The payment has reached zebraLimit and is not tried again.', asked]), /<local_code source="billing\/pay\.ts"/, role);
+      assert.doesNotMatch(await prompts(role, [asked]), /<local_code/, role);
+    }
+  });
+});
+
 describe('an answer that quotes the code', () => {
   test('is shown whole and kept nowhere: no record of the session, and so no meeting notes and no next start, has it', async () => {
     const app = setUp({ openai: ANSWER });

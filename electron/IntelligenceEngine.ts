@@ -5035,7 +5035,8 @@ export class IntelligenceEngine extends EventEmitter {
                         ...(require('./services/answerPersonalContext') as typeof import('./services/answerPersonalContext')).personalContextForAnswers({ answerType: answerPlan.answerType, modeId: snapshotModeInfo?.id, explicitSkillId: options?.activeSkill?.id ?? null }),
                         // Not on a screenshot turn: the picture is the subject, and it may go to another provider.
                         localRepos: askedByApp || imagePaths?.length ? undefined
-                            : (require('./services/localRepos/context') as typeof import('./services/localRepos/context')).localRepoContext(this.llmHelper, snapshotModeInfo, String(wtaTurnQuestion || ''), this.conversationSessionId(), whatToAnswerCancellationToken.signal),
+                            : (require('./services/localRepos/context') as typeof import('./services/localRepos/context')).localRepoContext(this.llmHelper, snapshotModeInfo, String(wtaTurnQuestion || ''), this.conversationSessionId(), whatToAnswerCancellationToken.signal,
+                                question?.trim() ? '' : (require('./services/localRepos/spoken') as typeof import('./services/localRepos/spoken')).saidBefore(contextItems, String(wtaTurnQuestion || ''))),
                         surface: 'what-to-answer',
                         // The user's own spoken line was chosen above: its "we" is theirs.
                         questionSpeaker: askedByApp ? 'app' : questionSpokenByUser && !question?.trim() ? 'user' : 'other',
