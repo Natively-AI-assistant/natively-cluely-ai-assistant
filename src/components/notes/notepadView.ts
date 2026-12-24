@@ -54,6 +54,13 @@ export function answerSources(answer: string, lines: TranscriptLine[], max = 3, 
         .sort((a, b) => a.at - b.at);
 }
 
+/** The day a meeting was on: "Today", else "Nov 3", with the year when it is another one. */
+export function dayLabel(at: string | null | undefined, now: Date = new Date()): string {
+    const day = at ? new Date(at) : now;
+    if (Number.isNaN(day.getTime()) || day.toDateString() === now.toDateString()) return 'Today';
+    return day.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(day.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+}
+
 export interface AskTurn { question: string; text: string; status: 'streaming' | 'done' | 'error' }
 
 /** The last `max` finished turns as "User / Assistant" lines, for a follow-up question. */

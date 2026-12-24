@@ -200,7 +200,7 @@ describe('wiring (source contracts)', () => {
         assert.match(NOTES_WINDOW, /meetingAutoStopTyping\?\.\(\)/);
         // After Stop the notepad shows the enhanced notes (2026-10-20); the Open meeting
         // logo button beside Share was removed 2026-11-01.
-        assert.match(NOTES_WINDOW, /<NotesEnhanced ref=\{enhancedRef\} meetingId=\{meetingId!\}/);
+        assert.match(NOTES_WINDOW, /<NotesEnhanced key=\{meetingId!\} ref=\{enhancedRef\} meetingId=\{meetingId!\}/);
         assert.doesNotMatch(live(read('../../notes/NotesEnhanced.tsx')), /notesWindowOpenMeeting/);
         assert.doesNotMatch(NOTES_WINDOW, /\.focus\(/);
         // The editor focuses only for a mouse pick, never while the hook types.
