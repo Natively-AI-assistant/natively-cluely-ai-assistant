@@ -16,9 +16,14 @@
 export interface SttTailTiming {
     idleMs: number;
     timeoutMs: number;
+    /** It says 'connected' as soon as its connection is up: no words can be back before that. */
+    saysConnected?: boolean;
 }
 
 export const STREAMING_TAIL: SttTailTiming = { idleMs: 1_500, timeoutMs: 12_000 };
+
+/** Not Google (says nothing) and not NVIDIA NIM (says it with its first answer). */
+const SAYS_CONNECTED = new Set(['natively', 'deepgram', 'soniox', 'elevenlabs', 'openai', 'qwen']);
 
 export function sttTailTimingFor(providerId: string, opts: { openAiCustomEndpoint?: boolean } = {}): SttTailTiming {
     if (providerId === 'groq' || providerId === 'azure' || providerId === 'ibmwatson' || (providerId === 'openai' && opts.openAiCustomEndpoint)) {
@@ -26,7 +31,7 @@ export function sttTailTimingFor(providerId: string, opts: { openAiCustomEndpoin
     }
     if (providerId === 'local-whisper') return { idleMs: 30_000, timeoutMs: 120_000 };
     if (providerId === 'apple-speech') return { idleMs: 3_000, timeoutMs: 20_000 };
-    return { ...STREAMING_TAIL };
+    return SAYS_CONNECTED.has(providerId) ? { ...STREAMING_TAIL, saysConnected: true } : { ...STREAMING_TAIL };
 }
 
 /** Whether a provider reports work still on its way (an upload, a local final); false when it cannot say. */

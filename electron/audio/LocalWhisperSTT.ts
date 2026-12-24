@@ -647,9 +647,9 @@ export class LocalWhisperSTT extends EventEmitter {
 
     start(): void {
         if (this.isActive) return;
-        // Restarted while the previous stop() still holds a SHARED worker for
-        // its last sentence (Nemotron, or Cohere Transcribe with shared
-        // channels). Give that hold back first. Without this, spawnWorker
+        // Restarted while the previous stop() still holds a worker for its last
+        // sentence. Give that hold back first. Without this, for a SHARED worker
+        // (Nemotron, or Cohere Transcribe with shared channels) spawnWorker
         // joined the worker a second time under the same channel id and the
         // old drain limit stayed armed: when it came up it compared workers,
         // found the same shared one, and closed the channel the NEW meeting
@@ -657,8 +657,12 @@ export class LocalWhisperSTT extends EventEmitter {
         // released either, so the worker outlived every meeting. The sentence
         // still in flight belongs to the meeting that ended; it is dropped,
         // which is what the drain limit would have done with it.
-        // A worker of this channel's own is not shared and is left to its drain.
-        if (this.sharesWorker && this.worker) this.beginWorkerTermination(this.worker);
+        // A worker of this channel's own was left to its drain. The new one took
+        // its place here, so nothing ever stopped it or gave its ONNX slot back,
+        // and its last sentence came out in the new meeting, as did speech that
+        // still waited for it to load (2026-12-24).
+        if (this.worker) this.beginWorkerTermination(this.worker);
+        this.pendingAudio = [];
         this.isDrainingFinals = false;
         this.drainingFinalsInFlight = 0;
         this.isActive = true;

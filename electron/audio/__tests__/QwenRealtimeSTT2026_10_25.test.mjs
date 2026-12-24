@@ -53,13 +53,15 @@ test('48 kHz stereo is sent as 16 kHz mono, the two channels averaged', () => {
   assert.equal(pcm.readInt16LE(0), 2000);
 });
 
-test('audio before the session is ready is held, at most 2 s of it', () => {
+// 10 s as the other providers since 2026-12-24: 2 s did not cover one reconnect.
+test('audio before the session is ready is held, at most 10 s of it', () => {
   const stt = new QwenRealtimeSTT('k');
   stt.setSampleRate(16000);
   stt.active = true;
+  for (let i = 0; i < 90; i++) stt.write(tone(16000, 1, 100, 500));
+  assert.equal(stt.queuedBytes, 16000 * 2 * 9, 'nothing of 9 s is dropped');
   for (let i = 0; i < 30; i++) stt.write(tone(16000, 1, 100, 500));
-  assert.ok(stt.queuedBytes <= 16000 * 2 * 2, `queued ${stt.queuedBytes} bytes`);
-  assert.ok(stt.queuedBytes > 0);
+  assert.equal(stt.queuedBytes, 16000 * 2 * 10, 'of 12 s, the last 10');
 });
 
 test('language: auto and unsupported languages send no hint; French sends fr', () => {

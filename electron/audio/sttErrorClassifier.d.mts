@@ -14,3 +14,6 @@ export interface SttErrorClassification extends SttErrorDescription {
 export function describeSttError(err: unknown): SttErrorDescription;
 export function classifySttError(err: unknown): SttErrorClassification;
 export function restAccountVerdict(err: unknown): 'credits' | 'refused' | null;
+export function restUploadMayPassLater(err: unknown): boolean;
+export const MAIN_GIVES_UP_AFTER_ERRORS: number;
+export function restRetryDelayMs(errorsInARow: number): number;

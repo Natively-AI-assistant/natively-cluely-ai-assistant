@@ -154,3 +154,21 @@ export function restAccountVerdict(err) {
     if (httpStatus === 401 || httpStatus === 403) return 'refused';
     return null;
 }
+
+/**
+ * Whether the same upload may well go through a little later: no answer at
+ * all (no network, a timeout), 408, 429 or a server error. Any other status is
+ * about the request itself, which would only fail again.
+ */
+export function restUploadMayPassLater(err) {
+    const { httpStatus } = describeSttError(err);
+    return httpStatus === 0 || httpStatus === 408 || httpStatus === 429 || httpStatus >= 500;
+}
+
+/** Errors in a row after which main puts a stand-in on the channel, when the user has one (main.ts maxErrors). */
+export const MAIN_GIVES_UP_AFTER_ERRORS = 5;
+
+/** The wait before failed audio goes up again, after `errorsInARow`: 2, 4, 8, then 10 s. */
+export function restRetryDelayMs(errorsInARow) {
+    return Math.min(10_000, 2_000 * 2 ** Math.max(0, errorsInARow - 1));
+}

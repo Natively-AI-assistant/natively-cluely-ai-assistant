@@ -9510,9 +9510,11 @@ export class AppState {
         await new Promise(resolve => setTimeout(resolve, 250));
         // 1a. A REST provider (Groq: ~10 s chunks, issue #698) answers only
         //     after its upload: wait for one in flight or queued, up to 5 s.
+        //     So does OpenAI on a custom endpoint or its whisper-1 fallback
+        //     (nothing is pending on its live connection).
         //     Natively Pro waits for the server's `finished` (finish() above;
         //     it gives up by itself after NATIVELY_FINISH_WAIT_MS).
-        const restStts = [this.googleSTT, this.googleSTT_User].filter((s): s is RestSTT | NativelyProSTT => s instanceof RestSTT || s instanceof NativelyProSTT);
+        const restStts = [this.googleSTT, this.googleSTT_User].filter((s): s is RestSTT | OpenAIStreamingSTT | NativelyProSTT => s instanceof RestSTT || s instanceof OpenAIStreamingSTT || s instanceof NativelyProSTT);
         for (const deadline = Date.now() + 5_000; Date.now() < deadline && restStts.some((s) => s.hasPendingWork());) {
           await new Promise(resolve => setTimeout(resolve, 100));
         }

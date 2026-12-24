@@ -1,0 +1,201 @@
+// Google ends every speech stream after 305 s, so a meeting changes streams
+// every 4.5 minutes. The change destroyed the old stream in the same moment it
+// ended it, and with it the final of whatever was being said (2026-12-24).
+//
+// The compiled class runs on a fake client that "transcribes" the words it is
+// sent: interims while they come, the final a moment after a pause or after
+// end(), and nothing at all once the stream is destroyed. Timers are stepped.
+//
+// Platform: no platform branch in this class; one run covers darwin and win32.
+//
+// Run: npm run build:electron && node --test electron/audio/__tests__/GoogleSttRenewalKeepsWords2026_12_24.test.mjs
+
+import { test, before, after, beforeEach, afterEach, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+
+// No real client: it would look for credentials on the network.
+const Module = require('node:module');
+const realLoad = Module._load;
+Module._load = function (id, ...rest) {
+  return id === '@google-cloud/speech' ? { SpeechClient: class { streamingRecognize() { return googleStream(); } } } : realLoad.call(this, id, ...rest);
+};
+const { GoogleSTT } = require(path.resolve(__dirname, '../../../dist-electron/electron/audio/GoogleSTT.js'));
+
+/** Every stream Google was asked for. */
+let streams = [];
+function googleStream() {
+  const events = new EventEmitter();
+  const s = {
+    heard: [],
+    ended: false,
+    destroyed: false,
+    get writable() { return !s.ended && !s.destroyed; },
+    on(name, fn) { events.on(name, fn); return s; },
+    say(isFinal) {
+      if (s.destroyed || !s.heard.length) return;
+      const transcript = s.heard.join(' ');
+      if (isFinal) s.heard = [];
+      events.emit('data', { results: [{ isFinal, alternatives: [{ transcript, confidence: 0.9 }] }] });
+    },
+    write(pcm) {
+      assert.ok(s.writable, 'written to a stream that is over');
+      s.heard.push(`w${pcm.readInt16LE(0)}`);
+      s.say(false);
+      return true;
+    },
+    /** Google's own endpointing: a pause. */
+    pause() { s.say(true); },
+    end() {
+      if (s.ended) return;
+      s.ended = true;
+      setTimeout(() => { s.say(true); if (!s.destroyed) { events.emit('end'); events.emit('close'); } }, 400);
+    },
+    destroy() { s.destroyed = true; queueMicrotask(() => events.emit('close')); },
+    /** The call breaks off: no final for what it has heard. */
+    fail(code, message) { s.destroyed = true; events.emit('error', Object.assign(new Error(message), { code })); },
+  };
+  streams.push(s);
+  return s;
+}
+
+let stt;
+let lines;
+let errors;
+const finals = () => lines.filter((l) => l.isFinal).map((l) => l.text);
+const say = (...ns) => { for (const n of ns) { const b = Buffer.alloc(640); b.writeInt16LE(n, 0); stt.write(b); } };
+const pass = (ms) => mock.timers.tick(ms);
+const settle = () => new Promise((r) => setImmediate(r));
+
+const saved = {};
+before(() => { for (const k of ['log', 'warn', 'error']) { saved[k] = console[k]; console[k] = () => {}; } });
+after(() => { Object.assign(console, saved); Module._load = realLoad; });
+beforeEach(() => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  streams = [];
+  lines = [];
+  errors = [];
+  stt = new GoogleSTT('test');
+  stt.on('transcript', (l) => lines.push(l));
+  stt.on('error', (e) => errors.push(e));
+  stt.start();
+});
+afterEach(async () => { stt.stop(); await settle(); mock.timers.reset(); });
+
+test('a normal stretch: one stream, one line per sentence', () => {
+  say(1, 2, 3);
+  streams[0].pause();
+  say(4);
+  stt.notifySpeechEnded();
+  streams[0].pause();
+  pass(200_000);
+  assert.deepEqual(finals(), ['w1 w2 w3', 'w4']);
+  assert.equal(streams.length, 1);
+});
+
+test('somebody talks through the change without a pause: every word once and in order', () => {
+  const said = [];
+  for (let n = 1; n <= 320; n++) { say(n); said.push(`w${n}`); pass(1000); }
+  assert.equal(streams.length, 2);
+  assert.ok(streams[0].ended && streams[0].heard.length === 0);
+  streams[1].pause();
+  assert.deepEqual(finals().join(' ').split(' '), said);
+  assert.deepEqual(errors, []);
+});
+
+test('the change waits for the end of the sentence', () => {
+  pass(269_000);
+  say(1, 2);
+  pass(5000);
+  say(3);
+  assert.equal(streams.length, 1, 'changed in the middle of a sentence');
+  stt.notifySpeechEnded();
+  assert.equal(streams.length, 2);
+  say(4);
+  pass(400);
+  streams[1].pause();
+  assert.deepEqual(finals(), ['w1 w2 w3', 'w4']);
+  pass(100_000);
+  assert.equal(streams.length, 2, 'the next change is 4.5 minutes away again');
+});
+
+test('nobody is talking: it changes at 4:30, once', () => {
+  say(1);
+  streams[0].pause();
+  pass(270_000);
+  assert.equal(streams.length, 2);
+  stt.notifySpeechEnded();
+  pass(100_000);
+  assert.equal(streams.length, 2);
+});
+
+test('stop right after the change, or after finalize(): the last words do not reach the next meeting', async () => {
+  for (const letGo of [() => { pass(270_000); stt.notifySpeechEnded(); }, () => stt.finalize()]) {
+    lines = [];
+    say(1, 2);
+    letGo();
+    stt.stop();
+    await settle();
+    stt.start();
+    pass(5000);
+    assert.deepEqual(finals(), []);
+    say(7);
+    streams.at(-1).pause();
+    assert.deepEqual(finals(), ['w7']);
+  }
+});
+
+test('"Answer" in the middle of a sentence: its final still comes, and the next words are on a new stream', () => {
+  pass(2000);
+  say(1, 2);
+  stt.finalize();
+  say(3);
+  pass(400);
+  streams.at(-1).pause();
+  assert.deepEqual(finals(), ['w1 w2', 'w3']);
+  assert.equal(streams.length, 2);
+});
+
+test('the stream is lost in the middle of a sentence when the change is due: one new stream, with all that is said from then on', () => {
+  pass(269_000);
+  say(1);
+  pass(2000); // the change is due and waits for the pause
+  streams[0].fail(14, 'UNAVAILABLE');
+  say(2, 3);
+  stt.notifySpeechEnded();
+  streams.at(-1).pause();
+  pass(100_000);
+  assert.deepEqual(finals(), ['w2 w3']);
+  assert.equal(streams.length, 2);
+  assert.equal(errors.length, 1);
+});
+
+test('stop while it is lost: nothing opens and nothing is said any more', () => {
+  pass(269_000);
+  say(1);
+  pass(2000);
+  streams[0].fail(14, 'UNAVAILABLE');
+  stt.stop();
+  stt.notifySpeechEnded();
+  say(2);
+  pass(300_000);
+  assert.equal(streams.length, 1);
+  assert.deepEqual(finals(), []);
+});
+
+test('Google refuses for good while the change is due: the next speech end asks no more', () => {
+  pass(269_000);
+  say(1);
+  pass(2000);
+  streams[0].fail(7, 'PERMISSION_DENIED');
+  stt.notifySpeechEnded();
+  pass(300_000);
+  assert.equal(streams.length, 1);
+  assert.equal(errors.length, 1);
+});

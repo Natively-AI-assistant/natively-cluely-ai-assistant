@@ -7,7 +7,8 @@ import { SttReopenMark, type SttErrorReopen } from './sttReopen';
 
 const URL = 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime';
 const OUTPUT_RATE = 16_000;
-const MAX_BUFFER_MS = 2_000;
+/** Audio kept while no session is open, as much as the other providers keep: 2 s did not cover one reconnect (1 s of waiting, then the handshakes). */
+const MAX_BUFFER_MS = 10_000;
 const RECONNECT_COOLDOWN_MS = 30_000;
 const SUPPORTED_LANGUAGES = new Set([
     'zh', 'yue', 'en', 'ja', 'de', 'ko', 'ru', 'fr', 'pt', 'ar', 'it', 'es',
@@ -52,6 +53,10 @@ export class QwenRealtimeSTT extends EventEmitter {
     private socket: WebSocket | null = null;
     private active = false;
     private ready = false;
+    /** The open session was told its settings (they go out once). */
+    private configured = false;
+    /** Counts meetings: a session of an earlier one has nothing to say in this one (see stop()). */
+    private session = 0;
     private inputRate = 16_000;
     private channels = 1;
     private language: string | undefined;
@@ -83,8 +88,19 @@ export class QwenRealtimeSTT extends EventEmitter {
 
     setRecognitionLanguage(key: string): void {
         const iso = RECOGNITION_LANGUAGES[key]?.iso639?.split('-')[0];
-        this.language = key === 'auto' || !iso || !SUPPORTED_LANGUAGES.has(iso)
+        const language = key === 'auto' || !iso || !SUPPORTED_LANGUAGES.has(iso)
             ? undefined : iso;
+        if (language === this.language) return;
+        this.language = language;
+        // An open session kept the old language for the rest of the meeting
+        // (2026-12-24). A new one takes the audio from here on; the old one
+        // still says what it heard.
+        const old = this.socket;
+        if (!this.active || !old || !this.configured) return;
+        this.socket = null;
+        this.reopen.because('planned');
+        this.connect();
+        this.finish(old);
     }
 
     setCredentials(_path: string): void { /* API key is held in memory. */ }
@@ -110,7 +126,15 @@ export class QwenRealtimeSTT extends EventEmitter {
         this.queuedBytes = 0;
         const ws = this.socket;
         this.socket = null;
-        if (!ws) return;
+        // The last final still comes. main reconnects a channel with stop() and
+        // start() in one go, and there it belongs to the meeting; after a stop
+        // that lasts it would land in the next one.
+        queueMicrotask(() => { if (!this.active) this.session++; });
+        if (ws) this.finish(ws);
+    }
+
+    /** Ends a session that is not `this.socket` any more. */
+    private finish(ws: WebSocket): void {
         if (ws.readyState !== WebSocket.OPEN) {
             ws.terminate();
             return;
@@ -158,6 +182,8 @@ export class QwenRealtimeSTT extends EventEmitter {
         });
         this.socket = ws;
         this.ready = false;
+        this.configured = false;
+        const session = this.session;
 
         // terminate() below raises a second, generic error for the same refusal;
         // reported, it would turn main's 'failed' back into 'reconnecting'.
@@ -189,15 +215,16 @@ export class QwenRealtimeSTT extends EventEmitter {
             catch { return; }
 
             if (event.type === 'session.created') {
-                const session: Record<string, unknown> = {
+                const settings: Record<string, unknown> = {
                     input_audio_format: 'pcm',
                     sample_rate: OUTPUT_RATE,
                     turn_detection: {
                         type: 'server_vad', threshold: 0.0, silence_duration_ms: 400,
                     },
                 };
-                if (this.language) session.input_audio_transcription = { language: this.language };
-                ws.send(JSON.stringify({ event_id: this.eventId(), type: 'session.update', session }));
+                if (this.language) settings.input_audio_transcription = { language: this.language };
+                ws.send(JSON.stringify({ event_id: this.eventId(), type: 'session.update', session: settings }));
+                if (this.socket === ws) this.configured = true;
             } else if (event.type === 'session.updated') {
                 if (this.socket !== ws || !this.active) return;
                 this.ready = true;
@@ -210,14 +237,14 @@ export class QwenRealtimeSTT extends EventEmitter {
                 // clears "Transcription Reconnecting" after a reconnect (2026-11-09).
                 try { this.emit('connected', this.reopen.opened()); } catch { /* listeners never break the socket */ }
             } else if (event.type === 'conversation.item.input_audio_transcription.text') {
-                if (!this.active) return;
+                if (this.socket !== ws || !this.active) return;
                 const text = `${event.text ?? ''}${event.stash ?? ''}`.trim();
                 if (text) this.emit('transcript', { text, isFinal: false, confidence: 1 });
             } else if (event.type === 'conversation.item.input_audio_transcription.completed') {
                 const text = event.transcript?.trim();
-                if (text) this.emit('transcript', { text, isFinal: true, confidence: 1 });
+                if (text && session === this.session) this.emit('transcript', { text, isFinal: true, confidence: 1 });
             } else if (event.type === 'input_audio_buffer.speech_stopped') {
-                if (this.active) this.emit('endpoint', { type: 'speech_final', confidence: 1 });
+                if (this.active && this.socket === ws) this.emit('endpoint', { type: 'speech_final', confidence: 1 });
             } else if (event.type === 'error') {
                 if (this.active && this.socket === ws) {
                     const err = qwenEventError(event.error);
@@ -233,7 +260,7 @@ export class QwenRealtimeSTT extends EventEmitter {
         });
 
         ws.on('error', (error) => {
-            if (this.active && !refused) this.emit('error', error);
+            if (this.active && this.socket === ws && !refused) this.emit('error', error);
         });
 
         ws.on('close', (code) => {

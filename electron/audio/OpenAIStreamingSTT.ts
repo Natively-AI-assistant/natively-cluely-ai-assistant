@@ -14,8 +14,10 @@
  */
 
 import { EventEmitter } from 'events';
+import type { ClientRequest } from 'http';
 import WebSocket from 'ws';
-import { restAccountVerdict } from './sttErrorClassifier.mjs';
+import { MAIN_GIVES_UP_AFTER_ERRORS, restAccountVerdict, restRetryDelayMs, restUploadMayPassLater } from './sttErrorClassifier.mjs';
+import { retryAfterMs } from './RestSTT';
 import { safeDetachAndClose } from './wsSafeTeardown';
 import axios from 'axios';
 import FormData from 'form-data';
@@ -82,9 +84,15 @@ const KEEPALIVE_INTERVAL_MS = 20_000;
 /** Rolling audio ring-buffer: sized for worst-case raw INPUT audio (48kHz stereo 16-bit × 30s).
  *  The ring buffer stores PRE-RESAMPLED chunks from write(), not the 24kHz WS output. */
 const MAX_RING_BUFFER_BYTES = 48_000 * 2 * 2 * 30; // 5 760 000 bytes (48kHz stereo × 16-bit × 30s)
+/** Once a stand-in may be listening, only this much is kept, as the other providers do. */
+const STAND_IN_RING_BUFFER_SECONDS = 10;
+/** In the ring buffer: a live-model turn that ended here while no session was ready. An empty chunk, so it adds no audio. */
+const TURN_END = Buffer.alloc(0);
 
 /** REST safety-net flush interval when in REST fallback mode */
 const REST_SAFETY_NET_MS = 10_000;
+/** Audio of failed uploads kept to go up again: the newest this many seconds, as RestSTT keeps. */
+const REST_MAX_HELD_SECONDS = 60;
 
 /** Minimum buffered bytes before attempting a REST upload */
 const REST_MIN_UPLOAD_BYTES = 4_000;
@@ -143,6 +151,11 @@ export function openAiHandshakeVerdict(status: number, body: string): Error | nu
     });
 }
 
+/** A connect that never got to OpenAI: no address, no route, or no TCP connection. */
+function neverReachedOpenAi(err: NodeJS.ErrnoException | undefined): err is NodeJS.ErrnoException {
+    return err?.syscall === 'connect' || err?.syscall === 'getaddrinfo' || err?.code === 'ENOTFOUND' || err?.code === 'EAI_AGAIN';
+}
+
 export class OpenAIStreamingSTT extends EventEmitter {
     // Public config
     private apiKey: string;
@@ -162,6 +175,8 @@ export class OpenAIStreamingSTT extends EventEmitter {
     private wsModelIndex = 0;           // index into WS_MODELS
     private wsFailures   = 0;           // consecutive failures for current WS model
     private reconnectAttempts = 0;
+    /** Retryable errors since the last final line: main's own count, which start() does not reset either. */
+    private errorsSinceFinal = 0;
     private reconnectTimer: NodeJS.Timeout | null = null;
     private keepAliveTimer: NodeJS.Timeout | null = null;
     private connectionTimeoutTimer: NodeJS.Timeout | null = null;
@@ -192,6 +207,14 @@ export class OpenAIStreamingSTT extends EventEmitter {
     private restTotalBytes         = 0;
     private restSafetyTimer: NodeJS.Timeout | null = null;
     private restIsUploading        = false;
+    /** Audio of a failed upload is back in restChunks and goes up again when this fires. */
+    private restRetryTimer: NodeJS.Timeout | null = null;
+    /** That audio passed the silence check once; the silence after it must not make it fail now. */
+    private restHasFailedAudio     = false;
+    /** After a 429 with a retry-after: upload nothing until this time. */
+    private restRateLimitedUntil   = 0;
+    /** Counts meetings: an upload that outlives its own has no say in the next one. */
+    private session                = 0;
     private restFlushPending       = false;
 
     // Custom OpenAI-compatible endpoint (e.g. self-hosted Speaches). When set, the
@@ -316,6 +339,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         // after restart isn't surprise-deferred by an orphaned axios promise.
         this.restIsUploading  = false;
         this.restFlushPending = false;
+        this.restHasFailedAudio = false;
         this.reopen.clear();
         this.turnCoalescer.reset();
         this.liveItems.reset();
@@ -336,10 +360,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         if (!this.isActive) return;
         console.log('[OpenAIStreaming] Stopping...');
         this.silenceTail.cancel();
-        this._flushTurnCoalescer();
-        // Nothing more will complete on this socket: pending live text is final.
-        const livePending = this.liveItems.flush();
-        if (livePending) this._emitTranscript(livePending, true);
+        this._finishPendingText();
         this.isActive        = false;
         this.shouldReconnect = false;
 
@@ -379,6 +400,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         this._clearTimers();
         this._closeWs(false);
         this._stopRestTimer();
+        this._clearRestRetry();
 
         this.restChunks     = [];
         this.restTotalBytes = 0;
@@ -397,6 +419,8 @@ export class OpenAIStreamingSTT extends EventEmitter {
         this.ringBufferBytes = 0;
         this.pcmAccumulator = [];
         this.pcmAccumulatorLen = 0;
+        // As in RestSTT.stop(): start() right behind this one is the same meeting.
+        queueMicrotask(() => { if (!this.isActive) this.session++; });
     }
 
     public write(chunk: Buffer): void {
@@ -412,8 +436,9 @@ export class OpenAIStreamingSTT extends EventEmitter {
             // Out of credits: no socket will open this meeting, so nothing
             // would ever flush a pre-buffer — don't fill one.
             if (this.outOfCredits) return;
-            // Always push to ring-buffer while not yet connected (pre-buffer)
-            if (!this.isSessionReady) {
+            // Always push to ring-buffer while not yet connected (pre-buffer),
+            // and while the socket is closing: what is written then is dropped.
+            if (!this.isSessionReady || this.ws?.readyState !== WebSocket.OPEN) {
                 this._ringBufferPush(chunk);
                 // Lazy connect only when there is no socket at all. Between a
                 // socket's 'open' and its session.created, isConnecting is
@@ -472,7 +497,13 @@ export class OpenAIStreamingSTT extends EventEmitter {
      * emitted error advances main.ts's consecutive-error counter.
      */
     private _commitLiveTurn(): void {
-        if (this.ws?.readyState !== WebSocket.OPEN || !this.isSessionReady) return;
+        if (this.ws?.readyState !== WebSocket.OPEN || !this.isSessionReady) {
+            // Reconnecting: the turn ends after the audio that is waiting. The end
+            // used to be dropped, and the sentence had no final until the next one
+            // ended (2026-12-24).
+            this._ringBufferPush(TURN_END);
+            return;
+        }
         this._sendAccumulated();
         if (!this.speechSinceCommit || this.appendedSinceCommitSamples < LIVE_COMMIT_MIN_SAMPLES) return;
         try {
@@ -487,11 +518,11 @@ export class OpenAIStreamingSTT extends EventEmitter {
 
     /**
      * In REST mode (a custom endpoint, or the whisper-1 fallback), an upload
-     * is on its way or queued: a transcript may still come. Read by
+     * is on its way, queued or to be tried again: a transcript may still come. Read by
      * dictation's last-words wait only.
      */
     public hasPendingWork(): boolean {
-        return this.isActive && this.mode === 'rest' && (this.restIsUploading || this.restFlushPending);
+        return this.isActive && this.mode === 'rest' && (this.restIsUploading || this.restFlushPending || this.restRetryTimer !== null);
     }
 
     public finalize(): void {
@@ -499,6 +530,15 @@ export class OpenAIStreamingSTT extends EventEmitter {
         if (this.mode === 'rest') {
             console.log('[OpenAIStreaming][REST] Finalize — flushing buffer');
             this._restFlushAndUpload();
+            return;
+        }
+        if (this._isLiveModel()) {
+            // The same turn end as at a speech end: kept while reconnecting, and
+            // nothing when nothing waits at the server. OpenAI answers an empty
+            // commit with an error: a dictation threw its live text away for it
+            // and uploaded the recording again, and in a meeting main counts it
+            // towards the five that give the channel up (2026-12-24).
+            this._commitLiveTurn();
             return;
         }
         if (this.ws?.readyState !== WebSocket.OPEN || !this.isSessionReady) return;
@@ -561,10 +601,13 @@ export class OpenAIStreamingSTT extends EventEmitter {
         // streamingStttWsOptions: IPv4-only DNS + 15s handshake cap (dnsHelpers.ts).
         // Bound to a local so every handler below can check it still owns
         // this.ws before touching shared state (F-203, as in Soniox/Deepgram).
+        let request: ClientRequest | undefined;
+        let connectError: Error | undefined;
         const ws = new WebSocket(REALTIME_WS_URL, streamingStttWsOptions({
             headers: {
                 Authorization: `Bearer ${this.apiKey}`,
             },
+            finishRequest: (req: ClientRequest) => { request = req; req.end(); },
         }) as WebSocket.ClientOptions);
         this.ws = ws;
 
@@ -590,6 +633,10 @@ export class OpenAIStreamingSTT extends EventEmitter {
         this.connectionTimeoutTimer = setTimeout(() => {
             console.warn(`[OpenAIStreaming] WebSocket connection timed out after 10s (attempt=${this.reconnectAttempts + 1})`);
             if (this.ws) {
+                // Read before the teardown: is TCP itself still unanswered?
+                if (request?.socket?.connecting) {
+                    connectError = Object.assign(new Error('connect ETIMEDOUT api.openai.com:443'), { code: 'ETIMEDOUT', syscall: 'connect' });
+                }
                 // safeDetachAndClose (F-201): the socket is CONNECTING here by
                 // construction (this timer is cleared in 'open'), and a bare
                 // strip-then-close turns ws's abort error into an
@@ -597,7 +644,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
                 safeDetachAndClose(this.ws);
                 this.ws = null;
                 this.isConnecting = false;
-                this._handleWsClose(1006, Buffer.from('Connection Timeout'));
+                this._handleWsClose(1006, Buffer.from('Connection Timeout'), connectError);
             }
         }, 10_000);
 
@@ -656,12 +703,13 @@ export class OpenAIStreamingSTT extends EventEmitter {
         ws.on('error', (err: Error) => {
             console.error(`[OpenAIStreaming] WS error: ${err.message}`);
             // The 'close' event will follow, so we handle reconnect there.
+            connectError = err;
         });
 
         ws.on('close', (code: number, reason: Buffer) => {
             if (ws !== this.ws) return;
             this.ws = null;
-            this._handleWsClose(code, reason);
+            this._handleWsClose(code, reason, connectError);
         });
     }
 
@@ -741,7 +789,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         };
     }
 
-    private _handleWsClose(code: number, reason: Buffer): void {
+    private _handleWsClose(code: number, reason: Buffer, cause?: Error): void {
         this.isConnecting   = false;
         this.isSessionReady = false;
         // Tear down per-connect timers + keepalive. We deliberately leave
@@ -750,9 +798,21 @@ export class OpenAIStreamingSTT extends EventEmitter {
         this._clearKeepAlive();
         this._clearConnectAndSessionTimers();
         console.log(`[OpenAIStreaming] WS closed (code=${code}, reason=${reason.toString() || 'none'})`);
+        this._finishPendingText();
 
         if (!this.shouldReconnect) return;
         this.reopen.lost(code);
+
+        if (neverReachedOpenAi(cause)) {
+            // The next model and the REST fallback use the same host, so walking
+            // on to them could not help: ~17 s without a network used to leave
+            // the rest of the meeting on whisper-1 uploads (2026-12-24). The
+            // same model tries again, and main hears of every attempt: it shows
+            // "reconnecting", and after five hands over to a stand-in.
+            this._reportError(cause);
+            this._scheduleWsReconnect();
+            return;
+        }
 
         // Count this as a failure
         this.wsFailures++;
@@ -770,7 +830,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
                 // no transcripts, just dead air.
                 const msg = 'All WebSocket transcription models failed — falling back to whisper-1 REST';
                 console.warn(`[OpenAIStreaming] ${msg}`);
-                this.emit('error', new Error(msg));
+                this._reportError(new Error(msg));
                 this._switchToRest();
             } else {
                 const nextModel = WS_MODELS[this.wsModelIndex];
@@ -960,7 +1020,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
                 const expired = msg.error?.code === 'session_expired';
                 if (expired) this.reopen.ending('planned');
                 const reopen: SttErrorReopen = expired ? 'planned' : 'none';
-                this.emit('error', Object.assign(new Error(errMsg), { reopen }));
+                this._reportError(Object.assign(new Error(errMsg), { reopen }));
                 break;
             }
 
@@ -984,12 +1044,30 @@ export class OpenAIStreamingSTT extends EventEmitter {
             }
             this.lastFinalEmitText = trimmed;
             this.lastFinalEmitAt = now;
+            this.errorsSinceFinal = 0;
         }
         this.emit('transcript', {
             text:       trimmed,
             isFinal,
             confidence: 1.0,
         });
+    }
+
+    /** An error that is retried; main counts these up to a stand-in. */
+    private _reportError(err: Error): void {
+        this.errorsSinceFinal++;
+        this.emit('error', err);
+    }
+
+    /**
+     * The session is over and completes nothing more, so what it has heard is
+     * final. Left pending, a sentence cut by a lost socket was glued to all
+     * later interims and became a line only at stop() (2026-12-24).
+     */
+    private _finishPendingText(): void {
+        this._flushTurnCoalescer();
+        const livePending = this.liveItems.flush();
+        if (livePending) this._emitTranscript(livePending, true);
     }
 
     private _flushTurnCoalescer(): void {
@@ -1118,6 +1196,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         this.pcmAccumulator = [];
         this.pcmAccumulatorLen = 0;
         // Timers were already cleared at the top of this method via _clearTimers().
+        this._finishPendingText();
     }
 
     private _scheduleWsReconnect(): void {
@@ -1202,9 +1281,13 @@ export class OpenAIStreamingSTT extends EventEmitter {
         this.ringBuffer.push(chunk);
         this.ringBufferBytes += chunk.length;
 
-        // Evict oldest chunks when over limit
+        // Evict oldest chunks when over limit. A stand-in hears what is said from
+        // the fifth error on: sent again on the way back, its words would come twice.
+        const limit = this.errorsSinceFinal >= MAIN_GIVES_UP_AFTER_ERRORS
+            ? this.inputSampleRate * this.numChannels * (BITS_PER_SAMPLE / 8) * STAND_IN_RING_BUFFER_SECONDS
+            : MAX_RING_BUFFER_BYTES;
         let evictedBytesThisCall = 0;
-        while (this.ringBufferBytes > MAX_RING_BUFFER_BYTES && this.ringBuffer.length > 0) {
+        while (this.ringBufferBytes > limit && this.ringBuffer.length > 0) {
             const evicted = this.ringBuffer.shift()!;
             this.ringBufferBytes -= evicted.length;
             evictedBytesThisCall += evicted.length;
@@ -1219,7 +1302,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
                 this.ringEvictedThisSession = true;
                 console.warn(
                     `[OpenAIStreaming] Ring buffer evicted ${evictedBytesThisCall} bytes ` +
-                    `(cap=${MAX_RING_BUFFER_BYTES}). Session not yet ready — leading audio dropped.`
+                    `(cap=${limit}). Session not yet ready — leading audio dropped.`
                 );
                 this.emit('warning', {
                     code: 'ring_buffer_eviction',
@@ -1237,7 +1320,8 @@ export class OpenAIStreamingSTT extends EventEmitter {
         const chunks = this.ringBuffer.splice(0);
         this.ringBufferBytes = 0;
         for (const chunk of chunks) {
-            this._sendWsAudioChunk(chunk);
+            if (chunk !== TURN_END) this._sendWsAudioChunk(chunk);
+            else if (this._isLiveModel()) this._commitLiveTurn();
         }
     }
 
@@ -1293,6 +1377,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         if (!this.isActive) return;
 
         if (this.restChunks.length === 0 || this.restTotalBytes < REST_MIN_UPLOAD_BYTES) return;
+        if (Date.now() < this.restRateLimitedUntil) return; // restRetryTimer sends it all
         if (this.restIsUploading) {
             this.restFlushPending = true;
             return;
@@ -1300,6 +1385,9 @@ export class OpenAIStreamingSTT extends EventEmitter {
 
         // Reset safety-net timer to prevent double-flush
         this._startRestTimer();
+        this._clearRestRetry(); // this upload carries that audio
+        const again = this.restHasFailedAudio;
+        this.restHasFailedAudio = false;
 
         const chunks = this.restChunks.splice(0);
         this.restTotalBytes = 0;
@@ -1307,7 +1395,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         const rawPcm = Buffer.concat(chunks);
 
         // Skip silent buffers
-        if (this._isSilent(rawPcm)) {
+        if (this._isSilent(rawPcm) && !again) {
             if (Math.random() < 0.1) {
                 console.log(`[OpenAIStreaming][REST] Skipping silent buffer (${rawPcm.length} bytes)`);
             }
@@ -1318,11 +1406,14 @@ export class OpenAIStreamingSTT extends EventEmitter {
         const pcm16k = this._resamplePcm16(rawPcm, REST_SAMPLE_RATE);
         const wavBuffer = this._addWavHeader(pcm16k, REST_SAMPLE_RATE);
         this.restIsUploading = true;
+        const session = this.session;
 
         try {
             const transcript = await this._restUpload(wavBuffer);
+            if (session !== this.session) return; // another meeting by now
             if (transcript && transcript.trim().length > 0) {
                 console.log(`[OpenAIStreaming][REST] Transcript received`, { length: transcript.trim().length });
+                this.errorsSinceFinal = 0;
                 this.emit('transcript', {
                     text:       transcript.trim(),
                     isFinal:    true,
@@ -1331,6 +1422,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
             }
         } catch (err) {
             console.error('[OpenAIStreaming][REST] Upload error:', err);
+            if (session !== this.session) return;
             if (restAccountVerdict(err)) {
                 // No credits or a refused key: the same for every later upload.
                 // outOfCredits stops write() from buffering for this meeting
@@ -1341,14 +1433,53 @@ export class OpenAIStreamingSTT extends EventEmitter {
             }
             // An upload: there is no connection to lose.
             const reopen: SttErrorReopen = 'none';
-            this.emit('error', Object.assign(err instanceof Error ? err : new Error(String(err)), { reopen }));
+            this._reportError(Object.assign(err instanceof Error ? err : new Error(String(err)), { reopen }));
+            if (this.isActive && session === this.session && restUploadMayPassLater(err)
+                && this.errorsSinceFinal < MAIN_GIVES_UP_AFTER_ERRORS) {
+                this._restHoldForRetry(chunks, err);
+            }
         } finally {
-            this.restIsUploading = false;
-            if (this.restFlushPending) {
-                this.restFlushPending = false;
-                this._restFlushAndUpload();
+            if (session === this.session) {
+                this.restIsUploading = false;
+                if (this.restFlushPending) {
+                    this.restFlushPending = false;
+                    this._restFlushAndUpload();
+                }
             }
         }
+    }
+
+    /**
+     * No answer, a rate limit or a server error: the clip used to be dropped,
+     * up to 10 s of speech (2026-12-24). It goes up again, with what arrived
+     * meanwhile, after a short wait or with the next speech end; not from the
+     * fifth error on (RestSTT.holdForRetry says why).
+     */
+    private _restHoldForRetry(failed: Buffer[], err: unknown): void {
+        this.restHasFailedAudio = true;
+        this.restChunks = failed.concat(this.restChunks);
+        this.restTotalBytes = this.restChunks.reduce((n, c) => n + c.length, 0);
+        const maxBytes = this.inputSampleRate * this.numChannels * (BITS_PER_SAMPLE / 8) * REST_MAX_HELD_SECONDS;
+        while (this.restTotalBytes > maxBytes && this.restChunks.length > 1) {
+            this.restTotalBytes -= this.restChunks.shift()!.length;
+        }
+
+        const response = (err as { response?: { status?: number; headers?: Record<string, unknown> } })?.response;
+        const retryAfter = response?.status === 429 ? retryAfterMs(response.headers?.['retry-after']) : null;
+        const wait = retryAfter ?? restRetryDelayMs(this.errorsSinceFinal);
+        this._clearRestRetry();
+        if (retryAfter !== null) this.restRateLimitedUntil = Date.now() + retryAfter;
+        console.warn(`[OpenAIStreaming][REST] Upload failed — keeping ${this.restTotalBytes} bytes, trying again in ${wait} ms`);
+        this.restRetryTimer = setTimeout(() => {
+            this._clearRestRetry();
+            this._restFlushAndUpload();
+        }, wait);
+    }
+
+    private _clearRestRetry(): void {
+        if (this.restRetryTimer) clearTimeout(this.restRetryTimer);
+        this.restRetryTimer = null;
+        this.restRateLimitedUntil = 0;
     }
 
     private async _restUpload(wavBuffer: Buffer): Promise<string> {

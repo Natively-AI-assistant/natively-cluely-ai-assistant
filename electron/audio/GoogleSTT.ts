@@ -194,12 +194,11 @@ export class GoogleSTT extends EventEmitter {
     }
 
     /**
-     * No-op for GoogleSTT — Google handles VAD server-side.
-     * This method exists for interface consistency with RestSTT so that
-     * main.ts can call notifySpeechEnded() without type-casting to `any`.
+     * Google STT detects speech boundaries server-side. Only a renewal that is
+     * due (see PROACTIVE_RESTART_MS) waits for this pause, to cut no word in two.
      */
     public notifySpeechEnded(): void {
-        // Intentionally empty. Google STT detects speech boundaries server-side.
+        if (this.renewalDue) this.renewStream();
     }
 
     public setAudioChannelCount(count: number): void {
@@ -361,6 +360,9 @@ export class GoogleSTT extends EventEmitter {
             this.stream.destroy();
             this.stream = null;
         }
+        // Their last words would land in the next meeting.
+        for (const stream of this.finishingStreams) stream.destroy();
+        this.finishingStreams.clear();
 
         this.closeDumpStream();
     }
@@ -368,14 +370,25 @@ export class GoogleSTT extends EventEmitter {
     public finalize(): void {
         if (!this.isActive || !this.stream) return;
         console.log(`[GoogleSTT/${this.label}] Finalize — ending gRPC stream to flush final transcript`);
-        try {
-            this.stream.end();
-        } catch (err) {
-            console.error(`[GoogleSTT/${this.label}] Finalize end() failed:`, err);
+        this.letStreamFinish();
+    }
+
+    /** The audio of this stream is over; its last words still come, as a final. */
+    private letStreamFinish(): void {
+        if (this.stream) {
+            this.finishingStreams.add(this.stream);
+            try {
+                this.stream.end();
+            } catch (err) {
+                console.error(`[GoogleSTT/${this.label}] end() failed:`, err);
+            }
         }
         this.isStreaming = false;
         this.stream = null;
     }
+
+    /** Streams let go by letStreamFinish(), until they have ended. */
+    private finishingStreams = new Set<any>();
 
     private buffer: Buffer[] = [];
     private isConnecting = false;
@@ -384,8 +397,13 @@ export class GoogleSTT extends EventEmitter {
     // Google's streamingRecognize hard-kills any stream after 305 seconds.
     // We proactively restart at 4:30 (270s) to prevent the forced close from
     // causing a 1-second gap in transcription during long interviews.
+    // In the middle of a sentence it waits for the next pause, up to 4:55.
     private proactiveRestartTimer: NodeJS.Timeout | null = null;
     private static readonly PROACTIVE_RESTART_MS = 270_000; // 4 min 30 sec
+    private static readonly PROACTIVE_RESTART_LATEST_MS = 295_000; // 4 min 55 sec
+    private renewalDue = false;
+    /** The newest text is not final yet: somebody is in the middle of a sentence. */
+    private midSentence = false;
 
     /**
      * True only if every byte of the chunk is zero (a Rust-DSP keepalive frame).
@@ -730,6 +748,7 @@ export class GoogleSTT extends EventEmitter {
                 );
             })
             .on('end', () => {
+                this.finishingStreams.delete(stream);
                 if (stream !== this.stream) return; // F-203 stale-stream guard
                 console.log(`[GoogleSTT/${this.label}] Stream ended server-side (idle timeout)`);
                 this.isConnecting = false;
@@ -737,6 +756,7 @@ export class GoogleSTT extends EventEmitter {
                 this.stream = null;
             })
             .on('close', () => {
+                this.finishingStreams.delete(stream);
                 if (stream !== this.stream) return; // F-203 stale-stream guard
                 console.log(`[GoogleSTT/${this.label}] Stream closed server-side`);
                 this.isConnecting = false;
@@ -752,6 +772,7 @@ export class GoogleSTT extends EventEmitter {
 
                     if (transcript) {
                         console.log(`[GoogleSTT/${this.label}] Transcript received`, { final: isFinal, length: transcript.length });
+                        if (stream === this.stream) this.midSentence = !isFinal;
                         this.emit('transcript', {
                             text: transcript,
                             isFinal,
@@ -778,17 +799,27 @@ export class GoogleSTT extends EventEmitter {
         // Without this, the server closes the stream at 305s causing up to 1s of
         // lost audio until the lazy reconnect in write() fires.
         if (this.proactiveRestartTimer) clearTimeout(this.proactiveRestartTimer);
+        this.renewalDue = false;
+        this.midSentence = false;
         this.proactiveRestartTimer = setTimeout(() => {
-            this.proactiveRestartTimer = null;
-            if (!this.isActive) return;
-            console.log(`[GoogleSTT/${this.label}] Proactive stream restart at 4:30 to preempt Google's 305s limit`);
-            if (this.stream) {
-                this.stream.end();
-                this.stream.destroy();
-                this.stream = null;
-            }
-            this.isStreaming = false;
-            this.startStream();
+            if (!this.midSentence) { this.renewStream(); return; }
+            this.renewalDue = true;
+            this.proactiveRestartTimer = setTimeout(
+                () => this.renewStream(),
+                GoogleSTT.PROACTIVE_RESTART_LATEST_MS - GoogleSTT.PROACTIVE_RESTART_MS,
+            );
         }, GoogleSTT.PROACTIVE_RESTART_MS);
+    }
+
+    /**
+     * The next stream takes over before Google's 305 s limit ends this one. This
+     * one still owes the final of what it has heard: destroying it here lost
+     * the sentence being spoken, every 4.5 minutes (2026-12-24).
+     */
+    private renewStream(): void {
+        if (!this.isActive || this.isFatalError) return;
+        console.log(`[GoogleSTT/${this.label}] Proactive stream restart to preempt Google's 305s limit`);
+        this.letStreamFinish();
+        this.startStream();
     }
 }

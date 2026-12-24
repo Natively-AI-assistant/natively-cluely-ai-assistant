@@ -444,10 +444,13 @@ export class NativelyProSTT extends EventEmitter {
         // Reconnect with new language if already running.
         // Set intentionalClose=true so the ws.on('close') handler does NOT
         // also schedule a reconnect — we call connect() ourselves below.
-        // Same gating as setSampleRate: only reconnect when the handshake has
-        // committed (isConnected). If we're still mid-connect, the upcoming
-        // 'open' handler will use the just-updated language fields.
-        if (this.isActive && this.isConnected) {
+        // Same gating as setSampleRate: the auth frame carries the language and
+        // goes out in 'open', so before that the frame picks the new one up, and
+        // after that only a new socket does. `isConnected` came a round trip too
+        // late: a change in between was ignored for the whole meeting (2026-12-24).
+        const socket = this.ws;
+        const preHandshake = !socket || socket.readyState === WebSocket.CONNECTING;
+        if (this.isActive && !preHandshake) {
             console.log('[NativelyProSTT] Language changed while active — reconnecting');
             this.reconnectAttempts = 0;  // reset counter so the new session starts fresh
             this.intentionalClose  = true;
