@@ -1,6 +1,7 @@
 import { app, shell } from 'electron';
 import fs from 'fs';
 import path from 'path';
+import { throughLockSync, writeFileAtomicSync } from './outputs/atomicFile';
 
 export type SkillSource = 'userData' | 'builtin';
 
@@ -25,6 +26,7 @@ export interface SkillDetails extends SkillSummary {
 const MAX_SKILL_FILE_BYTES = 100 * 1024;
 const SKILL_FILE_NAME = 'SKILL.md';
 const SKILLS_STATE_FILE_NAME = '.skills-state.json';
+const NOT_SAVED = { success: false, error: 'Could not update this skill.' };
 
 interface SkillsState {
   disabledFolders: string[];
@@ -735,7 +737,8 @@ ${skill.instructions}
   // present so the sidecar array doesn't accumulate orphan entries.
   private pruneDeletedFolder(folderName: string): void {
     try {
-      const state = this.readSkillsState();
+      const state = this.savedSkillsState(true);
+      if (!state) return;
       // Both sets: a skill installed later into the same folder name must not
       // inherit "disabled" or "Use in every answer" from the one deleted.
       if (state.disabledFolders.includes(folderName) || state.alwaysOnFolders.includes(folderName)) {
@@ -761,23 +764,12 @@ ${skill.instructions}
     if (!skill.filePath) return { success: false, error: 'Skill has no on-disk location.' };
 
     const folderName = path.basename(path.dirname(skill.filePath));
-    const state = this.readSkillsState();
-    const currentlyDisabled = state.disabledFolders.includes(folderName);
-
-    if (enabled && currentlyDisabled) {
-      this.writeSkillsState({
-        ...state,
-        disabledFolders: state.disabledFolders.filter(f => f !== folderName),
-      });
-    } else if (!enabled && !currentlyDisabled) {
-      this.writeSkillsState({
-        ...state,
-        disabledFolders: [...state.disabledFolders, folderName],
-      });
-    }
+    const state = this.savedSkillsState(true);
+    if (!state) return NOT_SAVED;
     // If the desired state already matches what's persisted, no-op (don't write).
-
-    return { success: true };
+    if (enabled === !state.disabledFolders.includes(folderName)) return { success: true };
+    const disabledFolders = enabled ? state.disabledFolders.filter(f => f !== folderName) : [...state.disabledFolders, folderName];
+    return this.writeSkillsState({ ...state, disabledFolders }) ? { success: true } : NOT_SAVED;
   }
 
   /** The "Use in every answer" switch. Keyed by folder, like the disabled set. */
@@ -786,8 +778,8 @@ ${skill.instructions}
     if (!skill) return { success: false, error: `Skill "${id}" not found.` };
     if (!skill.filePath) return { success: false, error: 'Skill has no on-disk location.' };
     const folderName = path.basename(path.dirname(skill.filePath));
-    const state = this.readSkillsState();
-    const current = state.alwaysOnFolders.includes(folderName);
+    const state = this.savedSkillsState(true);
+    if (!state) return NOT_SAVED;
     if (alwaysOn) {
       // Refused here, where the user sees it. It used to be left out of every answer with the switch on.
       const others = [...this.everyAnswerBlocks(this.loadSkills().filter(s => s.id !== skill.id)).values()].join('').length;
@@ -800,12 +792,9 @@ ${skill.instructions}
         };
       }
     }
-    if (alwaysOn && !current) {
-      this.writeSkillsState({ ...state, alwaysOnFolders: [...state.alwaysOnFolders, folderName] });
-    } else if (!alwaysOn && current) {
-      this.writeSkillsState({ ...state, alwaysOnFolders: state.alwaysOnFolders.filter(f => f !== folderName) });
-    }
-    return { success: true };
+    if (alwaysOn === state.alwaysOnFolders.includes(folderName)) return { success: true };
+    const alwaysOnFolders = alwaysOn ? [...state.alwaysOnFolders, folderName] : state.alwaysOnFolders.filter(f => f !== folderName);
+    return this.writeSkillsState({ ...state, alwaysOnFolders }) ? { success: true } : NOT_SAVED;
   }
 
   /**
@@ -859,39 +848,35 @@ ${skill.instructions}
     }
   }
 
-  // Sidecar persistence for non-destructive per-skill state (currently just
-  // "disabled" flag). Stored as JSON next to the skill folders. Defensive
-  // reader: a missing/corrupt file is treated as empty rather than throwing,
-  // matching the console.warn-on-fail style used throughout this file.
-  private readSkillsState(): SkillsState {
-    const statePath = path.join(this.skillsDir, SKILLS_STATE_FILE_NAME);
+  // Sidecar persistence for non-destructive per-skill state (disabled, "Use in
+  // every answer"). Stored as JSON next to the skill folders. A missing or
+  // damaged file is no state. Null: it is there but another program holds it,
+  // so nothing may be saved over switches this could not see. Only a change
+  // waits for the file; an answer does not.
+  private savedSkillsState(toChange: boolean): SkillsState | null {
+    const read = () => fs.readFileSync(path.join(this.skillsDir, SKILLS_STATE_FILE_NAME), 'utf8');
     try {
-      if (!fs.existsSync(statePath)) return { disabledFolders: [], alwaysOnFolders: [] };
-      const raw = fs.readFileSync(statePath, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return { disabledFolders: [], alwaysOnFolders: [] };
+      const parsed = JSON.parse(toChange ? throughLockSync(read) : read());
       const strings = (v: unknown): string[] => Array.isArray(v) ? v.filter((x: unknown): x is string => typeof x === 'string') : [];
-      return {
-        disabledFolders: strings(parsed.disabledFolders),
-        alwaysOnFolders: strings(parsed.alwaysOnFolders),
-      };
+      return { disabledFolders: strings(parsed?.disabledFolders), alwaysOnFolders: strings(parsed?.alwaysOnFolders) };
     } catch (error: any) {
-      console.warn('[SkillsManager] Failed to read skills state file, defaulting to empty:', error?.message || error);
-      return { disabledFolders: [], alwaysOnFolders: [] };
+      if (error?.code !== 'ENOENT') console.warn('[SkillsManager] Failed to read skills state file:', error?.message || error);
+      return error?.code && error.code !== 'ENOENT' ? null : { disabledFolders: [], alwaysOnFolders: [] };
     }
   }
 
-  // Atomic write: tmp file + rename, so a crash mid-write can't leave a
-  // half-written JSON file that subsequent reads would have to defend against.
-  private writeSkillsState(state: SkillsState): void {
-    const statePath = path.join(this.skillsDir, SKILLS_STATE_FILE_NAME);
-    const tmpPath = statePath + '.tmp';
+  private readSkillsState(): SkillsState {
+    return this.savedSkillsState(false) ?? { disabledFolders: [], alwaysOnFolders: [] };
+  }
+
+  /** False when it was not saved. */
+  private writeSkillsState(state: SkillsState): boolean {
     try {
-      fs.writeFileSync(tmpPath, JSON.stringify(state, null, 2), 'utf8');
-      fs.renameSync(tmpPath, statePath);
+      writeFileAtomicSync(path.join(this.skillsDir, SKILLS_STATE_FILE_NAME), JSON.stringify(state, null, 2));
+      return true;
     } catch (error: any) {
       console.warn('[SkillsManager] Failed to write skills state file:', error?.message || error);
-      try { fs.rmSync(tmpPath, { force: true }); } catch { /* best effort */ }
+      return false;
     }
   }
 

@@ -8,6 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import * as crypto from 'crypto';
 import { deriveFallbackKey, encryptCredentialBlob, decryptCredentialBlob } from './credentialFallbackCrypto';
+import { throughLockSync } from './outputs/atomicFile';
 // Pure, dependency-free predicates — the single source of truth for "can this
 // custom provider carry an image" and "does it stay on this machine". Imported
 // rather than re-implemented: the duplicated `multimodal === true` test that
@@ -642,8 +643,8 @@ export class CredentialsManager {
     private readStoreForResolution(which: 'keyring' | 'fallback'): StoredCredentials | null {
         try {
             const raw = which === 'keyring'
-                ? safeStorage.decryptString(fs.readFileSync(CREDENTIALS_PATH))
-                : decryptCredentialBlob(fs.readFileSync(FALLBACK_PATH), this.getFallbackKey());
+                ? safeStorage.decryptString(throughLockSync(() => fs.readFileSync(CREDENTIALS_PATH)))
+                : decryptCredentialBlob(throughLockSync(() => fs.readFileSync(FALLBACK_PATH)), this.getFallbackKey());
             const parsed = JSON.parse(raw);
             return (typeof parsed === 'object' && parsed !== null) ? parsed : null;
         } catch {
@@ -2647,7 +2648,7 @@ export class CredentialsManager {
         this.keyringNotRead = false;
         this.storedSetUnknown = false;
         if (fs.existsSync(CREDENTIALS_PATH)) {
-            fs.unlinkSync(CREDENTIALS_PATH);
+            throughLockSync(() => fs.unlinkSync(CREDENTIALS_PATH));
         }
         const plaintextPath = CREDENTIALS_PATH + '.json';
         if (fs.existsSync(plaintextPath)) {
@@ -2727,7 +2728,7 @@ export class CredentialsManager {
         if (fs.existsSync(SALT_PATH)) {
             let existing: Buffer;
             try {
-                existing = fs.readFileSync(SALT_PATH);
+                existing = throughLockSync(() => fs.readFileSync(SALT_PATH));
             } catch (err) {
                 // The salt file exists but we couldn't read it right now. Regenerating
                 // would permanently strand any existing encrypted fallback, so refuse.
@@ -2740,7 +2741,7 @@ export class CredentialsManager {
         const salt = crypto.randomBytes(32);
         const tmp = SALT_PATH + '.tmp';
         fs.writeFileSync(tmp, salt, { mode: 0o600 });
-        fs.renameSync(tmp, SALT_PATH);
+        throughLockSync(() => fs.renameSync(tmp, SALT_PATH));
         return salt;
     }
 
@@ -2936,7 +2937,7 @@ export class CredentialsManager {
                 const encrypted = safeStorage.encryptString(data);
                 const tmpEnc = CREDENTIALS_PATH + '.tmp';
                 fs.writeFileSync(tmpEnc, encrypted);
-                fs.renameSync(tmpEnc, CREDENTIALS_PATH);
+                throughLockSync(() => fs.renameSync(tmpEnc, CREDENTIALS_PATH));
                 // Record that these exact bytes are OURS, so a later unreadable
                 // load can tell a transient decrypt failure from a foreign file.
                 this.stampProvenance('enc', Buffer.from(encrypted));
@@ -2973,7 +2974,7 @@ export class CredentialsManager {
             const blob = encryptCredentialBlob(JSON.stringify(this.credentials), this.getFallbackKey());
             const tmpFb = FALLBACK_PATH + '.tmp';
             fs.writeFileSync(tmpFb, blob, { mode: 0o600 });
-            fs.renameSync(tmpFb, FALLBACK_PATH);
+            throughLockSync(() => fs.renameSync(tmpFb, FALLBACK_PATH));
             this.stampProvenance('fallback', Buffer.from(blob));
             // Stale keyring file is now out of sync (the fallback has the latest
             // credentials). Remove it so loadCredentials() does not find it on
@@ -3003,7 +3004,7 @@ export class CredentialsManager {
     private removeFallbackFile(): void {
         try {
             if (fs.existsSync(FALLBACK_PATH)) {
-                fs.unlinkSync(FALLBACK_PATH);
+                throughLockSync(() => fs.unlinkSync(FALLBACK_PATH));
                 // Drop its provenance too, or a file restored later at the same
                 // path would still look like ours.
                 this.clearProvenance('fallback');
@@ -3023,7 +3024,7 @@ export class CredentialsManager {
     private removeKeyringFile(): void {
         try {
             if (fs.existsSync(CREDENTIALS_PATH)) {
-                fs.unlinkSync(CREDENTIALS_PATH);
+                throughLockSync(() => fs.unlinkSync(CREDENTIALS_PATH));
                 this.clearProvenance('enc');
                 console.log('[CredentialsManager] Removed keyring credential file');
             }
@@ -3225,7 +3226,7 @@ export class CredentialsManager {
                 }
 
                 if (keyringAvailable && !preferFallbackThisLoad && fs.existsSync(CREDENTIALS_PATH)) {
-                    const encrypted = fs.readFileSync(CREDENTIALS_PATH);
+                    const encrypted = throughLockSync(() => fs.readFileSync(CREDENTIALS_PATH));
                     let keyringSuccess = false;
                     try {
                         const decrypted = safeStorage.decryptString(encrypted);
@@ -3289,7 +3290,7 @@ export class CredentialsManager {
             // 2) App-managed encrypted fallback.
             if (fs.existsSync(FALLBACK_PATH)) {
                 try {
-                    const blob = fs.readFileSync(FALLBACK_PATH);
+                    const blob = throughLockSync(() => fs.readFileSync(FALLBACK_PATH));
                     const decrypted = decryptCredentialBlob(blob, this.getFallbackKey());
                     const parsed = JSON.parse(decrypted);
                     if (typeof parsed === 'object' && parsed !== null) {
@@ -3302,7 +3303,7 @@ export class CredentialsManager {
                             // reduced set to disk). Union them, fallback winning on conflict.
                             let keyringSet: StoredCredentials = {};
                             try {
-                                const kr = JSON.parse(safeStorage.decryptString(fs.readFileSync(CREDENTIALS_PATH)));
+                                const kr = JSON.parse(safeStorage.decryptString(throughLockSync(() => fs.readFileSync(CREDENTIALS_PATH))));
                                 if (typeof kr === 'object' && kr !== null) keyringSet = kr;
                             } catch { /* unreadable — the fallback alone is the best we have */ }
                             this.credentials = { ...keyringSet, ...parsed };
@@ -3328,7 +3329,7 @@ export class CredentialsManager {
                     if (fs.existsSync(CREDENTIALS_PATH)) {
                         let recovered = false;
                         try {
-                            const kr = JSON.parse(safeStorage.decryptString(fs.readFileSync(CREDENTIALS_PATH)));
+                            const kr = JSON.parse(safeStorage.decryptString(throughLockSync(() => fs.readFileSync(CREDENTIALS_PATH))));
                             if (typeof kr === 'object' && kr !== null) {
                                 this.credentials = kr;
                                 recovered = true;

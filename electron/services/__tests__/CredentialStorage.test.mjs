@@ -50,9 +50,9 @@ test('saveCredentials reports whether the write reached disk (keyring OR fallbac
 
   assert.ok(saveStart >= 0, 'saveCredentials should return boolean');
   // A real keyring write returns true.
-  assert.match(saveSource, /fs\.renameSync\(tmpEnc, CREDENTIALS_PATH\);[\s\S]*?return true;/);
+  assert.match(saveSource, /fs\.renameSync\(tmpEnc, CREDENTIALS_PATH\)\);[\s\S]*?return true;/);
   // The fallback write also returns true — keys now survive a restart without the keyring.
-  assert.match(saveSource, /fs\.renameSync\(tmpFb, FALLBACK_PATH\);[\s\S]*?return true;/);
+  assert.match(saveSource, /fs\.renameSync\(tmpFb, FALLBACK_PATH\)\);[\s\S]*?return true;/);
   // Only a thrown write returns false (a genuinely unwritable disk).
   assert.match(saveSource, /Failed to save credentials:[^\n]*\)\s*;\s*\n\s*return false;/);
 });

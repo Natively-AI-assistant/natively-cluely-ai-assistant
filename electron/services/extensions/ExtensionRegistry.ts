@@ -10,7 +10,7 @@
  */
 
 import * as fs from 'fs';
-import * as path from 'path';
+import { throughLockSync, writeFileAtomicSync } from '../outputs/atomicFile';
 import { extensionDir, registryFile } from './paths';
 import { processSingleton, resetProcessSingleton } from './singleton';
 import { validateManifest, type ExtensionManifest } from './ExtensionManifest';
@@ -87,20 +87,20 @@ export class ExtensionRegistry {
   }
 
   upsert(record: ExtensionRecord): void {
-    const records = this.load();
+    const records = this.load(true);
     records.set(record.id, record);
     this.persist(records);
   }
 
   remove(id: string): boolean {
-    const records = this.load();
+    const records = this.load(true);
     const existed = records.delete(id);
     if (existed) this.persist(records);
     return existed;
   }
 
   setEnabled(id: string, enabled: boolean, disabledReason?: string): boolean {
-    const records = this.load();
+    const records = this.load(true);
     const record = records.get(id);
     if (!record) return false;
     record.enabled = enabled;
@@ -111,7 +111,7 @@ export class ExtensionRegistry {
   }
 
   setConfig(id: string, config: Record<string, unknown>): boolean {
-    const records = this.load();
+    const records = this.load(true);
     const record = records.get(id);
     if (!record) return false;
     record.config = config;
@@ -125,14 +125,30 @@ export class ExtensionRegistry {
     this.loadWarnings.length = 0;
   }
 
-  private load(): Map<string, ExtensionRecord> {
+  /**
+   * `toChange`: throws when the file is there but another program holds it. It
+   * then reads as nothing installed, which must not be saved over it, nor be
+   * remembered: the next read asks again.
+   */
+  private load(toChange = false): Map<string, ExtensionRecord> {
     if (this.records) return this.records;
 
     const records = new Map<string, ExtensionRecord>();
     this.loadWarnings.length = 0;
 
+    let raw = '';
     try {
-      const raw = fs.readFileSync(this.filePath, 'utf8');
+      const read = () => fs.readFileSync(this.filePath, 'utf8');
+      raw = toChange ? throughLockSync(read) : read();
+    } catch (error: any) {
+      if (error?.code !== 'ENOENT') {
+        if (toChange) throw error;
+        this.loadWarnings.push(`the list of installed extensions cannot be read right now (${error?.code ?? error?.message})`);
+        return records;
+      }
+    }
+
+    try {
       const parsed = JSON.parse(raw) as Partial<RegistryFile>;
       const list = Array.isArray(parsed.extensions) ? parsed.extensions : [];
 
@@ -207,11 +223,7 @@ export class ExtensionRegistry {
 
   private persist(records: Map<string, ExtensionRecord>): void {
     const payload: RegistryFile = { version: 1, extensions: [...records.values()] };
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-    // Same-directory temp file: rename is only atomic within one filesystem.
-    const tmp = this.filePath + '.' + String(process.pid) + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
-    fs.renameSync(tmp, this.filePath);
+    writeFileAtomicSync(this.filePath, JSON.stringify(payload, null, 2));
   }
 }
 

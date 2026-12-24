@@ -1,6 +1,7 @@
 import { nativeTheme, ipcMain, BrowserWindow, app } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
+import { throughLockSync, writeFileAtomicSync } from './services/outputs/atomicFile';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 export type ResolvedTheme = 'light' | 'dark';
@@ -30,7 +31,7 @@ export class ThemeManager {
     private loadConfig() {
         try {
             if (fs.existsSync(this.configPath)) {
-                const data = fs.readFileSync(this.configPath, 'utf8');
+                const data = throughLockSync(() => fs.readFileSync(this.configPath, 'utf8'));
                 const config = JSON.parse(data) as ThemeConfig;
                 if (['system', 'light', 'dark'].includes(config.mode)) {
                     this.mode = config.mode;
@@ -44,9 +45,7 @@ export class ThemeManager {
     private saveConfig() {
         try {
             const config: ThemeConfig = { mode: this.mode };
-            const tmpPath = this.configPath + '.tmp';
-            fs.writeFileSync(tmpPath, JSON.stringify(config, null, 2));
-            fs.renameSync(tmpPath, this.configPath);
+            writeFileAtomicSync(this.configPath, JSON.stringify(config, null, 2));
         } catch (error) {
             console.error('[ThemeManager] Failed to save config:', error);
         }

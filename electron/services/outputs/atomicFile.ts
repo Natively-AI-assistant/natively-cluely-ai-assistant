@@ -42,6 +42,15 @@ function whileLocked<T>(op: () => T, sleep: (ms: number) => void): T {
     }
 }
 
+/**
+ * A read, rename or delete of a small file, waiting out a lock as above. For
+ * the stores of the user's own data that write in a way of their own: keys,
+ * licence, settings, calendar logins, shortcuts, skills, extensions.
+ */
+export function throughLockSync<T>(op: () => T): T {
+    return whileLocked(op, sleepSync);
+}
+
 /** Writes `data` to `file` whole or not at all. Throws when it could not. */
 export function writeFileAtomicSync(file: string, data: string | Buffer, opts: { mode?: number } & AtomicFileDeps = {}): void {
     const rename = opts.rename ?? ((from: string, to: string) => fs.renameSync(from, to));

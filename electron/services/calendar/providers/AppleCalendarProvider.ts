@@ -12,6 +12,7 @@
  */
 import fs from 'fs';
 import path from 'path';
+import { throughLockSync, writeFileAtomicSync } from '../../outputs/atomicFile';
 import type { CalendarEvent, CalendarEventProvider, CalendarProviderDeps, CalendarSourceStatus } from './types';
 import { CalendarSourceError } from './types';
 import { eventKitAccessOf, mapEventKitEvents, type EventKitAccess, type EventKitEvent } from './appleEventKit';
@@ -113,7 +114,7 @@ export class AppleCalendarProvider implements CalendarEventProvider {
 
 function readSourcesFile(userDataDir: string): Record<string, unknown> {
     try {
-        const raw = fs.readFileSync(path.join(userDataDir, CALENDAR_SOURCES_FILE), 'utf8');
+        const raw = throughLockSync(() => fs.readFileSync(path.join(userDataDir, CALENDAR_SOURCES_FILE), 'utf8'));
         const parsed = JSON.parse(raw);
         return parsed && typeof parsed === 'object' ? parsed : {};
     } catch {
@@ -123,10 +124,7 @@ function readSourcesFile(userDataDir: string): Record<string, unknown> {
 
 function writeSourcesFile(userDataDir: string, patch: Record<string, unknown>): void {
     try {
-        const target = path.join(userDataDir, CALENDAR_SOURCES_FILE);
-        const tmp = `${target}.tmp`;
-        fs.writeFileSync(tmp, JSON.stringify({ ...readSourcesFile(userDataDir), ...patch }));
-        fs.renameSync(tmp, target);
+        writeFileAtomicSync(path.join(userDataDir, CALENDAR_SOURCES_FILE), JSON.stringify({ ...readSourcesFile(userDataDir), ...patch }));
     } catch (error) {
         console.error('[Calendar] Could not save the Apple Calendar switch:', (error as Error)?.message);
     }
