@@ -302,7 +302,10 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
             donationClickTimeRef.current = Date.now();
         }
 
-        if (window.electronAPI?.openExternal) {
+        // Main opens web pages only (open-external): an address goes to the mail app.
+        if (url.startsWith('mailto:')) {
+            void window.electronAPI?.openMailto?.({ to: url.slice('mailto:'.length), subject: '', body: '' });
+        } else if (window.electronAPI?.openExternal) {
             window.electronAPI.openExternal(url);
         } else {
             window.open(url, '_blank');
