@@ -252,6 +252,55 @@ function levenshtein1(a: string, b: string): boolean {
     return levenshteinBounded(a, b, 1) === 1;
 }
 
+/** Exactly levenshtein1, in one pass and without its table: the words may differ at one place only. */
+function oneEditApart(a: string, b: string): boolean {
+    const la = a.length;
+    const lb = b.length;
+    if (la - lb > 1 || lb - la > 1) return false;
+    const shorter = Math.min(la, lb);
+    let i = 0;
+    while (i < shorter && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+    if (i === shorter) return la !== lb;
+    // Skip the one character that differs (or is extra); the rest must be the same.
+    let x = la >= lb ? i + 1 : i;
+    let y = lb >= la ? i + 1 : i;
+    while (x < la) if (a.charCodeAt(x++) !== b.charCodeAt(y++)) return false;
+    return true;
+}
+
+/**
+ * Is this word one typo away from a word of the question? Answered once per
+ * distinct word for as long as the question's word set lives: a document says the
+ * same few thousand words over and over. The query here can be a whole transcript
+ * (meeting end, Recap), and comparing its every word with every word of every
+ * piece froze the app for 2 s on one 400-page file and 10 s on thirty.
+ */
+const typoLookups = new WeakMap<Set<string>, (word: string) => boolean>();
+function typoLookup(queryWords: Set<string>): (word: string) => boolean {
+    const made = typoLookups.get(queryWords);
+    if (made) return made;
+    const byLength = new Map<number, string[]>();
+    for (const word of queryWords) {
+        if (word.length < 4) continue;
+        const same = byLength.get(word.length);
+        if (same) same.push(word); else byLength.set(word.length, [word]);
+    }
+    const known = new Map<string, boolean>();
+    const lookup = (word: string): boolean => {
+        let answer = known.get(word);
+        if (answer === undefined) {
+            answer = false;
+            for (let length = word.length - 1; length <= word.length + 1 && !answer; length++) {
+                answer = byLength.get(length)?.some((q) => oneEditApart(q, word)) === true;
+            }
+            known.set(word, answer);
+        }
+        return answer;
+    };
+    typoLookups.set(queryWords, lookup);
+    return lookup;
+}
+
 function chunkText(content: string, fineChunk: boolean = false): string[] {
     // CRLF → LF before any line pattern runs (semanticChunker.normalizeLineEndings).
     content = normalizeLineEndings(content);
@@ -507,38 +556,23 @@ function scoreChunk(
     const chunkWords = wordsOf(chunk);
     if (chunkWords.length === 0) return 0;
 
-    // Build a fuzzy match set for the query. Only words >= 4 chars are eligible
-    // for Levenshtein-1 fuzzy matching (short words have too many false positives).
-    // This rescues typo'd queries like "whats the theisis about" → "thesis".
-    const fuzzyQueryWords = new Map<string, string>(); // chunkWord → matchedQueryWord
-    for (const qWord of queryWords) {
-        if (qWord.length < 4) continue;
-        for (const cWord of chunkWords) {
-            if (cWord.length < 4) continue;
-            if (qWord === cWord) continue; // exact match handled below
-            const dist = levenshtein1(qWord, cWord);
-            if (dist) {
-                fuzzyQueryWords.set(cWord, qWord);
-            }
-        }
-    }
-
+    // Only words >= 4 chars are eligible for Levenshtein-1 fuzzy matching (short
+    // words have too many false positives). This rescues typo'd queries like
+    // "whats the theisis about" → "thesis".
+    const isTypo = typoLookup(queryWords);
     let matches = 0;
-    const seen = new Set<string>();
-    for (const word of chunkWords) {
-        if (seen.has(word)) continue;
+    const distinct = new Set(chunkWords);
+    for (const word of distinct) {
         if (queryWords.has(word)) {
             // Exact match — full weight
             matches++;
-            seen.add(word);
-        } else if (fuzzyQueryWords.has(word)) {
+        } else if (word.length >= 4 && isTypo(word)) {
             // Typo'd query word (e.g. "theisis") matches a chunk word ("thesis").
             // Half-weight so an exact match still beats a fuzzy one when both exist.
             matches += 0.5;
-            seen.add(word);
         }
     }
-    const lexical = matches / Math.sqrt(queryWords.size * Math.max(1, new Set(chunkWords).size));
+    const lexical = matches / Math.sqrt(queryWords.size * Math.max(1, distinct.size));
 
     // BOUNDED fusion (round-6 rebuild, 2026-06-29). The previous code did
     // `score += 0.5 * entityHits` UNBOUNDED — a chunk that tripped several entity
@@ -899,7 +933,7 @@ export const RETRY_ELIGIBLE_INDEX_STATUSES: ReadonlySet<string> = new Set(['lexi
 
 export class ModeContextRetriever {
     // Expose helpers for unit testing the fuzzy-matching layer in isolation.
-    static __test__ = { levenshtein1, levenshteinBounded };
+    static __test__ = { levenshtein1, levenshteinBounded, oneEditApart };
     private _hybridRetriever: ModeHybridRetriever | null = null;
     private _sharedEmbeddingPipeline: EmbeddingPipeline | null = null;
 
