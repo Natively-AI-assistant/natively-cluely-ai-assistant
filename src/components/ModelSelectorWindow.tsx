@@ -309,8 +309,21 @@ const ModelSelectorWindow = () => {
 
         loadModels();
 
+        // The checkmark first, on its own: this window is created when the overlay
+        // comes up, so the cached id can predate a change made in Settings since
+        // launch, and loadModels() reads the current one only after every list.
+        let modelHeard = false;
+        window.electronAPI?.getCurrentLlmConfig?.()
+            .then((config) => {
+                if (cancelled || modelHeard || !config?.modelId) return;
+                setCurrentModel(config.modelId);
+                localStorage.setItem('cached-current-model', config.modelId);
+            })
+            .catch(() => { /* loadModels() reads it again */ });
+
         // Listen for changes
         const unsubscribe = window.electronAPI?.onModelChanged?.((modelId: string) => {
+            modelHeard = true;
             setCurrentModel(modelId);
         });
         // This window is REUSED, never destroyed: ModelSelectorWindowHelper

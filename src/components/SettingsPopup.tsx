@@ -76,7 +76,6 @@ const SettingsPopup = () => {
     const [useGroqFastText, setUseGroqFastText] = useState(() => {
         return localStorage.getItem('natively_groq_fast_text') === 'true';
     });
-    const isFirstRender = React.useRef(true);
 
     // Same rule as AI Providers' canUseFastMode: a Background Model pick, a key
     // for any vendor with a fast tier (Auto uses it), Natively, or a Codex
@@ -132,8 +131,8 @@ const SettingsPopup = () => {
         const handleFocus = () => loadCredentials();
         window.addEventListener('focus', handleFocus);
 
-        // Settings staleness fix (2026-08-21): this window mounts ONCE at app
-        // start and is hidden/shown afterwards, so the mount fetches above go
+        // Settings staleness fix (2026-08-21): this window mounts ONCE, when the
+        // overlay first comes up, and is hidden/shown afterwards, so the mount fetches above go
         // stale. The focus handler never fires for the overlay-anchored
         // popover (main shows it with showInactive()), so re-pull everything
         // pull-based each time the main process shows the window. Broadcast-
@@ -223,29 +222,32 @@ const SettingsPopup = () => {
         }
     }, []);
 
+    // Fast Response: main's saved setting wins over this window's copy. The
+    // window is created when the overlay first comes up, not at launch, so a
+    // change made before that (Settings, a pack) never reached the copy, and
+    // sending the copy to main, as this used to on load, would undo it.
     useEffect(() => {
-        // Skip initial render to avoid unnecessary IPC calls
-        if (isFirstRender.current) {
-            isFirstRender.current = false;
-            // Ensure backend is synced on mount (even if no change)
-            try {
-                // @ts-ignore
-                window.electronAPI?.setGroqFastTextMode(useGroqFastText);
-            } catch (e) {
-                console.error(e);
+        let cancelled = false;
+        const syncFastResponse = async () => {
+            const state = await window.electronAPI?.getGroqFastTextMode?.().catch(() => null);
+            if (cancelled || !state) return;
+            if (typeof state.saved === 'boolean') {
+                setUseGroqFastText(state.saved);
+                localStorage.setItem('natively_groq_fast_text', String(state.saved));
+            } else {
+                // Never saved in main: this copy is all there is.
+                await window.electronAPI?.setGroqFastTextMode?.(localStorage.getItem('natively_groq_fast_text') === 'true');
             }
-            return;
-        }
+        };
+        syncFastResponse().catch(e => console.error('Failed to sync Fast Response:', e));
+        return () => { cancelled = true; };
+    }, []);
 
-        // Apply Groq Text Mode
-        localStorage.setItem('natively_groq_fast_text', String(useGroqFastText));
-        try {
-            // @ts-ignore - electronAPI not typed in this file yet
-            window.electronAPI?.setGroqFastTextMode(useGroqFastText);
-        } catch (e) {
-            console.error(e);
-        }
-    }, [useGroqFastText]);
+    const changeFastResponse = (enabled: boolean) => {
+        setUseGroqFastText(enabled);
+        localStorage.setItem('natively_groq_fast_text', String(enabled));
+        window.electronAPI?.setGroqFastTextMode?.(enabled)?.catch?.((e: unknown) => console.error(e));
+    };
 
     const [showTranscript, setShowTranscript] = useState(() => {
         const stored = localStorage.getItem('natively_interviewer_transcript');
@@ -451,7 +453,7 @@ const SettingsPopup = () => {
                         disabled: !fastResponseAvailable,
                         onToggle: () => {
                             if (!fastResponseAvailable) return;
-                            setUseGroqFastText(!useGroqFastText);
+                            changeFastResponse(!useGroqFastText);
                         },
                         onClassName: accentTrackClass,
                     })}
