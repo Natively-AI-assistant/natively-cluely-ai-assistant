@@ -152,6 +152,7 @@ export class FakeElement extends FakeNode {
   focus() { this.ownerDocument.activeElement = this; }
   blur() { this.ownerDocument.activeElement = this.ownerDocument.body; }
   select() {}
+  play() { return Promise.resolve(); } pause() {}
   click() { this.dispatchEvent(new FakeEvent('click', { button: 0, detail: 1 })); }
   matches(selector) { return selector.split(',').some((part) => matchesOne(this, part.trim())); }
   closest(selector) { for (let n = this; n?.nodeType === 1; n = n.parentNode) if (n.matches(selector)) return n; return null; }

@@ -439,7 +439,7 @@ export const HowItWorksRefund: React.FC = () => {
         title="Questions or problems?"
         description={`Email ${CONTACT_EMAIL} rather than disputing a charge.`}
         control={(
-          <button type="button" onClick={() => openExternal(`mailto:${CONTACT_EMAIL}`)} className={actionButton}>
+          <button type="button" onClick={() => { void window.electronAPI?.openMailto?.({ to: CONTACT_EMAIL, subject: '', body: '' }); }} className={actionButton}>
             Email <LearnChevron />
           </button>
         )}

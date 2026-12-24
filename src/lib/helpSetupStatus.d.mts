@@ -3,6 +3,11 @@ export interface SetupStep {
   detail: string;
 }
 
+export function missingPermissions(
+  platform: 'darwin' | 'win32',
+  check: { platform?: string; microphone?: string; screen?: string } | null | undefined,
+): Array<'screen' | 'microphone'>;
+
 export function permissionsStep(
   platform: 'darwin' | 'win32',
   check: { platform?: string; microphone?: string; screen?: string } | null | undefined,

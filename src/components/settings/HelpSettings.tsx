@@ -29,7 +29,7 @@ import {
     type HelpPermission, type HelpPlatform,
 } from '../../lib/helpContent.mjs';
 import {
-    contextUnlocked, modeStep, modelStep, nativelyStep, permissionsStep, profileStep, speechStep, type SetupStep,
+    contextUnlocked, missingPermissions, modeStep, modelStep, nativelyStep, permissionsStep, profileStep, speechStep, type SetupStep,
 } from '../../lib/helpSetupStatus.mjs';
 import zoomCaptureModeScreenshot from '../../assets/zoom-capture-mode.png';
 import demoVideoThumbnail from '../../assets/demo-video-thumbnail.jpg';
@@ -113,6 +113,8 @@ interface SetupStatus {
     natively: SetupStep;
     /** null when the OS check itself failed: the row then says where the setting is. */
     permissions: SetupStep | null;
+    /** What is still to be allowed: the row's Open goes there. */
+    missingPermissions: string[];
     speech: SetupStep;
     model: SetupStep;
     mode: SetupStep;
@@ -199,6 +201,7 @@ function useSetupStatus(platform: HelpPlatform): SetupStatus {
     return {
         natively: nativelyStep(creds),
         permissions: checkFailed ? null : permissionsStep(platform, check),
+        missingPermissions: checkFailed ? [] : missingPermissions(platform, check),
         speech: speechStep(platform, creds),
         model: modelStep(creds, llm),
         mode: modeStep(contextUnlocked(license, trial), activeMode),
@@ -1203,7 +1206,7 @@ const HelpPane: React.FC<{
                         title={t('Allow permissions')}
                         description={t(status.permissions?.detail ?? rowCopy.permissionsStep)}
                         descriptionKey={status.permissions?.detail ?? 'unknown'}
-                        control={stepAction(status.permissions, t('Open'), () => openPermission(permissions[0]))}
+                        control={stepAction(status.permissions, t('Open'), () => openPermission(permissions.find((p) => p.id === status.missingPermissions[0]) ?? permissions[0]))}
                     />
                     <SettingsRow
                         icon={<AudioLines size={20} />}

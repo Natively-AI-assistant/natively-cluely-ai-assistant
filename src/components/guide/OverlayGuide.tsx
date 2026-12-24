@@ -31,16 +31,20 @@ export function useOverlayGuide(opts: { whatToAnswer?: () => void } = {}): { wan
   // Has anyone said anything yet? Until then step 3 says how to get a question.
   // Listened for from step 2, as the demo film starts with the meeting; any
   // words count, interim too: they prove the film (or a voice) is coming through.
+  // This window outlives the guide: what it heard and pressed counts for that run
+  // only, or "Show the guide again" would press What to answer before a word is said.
+  const run = state?.startedAt ?? null;
   const listening = step === 'overlay' || step === 'answer';
-  const [heard, setHeard] = useState(false);
-  const [heardAt, setHeardAt] = useState<number | null>(null);
+  const [firstWords, setFirstWords] = useState<{ run: number | null; at: number } | null>(null);
+  const heardAt = firstWords?.run === run ? firstWords.at : null;
+  const heard = heardAt !== null;
   useEffect(() => {
     if (!listening || heard) return;
     const off = window.electronAPI?.onNativeAudioTranscript?.((tx) => {
-      if (tx?.text?.trim()) { setHeard(true); setHeardAt(Date.now()); }
+      if (tx?.text?.trim()) setFirstWords({ run, at: Date.now() });
     });
     return () => { off?.(); };
-  }, [listening, heard]);
+  }, [listening, heard, run]);
 
   // The first meeting opened the demo film (main, at step 1 -> 2; its Stop
   // lock is stamped at the same moment). Still nothing heard 8 s in: the
@@ -65,20 +69,21 @@ export function useOverlayGuide(opts: { whatToAnswer?: () => void } = {}): { wan
   // already is on step 4 and nothing fires.
   const whatToAnswerRef = useRef(opts.whatToAnswer);
   whatToAnswerRef.current = opts.whatToAnswer;
-  const [answerDue, setAnswerDue] = useState(false);
-  const autoAnswered = useRef(false);
+  const [dueRun, setDueRun] = useState<number | null>(null);
+  const answerDue = run !== null && dueRun === run;
+  const answeredRun = useRef<number | null>(null);
   useEffect(() => {
-    if (filmFrom === null || heardAt === null || answerDue || autoAnswered.current) return;
-    const t = setTimeout(() => setAnswerDue(true), Math.max(0, heardAt + DEMO_FILM_ANSWER_AFTER_MS - Date.now()));
+    if (filmFrom === null || heardAt === null || answerDue || answeredRun.current === run) return;
+    const t = setTimeout(() => setDueRun(run), Math.max(0, heardAt + DEMO_FILM_ANSWER_AFTER_MS - Date.now()));
     return () => clearTimeout(t);
-  }, [filmFrom, heardAt, answerDue]);
+  }, [filmFrom, heardAt, answerDue, run]);
   useEffect(() => {
-    if (!answerDue || autoAnswered.current || justDone) return;
+    if (!answerDue || answeredRun.current === run || justDone) return;
     if (step === 'overlay') { dispatch({ type: 'overlay_next' }); return; }
     if (step !== 'answer') return;
-    autoAnswered.current = true;
+    answeredRun.current = run;
     whatToAnswerRef.current?.();
-  }, [answerDue, step, justDone, dispatch]);
+  }, [answerDue, run, step, justDone, dispatch]);
   const openFilm = (
     <OverlayBannerButton variant="secondary" onClick={() => { void window.electronAPI?.openExternal?.(DEMO_VIDEO_URL); }}>
       {tr('Open the demo')}

@@ -64,8 +64,8 @@ test('quotaPercent: the fullest metered meter; unmetered meters never count', ()
 
 test('usage feeds the quota percentage and the cycle end', () => {
   const usage = { ok: true, quota: { ai: meter(81, 100), resets_at: '2026-10-01T00:00:00.000Z' } };
-  assert.deepEqual(cardInputsFromSources({ usage }), { nativelyQuotaPct: 81, nativelyQuotaResetsAt: Date.UTC(2026, 9, 1), apiBilling: 'monthly' });
-  assert.deepEqual(cardInputsFromSources({ usage: { ok: false } }), { nativelyQuotaPct: 0, nativelyQuotaResetsAt: null, apiBilling: null });
+  assert.deepEqual(cardInputsFromSources({ usage }), { nativelyQuotaPct: 81, nativelyQuotaResetsAt: Date.UTC(2026, 9, 1), apiBilling: 'monthly', apiPlan: null });
+  assert.deepEqual(cardInputsFromSources({ usage: { ok: false } }), { nativelyQuotaPct: 0, nativelyQuotaResetsAt: null, apiBilling: null, apiPlan: null });
 });
 
 test('quotaCycleEnd: the reset date as a timestamp, or undefined', () => {

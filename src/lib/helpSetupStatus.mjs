@@ -66,6 +66,22 @@ const AI_KEY_FLAGS = [
  */
 
 /**
+ * The permissions still to be given, as `getPermissions` ids and in its order
+ * (helpContent.mjs). None while the check is still running.
+ * @param {'darwin'|'win32'} platform
+ * @param {{ platform?: string, microphone?: string, screen?: string } | null | undefined} check
+ * @returns {Array<'screen'|'microphone'>}
+ */
+export function missingPermissions(platform, check) {
+  assertPlatform(platform);
+  if (!check || check.platform !== platform || !permissionsNeedAttention(check)) return [];
+  const missing = [];
+  if (platform === 'darwin' && check.screen !== 'granted' && check.screen !== 'restricted') missing.push('screen');
+  if (check.microphone !== 'granted') missing.push('microphone');
+  return missing;
+}
+
+/**
  * @param {'darwin'|'win32'} platform
  * @param {{ platform?: string, microphone?: string, screen?: string } | null | undefined} check
  *   the `permissions:check` result; null while it is still running
@@ -78,9 +94,7 @@ export function permissionsStep(platform, check) {
   // harness, a test) is not evidence about this one.
   if (check.platform !== platform) return { state: 'checking', detail: 'Checking…' };
   if (permissionsNeedAttention(check)) {
-    const missing = [];
-    if (platform === 'darwin' && check.screen !== 'granted' && check.screen !== 'restricted') missing.push('Screen Recording');
-    if (check.microphone !== 'granted') missing.push('Microphone');
+    const missing = missingPermissions(platform, check).map((id) => (id === 'screen' ? 'Screen Recording' : 'Microphone'));
     return { state: 'todo', detail: missing.length ? `${missing.join(' and ')} not allowed yet` : 'Not allowed yet' };
   }
   return {

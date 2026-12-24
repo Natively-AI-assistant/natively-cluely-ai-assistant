@@ -74,6 +74,16 @@ test('"Not now" or a checkout at Christmas leaves the New Year card its own turn
   }
 });
 
+test('a Max, Ultra or Unlimited key is not offered its own plan, also while its Pro part is not active here', () => {
+  const user = (isPremium, usage) => cardInputsFromSources({ creds: { hasNativelyKey: true }, licence: { isPremium, plan: 'pro' }, usage: { billing_period: 'monthly', ...usage } });
+  for (const plan of ['max', 'Ultra', 'unlimited']) {
+    assert.equal(shows('xmas_sale', XMAS, user(false, { ok: true, plan })), false, plan);
+    assert.equal(shows('newyear_sale', NEW_YEAR, user(true, { ok: true, plan })), false, plan);
+  }
+  for (const plan of ['standard', 'pro']) assert.equal(shows('xmas_sale', XMAS, user(false, { ok: true, plan })), true, plan);
+  assert.equal(shows('xmas_sale', XMAS, user(false, { ok: false, status: 403, plan: 'max' })), true, 'a lapsed Max key may buy again');
+});
+
 test('how the key is paid for comes from the server\'s own answer', () => {
   const billing = (usage, creds = { hasNativelyKey: true }) => cardInputsFromSources({ creds, usage }).apiBilling;
   assert.equal(billing({ ok: true, plan: 'pro', billing_period: 'yearly' }), 'yearly');

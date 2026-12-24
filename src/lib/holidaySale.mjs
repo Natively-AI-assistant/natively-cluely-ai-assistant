@@ -71,12 +71,15 @@ export function saleCheckoutUrl(buyUrl, code) {
  * promotional cards' rule, applied by the stage). A yearly plan cannot change
  * before its year is up, and a Natively key whose plan is not known yet might be
  * one, so both wait. A lapsed key ('none'), a monthly Standard or Pro and a pack
- * can all buy: a monthly purchase lands on the key they already have.
+ * can all buy: a monthly purchase lands on the key they already have. The plan is
+ * read from the key itself: a Max key whose Pro part is not active on this
+ * computer has no plan tier here, and was offered 25% off Max.
  *
- * @param {{ hasNativelyKey?: boolean, apiBilling?: string | null, holidaySaleAvailable?: boolean }} user
+ * @param {{ hasNativelyKey?: boolean, apiBilling?: string | null, apiPlan?: string | null, holidaySaleAvailable?: boolean }} user
  */
 export function holidaySaleRelevant(user) {
   if (user?.holidaySaleAvailable !== true) return false;
   if (!user.hasNativelyKey) return true;
+  if (HOLIDAY_SALE_PLANS.some((p) => p.id === user.apiPlan)) return false;
   return user.apiBilling === 'monthly' || user.apiBilling === 'pack' || user.apiBilling === 'none';
 }

@@ -78,8 +78,13 @@ export function cardInputsFromSources({ creds, licence, profile, trialLocal, ext
     patch.planTier = planTierOf(licence, usage);
   }
   // No Natively key: no plan of ours. With one, only its own answer counts.
-  if (usage) patch.apiBilling = apiBillingOf(usage);
-  else if (creds && !creds.hasNativelyKey) patch.apiBilling = null;
+  if (usage) {
+    patch.apiBilling = apiBillingOf(usage);
+    patch.apiPlan = usage.ok && typeof usage.plan === 'string' && usage.plan ? tierOf(usage.plan) : null;
+  } else if (creds && !creds.hasNativelyKey) {
+    patch.apiBilling = null;
+    patch.apiPlan = null;
+  }
   if (profile) {
     patch.hasProfile = !!profile.hasProfile;
     patch.hasJD = !!(profile.jdFactsReady || profile.jd_structured_extraction_complete);
