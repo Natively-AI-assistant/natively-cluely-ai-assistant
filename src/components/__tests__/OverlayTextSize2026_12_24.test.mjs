@@ -80,3 +80,18 @@ test('main passes a pick to every window, numbers only', () => {
   assert.match(preload, /ipcRenderer\.send\('overlay-text-size:set', size\)/);
   assert.match(preload, /ipcRenderer\.on\('overlay-text-size:changed', handler\)/);
 });
+
+test('the notes and failures written into the chat grow with it too', () => {
+  const notice = read('src/components/ui/DirectAssistNotice.tsx');
+  assert.deepEqual(notice.match(/text-\[[\d.]+px\]/g), null);
+  assert.ok((notice.match(/text-\[length:calc\([\d.]+px\*var\(--ov-text,1\)\)\]/g) ?? []).length >= 8);
+});
+
+test('what has to follow a size picked in a meeting listens to it', () => {
+  // Behaviour: npm run test:overlay:text-size-pick. This guards the wiring.
+  const transcript = read('src/components/ui/RollingTranscript.tsx');
+  assert.match(transcript, /\[text, showTranscriptText, textSize\]/);
+  assert.doesNotMatch(transcript, /text-ov-13[^"]*transition-all/, 'an animated font size is measured before it is wide');
+  const overlay = read('src/components/NativelyInterface.tsx');
+  assert.match(overlay, /\[stealthTapActive, inputValue, overlayTextSize\]/);
+});

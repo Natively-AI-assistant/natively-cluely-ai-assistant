@@ -106,7 +106,7 @@ test('a blocked press shows one quiet line, however often it is pressed, and it 
   // Drawn as a footnote-sized status with the sentence translated at render time.
   assert.ok(overlay.includes('<ChatHintLine>{t(CHAT_HINTS[msg.hint])}</ChatHintLine>'));
   const hint = notice.slice(notice.indexOf('export const ChatHintLine'));
-  assert.ok(hint.includes('role="status"') && hint.includes('text-[11.5px]') && hint.includes('motion-reduce:animate-none'));
+  assert.ok(hint.includes('role="status"') && hint.includes('text-[length:calc(11.5px*var(--ov-text,1))]') && hint.includes('motion-reduce:animate-none'));
   assert.doesNotMatch(hint, /[A-Z][a-z]+ [a-z]+ [a-z]+/, 'no English of its own');
 });
 
@@ -161,7 +161,7 @@ test('nothing about an answer is written into the answer: it is a quiet note bes
   assert.ok(overlay.includes("<ChatNoteLine kind={msg.note.kind} className={msg.note.alone ? '' : 'mt-2'}>{chatNoteText(msg.note, t)}</ChatNoteLine>"));
   assert.ok(overlay.includes("msg.role === 'system' && msg.note?.alone ? null"));
   const line = notice.slice(notice.indexOf('export const ChatNoteLine'), notice.indexOf('export default DirectAssistNotice'));
-  assert.ok(line.includes('text-[11.5px]') && line.includes('data-chat-note={kind}'));
+  assert.ok(line.includes('text-[length:calc(11.5px*var(--ov-text,1))]') && line.includes('data-chat-note={kind}'));
   assert.doesNotMatch(line, /text-(red|amber|yellow)-/, 'no alarm colour: none of these is an error');
 });
 

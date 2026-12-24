@@ -2255,6 +2255,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       markStealthAllSelected(false);
     }
   }, [stealthTapActive, inputValue, markStealthAllSelected]);
+  // Settings › Overlay › "Text size" (overlayTextSize.ts): the size of what is
+  // read and typed here. It changes how tall the content is and nothing about
+  // how the panel follows it: widths, scroll limits and curves are the same at
+  // every size.
+  const overlayTextSize = useOverlayTextSize();
   const stealthTapActiveRef = useRef<boolean>(false);
   const caretMirrorRef = useRef<HTMLDivElement>(null);
   // While the stealth hook is engaged the input is never DOM-focused (always
@@ -2262,14 +2267,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // text is appended: a sentence longer than the box stays pinned to its start
   // and the drawn caret runs off past the right edge. Scroll the input to its
   // end and give the caret mirror the same offset, so the glyphs and the caret
-  // shift together and the caret stays on the last character.
+  // shift together and the caret stays on the last character. A new text size
+  // changes the line's width, so it runs again for that.
   useLayoutEffect(() => {
     const input = textInputRef.current;
     const mirror = caretMirrorRef.current;
     if (!stealthTapActive || !input || !mirror) return;
     input.scrollLeft = input.scrollWidth;
     mirror.scrollLeft = input.scrollLeft;
-  }, [stealthTapActive, inputValue]);
+  }, [stealthTapActive, inputValue, overlayTextSize]);
   // True when the click-to-engage stealth path is safe. False when an IME
   // (Pinyin / Hangul / Kanji / …) is enabled in macOS HIToolbox: the tap
   // captures below the IME so composition would never reach the chat box.
@@ -3086,11 +3092,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // fresh auto-behaviour. NOT cleared on scroll (that would spring it back open
   // the moment the user nudges the wheel — the exact fight we're killing).
   const manualWidthOverrideRef = useRef<number | null>(null);
-  // Settings › Overlay › "Text size" (overlayTextSize.ts): the size of what is
-  // read and typed here. It changes how tall the content is and nothing about
-  // how the panel follows it: widths, scroll limits and curves are the same at
-  // every size.
-  const overlayTextSize = useOverlayTextSize();
   // A size picked while the chat is open makes every row taller or shorter in
   // one step. The view keeps its place: still at the newest text (or a held
   // answer's start, #854) if it was following, else at the same spot of the row
@@ -3123,7 +3124,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       if (!c) return;
       if (place === 'follow') {
         if (isAutoScrollSuppressed()) return;
-        c.scrollTop = followTargetFor(c);
+        const target = followTargetFor(c);
+        c.scrollTop = target;
+        // Held at an answer's start (#854): the pill is there when the answer
+        // now runs past the view, and gone when all of it fits.
+        setJumpToLatestVisible(target < c.scrollHeight - c.clientHeight - 1);
       } else {
         const box = place.row.getBoundingClientRect();
         c.scrollTop += box.top + place.part * box.height - c.getBoundingClientRect().top;
@@ -3131,13 +3136,19 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // Our own write, so it does not read as the user scrolling.
       lastScrollTopRef.current = c.scrollTop;
     };
-    keep();
-    if (place !== 'follow') return;
     // The question box changed height with the text, and the chat's limit is
     // measured again from it on the next frame.
-    let raf = requestAnimationFrame(() => { raf = requestAnimationFrame(keep); });
+    const settled = () => {
+      if (place === 'follow') return keep();
+      // Shorter text can bring a reader who had scrolled up to the newest line.
+      // That is the bottom reached by hand: follow the next answer again.
+      const c = scrollContainerRef.current;
+      if (c && isAutoScrollSuppressed() && c.scrollHeight - c.clientHeight - c.scrollTop <= 2) resumeAutoScroll();
+    };
+    keep();
+    let raf = requestAnimationFrame(() => { raf = requestAnimationFrame(settled); });
     return () => cancelAnimationFrame(raf);
-  }, [overlayTextSize, isAutoScrollSuppressed, followTargetFor]);
+  }, [overlayTextSize, isAutoScrollSuppressed, followTargetFor, resumeAutoScroll, setJumpToLatestVisible]);
   // Settings → Advanced → "Keep overlay size" (overlaySizeSetting.ts), on by
   // default: the width a code answer opened, a width set with the resize button
   // and a dragged height all stay for the next answers. Off: the overlay narrows

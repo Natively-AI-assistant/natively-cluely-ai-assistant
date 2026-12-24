@@ -127,8 +127,11 @@ const MockupNativelyInterface = ({ opacity, theme }: { opacity: number; theme: M
     <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none select-none bg-transparent">
         {/* Shifted up enough to clear the opacity-slider-card, which stays
             visible (and in its normal in-flow position) during the preview —
-            see #opacity-slider-card's z-index override in startPreviewingOpacity(). */}
-        <OverlayMockup id="mockup-natively-interface" className="pointer-events-none -mt-96" opacity={opacity} theme={theme} />
+            see #opacity-slider-card's z-index override in startPreviewingOpacity().
+            A larger Text size makes the mockup taller (131px per 100%): the
+            shift gives that back, so it grows downwards and its top stays in
+            the window. */}
+        <OverlayMockup id="mockup-natively-interface" className="pointer-events-none mt-[calc(-24rem+max(0px,(var(--ov-text,1)-1)*131px))]" opacity={opacity} theme={theme} />
     </div>
 );
 

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { useOverlayTextSize } from '../../lib/overlayTextSize';
 
 interface ChannelStatus {
     status: 'connected' | 'reconnecting' | 'failed' | 'awaiting-audio' | 'preparing';
@@ -37,11 +38,14 @@ const RollingTranscript: React.FC<RollingTranscriptProps> = ({
         ? microphoneChannel?.error
         : undefined;
 
+    // The newest words stay in view, also when a text size picked mid-meeting
+    // makes the line wider.
+    const textSize = useOverlayTextSize();
     useEffect(() => {
         if (containerRef.current && showTranscriptText && text) {
             containerRef.current.scrollLeft = containerRef.current.scrollWidth;
         }
-    }, [text, showTranscriptText]);
+    }, [text, showTranscriptText, textSize]);
 
     return (
         <div className="relative w-full">
@@ -62,7 +66,7 @@ const RollingTranscript: React.FC<RollingTranscriptProps> = ({
                         }}
                     >
                         {showTranscriptText && (
-                            <span className="inline-flex items-center text-ov-13 italic leading-7 text-[var(--overlay-text-muted)] transition-all duration-300">
+                            <span className="inline-flex items-center text-ov-13 italic leading-7 text-[var(--overlay-text-muted)] transition-colors duration-300">
                                 {text || preparingMessage || 'Listening…'}
                                 {isActive && isNormal && (
                                     <span className="inline-flex items-center ml-2">
