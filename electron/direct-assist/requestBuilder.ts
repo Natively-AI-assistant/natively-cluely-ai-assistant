@@ -891,6 +891,30 @@ export function prepareDirectAssistPrompt(input: DirectAssistRequestInput | Dire
     : Math.min(DIRECT_ASSIST_REFERENCE_CONTEXT_MAX_CHARS, request.referenceContext.length);
   const meetingWant = request.meetingTranscript.length;
 
+  // A captured page can be longer than a small model's window. Kept whole it
+  // pushed out the files, the speech and the chat and then went itself: the
+  // question was sent alone (2026-12-25). It gets its max-min share beside them,
+  // from the top, where a page has its task. Without room for a useful part it
+  // is left to the drop order below.
+  if (parts.pageContext) {
+    // `transcript` is not counted: it is always the first to go.
+    const lengthWith = (pageContext: string, history: DirectAssistNormalizedHistoryTurn[] = []): number =>
+      renderUserPrompt(request, { ...parts, transcript: '', pageContext, history }).length;
+    const base = lengthWith('');
+    const want = lengthWith(parts.pageContext) - base;
+    const others = referenceWant + meetingWant + lengthWith('', parts.history) - base;
+    const [share] = maxMinShares([want, others], request.maxContextChars - base);
+    let page = parts.pageContext;
+    for (let target = Math.floor(page.length * (share / want)); page && lengthWith(page) - base > share;) {
+      page = truncateToFit(parts.pageContext, target);
+      target -= Math.max(1, lengthWith(page) - base - share);
+    }
+    if (page && page !== parts.pageContext) {
+      parts.pageContext = page;
+      markShortened('pageContext');
+    }
+  }
+
   // Gives up the oldest turn; the last question first gives up part of its
   // screenshots' text, which can be longer than a small window (2026-12-25).
   const dropOldestTurn = (overflow: number): void => {
