@@ -311,7 +311,7 @@ describe('WTA repairs inherit the owning request cancellation', () => {
 
     assert.match(body, /stream: this\.llmHelper\.streamChat\([\s\S]*?abortSignal/s,
       'the background correction must thread its child AbortSignal into streamChat');
-    assert.match(body, /shouldAbort: \(\) => fixed\.length > 1200 \|\| superseded\(\)/,
+    assert.match(body, /shouldAbort: \(\) => fixed\.length > CODING_REGEN_ABORT_CHARS \|\| superseded\(\)/,
       'the background correction must stop consuming when its generation is superseded');
   });
 });

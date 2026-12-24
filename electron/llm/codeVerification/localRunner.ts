@@ -299,13 +299,19 @@ export const runCase = async (
       return { case: tc, status: 'pass', stdout: trunc(raw.stdout), actual: parsed.value, ms: raw.ms };
     }
 
-    const ok = valuesEqual(parsed.value, tc.expected);
+    let actual = parsed.value;
+    let ok = isExpected(tc, actual);
+    // Nothing returned: the first argument is the answer when the code changed it, or when it is already right.
+    if (!ok && parsed.firstArg !== undefined && (isExpected(tc, parsed.firstArg) || !valuesEqual(parsed.firstArg, tc.input[0]))) {
+      actual = parsed.firstArg;
+      ok = isExpected(tc, actual);
+    }
     return {
       case: tc,
       status: ok ? 'pass' : 'fail',
       stdout: trunc(raw.stdout),
-      actual: parsed.value,
-      error: ok ? undefined : `expected ${renderValue(tc.expected)}, got ${renderValue(parsed.value)}`,
+      actual,
+      error: ok ? undefined : `expected ${renderValue(tc.expected)}, got ${renderValue(actual)}`,
       ms: raw.ms,
     };
   } catch (e: any) {
@@ -317,6 +323,10 @@ export const runCase = async (
 };
 
 const trunc = (s: string, max = 2000): string => (s.length > max ? s.slice(0, max) + '…' : s);
+
+/** Whether a run gave what the case expects: decimals within a tolerance, and in any order when the problem says so. */
+const isExpected = (tc: TestCase, actual: unknown): boolean =>
+  valuesEqual(actual, tc.expected, { approximate: true, orderInsensitive: tc.anyOrder });
 
 /** An `error` that says nothing about the code (see RunResult.unverifiable). */
 const unverifiable = (tc: TestCase, error: string, ms = 0): RunResult =>
@@ -441,7 +451,7 @@ const runCppCase = async (code: string, entry: string, tc: TestCase): Promise<Ru
       return { case: tc, status: 'error', stdout: trunc(run.stdout), error: trunc(run.stderr) || `exited with code ${run.code ?? 'unknown'}`, ms: run.ms };
     }
     if (tc.source === 'smoke') return { case: tc, status: 'pass', stdout: trunc(run.stdout), actual: parsed.value, ms: run.ms };
-    const ok = valuesEqual(parsed.value, tc.expected);
+    const ok = isExpected(tc, parsed.value);
     return {
       case: tc,
       status: ok ? 'pass' : 'fail',
@@ -487,7 +497,7 @@ const runJavaCase = async (code: string, entry: string, tc: TestCase): Promise<R
       return { case: tc, status: 'error', stdout: trunc(run.stdout), error: trunc(run.stderr) || `exited with code ${run.code ?? 'unknown'}`, ms: run.ms };
     }
     if (tc.source === 'smoke') return { case: tc, status: 'pass', stdout: trunc(run.stdout), actual: parsed.value, ms: run.ms };
-    const ok = valuesEqual(parsed.value, tc.expected);
+    const ok = isExpected(tc, parsed.value);
     return {
       case: tc,
       status: ok ? 'pass' : 'fail',
@@ -593,7 +603,7 @@ const runGoCase = async (code: string, entry: string, tc: TestCase): Promise<Run
       return { case: tc, status: 'error', stdout: trunc(run.stdout), error: trunc(run.stderr) || `exited with code ${run.code ?? 'unknown'}`, ms: run.ms };
     }
     if (tc.source === 'smoke') return { case: tc, status: 'pass', stdout: trunc(run.stdout), actual: parsed.value, ms: run.ms };
-    const ok = valuesEqual(parsed.value, tc.expected);
+    const ok = isExpected(tc, parsed.value);
     return {
       case: tc,
       status: ok ? 'pass' : 'fail',

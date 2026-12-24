@@ -137,7 +137,9 @@ export const COMMON_CODING_PROBLEM_PATTERNS = [
   // co-occurrence (checked via lookahead so word order in the sentence
   // doesn't matter), mirroring the class/method narrowing above in this file.
   /\btraversal\b/i,
-  /(?=.*\b(?:tree|node|binary|bst)\b)(?=.*\b(?:level|in|pre|post)\s?order\b)/i,
+  // Tried at line starts only (^ with m): the line start sees everything a later place in the line does, and trying
+  // every character took 0.7 s for one pasted line of 20,000 characters (2026-12-24).
+  /^(?=.*\b(?:tree|node|binary|bst)\b)(?=.*\b(?:level|in|pre|post)\s?order\b)/im,
   /\bgcd\b|\blcm\b|\bgreatest common divisor\b/i,
   /\bbubble sort\b|\bquick\s?sort\b|\bmerge sort\b|\binsertion sort\b/i,
 ];

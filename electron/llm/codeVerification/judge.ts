@@ -4,11 +4,15 @@
 // (deep) match by default, with a few SAFE normalizations so a correct answer
 // isn't failed on representation: numeric int/float equality (1 === 1.0),
 // string/number coercion only when one side is clearly the stringified other,
-// and an opt-in order-insensitive array compare.
+// and two opt-ins: an order-insensitive array compare and a tolerance for
+// decimals.
 
 export interface CompareOptions {
   /** When true, arrays compare as multisets (order ignored). Default false. */
   orderInsensitive?: boolean;
+  /** When true, decimals within 0.00001 are equal: 2.1 ** 3 is 9.261000000000001, the problem says 9.26100. Whole numbers
+   *  stay exact. Default false. */
+  approximate?: boolean;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -22,14 +26,22 @@ export const valuesEqual = (a: unknown, b: unknown, opts: CompareOptions = {}): 
   // finite number) as equal.
   const an = asFiniteNumber(a);
   const bn = asFiniteNumber(b);
-  if (an !== null && bn !== null) return an === bn;
+  if (an !== null && bn !== null) {
+    if (an === bn) return true;
+    if (!opts.approximate || (Number.isInteger(an) && Number.isInteger(bn)) || (typeof a === 'string' && typeof b === 'string')) return false;
+    return Math.abs(an - bn) <= Math.max(1e-5, 1e-9 * Math.abs(bn));
+  }
 
   if (Array.isArray(a) && Array.isArray(b)) {
     if (a.length !== b.length) return false;
     if (opts.orderInsensitive) {
+      // Permutations, board rows, coordinates: when two entries of the answer differ only in their inner order, that order counts.
+      const exact = { ...opts, orderInsensitive: false };
+      const innerOrder = b.some((x, i) => b.slice(i + 1).some(y => valuesEqual(x, y, opts) && !valuesEqual(x, y, exact)));
+      const inner = innerOrder ? exact : opts;
       const used = new Array(b.length).fill(false);
       return a.every(av => {
-        const idx = b.findIndex((bv, i) => !used[i] && valuesEqual(av, bv, opts));
+        const idx = b.findIndex((bv, i) => !used[i] && valuesEqual(av, bv, inner));
         if (idx < 0) return false;
         used[idx] = true;
         return true;
@@ -77,12 +89,13 @@ export const renderValue = (v: unknown, max = 80): string => {
 // falsely failing a correct unordered answer). Cell values use valuesEqual, so
 // NULL/numeric/text representation differences (sqlite emits bools as 0/1, text
 // affinity can surface "90000" vs 90000) normalize safely and never tighten logic.
+// Decimals are approximate: sqlite prints SUM(19.99, 0.03, 5.1) as 25.119999999999997.
 
 const rowsEqual = (a: Record<string, unknown>, b: Record<string, unknown>): boolean => {
   const ak = Object.keys(a).sort();
   const bk = Object.keys(b).sort();
   if (ak.length !== bk.length || !ak.every((k, i) => k === bk[i])) return false;
-  return ak.every(k => valuesEqual(a[k], b[k]));
+  return ak.every(k => valuesEqual(a[k], b[k], { approximate: true }));
 };
 
 export const compareResultSet = (

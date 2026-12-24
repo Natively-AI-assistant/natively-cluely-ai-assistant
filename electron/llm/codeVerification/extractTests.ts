@@ -133,6 +133,11 @@ export const extractVerificationSpec = (answer: string): { spec: VerificationSpe
  * case when BOTH an input and an output are confidently parseable as JSON-ish
  * values. These are ground-truth cases (source: 'problem').
  *
+ * Unquoted words count only behind real labels (a colon or a line break) and
+ * only when they are no description. "takes an input string and outputs the
+ * reversed string" used to become the case f("string and") = "s the reversed
+ * string", and right code was "corrected" because of it (2026-12-24).
+ *
  * Note: input parsing here yields a single positional value per "Input:" unless
  * the text clearly lists multiple `name = value` pairs, in which case each value
  * becomes a positional arg in textual order. The orchestrator only USES problem
@@ -142,11 +147,14 @@ export const parseProblemExamples = (problemText: string | undefined): TestCase[
   if (!problemText) return [];
   const cases: TestCase[] = [];
   // Match "Input: ... Output: ..." (or "Example N: Input ... Output ...").
-  const re = /input\s*:?\s*([\s\S]*?)\s*output\s*:?\s*([^\n]+)/gi;
+  const re = /input([\s\S]*?)output(\s*:?\s*)([^\n]+)/gi;
   let m: RegExpExecArray | null;
   while ((m = re.exec(problemText)) !== null) {
-    const inputs = parseAssignmentsOrValue(m[1]);
-    const expected = parseLooseJson(m[2].trim());
+    // From the label nearest to the output: a statement often says "the input" before its first example.
+    const segment = m[1].split(/input(?=\s*:)/i).pop() ?? '';
+    const words = /^\s*[:\n]/.test(segment) && /[:\n]/.test(m[2]);
+    const inputs = parseAssignmentsOrValue(segment.replace(/^\s*:/, ''), words);
+    const expected = parseLooseJson(m[3].trim(), words);
     if (inputs !== null && expected !== undefined) {
       cases.push({ input: inputs, expected, source: 'problem' });
     }
@@ -156,19 +164,24 @@ export const parseProblemExamples = (problemText: string | undefined): TestCase[
 };
 
 // "nums = [1,2], target = 9" → [[1,2], 9] ; or a bare "[1,2,0]" → [[1,2,0]].
-const parseAssignmentsOrValue = (segment: string): unknown[] | null => {
+const parseAssignmentsOrValue = (segment: string, words: boolean): unknown[] | null => {
   const assignments = [...segment.matchAll(/[A-Za-z_]\w*\s*=\s*([^,\n][^=]*?)(?=(?:,\s*[A-Za-z_]\w*\s*=)|$)/g)];
   if (assignments.length > 0) {
-    const vals = assignments.map(a => parseLooseJson(a[1].trim())).filter(v => v !== undefined);
-    return vals.length > 0 ? vals : null;
+    const vals = assignments.map(a => parseLooseJson(a[1].trim(), words));
+    // All arguments or none: of "arr[] = {10, 20}, x = 20" only x can be read, and a call without arr fails any code.
+    const named = (segment.replace(/"[^"]*"|'[^']*'/g, '').match(/=/g) ?? []).length;
+    return named === vals.length && !vals.includes(undefined) ? vals : null;
   }
-  const single = parseLooseJson(segment.trim());
+  const single = parseLooseJson(segment.trim(), words);
   return single === undefined ? null : [single];
 };
 
+// "the reversed string", "array of integers", "integer": says what the value is, it is not the value.
+const DESCRIPTION_RE = /^(?:an?|the|each|every|all|any|some|your|its)\s|\s(?:an?|the|of|or|if|that|which|with|and|is|are|in|from|for|to)\s|\b(?:integers?|int|numbers?|digits?|strings?|str|characters?|chars?|words?|sentences?|text|arrays?|lists?|matrix|grid|tree|graph|nodes?|booleans?|bool|floats?|double|objects?|maps?|dict|dictionary|sets?|tuples?|sequence|values?)\b/i;
+
 // Parse a JSON-ish token: arrays/objects/numbers/booleans/strings, lenient on
 // trailing punctuation and single quotes. Returns undefined when not parseable.
-const parseLooseJson = (token: string): unknown => {
+const parseLooseJson = (token: string, words: boolean): unknown => {
   let t = token.trim().replace(/[.;]+$/, '').trim();
   if (!t) return undefined;
   try { return JSON.parse(t); } catch { /* fall through */ }
@@ -178,9 +191,14 @@ const parseLooseJson = (token: string): unknown => {
   if (t === 'true' || t === 'false') return t === 'true';
   if (t === 'null') return null;
   // A bare unquoted word/string (e.g. "Odd") → treat as string.
-  if (/^[A-Za-z][\w ]*$/.test(t)) return t;
+  if (words && /^[A-Za-z][\w ]*$/.test(t) && !DESCRIPTION_RE.test(t)) return t;
   return undefined;
 };
+
+const ANY_ORDER_RE = /\b(?:return|output|print|answer|result|solution)\w*\b[^.]{0,100}\bin\s+any\s+order\b|\border\b[^.]{0,80}\bdo(?:es)?(?:\s+not|n['’]t)\s+matter\b/i;
+
+/** Whether the problem leaves the order of the answer free ("You can return the answer in any order"). */
+export const acceptsAnyOrder = (problemText: string | undefined): boolean => ANY_ORDER_RE.test(problemText ?? '');
 
 /** Stable key for dedupe: input + expected JSON. */
 const caseKey = (c: TestCase): string => {

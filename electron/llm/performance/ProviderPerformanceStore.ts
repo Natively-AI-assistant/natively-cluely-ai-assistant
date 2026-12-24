@@ -308,9 +308,15 @@ export class ProviderPerformanceStore {
     const now = this.now();
     const key = profileKey(sample.providerId, sample.modelId, sample.networkProfileId);
     const existing = this.profiles.get(key);
-    const base = existing
+    // A stale profile counts for nothing, so its next answer starts a new one (2026-12-24). It used to be added to the
+    // old counts and made them all fresh again: one bad day marked a model unreliable for good. What was learned about
+    // its capabilities and connect time ages on its own and stays.
+    const base = existing && !isStale(existing, now)
       ? { ...existing, workloads: { ...existing.workloads } }
-      : newProfile(sample.providerId, sample.modelId, sample.networkProfileId, sample.route, now);
+      : {
+        ...newProfile(sample.providerId, sample.modelId, sample.networkProfileId, sample.route, now),
+        ...(existing && { capability: existing.capability, connect: existing.connect, connectUpdatedAt: existing.connectUpdatedAt }),
+      };
 
     const workload: WorkloadEvidence = {
       ...(base.workloads[sample.workload] ?? emptyWorkload()),
@@ -473,6 +479,16 @@ export class ProviderPerformanceStore {
       ?? newProfile(providerId, modelId, networkProfileId, 'default_provider', this.now());
     this.profiles.set(key, { ...existing, capability });
     this.scheduleSave();
+  }
+
+  /** Forget how smoothly one model streams, on every network: lookup() may have read any of them. */
+  forgetGaps(providerId: string, modelId: string): void {
+    this.load();
+    for (const [key, profile] of this.profiles) {
+      if (!key.startsWith(`${providerId}|${modelId}|`) || !(profile.stream?.count > 0)) continue;
+      this.profiles.set(key, { ...profile, stream: emptyGaps() });
+      this.scheduleSave();
+    }
   }
 
   /** Drop everything for one provider — called when its config materially changes. */

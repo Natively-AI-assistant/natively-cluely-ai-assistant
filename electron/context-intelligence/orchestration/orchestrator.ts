@@ -22,7 +22,7 @@ import { resolveModePolicy, generalKnowledgeAllowed, applyModeSourceContract, ty
 import { resolveAnswerPolicy, type AnswerPolicy } from '../policies/answer-policy';
 import { CLAIM_AUTHORITY, claimAuthority } from '../policies/source-authority-policy';
 import { isRetrievalFixEnabled } from '../contracts/retrieval-flags';
-import { classifyTurn, isBareFollowUp, stripSttFillers, isProspectiveJobQuestion } from '../question/turn-classifier';
+import { classifyTurn, isBareFollowUp, stripSttFillers, stripSttFillersForRouting, isProspectiveJobQuestion } from '../question/turn-classifier';
 import type { AnswerTrace, RetrievalAttemptTrace } from '../observability/answer-trace';
 import { mergeRewrittenEvidence, type QueryRewriter, type QueryRewriteOutcome } from '../retrieval/llm-query-rewrite';
 import { SMALL_CORPUS_MAX_TOKENS, WHOLE_PACK_MAX_TOKENS, LARGE_PACK_EVIDENCE_TOKENS, LARGE_PACK_ACCEPTED_EVIDENCE } from '../retrieval/mode-retrieval-port';
@@ -158,30 +158,35 @@ export interface OrchestratorResult {
   trace: AnswerTrace;
 }
 
+const cleaned = (heard: string): { resolved: string; asked: string } => ({
+  resolved: stripSttFillersForRouting(heard) || heard, asked: stripSttFillers(heard) || heard,
+});
+
 /** Manual > transcript. Resolution happens ONCE (§12.2). */
-function resolveQuestion(req: AnswerRequest): { resolved: string; source: 'manual' | 'transcript'; confidence: number } {
+function resolveQuestion(req: AnswerRequest): { resolved: string; asked: string; source: 'manual' | 'transcript'; confidence: number } {
   const manual = req.manualQuestion?.trim();
   // Fillers and stutters are transcriber noise, never content (2026-09-07,
   // measured in a 1,000-turn live campaign): "arh" became an "ARH number" in
   // the answer, "arh so due" an "ARIS chart", and filler-laden value lookups
   // routed FAST because the classifier could not see "what is the <noun>".
-  // Stripped here, once, so the classifier, the retrieval query and the
-  // model all see the same clean question. rawQuestion keeps the original.
+  // Stripped here, once: `resolved` for the classifier and the rules after it,
+  // `asked` for the retrieval query and the model, which must not lose a word
+  // of the question (2026-12-24). rawQuestion keeps the original.
   // TYPED chat is not transcriber output (2026-10-04, owner's decision): the
   // stripper turned "the right answer" into "the answer" and dropped
   // "basically", "I mean" and a repeated word from what the user typed. Typed
   // text goes to the model verbatim. 'manual' alone does not mean typed: the
   // what-to-answer surface hands SPOKEN questions over as manual (Auto Answer,
   // speculative and pinned questions), and those keep the cleaning.
-  if (manual) return { resolved: req.surface === 'manual-chat' ? manual : (stripSttFillers(manual) || manual), source: 'manual', confidence: 1 };
+  if (manual) return { ...(req.surface === 'manual-chat' ? { resolved: manual, asked: manual } : cleaned(manual)), source: 'manual', confidence: 1 };
   const t = req.transcriptQuestion?.trim() ?? '';
-  if (!t) return { resolved: t, source: 'transcript', confidence: 0 };
+  if (!t) return { resolved: t, asked: t, source: 'transcript', confidence: 0 };
   // Honour the extractor's own confidence when the caller supplied it; fall
   // back to the historical flat 0.7 when it did not.
   const c = typeof req.questionConfidence === 'number' && Number.isFinite(req.questionConfidence)
     ? Math.max(0, Math.min(1, req.questionConfidence))
     : 0.7;
-  return { resolved: stripSttFillers(t) || t, source: 'transcript', confidence: c };
+  return { ...cleaned(t), source: 'transcript', confidence: c };
 }
 
 function buildClaimRequirements(
@@ -494,7 +499,7 @@ export function decide(req: AnswerRequest): Readonly<TurnDecision> {
     // can be about: widen the retrieval query with their names so their
     // chunks surface, and the follow-up guidance applies the fragment to them.
     // The resolved question itself is unchanged — only the retrieval query.
-    queries: [screenEnrichedQuery(bareFragmentQuery(q.resolved, req.attachedFileNames) ?? q.resolved, req.screenText)],
+    queries: [screenEnrichedQuery(bareFragmentQuery(q.asked, req.attachedFileNames) ?? q.asked, req.screenText)],
     entities: [],
     useSemanticSearch: true,
     useKeywordSearch: true,
@@ -540,6 +545,7 @@ export function decide(req: AnswerRequest): Readonly<TurnDecision> {
 
     rawQuestion: req.manualQuestion ?? req.transcriptQuestion ?? '',
     resolvedQuestion: q.resolved,
+    ...(q.asked !== q.resolved ? { askedQuestion: q.asked } : {}),
     isFollowUp: Boolean(req.isFollowUp) || cls.questionTypes.includes('FOLLOW_UP'),
 
     questionTypes: cls.questionTypes,
@@ -1087,9 +1093,12 @@ export async function orchestrate(
   const tResolve = clock();
   try {
     const { resolveAgainstSession, getConversationState } = require('../question/conversation-state-store');
+    const { stateBefore } = require('../question/conversation-state') as typeof import('../question/conversation-state');
     const rawQ = originalQuestion;
     if (rawQ && !req.standaloneQuestion) {
-      const priorState = getConversationState(req.sessionId);
+      const latestState = getConversationState(req.sessionId);
+      // A question run a second time is still about what came before its first run.
+      const priorState = latestState && stateBefore(rawQ, latestState);
       priorDecision = priorState?.previousDecision;
       // T7: pass this turn's scope so a topic from the PREVIOUS meeting/mode
       // cannot rewrite this question. `advance()` resets on scope change, but it
@@ -1219,14 +1228,20 @@ export async function orchestrate(
   //     it a self-contained question with no claims would inherit pools it never
   //     asked for, which is exactly the deep-run 2 defect.
   //   • the plan used the FALLBACK (no claim named a source). A follow-up that
-  //     names its own sources keeps them.
+  //     names its own sources keeps them. In a live meeting the classifier adds
+  //     a meeting claim to EVERY follow-up; that is not the question naming a
+  //     source, and a heard "Why?" lost a résumé too long to be sent whole
+  //     because of it (2026-12-24).
   //   • intersect with the mode allowlist. Continuity can restore a pool the
   //     mode authorizes; it can never introduce one it does not.
+  const meetingClaim = (d: TurnDecision) => d.claimRequirements.some((c) => c.claimType === 'MEETING_STATEMENT');
+  const meetingClaimAdded = () => effectiveReq.inLiveMeeting === true && !meetingClaim(decide({ ...effectiveReq, inLiveMeeting: false }));
   if (isRetrievalFixEnabled('followUpSourceContinuity')
       && referentWasResolved
       && decision.retrievalPlan.shouldRetrieve
       && decision.retrievalPlan.usePreviousSourceContinuity
-      && decision.claimRequirements.every((c) => c.authority !== 'PRIVATE_SOURCE_REQUIRED')) {
+      && decision.claimRequirements.every((c) => c.authority !== 'PRIVATE_SOURCE_REQUIRED'
+        || (c.claimType === 'MEETING_STATEMENT' && meetingClaimAdded()))) {
     try {
       const { getConversationState } = require('../question/conversation-state-store');
       const prior = getConversationState(req.sessionId)?.previousPlannedSourceTypes ?? [];
@@ -1362,7 +1377,7 @@ export async function orchestrate(
       && documentLookup && !codingTurn && (!liveSurface || classifierLookup)
       && isRetrievalFixEnabled('lowConfidenceQueryRewrite')) {
     let outcome: QueryRewriteOutcome;
-    try { outcome = await req.queryRewriter(decision.resolvedQuestion); }
+    try { outcome = await req.queryRewriter(decision.askedQuestion ?? decision.resolvedQuestion); }
     catch { outcome = { query: null, reason: 'ERROR', durationMs: 0 }; }
     let added = 0;
     if (outcome.query) {

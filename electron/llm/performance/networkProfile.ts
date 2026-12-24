@@ -129,7 +129,12 @@ export function subnetOf(address: string, family: string | number): string {
     const parts = address.split('.');
     return parts.length === 4 ? `${parts[0]}.${parts[1]}.${parts[2]}.0/24` : address;
   }
-  const groups = address.split(':');
+  // "::" stands for groups of zeros. Counted as one group, the first four of "fe80::1c2:3ff:fe4d:5e6f" held part of the
+  // machine's own half, which the system renews by itself (macOS does so for awdl0 within hours): the same Wi-Fi became
+  // a new network each time and its measurements were lost (2026-12-24).
+  const [head, tail] = address.split('::');
+  const groups = head.split(':');
+  if (head && tail !== undefined) while (groups.length < 8 - (tail ? tail.split(':').length : 0)) groups.push('0');
   return groups.length >= 4 ? `${groups.slice(0, 4).join(':')}::/64` : address;
 }
 
@@ -173,7 +178,8 @@ export function computeNetworkProfile(opts: {
   const best = candidates[0];
   // Hash EVERY candidate token, not just the winner: two networks that happen to
   // share a router MAC but differ in everything else must not collide.
-  const material = candidates.map((c) => c.token).sort().join('#');
+  // Each token once: how many tunnels with only a link-local address are up (macOS keeps several) is not a network.
+  const material = [...new Set(candidates.map((c) => c.token))].sort().join('#');
   const id = createHash('sha256').update(material).digest('hex').slice(0, 12);
   return { id, interfaceClass: best.cls, offline: false };
 }
