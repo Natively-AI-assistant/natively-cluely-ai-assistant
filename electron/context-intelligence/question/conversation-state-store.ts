@@ -23,7 +23,7 @@
 import type { EvidenceScope } from '../contracts/types';
 import { isProviderTransportError } from '../../llm/answerPolish';
 import {
-  advance, appendTurn, withTurnScreen, resolveReference, MAX_SUMMARY_CHARS, MAX_TURN_ANSWER_CHARS, SHARED_SESSION_BUCKET,
+  advance, anchorsBefore, appendTurn, withTurnScreen, resolveReference, MAX_SUMMARY_CHARS, MAX_TURN_ANSWER_CHARS, SHARED_SESSION_BUCKET,
   type ConversationState, type HistoryTurn, type ResolvedReference,
 } from './conversation-state';
 
@@ -283,7 +283,8 @@ export function recordAnswerSummary(
     // Only a caller passing `{ anchor: true }` may do this — see the
     // parameter's docblock for why the deferred what-to-answer writer must
     // not.
-    ...(opts?.anchor && !opts.aside && turnQuestion ? { previousQuestion: turnQuestion } : {}),
+    ...(opts?.anchor && !opts.aside && turnQuestion
+      ? { previousQuestion: turnQuestion, anchorsBefore: anchorsBefore(turnQuestion, cur) } : {}),
   });
   // The turn this call wrote, for a writer that completes it later (the screen
   // text). null when appendTurn refused it (no question, or no answer).

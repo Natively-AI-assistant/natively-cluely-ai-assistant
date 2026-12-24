@@ -22,6 +22,8 @@ export interface TestCase {
   /** 'problem' = parsed from the problem statement (ground truth); 'model' = the
    * model's own edge case; 'smoke' = a synthesized run-without-crash check. */
   source: 'problem' | 'model' | 'smoke';
+  /** The problem takes the answer in any order ("You can return the answer in any order"). */
+  anyOrder?: boolean;
 }
 
 /**

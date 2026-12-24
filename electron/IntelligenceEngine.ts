@@ -30,7 +30,7 @@ import {
     buildContextRoute, summarizeContextRoute, shouldThrottleTrigger,
     validateProfileOutput, validateProfileEvidence, buildProfileRepairInstruction, sanitizeCandidateAnswer, CANDIDATE_VOICE_ANSWER_TYPES,
     detectAssistantVoiceMisfire, ASSISTANT_VOICE_ANSWER_TYPES,
-    raceStreamWithDeadline, LIVE_INTER_TOKEN_STALL_MS, totalHardTimeoutMs, repairDeadlineMs, regenerationBudgetMs,
+    raceStreamWithDeadline, LIVE_INTER_TOKEN_STALL_MS, CODING_REGEN_ABORT_CHARS, totalHardTimeoutMs, repairDeadlineMs, regenerationBudgetMs,
     LIVE_LOCAL_FIRST_USEFUL_TIMEOUT_MS, isLeakedSchemaStub, isLeakedJsonEnvelope, extractAnswerFromJsonEnvelope,
     isProviderTransportError, isLeakedInternalTagBlock, isLeakedAnswerArtifact,
     cleanAnswerArtifacts, compressToSpeakable, SCAFFOLD_LABEL_RE, BOLD_PSEUDO_HEADER_RE,
@@ -8491,7 +8491,8 @@ export class IntelligenceEngine extends EventEmitter {
                         ) as AsyncGenerator<string>,
                         firstUsefulDeadlineMs: this.repairFirstUsefulMs(7000, abortSignal),
                         isUsefulYet: () => fixed.length >= 5,
-                        shouldAbort: () => fixed.length > 1200 || superseded(),
+                        // Room for a whole coding answer: at 1,200 characters it was cut, often inside its code (2026-12-24).
+                        shouldAbort: () => fixed.length > CODING_REGEN_ABORT_CHARS || superseded(),
                         onToken: (tok: string) => { fixed += tok; },
                     });
                     return fixed;
@@ -8515,7 +8516,11 @@ export class IntelligenceEngine extends EventEmitter {
             // Only surface a correction when we actually produced one. A skip
             // (cloud language pending / no runtime / no tests) shows nothing —
             // we never claim "verified" and never cry wolf on an unrun answer.
-            if (outcome.corrected) {
+            // It REPLACES the answer on the screen, so its code must have passed
+            // the same cases and every code block must be closed (2026-12-24: a
+            // cut or still wrong correction took the place of a whole answer).
+            const closed = (outcome.corrected?.answer.match(/```/g) ?? []).length % 2 === 0;
+            if (outcome.corrected?.reVerifiedPassed && closed) {
                 const { answer, note, reVerifiedPassed } = outcome.corrected;
                 // Strip the hidden spec before the corrected answer is displayed.
                 const { stripVerificationSpec } = await import('./llm/codingContract');

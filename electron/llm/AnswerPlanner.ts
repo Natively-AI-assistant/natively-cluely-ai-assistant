@@ -2,6 +2,7 @@ import type { IntentResult } from './PlannerDecision';
 import type { ExtractedQuestion } from './transcriptQuestionExtractor';
 import { CODING_CONTRACT, CODING_CONTRACT_IMPL, CODING_VERIFICATION_INSTRUCTION, CODING_SHAPE_CONTRACTS, type CodingShape } from './codingContract';
 import { isActiveCodingProblemFollowUp } from './codingFollowup';
+import { asksForNewCode } from './codingShape';
 import { detectAnswerStyle, type AnswerStyle } from './answerStyle';
 import { classifyTargetSpeakability, classifyShortBand, shortBandTargetWords, lengthBandTarget, spokenFullPromptMaxWords, HARD_MAX_WORDS, SPOKEN_FULL_PROMPT_MAX_WORDS } from './speakability';
 import { getRegisteredAnswerLength, type AnswerLength } from './answerLength';
@@ -1804,7 +1805,10 @@ export const planAnswer = (input: PlanAnswerInput): AnswerPlan => {
              // experiences." A past-tense candidate frame defers to BEHAVIORAL.
              // Now shared with the technical_concept branch below — see
              // isPastTensePersonalExperienceFrame's definition above.
-             && !isPastTensePersonalExperienceFrame(text)) {
+             && !isPastTensePersonalExperienceFrame(text)
+             // "Write a function that throws an error when …" is a coding task:
+             // the error word describes the code to write (2026-12-24).
+             && !asksForNewCode(text)) {
     answerType = 'debugging_question_answer';
   } else if (isHypotheticalTech(text) && !hasWriteCodeVerb) {
     // HYPOTHETICAL application — "how would you use GraphQL?", "how would you

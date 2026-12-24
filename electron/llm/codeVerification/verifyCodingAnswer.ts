@@ -11,7 +11,7 @@
 import type { TestCase, Verdict, VerificationOutcome, VerifyLanguage, RunResult, SqlSpec } from './types';
 import {
   extractCodeBlock, extractVerificationSpec, parseProblemExamples,
-  mergeTestCases, inferLanguageFromText, normalizeLanguage,
+  mergeTestCases, inferLanguageFromText, normalizeLanguage, acceptsAnyOrder,
 } from './extractTests';
 import { isLocallyRunnable, smokeCase } from './drivers';
 import { runCase as defaultRunCase, localLanguageAvailable as defaultLangAvailable, runSqlCase as defaultRunSql } from './localRunner';
@@ -256,6 +256,7 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
     // No real cases anywhere → smoke test (run-without-crash) still catches
     // syntax/compile errors like the ", 1" bug.
     if (cases.length === 0) cases = [smokeCase()];
+    if (acceptsAnyOrder(opts.question) || acceptsAnyOrder(opts.screenText)) cases = cases.map(c => ({ ...c, anyOrder: true }));
 
     emit('tests_extracted', { count: cases.length, problem: problemCases.length, model: modelCases.length, language });
 
