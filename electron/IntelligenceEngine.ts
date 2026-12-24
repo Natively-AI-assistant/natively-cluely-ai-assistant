@@ -2451,7 +2451,7 @@ export class IntelligenceEngine extends EventEmitter {
         if (asked && !question?.trim()) from = 'user';
         void (async () => {
         try {
-            const { recordAnswerSummary, attachScreenToAnsweredTurn, finishedTurnKey } =
+            const { recordAnswerSummary, turnScreenWriter, finishedTurnKey } =
                 require('./context-intelligence/question/conversation-state-store');
             const { screenSourceKey, screenshotSourceOf } = require('./context-intelligence/question/conversation-state');
             // Code hint and Brainstorm pass optimized copies, which screen
@@ -2532,14 +2532,17 @@ export class IntelligenceEngine extends EventEmitter {
             // user nothing and holds nothing up.
             if (shots?.length) {
                 const { transcribeScreenForMemory } = require('./services/screen/screenTranscription');
-                // A read that throws is a read that failed: the turn must not be
-                // left saying "still being read" for the rest of the session.
-                const screenText = await Promise.resolve(transcribeScreenForMemory(shots, question?.trim() || undefined,
-                    extra.backupDescribe ? { backupDescribe: extra.backupDescribe } : {})).catch((): string => '');
                 // To THIS turn, by the turn object. By the answer alone, a later
                 // turn that happened to give the same answer took the text.
-                if (screenText) attachScreenToAnsweredTurn(sessionId, answer, withPage(screenText)!, { turn, placeholder: recorded });
-                else if (placeholder === SCREEN_BEING_READ) attachScreenToAnsweredTurn(sessionId, answer, withPage(SCREEN_NOT_TRANSCRIBED)!, { turn, placeholder: recorded });
+                const attach = turnScreenWriter(sessionId, turn);
+                // A read that throws is a read that failed: the turn must not be
+                // left saying "still being read" for the rest of the session.
+                const screenText = await Promise.resolve(transcribeScreenForMemory(shots, question?.trim() || undefined, {
+                    ...(extra.backupDescribe ? { backupDescribe: extra.backupDescribe } : {}),
+                    onPart: (text: string) => attach(withPage(text)!),
+                })).catch((): string => '');
+                if (screenText) attach(withPage(screenText)!);
+                else if (placeholder === SCREEN_BEING_READ) attach(withPage(SCREEN_NOT_TRANSCRIBED)!);
             }
         } catch (error: any) {
             // NEVER silent: a lost turn leaves the next follow-up with no

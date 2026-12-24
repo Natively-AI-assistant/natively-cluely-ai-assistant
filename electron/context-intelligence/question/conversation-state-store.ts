@@ -313,6 +313,19 @@ export function attachScreenToAnsweredTurn(
 }
 
 /**
+ * Writes the screen text of `turn` (null: it was never recorded, nothing is
+ * written), as often as more of it has been read. Every write puts a new object
+ * into the ring, so the writer follows its turn.
+ */
+export function turnScreenWriter(sessionId: string, turn: HistoryTurn | null): (screenText: string) => void {
+  let mine = turn;
+  return (screenText) => {
+    const at = mine ? (getConversationState(sessionId)?.turns ?? []).indexOf(mine) : -1;
+    if (at >= 0 && attachScreenToAnsweredTurn(sessionId, mine!.a, screenText, { turn: mine })) mine = getConversationState(sessionId)!.turns![at];
+  };
+}
+
+/**
  * Remove the newest recorded turn that gave `answerText`. For an answer that a
  * retry REPLACED (the assessment-refusal retry): both were recorded, so the
  * ring held the refusal next to the real answer, each carrying the same

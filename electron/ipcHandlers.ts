@@ -325,7 +325,7 @@ interface DirectAssistRendererRequest {
     imagePaths?: string[];
     /** What the user attached, so the prompt can name what is missing. */
     imageCount?: number;
-    /** The turn's cached transcription, for its whole attachment set. */
+    /** The turn's cached transcription, all its screenshots in one text. */
     imageDescription?: string;
   }>;
   transcript?: string;
@@ -3288,11 +3288,9 @@ export function initializeIpcHandlers(appState: AppState): void {
                 // whenever a user re-attaches a screen they already asked about.
                 // Keyed on the exact image bytes; see the store for why a
                 // perceptual hash would be wrong here.
-                // Keyed on the whole attachment set, so a multi-image turn
-                // caches and hits exactly like a single-image one.
-                const cacheKey = screenStore.hashImageSet(imagePaths);
-                if (cacheKey) {
-                  const cachedDescription = screenStore.getScreenshotDescription(cacheKey)?.description ?? '';
+                // With several screenshots, a hit only when every one is there.
+                const cachedDescription = screenStore.getDescriptionForImageSet(imagePaths);
+                if (cachedDescription) {
                   // A description made while this screenshot was being kept on
                   // this device feeds THIS turn's prompt only when the turn
                   // stays on this device. Otherwise it is a miss: the pre-pass
@@ -3359,7 +3357,6 @@ export function initializeIpcHandlers(appState: AppState): void {
                   // site above: this is the answering call's output, not a
                   // transcription. The READ above is still correct, because
                   // what the cache holds IS a transcription.
-                  void cacheKey;
                 }
               } catch (screenErr: any) {
                 // NEVER silent (§22.1): degrading to bytes-only is a real
@@ -4018,16 +4015,16 @@ export function initializeIpcHandlers(appState: AppState): void {
                   if (turn && imagePaths?.length && !v3ScreenIsTranscription) {
                     const { transcribeScreenForMemory } = require('./services/screen/screenTranscription') as
                       typeof import('./services/screen/screenTranscription');
-                    const { attachScreenToAnsweredTurn } = require('./context-intelligence/question/conversation-state-store') as
-                      typeof import('./context-intelligence/question/conversation-state-store');
+                    const attach = (require('./context-intelligence/question/conversation-state-store') as
+                      typeof import('./context-intelligence/question/conversation-state-store')).turnScreenWriter(ringKey, turn);
                     // A turn that skipped the describe call before its answer
                     // gets that call AFTER it, if the transcription fails.
                     void transcribeScreenForMemory(imagePaths, v3Question.trim() || undefined,
-                      v3ScreenEvidence ? { backupDescribe: 'manual_use_screen' } : {})
+                      { ...(v3ScreenEvidence ? { backupDescribe: 'manual_use_screen' as const } : {}), onPart: attach })
                       .catch((): string => '')
                       .then((screenText) => {
-                        if (screenText) attachScreenToAnsweredTurn(ringKey, finalText, screenText, { turn, placeholder: screenPlaceholder });
-                        else if (screenPlaceholder === SCREEN_BEING_READ) attachScreenToAnsweredTurn(ringKey, finalText, SCREEN_NOT_TRANSCRIBED, { turn, placeholder: screenPlaceholder });
+                        if (screenText) attach(screenText);
+                        else if (screenPlaceholder === SCREEN_BEING_READ) attach(SCREEN_NOT_TRANSCRIBED);
                       })
                       .catch(() => { /* the pre-pass text stays */ });
                   }
@@ -9148,8 +9145,10 @@ export function initializeIpcHandlers(appState: AppState): void {
       })();
       const screenStorePre = require('./services/screen/ScreenshotDescriptionStore') as
         typeof import('./services/screen/ScreenshotDescriptionStore');
-      const { getTranscriptionByNames } = require('./services/screen/screenTranscription') as
+      const { getTranscriptionByNames, getBackupScreenRead } = require('./services/screen/screenTranscription') as
         typeof import('./services/screen/screenTranscription');
+      const keptOnDevice = (imagePath: string): boolean => keptOnDeviceText(getTranscriptionByNames([imagePath])
+        || screenStorePre.getDescriptionForImageSet([imagePath]) || getBackupScreenRead([imagePath]));
       for (let i = rawTurns.length - 1; i >= 0; i -= 1) {
         if (!rawTurns[i].imagePaths.length) continue;
         try {
@@ -9163,6 +9162,9 @@ export function initializeIpcHandlers(appState: AppState): void {
           // note that a screenshot was there (never a silent gap). The note
           // also keeps the image's bytes from being carried instead.
           if (described) describedByTurn.set(i, keptOnDeviceText(described) && !directSelectionOnDevice ? ON_DEVICE_SCREEN_WITHHELD : described);
+          // One of several was read while being kept on this device and another
+          // not at all: the turn is withheld whole, so none leaves as a picture.
+          else if (!directSelectionOnDevice && rawTurns[i].imagePaths.some(keptOnDevice)) describedByTurn.set(i, ON_DEVICE_SCREEN_WITHHELD);
         } catch { /* a cache miss is the normal case */ }
       }
 
@@ -9199,8 +9201,6 @@ export function initializeIpcHandlers(appState: AppState): void {
       // shared transcription cache the main live path populates: a screenshot it
       // has already transcribed reaches a Direct follow-up as text, cheaper than
       // the bytes and outliving them.
-      const { getBackupScreenRead } = require('./services/screen/screenTranscription') as
-        typeof import('./services/screen/screenTranscription');
       history = rawTurns.map((turn, index) => {
         const canonicalPaths = turn.imagePaths
           .map((rendererPath) => validated.get(rendererPath) ?? null)
@@ -9218,8 +9218,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           content: turn.content,
           imagePaths: Object.freeze(canonicalPaths) as string[],
           imageCount: turn.imagePaths.length,
-          // ONE lookup per turn, keyed on the turn's whole attachment set —
-          // which is what a description actually describes.
+          // ONE text per turn, for all its screenshots.
           // Reuses the pre-pass result rather than hashing the same files again.
           imageDescription: describedByTurn.get(index)
             ?? (backupRead && keptOnDeviceText(backupRead) && !directSelectionOnDevice ? ON_DEVICE_SCREEN_WITHHELD : backupRead),
