@@ -133,6 +133,57 @@ function repairFirstUsefulMs(llmHelper: any, minMs: number = 7000, turnKey?: obj
     minMs,
   });
 }
+/**
+ * "Verify coding answers" for a question of the overlay: run the answer's code
+ * against its test cases after it was shown (never awaited), then send the ✓,
+ * or a correction that passed them, with the id of the card it belongs to. The
+ * answer's stream has ended by then. Until 2026-12-25 a result was only sent
+ * while the stream was still live, so none ever arrived, and a question on the
+ * V3 path was not checked at all.
+ */
+async function checkShownCode(turn: {
+  sender: { send(channel: string, data: unknown): void; isDestroyed?(): boolean };
+  llmHelper: any; /** Names the answer for a replay of its call; aborted once the answer ended, whoever ended it. */ signal: AbortSignal;
+  question: string; answer: string; screenText?: string; codingShape?: import('./llm/codingContract').CodingShape | null; clientRequestId?: string;
+}): Promise<void> {
+  const { sender, llmHelper, signal, question, clientRequestId } = turn;
+  try {
+    const { verifyCodingAnswer, correctionToShow } = await import('./llm/codeVerification/verifyCodingAnswer');
+    const outcome = await verifyCodingAnswer({
+      answer: turn.answer,
+      question,
+      screenText: turn.screenText,
+      codingShape: turn.codingShape,
+      correct: async (repairPrompt: string) => {
+        // Deadline-guarded so a stalled provider can't leave a hung background
+        // task. 7s (was 6s) clears MiniMax's 4-6s first-token when it's the fallback.
+        let fixed = '';
+        await raceStreamWithDeadline({
+          observe: secondaryStreamObserver('verification'),
+          stream: llmHelper.streamChat(...repairCallArgs(llmHelper, signal, repairPrompt, undefined)) as AsyncGenerator<string>,
+          firstUsefulDeadlineMs: repairFirstUsefulMs(llmHelper, 7000, signal),
+          isUsefulYet: () => fixed.length >= 5,
+          shouldAbort: () => fixed.length > CODING_REGEN_ABORT_CHARS,
+          onToken: (tok: string) => { fixed += tok; },
+        });
+        return fixed;
+      },
+    });
+    if (sender.isDestroyed?.()) return;
+    const { verdict } = outcome;
+    const fixed = correctionToShow(outcome);
+    if (verdict.passed) {
+      sender.send('intelligence-code-verified', { question, passed: verdict.passedCount, total: verdict.total, language: verdict.language || 'unknown', clientRequestId });
+    } else if (fixed) {
+      sender.send('intelligence-code-correction', { question, ...fixed, clientRequestId });
+      // The phone got the answer too: the correction follows it, as after a live answer.
+      const text = formatCodeCorrection(fixed);
+      try { if (text) PhoneMirrorService.getInstance().publishAssistantMessage(crypto.randomUUID(), text, PHONE_LABELS.correctedCode); } catch { /* mirror only */ }
+    }
+  } catch (verifyErr: any) {
+    console.warn('[IPC] chat coding verification skipped (non-fatal):', verifyErr?.message);
+  }
+}
 import { stripPriorAssistantTurns, SPEECH_WINDOW_SECONDS } from './llm/conversationHistoryPolicy';
 import { performanceHooks, applyAdaptiveTtft, secondaryStreamObserver } from './llm/performance/wiring';
 import { estimateTokens as _estimatePerfTokens } from './llm/modelCapabilities';
@@ -219,7 +270,7 @@ import {
 } from './direct-assist';
 import { nativelyApiBase } from './services/nativelyApiBase';
 import { nativelyIdentityHeaders } from './services/nativelyIdentity';
-import { startPhonePress, PHONE_LABELS, liveHelperLabel } from './services/phoneMirrorLiveAnswers';
+import { startPhonePress, PHONE_LABELS, liveHelperLabel, formatCodeCorrection } from './services/phoneMirrorLiveAnswers';
 import { proRefusal } from './services/proGate';
 import { createIpCountryLookup, fetchCheckoutGeo } from '../src/lib/ipCountry.mjs';
 import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
@@ -3880,6 +3931,14 @@ export function initializeIpcHandlers(appState: AppState): void {
             // Compile-only syntax check of fenced JavaScript (observe-only:
             // telemetry + log, the answer is never changed).
             try { require('./llm/codeVerification/syntaxCheckReport').observeAnswerJsSyntax(finalText, 'manual_chat_v3'); } catch { /* observe only */ }
+            if (!v3Truncated && answerSurface === 'live' && isCodeVerificationEnabled()
+                && ((v3Plan && isCodingAnswerType(v3Plan.answerType))
+                  || (Boolean(imagePaths?.length) && (require('./llm/codingPromptSignals') as typeof import('./llm/codingPromptSignals')).isImageCodingAsk(v3Question)))) {
+              void checkShownCode({
+                sender: event.sender, llmHelper, signal: myController.signal, question: v3Question, answer: finalText, screenText: v3ScreenDescription || undefined,
+                codingShape: (require('./llm/codingShape') as typeof import('./llm/codingShape')).detectCodingShape(v3Question), clientRequestId,
+              });
+            }
 
             // ── Record the turn (V3 previously recorded NOTHING) ────────────
             // The short-circuit skipped every store the legacy path writes, so
@@ -6408,7 +6467,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           // Keep the RAW response (with the hidden <verification_spec>) for
           // background verification; strip it from everything displayed/persisted.
           const rawResponseForVerify = fullResponse;
-          const { stripVerificationSpec: _stripSpec } = require('./llm/codingContract') as typeof import('./llm/codingContract');
+          const { stripVerificationSpec: _stripSpec, VERIFICATION_SPEC_RE } = require('./llm/codingContract') as typeof import('./llm/codingContract');
           if (isCodingChat) fullResponse = _stripSpec(fullResponse);
           // A misfired "[[NO_ACTION]] real text…" keeps its real text (the
           // display path already stripped the prefix — keep the persisted copy
@@ -8304,61 +8363,19 @@ export function initializeIpcHandlers(appState: AppState): void {
             // coding-followup/guards). Emitted exactly once on the done boundary.
             _emitAttr({ assistant_voice_guard_triggered: Boolean(finalText) && _attr.assistant_voice_guard_triggered });
 
-            // VERIFIED CODE EXECUTION (background, strictly additive). For coding
-            // chat answers, run the code against test cases AFTER it's shown —
-            // never awaited, so first answer has zero added latency. Emits a ✓
-            // badge on pass or a corrected message on a re-verified fix.
+            // VERIFIED CODE EXECUTION (background, strictly additive): checkShownCode.
+            // Only for the overlay (no other window shows the result), and only
+            // when NEW code was produced: a complexity_only / dry_run_only /
+            // explain_only follow-up emits no code and no <verification_spec>.
             if (isCodingChat && fullResponse.trim().length > 0 && isCodeVerificationEnabled()
-                && explicitContractProducesCode(explicitCodingContract)) {
-              // Only verify when NEW code was produced (default contract or code_only).
-              // A complexity_only / dry_run_only / explain_only follow-up emits no code
-              // and no <verification_spec>, so there is nothing to run.
-              // Verify against the RAW response (keeps the spec); if repair changed
-              // the answer, prefer the repaired (already spec-free) text.
-              const verifyTarget = finalText || rawResponseForVerify;
-              void (async () => {
-                try {
-                  const { verifyCodingAnswer } = await import('./llm/codeVerification/verifyCodingAnswer');
-                  const { stripVerificationSpec } = await import('./llm/codingContract');
-                  const outcome = await verifyCodingAnswer({
-                    answer: verifyTarget,
-                    question: message,
-                    codingShape: manualCodingShape,
-                    correct: async (repairPrompt: string) => {
-                      // Background coding-correction (post-answer). Deadline-guarded
-                      // so a stalled provider can't leave a hung background task. 7s
-                      // (was 6s) clears MiniMax's 4-6s first-token when it's the fallback.
-                      let fixed = '';
-                      await raceStreamWithDeadline({
-                          observe: secondaryStreamObserver('verification'),
-                        stream: llmHelper.streamChat(...repairCallArgs(llmHelper, myController?.signal, repairPrompt, undefined)) as AsyncGenerator<string>,
-                        firstUsefulDeadlineMs: repairFirstUsefulMs(llmHelper, 7000, myController?.signal),
-                        isUsefulYet: () => fixed.length >= 5,
-                        onToken: (tok: string) => { fixed += tok; },
-                      });
-                      return fixed;
-                    },
-                  });
-                  if (!_chatStreams.isLive(senderId, myStreamId)) return; // superseded
-                  if (outcome.verdict.passed) {
-                    event.sender.send('intelligence-code-verified', {
-                      question: message,
-                      passed: outcome.verdict.passedCount,
-                      total: outcome.verdict.total,
-                      language: outcome.verdict.language || 'unknown',
-                    });
-                  } else if (outcome.corrected) {
-                    event.sender.send('intelligence-code-correction', {
-                      question: message,
-                      answer: stripVerificationSpec(outcome.corrected.answer),
-                      note: outcome.corrected.note,
-                      reVerified: outcome.corrected.reVerifiedPassed,
-                    });
-                  }
-                } catch (verifyErr: any) {
-                  console.warn('[IPC] chat coding verification skipped (non-fatal):', verifyErr?.message);
-                }
-              })();
+                && answerSurface === 'live' && !_chatStreams.stoppedBy(myController) && explicitContractProducesCode(explicitCodingContract)) {
+              // The shown text, with the hidden test cases of the RAW response: a
+              // repaired or tidied `finalText` has lost them.
+              const hiddenCases = VERIFICATION_SPEC_RE.exec(rawResponseForVerify)?.[0] ?? '';
+              void checkShownCode({
+                sender: event.sender, llmHelper, signal: myController.signal, question: message, codingShape: manualCodingShape, clientRequestId,
+                answer: finalText ? `${finalText}\n\n${hiddenCases}` : rawResponseForVerify,
+              });
             }
           }
         } catch (streamError: any) {

@@ -19,7 +19,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { TestCase, RunResult, VerifyLanguage } from './types';
-import { buildDriver, parseDriverResult, TC_ENV, isLocallyRunnable, isValidEntry, type DriverHints } from './drivers';
+import { buildDriver, parseDriverResult, TC_ENV, LOAD_ONLY, isLocallyRunnable, isValidEntry, type DriverHints } from './drivers';
 import { buildCppProgram } from './cppDriver';
 import { buildJavaProgram } from './javaDriver';
 import { buildGoProgram } from './goDriver';
@@ -281,7 +281,7 @@ export const runCase = async (
     const scriptPath = path.join(tmpDir, `main.${driver.ext}`);
     fs.writeFileSync(scriptPath, driver.source, { encoding: 'utf8' });
 
-    const tcJson = JSON.stringify(tc.input ?? []);
+    const tcJson = tc.source === 'smoke' ? LOAD_ONLY : JSON.stringify(tc.input ?? []);
     const raw = await spawnOnce(argv, scriptPath, tmpDir, tcJson);
 
     if (raw.timedOut) return { case: tc, status: 'error', stdout: trunc(raw.stdout), error: `timed out after ${TIMEOUT_MS}ms`, ms: raw.ms };
@@ -291,10 +291,11 @@ export const runCase = async (
     if (!parsed.found) {
       // No sentinel result => a compile/runtime error (or entry-not-found).
       const errText = trunc(raw.stderr) || `exited with code ${raw.code ?? 'unknown'}`;
+      if (!codeIsAtFault(raw.stderr, entry, tc)) return unverifiable(tc, errText, raw.ms);
       return { case: tc, status: 'error', stdout: trunc(raw.stdout), error: errText, ms: raw.ms };
     }
 
-    // Smoke case has no expected value — running without error IS the pass.
+    // Smoke case has no expected value — loading without error IS the pass (verifyCodingAnswer never calls it verified).
     if (tc.source === 'smoke') {
       return { case: tc, status: 'pass', stdout: trunc(raw.stdout), actual: parsed.value, ms: raw.ms };
     }
@@ -327,6 +328,21 @@ const trunc = (s: string, max = 2000): string => (s.length > max ? s.slice(0, ma
 /** Whether a run gave what the case expects: decimals within a tolerance, and in any order when the problem says so. */
 const isExpected = (tc: TestCase, actual: unknown): boolean =>
   valuesEqual(actual, tc.expected, { approximate: true, orderInsensitive: tc.anyOrder });
+
+// A package this computer does not have, module or JSX syntax a plain script cannot hold, a program that reads what is typed in.
+const NOT_THE_CODE = /ModuleNotFoundError|Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND|ERR_REQUIRE_ESM|Cannot use import statement|Unexpected token '(?:export|<)'|await is only valid|EOFError/;
+
+/**
+ * Whether a Python or JavaScript run that gave no result failed because of the
+ * code. Not when the harness could not call it (no such function, or another
+ * number of arguments than the example has), and without a test case only when
+ * the code cannot be read: loading it may fail for want of anything else.
+ */
+const codeIsAtFault = (stderr: string, entry: string, tc: TestCase): boolean => {
+  if (NOT_THE_CODE.test(stderr) || stderr.includes('entry not found:')) return false;
+  if (new RegExp(String.raw`TypeError: (?:\w+\.)*${entry.replace(/\$/g, '\\$')}\(\) (?:missing \d+ required positional|takes )`).test(stderr)) return false;
+  return tc.source !== 'smoke' || /\b(?:Syntax|Indentation|Tab)Error\b/.test(stderr);
+};
 
 /** An `error` that says nothing about the code (see RunResult.unverifiable). */
 const unverifiable = (tc: TestCase, error: string, ms = 0): RunResult =>
