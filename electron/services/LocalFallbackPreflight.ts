@@ -325,13 +325,12 @@ export async function runLocalFallbackPreflight(options: { ollamaSelected?: bool
     // user "Please reinstall Natively" on a perfectly good install. (Dev mode
     // short-circuits checkUnpacked*, which is why it never showed up locally.)
     //
-    // The darwin branch is byte-for-byte what shipped before; only the win32
-    // branch is new. Linux gets neither (as before) rather than a guess.
+    // Linux gets neither (as before) rather than a guess.
     if (process.platform === 'darwin') {
-      checks.push(await timedCheck('sharp darwin-arm64 native', async () => checkUnpackedNativeDir('node_modules/@img/sharp-darwin-arm64/lib')));
-      checks.push(await timedCheck('sharp darwin-x64 native', async () => checkUnpackedNativeDir('node_modules/@img/sharp-darwin-x64/lib')));
-      checks.push(await timedCheck('sqlite-vec darwin-arm64 dylib', async () => checkUnpackedNativeDir('node_modules/sqlite-vec-darwin-arm64/vec0.dylib')));
-      checks.push(await timedCheck('sqlite-vec darwin-x64 dylib', async () => checkUnpackedNativeDir('node_modules/sqlite-vec-darwin-x64/vec0.dylib')));
+      // Each app holds the libraries of its own CPU only (build.files, 2026-12-25).
+      const cpu = process.arch;
+      checks.push(await timedCheck(`sharp darwin-${cpu} native`, async () => checkUnpackedNativeDir(`node_modules/@img/sharp-darwin-${cpu}/lib`)));
+      checks.push(await timedCheck(`sqlite-vec darwin-${cpu} dylib`, async () => checkUnpackedNativeDir(`node_modules/sqlite-vec-darwin-${cpu}/vec0.dylib`)));
     } else if (process.platform === 'win32') {
       // Prefix-matched: Windows ships x64 AND ia32 installers (and arm64 is
       // possible), so the arch suffix cannot be hardcoded. Both directories are
