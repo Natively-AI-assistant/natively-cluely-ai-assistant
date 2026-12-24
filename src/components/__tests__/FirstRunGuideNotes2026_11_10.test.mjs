@@ -43,7 +43,7 @@ test('step 9 points at the page: the placeholder glows while the step waits', ()
   assert.ok(page.includes("notesGuide.live === 'notepad' ? ' guide-write' : ''"));
   const css = read('src/components/guide/guide.css');
   assert.ok(css.includes('.notepad .guide-write .notes-editor p.is-editor-empty:first-child::before {'));
-  assert.ok(read('src/components/notes/NotesEditor.tsx').includes("placeholder: 'Write notes'"), 'the words the line names');
+  assert.ok(read('src/components/notes/notesMarkdown.ts').includes("placeholder: 'Write notes'"), 'the words the line names');
 });
 
 // Evin, 2026-11-15: What to answer is pressed by the guide 15 s into the film.

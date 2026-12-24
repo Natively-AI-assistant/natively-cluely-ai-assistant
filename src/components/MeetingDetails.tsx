@@ -44,6 +44,7 @@ import { NotesRating } from './meeting/NotesRating';
 import { NotesTemplatePicker } from './meeting/NotesTemplatePicker';
 import { NotesCompare, type CompareReveal } from './meeting/NotesCompare';
 import { readableNotesMarkdown } from './notes/notesEditorModel';
+import { notesAsText } from '../lib/notesText.mjs';
 import { comparePair, shouldPromptRating, templatePickerOptions } from './meeting/notesFeedback';
 import { noteLineTime, notesContentKey, notesLabel, notesWereEdited, versionTabs, type VersionKey } from './meeting/notesView';
 import { copyText } from '../lib/copyText';
@@ -2952,7 +2953,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                 `.trim();
             }
         } else if (activeTab === 'yours') {
-            textToCopy = readableNotesMarkdown(meeting.userNotes || '');
+            textToCopy = notesAsText(meeting.userNotes || '');
         } else if (activeTab === 'transcript' && meeting.transcript) {
             textToCopy = meeting.transcript.map(t => `[${formatTime(t.timestamp)}] ${resolveSpeakerName(t.speakerId || t.speaker)}: ${t.text}`).join('\n');
         } else if (activeTab === 'usage' && meeting.usage) {

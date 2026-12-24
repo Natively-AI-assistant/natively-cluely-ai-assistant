@@ -81,7 +81,7 @@ test("laid out like Granola's: neutral with pastel accents, serif title, Today +
   // Granola's live page: no toolbar on a selection, three "/" items.
   assert.doesNotMatch(read('src/components/notes/NotesEditor.tsx'), /BubbleMenu/);
   assert.match(page, /liveNotesMeetingInfo/);
-  assert.match(read('src/components/notes/NotesEditor.tsx'), /Placeholder\.configure\(\{ placeholder: 'Write notes' \}\)/);
+  assert.match(read('src/components/notes/notesMarkdown.ts'), /Placeholder\.configure\(\{ placeholder: 'Write notes' \}\)/);
   assert.match(page, /notes-listening-bars/);
   assert.match(page, /aria-label=\{[^}]*'Stop transcript'\}[\s\S]{0,500}endMeeting/);
   // Pause moved into the ⋯ menu; a paused pill reads Resume.
