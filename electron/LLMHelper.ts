@@ -3597,12 +3597,10 @@ export class LLMHelper {
    * up.
    *
    * Deliberately does NOT include a configured-but-not-active custom provider,
-   * even though addConfiguredCustomRung exists for the Natively race.
-   * That helper temporarily reassigns `this.customProvider`, and while it is
-   * swapped answerLatencyKey() resolves to the WRONG provider — a first token
-   * arriving in that window would file the latency sample under a gateway the
-   * user has not selected and poison its adaptive budget. Adding it needs the
-   * key pinned for the turn first; the rungs below touch no instance state.
+   * even though addConfiguredCustomRung exists for the Natively race. That
+   * helper used to swap `this.customProvider` for the call, which filed latency
+   * samples under the wrong gateway; it no longer does (2026-12-24). Whether an
+   * endpoint the user did not select may be a spare here is a product choice.
    */
   /**
    * Did THIS route actually go through the shared fallback engine?
