@@ -14,10 +14,16 @@ import { Placeholder } from '@tiptap/extensions';
 import { Markdown, MarkdownManager } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { Marked, Tokenizer } from 'marked';
-import { decodeNoteEntities, underlineAt, withoutEscapes } from '../../lib/notesText.mjs';
+import { SIGN_AFTER_WORD, decodeNoteEntities, underlineAt, withoutEscapes } from '../../lib/notesText.mjs';
 
 /** Stands for a backslash while the page is written: the writer would escape a real one. No text holds it. */
 const ESCAPE = '\uFDD0';
+/**
+ * Stands in front of a line while the page is read, so that no block starts there. More than
+ * one: under a list item the reader looks at such a line once more without as many characters
+ * as the item stands further in.
+ */
+const TEXT = ESCAPE.repeat(9);
 /** Stands for a line break while a checkbox is read. A space to every rule, so an address ends at it. */
 const BREAK = '\v';
 
@@ -108,20 +114,43 @@ function checkboxesReadable(markdown: string): string {
         .replace(CHECKBOX_AND_INDENTED, (lines) => lines.replace(/\n[^\S\n]+/g, (indent) => indent.replaceAll('\t', '    ').padEnd(3)));
 }
 
-/** The page without the sign that stood in an empty checkbox. */
-function withoutSign(node: JSONContent): JSONContent {
-    return node.content ? { ...node, content: node.content.filter((n) => n.text !== ESCAPE).map(withoutSign) } : node;
+/** A line that starts with "#", is a rule or is empty, after a line break. No block starts there: the page puts an empty line between two. */
+const LINE_AFTER_BREAK = /(?<= {2}\n[ \t]*)(?=\\?(?:#|-{3,}[ \t]*$)| {2}$)/gm;
+/** A list item that starts with a sign or a number, as notes saved until 3.3.3 have it. A list inside an item starts on its next line. */
+const ITEM_STARTS_WITH_SIGN = /(?<=^[ \t]*(?:\d+\.|[-+*]) +)(?=(?:#{1,6}|[-+]|-{3,}|\d+[.)])(?:\s|$))/gm;
+/** The empty line between a heading and a checkbox, which the reader takes into the heading. */
+const EMPTY_AFTER_HEADING = /(?<=^#{1,3} .*\n\n)(?=\n\n[-+*] \[[ xX]\] )/gm;
+
+/** The text with a mark where Markdown would take a line of text for something else. */
+function linesReadable(markdown: string): string {
+    return markdown.replace(LINE_AFTER_BREAK, TEXT).replace(ITEM_STARTS_WITH_SIGN, TEXT).replace(EMPTY_AFTER_HEADING, '&nbsp;');
+}
+
+/** The page without the marks it was read with. */
+function withoutMarks(node: JSONContent): JSONContent {
+    if (node.text) return { ...node, text: node.text.replaceAll(ESCAPE, '') };
+    return node.content ? { ...node, content: node.content.map(withoutMarks).filter((n) => n.text !== '') } : node;
 }
 
 /** Two pairs of plus signs in a line that would be read as an underline: "C++, Java, C++". */
 const TWO_PAIRS = /\+\+\S[^]*\+\+/;
-/** What starts a heading, a list or a rule, at the start of a list item. */
-const ITEM_SIGN = /^\s*(?:\d+(?=[.)](?:\s|$))|(?=(?:#{1,6}|[-+]|-{3,})(?:\s|$)))/;
+/** What starts a heading, a list or a rule, at the start of a list item or after a line break. */
+const LINE_SIGN = /^\s*(?:\d+(?=[.)](?:\s|$))|(?=(?:#{1,6}|[-+]|-{3,})(?:\s|$)))/;
+
+const isUnderlined = (n?: JSONContent): boolean => !!n?.marks?.some((mark) => mark.type === 'underline');
+
+/** Underlined words without the sign in front, right after a word: "Priya++, Tom++" reads like "C++, Java, C++". */
+function signNotUnderlined(n: JSONContent, i: number, line: JSONContent[]): JSONContent[] {
+    const sign = isUnderlined(n) && !isUnderlined(line[i - 1]) && /[A-Za-z]$/.test(line[i - 1]?.text ?? '') ? n.text?.match(SIGN_AFTER_WORD)?.[0] : undefined;
+    if (!sign) return [n];
+    const plain = { ...n, text: sign, marks: n.marks!.filter((mark) => mark.type !== 'underline') };
+    return sign === n.text ? [plain] : [plain, { ...n, text: n.text!.slice(sign.length) }];
+}
 
 /**
  * The page with the user's own signs marked where they would be read as Markdown and come
  * back as something else: a plus sign next to underlined words or in TWO_PAIRS, and a
- * dash, "#" or "1." typed inside a bullet.
+ * dash, "#" or "1." typed inside a bullet or after Shift+Enter.
  */
 function withOwnSignsKept(node: JSONContent, startsItem = false): JSONContent {
     let inside = node.content;
@@ -132,13 +161,16 @@ function withOwnSignsKept(node: JSONContent, startsItem = false): JSONContent {
     }
     // Between two pieces of text a mark's own signs may follow, so no space is assumed there.
     const text = inside.map((n) => n.text ?? '\n').join('\0');
-    const underlined = inside.some((n) => n.marks?.some((mark) => mark.type === 'underline'));
+    const underlined = inside.some(isUnderlined);
+    if (underlined) inside = inside.flatMap(signNotUnderlined);
     if ((underlined ? /\+/ : TWO_PAIRS).test(text)) {
         inside = inside.map((n) => (n.text ? { ...n, text: n.text.replaceAll('+', `${ESCAPE}+`) } : n));
     }
-    if (startsItem && inside[0].text) {
-        inside = [{ ...inside[0], text: inside[0].text.replace(ITEM_SIGN, `$&${ESCAPE}`) }, ...inside.slice(1)];
-    }
+    const line = inside;
+    inside = line.map((n, i) => {
+        const startsLine = i === 0 ? startsItem : line[i - 1].type === 'hardBreak';
+        return n.text && startsLine ? { ...n, text: n.text.replace(LINE_SIGN, `$&${ESCAPE}`) } : n;
+    });
     return { ...node, content: inside };
 }
 
@@ -149,7 +181,7 @@ export class NotesMarkdown extends MarkdownManager {
     }
 
     parse(markdown: string): JSONContent {
-        return withoutSign(super.parse(checkboxesReadable(markdown)));
+        return withoutMarks(super.parse(checkboxesReadable(linesReadable(markdown))));
     }
 
     serialize(page: JSONContent): string {
