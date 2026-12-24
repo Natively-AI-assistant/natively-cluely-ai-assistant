@@ -44,11 +44,38 @@ describe('what was typed comes back', () => {
         'signs typed inside a bullet': page(bullets('a', '- b', '# c', '2. d', '---', '+ e'), numbers('- f', '3) g')),
         'lists in lists': page(bullets([p('a'), bullets('b', 'c')], 'd'), numbers([p('a'), numbers('b'), bullets('c')], 'd')),
         'lists under each other': page(bullets('a'), boxes('b'), numbers('c'), boxes('d'), bullets('e')),
+        'underlined words in a sentence without spaces': page(p('予算は', text('40万円', 'underline'), 'です'), p('会议在', text('10:30', 'underline'), '开始'), p('예산은', text('40만원', 'underline'), '입니다'), p('来週の', text('（火）', 'underline'), 'まで')),
+        'an underline from the middle of a word on': page(p('Priya', text("'s plan", 'underline'), ' and USD', text('40k', 'underline')), p('C++, C', text('99', 'underline'), ' and C++')),
         'empty items': page(numbers('a', [p()]), bullets('b', [p()]), boxes('c', [p()])),
         'entities and slashes': page(p('R&D: 61% -> 48% & <x> &amp;'), p('C:\\temp\\_x and \\[x\\]'), p('foo_bar __init__ *star* ~5 to ~10')),
         'empty lines': page(p('a'), p(), p(), p('b')),
+        'an empty line between a heading and a checkbox': page({ type: 'heading', attrs: { level: 2 }, content: [text('To do')] }, p(), boxes('a')),
     };
     for (const [name, doc] of Object.entries(SAME)) test(name, () => assert.equal(shown(readBack(doc)), shown(doc)));
+
+    test('a line under a line break stays there, whatever sign it starts with', () => {
+        const LINES = ['#4512 is open', '# x', '## x', '### x', '####### x', '#', '---', '--------', '- x', '-', '+ x', '* x', '2. x', '2) x', '10. x', '> x', '===', '```', '| a |', '[x] y', ''];
+        for (const said of LINES) {
+            const words = () => p('Invoice', br, ...(said ? [said] : []), br, 'end');
+            for (const block of [words(), bullets([words()], 'b'), numbers([words()], 'b'), numbers(...Array(9).fill('a'), [words()], 'b'), numbers([p('a'), bullets([words()], 'b')], 'c'), boxes([words()], 'b')]) {
+                if (!said && block.type === 'taskList') continue; // an empty line ends a checkbox
+                const once = readBack(page(block, p('after')));
+                assert.equal(shown(once), shown(page(block, p('after'))), said);
+                assert.equal(shown(readBack(once)), shown(once), `${said}: saved twice`);
+            }
+        }
+    });
+
+    test('notes saved until 3.3.3 read as they were typed', () => {
+        const SAVED = {
+            '1. Invoice  \n#4512 is open\n2. second': numbers([p('Invoice', br, '#4512 is open')], 'second'),
+            '1. - foo\n2. # bar\n3. ---\n4. 2. baz': numbers('- foo', '# bar', '---', '2. baz'),
+            '- 3. \n- + \n- 2) x': bullets('3. ', '+ ', '2) x'),
+            '予算は++40万円++です': p('予算は', text('40万円', 'underline'), 'です'),
+        };
+        for (const [saved, typed] of Object.entries(SAVED)) assert.equal(shown(notes.parse(saved)).replace(/ (?=\))/g, ''), shown(page(typed)).replace(/ (?=\))/g, ''), saved);
+        assert.equal(shown(notes.parse('1. a\n   - b\n   - c\n2. d')), 'doc(orderedList(listItem(¶a bulletList(listItem(¶b) listItem(¶c))) listItem(¶d)))', 'a list in a list is still one');
+    });
 
     test('an address keeps its underscores, and the words after it stay outside', () => {
         const back = readBack(page(p('see https://e.com/foo_bar?x=1&y=2 now'), p('https://e.com/a_b[c](d)')));
@@ -111,6 +138,9 @@ describe('the notes outside the editor', () => {
         assert.equal(underlineAt('++SSO++ first', 0), 'SSO');
         assert.equal(underlineAt('++C\\+\\+ basics++', 0), 'C\\+\\+ basics');
         assert.equal(underlineAt('C++ but modern C++', 1), null);
+        for (const own of ['C++, Java, C++', 'C++11 and C++14', 'C++/Go or c++', 'C++: a; C++: b']) assert.equal(underlineAt(own, 1), null, own);
+        assert.equal(underlineAt('予算は++40万円++です', 3), '40万円');
+        assert.equal(underlineAt("Priya++'s plan++", 5), "'s plan");
         assert.equal(underlineAt('++open', 0), null);
         assert.equal(underlineAt('++a\nb++', 0), null);
     });
@@ -123,6 +153,7 @@ describe('the notes outside the editor', () => {
 
     test('the meeting page: no plus signs and no stars around marked words', () => {
         assert.equal(readableNotes('++SSO++ and C++, C++'), 'SSO and C++, C++');
+        assert.equal(readableNotes('予算は++40万円++です'), '予算は40万円です');
         assert.equal(readableNotes('**予算：**40万円, the **big:**item'), '**予算**：40万円, the **big**:item');
         assert.equal(readableNotes('**Owner:** Priya, \\*\\*x:\\*\\*y'), '**Owner:** Priya, \\*\\*x:\\*\\*y');
     });

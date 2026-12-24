@@ -15,18 +15,31 @@ const LETTER = /\p{L}/u;
 /**
  * The words underlined from `at`, where `text` has "++", or null when those are the user's
  * own plus signs: nothing closes them in the line, a space is on the inner side, or they end
- * a word and no letter follows. The last is for notes saved before the signs were escaped:
- * "C++, Java, C++", "C++11 and C++14". `before` is the character in front of them.
+ * a word (ownSigns). `before` is the character in front of them.
  */
 export function underlineAt(text, at, before = text[at - 1]) {
     const start = at + 2;
     if (!text.startsWith('++', at) || !/[^\s+]/.test(text.charAt(start))) return null;
-    if (before && LETTER.test(before) && !LETTER.test(text[start])) return null;
     let i = start;
     while (i < text.length && text[i] !== '\n' && !text.startsWith('++', i)) i = pastOne(text, i);
     if (!text.startsWith('++', i)) return null;
     while (text[i + 2] === '+') i += 1; // "++C++++": the last two close it
-    return /\s/.test(text[i - 1]) ? null : text.slice(start, i);
+    const words = text.slice(start, i);
+    return /\s$/.test(words) || ownSigns(before, words) ? null : words;
+}
+
+/** A sign that follows a word: "C++, Java", "C++/Go". */
+export const SIGN_AFTER_WORD = /^[,;:./)&|]+\s*/;
+
+/**
+ * "C++, Java, C++" and "C++11 and C++14", in notes saved before the signs were escaped: after
+ * a Latin letter comes no letter but a sign, or a version up to the same word again. Other
+ * scripts put no space between words, so there an underline may well start in the middle:
+ * "予算は++40万円++です".
+ */
+function ownSigns(before, words) {
+    if (!before || !/[A-Za-z]/.test(before) || LETTER.test(words[0])) return false;
+    return SIGN_AFTER_WORD.test(words) || words.at(-1).toLowerCase() === before.toLowerCase();
 }
 
 /** Past one character: an escaped one with its backslash, a link's address whole ("](…)" is no text). */
