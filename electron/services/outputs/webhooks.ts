@@ -23,7 +23,7 @@ import * as path from 'path';
 import type { DeliveryInfo, WebhookCreateInput, WebhookEndpointInfo, WebhookEvent, WebhookPatch } from '../../../src/types/connectors';
 import type { ConnectionErrorKind, OutputResult } from '../../../src/types/meetingOutputs';
 import { ConnectionError, errorKindOf, httpRequest, type FetchLike } from './httpRequest';
-import { notesToMarkdown, type NotesDocument } from './notesDocument';
+import { localDay, notesToMarkdown, type NotesDocument } from './notesDocument';
 import { loadSecretJson, saveSecretJson } from '../calendar/providers/secureFile';
 import { checkAllowed } from './connectorAccess';
 
@@ -258,7 +258,7 @@ export function sampleNotesDocument(now: number): NotesDocument {
         meetingId: 'test_meeting',
         title: 'Sample meeting from Natively',
         dateIso,
-        dateLabel: dateIso.slice(0, 10),
+        dateLabel: localDay(now),
         durationLabel: '30 min',
         attendees: [{ email: 'alex@example.com', name: 'Alex Example' }],
         participants: [],

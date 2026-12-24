@@ -18,6 +18,10 @@ const dist = (p) => require(path.join(REPO, 'dist-electron/electron/services/out
 const { runTool, parseDateBound } = dist('mcpServer.js');
 const { salesforceActivityDate } = dist('crm.js');
 const { notesFileStem } = dist('exportFiles.js');
+const { sampleNotesDocument } = dist('webhooks.js');
+const { briefPromptInput } = dist('../assist/meetingBrief.js');
+const { buildWebSearchPromptBlock } = dist('../webSearch/chatWebSearch.js');
+const { exportBundleRoot, exportPack } = dist('../knowledge/OkfMarkdownExporter.js');
 
 const zoneBefore = process.env.TZ;
 after(() => { if (zoneBefore === undefined) delete process.env.TZ; else process.env.TZ = zoneBefore; });
@@ -39,6 +43,20 @@ for (const [zone, evening, morningAfter] of [
         assert.equal(salesforceActivityDate(morningAfter), '2026-12-24');
         assert.equal(notesFileStem('Weekly sync', evening), 'Weekly sync 2026-12-23');
         assert.equal(notesFileStem('Weekly sync', morningAfter), 'Weekly sync 2026-12-24');
+
+        // Added 2026-12-25: what the AI is told, the change log of exported knowledge, the test delivery.
+        for (const [at, day] of [[evening, '2026-12-23'], [morningAfter, '2026-12-24']]) {
+            const brief = briefPromptInput({
+                title: 'Next', people: [{ name: 'Ana', lastMet: { startMs: Date.parse(at), title: 'Sync' }, theirOpenItems: [] }],
+                lastTime: { date: at, bullets: [] }, yourOpenItems: [], recentEmails: [{ subject: 'SOW', from: 'ana@example.com', date: at, snippet: '' }],
+            });
+            assert.deepEqual(brief.match(/\d{4}-\d\d-\d\d/g), [day, day, day], brief);
+            assert.match(buildWebSearchPromptBlock({ kind: 'explicit', query: 'kafka' }, [], new Date(at)), new RegExp(`just now \\(${day}\\)`));
+            const pack = { fileName: 'guide.pdf', updatedAt: at, packVersion: 1, cards: [], stats: { cardCount: 0, entityCount: 0 } };
+            const logs = [...exportBundleRoot([pack]), ...exportPack(pack, { sourceFileId: 'f', sourceFileName: 'guide.pdf' })].filter((f) => f.path.endsWith('log.md'));
+            assert.deepEqual(logs.map((f) => f.content.match(/^## (.*)$/m)[1]), [day, day]);
+            assert.equal(sampleNotesDocument(Date.parse(at)).dateLabel, day);
+        }
     });
 }
 

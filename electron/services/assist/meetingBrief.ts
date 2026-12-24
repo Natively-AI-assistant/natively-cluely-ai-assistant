@@ -15,6 +15,7 @@
 //
 // Pure apart from nothing: every input is passed in. No platform branches.
 
+import { localDay } from '../outputs/notesDocument';
 import { buildLastTimeRecap, findPreviousSeriesMeeting, type LastTimeRecap } from '../meeting/recurringMeetings';
 import { displayName, ownerIsPerson, type UserIdentity } from './assistPeople';
 import { ASSIST_LONGEST_LOOKBACK_DAYS, clip, latestTaskStates, meetingEmails, meetingTitle, readOpenQuestions, type AssistMeeting } from './assistNotes';
@@ -177,6 +178,9 @@ export function fallbackTalkingPoints(brief: MeetingBrief, previous?: AssistMeet
   return out.slice(0, 4);
 }
 
+/** The user's calendar day of a stored time (a UTC time in our own meetings). */
+const dayOf = (date: string): string => (Number.isFinite(Date.parse(date)) ? localDay(Date.parse(date)) : date.slice(0, 10));
+
 /** The text the model reads to write talking points: the brief, nothing from any transcript. */
 export function briefPromptInput(brief: MeetingBrief, description?: string): string {
   const lines: string[] = [`Upcoming meeting: ${clip(brief.title, 120)}`];
@@ -185,13 +189,13 @@ export function briefPromptInput(brief: MeetingBrief, description?: string): str
   if (brief.people.length) {
     lines.push('People:');
     for (const p of brief.people) {
-      const met = p.lastMet ? `last met ${new Date(p.lastMet.startMs).toISOString().slice(0, 10)} in "${clip(p.lastMet.title, 80)}"` : 'no earlier meeting saved';
+      const met = p.lastMet ? `last met ${localDay(p.lastMet.startMs)} in "${clip(p.lastMet.title, 80)}"` : 'no earlier meeting saved';
       lines.push(`- ${p.name}: ${met}`);
       for (const it of p.theirOpenItems) lines.push(`  - they owe: ${clip(it.text, 160)}${it.deadline ? ` (by ${it.deadline})` : ''}`);
     }
   }
   if (brief.lastTime) {
-    lines.push(`Last meeting of this series (${brief.lastTime.date.slice(0, 10)}):`);
+    lines.push(`Last meeting of this series (${dayOf(brief.lastTime.date)}):`);
     for (const b of brief.lastTime.bullets) lines.push(`- ${b}`);
   }
   if (brief.yourOpenItems.length) {
@@ -201,7 +205,7 @@ export function briefPromptInput(brief: MeetingBrief, description?: string): str
   if (brief.recentEmails?.length) {
     lines.push('Recent emails with these people:');
     for (const m of brief.recentEmails.slice(0, BRIEF_MAX_EMAILS)) {
-      const day = Number.isFinite(Date.parse(m.date)) ? ` (${new Date(Date.parse(m.date)).toISOString().slice(0, 10)})` : '';
+      const day = Number.isFinite(Date.parse(m.date)) ? ` (${dayOf(m.date)})` : '';
       const from = clip(String(m.from ?? ''), 60);
       const snippet = clip(String(m.snippet ?? ''), 200);
       lines.push(`- "${clip(String(m.subject ?? ''), 100)}"${from ? ` from ${from}` : ''}${day}${snippet ? `: ${snippet}` : ''}`);

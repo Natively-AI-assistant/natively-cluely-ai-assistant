@@ -462,6 +462,9 @@ export class MicrophoneCapture extends EventEmitter {
         this.preWarmEnabled = false;
         await this.stop();
         this.removeAllListeners();
+        // The native side can still deliver an error it had queued (a device that is gone often sends
+        // more than one). Without a listener emitting it throws, which would end the app.
+        this.on('error', () => {});
         this.monitor = null;
     }
 }

@@ -441,6 +441,9 @@ export class SystemAudioCapture extends EventEmitter {
         // dead. See MicrophoneCapture.destroy() for the parallel rationale.
         await this.stop();
         this.removeAllListeners();
+        // The native side can still deliver an error it had queued (a device that is gone often sends
+        // more than one). Without a listener emitting it throws, which would end the app.
+        this.on('error', () => {});
         this.monitor = null;
     }
 }

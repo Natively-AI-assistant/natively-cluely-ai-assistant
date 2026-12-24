@@ -125,6 +125,28 @@ test('a sign-in nobody finishes ends after 5 minutes, once', async () => {
   }
 });
 
+test('a token server that never answers ends the sign-in', async () => {
+  const limit = AbortSignal.timeout;
+  const limits = [];
+  AbortSignal.timeout = (ms) => { limits.push(ms); return limit.call(AbortSignal, 20); };
+  globalThis.fetch = (_url, init) => new Promise((_, refuse) => init?.signal?.addEventListener('abort', () => refuse(init.signal.reason)));
+  try {
+    opened.length = 0;
+    const login = oauth.startLogin().then(() => 'signed in', (e) => e.message);
+    for (let i = 0; i < 500 && opened.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
+    const asked = new URL(opened[0]);
+    const back = new URL(asked.searchParams.get('redirect_uri'));
+    back.search = new URLSearchParams({ code: 'c', state: asked.searchParams.get('state') });
+    await realFetch(back);
+    const outcome = await Promise.race([login, new Promise((r) => setTimeout(r, 1500, 'still open'))]);
+    assert.match(outcome, /^Codex token exchange network error: /);
+    assert.deepEqual(limits, [15_000]);
+    assert.equal(stored, null);
+  } finally {
+    AbortSignal.timeout = limit;
+  }
+});
+
 const sse = (...frames) => new Response(frames.map((f) => `data: ${JSON.stringify(f)}\n\n`).join(''), { status: 200, headers: { 'content-type': 'text/event-stream' } });
 const OVERLOADED = { type: 'response.failed', response: { error: { message: 'Our servers are currently overloaded. Please try again later.' } } };
 async function answerOf(responses) {
