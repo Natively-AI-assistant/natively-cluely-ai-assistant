@@ -77,6 +77,8 @@ const MAX_WS_FAILURES_PER_MODEL = 3;
 /** Exponential backoff reconnect delays */
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS  = 30_000;
+/** A timer may fire this much before its time by Date.now(). */
+const TIMER_SLACK_MS = 100;
 
 /** Keep-alive ping interval (ms) — prevents idle disconnects */
 const KEEPALIVE_INTERVAL_MS = 20_000;
@@ -177,6 +179,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
     private reconnectAttempts = 0;
     /** Retryable errors since the last final line: main's own count, which start() does not reset either. */
     private errorsSinceFinal = 0;
+    private lastErrorAt = 0;
     private reconnectTimer: NodeJS.Timeout | null = null;
     private keepAliveTimer: NodeJS.Timeout | null = null;
     private connectionTimeoutTimer: NodeJS.Timeout | null = null;
@@ -806,10 +809,15 @@ export class OpenAIStreamingSTT extends EventEmitter {
         if (neverReachedOpenAi(cause)) {
             // The next model and the REST fallback use the same host, so walking
             // on to them could not help: ~17 s without a network used to leave
-            // the rest of the meeting on whisper-1 uploads (2026-12-24). The
-            // same model tries again, and main hears of every attempt: it shows
-            // "reconnecting", and after five hands over to a stand-in.
-            this._reportError(cause);
+            // the rest of the meeting on whisper-1 uploads (2026-12-24). The same
+            // model tries again every second or two: nothing reaches a server that
+            // would have to be spared, and waits of up to 30 s kept the live text
+            // away long after the network was back (2026-12-25). Main hears of it
+            // less and less often, as of any retry: it shows "reconnecting", and
+            // the fifth error, after half a minute, hands over to a stand-in.
+            const wait = Math.min(RECONNECT_BASE_MS * Math.pow(2, this.errorsSinceFinal), RECONNECT_MAX_MS);
+            if (this.errorsSinceFinal === 0 || Date.now() - this.lastErrorAt >= wait - TIMER_SLACK_MS) this._reportError(cause);
+            this.reconnectAttempts = Math.min(this.reconnectAttempts, 1);
             this._scheduleWsReconnect();
             return;
         }
@@ -1056,6 +1064,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
     /** An error that is retried; main counts these up to a stand-in. */
     private _reportError(err: Error): void {
         this.errorsSinceFinal++;
+        this.lastErrorAt = Date.now();
         this.emit('error', err);
     }
 

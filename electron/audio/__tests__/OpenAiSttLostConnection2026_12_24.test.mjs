@@ -185,7 +185,7 @@ beforeEach(async () => {
   network = 'up';
   dials = 0;
   server = await startServer();
-  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.now() });
 });
 afterEach(async () => {
   stt.stop();
@@ -356,6 +356,26 @@ describe('no network', () => {
     assert.equal(errors.length, 5);
     for (let i = 0; i < 600; i++) stt.write(word(50).subarray(0, 640)); // 12 s
     assert.ok(stt.ringBufferBytes <= 16_000 * 2 * 10, `${stt.ringBufferBytes / 32_000} s kept: the stand-in's words would come a second time`);
+  });
+
+  // 2026-12-25: the wait between two attempts grew to 30 s, so the live text stayed away for up
+  // to that long after the network was back. Nothing reaches a server that would have to be spared.
+  test('80 s without it: tried again every second or two, main hears of it as rarely as before', async () => {
+    await begin();
+    network = 'offline';
+    await lose();
+    const lostAt = Date.now();
+    const heardOf = [];
+    stt.on('error', () => heardOf.push(Math.round((Date.now() - lostAt) / 1000)));
+    dials = 0;
+    await pass(80_000);
+    assert.ok(dials >= 38 && dials <= 45, `${dials} attempts`);
+    for (const [i, about] of [1, 3, 7, 15, 31, 61].entries()) assert.ok(Math.abs(heardOf[i] - about) <= 2, `told after ${heardOf.join(', ')} s`);
+    assert.equal(heardOf.length, 6);
+    network = 'up';
+    await pass(2_500);
+    assert.equal(stt.isSessionReady, true);
+    assert.equal(server.socket.model, 'gpt-live-transcribe');
   });
 
   test('stop while it reconnects: nothing more is said, dialled or kept for the next meeting', async () => {
