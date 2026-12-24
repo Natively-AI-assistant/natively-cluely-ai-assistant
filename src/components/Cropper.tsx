@@ -101,6 +101,10 @@ const Cropper: React.FC = () => {
             });
         });
 
+        // Main shows a window that is still loading only after this: from here
+        // the page hears 'reset-cropper' and can take a selection.
+        (window as any).electronAPI.cropperReady?.();
+
         // ESC to cancel
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {

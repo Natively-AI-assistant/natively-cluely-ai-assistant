@@ -3,6 +3,7 @@ import path from "node:path"
 import { setVisibleOnAllWorkspacesKeepingDock } from "./utils/macDockPolicy"
 import { attachNoActivate } from "./utils/windowsFocusPolicy"
 import { allowRespawn, onRendererGone } from "./utils/rendererLiveness"
+import { WindowReadiness } from "./utils/windowReadiness"
 import { DEV_SERVER_URL } from './devServerUrl';
 
 // Force production mode if running as packaged app — matches WindowHelper.ts's
@@ -267,8 +268,9 @@ function boundsMatch(target: Electron.Rectangle, actual: Electron.Rectangle): bo
  * CropperWindowHelper manages the life cycle of the area-selection window.
  *
  * DESIGN STRATEGY:
- * 1. Preload & Reuse (Windows): To ensure instant activation, the window is created once
- *    at startup and toggled via show/hide.
+ * 1. Create once & reuse: the window is created when a meeting's overlay comes up
+ *    (utils/overlayCompanions.ts), or by the first area screenshot, and is hidden and
+ *    shown after that. It is shown only once its page can take a selection.
  * 2. Opacity Shield (Windows): Due to DWM (Desktop Window Manager) behavior, content
  *    protection must be applied while the window is invisible (opacity 0) to prevent
  *    frame leakage during screen capture.
@@ -282,6 +284,8 @@ export class CropperWindowHelper {
     private isWaitingForSelection: boolean = false;
     private isDisposed: boolean = false;
     private isEscapeRegistered: boolean = false;
+    // Of the current window: painted, and its page listening (utils/windowReadiness.ts).
+    private readiness: WindowReadiness | null = null;
     // When the window was last rebuilt after losing its renderer (allowRespawn).
     private respawnHistory: number[] = [];
     // Set once the app starts quitting: a renderer going away then is the
@@ -299,6 +303,7 @@ export class CropperWindowHelper {
     private readonly cancelledListener: (event: IpcMainEvent) => void;
     private readonly displayPickedListener: (event: IpcMainEvent) => void;
     private readonly dragListener: (event: IpcMainEvent, active: unknown) => void;
+    private readonly readyListener: (event: IpcMainEvent) => void;
     private beforeQuitHandler: (() => void) | null = null;
 
     constructor() {
@@ -387,11 +392,18 @@ export class CropperWindowHelper {
             this.isDragging = active === true;
         };
 
+        this.readyListener = (event) => {
+            const win = this.cropperWindow;
+            if (!win || win.isDestroyed() || event.sender !== win.webContents) return;
+            this.readiness?.markPageReady();
+        };
+
         // Setup IPC listeners for cropper actions
         ipcMain.on('cropper-confirmed', this.confirmedListener);
         ipcMain.on('cropper-cancelled', this.cancelledListener);
         ipcMain.on('cropper-display-picked', this.displayPickedListener);
         ipcMain.on('cropper-drag', this.dragListener);
+        ipcMain.on('cropper-ready', this.readyListener);
 
         // Fallback cleanup: if app quits before dispose() is called, clean up IPC listeners
         // Store reference so we can remove it if dispose() is called first
@@ -404,6 +416,7 @@ export class CropperWindowHelper {
                 ipcMain.removeListener('cropper-cancelled', this.cancelledListener);
                 ipcMain.removeListener('cropper-display-picked', this.displayPickedListener);
                 ipcMain.removeListener('cropper-drag', this.dragListener);
+                ipcMain.removeListener('cropper-ready', this.readyListener);
                 this.stopFollowingCursor();
             }
         };
@@ -580,7 +593,7 @@ export class CropperWindowHelper {
 
     /**
      * Pre-creates the window in hidden state to eliminate cold-start delay.
-     * Recommended to call this during AppState initialization on Windows.
+     * Called when the overlay comes up (utils/overlayCompanions.ts).
      */
     public preload(): void {
         if (this.isDisposed) {
@@ -588,7 +601,7 @@ export class CropperWindowHelper {
             return;
         }
         if (!this.cropperWindow || this.cropperWindow.isDestroyed()) {
-            this.createWindow(false);
+            this.createWindow();
         }
     }
 
@@ -630,27 +643,30 @@ export class CropperWindowHelper {
                 resolve(bounds);
             };
 
-            if (this.cropperWindow && !this.cropperWindow.isDestroyed()) {
-                // F-113: the window was sized to the combined display bounds
-                // at CREATION (app startup) and reused forever — no display
-                // change listener exists anywhere. After a monitor plug/unplug
-                // or DPI change the stale bounds leave new screen regions
-                // unselectable, and the local→global mapping (stale origin)
-                // disagrees with validateBounds' FRESH combined bounds, so
-                // valid selections were silently rejected. Re-fit on every
-                // show; the confirm listener reads getBounds() fresh, so the
-                // mapping is correct once the window matches reality.
-                this.isDragging = false;
-                this.fitToCoverage('show:refit');
-                this.sendReset();
-                this.applyOpacityShield();
-                if (this.coveredDisplayId !== null) this.startFollowingCursor();
-            } else {
-                // Window doesn't exist yet — createWindow will call applyOpacityShield
-                // via ready-to-show once the URL finishes loading.
-                this.createWindow(true);
-            }
+            if (!this.cropperWindow || this.cropperWindow.isDestroyed()) this.createWindow();
+            // A window still loading is shown once its page can take a selection,
+            // through the same steps as every later one.
+            if (this.readiness && !this.readiness.isReady) this.readiness.whenReady(() => this.beginSelection());
+            else this.beginSelection();
         });
+    }
+
+    private beginSelection(): void {
+        if (!this.isWaitingForSelection || !this.cropperWindow || this.cropperWindow.isDestroyed()) return;
+        // F-113: the window was sized to the combined display bounds
+        // at CREATION and reused forever — no display
+        // change listener exists anywhere. After a monitor plug/unplug
+        // or DPI change the stale bounds leave new screen regions
+        // unselectable, and the local→global mapping (stale origin)
+        // disagrees with validateBounds' FRESH combined bounds, so
+        // valid selections were silently rejected. Re-fit on every
+        // show; the confirm listener reads getBounds() fresh, so the
+        // mapping is correct once the window matches reality.
+        this.isDragging = false;
+        this.fitToCoverage('show:refit');
+        this.sendReset();
+        this.applyOpacityShield();
+        if (this.coveredDisplayId !== null) this.startFollowingCursor();
     }
 
     private planCoverage(): { bounds: Electron.Rectangle; displayId: number | null } {
@@ -732,7 +748,7 @@ export class CropperWindowHelper {
             }
             // showInactive() is SW_SHOWNOACTIVATE, which is not expected to change
             // the z-order, and nothing activates the window any more to raise it.
-            // The cropper is preloaded at startup, so any always-on-top window
+            // The cropper is created well before it is shown, so any always-on-top window
             // shown since then (Zoom's share toolbar, say) would sit above it.
             // moveTop() raises it without activating (SWP_NOACTIVATE).
             try {
@@ -827,7 +843,8 @@ export class CropperWindowHelper {
         return false;
     }
 
-    private createWindow(showImmediately: boolean): void {
+    // Always hidden: showCropper() shows it once it is ready.
+    private createWindow(): void {
         if (this.isDisposed) {
             console.warn('[CropperWindowHelper] Cannot create window: instance has been disposed');
             return;
@@ -845,6 +862,9 @@ export class CropperWindowHelper {
         const win = new BrowserWindow(windowSettings)
         require('./preloadBridgeGuard').attachPreloadBridgeGuard(win, 'cropper')
         this.cropperWindow = win
+        this.readiness?.dispose()
+        const readiness = new WindowReadiness()
+        this.readiness = readiness
         // main.ts does not reload this window when its renderer dies, and a
         // window with a dead renderer is not destroyed, so every later area
         // screenshot would show it again: a full-display window nobody can
@@ -910,9 +930,7 @@ export class CropperWindowHelper {
                     console.error('[CropperWindowHelper] applyStealthToWindow failed:', e);
                 }
             }
-            if (showImmediately) {
-                this.applyOpacityShield();
-            }
+            readiness.markPainted();
         })
 
         // ROUND 3 FIX (#1): stop the stealth tap when Cropper shows so the
@@ -931,6 +949,7 @@ export class CropperWindowHelper {
         });
 
         this.cropperWindow.on('closed', () => {
+            readiness.dispose();
             // A window already replaced (discardDeadWindow) must not end the
             // selection, or drop the reference, of the one that replaced it.
             if (this.cropperWindow !== win) return;
@@ -982,6 +1001,8 @@ export class CropperWindowHelper {
 
     private hideOrClose(): void {
         this.unregisterEscapeShortcut();
+        // Cancelled while still loading: it must not come up afterwards.
+        this.readiness?.cancelPending();
         if (this.cropperWindow && !this.cropperWindow.isDestroyed() && !this.isDisposed) {
             if (process.platform === 'linux') {
                 // Linux: close and recreate each time (no preload strategy on Linux)
@@ -1012,8 +1033,10 @@ export class CropperWindowHelper {
             this.opacityTimeout = null;
         }
         this.cropperWindow = null;
+        this.readiness?.dispose();
+        this.readiness = null;
         if (!win.isDestroyed()) win.destroy();
-        // Startup pre-creates the cropper on these two platforms only. Bounded,
+        // The cropper is pre-created on these two platforms only. Bounded,
         // so a renderer that dies on every start cannot loop; past the limit
         // the window is built by the next screenshot instead.
         if (
@@ -1072,7 +1095,10 @@ export class CropperWindowHelper {
         ipcMain.removeListener('cropper-cancelled', this.cancelledListener);
         ipcMain.removeListener('cropper-display-picked', this.displayPickedListener);
         ipcMain.removeListener('cropper-drag', this.dragListener);
+        ipcMain.removeListener('cropper-ready', this.readyListener);
         this.stopFollowingCursor();
+        this.readiness?.dispose();
+        this.readiness = null;
         console.log('[CropperWindowHelper] IPC listeners removed');
 
         // Close window. Direct — NOT via closeWindow(): its guard includes
