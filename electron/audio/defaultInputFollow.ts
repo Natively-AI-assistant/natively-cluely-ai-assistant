@@ -14,8 +14,10 @@
 //    mic recovery, so a default that cannot be opened would replace a working
 //    mic with "gave up", and Natively's own tap device (left out of the list)
 //    would transcribe system audio as the user.
-// Losing the old device entirely is not this rule's job: the stream errors and
-// the mic recovery reopens on the default.
+// Losing the old device entirely is not this rule's job: the stream errors, or
+// goes silent (MicrophoneCapture), and the mic recovery reopens on the default.
+// One case is: the only microphone was unplugged for longer than the recovery
+// tries, and is back. Its name did not change, so `returned` says so.
 
 export type DefaultInputDecision =
   /** Rebuild the mic on the new default. */
@@ -34,6 +36,8 @@ export interface DefaultInputState {
   busy: boolean;
   previous: string;
   current: string;
+  /** There was no default for a while, and the microphone has been silent since. */
+  returned?: boolean;
   currentIsBluetooth: boolean;
   builtInAvailable: boolean;
   /** The new default is in the selectable input list (AudioDevices.getInputDevices). */
@@ -42,7 +46,7 @@ export interface DefaultInputState {
 
 export function defaultInputDecision(s: DefaultInputState): DefaultInputDecision {
   if (!s.meetingActive || !s.hasCapture || s.busy) return 'skip';
-  if (!s.current || s.current === s.previous) return 'skip';
+  if (!s.current || (s.current === s.previous && !s.returned)) return 'skip';
   if (s.pinnedInput) return 'observe';
   if (!s.currentSelectable) return 'observe';
   if (s.currentIsBluetooth && s.builtInAvailable) return 'observe';
