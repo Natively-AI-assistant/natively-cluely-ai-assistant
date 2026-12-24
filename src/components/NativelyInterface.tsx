@@ -6427,83 +6427,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // per the comment above); also used by ensureRevealTicker to detect "this
   // is a new stream" and reset the pacer state.
   const revealTickerMsgIdRef = useRef<string | null>(null);
-  // PERF: onRAGStreamChunk previously called setMessages() (full array clone +
-  // per-token re-render) on every chunk — the same per-token cost the Gemini
-  // token stream above was already fixed for via rAF coalescing. RAG chunks
-  // come from the same SSE-derived async generator (ipcHandlers.ts `for await
-  // (const chunk of stream) event.sender.send(...)`), so a long meeting-recall
-  // answer hit the identical N-renders-per-answer cost.
-  //
-  // ragArrivedTextRef accumulates the FULL text that has arrived for the
-  // current RAG answer — never truncated, mirroring streamingTextRef in the
-  // main path. This bubble is rendered through normal React state
-  // (lastMsg.text), not a DOM ref, so committing text to state IS the
-  // "paint" step: each tick, ragRevealTick commits `ragArrivedTextRef.current
-  // .slice(0, ragPacerRef.current.revealedLen)` — the same rate-capped
-  // cursor-over-accumulated-text shape as the main streaming path, so a
-  // burst of RAG chunks paces identically instead of dumping into the bubble
-  // at once. (An earlier version kept a SHRINKING queue instead — sliced the
-  // revealed prefix off the front of the buffer every tick — which doesn't
-  // carry per-stream pacer state cleanly and could stall permanently if a
-  // boundary-holdback made zero progress against a buffer that never grows
-  // again before the stream ends. The cursor shape has no such failure
-  // mode: forward progress is guaranteed by tickPacer/snapRevealBoundary
-  // against the same accumulated text every time.)
-  const ragArrivedTextRef = useRef<string>('');
-  const ragPacerRef = useRef(createPacerState());
-  const ragLastTsRef = useRef<number | null>(null);
-  const ragChunkRafRef = useRef<number | null>(null);
-  // True once onRAGStreamComplete has fired for the CURRENT RAG answer but
-  // the reveal ticker hasn't yet caught up to the full arrived text — i.e.
-  // "the provider is done, keep draining, then finalize." Per
-  // STREAM_RENDER_CONFIG.flushImmediatelyOnComplete (default false), the
-  // isStreaming:false commit is deferred to ragRevealTick's own catch-up
-  // check rather than happening the instant the network signals done — see
-  // that function below. Reset to false whenever the RAG state is reset
-  // (flushRagChunkBuffer, forceFinalizeStaleRagStream, or the catch-up commit
-  // itself), so a new RAG answer never inherits a stale "done" flag.
-  const ragDoneRef = useRef(false);
-
-  // A NEW RAG query can start (a new placeholder about to be pushed as "the
-  // last message") while a PREVIOUS RAG answer's deferred drain is still in
-  // flight — plausible in a live interview via a rapid follow-up question.
-  // RAG has no explicit per-message id (unlike the main streaming path's
-  // streamingMsgIdRef); it operates positionally on "the last isStreaming
-  // system message", so a still-draining old stream and a brand-new
-  // placeholder would otherwise collide: the old stream's ticker would keep
-  // committing ITS text onto whatever is now the LAST message — the new
-  // placeholder. Call this immediately before pushing a new RAG placeholder
-  // / invoking ragQueryLive to force the old stream to its final state
-  // first (same "abandon whatever was there" pattern as flushToken /
-  // queueToken's shouldFlushPreviousStream branch on the main path).
-  const forceFinalizeStaleRagStream = useCallback(() => {
-    if (ragChunkRafRef.current !== null) {
-      cancelAnimationFrame(ragChunkRafRef.current);
-      ragChunkRafRef.current = null;
-    }
-    const fullText = ragArrivedTextRef.current;
-    if (fullText) {
-      setMessages((prev) => {
-        const lastMsg = prev[prev.length - 1];
-        if (lastMsg && lastMsg.isStreaming && lastMsg.role === 'system') {
-          const updated = [...prev];
-          updated[prev.length - 1] = {
-            ...lastMsg,
-            text: fullText,
-            isStreaming: false,
-            isCode: fullText.includes('```'),
-          };
-          return updated;
-        }
-        return prev;
-      });
-    }
-    ragArrivedTextRef.current = '';
-    ragPacerRef.current = createPacerState();
-    ragLastTsRef.current = null;
-    ragDoneRef.current = false;
-  }, []);
-
   // Active chat stream id (audit finding #3). The main process emits chat tokens
   // on one channel from both the desktop and phone-mirror paths; this lets us drop
   // tokens/done from a superseded stream. null = no id adopted yet (back-compat).
@@ -6571,9 +6494,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   //     WHOLE text into streamingTextRef in one shot, as if it had all
   //     "arrived" in one IPC tick, so it types itself out instead of popping
   //     in whole.
-  //   • finalizeWhenRevealCaughtUp (below) / onGeminiStreamDone / the RAG
-  //     complete handler: a REAL token-by-token stream whose provider has
-  //     genuinely finished. Per STREAM_RENDER_CONFIG.flushImmediatelyOnComplete
+  //   • finalizeWhenRevealCaughtUp (below) / onGeminiStreamDone: a REAL
+  //     token-by-token stream whose provider has genuinely finished. Per
+  //     STREAM_RENDER_CONFIG.flushImmediatelyOnComplete
   //     (default false), the ANIMATION does not snap to complete just
   //     because the network did — it keeps draining at the same
   //     deterministic rate all the way to the last character, so the
@@ -8078,7 +8001,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     endAllBoundChatsRef.current();
     chatStreamIdRef.current = null;
     chatStreamSourceRef.current = null;
-    forceFinalizeStaleRagStream();
     // Every legacy answer stops reaching the overlay while Direct is active,
     // so a parked one would never hear its end: close it as it stands.
     sealAllParkedStreams();
@@ -8154,7 +8076,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         message: '',
       });
     }
-  }, [flushToken, sealAllParkedStreams, forceFinalizeStaleRagStream, settleDirectAssistFailure, settleDirectAssistIncomplete, resumeAutoScroll]);
+  }, [flushToken, sealAllParkedStreams, settleDirectAssistFailure, settleDirectAssistIncomplete, resumeAutoScroll]);
 
   const cancelActiveChatStream = useCallback(() => {
     // Stop also stops diagram repairs: any in flight is cancelled, and the
@@ -8174,6 +8096,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     endAllBoundChatsRef.current();
     chatStreamIdRef.current = null;
     chatStreamSourceRef.current = null;
+    // Words of the stopped answers that were already on their way opened a card
+    // of their own. The next question's stream says so before its first word.
+    awaitingChatStreamStartRef.current = true;
     requestStartTimeRef.current = null;
     setIsProcessing(false);
     // Stop ends every answer on screen, a parked one too: main suppresses the
@@ -10159,189 +10084,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       }),
     );
 
-    // JIT RAG Stream listeners (for live meeting RAG responses)
-    //
-    // Same deterministic-reveal treatment as the main streaming path (see
-    // the "Deterministic reveal" comment block above queueToken) — rate-
-    // capped, word-aware, provider-independent — adapted to the fact that
-    // this bubble commits through normal React state (lastMsg.text) rather
-    // than a direct DOM ref: committing the revealed prefix to state IS the
-    // paint step, no separate render call needed.
-    const cancelRagChunkRaf = () => {
-      if (ragChunkRafRef.current !== null) {
-        cancelAnimationFrame(ragChunkRafRef.current);
-        ragChunkRafRef.current = null;
-      }
-    };
-    // Sets the bubble's text to exactly `revealedText` (the full revealed
-    // PREFIX so far, not a delta to append) — the cursor-over-accumulated-
-    // text shape means each tick recomputes the whole visible slice, not an
-    // incremental splice.
-    const commitRagText = (revealedText: string) => {
-      setMessages((prev) => {
-        const lastMsg = prev[prev.length - 1];
-        if (lastMsg && lastMsg.isStreaming && lastMsg.role === 'system') {
-          if (lastMsg.text === revealedText) return prev; // no-op, skip a redundant re-render
-          const updated = [...prev];
-          updated[prev.length - 1] = { ...lastMsg, text: revealedText, isCode: revealedText.includes('```') };
-          return updated;
-        }
-        return prev;
-      });
-    };
-    const ragRevealTick = (ts: number) => {
-      ragChunkRafRef.current = null;
-      const fullText = ragArrivedTextRef.current;
-      const pacer = ragPacerRef.current;
-      const deltaMs = ragLastTsRef.current === null ? 1000 / 60 : Math.max(0, ts - ragLastTsRef.current);
-      ragLastTsRef.current = ts;
-      const prevLen = pacer.revealedLen;
-      tickPacer(pacer, fullText, ts, deltaMs, { reducedMotion: prefersReducedMotionRef.current });
-      if (pacer.revealedLen !== prevLen) {
-        commitRagText(fullText.slice(0, pacer.revealedLen));
-      }
-      if (pacer.revealedLen < fullText.length) {
-        ragChunkRafRef.current = requestAnimationFrame(ragRevealTick);
-        return;
-      }
-      // Caught up to everything that has arrived. If the provider hasn't
-      // signaled done yet (ragDoneRef false), self-terminate — onRAGStreamChunk's
-      // ensureRagRevealTicker restarts this the moment more text arrives.
-      // If the provider HAS signaled done, per
-      // STREAM_RENDER_CONFIG.flushImmediatelyOnComplete (default false) THIS
-      // is the moment to actually commit isStreaming:false — deferred all
-      // the way until the reveal genuinely caught up, not the instant the
-      // network finished (see onRAGStreamComplete below).
-      if (ragDoneRef.current) {
-        ragDoneRef.current = false;
-        setMessages((prev) => {
-          const lastMsg = prev[prev.length - 1];
-          if (lastMsg && lastMsg.isStreaming && lastMsg.role === 'system') {
-            return [...prev.slice(0, -1), { ...lastMsg, isStreaming: false }];
-          }
-          if (lastMsg && lastMsg.isStreaming) {
-            const updated = [...prev];
-            updated[prev.length - 1] = { ...lastMsg, isStreaming: false };
-            return updated;
-          }
-          return prev;
-        });
-        ragArrivedTextRef.current = '';
-        ragPacerRef.current = createPacerState();
-        ragLastTsRef.current = null;
-      }
-    };
-    const ensureRagRevealTicker = () => {
-      if (ragChunkRafRef.current === null) {
-        ragChunkRafRef.current = requestAnimationFrame(ragRevealTick);
-      }
-    };
-    // Stream-end flush: any backlog still un-revealed must appear INSTANTLY,
-    // not paced — used for the error path (always instant — see
-    // onRAGStreamError below) and for the flushImmediatelyOnComplete=true
-    // config branch of onRAGStreamComplete. Also resets the pacer/
-    // accumulator/done-flag for the NEXT RAG answer, so a fresh stream never
-    // inherits stale state from this one.
-    const flushRagChunkBuffer = () => {
-      cancelRagChunkRaf();
-      const fullText = ragArrivedTextRef.current;
-      if (ragPacerRef.current.revealedLen < fullText.length) {
-        commitRagText(fullText);
-      }
-      ragArrivedTextRef.current = '';
-      ragPacerRef.current = createPacerState();
-      ragLastTsRef.current = null;
-      ragDoneRef.current = false;
-    };
-
-    if (window.electronAPI.onRAGStreamChunk) {
-      cleanups.push(
-        window.electronAPI.onRAGStreamChunk((data: { chunk: string }) => {
-          if (activeDirectAssistRef.current) return;
-          ragArrivedTextRef.current += data.chunk;
-          ensureRagRevealTicker();
-        }),
-      );
-    }
-
-    if (window.electronAPI.onRAGStreamComplete) {
-      cleanups.push(
-        window.electronAPI.onRAGStreamComplete(() => {
-          if (activeDirectAssistRef.current) return;
-          setIsProcessing(false);
-          requestStartTimeRef.current = null;
-          if (STREAM_RENDER_CONFIG.flushImmediatelyOnComplete) {
-            // Flush any chunk(s) still buffered for the current frame BEFORE
-            // marking the stream as done, so the final commit never drops
-            // the last few characters of the answer.
-            flushRagChunkBuffer();
-            setMessages((prev) => {
-              const lastMsg = prev[prev.length - 1];
-              if (lastMsg && lastMsg.isStreaming && lastMsg.role === 'system') {
-                return [...prev.slice(0, -1), { ...lastMsg, isStreaming: false }];
-              }
-              if (lastMsg && lastMsg.isStreaming) {
-                const updated = [...prev];
-                updated[prev.length - 1] = { ...lastMsg, isStreaming: false };
-                return updated;
-              }
-              return prev;
-            });
-            return;
-          }
-          // Deferred (default): the provider is done, but the ANIMATION
-          // keeps draining at the same deterministic rate all the way to
-          // the last character — mark it and let ragRevealTick's own
-          // catch-up branch perform the actual isStreaming:false commit.
-          // ensureRagRevealTicker guarantees at least one more tick runs
-          // even if the ticker had already self-terminated (the reveal
-          // fully caught up to whatever had arrived BEFORE this done event
-          // — without this, nothing would ever wake it to notice
-          // ragDoneRef and finalize).
-          ragDoneRef.current = true;
-          ensureRagRevealTicker();
-        }),
-      );
-    }
-
-    if (window.electronAPI.onRAGStreamError) {
-      cleanups.push(
-        window.electronAPI.onRAGStreamError((data: { error: string }) => {
-          if (activeDirectAssistRef.current) return;
-          flushRagChunkBuffer();
-          // Errors are always instant, never deferred — flushRagChunkBuffer
-          // resets ragDoneRef/accumulator/pacer so a still-running ticker
-          // (if any) can't later overwrite the error text appended below
-          // with a stale `fullText.slice(0, revealedLen)` commit.
-          setIsProcessing(false);
-          requestStartTimeRef.current = null;
-          setMessages((prev) => {
-            const lastMsg = prev[prev.length - 1];
-            if (lastMsg && lastMsg.isStreaming) {
-              const updated = [...prev];
-              // As for a chat stream: the error is not written INTO the
-              // answer as "[RAG Error: …]". What had arrived is kept and
-              // marked cut off; an answer that had not begun is replaced by
-              // the reason.
-              const failed = failedLine(data.error);
-              updated[prev.length - 1] = lastMsg.text.trim()
-                ? { ...lastMsg, isStreaming: false, failure: { ...failed.failure, partial: true } }
-                : { ...lastMsg, isStreaming: false, ...failed };
-              return updated;
-            }
-            return prev;
-          });
-        }),
-      );
-    }
-    // Cleanup: cancel any pending RAF and drop buffered (unflushed) text if
-    // this effect tears down mid-stream (component unmount, deps change).
-    cleanups.push(() => {
-      cancelRagChunkRaf();
-      ragArrivedTextRef.current = '';
-      ragDoneRef.current = false;
-    });
-
     return () => cleanups.forEach((fn) => fn());
   }, [currentModel, queueToken, flushToken, scrollToLatest]); // Ensure tracking captures correct model
 
@@ -10516,10 +10258,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           return;
         }
 
-        // A previous turn's RAG answer may still be deferred-draining (see
-        // forceFinalizeStaleRagStream's declaration) — force it to its final
-        // state before this new placeholder can become "the last message".
-        forceFinalizeStaleRagStream();
         // The answer still arriving for an earlier overlay question keeps going
         // in its own card (2026-12-13); an answer of another intent still
         // arriving keeps its own row; a legacy parked chat (a phone turn) ends.
@@ -10570,6 +10308,25 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
         setIsProcessing(true);
 
+        // R-17: claim the desktop surface BEFORE the round-trip. The stream's
+        // id does not exist until main allocates it, so without a claim a
+        // phone turn still streaming owns the guard and swallows this whole
+        // answer (see chatStreamGuard.mjs). Claiming also evicts that phone
+        // stream from the bubble, which is correct: the user just chose this
+        // surface. The desktop done/error handlers both clear it again.
+        // Only while this is still the newest question: a question asked
+        // during the transcript search below owns the claim, and re-arming
+        // the wait for it would drop its whole answer (2026-12-13).
+        const claimDesktopChat = () => {
+          if (newestChatRowRef.current !== placeholderId) return;
+          chatStreamIdRef.current = null;
+          chatStreamSourceRef.current = 'desktop';
+          // As for a typed question: older desktop streams' events are dropped
+          // until main names this one's (isStaleDesktopChatEvent).
+          awaitingChatStreamStartRef.current = true;
+          requestStartTimeRef.current = Date.now();
+        };
+
         try {
           let prompt = '';
           // A follow-up skipped past live RAG goes the way typed chat does (V3:
@@ -10603,9 +10360,11 @@ Instructions:
             // an interview question read out wants an answer, not a summary
             // of the meeting (spokenTurnAsksAboutMeeting, 2026-12-12).
             if (!followUpViaChat && spokenTurnAsksAboutMeeting(question)) {
-              const ragResult = await window.electronAPI.ragQueryLive?.(question);
-              if (ragResult?.success) {
-                // Answered from the transcript: no chat stream will start for this card.
+              claimDesktopChat();
+              const ragResult = await window.electronAPI.ragQueryLive?.(question, placeholderId);
+              // Answered from the transcript, or stopped during the search
+              // (its card is untied then): no chat stream will start for it.
+              if (ragResult?.success || !desktopChatRowsRef.current.has(placeholderId)) {
                 endBoundChatRow(placeholderId);
                 return;
               }
@@ -10622,23 +10381,7 @@ ${conversationContextForSubmit ? `\nPrior conversation context:\n${conversationC
 Provide only the answer, nothing else.`;
           }
 
-          // R-17: claim the desktop surface BEFORE the round-trip. The stream's
-          // id does not exist until main allocates it, so without a claim a
-          // phone turn still streaming owns the guard and swallows this whole
-          // answer (see chatStreamGuard.mjs). Claiming also evicts that phone
-          // stream from the bubble, which is correct: the user just chose this
-          // surface. The desktop done/error handlers both clear it again.
-          // Only while this is still the newest question: a question asked
-          // during the transcript search above owns the claim, and re-arming
-          // the wait for it would drop its whole answer (2026-12-13).
-          if (newestChatRowRef.current === placeholderId) {
-            chatStreamIdRef.current = null;
-            chatStreamSourceRef.current = 'desktop';
-            // As for a typed question: older desktop streams' events are dropped
-            // until main names this one's (isStaleDesktopChatEvent).
-            awaitingChatStreamStartRef.current = true;
-            requestStartTimeRef.current = Date.now();
-          }
+          claimDesktopChat();
           await window.electronAPI.streamGeminiChat(
             question,
             currentAttachments.length > 0 ? currentAttachments.map((s) => s.path) : undefined,
@@ -10846,10 +10589,6 @@ Provide only the answer, nothing else.`;
       return;
     }
 
-    // A previous turn's RAG answer may still be deferred-draining (see
-    // forceFinalizeStaleRagStream's declaration) — force it to its final
-    // state before this new placeholder can become "the last message".
-    forceFinalizeStaleRagStream();
     // Add placeholder for streaming response — wire queueToken to this row so
     // the first gemini-stream-token does not spawn a second streaming bubble.
     const placeholderId = genMessageId();
@@ -11284,9 +11023,6 @@ Provide only the answer, nothing else.`;
         }
         // Handoff gap after flushToken(): imperative ref cleared but React has
         // not yet reconciled — keep showing accumulated text instead of blank.
-        // Also the ENTIRE-duration render path for the JIT-RAG/meeting-recall
-        // stream (commitRagText commits paced text via plain setMessages,
-        // never registering streamingMsgIdRef — see ragRevealTick above).
         if (msg.text) {
           return (
             <div key="streaming" className="w-full ai-response-card my-2.5 transition-opacity duration-200 markdown-content whitespace-pre-wrap text-ov-14 leading-relaxed">

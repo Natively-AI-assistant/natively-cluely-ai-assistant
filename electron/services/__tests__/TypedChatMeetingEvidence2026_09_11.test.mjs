@@ -122,10 +122,8 @@ describe('rag:query-live records its turn', () => {
     // stream starts — a switch mid-stream must be detectable by comparing
     // against a snapshot taken at request time, not at completion time.
     assert.match(live, /const manualActiveMode = ModesManager\.getInstance\(\)\.getActiveMode\(\);/);
-    assert.match(live, /if \(!abortController\.signal\.aborted\) \{\s*event\.sender\.send\('rag:stream-complete', \{ live: true \}\);\s*recordLiveRagTurn\(event\.sender\.id, query, ragLiveAnswer, manualActiveMode\);/);
-    // An empty search answer goes on to the normal chat, before the card is told it is done (2026-12-24).
-    const empty = live.indexOf('if (!abortController.signal.aborted && !ragLiveAnswer.trim()) return { fallback: true };');
-    assert.ok(empty > 0 && empty < live.indexOf("event.sender.send('rag:stream-complete'"));
+    // What it does on Stop, on an empty answer and after a newer question: SearchAnswerIsAChatAnswer2026_12_25.
+    assert.match(live, /recordLiveRagTurn\(senderId, query, ragLiveAnswer, manualActiveMode, lastQuestion\(\) === questionBefore\);/);
   });
   test('the recorder writes every history sink V3 writes', () => {
     assert.match(helper, /recordAnswerSummary\(\s*v3ConversationSessionId\(appState, senderId\)/);
@@ -138,9 +136,9 @@ describe('rag:query-live records its turn', () => {
     assert.match(helper, /logUsage\?\.\('rag_live', query, ragLiveAnswer\)/);
   });
   test('the recorded turn is ANCHORED — it moves the follow-up anchor (task 7b)', () => {
-    // This turn completed synchronously and is certainly the newest, unlike
-    // the deferred what-to-answer writer — see recordAnswerSummary's `opts`
-    // docblock for why only this call site may anchor. Sliced from the call
+    // Unlike the deferred what-to-answer writer, it knows whether a later
+    // question has been asked — see recordAnswerSummary's `opts` docblock
+    // for why only this call site may anchor. Sliced from the call
     // site itself (not `between(..., ');')`) because the call's own comments
     // contain "orchestrate();", which would end the slice early.
     const idx = helper.indexOf('recordAnswerSummary(');
@@ -198,7 +196,7 @@ describe('renderer typed chat', () => {
   });
   test('the voice path still queries live RAG for self-contained asks (legacy skipSystemPrompt path)', () => {
     const voice = between(ui, 'const handleAnswerNow = async () => {', 'const selectSkill = useCallback');
-    assert.match(voice, /ragQueryLive\?\.\(question\)/);
+    assert.match(voice, /ragQueryLive\?\.\(question, placeholderId\)/);
     // Issue #552: referential follow-ups skip that pre-flight so prior chat
     // reaches the speaking prompt instead of being answered from chunks alone.
     assert.match(voice, /shouldSkipLiveRagForChatFollowUp/);
@@ -211,7 +209,7 @@ describe('renderer typed chat', () => {
     const voice = between(ui, 'const handleAnswerNow = async () => {', 'const selectSkill = useCallback');
     // Since 2026-12-12 only a turn ABOUT the meeting tries live RAG first; any
     // other spoken question (an interview question read out) is answered.
-    assert.match(voice, /followUpViaChat = shouldSkipLiveRagForChatFollowUp\(question, \{ hasPriorChat \}\);[\s\S]{0,1200}?if \(!followUpViaChat && spokenTurnAsksAboutMeeting\(question\)\) \{\s*const ragResult = await window\.electronAPI\.ragQueryLive/);
+    assert.match(voice, /followUpViaChat = shouldSkipLiveRagForChatFollowUp\(question, \{ hasPriorChat \}\);[\s\S]{0,1200}?if \(!followUpViaChat && spokenTurnAsksAboutMeeting\(question\)\) \{\s*claimDesktopChat\(\);\s*const ragResult = await window\.electronAPI\.ragQueryLive/);
     assert.match(voice, /followUpViaChat \? conversationContextForSubmit : prompt,/);
     // `parallel` + `clientRequestId` since 2026-12-13 (ParallelQuestions2026_12_13).
     assert.match(voice, /\? \{ liveQuestion: true, parallel: true, clientRequestId: placeholderId \}\n\s+: \{ skipSystemPrompt: true, liveQuestion: true, parallel: true, clientRequestId: placeholderId \},/);

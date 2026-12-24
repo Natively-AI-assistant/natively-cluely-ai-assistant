@@ -699,12 +699,8 @@ describe("the overlay's spoken question is a turn of the session", () => {
   test('the meeting search steps aside for a drawing turn, and only for one that was asked for', () => {
     const live = ipc.slice(ipc.indexOf("safeHandle('rag:query-live'"), ipc.indexOf("safeHandle('rag:query-global'"));
     assert.match(live, /if \(liveQuestionWantsADrawing\(resolveDiagramTurn\(\{ question: query, activeDesign: appState\.getIntelligenceManager\?\.\(\)\?\.getActiveDesign\?\.\(\) \?\? null, speculative: true \}\)\)\) \{\s*return \{ fallback: true \};/);
-    // Before the search starts, so nothing is streamed and then abandoned…
+    // Before the search starts, so nothing is streamed and then abandoned.
     assert.ok(live.indexOf('liveQuestionWantsADrawing(') < live.indexOf('ragManager.queryMeeting('));
-    // …and AFTER the search answer still streaming has been stopped: left
-    // running, its text landed in the bubble of the answer that replaced it.
-    assert.ok(live.indexOf("abortPriorRAGQueriesOfClass((key) => key.startsWith('live-'))") < live.indexOf('liveQuestionWantsADrawing('));
-    assert.ok(live.indexOf("abortPriorRAGQueriesOfClass((key) => key.startsWith('live-'))") > 0);
   });
 
   test('which spoken questions leave the meeting search: a drawing, or a question that names the design', () => {

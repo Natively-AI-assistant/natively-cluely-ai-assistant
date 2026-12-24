@@ -11,17 +11,12 @@
 // "the last streaming message", not by query id) would append into whatever
 // answer was current by the time those late chunks arrived.
 //
-// rag:cancel-query exists but (a) has zero renderer call sites (confirmed via
-// repo-wide grep) and (b) can't reach `live-`-prefixed keys by its own
-// pre-existing comment — so it was never a real mitigation for this gap.
-//
-// Fix: each of the three query handlers now calls a shared
-// abortPriorRAGQueriesOfClass(matchesClass) helper BEFORE minting its own new
+// Fix: the meeting and the global query handlers call a shared
+// abortPriorRAGQueriesOfClass(matchesClass) helper BEFORE minting their own new
 // AbortController/queryKey, so starting a new query of a given class
-// (same meetingId / live / global) always aborts any still-running query of
-// that exact class first — mirroring the "abort the old, start the new"
-// pattern the manual-chat stream supersession (_chatStreamsBySender) already
-// uses elsewhere in this same file.
+// (same meetingId / global) always aborts any still-running query of that
+// exact class first. (rag:query-live did too until 2026-12-25: its answer is a
+// chat stream with an id of its own now, see SearchAnswerIsAChatAnswer2026_12_25.)
 //
 // Follows this file's own established pattern (see RagQueryKeyIsolation.test.mjs):
 // static regex assertions against the handler source text, since these
@@ -105,14 +100,6 @@ describe('each RAG query handler supersedes prior queries of its own class befor
       'abortPriorRAGQueriesOfClass must run before this handler\'s own AbortController is created');
   });
 
-  test('rag:query-live aborts prior LIVE queries before minting a new key (its only supersession path, since rag:cancel-query cannot reach live- keys)', () => {
-    const region = extractHandlerRegion('rag:query-live');
-    assert.match(region, /abortPriorRAGQueriesOfClass\(\(key\) => key\.startsWith\('live-'\)\)/);
-    const abortIdx = region.indexOf('abortPriorRAGQueriesOfClass');
-    const newControllerIdx = region.indexOf('new AbortController()');
-    assert.ok(abortIdx >= 0 && newControllerIdx >= 0 && abortIdx < newControllerIdx);
-  });
-
   test('rag:query-global aborts prior GLOBAL queries before minting a new key', () => {
     const region = extractHandlerRegion('rag:query-global');
     assert.match(region, /abortPriorRAGQueriesOfClass\(\(key\) => key\.startsWith\('global-'\)\)/);
@@ -158,7 +145,6 @@ describe('a superseded (aborted) query never sends a stale rag:stream-complete f
   // loop already uses.
   for (const [channel, sentPayloadSnippet] of [
     ['rag:query-meeting', "{ meetingId }"],
-    ['rag:query-live', "{ live: true }"],
     ['rag:query-global', "{ global: true }"],
   ]) {
     test(`${channel} gates its rag:stream-complete send on !abortController.signal.aborted`, () => {

@@ -144,8 +144,8 @@ describe('wiring', () => {
     assert.ok(started.indexOf('closeStoppedChatCards(') < started.indexOf('startedIsNewestQuestion('));
   });
   test('overlay: a spoken question resumed after the transcript search claims the stream only if still the newest', () => {
-    assert.match(ui, /if \(newestChatRowRef\.current === placeholderId\) \{\n\s+chatStreamIdRef\.current = null;\n\s+chatStreamSourceRef\.current = 'desktop';[\s\S]{0,200}awaitingChatStreamStartRef\.current = true;/);
-    assert.match(ui, /if \(ragResult\?\.success\) \{\n[^\n]*\n\s+endBoundChatRow\(placeholderId\);\n\s+return;/);
+    assert.match(ui, /const claimDesktopChat = \(\) => \{\n\s+if \(newestChatRowRef\.current !== placeholderId\) return;\n\s+chatStreamIdRef\.current = null;\n\s+chatStreamSourceRef\.current = 'desktop';[\s\S]{0,200}awaitingChatStreamStartRef\.current = true;/);
+    assert.match(ui, /if \(ragResult\?\.success \|\| !desktopChatRowsRef\.current\.has\(placeholderId\)\) \{\n\s+endBoundChatRow\(placeholderId\);\n\s+return;/);
   });
   test('overlay: both catches decide "a newer question exists" by the newest card, and mark their own card by id', () => {
     assert.equal((ui.match(/if \(newestChatRowRef\.current !== placeholderId\) \{\n\s+setMessages\(showFailure\);\n\s+return;/g) || []).length, 2);

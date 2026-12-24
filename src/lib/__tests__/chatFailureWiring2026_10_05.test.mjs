@@ -77,15 +77,6 @@ test('a What to Answer failure is never silent, and is said once', () => {
   assert.ok(overlay.includes("const WHAT_TO_SAY_ERROR_INTENT = 'what_to_say_error';"));
 });
 
-test('a search of past meetings that fails mid-answer is treated the same way', () => {
-  const at = overlay.indexOf('window.electronAPI.onRAGStreamError(');
-  assert.ok(at > 0);
-  const block = overlay.slice(at, at + 1400);
-  assert.ok(block.includes('const failed = failedLine(data.error);'));
-  assert.ok(block.includes('failure: { ...failed.failure, partial: true }'));
-  assert.ok(block.includes(': { ...lastMsg, isStreaming: false, ...failed };'));
-});
-
 test('an answer that broke off keeps its text clean and is marked cut off; one that never began is replaced', () => {
   const at = overlay.indexOf('const failed = failedLine(error);');
   assert.ok(at > 0);
