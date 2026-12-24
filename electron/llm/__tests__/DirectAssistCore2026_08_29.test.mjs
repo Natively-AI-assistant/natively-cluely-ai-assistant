@@ -958,18 +958,16 @@ test('custom provider carries split SSE lines and Direct system instructions saf
 });
 
 test('custom vision injection follows optimized MIME and restores raw fallback MIME', () => {
+  // One helper for every custom endpoint request; what arrives there is checked in
+  // CustomProviderWirePayload2026_09_03 and CustomEndpointPictures2026_12_25.
   const source = fs.readFileSync(path.resolve(root, 'electron/LLMHelper.ts'), 'utf8');
-  const start = source.indexOf('private async * streamWithCustom(');
-  const end = source.indexOf('\n  private parseStreamLine(', start);
-  const custom = source.slice(start, end);
+  const start = source.indexOf('private async customEndpointPictures(');
+  const pictures = source.slice(start, source.indexOf('\n  }\n', start));
 
-  assert.ok(start >= 0 && end > start);
-  assert.match(custom, /let preparedImagePath: string \| undefined/);
-  assert.match(custom, /preparedImagePath = sourcePath;[\s\S]*?getImageOptimizer\(\)\.optimize/);
-  assert.match(custom, /base64Image = await getImageOptimizer\(\)\.getBase64\(optimized\);\s*preparedImagePath = optimized\.path/);
-  assert.match(custom, /readFile\(sourcePath\)[\s\S]*?preparedImagePath = sourcePath/);
-  assert.match(custom, /injectImageIntoMessages\(body, base64Image, preparedImagePath\)/);
-  assert.doesNotMatch(custom, /injectImageIntoMessages\(body, base64Image, imagePaths\[0\]\)/);
+  assert.ok(start >= 0);
+  assert.match(pictures, /getBase64\(optimized\), mimeType: imageMimeTypeFromPath\(optimized\.path\)/);
+  assert.match(pictures, /readFile\(imagePath\)\)\.toString\('base64'\), mimeType: imageMimeTypeFromPath\(imagePath\)/);
+  assert.equal(source.match(/applyCurlVariables\((?:curlConfig|requestConfig), variables, pictures\)/g)?.length, 4);
 });
 
 test('the Direct natively dispatch gets its own connect budget, not the live path\'s hand-off deadline', () => {

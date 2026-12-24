@@ -15,7 +15,8 @@
 
 import type { ConnectionErrorKind, CrmService } from '../../../src/types/meetingOutputs';
 import { errorKindOf, httpRequest, type FetchLike } from './httpRequest';
-import { localDay, notesToMarkdown, notesToPlainText, type NotesDocument } from './notesDocument';
+import { localDay } from '../../utils/localDay';
+import { notesToMarkdown, notesToPlainText, type NotesDocument } from './notesDocument';
 
 export const CRM_LABELS: Record<CrmService, string> = { hubspot: 'HubSpot', attio: 'Attio', affinity: 'Affinity', salesforce: 'Salesforce', pipedrive: 'Pipedrive' };
 

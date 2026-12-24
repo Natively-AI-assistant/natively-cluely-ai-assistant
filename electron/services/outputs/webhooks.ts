@@ -23,7 +23,8 @@ import * as path from 'path';
 import type { DeliveryInfo, WebhookCreateInput, WebhookEndpointInfo, WebhookEvent, WebhookPatch } from '../../../src/types/connectors';
 import type { ConnectionErrorKind, OutputResult } from '../../../src/types/meetingOutputs';
 import { ConnectionError, errorKindOf, httpRequest, type FetchLike } from './httpRequest';
-import { localDay, notesToMarkdown, type NotesDocument } from './notesDocument';
+import { localDay } from '../../utils/localDay';
+import { notesToMarkdown, type NotesDocument } from './notesDocument';
 import { loadSecretJson, saveSecretJson } from '../calendar/providers/secureFile';
 import { checkAllowed } from './connectorAccess';
 
