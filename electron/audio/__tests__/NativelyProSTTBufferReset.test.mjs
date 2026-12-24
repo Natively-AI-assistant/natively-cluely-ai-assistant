@@ -15,7 +15,7 @@
 // Strategy: load the compiled `NativelyProSTT.js`, then for each "session"
 // stub `connect()` so no real WebSocket is constructed (avoids network/DNS),
 // and keep `isConnected === false` so `write()` takes the buffering branch
-// where the overflow logic lives. Push BUFFER_MAX_CHUNKS + N chunks to trip
+// where the overflow logic lives. Push N chunks more than 30 s of audio to trip
 // the overflow, then stop() and repeat.
 //
 // We assert on internal fields (`bufferDroppedChunks`,
@@ -43,9 +43,9 @@ test('NativelyProSTT.stop() resets buffer-overflow latch and dropped-chunk count
     const overflowEvents = [];
     stt.on('buffer-overflow', (evt) => { overflowEvents.push(evt); });
 
-    const BUFFER_MAX_CHUNKS = 500;
-    const OVERFLOW_BY = 50; // push 550 total — guaranteed > cap
-    const chunk = Buffer.alloc(16);
+    const BUFFER_MAX_CHUNKS = 1500; // 30 s, as much as the server keeps itself (2026-12-25)
+    const OVERFLOW_BY = 50; // push 1550 total — guaranteed > cap
+    const chunk = Buffer.alloc(640); // 20 ms at 16 kHz
 
     // ── Session 1 ─────────────────────────────────────────────────────────
     stt.start();
