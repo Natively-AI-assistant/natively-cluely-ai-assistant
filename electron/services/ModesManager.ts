@@ -1429,7 +1429,9 @@ export class ModesManager {
         try {
             // eslint-disable-next-line @typescript-eslint/no-var-requires
             const { isRagLocalRerankEnabled } = require('../intelligence/intelligenceFlags');
-            if (files.length > 0 && isRagLocalRerankEnabled()) {
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            const { isBuiltInRerankerUsed } = require('./reranking/rerankerConfig') as typeof import('./reranking/rerankerConfig');
+            if (files.length > 0 && isRagLocalRerankEnabled() && isBuiltInRerankerUsed()) {
                 // eslint-disable-next-line @typescript-eslint/no-var-requires
                 const { getLocalReranker } = require('../rag/LocalReranker');
                 const reranker = getLocalReranker();

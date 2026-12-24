@@ -157,8 +157,10 @@ export interface RerankerRegistryOptions {
    * selection is ONNX (the built-in handles those) or nothing is selected.
    */
   localGgufPort?: () => RerankSeamPort | null;
-  /** Drop a cached local GGUF worker when something else takes the seam. */
+  /** Drop a loaded local GGUF model (410-484 MB) when something else takes the seam. */
   releaseLocalGguf?: () => void;
+  /** Drop the loaded built-in model (50-90 MB) when a hosted one runs without it as its fallback. */
+  releaseBuiltIn?: () => void;
   /**
    * The bundled reranker, used when an enabled extension fails.
    *
@@ -215,6 +217,19 @@ export class RerankerRegistry {
   }
 
   /**
+   * Let go of a loaded local model that is not asked with the settings as they
+   * are. The release was declared and never called: a GGUF model stayed in
+   * memory until quit after a switch to a hosted provider.
+   */
+  releaseUnused(): void {
+    const hosted = Boolean(this.options.hostedPort?.());
+    if (!hosted && !this.activeExtensionId()) return;
+    this.options.releaseLocalGguf?.();
+    // An extension that fails hands over to the built-in one; a hosted one only when the user asked for that.
+    if (hosted && !this.options.hostedFallbackPort?.()) this.options.releaseBuiltIn?.();
+  }
+
+  /**
    * A port for the seam, or null when the built-in should be used. Resolution
    * is synchronous so it adds no await to the retrieval path.
    */
@@ -225,10 +240,14 @@ export class RerankerRegistry {
     // selected, key present, model chosen, local-only not in force — so a
     // non-null return here means "this may run".
     const hosted = this.resolveHostedPort();
-    if (hosted) return hosted;
+    if (hosted) {
+      this.releaseUnused();
+      return hosted;
+    }
 
     const extensionId = this.activeExtensionId();
     if (extensionId) {
+      this.releaseUnused();
       return {
         // An extension rerank is an RPC into a utilityProcess — a round trip,
         // not a forward pass — so it takes the whole pool in one call, exactly
@@ -550,6 +569,12 @@ function defaultOptions(): RerankerRegistryOptions {
         const { resetLocalGgufPort } = require('./rerankerConfig') as typeof import('./rerankerConfig');
         resetLocalGgufPort();
       } catch { /* nothing cached */ }
+    },
+    releaseBuiltIn: () => {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        require('../../rag/LocalReranker').reloadLocalReranker('a hosted reranker is in use');
+      } catch { /* nothing loaded */ }
     },
     localGgufPort: () => {
       try {
