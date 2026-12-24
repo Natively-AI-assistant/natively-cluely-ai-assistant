@@ -15,6 +15,8 @@ mod core_audio;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(target_os = "macos")]
+pub mod process_output;
+#[cfg(target_os = "macos")]
 mod sck;
 #[cfg(target_os = "macos")]
 pub use macos::list_output_devices;

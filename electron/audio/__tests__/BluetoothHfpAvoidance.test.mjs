@@ -255,19 +255,10 @@ test('default input treats unresolved explicit output as unsafe for HFP', () => 
 });
 
 test('CoreAudio output selection matches suffixed output ids instead of silently falling back', () => {
-  assert.match(
-    coreAudioSource,
-    /strip_audio_suffix/,
-    'BUG: CoreAudio output matching must strip :input/:output suffixes like JS device matching does.',
-  );
-  assert.match(
-    coreAudioSource,
-    /strip_audio_suffix\(uid\)/,
-    'BUG: requested CoreAudio output uid must be normalized before matching.',
-  );
-  assert.match(
-    coreAudioSource,
-    /strip_audio_suffix\([^)]*to_string\(\)[^)]*\)/,
-    'BUG: enumerated CoreAudio device uid must be normalized before matching requested output.',
-  );
+  // What it picks is tested in core_audio.rs (a_bluetooth_headset_is_captured_on_its_output_half).
+  const pick = /fn output_position\([\s\S]*?\n\}/.exec(coreAudioSource)?.[0] ?? '';
+  assert.match(pick, /strip_audio_suffix\(requested\)/, 'BUG: requested CoreAudio output uid must be normalized before matching.');
+  assert.match(pick, /strip_audio_suffix\(uid\)/, 'BUG: enumerated CoreAudio device uid must be normalized before matching requested output.');
+  assert.match(pick, /!uid\.ends_with\(":input"\)/, 'BUG: the microphone half of a Bluetooth headset has no output to capture.');
+  assert.match(coreAudioSource, /match output_position\(&uids, uid\)/, 'BUG: the requested output must be looked up with output_position.');
 });

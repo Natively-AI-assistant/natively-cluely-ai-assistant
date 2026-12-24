@@ -75,7 +75,11 @@ test('native: the tap is built from macOS 14.2, with the global tap on 14.2 and 
   assert.match(global, /if responds\(&desc, c"setMuteBehavior:"\) \{\s*desc\.set_mute_behavior\(ca::TapMuteBehavior::Unmuted\);/);
   // setMuteBehavior stays on the 14.4 branch only.
   const deviceBound = rs.slice(rs.indexOf('TapMode::DeviceBound => {'), rs.indexOf('TapMode::Global => global_tap_desc()?'));
-  assert.match(deviceBound, /set_mute_behavior\(ca::TapMuteBehavior::Unmuted\)/);
+  assert.match(deviceBound, /device_bound_tap_desc\(&output_uid_ns, every_device\)/);
+  const boundDesc = rs.slice(rs.indexOf('fn device_bound_tap_desc('), rs.indexOf('fn global_tap_desc()'));
+  assert.match(boundDesc, /set_mute_behavior\(ca::TapMuteBehavior::Unmuted\)/);
+  // #870: mixdown makes macOS ignore the device binding, so it is never unconditional here.
+  assert.match(boundDesc, /desc\.set_mixdown\(every_device\)/);
 });
 
 test('a declined System Audio Recording grant is reported only when it is explicit and Screen Recording does not cover it', () => {

@@ -62,10 +62,31 @@ export declare class StealthKeyboardTap {
   get isActive(): boolean
 }
 
+/**
+ * macOS 14.4+: how loud these processes play to this one output device, held
+ * open between readings (speaker/process_output.rs says why). Uses the System
+ * Audio Recording grant the capture already has. Always 0 on Windows.
+ */
+export declare class AppOutputMeter {
+  constructor(pids: Array<number>, deviceId: string)
+  /** The loudest sample (0.0-1.0) since the last call. */
+  takePeak(): number
+  /** Why it cannot measure; null while it works. */
+  getError(): string | null
+  /** Closes the tap, on its own thread. */
+  stop(): void
+}
+
 export declare class SystemAudioCapture {
   constructor(deviceId?: string | undefined | null)
   /** "sck" | "coreaudio" | "wasapi", or "" until the background init finished. */
   getActiveBackend(): string
+  /**
+   * macOS: the UID of the one output device this capture hears. Empty when it
+   * hears every device (ScreenCaptureKit, the global tap, a Multi-Output
+   * Device), until the background init finished, and on Windows.
+   */
+  getBoundOutputId(): string
   /**
    * EMITTED sample rate — the rate of the PCM handed to STT (16000 when the
    * resampler is active). This is what callers must declare to STT providers.
@@ -229,10 +250,32 @@ export interface OutputRouteProbe {
 /**
  * Windows: where audio is actually playing right now (see
  * speaker::windows::output_device_peaks) plus both role defaults. Empty
- * elsewhere — macOS has no per-device output meter, and JS treats an empty
- * probe as "no evidence".
+ * elsewhere: macOS has no per-device output meter, so it is asked per app
+ * instead (get_playing_apps, AppOutputMeter). JS treats an empty probe as
+ * "no evidence".
  */
 export declare function probeOutputRoutes(): Promise<OutputRouteProbe>
+
+export interface PlayingApp {
+  pid: number
+  bundleId?: string
+  /** The executable (proc_pidpath). */
+  path?: string
+  /** It is recording from a microphone right now. */
+  usesMic: boolean
+  /**
+   * Devices it may be playing to. A device it only records from can be listed
+   * too, so an AppOutputMeter has to confirm.
+   */
+  deviceIds: Array<string>
+}
+
+/**
+ * macOS 14+: the processes that may be playing sound, with their output
+ * devices. Read-only, on a worker thread. Empty on Windows, which has
+ * probe_output_routes.
+ */
+export declare function getPlayingApps(): Promise<Array<PlayingApp>>
 
 /** Returns and clears the buffered capture lifecycle lines, oldest first. */
 export declare function takeNativeCaptureLog(): Array<NativeCaptureLogLine>

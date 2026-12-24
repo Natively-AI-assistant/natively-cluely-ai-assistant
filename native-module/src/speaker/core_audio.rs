@@ -15,15 +15,26 @@ fn strip_audio_suffix(s: &str) -> &str {
         .unwrap_or(s)
 }
 
+/// Which of these device UIDs is the requested output. A Bluetooth headset is two
+/// devices, `<address>:input` and `<address>:output`; the microphone is listed
+/// first and has no output to tap.
+fn output_position(uids: &[String], requested: &str) -> Option<usize> {
+    let requested = strip_audio_suffix(requested);
+    let same = |uid: &String| strip_audio_suffix(uid).eq_ignore_ascii_case(requested);
+    uids.iter()
+        .position(|uid| same(uid) && !uid.ends_with(":input"))
+        .or_else(|| uids.iter().position(same))
+}
+
 struct Ctx {
     format: arc::R<av::AudioFormat>,
     producer: HeapProd<f32>,
-    channels: u32,
+    /// What the tap delivers now (SpeakerStream::sample_rate keeps it current).
+    channels: Arc<AtomicU32>,
     /// Index of the tap's buffer in the aggregate's input list: the output
     /// device's own input streams come first (verified 2026-10-21: BlackHole 2ch
     /// and 16ch put the tap at 1, built-in speakers at 0).
     tap_index: usize,
-    current_sample_rate: Arc<AtomicU32>,
 }
 
 /// Device id that forces the macOS 14.2 global-tap path on any macOS that
@@ -86,6 +97,34 @@ fn device_bound_selectors_present() -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Whether a tap bound to stream 0 of this output hears what is played to it.
+/// Measured on macOS 27 (2026-12-23): on a Multi-Output or Aggregate Device the
+/// bound tap stays silent even for audio played to that very device. Stream 0 is
+/// also only part of an output that has several streams. Those keep the all-device
+/// mix, as does an output whose properties cannot be read: a mix that also hears
+/// other devices beats losing the other side of the call.
+fn bound_tap_hears_output(transport: Option<ca::DeviceTransportType>, output_streams: usize) -> bool {
+    match transport {
+        None | Some(ca::DeviceTransportType::AGGREGATE) => false,
+        Some(_) => output_streams == 1,
+    }
+}
+
+/// The 14.4 device-bound tap, one mono channel. `every_device` sets `mixdown`,
+/// which makes macOS ignore the device binding and mix every process on every
+/// device. That mix includes an audio mixer (Wave Link) playing the user's own
+/// voice into its virtual microphone, which was then transcribed as the other
+/// side (issue #870). `mono` alone gives one channel of the bound output.
+fn device_bound_tap_desc(output_uid: &ns::String, every_device: bool) -> arc::R<ca::TapDesc> {
+    let mut desc = ca::TapDesc::alloc().init_excluding_processes_and_device(&ns::Array::new(), output_uid, 0);
+    desc.set_mono(true);
+    desc.set_mixdown(every_device);
+    // -[CATapDescription setMuteBehavior:] shipped in the same macOS 14.4 release as
+    // the device-bound init above. Don't split this from TapMode::DeviceBound.
+    desc.set_mute_behavior(ca::TapMuteBehavior::Unmuted);
+    desc
+}
+
 /// The 14.2 global tap. Every selector is checked first: calling one this
 /// macOS lacks raises an Objective-C exception that kills the app before the
 /// ScreenCaptureKit fallback can run (issue #249).
@@ -122,6 +161,9 @@ pub struct SpeakerInput {
     _ctx: Box<Ctx>,
     consumer: Option<HeapCons<f32>>,
     current_sample_rate: Arc<AtomicU32>,
+    channels: Arc<AtomicU32>,
+    /// The one output device this tap hears; None when it hears every device.
+    bound_output: Option<String>,
 }
 
 impl SpeakerInput {
@@ -160,13 +202,9 @@ impl SpeakerInput {
         // 1. Find the target output device
         let output_device = match device_id {
             Some(ref uid) if !uid.is_empty() && uid != "default" => {
-                let requested_uid = strip_audio_suffix(uid);
                 let devices = ca::System::devices()?;
-                match devices.into_iter().find(|d| {
-                    d.uid()
-                        .map(|u| strip_audio_suffix(&u.to_string()).eq_ignore_ascii_case(requested_uid))
-                        .unwrap_or(false)
-                }) {
+                let uids: Vec<String> = devices.iter().map(|d| d.uid().map(|u| u.to_string()).unwrap_or_default()).collect();
+                match output_position(&uids, uid).map(|i| devices[i]) {
                     Some(device) => device,
                     None => {
                         println!(
@@ -189,19 +227,23 @@ impl SpeakerInput {
         // successfully while the tap itself only receives zero-filled buffers.
         // Apple's default is Unmuted but some macOS versions have shipped with
         // inconsistent defaults — set it explicitly to match AudioCap reference.
+        let mut bound_output = None;
         let tap_desc = match mode {
             TapMode::DeviceBound => {
-                let mut tap_desc = ca::TapDesc::alloc().init_excluding_processes_and_device(
-                    &ns::Array::new(),
-                    &output_uid_ns,
-                    0,
-                );
-                tap_desc.set_mono(true);
-                tap_desc.set_mixdown(true);
-                // -[CATapDescription setMuteBehavior:] shipped in the same macOS 14.4 release as
-                // the device-bound init above. Don't split this from TapMode::DeviceBound.
-                tap_desc.set_mute_behavior(ca::TapMuteBehavior::Unmuted);
-                tap_desc
+                let output_streams = output_device
+                    .output_stream_cfg()
+                    .map(|cfg| cfg.number_buffers())
+                    .unwrap_or(0);
+                let every_device = !bound_tap_hears_output(output_device.transport_type().ok(), output_streams);
+                crate::capture_log::record(format!(
+                    "[CoreAudioTap] Listening to {} (output streams: {})",
+                    if every_device { "every output device" } else { "this output device only" },
+                    output_streams
+                ));
+                if !every_device {
+                    bound_output = Some(output_uid.to_string());
+                }
+                device_bound_tap_desc(&output_uid_ns, every_device)
             }
             TapMode::Global => global_tap_desc()?,
         };
@@ -276,11 +318,11 @@ impl SpeakerInput {
             .asbd()
             .map_err(|_| anyhow::anyhow!("Failed to get ASBD from tap"))?;
         let format = av::AudioFormat::with_asbd(&asbd).unwrap();
-        let channels = asbd.channels_per_frame;
         crate::capture_log::record(format!(
             "[CoreAudioTap] Format: {}Hz, {}ch",
-            asbd.sample_rate, channels
+            asbd.sample_rate, asbd.channels_per_frame
         ));
+        let channels = Arc::new(AtomicU32::new(asbd.channels_per_frame));
 
         let buffer_size = 1024 * 128;
         let rb = HeapRb::<f32>::new(buffer_size);
@@ -303,9 +345,8 @@ impl SpeakerInput {
         let mut ctx = Box::new(Ctx {
             format,
             producer,
-            channels,
+            channels: channels.clone(),
             tap_index,
-            current_sample_rate: current_sample_rate.clone(),
         });
 
         crate::capture_log::record("[CoreAudioTap] Creating aggregate device...".to_string());
@@ -325,6 +366,8 @@ impl SpeakerInput {
             _ctx: ctx,
             consumer: Some(consumer),
             current_sample_rate,
+            channels,
+            bound_output,
         })
     }
 
@@ -335,6 +378,8 @@ impl SpeakerInput {
             _ctx: self._ctx,
             _tap: self.tap,
             current_sample_rate: self.current_sample_rate,
+            channels: self.channels,
+            bound_output: self.bound_output,
         })
     }
 }
@@ -350,20 +395,12 @@ extern "C" fn proc(
 ) -> os::Status {
     let ctx = ctx.unwrap();
 
-    // BUGFIX: Do NOT overwrite with the overall aggregate device actual_sample_rate().
-    // The macOS Global Process Tap forces the actual input_data buffer to operate strictly
-    // at the ASBD format rate (usually 48000Hz). Telling JS the clock is running at 16k/24kHz
-    // (AirPods HFP) causes STT to process 48kHz arrays at 24kHz speed (deep demom voice).
-    // The ASBD format is the ONLY source of truth for the buffer layout!
-    ctx.current_sample_rate
-        .store(ctx.format.absd().sample_rate as u32, Ordering::Release);
-
     // The aggregate's input is the output device's own input streams FIRST, then
     // the tap. Reading buffers[0] only worked while the output device had no input
     // (built-in speakers). On a USB headset, AirPods in call mode or any device
     // with a microphone, buffers[0] is that microphone: the "system audio" channel
     // heard the user, the far side was never transcribed.
-    let Some(tap_buffer) = tap_buffer(input_data, ctx.tap_index, ctx.channels) else {
+    let Some(tap_buffer) = tap_buffer(input_data, ctx.tap_index, ctx.channels.load(Ordering::Acquire)) else {
         return os::Status::NO_ERR;
     };
 
@@ -432,10 +469,27 @@ pub struct SpeakerStream {
     _ctx: Box<Ctx>,
     _tap: ca::TapGuard,
     current_sample_rate: Arc<AtomicU32>,
+    channels: Arc<AtomicU32>,
+    bound_output: Option<String>,
 }
 
 impl SpeakerStream {
+    /// The rate the tap delivers now, from the tap's own format (not the aggregate
+    /// device's rate, which an all-device tap does not follow in its format). A
+    /// bound tap follows its device: AirPods going into call mode turn it from
+    /// 48 kHz mono into 24 kHz stereo, and it stays stereo afterwards (measured on
+    /// macOS 27, 2026-12-24). With the format read once at the start, the IO proc
+    /// refused every buffer from then on. A HAL call: not for the IO proc.
     pub fn sample_rate(&self) -> u32 {
+        if let Ok(asbd) = self._tap.asbd() {
+            if asbd.sample_rate >= 1.0 && asbd.channels_per_frame > 0 {
+                let rate = asbd.sample_rate as u32;
+                let channels = self.channels.swap(asbd.channels_per_frame, Ordering::AcqRel);
+                if self.current_sample_rate.swap(rate, Ordering::AcqRel) != rate || channels != asbd.channels_per_frame {
+                    crate::capture_log::record(format!("[CoreAudioTap] Format is now {}Hz, {}ch", rate, asbd.channels_per_frame));
+                }
+            }
+        }
         self.current_sample_rate.load(Ordering::Acquire)
     }
 
@@ -445,6 +499,10 @@ impl SpeakerStream {
 
     pub fn backend_name(&self) -> &'static str {
         "coreaudio"
+    }
+
+    pub fn bound_output(&self) -> Option<&str> {
+        self.bound_output.as_deref()
     }
 
     /// Pause the aggregate device without destroying it.
@@ -527,8 +585,53 @@ mod tests {
         };
         let as_one = unsafe { &*(&list as *const cat::AudioBufList<2> as *const cat::AudioBufList<1>) };
         assert_eq!(tap_buffer(as_one, 1, 1).expect("the tap").data, tap.as_mut_ptr() as *mut u8);
+        // AirPods in call mode: the tap itself went from one channel to two.
+        let mut two = [0.25f32; 8];
+        let changed = cat::AudioBufList::<1> { number_buffers: 1, buffers: [buf(2, &mut two)] };
+        assert_eq!(tap_buffer(&changed, 0, 2).expect("the tap").data, two.as_mut_ptr() as *mut u8);
         let only_mic = cat::AudioBufList::<1> { number_buffers: 1, buffers: [buf(2, &mut mic)] };
         assert!(tap_buffer(&only_mic, 0, 1).is_none());
+    }
+
+    /// AirPods chosen in Settings: the microphone half came first and was tapped.
+    #[test]
+    fn a_bluetooth_headset_is_captured_on_its_output_half() {
+        let uids: Vec<String> = ["BuiltInMicrophoneDevice", "A4-F6:input", "A4-F6:output", "BuiltInSpeakerDevice"].map(String::from).into();
+        assert_eq!(output_position(&uids, "A4-F6:output"), Some(2));
+        assert_eq!(output_position(&uids, "a4-f6"), Some(2));
+        assert_eq!(output_position(&uids, "BuiltInSpeakerDevice"), Some(3));
+        assert_eq!(output_position(&uids[..2], "A4-F6:output"), Some(1), "only the microphone half is there");
+        assert_eq!(output_position(&uids, "gone"), None);
+    }
+
+    /// Issue #870: with `mixdown` set, macOS ignores the device binding and mixes
+    /// every process on every device. Wave Link playing the user's voice into its
+    /// virtual microphone was then transcribed as the other side.
+    #[test]
+    fn a_bound_tap_does_not_ask_for_the_all_device_mixdown() {
+        if !os_at_least(14, 4) || device_bound_selectors_present().is_err() {
+            return;
+        }
+        let uid = ns::String::with_str("BuiltInSpeakerDevice");
+        let desc = device_bound_tap_desc(&uid, false);
+        assert!(!desc.is_mixdown(), "mixdown turns the bound tap into an all-device tap");
+        assert!(desc.is_mono(), "the DSP loop reads one channel");
+        assert_eq!(desc.device_uid().map(|u| u.to_string()).as_deref(), Some("BuiltInSpeakerDevice"));
+
+        // Outputs a bound tap cannot hear keep the all-device mix.
+        assert!(device_bound_tap_desc(&uid, true).is_mixdown());
+    }
+
+    /// Binding is only for outputs where a bound tap hears the audio.
+    #[test]
+    fn multi_output_and_multi_stream_outputs_keep_the_all_device_mix() {
+        use ca::DeviceTransportType as T;
+        for t in [T::BUILT_IN, T::USB, T::BLUETOOTH, T::DISPLAY_PORT, T::VIRTUAL] {
+            assert!(bound_tap_hears_output(Some(t), 1));
+        }
+        assert!(!bound_tap_hears_output(Some(T::AGGREGATE), 1), "Multi-Output Device");
+        assert!(!bound_tap_hears_output(Some(T::USB), 2), "stream 0 is only part of it");
+        assert!(!bound_tap_hears_output(None, 1), "unreadable properties");
     }
 
     /// Regression test for issue #249: pins the runtime version-gate contract.

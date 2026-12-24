@@ -30,6 +30,7 @@ import { classifySttError } from "./audio/sttErrorClassifier.mjs"
 import { SttReconnectNotice } from "./audio/sttReconnectNotice.mjs"
 import { CaptureRecoveryLatch } from "./audio/captureRecoveryLatch.mjs"
 import { OutputRouteMismatchDetector } from "./audio/outputRouteMismatch.mjs"
+import { captureQuietSinceMs, createOutputRouteProbe, type OutputRouteProbe, type RouteEvidence } from "./audio/outputRouteProbe"
 import { FatalMainProcessCoordinator } from "./utils/fatalMainProcess"
 import { APPLE_SILICON_NOTICE_DELAY_MS, maybeShowAppleSiliconNotice } from "./utils/appleSiliconNotice"
 import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, GpuCrashLoopDetector, isProcessCrashReason, recordGpuFallback, type GpuFallbackReason, type GpuRecordOutcome } from "./utils/gpuFallback"
@@ -1215,9 +1216,9 @@ function formatPermissionMessage(reason: PermissionReason, extra?: { device?: st
     case 'system-audio-stuck':
       return 'If your meeting app outputs to a different device (headset, virtual cable, second display), switch it to your default output.';
     case 'output-route-mismatch':
-      // Windows-only emitter (per-endpoint output peaks); the wording is
-      // platform-neutral regardless.
-      return `Audio is playing on ${extra?.device ?? 'another device'}, but Natively is listening to ${extra?.captured ?? 'a different one'}. Choose ${extra?.device ?? 'that device'} as the output in Settings → Audio.`;
+      // Both systems (outputRouteProbe.ts), one wording. A meeting reads the
+      // Settings choice when it starts, so the choice alone changes nothing yet.
+      return `Audio is playing on ${extra?.device ?? 'another device'}, but Natively is listening to ${extra?.captured ?? 'a different one'}. Choose ${extra?.device ?? 'that device'} as the output in Settings → Audio, then restart the meeting.`;
   }
 }
 
@@ -5505,6 +5506,7 @@ export class AppState {
     if (this.systemAudioCapture === capture) {
       this._systemAudioQuietSinceMs = 0;
       this._systemAudioHeardSignal = false;
+      this._systemAudioStartedAtMs = 0;
     }
     // Watchdog: if no chunks arrive within 8s of capture start, the most likely
     // causes are (a) Screen Recording permission was revoked between the TCC
@@ -5620,6 +5622,7 @@ export class AppState {
       if (this.systemAudioCapture === capture) {
         this._systemAudioQuietSinceMs = 0;
         this._systemAudioHeardSignal = false;
+        this._systemAudioStartedAtMs = Date.now();
       }
       if (stuckTimer) clearTimeout(stuckTimer);
       stuckTimer = setTimeout(() => {
@@ -7512,33 +7515,37 @@ export class AppState {
     this.stopOutputRouteMismatchWatcher();
   }
 
-  // ── Output-route mismatch (Windows, 2026-10-21) ───────────────────────────
-  // WASAPI loopback hears one endpoint. A meeting app on a different one (the
-  // eCommunications default Teams/Zoom use, or a device picked in the app's own
-  // settings) gave a transcript with no interviewer and no banner — the case
-  // the windows.rs LIMITATION note tracks. Each endpoint's live output peak
-  // tells us where audio is actually playing; outputRouteMismatch.mjs decides
-  // when that is evidence enough to re-target the capture or warn. macOS has
-  // no per-device output meter (probeOutputRoutes is empty there), so this
-  // is Windows-only; the macOS route watcher above follows the default output.
+  // ── Output-route mismatch (Windows 2026-10-21, macOS 2026-12-24) ──────────
+  // System audio hears one output device. A meeting app on a different one (the
+  // eCommunications default Teams/Zoom use on Windows, or a device picked in the
+  // app's own settings) gave a transcript with no interviewer and no banner.
+  // outputRouteProbe.ts finds where the meeting is playing on each system;
+  // outputRouteMismatch.mjs decides when that is evidence enough to re-target
+  // the capture (Windows only) or warn. On macOS the watcher above follows the
+  // default output, so this one only warns there.
   private _outputRouteMismatchInterval: NodeJS.Timeout | null = null;
   private readonly _outputRouteMismatch = new OutputRouteMismatchDetector();
   /** When the live system capture last carried real signal (or first chunked); 0 = no chunk yet. */
   private _systemAudioQuietSinceMs = 0;
+  /** When the live system capture was started; 0 = not yet. */
+  private _systemAudioStartedAtMs = 0;
   /** The live system capture has carried real signal at least once. */
   private _systemAudioHeardSignal = false;
+  private _outputRouteProbe: OutputRouteProbe | null = null;
   private _outputRouteProbeInFlight = false;
 
   private startOutputRouteMismatchWatcher(): void {
-    if (process.platform !== 'win32' || this._outputRouteMismatchInterval) return;
+    if (this._outputRouteMismatchInterval) return;
     const NativeModule: any = loadNativeModule();
-    if (!NativeModule || typeof NativeModule.probeOutputRoutes !== 'function') {
-      console.log('[OutputRouteMismatch] Native probeOutputRoutes unavailable — skipping.');
+    const probeRoutes = createOutputRouteProbe(process.platform, NativeModule, { pid: process.pid, execPath: process.execPath });
+    if (!probeRoutes) {
+      console.log('[OutputRouteMismatch] No output-route probe on this system — skipping.');
       return;
     }
+    this._outputRouteProbe = probeRoutes;
     this._outputRouteMismatch.reset();
     this._outputRouteMismatchInterval = setInterval(() => {
-      this.checkOutputRouteMismatch(NativeModule).catch((err) => {
+      this.checkOutputRouteMismatch(NativeModule, probeRoutes).catch((err) => {
         console.warn('[OutputRouteMismatch] Probe failed:', err);
       });
     }, 1000);
@@ -7550,9 +7557,11 @@ export class AppState {
       clearInterval(this._outputRouteMismatchInterval);
       this._outputRouteMismatchInterval = null;
     }
+    this._outputRouteProbe?.release();
+    this._outputRouteProbe = null;
   }
 
-  private async checkOutputRouteMismatch(NativeModule: any): Promise<void> {
+  private async checkOutputRouteMismatch(NativeModule: any, probeRoutes: OutputRouteProbe): Promise<void> {
     if (this._isQuitting || !this.isMeetingActive) return;
     if (this._defaultOutputSwitchInProgress || this._systemAudioRecoveryInProgress) return;
     if (this._outputRouteProbeInFlight) return;
@@ -7561,12 +7570,26 @@ export class AppState {
     // Only spend the probe while the capture is quiet — a mismatch is invisible
     // while it is carrying the interviewer, and the detector needs no history
     // older than its 5s window.
-    if (this._systemAudioQuietSinceMs === 0 || Date.now() - this._systemAudioQuietSinceMs < 1000) return;
+    const quietSinceMs = () => captureQuietSinceMs(this._systemAudioQuietSinceMs, this._systemAudioStartedAtMs, capture.getBoundOutputId());
+    const nowMs = Date.now();
+    const quietSince = quietSinceMs();
+    if (quietSince === 0 || nowMs - quietSince < 1000) {
+      probeRoutes.release();
+      return;
+    }
 
-    let probe: { peaks: { id: string; peak: number }[]; defaultId: string; commsId: string };
+    let evidence: RouteEvidence | null;
     this._outputRouteProbeInFlight = true;
     try {
-      probe = await NativeModule.probeOutputRoutes();
+      evidence = await probeRoutes.read({
+        nowMs,
+        quietMs: nowMs - quietSince,
+        heardSignal: this._systemAudioHeardSignal,
+        explicit: !!this._lastRequestedOutputDeviceId,
+        requestedId: capture.getRequestedDeviceId(),
+        boundId: capture.getBoundOutputId(),
+        warned: this._outputRouteMismatch.warned,
+      });
     } finally {
       this._outputRouteProbeInFlight = false;
     }
@@ -7574,11 +7597,12 @@ export class AppState {
     if (this._isQuitting || !this.isMeetingActive || this.systemAudioCapture !== capture) return;
     if (this._defaultOutputSwitchInProgress || this._systemAudioRecoveryInProgress) return;
 
-    const { peaks, defaultId, commsId } = probe;
-    const capturedId = capture.getRequestedDeviceId() || defaultId;
+    if (!evidence) return;
+    const { capturedId, peaks, defaultId, commsId } = evidence;
     const decision = this._outputRouteMismatch.observe({
       nowMs: Date.now(),
-      quietSinceMs: this._systemAudioQuietSinceMs,
+      // Read again: the capture may have heard the call meanwhile.
+      quietSinceMs: quietSinceMs(),
       heardSignal: this._systemAudioHeardSignal,
       capturedId,
       explicit: !!this._lastRequestedOutputDeviceId,

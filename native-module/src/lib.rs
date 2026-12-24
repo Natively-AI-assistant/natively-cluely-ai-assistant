@@ -262,6 +262,9 @@ pub struct SystemAudioCapture {
     /// "coreaudio", "wasapi"); empty until init completes. main.ts compares
     /// it with the requested backend to notice a silent fallback.
     active_backend: Arc<Mutex<String>>,
+    /// macOS: the one output device the running tap hears; empty when it hears
+    /// every device, before init completes, and on other platforms.
+    bound_output: Arc<Mutex<String>>,
     /// "sys#<n>" — tells instances apart in the capture log (the app builds a
     /// fresh one per meeting and per recovery).
     log_id: String,
@@ -292,6 +295,7 @@ impl SystemAudioCapture {
             native_sample_rate: Arc::new(AtomicU32::new(48000)),
             device_id,
             active_backend: Arc::new(Mutex::new(String::new())),
+            bound_output: Arc::new(Mutex::new(String::new())),
             log_id,
             runs: 0,
         })
@@ -301,6 +305,17 @@ impl SystemAudioCapture {
     #[napi]
     pub fn get_active_backend(&self) -> String {
         match self.active_backend.lock() {
+            Ok(s) => s.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    /// macOS: the UID of the one output device this capture hears. Empty when it
+    /// hears every device (ScreenCaptureKit, the global tap, a Multi-Output
+    /// Device), until the background init finished, and on Windows.
+    #[napi]
+    pub fn get_bound_output_id(&self) -> String {
+        match self.bound_output.lock() {
             Ok(s) => s.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         }
@@ -368,11 +383,14 @@ impl SystemAudioCapture {
         self.sample_rate = Arc::new(AtomicU32::new(CANONICAL_STT_RATE));
         self.native_sample_rate = Arc::new(AtomicU32::new(48000));
         self.active_backend = Arc::new(Mutex::new(String::new()));
+        self.bound_output = Arc::new(Mutex::new(String::new()));
         let stop_signal = self.stop_signal.clone();
         let capturing = self.capturing.clone();
         let sample_rate_shared = self.sample_rate.clone();
         let native_rate_shared = self.native_sample_rate.clone();
         let active_backend_shared = self.active_backend.clone();
+        #[cfg(target_os = "macos")]
+        let bound_output_shared = self.bound_output.clone();
         let device_id = self.device_id.clone();
 
         // ALL init + DSP runs in background thread — start() returns INSTANTLY
@@ -466,6 +484,10 @@ impl SystemAudioCapture {
             if let Ok(mut b) = active_backend_shared.lock() {
                 *b = stream.backend_name().to_string();
             }
+            #[cfg(target_os = "macos")]
+            if let Ok(mut b) = bound_output_shared.lock() {
+                *b = stream.bound_output().unwrap_or_default().to_string();
+            }
             println!("[SystemAudioCapture] Active backend: {}", stream.backend_name());
 
             let mut consumer = match stream.take_consumer() {
@@ -483,7 +505,7 @@ impl SystemAudioCapture {
                 }
             };
 
-            let native_rate = stream.sample_rate();
+            let mut native_rate = stream.sample_rate();
             // Publish the real native hardware rate for diagnostics / HFP detection.
             native_rate_shared.store(native_rate, Ordering::Release);
 
@@ -491,17 +513,10 @@ impl SystemAudioCapture {
             // If native is already 16kHz, or construction fails, fall back to
             // passthrough at the native rate so the DECLARED rate always matches
             // the bytes (a mismatch is what produced garbled "chipmunk" STT).
-            let mut resampler: Option<Resampler> = if native_rate == CANONICAL_STT_RATE {
+            let mut resampler: Option<Resampler> = resampler_for(native_rate).unwrap_or_else(|e| {
+                eprintln!("[SystemAudioCapture] Resampler init failed ({}); passthrough at {}Hz", e, native_rate);
                 None
-            } else {
-                match Resampler::new(native_rate as f64) {
-                    Ok(r) => Some(r),
-                    Err(e) => {
-                        eprintln!("[SystemAudioCapture] Resampler init failed ({}); passthrough at {}Hz", e, native_rate);
-                        None
-                    }
-                }
-            };
+            });
             // The emitted rate is 16kHz when resampling, else the native rate.
             let emitted_rate = if resampler.is_some() { CANONICAL_STT_RATE } else { native_rate };
             sample_rate_shared.store(emitted_rate, Ordering::Release);
@@ -540,6 +555,9 @@ impl SystemAudioCapture {
             // PERF: coalesce up to CHUNK_BATCH_COUNT frames into one tsfn call.
             // Cuts V8 boundary crossings 3× with no perceptible STT-side latency.
             let mut emitter = BatchEmitter::new(chunk_size * 2);
+            let mut rate_checked = Instant::now();
+            let mut opened = Instant::now();
+            let mut reopen_at: Option<Instant> = None;
             capturing.store(true, Ordering::SeqCst);
 
             loop {
@@ -606,6 +624,64 @@ impl SystemAudioCapture {
                         }
                     }
                     raw_batch.clear();
+                }
+
+                // macOS: the output can change its rate mid-call (AirPods into call
+                // mode, 48 -> 24 kHz). Resampled as before, speech came out at
+                // double speed. The emitted rate never changes.
+                if emitted_rate == CANONICAL_STT_RATE && rate_checked.elapsed() >= RATE_CHECK_EVERY {
+                    rate_checked = Instant::now();
+                    let rate = stream.sample_rate();
+                    if rate != native_rate {
+                        match resampler_for(rate) {
+                            Ok(r) => {
+                                capture_log::record(format!("[SystemAudioCapture] {}: input rate changed, {} -> {} Hz", tag, native_rate, rate));
+                                resampler = r;
+                                native_rate = rate;
+                                native_rate_shared.store(rate, Ordering::Release);
+                                reopen_at = Some(reopen_time(Instant::now(), opened));
+                            }
+                            Err(e) => eprintln!("[SystemAudioCapture] No resampler for {} Hz ({}); still at {} Hz", rate, e, native_rate),
+                        }
+                    }
+                }
+
+                // A tap that lived through the change has a 43 ms hole every 0.7 s
+                // (AirPods, macOS 27, 2026-12-24); a new one has none. The old one
+                // records until the new one runs.
+                if reopen_at.is_some_and(|at| Instant::now() >= at) {
+                    reopen_at = None;
+                    let reopened = open(device_id.clone()).and_then(|input| input.stream()).and_then(|mut fresh| {
+                        let same = fresh.backend_name() == stream.backend_name();
+                        let rate = fresh.sample_rate();
+                        match (fresh.take_consumer(), resampler_for(rate)) {
+                            (Some(c), Ok(r)) if same => Ok((fresh, c, r, rate)),
+                            _ => Err(anyhow::anyhow!("not the same kind of capture")),
+                        }
+                    });
+                    match reopened {
+                        Ok((fresh, mut fresh_consumer, fresh_resampler, rate)) => {
+                            // What the old tap still holds; the new one recorded that too.
+                            let rest: Vec<f32> = std::iter::from_fn(|| consumer.try_pop()).collect();
+                            while fresh_consumer.try_pop().is_some() {}
+                            match resampler.as_mut() {
+                                Some(r) => frame_buffer.extend(r.resample_to_i16(&rest).unwrap_or_default()),
+                                None => frame_buffer.extend(rest.iter().map(|f| (f * 32767.0).clamp(-32768.0, 32767.0) as i16)),
+                            }
+                            consumer = fresh_consumer;
+                            resampler = fresh_resampler;
+                            native_rate = rate;
+                            native_rate_shared.store(rate, Ordering::Release);
+                            stream = fresh; // closes the old one
+                            opened = Instant::now();
+                            #[cfg(target_os = "macos")]
+                            if let Ok(mut b) = bound_output_shared.lock() {
+                                *b = stream.bound_output().unwrap_or_default().to_string();
+                            }
+                            capture_log::record(format!("[SystemAudioCapture] {}: reopened at {} Hz", tag, rate));
+                        }
+                        Err(e) => capture_log::record(format!("[SystemAudioCapture] {}: kept the old stream after the rate change: {}", tag, e)),
+                    }
                 }
 
                 // Process in 20ms chunks through the two-stage gate
@@ -701,6 +777,24 @@ impl SystemAudioCapture {
             )),
         }
     }
+}
+
+/// How often the capture thread looks at the input's rate.
+const RATE_CHECK_EVERY: Duration = Duration::from_millis(100);
+
+/// When to reopen a stream whose input rate changed: once the rate has settled,
+/// and never closing a tap younger than 3 s, which on a Bluetooth output can
+/// freeze the machine (process_output.rs, MIN_OPEN).
+fn reopen_time(changed: Instant, opened: Instant) -> Instant {
+    (changed + Duration::from_secs(1)).max(opened + Duration::from_secs(3))
+}
+
+/// The resampler from this input rate to the canonical one; None when it needs none.
+fn resampler_for(native_rate: u32) -> anyhow::Result<Option<Resampler>> {
+    if native_rate == CANONICAL_STT_RATE {
+        return Ok(None);
+    }
+    Resampler::new(native_rate as f64).map(Some)
 }
 
 /// For the capture thread: true (and logged) when stop() came while this run
@@ -1163,11 +1257,144 @@ impl napi::Task for OutputRouteProbeTask {
 
 /// Windows: where audio is actually playing right now (see
 /// speaker::windows::output_device_peaks) plus both role defaults. Empty
-/// elsewhere — macOS has no per-device output meter, and JS treats an empty
-/// probe as "no evidence".
+/// elsewhere: macOS has no per-device output meter, so it is asked per app
+/// instead (get_playing_apps, AppOutputMeter). JS treats an empty probe as
+/// "no evidence".
 #[napi]
 pub fn probe_output_routes() -> napi::bindgen_prelude::AsyncTask<OutputRouteProbeTask> {
     napi::bindgen_prelude::AsyncTask::new(OutputRouteProbeTask)
+}
+
+#[napi(object)]
+pub struct PlayingApp {
+    pub pid: i32,
+    pub bundle_id: Option<String>,
+    /// The executable (proc_pidpath).
+    pub path: Option<String>,
+    /// It is recording from a microphone right now.
+    pub uses_mic: bool,
+    /// Devices it may be playing to. A device it only records from can be listed
+    /// too, so an AppOutputMeter has to confirm.
+    pub device_ids: Vec<String>,
+}
+
+pub struct PlayingAppsTask;
+
+impl napi::Task for PlayingAppsTask {
+    type Output = Vec<PlayingApp>;
+    type JsValue = Vec<PlayingApp>;
+
+    fn compute(&mut self) -> napi::Result<Self::Output> {
+        #[cfg(target_os = "macos")]
+        {
+            Ok(speaker::process_output::playing_processes()
+                .into_iter()
+                .map(|p| PlayingApp {
+                    path: meeting_signals::path_of(p.pid),
+                    pid: p.pid,
+                    bundle_id: p.bundle_id,
+                    uses_mic: p.uses_mic,
+                    device_ids: p.device_ids,
+                })
+                .collect())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Ok(Vec::new())
+        }
+    }
+
+    fn resolve(&mut self, _env: napi::Env, output: Self::Output) -> napi::Result<Self::JsValue> {
+        Ok(output)
+    }
+}
+
+/// macOS 14+: the processes that may be playing sound, with their output
+/// devices. Read-only, on a worker thread. Empty on Windows, which has
+/// probe_output_routes.
+#[napi]
+pub fn get_playing_apps() -> napi::bindgen_prelude::AsyncTask<PlayingAppsTask> {
+    napi::bindgen_prelude::AsyncTask::new(PlayingAppsTask)
+}
+
+/// macOS 14.4+: how loud these processes play to this one output device, held
+/// open between readings (speaker/process_output.rs says why). Uses the System
+/// Audio Recording grant the capture already has. Always 0 on Windows.
+#[napi]
+pub struct AppOutputMeter {
+    #[cfg(target_os = "macos")]
+    meter: Option<speaker::process_output::OutputMeter>,
+}
+
+#[napi]
+impl AppOutputMeter {
+    #[napi(constructor)]
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+    pub fn new(pids: Vec<i32>, device_id: String) -> Self {
+        AppOutputMeter {
+            #[cfg(target_os = "macos")]
+            meter: Some(speaker::process_output::OutputMeter::open(pids, device_id)),
+        }
+    }
+
+    /// The loudest sample (0.0-1.0) since the last call.
+    #[napi]
+    pub fn take_peak(&self) -> f64 {
+        #[cfg(target_os = "macos")]
+        {
+            self.meter.as_ref().map_or(0.0, |m| m.take_peak() as f64)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            0.0
+        }
+    }
+
+    /// Why it cannot measure; null while it works.
+    #[napi]
+    pub fn get_error(&self) -> Option<String> {
+        #[cfg(target_os = "macos")]
+        {
+            self.meter.as_ref().and_then(|m| m.error())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
+    }
+
+    /// Closes the tap, on its own thread.
+    #[napi]
+    pub fn stop(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            self.meter = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod input_rate_tests {
+    use super::{reopen_time, resampler_for, CANONICAL_STT_RATE};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_stream_is_reopened_after_the_rate_settles_and_never_before_it_is_3_s_old() {
+        let opened = Instant::now();
+        let at = |secs| opened + Duration::from_secs(secs);
+        assert_eq!(reopen_time(at(60), opened), at(61));
+        assert_eq!(reopen_time(at(1), opened), at(3), "Zoom taking the AirPods microphone right after the start");
+    }
+
+    #[test]
+    fn one_second_of_input_is_one_second_of_output_at_every_rate() {
+        for rate in [24_000u32, 44_100, 48_000, 96_000] {
+            let mut r = resampler_for(rate).unwrap().expect("a resampler");
+            let out = r.resample_to_i16(&vec![0.1; rate as usize]).unwrap().len() as f64;
+            assert!((out / CANONICAL_STT_RATE as f64 - 1.0).abs() < 0.08, "{rate} Hz gave {out} samples");
+        }
+        assert!(resampler_for(CANONICAL_STT_RATE).unwrap().is_none());
+    }
 }
 
 #[cfg(test)]

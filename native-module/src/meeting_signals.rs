@@ -73,6 +73,9 @@ pub fn input_in_use() -> Option<bool> {
     imp::input_in_use()
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) use imp::path_of;
+
 /// Bounds a window list (a machine with hundreds of windows gets the first 300).
 const MAX_WINDOWS: usize = 300;
 

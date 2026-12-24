@@ -143,6 +143,21 @@ export class SystemAudioCapture extends EventEmitter {
         return '';
     }
 
+    /**
+     * macOS: the one output device this capture hears. '' when it hears every
+     * device, before init completes, on Windows and with an older binary.
+     */
+    public getBoundOutputId(): string {
+        try {
+            if (this.monitor && typeof this.monitor.getBoundOutputId === 'function') {
+                return String(this.monitor.getBoundOutputId() ?? '');
+            }
+        } catch (e) {
+            console.warn('[SystemAudioCapture] getBoundOutputId failed:', e);
+        }
+        return '';
+    }
+
     /** The output device id this capture was asked to bind to; null = the default route. */
     public getRequestedDeviceId(): string | null {
         return this.deviceId;
