@@ -41,9 +41,9 @@ const GGUF_WORKER = 'dist-electron/electron/rag/ggufRerankerWorker.js';
 // with no `_nlcBuildMetadata.json` beside it (resolvePrebuiltBinaryPath). It
 // finds the folder by importing the package, hence dist/index.js.
 const RUNTIMES = {
-  // One .app per arch, both built on one host: each must carry both, the same
-  // way the gate already requires both arches of sharp and sqlite-vec.
-  darwin: ['mac-arm64-metal', 'mac-x64'],
+  // One .app per CPU, each with its own (completePackage makes the Intel one unless told otherwise).
+  darwin: ['mac-x64'],
+  'darwin arm64': ['mac-arm64-metal'],
   // The CPU build. The Vulkan and CUDA packages only work with a matching GPU
   // and driver, so they are no substitute on a fresh PC.
   win32: ['win-x64'],
@@ -68,8 +68,41 @@ function putRuntime(unpacked, name) {
   put(unpacked, runtimeManifest(name), JSON.stringify({ name: `@node-llama-cpp/${name}`, version: '3.20.0' }));
 }
 
-/** A fake package that satisfies every requirement, for `platform`. */
-function completePackage(t, platform) {
+// Written out by hand, like the runtimes above: what the app opens inside app.asar.
+const PACKED = [
+  'package.json', 'dist/index.html', 'dist-electron/build-info.json', 'dist-electron/electron/launch.js',
+  'dist-electron/electron/main.js', 'dist-electron/electron/preload.js', 'dist-electron/electron/audio/riva_asr.proto',
+  'dist-electron/electron/audio/fallback/capture.html', 'dist-electron/electron/audio/fallback/captureWindowPreload.js',
+];
+
+/** An app.asar whose header lists `files` (the gate reads nothing else of it). */
+function putAsar(unpacked, files) {
+  const tree = { files: {} };
+  for (const rel of files) {
+    const parts = rel.split('/');
+    const name = parts.pop();
+    parts.reduce((node, part) => (node.files[part] ??= { files: {} }), tree).files[name] = { size: 1, offset: '0' };
+  }
+  const json = Buffer.from(JSON.stringify(tree));
+  const head = Buffer.alloc(16);
+  [4, json.length + 8, json.length + 4, json.length].forEach((n, i) => head.writeUInt32LE(n, i * 4));
+  fs.writeFileSync(path.join(path.dirname(unpacked), 'app.asar'), Buffer.concat([head, json]));
+}
+
+// The gate reads the main executable's Mach-O header to tell the arm64 .app from the Intel one.
+const CPU_TYPE_ARM64 = 0x0100000c;
+const CPU_TYPE_X86_64 = 0x01000007;
+
+/** A thin 64-bit Mach-O header for Contents/MacOS/X. */
+function putThinExecutable(app, cpuType) {
+  const header = Buffer.alloc(32);
+  header.writeUInt32LE(0xfeedfacf, 0);
+  header.writeUInt32LE(cpuType, 4);
+  put(path.join(app, 'Contents', 'MacOS'), 'X', header);
+}
+
+/** A fake package that satisfies every requirement (but the arm64 app's Parakeet helper), for `platform`. */
+function completePackage(t, platform, arch = 'x64') {
   const top = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-package-gate-'));
   t.after(() => fs.rmSync(top, { recursive: true, force: true }));
   const app = platform === 'darwin' ? path.join(top, 'X.app') : path.join(top, 'win-unpacked');
@@ -79,7 +112,7 @@ function completePackage(t, platform) {
   for (const rel of gate.REQUIRED_MODEL_FILES) put(path.join(resources, 'models'), rel);
   for (const dir of gate.REQUIRED_PACKAGE_DIRS) put(unpacked, `${dir}/package.json`, '{}');
   const native = platform === 'darwin'
-    ? gate.REQUIRED_UNPACKED_NATIVE_DARWIN
+    ? gate.REQUIRED_UNPACKED_NATIVE_DARWIN[arch]
     : [...gate.REQUIRED_UNPACKED_NATIVE_WIN32, ...gate.REQUIRED_UNPACKED_NATIVE_WIN32_ANY.map((any) => any[0])];
   // An entry that names a DIRECTORY other entries live in (onnxruntime-node's
   // win32 bin folder, which also holds the Visual C++ runtime DLLs) exists as
@@ -93,6 +126,7 @@ function completePackage(t, platform) {
   put(unpacked, GGUF_WORKER);
   if (platform === 'darwin') {
     fs.chmodSync(put(resources, `apple-speech/${gate.APPLE_SPEECH_HELPER}`), 0o755);
+    putThinExecutable(app, arch === 'arm64' ? CPU_TYPE_ARM64 : CPU_TYPE_X86_64);
   }
 
   // node-llama-cpp -> chalk -> ansi-x, plus an optional package for another OS
@@ -105,7 +139,8 @@ function completePackage(t, platform) {
   }));
   put(unpacked, 'node_modules/chalk/package.json', JSON.stringify({ name: 'chalk', dependencies: { 'ansi-x': '*' } }));
   put(unpacked, 'node_modules/ansi-x/package.json', JSON.stringify({ name: 'ansi-x' }));
-  for (const name of RUNTIMES[platform]) putRuntime(unpacked, name);
+  for (const name of RUNTIMES[arch === 'arm64' ? `${platform} arm64` : platform]) putRuntime(unpacked, name);
+  putAsar(unpacked, PACKED);
 
   return { app, unpacked };
 }
@@ -132,6 +167,26 @@ for (const platform of ['darwin', 'win32']) {
     const { status, output } = runGate(app, platform);
     assert.equal(status, 1, output);
     assert.match(output, /ggufRerankerWorker\.js/);
+  });
+
+  test(`${platform}: a package without one of the files the app opens is refused`, (t) => {
+    const { app, unpacked } = completePackage(t, platform);
+    for (const rel of PACKED) {
+      putAsar(unpacked, PACKED.filter((other) => other !== rel));
+      const { status, output } = runGate(app, platform);
+      assert.equal(status, 1, rel);
+      assert.ok(output.includes(`Missing in app.asar: ${rel}`), output);
+    }
+    fs.writeFileSync(path.join(path.dirname(unpacked), 'app.asar'), 'cut off');
+    assert.match(runGate(app, platform).output, /app\.asar is missing or cannot be read/);
+    putAsar(unpacked, PACKED);
+    for (const rel of ['dist-electron/electron/services/extensions/host/bootstrap.js', 'dist-electron/premium/electron/autoAnswer/decider/deciderWorker.js']) {
+      remove(unpacked, rel);
+      const { status, output } = runGate(app, platform);
+      assert.equal(status, 1, rel);
+      assert.match(output, new RegExp(path.posix.basename(rel).replace('.', '\\.')));
+      put(unpacked, rel);
+    }
   });
 
   test(`${platform}: a package with no llama.cpp runtime is refused`, (t) => {
@@ -224,16 +279,21 @@ for (const platform of ['darwin', 'win32']) {
   });
 }
 
-test('darwin: one arch\'s runtime alone is refused, naming the missing one', (t) => {
-  // The shape an Apple-Silicon build host produces on its own: npm installs
-  // mac-arm64-metal there and never mac-x64, so the Intel app has no runtime.
-  const { app, unpacked } = completePackage(t, 'darwin');
-  remove(unpacked, 'node_modules/@node-llama-cpp/mac-x64');
-  const { status, output } = runGate(app, 'darwin');
-  assert.equal(status, 1, output);
-  assert.match(output, /@node-llama-cpp\/mac-x64/);
-  assert.doesNotMatch(output, /@node-llama-cpp\/mac-arm64-metal/);
-});
+for (const [arch, other] of [['x64', 'arm64'], ['arm64', 'x64']]) {
+  test(`darwin ${arch}: the libraries of the other CPU do not count`, (t) => {
+    // An Apple-Silicon build host has mac-arm64-metal from npm and never mac-x64:
+    // without ensure-node-llama-cpp-mac-deps.js the Intel app has no runtime.
+    const { app, unpacked } = completePackage(t, 'darwin', arch);
+    const own = [...gate.REQUIRED_UNPACKED_NATIVE_DARWIN[arch], `node_modules/@node-llama-cpp/${arch === 'arm64' ? 'mac-arm64-metal' : 'mac-x64'}`];
+    for (const rel of own) remove(unpacked, rel);
+    for (const rel of gate.REQUIRED_UNPACKED_NATIVE_DARWIN[other]) put(unpacked, rel);
+    putRuntime(unpacked, other === 'arm64' ? 'mac-arm64-metal' : 'mac-x64');
+    const { status, output } = runGate(app, 'darwin');
+    assert.equal(status, 1, output);
+    for (const rel of own) assert.ok(output.includes(rel), `${rel}\n${output}`);
+    assert.ok(own.some((rel) => rel.includes('canvas')) && own.some((rel) => rel.includes('native-module')));
+  });
+}
 
 test('win32: a GPU-only runtime is refused, because a PC without that GPU has nothing to load', (t) => {
   const { app, unpacked } = completePackage(t, 'win32');
@@ -300,20 +360,7 @@ test('source mode: this repository still unpacks everything the GGUF path needs'
 });
 
 // ── Parakeet Neural Engine helper (Apple Silicon packages only) ──────────────
-// The gate reads the main executable's Mach-O header to tell the arm64 .app
-// from the Intel one: only the arm64 package carries the helper. A package
-// with no readable executable (the fixtures above) is not asked for it.
-
-const CPU_TYPE_ARM64 = 0x0100000c;
-const CPU_TYPE_X86_64 = 0x01000007;
-
-/** A thin 64-bit Mach-O header for Contents/MacOS/X. */
-function putThinExecutable(app, cpuType) {
-  const header = Buffer.alloc(32);
-  header.writeUInt32LE(0xfeedfacf, 0);
-  header.writeUInt32LE(cpuType, 4);
-  put(path.join(app, 'Contents', 'MacOS'), 'X', header);
-}
+// Only the arm64 package carries the helper.
 
 /** A universal (fat) header listing the given slices. */
 function putFatExecutable(app, cpuTypes) {
@@ -327,8 +374,7 @@ function putFatExecutable(app, cpuTypes) {
 const ANE_HELPER = `Contents/Resources/parakeet-ane/${gate.PARAKEET_ANE_HELPER}`;
 
 test('darwin arm64: a package without the Parakeet Neural Engine helper is refused', (t) => {
-  const { app } = completePackage(t, 'darwin');
-  putThinExecutable(app, CPU_TYPE_ARM64);
+  const { app } = completePackage(t, 'darwin', 'arm64');
   const { status, output } = runGate(app, 'darwin');
   assert.equal(status, 1, output);
   assert.match(output, /Missing Parakeet Neural Engine helper/);
@@ -338,8 +384,7 @@ test('darwin arm64: a package without the Parakeet Neural Engine helper is refus
 // cannot represent (every file passes), and macOS packages are only built and
 // gated on macOS.
 test('darwin arm64: a non-executable helper is refused, an executable one passes', { skip: process.platform === 'win32' && 'no execute bit on a Windows host' }, (t) => {
-  const { app } = completePackage(t, 'darwin');
-  putThinExecutable(app, CPU_TYPE_ARM64);
+  const { app } = completePackage(t, 'darwin', 'arm64');
   const helper = put(app, ANE_HELPER);
   fs.chmodSync(helper, 0o644);
   let run = runGate(app, 'darwin');
@@ -352,13 +397,12 @@ test('darwin arm64: a non-executable helper is refused, an executable one passes
 
 test('darwin x64: the Intel package is not asked for the helper', (t) => {
   const { app } = completePackage(t, 'darwin');
-  putThinExecutable(app, CPU_TYPE_X86_64);
   const { status, output } = runGate(app, 'darwin');
   assert.equal(status, 0, output);
 });
 
 test('darwin universal: an arm64 slice means the helper is required', (t) => {
-  const { app } = completePackage(t, 'darwin');
+  const { app } = completePackage(t, 'darwin', 'arm64');
   putFatExecutable(app, [CPU_TYPE_X86_64, CPU_TYPE_ARM64]);
   assert.equal(gate.macAppHasArm64(app), true);
   const { status, output } = runGate(app, 'darwin');
@@ -368,7 +412,11 @@ test('darwin universal: an arm64 slice means the helper is required', (t) => {
 
 test('Mach-O arch detection: x64-only is false, no executable is unknown', (t) => {
   const { app } = completePackage(t, 'darwin');
+  fs.rmSync(path.join(app, 'Contents', 'MacOS'), { recursive: true });
   assert.equal(gate.macAppHasArm64(app), null);
+  const { status, output } = runGate(app, 'darwin');
+  assert.equal(status, 1);
+  assert.match(output, /Could not read which CPU this app is for/);
   putFatExecutable(app, [CPU_TYPE_X86_64]);
   assert.equal(gate.macAppHasArm64(app), false);
 });

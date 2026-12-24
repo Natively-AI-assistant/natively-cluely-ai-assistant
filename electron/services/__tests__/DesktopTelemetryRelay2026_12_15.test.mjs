@@ -1004,7 +1004,7 @@ describe('a build says whether it is a release', () => {
     assert.equal([...src.matchAll(/await recordBuildInfo\(\)/g)].length, 2, 'the build and the watch path');
     const { build: cfg } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
     const file = 'dist-electron/build-info.json';
-    assert.ok(cfg.files.includes('dist-electron'));
+    assert.ok(cfg.files.includes(file));
     for (const p of cfg.files.filter((f) => f.startsWith('!'))) assert.equal(minimatch(file, p.slice(1), { dot: true }), false, p);
     for (const p of cfg.asarUnpack) assert.equal(minimatch(file, p, { dot: true }), false, p);
     for (const os of ['mac', 'win']) assert.equal(cfg[os].files, undefined, `${os}: no file list of its own`);

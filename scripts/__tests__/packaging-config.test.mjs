@@ -325,7 +325,8 @@ test('moved-aside native modules in native-module/ never ship (macOS and Windows
   }
   // Real platform paths: on Windows the matcher strips `<src>\` from each file.
   const appDir = path.resolve(repoRoot, 'release-filter-check');
-  const ships = new FileMatcher(appDir, appDir, (s) => s, pkg.build.files).createFilter();
+  const forThisMac = (s) => s.replaceAll('${platform}', 'darwin').replaceAll('${arch}', 'arm64');
+  const ships = new FileMatcher(appDir, appDir, forThisMac, pkg.build.files).createFilter();
   const file = { isDirectory: () => false };
   const shipped = (name) => ships(path.join(appDir, 'native-module', name), file);
   assert.equal(shipped('index.darwin-arm64.node'), true);

@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url';
 
 import { isEntryScript } from './lib/is-entry-script.mjs';
 import disguiseNames from './disguise-name.cjs';
+import runtimeFiles from './lib/runtime-files.cjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -115,16 +116,13 @@ const REQUIRED_ASARUNPACK_GLOBS = [
   '**/node_modules/@img/**',
 ];
 
-// Required built worker scripts (only checked after build:electron has run).
-const REQUIRED_WORKER_FILES = [
-  'dist-electron/electron/rag/providers/localEmbeddingWorker.js',
-  'dist-electron/electron/rag/localRerankerWorker.js',
-  'dist-electron/electron/audio/whisper/whisperWorker.js',
-  'dist-electron/electron/llm/routing/routerWorker.js',
-  // GGUF embedders run inside localEmbeddingWorker.js above; rerankers have
-  // their own worker.
-  'dist-electron/electron/rag/ggufRerankerWorker.js',
-];
+// Built scripts the app starts as a worker or a utility process (checked after
+// build:electron has run; in a package, under app.asar.unpacked).
+const REQUIRED_WORKER_FILES = runtimeFiles.UNPACKED_SCRIPTS;
+
+// Must be inside app.asar. build.files names each built file (2026-12-24), and
+// electron-builder says nothing about a pattern that matches no file.
+const REQUIRED_PACKED_FILES = ['package.json', 'dist/index.html', ...runtimeFiles.PACKED_FILES];
 
 // Required native binaries for the packaged app (the asarUnpack globs must place
 // them under app.asar.unpacked). Checked in packaged mode only.
@@ -145,21 +143,20 @@ const REQUIRED_UNPACKED_NATIVE_COMMON = [
   'node_modules/better-sqlite3/build/Release/better_sqlite3.node',
   'node_modules/keytar/build/Release/keytar.node',
 ];
-const REQUIRED_UNPACKED_NATIVE_DARWIN = [
-  'node_modules/onnxruntime-node/bin/napi-v6/darwin',
+// One .app per CPU, each with the libraries of its own (build.files leaves the
+// other CPU's out, 2026-12-25).
+const REQUIRED_UNPACKED_NATIVE_DARWIN = Object.fromEntries(['arm64', 'x64'].map((arch) => [arch, [
+  `node_modules/onnxruntime-node/bin/napi-v6/darwin/${arch}`,
   // The Auto Answer decider's own onnxruntime 1.24.3 (npm alias; deciderRuntime.ts).
   // Apple Silicon only: 1.24 ships no Intel Mac build, and Intel Macs run the
   // 4-bit graph on the app runtime above.
-  'node_modules/onnxruntime-node-decider/bin/napi-v6/darwin/arm64',
-  'node_modules/@img/sharp-darwin-arm64/lib',
-  'node_modules/@img/sharp-libvips-darwin-arm64/lib',
-  'node_modules/@img/sharp-darwin-x64/lib',
-  'node_modules/@img/sharp-libvips-darwin-x64/lib',
-  'node_modules/sqlite-vec-darwin-arm64/vec0.dylib',
-  'node_modules/sqlite-vec-darwin-x64/vec0.dylib',
-  'native-module/index.darwin-arm64.node',
-  'native-module/index.darwin-x64.node',
-];
+  ...(arch === 'arm64' ? ['node_modules/onnxruntime-node-decider/bin/napi-v6/darwin/arm64'] : []),
+  `node_modules/@img/sharp-darwin-${arch}/lib`,
+  `node_modules/@img/sharp-libvips-darwin-${arch}/lib`,
+  `node_modules/@napi-rs/canvas-darwin-${arch}/skia.darwin-${arch}.node`,
+  `node_modules/sqlite-vec-darwin-${arch}/vec0.dylib`,
+  `native-module/index.darwin-${arch}.node`,
+]]));
 // Windows entries are UNVERIFIED against a real packaged artifact — this repo
 // has no Windows machine to build and check one from. They are derived from
 // each dependency's own published package layout (sharp 0.34.5's package.json
@@ -212,21 +209,21 @@ const REQUIRED_UNPACKED_NATIVE_WIN32_ANY = [
 // (getPrebuiltBinariesPackageDirectoryForBuildOptions) and loads
 // bins/<name>/llama-addon.node from it.
 //
-// darwin: BOTH, because both .app bundles are built on one host and each packs
-// whatever is in node_modules, exactly like sharp and sqlite-vec above. npm
-// installs only mac-arm64-metal on an Apple-Silicon host (mac-x64 declares
-// cpu: x64), so scripts/ensure-node-llama-cpp-mac-deps.js fetches the other.
+// darwin: the one of the app's own CPU. npm installs only mac-arm64-metal on an
+// Apple-Silicon host (mac-x64 declares cpu: x64), so
+// scripts/ensure-node-llama-cpp-mac-deps.js fetches the other for the Intel app.
 //
-// win32: the CPU build. A Windows install also carries win-x64-vulkan and
-// win-x64-cuda, but those need a matching GPU and driver; win-x64 is what a
-// fresh PC falls back to, so it is the one that may not be missing.
+// win32: the CPU build, the only one a package holds: build.win.files leaves
+// win-x64-vulkan and win-x64-cuda out, which the packaged app never loads
+// (electron/rag/llamaCppOptions.ts says why).
 //
 // Layout taken from the published 3.20.0 packages and, for mac-arm64-metal,
 // the installed one. Windows: UNVERIFIED against a real packaged artifact from
 // this machine; build-smoke.yml runs this gate on windows-latest.
 const REQUIRED_LLAMA_RUNTIMES = {
-  darwin: ['mac-arm64-metal', 'mac-x64'],
-  win32: ['win-x64'],
+  'darwin-arm64': ['mac-arm64-metal'],
+  'darwin-x64': ['mac-x64'],
+  'win32-x64': ['win-x64'],
 };
 
 const errors = [];
@@ -331,8 +328,8 @@ function readJsonObject(file) {
  * It does not open the binary. A wrong-architecture or damaged addon still
  * needs the app to be launched on that machine.
  */
-function llamaRuntimeProblems(unpackedRoot, platform) {
-  const names = REQUIRED_LLAMA_RUNTIMES[platform];
+function llamaRuntimeProblems(unpackedRoot, platform, arch = 'x64') {
+  const names = REQUIRED_LLAMA_RUNTIMES[`${platform}-${arch}`];
   if (!names) throw new Error(`Unsupported platform: ${platform}`);
 
   // node-llama-cpp refuses a runtime package whose version is not its own
@@ -440,6 +437,22 @@ function macAppHasArm64(appDir) {
   return sawMachO ? false : null;
 }
 
+/** Looks a path up in an app.asar's file list (its header). null when there is no readable one. */
+function asarEntry(file) {
+  let header;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const head = Buffer.alloc(16);
+      fs.readSync(fd, head, 0, 16, 0);
+      const json = Buffer.alloc(head.readUInt32LE(12));
+      fs.readSync(fd, json, 0, json.length, 16);
+      header = JSON.parse(json.toString('utf8'));
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
+  return (rel) => rel.split('/').reduce((node, part) => node?.files?.[part], header);
+}
+
 function verifyPackaged(appArg, platformArg) {
   console.log('[verify-packaged-local-assets] packaged mode:', appArg);
   const { resources, platform: detectedPlatform } = resolveResourcesDir(appArg);
@@ -458,7 +471,16 @@ function verifyPackaged(appArg, platformArg) {
     );
     return;
   }
-  console.log('[verify-packaged-local-assets] target platform:', platform);
+  let arch = 'x64';
+  if (platform === 'darwin') {
+    const hasArm64 = macAppHasArm64(path.resolve(appArg));
+    if (hasArm64 === null) {
+      errors.push(`Could not read which CPU this app is for: no executable in ${path.join(appArg, 'Contents', 'MacOS')}`);
+      return;
+    }
+    if (hasArm64) arch = 'arm64';
+  }
+  console.log('[verify-packaged-local-assets] target platform:', platform, arch);
 
   const modelsRoot = path.join(resources, 'models');
   for (const rel of REQUIRED_MODEL_FILES) checkFile(modelsRoot, rel, 'packaged model file');
@@ -486,7 +508,7 @@ function verifyPackaged(appArg, platformArg) {
 
   // The runtime itself. Without one for this target every GGUF model fails to
   // load, and nothing above notices: the packages are optional dependencies.
-  for (const problem of llamaRuntimeProblems(unpacked, platform)) {
+  for (const problem of llamaRuntimeProblems(unpacked, platform, arch)) {
     errors.push(
       `GGUF runtime for ${platform}: app.asar.unpacked/${problem}` +
       (platform === 'darwin' ? ' (run scripts/ensure-node-llama-cpp-mac-deps.js before packaging).' : '.'),
@@ -494,7 +516,7 @@ function verifyPackaged(appArg, platformArg) {
   }
 
   // Native binaries & modules that must be present in the packaged app.
-  const platformNative = platform === 'darwin' ? REQUIRED_UNPACKED_NATIVE_DARWIN : REQUIRED_UNPACKED_NATIVE_WIN32;
+  const platformNative = platform === 'darwin' ? REQUIRED_UNPACKED_NATIVE_DARWIN[arch] : REQUIRED_UNPACKED_NATIVE_WIN32;
   for (const rel of [...REQUIRED_UNPACKED_NATIVE_COMMON, ...platformNative]) {
     checkAny(unpacked, [rel], `unpacked native asset ${rel}`);
   }
@@ -508,6 +530,10 @@ function verifyPackaged(appArg, platformArg) {
     const full = path.join(unpacked, rel);
     if (!exists(full)) errors.push(`Missing unpacked worker: app.asar.unpacked/${rel}`);
   }
+
+  const packed = asarEntry(path.join(resources, 'app.asar'));
+  if (!packed) errors.push('app.asar is missing or cannot be read.');
+  else for (const rel of REQUIRED_PACKED_FILES) if (!packed(rel)) errors.push(`Missing in app.asar: ${rel}`);
 
   // Apple Speech helper (macOS only). Unlike every other asset above it is not
   // copied by electron-builder's `files`/`extraResources` — scripts/after-pack.cjs
@@ -535,7 +561,7 @@ function verifyPackaged(appArg, platformArg) {
   // Contents/Resources/parakeet-ane/ by the same afterPack hook. Without it the
   // app still works — Parakeet falls back to the ONNX CPU engine — so a missing
   // helper is exactly the silent regression this gate exists to catch.
-  if (platform === 'darwin' && macAppHasArm64(path.resolve(appArg)) === true) {
+  if (platform === 'darwin' && arch === 'arm64') {
     const helper = path.join(resources, 'parakeet-ane', PARAKEET_ANE_HELPER);
     if (!exists(helper)) {
       errors.push(
@@ -560,6 +586,7 @@ export {
   REQUIRED_PACKAGE_DIRS,
   REQUIRED_ASARUNPACK_GLOBS,
   REQUIRED_WORKER_FILES,
+  REQUIRED_PACKED_FILES,
   REQUIRED_LLAMA_RUNTIMES,
   REQUIRED_UNPACKED_NATIVE_COMMON,
   REQUIRED_UNPACKED_NATIVE_DARWIN,

@@ -34,19 +34,17 @@ test('preflight: the darwin-only native asset checks are gated to darwin', () =>
   assert.ok(block.length > 0, 'platform-scoped native-asset block not found');
   assert.match(
     block,
-    /if \(process\.platform === 'darwin'\) \{[\s\S]*?sharp darwin-arm64 native/,
+    /if \(process\.platform === 'darwin'\) \{[\s\S]*?sharp darwin-\$\{cpu\} native/,
     'BUG: the darwin sharp/sqlite-vec checks must sit behind a darwin gate — running them on ' +
       'Windows fails four checks for binaries that are never installed there.',
   );
-  // Every darwin check must still be present and unchanged (no macOS regression).
-  for (const id of [
-    'sharp darwin-arm64 native',
-    'sharp darwin-x64 native',
-    'sqlite-vec darwin-arm64 dylib',
-    'sqlite-vec darwin-x64 dylib',
-  ]) {
+  // Both macOS checks are there, for the app's own CPU: each .app holds only that one's
+  // libraries since 2026-12-25, and asking for the other's would say "Please reinstall".
+  for (const id of ['sharp darwin-${cpu} native', 'sqlite-vec darwin-${cpu} dylib']) {
     assert.ok(block.includes(id), `BUG: macOS regression — the "${id}" check disappeared.`);
   }
+  assert.match(block, /const cpu = process\.arch;/);
+  assert.doesNotMatch(block, /darwin-(?:arm64|x64)/);
 });
 
 test('preflight: Windows has its own sharp / sqlite-vec checks, arch-agnostic', () => {

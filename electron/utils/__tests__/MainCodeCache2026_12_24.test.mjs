@@ -100,7 +100,7 @@ test('the app starts at launch.js, and the native-arch gate is still the first i
   assert.equal(pkg.main, 'dist-electron/electron/launch.js');
   assert.ok(fs.existsSync(path.join(repoRoot, pkg.main)));
   assert.equal(/^import .*$/m.exec(readSource('electron/main.ts'))[0].trim(), "import './nativeArchGate';");
-  assert.ok(pkg.build.files.includes('dist-electron') && !pkg.build.files.some((f) => /v8cache/.test(f)), 'the cache is packed with the app');
+  assert.ok(pkg.build.files.includes('dist-electron/electron/main.${platform}-${arch}.v8cache'), 'the cache is packed with the app');
 });
 
 test('the cache is never read from or written to the user\'s folders', () => {
