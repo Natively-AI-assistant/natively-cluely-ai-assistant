@@ -15,6 +15,7 @@ import { finalizeGgufVector } from './ggufEmbeddingVector';
 import { sliceEmbeddingTensor } from './embeddingTensorSlice';
 import { planEmbedGroups } from './embedBatchPlan';
 import { BUNDLED_LOCAL_EMBEDDING } from '../bundledLocalEmbedding';
+import { llamaCppOptions } from '../llamaCppOptions';
 import { BUNDLED_CATALOG_ID } from '../embeddingModelCatalog';
 
 if (!parentPort) throw new Error('localEmbeddingWorker must be run as a Worker thread');
@@ -119,7 +120,7 @@ async function ensureLoaded(msg: any): Promise<void> {
     if (runtime === 'gguf') {
       console.log(`[LocalEmbeddingWorker] Loading GGUF embedding model (${currentModelId}) from ${msg.modelPath}...`);
       const { getLlama } = await loadLlamaCpp();
-      llama = await getLlama({ build: 'never', logLevel: 'error' });
+      llama = await getLlama(llamaCppOptions());
       ggufModel = await llama.loadModel({ modelPath: msg.modelPath });
       ggufContext = await ggufModel.createEmbeddingContext({
         contextSize: GGUF_CONTEXT_SIZE,

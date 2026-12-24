@@ -92,7 +92,10 @@ describe('source guards', () => {
   test('the worker never compiles llama.cpp on a user machine', () => {
     // A packaged app must use the prebuilt binary or fail honestly; a silent
     // source build on someone's laptop is not an acceptable fallback.
-    assert.match(worker, /build:\s*'never'/);
+    // The options live in llamaCppOptions.ts since 2026-12-24, for both workers.
+    assert.match(worker, /getLlama\(llamaCppOptions\(\)\)/);
+    const { llamaCppOptions } = require(path.resolve(__dirname, '../../../dist-electron/electron/rag/llamaCppOptions.js'));
+    for (const platform of ['darwin', 'win32']) assert.equal(llamaCppOptions(platform).build, 'never', platform);
   });
 
   test('scores come back in INPUT order', () => {
