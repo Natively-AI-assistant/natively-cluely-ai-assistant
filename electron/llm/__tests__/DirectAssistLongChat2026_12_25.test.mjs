@@ -61,7 +61,7 @@ test('an 8k-token local model: the files and the speech get what they get in a s
   }
 });
 
-test('a paste too big for the window goes, not the speech, and its answer stays', async () => {
+test('of a paste too big for the window the start stays, beside its answer, the files and the speech', async () => {
   const { prepareDirectAssistPrompt } = await load();
   const prepared = prepareDirectAssistPrompt(ask({
     selection: SMALL_LOCAL,
@@ -70,11 +70,36 @@ test('a paste too big for the window goes, not the speech, and its answer stays'
       { role: 'assistant', content: `ANSWER ${filler('answer', 2_000)}` },
     ],
   }));
-  assert.doesNotMatch(prepared.userPrompt, /PASTE/);
+  assert.match(prepared.userPrompt, /PASTE [\s\S]{9000,}\[TRUNCATED: the rest of this message is NOT available/);
   assert.match(prepared.userPrompt, /ANSWER/);
   assert.match(prepared.userPrompt, /SPEECH-END/);
   assert.match(prepared.userPrompt, /RESUME-START/);
   assert.deepEqual(prepared.trimmedFields, []);
+  assert.ok(prepared.shortenedFields.includes('history'), 'and the card says so');
+  assert.ok(prepared.userPrompt.length <= prepared.request.maxContextChars);
+});
+
+// "Now add validation to step3" with a resume attached and ten minutes of speech:
+// the question before it, the pasted code, was left out whole.
+test('a follow-up on a long paste still has the paste', async () => {
+  const { prepareDirectAssistPrompt } = await load();
+  const code = (size) => { let text = ''; for (let i = 0; text.length < size; i += 1) text += `function step${i}(items) { return items.filter((x) => x.size > ${i}); }\n`; return text; };
+  for (const [selection, size] of [[{ provider: 'ollama', model: 'llama3.1:8b' }, 30_000], [{ provider: 'ollama', model: 'llama3.1:8b' }, 35_000], [NATIVELY, 78_000]]) {
+    const pasted = code(size);
+    const history = [{ role: 'user', content: `Explain this:\n${pasted}` }, { role: 'assistant', content: 'It filters by size.' }];
+    for (const source of ['typed', 'stt']) {
+      const prepared = prepareDirectAssistPrompt(ask({ source, selection, history, currentRequest: 'Now add validation to step3.', referenceFiles: [FILES[0]] }));
+      const label = `${selection.model}, ${size}, ${source}`;
+      assert.equal((prepared.userPrompt.match(/function step\d+/g) ?? []).length, pasted.match(/function step\d+/g).length, label);
+      assert.match(prepared.userPrompt, /RESUME-START/, label);
+      assert.match(prepared.userPrompt, /SPEECH-END/, label);
+      assert.deepEqual(prepared.trimmedFields, [], label);
+    }
+  }
+  // Longer than the window, and nothing else to give way: the start is better than nothing.
+  const alone = prepareDirectAssistPrompt(ask({ selection: SMALL_LOCAL, referenceFiles: [], meetingTranscript: '', history: [{ role: 'user', content: code(60_000) }, { role: 'assistant', content: 'It filters by size.' }] }));
+  assert.match(alone.userPrompt, /function step3\(/);
+  assert.match(alone.userPrompt, /It filters by size/);
 });
 
 test('a short chat keeps every turn, also beside files that never fit', async () => {
