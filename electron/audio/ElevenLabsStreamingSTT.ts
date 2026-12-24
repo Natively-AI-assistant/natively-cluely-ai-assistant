@@ -80,6 +80,9 @@ export const ELEVENLABS_TERMINAL_ERRORS: ReadonlySet<string> = new Set([
  */
 export const ELEVENLABS_HEALTHY_SESSION_MS = 5000;
 
+/** How long an open connection may take to say "session_started" before it is given up and tried again. */
+export const ELEVENLABS_SESSION_START_MS = 10_000;
+
 /**
  * What a socket close means. 'stop': stopped on purpose, by a terminal error,
  * or out of reconnects. 'reconnect': a dropped or short-lived socket, retried
@@ -107,8 +110,10 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
     private shouldReconnect = false;
     private reconnectAttempts = 0;
     private reconnectTimer: NodeJS.Timeout | null = null;
-    /** When the current socket opened (0: none open). See ELEVENLABS_HEALTHY_SESSION_MS. */
+    /** When the current session started (0: none). reconnectAttempts resets by it, in the close handler. See ELEVENLABS_HEALTHY_SESSION_MS. */
     private sessionOpenedAt = 0;
+    /** Runs from the open connection to its "session_started". */
+    private sessionStartTimer: NodeJS.Timeout | null = null;
     /** Why the next session opens, for the diagnostics (sttReopen.ts). */
     private readonly reopen = new SttReopenMark();
     private inputSampleRate = 48000; // what the mic/system audio captures at
@@ -197,6 +202,7 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
             clearTimeout(this.reconnectTimer);
             this.reconnectTimer = null;
         }
+        this.clearSessionStartTimer();
         if (this.ws) {
             // safeDetachAndClose (F-201): setRecognitionLanguage does
             // stop()+start(), so this runs mid-handshake — a CONNECTING
@@ -304,7 +310,9 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
                 console.warn('[ElevenLabsStreaming] Buffer full — oldest audio chunk dropped.');
             }
 
-            if (!this.isConnecting && this.shouldReconnect && !this.reconnectTimer) {
+            // Only when there is no socket at all: one that is connecting, starting
+            // its session or closing has its own next step.
+            if (!this.ws && !this.isConnecting && this.shouldReconnect && !this.reconnectTimer) {
                 console.log('[ElevenLabsStreaming] WS not ready. Lazy connecting on new audio...');
                 this.connect();
             }
@@ -391,57 +399,61 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
         console.log(`[ElevenLabsStreaming] Connecting with URL: ${url.replace(this.apiKey, '***')}`);
 
         // streamingStttWsOptions: IPv4-only DNS + 15s handshake cap (dnsHelpers.ts).
-        this.ws = new WebSocket(url, streamingStttWsOptions({
+        const ws = new WebSocket(url, streamingStttWsOptions({
             headers: {
                 'xi-api-key': this.apiKey,
             },
         }) as any);
+        this.ws = ws;
 
-        this.ws.on('open', () => {
+        // Every handler below ignores a socket that is no longer the current one.
+        ws.on('open', () => {
+            if (ws !== this.ws) return;
             // Guard: stop() calls removeAllListeners() before closing, so this handler
             // normally won't fire after stop(). But if there's a narrow race, bail out.
             if (!this.isActive || !this.shouldReconnect) {
-                this.ws?.close();
+                ws.close();
                 this.ws = null;
                 this.isConnecting = false;
                 return;
             }
-            this.isConnecting = false;
-            // reconnectAttempts resets in the close handler once a session has
-            // proven healthy, not on open: a server that accepts and closes at
-            // once must still back off.
-            this.sessionOpenedAt = Date.now();
+            // Still connecting until the server says "session_started". This used
+            // to end here: the next audio chunk (20 ms later) opened a second
+            // connection, the first one's "session_started" then handed the
+            // waiting audio to the second, which was not open yet and put it back
+            // into the same list, without end. The whole app stood still for good
+            // when that message took more than a chunk to arrive (2026-12-25).
+            this.sessionStartTimer = setTimeout(() => ws.terminate(), ELEVENLABS_SESSION_START_MS);
             console.log('[ElevenLabsStreaming] Connected');
 
             // Note: ElevenLabs requires waiting for 'session_started' before sending audio.
             // Buffer flush happens in the 'session_started' message handler below.
         });
 
-        this.ws.on('message', (data: WebSocket.RawData) => {
+        ws.on('message', (data: WebSocket.RawData) => {
+            if (ws !== this.ws) return;
             try {
                 const rawStr = data.toString();
-                if (this.debugMessageCount < 10) {
-                    console.log(`[ElevenLabsStreaming] RAW[${this.debugMessageCount}]:`, rawStr);
-                    this.debugMessageCount++;
-                }
-
                 const msg = JSON.parse(rawStr);
 
                 // Note: The websocket API might use "type" or "message_type"
                 const msgType = msg.type || msg.message_type;
+                if (this.debugMessageCount < 10) {
+                    // Never the message itself: it holds what was said, and people send this log to support.
+                    console.log(`[ElevenLabsStreaming] Message ${this.debugMessageCount}: ${msgType}, ${rawStr.length} characters`);
+                    this.debugMessageCount++;
+                }
 
                 switch (msgType) {
                     case 'session_started':
                         console.log('[ElevenLabsStreaming] Session started:', msg.config);
+                        this.clearSessionStartTimer();
+                        this.isConnecting = false;
                         this.isSessionReady = true;
-                        
+                        this.sessionOpenedAt = Date.now();
+
                         // Flush buffered audio now that session is strictly ready
-                        while (this.buffer.length > 0) {
-                            const chunk = this.buffer.shift();
-                            if (chunk) {
-                                this.write(chunk);
-                            }
-                        }
+                        for (const chunk of this.buffer.splice(0)) this.sendAudio(chunk);
                         // Session ready for audio: main maps it to awaiting-audio, which
                         // clears "Transcription Reconnecting" after a reconnect (2026-11-09).
                         try { this.emit('connected', this.reopen.opened()); } catch { /* listeners never break the socket */ }
@@ -474,7 +486,9 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
             }
         });
 
-        this.ws.on('close', (code, reason) => {
+        ws.on('close', (code, reason) => {
+            if (ws !== this.ws) return;
+            this.clearSessionStartTimer();
             // Null out the ws reference immediately to prevent stale reuse
             this.ws = null;
             this.isConnecting = false;
@@ -490,10 +504,16 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
             // 'lazy': stay active; write() reconnects on the next audio.
         });
 
-        this.ws.on('error', (err) => {
+        ws.on('error', (err) => {
+            if (ws !== this.ws) return;
             console.error('[ElevenLabsStreaming] WS error:', err);
             this.emit('error', err);
         });
+    }
+
+    private clearSessionStartTimer(): void {
+        if (this.sessionStartTimer) clearTimeout(this.sessionStartTimer);
+        this.sessionStartTimer = null;
     }
 
     /** A server message carrying `error`. Terminal types stop reconnecting. */
