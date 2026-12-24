@@ -1487,9 +1487,10 @@ interface ScreenshotCaptureSession {
   // Stealth typing is torn down on the way into a capture: hideWindowsForScreenshot
   // -> hideMainWindow() -> WindowHelper.stopStealthTyping(). Only the WINDOW was
   // ever restored, so the overlay came back looking identical with the hook gone
-  // and the user's next keystrokes went to the foreground meeting app. Record it
-  // here so restoreWindowsAfterScreenshot can put it back.
-  wasStealthTypingActive: boolean;
+  // and the user's next keystrokes went to the foreground meeting app. Record the
+  // window it typed into (overlay or notes, null when off) here so
+  // restoreWindowsAfterScreenshot can put it back there.
+  stealthTypingTarget: StealthTypingTarget | null;
 }
 
 // Premium: Knowledge modules loaded conditionally
@@ -1509,6 +1510,7 @@ try {
 
 import { CredentialsManager } from "./services/CredentialsManager"
 import { SettingsManager } from "./services/SettingsManager"
+import type { StealthTypingTarget } from "./services/StealthKeyboardManager"
 import { parseScreenshotDisplayPreference, resolveScreenshotDisplay } from "./screenshotDisplay"
 import { buildTelemetrySinks } from "./services/telemetry/telemetrySinks"
 import { asUser, tellClickThrough, tellRendererGone, tellSettingChange, watchDisplays } from "./services/telemetry/settingsWindowsShortcuts"
@@ -10287,7 +10289,7 @@ export class AppState {
       ...later,
       wasMainWindowVisible: earlier.wasMainWindowVisible || later.wasMainWindowVisible,
       wasNotesVisible: earlier.wasNotesVisible || later.wasNotesVisible,
-      wasStealthTypingActive: earlier.wasStealthTypingActive || later.wasStealthTypingActive,
+      stealthTypingTarget: later.stealthTypingTarget ?? earlier.stealthTypingTarget,
     };
   }
 
@@ -10383,36 +10385,37 @@ export class AppState {
       overlayBounds: this.windowHelper.getLastOverlayBounds(),
       overlayDisplayId: this.windowHelper.getLastOverlayDisplayId(),
       restoreWithoutFocus: process.platform === 'darwin' || !restoreFocus,
-      wasStealthTypingActive: this.isStealthTypingActive()
+      stealthTypingTarget: this.activeStealthTypingTarget()
     };
   }
 
   /**
-   * Whether stealth typing is engaged right now. Isolated so a missing or stale
-   * manager module can never break a screenshot: capture is the priority, the
-   * restore is best-effort.
+   * The window stealth typing feeds right now, null when it is off. Isolated so a
+   * missing or stale manager module can never break a screenshot: capture is the
+   * priority, the restore is best-effort.
    */
-  private isStealthTypingActive(): boolean {
+  private activeStealthTypingTarget(): StealthTypingTarget | null {
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { StealthKeyboardManager } = require('./services/StealthKeyboardManager');
-      return StealthKeyboardManager.getInstance().isActive();
+      const stealth = StealthKeyboardManager.getInstance();
+      return stealth.isActive() ? stealth.getTarget() : null;
     } catch {
-      return false;
+      return null;
     }
   }
 
   /**
-   * Re-engage the stealth-typing hook the capture tore down. Availability is
-   * NOT re-checked here: start() already refuses on win32 unless the overlay is
-   * visible, and returns false rather than throwing, so it is the single source
-   * of truth for whether engaging is legal right now.
+   * Re-engage the stealth-typing hook the capture tore down, for the window it
+   * fed. Availability is NOT re-checked here: start() already refuses on win32
+   * unless that window is visible, and returns false rather than throwing, so it
+   * is the single source of truth for whether engaging is legal right now.
    */
-  private restoreStealthTypingAfterScreenshot(): void {
+  private restoreStealthTypingAfterScreenshot(target: StealthTypingTarget): void {
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { StealthKeyboardManager } = require('./services/StealthKeyboardManager');
-      StealthKeyboardManager.getInstance().start();
+      StealthKeyboardManager.getInstance().start(target);
     } catch (e) {
       console.error('[AppState] failed to restore stealth typing after screenshot:', e);
     }
@@ -10493,8 +10496,8 @@ export class AppState {
     }
 
     // LAST, and the ordering is forced in BOTH directions:
-    //   - start() refuses on win32 unless the overlay is already visible, so it
-    //     cannot run before the main-window restore above;
+    //   - start() refuses on win32 unless its window is already visible, so it
+    //     cannot run before the main-window and notes restores above;
     //   - start() calls hideAuxWindowsForStealth(), so running it before the
     //     Settings / ModelSelector restores would find those windows already
     //     hidden, do nothing, and they would then be re-shown UNDER an engaged
@@ -10504,8 +10507,8 @@ export class AppState {
     // Consequence, named rather than hidden: Settings + stealth collapses to
     // stealth-only, which is a valid state, rather than a window that looks
     // usable and is not.
-    if (session.wasStealthTypingActive) {
-      this.restoreStealthTypingAfterScreenshot();
+    if (session.stealthTypingTarget) {
+      this.restoreStealthTypingAfterScreenshot(session.stealthTypingTarget);
     }
   }
 

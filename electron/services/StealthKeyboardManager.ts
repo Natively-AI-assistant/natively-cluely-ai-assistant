@@ -363,12 +363,6 @@ export class StealthKeyboardManager {
             return true;
         }
 
-        // Full stealth typing and the shortcut-guard share the single native
-        // hook instance (ACTIVE_HOOK is one global slot). Free the tap from
-        // guard mode before engaging the full typing tap; stop() restarts the
-        // guard afterwards.
-        this.stopGuard();
-
         // Windows invariant: the hook is engaged ONLY while the overlay is
         // visible. The hook swallows keystrokes system-wide, so engaging it with
         // the overlay hidden (e.g. the hotkey pressed in launcher mode, or after
@@ -376,10 +370,17 @@ export class StealthKeyboardManager {
         // nowhere to deliver them. Refuse in that case. macOS is unchanged — its
         // panel-based path predates this and has no equivalent hazard.
         // The same holds for the notes window when it is the target.
+        // Asked before the guard is stopped: a refusal must leave it running.
         if (process.platform === 'win32') {
             const win = this.targetWindow(target);
             if (!win || !win.isVisible()) return false;
         }
+
+        // Full stealth typing and the shortcut-guard share the single native
+        // hook instance (ACTIVE_HOOK is one global slot). Free the tap from
+        // guard mode before engaging the full typing tap; stop(), or a start
+        // that fails below, restarts the guard.
+        this.stopGuard();
         this.target = target;
 
         // ROUND 2 FIX (#12): Flip active=true BEFORE tap.start() so the
@@ -417,6 +418,7 @@ export class StealthKeyboardManager {
             this.active = false;
             this.broadcastState({ active: false }); // correct the optimistic broadcast
             console.error('[StealthKeyboardManager] tap.start threw:', e);
+            this.maybeStartGuard();
             return false;
         }
 
@@ -424,6 +426,7 @@ export class StealthKeyboardManager {
             this.active = false;
             // Override the optimistic active=true with the failure reason.
             this.broadcastState({ active: false, reason: 'permission' });
+            this.maybeStartGuard();
             return false;
         }
 
@@ -511,9 +514,12 @@ export class StealthKeyboardManager {
         return this.getAppChordTable().some(c => c.id === actionId);
     }
 
-    /** Re-arm the guard with the current chord table (call after a rebind). */
+    /**
+     * Re-arm the guard with the current chord table (call after a rebind). One that
+     * is wanted but did not come up (refused at launch, or no shortcut was assigned
+     * then) gets another try here.
+     */
     public refreshShortcutGuard(): void {
-        if (!this.guardRunning) return;
         this.stopGuard();
         this.maybeStartGuard();
     }

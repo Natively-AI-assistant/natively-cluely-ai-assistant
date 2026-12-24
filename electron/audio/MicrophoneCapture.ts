@@ -241,6 +241,25 @@ export class MicrophoneCapture extends EventEmitter {
                     this.isRecording = false; // Allow recovery via restart
                     this.preWarmEnabled = false;
                     this.endSilentStreamWatch();
+                    // Retired as in SystemAudioCapture. The native side runs on after an
+                    // error, and stop() returns early from here on: the input stream (and
+                    // the mic indicator) stayed open until the garbage collector ran.
+                    const dying = this.monitor;
+                    this.monitor = null;
+                    if (dying) {
+                        const retire = new Promise<void>((resolve) => {
+                            setImmediate(() => {
+                                try { dying.stop(); } catch (e) {
+                                    console.error('[MicrophoneCapture] Error retiring monitor after callback error:', e);
+                                }
+                                resolve();
+                            });
+                        });
+                        this._teardownPromise = retire;
+                        void retire.then(() => {
+                            if (this._teardownPromise === retire) this._teardownPromise = null;
+                        });
+                    }
                     this.emit('error', err);
                     return;
                 }
