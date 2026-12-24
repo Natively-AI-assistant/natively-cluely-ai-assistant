@@ -18,6 +18,7 @@
 // Pure logic, no I/O, no LLM — callers own any regeneration.
 
 import { isProviderRejectionLine } from './providerErrorClassifier';
+import { isProviderErrorProse } from './streamFallbackEngine';
 
 // ── Artifact cleanup ─────────────────────────────────────────────────────────
 
@@ -290,8 +291,11 @@ const PROVIDER_TRANSPORT_ERROR_TEXT =
 export function isProviderTransportError(text: string): boolean {
   if (!text) return false;
   // The permanent-rejection line (issue #543) carries the provider's own
-  // explanation, so it is matched by its fixed app-authored prefix.
-  return text.trim() === PROVIDER_TRANSPORT_ERROR_TEXT || isProviderRejectionLine(text);
+  // explanation, so it is matched by its fixed app-authored prefix. So are the
+  // sentences a failing custom endpoint or Ollama leaves instead of an answer
+  // (2026-12-24): kept as one, "Error: Custom Provider returned HTTP 503" was
+  // the last answer the next prompt read, and could replace a good answer as its repair.
+  return text.trim() === PROVIDER_TRANSPORT_ERROR_TEXT || isProviderRejectionLine(text) || isProviderErrorProse(text);
 }
 
 /** A leading META-COMMENTARY preamble the model sometimes emits before the real
