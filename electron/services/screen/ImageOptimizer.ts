@@ -25,7 +25,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { v4 as uuidv4 } from 'uuid';
-import sharp from 'sharp';
+import sharp from '../../utils/lazySharp';
 import { deletePicturesNow, removeLeftoverPictures } from '../../utils/leftoverPictures';
 
 export type OptimizationProfile = 'fast' | 'balanced' | 'technical' | 'best';

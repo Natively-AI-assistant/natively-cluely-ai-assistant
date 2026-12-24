@@ -5,7 +5,8 @@ import fs from "node:fs"
 import { app, desktopCapturer, screen, systemPreferences } from "electron"
 import { v4 as uuidv4 } from "uuid"
 import util from "util"
-import sharp, { type OverlayOptions } from "sharp"
+import type { OverlayOptions } from "sharp"
+import sharp from "./utils/lazySharp"
 import { exec as execShell } from "child_process"
 import { FORMULA_IMAGE_PREFIX } from "./services/formulaScreenshotHandoff"
 import { isDeletableScreenshotPath } from "./utils/screenshotPathPolicy"
@@ -968,8 +969,6 @@ export class ScreenshotHelper {
           if (stats.size > 0) {
             const data = await fs.promises.readFile(filepath)
             try {
-              // eslint-disable-next-line @typescript-eslint/no-var-requires
-              const sharp = require('sharp')
               const thumb = await sharp(data)
                 .rotate()
                 .resize({

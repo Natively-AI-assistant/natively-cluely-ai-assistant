@@ -56,6 +56,8 @@ export function defaultWarmSteps(): WarmStep[] {
         todayNotice(new Date(), 'The price sheet is valid through December 31, 2025.');
       },
     },
+    // Loads with the first picture (utils/lazySharp), 20 to 40 ms: not at the meeting's first screenshot.
+    { name: 'image_library', run: () => require('sharp') },
   ];
 }
 
