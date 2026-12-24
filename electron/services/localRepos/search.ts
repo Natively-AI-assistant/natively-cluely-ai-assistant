@@ -9,6 +9,7 @@
 
 import * as path from 'node:path';
 import { realPath, runGit, type GitResult } from './git';
+import { withoutInsertedSecrets } from './secrets';
 import { MAX_TERMS, asksAboutPerson, asksWhatFolderIs, couldBeGeneral, namesFolder, readAsWords, searchTerms, wordsNeeded, type SearchTerm } from './terms';
 
 export type FolderIssue =
@@ -384,7 +385,7 @@ async function searchFolder(
   for (const { file, object, score, order } of candidates) {
     await nextTurn();
     at = blobs.out.indexOf(10, at) + 1;
-    const text = blobs.out.toString('utf8', at, at + size.get(object)!);
+    const text = withoutInsertedSecrets(blobs.out.toString('utf8', at, at + size.get(object)!));
     at += size.get(object)! + 1;
     const [lines, low] = [text, readAsWords(text)].map((t) => t.split(/\r?\n/));
     const declares = named.length > 0 && lines.some((line, i) => named.some((t) => introduces(line, low[i], t)));

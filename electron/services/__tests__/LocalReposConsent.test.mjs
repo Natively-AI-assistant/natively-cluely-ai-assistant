@@ -481,6 +481,10 @@ describe('from a question to the block', () => {
       'A.java': ['String password = env.getProperty("db.password", "hunter2");', '.username("app").password("zebrahunter").build();', 'System.getenv().getOrDefault("DB_PASSWORD", "zebrahunter")', 'props.setProperty("db.password", "zebrahunter");'],
       'a.go': ['var dbPassword string = "hunter2"', 'os.Getenv("DB_PASSWORD", "hunter2")', 'var signingKey = []byte("hunter2")',
         'dsn := "host=db.internal user=app password=hunter2 dbname=shop"', 'sql.Open("mysql", "root:hunter2@tcp(127.0.0.1:3306)/shop")'],
+      'Login.java': ['new UsernamePasswordCredentials("robot", "hunter2")', '// the demo password is hunter2', '// demo password hunter2.', '// login robot, demo pass hunter2.secret', 'passwordInput.fill("hunter2");', 'passwordAfterReset = "48151623"', 'passwordResetPage.fill("hunter_monkey_lamp")', '// robot, pass Hunter2Secret9 for all', '// the password is hunterCharlie2024.', 'private url = "postgres://robot:hunter2";', 'adminPassword2 = "48151623"', 'passwordEncoder.encode("hunter_two_words")', '<property name="password" type="string">48151623</property>'],
+      'task.json': ['{"name": "DB_PASSWORD", "value": "hunter2"}', '"auth": "SHVudGVyMlNlY3JldDk="', '"token": "48151623"', '"auth": "hunterzebra2024"', '"auth" = "cm9ib3Q6SHVudGVyMg=="'],
+      '.npmrc.txt': ['_auth=SHVudGVyMlNlY3JldDk=', '"_auth": "SHVudGVyMlNlY3JldDk="'],
+      'mail.yml': ['mail.pass: 48151623', 'MAIL_PASSWORD_PROD=hunter_monkey_lamp', 'DB_PASS_PROD=hunter2', 'MINIO_SECRET_KEY: hunter_dev_secret', 'MINIO_ROOT_PASSWORD: 48151623', 'PASSWORD_ACCOUNT=hunter_monkey_lamp', 'TOKEN_REFRESH_KEY=hunter_monkey_lamp', 'tokenRefreshSecret: hunter_monkey_lamp', 'smtp.password.main=48151623', 'admin_password: 48151623', '- {name: DB_PASSWORD, value: hunter2}'],
       'a.sql': ["CREATE USER app IDENTIFIED BY 'hunter2'", "CREATE LOGIN app WITH PASSWORD = N'hunter2'"],
       'README.md': ['Log in as admin, password: hunter2'],
       'deploy.sh': ['mysql -u root -phunter2 shop', 'curl --user admin:hunter2 https://example.com', 'curl -H "Authorization: Token abcdefghijklmnop0123" https://example.com'],
@@ -493,9 +497,10 @@ describe('from a question to the block', () => {
     for (const [name, lines] of Object.entries(secret)) for (const line of lines) {
       const shown = withoutSecrets(line, name);
       assert.match(shown, /\[hidden\]/, line);
-      assert.doesNotMatch(shown, /hunter|abcd1234|abcdefghijklmnop|IOSFODNN|MIIEvQ|48151623|YWJjZGVm/, line);
+      assert.doesNotMatch(shown, /hunter|Hunter|cm9ib3Q|abcd1234|abcdefghijklmnop|IOSFODNN|MIIEvQ|48151623|YWJjZGVm|SHVudGVy/, line);
     }
     assert.equal(withoutSecrets('  value: hunter2', 'deploy.yaml', ['- name: DB_PASSWORD']), '  value: [hidden]');
+    for (const above of [['- name: DB_PASSWORD # main'], ['- name: DB_PASSWORD', '  # the main one'], ['- name: DB_PASSWORD', '  value: >-']]) assert.doesNotMatch(withoutSecrets('  value: hunter2', 'deploy.yaml', above), /hunter/, above.join());
     assert.equal(withoutSecrets('  ?: "hunter2"', 'A.kt', ['val p = System.getenv("DB_PASSWORD")']), '  ?: "[hidden]"');
     assert.equal(withoutSecrets('user = "postgres"', 'a.py', ['p = os.getenv("DB_PASSWORD")']), 'user = "postgres"');
     assert.equal(withoutSecrets('  "value": "hunter2"', 'task.json', ['  "name": "DB_PASSWORD",']), '  "value": [hidden]');
@@ -506,7 +511,11 @@ describe('from a question to the block', () => {
       'a.ts': ['const token: string = await readToken(user);', 'if (password.length < 8) throw new WeakPassword();', 'import { createHash } from "node:crypto";', 'throw new Error("Invalid token: it has expired");',
         'case "password": return t("settings.password", "Password");', 'char * password = readPassword(prompt);', 'next(); // the token is read below', 'const bypass = "never";', 'connect(get("DB_PASSWORD"))', 'import x from "src/main/java/com/example/project/service/implementation/internal/retry"'],
       'a.go': ['func (s *Store) RefreshToken(ctx context.Context) error {', 'if token == "" {'],
-      'app.yaml': ['password: ${DB_PASSWORD}', 'access_token_ttl: 3600', 'max_tokens: 4096', 'refresh_token_ttl: 15m'],
+      'app.yaml': ['password: ${DB_PASSWORD}', 'access_token_ttl: 3600', 'max_tokens: 4096', 'refresh_token_ttl: 15m', 'access-token-ttl: PT15M', 'access-token-ttl: 15min', 'url: http://billing:8081', 'cache: redis://redis:6379', 'password-reset: password_reset_events', 'low_pass: 8000', 'max_token: 4096', 'accessTokenTtl: 3600', 'jwt.token-validity: 86400', 'tokenMaxAge: 3600', 'tokens_per_minute: 10000', 'context_tokens: 128000', 'token.bucket.capacity: 1000', 'token-service-port: 8085', 'api-key-ttl: 3600'],
+      'scan.sh': ['python scan.py -u http://billing:8081/api', 'beeline -u jdbc:hive2://hive-main:10000/reports -f report.sql', 'rsync -av -u build:/srv/app/ .'],
+      'App.java': ['@Value("${billing.url:http://localhost:8080}")', '@Value("${auth.access-token.lifetime:3600}") long lifetimeSeconds;', 'tokenProducer.send("order_status_history", row);', 'void shouldReturnAnErrorWhenTheSubscriberDidNotAnswerWithin48HoursAndRetryLimitReached() {'],
+      'login.ts': ['this._auth = OAuth2Authenticator(config);', 'constructor(private _auth: Auth0Service) {}', '// the password is base64-encoded before it is sent', '// pass int64 ids to the store', "case 'auth':"],
+      'users.sql': ['  password varchar(255) not null,', "insert into orders (id, state) values (1, 'paid');"],
       'a.sql': ['CREATE INDEX pk_customer_order_items_archive ON orders'],
     };
     for (const [name, lines] of Object.entries(harmless)) for (const line of lines) assert.equal(withoutSecrets(line, name), line);
@@ -514,6 +523,27 @@ describe('from a question to the block', () => {
     const started = performance.now();
     for (let i = 0; i < 50; i++) withoutSecrets(hostile, 'a.ts', [hostile]);
     assert.ok(performance.now() - started < 2000, 'a file made to be slow does not stop the app');
+  });
+  test('the texts in the rows of an insert are hidden when one of its columns holds a password, and nothing after them', () => {
+    const { withoutInsertedSecrets } = dist('services/localRepos/secrets');
+    const rows = (columns, quote = "'") => `insert into users\n${columns}\nvalues\n  (1, 'Head of \\'North\\'', ${quote}hunter2; a${quote}),\n${Array.from({ length: 12 }, (_, i) => `  (${i}, 'O''Brien', ${quote}hunter2${i}${quote})`).join(',\n')};`;
+    const after = "\nselect 'open' from orders;\n// it isn't sent at once, it's 'checked'";
+    for (const seed of [rows('  (id, title, password)'), rows('  (id,\n  title,\n  password_hash)', '"'), "insert into users (login, smtpPass) values ('a', 'hunter2'); -- head",
+      "insert into users (login, password) values ('a', 'hunter2'); insert into users (login, password) values ('b', 'hunter3');", "insert into users (login, password)\n-- demo\nvalues\n('a', 'hunter2'),\n/* night */\n('b',\n  lower('b'),\n  'hunter3');",
+      '    String sql = "insert into users (login, password) " +\n      "values (\'a\', \'hunter2\')";', `INSERT INTO users (id, pwd) VALUES ${"(1, 'hunter2'), ".repeat(200)}(2, 'x')`]) {
+      const shown = withoutInsertedSecrets(seed + after);
+      assert.ok(!shown.includes('hunter') && shown.endsWith(after) && shown.split('\n').length === (seed + after).split('\n').length, shown.slice(0, 600));
+    }
+    for (const ordinary of [
+      'cur.execute("insert into users (login, password) values (%s, %s)", (login, digest))\norder.state = \'open\'\n', "insert into trips (id, passenger_id, passport_no, token_id, state) values (1, 2, 3, 4, 'waiting');",
+      "insert into orders (id, state) values (1, 'paid');", "  password varchar(255) default 'none'",
+      'QUERIES = {\n  "insertUser": "insert into users (login, password_hash) values (?, ?)",\n  "late": "select id from orders where state = \'late_order\' and age > 17",\n}',
+      "- insert into users (login, password) values (?, ?)\n- A refund isn't sent at once. It's checked.", "insert into users (id, password_changed_at, token_name) values (1, 2, 'open');", "insert into deliveries (id, pass_no, lease_token, state) values (1, 2, 3, 'waiting');",
+    ]) assert.equal(withoutInsertedSecrets(ordinary), ordinary);
+    const hostile = `${'insert into insert into '.repeat(50)}\n(${'pass pass '.repeat(110)}\n${`${'pass pass '.repeat(110)}\n`.repeat(2)}`.repeat(80);
+    const started = performance.now();
+    for (const text of [hostile, '(insert into a(pwd)\n'.repeat(20_000)]) withoutInsertedSecrets(text);
+    assert.ok(performance.now() - started < 1500);
   });
   test('nothing is read when the answering provider is not allowed, or nobody can say who answers', async () => {
     ready({ localRepoReader: () => null });
@@ -868,6 +898,23 @@ describe('from a question to the block', () => {
       sizes.push(block.length);
     }
     assert.ok(sizes[0] > 15_000 && sizes[1] < 13_000 && sizes[1] > 8000 && sizes[2] < 6000, sizes.join(' '));
+  });
+  test('of a long line no value is shown whose end was cut off, also when a longer one before it is hidden', async () => {
+    // How much of the line is looked at grows with what is hidden, up to a limit: once inside it and once past it.
+    for (const [name, length] of [['inside', 95], ['past', 580]]) {
+      const row = `insert into settings (name, value) values ('mailLimit', 'on'), ('logo', '${'aB3'.repeat(length)}'), ('hint', '${'word '.repeat(10)}'), ("smtpPass", "${'Zq83 hfTT '.repeat(40)}"), ('rest', '${'more '.repeat(60)}');`;
+      ready();
+      reads({ [name]: { 'seed.sql': `${row}\n` } });
+      const block = await localRepoContext(model, null, 'Where is mailLimit set?');
+      assert.ok(block.includes(`<local_code source="${name}/seed.sql"`) && !block.includes('Zq83'), block.slice(-700));
+      assert.equal(block.includes("'mailLimit', 'on'"), name === 'inside');
+    }
+  });
+  test('a row far below the columns of its insert is in the prompt without its password', async () => {
+    ready();
+    reads({ seeds: { 'users.sql': `insert into desk_users (id, login, password) values\n${Array.from({ length: 14 }, (_, i) => `  (${i}, 'desk_user${i}', 'hunter2${i}')`).join(',\n')};\nselect 'open' from desk_users;\n` } });
+    const block = await localRepoContext(model, null, 'Where is desk_users filled?');
+    assert.ok(block.includes('<local_code source="seeds/users.sql"') && block.includes("select 'open' from desk_users") && !block.includes('hunter2'), block.slice(-900));
   });
   /** The conversation as the app records it: one answer that quotes the code, then `more` ordinary exchanges. */
   const conversation = (key, answer, more = 0) => {

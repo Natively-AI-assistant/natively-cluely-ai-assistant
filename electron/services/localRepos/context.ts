@@ -110,8 +110,15 @@ function render(e: Excerpt): string {
     // is missing is not recognised as one.
     const from = e.at[i] > MAX_LINE_CHARS - 40 ? e.at[i] - 80 : 0;
     const start = Math.max(0, from - MAX_LINE_CHARS);
-    const clean = withoutSecrets(line.slice(start, from + MAX_LINE_CHARS * 2), e.file, all.slice(Math.max(0, at - 5), at)).slice(from - start);
-    return `${e.line + i}| ${from ? '… ' : ''}${clean.slice(0, MAX_LINE_CHARS)}${clean.length > MAX_LINE_CHARS || line.length > from + MAX_LINE_CHARS * 2 ? ' …' : ''}`;
+    let end = from, whole = '';
+    // With a long value hidden there is less left to show, so then more of the line is taken.
+    do {
+      end += MAX_LINE_CHARS * 2;
+      whole = withoutSecrets(line.slice(start, end), e.file, all.slice(Math.max(0, at - 5), at));
+    } while (end < Math.min(line.length, from + MAX_LINE_CHARS * 8) && whole.length < from - start + MAX_LINE_CHARS * 2);
+    // Just before the cut can stand a value without its end, which is not recognised as one.
+    const clean = whole.slice(from - start, end < line.length ? Math.max(0, whole.length - MAX_LINE_CHARS) : undefined);
+    return `${e.line + i}| ${from ? '… ' : ''}${clean.slice(0, MAX_LINE_CHARS)}${clean.length > MAX_LINE_CHARS || line.length > end ? ' …' : ''}`;
   }).join('\n').replace(/<(\/?)local_code/gi, '<$1_local_code');
   return `<local_code source="${source}" commit="${e.commit}">\n${body}\n</local_code>`;
 }
