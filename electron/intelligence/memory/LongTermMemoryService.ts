@@ -23,6 +23,19 @@ export interface LongTermMemoryConfig {
   hindsight?: HindsightConfig;
 }
 
+/**
+ * Without what was saved from a meeting that is not here any more. The server deletes
+ * it too (HindsightManager.meetingsDeleted), but only once it can be reached, and a
+ * summary sent before 2026-12-25 has no document of its own to delete.
+ */
+function withoutDeletedMeetings(memories: RecalledMemory[]): RecalledMemory[] {
+  const ids = memories.flatMap((m) => m.meetingId ?? []);
+  if (!ids.length) return memories;
+  const { DatabaseManager } = require('../../db/DatabaseManager') as typeof import('../../db/DatabaseManager');
+  const saved = new Set(DatabaseManager.getInstance().getMeetingHeadlines(ids).map((m) => m.id.toLowerCase()));
+  return memories.filter((m) => !m.meetingId || saved.has(m.meetingId));
+}
+
 export class LongTermMemoryService {
   private provider: MemoryProvider;
 
@@ -88,12 +101,12 @@ export class LongTermMemoryService {
     options: { timeoutMs?: number; maxResults?: number; includeProvenance?: boolean } = {},
   ): Promise<RecalledMemory[]> {
     try {
-      return await this.provider.recall(query, scope, {
+      return withoutDeletedMeetings(await this.provider.recall(query, scope, {
         timeoutMs: options.timeoutMs ?? 800,
         maxResults: options.maxResults ?? 8,
         // Only when asked — existing callers send exactly the options they always did.
         ...(options.includeProvenance ? { includeProvenance: true } : {}),
-      });
+      }));
     } catch {
       return [];
     }
