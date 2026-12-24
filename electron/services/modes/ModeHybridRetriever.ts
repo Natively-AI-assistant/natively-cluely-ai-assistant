@@ -140,9 +140,22 @@ export type ModeReferenceIndexStatus = 'pending' | 'indexing' | 'ready' | 'faile
  */
 export function isPlaceholderOnlyContent(content: string): boolean {
   const s = String(content ?? '');
-  if (!/\[Page \d+\]/.test(s)) return false;
-  const stripped = s.replace(/\[Page \d+\]/g, '').replace(/\s+/g, '');
-  return stripped.length < 40;
+  const [before, ...pages] = s.split(/\[Page \d+\]/);
+  if (!pages.length) return false;
+  const size = (text: string) => text.replace(/\s+/g, '').length;
+  if (pages.some((page) => size(page) > 200)) return false; // asked on every question: a text ends here, mostly at page 1
+  if (size(before + pages.join('')) < 40) return true;
+
+  // A scan with a line stamped on every page ("Scanned with…", "DocuSign
+  // Envelope ID…", "3 / 12") holds no more than one without (2026-12-24): it was
+  // embedded, and shown as Indexed. Short pages only, and four of them: an invoice
+  // in three copies says the same thing on every page too.
+  if (pages.length < 4 || before.trim()) return false;
+  const on = new Map<string, number>();
+  const linesOf = pages.map((page) => page.split('\n').map((line) => line.trim()).filter(Boolean));
+  for (const lines of linesOf) for (const line of new Set(lines)) on.set(line, (on.get(line) ?? 0) + 1);
+  const own = linesOf.flat().filter((line) => on.get(line)! < pages.length * 0.6 && !/^\D{0,8}\d+(?:\D{1,4}\d+)?$/.test(line));
+  return size(own.join('')) < 40;
 }
 
 const DEFAULT_TOKEN_BUDGET = 1800;
