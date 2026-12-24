@@ -20,7 +20,7 @@ const tokens = (s) => (s.match(/\{[^}]*\}|%[sd]|<\/?[a-zA-Z][^>]*>|\n/g) ?? []).
 
 test('pt is a supported language with its own native name', () => {
   const dict = read('i18n.tsx');
-  assert.match(dict, /export type Lang = [^;]*'pt'/);
+  assert.match(read('i18n.context.ts'), /export type Lang = [^;]*'pt'/);
   assert.match(dict, /const SUPPORTED_LANGS: Lang\[\] = \[[^\]]*'pt'/);
   assert.match(dict, /pt: 'Português \(Brasil\)'/);
   assert.match(dict, /pt: PT,/);

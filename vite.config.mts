@@ -4,6 +4,7 @@ import path from 'path'
 import { execFileSync } from 'node:child_process'
 import { version } from './package.json'
 import { cspInlineScriptHashes } from './scripts/lib/csp-inline-script-hashes.mjs'
+import { rendererChunk } from './scripts/lib/renderer-chunks.mjs'
 
 // Inject version so the React frontend can read it via import.meta.env.VITE_APP_VERSION
 process.env.VITE_APP_VERSION = version;
@@ -94,8 +95,8 @@ export default defineConfig({
                 // entry. Splitting react from animation libs and editor/
                 // markdown stacks gives the browser cache a much finer
                 // re-use story — a settings-page tweak no longer invalidates
-                // the giant React vendor chunk. Entries are matched by
-                // substring against the import path.
+                // the giant React vendor chunk. The packages of each chunk are
+                // listed in scripts/lib/renderer-chunks.mjs, by package name.
                 //
                 // media-vendor was REMOVED as a manual chunk (2026-09-03).
                 // tesseract.js / three / qrcode / jspdf have no static importer
@@ -104,29 +105,7 @@ export default defineConfig({
                 // which made the ENTRY statically import 382 kB of media
                 // libraries, modulepreloaded by every window. Left unlisted,
                 // they land in whichever dynamic chunk actually pulls them.
-                manualChunks: {
-                    'react-vendor': ['react', 'react-dom', 'scheduler'],
-                    'animation-vendor': ['framer-motion'],
-                    'icon-vendor': ['lucide-react', 'react-icons'],
-                    'radix-vendor': [
-                        '@radix-ui/react-dialog',
-                        '@radix-ui/react-toast',
-                    ],
-                    'markdown-vendor': [
-                        'react-markdown',
-                        'remark-gfm',
-                        'remark-math',
-                        'rehype-katex',
-                        'katex',
-                        'react-syntax-highlighter',
-                        'marked',
-                    ],
-                    'data-vendor': [
-                        '@tanstack/react-query',
-                        '@huggingface/transformers',
-                        'axios',
-                    ],
-                }
+                manualChunks: rendererChunk,
             }
         }
     }
