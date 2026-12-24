@@ -66,7 +66,7 @@ test('main: keys go only to the session\'s window; the notes window is never act
   assert.match(helper, /if \(attachNoActivate\(win\)\) applied\.push\('noActivate'\)/);
   assert.match(helper, /this\.stealthTyping\(\)\?\.setNotesWindow\(win\)/);
   assert.match(helper, /public toggle\(\): boolean \{[\s\S]*?this\.open\(\{ activate: false \}\)/);
-  assert.match(helper, /this\.stealthTyping\(\)\?\.stopIfTarget\('notes'\)\s*win\.hide\(\)/, 'hiding ends its session');
+  assert.match(helper, /this\.stealthTyping\(\)\?\.stopIfTarget\('notes'\)\s*if \(win\.isVisible\(\)\) win\.hide\(\)/, 'hiding ends its session');
   assert.match(helper, /win\.on\('focus', \(\) => \{\s*this\.stealthTyping\(\)\?\.stopIfTarget\('overlay'\)/);
 });
 
