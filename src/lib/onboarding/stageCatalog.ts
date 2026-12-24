@@ -88,14 +88,23 @@ const hasNoKeys = (s: UserState) => !s.hasNativelyKey && !s.hasOwnAiKey;
 /** No promotional card during a free trial, none for Max/Ultra subscribers. */
 const promoAudience = (s: UserState) => !s.hasTrialToken && s.planTier !== 'max' && s.planTier !== 'ultra' && s.planTier !== 'unlimited';
 
-/** The holiday sale card for one season: only while that season's sale runs, by this computer's clock. */
+/**
+ * The holiday sale card for one season: only while that season's sale runs, by
+ * this computer's clock. It shows as soon as it can (Evin, 2026-12-24): the
+ * ledger's `sale` class skips day one and the 72 h promo budget, and it may pass
+ * this launch's one card. The slot, the 60 s spacing, the home screen and the
+ * no-meeting rule still hold. On the Welcome launch it follows the card after
+ * permissions (Plans), so a new user meets the plans before a price cut on them.
+ */
 const holidaySaleStage = (id: 'xmas_sale' | 'newyear_sale', sale: HolidaySale, order: number): StageConfig => ({
   id,
   order,
   card: id,
-  triggers: home(10_000),
+  triggers: home(4_000),
   customPredicate: (ctx) =>
-    holidaySaleOn(ctx.now) === sale && promoAudience(ctx.userState) && holidaySaleRelevant(ctx.userState),
+    holidaySaleOn(ctx.now) === sale && promoAudience(ctx.userState) && holidaySaleRelevant(ctx.userState)
+    && (ctx.welcomeLaunch !== true || (ctx.launchShown ?? []).some((shown) => shown !== 'permissions')),
+  bypassesLaunchCap: () => true,
 });
 
 export const STAGE_ORDER: ToasterId[] = [
@@ -103,6 +112,8 @@ export const STAGE_ORDER: ToasterId[] = [
   'auto_answer_paid',
   'auto_answer_free',
   'server_notice',
+  'xmas_sale',
+  'newyear_sale',
   'plans',
   'demo_video',
   'natively_api_new',
@@ -110,8 +121,6 @@ export const STAGE_ORDER: ToasterId[] = [
   'found_us',
   'profile_intelligence',
   'modes_manager',
-  'xmas_sale',
-  'newyear_sale',
   'max_ultra',
   'natively_api_existing',
   'profile_ad',
@@ -182,6 +191,11 @@ export const STAGES: StageConfig[] = [
     customPredicate: (ctx) => ctx.userState.serverNotice !== null && !ctx.meetingActive && ctx.welcomeLaunch !== true,
     bypassesLaunchCap: (s) => s.serverNotice !== null,
   },
+
+  // ── The holiday sale (2026-12-24, src/lib/holidaySale.mjs) ─────
+  // Before every other offer, and past the card limits: it ends within days.
+  holidaySaleStage('xmas_sale', 'christmas', 1.7),
+  holidaySaleStage('newyear_sale', 'newyear', 1.8),
 
   // ── Onboarding (day 1 allowed, one per launch) ────────────────
   // Natively Plans: the first card after getting started (welcome → tour →
@@ -289,9 +303,6 @@ export const STAGES: StageConfig[] = [
   },
 
   // ── Promotional (1 per 72 h, from 24 h after first launch; order = priority) ──
-  // The holiday sale first: it ends, the others can wait (src/lib/holidaySale.mjs).
-  holidaySaleStage('xmas_sale', 'christmas', 8),
-  holidaySaleStage('newyear_sale', 'newyear', 9),
   {
     id: 'max_ultra',
     order: 10,

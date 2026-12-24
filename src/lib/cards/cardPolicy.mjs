@@ -16,6 +16,7 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
  * Survey cards ask, they do not sell: they neither spend nor wait for the promo
  * budget, day one or the onboarding gap. Each keeps its own spacing (`gapMs`
  * after every showing) and stops after `maxShows`.
+ * Sale cards are dated: they wait only for their own "Not now".
  */
 export const CARDS = Object.freeze({
   plans: Object.freeze({ cls: 'onboarding', priority: null }),
@@ -24,11 +25,13 @@ export const CARDS = Object.freeze({
   natively_api_new: Object.freeze({ cls: 'onboarding', priority: null }),
   // The full setup & demo film (src/components/onboarding/DemoVideoToaster.tsx).
   demo_video: Object.freeze({ cls: 'onboarding', priority: null }),
-  // The holiday sale (2026-12-24, src/lib/holidaySale.mjs). Dated, so it goes before
-  // the promos that can wait. Two ids: "Not now" at Christmas (a 7-day wait) or a
-  // checkout opened then and not paid must not use up the New Year one.
-  xmas_sale: Object.freeze({ cls: 'promo', priority: 0 }),
-  newyear_sale: Object.freeze({ cls: 'promo', priority: 0 }),
+  // The holiday sale (2026-12-24, src/lib/holidaySale.mjs). It lasts days, so it is
+  // shown as soon as the app allows (Evin): no day one, no promo budget, no gap after a
+  // server notice. Its showing does spend the budget, so no other promo follows it for
+  // 72 hours. Two ids: "Not now" at Christmas (a 7-day wait) or a checkout opened then
+  // and not paid must not use up the New Year one.
+  xmas_sale: Object.freeze({ cls: 'sale', priority: null }),
+  newyear_sale: Object.freeze({ cls: 'sale', priority: null }),
   max_ultra: Object.freeze({ cls: 'promo', priority: 1, actedRetiresUntilCycleEnd: true }),
   natively_api_existing: Object.freeze({ cls: 'promo', priority: 2 }),
   profile_ad: Object.freeze({ cls: 'promo', priority: 3 }),
@@ -112,7 +115,7 @@ function withEntry(ledger, id, entry) {
 /**
  * Apply what happened to a card. Returns a NEW ledger; the input is untouched.
  *
- * - shown: counts the showing; a promotional card also spends the budget; a
+ * - shown: counts the showing; a promotional or sale card also spends the budget; a
  *   survey waits `gapMs` for the next and retires at `maxShows`.
  * - acted: retires the card, except the browser extension (one follow-up
  *   after 7 days) and Max/Ultra (retired until `meta.until`, the cycle end).
@@ -147,7 +150,7 @@ export function applyOutcome(ledger, id, outcome, now, meta = {}) {
         return withEntry(ledger, id, shows >= card.maxShows ? { ...entry, retired: true, retiredReason: 'shows' } : entry);
       }
       const next = withEntry(ledger, id, { ...e, shows: e.shows + 1, lastShownAt: now });
-      return card.cls === 'promo' ? { ...next, lastPromoShownAt: now } : next;
+      return card.cls === 'promo' || card.cls === 'sale' ? { ...next, lastPromoShownAt: now } : next;
     }
 
     case 'never':
@@ -243,7 +246,7 @@ export function dayOneOver(ledger, now) {
  * Milliseconds until the ledger allows this card (0 = now), or null when it
  * never will (retired, or not a card). Promotional cards also wait for day one
  * and the promo budget; onboarding cards for 24 hours after the last onboarding
- * card; survey cards only for their own wait. Promotional cards also wait 24
+ * card; survey and sale cards only for their own wait. Promotional cards also wait 24
  * hours after a server notice; a server notice waits only 24 hours after a
  * promotional card. The scheduler turns this into its next deadline and adds the
  * per-launch cap, which the ledger cannot know.

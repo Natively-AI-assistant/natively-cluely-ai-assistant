@@ -119,7 +119,7 @@ test('the stage: order 1.6, card server_notice, after auto_answer_free in STAGE_
   assert.equal(stage.triggers.requiresMeetingInactive, true);
   const i = STAGE_ORDER.indexOf('server_notice');
   assert.equal(STAGE_ORDER[i - 1], 'auto_answer_free');
-  assert.equal(STAGE_ORDER[i + 1], 'plans');
+  assert.deepEqual(STAGE_ORDER.slice(i + 1, i + 4), ['xmas_sale', 'newyear_sale', 'plans'], 'the dated sale (2026-12-24), then Plans');
 });
 
 test('the stage: default user state has no server notice', () => {
