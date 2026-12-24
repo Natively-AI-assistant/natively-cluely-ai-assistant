@@ -77,6 +77,12 @@ describe('a file in an old encoding', () => {
     for (const from of ['de-DE', 'en-GB']) assert.equal(decodeText(encode(TEXTS[from][0], 'windows-1252'), ['ru-RU', 'ja-JP', 'pl-PL']), TEXTS[from][0]);
   });
 
+  test('a pound, yen or cent sign before a unit is no letter of another language', () => {
+    const texts = ['Year,Revenue (£m)\n2023,14.2\n', 'Region,Sales £k\nNorth,140\n', 'Costs in £bn\n3\n', 'Turnover (£million)\n5\n', 'Net £Value,Gross £Value\n1,2\n', 'Budget (¥m)\n120\n', 'Rate ¢per unit\n5\n', 'We don’t report in £k\n'];
+    for (const text of texts) for (const here of ['en-GB', 'en-US', 'de-DE', 'ja-JP']) assert.equal(decodeText(encode(text, 'windows-1252'), [here]), text, here);
+    assert.equal(decodeText(encode('Miasto;Kwota\nŁódź;5\n', 'windows-1250'), ['en-US']), 'Miasto;Kwota\nŁódź;5\n', 'and "£ódŸ" still is one');
+  });
+
   test('one character in a long English file is enough', () => {
     const text = 'id,comment\n' + '1,fine\n'.repeat(20_000) + '2,we don’t ship there\n';
     assert.equal(decodeText(encode(text, 'windows-1252'), ['en-US']), text);

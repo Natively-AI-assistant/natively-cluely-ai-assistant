@@ -32,7 +32,7 @@ const OUT_OF_PLACE = [
   '[\\ufffd\\u0080-\\u009f\\uff61-\\uff9f\\p{Co}\\p{Cn}]',                       // no character, or half a one
   '(?<=\\p{Ll})(?![A-Z])\\p{Lu}|(?<=\\p{Lu})(?![A-Z])\\p{Lu}(?=\\p{Ll})',      // a capital inside a word: "fŸr", "MŸller"
   '(?<=\\p{L})[^\\x00-\\x7f\\p{L}\\p{M}\\p{Nd}\\s‘’–—…·・]+(?=\\p{L})',         // a sign inside a word: "M¸ller"
-  '(?<=\\p{L})[§¶¿¡¸¨¬¤¦¯‡†‰ˆ˜](?!\\p{L})|[£¥¢](?=\\p{L})',                     // or on its wrong side: "Wei§", "£ódź"
+  '(?<=\\p{L})[§¶¿¡¸¨¬¤¦¯‡†‰ˆ˜](?!\\p{L})|[£¥¢](?=(?![A-Za-z])\\p{L})',         // or on its wrong side: "Wei§", "£ódź", but not "£m", "£k"
   '(?<!\\p{L})(?![A-Z])\\p{Lu}(?=\\d)',                                         // "Ł5" for "£5"
   '[\\u00c0-\\u024f]{3,}',                                                      // "Êëèåíò"
   `(?<=[${LATIN}])[${OTHER_ALPHABETS}]|(?<=[${OTHER_ALPHABETS}])[${LATIN}]`,    // two alphabets in one word: "Mьller"
