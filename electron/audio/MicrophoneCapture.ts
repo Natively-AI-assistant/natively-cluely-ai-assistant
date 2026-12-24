@@ -20,6 +20,14 @@ const RustMicCapture: any = rendererCaptureFallbackActive(!!NativeModule?.Microp
        require('./fallback/rendererCaptureMonitor').RendererMicCapture)
     : NativeModule?.MicrophoneCapture;
 
+// A running microphone delivers all the time: in a silent room the native side
+// still sends a keep-alive every 100 ms. None for this long and its device is
+// gone. cpal reports that on macOS only for a device picked by name; the default
+// one just ended, and the user went untranscribed for the rest of the meeting.
+// Counted in ticks, not by the clock: a computer that slept missed nothing.
+const SILENT_STREAM_TICK_MS = 2_500;
+const SILENT_STREAM_TICKS = 4;
+
 export class MicrophoneCapture extends EventEmitter {
     private monitor: any = null;
     private isRecording: boolean = false;
@@ -57,6 +65,8 @@ export class MicrophoneCapture extends EventEmitter {
     // chunk, an error, stop(), or after the start window. SystemAudioCapture
     // drains the native capture log; the microphone has no drain of its own.
     private readonly startWatch = new CaptureStartWatch('mic');
+    private silentTicks = 0;
+    private silentStreamTimer: NodeJS.Timeout | null = null;
 
     constructor(deviceId?: string | null) {
         super();
@@ -71,6 +81,28 @@ export class MicrophoneCapture extends EventEmitter {
             // the gated post-stop() pre-warm path.
             console.log(`[MicrophoneCapture] Initialized wrapper (lazy). Device ID: ${this.deviceId || 'default'}`);
         }
+    }
+
+    /** Has not delivered for a few seconds, or not at all. A silent room is not silent here (see above). */
+    public isSilent(): boolean {
+        return !this.silentStreamTimer || this.silentTicks > 1;
+    }
+
+    /** Runs from the first chunk on. A first one that never comes is main's stuck watchdog. */
+    private watchForSilentStream(): void {
+        this.silentTicks = 0;
+        if (this.silentStreamTimer) return;
+        this.silentStreamTimer = setInterval(() => {
+            if (++this.silentTicks < SILENT_STREAM_TICKS) return;
+            this.endSilentStreamWatch();
+            this.emit('error', new Error('The microphone stopped delivering audio'));
+        }, SILENT_STREAM_TICK_MS);
+        this.silentStreamTimer.unref?.();
+    }
+
+    private endSilentStreamWatch(): void {
+        if (this.silentStreamTimer) clearInterval(this.silentStreamTimer);
+        this.silentStreamTimer = null;
     }
 
     public getSampleRate(): number {
@@ -208,6 +240,7 @@ export class MicrophoneCapture extends EventEmitter {
                     this.startWatch.settle('error');
                     this.isRecording = false; // Allow recovery via restart
                     this.preWarmEnabled = false;
+                    this.endSilentStreamWatch();
                     this.emit('error', err);
                     return;
                 }
@@ -217,6 +250,7 @@ export class MicrophoneCapture extends EventEmitter {
                     // side; drop them so STT.finalize() sees a clean audio-end.
                     if (!this.isRecording) return;
                     if (this.startWatch.isActive()) this.startWatch.settle('flowing');
+                    this.watchForSilentStream();
                     // Debug: log occasionally
                     if (Math.random() < 0.05) {
                         console.log(`[MicrophoneCapture] Emitting chunk: ${chunk.length} bytes to JS`);
@@ -306,6 +340,7 @@ export class MicrophoneCapture extends EventEmitter {
 
         console.log('[MicrophoneCapture] Stopping capture (deferred native teardown)...');
         this.isRecording = false;
+        this.endSilentStreamWatch();
         // Keep the start breadcrumb until the native stop below returns: it joins
         // the capture thread, which may still be inside the start.
         const startToken = this.startWatch.token();
