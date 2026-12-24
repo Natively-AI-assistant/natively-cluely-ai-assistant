@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
+import { LanguageContext, type Lang } from './i18n.context';
 import { RU_GENERATED } from './i18n.ru.generated';
 import { RU_GENERATED2 } from './i18n.ru.generated2';
 import { ZH_GENERATED } from './i18n.zh.generated';
@@ -38,7 +39,7 @@ import { XMAS_THEME_RU, XMAS_THEME_ZH, XMAS_THEME_JA, XMAS_THEME_ES, XMAS_THEME_
 // General). Abbreviations that read the same in every language — API, AI, STT,
 // RAG, URL, JSON, etc. — are intentionally left untranslated.
 
-export type Lang = 'en' | 'ru' | 'zh' | 'ja' | 'es' | 'pt';
+export { useLanguage, useT, type Lang } from './i18n.context';
 
 const STORAGE_KEY = 'natively_lang';
 const SUPPORTED_LANGS: Lang[] = ['en', 'ru', 'zh', 'ja', 'es', 'pt'];
@@ -478,18 +479,6 @@ const DICT: Record<Exclude<Lang, 'en'>, Record<string, string>> = {
     pt: PT,
 };
 
-interface LanguageContextValue {
-    lang: Lang;
-    setLang: (l: Lang) => void;
-    t: (text: string) => string;
-}
-
-const LanguageContext = createContext<LanguageContextValue>({
-    lang: 'en',
-    setLang: () => {},
-    t: (text: string) => text,
-});
-
 function readStoredLang(): Lang {
     try {
         const v = localStorage.getItem(STORAGE_KEY);
@@ -530,12 +519,3 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         </LanguageContext.Provider>
     );
 };
-
-export function useLanguage(): LanguageContextValue {
-    return useContext(LanguageContext);
-}
-
-// Convenience hook: `const t = useT();` then `t('Save')`.
-export function useT(): (text: string) => string {
-    return useContext(LanguageContext).t;
-}
