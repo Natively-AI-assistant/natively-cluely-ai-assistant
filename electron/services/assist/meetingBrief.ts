@@ -15,7 +15,7 @@
 //
 // Pure apart from nothing: every input is passed in. No platform branches.
 
-import { localDay } from '../outputs/notesDocument';
+import { localDay } from '../../utils/localDay';
 import { buildLastTimeRecap, findPreviousSeriesMeeting, type LastTimeRecap } from '../meeting/recurringMeetings';
 import { displayName, ownerIsPerson, type UserIdentity } from './assistPeople';
 import { ASSIST_LONGEST_LOOKBACK_DAYS, clip, latestTaskStates, meetingEmails, meetingTitle, readOpenQuestions, type AssistMeeting } from './assistNotes';

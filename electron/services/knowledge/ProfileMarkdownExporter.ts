@@ -13,7 +13,7 @@
 // / JD text into the bundle (privacy — the raw document stays in the premium
 // store; the bundle is the curated, card-level view).
 
-import { localDay } from '../outputs/notesDocument';
+import { localDay } from '../../utils/localDay';
 import { yamlEscapeScalar, yamlList, okfTypeFor } from './OkfMarkdownExporter';
 import type { ExportedFile } from './OkfMarkdownExporter';
 import type { KnowledgeCard, KnowledgePack } from './types';

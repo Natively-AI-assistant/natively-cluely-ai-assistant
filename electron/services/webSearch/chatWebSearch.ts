@@ -14,7 +14,7 @@
 // Pure apart from the provider passed in, so intent detection and the prompt
 // block are tested without the network.
 
-import { localDay } from '../outputs/notesDocument';
+import { localDay } from '../../utils/localDay';
 
 export type WebSearchIntent =
   | { kind: 'none' }

@@ -110,7 +110,7 @@ import { resolveVisionPolicy, readScreenUnderstandingMode, isLocalVisionProvider
 import { profileInterceptAllowedByRoute, modeAnswerType, type StreamRouteOptions } from "./llm/streamContextPolicy"
 import type { ActiveModeDocumentGroundingInfo } from "./services/ModesManager"
 import type { TranscriptTurn } from "./llm/transcriptCleaner"
-import { applyCurlVariables, getByPath, injectImageIntoMessages, flattenStructuredJsonAnswer, blockedInfrastructureHost } from './utils/curlUtils';
+import { applyCurlVariables, getByPath, flattenStructuredJsonAnswer, blockedInfrastructureHost, imageMimeTypeFromPath, type CurlPicture } from './utils/curlUtils';
 import { getImageOptimizer } from './services/screen/ImageOptimizer';
 import { isPhoneImagePath, visionImageEdge } from './utils/phoneImage';
 import { NATIVELY_API_JPEG, isPngOrJpeg, preparedJpeg } from './services/screen/preparedJpeg';
@@ -2904,7 +2904,7 @@ export class LLMHelper {
           systemPrompt,
           userPrompt,
           '',
-          imagePath,
+          [imagePath],
           this.customProvider.responsePath,
         );
       }
@@ -6098,7 +6098,7 @@ let isMultimodal = !!(imagePaths?.length);
       const customProvidersOff = this.isProviderDisabled('custom');
 
       if (this.activeCurlProvider && !customProvidersOff) {
-        return await this.chatWithCurl(cloudUserContent, skipSystemPrompt ? undefined : this.injectLanguageInstruction(systemPromptOverride || CUSTOM_SYSTEM_PROMPT), cloudImagePaths?.[0]);
+        return await this.chatWithCurl(cloudUserContent, skipSystemPrompt ? undefined : this.injectLanguageInstruction(systemPromptOverride || CUSTOM_SYSTEM_PROMPT), cloudImagePaths);
       }
 
       if (this.customProvider && !customProvidersOff) {
@@ -6118,7 +6118,7 @@ let isMultimodal = !!(imagePaths?.length);
           customSystemPrompt,
           message,
           shouldOmitContext ? "" : context || "",
-          cloudImagePaths?.[0],
+          cloudImagePaths,
           this.customProvider.responsePath
         );
         return this.processResponse(response);
@@ -9654,10 +9654,43 @@ let isMultimodal = !!(imagePaths?.length);
     return text;
   }
 
+  /**
+   * The screenshots as a custom endpoint gets them. Shrunk: a raw retina PNG (3 to 15 MB) is over
+   * what most APIs take, and answered with HTTP 400 (2026-07-19). With the type of the bytes sent,
+   * which are JPEG although the screenshot is a .png: vLLM, llama.cpp and Anthropic go by it. A
+   * picture that cannot be shrunk is sent as it is, one that cannot be read is left out
+   * (`strict`, Direct Assist: refused).
+   */
+  private async customEndpointPictures(paths: readonly string[], questionLength: number, strict = false): Promise<CurlPicture[]> {
+    const pictures: CurlPicture[] = [];
+    for (const imagePath of paths) {
+      try {
+        const optimized = await getImageOptimizer().optimize(imagePath, {
+          profile: this.imageProfileFor('balanced', questionLength),
+          provider: 'custom',
+          cacheKey: imagePath,
+        });
+        pictures.push({ base64: await getImageOptimizer().getBase64(optimized), mimeType: imageMimeTypeFromPath(optimized.path) });
+      } catch (e) {
+        if (!strict) console.warn('[LLMHelper] Custom endpoint: image optimization failed, falling back to raw read:', e);
+        try {
+          pictures.push({ base64: (await fs.promises.readFile(imagePath)).toString('base64'), mimeType: imageMimeTypeFromPath(imagePath) });
+        } catch (e2) {
+          if (strict) throw new DirectAssistError('INVALID_ATTACHMENT', 'The image attachment could not be read.');
+          console.warn('[LLMHelper] Custom endpoint: failed to read image:', e2);
+        }
+      }
+    }
+    return pictures;
+  }
+
+  /** An endpoint that takes one picture refuses several with one of these: asked again with the first alone. */
+  private static readonly MAYBE_TOO_MANY_PICTURES = new Set([400, 413, 422]);
+
   // The handler for cURL requests
-  public async chatWithCurl(userMessage: string, systemPrompt?: string, imagePath?: string): Promise<string> {
+  public async chatWithCurl(userMessage: string, systemPrompt?: string, imagePaths: string[] = []): Promise<string> {
     if (!this.activeCurlProvider) throw new Error("No cURL provider active");
-    this.assertOutboundScopes('custom_curl', userMessage, imagePath ? [imagePath] : undefined);
+    this.assertOutboundScopes('custom_curl', userMessage, imagePaths);
 
     const { curlCommand, responsePath } = this.activeCurlProvider;
 
@@ -9665,35 +9698,8 @@ let isMultimodal = !!(imagePaths?.length);
     // @ts-ignore
     const curlConfig = curl2Json(curlCommand);
 
-    // 2. Prepare Image (if any)
-    //
-    // Same optimizer the other two executors use. This lane was left on the raw
-    // read when the 2026-07-19 fix landed, so it still carried the multi-megabyte
-    // PNG that produced HTTP 400s (see CustomProviderScreenshotSize2026_07_19).
-    // imageTypePath tracks the ENCODED file so the declared mime matches the
-    // bytes — the optimizer emits JPEG from a .png screenshot.
-    let base64Image = "";
-    let imageTypePath = imagePath;
-    if (imagePath) {
-      try {
-        const optimized = await getImageOptimizer().optimize(imagePath, {
-          profile: this.imageProfileFor('balanced', userMessage?.length ?? 0),
-          provider: 'custom',
-          cacheKey: imagePath,
-        });
-        base64Image = await getImageOptimizer().getBase64(optimized);
-        imageTypePath = optimized.path;
-      } catch (e) {
-        console.warn("[LLMHelper] chatWithCurl: image optimization failed, falling back to raw read:", e);
-        try {
-          const imageData = await fs.promises.readFile(imagePath);
-          base64Image = imageData.toString("base64");
-          imageTypePath = imagePath;
-        } catch (e2) {
-          console.warn("[LLMHelper] chatWithCurl: failed to read image:", e2);
-        }
-      }
-    }
+    // 2. Prepare Images (if any)
+    const pictures = await this.customEndpointPictures(imagePaths, userMessage?.length ?? 0);
 
     // 3. Prepare Variables
     // We combine System Prompt + User Message into {{TEXT}} for simplicity in raw mode.
@@ -9706,21 +9712,13 @@ let isMultimodal = !!(imagePaths?.length);
       // model as the literal characters \" and \n. Serialization is the
       // serializer's job; the value goes in as the user wrote it.
       TEXT: fullPrompt,
-      IMAGE_BASE64: base64Image,
     };
 
-    // 4. Inject Variables into URL, Headers, and Body
+    // 4. Inject Variables and pictures into URL, Headers, and Body
     // One helper for all three executors: the body keeps the raw values it
     // needs, while the URL is percent-encoded and header values have control
     // characters stripped. See applyCurlVariables.
-    const { url, headers, data: _sub } = applyCurlVariables(curlConfig, variables);
-    let data = _sub;
-
-    // 4a. Auto-upgrade last user message to multimodal content array when an image is present.
-    //     imageTypePath — not imagePath — so the declared mime matches the bytes.
-    if (base64Image && imageTypePath) {
-      data = injectImageIntoMessages(data, base64Image, imageTypePath);
-    }
+    const { url, headers, data } = applyCurlVariables(curlConfig, variables, pictures);
 
     // 4b. NO validateUrlForSsrf here — deliberately, and this is a behavior
     //     CHANGE from the previous code.
@@ -9904,55 +9902,16 @@ let isMultimodal = !!(imagePaths?.length);
     systemPrompt: string,
     rawUserMessage: string,
     context: string,
-    imagePath?: string,
+    imagePaths: string[] = [],
     responsePath?: string,
   ): Promise<string> {
-    this.assertOutboundScopes('custom_provider', combinedMessage, imagePath ? [imagePath] : undefined);
+    this.assertOutboundScopes('custom_provider', combinedMessage, imagePaths);
 
     // 1. Parse cURL to JSON object
     const requestConfig = curl2Json(curlCommand);
 
-    // 2. Prepare Image (if any)
-    //
-    // 2026-07-19 Custom Provider HTTP 400 fix: route the screenshot through
-    // getImageOptimizer() so retina-sized PNGs (often 3-15 MB → 4-20 MB after
-    // base64) get resized to <=1280px and recompressed as JPEG q85 with a 3.5
-    // MB cap. Anthropic rejects images larger than 10 MB base64-encoded, and
-    // OpenRouter forwards that rejection as a 400. Falls back to the raw read
-    // on optimizer failure so a Sharp crash never blocks a vision request.
-    let base64Image = "";
-    // The path whose EXTENSION describes the bytes in `base64Image`. The
-    // optimizer re-encodes a .png screenshot as JPEG, so handing the original
-    // path to injectImageIntoMessages (which derives the mime from it via
-    // imageMimeTypeFromPath) declared `data:image/png` over JPEG bytes.
-    // OpenAI/Anthropic sniff magic bytes and tolerate that; self-hosted vLLM
-    // and llama.cpp decode by the DECLARED type and reject. Track the encoded
-    // file instead, and fall back to the source only when optimization failed
-    // and the raw bytes really are the original .png.
-    let imageTypePath = imagePath;
-    if (imagePath) {
-      try {
-        const optimized = await getImageOptimizer().optimize(imagePath, {
-          profile: this.imageProfileFor('balanced', rawUserMessage?.length ?? 0),
-          provider: 'custom',
-          cacheKey: imagePath,
-        });
-        base64Image = await getImageOptimizer().getBase64(optimized);
-        imageTypePath = optimized.path;
-      } catch (e) {
-        console.warn(
-          "[LLMHelper] executeCustomProvider: image optimization failed, falling back to raw read:",
-          e,
-        );
-        try {
-          const imageData = await fs.promises.readFile(imagePath);
-          base64Image = imageData.toString("base64");
-          imageTypePath = imagePath;
-        } catch (e2) {
-          console.warn("Failed to read image for Custom Provider:", e2);
-        }
-      }
-    }
+    // 2. Prepare Images (if any)
+    const pictures = await this.customEndpointPictures(imagePaths, rawUserMessage?.length ?? 0);
 
     // 3. Prepare Variables
     const variables = {
@@ -9961,24 +9920,13 @@ let isMultimodal = !!(imagePaths?.length);
       SYSTEM_PROMPT: systemPrompt,       // Raw System Prompt
       USER_MESSAGE: rawUserMessage,      // Raw User Message
       CONTEXT: context,                  // Raw Context
-      IMAGE_BASE64: base64Image,         // Base64 encoded image string
     };
 
-    // 4. Inject Variables into URL, Headers, and Body
+    // 4. Inject Variables and pictures into URL, Headers, and Body
     // One helper for all three executors: the body keeps the raw values it
     // needs, while the URL is percent-encoded and header values have control
     // characters stripped. See applyCurlVariables.
-    const { url, headers, data: _sub } = applyCurlVariables(requestConfig, variables);
-    let body = _sub;
-
-    // 4a. Auto-upgrade last user message to multimodal content array when an image
-    //     is present and the body follows the OpenAI messages format.
-    //     This is a no-op for non-OpenAI formats and for templates that already
-    //     include a proper image_url part, so it is fully backward-compatible.
-    //     imageTypePath — not imagePath — so the declared mime matches the bytes.
-    if (base64Image && imageTypePath) {
-      body = injectImageIntoMessages(body, base64Image, imageTypePath);
-    }
+    const { url, headers, data: body } = applyCurlVariables(requestConfig, variables, pictures);
 
     // Refuse only cloud/container metadata hosts — see blockedInfrastructureHost
     // for why the old broad SSRF check is deliberately not used here. Thrown, not
@@ -10027,12 +9975,17 @@ let isMultimodal = !!(imagePaths?.length);
       });
       clearTimeout(customTimeout);
 
-      const data = await response.json();
       console.log(`[LLMHelper] Custom Provider response received`, { status: response.status, ok: response.ok });
 
       if (!response.ok) {
+        // Before the body is read: an error page that is not JSON hid the status.
+        void response.body?.cancel().catch(() => {});
+        if (pictures.length > 1 && LLMHelper.MAYBE_TOO_MANY_PICTURES.has(response.status)) {
+          return await this.executeCustomProvider(curlCommand, combinedMessage, systemPrompt, rawUserMessage, context, imagePaths.slice(0, 1), responsePath);
+        }
         throw new Error(`Custom Provider HTTP ${response.status}`);
       }
+      const data = await response.json();
 
       // 6. Extract Answer — the user's configured responsePath first, then the
       //    shape heuristics. See extractCustomAnswer.
@@ -10105,8 +10058,9 @@ let isMultimodal = !!(imagePaths?.length);
   private extractFromCommonFormats(data: any): string {
     if (!data || typeof data === 'string') return data || "";
 
-    // Ollama format: { response: "..." }
+    // Ollama format: { response: "..." } from /api/generate, { message: { content: "..." } } from /api/chat
     if (typeof data.response === 'string') return data.response;
+    if (!data.choices && typeof data.message?.content === 'string') return data.message.content;
 
     // OpenAI format: { choices: [{ message: { content: "..." } }] }
     if (data.choices?.[0]?.message?.content) return data.choices[0].message.content;
@@ -10117,8 +10071,10 @@ let isMultimodal = !!(imagePaths?.length);
     // NOTE: reasoning_content (model's thinking process) is intentionally NOT extracted
     // to avoid showing internal reasoning to users. Only final content is returned.
 
-    // Anthropic format: { content: [{ text: "..." }] }
-    if (Array.isArray(data.content) && data.content[0]?.text) return data.content[0].text;
+    // Anthropic format: { content: [{ text: "..." }] }, with "stream": true one event per piece (only the
+    // delta events hold answer text; thinking has its own field)
+    if (Array.isArray(data.content) && data.content.some((part: any) => part?.text)) return data.content.map((part: any) => part?.text ?? '').join('');
+    if (/^(?:message|content_block)_(?:start|delta|stop)$|^ping$/.test(data.type)) return typeof data.delta?.text === 'string' ? data.delta.text : '';
 
     // Generic text field
     if (typeof data.text === 'string') return data.text;
@@ -10461,7 +10417,7 @@ let isMultimodal = !!(imagePaths?.length);
             systemPrompt,
             userPrompt,
             "",
-            imagePaths[0],
+            imagePaths,
             this.customProvider!.responsePath
           )
         });
@@ -10484,14 +10440,14 @@ let isMultimodal = !!(imagePaths?.length);
     if (this.activeCurlProvider && !this.customProvider && !customProvidersOff) {
       localProviders.push({
         name: `cURL Provider (${this.activeCurlProvider.name})`,
-        execute: () => this.chatWithCurl(userPrompt, systemPrompt, isMultimodal ? imagePaths[0] : undefined)
+        execute: () => this.chatWithCurl(userPrompt, systemPrompt, isMultimodal ? imagePaths : undefined)
       });
     }
 
     if (this.useOllama) {
       localProviders.push({
         name: `Ollama (${this.ollamaModel})`,
-        execute: () => this.callOllama(`${systemPrompt}\n\n${userPrompt}`, isMultimodal ? imagePaths[0] : undefined)
+        execute: () => this.callOllama(`${systemPrompt}\n\n${userPrompt}`, isMultimodal ? imagePaths : undefined)
       });
     }
 
@@ -10754,7 +10710,7 @@ let isMultimodal = !!(imagePaths?.length);
     const geminiSystemForCache = skipSystemPrompt ? undefined : this.injectLanguageInstruction(v2StreamBase ?? HARD_SYSTEM_PROMPT);
 
     if (this.useOllama) {
-      const response = await this.callOllama(combinedMessages.gemini, imagePaths?.[0]);
+      const response = await this.callOllama(combinedMessages.gemini, imagePaths);
       yield response;
       return;
     }
@@ -13540,7 +13496,7 @@ let isMultimodal = !!(imagePaths?.length);
         finalSystemPrompt,
         message,
         context || "",
-        imagePaths?.[0],
+        imagePaths,
         this.activeCurlProvider.responsePath
       );
       yield response;
@@ -15654,20 +15610,11 @@ let isMultimodal = !!(imagePaths?.length);
 
     // @ts-ignore third-party parser has no useful declaration for its result
     const curlConfig = curl2Json(provider.curlCommand);
-    let base64Image = '';
-    const imagePath = imagePaths[0];
-    if (imagePath) {
-      try {
-        base64Image = (await fs.promises.readFile(imagePath)).toString('base64');
-      } catch {
-        throw new DirectAssistError('INVALID_ATTACHMENT', 'The image attachment could not be read.');
-      }
-    }
+    const pictures = await this.customEndpointPictures(imagePaths, userMessage.length, true);
 
-    const fullPrompt = systemPrompt ? `${systemPrompt}\n\n${userMessage}` : userMessage;
     const variables = {
-      TEXT: JSON.stringify(fullPrompt).slice(1, -1),
-      IMAGE_BASE64: base64Image,
+      // As written, not escaped: see chatWithCurl.
+      TEXT: systemPrompt ? `${systemPrompt}\n\n${userMessage}` : userMessage,
     };
     // applyCurlVariables, not three raw deepVariableReplacer calls. This
     // function arrived with the main merge still calling the older helper,
@@ -15676,9 +15623,7 @@ let isMultimodal = !!(imagePaths?.length);
     // stricter: it percent-encodes the URL (an unencoded &, # or space in a
     // substituted value rewrites the request shape) and strips control
     // characters from header values.
-    const { url, headers, data: substituted } = applyCurlVariables(curlConfig, variables);
-    let data = substituted;
-    if (base64Image && imagePath) data = injectImageIntoMessages(data, base64Image, imagePath);
+    const { url, headers, data } = applyCurlVariables(curlConfig, variables, pictures);
 
     // The metadata-host guard, NOT validateUrlForSsrf — the same policy the
     // other two custom-provider transports use.
@@ -15752,50 +15697,7 @@ let isMultimodal = !!(imagePaths?.length);
     const curlCommand = selectedCustomProvider.curlCommand;
     const requestConfig = curl2Json(curlCommand);
 
-    let base64Image = "";
-    // Tracks the ENCODED file, not the original: the optimizer turns a .png
-    // screenshot into JPEG and the declared mime type is derived from this
-    // path, so pointing it at imagePaths[0] declares a mime that contradicts
-    // the bytes. Assigned from sourcePath below and re-pointed at
-    // optimized.path when the optimizer runs.
-    let preparedImagePath: string | undefined;
-    if (imagePaths?.length) {
-      const sourcePath = imagePaths[0];
-      // Raw fallback bytes retain the source file's MIME/extension. Successful
-      // optimization replaces this with ImageOptimizer's MIME-correct temp
-      // path (balanced commonly converts PNG to .jpg).
-      preparedImagePath = sourcePath;
-      try {
-        // 2026-07-19: same image-size fix as executeCustomProvider (see that
-        // method for the full rationale). Optimize before base64-encoding so the
-        // wire payload stays under the 10 MB Anthropic per-image limit.
-        // Use the first image for custom providers (they typically only support one).
-        const optimized = await getImageOptimizer().optimize(sourcePath, {
-          profile: this.imageProfileFor('balanced', 0),
-          provider: 'custom',
-          cacheKey: sourcePath,
-        });
-        base64Image = await getImageOptimizer().getBase64(optimized);
-        preparedImagePath = optimized.path;
-      } catch (e) {
-        if (!strictErrors) {
-          console.warn(
-            "[LLMHelper] streamWithCustom: image optimization failed, falling back to raw read:",
-            e,
-          );
-        }
-        try {
-          const data = await fs.promises.readFile(sourcePath);
-          base64Image = data.toString("base64");
-          preparedImagePath = sourcePath;
-        } catch (e2) {
-          if (strictErrors) {
-            throw new DirectAssistError('INVALID_ATTACHMENT', 'The image attachment could not be read.');
-          }
-          /* keep empty for legacy callers */
-        }
-      }
-    }
+    const pictures = await this.customEndpointPictures(imagePaths ?? [], 0, strictErrors);
 
     const combinedMessage = context ? `${context}\n\n${message}` : message;
     const directCustomMode = strictErrors && Boolean(providerOverride);
@@ -15814,21 +15716,12 @@ let isMultimodal = !!(imagePaths?.length);
       SYSTEM_PROMPT: systemPrompt,
       USER_MESSAGE: message,
       CONTEXT: context || "",
-      IMAGE_BASE64: base64Image,
     };
 
     // One helper for all three executors: the body keeps the raw values it
     // needs, while the URL is percent-encoded and header values have control
     // characters stripped. See applyCurlVariables.
-    const { url, headers, data: _sub } = applyCurlVariables(requestConfig, variables);
-    let body = _sub;
-
-    // Auto-upgrade last user message to multimodal content array when an image is present.
-    // No-op for non-OpenAI formats and templates already containing a proper image_url part.
-    // preparedImagePath — not imagePaths[0] — so the declared mime matches the bytes.
-    if (base64Image && preparedImagePath) {
-      body = injectImageIntoMessages(body, base64Image, preparedImagePath);
-    }
+    const { url, headers, data: body } = applyCurlVariables(requestConfig, variables, pictures);
 
     // ONE check, not two. An earlier resolution of this merge ran
     // validateUrlForSsrf here as well, on the stated reasoning that it "rejects
@@ -15911,6 +15804,11 @@ let isMultimodal = !!(imagePaths?.length);
         // and SensitiveLogRedaction pins this exact line as the redaction-safe
         // shape (status only, never a body snippet).
         console.error('[LLMHelper] Custom Provider stream HTTP error', { status: response.status });
+        if (pictures.length > 1 && LLMHelper.MAYBE_TOO_MANY_PICTURES.has(response.status)) {
+          void response.body?.cancel().catch(() => {});
+          yield* this.streamWithCustom(message, context, imagePaths?.slice(0, 1), systemPrompt, abortSignal, selectedCustomProvider);
+          return;
+        }
         // THROW, never yield. Yielding made a provider failure indistinguishable
         // from an answer: every consumer of this generator decides "did the
         // provider work?" by whether a non-empty first chunk arrived, so a 500

@@ -119,6 +119,9 @@ const MIN_REFERENCE_BODY_CHARS = 200;
  *  captures and the history window is already capped, so a third independent
  *  limit would only add a way for the three to disagree. */
 export const DIRECT_ASSIST_MAX_DISPATCH_IMAGES = 5;
+/** A custom endpoint is sent one (streamDirectAssistFrozen). Counted here too, so the prompt announces the picture that goes along: the latest. */
+const maxDispatchImages = (request: DirectAssistRequest): number =>
+  request.selection.provider === 'custom' || request.selection.provider === 'curl' ? 1 : DIRECT_ASSIST_MAX_DISPATCH_IMAGES;
 
 const referenceSectionHeader = (fileName: string): string => `# ${fileName}\n\n`;
 
@@ -391,7 +394,7 @@ function freezeHistory(
 /** Which earlier screenshots this request will actually carry, and where each
  *  one lands in the payload so the history block can name it.
  *
- *  PURE in (history, currentImageCount) by design: it is called once per
+ *  PURE in (history, room) by design: it is called once per
  *  renderUserPrompt so the breadcrumbs always describe the CURRENT surviving
  *  history, and once more after the drop loop to produce the dispatch list.
  *  Recomputing instead of caching is what stops the two from disagreeing —
@@ -408,9 +411,8 @@ interface CarriedHistoryImages {
 
 function selectCarriedHistoryImages(
   history: readonly DirectAssistNormalizedHistoryTurn[],
-  currentImageCount: number,
+  room: number,
 ): CarriedHistoryImages {
-  const room = DIRECT_ASSIST_MAX_DISPATCH_IMAGES - currentImageCount;
   if (room <= 0) return { paths: [], positionsByTurn: new Map() };
   // Newest first so the most recent screen wins the last free slot; the result
   // is reversed back to history order because that is the order the model reads
@@ -751,7 +753,7 @@ function renderUserPrompt(request: DirectAssistRequest, parts: MutablePromptPart
     request.requestedFormat ? `Response format: ${request.requestedFormat}` : '',
   ].filter(Boolean).join('\n');
   // Recomputed here, not passed in: see selectCarriedHistoryImages.
-  const carried = selectCarriedHistoryImages(parts.history, request.imagePaths.length);
+  const carried = selectCarriedHistoryImages(parts.history, maxDispatchImages(request) - request.imagePaths.length);
   const attachmentNotice = [
     request.imagePaths.length
       ? `${request.imagePaths.length} current image attachment${request.imagePaths.length === 1 ? '' : 's'} accompanies this request.`
@@ -1164,7 +1166,7 @@ export function prepareDirectAssistPrompt(input: DirectAssistRequestInput | Dire
     // shed the very turns these came from, and an image with no breadcrumb is
     // a picture of a stale screen the model cannot place.
     historyImagePaths: Object.freeze(
-      selectCarriedHistoryImages(parts.history, request.imagePaths.length).paths,
+      selectCarriedHistoryImages(parts.history, maxDispatchImages(request) - request.imagePaths.length).paths,
     ),
     trimmedFields: Object.freeze(trimmedFields),
     shortenedFields: Object.freeze(shortenedFields),

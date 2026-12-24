@@ -109,7 +109,7 @@ export function resolveOllamaVision(modelId: string, probed: boolean | null): bo
  *   1. The user explicitly wired the image into the template via the
  *      `{{IMAGE_BASE64}}` placeholder (they know their endpoint's image field), OR
  *   2. The request body is OpenAI-chat-compatible (`messages` array), in which
- *      case `injectImageIntoMessages` auto-upgrades the last user message to a
+ *      case `injectImagesIntoMessages` auto-upgrades the last user message to a
  *      multimodal `image_url` content array.
  *
  * An explicit `multimodal` flag, when present, overrides the auto-detection
@@ -135,7 +135,7 @@ export function customProviderSupportsVision(
   //     payload. We avoid a full JSON parse (the body contains {{TEXT}}-style
   //     placeholders that aren't valid JSON) and instead detect the canonical
   //     OpenAI shape: a `"messages"` array containing a `"role":"user"` message.
-  //     We require the USER role specifically because injectImageIntoMessages
+  //     We require the USER role specifically because injectImagesIntoMessages
   //     only upgrades a user message — a system-only `messages` body would pass
   //     a looser check but then silently drop the image. Aligning detection
   //     with the injector's precondition prevents committing to a provider that
@@ -146,7 +146,7 @@ export function customProviderSupportsVision(
 
   //     A `messages` array is NOT proof the endpoint speaks OpenAI's multimodal
   //     dialect — only that it has a messages array. Two other APIs share the
-  //     shape and reject what injectImageIntoMessages produces:
+  //     shape and reject what injectImagesIntoMessages produces:
   //
   //       • Anthropic Messages wants `{type:"image", source:{...}}`; handed an
   //         `image_url` part it returns 400 invalid_request.

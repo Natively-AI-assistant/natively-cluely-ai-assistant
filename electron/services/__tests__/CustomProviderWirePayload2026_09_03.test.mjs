@@ -125,7 +125,7 @@ describe('declared mime matches the bytes on the wire', () => {
     received.length = 0;
     const tpl = openAiTemplate();
     await helperFor({ id: 'p', name: 'p', curlCommand: tpl })
-      .executeCustomProvider(tpl, 'combined', 'sys', 'user', '', shotPng);
+      .executeCustomProvider(tpl, 'combined', 'sys', 'user', '', [shotPng]);
 
     const { declared, base64 } = imageDataUrlFromLastRequest();
     assert.equal(containerOf(base64), 'image/jpeg',
@@ -150,7 +150,7 @@ describe('declared mime matches the bytes on the wire', () => {
     received.length = 0;
     const tpl = openAiTemplate();
     await helperFor({ id: 'p', name: 'p', curlCommand: tpl })
-      .executeCustomProvider(tpl, 'combined', 'sys', 'user', '', shotPng);
+      .executeCustomProvider(tpl, 'combined', 'sys', 'user', '', [shotPng]);
     const { base64 } = imageDataUrlFromLastRequest();
     const sourceBytes = (await fs.stat(shotPng)).size;
     assert.ok(base64.length < sourceBytes,
@@ -169,7 +169,7 @@ describe('placeholder expansion', () => {
 
     received.length = 0;
     await helperFor({ id: 'p', name: 'p', curlCommand: tpl })
-      .executeCustomProvider(tpl, 'combined', 'sys', 'user', '', shotPng);
+      .executeCustomProvider(tpl, 'combined', 'sys', 'user', '', [shotPng]);
 
     const sent = JSON.parse(received.at(-1).body);
     assert.notEqual(sent.image, '{{ IMAGE_BASE64 }}',

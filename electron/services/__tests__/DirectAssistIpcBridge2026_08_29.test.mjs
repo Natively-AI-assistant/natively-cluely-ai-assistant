@@ -314,7 +314,7 @@ test('carried screenshots travel as their own dispatch field, never merged into 
   // Separate field end to end: the text that explains each carried image lives
   // in <recent_transcript>, and LLMHelper strips that block when the transcript
   // scope is denied — merging the images in the builder would leave them behind.
-  assert.match(builder, /historyImagePaths: Object\.freeze\(\s*selectCarriedHistoryImages\(parts\.history, request\.imagePaths\.length\)\.paths,\s*\)/);
+  assert.match(builder, /historyImagePaths: Object\.freeze\(\s*selectCarriedHistoryImages\(parts\.history, maxDispatchImages\(request\) - request\.imagePaths\.length\)\.paths,\s*\)/);
   assert.match(service, /historyImagePaths: prepared\.historyImagePaths/);
   // A denied transcript scope strips the breadcrumb, so the images go with it.
   assert.match(llm, /if \(deniedScopes\.includes\('transcript'\)\) \{[\s\S]{0,80}carriedImagePaths = \[\];/);
