@@ -5,10 +5,11 @@
 // The fixture below is the VERBATIM latest-mac.yml that electron-builder published
 // to the V2.8.7 GitHub release, so "we render what electron-builder renders" is
 // asserted against the real thing rather than against my idea of the format.
-// Everything here is pure: no artifacts, no hashing, no filesystem.
+// Everything here is pure: no artifacts, no hashing, no file read but package.json.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 
 import {
   macZipNames,
@@ -58,10 +59,13 @@ test('refuses to render an empty manifest', () => {
   assert.throws(() => renderMacUpdateManifest({ version: '1.0.0', files: [], releaseDate: 'D' }), /files is empty/);
 });
 
-test('zip names follow electron-builder: x64 unsuffixed, arm64 suffixed, x64 first', () => {
-  assert.deepEqual(macZipNames('Natively', '2.8.7'), [
-    'Natively-2.8.7-mac.zip',
-    'Natively-2.8.7-arm64-mac.zip',
+test('zip names follow package.json artifactName, x64 first', () => {
+  // As electron-builder listed them in the latest-mac.yml of 3.3.3. (Up to 2.8.8 there was no
+  // artifactName, and they were -mac.zip and -arm64-mac.zip.)
+  const { artifactName } = createRequire(import.meta.url)('../../package.json').build.mac;
+  assert.deepEqual(macZipNames(artifactName, '3.3.3'), [
+    'Natively-3.3.3-x64.zip',
+    'Natively-3.3.3-arm64.zip',
   ]);
 });
 

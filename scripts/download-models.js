@@ -2,6 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const https = require('https');
+const stream = require('stream');
 
 // Required core-fallback model files. The BGE reranker is also required for
 // smart-retrieval Phase 1/3 (confidence-gated local rerank escalation) and is
@@ -33,31 +34,37 @@ const OPTIONAL_MODEL_FILES = [
     'pipecat-ai/smart-turn-v3/smart-turn-v3.1-cpu.onnx',
 ];
 
+const IDLE_MS = Number(process.env.NATIVELY_DOWNLOAD_IDLE_MS) || 60000;
+
 /** Plain HTTPS download with redirects, to a temp path, then sha256-verified rename. */
 function downloadVerified(url, dest, expectedSha256, expectedBytes) {
     return new Promise((resolve, reject) => {
         const tmp = dest + '.part';
         const get = (u, redirects) => {
-            https.get(u, { headers: { 'User-Agent': 'natively-download-models' } }, (res) => {
+            let answer = null;
+            const req = https.get(u, { headers: { 'User-Agent': 'natively-download-models' } }, (res) => {
+                answer = res;
                 if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirects < 5) {
                     res.resume();
                     return get(new URL(res.headers.location, u).toString(), redirects + 1);
                 }
                 if (res.statusCode !== 200) { res.resume(); return reject(new Error(`HTTP ${res.statusCode} for ${u}`)); }
                 const hash = crypto.createHash('sha256');
-                const out = fs.createWriteStream(tmp);
                 let bytes = 0;
                 res.on('data', (c) => { hash.update(c); bytes += c.length; });
-                res.pipe(out);
-                out.on('finish', () => {
+                // pipeline, not pipe: when the connection is cut, pipe never ends the file. The
+                // promise stayed open and node left with exit code 0 and no model.
+                stream.pipeline(res, fs.createWriteStream(tmp), (err) => {
+                    if (err) { fs.rmSync(tmp, { force: true }); return reject(new Error(`download of ${dest} stopped after ${bytes} of ${expectedBytes} bytes: ${err.message}`)); }
                     const digest = hash.digest('hex');
                     if (digest !== expectedSha256) { fs.rmSync(tmp, { force: true }); return reject(new Error(`sha256 mismatch for ${dest}: ${digest} != ${expectedSha256}`)); }
                     if (expectedBytes && bytes !== expectedBytes) { fs.rmSync(tmp, { force: true }); return reject(new Error(`size mismatch for ${dest}: ${bytes} != ${expectedBytes}`)); }
                     fs.renameSync(tmp, dest);
                     resolve();
                 });
-                out.on('error', reject);
-            }).on('error', reject);
+            }).on('error', (err) => { if (!answer) reject(err); }); // from the answer on, the pipeline reports it
+            // A connection that stays open and sends nothing would be waited for without end.
+            req.setTimeout(IDLE_MS, () => (answer ?? req).destroy(new Error(`nothing received for ${IDLE_MS / 1000} s`)));
         };
         get(url, 0);
     });
