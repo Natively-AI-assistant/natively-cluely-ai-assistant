@@ -15779,6 +15779,16 @@ let isMultimodal = !!(imagePaths?.length);
     // 6's "first byte" and this are the same instant; TTFT, measured by the
     // deadline driver, is the first PARSED event and is a separate number.)
     const customConnectStartedAt = Date.now();
+    // "data: [DONE]" was read: the answer is whole, whatever becomes of the
+    // connection. One that breaks then marked the answer as cut off, and one the
+    // server leaves open kept it "being written".
+    let finished = false;
+    let closeAfterDone: ReturnType<typeof setTimeout> | null = null;
+    const noteDone = (line: string): void => {
+      if (finished || !/^data:\s*\[DONE\]$/.test(line.trim())) return;
+      finished = true;
+      closeAfterDone = setTimeout(() => streamAbort.abort(), 1_500);
+    };
     try {
       const response = await fetch(url, {
         method: requestConfig.method || 'POST',
@@ -15876,6 +15886,7 @@ let isMultimodal = !!(imagePaths?.length);
         lineBuffer = lines.pop() ?? "";
         for (const line of lines) {
           if (line.trim().length === 0) continue;
+          noteDone(line);
 
           const items = this.parseStreamLine(line, selectedCustomProvider.responsePath);
           if (items) {
@@ -15888,6 +15899,7 @@ let isMultimodal = !!(imagePaths?.length);
         // otherwise retain it as a fragmented line for the next chunk.
         const chunkFrame = parseCompleteChunkFrame();
         if (chunkFrame.complete) {
+          noteDone(lineBuffer);
           lineBuffer = "";
           if (chunkFrame.item) {
             yield chunkFrame.item;
@@ -15939,6 +15951,7 @@ let isMultimodal = !!(imagePaths?.length);
       // The per-chunk `if (abortSignal?.aborted) return` above already applies
       // this rule to the success path; the error path simply never learned it.
       if (abortSignal?.aborted) return;
+      if (finished) return;
       if (strictErrors) {
         // Disambiguate OUR OWN internal stall guard (streamAbort, 30s above)
         // from a genuine provider failure before it reaches
@@ -15965,6 +15978,7 @@ let isMultimodal = !!(imagePaths?.length);
       // Always drop the listener so we don't leak a subscription on a
       // long-lived AbortSignal shared across many calls.
       abortSignal?.removeEventListener('abort', onCallerAbort);
+      if (closeAfterDone) clearTimeout(closeAfterDone);
     }
   }
 
