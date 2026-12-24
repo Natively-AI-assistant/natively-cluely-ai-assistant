@@ -1,5 +1,54 @@
 # Changelog
 
+## [3.3.3] - 2026-12-24
+
+A holiday sale and a steadier app: up to 35% off the first month of Max, Ultra and Unlimited, a Text size setting, active window screenshots, and fixes for crashes at start-up and in meetings. Full notes: [v3.3.3](docs/releases/v3.3.3.md).
+
+### Added
+
+- **Holiday sale** — a home screen card with live artwork: Christmas until 30 December 2026, New Year from 31 December to 10 January 2027. First month only: Max 25% off ($18.75), Ultra 30% ($24.50), Unlimited 35% ($29.25), then the regular price. The checkout link carries the discount and has no box for another code. It opens 4 seconds after the home screen, ahead of other offers, one card at a time and never in a meeting. Not shown on a free trial, on a yearly API plan, or to Max, Ultra and Unlimited subscribers. The Pro Yearly and Lifetime sale labels change to New Year on 31 December too.
+- **Text size** — Settings → Overlay, 12, 14, 16, 18 or 20 px for answers, code, the transcript, the question and the question box. 14 px is the default and unchanged. Buttons, the model picker and banners keep their size (#673).
+- **Active Window Screenshot** — a keybind that captures only the window in front (macOS and Windows), with no keys set until you choose them in Settings → Keybinds. The desktop, taskbar and Natively's own windows are never picked, and a failure says why instead of taking the full screen (#849).
+- **Keep the answer's start in view** — Settings → Overlay, off by default. An answer you asked for is followed only until its first line reaches the top (#854).
+- **Christmas theme** — the home screen until the end of 6 January 2027, with a switch in Settings → General while it runs. It pauses while another window has focus and stops with reduced motion.
+- **In-app messages** — the home screen can show a message signed by us. Checked about once a day, never during a meeting. PRIVACY.md §3.4.1.
+- **Native crash and freeze reports** — while Usage statistics is on, the app reads its own crash reports and sends a summary without content; the reports stay on the computer. A freeze of the main process is measured. PRIVACY.md §3.2.2.
+- **Failed start-up notice** — says what to try (restart, reinstall, antivirus, Visual C++ runtime) with a reference line for support. Not shown while Undetectable is saved on.
+- **Purchase and licence security** — checkout links go through heynatively.com/checkout with the install id, and licence activations and a daily check-in are recorded with IP address, country and app details for 180 days. Not under Usage statistics. PRIVACY.md §3.3.1.
+
+### Changed
+
+- **Custom buttons** — a press sends the full description (up to 2,000 characters) after the short version Natively writes from it, and the final check reads it too.
+- **Local speech models** — run in their own process, "Natively Speech", where that works, and in a worker thread otherwise. A native crash there ends only that process.
+- **Technical Interview** — an open design prompt with no stated requirement gets clarifying questions first; the interviewer's reply then brings the full design and its diagram.
+- **Seminar** — answers speak as the presenter and never say "my notes" to the audience.
+- **Builds without premium/** — build and run, and point to the official build where Pro would be. Packaging still refuses them.
+
+### Improved
+
+- **Worked out in code** — weekdays next to dates, days since a dated item, date windows, times across time zones, delivery days with their order deadline, percentage changes, per-second rates, and an age on a date.
+- **Questions put to someone else** — a colleague called by name, someone who introduced themself, or a person said to be joining is no longer answered for.
+- **Interviews** — a résumé loaded is read as the full record: work, tools and languages it does not show are not claimed, and a year-only date is not shown as January.
+- **Typed questions during a meeting** — "Did I tell him the price?" is answered from what you said aloud, and more new questions are no longer tied to the previous answer by mistake.
+- **Small talk** — a short reply that claims nothing about you.
+- **System audio warning on macOS** — shown when a known call app plays on another device, as on Windows.
+
+### Fixed
+
+- **macOS 14.4.1** — the app closed at every meeting start, because that version lacks a Core Audio call the app used. It now checks for the call itself, any such failure falls back to another way of capturing, and a start that still ends the app moves system audio to ScreenCaptureKit.
+- **Second launch on Windows** — opening Natively again during start-up built the app twice and ended it with no message.
+- **Intel build on Apple Silicon** — refused to start under Rosetta. It starts, and offers the Apple Silicon build once per version.
+- **Window crash loops on Windows** — the next launch turns graphics acceleration off, until the app moves to a new Electron version.
+- **System audio on macOS** — the tap hears only the chosen output (#870), follows a headset into call mode, and captures the output half of a Bluetooth headset.
+- **Stopping audio** — a stop during set-up no longer blocks the app, a chosen microphone is released on macOS, and three faults in the native module that could end or freeze the app are guarded.
+- **Real-time prompt** — standing rules against tables, diagrams and charts are read in more wordings, and a word cap is a ceiling (#855).
+- **Marked notes** — a note line marked "Confidential" or "Do not quote" is said when asked for.
+- **Follow-up emails** — the résumé stays out of them.
+- **Refused Natively key** — reads "Not accepted" in Plans & Billing after a restart, and "Connected" again once a working key is saved.
+- **Quit** — no 15-second wait for a local speech model that has already stopped.
+- **Windows** — the shortcut recorder shows Windows key names, and the key card draws Japanese in one font.
+- **Deepgram** — its current logo and brand colour (#872).
+
 ## [3.3.2] - 2026-12-19
 
 Answers that wait for the question: Auto Answer that decides first on a sharper model, earlier answers that stay, your own AI first, and WeChat Pay in China. Full notes: [v3.3.2](docs/releases/v3.3.2.md).

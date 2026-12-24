@@ -5,7 +5,7 @@ import {
     Github, Twitter, Linkedin, Instagram, Send, Star, Bug, Mail, Heart,
     LayoutGrid, Search, FileText, PlayCircle,
     HardDrive, Sliders, Lock, ArrowRight, Check, HandCoins,
-    FolderGit2, MonitorOff, SquareTerminal, KeyRound,
+    FolderGit2, MonitorOff, ALargeSmall, KeyRound,
 } from 'lucide-react';
 import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
 import { AutoAnswerIcon } from './AutoAnswerIcon';
@@ -97,12 +97,15 @@ interface AboutItem { title: string; body: string; badge?: string; Icon: AboutIc
 // 3.3.2 (2026-12-17), a patch row for the same heading: Auto Answer decides
 // first (062eeef3f) replaces "Better Auto Answer model", the model
 // it builds on, to keep five.
+// 3.3.3 (2026-12-24), a patch row for the same heading: Text size (af7d4f539,
+// #673) leads and "Run results in page capture" moved out to keep five. The
+// holiday sale is not a row: it ends on 10 January and this list does not.
 const WHATS_NEW: AboutItem[] = [
+    { title: 'Text size', body: 'Larger or smaller answers, code and transcript, and an open overlay follows at once. In Overlay.', Icon: ALargeSmall },
     { title: 'Pro on your own keys', body: 'Project Intel needs only a Pro licence, and Profile Intelligence runs on any AI provider.', Icon: KeyRound },
     { title: 'Auto Answer decides first', body: 'It decides a question is for you before it writes, so no answer starts from half a question. In Intelligence.', Icon: AutoAnswerIcon },
     { title: 'Your projects in interviews', body: 'Add your GitHub repos and answers draw on your real work. In Profile Intelligence › Project Intel.', Icon: FolderGit2 },
     { title: 'Hidden on shared screens', body: 'In Undetectable mode, Natively hides while your screen is mirrored to a projector or TV, and comes back after.', Icon: MonitorOff },
-    { title: 'Run results in page capture', body: "On HackerRank and LeetCode, the capture also includes your code's run result and errors.", Icon: SquareTerminal },
 ];
 
 // Compressed 2026-09-25 at the owner's request. Not numbered: they are not a

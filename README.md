@@ -622,14 +622,16 @@ While Natively is **free for personal, educational, research, and non-commercial
   </a>
 </p>
 
-### What's New in v3.3.2 (Latest Release)
+### What's New in v3.3.3 (Latest Release)
 
-**Answers that wait for the question.** Auto Answer that decides before it writes, Project Intel and Profile Intelligence with just a Pro licence, your GitHub repos as interview sources, Natively hidden on mirrored screens, and run results in page capture.
+**A holiday sale and a steadier app.** Until 10 January 2027, the first month is 25% off on Max, 30% off on Ultra and 35% off on Unlimited, from the card on Natively's home screen. Also new: larger overlay text, active window screenshots, and fixes for crashes at start-up and in meetings.
 
 #### New
 
 | Feature | What it does |
 | :------ | :----------- |
+| **Text size** | Make answers, code and the transcript larger or smaller, from 12 to 20 px, in **Settings → Overlay**. An open overlay follows at once. New in v3.3.3. |
+| **Active window screenshot** | A shortcut that captures only the window you are working in. Choose its keys in **Settings → Keybinds**. New in v3.3.3. |
 | **Pro on your own keys** | **Project Intel** needs only a Pro licence, no Natively key, and **Profile Intelligence** runs on every AI provider, including OpenRouter, NVIDIA NIM, LiteLLM, OpenCode and Groq. New in v3.3.1. |
 | **Auto Answer decides first** | Auto Answer decides a question is meant for you before it starts writing, so an answer never starts from half a question, and the on-device model that decides installs in the background. In **Settings → Intelligence**. New in v3.3.2. |
 | **Your projects in interviews** | Add your public GitHub repositories in **Profile Intelligence → Project Intel**. Natively reads each one before your interview, so answers about your code name its real functions and files. |
@@ -683,7 +685,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 </details>
 
-> 📄 [v3.2.0 release notes](docs/releases/v3.2.0.md) · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
+> 📄 [v3.3.3 release notes](docs/releases/v3.3.3.md) · [v3.2.0 release notes](docs/releases/v3.2.0.md) · [v3.1.0 release notes](docs/releases/v3.1.0.md) · [v3.0.0 release notes](docs/releases/v3.0.0.md)
 
 ## Table of Contents
 
@@ -699,7 +701,7 @@ While Natively is **free for personal, educational, research, and non-commercial
 - [AI Coding Assistant](#free-ai-coding-interview-assistant-undetectable-on-leetcode-hackerrank--coderpad)
 - [Natively Plans (no API keys)](#natively-plans-ready-to-use-no-api-keys)
 - [Natively Pro](#natively-pro)
-- [What's New in v3.3.2](#whats-new-in-v332-latest-release)
+- [What's New in v3.3.3](#whats-new-in-v333-latest-release)
 - [Privacy & Security](#privacy--security-core-design-principle)
 - [Get started in a minute](#get-started-in-a-minute)
 - [Installation](#installation-developers--contributors)
