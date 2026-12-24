@@ -28,8 +28,8 @@ const BETWEEN = String.raw`["'\`\])]*(?:\s*\{[^}]{0,30}\})?(?:\s*:?\s*&?[A-Za-z]
 const BY = String.raw`\s*(?::=|=>|={1,3}|\|\||\?\?|\?:|[:,(])\s*`;
 /** []byte("…"), Buffer.from("…"), new Key("…"), b"…", N'…', default="…" */
 const WRAPPED = String.raw`(?:default\s*=\s*)?(?:(?:\[\]byte|(?:new\s+)?[\w.]{1,40})\s*\(\s*)?[bnru@$]{0,2}`;
-/** Not the name in getEnv("JWT_SECRET", "…"): there the second one is the value. */
-const VALUE = String.raw`(["'\`])(?!\$\{|\{\{|${NAME}\3\s*,)((?:(?!\3)[^\\]|\\.){4,})\3`;
+/** Not the name in getEnv("JWT_SECRET", "…") or hset("tokens", "password", "…"): there the next one is the value. */
+const VALUE = String.raw`(["'\`])(?!\$\{|\{\{|(?<=\(\s*["'\`])${NAME}\3\s*,|${NAME}\3\s*,\s*(?:"[^"]*"|'[^']*'|\`[^\`]*\`)\s*[,)])((?:(?!\3)[^\\]|\\.){4,})\3`;
 /** password = "…", apiKey: String = "…", env.SECRET || "…", get("DB_PASSWORD", "…"), setToken("…"), storePassword "…" */
 const QUOTED_RE = new RegExp(`(${NAME}${BETWEEN}((?:${BY}|\\s+)${WRAPPED}))${VALUE}`, 'gi');
 /** The name at the end of one line and its value at the start of the next, as formatters break a long one. */
@@ -46,6 +46,8 @@ const INSIDE_RE = new RegExp(`([;&?]\\s*${NAME}\\s*=\\s*|["'\`](?:[^"'\`]*\\s)?$
 /** password: hunter2 and ENV PASSWORD=hunter2, where a value needs no quotes. In code the same shape is a type or a variable. */
 const BARE_RE = new RegExp(`(\\b(?:ENV|ARG)\\s+${NAME}[\\s=]\\s*|${NAME}\\s*[:=]\\s*)(?!(?:true|false|null|\\d+\\s*[a-z]{0,2})\\s*(?:#.*)?$)([^\\s"'\`$\\{<\\[|>~][^\\s"'\`]{3,})`, 'gi');
 const CONFIG_FILE_RE = /\.(?:ya?ml|properties|toml|ini|conf|cfg|env|sh|bat|cmd|ps1|tfvars|md|txt|rst|adoc)$|(?:^|\/)(?:Dockerfile|Makefile)[^/]*$|(?:^|\/)[^./]+$/i;
+/** What comes after the sign of a comment is prose in any file. */
+const COMMENT_RE = /^\s*\*(?!\/)|(?:^|\s)(?:\/{2}|\/\*|#|--|<!--)/;
 /** The same with nothing but digits in it, which after "token" or "secret" is as often a limit or a time. */
 const DIGITS_RE = /((?<![\w.-])[\w.-]{0,100}passw(?:or)?d["']?\s*[:=]\s*["']?)\d{4,}(?=["'\s]|$)/gi;
 /** postgres://user:password@host, redis://:password@host, user:password@tcp(host), curl -u user:password */
@@ -80,5 +82,6 @@ export function withoutSecrets(line: string, file: string, above: readonly strin
   const quiet = clean.replace(QUOTED_RE, (whole, before: string, by: string, quote: string, value: string) => (
     /[,(]/.test(by) && !/\d/.test(value) && (A_CONSTANT_RE.test(value) || A_NAME_RE.test(value)) ? whole : `${before}${quote}${HIDDEN}${quote}`))
     .replace(DEFAULT_AFTER_RE, `$1$3${HIDDEN}$3`).replace(INSIDE_RE, `$1${HIDDEN}`);
-  return CONFIG_FILE_RE.test(file) ? quiet.replace(BARE_RE, `$1${HIDDEN}`).replace(DIGITS_RE, `$1${HIDDEN}`) : quiet;
+  const prose = CONFIG_FILE_RE.test(file) ? 0 : quiet.search(COMMENT_RE);
+  return prose < 0 ? quiet : quiet.slice(0, prose) + quiet.slice(prose).replace(BARE_RE, `$1${HIDDEN}`).replace(DIGITS_RE, `$1${HIDDEN}`);
 }

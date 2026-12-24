@@ -4,7 +4,7 @@
 // here protects: a folder that was not read to the end is reported, and never reads as "the code does not have it".
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import childProcess, { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,7 +13,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const load = (name) => require(path.join(process.cwd(), 'dist-electron/electron/services/localRepos', `${name}.js`));
 const { findGit, gitCandidates, gitEnv, runGit, stop } = load('git');
-const { searchLocalRepos, folderNames, isSearchable } = load('search');
+const { findInLocalRepos, folderNames, isSearchable } = load('search');
 const { searchTerms, wordsNeeded, asksAboutCode, meansThisCode, namesFolder, pointsBack, isEnglish, inEnglishPrompt, readAsWords } = load('terms');
 
 const git = await findGit();
@@ -36,7 +36,10 @@ function write(at, files) {
   run(at, 'add', '-A', '-f');
   run(at, 'commit', '-q', '-m', 'files');
 }
-const find = (folders, question, { ms = 10_000 } = {}) => searchLocalRepos(git, [folders].flat(), question, AbortSignal.timeout(ms));
+const find = async (folders, question, { ms = 10_000 } = {}) => {
+  const { excerpts, issues } = await findInLocalRepos(git, [folders].flat(), question, AbortSignal.timeout(ms));
+  return { excerpts, issues };
+};
 const WORKER = ['package jobs', '', '// Retry a failed job until the limit is reached.', 'func Retry(job Job) error {', '\tif job.Attempts >= MaxAttempts {', '\t\treturn stopRetrying(job)', '\t}', '\treturn enqueue(job)', '}'].join('\n');
 
 describe('where Git is', () => {
@@ -185,6 +188,11 @@ describe('the search', () => {
     assert.deepEqual(excerpts.map((e) => e.file).sort(), ['adapter/out/pay.ts', 'src/main/java/shop/vendor/Pay.java', 'src/pay.ts'], '"out" is a package here, and a vendor somebody who sells');
     assert.equal(isSearchable('src/SecretStore.ts'), true, 'code about secrets is still code');
   });
+  test('what a program wrote comes after the code that uses it, and is found when there is nothing else', async () => {
+    const at = repo('generated', { 'genproto/order.pb.go': 'package genproto\n\n// ShipOrder sends an order to a customer.\ntype ShipOrderRequest struct {\n\tAddress string\n}\n', 'ship.go': 'package shop\n\n// Sends an order to the customer who paid for it.\nfunc ship(order Order, customer Customer) {}\n' });
+    assert.deepEqual((await find(at, 'How do we send an order to a customer?')).excerpts.map((e) => e.file), ['ship.go', 'genproto/order.pb.go'], 'though its name has a word of the question');
+    assert.equal((await find(at, 'What does ShipOrderRequest do?')).excerpts[0]?.file, 'genproto/order.pb.go');
+  });
   test('several folders: each answer names its own, and two with one name are told apart', async () => {
     const one = repo('api', { 'a.ts': 'function chargeCard() {}\n' }, path.join(root, 'team-a'));
     const two = repo('api', { 'b.ts': 'chargeCard();\n' }, path.join(root, 'team-b'));
@@ -302,6 +310,23 @@ describe('a folder that was not read to the end is said, never taken for "not th
     await find(at, 'How do we order an invoice for a customer?');
     assert.ok(performance.now() - started < 5000);
   });
+  test('the app gets its turn between two files of a list', async () => {
+    const at = repo('turns', Object.fromEntries(Array.from({ length: 24 }, (_, i) => [`src/part${i}.ts`, `// Orders of a customer, part ${i}.\n${'export const order = customer.invoice;\n'.repeat(6000)}`])));
+    let busy = 0, longest = 0, last = performance.now(), working = true;
+    const turn = () => {
+      const now = performance.now();
+      const held = now - last;
+      last = now;
+      if (held > 2) busy += held;
+      longest = Math.max(longest, held);
+      if (working) setImmediate(turn);
+    };
+    setImmediate(turn);
+    const { files } = await findInLocalRepos(git, [at], 'How do we order an invoice for a customer?', AbortSignal.timeout(20_000));
+    working = false;
+    assert.equal(files.length, 24);
+    assert.ok(longest < busy / 3, `held for ${Math.round(longest)} of ${Math.round(busy)} ms`);
+  });
   test('a submodule is another repository: its path is not taken for a file Git could not read', async () => {
     const at = repo('super', { 'a.ts': 'const uploadLimit = 1;\n' });
     run(at, 'update-index', '--add', '--cacheinfo', `160000,${run(at, 'rev-parse', 'HEAD')},libs/uploadLimit`);
@@ -322,6 +347,61 @@ describe('a folder that was not read to the end is said, never taken for "not th
     assert.deepEqual(excerpts, []);
     assert.deepEqual(issues, [{ repo: 'partial', issue: 'objects' }]);
     assert.match(run(partial, 'rev-list', '--objects', '--missing=print', 'HEAD'), /^\?/m, 'the file is still missing');
+  });
+  test('for a list to choose from the words of a question need not stand together, and what the list leaves out is no gap in the search', async () => {
+    const far = '\n'.repeat(60);
+    const at = repo('listed', {
+      'limits.ts': `// Copyright 2026\n\n/** How often an upload may be tried. */\nexport const uploads = 3;${far}export const retries = 1;${far}export const attempts = 2;\n`,
+      'short.ts': "import { x } from './x';\n\n/** Counts the retries of an upload. */\nexport class Uploads { retries = 0; }\n",
+      'dump.sql': `-- uploads\n${'x'.repeat(200)}\n`.repeat(7000),
+    });
+    const asked = 'How many retries and attempts does one of our uploads have?';
+    assert.deepEqual((await find(at, asked)).excerpts.map((e) => e.file), []);
+    const { files, issues } = await findInLocalRepos(git, [at], asked, AbortSignal.timeout(10_000));
+    assert.deepEqual(files.map((f) => f.file).sort(), ['limits.ts', 'short.ts']);
+    assert.deepEqual(issues, [], 'a dump of 1.4 MB has one of the words, and nobody asked for it');
+    const [limits, short] = ['limits.ts', 'short.ts'].map((name) => files.find((f) => f.file === name));
+    assert.match(limits.about.join(' '), /How often an upload may be tried/);
+    assert.equal(limits.whole, undefined, 'only a short file is shown whole');
+    assert.deepEqual([short.whole.line, short.whole.lines[0]], [3, '/** Counts the retries of an upload. */'], 'from below its imports, with its own line numbers');
+  });
+  test('the second place of a file repeats no line of the first', async () => {
+    const lines = Array.from({ length: 80 }, (_, i) => `step(${i});`);
+    lines[10] = 'refund(customer, bank);';
+    lines[30] = 'order();';
+    for (const at of [48, 50, 60]) {
+      const later = [...lines];
+      later[at] = 'refund(customer, order);';
+      const { excerpts } = await find(repo(`twice${at}`, { 'steps.ts': later.join('\n') }), 'Where does our code refund a customer through the bank for an order?');
+      const shown = excerpts.flatMap((e) => e.lines.map((_, i) => e.line + i));
+      assert.ok(excerpts.length === 2 && new Set(shown).size === shown.length, `${at}: ${shown}`);
+    }
+  });
+  test('for an ordinary question the list is read only when its words stand together in one of the folders', async (t) => {
+    const apart = repo('refunds-apart', Object.fromEntries(['a', 'b', 'c', 'd'].map((name) => [`${name}.ts`, `export const ${name} = 'refund';\n`])));
+    const together = repo('refunds-together', { 'refund/bank.ts': '// A refund goes to the customer through the bank.\n' });
+    const started = t.mock.method(childProcess, 'spawn', childProcess.spawn);
+    const listed = async (folders, list) => {
+      const before = started.mock.callCount();
+      const { files } = await findInLocalRepos(git, folders, 'Does a refund reach the customer through the bank?', AbortSignal.timeout(10_000), list);
+      return { files: files.length, reads: started.mock.calls.slice(before).filter(({ arguments: [, args] }) => args.includes('cat-file')).length };
+    };
+    assert.deepEqual(await listed([apart, path.join(root, 'gone')], 'when words meet'), { files: 0, reads: 0 }, 'nor does a folder that is gone keep it waiting');
+    assert.deepEqual(await listed([apart, together], 'when words meet'), { files: 5, reads: 4 });
+    assert.deepEqual(await listed([apart, together], 'always'), { files: 5, reads: 4 });
+    assert.deepEqual(await listed([apart, together], 'never'), { files: 1, reads: 2 }, 'only where they stand together');
+  });
+  test('a file is described by its first comment, and never by its licence', async () => {
+    const licence = ['/*', ' * Copyright 2020 the authors.', ' *', ' * Licensed under the Apache License, Version 2.0 (the "License");', ' * Unless required by applicable law or agreed to in writing, software', ' * is distributed on an "AS IS" BASIS.', ' */'].join('\n');
+    const at = repo('licensed', {
+      'src/Refund.java': `${licence}\npackage shop;\n\nimport shop.Bank;\n\n/**\n * Pays a refund to the customer.\n */\npublic class Refund {}\n`, 'src/Bank.java': `${licence}\npackage shop;\n\npublic class Bank { Refund refund; Customer customer; }\n`,
+      'refund.py': '# SPDX-License-Identifier: MIT\n\n# refund.py\n# Asks the customer about a refund.\ndef ask(): pass\n',
+    });
+    const { files } = await findInLocalRepos(git, [at], 'How do we pay a refund to a customer?', AbortSignal.timeout(10_000));
+    const about = Object.fromEntries(files.map((f) => [f.file, f.about.join(' ')]));
+    assert.match(about['src/Refund.java'], /Pays a refund to the customer/);
+    assert.match(about['src/Bank.java'], /^public class Bank/);
+    assert.match(about['refund.py'], /^# Asks the customer/);
   });
   test('a finished search with no match is a real miss', async () => {
     const at = repo('miss', { 'a.ts': 'nothing here\n' });

@@ -1820,6 +1820,37 @@ export class LLMHelper {
     return [fast && this.localRepoKey(fast), this.selectedProviderKey()].find((key) => key && localReposAllowedFor(key)) || null;
   }
 
+  /** The quick model of a provider on the user's list that is known to answer in time, or null. */
+  private quickModelOf(reader: string): string | null {
+    const family = reader.split(/[:@]/)[0];
+    // The first word of Codex alone takes about as long as the whole reply may, and on Groq's free plan the list would take
+    // the tokens of that minute from the answer. That holds for any model picked there.
+    if (family === 'codex' || family === 'groq') return null;
+    // Measured on questions about public projects: Flash finds nearly every file of an answer, Flash-Lite two thirds.
+    if (family === 'gemini') return GEMINI_FLASH_MODEL;
+    if (this.fastModelId && this.resolveFastModelFamily(this.fastModelId) === family) return this.fastModelId;
+    // Behind OpenRouter stand many companies, and only the one whose model the user chose may see what is in the folders.
+    if (family === 'openrouter') return this.currentModelId.startsWith('openrouter/google/') ? OPENROUTER_JUDGE_MODEL : null;
+    return AUTO_FAST_TIERS.find((tier) => tier.family === family)?.model ?? null;
+  }
+
+  /**
+   * A short question about what is in the user's folders, for the provider that is about to answer and for nobody else.
+   * null when there is nobody to ask, '' when that one fails or is late. `fromFolders` is put between the marks here, so that
+   * no caller can forget them and the last boundary (assertLocalReposAllowed) holds for it as well.
+   */
+  public async askLocalRepoReader(ask: string, fromFolders: string, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<string | null> {
+    const reader = this.isLocalOnlyMode ? null : this.localRepoReader();
+    const modelId = reader && this.quickModelOf(reader);
+    if (!modelId) return null;
+    const message = `${ask}\n${markLocalRepoText(fromFolders)}`;
+    try {
+      return (modelId === 'natively'
+        ? await this.generateWithNatively(message, undefined, undefined, { purpose: 'decision', ...opts })
+        : await this.callFastModel(message, { modelId, json: true, thinking: true, ...opts })) || '';
+    } catch { return ''; }
+  }
+
   /** The provider of the selected model, as the list of allowed providers names it. */
   public selectedProviderKey(): string | null {
     try { return this.localRepoKey(this.getDirectAssistSelection().provider); } catch { return null; /* no model selected yet */ }
@@ -7169,7 +7200,7 @@ let isMultimodal = !!(imagePaths?.length);
 
   private async callFastModel(
     message: string,
-    opts: { signal?: AbortSignal; timeoutMs?: number; json?: boolean; modelId?: string } = {},
+    opts: { signal?: AbortSignal; timeoutMs?: number; json?: boolean; modelId?: string; thinking?: boolean } = {},
   ): Promise<string | null> {
     // `modelId` dispatches a specific model through the same seam (the judge's
     // gateway rung); the default is the user's Fast Response pick.
@@ -7314,7 +7345,9 @@ let isMultimodal = !!(imagePaths?.length);
           model: modelId,
           contents: [{ role: 'user', parts: [{ text: message }] }],
           config: {
-            maxOutputTokens: 256, temperature: 0, abortSignal: timer,
+            // `thinking`: a Gemini that thinks counts its thoughts as output, and 256 tokens end in the middle of them.
+            maxOutputTokens: opts.thinking ? 1024 : 256, temperature: 0, abortSignal: timer,
+            ...(opts.thinking ? { thinkingConfig: buildThinkingConfig(modelId, 0) } : {}),
             ...(opts.json ? { responseMimeType: 'application/json' } : {}),
           },
         });

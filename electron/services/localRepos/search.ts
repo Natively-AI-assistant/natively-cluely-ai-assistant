@@ -9,7 +9,7 @@
 
 import * as path from 'node:path';
 import { realPath, runGit, type GitResult } from './git';
-import { asksWhatFolderIs, couldBeGeneral, namesFolder, readAsWords, searchTerms, wordsNeeded, type SearchTerm } from './terms';
+import { MAX_TERMS, asksAboutPerson, asksWhatFolderIs, couldBeGeneral, namesFolder, readAsWords, searchTerms, wordsNeeded, type SearchTerm } from './terms';
 
 export type FolderIssue =
   /** Ran out of time. */ | 'time'
@@ -41,8 +41,28 @@ export interface SearchResult {
   issues: Array<{ repo: string; issue: FolderIssue }>;
 }
 
+/** A file with words of the question in it, together or not, for a list somebody chooses from. */
+export interface FoundFile {
+  repo: string;
+  file: string;
+  /** What it says of itself: its first comment, or the first thing it declares. */
+  about: string[];
+  excerpts: Excerpt[];
+  /** All of it, when it is short. */
+  whole?: Excerpt;
+  score: number;
+  /** How many different words of the question it has. */
+  words: number;
+}
+
+/** What is read for a list to choose from besides the files where the words of the question stand together: always the ones that
+ *  have some of them, or only when in one of the folders the words do stand together, or never. */
+export type ListedFiles = 'always' | 'when words meet' | 'never';
+
 const MAX_GIT_AT_ONCE = 8;
 const FILES_PER_FOLDER = 6;
+/** For the list. */
+const LISTED_PER_FOLDER = 24;
 /** Larger ones are dumps, bundles and generated code. */
 const MAX_FILE_BYTES = 1024 * 1024;
 /** All that is read of a folder for one question. */
@@ -50,6 +70,8 @@ const MAX_READ_BYTES = 6 * MAX_FILE_BYTES;
 /** Read for a name from code: many files can use it, and the one that declares it is wanted. */
 const MAX_FILES_WITH_A_NAME = 200;
 const WINDOWS_PER_FILE = 2;
+const SHORT_FILE_LINES = 120;
+const SHORT_FILE_CHARS = 4500;
 const MAX_EXCERPTS = 8;
 const WINDOW_LINES = 25;
 const LINES_BEFORE = 6;
@@ -79,8 +101,13 @@ export function isSearchable(file: string): boolean {
   return !SKIPPED_PATH_RE.test(file) && !SKIPPED_FILE_RE.test(file.slice(file.lastIndexOf('/') + 1));
 }
 
-/** Tests, notes and data repeat a feature's words without being the feature. */
-const LESS_LIKELY_RE = /(?:^|\/)(?:tests?|__tests__|specs?|docs?|examples?|samples?|fixtures|mocks?|\w*mock|benchmarks?)\/|[._-](?:test|spec)\.|(?:_test|Test)\.|\.(?:md|adoc|rst|txt|json|xml|ya?ml|html?)$|changelog/i;
+/** How it looks, and never what it does. */
+const LOOKS_RE = /\.(?:css|scss|sass|less|styl)$/;
+/** Tests, notes, data and what a program wrote repeat a feature's words without being the feature. */
+const LESS_LIKELY_RE = new RegExp([
+  /(?:^|\/)(?:tests?|__tests__|specs?|docs?|examples?|samples?|fixtures|mocks?|\w*mock|benchmarks?)\/|[._-](?:test|spec)\.|(?:_test|Test)\.|\.(?:md|adoc|rst|txt|json|xml|ya?ml|html?)$|changelog/,
+  /\.pb(?:\.gw)?\.\w+$|_pb2(?:_grpc)?\.pyi?$|_(?:grpc_)?pb\.(?:js|d\.ts|rb)$|\.(?:g|designer|generated)\.\w+$/,
+].map((re) => re.source).join('|'), 'i');
 
 /** "retry" in src/jobs/RetryPolicy.java, and not "link" in flink/ or "java" in src/main/java/. */
 const PATH_WORDS_RE = /[\p{Lu}]?[\p{Ll}\p{N}]+|[\p{Lu}]+(?![\p{Ll}])|[^\x00-\x7f]+/gu;
@@ -188,8 +215,9 @@ function bestWindow(
     if (score >= best.score) best = { from: i, to: last, score, met };
   }
   if (!best.score) return null;
-  const from = Math.max(0, best.from - LINES_BEFORE);
-  const to = Math.min(lines.length, best.to + LINES_AFTER);
+  // Neither the lines before nor those after it reach into the ones already taken.
+  const from = Math.max(taken && best.from >= taken.to ? taken.to : 0, best.from - LINES_BEFORE);
+  const to = Math.min(taken && best.from < taken.from ? taken.from : lines.length, best.to + LINES_AFTER);
   const shown = lines.slice(from, to);
   const sure = looked.some((t) => (t.kind === 'symbol' && (t.needle === name || low.slice(from, to).some((line) => line.includes(t.needle))))
     || (t.kind === 'name' && (t.needle === base || shown.some((line, i) => introduces(line, low[from + i], t)))));
@@ -218,15 +246,45 @@ function issueOf(result: GitResult, signal: AbortSignal): FolderIssue {
   return /missing|promisor|unable to read|bad object/i.test(result.err) ? 'objects' : 'unreadable';
 }
 
+const LICENCE_RE = /copyright|licen[cs]e|spdx/i;
+/** Lines of a comment that say nothing about the file: a path, a rule for a linter, a tag, a ruler. */
+const NOT_ABOUT_RE = /eslint|^[@{<!]|^[\w@./-]+\.\w{1,5}$|^[-=*#\s]*$/i;
+const COMMENT_RE = /^\s*(?:\/\*\*?|\*(?!\/)|\/\/[/!]?|#(?!!|include|region|\[)|--|"""|<!--)(.*)$/;
+const DECLARES_RE = new RegExp(`^(?!\\s*(?:[/*#]|--)).*\\b(?:${DECLARING})\\s+[\\w*(]`);
+
+/** The first comment of a file that is not its licence, or else the first line that declares something. */
+function aboutFile(lines: readonly string[]): string[] {
+  for (let from = 0, to; from < Math.min(lines.length, 80); from = to + 1) {
+    const after = lines.findIndex((line, i) => i >= from && !COMMENT_RE.test(line));
+    to = after < 0 ? lines.length : after;
+    const comment = lines.slice(from, to);
+    const says = comment.findIndex((line) => { const said = COMMENT_RE.exec(line)![1].trim(); return said && !NOT_ABOUT_RE.test(said); });
+    if (says >= 0 && !comment.some((line) => LICENCE_RE.test(line))) return comment.slice(says, says + 3);
+  }
+  return lines.slice(0, 400).filter((line) => line.length < LONG_LINE && DECLARES_RE.test(line)).slice(0, 1);
+}
+
+/** For folders searched at the same time: true as soon as one of them says so, false when none of them has. */
+function ifAny(folders: number): { any: Promise<boolean>; tell: (here: boolean) => void } {
+  let left = folders;
+  let settle!: (any: boolean) => void;
+  const any = new Promise<boolean>((resolve) => { settle = resolve; });
+  return { any, tell: (here) => { left--; if (here || !left) settle(here); } };
+}
+
+/** Lets the app go on: all files in one go would hold it up. */
+const nextTurn = (): Promise<void> => new Promise((resolve) => { setImmediate(resolve); });
+
+/** `wantsList` is told whether the words stand together in a file of this folder. */
 async function searchFolder(
   git: string, folder: string, repo: string, terms: readonly SearchTerm[], needed: number, general: boolean,
-  signal: AbortSignal, run: <T>(work: () => Promise<T>) => Promise<T>,
-): Promise<{ excerpts: Excerpt[]; issue?: FolderIssue }> {
+  signal: AbortSignal, run: <T>(work: () => Promise<T>) => Promise<T>, wantsList: (here: boolean) => Promise<boolean>,
+): Promise<{ excerpts: Excerpt[]; files: FoundFile[]; issue?: FolderIssue }> {
   const ask = (args: string[], maxBytes: number, input?: string) => runGit(git, folder, args, { signal, maxBytes, input });
   const head = await run(() => ask(['rev-parse', '--show-toplevel', '--verify', 'HEAD^{commit}'], 8192));
   const [, top, commit] = /^(.+)\r?\n([0-9a-f]{40,64})\r?\n$/.exec(head.out.toString('utf8')) ?? [];
   // Without a .git of its own any more, Git would read the checkout around the folder, which nobody picked.
-  if (head.code !== 0 || !commit || realPath(top) !== realPath(folder)) return { excerpts: [], issue: issueOf(head, signal) };
+  if (head.code !== 0 || !commit || realPath(top) !== realPath(folder)) return { excerpts: [], files: [], issue: issueOf(head, signal) };
 
   // Only the names of the files each word is in: Git stops reading a file at its first match.
   const [tree, ...found] = await Promise.all([
@@ -282,12 +340,19 @@ async function searchFolder(
   // this code when the file is kept under one of its words, or when there are more of them and all meet.
   const enough = (file: string, met: number) => met >= needed
     && (!general || (met === words.length && met > 3) || words.some((t) => isIn(file, t.needle)));
-  const nothing = () => ({ excerpts: [], issue: issue ?? (entries.some((entry) => entry.startsWith('160000 ')) ? 'submodules' as const : undefined) });
+  const nothing = (files: FoundFile[] = []) => ({ excerpts: [], files, issue: issue ?? (entries.some((entry) => entry.startsWith('160000 ')) ? 'submodules' as const : undefined) });
   const matching = [...byFile]
     .filter(([file, met]) => enough(file, words.filter((t) => met.has(t.text)).length) || named.some((t) => met.has(t.text)))
     .map(([file, met]) => ({ file, object: files.get(file)!, score: scoreOf(file, met) }))
     .sort((a, b) => b.score - a.score || a.file.split('/').length - b.file.split('/').length || a.file.localeCompare(b.file));
-  if (!matching.length || signal.aborted) return nothing();
+  // The list takes files where the words need not stand together, by how telling the words are and whether the folder or the
+  // path has them.
+  const rough = ({ needle, weight }: Looked, file: string, met: ReadonlySet<string>, text: string) =>
+    (met.has(text) ? weight : 0) * (readAsWords(`${repo}/${file}`).includes(needle) ? 2.3 : 1);
+  const wide = !await wantsList(matching.length > 0) ? [] : [...byFile]
+    .map(([file, met]) => ({ file, object: files.get(file)!, score: looked.reduce((sum, t) => sum + rough(t, file, met, t.text), 0) * (LESS_LIKELY_RE.test(file) ? 0.6 : 1) }))
+    .filter(({ file }) => !LOOKS_RE.test(file)).sort((a, b) => b.score - a.score).slice(0, LISTED_PER_FOLDER);
+  if (!(matching.length || wide.length) || signal.aborted) return nothing();
   if (named.length && matching.length > MAX_FILES_WITH_A_NAME) {
     // Not all of them can be read, and the one that declares the name is wanted: first those where a space stands before
     // the name, as in "void setLook(", and not a dot. Plain text, because Git is several times slower with a pattern.
@@ -297,58 +362,93 @@ async function searchFolder(
     const first = new Set(likely.out.toString('utf8').split('\0').map((hit) => hit.slice(commit.length + 1)));
     matching.sort((a, b) => Number(first.has(b.file)) - Number(first.has(a.file)));
   }
-  const ranked = matching.slice(0, named.length ? MAX_FILES_WITH_A_NAME : FILES_PER_FOLDER).map((file, order) => ({ ...file, order }));
+  const close = matching.slice(0, named.length ? MAX_FILES_WITH_A_NAME : FILES_PER_FOLDER);
+  const together = new Set(close.map(({ file }) => file));
+  const ranked = [...close, ...wide.filter(({ file }) => !together.has(file))].map((file, order) => ({ ...file, order }));
 
   // Read past the queue: a folder whose search is done gives its lines even when the others do not finish. The sizes
   // come first, as one large file would use up what is read of all of them. A partial clone may not have them.
   const sizes = await ask(['cat-file', '--batch-check=%(objectname) %(objectsize)'], 64 * 1024, ranked.map(({ object }) => `${object}\n`).join(''));
   const size = new Map(sizes.out.toString('utf8').split('\n').map((line) => line.split(' ')).map(([object, bytes]) => [object, Number(bytes)] as const));
-  if (sizes.code !== 0 || ranked.some(({ object }) => Number.isNaN(size.get(object) ?? NaN))) issue ??= sizes.code === 0 ? 'objects' : issueOf(sizes, signal);
-  if (ranked.some(({ object }) => size.get(object)! > MAX_FILE_BYTES)) issue ??= 'size';
+  const wanted = ranked.filter(({ file }) => together.has(file));
+  if (sizes.code !== 0 || wanted.some(({ object }) => Number.isNaN(size.get(object) ?? NaN))) issue ??= sizes.code === 0 ? 'objects' : issueOf(sizes, signal);
+  if (wanted.some(({ object }) => size.get(object)! > MAX_FILE_BYTES)) issue ??= 'size';
   // For a name the small files go first: as many as there is room for, since any of them can be the one that declares it.
-  if (named.length) ranked.sort((a, b) => size.get(a.object)! - size.get(b.object)!);
+  if (named.length) ranked.sort((a, b) => Number(together.has(b.file)) - Number(together.has(a.file)) || size.get(a.object)! - size.get(b.object)!);
   let room = MAX_READ_BYTES;
   const candidates = ranked.filter(({ object }) => size.get(object)! <= MAX_FILE_BYTES && (room -= size.get(object)!) >= 0);
   const blobs = await ask(['cat-file', '--batch'], MAX_READ_BYTES + ranked.length * 256, candidates.map(({ object }) => `${object}\n`).join(''));
-  if (blobs.code !== 0) return { excerpts: [], issue: issue ?? issueOf(blobs, signal) };
+  if (blobs.code !== 0) return { excerpts: [], files: [], issue: issue ?? issueOf(blobs, signal) };
   let at = 0;
-  const read = candidates.map(({ file, object, score, order }) => {
+  const read: Array<{ file: string; lines: string[]; low: string[]; declares: boolean; order: number; score: number }> = [];
+  for (const { file, object, score, order } of candidates) {
+    await nextTurn();
     at = blobs.out.indexOf(10, at) + 1;
     const text = blobs.out.toString('utf8', at, at + size.get(object)!);
     at += size.get(object)! + 1;
     const [lines, low] = [text, readAsWords(text)].map((t) => t.split(/\r?\n/));
     const declares = named.length > 0 && lines.some((line, i) => named.some((t) => introduces(line, low[i], t)));
-    return { file, lines, low, declares, order, score: declares ? score + DECLARING_FILE : score };
-  }).sort((a, b) => b.score - a.score || a.order - b.order);
+    read.push({ file, lines, low, declares, order, score: declares ? score + DECLARING_FILE : score });
+  }
+  read.sort((a, b) => b.score - a.score || a.order - b.order);
+  const readClose = read.filter(({ file }) => together.has(file));
   // The place that declares the name can be in what was not read.
-  if (named.length && matching.length > read.length && !read.some((r) => r.declares)) issue ??= 'size';
-  const best = read.slice(0, FILES_PER_FOLDER);
+  if (named.length && matching.length > readClose.length && !readClose.some((r) => r.declares)) issue ??= 'size';
   const introduced = named.map(({ text }) => introducedAs(text));
-  const windowsOf = (terms: readonly Looked[]): Excerpt[] => best.flatMap(({ file, lines, low, score }) => {
-    const introduces = lines.some((line) => introduced.some((isIt) => isIt(line)));
+  const chosen = new Set([...readClose.slice(0, FILES_PER_FOLDER), ...wide].map(({ file }) => file));
+  const kept = read.filter(({ file }) => chosen.has(file)).map((r) => ({ ...r, introduces: r.lines.some((line) => introduced.some((isIt) => isIt(line))) }));
+  const best = kept.filter(({ file }) => together.has(file)).slice(0, FILES_PER_FOLDER);
+  const placeAt = ({ file, lines, low, introduces }: (typeof kept)[number], from: number, to: number, terms: readonly Looked[] = looked): Excerpt => ({
+    repo, commit: commit.slice(0, 7), file, line: from + 1, lines: lines.slice(from, to), score: 0,
+    at: low.slice(from, to).map((line) => (line.length > LONG_LINE ? densest(line, terms) : 0)),
+    above: lines.slice(Math.max(0, from - LINES_ABOVE), from),
+    introduces,
+  });
+  const windowsOf = async (terms: readonly Looked[], from = best, anywhere = false): Promise<Excerpt[]> => {
     const found: Excerpt[] = [];
-    let taken: { from: number; to: number } | null = null;
-    // A second place in the same file only fills room the other files left.
-    for (let n = 0; n < WINDOWS_PER_FILE; n++) {
-      const window = bestWindow(file, lines, low, terms, taken);
-      if (!window || !(window.sure || enough(file, window.met))) break;
-      found.push({
-        repo, commit: commit.slice(0, 7), file, line: window.from + 1, lines: window.lines, score: n ? 0 : score + window.score,
-        at: low.slice(window.from, window.to).map((line) => (line.length > LONG_LINE ? densest(line, terms) : 0)),
-        above: lines.slice(Math.max(0, window.from - LINES_ABOVE), window.from),
-        introduces,
-      });
-      taken = window;
+    for (const r of from) {
+      await nextTurn();
+      let taken: { from: number; to: number } | null = null;
+      // A second place in the same file only fills room the other files left.
+      for (let n = 0; n < WINDOWS_PER_FILE; n++) {
+        const window = bestWindow(r.file, r.lines, r.low, terms, taken);
+        if (!window || !(anywhere || window.sure || enough(r.file, window.met))) break;
+        found.push({ ...placeAt(r, window.from, window.to, terms), score: n ? 0 : r.score + window.score });
+        taken = window;
+      }
     }
     return found;
-  });
-  let excerpts = windowsOf(looked);
+  };
+  let excerpts = await windowsOf(looked);
   // Declared in another repository, or in a way declarationOf() does not know: then the places that use the name. One
   // file is not enough, as a product can be named in passing.
-  if (!excerpts.length) excerpts = windowsOf(looked.map((t) => (t.kind === 'name' && t.inFiles > 1 ? { ...t, kind: 'symbol' } : t)));
-  if (excerpts.length) return { excerpts, issue };
+  if (!excerpts.length) excerpts = await windowsOf(looked.map((t) => (t.kind === 'name' && t.inFiles > 1 ? { ...t, kind: 'symbol' } : t)));
+  // How often a word stands in a file says more than that it does, and less in a long one.
+  const middle = read.reduce((sum, { low }) => sum + low.length, 0) / (read.length || 1);
+  const forList: FoundFile[] = [];
+  for (const r of kept) {
+    // A picture is found by its name, and its bytes say nothing.
+    if (r.lines.some((line) => line.includes('\0'))) continue;
+    const text = r.low.join('\n');
+    let words = 0;
+    const score = looked.reduce((sum, t) => {
+      const times = text.split(t.needle).length - 1;
+      const inPath = readAsWords(`${repo}/${r.file}`).includes(t.needle);
+      if (t.kind !== 'hint' && (times || inPath)) words++;
+      return sum + t.weight * (times * 2.2 / (times + 1.2 * (0.35 + 0.65 * Math.min(4, r.low.length / middle))) + (inPath ? 1.3 : 0));
+    }, 0);
+    const found = await windowsOf(looked, [r], true);
+    // Named for a word it does not repeat: then its beginning.
+    const excerpts = found.length ? found : [placeAt(r, 0, Math.min(r.lines.length, WINDOW_LINES))];
+    // The imports at its top say little.
+    const from = r.lines.findIndex((line) => line.trim() && !IMPORT_RE.test(line));
+    const rest = r.lines.slice(Math.max(0, from));
+    const whole = rest.length <= SHORT_FILE_LINES && rest.join('\n').length <= SHORT_FILE_CHARS ? placeAt(r, Math.max(0, from), r.lines.length) : undefined;
+    forList.push({ repo, file: r.file, about: aboutFile(r.lines), excerpts, whole, words, score: score * (LESS_LIKELY_RE.test(r.file) ? 0.6 : 1) });
+  }
+  if (excerpts.length) return { excerpts, files: forList, issue };
   if (matching.length > best.length) issue ??= 'size';
-  return nothing();
+  return nothing(forList);
 }
 
 /** The folder's own name, with as many of the folders above it as tell it from the others. */
@@ -363,23 +463,41 @@ export function folderNames(folders: readonly string[]): string[] {
   });
 }
 
-export async function searchLocalRepos(git: string, folders: readonly string[], question: string, signal: AbortSignal): Promise<SearchResult> {
-  const terms = searchTerms(question);
+/** `more`: words to look for as well, from whoever put the question into English. Each word is one run of Git in every folder,
+ *  so with them there are no more than without. */
+export async function findInLocalRepos(
+  git: string, folders: readonly string[], question: string, signal: AbortSignal, list: ListedFiles = 'always', more: readonly SearchTerm[] = [],
+): Promise<SearchResult & { files: FoundFile[] }> {
+  const own = searchTerms(question);
+  const isName = (t: SearchTerm) => t.kind === 'symbol' || t.kind === 'name';
+  const taken = new Set<string>();
+  // Measured on questions about five public projects: in this order they find the most. A name can be in the question and
+  // among the words, and would be looked for twice.
+  const terms = !more.length ? own : [...own.filter(isName), ...more, ...own.filter((t) => !isName(t))]
+    .filter(({ text }) => !taken.has(text.toLowerCase()) && taken.add(text.toLowerCase())).slice(0, MAX_TERMS);
+  const aboutFolder = folders.some((folder) => asksWhatFolderIs(question, own, path.basename(folder)));
   const names = folderNames(folders);
   const run = limiter(MAX_GIT_AT_ONCE);
+  const meet = ifAny(folders.length);
   const results = await Promise.all(folders.map((folder, i) => ({ folder, repo: names[i], isNamed: namesFolder(question, path.basename(folder)) }))
     // The folder the question names goes first, in case there is no time for all.
     .sort((a, b) => Number(b.isNamed) - Number(a.isNamed)).map(async ({ folder, repo, isNamed }) => {
-      const whole = asksWhatFolderIs(question, terms, path.basename(folder));
-      const needed = whole ? 1 : wordsNeeded(question, terms, path.basename(folder));
-      const general = !isNamed && couldBeGeneral(question, terms);
-      const { excerpts, issue } = needed
-        ? await searchFolder(git, folder, repo, whole ? [{ text: 'README.md', kind: 'symbol' }] : terms, needed, general, signal, run)
-        : { excerpts: [], issue: undefined };
-      return { excerpts: excerpts.map((e) => (isNamed ? { ...e, score: e.score * 1.5 } : e)), issues: issue ? [{ repo, issue }] : [] };
+      const whole = asksWhatFolderIs(question, own, path.basename(folder));
+      const needed = whole ? 1 : wordsNeeded(question, own, path.basename(folder));
+      const general = !isNamed && couldBeGeneral(question, own);
+      let told = false;
+      const tell = (here: boolean) => { if (!told) meet.tell(here); told = true; };
+      const wantsList = async (here: boolean) => { tell(here); return !whole && list !== 'never' && (list === 'always' || await meet.any); };
+      const { excerpts, files, issue } = needed || (more.length && !aboutFolder && !asksAboutPerson(question))
+        ? await searchFolder(git, folder, repo, whole ? [{ text: 'README.md', kind: 'symbol' }] : terms, needed || 3, general, signal, run, wantsList)
+        : { excerpts: [], files: [], issue: undefined };
+      // The others wait for a word from every folder, also from one that was not searched or could not be.
+      tell(false);
+      return { excerpts: excerpts.map((e) => (isNamed ? { ...e, score: e.score * 1.5 } : e)), files, issues: issue ? [{ repo, issue }] : [] };
     }));
   return {
     excerpts: results.flatMap((r) => r.excerpts).sort((a, b) => b.score - a.score).slice(0, MAX_EXCERPTS),
+    files: results.flatMap((r) => r.files).sort((a, b) => b.score - a.score),
     issues: results.flatMap((r) => r.issues),
   };
 }

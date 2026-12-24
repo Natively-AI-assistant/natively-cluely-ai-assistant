@@ -27,6 +27,7 @@ const GOOD_TO_KNOW = [
     'With Reference files off for AI providers, only a model on this computer gets the code.',
     'An answer that names or quotes this code, or is to a question about it ("our code", "which file"), is shown on your screen, on your phone if you mirror it there, and in the saved meeting. Notes, exports and other AI providers get only a note in its place. Other answers are kept as usual, even when they retell the code in ordinary words.',
     'A question that is not in English may first go to one of your AI providers, without any code, to be put into English for the search.',
+    'Before it answers, the provider you allowed can get the names and first comments of up to 80 files that share words with the question, whatever its language. It picks the ones that fit, and may find that none does.',
 ];
 
 const Warning: React.FC<{ children: React.ReactNode }> = ({ children }) => (

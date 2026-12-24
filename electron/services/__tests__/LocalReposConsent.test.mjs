@@ -5,7 +5,7 @@
 // an answer written from the code: LocalReposAnswer.test.mjs.
 import { test, describe, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import childProcess, { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -171,6 +171,44 @@ describe('the last step before each provider', () => {
     for (const model of ['gemma4:cloud', 'gpt-oss:120b-cloud']) assert.equal(helperWith({ ollamaModel: model }).h.mayHaveLocalRepoText('ollama', PROMPT), false, `${model} runs on Ollama's servers`);
     allow('ollama@ollama.com');
     assert.equal(helperWith({ ollamaModel: 'gemma4:cloud', ollamaUrl: 'https://gpu.example.com/v1' }).h.mayHaveLocalRepoText('ollama', PROMPT), false, 'and the address counts for them too');
+  });
+  test('the list of files to choose from goes to the provider that answers, when it is allowed, and to nobody else', async () => {
+    const answering = { gemini: 'gemini-4-neon', openai: 'gpt-5.5', claude: 'claude-haiku-4-5', deepseek: 'deepseek-flash', openrouter: 'openrouter/google/gemini-3.8-flash' };
+    const client = { gemini: 'client', openai: 'openaiClient', claude: 'claudeClient', deepseek: 'deepseekClient', openrouter: 'openrouterClient' };
+    const everybody = [...Object.keys(answering), 'groq', 'natively', 'codex', 'ollama', 'custom:mine'];
+    const ask = async (state) => {
+      const { h, sent } = helperWith({ customProvider: null, activeCurlProvider: null, nativelyKey: null, ...state });
+      return { reply: await h.askLocalRepoReader('Which files?', 'billing/pay.ts', { timeoutMs: 500 }), sent: [...new Set(sent.map((name) => name.split('.')[0]))] };
+    };
+    for (const [key, currentModelId] of Object.entries(answering)) {
+      allow(...everybody.filter((other) => other !== key));
+      assert.deepEqual(await ask({ currentModelId }), { reply: null, sent: [] }, `${key} answers and is not allowed`);
+      allow(...everybody);
+      const { sent } = await ask({ currentModelId });
+      assert.ok(sent.every((name) => name === client[key]), `${key}: ${sent}`);
+      assert.equal(sent.length, 1, `${key} is asked`);
+    }
+    // No quick model is known there, it takes too long, or the list would use up what a free plan has for a minute.
+    for (const state of [{ useOllama: true }, { customProvider: curl('mine') }, { currentModelId: 'openai/gpt-oss-120b' }]) assert.deepEqual(await ask(state), { reply: null, sent: [] }, JSON.stringify(state).slice(0, 60));
+    for (const key of ['codex', 'groq', 'ollama', 'antigravity', 'custom:mine', 'litellm@gate.example.com']) assert.equal(helperWith().h.quickModelOf(key), null, key);
+    assert.deepEqual(await ask({ currentModelId: 'gemini-4-neon', isLocalOnlyMode: true }), { reply: null, sent: [] }, 'nothing leaves the computer in local-only mode');
+  });
+  test('behind OpenRouter only the company whose model the user chose sees that list, and Groq and Codex never do', () => {
+    const quick = (currentModelId, picked = null, key = 'openrouter') => Object.defineProperty(helperWith({ currentModelId }).h, 'fastModelId', { value: picked }).quickModelOf(key);
+    for (const [key, picked] of [['groq', 'openai/gpt-oss-120b'], ['codex', 'codex-cli:gpt-5.5']]) assert.equal(quick(picked, picked, key), null, `${key}, also with a model picked there`);
+    assert.equal(quick('openrouter/google/gemini-3.8-flash'), 'openrouter/google/gemini-3.1-flash-lite');
+    assert.equal(quick('openrouter/anthropic/claude-sonnet-5'), null);
+    assert.equal(quick('openrouter/anthropic/claude-sonnet-5', 'openrouter/anthropic/claude-haiku-4-5'), 'openrouter/anthropic/claude-haiku-4-5', 'the quick model the user picked');
+  });
+  test('that list stands between the marks, and a Gemini that thinks has room for its reply', async () => {
+    allow('gemini');
+    const requests = [];
+    const { h } = helperWith({ client: { models: { generateContent: async (request) => { requests.push(request); return { text: '{"files": [1]}' }; } } }, currentModelId: 'gemini-4-neon' });
+    assert.equal(await h.askLocalRepoReader('Which files?', '1. billing/pay.ts', { timeoutMs: 500 }), '{"files": [1]}');
+    const [{ model, contents, config }] = requests;
+    const [{ parts: [{ text: said }] }] = contents;
+    assert.ok(said.startsWith('Which files?') && text.hasLocalRepoText(said) && !text.withoutLocalRepoText(said).includes('pay.ts'));
+    assert.ok(model === 'gemini-3.8-flash' && config.maxOutputTokens >= 1024 && config.thinkingConfig);
   });
   test('a prompt without that code is nobody\'s business', () => {
     const { h } = helperWith();
@@ -433,6 +471,8 @@ describe('from a question to the block', () => {
         ...['sk_live_', 'gsk_', 'hf_', 'npm_', 'github_pat_', 'glpat-', 'hvs.', 'xoxb-', 'ya29.'].map((start) => `use("${start}abcdefghijklmnop0123456789")`), `use("SG.${'abcdefghijklmnop'}.${'abcdefghijklmnop'}")`, 'use("123456789:abcdefghijklmnopqrstuvwxyz0123456")',
         `use("AIza${'abcdefghijklmnop0123456789abcdefg'}")`, 'use("eyJabcdefghijklmnop.eyJabcdefghijklmnop.x")', 'send("Basic YWJjZGVmZ2hpamtsbW5vcA==")',
         'const dbPassword: string = "hunter2";', 'const secret = process.env.JWT_SECRET || "hunter2";', 'if (password === "hunter2") {', 'password: "hunter2 horse battery"', 'pass: "hunter2"', 'client.setToken("hunter2");',
+        '// Log in as demo, password: hunter2', 'connect(); // password: hunter2', '//password: hunter2', '#password=hunter2', '/*password: hunter2*/',
+        "connect({ password: 'hunter2Secret', port: 5432 })", '{ "password": "mypassword_hunter2", "port": 5432 }', 'hset("user:token", "password", "hunter2")', 'set("password", "hunter2token", 60)', ' * Start it with token=hunter2abc', '# the pin of the demo password: 48151623',
         'create().username("app").password("zebrahunter2").build()', 'smtpPass: "hunter2",', 'const dbPass = `hunter2`;'],
       'settings.py': ['SECRET_KEY = os.environ.get("SECRET_KEY", "hunter2")', 'jwt_secret = getEnv("JWT_SECRET", "zebrahunter")', 'password = config("DB_PASSWORD", default="hunter2")'],
       'defaults.txt': ['val password = System.getenv("DB_PASSWORD") ?: "hunter2"', 'password = os.getenv("DB_PASSWORD") or "hunter2"', 'const token = env("API_TOKEN") || "hunter2";', 'password = ENV.fetch("DB_PASSWORD") { "hunter2" }',
@@ -464,7 +504,7 @@ describe('from a question to the block', () => {
     for (const above of ['const UPLOAD_SECRET =', '    private static final String DB_PASSWORD =', 'apiKey:']) assert.equal(withoutSecrets('  "hunter2";', 'a.ts', [above]), '  "[hidden]";', above);
     const harmless = {
       'a.ts': ['const token: string = await readToken(user);', 'if (password.length < 8) throw new WeakPassword();', 'import { createHash } from "node:crypto";', 'throw new Error("Invalid token: it has expired");',
-        'case "password": return t("settings.password", "Password");', 'const bypass = "never";', 'connect(get("DB_PASSWORD"))', 'import x from "src/main/java/com/example/project/service/implementation/internal/retry"'],
+        'case "password": return t("settings.password", "Password");', 'char * password = readPassword(prompt);', 'next(); // the token is read below', 'const bypass = "never";', 'connect(get("DB_PASSWORD"))', 'import x from "src/main/java/com/example/project/service/implementation/internal/retry"'],
       'a.go': ['func (s *Store) RefreshToken(ctx context.Context) error {', 'if token == "" {'],
       'app.yaml': ['password: ${DB_PASSWORD}', 'access_token_ttl: 3600', 'max_tokens: 4096', 'refresh_token_ttl: 15m'],
       'a.sql': ['CREATE INDEX pk_customer_order_items_archive ON orders'],
@@ -569,6 +609,220 @@ describe('from a question to the block', () => {
     t.mock.timers.reset();
     assert.ok((await slow).includes('<local_code source="billing/pay.ts"'));
   });
+  /** Folders with these files committed are the ones to read. */
+  const reads = (folders) => {
+    const all = Object.entries(folders).map(([name, contents]) => {
+      const at = path.join(dir, name);
+      if (fs.existsSync(at)) return at;
+      for (const [inside, body] of Object.entries(contents)) {
+        fs.mkdirSync(path.dirname(path.join(at, inside)), { recursive: true });
+        fs.writeFileSync(path.join(at, inside), body);
+      }
+      for (const args of [['init', '-q'], ['add', '-A'], ['commit', '-q', '-m', name]]) execFileSync(git, ['-C', at, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { stdio: 'pipe' });
+      return at;
+    });
+    fs.writeFileSync(file, JSON.stringify({ folders: { general: all }, providers: ['gemini'] }));
+  };
+  /** Six files that share the words of the question, and one of them answers it. */
+  const shop = () => reads({ shop: {
+    ...Object.fromEntries(['cart', 'order', 'stock', 'price', 'refund'].map((name) => [`${name}.ts`, `// Keeps the ${name} of a parcel for its delivery.\nexport function ${name}Parcel(parcel, delivery) { return parcel.${name} + delivery; }\n`])),
+    'courier.ts': '// Hands a parcel over, password: "Zq83hfTTp02LmNb77"\nexport function handOver(parcel) { if (parcel.late) return retryTomorrow(parcel); }\n',
+  } });
+  const files = (block) => [...block.matchAll(/<local_code source="[^"/]+\/([^"]+)"/g)].map(([, name]) => name);
+  /** A quick model that takes the files with one of these names, as far as they are on the list. */
+  const takes = (...names) => async (ask, list) => JSON.stringify({ files: list.split('\n').flatMap((line, i) => (names.some((name) => line.includes(name)) ? [i + 1] : [])) });
+  const PARCEL = 'What do we do in our code with a parcel when its delivery is late?';
+  const ORDINARY = 'Is the cart kept with the parcel for its delivery?';
+  test('a quick model picks among the files found: what it takes comes first, and what it does not say changes nothing', async () => {
+    const asked = [];
+    ready({ askLocalRepoReader: async (ask, list) => { asked.push([ask, list]); const n = list.split('\n').findIndex((line) => line.includes('courier.ts')) + 1; return `{"files": [${n}, 99]}`; } });
+    shop();
+    const picked = files(await localRepoContext(model, null, PARCEL));
+    assert.equal(picked[0], 'courier.ts');
+    assert.ok(picked.length > 3, 'the others found by the words follow it');
+    assert.equal(files(await localRepoContext(model, null, 'What does our code keep of the cart of a parcel for its delivery?'))[0], 'courier.ts', 'before a file where the words stand together');
+    const [[ask, list]] = asked;
+    assert.ok(ask.includes(PARCEL) && !/courier|shop/.test(ask), 'the names stand in the part that is marked');
+    assert.match(list, /^\d+\. shop\/cart\.ts - Keeps the cart of a parcel for its delivery\.$/m);
+    assert.ok(list.includes('courier.ts - Hands a parcel over') && !list.includes('Zq83hf'), 'and a password in a comment is taken out');
+    ready({ askLocalRepoReader: async (_, list) => `{"files": ["${list.split('\n').findIndex((line) => line.includes('courier.ts')) + 1}"]}` });
+    shop();
+    assert.equal(files(await localRepoContext(model, null, ORDINARY))[0], 'courier.ts', 'numbers in quotes');
+    for (const reply of ['', 'I would take the courier.', '{"files": ["courier.ts"]}', '{"files": [', '{"files": [{"number": 1}]}', '{"files": [99]}', '{"files": [#1]}']) {
+      ready({ askLocalRepoReader: async () => reply });
+      shop();
+      assert.ok(files(await localRepoContext(model, null, PARCEL)).length > 3, reply || 'no reply');
+      assert.equal(files(await localRepoContext(model, null, ORDINARY))[0], 'cart.ts', `${reply || 'no reply'}: not taken for "none of them"`);
+    }
+  });
+  test('when it says that none of them answers, an ordinary question gets no code, and one about this code still does', async () => {
+    const none = { askLocalRepoReader: async () => '{"files": []}' };
+    ready(none);
+    shop();
+    assert.equal(await localRepoContext(model, null, ORDINARY), '');
+    ready();
+    shop();
+    assert.ok(files(await localRepoContext(model, null, ORDINARY)).length, 'control: its words meet in a file');
+    ready(none);
+    shop();
+    assert.ok(files(await localRepoContext(model, null, PARCEL)).length > 3);
+  });
+  test('it is not waited for longer than it may take, and not asked again for a while after two times', async (t) => {
+    let times = 0;
+    ready({ askLocalRepoReader: () => { times++; return new Promise(() => {}); } });
+    shop();
+    for (let i = 0; i < 3; i++) {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const late = localRepoContext(model, null, PARCEL);
+      const step = setInterval(() => t.mock.timers.tick(4000), 20);
+      assert.ok(files(await late).length > 3);
+      clearInterval(step);
+      t.mock.timers.reset();
+    }
+    assert.equal(times, 2);
+  });
+  test('a turn that was replaced, or a provider without a quick model, is no miss of that model', async () => {
+    let times = 0;
+    ready({ askLocalRepoReader: async (ask, list, { signal }) => { times++; return signal ? new Promise((resolve) => { signal.addEventListener('abort', () => resolve('')); }) : null; } });
+    shop();
+    for (let i = 0; i < 2; i++) {
+      const turn = new AbortController();
+      const replaced = localRepoContext(model, null, PARCEL, '', turn.signal);
+      for (let n = 0; times <= i && n < 2000; n++) await new Promise((resolve) => { setTimeout(resolve, 5); });
+      turn.abort();
+      await replaced;
+    }
+    for (let i = 0; i < 3; i++) await localRepoContext(model, null, PARCEL);
+    assert.equal(times, 5);
+  });
+  test('an ordinary question whose words stand nowhere together does not wait for a choice, unless the talk is about this code', async (t) => {
+    let times = 0;
+    const started = t.mock.method(childProcess, 'spawn', childProcess.spawn);
+    const opened = () => started.mock.calls.filter(({ arguments: [, args] }) => args.includes('cat-file')).length;
+    ready({ askLocalRepoReader: async (...asked) => { times++; return takes('courier.ts')(...asked); } });
+    shop();
+    const apart = 'Does a late refund change the price of the stock?';
+    assert.deepEqual([await localRepoContext(model, null, apart), times, opened()], ['', 0, 0], 'nor for files that nobody would see');
+    conversation('s:1', ANSWER);
+    assert.equal(files(await localRepoContext(model, null, apart, 's:1'))[0], 'courier.ts');
+    assert.ok(times === 1 && opened() > 0);
+    // All of its words are in one file, far from each other: there is nothing to show, so there is nothing to wait for either.
+    const far = ['refund', 'customer', 'bank', 'invoice'].map((word) => `// ${word}\n${'step();\n'.repeat(60)}`).join('');
+    reads({ far: { 'far.ts': far, ...Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((name) => [`${name}.ts`, `export const ${name} = 'refund';\n`])) } });
+    assert.deepEqual([await localRepoContext(model, null, 'Is the refund of a customer at the bank an invoice?'), times], ['', 1]);
+  });
+  test('for a question that goes on from the one before it the quick model is told what "that" is', async () => {
+    const asked = [];
+    for (const [next, english, says] of [['And who calls that?', '', 'How do we charge a customer?'], ['А кто это вызывает?', 'Who calls the function that hands a parcel over?', 'hands a parcel over']]) {
+      ready({ generateQueryRewrite: async () => JSON.stringify({ query: english }), askLocalRepoReader: async (ask) => { asked.push(ask); return ''; } });
+      reads({ calls: Object.fromEntries(['a', 'b', 'c', 'd'].map((name) => [`${name}.ts`, `// Charges a customer for a parcel, function ${name}.\nhand(parcel, over);\n`])) });
+      conversation('s:1', ANSWER);
+      await localRepoContext(model, null, next, 's:1');
+      assert.ok(asked.at(-1)?.includes(says) && !asked.at(-1).includes(SECRET), `${next}: ${asked.at(-1)}`);
+    }
+  });
+  test('it is not asked when there is nothing to choose from', async () => {
+    let times = 0;
+    ready({ askLocalRepoReader: async () => { times++; return ''; } });
+    assert.ok((await localRepoContext(model, null, QUESTION)).includes(SECRET));
+    assert.equal(times, 0);
+  });
+  test('the words that come with the translation find a file whose own words are not in the question', async () => {
+    shop();
+    for (const [words, found] of [['["retry_tomorrow", "late"]', true], ['[]', false]]) {
+      ready({ generateQueryRewrite: async () => `{"query": "What happens to a shipment that misses its day?", "words": ${words}}` });
+      shop();
+      assert.equal(files(await localRepoContext(model, null, 'Что бывает с заказом, который не успели привезти?')).includes('courier.ts'), found, words);
+    }
+  });
+  test('they are looked for along with the words of the question, and a name that is in both only once', async (t) => {
+    const words = (more) => JSON.stringify({ query: 'How do we charge a customer every month?', words: more });
+    const charge = { 'charge.ts': '// Runs on the first of the month and charges every customer.\nexport function run(customer, month) { return charge(customer, month); }\n' };
+    for (const more of [['subscription', 'renewal', 'invoice'], ['charge customer', 'monthly billing', 'recurring payment'], ['charge'], []]) {
+      ready({ generateQueryRewrite: async () => words(more) });
+      reads({ monthly: charge });
+      assert.deepEqual(files(await localRepoContext(model, null, 'Как мы списываем деньги с клиента каждый месяц?')), ['charge.ts'], String(more));
+    }
+    const started = t.mock.method(childProcess, 'spawn', childProcess.spawn);
+    ready({ generateQueryRewrite: async () => JSON.stringify({ query: `What does ${SECRET} do?`, words: [SECRET, ...'abcdefghi'.split('').map((letter) => letter.repeat(5))] }) });
+    await localRepoContext(model, null, `Что делает ${SECRET}?`);
+    const looked = started.mock.calls.map(({ arguments: [, args] }) => args).filter((args) => args.includes('grep')).map((args) => args[args.indexOf('-e') + 1].toLowerCase());
+    assert.equal(looked.filter((word) => word === SECRET.toLowerCase()).length, 1, String(looked));
+    assert.ok(looked.length <= 8, 'no more runs of Git than for a question in English');
+  });
+  test('code commented in the language of the question is found by its own words, whatever else has a word of the translation', async () => {
+    const own = { 'charge.py': '# Списание денег с клиента раз в месяц, не больше трёх попыток\ndef run():\n    pass\n' };
+    const others = Object.fromEntries(['a', 'b', 'c', 'd'].map((name) => [`${name}.py`, `def report_${name}(customer):\n    pass\n`]));
+    for (const choice of [{}, { askLocalRepoReader: takes('charge.py') }]) {
+      ready({ generateQueryRewrite: async () => '{"query": "How many attempts do we make to charge a customer?", "words": ["attempt", "customer"]}', ...choice });
+      reads({ ledger: { ...own, ...others } });
+      assert.equal(files(await localRepoContext(model, null, 'Сколько у нас попыток списания денег с клиента?'))[0], 'charge.py');
+    }
+  });
+  test('a folder asked about as a whole is not mixed with files of the others that share its words', async () => {
+    ready({ generateQueryRewrite: async () => '{"query": "What does payments-gateway do?", "words": ["payment", "gateway", "card"]}', askLocalRepoReader: takes('pay') });
+    reads({ 'payments-gateway': { 'README.md': '# payments-gateway\nTakes card payments.\n' }, web: Object.fromEntries([1, 2, 3, 4].map((n) => [`pay${n}.ts`, `// Payment ${n} by card through the gateway.\nexport const pay${n} = ${n};\n`])) });
+    assert.deepEqual(files(await localRepoContext(model, null, 'Что делает payments-gateway?')), ['README.md']);
+  });
+  test('the file that declares the name asked for stays in front of all that was chosen, and one that was chosen can be that file', async () => {
+    const parts = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`upload/part${i}.ts`, `// Uploads part ${i} of a file and tries again.\n${`retry(upload, part, ${i}); // tries the upload of this part again\n`.repeat(60)}`]));
+    ready({ askLocalRepoReader: takes('upload/') });
+    reads({ uploads: { ...parts, 'config/limits.ts': '// Numbers of the app.\nexport const MAX_PART_TRIES = 4;\n' } });
+    assert.equal(files(await localRepoContext(model, null, 'How does an upload retry a part, and what is MAX_PART_TRIES?'))[0], 'config/limits.ts');
+    // Among more files than the words alone show, only the choice brings up the one where the name is introduced.
+    ready({ askLocalRepoReader: takes('zz/values.ts') });
+    reads({ delays: { ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`a${i}.ts`, 'wait(retryDelay); again(retryDelay); wait(retryDelay);\n'])), 'zz/values.ts': 'const oauth = {\n  retryDelay: 5,\n};\n' } });
+    const block = await localRepoContext(model, null, 'What is retryDelay?');
+    assert.equal(files(block)[0], 'zz/values.ts');
+    assert.ok(block.includes('[the question is about them]'), 'so the answer is one about this code');
+  });
+  test('nothing goes out for a folder that was taken away, or a permission, while the question was put into English or a choice was made', async () => {
+    const gone = () => fs.writeFileSync(file, JSON.stringify({ folders: { general: [] }, providers: ['gemini'] }));
+    let lists = 0;
+    ready({ generateQueryRewrite: async () => { gone(); return '{"query": "What do we do with a parcel when its delivery is late?"}'; }, askLocalRepoReader: async () => { lists++; return ''; } });
+    shop();
+    assert.deepEqual([await localRepoContext(model, null, 'Что мы делаем в коде с посылкой, если её доставка опаздывает?'), lists], ['', 0]);
+    ready({ askLocalRepoReader: async () => { lists++; gone(); return ''; } });
+    shop();
+    assert.deepEqual([await localRepoContext(model, null, PARCEL), lists], ['', 1]);
+  });
+  test('a comment on the list is short and has no password in it, quoted or not; a chosen file has none above its first line', async () => {
+    let list;
+    ready({ askLocalRepoReader: async (ask, said) => { list = said; return takes('Program.cs')(ask, said); } });
+    const accounts = Object.fromEntries(['a', 'b', 'c'].map((name) => [`${name}.ts`, `// Customer account ${name}: login demo, password: hunter2${name}\nexport const ${name} = 1;\n`]));
+    const value = 'zebra hunter2';
+    reads({ accounts: { ...accounts, 'hex.ts': `// customer account ${'0123456789ABCDEF/'.repeat(5000)}\n`, 'Program.cs': `using var client = new Client("https://example.com", password:\n    "${value}");\nclient.Open(customer, account);\n` } });
+    const block = await localRepoContext(model, null, 'Where in our code do we open the account of a customer?');
+    assert.ok(list.includes('Customer account a: login demo, password: [hidden]') && !list.includes('hunter2'), list);
+    assert.ok(list.split('\n').every((line) => line.length < 200));
+    assert.ok(files(block)[0] === 'Program.cs' && block.includes('client.Open') && !block.includes('hunter2'));
+  });
+  test('a very long comment does not hold the app up', async () => {
+    const question = 'Where in our code do we test the vectors of a digest?';
+    const took = async (length) => {
+      ready({ askLocalRepoReader: async () => '' });
+      reads({ [`vectors${length}`]: Object.fromEntries(['a', 'b', 'c', 'd'].map((name) => [`${name}.ts`, `// Test vectors of a digest ${'0123456789ABCDEF/'.repeat(length)}\nexport const ${name} = 1;\n`])) });
+      const from = performance.now();
+      await localRepoContext(model, null, question);
+      return performance.now() - from;
+    };
+    const short = await took(1);
+    assert.ok(await took(5000) < short + 3000);
+  });
+  test('a chosen file is shown where the words stand also in a long line, from its beginning when it has none of them, and a picture never', async () => {
+    const paragraph = `Every shop has rules. ${'They differ. '.repeat(40)}A refund of a customer is only paid out after the bank confirms it twice.`;
+    const rules = {
+      'docs/refunds.md': `# Rules\n\n${paragraph}\n`, 'refund/loop.ts': `// Starts every minute.\nsetInterval(tick, 60_000);\n${'tick();\n'.repeat(200)}`, 'refund/bank.png': Buffer.concat([Buffer.from('\x89PNG\0\0\0'), Buffer.from('refund of a customer by the bank')]),
+      'a.ts': 'export const refund = 1; // customer\n', 'b.ts': 'export const bank = 1; // customer\n',
+    };
+    let list;
+    ready({ askLocalRepoReader: async (ask, said) => { list = said; return takes('refunds.md', 'loop.ts')(ask, said); } });
+    reads({ rules });
+    const block = await localRepoContext(model, null, 'When does our code pay out the refund of a customer, and what does the bank confirm?');
+    assert.ok(block.includes('only paid out after the bank confirms it twice'), block.slice(0, 900));
+    assert.ok(block.includes('setInterval(tick') && list.includes('refund/loop.ts'));
+    assert.ok(!list.includes('bank.png') && !block.includes('PNG'));
+  });
   test('a file name cannot close the tag it stands in', async () => {
     const odd = path.join(dir, 'odd');
     fs.cpSync(repo, odd, { recursive: true });
@@ -582,7 +836,7 @@ describe('from a question to the block', () => {
   test('a miss is said for a question about code, without a claim about it and without the marks: there is no code in it', async () => {
     ready();
     const miss = await localRepoContext(model, null, 'What does cancelSubscription do?');
-    assert.match(miss, /no line of code was found\. That does not mean the code has nothing about it\./);
+    assert.match(miss, /nothing there seems to answer it\. That does not mean the code has nothing about it\./);
     assert.equal(text.hasLocalRepoText(miss) || miss.includes('billing'), false);
     fs.writeFileSync(file, JSON.stringify({ folders: { general: [path.join(dir, 'gone')] }, providers: ['gemini'] }));
     // "Which service" points at code, so a folder that cannot be read is worth saying; an ordinary question is left alone.
@@ -599,21 +853,21 @@ describe('from a question to the block', () => {
       assert.match(await localRepoContext(model, null, QUESTION), /could not be searched for this question\.\nA folder was not searched: Git is not installed on this computer\.$/);
     } finally { fs.statSync = statSync; }
   });
-  test('a small model on this computer gets a smaller block, and a line is cut only after the secrets are out of it', async () => {
+  test('a small model on this computer and a small free plan get a smaller block, and a line is cut only after the secrets are out of it', async () => {
     const long = path.join(dir, 'long');
     fs.cpSync(repo, long, { recursive: true });
     fs.writeFileSync(path.join(long, 'wide.ts'), `const wideLimit = { note: "${'word '.repeat(37)}", apiKey: "Zq83hfTTp02LmNb77" };\n`);
-    for (let i = 0; i < 8; i++) fs.writeFileSync(path.join(long, `many${i}.ts`), `wideLimit(${i});\n${`${'y'.repeat(120)}\n`.repeat(15)}`);
+    for (let i = 0; i < 8; i++) fs.writeFileSync(path.join(long, `many${i}.ts`), `wideLimit(${i});\n${`${'y'.repeat(200)}\n`.repeat(15)}`);
     for (const args of [['add', '-A'], ['commit', '-q', '-m', 'long']]) execFileSync(git, ['-C', long, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { stdio: 'pipe' });
     const sizes = [];
-    for (const reader of ['gemini', 'ollama']) {
+    for (const reader of ['gemini', 'groq', 'ollama']) {
       ready({ localRepoReader: () => reader });
       fs.writeFileSync(file, JSON.stringify({ folders: { general: [long] }, providers: [reader] }));
       const block = await localRepoContext(model, null, 'Where is wideLimit used?');
       assert.doesNotMatch(block, /Zq83hf/);
       sizes.push(block.length);
     }
-    assert.ok(sizes[0] > 8000 && sizes[1] < 6000, sizes.join(' '));
+    assert.ok(sizes[0] > 15_000 && sizes[1] < 13_000 && sizes[1] > 8000 && sizes[2] < 6000, sizes.join(' '));
   });
   /** The conversation as the app records it: one answer that quotes the code, then `more` ordinary exchanges. */
   const conversation = (key, answer, more = 0) => {

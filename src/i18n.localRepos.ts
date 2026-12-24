@@ -70,6 +70,13 @@ const ROWS: Record<string, Row> = {
     'Una pregunta que no está en inglés puede ir antes a uno de tus proveedores de IA, sin ningún código, para traducirla para la búsqueda.',
     'Uma pergunta que não está em inglês pode ir antes para um dos seus provedores de IA, sem nenhum código, para ser traduzida para a busca.',
   ],
+  'Before it answers, the provider you allowed can get the names and first comments of up to 80 files that share words with the question, whatever its language. It picks the ones that fit, and may find that none does.': [
+    'Перед ответом разрешённый вами провайдер может получить названия и первые комментарии файлов, где есть слова вопроса, не больше 80, на каком бы языке ни был вопрос. Он выбирает подходящие и может решить, что таких нет.',
+    '回答之前，无论问题使用哪种语言，你允许的提供商都可能收到与问题有相同词语的文件（最多 80 个）的名称和开头的注释。由它选出合适的文件，也可能认为没有合适的。',
+    '回答の前に、質問の言語にかかわらず、質問と同じ語を含むファイル（最大 80 件）の名前と最初のコメントが、許可したプロバイダーに送られることがあります。合うものが選ばれ、合うものがないと判断されることもあります。',
+    'Antes de responder, el proveedor que has permitido puede recibir los nombres y los primeros comentarios de hasta 80 archivos que comparten palabras con la pregunta, sea cual sea su idioma. Elige los que sirven y puede decidir que ninguno sirve.',
+    'Antes de responder, o provedor que você permitiu pode receber os nomes e os primeiros comentários de até 80 arquivos que têm palavras em comum com a pergunta, seja qual for o idioma dela. Ele escolhe os que servem e pode decidir que nenhum serve.',
+  ],
   'This answer is about code in your local folders. Notes, exports and other AI providers get only a note in its place.': [
     'Этот ответ о коде из ваших локальных папок. В заметки, экспорт и другим AI-провайдерам вместо него попадает только пометка.',
     '此回答与你本地文件夹中的代码有关。笔记、导出和其他 AI 提供商只会得到一条说明。',
