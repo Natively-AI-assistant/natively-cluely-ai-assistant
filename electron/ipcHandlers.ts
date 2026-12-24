@@ -2958,7 +2958,11 @@ export function initializeIpcHandlers(appState: AppState): void {
               // user's literal input.
               skillStrippedMessage = strippedQuery || `Please help me with the ${skill.name} skill.`;
               console.log(`[IPC] Skill activated: ${skill.id}`);
-            } else {
+            } else if (/^\/[A-Za-z][A-Za-z0-9_-]*(?:\s|$)/.test(message)) {
+              // "/name" on its own or before a space: a skill name typed wrong.
+              // Anything else is the question itself ("$120k base, how do I
+              // negotiate?", "/users/{id} endpoint…", "$user in PHP…") and is
+              // answered as typed; each of those used to be refused here.
               const allSkills = SkillsManager.getInstance().listSkills();
               const available = allSkills.length
                 ? allSkills.map(s => `/${s.id}`).join(', ')
@@ -12800,7 +12804,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       // Persist API key if provided
       if (apiKey) {
         const { CredentialsManager } = require('./services/CredentialsManager');
-        CredentialsManager.getInstance().setGeminiApiKey(apiKey);
+        const saved = CredentialsManager.getInstance().setGeminiApiKey(apiKey);
+        return storeRefusal(saved) ?? notOnDisk(apiKey, saved) ?? { success: true };
       }
 
       return { success: true };
@@ -12809,6 +12814,28 @@ export function initializeIpcHandlers(appState: AppState): void {
       return { success: false, error: error.message };
     }
   });
+
+  // What a save answers when the store did not keep it. Each setter below used to
+  // answer "saved" whatever the store said (2026-12-24).
+  //
+  // REFUSED (locked keychain, unreadable credentials file): nothing changed, in
+  // memory either, so this is returned BEFORE the live client is touched. Handing
+  // the client the key anyway made chat work until the restart, under a card that
+  // said "Saved", for a key that was gone afterwards.
+  const storeRefusal = (saved: boolean | undefined, what = 'the key', action = 'save'): { success: false; error: string; message: string } | null => {
+    if (saved !== false) return null;
+    const { CredentialsManager } = require('./services/CredentialsManager');
+    if (!CredentialsManager.getInstance().refusesWrites?.()) return null;
+    return {
+      success: false,
+      error: 'credential_store_degraded',
+      message: `Could not ${action} ${what}: your credential store is unavailable this session. Restart Natively and try again.`,
+    };
+  };
+  // NOT WRITTEN (a full or read-only disk): the change is in memory and works until
+  // the app is closed, so the handler finishes its work and answers this at the end.
+  const notOnDisk = (value: string | undefined, saved: boolean | undefined): { success: false; error: string } | null =>
+    saved === false && !!value?.trim() ? { success: false, error: sttPersistError } : null;
 
   // Dedicated API key setters (for Settings UI Save buttons)
   safeHandle('set-gemini-api-key', async (_, apiKey: string) => {
@@ -12819,7 +12846,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       // actually differs — re-saving the same key (common when the user edits an
       // unrelated field) shouldn't nag the user to restart the server.
       const keyChanged = cm.getGeminiApiKey() !== apiKey;
-      cm.setGeminiApiKey(apiKey);
+      const saved = cm.setGeminiApiKey(apiKey);
+      const refused = storeRefusal(saved);
+      if (refused) return refused;
 
       // Also update the LLMHelper immediately
       const llmHelper = appState.processingHelper.getLLMHelper();
@@ -12862,7 +12891,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
       triggerLiveCatalogRefresh('gemini', apiKey);
 
-      return { success: true };
+      return notOnDisk(apiKey, saved) ?? { success: true };
     } catch (error: any) {
       console.error('Error saving Gemini API key:', error);
       return { success: false, error: error.message };
@@ -12874,7 +12903,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
       const keyChanged = cm.getGroqApiKey() !== apiKey;
-      cm.setGroqApiKey(apiKey);
+      const saved = cm.setGroqApiKey(apiKey);
+      const refused = storeRefusal(saved);
+      if (refused) return refused;
 
       // Also update the LLMHelper immediately
       const llmHelper = appState.processingHelper.getLLMHelper();
@@ -12894,7 +12925,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
       triggerLiveCatalogRefresh('groq', apiKey);
 
-      return { success: true };
+      return notOnDisk(apiKey, saved) ?? { success: true };
     } catch (error: any) {
       console.error('Error saving Groq API key:', error);
       return { success: false, error: error.message };
@@ -12906,7 +12937,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
       const keyChanged = cm.getOpenaiApiKey() !== apiKey;
-      cm.setOpenaiApiKey(apiKey);
+      const saved = cm.setOpenaiApiKey(apiKey);
+      const refused = storeRefusal(saved);
+      if (refused) return refused;
 
       // Also update the LLMHelper immediately
       const llmHelper = appState.processingHelper.getLLMHelper();
@@ -12941,7 +12974,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
       triggerLiveCatalogRefresh('openai', apiKey);
 
-      return { success: true };
+      return notOnDisk(apiKey, saved) ?? { success: true };
     } catch (error: any) {
       console.error('Error saving OpenAI API key:', error);
       return { success: false, error: error.message };
@@ -12953,7 +12986,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
       const keyChanged = cm.getClaudeApiKey() !== apiKey;
-      cm.setClaudeApiKey(apiKey);
+      const saved = cm.setClaudeApiKey(apiKey);
+      const refused = storeRefusal(saved);
+      if (refused) return refused;
 
       // Also update the LLMHelper immediately
       const llmHelper = appState.processingHelper.getLLMHelper();
@@ -12973,7 +13008,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
       triggerLiveCatalogRefresh('claude', apiKey);
 
-      return { success: true };
+      return notOnDisk(apiKey, saved) ?? { success: true };
     } catch (error: any) {
       console.error('Error saving Claude API key:', error);
       return { success: false, error: error.message };
@@ -12985,7 +13020,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
       const keyChanged = cm.getDeepseekApiKey() !== apiKey;
-      cm.setDeepseekApiKey(apiKey);
+      const saved = cm.setDeepseekApiKey(apiKey);
+      const refused = storeRefusal(saved);
+      if (refused) return refused;
 
       // Also update the LLMHelper immediately
       const llmHelper = appState.processingHelper.getLLMHelper();
@@ -13005,7 +13042,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
       triggerLiveCatalogRefresh('deepseek', apiKey);
 
-      return { success: true };
+      return notOnDisk(apiKey, saved) ?? { success: true };
     } catch (error: any) {
       console.error('Error saving DeepSeek API key:', error);
       return { success: false, error: error.message };
@@ -13018,7 +13055,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       const cm = CredentialsManager.getInstance();
       const normalizedKey = (apiKey || '').trim();
       const keyChanged = cm.getNvidiaNimApiKey() !== normalizedKey;
-      cm.setNvidiaNimApiKey(normalizedKey);
+      const saved = cm.setNvidiaNimApiKey(normalizedKey);
+      const refused = storeRefusal(saved);
+      if (refused) return refused;
       appState.processingHelper.getLLMHelper().setNvidiaNimApiKey(normalizedKey);
 
       // One NVIDIA key backs BOTH the chat provider and speech recognition
@@ -13048,7 +13087,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       triggerLiveCatalogRefresh('nvidia_nim', normalizedKey);
       // Reported back so Settings can say WHY speech switched off, rather than
       // the user discovering it later in a meeting.
-      return { success: true, sttProviderCleared: sttWasNvidia };
+      return notOnDisk(normalizedKey, saved) ?? { success: true, sttProviderCleared: sttWasNvidia };
     } catch (error: any) { return { success: false, error: error.message }; }
   });
 
@@ -13289,7 +13328,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       const changed = prevKey !== effectiveNewKey
         || prevUrl !== newUrl
         || (prevMaxTokens || undefined) !== effectiveNewMaxTokens;
-      cm.setLitellmConfig(requestedKey, newUrl, config?.maxTokens);
+      const saved = cm.setLitellmConfig(requestedKey, newUrl, config?.maxTokens);
+      const refused = storeRefusal(saved);
+      if (refused) return refused;
 
       // The discovered-model cache belongs to one specific proxy. Drop it when the
       // proxy is removed (its models would otherwise keep appearing in the picker
@@ -13318,7 +13359,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         broadcastCredentialsChanged();
       }
 
-      return { success: true };
+      return notOnDisk(newUrl, saved) ?? { success: true };
     } catch (error: any) {
       console.error('Error saving LiteLLM config:', error);
       return { success: false, error: error.message };
@@ -13399,7 +13440,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       const changed = prevKey !== effectiveNewKey
         || prevUrl !== newUrl
         || (prevMaxTokens || undefined) !== effectiveNewMaxTokens;
-      cm.setNinerouterConfig(requestedKey, newUrl, config?.maxTokens, config?.thinking);
+      const saved = cm.setNinerouterConfig(requestedKey, newUrl, config?.maxTokens, config?.thinking);
+      const refused = storeRefusal(saved);
+      if (refused) return refused;
 
       // The discovered catalogue belongs to ONE instance: which models a
       // 9Router serves is a function of which upstream accounts its owner has
@@ -13424,7 +13467,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         broadcastCredentialsChanged();
       }
 
-      return { success: true };
+      return notOnDisk(newUrl, saved) ?? { success: true };
     } catch (error: any) {
       console.error('Error saving 9Router config:', error);
       return { success: false, error: error.message };
@@ -13688,7 +13731,11 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle('set-disabled-providers', async (_, providers: string[]) => {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
-      CredentialsManager.getInstance().setDisabledProviders(Array.isArray(providers) ? providers : []);
+      const refused = storeRefusal(CredentialsManager.getInstance().setDisabledProviders(Array.isArray(providers) ? providers : []), 'this change');
+      if (refused) {
+        broadcastCredentialsChanged(); // the panel has moved its switch already: it reads the real state again
+        return refused;
+      }
       // Move the live LLMHelper off the active model if it belonged to a provider
       // just switched off — not just the credential store.
       await refreshRuntimeDefaultIfUnavailable();
@@ -13712,7 +13759,8 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle('set-cloud-enabled-models', async (_, provider: string, models: string[]) => {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
-      CredentialsManager.getInstance().setCloudEnabledModels(provider, Array.isArray(models) ? models : []);
+      const refused = storeRefusal(CredentialsManager.getInstance().setCloudEnabledModels(provider, Array.isArray(models) ? models : []), 'this change');
+      if (refused) return refused;
       await refreshRuntimeDefaultIfUnavailable();
       broadcastCredentialsChanged();
       return { success: true };
@@ -13764,7 +13812,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       }
       if (slot === 'pack') {
         const wasInUse = cm.isNativelyPackInUse();
-        if (!cm.setNativelyPackApiKey(pastedKey)) return { done: { success: false, error: 'credentials_unavailable' }, apiKey };
+        const heldSaved = cm.setNativelyPackApiKey(pastedKey);
+        if (!heldSaved) return { done: { success: false, error: storeRefusal(heldSaved)?.message ?? sttPersistError }, apiKey };
         if (wasInUse) await resyncNativelyKeyInUse('held pack key replaced');
         _usageCache.clear();
         broadcastCredentialsChanged();
@@ -13842,7 +13891,11 @@ export function initializeIpcHandlers(appState: AppState): void {
         !!cm.getTrialToken() &&
         !!trialExpiresAt &&
         !trialTimeIsUp();
-      cm.setNativelyApiKey(apiKey);
+      const nativelyKeySaved = cm.setNativelyApiKey(apiKey);
+      // Nothing was stored, so nothing below may act on it: no Pro from this key, no
+      // free trial ended for it. The screen prints `error` as it is.
+      const refused = storeRefusal(nativelyKeySaved, 'the key', apiKey ? 'save' : 'remove');
+      if (refused) return { success: false, error: refused.message };
 
       // Update LLMHelper immediately (same pattern as other provider keys).
       // The key IN USE, not the one just saved: a held pack in use stays in use
@@ -14108,9 +14161,9 @@ export function initializeIpcHandlers(appState: AppState): void {
 
       return keyRejection
         ? { success: false, error: keyRejection.error }
-        : proPending
+        : notOnDisk(apiKey, nativelyKeySaved) ?? (proPending
           ? { success: true, proPending: true, proError: proPending.error }
-          : { success: true };
+          : { success: true });
     } catch (error: any) {
       console.error('Error saving Natively API key:', error);
       if (apiKey && !keyReported) apiKeyEntered(apiKey, keyVerdict ?? 'error');
@@ -15537,7 +15590,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       }
 
       const { CredentialsManager } = require('./services/CredentialsManager');
-      CredentialsManager.getInstance().saveCurlProvider(provider as any);
+      const saved = CredentialsManager.getInstance().saveCurlProvider(provider as any);
+      const refused = storeRefusal(saved, 'the provider');
+      if (refused) return { success: false, error: refused.message };
       await refreshRuntimeDefaultIfUnavailable();
       broadcastCredentialsChanged();
       return { success: true };
@@ -15551,7 +15606,9 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       // Try deleting from both storages to be safe
-      CredentialsManager.getInstance().deleteCurlProvider(id);
+      const deleted = CredentialsManager.getInstance().deleteCurlProvider(id);
+      const refused = storeRefusal(deleted, 'the provider', 'remove');
+      if (refused) return { success: false, error: refused.message };
       CredentialsManager.getInstance().deleteCustomProvider(id);
       await refreshRuntimeDefaultIfUnavailable();
       broadcastCredentialsChanged();
@@ -16170,7 +16227,8 @@ export function initializeIpcHandlers(appState: AppState): void {
         return { success: false, error: `Invalid STT base URL: ${urlCheck.reason}` };
       }
       const { CredentialsManager } = require('./services/CredentialsManager');
-      CredentialsManager.getInstance().setOpenAiSttBaseUrl(url);
+      const refused = storeRefusal(CredentialsManager.getInstance().setOpenAiSttBaseUrl(url), 'the address');
+      if (refused) return { success: false, error: refused.message };
       // Reconfigure the active pipeline so the new endpoint is used immediately,
       // matching the behavior of azure/ibmwatson region setters.
       await appState.reconfigureSttProvider();
@@ -16202,7 +16260,8 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle('set-groq-stt-model', async (_, model: string) => {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
-      CredentialsManager.getInstance().setGroqSttModel(model);
+      const refused = storeRefusal(CredentialsManager.getInstance().setGroqSttModel(model), 'the speech model');
+      if (refused) return { success: false, error: refused.message };
 
       // Reconfigure the audio pipeline to use the new model
       await appState.reconfigureSttProvider();
@@ -16256,7 +16315,8 @@ export function initializeIpcHandlers(appState: AppState): void {
         return { success: false, error: 'Invalid Azure region' };
       }
       const { CredentialsManager } = require('./services/CredentialsManager');
-      CredentialsManager.getInstance().setAzureRegion(region);
+      const refused = storeRefusal(CredentialsManager.getInstance().setAzureRegion(region), 'the region');
+      if (refused) return { success: false, error: refused.message };
 
       // Reconfigure the pipeline since region changes the endpoint URL
       await appState.reconfigureSttProvider();
@@ -16326,7 +16386,8 @@ export function initializeIpcHandlers(appState: AppState): void {
         return { success: false, error: 'Invalid IBM Watson region' };
       }
       const { CredentialsManager } = require('./services/CredentialsManager');
-      CredentialsManager.getInstance().setIbmWatsonRegion(region);
+      const refused = storeRefusal(CredentialsManager.getInstance().setIbmWatsonRegion(region), 'the region');
+      if (refused) return { success: false, error: refused.message };
 
       // Reconfigure the pipeline since region changes the endpoint URL
       await appState.reconfigureSttProvider();
@@ -21785,8 +21846,10 @@ export function initializeIpcHandlers(appState: AppState): void {
         return { success: false, error: 'Invalid Tavily API key. Keys must start with "tvly-".' };
       }
       const { CredentialsManager } = require('./services/CredentialsManager');
-      CredentialsManager.getInstance().setTavilyApiKey(apiKey);
-      return { success: true };
+      const saved = CredentialsManager.getInstance().setTavilyApiKey(apiKey);
+      const refused = storeRefusal(saved, 'the key', apiKey ? 'save' : 'remove');
+      if (refused) return { success: false, error: refused.message };
+      return notOnDisk(apiKey, saved) ?? { success: true };
     } catch (error: any) {
       return { success: false, error: error.message };
     }
