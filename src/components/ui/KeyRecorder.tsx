@@ -34,6 +34,13 @@ export const KeyRecorder: React.FC<KeyRecorderProps> = ({ currentKeys, onSave, c
         const alt = e.altKey;
         const shift = e.shiftKey;
 
+        // Escape alone is "never mind", as a click elsewhere is. It was saved as the shortcut,
+        // and a shortcut is taken from every other app (2026-12-24).
+        if (key === 'Escape' && !meta && !ctrl && !alt && !shift) {
+            setIsRecording(false);
+            return;
+        }
+
         // Ignore modifier key presses alone if possible, but we need to show them
         const modifiers = [];
         if (meta) modifiers.push('⌘');

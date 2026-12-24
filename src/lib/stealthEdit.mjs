@@ -68,9 +68,21 @@ export function typed(state, chars) {
   return { value: (state.allSelected ? '' : state.value) + chars, allSelected: false };
 }
 
-/** Backspace: clears the selection, else removes the last character. */
-export function backspace(state) {
-  return state.allSelected ? { value: '', allSelected: false } : { value: state.value.slice(0, -1), allSelected: false };
+// Made at the first use: the first one costs 6 ms, and every overlay loads this file.
+let characters;
+let words;
+
+/**
+ * Backspace: clears the selection, else removes the last character. An emoji goes
+ * whole: half of one is a broken character (2026-12-24). A letter with a vowel sign or
+ * an accent of its own still loses the sign first, as in any text field.
+ */
+export function backspace({ value, allSelected }) {
+  if (allSelected) return { value: '', allSelected: false };
+  characters ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const last = characters.segment(value).containing(value.length - 1)?.segment ?? '';
+  const whole = /[\u{10000}-\u{10FFFF}\uFE0F]/u.test(last);
+  return { value: value.slice(0, whole ? -last.length : -1), allSelected: false };
 }
 
 /**
@@ -86,13 +98,23 @@ export function isWordDelete(ev) {
   return !!ev && ev.isKeyDown === true && ev.keyCode === 51 && (Number(ev.flags) & WORD_DELETE_FLAGS) !== 0;
 }
 
+/** The scripts that are written without spaces between the words. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
 /**
  * Word-delete: removes the last word and the whitespace before it, so repeated
  * presses chew back through the box word by word. With a selection it clears
  * everything (same as Backspace on a selection). The box has no caret, so there
  * is nothing after the end — "delete word" only ever means backward.
  */
-export function deleteWord(state) {
-  if (state.allSelected) return { value: '', allSelected: false };
-  return { value: state.value.replace(/\s*\S+\s*$/, ''), allSelected: false };
+export function deleteWord({ value, allSelected }) {
+  if (allSelected) return { value: '', allSelected: false };
+  let gone = /\s*\S+\s*$/.exec(value)?.[0] ?? '';
+  // In Chinese, Japanese or Thai that is the whole line (2026-12-24): only its last word goes.
+  if (UNSPACED.test(gone)) {
+    words ??= new Intl.Segmenter(undefined, { granularity: 'word' });
+    const at = [...words.segment(gone)].findLast((part) => part.isWordLike)?.index ?? 0;
+    if (gone.slice(0, at).trim()) gone = gone.slice(at);
+  }
+  return { value: value.slice(0, value.length - gone.length), allSelected: false };
 }

@@ -1331,6 +1331,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     el.classList.add('t-notice-shake');
   }, [error]);
   const trialPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const pageOpenRef = useRef(true);
 
   useEffect(() => {
     (async () => {
@@ -1488,7 +1489,16 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     }
   }, []);
 
+  // Not once the page was left: a trial that was still being looked up or started then
+  // left a poll behind that ran until the app was quit (2026-12-24).
+  const pollTrial = useCallback((everyMs: number) => {
+    if (!pageOpenRef.current) return;
+    if (trialPollRef.current) clearInterval(trialPollRef.current);
+    trialPollRef.current = setInterval(refreshTrial, everyMs);
+  }, [refreshTrial]);
+
   useEffect(() => {
+    pageOpenRef.current = true;
     // On mount: read local trial token (no network) to determine initial render state,
     // then fetch live usage from server. Setting trialState from local data first
     // prevents the "start trial" card from flashing while the server call is in flight.
@@ -1530,15 +1540,16 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
         // Fetch live usage + start 15s polling (was 30s — halved so counters
         // feel more responsive during an active session).
         refreshTrial();
-        trialPollRef.current = setInterval(refreshTrial, 15_000);
+        pollTrial(15_000);
       } finally {
         setIsCheckingTrial(false);
       }
     })();
     return () => {
+      pageOpenRef.current = false;
       if (trialPollRef.current) clearInterval(trialPollRef.current);
     };
-  }, [refreshTrial]);
+  }, [refreshTrial, pollTrial]);
 
   // Main ends the trial in two places this panel does not drive: storing a real
   // Natively key (the purchase path, which can also be a key saved from the box
@@ -1607,7 +1618,7 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
         usage: res.usage ?? { ai: 0, stt_seconds: 0, search: 0 },
       });
       if (!res.expired) {
-        trialPollRef.current = setInterval(refreshTrial, 30_000);
+        pollTrial(30_000);
       }
     } catch (e: any) {
       setTrialError(e.message || 'Network error');

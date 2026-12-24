@@ -59,7 +59,9 @@ describe('AIProvidersSettings credential synchronization', () => {
   });
 
   test('loadCredentials clears LiteLLM form fields when another window removes the proxy', () => {
-    assert.match(source, /setLitellmBaseURL\(creds\.litellmBaseURL \|\| ''\)/, 'base URL should clear when creds no longer contain LiteLLM config');
-    assert.match(source, /setLitellmMaxTokens\(creds\.litellmMaxTokens \? String\(creds\.litellmMaxTokens\) : ''\)/, 'max tokens should clear when proxy is removed');
+    // Through loadGatewayField since 2026-12-24: it still clears them, but leaves a field alone
+    // that was edited and not saved. GatewayFieldsKept2026_12_24.test.mjs runs both on the page.
+    assert.match(source, /loadGatewayField\('litellmBaseURL', creds\.litellmBaseURL \|\| '', setLitellmBaseURL\)/, 'base URL should clear when creds no longer contain LiteLLM config');
+    assert.match(source, /loadGatewayField\('litellmMaxTokens', creds\.litellmMaxTokens \? String\(creds\.litellmMaxTokens\) : '', setLitellmMaxTokens\)/, 'max tokens should clear when proxy is removed');
   });
 });

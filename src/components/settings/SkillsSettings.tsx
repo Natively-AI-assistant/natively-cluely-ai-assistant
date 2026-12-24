@@ -128,6 +128,8 @@ export const SkillsSettings: React.FC = () => {
     // the list re-reads the folder when the window gets focus back, which is
     // when a skill dropped in from Finder or Explorer can have arrived.
     const folderOpenedRef = useRef(false);
+    // What the last read of the list failed with: a good read takes back that message only.
+    const loadErrorRef = useRef<string | null>(null);
 
     const loadSkills = useCallback(async () => {
         setLoading(true);
@@ -139,9 +141,11 @@ export const SkillsSettings: React.FC = () => {
             }
             const list = await window.electronAPI.skillsRefresh();
             setSkills(Array.isArray(list) ? list : []);
-            setStatus(null);
+            // A failed install reads the list again, which cleared the reason at once (2026-12-24).
+            setStatus((shown) => (shown === loadErrorRef.current ? null : shown));
         } catch (error: any) {
-            setStatus(error?.message || 'Could not load skills.');
+            loadErrorRef.current = error?.message || 'Could not load skills.';
+            setStatus(loadErrorRef.current);
         } finally {
             setLoading(false);
             setLoadedOnce(true);

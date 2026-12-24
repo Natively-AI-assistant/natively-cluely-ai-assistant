@@ -201,6 +201,8 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
     const [turns, setTurns] = useState<Turn[]>([]);
     const turnsRef = useRef<Turn[]>([]);
     turnsRef.current = turns;
+    /** Counts the questions asked of the live chat, so that a late clean-up knows its own. */
+    const chatAsked = useRef(0);
     const [paused, setPaused] = useState(false);
     const [level, setLevel] = useState<number | null>(null);
     const [stopsAt, setStopsAt] = useState<number | null>(null);
@@ -555,9 +557,16 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         const context = askContext(turnsRef.current);
         const label = shown?.trim() || question;
         setTurns((prev) => [...prev, { question: label, text: '', status: 'streaming', kind: 'chat' }]);
+        const asked = ++chatAsked.current;
         api.streamGeminiChat(question, undefined, context).catch(() => {
             setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 && t.question === label && !t.text ? { ...t, status: 'error' } : t)));
-        });
+        }).then(() => setTimeout(() => {
+            // An answer that main stops (a mode switch) returns without a done or an error: the
+            // turn went on streaming, and no other question could be asked (2026-12-24). The
+            // wait is for a done that lands just after the reply; it can carry a corrected text.
+            if (chatAsked.current !== asked) return;
+            setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 && t.kind === 'chat' && t.status === 'streaming' ? { ...t, status: t.text ? 'done' : 'error' } : t)));
+        }, 300));
     }, [setAsk, phase, meetingId, askMeeting, npTrack]);
     const submitAskRef = useRef(submitAsk);
     // Enter in Ask, typed or through the keyboard hook: "/…" runs the recipe it names, anything else is asked.
