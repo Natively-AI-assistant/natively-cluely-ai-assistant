@@ -4700,6 +4700,10 @@ export class AppState {
 
   private cancelAutoAnswer(): void {
     this.simpleAutoAnswer.onMeetingStop();
+    // Nothing asks the on-device model until Auto Answer starts again, and that
+    // start loads it (warmUp). It stayed in memory until the app quit, about
+    // 250 MB after the first meeting (measured 2026-12-24).
+    this.resetAutoAnswerDecider();
   }
 
   /** Stable id prefix so the renderer can replace the card in place and retract it by id. */
@@ -4714,6 +4718,9 @@ export class AppState {
 
   /** before-quit: release the Smart Turn session before the process winds down. */
   public disposeAutoAnswerForShutdown(): void {
+    // A quit while the on-device model loads left the crash marker of that load
+    // behind, and the next launch then ran without the model.
+    this.resetAutoAnswerDecider();
   }
 
   /**

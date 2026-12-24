@@ -277,6 +277,8 @@ interface OnnxSemaphore {
     exclusiveInFlight: number;
     waitersNormal: Array<() => void>;
     waitersHigh: Array<() => void>;
+    /** An Auto Answer decision is running (tryAcquireDecisionSlot). */
+    decisionInFlight?: boolean;
 }
 const _sem: OnnxSemaphore = (() => {
     const g = globalThis as unknown as Record<string, OnnxSemaphore | undefined>;
@@ -345,7 +347,7 @@ function canAcquireNow(priority: OnnxSlotPriority, weight: number): boolean {
     // when nothing else is in flight, then let it run alone even though it
     // temporarily exceeds the nominal cap.
     if (weight > cap) {
-        return current === 0;
+        return current === 0 && !_sem.decisionInFlight;
     }
     if (priority === 'high') {
         // Latency-critical STT channels draw on their OWN budget — see
@@ -451,10 +453,37 @@ export async function acquireOnnxSlot(priority: OnnxSlotPriority = 'normal', wei
         // canAcquireNow itself (the `while` loop above) and re-enqueues if
         // it still doesn't fit — waking more than necessary is safe, just
         // slightly less efficient than a targeted wake.
-        const highWaiters = _sem.waitersHigh.splice(0);
-        const normalWaiters = _sem.waitersNormal.splice(0);
-        highWaiters.forEach(resolve => resolve());
-        normalWaiters.forEach(resolve => resolve());
+        wakeAllWaiters();
+    };
+}
+
+function wakeAllWaiters(): void {
+    const highWaiters = _sem.waitersHigh.splice(0);
+    const normalWaiters = _sem.waitersNormal.splice(0);
+    highWaiters.forEach(resolve => resolve());
+    normalWaiters.forEach(resolve => resolve());
+}
+
+/**
+ * A slot for ONE Auto Answer decision: now, or null. It never waits, and it does
+ * not count against the background cap.
+ *
+ * The on-device embedding model and the reranker each hold a background slot
+ * until the app quits. With both on, the decider never got one: every question
+ * waited its whole 0.9 s for nothing, which left the cloud judge too little time
+ * to answer (2026-12-24). The decider's session stays loaded for the whole
+ * meeting whatever this returns, so a slot of its own adds no session; it only
+ * keeps a decision from running beside an exclusive holder, which must run alone.
+ */
+export function tryAcquireDecisionSlot(): (() => void) | null {
+    if ((_sem.exclusiveInFlight ?? 0) > 0 || _sem.decisionInFlight) return null;
+    _sem.decisionInFlight = true;
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        _sem.decisionInFlight = false;
+        wakeAllWaiters();
     };
 }
 
@@ -850,6 +879,7 @@ export function __resetOnnxGateForTests(): void {
     _sem.inFlightNormal = 0;
     _sem.inFlightHigh = 0;
     _sem.exclusiveInFlight = 0;
+    _sem.decisionInFlight = false;
     _sem.waitersNormal.length = 0;
     _sem.waitersHigh.length = 0;
 }
