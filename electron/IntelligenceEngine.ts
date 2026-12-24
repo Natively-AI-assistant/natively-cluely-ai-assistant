@@ -821,6 +821,9 @@ export class IntelligenceEngine extends EventEmitter {
         // A new meeting never inherits a design drawn before it started (in the
         // launcher's chat, or in the meeting that just ended).
         try { this.session.clearActiveDesign(); } catch { /* continuity only */ }
+        // Nor the clarifying questions asked there: what is said first here is no reply to them.
+        this.designQuestionsAsked = null;
+        this.clarifyingQuestionsAsked = null;
         // Compile the answer path's regexes and classifiers now, in small idle
         // slices, instead of on the first question (forensics 2026-11-13,
         // F-LAT-01: 0.6-1.45 s of one-time main-thread work landed between the
@@ -1631,10 +1634,14 @@ export class IntelligenceEngine extends EventEmitter {
             // that arrives now is the one that adopts it. Refusing it parked a
             // 1.0-answerability verdict until the next candidate superseded it
             // (live session 2026-09-03, 13-q6). A manual press or an automatic
-            // run has no speculative identity and still refuses.
+            // run has no speculative identity and still refuses. Neither has a
+            // draft that was ADOPTED: it is the answer on screen, and a second
+            // question judged meanwhile replaced it in the middle of a sentence
+            // (2026-12-24; prefetchAutoAnswer has carried the same line since 11-13).
             const ownPrefetchLive = this.activeMode === 'what_to_say'
                 && this.speculativeGenerationId !== null
-                && this.speculativeGenerationId === this.currentGenerationId;
+                && this.speculativeGenerationId === this.currentGenerationId
+                && this.speculativeAdoptedGenerationId !== this.currentGenerationId;
             if (!ownPrefetchLive) return false;
         }
         if (Date.now() - this.lastTriggerTime < this.automaticTriggerCooldown) return false;
@@ -5784,12 +5791,17 @@ export class IntelligenceEngine extends EventEmitter {
                 streamingTokenBuffer = ownGate ? ownGate.push(adoptedSoFar) : adoptedSoFar;
                 console.log(`[IntelligenceEngine] Adopted prefetch now streaming live (${fullAnswer.length} chars already generated)`);
             };
+            // Settles when this draft becomes the answer on screen: the time
+            // limits of a live answer apply from then on.
+            let noteAdopted: () => void = () => {};
+            const adopted = isSpeculative ? new Promise<void>((resolve) => { noteAdopted = resolve; }) : undefined;
             if (isSpeculative) {
                 // Adoption may land between two tokens (or during a provider
                 // pause); paint what exists NOW instead of waiting for the next
                 // token to arrive.
                 this.speculativeAdoptHook = (adoptedGenerationId: number) => {
                     if (adoptedGenerationId !== generationId) return;
+                    noteAdopted();
                     if (codingGate) return;   // a speculative run is never coding; guard anyway
                     unmuteAdoptedStream();
                     paintBuffered('');
@@ -5865,6 +5877,7 @@ export class IntelligenceEngine extends EventEmitter {
                 interTokenStallMs: perf.interTokenStallMs,
                 observe: perf.observe,
                 isSpeculative,
+                adopted,
                 // "Useful" = the provider has actually delivered real content (raw
                 // arrival), NOT the gate's emit threshold — otherwise a coding
                 // answer buffering in the CodingStreamGate could trip the strict
@@ -5996,7 +6009,9 @@ export class IntelligenceEngine extends EventEmitter {
             // answer or a canned line, so the user is not told that a
             // replacement was cut off.
             let streamedAnswerReplaced = false;
-            if (liveDeadlineFired && !emittedStreamingToken && !isSpeculative
+            // (An adopted draft is a live answer: only then can its deadline have fired.)
+            if (liveDeadlineFired && !emittedStreamingToken
+                && (!isSpeculative || this.speculativeAdoptedGenerationId === generationId)
                 && this.currentGenerationId === generationId) {
                 streamingTokenBuffer = '';
                 // `raceStreamWithDeadline` only declares the answer useful once
@@ -6187,7 +6202,9 @@ export class IntelligenceEngine extends EventEmitter {
                     // double-generate.
                     this.lastTriggerTime = Date.now();
                 }
-                if (this.whatToAnswerCancellationToken === whatToAnswerCancellationToken) {
+                // A quick action that replaced this run has no token of its own;
+                // the mode it set is not this run's to clear.
+                if (this.whatToAnswerCancellationToken === whatToAnswerCancellationToken && this.activeMode === 'what_to_say') {
                     this.setMode('idle');
                 }
                 return null;
@@ -8953,7 +8970,12 @@ export class IntelligenceEngine extends EventEmitter {
                 return null;
             }
 
-            if (!streamAborted && fullRefined) {
+            // Cancelled or overtaken: nothing to add, and the mode belongs to
+            // what overtook it (see runClarify). It was set to idle here, which
+            // told Auto Answer the engine was free while that answer streamed.
+            if (streamAborted || this.currentGenerationId !== generationId) return null;
+
+            if (fullRefined) {
                 // The deterministic half of "do not mutate the diagram": a block
                 // the model shortened or dropped is put back as it was. The
                 // corrected text is the authoritative final the renderer swaps in.
@@ -9758,6 +9780,7 @@ export class IntelligenceEngine extends EventEmitter {
 
         this.setMode('code_hint');
 
+        let generationId: number | null = null;
         try {
             if (!this.codeHintLLM) {
                 this.setMode('idle');
@@ -9771,7 +9794,7 @@ export class IntelligenceEngine extends EventEmitter {
                 ? 'screenshot'
                 : sessionQuestion.source;
 
-            const generationId = ++this.currentGenerationId;
+            generationId = ++this.currentGenerationId;
             let fullHint = "";
             // V3 for code hint. The bridge named this surface in its own scope
             // from the start and it was the one of five never connected, so a
@@ -9824,10 +9847,8 @@ export class IntelligenceEngine extends EventEmitter {
                 fullHint += token;
             }
 
-            if (streamAborted) {
-                this.setMode('idle');
-                return null;
-            }
+            // Cancelled or overtaken: the mode belongs to what overtook it (see runClarify).
+            if (streamAborted || this.currentGenerationId !== generationId) return null;
 
             const hinted = Boolean(fullHint && fullHint.trim().length >= 5);
             if (!hinted) {
@@ -9859,6 +9880,8 @@ export class IntelligenceEngine extends EventEmitter {
             return fullHint;
 
         } catch (error) {
+            // Overtaken before it broke: nothing to report (see runClarify).
+            if (generationId !== null && this.currentGenerationId !== generationId) return null;
             this.emit('error', error as Error, 'code_hint');
             this.setMode('idle');
             return null;
@@ -9878,6 +9901,7 @@ export class IntelligenceEngine extends EventEmitter {
 
         this.setMode('brainstorm');
 
+        let generationId: number | null = null;
         try {
             if (!this.brainstormLLM) {
                 this.setMode('idle');
@@ -9899,7 +9923,7 @@ export class IntelligenceEngine extends EventEmitter {
                 return msg;
             }
 
-            const generationId = ++this.currentGenerationId;
+            generationId = ++this.currentGenerationId;
             let fullResult = "";
             // V3's prompts are not used here. V3 composes an ANSWER prompt with
             // no brainstorm action in it, and Brainstorm sent with it was a
@@ -9955,10 +9979,8 @@ export class IntelligenceEngine extends EventEmitter {
                 fullResult += token;
             }
 
-            if (streamAborted) {
-                this.setMode('idle');
-                return null;
-            }
+            // Cancelled or overtaken: the mode belongs to what overtook it (see runClarify).
+            if (streamAborted || this.currentGenerationId !== generationId) return null;
 
             const generated = Boolean(fullResult && fullResult.trim().length >= 5);
             if (!generated) {
@@ -9987,6 +10009,8 @@ export class IntelligenceEngine extends EventEmitter {
             return fullResult;
 
         } catch (error) {
+            // Overtaken before it broke: nothing to report (see runClarify).
+            if (generationId !== null && this.currentGenerationId !== generationId) return null;
             this.emit('error', error as Error, 'brainstorm');
             this.setMode('idle');
             return null;
