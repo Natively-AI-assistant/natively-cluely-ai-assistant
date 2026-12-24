@@ -178,8 +178,8 @@ export interface IntelligenceModeEvents {
     // fires when the shown code passed N executed test cases (renderer shows a
     // small "✓ verified" badge). 'correction' fires when the shown code FAILED
     // and a re-verified fix was produced — renderer posts it as a NEW message.
-    'code_verified': (info: { question: string; passed: number; total: number; language: string }) => void;
-    'code_correction': (info: { question: string; answer: string; note: string; reVerified: boolean }) => void;
+    'code_verified': (info: { question: string; passed: number; total: number; language: string; generationId: number }) => void;
+    'code_correction': (info: { question: string; answer: string; note: string; reVerified: boolean; generationId: number }) => void;
     'refined_answer': (answer: string, intent: string) => void;
     'refined_answer_token': (token: string, intent: string) => void;
     'recap': (summary: string) => void;
@@ -8464,7 +8464,7 @@ export class IntelligenceEngine extends EventEmitter {
         // (newer) message — a false-"verified" on code we didn't actually verify.
         const superseded = () => abortSignal?.aborted === true || this.currentGenerationId !== generationId;
         try {
-            const { verifyCodingAnswer } = await import('./llm/codeVerification/verifyCodingAnswer');
+            const { verifyCodingAnswer, correctionToShow } = await import('./llm/codeVerification/verifyCodingAnswer');
             const outcome = await verifyCodingAnswer({
                 answer: shownAnswer,
                 question,
@@ -8510,27 +8510,15 @@ export class IntelligenceEngine extends EventEmitter {
                     passed: v.passedCount,
                     total: v.total,
                     language: v.language || 'unknown',
+                    generationId,
                 });
                 return;
             }
             // Only surface a correction when we actually produced one. A skip
             // (cloud language pending / no runtime / no tests) shows nothing —
             // we never claim "verified" and never cry wolf on an unrun answer.
-            // It REPLACES the answer on the screen, so its code must have passed
-            // the same cases and every code block must be closed (2026-12-24: a
-            // cut or still wrong correction took the place of a whole answer).
-            const closed = (outcome.corrected?.answer.match(/```/g) ?? []).length % 2 === 0;
-            if (outcome.corrected?.reVerifiedPassed && closed) {
-                const { answer, note, reVerifiedPassed } = outcome.corrected;
-                // Strip the hidden spec before the corrected answer is displayed.
-                const { stripVerificationSpec } = await import('./llm/codingContract');
-                this.emit('code_correction', {
-                    question,
-                    answer: stripVerificationSpec(answer),
-                    note,
-                    reVerified: reVerifiedPassed,
-                });
-            }
+            const fixed = correctionToShow(outcome);
+            if (fixed) this.emit('code_correction', { question, ...fixed, generationId });
         } catch (e: any) {
             console.warn('[IntelligenceEngine] coding verification skipped (non-fatal):', e?.message);
         }
