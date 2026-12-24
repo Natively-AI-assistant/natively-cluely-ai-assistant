@@ -4,6 +4,7 @@ import type { ScreenUnderstandingResult, UserAction } from './ScreenUnderstandin
 import { hasOnDeviceScreenText } from '../../context-intelligence/question/on-device-screen';
 import {
   getScreenshotDescription,
+  getScreenshotMeeting,
   hashImageSet,
   putScreenshotDescription,
 } from './ScreenshotDescriptionStore';
@@ -145,6 +146,7 @@ export async function transcribeScreenForMemory(
   try {
     const sha = hashImageSet(imagePaths);
     if (!sha) return '';
+    const meetingId = getScreenshotMeeting();
     const { getScreenUnderstandingService } = require('./ScreenUnderstandingService');
     const { SettingsManager } = require('../SettingsManager');
     const { CredentialsManager } = require('../CredentialsManager');
@@ -189,7 +191,7 @@ export async function transcribeScreenForMemory(
 
     const text = composeScreenDescription(result);
     if (text) {
-      putScreenshotDescription(sha, text, result?.providerUsed ?? '', result?.modelUsed ?? '');
+      putScreenshotDescription(sha, text, result?.providerUsed ?? '', result?.modelUsed ?? '', meetingId);
       rememberTranscribedNames(imagePaths, sha);
       return text;
     }

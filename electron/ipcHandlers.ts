@@ -4497,16 +4497,10 @@ export function initializeIpcHandlers(appState: AppState): void {
         // gates below consult it in ADDITION to (never instead of) the legacy
         // ownership decision, so Context OS can only ever be MORE restrictive.
         let turnContract: import('./intelligence/context-os').TurnContextContract | null = null;
-        // CONTEXT OS (H3): the retrieved factual evidence block for THIS turn,
-        // captured when the doc-grounded validator builds it, so the post-answer
-        // claim-persistence path can verify each claim against the SAME evidence
-        // the answer was grounded in (buildAssistantClaims). Empty when no
-        // document evidence was retrieved (profile/general turns).
-        let capturedEvidenceBlock = '';
         // CONTEXT OS H1: the generation context passed into streamChat. After
         // the stream, `.evidencePack` is populated by _streamChatInner with the
-        // EXACT typed pack that governed the prompt — reused for validation +
-        // claim verification so the same pack identity flows end to end.
+        // EXACT typed pack that governed the prompt — reused for validation so
+        // the same pack identity flows end to end.
         let manualContextOsGeneration: import('./intelligence/context-os').ContextOsGenerationContext | null = null;
         try {
           if (manualSourceContract) {
@@ -7371,10 +7365,6 @@ export function initializeIpcHandlers(appState: AppState): void {
               } catch (okfRetryErr: any) {
                 console.warn('[DocGrounded] OKF card augmentation for validator skipped (non-fatal):', okfRetryErr?.message);
               }
-              // CONTEXT OS (H3): capture the exact retrieved evidence block so the
-              // post-answer claim-verification path can check each claim against
-              // the SAME evidence the answer was grounded in.
-              if (docContextBlock) capturedEvidenceBlock = docContextBlock;
               // False-refusal detector: does the answer claim "not mentioned / not
               // found" while at least two meaningful question terms ARE present in
               // the retrieved excerpts? This is an actionable signal — it means the
@@ -8202,108 +8192,6 @@ export function initializeIpcHandlers(appState: AppState): void {
               intelligenceManager.addAssistantMessage(fullResponse, forThisTurn(sessionWriteDecision), 'manual_chat');
               // Log Usage for streaming chat
               intelligenceManager.logUsage('chat', message, fullResponse, imagePaths);
-              // CONTEXT OS memory safety (Phase 9, 2026-07-10): persist the
-              // answer's factual CLAIMS separately from the conversational
-              // message, default validation_status='unverified'. Only VERIFIED
-              // claims (with evidence pointers) may ever re-enter a prompt as
-              // evidence — the write here does NOT make them reusable. Also
-              // snapshots the turn contract (privacy-safe: source kinds only,
-              // no content) so contamination incidents replay from the trace.
-              if (turnContract && isIntelligenceFlagEnabled('contextOsMemorySafetyEnabled')) {
-                try {
-                  const {
-                    buildAssistantClaims,
-                    parseModeSnippets,
-                  } = require('./intelligence/context-os') as typeof import('./intelligence/context-os');
-                  const { DatabaseManager } = require('./db/DatabaseManager');
-                  const dbm = DatabaseManager.getInstance();
-                  // H3: build a real EvidencePack from the exact retrieved block
-                  // this answer was grounded in, then VERIFY each extracted claim
-                  // against it. A claim is 'verified' ONLY when a factual evidence
-                  // item substantially covers it (>=0.6 content-word overlap) —
-                  // otherwise 'unverified'. Aborted/refusal answers never reach
-                  // this point (blockedFromSessionTracker / write-decision gate).
-                  const _tc = turnContract;
-                  // Phase 9 (exact-pack identity): when the typed pack GOVERNED
-                  // this generation (H1), reuse that EXACT pack — same packId end
-                  // to end. Otherwise build a verify-pack from the captured block.
-                  // R3 (2026-08-12, review finding): PR #446 created the
-                  // pack-exists-with-govern:false state, and this consumer kept
-                  // keying on PRESENCE — so a legacy-path answer (the very turn
-                  // the fix un-gagged) was verified against the DISCARDED empty
-                  // refuse pack instead of the capturedEvidenceBlock it was
-                  // actually grounded in, persisting claims under the wrong
-                  // packId/answerPolicy/sourceOwner identity.
-                  const verifyPack: import('./intelligence/context-os').EvidencePack = (manualContextOsGeneration?.govern ? manualContextOsGeneration?.evidencePack : null) ?? ((): import('./intelligence/context-os').EvidencePack => {
-                    const evItems = (() => {
-                      if (!capturedEvidenceBlock.trim()) return [];
-                      const snippets = parseModeSnippets(capturedEvidenceBlock);
-                      const texts = snippets.length > 0 ? snippets.map((s) => s.text) : [capturedEvidenceBlock];
-                      return texts.filter((t) => t && t.trim()).map((text, i) => ({
-                        evidenceId: `${_tc.turnId}:ev:${i}`,
-                        sourceKind: 'mode_reference_chunk' as const,
-                        sourceId: _tc.activeModeId ?? 'active-mode',
-                        sourceOwner: 'reference_files' as const,
-                        authority: 'evidence' as const,
-                        trustLevel: 'user_uploaded',
-                        text,
-                        supports: { property: _tc.requestedProperty },
-                        score: { final: 0.6 },
-                        reasonIncluded: 'captured generation evidence',
-                      }));
-                    })();
-                    return {
-                      packId: `${_tc.turnId}:verifypack:1`,
-                      version: 1,
-                      turnId: _tc.turnId,
-                      sourceOwner: _tc.sourceOwner,
-                      requestedProperty: _tc.requestedProperty,
-                      items: evItems,
-                      rejected: [],
-                      coverage: { hasDirectEvidence: evItems.length > 0, propertySatisfied: false, entityMatched: evItems.length > 0, sourceOwnerSatisfied: true, confidence: evItems.length ? 0.6 : 0 },
-                      conflicts: [],
-                      answerPolicy: 'answer' as const,
-                    };
-                  })();
-                  const claims = buildAssistantClaims({
-                    answer: fullResponse,
-                    contract: { turnId: _tc.turnId, sourceOwner: _tc.sourceOwner, requestedProperty: _tc.requestedProperty },
-                    evidencePack: verifyPack,
-                  }).slice(0, 20);
-                  for (const claim of claims) {
-                    // Invariant: a verified claim MUST carry evidence IDs (enforced
-                    // in the DAO too). buildAssistantClaims guarantees this, but we
-                    // defensively downgrade any verified-without-evidence claim.
-                    const status = (claim.validationStatus === 'verified' && claim.evidenceIds.length === 0)
-                      ? 'unverified' : claim.validationStatus;
-                    dbm.saveAssistantClaim({
-                      claimId: claim.claimId,
-                      turnId: claim.turnId,
-                      claimText: claim.claimText,
-                      sourceOwner: claim.sourceOwner,
-                      requestedProperty: claim.requestedProperty,
-                      validationStatus: status,
-                      evidenceIds: claim.evidenceIds,
-                    });
-                  }
-                  dbm.saveTurnContextContract({
-                    turnId: turnContract.turnId,
-                    surface: turnContract.surface,
-                    activeModeId: turnContract.activeModeId,
-                    answerShape: turnContract.answerShape,
-                    sourceOwner: turnContract.sourceOwner,
-                    requestedProperty: turnContract.requestedProperty,
-                    allowedSources: turnContract.allowedSources.map((c) => c.sourceKind),
-                    forbiddenSources: turnContract.forbiddenSources,
-                    memoryWritePolicy: turnContract.memoryWritePolicy as any,
-                  });
-                } catch (claimErr: any) {
-                  // Claim persistence is additive telemetry — never break chat.
-                  if (isIntelligenceFlagEnabled('trace')) {
-                    console.warn('[CONTEXT-OS] claim persistence skipped (non-fatal):', claimErr?.message);
-                  }
-                }
-              }
               // Conversation Memory V2 (Phase 11): record this turn so a later bare
               // follow-up in this session can resolve against it. GATED on the flag
               // (2026-06-14 fix): previously recorded unconditionally, which retained raw
@@ -10095,7 +9983,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       // The diagram switch governs rendering in every open window as well as
       // the next prompt, so windows are told at once instead of on next mount.
       if (ok && key === 'systemDesignDiagrams') broadcastDiagramsEnabled();
-      return { success: ok, enabled: isIntelligenceFlagEnabled(key as any) };
+      const enabled = isIntelligenceFlagEnabled(key as any);
+      return ok ? { success: true, enabled } : { success: false, error: 'settings_store_degraded', enabled };
     } catch (e: any) {
       console.warn('[IntelligenceFlags] set failed:', e?.message);
       return { success: false, error: 'set_failed' };

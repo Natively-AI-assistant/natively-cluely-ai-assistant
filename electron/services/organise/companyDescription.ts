@@ -9,6 +9,7 @@
 // Pure apart from the injected call.
 
 import { clipText, readPreviousNotes } from '../meeting/recurringMeetings';
+import { localDay } from '../outputs/notesDocument';
 
 export const COMPANY_DRAFT_CONTEXT_MAX_CHARS = 8_000;
 export const COMPANY_DRAFT_MAX_CHARS = 400;
@@ -40,7 +41,8 @@ export function buildCompanyDraftContext(company: { name: string; domain: string
       ...n.decisions.slice(0, 3).map((d) => `- Decided: ${clipText(d, 200)}`),
     ].filter(Boolean).join('\n');
     if (!body) continue;
-    const block = `Meeting "${clipText(m.title || 'Untitled', 100)}" (${String(m.date || '').slice(0, 10)}):\n${body}`;
+    const at = Date.parse(m.date);
+    const block = `Meeting "${clipText(m.title || 'Untitled', 100)}" (${Number.isNaN(at) ? '' : localDay(at)}):\n${body}`;
     if (used + block.length > COMPANY_DRAFT_CONTEXT_MAX_CHARS) break;
     parts.push(block);
     used += block.length;
