@@ -239,19 +239,20 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
       return { verdict: emptyVerdict('runtime_unavailable', language) };
     }
 
-    // Entry: spec wins; otherwise best-effort guess from the code.
-    const entry = spec?.entry || guessEntry(codeBlock.code, language);
-    if (!entry) {
-      emit('code_verify_skipped', { reason: 'no_entry', language });
-      return { verdict: emptyVerdict('no_spec', language) };
-    }
-
     // Build the case list: problem examples (ground truth) + model cases, deduped.
     const problemCases = [
       ...parseProblemExamples(opts.question),
       ...parseProblemExamples(opts.screenText),
     ];
     const modelCases = spec?.cases ?? [];
+
+    // Entry: spec wins; otherwise best-effort guess from the code.
+    const entry = spec?.entry || guessEntry(codeBlock.code, language, (problemCases[0] ?? modelCases[0])?.input.length);
+    if (!entry) {
+      emit('code_verify_skipped', { reason: 'no_entry', language });
+      return { verdict: emptyVerdict('no_spec', language) };
+    }
+
     let cases = mergeTestCases(problemCases, modelCases);
     // No real cases anywhere → smoke test (the code is only loaded) still catches
     // syntax/compile errors like the ", 1" bug.
@@ -342,25 +343,60 @@ const JS_FUNCTION = new RegExp([
   String.raw`^\s*(?:async\s+)?(?!(?:if|for|while|switch|catch|function|constructor)\b)([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{`,
 ].join('|'));
 
+/** How many arguments the parameter list that starts behind `from` takes: [fewest, most]. */
+const parameterCount = (code: string, from: number): [number, number] => {
+  let nesting = 0;
+  let quote = '';
+  const parts = [''];
+  for (let i = from; i < code.length; i++) {
+    const c = code[i];
+    if (quote) { if (c === quote) quote = ''; continue; }
+    if (c === '"' || c === "'") { quote = c; continue; }
+    if (nesting === 0 && c === ')') break;
+    if ('([{'.includes(c)) nesting++;
+    if (')]}'.includes(c)) nesting--;
+    if (nesting === 0 && c === ',') parts.push(''); else parts[parts.length - 1] += c;
+  }
+  const given = parts.map((p) => p.trim()).filter((p) => p && !/^(?:self|cls|\/|\*)$/.test(p));
+  const rest = given.some((p) => /^(?:\*|\.\.\.)/.test(p));
+  const needed = given.filter((p) => !/^(?:\*|\.\.\.)/.test(p) && !p.includes('=') && !/^\w+\?/.test(p));
+  return [needed.length, rest ? Infinity : given.length];
+};
+const FOR_TRYING_OUT = /^_*(?:main|demo|driver|example|(?:run_?)?tests?(?=_|$|[A-Z])|run_?tests?|assert)/;
+
 /**
  * The function to call when the model named none: the first one that no other
  * function of the code uses. A helper written above the solver was called in
  * its place, and right code counted as wrong (2026-12-25). Returns '' when the
  * code has no function. A function's text is its own line and the deeper
  * indented ones under it.
+ *
+ * `inputs` is how many inputs the example has. A function that cannot take them
+ * is not the solver, and its calls do not make the solver a helper: `main()`, or
+ * `check(nums, target, want)`, which tries the solver out.
  */
-const guessEntry = (code: string, language: VerifyLanguage): string => {
+const guessEntry = (code: string, language: VerifyLanguage, inputs?: number): string => {
   const define = language === 'python' ? PYTHON_FUNCTION : language === 'javascript' || language === 'typescript' ? JS_FUNCTION : null;
   if (!define) return '';
   const lines = code.split('\n');
   const depth = (line: string): number => line.search(/\S/);
-  const functions = lines.flatMap((line, i) => {
+  let lineStart = 0;
+  const all = lines.flatMap((line, i) => {
+    const start = lineStart;
+    lineStart += line.length + 1;
     const name = define.exec(line)?.slice(1).find(Boolean);
     if (!name || name === '__init__') return [];
     let end = i + 1;
     while (end < lines.length && (!lines[end].trim() || depth(lines[end]) > depth(line))) end++;
-    return [{ name, text: lines.slice(i, end).join('\n') }];
+    // The list opens behind the name; `x => …` has one parameter and no bracket.
+    const behind = line.indexOf(name) + name.length;
+    const open = line.indexOf('(', behind);
+    const arrow = line.indexOf('=>', behind);
+    const takes: [number, number] = arrow >= 0 && (open < 0 || arrow < open) ? [1, 1] : open < 0 ? [0, Infinity] : parameterCount(code, start + open + 1);
+    return [{ name, takes, text: lines.slice(i, end).join('\n') }];
   });
+  const fitting = inputs === undefined ? [] : all.filter((f) => f.takes[0] <= inputs && inputs <= f.takes[1] && !FOR_TRYING_OUT.test(f.name));
+  const functions = fitting.length > 0 ? fitting : all;
   const uses = (text: string, name: string): boolean => new RegExp(String.raw`(?<![\w$])${name.replace(/\$/g, '\\$')}(?![\w$])`).test(text);
   const unused = functions.filter((f) => !functions.some((other) => other.name !== f.name && uses(other.text, f.name)));
   const candidates = (unused.length > 0 ? unused : functions).map((f) => f.name);

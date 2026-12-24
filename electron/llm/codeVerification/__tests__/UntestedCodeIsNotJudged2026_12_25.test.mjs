@@ -5,7 +5,8 @@
 //   "verified · 1/1 test case passed" although nothing had been tested.
 // - A package this computer does not have, module or JSX syntax, a class without the
 //   guessed function, or an example with another number of values counted as wrong code.
-// - A helper written above the solver was tested in its place.
+// - A helper written above the solver was tested in its place, or main() and the answer's
+//   own test functions were, because nothing uses them.
 //
 // Runs the real code runner: Node, and Python where there is one.
 
@@ -22,7 +23,7 @@ let python = false;
 before(async () => { python = await localLanguageAvailable('python'); });
 
 const answer = (lang, code) => `Here it is.\n\n\`\`\`${lang}\n${code}\n\`\`\`\n`;
-const EXAMPLE = { python: '\nInput: s = "abc"\nOutput: "cba"', factors: '\nInput: n = 12\nOutput: 3' };
+const EXAMPLE = { python: '\nInput: s = "abc"\nOutput: "cba"', factors: '\nInput: n = 12\nOutput: 3', twoSum: '\nInput: nums = [2,7,11,15], target = 9\nOutput: [0,1]' };
 
 /** 'passed', 'wrong' or 'not judged', and how often a correction was asked for. */
 async function check(lang, code, example = '', correction = '') {
@@ -82,4 +83,24 @@ describe('the function no other one uses is tested, wherever its helpers stand',
     ['a helper that is passed on', 'javascript', 'function same(c) {\n  return c;\n}\nconst rev = (s) => [...s].map(same).reverse().join("");', EXAMPLE.python],
     ['an arrow function without brackets', 'javascript', 'const rev = s => [...s].reverse().join("");', EXAMPLE.python],
   ]) lang(name, l, async () => assert.equal((await check(l, code, example)).is, 'passed'));
+});
+
+describe('code that tries the solver out does not take its place', () => {
+  const py = 'def two_sum(nums, target):\n    seen = {}\n    for i, n in enumerate(nums):\n        if target - n in seen: return [seen[target - n], i]\n        seen[n] = i\n    return []';
+  const js = 'function twoSum(nums, target) {\n  const seen = new Map();\n  for (let i = 0; i < nums.length; i++) {\n    if (seen.has(target - nums[i])) return [seen.get(target - nums[i]), i];\n    seen.set(nums[i], i);\n  }\n  return [];\n}';
+  const around = [
+    ['main()', 'python', (code) => `${code}\n\ndef main():\n    print(two_sum([2, 7, 11, 15], 9))\n\nif __name__ == "__main__":\n    main()`, py],
+    ['a test function', 'python', (code) => `${code}\n\ndef test_two_sum():\n    print(two_sum([3, 3], 6))\n\ntest_two_sum()`, py],
+    ['a check that takes the wanted result too', 'python', (code) => `def check(nums, target, want):\n    print(two_sum(nums, target) == want)\n\n${code}\n\ncheck([3, 3], 6, [0, 1])`, py],
+    ['a test class', 'python', (code) => `import unittest\n\n${code}\n\nclass TestTwoSum(unittest.TestCase):\n    def test_basic(self):\n        self.assertEqual(two_sum([2, 7, 11, 15], 9), [0, 1])`, py],
+    ['typed parameters over several lines', 'python', (code) => `from typing import Dict, List, Tuple\n\n${code.replace('(nums, target)', '(\n    nums: List[int],\n    target: int,\n) -> List[int]')}\n\ndef main() -> None:\n    print(two_sum([2, 7, 11, 15], 9))\n\nmain()`, py],
+    ['main() in JavaScript', 'javascript', (code) => `${code}\n\nfunction main() {\n  console.log(twoSum([2, 7, 11, 15], 9));\n}\n\nmain();`, js],
+    ['an arrow function that runs tests', 'javascript', (code) => `${code}\n\nconst runTests = () => {\n  console.log(twoSum([3, 3], 6).join());\n};\n\nrunTests();`, js],
+    ['a test function above the solver', 'javascript', (code) => `function test(name, args) {\n  console.log(name, twoSum(...args));\n}\n\n${code}\n\ntest("basic", [[2, 7, 11, 15], 9]);`, js],
+  ];
+  const wrong = (code) => code.replace(/seen\[target - n\], i\]|seen\.get\(target - nums\[i\]\), i\]/, 'i, i]');
+  for (const [name, l, wrap, solver] of around) {
+    lang(`${name}: right code passes`, l, async () => assert.equal((await check(l, wrap(solver), EXAMPLE.twoSum)).is, 'passed'));
+    lang(`${name}: wrong code is found`, l, async () => assert.deepEqual(await check(l, wrap(wrong(solver)), EXAMPLE.twoSum), { is: 'wrong', asked: 1, corrected: undefined }));
+  }
 });
