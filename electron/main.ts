@@ -8789,7 +8789,10 @@ export class AppState {
     try { setSttDictionaryTerms(getUserDictionary()); } catch { /* a hint, never a blocker */ }
     // The transcript goes to disk as it grows, so a quit or crash mid-meeting
     // is recovered at the next launch (services/meeting/LiveMeetingJournal.ts).
-    try { this.intelligenceManager.beginLiveMeeting(undefined, { surface: this.meetingSurface, resume: resumeBase }); } catch (e) { console.warn('[Main] live meeting journal unavailable:', (e as Error)?.message); }
+    let liveMeetingId: string | null = null;
+    try { liveMeetingId = this.intelligenceManager.beginLiveMeeting(undefined, { surface: this.meetingSurface, resume: resumeBase }); } catch (e) { console.warn('[Main] live meeting journal unavailable:', (e as Error)?.message); }
+    // Salary offers and the tone of the last call stay with that call; a resumed one keeps its own.
+    try { this.knowledgeOrchestrator?.beginMeeting?.(liveMeetingId); } catch { /* coaching never blocks a meeting */ }
     // The notes window's page belongs to this meeting now; someone who keeps
     // the window open gets it back, without it taking focus. A resume keeps
     // the meeting's notes on the page.

@@ -1,0 +1,283 @@
+// electron/services/__tests__/PreparedFromTheRightResume2026_12_24.test.mjs
+//
+// Review 2026-12-24. When a job description is loaded, the app prepares an
+// introduction, scripts, a gap analysis and practice questions from the résumé.
+//   1. They were stored under the JOB. A new résumé left them standing: "tell me
+//      about yourself" was answered with the OLD résumé's introduction, for good.
+//      Deleting the résumé left its content on disk.
+//   2. Of two jobs uploaded one after the other, a slower first one could still
+//      write its results over the second one's.
+//   3. One failed model call stored a stock sentence as the introduction.
+//   4. Behind a provider that never answers, a job upload never came back and
+//      every later one queued up behind it.
+//   5. A salary offer heard in one meeting was "their latest offer" in the next.
+// A real in-memory database, a stand-in model, no network. Nothing here depends
+// on the operating system.
+
+import { test, before, after, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const dist = (p) => path.join(ROOT, 'dist-electron/premium/electron/knowledge', p);
+const skip = !fs.existsSync(dist('KnowledgeOrchestrator.js')) && 'premium module not built';
+const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-prepared-'));
+const quiet = {};
+let Database, KnowledgeDatabaseManager, KnowledgeOrchestrator;
+
+before(() => {
+  if (skip) return;
+  for (const k of ['log', 'warn', 'error']) { quiet[k] = console[k]; console[k] = () => {}; }
+  Database = require('better-sqlite3');
+  ({ KnowledgeDatabaseManager } = require(dist('KnowledgeDatabaseManager.js')));
+  ({ KnowledgeOrchestrator } = require(dist('KnowledgeOrchestrator.js')));
+});
+after(() => { Object.assign(console, quiet); fs.rmSync(DIR, { recursive: true, force: true }); });
+
+const file = (name, text) => { const p = path.join(DIR, name); fs.writeFileSync(p, `${text}\n${'More about the work and what it takes, in plain words. '.repeat(6)}`); return p; };
+const person = (name, company, role) => ({
+  identity: { name, email: 'x@example.com', phone: '', location: 'Lisbon', linkedin: '', github: '', website: '', summary: role },
+  skills: { languages: ['Python'], frameworks: [], cloud: [], databases: [], tools: [], concepts: [], soft: [], other: [] },
+  experience: [{ company, role, start_date: '2019-01', end_date: null, bullets: [`Built the main service at ${company}.`] }],
+  education: [], projects: [], achievements: [], certifications: [], leadership: [],
+});
+const job = (company) => ({
+  title: 'Platform Engineer', company, location: 'Berlin, Germany', description_summary: 'Run the platform', level: 'senior', employment_type: 'full_time',
+  min_years_experience: 5, compensation_hint: '', requirements: [`5 years of ${LANG[company]}`], nice_to_haves: [], responsibilities: ['Run the platform'], technologies: [LANG[company]], keywords: ['platform'],
+});
+const LANG = { Acme: 'Fortran', Nordwind: 'Cobol' };
+const ANNA = file('anna.txt', 'Anna Kovacs\nEngineer at OldBank since 2019');
+const BEN = file('ben.txt', 'Ben Ortiz\nEngineer at NewLab since 2019');
+const ACME = file('acme.txt', 'Platform Engineer at Acme');
+const NORD = file('nord.txt', 'Platform Engineer at Nordwind');
+
+/** The app's knowledge engine on an empty database, with a model that can be told to wait, fail or stay silent. */
+function engine() {
+  const sql = new Database(':memory:');
+  const db = new KnowledgeDatabaseManager(sql);
+  const o = new KnowledgeOrchestrator(db);
+  const calls = [];
+  const m = { calls, before: async () => {}, target: 200000 };
+  o.setGenerateContentFn(async (contents) => {
+    const t = contents.map((c) => (typeof c === 'string' ? c : c?.text || '')).join('\n');
+    const who = /Ben Ortiz|NewLab/.test(t) ? 'Ben' : /Anna Kovacs|OldBank/.test(t) ? 'Anna' : '';
+    const at = /Nordwind|Cobol/i.test(t) ? 'Nordwind' : /Acme|Fortran/i.test(t) ? 'Acme' : '';
+    const kind = /spoken interview self-introduction/.test(t) ? 'intro'
+      : /cover letter/i.test(t) ? 'letter'
+      : /company dossier/.test(t) ? 'research'
+      : /"min_years_experience"/.test(t) ? 'job'
+      : /"identity"/.test(t) ? 'resume'
+      : /opening_line/.test(t) ? 'script'
+      : /pivot_script/.test(t) ? 'gaps' : 'other';
+    calls.push(`${kind}:${who || at}`);
+    await m.before(kind, who, at);
+    if (kind === 'intro') return `I'm ${who}, for ${at}.`;
+    if (kind === 'letter') return JSON.stringify({ greeting: 'Dear team,', opening_hook: `${who} writes.`, body_paragraphs: ['x'], closing: 'Regards', signature: [who] });
+    if (kind === 'research') return JSON.stringify({ company: at, core_values: [], salary_estimates: [] });
+    if (kind === 'job') return JSON.stringify(job(at));
+    if (kind === 'resume') return JSON.stringify(who === 'Ben' ? person('Ben Ortiz', 'NewLab', 'ML engineer') : person('Anna Kovacs', 'OldBank', 'Payments engineer'));
+    if (kind === 'script') return JSON.stringify({ opening_line: `${who} asks ${at}`, justification: 'x', counter_offer_fallback: 'x' });
+    if (kind === 'gaps') return JSON.stringify([{ index: 0, pivot_script: `${who} at ${at}`, transferable_skills: [] }]);
+    return '[]';
+  });
+  o.setEmbedFn(async () => [1, 0, 0, 0]);
+  const rows = () => sql.prepare('SELECT document_id, result_type, result_json FROM aot_results ORDER BY result_type').all();
+  const settled = async (want = () => o.getAOTPipeline().getStatus().starMapping === 'done') => { for (let i = 0; i < 400 && !want(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(want(), 'the preparation ended'); };
+  return { o, db, sql, m, calls, rows, settled };
+}
+const gate = () => { let open; const wait = new Promise((r) => { open = r; }); return { wait, open }; };
+
+test('a new résumé: nothing prepared from the old one is left, and the job is prepared again from the new one', { skip }, async () => {
+  const { o, db, m, calls, rows, settled } = engine();
+  await o.ingestDocument(ANNA, 'resume');
+  await o.ingestDocument(ACME, 'job_description');
+  await settled();
+  assert.equal(db.getIntro(o.activeJD.id), "I'm Anna, for Acme.");
+  assert.match((await o.generateCoverLetterOnDemand()).full_text, /Anna writes/);
+
+  const held = gate();
+  m.before = async (kind) => { if (kind === 'intro') await held.wait; };
+  calls.length = 0;
+  assert.deepEqual(await o.ingestDocument(BEN, 'resume'), { success: true }, 'the upload does not wait for the preparation');
+  assert.ok(!JSON.stringify(rows()).includes('Anna'), 'nothing of the old résumé is stored any more');
+  assert.equal(db.getIntro(o.activeJD.id), null);
+  assert.equal(o.getCoverLetter(), null);
+  assert.equal(o.getGapAnalysis()?.gaps?.some((g) => /Anna/.test(g.pivot_script)) ?? false, false);
+
+  held.open();
+  await settled();
+  assert.equal(db.getIntro(o.activeJD.id), "I'm Ben, for Acme.");
+  assert.match(o.getNegotiationScript().opening_line, /Ben asks Acme/);
+  assert.match(o.getGapAnalysis().gaps[0].pivot_script, /Ben at Acme/);
+  assert.ok(!calls.some((c) => c.startsWith('research')), 'the company is not researched again');
+  assert.equal(o.getAOTPipeline().getCachedDossier()?.company, 'Acme');
+
+  o.setKnowledgeMode(true);
+  const r = await o.processQuestion('Tell me about yourself');
+  assert.equal(r.introResponse, "I'm Ben, for Acme.");
+});
+
+test('a résumé uploaded after the job gets its preparation too', { skip }, async () => {
+  const { o, db, settled } = engine();
+  await o.ingestDocument(ACME, 'job_description');
+  assert.equal(db.getIntro(o.activeJD.id), null);
+  await o.ingestDocument(BEN, 'resume');
+  await settled();
+  assert.equal(db.getIntro(o.activeJD.id), "I'm Ben, for Acme.");
+});
+
+test('a deleted résumé leaves nothing behind, also not from a preparation that was still running', { skip }, async () => {
+  const { o, m, rows, settled } = engine();
+  await o.ingestDocument(ANNA, 'resume');
+  await o.ingestDocument(ACME, 'job_description');
+  await settled();
+  const packs = [];
+  o._generateProfileOkfPack = (kind) => packs.push(kind);
+  o.deleteDocumentsByType('resume');
+  assert.deepEqual(rows(), []);
+  assert.equal(o.getGapAnalysis(), null);
+  assert.equal(o.getNegotiationScript(), null);
+  assert.equal(o.getNegotiationTracker().getState().userTarget, null);
+  assert.deepEqual(packs, ['jd'], 'the job\'s own pack is written again without the cards from the résumé');
+
+  const held = gate();
+  m.before = async (kind) => { if (kind === 'intro' || kind === 'script') await held.wait; };
+  await o.ingestDocument(BEN, 'resume');
+  o.deleteDocumentsByType('resume');
+  held.open();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(rows(), []);
+  assert.equal(o.getNegotiationScript(), null);
+});
+
+test('two jobs, the first one slower: its results do not land on the second', { skip }, async () => {
+  const { o, sql, m } = engine();
+  await o.ingestDocument(ANNA, 'resume');
+  const pipeline = o.getAOTPipeline();
+  const slow = gate();
+  m.before = async (kind, who, at) => { if (at === 'Acme' && kind !== 'job') await slow.wait; };
+  const resume = o.activeResume;
+  const doc = (company) => ({ id: o.db.saveDocument({ type: 'job_description', source_uri: company, structured_data: job(company) }), structured_data: job(company) });
+  const acme = doc('Acme');
+  const first = pipeline.runForJD(acme, resume);
+  await new Promise((r) => setTimeout(r, 20));
+  pipeline.reset();
+  const nord = doc('Nordwind');
+  await pipeline.runForJD(nord, resume);
+  slow.open();
+  await first;
+  assert.equal(pipeline.getCachedDossier().company, 'Nordwind');
+  assert.match(pipeline.getCachedGapAnalysis().gaps[0].pivot_script, /Nordwind/);
+  assert.match(pipeline.getCachedNegotiationScript().opening_line, /Nordwind/);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM aot_results WHERE document_id = ?').get(acme.id).n, 0);
+  assert.equal(pipeline.getStatus().companyResearch, 'done');
+});
+
+test('a résumé replaced while the company is still being researched waits for that research and uses it', { skip }, async () => {
+  const { o, db, m, calls, settled } = engine();
+  await o.ingestDocument(ANNA, 'resume');
+  const slow = gate();
+  m.before = async (kind) => { if (kind === 'research') await slow.wait; };
+  const upload = o.ingestDocument(ACME, 'job_description');
+  while (!calls.some((c) => c.startsWith('research'))) await new Promise((r) => setTimeout(r, 5));
+  await o.ingestDocument(BEN, 'resume');
+  slow.open();
+  assert.deepEqual(await upload, { success: true });
+  await settled();
+  assert.equal(db.getIntro(o.activeJD.id), "I'm Ben, for Acme.");
+  assert.equal(calls.filter((c) => c.startsWith('research')).length, 1);
+  assert.ok(!calls.includes('intro:Anna'), 'nothing more is asked for the résumé that is gone');
+  assert.equal(o.getAOTPipeline().getCachedDossier().company, 'Acme');
+});
+
+test('an introduction the model did not write is not stored; it is asked for again when needed', { skip }, async () => {
+  const { o, db, m, settled } = engine();
+  m.before = async (kind) => { if (kind === 'intro') throw new Error('503'); };
+  await o.ingestDocument(BEN, 'resume');
+  await o.ingestDocument(ACME, 'job_description');
+  await settled();
+  assert.equal(db.getIntro(o.activeJD.id), null);
+  o.setKnowledgeMode(true);
+  assert.match((await o.processQuestion('Tell me about yourself')).introResponse, /^I'm Ben — I'm currently working as a ML engineer at NewLab/, 'the plain sentence still helps out');
+  m.before = async () => {};
+  assert.equal((await o.processQuestion('Tell me about yourself')).introResponse, "I'm Ben, for Acme.");
+});
+
+test('a provider that never answers: the job upload comes back after two minutes, and the next upload is taken', { skip }, async () => {
+  const { o, m } = engine();
+  m.before = (kind, who, at) => (kind === 'research' && at === 'Acme' ? new Promise(() => {}) : Promise.resolve());
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let done = null;
+    const spin = async (until) => { for (let i = 0; i < 2000 && !until(); i++) await new Promise((r) => setImmediate(r)); };
+    void o.ingestDocument(ACME, 'job_description').then((r) => { done = r; });
+    await spin(() => o.getAOTPipeline().getStatus().companyResearch === 'running');
+    mock.timers.tick(119_000);
+    await spin(() => done);
+    assert.equal(done, null);
+    assert.equal(o.activeJD.structured_data.company, 'Acme', 'the job is usable meanwhile');
+    mock.timers.tick(2_000);
+    await spin(() => done);
+    assert.deepEqual(done, { success: true });
+    let next = null;
+    void o.ingestDocument(NORD, 'job_description').then((r) => { next = r; });
+    await spin(() => next);
+    assert.deepEqual(next, { success: true });
+    assert.equal(o.activeJD.structured_data.company, 'Nordwind');
+    mock.timers.tick(200_000);
+    await spin(() => false);
+    assert.equal(o.getAOTPipeline().getStatus().companyResearch, 'done', 'the old one giving up does not mark the new one as failed');
+  } finally { mock.timers.reset(); }
+});
+
+test('salary offers stay with their meeting; the target stays with the job', { skip }, async () => {
+  const { o } = engine();
+  const state = () => o.getNegotiationTracker().getState();
+  o.beginMeeting('meeting-1');
+  o.getNegotiationTracker().setUserTarget(180000);
+  for (const t of ['We can offer 150k base for this role.', 'That is our final offer, the budget is fixed.', 'Let us talk about kubernetes latency and sharding.']) o.feedInterviewerUtterance(t);
+  assert.equal(state().offers.latestRecruiterAmount, 150000);
+  assert.ok(o.depthScorer.getScore() !== 0.5);
+
+  o.beginMeeting('meeting-1');
+  assert.equal(state().offers.latestRecruiterAmount, 150000, 'the same meeting, resumed');
+
+  o.beginMeeting('meeting-2');
+  assert.equal(state().offers.latestRecruiterAmount, null);
+  assert.equal(state().phase, 'INACTIVE');
+  assert.equal(state().userTarget, 180000);
+  assert.equal(o.depthScorer.getScore(), 0.5);
+
+  o.feedInterviewerUtterance('We can offer 90k.');
+  o.beginMeeting(null);
+  assert.equal(state().offers.latestRecruiterAmount, null, 'a meeting without an id is a new one');
+
+  o.feedInterviewerUtterance('We can offer 90k.');
+  await o.ingestDocument(NORD, 'job_description');
+  assert.equal(state().offers.latestRecruiterAmount, null, 'another job');
+  assert.equal(state().userTarget, null);
+
+  const main = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
+  assert.match(main, /liveMeetingId = this\.intelligenceManager\.beginLiveMeeting\([\s\S]{0,400}this\.knowledgeOrchestrator\?\.beginMeeting\?\.\(liveMeetingId\)/);
+});
+
+test('company research keeps for 24 hours in every time zone', { skip }, () => {
+  const { db, sql } = engine();
+  const zone = process.env.TZ;
+  db.saveDossier('acme', { company: 'Acme' }, []);
+  const age = (hours) => sql.prepare('UPDATE company_dossiers SET last_checked = ?').run(new Date(Date.now() - hours * 3_600_000).toISOString().slice(0, 19).replace('T', ' '));
+  try {
+    for (const tz of ['Asia/Kolkata', 'America/Los_Angeles', 'UTC']) {
+      process.env.TZ = tz;
+      age(23);
+      assert.equal(db.isDossierStale('acme'), false, `23 hours, ${tz}`);
+      age(25);
+      assert.equal(db.isDossierStale('acme'), true, `25 hours, ${tz}`);
+    }
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
+});

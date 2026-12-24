@@ -75,9 +75,14 @@ describe('JD branch: flag-gated awaited sequence, unchanged default (fire-and-fo
     const ifStart = body.indexOf("isIntelligenceFlagEnabled('atomicJdProfilePackGeneration')) {");
     const elseStart = body.indexOf('} else {', ifStart);
     const onBranch = body.slice(ifStart, elseStart);
-    assert.match(onBranch, /await this\.aotPipeline\.runForJD\(jdDoc, resumeDoc\)/);
-    assert.match(onBranch, /this\._generateProfileOkfPack\('jd'\);/);
+    // Since 2026-12-24 the wait has an end (JD_UPLOAD_WAIT_MS), and the steps that
+    // follow the run live in _afterPreparation, which a new résumé uses too.
+    assert.match(onBranch, /await Promise\.race\(\[\s*this\._afterPreparation\(this\.aotPipeline\.runForJD\(jdDoc, resumeDoc\)\),/);
     assert.doesNotMatch(onBranch, /setImmediate/, 'the flag-ON path must not defer via setImmediate — that is the entire point of the fix');
+    const after = src.slice(src.indexOf('private async _afterPreparation('));
+    const afterBody = after.slice(0, after.indexOf('\n    }\n'));
+    assert.match(afterBody, /await run;[\s\S]*this\._generateProfileOkfPack\('jd'\);$/, 'the pack is written once the run has ended, also when it failed');
+    assert.doesNotMatch(afterBody, /setImmediate/);
   });
 
   test('flag-OFF path preserves the original fire-and-forget .then()/.catch() + setImmediate shape unchanged', () => {
