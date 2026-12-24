@@ -1535,11 +1535,12 @@ export class CredentialsManager {
         return this.credentials.disabledProviders || [];
     }
 
-    public setDisabledProviders(providers: string[]): void {
-        if (this.refuseWriteWhileDegraded('set disabled providers')) return;
+    public setDisabledProviders(providers: string[]): boolean {
+        if (this.refuseWriteWhileDegraded('set disabled providers')) return false;
         this.credentials.disabledProviders = providers;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Disabled providers updated (${providers.length})`);
+        return persisted;
     }
 
     /** Empty array means "no filter" — all of this provider's models are allowed. */
@@ -1757,52 +1758,58 @@ export class CredentialsManager {
     // Setters (auto-save)
     // =========================================================================
 
-    public setGeminiApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set gemini api key')) return;
+    public setGeminiApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set gemini api key')) return false;
         const trimmed = (key || '').trim();
         this.credentials.geminiApiKey = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] Gemini API Key updated');
+        return persisted;
     }
 
-    public setGroqApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set groq api key')) return;
+    public setGroqApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set groq api key')) return false;
         const trimmed = (key || '').trim();
         this.credentials.groqApiKey = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] Groq API Key updated');
+        return persisted;
     }
 
-    public setOpenaiApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set openai api key')) return;
+    public setOpenaiApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set openai api key')) return false;
         const trimmed = (key || '').trim();
         this.credentials.openaiApiKey = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] OpenAI API Key updated');
+        return persisted;
     }
 
-    public setClaudeApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set claude api key')) return;
+    public setClaudeApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set claude api key')) return false;
         const trimmed = (key || '').trim();
         this.credentials.claudeApiKey = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] Claude API Key updated');
+        return persisted;
     }
 
-    public setDeepseekApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set deepseek api key')) return;
+    public setDeepseekApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set deepseek api key')) return false;
         const trimmed = key.trim();
         this.credentials.deepseekApiKey = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] DeepSeek API Key updated');
+        return persisted;
     }
 
-    public setNvidiaNimApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set NVIDIA NIM api key')) return;
+    public setNvidiaNimApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set NVIDIA NIM api key')) return false;
         const trimmed = (key || '').trim();
         this.credentials.nvidiaNimApiKey = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] NVIDIA NIM API Key updated');
+        return persisted;
     }
 
     /**
@@ -1832,8 +1839,8 @@ export class CredentialsManager {
      * key on a re-save keeps the stored one, because the Settings field is
      * masked and left empty when the user is only changing max-tokens.
      */
-    public setNinerouterConfig(apiKey: string, baseURL: string, maxTokens?: number, thinking?: string): void {
-        if (this.refuseWriteWhileDegraded('set ninerouter config')) return;
+    public setNinerouterConfig(apiKey: string, baseURL: string, maxTokens?: number, thinking?: string): boolean {
+        if (this.refuseWriteWhileDegraded('set ninerouter config')) return false;
         const trimmedURL = (baseURL || '').trim();
         const trimmedKey = (apiKey || '').trim();
         const previousURL = (this.credentials.ninerouterBaseURL || '').trim();
@@ -1846,9 +1853,9 @@ export class CredentialsManager {
             this.credentials.ninerouterVisionModels = undefined;
             this.credentials.ninerouterThinking = undefined;
             this.credentials.ninerouterModelMeta = undefined;
-            this.saveCredentials();
+            const cleared = this.saveCredentials();
             console.log('[CredentialsManager] 9Router config cleared');
-            return;
+            return cleared;
         }
         // Repointing at a different instance invalidates the default AND the
         // discovered catalogue: which models a 9Router serves is a function of
@@ -1865,12 +1872,13 @@ export class CredentialsManager {
         const mt = Number(maxTokens);
         this.credentials.ninerouterMaxTokens = Number.isFinite(mt) && mt > 0 ? Math.floor(mt) : undefined;
         this.credentials.ninerouterThinking = (thinking || '').trim() || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] 9Router config updated');
+        return persisted;
     }
 
-    public setLitellmConfig(apiKey: string, baseURL: string, maxTokens?: number): void {
-        if (this.refuseWriteWhileDegraded('set litellm config')) return;
+    public setLitellmConfig(apiKey: string, baseURL: string, maxTokens?: number): boolean {
+        if (this.refuseWriteWhileDegraded('set litellm config')) return false;
         const trimmedURL = (baseURL || '').trim();
         const trimmedKey = (apiKey || '').trim();
         const previousURL = (this.credentials.litellmBaseURL || '').trim();
@@ -1879,9 +1887,9 @@ export class CredentialsManager {
             this.credentials.litellmBaseURL = undefined;
             this.credentials.litellmMaxTokens = undefined;
             this.credentials.litellmPreferredModel = undefined;
-            this.saveCredentials();
+            const cleared = this.saveCredentials();
             console.log('[CredentialsManager] LiteLLM config cleared');
-            return;
+            return cleared;
         }
         // Repointing at a different proxy invalidates the default the same way it
         // invalidates the discovered-model cache (dropped by the IPC handler): the
@@ -1897,8 +1905,9 @@ export class CredentialsManager {
         this.credentials.litellmBaseURL = trimmedURL;
         const mt = Number(maxTokens);
         this.credentials.litellmMaxTokens = Number.isFinite(mt) && mt > 0 ? Math.floor(mt) : undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] LiteLLM config updated');
+        return persisted;
     }
 
     /**
@@ -1963,21 +1972,23 @@ export class CredentialsManager {
         return persisted;
     }
 
-    public setOpenAiSttBaseUrl(url: string): void {
-        if (this.refuseWriteWhileDegraded('set open ai stt base url')) return;
+    public setOpenAiSttBaseUrl(url: string): boolean {
+        if (this.refuseWriteWhileDegraded('set open ai stt base url')) return false;
         // Store undefined (not empty string) when clearing, so callers can fall back
         // to the default api.openai.com endpoint with a simple truthiness check.
         const trimmed = url.trim();
         this.credentials.openAiSttBaseUrl = trimmed || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] OpenAI STT Base URL set to: ${trimmed || '(default)'}`);
+        return persisted;
     }
 
-    public setGroqSttModel(model: string): void {
-        if (this.refuseWriteWhileDegraded('set groq stt model')) return;
+    public setGroqSttModel(model: string): boolean {
+        if (this.refuseWriteWhileDegraded('set groq stt model')) return false;
         this.credentials.groqSttModel = model;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Groq STT Model set to: ${model}`);
+        return persisted;
     }
 
     public setElevenLabsApiKey(key: string): boolean {
@@ -1998,11 +2009,12 @@ export class CredentialsManager {
         return persisted;
     }
 
-    public setAzureRegion(region: string): void {
-        if (this.refuseWriteWhileDegraded('set azure region')) return;
+    public setAzureRegion(region: string): boolean {
+        if (this.refuseWriteWhileDegraded('set azure region')) return false;
         this.credentials.azureRegion = region;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Azure Region set to: ${region}`);
+        return persisted;
     }
 
     public setIbmWatsonApiKey(key: string): boolean {
@@ -2014,11 +2026,12 @@ export class CredentialsManager {
         return persisted;
     }
 
-    public setIbmWatsonRegion(region: string): void {
-        if (this.refuseWriteWhileDegraded('set ibm watson region')) return;
+    public setIbmWatsonRegion(region: string): boolean {
+        if (this.refuseWriteWhileDegraded('set ibm watson region')) return false;
         this.credentials.ibmWatsonRegion = region;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] IBM Watson Region set to: ${region}`);
+        return persisted;
     }
 
     public setSonioxApiKey(key: string): boolean {
@@ -2036,19 +2049,21 @@ export class CredentialsManager {
         return this.saveCredentials();
     }
 
-    public setTavilyApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set tavily api key')) return;
+    public setTavilyApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set tavily api key')) return false;
         // Store undefined (not empty string) when removing, so hasKey() checks stay consistent
         this.credentials.tavilyApiKey = key.trim() || undefined;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] Tavily API Key updated');
+        return persisted;
     }
 
-    public setSttLanguage(language: string): void {
-        if (this.refuseWriteWhileDegraded('set stt language')) return;
+    public setSttLanguage(language: string): boolean {
+        if (this.refuseWriteWhileDegraded('set stt language')) return false;
         this.credentials.sttLanguage = language;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] STT Language set to: ${language}`);
+        return persisted;
     }
 
     /**
@@ -2077,17 +2092,19 @@ export class CredentialsManager {
         }
     }
 
-    public setAiResponseLanguage(language: string): void {
-        if (this.refuseWriteWhileDegraded('set ai response language')) return;
+    public setAiResponseLanguage(language: string): boolean {
+        if (this.refuseWriteWhileDegraded('set ai response language')) return false;
         this.credentials.aiResponseLanguage = language;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] AI Response Language set to: ${language}`);
+        return persisted;
     }
-    public setDefaultModel(model: string): void {
-        if (this.refuseWriteWhileDegraded('set default model')) return;
+    public setDefaultModel(model: string): boolean {
+        if (this.refuseWriteWhileDegraded('set default model')) return false;
         this.credentials.defaultModel = model;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Default Model set to: ${model}`);
+        return persisted;
     }
 
     /**
@@ -2282,8 +2299,8 @@ export class CredentialsManager {
         return changed;
     }
 
-    public setNativelyApiKey(key: string): void {
-        if (this.refuseWriteWhileDegraded('set natively api key')) return;
+    public setNativelyApiKey(key: string): boolean {
+        if (this.refuseWriteWhileDegraded('set natively api key')) return false;
         const trimmed = key.trim();
         // A different saved key starts fresh: whatever ran the old one out does
         // not apply to it, so the held pack key goes back to standing by.
@@ -2338,8 +2355,9 @@ export class CredentialsManager {
             this.applyNativelyAutoDefaultRevert('Natively key cleared');
         }
 
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log('[CredentialsManager] Natively API Key updated');
+        return persisted;
     }
 
     public getPreferredModel(provider: PreferredModelProvider): string | undefined {
@@ -2347,16 +2365,17 @@ export class CredentialsManager {
         return this.credentials[key] as string | undefined;
     }
 
-    public setPreferredModel(provider: PreferredModelProvider, modelId: string): void {
-        if (this.refuseWriteWhileDegraded('set preferred model')) return;
+    public setPreferredModel(provider: PreferredModelProvider, modelId: string): boolean {
+        if (this.refuseWriteWhileDegraded('set preferred model')) return false;
         const key = `${provider}PreferredModel` as keyof StoredCredentials;
         (this.credentials as any)[key] = modelId;
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] ${provider} preferred model set to: ${modelId}`);
+        return persisted;
     }
 
-    public saveCustomProvider(provider: CustomProvider): void {
-        if (this.refuseWriteWhileDegraded('save custom provider')) return;
+    public saveCustomProvider(provider: CustomProvider): boolean {
+        if (this.refuseWriteWhileDegraded('save custom provider')) return false;
         if (!this.credentials.customProviders) {
             this.credentials.customProviders = [];
         }
@@ -2367,16 +2386,18 @@ export class CredentialsManager {
         } else {
             this.credentials.customProviders.push(provider);
         }
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Custom Provider '${provider.name}' saved`);
+        return persisted;
     }
 
-    public deleteCustomProvider(id: string): void {
-        if (this.refuseWriteWhileDegraded('delete custom provider')) return;
-        if (!this.credentials.customProviders) return;
+    public deleteCustomProvider(id: string): boolean {
+        if (this.refuseWriteWhileDegraded('delete custom provider')) return false;
+        if (!this.credentials.customProviders) return true;
         this.credentials.customProviders = this.credentials.customProviders.filter(p => p.id !== id);
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Custom Provider '${id}' deleted`);
+        return persisted;
     }
 
     public getCurlProviders(): CurlProvider[] {
@@ -2408,8 +2429,8 @@ export class CredentialsManager {
         ] as CustomProvider[];
     }
 
-    public saveCurlProvider(provider: CurlProvider): void {
-        if (this.refuseWriteWhileDegraded('save curl provider')) return;
+    public saveCurlProvider(provider: CurlProvider): boolean {
+        if (this.refuseWriteWhileDegraded('save curl provider')) return false;
         if (!this.credentials.curlProviders) {
             this.credentials.curlProviders = [];
         }
@@ -2419,16 +2440,18 @@ export class CredentialsManager {
         } else {
             this.credentials.curlProviders.push(provider);
         }
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Curl Provider '${provider.name}' saved`);
+        return persisted;
     }
 
-    public deleteCurlProvider(id: string): void {
-        if (this.refuseWriteWhileDegraded('delete curl provider')) return;
-        if (!this.credentials.curlProviders) return;
+    public deleteCurlProvider(id: string): boolean {
+        if (this.refuseWriteWhileDegraded('delete curl provider')) return false;
+        if (!this.credentials.curlProviders) return true;
         this.credentials.curlProviders = this.credentials.curlProviders.filter(p => p.id !== id);
-        this.saveCredentials();
+        const persisted = this.saveCredentials();
         console.log(`[CredentialsManager] Curl Provider '${id}' deleted`);
+        return persisted;
     }
 
     // ── Free Trial ─────────────────────────────────────────────
@@ -3059,6 +3082,16 @@ export class CredentialsManager {
     /** True when the credential store could not be read this session and writes are being refused. */
     public isCredentialStoreDegraded(): boolean {
         return this.keyringUnreadable || this.keyMismatchWouldDestroy();
+    }
+
+    /**
+     * True while refuseWriteWhileDegraded() turns every change away. A setter that
+     * answered `false` then changed nothing, in memory either; one that answered
+     * `false` while this is false holds the change until the app is closed (the
+     * disk could not be written).
+     */
+    public refusesWrites(): boolean {
+        return this.scrubbed || (this.isCredentialStoreDegraded() && !this.reentryRequired);
     }
 
     private loadCredentials(): void {

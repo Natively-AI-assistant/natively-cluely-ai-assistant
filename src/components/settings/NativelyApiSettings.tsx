@@ -1786,7 +1786,8 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     setError(null);
     setUsageCache(null);
     try {
-      await window.electronAPI.setNativelyApiKey('');
+      const cleared = await window.electronAPI.setNativelyApiKey('');
+      if (cleared && cleared.success === false) throw new Error(cleared.error || '');
       // A held pack key becomes the saved key when the plan's key is removed
       // (set-natively-api-key does it): show it as saved, not as no key.
       if (heldPack?.state.held) {

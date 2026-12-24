@@ -194,7 +194,8 @@ test('CredentialsManager persists both filters and documents the empty-list cont
     assert.match(src, /disabledProviders\?: string\[\];/);
     assert.match(src, /cloudEnabledModels\?: Record<string, string\[\]>;/);
     assert.match(src, /public getDisabledProviders\(\): string\[\]/);
-    assert.match(src, /public setDisabledProviders\(providers: string\[\]\): void/);
+    // boolean since 2026-12-24: a refused write is told to the panel, not reported as done.
+    assert.match(src, /public setDisabledProviders\(providers: string\[\]\): boolean/);
     assert.match(src, /public getCloudEnabledModels\(provider: string\): string\[\]/);
     assert.match(src, /public setCloudEnabledModels\(provider: string, models: string\[\]\): boolean/);
     // Both getters must default to an empty array rather than undefined, so
