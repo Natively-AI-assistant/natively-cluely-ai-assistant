@@ -42,6 +42,11 @@ export function extensionDir(extensionId: string, overrideRoot?: string): string
   return path.join(extensionsRoot(overrideRoot), safeSegment(extensionId));
 }
 
+/** `~/.natively/extensions/.staged/<id>` — a payload whose trust prompt is not answered yet. */
+export function stagedExtensionDir(extensionId: string, overrideRoot?: string): string {
+  return path.join(extensionsRoot(overrideRoot), '.staged', safeSegment(extensionId));
+}
+
 /** `~/.natively/models/<id>` — one extension's private model directory. */
 export function extensionModelDir(extensionId: string, overrideRoot?: string): string {
   return path.join(nativelyHome(overrideRoot), 'models', safeSegment(extensionId));

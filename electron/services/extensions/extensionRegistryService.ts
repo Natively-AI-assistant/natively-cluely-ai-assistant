@@ -167,8 +167,9 @@ export async function stageFromRegistry(
   // Run the SAME staging the folder install uses, so a registry install and a
   // folder install converge on one validated path rather than two.
   const staged = stageFromDirectory(stagingDir);
+  // Copied by now, or refused.
+  try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch { /* best effort */ }
   if (!staged.ok) {
-    try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch { /* best effort */ }
     return { ok: false, error: 'stage_failed', errors: staged.errors };
   }
 

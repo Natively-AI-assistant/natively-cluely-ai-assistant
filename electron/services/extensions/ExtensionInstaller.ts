@@ -28,7 +28,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { extensionDir } from './paths';
+import { extensionDir, stagedExtensionDir } from './paths';
 
 /** Ceilings on a staged payload. A manifest is untrusted; so is what sits beside it. */
 const MAX_PAYLOAD_FILES = 20_000;
@@ -112,7 +112,11 @@ function readDownload(raw: any): RegistryEntry['download'] | undefined {
 }
 
 /**
- * Copy a local extension into `~/.natively/extensions/<id>/`.
+ * Copy a local extension into `~/.natively/extensions/.staged/<id>/`.
+ *
+ * `ExtensionManager.install()` puts it in place of the installed version once
+ * the user has agreed. It used to be copied straight over that version, so an
+ * update the user declined ran at the next start, with the old permissions.
  *
  * The manifest is read but NOT validated here — validation belongs to
  * `ExtensionManager.install()`, which owns the trust prompt and the registry
@@ -202,17 +206,18 @@ export function stageFromDirectory(
     };
   }
 
+  const staged = stagedExtensionDir(id, opts.rootOverride);
   try {
     // A reinstall replaces the payload wholesale. Merging would leave files from
     // a previous version behind, and a stale module beside a new entrypoint is a
     // very confusing failure.
-    fs.rmSync(destination, { recursive: true, force: true });
-    copyTree(sourceDir, destination);
+    fs.rmSync(staged, { recursive: true, force: true });
+    copyTree(sourceDir, staged);
   } catch (e) {
     return { ok: false, errors: [`could not stage payload: ${errText(e)}`] };
   }
 
-  return { ok: true, payloadDir: destination, manifestJson, errors, warnings };
+  return { ok: true, payloadDir: staged, manifestJson, errors, warnings };
 }
 
 /**

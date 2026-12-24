@@ -9,13 +9,14 @@
  */
 
 import * as fs from 'fs';
+import * as path from 'path';
 import type { ExtensionManifest } from './ExtensionManifest';
 import { validateManifest } from './ExtensionManifest';
 import { ExtensionRegistry, type ExtensionRecord } from './ExtensionRegistry';
 import { ModelStore } from './ModelStore';
 import { CrashSupervisor, createExtensionHost, type ExtensionHost } from './ExtensionHost';
 import { createPermissionBroker } from './PermissionBroker';
-import { extensionDir, isSafeExtensionId } from './paths';
+import { extensionDir, isSafeExtensionId, stagedExtensionDir } from './paths';
 import {
   isHighRiskPermission,
   type ExtensionContext,
@@ -77,6 +78,13 @@ export interface InstallPrompt {
  * refusal, so a broken dialog can never read as consent.
  */
 export type InstallConfirmer = (prompt: InstallPrompt) => Promise<boolean>;
+
+export interface InstallParams {
+  manifestJson: unknown;
+  source: string;
+  /** Where the payload was staged. Verified to exist before recording. */
+  payloadDir: string;
+}
 
 export type InstallResult =
   | { ok: true; record: ExtensionRecord; warnings: string[] }
@@ -274,12 +282,18 @@ export class ExtensionManager {
    * Fetching the payload is the CLI's job (Phase 5); by the time it reaches
    * here the bytes are on disk and this decides whether they may be recorded.
    */
-  async install(params: {
-    manifestJson: unknown;
-    source: string;
-    /** Where the payload was staged. Verified to exist before recording. */
-    payloadDir: string;
-  }): Promise<InstallResult> {
+  async install(params: InstallParams): Promise<InstallResult> {
+    const result = await this.installStaged(params);
+    if (!result.ok && this.isStaged(params.payloadDir)) fs.rmSync(params.payloadDir, { recursive: true, force: true });
+    return result;
+  }
+
+  /** Did stageFromDirectory make it? Any other directory is the caller's, and stays where it is. */
+  private isStaged(dir: string): boolean {
+    return path.dirname(path.resolve(dir)) === path.dirname(stagedExtensionDir('x', this.rootOverride));
+  }
+
+  private async installStaged(params: InstallParams): Promise<InstallResult> {
     const validation = validateManifest(params.manifestJson, { appVersion: this.appVersion });
     if (!validation.ok) return { ok: false, errors: validation.errors };
 
@@ -304,6 +318,20 @@ export class ExtensionManager {
     }
     if (!confirmed) {
       return { ok: false, errors: ['installation was not confirmed'] };
+    }
+
+    if (this.isStaged(params.payloadDir)) {
+      // The version being replaced is still running from the files that go.
+      await this.unload(manifest.id).catch((e) => {
+        this.logger.warn(`unload before update failed for "${manifest.id}"`, errText(e));
+      });
+      try {
+        const destination = extensionDir(manifest.id, this.rootOverride);
+        fs.rmSync(destination, { recursive: true, force: true });
+        fs.renameSync(params.payloadDir, destination);
+      } catch (e) {
+        return { ok: false, errors: [`could not put the payload in place: ${errText(e)}`] };
+      }
     }
 
     const record: ExtensionRecord = {

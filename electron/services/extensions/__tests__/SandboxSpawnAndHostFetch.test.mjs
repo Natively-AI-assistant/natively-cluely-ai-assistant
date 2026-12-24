@@ -205,12 +205,7 @@ test('a redirect to an unapproved host is refused, not followed', async () => {
 test('an approved request still succeeds', async () => {
   const { host } = makeHost();
   const original = globalThis.fetch;
-  globalThis.fetch = async () => ({
-    status: 200,
-    statusText: 'OK',
-    headers: { get: () => null, entries: () => [['content-type', 'application/json']] },
-    arrayBuffer: async () => new TextEncoder().encode('{"ok":true}').buffer,
-  });
+  globalThis.fetch = async () => new Response('{"ok":true}', { headers: { 'content-type': 'application/json' } });
   try {
     const result = await host.performBrokeredWork(brokered('https://api.example.com/thing'));
     assert.equal(result.status, 200);

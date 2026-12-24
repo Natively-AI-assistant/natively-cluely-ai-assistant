@@ -609,7 +609,7 @@ class UtilityProcessExtensionHost implements ExtensionHost {
     // over 1.1 GB of main-process heap and take the UI down with it.
     //
     // Content-Length first so an oversized body is refused before it is read at
-    // all; the post-read check catches a chunked response that declared none.
+    // all; one that declared none is left at the limit, not read to its end.
     const declared = Number(response.headers.get('content-length'));
     if (Number.isFinite(declared) && declared > MAX_BROKERED_BODY_BYTES) {
       throw new Error(
@@ -618,13 +618,16 @@ class UtilityProcessExtensionHost implements ExtensionHost {
       );
     }
 
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (buffer.byteLength > MAX_BROKERED_BODY_BYTES) {
-      throw new Error(
-        `[natively] response body of ${buffer.byteLength} bytes exceeds the ` +
-        `${MAX_BROKERED_BODY_BYTES}-byte brokered-fetch limit.`,
-      );
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of response.body ?? []) {
+      size += chunk.byteLength;
+      if (size > MAX_BROKERED_BODY_BYTES) {
+        throw new Error(`[natively] response body exceeds the ${MAX_BROKERED_BODY_BYTES}-byte brokered-fetch limit.`);
+      }
+      chunks.push(chunk);
     }
+    const buffer = Buffer.concat(chunks);
     return {
       status: response.status,
       statusText: response.statusText,
