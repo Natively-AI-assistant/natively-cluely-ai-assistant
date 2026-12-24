@@ -3,6 +3,7 @@
 // from either machine.
 
 import * as path from 'path';
+import { localDay } from './notesDocument';
 
 export type NotesExportFormat = 'pdf' | 'html';
 
@@ -32,7 +33,10 @@ export function notesFileStem(title: unknown, dateIso?: string): string {
         .replace(/[. ]+$/, '');
     if (!stem) stem = 'Meeting notes';
     if (WINDOWS_DEVICE_NAME_RE.test(stem.split('.')[0].trim())) stem = `Notes ${stem}`;
-    const day = typeof dateIso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateIso) ? dateIso.slice(0, 10) : '';
+    const date = typeof dateIso === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dateIso) ? dateIso : '';
+    // With a time it is a moment, dated by the user's own day; a day alone stays as written.
+    const ms = date.length > 10 ? Date.parse(date) : NaN;
+    const day = Number.isNaN(ms) ? date.slice(0, 10) : localDay(ms);
     return day && !stem.includes(day) ? `${stem} ${day}` : stem;
 }
 

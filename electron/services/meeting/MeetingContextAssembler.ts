@@ -169,13 +169,17 @@ export class MeetingContextAssembler {
       const generationWarnings: string[] = [];
       if (droppedChunks > 0) generationWarnings.push(`${droppedChunks} of ${chunks.length} chunk(s) failed extraction and were skipped.`);
 
+      // Only the parts that were answered count as covered.
+      const charsOf = (parts: typeof chunks) => parts.reduce((sum, chunk) => sum + chunk.charCount, 0);
+      const answeredShare = droppedChunks > 0 ? charsOf(chunks.filter((_c, i) => atoms[i] !== null)) / charsOf(chunks) : 1;
+
       const reduced = this.reducer.reduce({
         title: params.title,
         atoms: validAtoms,
         normalizedTranscript: normalized,
         modeTemplateType: params.modeTemplateType,
         modeNoteSections: noteSections,
-        transcriptCoverage: normalized.totalChars > 0 ? Math.min(1, chunks.reduce((sum, chunk) => sum + chunk.charCount, 0) / normalized.totalChars) : 0,
+        transcriptCoverage: normalized.totalChars > 0 ? Math.min(1, charsOf(chunks) / normalized.totalChars) * answeredShare : 0,
         mode: params.modeMeta,
         generation: {
           strategy,
@@ -184,6 +188,10 @@ export class MeetingContextAssembler {
           warnings: generationWarnings,
         },
       });
+      // The meeting page shows sourceQuality.warnings, not generation.warnings: until
+      // 2026-12-24 notes written from 1 of 23 parts looked complete. First in the
+      // list, whose end is cut off.
+      if (droppedChunks > 0) reduced.sourceQuality.warnings.unshift(`${droppedChunks} of the meeting's ${chunks.length} parts could not be summarized and ${droppedChunks === 1 ? 'is' : 'are'} missing from these notes.`);
       reduced.recipes = generateBuiltInRecipes(reduced, params.modeTemplateType);
 
       params.onStatusUpdate?.('validating');

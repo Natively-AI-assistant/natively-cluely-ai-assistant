@@ -121,13 +121,19 @@ function int(v: unknown, name: string, def: number, max: number): number {
     return Math.max(1, Math.min(max, Math.floor(n)));
 }
 
-/** A date bound in ms; a date with no time covers its whole day at `to`. */
+/**
+ * A date bound in ms; a date with no time covers its whole day at `to`. That day
+ * is the user's: Date.parse reads a bare date as UTC, so until 2026-12-24 "the
+ * meetings of the 23rd" missed an evening one in America.
+ */
 export function parseDateBound(v: string | undefined, end: boolean): number | undefined {
     if (!v) return undefined;
-    const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(v.trim());
     const ms = Date.parse(v);
     if (Number.isNaN(ms)) throw new ToolInputError(`"${v}" is not a date. Use ISO 8601, like 2026-10-01.`);
-    return dateOnly && end ? ms + 24 * 3600 * 1000 - 1 : ms;
+    const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim());
+    if (!day) return ms;
+    const midnight = (plusDays: number) => new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]) + plusDays).getTime();
+    return end ? midnight(1) - 1 : midnight(0);
 }
 
 function terms(query: string): string[] {

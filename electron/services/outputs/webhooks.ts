@@ -5,7 +5,8 @@
 // them from us. The payload carries the note itself, and the transcript only
 // when the endpoint asked for it. Deliveries go out from the app, so they only
 // run while Natively is open; a failed one is tried again twice (after 30 s and
-// after 2 min) and then given up, with a plain sentence on the row.
+// after 2 min) and then given up, with a plain sentence on the row. A try still
+// to come when Natively quits is made after the next launch.
 //
 // Signed per the Standard Webhooks spec (standardwebhooks.com): `webhook-id`,
 // `webhook-timestamp` and `webhook-signature` = "v1," + base64 HMAC-SHA256 of
@@ -35,11 +36,24 @@ export const WEBHOOK_RETRY_WAITS_MS = [30_000, 120_000];
 /** Typing in the notes sends one note.edited a minute after the last change. */
 export const EDIT_DEBOUNCE_MS = 60_000;
 export const ZAPIER_HOST = 'hooks.zapier.com';
+/** Ends the sentence of a delivery that has a try to come. */
+const TRYING_AGAIN = ' Trying again shortly.';
 const MAX_LABEL = 80;
 const MAX_URL = 2048;
 const MAX_ID = 200;
 
 // ── Types ────────────────────────────────────────────────────────────────
+
+/** A delivery with a try to come. The notes are read again for it, so none are stored here. */
+interface PendingRetry {
+    msgId: string;
+    type: WebhookEvent;
+    meetingId: string;
+    /** When the event was made (WebhookPayload.timestamp). */
+    timestamp: string;
+    /** Tries made so far. */
+    tries: number;
+}
 
 export interface WebhookRecord {
     id: string;
@@ -54,6 +68,7 @@ export interface WebhookRecord {
     enabled: boolean;
     createdAt: number;
     lastDelivery?: DeliveryInfo;
+    retries?: PendingRetry[];
 }
 
 interface WebhooksFile {
@@ -322,6 +337,9 @@ export class Webhooks {
     /** True when nothing reached disk this session (no OS encryption). */
     private sessionOnly = false;
     private readonly editTimers = new Map<string, unknown>();
+    private launchTimer: unknown;
+    /** Message ids this session is sending: not for resume() to pick up. */
+    private readonly sending = new Set<string>();
     private readonly now: () => number;
     private readonly wait: (ms: number) => Promise<void>;
     private readonly timers: NonNullable<WebhooksDeps['timers']>;
@@ -469,10 +487,20 @@ export class Webhooks {
         return found ? { ok: true, secret } : { ok: false, kind: 'not_found', message: 'That webhook could not be found.' };
     }
 
-    private record(id: string, delivery: DeliveryInfo): void {
+    /**
+     * What became of a delivery. `retry` is the try still to come: in the file,
+     * since until 2026-12-24 a quit lost it and the row said "Sending…" for good.
+     * Without `delivery` it is given up, and the row says what went wrong.
+     */
+    private record(id: string, msgId: string, delivery?: DeliveryInfo, retry?: PendingRetry): void {
         this.mutate((l) => {
             const r = l.find((x) => x.id === id);
-            if (r) r.lastDelivery = delivery;
+            if (!r) return;
+            r.retries = [...(r.retries ?? []).filter((x) => x.msgId !== msgId), ...(retry ? [retry] : [])];
+            if (delivery) r.lastDelivery = delivery;
+            else if (r.lastDelivery?.status === 'pending' && !r.retries.length) {
+                r.lastDelivery = { ...r.lastDelivery, status: 'failed', message: r.lastDelivery.message?.replace(TRYING_AGAIN, '') };
+            }
         });
     }
 
@@ -494,7 +522,9 @@ export class Webhooks {
             json: JSON.parse(body),
             headers: webhookHeaders(endpoint.secret, msgId, ts, body),
             timeoutMs: WEBHOOK_TIMEOUT_MS,
-            maxResponseBytes: 64 * 1024,
+            // A receiver may answer with a page of any size: until 2026-12-24 one over 64 KB
+            // made a delivery that arrived read as "too large to send".
+            statusOnly: true,
             fetchImpl: this.deps.fetchImpl,
         });
     }
@@ -504,17 +534,20 @@ export class Webhooks {
     }
 
     /** Up to three tries; stops early when the endpoint is removed or turned off, or Pro ends, meanwhile. */
-    private async deliver(endpointId: string, payload: WebhookPayload): Promise<void> {
-        const msgId = newMessageId();
+    private async deliver(endpointId: string, payload: WebhookPayload, cutOff?: PendingRetry): Promise<void> {
+        const msgId = cutOff?.msgId ?? newMessageId();
+        this.sending.add(msgId);
         const body = JSON.stringify(payload);
         const meetingTitle = payload.data.title;
-        for (let attempt = 0; ; attempt++) {
-            if (!this.mayDeliver()) return;
-            const endpoint = this.current(endpointId);
-            if (!endpoint || !endpoint.enabled) return;
+        for (let attempt = cutOff?.tries ?? 0; ; attempt++) {
+            const endpoint = this.mayDeliver() ? this.current(endpointId) : undefined;
+            if (!endpoint || !endpoint.enabled) {
+                if (attempt > 0) this.record(endpointId, msgId);
+                return;
+            }
             try {
                 await this.post(endpoint, msgId, body);
-                this.record(endpointId, { at: this.now(), status: 'success', meetingTitle });
+                this.record(endpointId, msgId, { at: this.now(), status: 'success', meetingTitle });
                 console.log(`[Webhooks] ${endpoint.kind}: delivered ${payload.type}`);
                 return;
             } catch (err) {
@@ -523,10 +556,11 @@ export class Webhooks {
                 const last = attempt >= WEBHOOK_RETRY_WAITS_MS.length || !RETRYABLE.has(kind);
                 console.warn(`[Webhooks] ${endpoint.kind}: ${payload.type} failed (${kind})${last ? ', giving up' : ', will retry'}`);
                 if (last) {
-                    this.record(endpointId, { at: this.now(), status: 'failed', meetingTitle, message: attempt > 0 ? `${message} Tried ${attempt + 1} times.` : message });
+                    this.record(endpointId, msgId, { at: this.now(), status: 'failed', meetingTitle, message: attempt > 0 ? `${message} Tried ${attempt + 1} times.` : message });
                     return;
                 }
-                this.record(endpointId, { at: this.now(), status: 'pending', meetingTitle, message: `${message} Trying again shortly.` });
+                this.record(endpointId, msgId, { at: this.now(), status: 'pending', meetingTitle, message: `${message}${TRYING_AGAIN}` },
+                    { msgId, type: payload.type, meetingId: payload.data.meeting_id, timestamp: payload.timestamp, tries: attempt + 1 });
                 await this.wait(WEBHOOK_RETRY_WAITS_MS[attempt]);
             }
         }
@@ -561,6 +595,27 @@ export class Webhooks {
         } catch {
             console.warn(`[Webhooks] ${event} dispatch failed`);
         }
+    }
+
+    /** At launch: the tries the last quit cut off, after the usual wait, which also lets the network come up. */
+    resumeAfterLaunch(): void {
+        if (!fs.existsSync(path.join(this.deps.userDataDir, WEBHOOKS_FILE))) return;
+        this.launchTimer = this.timers.setTimeout(() => { void this.resume(); }, WEBHOOK_RETRY_WAITS_MS[0]);
+    }
+
+    private async resume(): Promise<void> {
+        await Promise.all((this.load() || []).map(async (r) => {
+            // "Sending…" with no try to come: left by a version that did not keep them.
+            if (r.lastDelivery?.status === 'pending' && !r.retries?.length) this.record(r.id, '');
+            await Promise.all((r.retries ?? []).filter((x) => !this.sending.has(x.msgId)).map(async (x) => {
+                try {
+                    const wanted = this.matches(r, x.type, r.folderId === null ? [] : this.deps.foldersOfMeeting(x.meetingId) || []);
+                    const doc = wanted ? await this.deps.loadDoc(x.meetingId) : null;
+                    if (!doc) { this.record(r.id, x.msgId); return; }
+                    await this.deliver(r.id, buildWebhookPayload(x.type, doc, { includeTranscript: r.includeTranscript, now: Date.parse(x.timestamp) }), x);
+                } catch { console.warn('[Webhooks] delivery stopped unexpectedly'); }
+            }));
+        }));
     }
 
     /** Notes were edited: one note.edited a minute after the last change. */
@@ -602,6 +657,7 @@ export class Webhooks {
 
     /** Clears pending edit timers (app quit). */
     dispose(): void {
+        this.timers.clearTimeout(this.launchTimer);
         for (const handle of this.editTimers.values()) this.timers.clearTimeout(handle);
         this.editTimers.clear();
     }

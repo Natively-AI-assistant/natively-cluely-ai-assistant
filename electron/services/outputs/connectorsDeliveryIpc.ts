@@ -110,6 +110,7 @@ export function registerConnectorsDeliveryIpc(deps: ConnectorsDeliveryDeps): { w
         timers: deps.timers,
         allowed: gate,
     });
+    webhooks.resumeAfterLaunch();
     rules = new AutoSendRules({
         userDataDir: deps.userDataDir,
         send: deps.autoSendSender,
