@@ -484,12 +484,14 @@ describe('E — source-level regression guards', () => {
     assert.match(retrieverSrc, /function levenshtein1\s*\(/, 'levenshtein1 must be defined');
   });
 
-  test('E-source: scoreChunk uses levenshtein1 inside the fuzzy-query-word loop', () => {
+  // Reads the source; what a typo scores is asserted on real scores in
+  // NoFreezeOnLongDocuments2026_12_24.test.mjs.
+  test('E-source: scoreChunk asks for one-typo words and gives them half weight', () => {
     const scoreChunkMatch = retrieverSrc.match(/function scoreChunk\s*\([\s\S]*?\n\}/);
     assert.ok(scoreChunkMatch, 'scoreChunk function must exist');
     const body = scoreChunkMatch[0];
-    assert.match(body, /levenshtein1/, 'scoreChunk must call levenshtein1 for fuzzy match');
-    assert.match(body, /fuzzyQueryWords/, 'scoreChunk must precompute a fuzzyQueryWords map');
+    assert.match(body, /typoLookup\(queryWords\)/, 'scoreChunk must look for one-typo matches');
+    assert.match(retrieverSrc, /function typoLookup[\s\S]*?oneEditApart\(/, 'one typo = one edit apart');
     assert.match(body, /matches\s*\+=\s*0\.5/, 'fuzzy match must contribute 0.5 weight');
   });
 
