@@ -2,6 +2,7 @@ import { app } from 'electron';
 import { tellSetupChanged } from '../utils/setupSignal';
 import fs from 'fs';
 import path from 'path';
+import { throughLockSync } from './outputs/atomicFile';
 
 export interface AppSettings {
     /** The Pro mode a Pro pack's provider rule switched off (2026-11-16): put
@@ -690,7 +691,7 @@ export class SettingsManager {
         try {
             this.freshInstall = !fs.existsSync(this.settingsPath);
             if (!this.freshInstall) {
-                const data = fs.readFileSync(this.settingsPath, 'utf8');
+                const data = throughLockSync(() => fs.readFileSync(this.settingsPath, 'utf8'));
                 try {
                     const parsed = JSON.parse(data);
                     // Minimal validation to ensure it's an object before assigning
@@ -832,7 +833,7 @@ export class SettingsManager {
             } finally {
                 fs.closeSync(fd);
             }
-            fs.renameSync(tmpPath, this.settingsPath);
+            throughLockSync(() => fs.renameSync(tmpPath, this.settingsPath));
             tellSetupChanged();
             return true;
         } catch (e) {

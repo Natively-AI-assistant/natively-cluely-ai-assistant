@@ -12,7 +12,7 @@
  */
 
 import * as fs from 'fs';
-import * as path from 'path';
+import { throughLockSync, writeFileAtomicSync } from '../outputs/atomicFile';
 import { licenseLedgerFile } from './paths';
 import { processSingleton, resetProcessSingleton } from './singleton';
 
@@ -101,7 +101,7 @@ export class LicenseLedger {
 
     const cache = new Map<string, LicenseAcknowledgement>();
     try {
-      const raw = fs.readFileSync(this.filePath, 'utf8');
+      const raw = throughLockSync(() => fs.readFileSync(this.filePath, 'utf8'));
       const parsed = JSON.parse(raw) as Partial<LedgerFile>;
       if (parsed && Array.isArray(parsed.entries)) {
         for (const e of parsed.entries) {
@@ -124,15 +124,8 @@ export class LicenseLedger {
 
   private persist(cache: Map<string, LicenseAcknowledgement>): void {
     const payload: LedgerFile = { version: 1, entries: [...cache.values()] };
-    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
-
-    // Write-then-rename, so an interrupted write cannot leave a truncated
-    // ledger that reads as "nothing acknowledged" on the next launch. The temp
-    // file sits in the SAME directory on purpose: rename is only atomic within
-    // one filesystem, and os.tmpdir() is often a different volume on Windows.
-    const tmp = this.filePath + '.' + String(process.pid) + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
-    fs.renameSync(tmp, this.filePath);
+    // Whole or not at all: a truncated ledger reads as "nothing acknowledged".
+    writeFileAtomicSync(this.filePath, JSON.stringify(payload, null, 2));
   }
 }
 
