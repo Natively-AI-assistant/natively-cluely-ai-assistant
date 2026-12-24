@@ -7501,9 +7501,6 @@ export class AppState {
     this._defaultOutputWatcherInterval = setInterval(() => {
       if (this._isQuitting) return;
       if (!this.isMeetingActive) return;
-      // Only watch when we're on the default route. If the user explicitly
-      // picked an output device, respect that choice.
-      if (this._lastRequestedOutputDeviceId) return;
       // The crash fallback (captureStartGuard, macOS) opens system audio on
       // strict ScreenCaptureKit whatever was requested: it captures every
       // output already, so an output change needs no rebuild (each would be a
@@ -7512,6 +7509,16 @@ export class AppState {
       if (systemAudioForceSck()) return;
       if (this._defaultOutputSwitchInProgress) return;
       if (!this.systemAudioCapture) return;
+      // Only watch when we're on the default route. If the user explicitly
+      // picked an output device, respect that choice, as long as it is there.
+      if (this._lastRequestedOutputDeviceId) {
+        const boundId = this.systemAudioCapture.getBoundOutputId();
+        if (!this.pickedOutputIsGone(this._lastRequestedOutputDeviceId, boundId)) return;
+        console.warn('[DefaultOutputWatcher] The picked output device is gone. Following the default output.');
+        this._lastRequestedOutputDeviceId = undefined;
+        // Already on the default when the device was missing from the start: no rebuild then.
+        this._lastObservedDefaultOutputId = boundId;
+      }
 
       let currentId = '';
       try {
@@ -7539,11 +7546,27 @@ export class AppState {
     }, 4000);
   }
 
+  /**
+   * macOS: a tap on an unplugged device ends without an error, so the other side
+   * went untranscribed. (Windows reports it, and the recovery opens the default.)
+   * `boundId` is empty for a capture that hears every device: nothing to lose.
+   * Missing twice: a Bluetooth device can vanish for a moment when it changes mode.
+   */
+  private _pickedOutputMissing = 0;
+  private pickedOutputIsGone(pickedId: string, boundId: string): boolean {
+    if (process.platform !== 'darwin' || !boundId) return false;
+    const listed = AudioDevices.getOutputDevices();
+    const missing = listed.length > 0 && !listed.some((d) => d.id === pickedId);
+    this._pickedOutputMissing = missing ? this._pickedOutputMissing + 1 : 0;
+    return this._pickedOutputMissing > 1;
+  }
+
   private stopDefaultOutputWatcher(): void {
     if (this._defaultOutputWatcherInterval) {
       clearInterval(this._defaultOutputWatcherInterval);
       this._defaultOutputWatcherInterval = null;
     }
+    this._pickedOutputMissing = 0;
     this._lastObservedDefaultOutputId = null;
     this._toldDefaultOutputId = '';
     this.stopOutputRouteMismatchWatcher();
@@ -7682,6 +7705,8 @@ export class AppState {
   // this._lastRequestedInputDeviceId (empty = the new default).
   private _defaultInputWatcherInterval: NodeJS.Timeout | null = null;
   private _lastObservedDefaultInputId = '';
+  /** The last look found no microphone at all. */
+  private _defaultInputGone = false;
 
   private startDefaultInputWatcher(): void {
     if (this._defaultInputWatcherInterval) return;
@@ -7701,8 +7726,12 @@ export class AppState {
       if (this._isQuitting) return;
       const mic = this.microphoneCapture;
       const current = this.isMeetingActive && mic ? read() : '';
+      const returned = !!current && this._defaultInputGone && mic!.isSilent();
+      // Kept while a recovery has taken the mic away, or runs: those ticks decide nothing.
+      if (this.isMeetingActive && mic && !current) this._defaultInputGone = true;
+      else if (current && !returned) this._defaultInputGone = false;
       // The device list is read only when the default actually moved.
-      const moved = !!current && current !== this._lastObservedDefaultInputId;
+      const moved = !!current && (current !== this._lastObservedDefaultInputId || returned);
       const changedToBluetooth = moved && this.isBluetoothInputName(current);
       let selectable = false;
       if (moved && !isInternalCaptureDevice(current)) {
@@ -7718,6 +7747,7 @@ export class AppState {
         busy: this._micRecoveryInProgress || this._defaultOutputSwitchInProgress || this._systemAudioRecoveryInProgress,
         previous: this._lastObservedDefaultInputId,
         current,
+        returned,
         currentIsBluetooth: changedToBluetooth,
         builtInAvailable: changedToBluetooth && !!this.findBuiltInInputDevice(),
         currentSelectable: selectable,
@@ -7725,12 +7755,15 @@ export class AppState {
       if (decision === 'skip') return;
       const previous = this._lastObservedDefaultInputId;
       this._lastObservedDefaultInputId = current;
+      this._defaultInputGone = false;
       this.meetingAudio.deviceChanged('input');
       if (decision === 'observe') {
         console.log(`[DefaultInputWatcher] Default input changed: ${previous || '(none)'} → ${current}; staying on the current mic.`);
         return;
       }
-      console.warn(`[DefaultInputWatcher] Default input changed: ${previous || '(none)'} → ${current}. Reopening the mic on it.`);
+      console.warn(`[DefaultInputWatcher] Default input ${returned ? 'is back' : 'changed'}: ${previous || '(none)'} → ${current}. Reopening the mic on it.`);
+      // Its own three attempts, also after the last microphone was given up on.
+      this._micRecoveryAttempts = 0;
       mic!.emit('error', new Error(`Default microphone changed to "${current}"`));
     }, 4000);
   }
@@ -7741,6 +7774,7 @@ export class AppState {
       this._defaultInputWatcherInterval = null;
     }
     this._lastObservedDefaultInputId = '';
+    this._defaultInputGone = false;
   }
 
   // ── ScreenCaptureKit re-probe (macOS, 2026-09-11) ─────────────────────────
