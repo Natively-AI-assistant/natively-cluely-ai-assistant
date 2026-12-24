@@ -1075,7 +1075,10 @@ export class ModesManager {
         // doesn't know about the template dimension (it only sees hasRefFiles
         // + hasProfileFacts), so it's the wrong tool here — it would collapse
         // to `ask_if_ambiguous` and lose the user's template intent.
-        if (staleSeedForCurrentTemplate) {
+        // A seed of an older revision is re-seeded for the same reason: this
+        // used to send it to the prompt heuristic, which rewrote the sources of
+        // every mode made before 2026-08-28. `general` still goes there.
+        if (staleSeedForCurrentTemplate || (staleSeedRevision && mode.templateType !== 'general')) {
             const reseeded = defaultSourceContractForNewMode(mode.templateType);
             this.updateMode(mode.id, { sourceContract: reseeded });
             return reseeded;

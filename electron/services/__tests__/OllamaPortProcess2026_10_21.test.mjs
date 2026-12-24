@@ -136,7 +136,7 @@ test('forceRestartOllama uses it; the old lsof/kill -9 is gone', () => {
   const fn = src.slice(src.indexOf('public async forceRestartOllama()'));
   const body = fn.slice(0, fn.indexOf('\n  }\n'));
   assert.match(body, /ollamaPidsListeningOn\(port\)/);
-  assert.match(body, /await stopOllamaPid\(pid\);[\s\S]{0,200}forgetFailedStart\(\)/);
+  assert.match(body, /await stopOllamaPid\(pid\);[\s\S]{0,200}forgetFailedStart\(pid\)/);
   const code = body.replace(/\/\/.*$/gm, '');
   assert.equal(/lsof|kill -9|execAsync/.test(code), false);
 });

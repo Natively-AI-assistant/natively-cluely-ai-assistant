@@ -101,6 +101,29 @@ describe('ModesManager.updateMode — re-seed sourceContract on templateType cha
     assert.equal(afterSwitch.origin, 'default_new_mode');
   });
 
+  // Review 2026-12-24: a seed of an older revision (every mode made before
+  // 2026-08-28) went to the prompt heuristic, which knows nothing of the template:
+  // the interview modes lost profile_only the first time they were read.
+  for (const templateType of ['looking-for-work', 'technical-interview', 'team-meet', 'lecture']) {
+    test(`a ${templateType} mode seeded by an older version is re-seeded for its template, not rewritten from its prompt`, () => {
+      if (!dbMgr.isAvailable()) return;
+      const created = mgr.createMode({ name: 'Made long ago', templateType });
+      mgr.updateMode(created.id, { customContext: 'I am a backend engineer. Keep answers short and natural.' });
+      mgr.addReferenceFile({ modeId: created.id, fileName: 'prep.md', content: '# Prep\nPod 3 has 14 engineers.' });
+      const fresh = mgr.getOrMigrateSourceContract(created.id);
+      assert.equal(fresh.origin, 'default_new_mode');
+
+      const old = JSON.parse(JSON.stringify(fresh));
+      delete old.seedRevision; // seeds carried none before revision 2
+      dbMgr.updateMode(created.id, { sourceContractJson: JSON.stringify(old) });
+      mgr.invalidateActiveModeCache?.();
+
+      const strip = ({ updatedAt, createdAt, ...rest }) => rest;
+      assert.deepEqual(strip(mgr.getOrMigrateSourceContract(created.id)), strip(fresh));
+      assert.deepEqual(strip(mgr.getOrMigrateSourceContract(created.id)), strip(fresh), 'and stays so');
+    });
+  }
+
   test('switching Technical Interview back to General re-seeds reference_files_primary', () => {
     if (!dbMgr.isAvailable()) return;
 

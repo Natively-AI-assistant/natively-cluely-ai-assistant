@@ -67,7 +67,7 @@ test('both write gates refuse on a proven key mismatch, and both honour re-entry
   // reentryRequired is the escape hatch: once the store is classified
   // unrecoverable, refusing writes leaves the user unable to use the app at all.
   const gate = src.slice(src.indexOf('private refuseWriteWhileDegraded'));
-  assert.match(gate.slice(0, 600), /if \(this\.reentryRequired\) return false;/);
+  assert.match(gate.slice(0, gate.indexOf('\n    }\n')), /if \(this\.reentryRequired\) return false;/);
 });
 
 test('the two degraded states give DIFFERENT recovery advice', () => {
@@ -114,5 +114,6 @@ test('a different key alone does NOT refuse writes — only a write that would d
   assert.match(src, /if \(this\.keyMismatchWouldDestroy\(\) && !this\.reentryRequired\) \{/);
   assert.match(src, /if \(!this\.keyringUnreadable && !this\.keyMismatchWouldDestroy\(\)\) return false;/);
   // And the user-facing "is the store degraded" answer follows the same rule.
-  assert.equal((src.match(/return this\.keyringUnreadable \|\| this\.keyMismatchWouldDestroy\(\);/g) ?? []).length, 2);
+  assert.match(src, /isCredentialStoreDegraded\(\): boolean \{\s*return this\.keyringUnreadable \|\| this\.keyMismatchWouldDestroy\(\);/);
+  assert.match(src, /wasExistingStoreUnreadable\(\): boolean \{\s*return this\.keyringUnreadable \|\| this\.storedSetUnknown \|\| this\.keyMismatchWouldDestroy\(\);/);
 });

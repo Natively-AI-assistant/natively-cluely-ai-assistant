@@ -378,7 +378,15 @@ export class CalendarManager extends EventEmitter {
         });
     }
 
+    /**
+     * Goes up on every sign-in and sign-out. A token refresh that was out when
+     * the user disconnected (or signed in again) belongs to a connection that
+     * no longer exists: it brought the calendar back.
+     */
+    private connection = 0;
+
     public async disconnect(): Promise<void> {
+        this.connection++;
         this.accessToken = null;
         this.refreshToken = null;
         this.expiryDate = null;
@@ -388,6 +396,7 @@ export class CalendarManager extends EventEmitter {
         this.forgetSource('google');
         this.googleItemsByCalendar.clear();
         this.lastCalendars = null;
+        this.lastCalendarIds = null;
 
         if (fs.existsSync(TOKEN_PATH)) {
             fs.unlinkSync(TOKEN_PATH);
@@ -458,6 +467,7 @@ export class CalendarManager extends EventEmitter {
             if (granted && !granted.some((scope: string) => ACCEPTED_EVENT_SCOPES.has(scope))) {
                 throw new CalendarConnectError('Natively needs access to your calendar events. Connect again and allow it.');
             }
+            this.connection++;
             this.handleTokenResponse(data);
         } catch (error) {
             console.error('[CalendarManager] Token exchange failed:', error);
@@ -522,6 +532,7 @@ export class CalendarManager extends EventEmitter {
         }
 
         const client = calendarOAuthClient();
+        const connection = this.connection;
         try {
             const data = await postTokenEndpoint({
                 grant_type: 'refresh_token',
@@ -529,9 +540,11 @@ export class CalendarManager extends EventEmitter {
                 client_id: client.id,
                 ...(client.secret ? { client_secret: client.secret } : {}),
             });
+            if (connection !== this.connection) return;
             this.handleTokenResponse(data);
         } catch (error) {
             console.error('[CalendarManager] Token refresh failed:', error);
+            if (connection !== this.connection) return;
             // Only a dead grant (revoked, expired, or issued to another client)
             // ends the connection. A network or server failure keeps the tokens,
             // or an offline laptop would lose its calendar on the next refresh.
@@ -1121,16 +1134,26 @@ export class CalendarManager extends EventEmitter {
     /** The last calendar list Google answered, for when a request fails outright. */
     private lastCalendars: SyncedCalendar[] | null = null;
 
+    /** The ids the last answered calendar list gave. */
+    private lastCalendarIds: string[] | null = null;
+
     private async syncedCalendarIds(): Promise<string[]> {
+        const connection = this.connection;
         const entries = await this.syncedCalendarEntries();
-        return entries?.length ? entries.map((c) => c.id as string) : ['primary'];
+        // No list this time: the calendars synced so far. The primary alone took the
+        // other calendars' meetings, and their reminders, away until the next fetch.
+        if (entries === null) return this.lastCalendarIds ?? ['primary'];
+        const ids = entries.length ? entries.map((c) => c.id as string) : ['primary'];
+        if (connection === this.connection) this.lastCalendarIds = ids;
+        return ids;
     }
 
     /**
      * Calendar-list entries for the calendars ticked in Google Calendar,
      * primary first. Empty when the list is unavailable, e.g. the
      * calendar-list permission was unticked at consent; callers then use the
-     * primary calendar alone. Null when the request failed outright (offline).
+     * primary calendar alone. Null when Google gave no answer (offline, a server
+     * error, too many requests).
      */
     private async syncedCalendarEntries(): Promise<any[] | null> {
         try {
@@ -1139,7 +1162,12 @@ export class CalendarManager extends EventEmitter {
                 signal: AbortSignal.timeout(15_000),
             });
             if (!response.ok) {
-                console.warn(`[CalendarManager] Calendar list unavailable (HTTP ${response.status} ${await googleErrorReason(response)}); syncing the primary calendar only`);
+                const reason = await googleErrorReason(response);
+                if (response.status >= 500 || response.status === 429 || /rateLimitExceeded/i.test(reason)) {
+                    console.warn(`[CalendarManager] Calendar list request failed (HTTP ${response.status} ${reason}); keeping the calendars of the last one`);
+                    return null;
+                }
+                console.warn(`[CalendarManager] Calendar list unavailable (HTTP ${response.status} ${reason}); syncing the primary calendar only`);
                 return [];
             }
             const data = await response.json() as any;
@@ -1148,7 +1176,7 @@ export class CalendarManager extends EventEmitter {
                 .sort((a, b) => Number(!!b.primary) - Number(!!a.primary))
                 .slice(0, MAX_SYNCED_CALENDARS);
         } catch (error) {
-            console.warn('[CalendarManager] Calendar list request failed; syncing the primary calendar only:', error);
+            console.warn('[CalendarManager] Calendar list request failed; keeping the calendars of the last one:', error);
             return null;
         }
     }
