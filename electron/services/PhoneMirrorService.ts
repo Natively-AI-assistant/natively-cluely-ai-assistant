@@ -618,6 +618,24 @@ export class PhoneMirrorService {
     this.broadcast({ type: 'discard', streamId });
   }
 
+  /**
+   * The call that was writing this answer is over. A card still open here was
+   * ended by nobody (Stop on the desktop, a newer question, a turn given up
+   * before its first word), and the phone showed it as being written until the
+   * page was reloaded. It ends with the words it has, as the overlay's row
+   * does (`why`, when given, is said under them); a question with no words yet
+   * loses its Thinking. Nothing to do for an answer that has ended.
+   */
+  endIfOpen(streamId: string, why?: string): void {
+    const stream = this.liveStreams.get(streamId);
+    if (stream?.content.trim()) {
+      if (why) this.publishError(streamId, why);
+      else this.publishDone(streamId, stream.content);
+    } else if (stream || this.awaitingAnswers.has(streamId)) {
+      this.publishDiscard(streamId);
+    }
+  }
+
   /** Ids of the answers streaming now, oldest first. */
   liveStreamIds(): string[] {
     return [...this.liveStreams.keys()];
