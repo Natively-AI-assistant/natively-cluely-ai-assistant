@@ -54,6 +54,9 @@ const RECONNECT_MAX_DELAY_MS = 30000;
 // retries indefinitely at its 30s ceiling on the same 'streaming STT is
 // meeting-critical' rationale.
 const RECONNECT_MAX_ATTEMPTS = 10;
+// A session that lived this long worked, so its end starts the ladder afresh
+// (as ElevenLabs, Deepgram and NVIDIA NIM do).
+const SONIOX_HEALTHY_SESSION_MS = 5000;
 const KEEPALIVE_INTERVAL_MS = 5000;
 
 // Endpoint tuning — Soniox's own starting point for voice-AI turn-taking
@@ -140,6 +143,8 @@ export class SonioxStreamingSTT extends EventEmitter {
     private diarize = false;
 
     private reconnectAttempts = 0;
+    /** When the current socket opened, 0 before that. */
+    private openedAt = 0;
     private reconnectTimer: NodeJS.Timeout | null = null;
     private keepAliveTimer: NodeJS.Timeout | null = null;
     // Timestamp (ms) when automatic reconnect was exhausted and latched off, or
@@ -466,6 +471,7 @@ export class SonioxStreamingSTT extends EventEmitter {
         console.log(`[SonioxStreaming] Connecting (rate=${this.sampleRate}, ch=${this.numChannels})...`);
 
         this.configSent = false;
+        this.openedAt = 0;
         // Soniox numbers voices afresh on every connection: this one's lines
         // carry its own window number, even ones that arrive after it closes.
         const voiceEpoch = nextVoiceEpoch();
@@ -497,7 +503,9 @@ export class SonioxStreamingSTT extends EventEmitter {
                 return;
             }
 
-            this.reconnectAttempts = 0;
+            // Not a fresh ladder yet: Soniox opens the socket first and refuses
+            // the session after (429, 5xx). See resetLadderIfItWorked().
+            this.openedAt = Date.now();
             this.reconnectExhaustedAt = null; // healthy again — clear the exhaustion marker
             this.lastAudioSentAt = 0;
             this.lastServerErrorCode = null;
@@ -647,6 +655,7 @@ export class SonioxStreamingSTT extends EventEmitter {
             this.clearKeepAlive();
             console.log(`[SonioxStreaming] Closed (code=${code}, reason=${reason.toString()})`);
             this.reopen.lost(code);
+            this.resetLadderIfItWorked();
 
             const action = sonioxCloseAction(this.shouldReconnect, code, this.lastServerErrorCode);
             if (action === 'backoff') {
@@ -663,6 +672,15 @@ export class SonioxStreamingSTT extends EventEmitter {
     // =========================================================================
     // Reconnection
     // =========================================================================
+
+    /**
+     * The session ended. Resetting the ladder at 'open' retried a session that
+     * was refused each time once a second for the rest of the meeting, and never
+     * came to the give-up below (2026-12-24).
+     */
+    private resetLadderIfItWorked(): void {
+        if (this.openedAt && Date.now() - this.openedAt >= SONIOX_HEALTHY_SESSION_MS) this.reconnectAttempts = 0;
+    }
 
     private scheduleReconnect(): void {
         if (!this.shouldReconnect) return;
@@ -742,6 +760,7 @@ export class SonioxStreamingSTT extends EventEmitter {
     private closeFinishedSession(): void {
         if (!this.ws) return;
         this.reopen.because('planned');   // Soniox said it was finished
+        this.resetLadderIfItWorked();
         this.ws.close();
         this.clearKeepAlive();
         this.ws = null;

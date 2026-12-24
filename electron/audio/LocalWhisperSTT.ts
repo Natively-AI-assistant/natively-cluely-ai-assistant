@@ -668,7 +668,11 @@ export class LocalWhisperSTT extends EventEmitter {
         // model stayed loaded and kept one of the two speech slots until the
         // app was restarted, and in every later meeting the system-audio
         // channel failed after 20 s (two Windows PCs on 3.3.3, 2026-12-25).
+        //
+        // Its last sentence came out in the new meeting, as did speech that
+        // still waited for the model to load (2026-12-24).
         if (this.worker) this.beginWorkerTermination(this.worker);
+        this.pendingAudio = [];
         this.isDrainingFinals = false;
         this.drainingFinalsInFlight = 0;
         this.isActive = true;
