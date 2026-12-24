@@ -72,7 +72,13 @@ import { NOTEPAD_DEMO_STILL_MS, notepadDemoFrame, sameDemoContent, type NotepadD
 type Phase = 'idle' | 'live' | 'ended';
 type Field = 'notes' | 'ask' | 'title' | 'find' | 'search' | 'attendee' | 'template';
 /** `recipeId`/`extra`: the recipe a turn ran and what was typed after it, for Retry. */
-type Turn = AskTurn & { kind: 'chat' | 'helper'; recipeId?: string; extra?: string; errorText?: string };
+type Turn = AskTurn & {
+    /** What comes back for the question is put into this turn, whichever is the last by then. */
+    id: number;
+    /** The chat stream that answers it, once main has started one. */
+    streamId?: number;
+    kind: 'chat' | 'helper'; recipeId?: string; extra?: string; errorText?: string;
+};
 type HelperAction = 'catch_me_up' | 'define' | 'sound_smart' | 'follow_up_questions';
 export interface NotesWindowPreview {
     title: string;
@@ -138,6 +144,38 @@ const RecipeIcon: React.FC = () => (
 
 const ink = (v: string): React.CSSProperties => ({ color: `var(${v})` });
 
+/** A saved meeting's title until its notes are written (MeetingPersistence, PLACEHOLDER_TITLE). */
+const UNWRITTEN_TITLE = 'Processing...';
+
+/**
+ * The listening pill's bars, which follow the real audio level: red after 3 s of silence.
+ * On their own, because a level comes eight times a second and the whole window was drawn
+ * again for each, answers included (2026-12-24: a fifth of a core with eleven open).
+ * `demoLevel`: the preview's, which hears nothing.
+ */
+const ListeningBars: React.FC<{ paused: boolean; preview: boolean; demoLevel: number | null }> = ({ paused, preview, demoLevel }) => {
+    const [heard, setHeard] = useState<number | null>(null);
+    const level = preview ? demoLevel : heard;
+    useEffect(() => (preview ? undefined : window.electronAPI?.onMeetingAudioLevel?.((l) => setHeard(l))), [preview]);
+    // Granola's bars turn red after 3 s without sound.
+    const [silent, setSilent] = useState(false);
+    const lastSound = useRef(Date.now());
+    useEffect(() => {
+        if (level !== null && level > 0.02) { lastSound.current = Date.now(); setSilent(false); }
+    }, [level]);
+    useEffect(() => {
+        if (paused) { setSilent(false); return; }
+        const timer = setInterval(() => setSilent(level !== null && Date.now() - lastSound.current > 3_000), 500);
+        return () => clearInterval(timer);
+    }, [paused, level]);
+    const bars = useMemo(() => (level === null || paused ? null : listeningBarHeights(level * 3.2)), [level, paused]);
+    return (
+        <span className={`notes-listening-bars${bars ? ' notes-level' : ''}${paused ? ' np-paused' : silent ? ' np-silent' : ''}`} aria-hidden>
+            {(bars ?? [null, null, null]).map((b, i) => <span key={i} style={b === null ? undefined : { transform: `scaleY(${b.toFixed(2)})` }} />)}
+        </span>
+    );
+};
+
 const EMPTY_INFO: HeadingInfo & { speakers: { me: string; them: string } } = {
     title: null, people: 0, event: null, attendees: [], selfEmail: null, speakers: { me: 'You', them: 'Them' },
 };
@@ -201,16 +239,38 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
     const [turns, setTurns] = useState<Turn[]>([]);
     const turnsRef = useRef<Turn[]>([]);
     turnsRef.current = turns;
-    /** Counts the questions asked of the live chat, so that a late clean-up knows its own. */
-    const chatAsked = useRef(0);
+    const turnSeq = useRef(0);
+    /** Stops the answer being written, in main. */
+    const stopAnswer = useRef<(() => void) | null>(null);
+    /** Adds a question. `settle` changes its own turn, and only while that is being answered. */
+    const addTurn = useCallback((turn: Pick<Turn, 'question' | 'kind' | 'recipeId' | 'extra'>, stop?: () => void) => {
+        const id = ++turnSeq.current;
+        stopAnswer.current = stop ?? null;
+        setTurns((prev) => [...prev, { ...turn, id, text: '', status: 'streaming' }]);
+        return {
+            id,
+            settle: (patch: Partial<Turn> | ((t: Turn) => Partial<Turn>)) => setTurns((prev) => prev.map((t) => (
+                t.id === id && t.status === 'streaming' ? { ...t, ...(typeof patch === 'function' ? patch(t) : patch) } : t))),
+        };
+    }, []);
+    /** Takes the answers off the page. One still being written is stopped: it has nowhere to go. */
+    const clearTurns = useCallback(() => {
+        if (turnsRef.current.some((t) => t.status === 'streaming')) stopAnswer.current?.();
+        stopAnswer.current = null;
+        setTurns([]);
+    }, []);
     const [paused, setPaused] = useState(false);
-    const [level, setLevel] = useState<number | null>(null);
+    const [demoLevel, setDemoLevel] = useState<number | null>(null);
     const [stopsAt, setStopsAt] = useState<number | null>(null);
     const [problems, setProblems] = useState<Record<string, string>>({});
     // Ambient AI Chat left this meeting with no audio (main: isMeetingWithoutAudio).
     const [withoutAudio, setWithoutAudio] = useState(false);
     const [editingTitle, setEditingTitle] = useState(false);
     const [titleDraft, setTitleDraftState] = useState('');
+    // The meeting the open title field was opened on, and the title it opened with.
+    const titleOf = useRef<{ phase: Phase; meetingId: string | null; title: string } | null>(null);
+    // Pictures attached to the running meeting.
+    const [attached, setAttached] = useState(0);
     const [attendeeDraft, setAttendeeDraftState] = useState('');
     const [findOpen, setFindOpen] = useState(false);
     const [findQuery, setFindQueryState] = useState('');
@@ -308,12 +368,13 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         setInfo(EMPTY_INFO);
         setSavedTitle(null);
         setLive(EMPTY_LIVE_TRANSCRIPT);
-        setTurns([]);
+        clearTurns();
+        setAttached(0);
         setEndedTab('enhanced');
         readInfo();
         const timer = setInterval(readInfo, MEETING_INFO_POLL_MS);
         return () => clearInterval(timer);
-    }, [phase, readInfo]);
+    }, [phase, readInfo, clearTurns]);
     // After Stop the notes call names the meeting. Read the saved title whichever tab is open: it
     // used to arrive only through NotesEnhanced, so on My notes the heading never changed (2026-10-31).
     // A saved meeting opened onto the page (not the one a Stop just left) takes its whole heading from the row.
@@ -326,7 +387,7 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
             setInfo(EMPTY_INFO);
             setSavedTitle(null);
             setEndedTab('enhanced');
-            setTurns([]);
+            clearTurns();
         }
         setSavedSurface(null);
         const api = window.electronAPI;
@@ -337,16 +398,17 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
                 const title = typeof d?.title === 'string' ? d.title.trim() : '';
                 if (title) setSavedTitle(title);
                 setSavedSurface(d.surface === 'notepad' ? 'notepad' : 'overlay');
+                const date = typeof d.date === 'string' ? d.date : null;
                 if (opened) {
                     const h = savedMeetingHeading(d);
-                    setInfo((prev) => ({ ...prev, title: h.title, people: h.people, event: h.event, attendees: h.attendees }));
-                }
+                    setInfo((prev) => ({ ...prev, date, title: h.title, people: h.people, event: h.event, attendees: h.attendees }));
+                } else setInfo((prev) => ({ ...prev, date }));
             }).catch(() => { /* not saved yet */ });
         };
         read();
         const off = api?.onMeetingsUpdated?.(read);
         return () => { cancelled = true; off?.(); };
-    }, [phase, meetingId, preview]);
+    }, [phase, meetingId, preview, clearTurns]);
     useEffect(() => {
         if (!resumeNotice) return;
         const timer = setTimeout(() => setResumeNotice(null), 4_000);
@@ -378,7 +440,7 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         if (!demo) return;
         let last: NotepadDemoFrame | null = null;
         const show = (f: NotepadDemoFrame) => {
-            setLevel(f.level);
+            setDemoLevel(f.level);
             setShowTranscript(f.showTranscript);
             setAskEngaged(f.askOpen);
             if (last && sameDemoContent(last, f)) return;
@@ -386,7 +448,7 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
             setText(f.text);
             setLive(f.transcript);
             setAsk(f.askText);
-            setTurns(f.turns.map((t) => ({ ...t, kind: 'helper', recipeId: 'what-did-i-miss' })));
+            setTurns(f.turns.map((t, id) => ({ ...t, id, kind: 'helper', recipeId: 'what-did-i-miss' })));
         };
         if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { show(notepadDemoFrame(NOTEPAD_DEMO_STILL_MS)); return; }
         let elapsed = 0;
@@ -422,7 +484,6 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         const offs = [
             api.onMeetingAudioCapture?.((state) => setWithoutAudio(state?.withoutAudio === true)),
             api.onTranscriptionPaused?.(({ paused: p }) => setPaused(p)),
-            api.onMeetingAudioLevel?.((l) => setLevel(l)),
             api.onMeetingAutoStopNotice?.((d) => setStopsAt(typeof d?.stopsAt === 'number' ? d.stopsAt : null)),
             api.onSttStatusChanged?.((d) => {
                 const key = `stt:${d.channel}`;
@@ -470,7 +531,6 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         setProblems({});
         stickyCaptureProblems.current.clear();
         setPaused(false);
-        setLevel(null);
     }, [phase]);
 
     const commit = useCallback((next: string) => {
@@ -488,29 +548,20 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
     useEffect(() => {
         const api = window.electronAPI;
         if (preview || !api?.onGeminiStreamToken) return;
-        const streamingChat = () => {
-            const last = turnsRef.current[turnsRef.current.length - 1];
-            return !!last && last.kind === 'chat' && last.status === 'streaming';
-        };
-        const updateLast = (fn: (t: Turn) => Turn) => setTurns((prev) => {
-            if (prev.length === 0) return prev;
-            const last = prev[prev.length - 1];
-            if (last.kind !== 'chat' || last.status !== 'streaming') return prev;
-            return [...prev.slice(0, -1), fn(last)];
+        const offStarted = api.onGeminiStreamStarted?.(({ streamId, clientRequestId }) => {
+            setTurns((prev) => prev.map((t) => (String(t.id) === clientRequestId ? { ...t, streamId } : t)));
         });
-        const offToken = api.onGeminiStreamToken((token) => {
-            if (!streamingChat()) return;
-            updateLast((t) => ({ ...t, text: t.text + token }));
+        // By its stream: the rest of an answer whose turn was closed went into the next question's (2026-12-24).
+        const change = (streamId: number | null | undefined, patch: (t: Turn) => Partial<Turn>) => setTurns((prev) => {
+            const mine = (t: Turn) => t.kind === 'chat' && t.status === 'streaming' && (streamId == null || t.streamId === streamId);
+            return prev.some(mine) ? prev.map((t) => (mine(t) ? { ...t, ...patch(t) } : t)) : prev;
         });
-        const offDone = api.onGeminiStreamDone?.((data) => {
-            if (!streamingChat()) return;
-            updateLast((t) => ({ ...t, text: typeof data?.finalText === 'string' && data.finalText ? data.finalText : t.text, status: 'done' }));
-        });
-        const offError = api.onGeminiStreamError?.(() => {
-            if (!streamingChat()) return;
-            updateLast((t) => ({ ...t, status: t.text ? 'done' : 'error' }));
-        });
-        return () => { offToken(); offDone?.(); offError?.(); };
+        const offToken = api.onGeminiStreamToken((token, meta) => change(meta?.streamId, (t) => ({ text: t.text + token })));
+        const offDone = api.onGeminiStreamDone?.((data) => change(data?.streamId, (t) => ({
+            text: typeof data?.finalText === 'string' && data.finalText ? data.finalText : t.text, status: 'done',
+        })));
+        const offError = api.onGeminiStreamError?.((_error, meta) => change(meta?.streamId, (t) => ({ status: t.text ? 'done' : 'error' })));
+        return () => { offStarted?.(); offToken(); offDone?.(); offError?.(); };
     }, []);
     useEffect(() => {
         const el = answerScrollRef.current;
@@ -523,9 +574,8 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
     const askMeeting = useCallback((id: string, question: string, history?: string) => {
         const api = window.electronAPI;
         if (!api?.ragQueryMeeting) return;
-        setTurns((prev) => [...prev, { question, text: '', status: 'streaming', kind: 'helper' }]);
+        const { settle } = addTurn({ question, kind: 'helper' }, () => { void api.ragCancelQuery?.({ meetingId: id })?.catch(() => {}); });
         let text = '';
-        const settle = (patch: Partial<Turn>) => setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 && t.kind === 'helper' && t.status === 'streaming' ? { ...t, ...patch } : t)));
         const offs: Array<(() => void) | undefined> = [];
         let finished = false;
         const finish = (errorText?: string) => {
@@ -542,7 +592,7 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
             // Resolves after the last chunk; a query another Ask replaced ends without a complete event.
             .then((r) => finish(r?.fallback ? 'This meeting is still being prepared for questions. Try again in a minute.' : undefined))
             .catch(() => finish());
-    }, []);
+    }, [addTurn]);
 
     // `shown`: what the turn reads as (a recipe's name), when the question sent is its longer instruction.
     const submitAsk = useCallback((value: string, shown?: string) => {
@@ -555,19 +605,16 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         setAsk('');
         // The last answers go along, so "and the second one?" has its referent.
         const context = askContext(turnsRef.current);
-        const label = shown?.trim() || question;
-        setTurns((prev) => [...prev, { question: label, text: '', status: 'streaming', kind: 'chat' }]);
-        const asked = ++chatAsked.current;
-        api.streamGeminiChat(question, undefined, context).catch(() => {
-            setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 && t.question === label && !t.text ? { ...t, status: 'error' } : t)));
+        const { id, settle } = addTurn({ question: shown?.trim() || question, kind: 'chat' }, () => api.cancelChatStream?.());
+        api.streamGeminiChat(question, undefined, context, { clientRequestId: String(id) }).catch(() => {
+            settle((t) => (t.text ? {} : { status: 'error' }));
         }).then(() => setTimeout(() => {
             // An answer that main stops (a mode switch) returns without a done or an error: the
             // turn went on streaming, and no other question could be asked (2026-12-24). The
             // wait is for a done that lands just after the reply; it can carry a corrected text.
-            if (chatAsked.current !== asked) return;
-            setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 && t.kind === 'chat' && t.status === 'streaming' ? { ...t, status: t.text ? 'done' : 'error' } : t)));
+            settle((t) => ({ status: t.text ? 'done' : 'error' }));
         }, 300));
-    }, [setAsk, phase, meetingId, askMeeting, npTrack]);
+    }, [setAsk, phase, meetingId, askMeeting, npTrack, addTurn]);
     const submitAskRef = useRef(submitAsk);
     // Enter in Ask, typed or through the keyboard hook: "/…" runs the recipe it names, anything else is asked.
     const askSubmitRef = useRef<() => void>(() => {});
@@ -576,12 +623,11 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
     const runHelper = useCallback((action: HelperAction, label: string) => {
         const api = window.electronAPI;
         if (!api?.generateLiveHelper || turnsRef.current.some((t) => t.status === 'streaming')) return;
-        setTurns((prev) => [...prev, { question: label, text: '', status: 'streaming', kind: 'helper' }]);
-        const settle = (patch: Partial<Turn>) => setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 && t.kind === 'helper' && t.status === 'streaming' ? { ...t, ...patch } : t)));
+        const { settle } = addTurn({ question: label, kind: 'helper' });
         api.generateLiveHelper(action)
             .then((res) => settle(res?.text ? { text: res.text, status: 'done' } : { status: 'error' }))
             .catch(() => settle({ status: 'error' }));
-    }, []);
+    }, [addTurn]);
 
     // A recipe from a chip, All recipes or "/": a live helper, or its instruction over the meeting
     // (note-recipe:run reads a finished meeting whole, a live one so far with what was typed here).
@@ -595,13 +641,11 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         if (recipe.helper) { runHelper(recipe.helper, recipe.label); return; }
         const api = window.electronAPI;
         if (!api?.runNoteRecipe || turnsRef.current.some((t) => t.status === 'streaming')) return;
-        const label = extra ? `${recipe.label} ${extra}` : recipe.label;
-        setTurns((prev) => [...prev, { question: label, text: '', status: 'streaming', kind: 'helper', recipeId: recipe.id, extra }]);
-        const settle = (patch: Partial<Turn>) => setTurns((prev) => prev.map((t, i) => (i === prev.length - 1 && t.kind === 'helper' && t.status === 'streaming' ? { ...t, ...patch } : t)));
+        const { settle } = addTurn({ question: extra ? `${recipe.label} ${extra}` : recipe.label, kind: 'helper', recipeId: recipe.id, extra });
         api.runNoteRecipe({ recipeId: recipe.id, extra, meetingId, phase: phase === 'ended' ? 'ended' : 'live', notes: textRef.current })
             .then((res) => settle(res?.text ? { text: res.text, status: 'done' } : { status: 'error' }))
             .catch(() => settle({ status: 'error' }));
-    }, [setAsk, runHelper, meetingId, phase, npTrack]);
+    }, [setAsk, runHelper, meetingId, phase, npTrack, addTurn]);
 
     const retry = (i: number) => {
         const turn = turns[i];
@@ -621,21 +665,34 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
     };
 
     // ── The title ──
+    // Saved to the meeting it was opened on. One left as it was is not saved: a click into the
+    // title while the notes were being written named the meeting "Processing..." for good.
     const commitTitle = useCallback(() => {
+        const of = titleOf.current;
+        titleOf.current = null;
         const next = titleDraftRef.current.replace(/\s+/g, ' ').trim();
         setEditingTitle(false);
         if (fieldRef.current === 'title') { fieldRef.current = 'notes'; setField('notes'); }
+        if (!of || next === of.title) return;
         const api = window.electronAPI;
-        if (phase === 'live') {
+        if (of.phase === 'live') {
             setInfo((prev) => ({ ...prev, title: next || prev.event?.title || null }));
             void api?.liveNotesSetTitle?.(next).then(() => readInfo()).catch(() => {});
-        } else if (phase === 'ended' && meetingId && next) {
-            setSavedTitle(next);
-            void api?.updateMeetingTitle?.(meetingId, next).catch(() => {});
+        } else if (of.meetingId && next) {
+            if (of.meetingId === meetingId) setSavedTitle(next);
+            void api?.updateMeetingTitle?.(of.meetingId, next).catch(() => {});
         }
-    }, [phase, meetingId, readInfo]);
+    }, [meetingId, readInfo]);
     const commitTitleRef = useRef(commitTitle);
     commitTitleRef.current = commitTitle;
+    // Typed through the hook the field has no blur, so it stayed open when another meeting came
+    // onto the page, and the next click saved the first one's title on it. Its own Stop keeps it open.
+    useEffect(() => {
+        const of = titleOf.current;
+        if (!of || (of.phase === phase && of.meetingId === meetingId)) return;
+        if (of.phase === 'live' && phase === 'ended') titleOf.current = { ...of, phase, meetingId };
+        else commitTitleRef.current();
+    }, [phase, meetingId]);
 
     const addAttendee = useCallback(() => {
         const email = attendeeDraftRef.current.trim();
@@ -845,7 +902,10 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         if (!editingTitle) {
             // The click's own focus change would blur the field it opens.
             e.preventDefault();
-            setTitleDraft(phase === 'ended' ? (savedTitle ?? info.title ?? '') : (info.title ?? ''));
+            const saved = phase === 'ended' && savedTitle !== UNWRITTEN_TITLE ? savedTitle : null;
+            const title = saved ?? info.title ?? '';
+            titleOf.current = { phase, meetingId, title };
+            setTitleDraft(title);
             setEditingTitle(true);
         }
     };
@@ -869,7 +929,6 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
     const menuItem = 'w-full h-8 flex items-center gap-2 text-left px-2 rounded-lg text-[13px] transition-colors disabled:opacity-40 np-wash';
     const chipBtn = 'np-outline h-6 shrink-0 inline-flex items-center gap-1 px-2.5 rounded-full text-[12px] font-[430] transition-colors disabled:opacity-40 np-wash';
     const [working, setWorking] = useState<'shorten' | 'attach' | null>(null);
-    const [attached, setAttached] = useState(0);
 
     // "Shorten": the selection, or the line under the caret, tightened by the
     // user's model; replaced only when main's check says it adds nothing (see
@@ -933,18 +992,6 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         return () => document.removeEventListener('mousedown', close, true);
     }, [askEngaged]);
 
-    // Granola's bars turn red after 3 s without sound.
-    const [silent, setSilent] = useState(false);
-    const lastSound = useRef(Date.now());
-    useEffect(() => {
-        if (level !== null && level > 0.02) { lastSound.current = Date.now(); setSilent(false); }
-    }, [level]);
-    useEffect(() => {
-        if (phase !== 'live' || paused) { setSilent(false); return; }
-        const timer = setInterval(() => setSilent(level !== null && Date.now() - lastSound.current > 3_000), 500);
-        return () => clearInterval(timer);
-    }, [phase, paused, level]);
-
     // A window opened after Stop never heard the title: the plain name, not "New meeting".
     const fallbackTitle = phase === 'live' ? 'New meeting' : 'Meeting notes';
     const headingInfo: HeadingInfo = phase === 'ended' && savedTitle ? { ...info, title: savedTitle } : info;
@@ -953,6 +1000,15 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
     const hits = useMemo(() => (showTranscript && findTranscript ? findInTranscript(lines, search) : []), [showTranscript, findTranscript, lines, search]);
     const currentHit = hits.length ? ((hitIndex % hits.length) + hits.length) % hits.length : -1;
     const transcriptRows = useMemo(() => liveTranscriptRows(live), [live]);
+    // Found once per answer until another line is said: it goes through every line of the meeting.
+    const sourcesOf = useMemo(() => {
+        const found = new Map<string, TranscriptLine[]>();
+        return (answer: string) => {
+            const known = found.get(answer) ?? answerSources(answer, lines);
+            found.set(answer, known);
+            return known;
+        };
+    }, [lines]);
     const hitsByLine = useMemo(() => {
         const m = new Map<number, Array<TranscriptHit & { current: boolean }>>();
         hits.forEach((h, i) => { const list = m.get(h.at) ?? []; list.push({ ...h, current: i === currentHit }); m.set(h.at, list); });
@@ -971,7 +1027,6 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
     // First-run guide step 10: Ask opened. Also when the step arrives with Ask
     // already open (opened early, or during step 9's done hold).
     useEffect(() => { if (askOpen && phase === 'live') notesGuide.onAskOpened(); }, [askOpen, phase, notesGuide.live, notesGuide.onAskOpened]);
-    const bars = useMemo(() => (level === null || paused ? null : listeningBarHeights(level * 3.2)), [level, paused]);
     // The floating panel: what fills it, kept on through the closing spring, and how tall.
     const panelKind: 'transcript' | 'ask' | null = phase === 'live' ? (showTranscript ? 'transcript' : askOpen ? 'ask' : null) : askOpen ? 'ask' : null;
     const contentKind = panelKind ?? shownKind;
@@ -1021,6 +1076,8 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
     const showResume = phase === 'ended' && !!meetingId && !preview && savedSurface !== null && resumeSpot(savedSurface) === 'notepad';
     const resumeHere = async () => {
         if (!meetingId || resumeBusy) return;
+        // A title still being typed is saved before the meeting takes its title along.
+        if (editingTitle) commitTitleRef.current();
         setResumeBusy(true);
         try {
             const result = await resumeSavedMeeting(meetingId);
@@ -1065,9 +1122,7 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
                 className="h-full min-w-12 shrink-0 flex items-center pl-[13.5px] pr-[5.25px] rounded-l-3xl rounded-r-lg transition-colors duration-75 np-wash"
                 style={showTranscript ? { background: 'var(--np-wash)' } : undefined}
             >
-                <span className={`notes-listening-bars${bars ? ' notes-level' : ''}${paused ? ' np-paused' : silent ? ' np-silent' : ''}`} aria-hidden>
-                    {(bars ?? [null, null, null]).map((b, i) => <span key={i} style={b === null ? undefined : { transform: `scaleY(${b.toFixed(2)})` }} />)}
-                </span>
+                <ListeningBars paused={paused} preview={!!preview} demoLevel={demoLevel} />
                 <ChevronUp
                     className={`ml-[3.25px] w-4 h-4 transition-transform duration-200 ${showTranscript ? 'rotate-180' : ''}`}
                     strokeWidth={2}
@@ -1276,7 +1331,7 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
                 onStartTitle={startTitle}
                 titleFocusBlocked={focusBlockedRef.current}
                 onCommitTitle={commitTitle}
-                onCancelTitle={() => { setEditingTitle(false); if (fieldRef.current === 'title') { fieldRef.current = 'notes'; setField('notes'); } }}
+                onCancelTitle={() => { titleOf.current = null; setEditingTitle(false); if (fieldRef.current === 'title') { fieldRef.current = 'notes'; setField('notes'); } }}
                 attendeeDraft={attendeeDraft}
                 setAttendeeDraft={setAttendeeDraft}
                 onEngageAttendee={engage('attendee')}
@@ -1347,7 +1402,8 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
                     data-shown={pageScrolled ? 'true' : undefined}
                 />
                 {showEnhanced ? (
-                    <NotesEnhanced ref={enhancedRef} meetingId={meetingId!} onTitle={setSavedTitle} onOpenGallery={openGallery} myNotes={text} bottomInset={bottomInset} />
+                    // The key: the notes of one meeting are never drawn, or named, for another.
+                    <NotesEnhanced key={meetingId!} ref={enhancedRef} meetingId={meetingId!} onTitle={setSavedTitle} onOpenGallery={openGallery} myNotes={text} bottomInset={bottomInset} />
                 ) : (
                     <>
                     {phase !== 'ended' && (liveTemplate || templateNotice) && (
@@ -1565,13 +1621,13 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
                                     ) : contentKind === 'ask' && turns.length > 0 ? (
                                         <div className="h-full flex flex-col">
                                             <div className="shrink-0 h-12 flex items-center justify-end px-3">
-                                                <button type="button" aria-label="Close" title="Close" onClick={() => { npTrack('answers_closed'); setTurns([]); }} className={iconBtn} style={ink('--np-ink-secondary')}>
+                                                <button type="button" aria-label="Close" title="Close" onClick={() => { npTrack('answers_closed'); clearTurns(); }} className={iconBtn} style={ink('--np-ink-secondary')}>
                                                     <ChevronDown className="w-4 h-4" strokeWidth={1.75} />
                                                 </button>
                                             </div>
                                             <div ref={answerScrollRef} className="flex-1 min-h-0 overflow-y-auto px-5 pb-4 space-y-4 select-text">
                                                 {turns.map((turn, i) => {
-                                                    const sources = turn.status === 'done' ? answerSources(turn.text, lines) : [];
+                                                    const sources = turn.status === 'done' ? sourcesOf(turn.text) : [];
                                                     return (
                                                         <div key={i} className="np-arrive">
                                                             <div className="flex justify-end">

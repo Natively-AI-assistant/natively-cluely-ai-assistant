@@ -115,8 +115,13 @@ export const NotesEnhanced = forwardRef<NotesEnhancedHandle, {
     const [confirm, setConfirm] = useState<Rewrite | null>(null);
     const [copied, setCopied] = useState(false);
 
+    // Another meeting on the page is another NotesEnhanced (its key): an answer that is late, or
+    // the end of a rewrite, must not name that meeting's page after this one (2026-12-24).
+    const gone = React.useRef(false);
+    useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
     const load = useCallback(() => {
         window.electronAPI?.getMeetingDetails?.(meetingId).then((d: any) => {
+            if (gone.current) return;
             setLoaded(true);
             if (!d || typeof d !== 'object') return;
             setDetails(d);
