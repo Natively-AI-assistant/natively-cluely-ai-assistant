@@ -478,6 +478,7 @@ export class SessionTracker {
         this.statementHoldsProblem = false;
         this.statementsAfterProblem = [];
         this.lastAssistantMessage = null;
+        this.lastAssistantMessageBySurface = {};
         this.assistantResponseHistory = [];
         this.lastInterimInterviewer = null;
         this.contextEpoch++;
@@ -1409,6 +1410,7 @@ export class SessionTracker {
         this.recapCursor = this.assistantViewStart;
         this.recapFailedAt = 0;
         this.lastAssistantMessage = null;
+        this.lastAssistantMessageBySurface = {};
         this.assistantResponseHistory = [];
         this.lastInterimInterviewer = null;
         this.detectedCodingQuestion = null;

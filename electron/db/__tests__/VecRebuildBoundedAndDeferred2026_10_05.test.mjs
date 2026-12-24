@@ -188,7 +188,7 @@ describe('a table left incomplete by the migration that re-inserted nothing', ()
   test('the defect: a native query cannot find an older chunk', () => {
     if (!usable()) return;
     const ids = brokenV30();
-    const native = store().searchSimilarNative(asArray(vec(7)), undefined, 3, -1, SPACE).map(h => h.id);
+    const native = store().searchSimilarNative(asArray(vec(7)), 3, -1, SPACE).map(h => h.id);
     assert.equal(native.includes(ids[7]), false, 'precondition: this is the state being repaired');
   });
 
@@ -399,7 +399,7 @@ describe('writing a vector for a key that already has one', () => {
     writer(d, SUMMARIES, 'summary_id')(sumId, zero);
 
     const vs = store();
-    const hits = vs.searchSimilarNative(asArray(vec(1)), undefined, 10, 0.25, SPACE);
+    const hits = vs.searchSimilarNative(asArray(vec(1)), 10, 0.25, SPACE);
     assert.equal(hits.some(h => bad.includes(h.id)), false, 'no chunk with a zero or NaN vector is returned');
     assert.equal(hits[0].id, ids[1]);
     assert.ok(hits.every(h => Number.isFinite(h.similarity)));
@@ -578,7 +578,7 @@ describe('the checks that run on every launch', () => {
     assert.equal(vecCount(), 3);
     // A launch where the extension did not load: the vector went to the BLOB column only.
     const lost = Number(db().prepare(`INSERT INTO chunks (meeting_id, chunk_index, speaker, start_timestamp_ms, end_timestamp_ms, cleaned_text, token_count, embedding) VALUES ('m1', 9, 'Me', 1, 2, 'blob only', 1, ?)`).run(vec(9)).lastInsertRowid);
-    assert.equal(store().searchSimilarNative(asArray(vec(9)), undefined, 1, -1, SPACE)[0]?.id === lost, false, 'precondition: a native query cannot see it');
+    assert.equal(store().searchSimilarNative(asArray(vec(9)), 1, -1, SPACE)[0]?.id === lost, false, 'precondition: a native query cannot see it');
 
     relaunch(16 * 1024 * 1024);
     assert.equal(vecCount(), 4);

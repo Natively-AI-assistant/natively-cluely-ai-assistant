@@ -302,9 +302,11 @@ export class VectorStore {
         options: {
             meetingId?: string;
             /**
-             * Only these meetings (a folder). Searched from the stored vectors,
-             * not the vec0 index: a global top-k filtered afterwards would miss
-             * a folder's matches that rank below other meetings'.
+             * Only these meetings (a folder). Like `meetingId`, searched from
+             * the stored vectors and not the vec0 index: a global top-k filtered
+             * afterwards misses matches that rank below other meetings'. For one
+             * meeting that was measured on 2026-12-24: with 8 similar interviews
+             * saved, a question about this one found nothing.
              */
             meetingIds?: string[];
             limit?: number;
@@ -334,28 +336,27 @@ export class VectorStore {
             return [];
         }
 
-        if (scope) return this.searchSimilarJS(queryEmbedding, meetingId, limit, minSimilarity, spaceKey, scope);
+        if (scope || meetingId) return this.searchSimilarJS(queryEmbedding, meetingId, limit, minSimilarity, spaceKey, scope);
 
         // A table that is waiting to be rebuilt (wrong metric, missing vectors,
         // or only part refilled) answers a native query with a confident wrong
         // top-k, so it is read from the stored vectors until it is complete.
         if (this.useNativeVec && !isVecTableRebuildPending(this.db, `vec_chunks_${queryEmbedding.length}`)) {
             try {
-                return this.searchSimilarNative(queryEmbedding, meetingId, limit, minSimilarity, spaceKey);
+                return this.searchSimilarNative(queryEmbedding, limit, minSimilarity, spaceKey);
             } catch (e) {
                 console.error('[VectorStore] Native vec search failed, falling back to JS:', e);
-                return this.searchSimilarJS(queryEmbedding, meetingId, limit, minSimilarity, spaceKey);
+                return this.searchSimilarJS(queryEmbedding, undefined, limit, minSimilarity, spaceKey);
             }
         }
-        return this.searchSimilarJS(queryEmbedding, meetingId, limit, minSimilarity, spaceKey);
+        return this.searchSimilarJS(queryEmbedding, undefined, limit, minSimilarity, spaceKey);
     }
 
     /**
-     * Native vec0 search — runs directly on the shared connection.
+     * Native vec0 search over every meeting — runs directly on the shared connection.
      */
     private searchSimilarNative(
         queryEmbedding: number[],
-        meetingId: string | undefined,
         limit: number,
         minSimilarity: number,
         spaceKey: string
@@ -363,7 +364,7 @@ export class VectorStore {
         const queryBlob = this.embeddingToBlob(queryEmbedding);
         const dim = queryEmbedding.length;
         const vecTable = `vec_chunks_${dim}`;
-        const fetchLimit = (meetingId || spaceKey) ? limit * 4 : limit;
+        const fetchLimit = spaceKey ? limit * 4 : limit;
 
         const vecRows = this.db.prepare(`
             SELECT chunk_id, distance FROM ${vecTable}
@@ -376,7 +377,6 @@ export class VectorStore {
         const ph = chunkIds.map(() => '?').join(',');
         let q = `SELECT c.* FROM chunks c JOIN meetings m ON c.meeting_id = m.id WHERE c.id IN (${ph})`;
         const params: any[] = [...chunkIds];
-        if (meetingId) { q += ' AND c.meeting_id = ?'; params.push(meetingId); }
         // Filter by composite embedding SPACE, not provider name. v1 and v2 Gemini
         // are both provider='gemini' @ 768d, so a provider filter would leak v1
         // vectors into v2 queries. A NULL space (not yet stamped / mid-reindex) is
@@ -395,7 +395,7 @@ export class VectorStore {
         // vectors, 0 hits where the exact search finds 8). When any row has no
         // distance, this query is answered from the stored vectors instead.
         if (vecRows.some((r: any) => typeof r.distance !== 'number' || !Number.isFinite(r.distance))) {
-            return this.searchSimilarJS(queryEmbedding, meetingId, limit, minSimilarity, spaceKey);
+            return this.searchSimilarJS(queryEmbedding, undefined, limit, minSimilarity, spaceKey);
         }
 
         const scored: ScoredChunk[] = [];
