@@ -99,7 +99,7 @@ export function loadHandlers({ appState = {}, fetch, electron = {}, inside = [] 
   };
   const windowOf = (id) => {
     const sent = [];
-    const sender = { id, send: (channel, data) => sent.push({ channel, data }), isDestroyed: () => false, once: noop, on: noop, removeListener: noop, getURL: () => 'http://127.0.0.1/?window=overlay' };
+    const sender = { id, send: (channel, data, meta) => sent.push(meta === undefined ? { channel, data } : { channel, data, meta }), isDestroyed: () => false, once: noop, on: noop, removeListener: noop, getURL: () => 'http://127.0.0.1/?window=overlay' };
     return { sent, event: { sender }, invoke: (channel, ...args) => handlers.get(channel)({ sender }, ...args), send: (channel, ...args) => listeners.get(channel)?.({ sender }, ...args) };
   };
   return {
