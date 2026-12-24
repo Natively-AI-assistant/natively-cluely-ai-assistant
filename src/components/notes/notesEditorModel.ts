@@ -6,8 +6,10 @@
     note templates fit.
   - Find: where a query sits in a run of text.
   - Notes shown as reading text (the meeting page's Your notes): the editor's
-    underline and escapes made plain.
+    underline made plain.
 */
+
+import { decodeNoteEntities, readableNotes, withoutEscapes, withoutUnderline } from '../../lib/notesText.mjs';
 
 export type SlashCommand = 'heading' | 'subheading' | 'bulletList' | 'orderedList' | 'taskList';
 
@@ -89,5 +91,26 @@ export function stepMatch(index: number, count: number, back = false): number {
  * (meetingNotesContext.cleanUserNotes).
  */
 export function readableNotesMarkdown(markdown: string): string {
-    return markdown.replace(/\+\+([^+\n]+?)\+\+/g, '$1');
+    return readableNotes(markdown);
+}
+
+type SweepLine = { kind: 'heading' | 'bullet' | 'task' | 'text'; text: string; indent: number };
+/** The user's notes (the editor's Markdown) as plain lines for the sweep: no marks, no empty lines. */
+export function notesSweepLines(markdown: string): SweepLine[] {
+    const out: SweepLine[] = [];
+    for (const raw of withoutUnderline(markdown).split('\n')) {
+        if (!raw.trim()) continue;
+        const indent = Math.min(4, Math.floor((raw.match(/^\s*/)?.[0].length ?? 0) / 2));
+        let line = raw.trim();
+        let kind: SweepLine['kind'] = 'text';
+        if (/^#{1,6}\s+/.test(line)) { kind = 'heading'; line = line.replace(/^#{1,6}\s+/, ''); }
+        else if (/^[-*+]\s+\[[ xX]\]\s*/.test(line)) { kind = 'task'; line = line.replace(/^[-*+]\s+\[[ xX]\]\s*/, ''); }
+        else if (/^[-*+]\s+/.test(line)) { kind = 'bullet'; line = line.replace(/^[-*+]\s+/, ''); }
+        else if (/^\d+[.)]\s+/.test(line)) { kind = 'bullet'; line = line.replace(/^\d+[.)]\s+/, ''); }
+        line = line.replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1').replace(/`([^`]+)`/g, '$1');
+        line = decodeNoteEntities(withoutEscapes(line.replace(/\[((?:\\.|[^\]\\])+)\]\([^)\s]+\)/g, '$1')));
+        if (line) out.push({ kind, text: line, indent });
+        if (out.length >= 80) break;
+    }
+    return out;
 }
