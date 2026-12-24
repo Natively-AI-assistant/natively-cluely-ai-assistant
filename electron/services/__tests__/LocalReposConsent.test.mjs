@@ -472,7 +472,7 @@ describe('from a question to the block', () => {
         `use("AIza${'abcdefghijklmnop0123456789abcdefg'}")`, 'use("eyJabcdefghijklmnop.eyJabcdefghijklmnop.x")', 'send("Basic YWJjZGVmZ2hpamtsbW5vcA==")',
         'const dbPassword: string = "hunter2";', 'const secret = process.env.JWT_SECRET || "hunter2";', 'if (password === "hunter2") {', 'password: "hunter2 horse battery"', 'pass: "hunter2"', 'client.setToken("hunter2");',
         '// Log in as demo, password: hunter2', 'connect(); // password: hunter2', '//password: hunter2', '#password=hunter2', '/*password: hunter2*/',
-        "connect({ password: 'hunter2Secret', port: 5432 })", '{ "password": "mypassword_hunter2", "port": 5432 }', 'hset("user:token", "password", "hunter2")', 'set("password", "hunter2token", 60)', ' * Start it with token=hunter2abc', '# the pin of the demo password: 48151623',
+        "connect({ password: 'hunter2Secret', port: 5432 })", '{ "password": "mypassword_hunter2", "port": 5432 }', 'hset("user:token", "password", "hunter2")', 'set("password", "hunter2token", 60)', 'Map.of("password", "hunter2Secret", "host", "db")', ' * Start it with token=hunter2abc', '# the pin of the demo password: 48151623',
         'create().username("app").password("zebrahunter2").build()', 'smtpPass: "hunter2",', 'const dbPass = `hunter2`;'],
       'settings.py': ['SECRET_KEY = os.environ.get("SECRET_KEY", "hunter2")', 'jwt_secret = getEnv("JWT_SECRET", "zebrahunter")', 'password = config("DB_PASSWORD", default="hunter2")'],
       'defaults.txt': ['val password = System.getenv("DB_PASSWORD") ?: "hunter2"', 'password = os.getenv("DB_PASSWORD") or "hunter2"', 'const token = env("API_TOKEN") || "hunter2";', 'password = ENV.fetch("DB_PASSWORD") { "hunter2" }',

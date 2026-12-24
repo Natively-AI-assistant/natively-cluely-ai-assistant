@@ -28,8 +28,9 @@ const BETWEEN = String.raw`["'\`\])]*(?:\s*\{[^}]{0,30}\})?(?:\s*:?\s*&?[A-Za-z]
 const BY = String.raw`\s*(?::=|=>|={1,3}|\|\||\?\?|\?:|[:,(])\s*`;
 /** []byte("…"), Buffer.from("…"), new Key("…"), b"…", N'…', default="…" */
 const WRAPPED = String.raw`(?:default\s*=\s*)?(?:(?:\[\]byte|(?:new\s+)?[\w.]{1,40})\s*\(\s*)?[bnru@$]{0,2}`;
-/** Not the name in getEnv("JWT_SECRET", "…") or hset("tokens", "password", "…"): there the next one is the value. */
-const VALUE = String.raw`(["'\`])(?!\$\{|\{\{|(?<=\(\s*["'\`])${NAME}\3\s*,|${NAME}\3\s*,\s*(?:"[^"]*"|'[^']*'|\`[^\`]*\`)\s*[,)])((?:(?!\3)[^\\]|\\.){4,})\3`;
+/** Not the name in getEnv("JWT_SECRET", "…") or hset("tokens", "password", "…"): there the next one is the value. With a digit in it the
+ *  second of them is a value that looks like a name. */
+const VALUE = String.raw`(["'\`])(?!\$\{|\{\{|(?<=\(\s*["'\`])${NAME}\3\s*,|(?![^"'\`]*\d)${NAME}\3\s*,\s*(?:"[^"]*"|'[^']*'|\`[^\`]*\`)\s*[,)])((?:(?!\3)[^\\]|\\.){4,})\3`;
 /** password = "…", apiKey: String = "…", env.SECRET || "…", get("DB_PASSWORD", "…"), setToken("…"), storePassword "…" */
 const QUOTED_RE = new RegExp(`(${NAME}${BETWEEN}((?:${BY}|\\s+)${WRAPPED}))${VALUE}`, 'gi');
 /** The name at the end of one line and its value at the start of the next, as formatters break a long one. */
