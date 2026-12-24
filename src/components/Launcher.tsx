@@ -420,8 +420,9 @@ const Launcher: React.FC<LauncherProps> = ({ request, onStartMeeting, onOpenSett
         if (b === 'Today') return 1;
         if (a === 'Yesterday') return -1;
         if (b === 'Yesterday') return 1;
-        // Approximation for others: parse date
-        return new Date(b).getTime() - new Date(a).getTime();
+        // Others by the day of their meetings. The label has no year: read back as a date, every
+        // group fell in one year, and in January last December stood above it (2026-12-24).
+        return new Date(groupedMeetings[b][0].date).getTime() - new Date(groupedMeetings[a][0].date).getTime();
     });
 
 

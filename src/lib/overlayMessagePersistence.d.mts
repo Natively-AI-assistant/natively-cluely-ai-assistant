@@ -18,6 +18,7 @@ export function applyWhatToAnswerNullFeedbackMessages<T extends { id: string; ro
   feedback: string,
   idFactory?: () => string,
   extra?: Partial<T>,
+  rowId?: string | null,
 ): T[];
 
 export function discardStreamingByIntentMessages<T extends { id: string; role: string; text: string; intent?: string; isStreaming?: boolean }>(
@@ -28,4 +29,9 @@ export function discardStreamingByIntentMessages<T extends { id: string; role: s
 export function dropSealedEmptyByIntentMessages<T extends { id: string; role: string; text: string; intent?: string; isStreaming?: boolean }>(
   prev: T[],
   intent: string,
+): T[];
+
+export function dropEmptyRowMessages<T extends { id: string; role: string; text: string; isStreaming?: boolean }>(
+  prev: T[],
+  rowId: string,
 ): T[];

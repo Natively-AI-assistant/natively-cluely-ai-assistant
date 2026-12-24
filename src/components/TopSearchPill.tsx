@@ -376,6 +376,11 @@ const TopSearchPill: React.FC<TopSearchPillProps> = ({
 
             if (state === 'idle') return;
 
+            // An IME (Japanese, Chinese, Korean) picks and confirms its text with Return, the
+            // arrows and Escape: those keys belong to it until it is done. The Return that
+            // confirmed the text started the search (2026-12-24).
+            if (e.isComposing || e.keyCode === 229) return;
+
             // ESC to close
             if (e.key === 'Escape') {
                 e.preventDefault();

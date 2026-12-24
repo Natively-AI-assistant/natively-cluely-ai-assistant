@@ -152,6 +152,9 @@ describe('wiring', () => {
     assert.doesNotMatch(ui, /answerNowSeqRef/);
   });
   test('overlay: Stop and a reset close every tied card', () => {
-    assert.equal((ui.match(/cancelChatStream\?\.\(\);\n\s+endAllBoundChatsRef\.current\(\);/g) || []).length, 3);
+    assert.equal((ui.match(/cancelChatStream\?\.\(\);\n\s+endAllBoundChatsRef\.current\(\);/g) || []).length, 2);
+    // The reset at the end of a meeting ends every answer through Stop's own function (2026-12-24).
+    const reset = ui.slice(ui.indexOf('window.electronAPI.onSessionReset((payload) => {'));
+    assert.match(reset.slice(0, 1500), /\n\s+cancelActiveChatStream\(\);/);
   });
 });
