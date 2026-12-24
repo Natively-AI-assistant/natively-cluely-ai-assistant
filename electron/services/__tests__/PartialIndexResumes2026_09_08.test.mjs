@@ -202,7 +202,7 @@ describe('GAP-4 / retry — bounded concurrency and a server-directed backoff', 
     const fn = SRC.slice(SRC.indexOf('public async indexFile('));
     const body = fn.slice(0, 900);
     // A leaked permit would wedge indexing for the rest of the session.
-    assert.match(body, /try \{ await this\.indexFileInner\(file\); \}\s*\n\s*finally \{ indexGate\.release\(\); \}/);
+    assert.match(body, /try \{ await this\.indexFileInner\(file, run\); \}\s*\n\s*finally \{ indexGate\.release\(\); \}/);
   });
 
   test('a sub-batch retries, bounded and jittered', () => {

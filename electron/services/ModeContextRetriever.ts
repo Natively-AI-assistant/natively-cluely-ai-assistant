@@ -1842,14 +1842,19 @@ export class ModeContextRetriever {
         return retriever.getFileIndexStatus(fileId);
     }
 
-    /** See ModeHybridRetriever.pruneFileIndexesByPrefix. */
     /** See ModeHybridRetriever.usesHostedEmbeddings. */
     usesHostedEmbeddings(): boolean {
         try { return this.ensureHybridRetriever()?.usesHostedEmbeddings() === true; } catch { return false; }
     }
 
+    /** See ModeHybridRetriever.pruneFileIndexesByPrefix. */
     pruneReferenceFileIndexesByPrefix(prefix: string, keepId: string): number {
         return this.ensureHybridRetriever()?.pruneFileIndexesByPrefix(prefix, keepId) ?? 0;
+    }
+
+    /** See ModeHybridRetriever.dropIndexesOfMissingFiles. */
+    dropIndexesOfMissingFiles(): number {
+        return this.ensureHybridRetriever()?.dropIndexesOfMissingFiles() ?? 0;
     }
 
     /** Drop a deleted file's persisted chunks + index state. */

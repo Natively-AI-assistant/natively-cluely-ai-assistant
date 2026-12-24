@@ -148,6 +148,7 @@ describe('background re-indexing reports to the badges', () => {
     mm.getModes = () => [{ id: 'm1' }];
     mm.getReferenceFiles = () => [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
     mm.modeContextRetriever = {
+      dropIndexesOfMissingFiles: () => 0,
       getReferenceFileIndexStatus: (id) => ({ status: statusById[id] }),
       referenceFileNeedsReindex: () => false,
       indexReferenceFile: async (f) => { indexed.push(f.id); },
