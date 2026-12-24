@@ -13,6 +13,7 @@
  */
 
 import {
+    SAYS_WHEN_OPEN,
     createReplayTranscriber,
     planRecoveryTranscribers,
     type RecoveryPlanEntry,
@@ -220,6 +221,8 @@ export function buildRecoveryTranscribers(source: SttSource, ctx: RecoveryContex
                 ...(TIMEOUT_PAD_MS[entry.id] ? { timeoutPadMs: TIMEOUT_PAD_MS[entry.id] } : {}),
                 // A local model loads once per outage, not once per clip.
                 reuseInstance: entry.kind === 'local',
+                // OpenAI at another address is asked by upload: no connection to speak of.
+                saysWhenOpen: SAYS_WHEN_OPEN.has(entry.id) && !(entry.id === 'openai' && cm.getOpenAiSttBaseUrl?.()),
                 ...(ctx.replay ?? {}),
             },
         ),

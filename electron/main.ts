@@ -1394,7 +1394,7 @@ import { canDiarize, shouldDiarize, withVoiceEpoch } from "./audio/sttDiarizatio
 import { loadAutoAnswerPremium, type AutoAnswerAccess, type AutoAnswerDecider, type AutoAnswerModelInstaller, type AutoAnswerSavingsLedger, type TrainingUploader } from "./premium/autoAnswer"
 import { currentWhisperGlossaryPrompt, nameTerms, setSttContextTerms, setSttDictionaryTerms } from "./audio/sttContextTerms"
 import { getUserDictionary } from "./audio/userDictionary"
-import { LOCAL_STT_PROVIDERS, SttGapRecoveryCoordinator, recoveredLineMayBeAnswered, type RecoveredSegment, type SttSource } from "./audio/sttGapRecovery"
+import { LOCAL_STT_PROVIDERS, REPLAY_CAPABLE_PROVIDERS, SAYS_WHEN_OPEN, SttGapRecoveryCoordinator, recoveredLineMayBeAnswered, type CutOffLine, type RecoveredSegment, type SttSource } from "./audio/sttGapRecovery"
 import { SttFailover, failoverNotice, type FailoverCause, type FailoverStatus } from "./audio/sttFailover"
 import { waitForPendingWork } from "./audio/sttTailTiming"
 import { createMeetingAudio } from "./audio/meetingAudio"
@@ -4041,6 +4041,8 @@ export class AppState {
   private readonly _sttFailover: Record<SttSource, SttFailover | null> = { mic: null, system: null };
   /** Interviewer words just heard, to tell speaker bleed on the mic from the user (F-CTX-12). */
   private readonly _micEcho = new MicEchoGuard();
+  /** Puts a sentence whose connection was lost into the meeting, per source; set with its provider. */
+  private readonly _sttKeepCutOff: Record<SttSource, ((line: CutOffLine) => void) | null> = { mic: null, system: null };
   private readonly sttGap = new SttGapRecoveryCoordinator({
     transcribers: (source) => {
       const { buildRecoveryTranscribers } = require('./audio/sttRecoveryTranscribers');
@@ -4049,7 +4051,8 @@ export class AppState {
       return buildRecoveryTranscribers(source, { effectiveProvider: this._sttGapProvider[source].effective, localOnly });
     },
     onRecovered: (seg) => this.insertRecoveredTranscript(seg),
-    restartStt: (source) => {
+    onCutOff: (source, line) => this._sttKeepCutOff[source]?.(line),
+    restartStt: (source, unanswered) => {
       const stt = source === 'system' ? this.googleSTT : this.googleSTT_User;
       if (!stt || !this.isMeetingActive) return;
       // A stand-in carries the channel (sttFailover.ts): stt.stop() would end
@@ -4058,10 +4061,14 @@ export class AppState {
       if (this._sttFailover[source]?.active) return;
       stt.stop();
       stt.start();
+      // Natively cannot be asked for the lost seconds afterwards, as gap recovery asks the
+      // others: its new connection hears them first.
+      if (!REPLAY_CAPABLE_PROVIDERS.has(this._sttGapProvider[source].effective)) for (const pcm of unanswered()) stt.write(pcm);
     },
     // Not while a stand-in carries the channel: a slow one (batch, local)
     // looks exactly like a stall.
     watchdogEnabled: (source) => this._sttGapProvider[source].streaming && !this._sttFailover[source]?.active,
+    saysWhenOpen: (source) => SAYS_WHEN_OPEN.has(this._sttGapProvider[source].effective),
   });
 
   /**
@@ -4091,10 +4098,11 @@ export class AppState {
     if (this.ragManager) {
       this.ragManager.feedLiveTranscript([{ speaker, text: seg.text, timestamp: seg.timestamp }]);
     }
-    if (this.isAutoAnswerActive() && recoveredLineMayBeAnswered(seg, Date.now())) {
+    // Auto Answer judges the whole clip, not the part the transcript lacked.
+    if (this.isAutoAnswerActive() && !seg.mostlyKnown && recoveredLineMayBeAnswered(seg, Date.now())) {
       this.simpleAutoAnswer.ingest({
         speaker: 'interviewer',
-        text: seg.text,
+        text: seg.heard,
         timestamp: seg.timestamp,
         final: true,
         confidence: 1,
@@ -4973,7 +4981,10 @@ export class AppState {
 
     // Wire Transcript Events. One handler for the provider's segments and,
     // while it is down, its stand-in's (sttFailover.ts; `sttId` says whose).
-    const onSegment = (segment: { text: string, isFinal: boolean, confidence: number, speakerId?: string, voiceEpoch?: number }, sttId: string = effectiveSttId) => {
+    type Segment = { text: string, isFinal: boolean, confidence: number, speakerId?: string, voiceEpoch?: number };
+    let liveSegment: { segment: Segment; sttId: string } | null = null;
+    // `cutOff`: from keepCutOff below, not from a connection that works.
+    const onSegment = (segment: Segment, sttId: string = effectiveSttId, cutOff: boolean = false) => {
       // Accept transcripts while a meeting is active OR while we're draining
       // trailing finals after Stop. `_isDraining` covers the ~250 ms grace
       // window between Stop click and STT socket close so the user's last
@@ -4992,7 +5003,8 @@ export class AppState {
 
       if (this.isMeetingActive) this.meetingAutoStop.noteTranscript(speaker, segment.text, segment.isFinal);
       // Any text proves the connection works: closes an open outage (sttGapRecovery.ts).
-      this.sttGap.onTranscript(gapSource, segment.text, segment.isFinal);
+      if (!cutOff) this.sttGap.onTranscript(gapSource, segment.text, segment.isFinal);
+      liveSegment = segment.isFinal ? null : { segment, sttId };
 
       // Speaker bleed (audio/micEchoGuard.ts, F-CTX-12): a mic final that
       // repeats what the interviewer just said is their voice through the
@@ -5087,6 +5099,19 @@ export class AppState {
       }
     };
 
+    // The sentence on screen when its connection was lost: a line like any other,
+    // or, when that was a while ago (a stall), one at the time it was said.
+    this._sttKeepCutOff[gapSource] = ({ text, atMs, late }) => {
+      const { segment, sttId } = liveSegment ?? { segment: null, sttId: effectiveSttId };
+      if (!late) {
+        onSegment({ confidence: 1, ...segment, text, isFinal: true }, sttId, true);
+        return;
+      }
+      this.insertRecoveredTranscript({
+        source: gapSource, text, heard: text, timestamp: atMs, endTimestamp: atMs, marker: 'recovered', transcriberId: sttId, reason: 'stall', mostlyKnown: false,
+      });
+    };
+
     // Failover (audio/sttFailover.ts): while this provider is down past the
     // reconnect policy below, the next transcriber the user set up (another
     // cloud key, else a local model on disk; gap recovery's own privacy plan)
@@ -5161,6 +5186,8 @@ export class AppState {
       return rawStart();
     };
     stt.on('connected', (about?: { reopen?: SttReopen | 'none' }) => this.meetingAudio.sttConnected(gapSource, about?.reopen));
+    // Not while a stand-in leads: what is on screen is its sentence.
+    stt.on('connected', (about?: { reopen?: SttReopen | 'none' }) => { if (!failover.active) this.sttGap.onConnected(gapSource, about?.reopen); });
     stt.on('transcript', (segment: { text: string, isFinal: boolean, confidence: number, speakerId?: string, voiceEpoch?: number }) => {
       // While a stand-in leads, the primary's partials wait; its first final
       // means it is back (and is dropped when the stand-in already said it).

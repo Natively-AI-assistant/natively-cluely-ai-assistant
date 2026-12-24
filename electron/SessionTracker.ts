@@ -589,6 +589,8 @@ export class SessionTracker {
     insertRecoveredTranscript(segment: TranscriptSegment): boolean {
         const text = (segment.text || '').trim();
         if (!text || !segment.final) return false;
+        // The line that was on screen when its connection was lost: Stop must not save it a second time.
+        if (segment.speaker === 'interviewer' && this.lastInterimInterviewer?.text.trim() === text) this.lastInterimInterviewer = null;
         // Into the whole transcript, at the time it was said. A line from
         // before a reset made during the meeting stays out of the assistant's
         // view; one inside an already recapped block is not recapped again.
