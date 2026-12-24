@@ -620,6 +620,14 @@ export class MeetingPersistence {
         this.notesSavedListener = listener;
     }
 
+    // Told of each meeting recovery wrote. Stop puts a meeting's transcript in
+    // search itself; one cut off by a crash or a quit never had a Stop.
+    private recoveredListener: ((meetingId: string) => void) | null = null;
+
+    public setRecoveredListener(listener: ((meetingId: string) => void) | null): void {
+        this.recoveredListener = listener;
+    }
+
     private notifyNotesSaved(meetingId: string): void {
         try {
             this.notesSavedListener?.(meetingId);
@@ -1224,7 +1232,9 @@ export class MeetingPersistence {
      * Heavy lifting: LLM Title, Summary, and DB Write
      */
     private async processAndSaveMeeting(
-        data: { transcript: TranscriptSegment[], usage: any[] | undefined, startTime: number, durationMs: number, context: string, memoryEligibleCount?: number },
+        // endedAt: when the meeting ended, for one written later (recovery). Without
+        // it a meeting is dated now, which for a Stop is when it ended.
+        data: { transcript: TranscriptSegment[], usage: any[] | undefined, startTime: number, durationMs: number, context: string, memoryEligibleCount?: number, endedAt?: string },
         meetingId: string,
         // BUG-04 fix: accept metadata snapshot so calendar info is not lost after session.reset()
         metadata?: ProcessMetadata | null,
@@ -1287,7 +1297,7 @@ export class MeetingPersistence {
             const finalMeeting: Meeting = {
                 id: meetingId,
                 title: metadata?.title || 'Chat session',
-                date: new Date().toISOString(),
+                date: data.endedAt || new Date().toISOString(),
                 duration: `${mins}:${Number(secs) < 10 ? '0' : ''}${secs}`,
                 summary: '',
                 detailedSummary: applyResumeCarry({ actionItems: [], keyPoints: [] }, resumeCarry),
@@ -1912,7 +1922,7 @@ export class MeetingPersistence {
             const meetingData: Meeting = {
                 id: meetingId,
                 title: title,
-                date: new Date().toISOString(),
+                date: data.endedAt || new Date().toISOString(),
                 duration: durationStr,
                 summary: "See detailed summary",
                 detailedSummary: summaryData,
@@ -2192,6 +2202,8 @@ export class MeetingPersistence {
                 durationMs: durationMs,
                 context: context,
                 memoryEligibleCount: countMemoryEligible(transcript),
+                // Its own day, not the day the app was opened again.
+                endedAt: details.date,
             };
 
             const { metadata, mode } = recoveryMetadataFor(details, saved);
@@ -2203,6 +2215,11 @@ export class MeetingPersistence {
                 if (this.isWriter(meetingId, writer)) this.processing.delete(meetingId);
             }
             console.log(`[MeetingPersistence] Recovered meeting ${meetingId}${saved ? ' (with its saved calendar, call and mode details)' : ''}`);
+            try {
+                this.recoveredListener?.(meetingId);
+            } catch (e: any) {
+                console.warn('[MeetingPersistence] recovered-meeting listener threw (non-fatal):', e?.message);
+            }
 
         } catch (e) {
             console.error(`[MeetingPersistence] Failed to recover meeting ${meetingId}`, e);
@@ -2630,7 +2647,11 @@ export class MeetingPersistence {
             } else if (regenerated.title) {
                 console.log(`[MeetingPersistence] regenerate: keeping the existing title "${existingTitle}" over the note-derived fallback.`);
             }
-            const detailedSummary = buildV3DetailedSummary(v3, details.detailedSummary);
+            // What the new notes carry on, and the version they replace, as they are
+            // now: a speaker renamed, an edit or a follow-up made while the model was
+            // writing would otherwise be undone.
+            const replaced = (db.getMeetingDetailedSummary(meetingId)?.detailedSummary ?? details.detailedSummary) as any;
+            const detailedSummary = buildV3DetailedSummary(v3, replaced);
             // "Capture key points" used to be erased by Regenerate: neither the
             // "From earlier meetings" recall nor the structured memory record was
             // carried into the rebuilt blob. The recall is recomputed against the
@@ -2639,14 +2660,14 @@ export class MeetingPersistence {
             // is kept as saved.
             const recall = computeCrossMeetingRecall(meetingId, v3);
             if (recall) detailedSummary.crossMeeting = recall;
-            const prevMemory = (details.detailedSummary as any)?.meetingMemory;
+            const prevMemory = replaced?.meetingMemory;
             if (prevMemory) detailedSummary.meetingMemory = prevMemory;
-            const prevScreens = sharedScreenEntries((details.detailedSummary as any)?.sharedScreens);
+            const prevScreens = sharedScreenEntries(replaced?.sharedScreens);
             if (prevScreens.length > 0) detailedSummary.sharedScreens = prevScreens;
             // The notes being replaced stay as a version the meeting page shows
             // in its own tab (bounded; DatabaseManager.archiveNotesVersion).
             if (resumedSince()) { settleTakenOver(); return false; }
-            if (isArchivableNotes(details.detailedSummary)) db.archiveNotesVersion(meetingId, details.detailedSummary);
+            if (isArchivableNotes(replaced)) db.archiveNotesVersion(meetingId, replaced);
             // processed: a Try again on notes that failed at Stop left the meeting
             // unprocessed, and recovery wrote it over at the next launch.
             const ok = db.replaceDetailedSummary(meetingId, detailedSummary, { title: v3.title, summaryStatus: 'completed', processed: true });
@@ -2719,7 +2740,12 @@ export class MeetingPersistence {
                 // NATIVELY_FOLLOWUP_DRAFT_V2=0 kill switch: the template draft, no LLM call.
                 deterministicOnly: !llmDraft,
             });
-            const ok = db.replaceDetailedSummary(meetingId, { ...detailed, followUpDraft: draft });
+            // Onto the notes as they are NOW: writing the draft takes seconds, and
+            // an edit, a rename or a Regenerate made meanwhile must stand. The copy
+            // read above used to be written back whole (reproduced 2026-12-24).
+            const latest = db.getMeetingDetailedSummary(meetingId)?.detailedSummary as any;
+            if (!latest || typeof latest !== 'object') return false;
+            const ok = db.replaceDetailedSummary(meetingId, { ...latest, followUpDraft: draft });
             try {
                 const wins = require('electron').BrowserWindow.getAllWindows();
                 wins.forEach((w: any) => w.webContents.send('meetings-updated'));
@@ -2904,6 +2930,9 @@ function buildV3DetailedSummary(v3: import('./services/meeting/types').MeetingSu
         ...(prev && typeof prev === 'object' ? { speakerLabels: prev.speakerLabels } : {}),
         // A resumed meeting's offers to join a voice to someone from its first part.
         ...(prev && typeof prev === 'object' && Array.isArray(prev.speakerMerges) ? { speakerMerges: prev.speakerMerges } : {}),
+        // Who was in the call: the next Regenerate and the People view read it here.
+        ...(prev && typeof prev === 'object' && Array.isArray(prev.callParticipants) && prev.callParticipants.length > 0 ? { callParticipants: prev.callParticipants } : {}),
+        ...(prev && typeof prev === 'object' && prev.speakerConfidence ? { speakerConfidence: prev.speakerConfidence } : {}),
         schemaVersion: 3,
         title: v3.title,
         tldr: v3.tldr,

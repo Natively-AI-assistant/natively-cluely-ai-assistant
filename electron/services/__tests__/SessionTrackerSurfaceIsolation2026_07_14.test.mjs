@@ -132,3 +132,21 @@ describe('SessionTracker surface isolation (Phase 9)', () => {
       'runManualAnswer must NOT be tagged what_to_answer — that mislabels a manual-chat answer as a WTA suggestion');
   });
 });
+
+// 2026-12-24: the shared "last answer" was cleared between meetings and the one
+// kept per window was not, so a typed follow-up in a new meeting ("make it
+// shorter") was read together with the last answer of the meeting before.
+describe('the last answer of each window ends with the session', () => {
+  for (const [name, end] of [['a new meeting', (s) => s.reset()], ['"clear context"', (s) => s.clearSessionContext()]]) {
+    test(`${name}: nothing of the last session is left to refer to`, () => {
+      const s = freshTracker();
+      s.addAssistantMessage('An answer from the meeting before, about the salary range.', undefined, 'manual_chat');
+      assert.ok(s.getLastAssistantMessage('manual_chat'));
+      end(s);
+      assert.equal(s.getLastAssistantMessage(), null);
+      assert.equal(s.getLastAssistantMessage('manual_chat'), null);
+      s.addAssistantMessage('An answer of this session, about the roadmap.', undefined, 'manual_chat');
+      assert.equal(s.getLastAssistantMessage('manual_chat'), 'An answer of this session, about the roadmap.');
+    });
+  }
+});

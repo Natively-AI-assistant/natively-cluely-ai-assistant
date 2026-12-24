@@ -16,7 +16,7 @@ import { loadWholeMeetingContext } from './wholeMeetingContext';
 import type { ProviderDataScopePolicy } from '../llm/ProviderRouter';
 import { isSpokenSavedLine } from '../intelligence/savedTranscriptOrigin';
 import { buildSummaryTextForSearch } from './summaryTextForSearch';
-import { CHUNK_BACKFILL_KEYS, SUMMARY_BACKFILL_KEYS, finishBackfillWalk, hasBackfillRearm, takeBackfillRearm } from './backfillRearm';
+import { CHUNK_BACKFILL_KEYS, SUMMARY_BACKFILL_KEYS, finishBackfillWalk, hasBackfillRearm, requestBackfillRearm, takeBackfillRearm } from './backfillRearm';
 import { runObservedMeetingDelete } from '../db/meetingDeleteObservers';
 
 /**
@@ -987,6 +987,20 @@ export class RAGManager {
             });
         }, delayMs);
         this._chunkBackfillTimer.unref?.();
+    }
+
+    /**
+     * A meeting recovered after a crash or a quit: put its transcript in search,
+     * as Stop does for every other one. Through the re-index below, which waits
+     * for the embedding provider and for a running meeting, and leaves a meeting
+     * that is indexed already alone.
+     */
+    indexRecoveredMeeting(meetingId: string): void {
+        if (!this.isDatabaseUsable()) return;
+        const row = this.db.prepare('SELECT rowid AS rid FROM meetings WHERE id = ?').get(meetingId) as { rid: number } | undefined;
+        if (!row) return;
+        requestBackfillRearm(this.db, row.rid);
+        this.scheduleChunkBackfill();
     }
 
     /**

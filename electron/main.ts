@@ -3257,6 +3257,8 @@ export class AppState {
             rag.indexMeetingSummary(meetingId).catch((e: any) =>
               console.warn('[AppState] Summary indexing failed (non-fatal):', e?.message || e));
           });
+          // Its transcript too, for a meeting that never had a Stop.
+          this.intelligenceManager?.setMeetingRecoveredListener?.((meetingId: string) => this.ragManager?.indexRecoveredMeeting(meetingId));
         } catch (e) { console.warn('[AppState] notes-saved wiring skipped:', e); }
 
         // Background indexing jobs (past-meeting re-index, clean-ups, the

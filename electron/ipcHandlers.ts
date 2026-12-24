@@ -17995,7 +17995,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // actually used, and without a transcript line there was no moment to jump
       // to. Best line per meeting: most distinct terms, then the exact phrase, then
       // the earliest.
-      const bestLine = bestTranscriptLinePerMeeting(terms.length > 0 ? db.searchTranscriptLines(terms).filter((l) => !scopeIds || scopeIds.has(l.meetingId)) : [], terms, q);
+      const bestLine = bestTranscriptLinePerMeeting(terms.length > 0 ? db.searchTranscriptLines(terms, undefined, q).filter((l) => !scopeIds || scopeIds.has(l.meetingId)) : [], terms, q);
       const candidates: SearchCandidate[] = [];
       for (const m of meetings) {
         const ds: any = m.detailedSummary || {};

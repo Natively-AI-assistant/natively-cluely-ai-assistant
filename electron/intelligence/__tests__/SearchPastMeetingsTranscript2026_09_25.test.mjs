@@ -61,4 +61,34 @@ describe('DatabaseManager.searchTranscriptLines (real SQL)', () => {
     assert.deepEqual(search(['ledger', 'target']).map((r) => r.meetingId).sort(), ['m1', 'm2', 'm2']);
     db.close();
   });
+
+  // The limit used to take lines as they are stored, oldest first: a common word
+  // filled it from the first few meetings, and the newest were never searched.
+  test('a common word reaches every meeting, and each meeting\'s best line comes first', { skip: Database ? false : 'better-sqlite3 needs the Electron ABI — run under ELECTRON_RUN_AS_NODE=1 electron --test' }, async () => {
+    const { DatabaseManager } = await import('../../../dist-electron/electron/db/DatabaseManager.js');
+    const db = new Database(':memory:');
+    db.exec('CREATE TABLE transcripts (id INTEGER PRIMARY KEY, meeting_id TEXT, speaker TEXT, content TEXT, timestamp_ms INTEGER)');
+    const ins = db.prepare('INSERT INTO transcripts (meeting_id, speaker, content, timestamp_ms) VALUES (?, ?, ?, ?)');
+    db.transaction(() => {
+      for (let m = 1; m <= 40; m++) {
+        for (let i = 0; i < 50; i++) ins.run(`m${m}`, 'user', `the budget, line ${i}`, i * 1000);
+        ins.run(`m${m}`, 'user', 'the hiring freeze is in the plan', 60_000);
+        ins.run(`m${m}`, 'user', 'the budget for the hiring plan', 70_000);
+        ins.run(`m${m}`, 'user', 'here is the hiring budget we agreed', 80_000);
+      }
+    })();
+    const search = (terms, limit, phrase) => DatabaseManager.prototype.searchTranscriptLines.call({ db }, terms, limit, phrase);
+
+    const common = search(['budget'], 100);
+    assert.equal(common.length, 100);
+    assert.equal(new Set(common.map((r) => r.meetingId)).size, 40, 'all 40 meetings, not the 2 oldest');
+    assert.ok(common.slice(0, 40).every((r) => r.timestampMs === 0), 'one line of each first: its earliest match');
+
+    const both = search(['hiring', 'budget'], 40);
+    assert.equal(new Set(both.map((r) => r.meetingId)).size, 40);
+    assert.ok(both.every((r) => r.timestampMs === 70_000), 'the line with both words, not the earliest with one');
+    const phrase = search(['hiring', 'budget'], 40, 'hiring budget');
+    assert.ok(phrase.every((r) => r.timestampMs === 80_000), 'and the line with the words as typed above it');
+    db.close();
+  });
 });

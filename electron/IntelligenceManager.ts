@@ -498,6 +498,11 @@ export class IntelligenceManager extends EventEmitter {
         this.persistence.setNotesSavedListener(listener);
     }
 
+    /** Called with the meeting id each time recovery wrote a meeting that never had a Stop. */
+    setMeetingRecoveredListener(listener: ((meetingId: string) => void) | null): void {
+        this.persistence.setRecoveredListener(listener);
+    }
+
     /** Regenerate V3 notes for a saved meeting (optionally with a different mode/tone). */
     async regenerateMeetingSummary(meetingId: string, opts?: { templateType?: string; modeId?: string; noteTemplateId?: string | null; tone?: 'professional' | 'warm' | 'concise' | 'friendly' | 'your_style' }): Promise<boolean> {
         return this.persistence.regenerateSavedMeeting(meetingId, opts);

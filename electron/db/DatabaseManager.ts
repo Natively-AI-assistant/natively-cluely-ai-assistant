@@ -12,7 +12,11 @@ import { parseVecTableName, readPendingVecRebuilds, writePendingVecRebuilds, typ
 import { prepareVecRowWriter } from './vecRowWrite';
 import { ensureOrganiseSchema, ORGANISE_TABLES } from './organiseSchema';
 import { runObservedMeetingDelete } from './meetingDeleteObservers';
+import { openMeetingDatabase } from './openDatabase';
 import type { ActionItem, DecisionItem, FollowUpDraft, MeetingSummaryGenerationMeta, MeetingSummaryModeMeta, MeetingSummarySectionV3, NoteBlock, PersonMention, QuestionItem, RiskItem, SourceQualityMeta, SpeakerLabelMap, SummaryStatus, TimelineItem } from '../services/meeting/types';
+
+/** The `meetings` row the running meeting's search index hangs on (RAGManager.startLiveIndexing). Never a meeting of the user's. */
+const LIVE_INDEX_MEETING_ID = 'live-meeting-current';
 
 // Interfaces for our data objects
 export interface Meeting {
@@ -341,56 +345,6 @@ export class DatabaseManager {
         }
     }
 
-    /**
-     * Open the better-sqlite3 connection, self-healing a poisoned WAL sidecar
-     * left by an unclean prior exit / interrupted crash-time checkpoint.
-     *
-     * On the first open failure whose code indicates lock contention or a torn
-     * WAL (SQLITE_BUSY / SQLITE_IOERR / SQLITE_CORRUPT / SQLITE_NOTADB /
-     * SQLITE_CANTOPEN / SQLITE_PROTOCOL), delete the `-wal` and `-shm` sidecars
-     * (NOT the main `.db`, which holds the last committed state) and retry the
-     * open exactly once. If the retry also fails, the original error propagates
-     * so the ctor's catch degrades to `db: null` (meeting history/modes
-     * disabled) instead of hanging — same as before, but only as a last resort.
-     *
-     * See the REGRESSION FIX note on closeWithoutCheckpoint() for the root cause.
-     */
-    private openWithWalSelfHeal(): Database.Database {
-        try {
-            return new Database(this.dbPath);
-        } catch (openErr: any) {
-            const code = String(openErr?.code || '');
-            const healable =
-                /SQLITE_BUSY|SQLITE_IOERR|SQLITE_CORRUPT|SQLITE_NOTADB|SQLITE_CANTOPEN|SQLITE_PROTOCOL/.test(code) ||
-                /database is locked|disk I\/O error|file is not a database|malformed/i.test(String(openErr?.message || ''));
-            if (!healable) throw openErr;
-
-            console.warn(
-                `[DB-RECOVERY] initial open failed (${code || openErr?.message}); ` +
-                `clearing stale WAL sidecars (-wal/-shm) and retrying once. ` +
-                `This recovers an install bricked by an interrupted crash-time checkpoint.`
-            );
-            for (const suffix of ['-wal', '-shm'] as const) {
-                const sidecar = `${this.dbPath}${suffix}`;
-                try {
-                    if (fs.existsSync(sidecar)) {
-                        fs.unlinkSync(sidecar);
-                        console.warn(`[DB-RECOVERY] removed stale ${suffix} sidecar at ${sidecar}`);
-                    }
-                } catch (rmErr: any) {
-                    // If we cannot remove the sidecar (permissions, or a zombie
-                    // process still holds the handle on Windows), the retry will
-                    // fail and the original error propagates. Log and continue.
-                    console.warn(`[DB-RECOVERY] could not remove ${suffix} sidecar: ${rmErr?.message || rmErr}`);
-                }
-            }
-            // Retry ONCE. Let any error here propagate to the ctor catch.
-            const db = new Database(this.dbPath);
-            console.warn('[DB-RECOVERY] reopened successfully after clearing WAL sidecars ✅');
-            return db;
-        }
-    }
-
     private init() {
         try {
             console.log(`[DatabaseManager] Initializing database at ${this.dbPath}`);
@@ -416,21 +370,8 @@ export class DatabaseManager {
                 }
             }
 
-            // SELF-HEAL (2026-07-10): open the DB, and if the open fails
-            // because a prior crash left a poisoned WAL sidecar, clear the
-            // stale -wal/-shm and retry ONCE. Background: v2.8.1 ran a
-            // wal_checkpoint(TRUNCATE) from crash handlers; if that was
-            // interrupted it left natively.db-wal/-shm in a state that made
-            // this very open throw (SQLITE_BUSY on Windows' mandatory locks,
-            // SQLITE_IOERR/CORRUPT/NOTADB on a torn WAL) — permanently bricking
-            // every subsequent launch. The main .db holds the last COMMITTED
-            // state; a dirty/uncheckpointed WAL only contains not-yet-merged
-            // frames, so deleting the sidecars and reopening recovers the DB to
-            // its last consistent commit rather than leaving the app unbootable.
-            // Any user already bricked by a shipped v2.8.x build self-heals on
-            // the next launch with this — they do NOT need to hand-delete files.
-            this.db = this.openWithWalSelfHeal();
-            this.db.pragma('journal_mode = WAL');
+            // Waits for a file another program holds; never deletes one (openDatabase.ts).
+            this.db = openMeetingDatabase(() => new Database(this.dbPath));
             // Hotfix 2026-07-09: with WAL enabled, background indexing workers
             // and foreground chat reads/writes can briefly contend. Waiting is
             // safer than throwing SQLITE_BUSY during startup or active sessions.
@@ -505,6 +446,7 @@ export class DatabaseManager {
             this.scheduleVecRebuilds();
             // After the migrations (it alters `meetings`); not version-gated.
             this.ensureLiveMeetingSchema();
+            this.dropLeftoverLiveIndex();
             this.ensureMeetingNotesSchema();
             // Folders, tags, people, companies (organiseSchema.ts). Same rule:
             // idempotent and not behind user_version.
@@ -4108,6 +4050,37 @@ export class DatabaseManager {
         } catch (e) {
             console.error('[DatabaseManager] live_meeting_usage_overflow could not be created (a meeting past 1,500 AI answers keeps only the newest):', e);
         }
+        // The screenshot previews of a running meeting (see writeLiveMeeting).
+        try {
+            this.db.exec(`
+                CREATE TABLE IF NOT EXISTS live_meeting_images (
+                    id         INTEGER PRIMARY KEY,
+                    meeting_id TEXT NOT NULL,
+                    data       TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_live_meeting_images_meeting ON live_meeting_images(meeting_id);
+            `);
+        } catch (e) {
+            console.error('[DatabaseManager] live_meeting_images could not be created (previews stay in the journal row):', e);
+        }
+    }
+
+    /**
+     * What a crash leaves of the running meeting's search index: a `meetings`
+     * row under a fixed id, with its chunks. Stop throws it away. Left behind,
+     * recovery saved it as a meeting of its own ("Chat session"), and its chunks
+     * answered questions about other meetings. Runs before any meeting can start.
+     */
+    private dropLeftoverLiveIndex(): void {
+        if (!this.db) return;
+        try {
+            if (!this.db.prepare('SELECT 1 FROM meetings WHERE id = ?').get(LIVE_INDEX_MEETING_ID)) return;
+            this.db.prepare('DELETE FROM embedding_queue WHERE meeting_id = ?').run(LIVE_INDEX_MEETING_ID);
+            this.deleteMeeting(LIVE_INDEX_MEETING_ID);
+        } catch (e) {
+            // The lists leave the row out in any case, and the next meeting purges it.
+            console.warn('[DatabaseManager] the last meeting\'s live index could not be removed:', e);
+        }
     }
 
     /**
@@ -4144,12 +4117,70 @@ export class DatabaseManager {
         try {
             this.db.prepare('DELETE FROM live_meeting_usage_overflow WHERE meeting_id NOT IN (SELECT id FROM live_meeting_journal) AND meeting_id IS NOT ?').run(runningId);
         } catch { /* table may not exist */ }
+        try {
+            this.db.prepare('DELETE FROM live_meeting_images WHERE meeting_id NOT IN (SELECT id FROM live_meeting_journal) AND meeting_id IS NOT ?').run(runningId);
+        } catch { /* table may not exist */ }
     }
 
-    /** Upsert the running meeting's row. Synchronous; throws on failure (the journal retries). */
+    // The previews already on disk, by the array an answer holds them in: a
+    // preview never changes once its answer has it.
+    private storedLiveImages = new WeakMap<object, { meetingId: string; ids: number[] }>();
+
+    private removeLiveImages(meetingId: string): void {
+        try { this.db!.prepare('DELETE FROM live_meeting_images WHERE meeting_id = ?').run(meetingId); } catch { /* table may not exist */ }
+        this.storedLiveImages = new WeakMap();
+    }
+
+    /**
+     * Upsert the running meeting's row. Synchronous; throws on failure (the
+     * journal retries).
+     *
+     * This runs every few seconds for the length of a meeting, so the row holds
+     * text only. A screenshot preview is some 150 KB: kept in the row, 100
+     * answers with one each were written out again every time, 15 MB and 30 ms
+     * of the main process (measured 2026-12-24). Each goes to its own row once.
+     */
     public writeLiveMeeting(row: { id: string; startedAt: number; updatedAt: number; transcript: unknown[]; usage: unknown[]; meta: unknown }): void {
         if (!this.db) throw new Error('database unavailable');
-        this.db.prepare(`
+        const db = this.db;
+        const stored: Array<[object, { meetingId: string; ids: number[] }]> = [];
+        db.transaction(() => {
+            let insertImage: Database.Statement | null = null;
+            try { insertImage = db.prepare('INSERT INTO live_meeting_images (meeting_id, data) VALUES (?, ?)'); } catch { /* no table: they stay in the row */ }
+            const usage = (row.usage ?? []).map((entry: any) => {
+                const images = entry?.images;
+                if (!insertImage || !Array.isArray(images) || images.length === 0) return entry;
+                const known = this.storedLiveImages.get(images);
+                let ids = known?.meetingId === row.id && known.ids.length === images.length ? known.ids : null;
+                if (!ids) {
+                    ids = images.map((data) => Number(insertImage!.run(row.id, String(data)).lastInsertRowid));
+                    stored.push([images, { meetingId: row.id, ids }]);
+                }
+                const { images: _onDisk, ...rest } = entry;
+                return { ...rest, imageIds: ids };
+            });
+            this.upsertLiveMeetingRow({ ...row, usage });
+        })();
+        // Only once they are committed.
+        for (const [images, at] of stored) this.storedLiveImages.set(images, at);
+    }
+
+    /** A journal entry as it was logged: its previews read back from their own rows. */
+    private withLiveImages(meetingId: string, entry: any): any {
+        if (!Array.isArray(entry?.imageIds)) return entry;
+        const { imageIds, ...rest } = entry;
+        const images: string[] = [];
+        for (const id of imageIds) {
+            try {
+                const row = this.db!.prepare('SELECT data FROM live_meeting_images WHERE id = ? AND meeting_id = ?').get(id, meetingId) as { data: string } | undefined;
+                if (row) images.push(row.data);
+            } catch { /* the answer is kept without its preview */ }
+        }
+        return images.length > 0 ? { ...rest, images } : rest;
+    }
+
+    private upsertLiveMeetingRow(row: { id: string; startedAt: number; updatedAt: number; transcript: unknown[]; usage: unknown[]; meta: unknown }): void {
+        this.db!.prepare(`
             INSERT INTO live_meeting_journal (id, started_at, updated_at, transcript_json, usage_json, meta_json)
             VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
@@ -4164,6 +4195,7 @@ export class DatabaseManager {
         if (!this.db) return;
         this.db.prepare('DELETE FROM live_meeting_journal WHERE id = ?').run(id);
         try { this.db.prepare('DELETE FROM live_meeting_usage_overflow WHERE meeting_id = ?').run(id); } catch { /* table may not exist */ }
+        this.removeLiveImages(id);
     }
 
     /** Every left-over live meeting, oldest first. A malformed row is dropped from the list, not thrown. */
@@ -4182,7 +4214,7 @@ export class DatabaseManager {
                 const usage = JSON.parse(row.usage_json || '[]');
                 const meta = JSON.parse(row.meta_json || '{}');
                 if (!Array.isArray(transcript)) continue;
-                const kept = Array.isArray(usage) ? usage : [];
+                const kept = Array.isArray(usage) ? usage.map((entry) => this.withLiveImages(row.id, entry)) : [];
                 const overflow = this.getLiveUsageOverflow(row.id);
                 out.push({ id: row.id, startedAt: row.started_at, updatedAt: row.updated_at, transcript, usage: overflow.length ? [...overflow, ...kept] : kept, meta: meta && typeof meta === 'object' ? meta : {} });
             } catch {
@@ -4213,6 +4245,7 @@ export class DatabaseManager {
             }
             this.db!.prepare('DELETE FROM live_meeting_journal WHERE id = ?').run(meeting.id);
             try { this.db!.prepare('DELETE FROM live_meeting_usage_overflow WHERE meeting_id = ?').run(meeting.id); } catch { /* table may not exist */ }
+            this.removeLiveImages(meeting.id);
         })();
         return created;
     }
@@ -4664,17 +4697,36 @@ export class DatabaseManager {
      * search titles and summaries only — never what was actually said — and so
      * could never "jump to the moment". LIKE wildcards in a term are escaped, so
      * a search for "50%" matches the text "50%" and not every line.
+     *
+     * Every meeting's best line comes first (most of the terms, `phrase` as one
+     * more, then the earliest), then every meeting's second best, and so on. The
+     * limit used to take rows as stored, oldest first: with 300 meetings a common
+     * word filled it from the 3 oldest and the rest were never looked at
+     * (measured 2026-12-24; ranking 240,000 lines takes about 0.2 s).
      */
-    public searchTranscriptLines(terms: string[], limit: number = 2000): Array<{ meetingId: string; speaker: string; content: string; timestampMs: number }> {
+    public searchTranscriptLines(terms: string[], limit: number = 2000, phrase?: string): Array<{ meetingId: string; speaker: string; content: string; timestampMs: number }> {
         if (!this.db) return [];
         const clean = terms.map((t) => String(t || '').toLowerCase().trim()).filter((t) => t.length > 1).slice(0, 8);
         if (clean.length === 0) return [];
-        const escapeLike = (t: string) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
-        const where = clean.map(() => `lower(content) LIKE ? ESCAPE '\\'`).join(' OR ');
+        const pattern = (t: string) => `%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+        const has = `(content LIKE ? ESCAPE '\\')`;
+        const patterns = clean.map(pattern);
+        const whole = String(phrase || '').toLowerCase().trim();
+        const scored = clean.length > 1 && whole ? [...patterns, pattern(whole)] : patterns;
         try {
-            return this.db.prepare(
-                `SELECT meeting_id AS meetingId, speaker, content, timestamp_ms AS timestampMs FROM transcripts WHERE ${where} LIMIT ?`,
-            ).all(...clean.map((t) => `%${escapeLike(t)}%`), Math.max(1, Math.min(limit, 10_000))) as any[];
+            return this.db.prepare(`
+                SELECT meetingId, speaker, content, timestampMs FROM (
+                    SELECT meeting_id AS meetingId, speaker, content, timestamp_ms AS timestampMs,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY meeting_id
+                               ORDER BY ${scored.map(() => has).join(' + ')} DESC, timestamp_ms
+                           ) AS place
+                    FROM transcripts
+                    WHERE ${patterns.map(() => has).join(' OR ')}
+                )
+                ORDER BY place
+                LIMIT ?
+            `).all(...scored, ...patterns, Math.max(1, Math.min(limit, 10_000))) as any[];
         } catch (error) {
             console.error('[DatabaseManager] searchTranscriptLines failed:', error);
             return [];
@@ -4690,7 +4742,7 @@ export class DatabaseManager {
     public hasOwnMeeting(): boolean {
         if (!this.db) return true;
         try {
-            return !!this.db.prepare(`SELECT 1 FROM meetings WHERE id != 'demo-meeting' LIMIT 1`).get();
+            return !!this.db.prepare(`SELECT 1 FROM meetings WHERE id NOT IN ('demo-meeting', '${LIVE_INDEX_MEETING_ID}') LIMIT 1`).get();
         } catch {
             return true;
         }
@@ -4701,6 +4753,7 @@ export class DatabaseManager {
 
         const stmt = this.db.prepare(`
             SELECT * FROM meetings
+            WHERE id != '${LIVE_INDEX_MEETING_ID}'
             ORDER BY created_at DESC
             LIMIT ?
         `);
@@ -4912,7 +4965,7 @@ export class DatabaseManager {
         // is_processed = 0 means false
         const stmt = this.db.prepare(`
             SELECT * FROM meetings
-            WHERE is_processed = 0
+            WHERE is_processed = 0 AND id != '${LIVE_INDEX_MEETING_ID}'
             ORDER BY created_at DESC
         `);
 
@@ -4969,6 +5022,8 @@ export class DatabaseManager {
                 // A meeting in progress is data too (LiveMeetingJournal).
                 try { this.db!.exec('DELETE FROM live_meeting_journal'); } catch (_) { /* table may not exist */ }
                 try { this.db!.exec('DELETE FROM live_meeting_usage_overflow'); } catch (_) { /* table may not exist */ }
+                try { this.db!.exec('DELETE FROM live_meeting_images'); } catch (_) { /* table may not exist */ }
+                this.storedLiveImages = new WeakMap();
                 // Folders, tags, people and companies hold what the meetings said
                 // about people (and the user's notes on them): all data.
                 for (const table of ORGANISE_TABLES) {
