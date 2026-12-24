@@ -20569,6 +20569,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         });
       }
 
+      // The model wrote nothing: the normal chat answers instead of an empty card.
+      if (!abortController.signal.aborted && !ragLiveAnswer.trim()) return { fallback: true };
+
       // See the meeting-scoped handler's identical comment above — a stale
       // complete event for a superseded live query would otherwise finalize
       // the NEW placeholder as done before its first real chunk arrives.

@@ -613,6 +613,24 @@ const CANNED_FALLBACK_PHRASES = [
   "i can't answer",
   "i don't know",
 ];
+/**
+ * The failure a custom endpoint reports inside its event stream (OpenRouter and
+ * other gateways answer 200 first, then send an error frame), or null for an
+ * ordinary frame. Status and the provider's error id only: the message can
+ * quote the request, and this error is logged.
+ */
+function customStreamFailure(json: any): (Error & { status?: number }) | null {
+  const err = json?.error;
+  const id = err && typeof err === 'object' ? (err.code ?? err.type ?? '') : '';
+  const named = typeof err === 'string' ? err.trim() : (id || err?.message);
+  if (!named && json?.choices?.[0]?.finish_reason !== 'error') return null;
+  const status = Number(id);
+  return Object.assign(
+    new Error(`Custom Provider stream error${id ? ` (${String(id).slice(0, 60)})` : ''}`),
+    status >= 400 && status < 600 ? { status } : {},
+  );
+}
+
 function isCannedFallbackPhrase(text: string): boolean {
   // Strip trailing/leading punctuation and whitespace so "I'm not sure." and
   // "I'm not sure!" still match, but a longer sentence built around the same
@@ -1710,14 +1728,14 @@ export class LLMHelper {
    * private_vision an image arriving here is exactly the send the setting
    * promises never happens.
    */
-  private assertOutboundImagesAllowed(provider: string, hasImages: boolean): void {
+  private assertOutboundImagesAllowed(provider: string, hasImages: boolean, customProvider: CustomProvider | null = this.customProvider): void {
     // The custom label alone cannot say whether the pixels stay on the machine —
     // the same label covers a loopback Ollama gateway and a public OpenRouter
     // endpoint — so the active provider's own host classification is supplied.
     // Without it, widening anyLocalVisionProviderConfigured() to count local
     // custom providers produced the worst of both: the gate promised local
     // vision, and then THIS boundary threw VisionPolicyError at dispatch.
-    if (hasImages && !isLocalVisionProvider(provider, { customProviderIsLocal: customProviderIsLocal(this.customProvider) })
+    if (hasImages && !isLocalVisionProvider(provider, { customProviderIsLocal: customProviderIsLocal(customProvider) })
       && readScreenUnderstandingMode() === 'private_vision') {
       throw new VisionPolicyError(provider, PRIVATE_VISION_NO_LOCAL_MESSAGE);
     }
@@ -1749,8 +1767,10 @@ export class LLMHelper {
    * refuses. A NEW provider method is covered only when it is added here and to
    * that enumeration — nothing about the shape of the code makes it automatic.
    */
-  private assertOutboundScopes(provider: string, text: string, imagePaths?: string[], extraScopes: ProviderDataScope[] = []): void {
-    this.assertOutboundImagesAllowed(provider, Boolean(imagePaths?.length) || extraScopes.includes('screenshots'));
+  private assertOutboundScopes(provider: string, text: string, imagePaths?: string[], extraScopes: ProviderDataScope[] = [],
+    // For the 'custom_provider' label: the endpoint this payload goes to, when it is not the selected one (a spare).
+    customProvider: CustomProvider | null = this.customProvider): void {
+    this.assertOutboundImagesAllowed(provider, Boolean(imagePaths?.length) || extraScopes.includes('screenshots'), customProvider);
     // LAST-BOUNDARY disabled-provider check. The client getters stop every
     // cascade branch from selecting a switched-off provider; this is the
     // backstop for a path that reaches a provider call another way (the custom
@@ -1765,15 +1785,15 @@ export class LLMHelper {
     // is local; this is the backstop for every way a payload can still reach
     // a cloud provider after that — a cloud spare behind a local endpoint, a
     // Background Model pick, a selection changed mid-turn. Fails closed.
-    if (hasOnDeviceScreenText(text) && !this.outboundLabelIsOnDevice(provider)) {
+    if (hasOnDeviceScreenText(text) && !this.outboundLabelIsOnDevice(provider, customProvider)) {
       throw new VisionPolicyError(provider, ON_DEVICE_SCREEN_REFUSED_MESSAGE);
     }
     assertProviderDataScopes(provider, this.scopesForPayload(text, imagePaths, extraScopes), this.getProviderScopePolicy());
   }
 
   /** Is this outbound label a provider on this device? Only a custom or cURL endpoint can be; every named provider is hosted. */
-  private outboundLabelIsOnDevice(provider: string): boolean {
-    if (provider === 'custom_provider') return customProviderIsLocal(this.customProvider);
+  private outboundLabelIsOnDevice(provider: string, customProvider: CustomProvider | null = this.customProvider): boolean {
+    if (provider === 'custom_provider') return customProviderIsLocal(customProvider);
     if (provider === 'custom_curl') return customProviderIsLocal(this.activeCurlProvider);
     return false;
   }
@@ -3577,7 +3597,7 @@ export class LLMHelper {
    * up.
    *
    * Deliberately does NOT include a configured-but-not-active custom provider,
-   * even though installConfiguredCustomForRace exists for the Natively race.
+   * even though addConfiguredCustomRung exists for the Natively race.
    * That helper temporarily reassigns `this.customProvider`, and while it is
    * swapped answerLatencyKey() resolves to the WRONG provider — a first token
    * arriving in that window would file the latency sample under a gateway the
@@ -3931,37 +3951,35 @@ export class LLMHelper {
 
   /**
    * Add a configured custom provider as a rung in the Natively TTFT race.
-   * Returns a restore thunk (or null if no configured custom was found) — the
-   * caller MUST invoke it after the race so `this.customProvider` reflects the
-   * user's actual selection, not the temporary fallback install.
+   *
+   * The spare goes to streamWithCustom as an argument. It used to be installed
+   * on `this.customProvider` until the race ended, which is the whole answer: a
+   * second question in that time went to the spare instead of Natively, and a
+   * model the user picked meanwhile was put back (2026-12-24).
    *
    * `textProviders` is mutated in place to add the rung. `finalSystemPrompt`
    * is passed through to streamWithCustom as-is.
    */
-  private installConfiguredCustomForRace(
+  private addConfiguredCustomRung(
     textProviders: TextStreamProvider[],
     message: string,
     context: string | undefined,
     finalSystemPrompt: string,
     isMultimodal: boolean,
     imagePaths?: string[],
-  ): (() => void) | null {
+  ): void {
     const configuredCustomForRace = this.pickConfiguredCustomProviderForFallback();
-    if (!configuredCustomForRace) return null;
+    if (!configuredCustomForRace) return;
     // Local-only guard — mirror of the rung #6 gate in _streamChatInner. A
     // local-only user (Ollama/Whisper) must NEVER have a saved cloud custom
     // provider appear in the race. streamWithCustom has no internal guard,
     // so we add the rung conditionally here.
-    if (this.isLocalOnlyMode) return null;
-    if (isMultimodal && imagePaths) return null; // vision path handles images
-    const prevCustom = this.customProvider;
-    this.customProvider = configuredCustomForRace;
-    let prio = textProviders.length;
+    if (this.isLocalOnlyMode) return;
+    if (isMultimodal && imagePaths) return; // vision path handles images
     textProviders.push({
-      id: 'custom', name: `Custom (${configuredCustomForRace.name})`, isLocal: false, priority: prio++,
-      open: (sig) => this.streamWithCustom(message, context, undefined, finalSystemPrompt, sig),
+      id: 'custom', name: `Custom (${configuredCustomForRace.name})`, isLocal: false, priority: textProviders.length,
+      open: (sig) => this.streamWithCustom(message, context, undefined, finalSystemPrompt, sig, configuredCustomForRace),
     });
-    return () => { this.customProvider = prevCustom; };
   }
 
   private buildCodexCliPrompt(userContent: string, systemPrompt?: string): string {
@@ -4782,6 +4800,10 @@ export class LLMHelper {
           }
           this.rateLimitCircuit.set(circuitKey, c);
         }
+
+        // The last try: the next provider is waited for, so go to it at once
+        // (it waited 1.6 s here), and say what failed.
+        if (i === retries - 1) throw Object.assign(new Error("Model busy, try again"), { cause: e, ...(status ? { status } : {}) });
 
         console.warn(`[LLMHelper] Transient error (${status || msg.slice(0, 40)}). Retrying in ${delay}ms...`);
         await new Promise(r => setTimeout(r, delay));
@@ -7012,6 +7034,7 @@ let isMultimodal = !!(imagePaths?.length);
     const budgetMs = this.fastPickFirstTokenBudgetMs(pick);
     const it = pick.stream[Symbol.asyncIterator]();
     let spoke = false;
+    let ended = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stalled = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new FastPickFailure('stall', `no first word within ${budgetMs}ms`)), budgetMs);
@@ -7020,22 +7043,22 @@ let isMultimodal = !!(imagePaths?.length);
     try {
       while (true) {
         const next = spoke ? await it.next() : await Promise.race([it.next(), stalled]);
-        if (next.done) break;
+        if (next.done) { ended = true; break; }
         if (!spoke && typeof next.value === 'string' && next.value.trim()) {
           spoke = true;
           clearTimeout(timer);
         }
         yield next.value;
       }
-    } catch (e: any) {
-      if (e?.name === 'FastPickFailure') {
-        ctl.abort();
-        // Not awaited: a generator still parked in next() would hold it.
-        it.return?.(undefined)?.catch?.(() => { /* already closing */ });
-      }
-      throw e;
     } finally {
       clearTimeout(timer);
+      // A stall, or the reader stopped (a repeating answer that was cut off):
+      // the provider must stop writing too. Not awaited: a generator still
+      // parked in next() would hold it.
+      if (!ended) {
+        ctl.abort();
+        it.return?.(undefined)?.catch?.(() => { /* already closing */ });
+      }
     }
     if (!spoke) throw new FastPickFailure('empty', 'the fast answer was empty');
   }
@@ -7520,7 +7543,10 @@ let isMultimodal = !!(imagePaths?.length);
     // Re-entering here would bill it a second time, milliseconds after it failed.
     // The signal goes with it: a superseded judge stops the ladder's rotations
     // and backoffs instead of walking them for a verdict nobody will read.
-    return this.generateContentStructured(message, { signal });
+    // The scope too: with "Transcript" off for cloud providers every rung above
+    // refuses, and this ladder's Gemini rung then sent the transcript anyway
+    // (2026-12-24). It goes to Ollama when that is in use, or nowhere.
+    return this.generateContentStructured(message, { signal, dataScopes: ['transcript'] });
   }
 
   public async generateContentStructured(
@@ -10833,6 +10859,15 @@ let isMultimodal = !!(imagePaths?.length);
         // CACHE: pass system separately so Groq prefix-cache hits across turns.
         providers.push({ name: `Groq (${textGroq})`, execute: () => this.streamWithGroq(userContent, textGroq, groqSystemForCache, abortSignal) });
       }
+      // The selected model, when its provider has no rung above: a custom or
+      // cURL endpoint, OpenRouter, LiteLLM, NVIDIA NIM, Sidrune, 9Router,
+      // AgentRouter, OpenCode or Antigravity. Without it a user of only one of
+      // those was told "No AI provider configured" when searching their
+      // meetings, while live chat answered on it (2026-12-24). Last, as in the
+      // structured ladder: nobody with a rung above moves to another model.
+      if (this.activeModelIsUserEndpoint() || (!this.ownEndpointSelected() && this.isAntigravityModel(this.currentModelId))) {
+        providers.push({ name: 'Selected model', execute: () => this.streamOnSelectedModel(userContent, skipSystemPrompt ? undefined : (v2StreamBase ?? HARD_SYSTEM_PROMPT), abortSignal) });
+      }
     }
 
     if (providers.length === 0) {
@@ -10902,6 +10937,7 @@ let isMultimodal = !!(imagePaths?.length);
     // Total-output budget, shared across every rotation so a looping provider
     // cannot get a fresh 16k on each retry. See capOutput.
     const outputBudget: { chars: number; truncated?: boolean } = { chars: 0 };
+    let firstError = '';
 
     for (let rotation = 0; rotation < MAX_FULL_ROTATIONS; rotation++) {
       if (abortSignal?.aborted) return;
@@ -10938,6 +10974,7 @@ let isMultimodal = !!(imagePaths?.length);
             return;
           }
           console.warn(`[LLMHelper] ⚠️ ${provider.name} failed: ${err.message}`);
+          firstError ||= String(err?.message ?? '');
           // Continue to next provider
         }
       }
@@ -10945,7 +10982,26 @@ let isMultimodal = !!(imagePaths?.length);
 
     // Truly exhausted after all rotations
     console.error(`[LLMHelper] ❌ All providers exhausted after ${MAX_FULL_ROTATIONS} rotations`);
-    yield "All AI services are currently unavailable. Please check your API keys and try again.";
+    // The user's own endpoint alone: its reason, as live chat shows it. The
+    // first one: after some failures the breaker answers 503 in its place.
+    yield providers.length === 1 && isProviderErrorProse(firstError)
+      ? firstError
+      : "All AI services are currently unavailable. Please check your API keys and try again.";
+  }
+
+  /** streamChatWithGemini's rung for the selected model: live chat's route, with nothing of the mode or the profile added. */
+  private async *streamOnSelectedModel(message: string, systemPrompt: string | undefined, abortSignal?: AbortSignal): AsyncGenerator<string, void, unknown> {
+    // A caller whose message carries its own instructions passes no system
+    // prompt; without one here the live copilot's would be used.
+    const { stream, outcome } = this.streamChatWithOutcome(message, undefined, undefined, systemPrompt ?? 'Follow the instructions in the message.', true, true, [], abortSignal);
+    for await (const chunk of stream) {
+      // A failing endpoint leaves a sentence, not an error. Thrown, so that the
+      // loop tries again as it does for every other rung.
+      if (isProviderErrorProse(chunk)) throw new Error(chunk.trim());
+      yield chunk;
+    }
+    // Cut off: the caller's loop reports it as it does for any rung that dies after its first word.
+    if (outcome.truncated) throw new Error(`the answer stopped early${outcome.reason ? ` (${outcome.reason})` : ''}`);
   }
 
   // ════════════════════════════════════════════════════════════════════════
@@ -13444,12 +13500,14 @@ let isMultimodal = !!(imagePaths?.length);
       // failure sentence below is still the last word — it just now speaks only
       // once every rung, including the hedge, has failed.
       const commit = { emitted: false };
+      // This turn's endpoint, also for a parallel retry opened after the user picked another model.
+      const endpoint = this.customProvider;
       try {
         yield* this.trackCommit(
           this.streamSelectedProviderWithFailover({
             id: 'custom',
-            name: `Custom (${this.customProvider.name})`,
-            open: (sig) => this.streamWithCustom(message, context, imagePaths, finalSystemPrompt, sig),
+            name: `Custom (${endpoint.name})`,
+            open: (sig) => this.streamWithCustom(message, context, imagePaths, finalSystemPrompt, sig, endpoint),
             userContent, finalSystemPrompt, thinkingBudget, abortSignal,
             hasImages: Boolean(isMultimodal && imagePaths?.length),
           }),
@@ -13845,12 +13903,7 @@ let isMultimodal = !!(imagePaths?.length);
         // dead. Image-bearing requests skip this rung (custom providers typically
         // can't carry images unless explicitly multimodal-flagged) — the vision
         // chain at streamVisionWithFallback handles image scenarios.
-        //
-        // streamWithCustom reads `this.customProvider` from the instance, so we
-        // install the picked one for the duration of the race and restore in
-        // the outer finally below. The race is bounded — install/restore is a
-        // synchronous span, no concurrent streams see the temporary install.
-        const raceCustomRestore = this.installConfiguredCustomForRace(textProviders, message, context, finalSystemPrompt, isMultimodal, imagePaths);
+        this.addConfiguredCustomRung(textProviders, message, context, finalSystemPrompt, isMultimodal, imagePaths);
 
         // Let a configured spare actually land when the gateway stalls
         // (2026-09-10). Measured with api.natively.software flapping and a
@@ -13877,7 +13930,17 @@ let isMultimodal = !!(imagePaths?.length);
         }
 
         if (textProviders.length > 0) {
-          const ordered = orderTextByHealth(textProviders, this.textHealth, Date.now());
+          const now = Date.now();
+          // Natively is the user's pick and stays first while it is healthy, as
+          // the picked Gemini model does in streamGeminiTextCascade. Ordered by
+          // measured first word alone, a faster spare took over for the rest of
+          // the session after one failed turn, or as soon as the user came here
+          // from another model (2026-12-24). An open breaker still moves it back.
+          const nativelyRung = textProviders[0];
+          const healthOrdered = orderTextByHealth(textProviders, this.textHealth, now);
+          const ordered = (this.textHealth.get(nativelyRung.id)?.openUntil ?? 0) <= now
+            ? [nativelyRung, ...healthOrdered.filter((p) => p !== nativelyRung)]
+            : healthOrdered;
           const raceStart = Date.now();
           let committedProvider: string | null = null;
           telemetryService.track({ name: 'provider_race_started', properties: { candidates: ordered.map(p => p.id), path: 'text' } });
@@ -13936,10 +13999,6 @@ let isMultimodal = !!(imagePaths?.length);
             console.warn('[LLMHelper] Text TTFT race exhausted, falling through to Gemini:', raceErr?.message);
             telemetryService.track({ name: 'provider_error', durationMs: Date.now() - raceStart, properties: { path: 'text', stage: 'race_exhausted' } });
             // Fall through to the Gemini block below as the final safety net.
-          } finally {
-            // Restore this.customProvider in case installConfiguredCustomForRace
-            // swapped it for the duration of the race.
-            if (raceCustomRestore) raceCustomRestore();
           }
         }
       }
@@ -14028,8 +14087,7 @@ let isMultimodal = !!(imagePaths?.length);
     // `this.customProvider` is null in that scenario (setModel wipes it on a
     // non-custom selection), so the early-return at the top of _streamChatInner
     // does not fire. We consult `this.configuredCustomProviders` (preserved
-    // across setModel) and temporarily install the picked one as the active
-    // customProvider for the duration of the streamWithCustom call only.
+    // across setModel) and hand the picked one to streamWithCustom.
     //
     // Text-only — if a multimodal request falls through to here, skip the custom
     // rung (it may silently drop the image) and let the final throw fire. The
@@ -14040,11 +14098,9 @@ let isMultimodal = !!(imagePaths?.length);
     // (settings flag isLocalOnlyMode=true) MUST NOT have a saved custom cloud
     // gateway fire as a fallback. streamWithCustom has no internal
     // isLocalOnlyMode guard (unlike every other cloud provider below), so the
-    // gate lives here. Same guard is mirrored in installConfiguredCustomForRace
+    // gate lives here. Same guard is mirrored in addConfiguredCustomRung
     // so the Natively TTFT race also respects local-only.
     if (configuredCustom && !this.isLocalOnlyMode && !(isMultimodal && imagePaths)) {
-      const prevCustom = this.customProvider;
-      this.customProvider = configuredCustom;
       // One-shot telemetry — only log the first time the fallback consults the
       // configured custom list (so the log isn't spammed on every chat).
       if (!this.configuredCustomSkipLogged) {
@@ -14053,7 +14109,7 @@ let isMultimodal = !!(imagePaths?.length);
       }
       this.noteAnsweringAi(abortSignal, 'custom');
       try {
-        yield* this.trackCommit(this.streamWithCustom(message, context, undefined, finalSystemPrompt, abortSignal), commit);
+        yield* this.trackCommit(this.streamWithCustom(message, context, undefined, finalSystemPrompt, abortSignal, configuredCustom), commit);
         return;
       } catch (e: any) {
         if (commit.emitted) {
@@ -14066,11 +14122,6 @@ let isMultimodal = !!(imagePaths?.length);
         lastProviderError = e;
         this.noteAiFailed(abortSignal, e);
         console.warn(`[LLMHelper] Configured custom last-resort failed: ${e?.message || e}`);
-      } finally {
-        // Restore — never leave a non-active customProvider on the instance,
-        // since downstream code (assertOutboundScopes, vision chain, etc.) reads
-        // this.customProvider and would otherwise fire for the wrong provider.
-        this.customProvider = prevCustom;
       }
     }
 
@@ -15480,6 +15531,7 @@ let isMultimodal = !!(imagePaths?.length);
 
     const decoder = new TextDecoder();
     let buffer = '';
+    let said = false;
     try {
       const streamBody: any = {
         model: ollamaModel,
@@ -15554,33 +15606,35 @@ let isMultimodal = !!(imagePaths?.length);
         while ((nl = buffer.indexOf('\n')) !== -1) {
           const line = buffer.slice(0, nl).trim();
           buffer = buffer.slice(nl + 1);
-          if (!line) continue;
-          try {
-            const json = JSON.parse(line);
-            const piece = json?.message?.content;
-            if (piece) yield piece;
-            if (json?.done) return;
-          } catch {
-            // ignore partial json
-          }
+          const { piece, done } = LLMHelper.readOllamaLine(line);
+          if (piece) { said = true; yield piece; }
+          if (done) return;
         }
       }
       const tail = (buffer + decoder.decode()).trim();
       if (tail) {
-        try {
-          const json = JSON.parse(tail);
-          const piece = json?.message?.content;
-          if (piece) yield piece;
-        } catch {
-          // ignore
-        }
+        const { piece } = LLMHelper.readOllamaLine(tail);
+        if (piece) { said = true; yield piece; }
       }
     } catch (e: any) {
       if (strictErrors) throw e;
+      // The caller stopped it: not a failure, and nobody is reading.
+      if (abortSignal?.aborted) return;
       console.error('[LLMHelper] Ollama streaming failed:', e?.message || e);
       this.noteAnswerError(abortSignal, e);
+      // Stopped in the middle: marked cut off, like every other provider. The
+      // sentence below behind half an answer read as part of it.
+      if (said) { yield LLMHelper.TRUNCATION_SENTINEL; return; }
       yield `Error: Failed to stream from Ollama (${e?.message || 'unknown'}).`;
     }
+  }
+
+  /** One line of Ollama's /api/chat stream. Throws the error Ollama reports in it: `{"error": …}` can come after half an answer, with HTTP 200. */
+  private static readOllamaLine(line: string): { piece: string; done: boolean } {
+    let json: any;
+    try { json = JSON.parse(line); } catch { return { piece: '', done: false }; } // partial JSON
+    if (json?.error) throw new Error(typeof json.error === 'string' ? json.error : JSON.stringify(json.error));
+    return { piece: json?.message?.content || '', done: json?.done === true };
   }
 
   /** One-shot, abort-aware raw cURL adapter for Direct Assist. */
@@ -15694,7 +15748,7 @@ let isMultimodal = !!(imagePaths?.length);
         throw new ProviderDisabledError(selectedCustomProvider.id);
       }
     } else {
-      this.assertOutboundScopes('custom_provider', message, imagePaths);
+      this.assertOutboundScopes('custom_provider', message, imagePaths, [], selectedCustomProvider);
     }
 
     const curlCommand = selectedCustomProvider.curlCommand;
@@ -15891,31 +15945,18 @@ let isMultimodal = !!(imagePaths?.length);
       // !yieldedAny fallback, and without the path the user saw
       // `{"data":{"answer":"..."}}` instead of the answer.
       //
-      // Safe to pass unconditionally: parseStreamLine ignores it for `data: `
+      // Safe to pass unconditionally: parseStreamLine ignores it for `data:`
       // SSE frames, which are deltas a whole-body path cannot address, and
       // applies it only to a complete JSON object.
       const parseCompleteChunkFrame = (): { complete: boolean; item: string | null } => {
         const trimmed = lineBuffer.trim();
-        if (!trimmed) return { complete: false, item: null };
-        if (trimmed.startsWith('data: ')) {
-          const payload = trimmed.slice(6).trim();
-          if (payload === '[DONE]') return { complete: true, item: null };
-          try {
-            JSON.parse(payload);
-            return { complete: true, item: this.parseStreamLine(trimmed, this.customProvider?.responsePath) };
-          } catch {
-            return { complete: false, item: null };
-          }
-        }
-        if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-          try {
-            JSON.parse(trimmed);
-            return { complete: true, item: this.parseStreamLine(trimmed, this.customProvider?.responsePath) };
-          } catch {
-            return { complete: false, item: null };
-          }
-        }
-        return { complete: false, item: null };
+        const payload = trimmed.startsWith('data:') ? trimmed.slice(5).trim()
+          : trimmed.startsWith('{') && trimmed.endsWith('}') ? trimmed : '';
+        if (!payload) return { complete: false, item: null };
+        if (payload === '[DONE]') return { complete: true, item: null };
+        try { JSON.parse(payload); } catch { return { complete: false, item: null }; }
+        // Outside the try: an error the endpoint reports in the frame is thrown.
+        return { complete: true, item: this.parseStreamLine(trimmed, selectedCustomProvider.responsePath) };
       };
 
       // @ts-ignore
@@ -15931,7 +15972,7 @@ let isMultimodal = !!(imagePaths?.length);
         for (const line of lines) {
           if (line.trim().length === 0) continue;
 
-          const items = this.parseStreamLine(line, this.customProvider?.responsePath);
+          const items = this.parseStreamLine(line, selectedCustomProvider.responsePath);
           if (items) {
             yield items;
             yieldedAny = true;
@@ -15957,7 +15998,7 @@ let isMultimodal = !!(imagePaths?.length);
       fullBody += decoderTail;
       lineBuffer += decoderTail;
       if (lineBuffer.trim().length > 0) {
-        const item = this.parseStreamLine(lineBuffer, this.customProvider?.responsePath);
+        const item = this.parseStreamLine(lineBuffer, selectedCustomProvider.responsePath);
         if (item) {
           yield item;
           yieldedAny = true;
@@ -15966,14 +16007,15 @@ let isMultimodal = !!(imagePaths?.length);
 
       // If no SSE content was yielded, try parsing the full body as JSON
       // This handles non-streaming responses (e.g. Ollama with stream: false)
-      // But skip if it looks like SSE data (starts with "data: ")
-      if (!yieldedAny && fullBody.trim().length > 0 && !fullBody.trim().startsWith("data: ")) {
+      // But skip an event stream, whichever field or comment it opens with:
+      // its frames are not an answer.
+      if (!yieldedAny && fullBody.trim().length > 0 && !/^\s*(?:data|event|id|retry)?:/.test(fullBody)) {
         try {
           const data = JSON.parse(fullBody);
           // Whole-body branch only. parseStreamLine deliberately keeps using the
           // shape heuristics: a responsePath aimed at a complete response body
           // does not resolve against an SSE delta chunk.
-          const extracted = this.extractCustomAnswer(data, this.customProvider?.responsePath);
+          const extracted = this.extractCustomAnswer(data, selectedCustomProvider.responsePath);
           if (extracted) yield extracted;
         } catch {
           // Not JSON, yield raw text if it's not looking like garbage
@@ -16025,18 +16067,22 @@ let isMultimodal = !!(imagePaths?.length);
     const trimmed = line.trim();
     if (!trimmed) return null;
 
-    // 1. Handle SSE (data: ...)
+    // 1. Handle SSE (data: ...). The space after the colon is optional, and
+    //    some gateways leave it out: read as "data: " only, their raw frames
+    //    were shown as the answer.
     //    NO responsePath here on purpose: an SSE frame is a DELTA, and a path
     //    written for a complete response body ("data.answer") does not address
     //    one. Shape detection is the right tool for a delta.
-    if (trimmed.startsWith("data: ")) {
-      if (trimmed === "data: [DONE]") return null;
-      try {
-        const json = JSON.parse(trimmed.substring(6));
-        return this.extractFromCommonFormats(json);
-      } catch {
-        return null;
-      }
+    if (trimmed.startsWith("data:")) {
+      const payload = trimmed.slice(5).trim();
+      if (payload === "[DONE]") return null;
+      let json: any;
+      try { json = JSON.parse(payload); } catch { return null; }
+      // An endpoint that fails after the 200 says so in a frame. Skipped, half
+      // an answer looked finished, and an empty one had no reason.
+      const failure = customStreamFailure(json);
+      if (failure) throw failure;
+      return this.extractFromCommonFormats(json);
     }
 
     // 2. Handle raw JSON chunks (Ollama/Generic).
@@ -16155,7 +16201,9 @@ let isMultimodal = !!(imagePaths?.length);
   public isUsingNativelyServerCascade(): boolean {
     const pick = this.fastPickForTextTurn();
     if (pick) return pick.family === 'natively';
-    return this.currentModelId === 'natively';
+    // Not `currentModelId === 'natively'`: it stays 'natively' after a switch to
+    // Ollama or a custom endpoint, whose slow first word then got this route's 13 s.
+    return this.nativelyIsActiveModel();
   }
 
   /**
@@ -16323,7 +16371,7 @@ let isMultimodal = !!(imagePaths?.length);
     const route = (() => {
       if (pick) return this.fastPickRoute(pick.family);
       if (this.isUsingOllama() || this.isUsingCodexCli()) return 'local' as const;
-      const nativelyCascade = this.currentModelId === 'natively';
+      const nativelyCascade = this.nativelyIsActiveModel();
       if (hasImages && !nativelyCascade) return 'vision' as const;
       if (nativelyCascade) return 'server_cascade' as const;
       if (this.activeModelIsUserEndpoint()) return 'user_endpoint' as const;
@@ -18638,6 +18686,10 @@ let isMultimodal = !!(imagePaths?.length);
     if (outcome.truncated) {
       throw new Error('Generation ended before completion (provider stream truncated) — partial output discarded rather than saved as complete.');
     }
+    // The sentence the overlay shows when a custom endpoint or Ollama fails. A
+    // caller here would paste it as the dictated text, or save it as a button's
+    // instruction.
+    if (isProviderErrorProse(fullResponse)) throw new Error(fullResponse.trim());
     return fullResponse;
   }
 

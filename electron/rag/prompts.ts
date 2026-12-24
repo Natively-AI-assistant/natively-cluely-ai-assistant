@@ -114,8 +114,8 @@ export function buildRAGPrompt(
 
     const intentHint = INTENT_HINTS[intent] || '';
 
-    return systemPrompt
-        .replace('{intentHint}', intentHint)
-        .replace('{context}', context)
-        .replace('{query}', query);
+    // One pass with a function: chained replaces read `$&` and `$'` in the user's
+    // words as patterns, and put the question into a "{query}" someone had said.
+    const slots: Record<string, string> = { '{intentHint}': intentHint, '{context}': context, '{query}': query };
+    return systemPrompt.replace(/\{(?:intentHint|context|query)\}/g, (slot) => slots[slot]);
 }

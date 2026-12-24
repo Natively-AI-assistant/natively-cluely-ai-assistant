@@ -14,6 +14,8 @@
 // deterministic, bounded, and never throws. Cross-session recall is delegated to an
 // injected long-term provider (Noop by default — the app works with memory disabled).
 
+import { isProviderTransportError } from '../llm/answerPolish';
+
 export interface ConversationTurn {
   sessionId: string;
   meetingId?: string;
@@ -74,6 +76,8 @@ export class ConversationMemoryService {
       summary: summarize(turn.userMessage, turn.assistantAnswer),
       entities: turn.entities ?? entitiesOf(`${turn.userMessage} ${turn.assistantAnswer}`),
     };
+    // A provider's failure is not something the assistant said.
+    if (isProviderTransportError(turn.assistantAnswer || '')) return stored;
     try {
       const arr = this.bySession.get(turn.sessionId) || [];
       arr.push(stored);

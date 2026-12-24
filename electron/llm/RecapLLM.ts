@@ -3,6 +3,7 @@ import { UNIVERSAL_RECAP_PROMPT } from "./prompts";
 import { TINY_RECAP_PROMPT } from "./tinyPrompts";
 import { resolveSystemPrompt, tierForPromptTier } from "./promptSystem";
 import { buildQuickActionTurn, responseLanguageIsPinned } from "./quickActionTurn";
+import { isProviderErrorProse } from "./streamFallbackEngine";
 
 export class RecapLLM {
     private llmHelper: LLMHelper;
@@ -33,6 +34,9 @@ export class RecapLLM {
             const stream = this.llmHelper.streamChat(message, undefined, undefined, promptOverride, true);
             let fullResponse = "";
             for await (const chunk of stream) fullResponse += chunk;
+            // "" makes the caller try this block again later. The failure
+            // sentence stood in the meeting's memory for the lines it covered.
+            if (isProviderErrorProse(fullResponse)) return "";
             return this.clampRecapResponse(fullResponse);
         } catch (error) {
             console.error("[RecapLLM] Generation failed:", error);

@@ -3,6 +3,7 @@
 // Extracted from IntelligenceManager to decouple state management from LLM orchestration.
 
 import { RecapLLM } from './llm';
+import { isProviderTransportError } from './llm/answerPolish';
 import { isVerboseLogging } from './verboseLog';
 import { makeUsagePreviews } from './services/meeting/usagePreviews';
 import type { AttemptId, TurnIdentity } from './llm/turnIdentity';
@@ -703,6 +704,14 @@ export class SessionTracker {
             return false;
         }
 
+        // The provider failed and the user was shown why. That is no answer: kept
+        // as one, the next prompt read "Error: Custom Provider returned HTTP 503"
+        // as what the assistant had said. One chokepoint, as for the gist above.
+        if (isProviderTransportError(cleanText)) {
+            console.warn(`[SessionTracker] Ignored a provider failure message`);
+            return false;
+        }
+
         this.contextItems.push({
             role: 'assistant',
             text: cleanText,
@@ -1174,6 +1183,7 @@ export class SessionTracker {
             const answer = typeof entry.answer === 'string' ? entry.answer.trim() : '';
             if (!question || !answer) continue;
             if (question === 'Clarify Question' || question === 'Recap Meeting') continue;
+            if (isProviderTransportError(answer)) continue; // usage, but not an answer to go on from
 
             return { question, answer, timestamp: entry.timestamp };
         }

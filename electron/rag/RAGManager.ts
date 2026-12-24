@@ -46,6 +46,7 @@ export const RAG_STREAM_INCOMPLETE_CODA = '\n\n_(Answer incomplete — the model
 async function* raceGeneratorWithDeadline(
     stream: AsyncGenerator<string, void, unknown>,
     stallMs: number,
+    onStall: () => void,
 ): AsyncGenerator<string, void, unknown> {
     const DEADLINE = Symbol('rag-stream-deadline');
     try {
@@ -63,6 +64,7 @@ async function* raceGeneratorWithDeadline(
             if (timer) clearTimeout(timer);
             if (res === DEADLINE) {
                 console.warn(`[RAGManager] Stream stalled for ${stallMs}ms — aborting.`);
+                onStall();
                 try { const p = stream.return?.(undefined); if (p && typeof (p as any).then === 'function') (p as Promise<unknown>).catch(() => {}); } catch { /* already closed */ }
                 return;
             }
@@ -382,22 +384,40 @@ export class RAGManager {
 
     private async *streamMeetingAnswer(prompt: string, abortSignal?: AbortSignal): AsyncGenerator<string, void, unknown> {
         if (!this.llmHelper) throw new Error('LLM helper not initialized');
-        // Stream response
+        if (abortSignal?.aborted) return;
         const streamOutcome: { incomplete?: boolean } = {};
-        const stream = this.llmHelper.streamChatWithGemini(prompt, undefined, undefined, true, undefined, streamOutcome);
-
-        for await (const chunk of raceGeneratorWithDeadline(stream, RAG_STREAM_STALL_MS)) {
-            if (abortSignal?.aborted) break;
-            yield chunk;
+        // Ends the provider's call as soon as nobody reads it any more: Stop, a
+        // newer question, a stall. Leaving the loop alone did not: the provider
+        // went on writing, and billing, an answer that was thrown away.
+        const call = new AbortController();
+        const stop = () => call.abort();
+        abortSignal?.addEventListener('abort', stop, { once: true });
+        let stalled = false;
+        let started = false;
+        try {
+            const stream = this.llmHelper.streamChatWithGemini(prompt, undefined, undefined, true, call.signal, streamOutcome);
+            for await (const chunk of raceGeneratorWithDeadline(stream, RAG_STREAM_STALL_MS, () => { stalled = true; })) {
+                if (abortSignal?.aborted) break;
+                started = true;
+                yield chunk;
+            }
+        } finally {
+            abortSignal?.removeEventListener('abort', stop);
+            call.abort();
         }
+        if (abortSignal?.aborted) return;
+        // Silent before its first word: a failure, not an empty answer. The live
+        // question goes on to the normal chat, a meeting's page says it failed.
+        if (stalled && !started) throw new Error(`The AI did not answer within ${RAG_STREAM_STALL_MS / 1000} seconds`);
         // F7 (code-review 2026-08-14): surface an incomplete stream to the
         // reader. Without this, a capped or post-commit-failed stream ended
         // normally, ipcHandlers sent rag:stream-complete, and the renderer
         // finalized a mid-sentence bubble as a complete answer that then
         // entered conversation state. The coda makes the truncation VISIBLE
         // in the rendered/persisted answer (skipped on user abort — that is
-        // a cancellation, not a truncation).
-        if (streamOutcome.incomplete && !abortSignal?.aborted) {
+        // a cancellation, not a truncation). A stream that fell silent half
+        // way is cut off just the same (2026-12-24).
+        if (streamOutcome.incomplete || stalled) {
             yield RAG_STREAM_INCOMPLETE_CODA;
         }
     }
@@ -440,24 +460,7 @@ export class RAGManager {
         // Build prompt with intent hint
         const prompt = buildRAGPrompt(query, formatted, 'global', context.intent);
 
-        // Stream response
-        const streamOutcome: { incomplete?: boolean } = {};
-        const stream = this.llmHelper.streamChatWithGemini(prompt, undefined, undefined, true, undefined, streamOutcome);
-
-        for await (const chunk of raceGeneratorWithDeadline(stream, RAG_STREAM_STALL_MS)) {
-            if (abortSignal?.aborted) break;
-            yield chunk;
-        }
-        // F7 (code-review 2026-08-14): surface an incomplete stream to the
-        // reader. Without this, a capped or post-commit-failed stream ended
-        // normally, ipcHandlers sent rag:stream-complete, and the renderer
-        // finalized a mid-sentence bubble as a complete answer that then
-        // entered conversation state. The coda makes the truncation VISIBLE
-        // in the rendered/persisted answer (skipped on user abort — that is
-        // a cancellation, not a truncation).
-        if (streamOutcome.incomplete && !abortSignal?.aborted) {
-            yield RAG_STREAM_INCOMPLETE_CODA;
-        }
+        yield* this.streamMeetingAnswer(prompt, abortSignal);
     }
 
     /**

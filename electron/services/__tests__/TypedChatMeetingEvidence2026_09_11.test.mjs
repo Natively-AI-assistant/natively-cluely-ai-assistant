@@ -123,6 +123,9 @@ describe('rag:query-live records its turn', () => {
     // against a snapshot taken at request time, not at completion time.
     assert.match(live, /const manualActiveMode = ModesManager\.getInstance\(\)\.getActiveMode\(\);/);
     assert.match(live, /if \(!abortController\.signal\.aborted\) \{\s*event\.sender\.send\('rag:stream-complete', \{ live: true \}\);\s*recordLiveRagTurn\(event\.sender\.id, query, ragLiveAnswer, manualActiveMode\);/);
+    // An empty search answer goes on to the normal chat, before the card is told it is done (2026-12-24).
+    const empty = live.indexOf('if (!abortController.signal.aborted && !ragLiveAnswer.trim()) return { fallback: true };');
+    assert.ok(empty > 0 && empty < live.indexOf("event.sender.send('rag:stream-complete'"));
   });
   test('the recorder writes every history sink V3 writes', () => {
     assert.match(helper, /recordAnswerSummary\(\s*v3ConversationSessionId\(appState, senderId\)/);
