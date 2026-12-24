@@ -105,11 +105,24 @@ const COMPLAINT_RE = new RegExp([
   String.raw`\b(?:error|exception)\s+(?:(?:on|at)\s+line|in\s+(?:my|our|your|this|the\s+(?:code|function|solution|program)))\b`,
   // "Write me the corrected code, it throws a TypeError": there is code already.
   String.raw`\b(?:corrected|fixed|repaired)\s+(?:[\w+#'-]+\s+){0,2}(?:version|code|function|method|class|solution|query|script|program)\b`,
+  // "Write the function again without the exception"; not "... and tries again three times".
+  String.raw`\b(?:write|implement|code|do|solve)\s+(?:it|this|that|(?:the|this|that|my|your)\s+(?:[\w+#'-]+\s+){0,2}(?:code|function|method|class|solution|query|script|program|test))\s+(?:again|once\s+more)\b`,
 ].join('|'), 'i');
+
+// "Reverse a linked list, it crashes on the last node", "Throws on the second
+// pop.": what the code does is told, with "it" or without a subject. Crashing,
+// failing or looping forever is never what a task wants; throwing may be ("it
+// throws an exception when the stack is empty"), and then it says when.
+const TOLD = String.raw`(?:(?<!\b(?:if|when|whenever|once|until|unless|after|before|while|where|whether|that|as|case)\s)\bit\s+|(?:^|[,:(]|\bbut\b|\band\b)\s*(?=[tcfgrhis]))(?:(?:still|just|always|now|then|sometimes|only|also|often)\s+)?`;
+const IT_BREAKS_RE = new RegExp(String.raw`${TOLD}(?:crashes|fails(?!\s+fast)|is\s+broken|(?:(?:goes|runs|gets|falls)\s+(?:in\s?to\s+)?|(?:has|hits|causes|gives)\s+)?(?:an?\s+)?(?:infinite\s+loop|stack\s*overflow)(?=\s*$|\s+(?:on|at|for|with|in|when|if|after|error)\b))`, 'i');
+const IT_THROWS_RE = new RegExp(String.raw`${TOLD}(?:(?:throws|raises)\s+(?:on|at|for)\s+the\b|(?:throws|raises|hits|gets)\b[^.?!\n]{0,40}\b(?:\w*error|\w*exception)\b)|\bit\s+(?:(?:still|just|always|now|then|sometimes)\s+)?(?:returns|gives|shows|says|causes|prints)\b[^.?!\n]{0,40}\b(?:error|exception)\b|\bthe\s+(?:code|program|solution|output|query|script|build)\s+(?:\w+\s+)?${FAILS}|(?:^|,\s*)(?:an?\s+)?\w+(?:error|exception)\b`, 'i');
+const SAYS_WHEN_RE = /\b(?:if|when|whenever|unless|should|must|shall|(?:has|have|needs?)\s+to|in\s+case|invalid|bad|missing|negative|unknown|unsupported|illegal|duplicate)\b/i;
+const complains = (text: string): boolean => COMPLAINT_RE.test(text)
+  || text.split(/[.?!;\n]+/).some((said) => IT_BREAKS_RE.test(said.trim()) || (IT_THROWS_RE.test(said.trim()) && !SAYS_WHEN_RE.test(said)));
 
 /** An error word that belongs to the task ("... and throw an error on a missing key"), not to code that misbehaves. */
 const errorIsPartOfTheTask = (text: string): boolean =>
-  !DEBUG_RE.test(text.replace(new RegExp(TASK_ERROR_RE.source, 'gi'), ' ')) && !COMPLAINT_RE.test(text);
+  !DEBUG_RE.test(text.replace(new RegExp(TASK_ERROR_RE.source, 'gi'), ' ')) && !complains(text);
 
 /**
  * The question asks for NEW code ("write a function that ...", "implement a ...")
@@ -123,6 +136,24 @@ export function asksForNewCode(question: string | null | undefined): boolean {
 
 const isDebugAsk = (text: string): boolean => DEBUG_RE.test(text)
   && !(errorIsPartOfTheTask(text) && (asksForNewCode(text) || statesProblem(text, TASK_ERROR_RE)));
+
+// "Insert an element into a heap, what's the complexity?": a textbook operation is
+// named, nothing is to be solved, and the complexity is all that is asked.
+const STRUCTURE = String.raw`(?:(?:an?|the|two|some|any)\s+)?(?:(?:sorted|unsorted|balanced|unbalanced|singly|doubly|linked|binary|search|min|max|hash|dynamic|large|n\s+by\s+n)[\s-]+)*(?:hash\s*-?(?:maps?|tables?|sets?)|maps?|dictionar(?:y|ies)|dicts?|sets?|heaps?|(?:priority\s+)?queues?|arrays?|arraylists?|lists?|bsts?|trees?|tries?|stacks?|deques?|graphs?|matri(?:x|ces)|strings?|vectors?)(?:\s+(?:of|with)\s+(?:n|size\s+n)(?:\s+(?:elements|nodes|items|numbers|entries))?)?`;
+const ELEMENT = String.raw`(?:(?:an?|the|one|any|new|given|specific|last|first|single)\s+)*(?:element|node|item|value|key|entry|number|integer|record)s?`;
+const NAMED_ALGORITHM = String.raw`(?:with|using|by|via)\s+(?:an?\s+)?(?:(?:merge|quick|heap|bubble|insertion|selection|radix|counting|bucket|tim|shell)[\s-]?sort|bfs|dfs|(?:breadth|depth)[\s-]first(?:\s+search)?|(?:binary|linear)\s+search|recursion)`;
+const TEXTBOOK_OPERATION_RE = new RegExp(String.raw`^(?:(?:say|suppose|imagine|let'?s\s+say|you|we|i|want|need|have|to|can|could|would|how\s+(?:fast|quickly)|then|and)\s+)*(?:`
+  + String.raw`(?:insert|add|push|append|put|enqueue|delete|remove|pop|dequeue|search|find|look\s+up|get|access|read|fetch|update)\s+(?:for\s+)?${ELEMENT}(?:\s+(?:at|to|from|in|into|of|on|by|the|head|tail|front|back|end|middle|beginning|start|top|index))*(?:\s+${STRUCTURE})?`
+  + String.raw`|(?:traverse|iterate\s+over|loop\s+(?:over|through)|copy|concatenate|compare|multiply)\s+${STRUCTURE}(?:\s+${NAMED_ALGORITHM})?`
+  + String.raw`|(?:sort|search)\s+${STRUCTURE}\s+${NAMED_ALGORITHM}|given\s+${STRUCTURE})$`, 'i');
+const COMPLEXITY_QUESTION_RE = /^(?:(?:and|so|then)\s+)?(?:(?:what(?:'s|\s+is|\s+are|\s+would\s+be)?|tell\s+me|give\s+me)\s+)?(?:(?:the|its|time|space|and|worst|best|average|case|worst-case|best-case|average-case|overall|run-?time)\s+)*(?:complexit(?:y|ies)|big[- ]?o)(?:\s+(?:please|then|of\s+(?:that|this|it)))?$/i;
+
+/** Nothing but a textbook operation (or a structure) and, at the end, the question for its complexity. */
+function asksOnlyForTheComplexity(text: string): boolean {
+  const said = clausesOf(text.replace(/,/g, '\n')).filter(Boolean);
+  return said.length > 1 && COMPLEXITY_QUESTION_RE.test(said[said.length - 1])
+    && said.slice(0, -1).every((part) => TEXTBOOK_OPERATION_RE.test(part));
+}
 
 // A live follow-up carries the problem it is about (codingFollowup.ts,
 // withActiveCodingProblem). The ask and that problem are read apart, so "what's
@@ -171,7 +202,7 @@ export function detectCodingShape(question: string | null | undefined): CodingSh
   }
 
   if (DRY_RUN_RE.test(q)) return 'dry_run';
-  if (parts.some((p) => COMPLEXITY_RE.test(p) && !statesProblem(p, COMPLEXITY_RE) && !asksForNewCode(p))) return 'complexity';
+  if (parts.some((p) => COMPLEXITY_RE.test(p) && (asksOnlyForTheComplexity(p) || (!statesProblem(p, COMPLEXITY_RE) && !asksForNewCode(p))))) return 'complexity';
   if (COMPLEXITY_RE.test(parts[0])) return 'solve';
   if (BRUTE_RE.test(q)) return 'brute_force';
   if (OPTIMIZE_RE.test(q)) return 'optimize';

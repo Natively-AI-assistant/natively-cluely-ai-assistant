@@ -29,6 +29,10 @@ describe('a stated problem that names a complexity asks for the solution', () =>
     'Remove duplicates from a sorted array in place with O(1) extra space complexity',
     'Check if a string is a palindrome with constant space complexity',
     'Alright, next one. Given an array of integers, sort it in O(n log n) time complexity, right?',
+    "Merge two sorted lists, what's the time complexity?",
+    "Search an element in a rotated sorted array, what's the complexity?",
+    "Find the kth largest element in an array, what's the complexity?",
+    "Find the shortest path in a maze using BFS, what's the complexity?",
   ]) {
     test(q.slice(0, 70), () => assert.equal(detectCodingShape(q), 'solve'));
   }
@@ -51,6 +55,11 @@ describe('a task that names an error is a coding task, not a debugging one', () 
     'Implement a retry helper that catches the exception and tries again three times',
     'Please write a SQL query to list the failed logins with the error code 500',
     'Write a rate limiter that returns an error when the client sends too many requests',
+    // It says WHEN it throws: that is what the code is to do.
+    'Implement a config reader. It throws an exception when a key is missing.',
+    'Implement a retry helper: if it fails, try again up to three times and then throw the last error',
+    'Implement a circuit breaker which opens once the call fails five times',
+    'Implement a logger with three levels: info, warning and error',
   ]) {
     test(q.slice(0, 70), () => {
       assert.equal(typeOf(q), 'coding_question_answer');
@@ -59,6 +68,7 @@ describe('a task that names an error is a coding task, not a debugging one', () 
   }
 
   test('a stated problem with an error word in its text is solved', () => {
+    assert.equal(detectCodingShape('Implement a stack class. It throws an exception when it is empty.'), 'code');
     assert.equal(detectCodingShape('Detect whether a linked list has an infinite loop'), 'solve');
     assert.equal(detectCodingShape('You have a set of integers s, which originally contains the numbers from 1 to n. Due to some error, one of them got duplicated. Find the number that occurs twice.'), 'solve');
     assert.equal(detectCodingShape('The latest version of your product fails the quality check. Suppose you have n versions. Implement a function to find the first bad version.'), 'code');
@@ -79,9 +89,49 @@ describe('what was asked narrowly, or is about code that exists, keeps its shape
     ['Implement a fix for the bug in the parser', 'debug'],
     ['Write me the corrected code, it throws a TypeError', 'debug'],
     ['Check if there is an error in this code', 'debug'],
+    // What the code does is told, with "it" or without a subject: that code exists.
+    ['Reverse a linked list, it crashes on the last node', 'debug'],
+    ['Merge two sorted lists. It throws a null pointer exception on the empty list.', 'debug'],
+    ['Find the longest palindrome, it fails for even lengths', 'debug'],
+    ['Sort an array with quicksort, but it goes into an infinite loop', 'debug'],
+    ['Sort an array with merge sort. It gets a stack overflow.', 'debug'],
+    ['Count the number of islands, stack overflow on large grids', 'debug'],
+    ['Remove duplicates from a sorted array. The output is broken.', 'debug'],
+    ['Rotate a matrix, throws index out of range exception', 'debug'],
+    ['Detect a cycle in a linked list. Fails on test 14.', 'debug'],
+    ['Invert a binary tree. RecursionError exception', 'debug'],
+    ['Implement a queue with two stacks. Throws on the second pop.', 'debug'],
+    ['Write the function again, it throws an error on empty input', 'debug'],
+    ['Write the code again because it crashes with a null pointer exception', 'debug'],
+    ['Can you write the query again? It returns an error.', 'debug'],
+    ['Implement the function again without the exception', 'debug'],
+    // A textbook operation and the question for its complexity: nothing is to be solved.
+    ["Insert an element into a heap, what's the complexity?", 'complexity'],
+    ['Insert a node at the head of a linked list, time complexity?', 'complexity'],
+    ['Delete a node from a linked list: what is the time complexity?', 'complexity'],
+    ['Search an element in a hash map, time complexity?', 'complexity'],
+    ["Sort an array with merge sort, what's the time complexity?", 'complexity'],
+    ['Sort an array of n elements using quicksort, worst case complexity?', 'complexity'],
+    ["Traverse a graph with BFS, what's the complexity?", 'complexity'],
+    ['Copy an array, what is the complexity?', 'complexity'],
+    ["Say you want to find an element in a sorted array, what's the complexity?", 'complexity'],
+    ['How fast can you find an element in a sorted array? big O please', 'complexity'],
+    ['Given a list, get the last element, complexity?', 'complexity'],
   ]) {
     test(`${q.slice(0, 70)} → ${want}`, () => assert.equal(detectCodingShape(q), want));
   }
+
+  test('a request to write code again because it fails is planned as debugging', () => {
+    for (const q of ['Write the function again, it throws an error on empty input', 'Write the query again, it throws a syntax error', 'Implement it again, it throws an exception']) {
+      assert.equal(typeOf(q), 'debugging_question_answer', q);
+    }
+  });
+
+  test('a very long line is read at once', () => {
+    const start = performance.now();
+    for (const line of ['it throws '.repeat(3_000), `Find a, ${'x'.repeat(30_000)}`, `Sort an array${' of n'.repeat(6_000)}, complexity?`, 'and it, '.repeat(4_000), `Insert ${'the last '.repeat(4_000)}node, big o`]) detectCodingShape(line);
+    assert.ok(performance.now() - start < 1500, `${Math.round(performance.now() - start)} ms`);
+  });
 
   test('an error in a mail, a report or a live incident is not a coding task', () => {
     for (const q of ['Write an email to the team about the error in production', 'Write a root cause analysis for the outage',
