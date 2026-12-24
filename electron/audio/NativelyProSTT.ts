@@ -153,14 +153,15 @@ export class NativelyProSTT extends EventEmitter {
         format: () => ({ sampleRate: this.sampleRate, channels: this.audioChannels }),
         sink: (pcm) => this.sendLive(pcm),
     });
+    // Audio waiting for a connection. As much of it as the server itself keeps for
+    // a replay, 30 s (2.9 MB at 48 kHz): what is dropped here is lost for good, since
+    // this provider cannot be asked again afterwards (sttGapRecovery.ts), and 10 s
+    // were too few for a network that is away for 15 (2026-12-25). Above it the
+    // oldest goes. We emit an event so the UI can surface the loss; we log a single
+    // rate-limited warning per session so operators can correlate with reconnect storms.
     private buffer: Buffer[] = [];
-    // Soft cap: at 48 kHz stereo / 20 ms frames a chunk is ~3.8 KB, so 500 chunks
-    // ≈ 10 s of audio. Above this, the disconnect window has clearly exceeded
-    // what live transcription can usefully recover, and continuing to grow risks
-    // unbounded memory under a long network outage. We emit an event so the UI
-    // can surface the loss; we log a single rate-limited warning per session so
-    // operators can correlate with reconnect storms.
-    private readonly BUFFER_MAX_CHUNKS = 500;
+    private bufferedBytes = 0;
+    private static readonly BUFFER_MAX_MS = 30_000;
     private bufferOverflowReported = false;
     private bufferDroppedChunks = 0;
 
@@ -569,6 +570,7 @@ export class NativelyProSTT extends EventEmitter {
         }
         this.closeUpstream();
         this.buffer = [];
+        this.bufferedBytes = 0;
         // Reset overflow counters so the next session's logs reflect its own
         // outage state, not stale numbers from the prior session — otherwise a
         // brand-new reconnect prints e.g. "47 chunks dropped during outage"
@@ -594,11 +596,12 @@ export class NativelyProSTT extends EventEmitter {
 
         if (!this.isConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
             this.buffer.push(chunk);
-            // Cap buffer to prevent unbounded memory growth. Beyond BUFFER_MAX_CHUNKS
-            // we drop the oldest chunk — speech earlier than ~10 s back is not useful
-            // for live transcription anyway, but the loss must NOT be silent.
-            if (this.buffer.length > this.BUFFER_MAX_CHUNKS) {
-                this.buffer.shift();
+            this.bufferedBytes += chunk.length;
+            // Cap buffer to prevent unbounded memory growth. Beyond BUFFER_MAX_MS
+            // the oldest audio goes, but the loss must NOT be silent.
+            const maxBytes = this.sampleRate * this.audioChannels * 2 * NativelyProSTT.BUFFER_MAX_MS / 1000;
+            while (this.bufferedBytes > maxBytes && this.buffer.length > 1) {
+                this.bufferedBytes -= this.buffer.shift()!.length;
                 this.bufferDroppedChunks++;
                 if (!this.bufferOverflowReported) {
                     this.bufferOverflowReported = true;
@@ -1006,6 +1009,7 @@ export class NativelyProSTT extends EventEmitter {
         // a single tight loop instead of 500 array reallocations.
         const pending = this.buffer;
         this.buffer = [];
+        this.bufferedBytes = 0;
         if (this.bufferDroppedChunks > 0) {
             console.warn(`[NativelyProSTT:${this.channel}] Reconnected — flushing ${pending.length} buffered chunks; ${this.bufferDroppedChunks} were dropped during outage`);
         }
