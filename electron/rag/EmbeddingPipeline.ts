@@ -12,6 +12,7 @@ import { embeddingConfigChanged } from './embeddingConfigIdentity';
 import { describeEmbeddingProvider, type EmbeddingProviderDescription } from './embeddingStatus';
 import { IEmbeddingProvider } from './providers/IEmbeddingProvider';
 import { LocalEmbeddingProvider } from './providers/LocalEmbeddingProvider';
+import { sendToFit } from './providers/inputTooLong';
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_BASE_MS = 2000;
@@ -1145,7 +1146,7 @@ export class EmbeddingPipeline {
                     `[EmbeddingPipeline] embedBatch() timed out after ${EMBED_TIMEOUT_MS}ms for ${texts.length} chunks via ${provider.name}`
                 ));
             }, EMBED_TIMEOUT_MS);
-            provider.embedBatch(texts).then(
+            sendToFit(texts, (t) => provider.embedBatch(t)).then(
                 (results) => { clearTimeout(timer); resolve(results); },
                 (err)     => { clearTimeout(timer); reject(err); }
             );
@@ -1458,7 +1459,7 @@ export class EmbeddingPipeline {
                     `[EmbeddingPipeline] embedQuery() timed out after ${timeoutMs}ms for ${label} via ${p.name}`
                 ));
             }, timeoutMs);
-            p.embedQuery(text).then(
+            sendToFit([text], ([t]) => p.embedQuery(t)).then(
                 (result) => { clearTimeout(timer); resolve(result); },
                 (err)    => { clearTimeout(timer); reject(err); }
             );
@@ -1708,7 +1709,7 @@ export class EmbeddingPipeline {
                 ));
             }, EMBED_TIMEOUT_MS);
 
-            provider.embed(text).then(
+            sendToFit([text], ([t]) => provider.embed(t)).then(
                 (result) => { clearTimeout(timer); resolve(result); },
                 (err)    => { clearTimeout(timer); reject(err); }
             );
