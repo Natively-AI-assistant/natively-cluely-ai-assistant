@@ -50,7 +50,7 @@ import { VadProcessor } from './whisper/vadProcessor';
 import { filterHallucination } from './whisper/hallucinationFilter';
 import { agreedPrefix } from './whisper/agreementPrefix';
 import { isGlossaryEcho } from './sttContextTerms';
-import { configureTransformersCache, getModelSizeMb, purgeCorruptModel } from './whisper/modelManager';
+import { getModelSizeMb, purgeCorruptModel } from './whisper/modelManager';
 import { clearLoadSentinel, modelPreloader, writeLoadSentinel } from './whisper/modelPreloader';
 import { buildWorkerInitMessage } from './whisper/inferenceConfig';
 import { resolveWhisperWorkerPath } from './whisper/workerPathResolver';
@@ -383,7 +383,6 @@ export class LocalWhisperSTT extends EventEmitter {
         this.isCohereModel = LocalWhisperSTT.isCohereModelId(modelId);
         this.sharesWorker = this.isNemotronModel || (this.isCohereModel && cohereChannelsShareWorker());
         this.waitsBehindOtherChannel = this.isCohereModel && this.sharesWorker;
-        configureTransformersCache();
 
         // Tune the streaming loop for this specific model's characteristics.
         // Moonshine: ~100ms inference, deterministic single-pass output, no

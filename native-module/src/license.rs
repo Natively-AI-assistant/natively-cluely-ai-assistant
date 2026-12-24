@@ -1,13 +1,66 @@
+use once_cell::sync::OnceCell;
 use sha2::{Digest, Sha256};
+
+/// This computer's id, once it has been read. A failed read is not kept.
+static MACHINE_ID: OnceCell<String> = OnceCell::new();
+
+fn machine_id() -> Option<String> {
+    MACHINE_ID
+        .get_or_try_init(|| platform_uuid().or_else(|| machine_uid::get().ok()).ok_or(()))
+        .ok()
+        .cloned()
+}
+
+/// `IOPlatformUUID`, the id `machine_uid` picks out of what `ioreg` prints.
+/// Starting `ioreg` held the main thread for 9 ms at launch and again at every
+/// licence check (measured 2026-12-25); IOKit answers in microseconds.
+#[cfg(target_os = "macos")]
+fn platform_uuid() -> Option<String> {
+    use core_foundation::base::{kCFAllocatorDefault, CFAllocatorRef, CFType, CFTypeRef, TCFType};
+    use core_foundation::dictionary::{CFDictionaryRef, CFMutableDictionaryRef};
+    use core_foundation::string::{CFString, CFStringRef};
+
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        fn IOServiceMatching(name: *const std::os::raw::c_char) -> CFMutableDictionaryRef;
+        fn IOServiceGetMatchingService(main_port: u32, matching: CFDictionaryRef) -> u32;
+        fn IORegistryEntryCreateCFProperty(entry: u32, key: CFStringRef, allocator: CFAllocatorRef, options: u32) -> CFTypeRef;
+        fn IOObjectRelease(object: u32) -> i32;
+    }
+
+    let key = CFString::from_static_string("IOPlatformUUID");
+    // SAFETY: the name is NUL-terminated. IOServiceGetMatchingService takes over
+    // the dictionary (a null one finds nothing). The property comes back owned
+    // (Create rule) and is released by the wrapper, the service by IOObjectRelease.
+    let property = unsafe {
+        let service = IOServiceGetMatchingService(0, IOServiceMatching(c"IOPlatformExpertDevice".as_ptr()) as CFDictionaryRef);
+        if service == 0 {
+            return None;
+        }
+        let property = IORegistryEntryCreateCFProperty(service, key.as_concrete_TypeRef(), kCFAllocatorDefault, 0);
+        IOObjectRelease(service);
+        if property.is_null() {
+            return None;
+        }
+        CFType::wrap_under_create_rule(property)
+    };
+    let uuid = crate::cf_text::cfstring_lossy(&property.downcast::<CFString>()?);
+    let uuid = uuid.trim();
+    (!uuid.is_empty()).then(|| uuid.to_string())
+}
+
+/// Windows reads the registry in machine_uid itself.
+#[cfg(not(target_os = "macos"))]
+fn platform_uuid() -> Option<String> {
+    None
+}
 
 /// Returns a deterministic hardware fingerprint (SHA-256 hash of the machine UID).
 /// This is used to lock license keys to a specific physical device.
 #[napi]
 pub fn get_hardware_id() -> String {
-    let raw_id = machine_uid::get().unwrap_or_else(|_| {
-        // Fallback: use hostname if hardware UID unavailable
-        hostname_fallback()
-    });
+    // Fallback: use hostname if hardware UID unavailable
+    let raw_id = machine_id().unwrap_or_else(hostname_fallback);
 
     let mut hasher = Sha256::new();
     hasher.update(raw_id.as_bytes());
@@ -474,4 +527,15 @@ fn hostname_fallback() -> String {
                 .map(|s| s.trim().to_string())
                 .unwrap_or_else(|_| "unknown-device".to_string())
         })
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    /// Licences are bound to the hash of this id: read another way, it must stay the same.
+    #[test]
+    fn the_direct_read_gives_the_id_licences_are_bound_to() {
+        let direct = super::platform_uuid().expect("this Mac has an IOPlatformUUID");
+        assert_eq!(direct, machine_uid::get().expect("ioreg answers"));
+        assert_eq!(super::machine_id().as_deref(), Some(direct.as_str()));
+    }
 }

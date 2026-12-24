@@ -13145,9 +13145,8 @@ if (process.env.THINKING_MATRIX === '1') {
 
   // Run the local-fallback preflight AFTER the launcher paints. We schedule
   // it via setTimeout so the visible launch is not blocked by:
-  //   - native module requires (onnxruntime-node, sqlite-vec)
-  //   - transformers.js / @huggingface/transformers probe
-  //   - reading the bundled model file sizes
+  //   - the native audio module check
+  //   - looking for the local models' packages, libraries and files
   // The preflight itself never blocks the main thread for more than a few
   // hundred ms; we add a second safety net: if the app is quitting when
   // the timer fires, skip the preflight (its writes to ProviderStatusRegistry

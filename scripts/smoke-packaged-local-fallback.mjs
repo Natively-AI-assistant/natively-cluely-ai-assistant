@@ -66,6 +66,7 @@ try {
 const env = { ...process.env };
 env.NATIVELY_TEST_USERDATA = userData;
 env.NATIVELY_LOCAL_PREFLIGHT_DELAY_MS = '500';
+env.NATIVELY_PREFLIGHT_LOAD = '1'; // load the local models' libraries, not only look for them
 env.NATIVELY_INTENT_WARMUP_DELAY_MS = '800';
 
 if (hasFlag('--no-keys')) {

@@ -19,7 +19,7 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import sharp from 'sharp';
+import sharp from '../../utils/lazySharp';
 import { v4 as uuidv4 } from 'uuid';
 
 export interface OcrLine {

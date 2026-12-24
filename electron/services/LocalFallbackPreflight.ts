@@ -3,7 +3,7 @@ import path from 'path';
 import { performance } from 'perf_hooks';
 import { ProviderStatusRegistry } from './ProviderStatusRegistry';
 import type { ProviderHealth, ProviderKind, ProviderStatus } from './providerStatus';
-import { canImportPackage, verifyRequiredModelAssets } from './LocalFallbackAssets';
+import { checkPackage, verifyRequiredModelAssets } from './LocalFallbackAssets';
 import { OllamaManager } from './OllamaManager';
 
 export interface LocalFallbackPreflightCheck {
@@ -238,10 +238,10 @@ export async function runLocalFallbackPreflight(options: { ollamaSelected?: bool
     console.log('[LocalFallbackPreflight] started');
     const checks: LocalFallbackPreflightCheck[] = [];
 
-    // 1. ONNX / Transformers.js runtime imports.
-    checks.push(await timedCheck('@huggingface/transformers import', () => canImportPackage('@huggingface/transformers')));
-    checks.push(await timedCheck('onnxruntime-common import', () => canImportPackage('onnxruntime-common')));
-    checks.push(await timedCheck('onnxruntime-node import', () => canImportPackage('onnxruntime-node')));
+    // 1. ONNX / Transformers.js runtime packages.
+    checks.push(await timedCheck('package:@huggingface/transformers', () => checkPackage('@huggingface/transformers')));
+    checks.push(await timedCheck('package:onnxruntime-common', () => checkPackage('onnxruntime-common')));
+    checks.push(await timedCheck('package:onnxruntime-node', () => checkPackage('onnxruntime-node', 'onnxruntime_binding.node')));
 
     // 2. Required bundled model assets. In dev the models live under the repo's
     // resources/models/ and resolveModelPath() finds them; in packaged builds
@@ -365,12 +365,13 @@ export async function runLocalFallbackPreflight(options: { ollamaSelected?: bool
     }
 
     // Publish provider statuses for the local fallback stack.
-    const importOk = checks.filter(c => c.id.includes('import')).every(c => c.ok);
-    const minilmOk = checks.filter(c => c.id.includes('minilm')).every(c => c.ok);
+    const packagesOk = checks.filter(c => c.id.startsWith('package:')).every(c => c.ok);
+    // A development checkout may not have downloaded the models.
+    const embeddingModelOk = !isPackagedSafe() || checks.filter(c => c.id.startsWith('asset:local-embedding')).every(c => c.ok);
     const rerankerOk = checks.filter(c => c.id === 'reranker model assets').every(c => c.ok);
     const nativeOk = checks.filter(c => c.id.startsWith('rust native') || c.id.includes('better-sqlite3') || c.id.startsWith('sharp ') || c.id.startsWith('sqlite-vec ')).every(c => c.ok);
 
-    const localEmbeddingOk = importOk && minilmOk && nativeOk;
+    const localEmbeddingOk = packagesOk && embeddingModelOk && nativeOk;
 
     ProviderStatusRegistry.getInstance().setStatus(statusFor(
       'local-embedding',
@@ -380,7 +381,7 @@ export async function runLocalFallbackPreflight(options: { ollamaSelected?: bool
         ? 'Packaged local embedding fallback assets are ready'
         : 'Natively local embedding fallback assets are missing or corrupted. Please reinstall Natively.',
       {
-        checks: checks.filter(c => c.id.includes('minilm') || c.id.includes('import') || c.id.startsWith('rust') || c.id.includes('sharp') || c.id.includes('sqlite-vec') || c.id.includes('better-sqlite3')),
+        checks: checks.filter(c => c.id.startsWith('asset:local-embedding') || c.id.startsWith('package:') || c.id.startsWith('rust') || c.id.includes('sharp') || c.id.includes('sqlite-vec') || c.id.includes('better-sqlite3')),
       },
     ));
 

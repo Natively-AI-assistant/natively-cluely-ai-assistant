@@ -5,9 +5,6 @@ import type { WhisperModelId, WhisperModelInfo } from './types';
 import { isCorruptModelFailure } from './loadFailure';
 import { COHERE_TRANSCRIBE_2_ID, COHERE_TRANSCRIBE_2_NANO_ID, isCohereModelCached } from './cohere/modelFiles';
 
-// env is configured lazily via configureTransformersCache()
-// We import the type only here; the actual require() happens at runtime.
-
 export const MODEL_CATALOG: WhisperModelInfo[] = [
   // ── Moonshine — streaming-native ASR. ~100× lower latency than Whisper Large v3.
   //     Encoder caching + decoder state reuse. English-only. Best choice for live use.
@@ -188,24 +185,6 @@ export function getModelsDir(): string {
   // Use require to avoid issues with circular imports / early init
   const { app } = require('electron');
   return path.join(app.getPath('userData'), 'whisper-models');
-}
-
-/**
- * Configures @huggingface/transformers to use our custom cache directory
- * so models are stored in the user's data directory, not node_modules.
- */
-export function configureTransformersCache(): void {
-  // Workers configure env.cacheDir themselves via msg.cacheDir.
-  // This main-thread call is a fire-and-forget best-effort so any code that
-  // runs transformers directly (outside a worker) also picks up the right cache.
-  // @huggingface/transformers is ESM-only; use new Function to avoid TypeScript
-  // rewriting import() → require() in the CommonJS output.
-  (new Function('return import("@huggingface/transformers")')() as Promise<{ env: any }>)
-    .then(({ env }) => {
-      env.cacheDir = getModelsDir();
-      env.allowRemoteModels = true;
-    })
-    .catch(() => {});
 }
 
 /**
