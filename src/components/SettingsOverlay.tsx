@@ -1853,8 +1853,14 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         setSttTestStatus('idle');
         setSttTestError('');
         try {
-            // @ts-ignore
-            await window.electronAPI?.setSttProvider?.(provider);
+            const result = await window.electronAPI?.setSttProvider?.(provider);
+            if (result?.success === false) {
+                // Show the one that is in use, and why it is not the picked one (2026-12-24).
+                const creds = await window.electronAPI?.getStoredCredentials?.();
+                setSttProvider(creds?.sttProvider ?? 'none');
+                setSttTestStatus('error');
+                setSttTestError(result.message || result.error || '');
+            }
         } catch (e) {
             console.error('Failed to set STT provider:', e);
         }

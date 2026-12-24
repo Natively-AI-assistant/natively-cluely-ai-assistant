@@ -16084,10 +16084,11 @@ export function initializeIpcHandlers(appState: AppState): void {
         // sttKeyPersistenceWarning). Without this, a disk-full/EACCES on the
         // provider-save would silently leave the user on the previous provider
         // after restart — same false-Saved bug class f2dc18c closed for keys.
-        if (!persisted) {
-          CredentialsManager.getInstance().emitStorageStatusDiagnostic('stt_save_failed');
-          return { success: false, error: sttPersistError };
-        }
+        if (!persisted) CredentialsManager.getInstance().emitStorageStatusDiagnostic('stt_save_failed');
+        const refused = storeRefusal(persisted, 'the speech provider');
+        if (refused) return refused;
+        // Not on disk: it is the provider in memory, so it is used until the app is
+        // closed. Returning here left the old one listening under the new one's name.
 
         // A Pro pack's Pro follows the AI and speech-to-text (packs/packProRule.ts).
         // Before the rebuild: the provider is saved, so Pro follows it even if
@@ -16102,7 +16103,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           if (!win.isDestroyed()) win.webContents.send('credentials-changed');
         });
 
-        return { success: true };
+        return persisted ? { success: true } : { success: false, error: 'The speech provider could not be saved to disk and will not survive a restart.' };
       } catch (error: any) {
         console.error('Error setting STT provider:', error);
         return { success: false, error: error.message };
