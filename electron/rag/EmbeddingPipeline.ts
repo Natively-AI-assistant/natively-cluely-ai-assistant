@@ -778,6 +778,16 @@ export class EmbeddingPipeline {
      * AND queue rows (crash after commit → queue drains on next launch). No orphan.
      */
     async requeueMeetingForReindex(meetingId: string): Promise<void> {
+        const chunks = this.clearAndQueueMeeting(meetingId);
+        console.log(`[EmbeddingPipeline] Requeued meeting ${meetingId} for re-index (${chunks} chunks + summary, atomic)`);
+
+        this.processQueue().catch(err => {
+            console.error('[EmbeddingPipeline] Queue processing error (reindex):', err);
+        });
+    }
+
+    /** The one transaction of requeueMeetingForReindex. Returns how many chunks were queued. */
+    private clearAndQueueMeeting(meetingId: string): number {
         const chunkIds = this.db
             .prepare('SELECT id FROM chunks WHERE meeting_id = ?')
             .all(meetingId) as { id: number }[];
@@ -803,12 +813,7 @@ export class EmbeddingPipeline {
             this.enqueueSummaryRowIfNeeded(meetingId);
         });
         tx();
-
-        console.log(`[EmbeddingPipeline] Requeued meeting ${meetingId} for re-index (${chunkIds.length} chunks + summary, atomic)`);
-
-        this.processQueue().catch(err => {
-            console.error('[EmbeddingPipeline] Queue processing error (reindex):', err);
-        });
+        return chunkIds.length;
     }
 
     /**
@@ -865,13 +870,25 @@ export class EmbeddingPipeline {
                 if (this.stopped) break;
                 // Fetch next pending item. Items marked for local fallback (retry_count = -1)
                 // are also eligible, so we use a broad filter.
+                //
+                // While a stand-in is running, a meeting that is already in the
+                // chosen provider's space waits for that provider: the stand-in
+                // must neither add its own vectors to it nor clear the ones it has
+                // (the rule scheduleAutoReindex follows for the whole corpus).
+                // reprobePrimaryOnce starts the queue again when it is back.
+                const standInSpace = this.isRunningOnStandIn() ? (this.provider?.space ?? null) : null;
                 const pending = this.db.prepare(`
                     SELECT * FROM embedding_queue
                     WHERE status = 'pending'
-                      AND (retry_count < ? OR retry_count = -1)
+                      AND (retry_count < @maxRetries OR retry_count = -1)
+                      AND (@standInSpace IS NULL OR retry_count = -1 OR NOT EXISTS (
+                          SELECT 1 FROM meetings m
+                          WHERE m.id = embedding_queue.meeting_id
+                            AND m.embedding_space IS NOT NULL AND m.embedding_space != @standInSpace
+                      ))
                     ORDER BY created_at ASC
                     LIMIT 1
-                `).get(MAX_RETRIES) as any;
+                `).get({ maxRetries: MAX_RETRIES, standInSpace }) as any;
 
                 if (!pending) {
                     console.log('[EmbeddingPipeline] Queue empty');
@@ -894,6 +911,19 @@ export class EmbeddingPipeline {
                     // Break the loop — there is nothing we can do until a provider becomes available.
                     console.warn('[EmbeddingPipeline] No provider available (not even local fallback). Stopping queue processing.');
                     break;
+                }
+
+                // One meeting, one space. The provider can change between two
+                // items (another one chosen in Settings, or the chosen one back
+                // after a stand-in began the meeting), and the meeting carries a
+                // single stamp: vectors of a second space under it are never
+                // found, and never re-indexed because the stamp looks right. Start
+                // the meeting over in the space that is now in use.
+                const stamped = (this.db.prepare('SELECT embedding_space AS space FROM meetings WHERE id = ?').get(pending.meeting_id) as { space?: string | null } | undefined)?.space;
+                if (stamped && activeProvider.space && stamped !== activeProvider.space) {
+                    const chunks = this.clearAndQueueMeeting(pending.meeting_id);
+                    console.warn(`[EmbeddingPipeline] Meeting ${pending.meeting_id} was being indexed in ${stamped} and the provider is now ${activeProvider.space}; starting it over (${chunks} chunks).`);
+                    continue;
                 }
 
                 // Mark as processing
@@ -1595,6 +1625,11 @@ export class EmbeddingPipeline {
         this.promoteFallbackProvider(primary);     // idempotent; persists the space
         this.queryFailureHistory = [];
         this.stopPrimaryReprobe();
+        // What waited for it (see processQueue). Nothing else starts the queue
+        // before the next meeting ends or the app is opened again.
+        this.processQueue().catch((err: any) => {
+            console.warn('[EmbeddingPipeline] The queue did not start after the provider returned:', err?.message || err);
+        });
         return true;
     }
 
