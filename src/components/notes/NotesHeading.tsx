@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CalendarDays, Check, Link2, Plus, Users, X } from 'lucide-react';
 import { NpPop } from './NpPop';
-import { eventTimeRange, groupAttendees, type Attendee } from './notepadView';
+import { dayLabel, eventTimeRange, groupAttendees, type Attendee } from './notepadView';
 
 /**
  * The notepad's heading (2026-10-20), as Granola's notes window draws it
@@ -24,6 +24,8 @@ import { eventTimeRange, groupAttendees, type Attendee } from './notepadView';
 export interface MeetingEventInfo { id: string; title: string | null; startTime: string | null; endTime: string | null; link: string | null }
 export interface HeadingInfo {
     title: string | null;
+    /** When a saved meeting took place; none while it runs. */
+    date?: string | null;
     people: number;
     event: MeetingEventInfo | null;
     attendees: Attendee[];
@@ -135,7 +137,7 @@ export const NotesHeading: React.FC<{
                         style={ink('--np-ink-secondary')}
                     >
                         <CalendarDays className="w-[14px] h-[14px] mr-1.5" strokeWidth={1.5} />
-                        Today
+                        {dayLabel(info.date)}
                         {info.people > 0 && (
                             <span className="ml-2 inline-flex items-center gap-1">
                                 <Users className="w-[15px] h-[15px] -translate-y-[0.5px]" strokeWidth={1.5} />
@@ -152,7 +154,7 @@ export const NotesHeading: React.FC<{
                                             <span className="mt-[3px] w-2.5 h-2.5 rounded-[3px] shrink-0" style={{ background: 'var(--np-event)' }} />
                                             <div className="min-w-0">
                                                 <p className="text-[14px] leading-4 truncate" style={ink('--np-ink-strong')}>{info.event.title || 'Calendar event'}</p>
-                                                {range && <p className="mt-1 text-[12px] leading-4" style={ink('--np-ink-secondary')}>Today · {range}</p>}
+                                                {range && <p className="mt-1 text-[12px] leading-4" style={ink('--np-ink-secondary')}>{dayLabel(info.event.startTime)} · {range}</p>}
                                             </div>
                                         </div>
                                         {info.event.link && (

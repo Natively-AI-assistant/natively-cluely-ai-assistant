@@ -75,7 +75,8 @@ test("laid out like Granola's: neutral with pastel accents, serif title, Today +
   const heading = read('src/components/notes/NotesHeading.tsx');
   assert.match(heading, /font-plex-serif/);
   assert.match(heading, /text-\[24px\] leading-\[28px\]/);
-  assert.match(heading, /Today\s*\{info\.people > 0 &&/);
+  // The day is the meeting's own: a saved one from 3 November said "Today" (2026-12-24).
+  assert.match(heading, /\{dayLabel\(info\.date\)\}\s*\{info\.people > 0 &&/);
   // Folders have no view since the launcher dropped it (22d35e0d), so the notepad offers none.
   assert.doesNotMatch(heading + page, /Add to folder|liveNotesFolders/);
   // Granola's live page: no toolbar on a selection, three "/" items.
@@ -124,12 +125,12 @@ test("laid out like Granola's: neutral with pastel accents, serif title, Today +
   assert.match(read('electron/ipcHandlers.ts'), /safeHandle\('meeting:set-input-device'/);
   assert.match(read('electron/preload.ts'), /setMeetingInputDevice: \(deviceId: string \| null\) => ipcRenderer\.invoke\('meeting:set-input-device', deviceId\)/);
   assert.match(page, /placeholder=\{turns\.length > 0 \? 'Continue chat' : 'Ask anything'\}/);
-  assert.match(page, /api\.streamGeminiChat\(question, undefined, context\)/);
+  assert.match(page, /api\.streamGeminiChat\(question, undefined, context, \{ clientRequestId: String\(id\) \}\)/);
   // Shorten and Attach image live in the ⋯ menu now.
   assert.match(page, /role="menu"[\s\S]*shortenLine[\s\S]*attachImage/);
   // Ask is answered in the notepad (a notepad meeting has no overlay); Return in Ask submits while hook-typing.
   // The clear button is a down chevron, "Close" (2026-11-01).
-  assert.match(page, /aria-label="Close" title="Close" onClick=\{\(\) => \{ npTrack\('answers_closed'\); setTurns\(\[\]\); \}\}[^>]*>\s*<ChevronDown/);
+  assert.match(page, /aria-label="Close" title="Close" onClick=\{\(\) => \{ npTrack\('answers_closed'\); clearTurns\(\); \}\}[^>]*>\s*<ChevronDown/);
   // Answers are drawn from Markdown in notepad ink (2026-11-01); Copy still copies plain text.
   assert.match(page, /<NotepadAnswer text=\{turn\.text\} \/>/);
   assert.match(page, /copyText\(`turn-\$\{i\}`, plainAnswerText\(turn\.text\)\)/);
@@ -193,7 +194,7 @@ test('recipes in Granola\'s shapes (2026-10-31): a quote reads as its line; reci
   // Granola's chips: the live helpers while live, then the follow-up email and todos (electron/llm/noteRecipes.ts).
   assert.match(win, /const CHIP_IDS: Record<'live' \| 'ended', string\[\]> = \{ live: \['what-did-i-miss', 'sound-smart'\], ended: \['follow-up-email', 'todos'\] \};/);
   // The turn shows the recipe's name; Retry runs the same recipe with what was typed after it.
-  assert.match(win, /const label = extra \? `\$\{recipe\.label\} \$\{extra\}` : recipe\.label;/);
+  assert.match(win, /addTurn\(\{ question: extra \? `\$\{recipe\.label\} \$\{extra\}` : recipe\.label, kind: 'helper', recipeId: recipe\.id, extra \}\)/);
   assert.match(win, /if \(recipe\) runRecipe\(recipe, turn\.extra \?\? ''\);/);
 });
 
@@ -403,7 +404,7 @@ test('the notepad stops waiting when main finished with no notes (2026-11-01)', 
     assert.match(src, /if \(ready \|\| unwritten\) return;\s*const timer = setInterval\(load/);
     assert.match(src, /\{!ready && !unwritten && loaded && \(/);
     // Nothing until the meeting's first load is back: no pill flashing on a finished meeting.
-    assert.match(src, /getMeetingDetails\?\.\(meetingId\)\.then\(\(d: any\) => \{\s*setLoaded\(true\);/);
+    assert.match(src, /getMeetingDetails\?\.\(meetingId\)\.then\(\(d: any\) => \{\s*if \(gone\.current\) return;\s*setLoaded\(true\);/);
     assert.match(src, /\.catch\(\(\) => \{ setLoaded\(true\);/);
     // It says so, and a failed pass can be tried again.
     assert.match(src, /'No notes to write'/);
