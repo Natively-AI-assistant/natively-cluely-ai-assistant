@@ -162,6 +162,13 @@ const buildOptions = {
     // keeps the same runtime lookup: sharp and @img/** are shipped in
     // node_modules and listed in build.asarUnpack.
     'sharp',
+    // Loaded from node_modules the first time they are used, so their text is
+    // not part of main.js (2026-12-24). @google-cloud/speech with google-gax and
+    // grpc is only for the Google speech provider (GoogleSTT.ts requires it when
+    // it is constructed). @tavily/core is only for web search with the user's own
+    // Tavily key, and brings js-tiktoken's 5.6 MB of token tables.
+    '@google-cloud/speech',
+    '@tavily/core',
   ],
   sourcemap: true,
   jsx: 'automatic',

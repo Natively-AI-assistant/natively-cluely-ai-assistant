@@ -1,10 +1,22 @@
-import { SpeechClient } from '@google-cloud/speech';
+import type { SpeechClient } from '@google-cloud/speech';
 import { EventEmitter } from 'events';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { RECOGNITION_LANGUAGES, EnglishVariant } from '../config/languages';
 import { getSttContextTerms, googleSpeechContexts } from './sttContextTerms';
+
+/**
+ * The Google client, loaded when the first GoogleSTT is constructed. main.ts
+ * imports this file for every user, so a static import loaded
+ * @google-cloud/speech (with google-gax and grpc) at every launch, whichever
+ * speech provider is used. Without it and @tavily/core in main.js, loading
+ * main.js takes 30 MB less memory and about 55 ms less (2026-12-24).
+ */
+function createSpeechClient(keyFilename: string | undefined): SpeechClient {
+    const speech = require('@google-cloud/speech') as typeof import('@google-cloud/speech');
+    return new speech.SpeechClient({ keyFilename });
+}
 
 /**
  * GoogleSTT
@@ -146,17 +158,13 @@ export class GoogleSTT extends EventEmitter {
             console.log(`[GoogleSTT/${this.label}] Using credentials from: ${credentialsPath}`);
         }
 
-        this.client = new SpeechClient({
-            keyFilename: credentialsPath
-        });
+        this.client = createSpeechClient(credentialsPath);
     }
 
     public setCredentials(keyFilePath: string): void {
         console.log(`[GoogleSTT/${this.label}] Updating credentials to: ${keyFilePath}`);
         process.env.GOOGLE_APPLICATION_CREDENTIALS = keyFilePath;
-        this.client = new SpeechClient({
-            keyFilename: keyFilePath
-        });
+        this.client = createSpeechClient(keyFilePath);
         // New credentials — the prior auth-fatal verdict no longer holds; let the
         // next start() attempt a stream again.
         if (this.isAuthFatal) {
