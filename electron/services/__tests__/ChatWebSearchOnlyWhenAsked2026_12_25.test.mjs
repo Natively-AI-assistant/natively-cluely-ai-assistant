@@ -58,6 +58,16 @@ const CODING = [
   '¿Cómo se enrutan los paquetes en internet?',
   '¿Cómo aseguras una API expuesta en internet?',
   'Diseña una plataforma de cursos en línea',
+  'Search for a target in a rotated sorted array',
+  'Search for a value in a binary search tree',
+  'Look up a key in a hash map',
+  'Look up tables in SQL',
+  'look it up in the hash map',
+  'What is a web search index?',
+  'What does the web server do on the web page load?',
+  'How would you build a stock price tracker?',
+  'Write a function that returns yesterday\'s date',
+  'busca un elemento en un arreglo',
 ];
 
 const ABOUT_THE_PERSON = [
@@ -87,6 +97,9 @@ const ABOUT_THE_PERSON = [
 
 const NOT_THE_WEB = [
   "Don't search the web, just explain CQRS",
+  'Without web search, what is a mutex?',
+  'Explain CQRS, no need to look it up online',
+  'Is web search enabled?',
   'search this meeting for when they mentioned Redis',
   'can you search my notes for the Kafka part',
   'search the transcript for the budget',
@@ -127,7 +140,44 @@ const ASKED = [
   ['¿Quién ganó el mundial? Búscalo', 'Quién ganó el mundial'],
   ['mira en internet si Bun funciona en Windows', 'si Bun funciona en Windows'],
   ['googlea la empresa Acme Robotics', 'la empresa Acme Robotics'],
+  // The request may stand anywhere, without punctuation, in the words people type.
+  ['who is the ceo of acme search the web', 'who is the ceo of acme'],
+  ['who is the ceo of acme please look it up', 'who is the ceo of acme'],
+  ['who is the ceo of acme can you look it up', 'who is the ceo of acme'],
+  ['what is acmes revenue look it up online', 'what is acmes revenue'],
+  ["i don't know this company, can you search it on the internet?", "i don't know this company ?"],
+  ['could you check what acme does on the internet', 'could you check what acme does'],
+  ['acme corp web search', 'acme corp'],
+  ['acme funding search web', 'acme funding'],
+  ['Notion pricing, web search please', 'Notion pricing'],
+  ['Notion pricing (web search)', 'Notion pricing'],
+  ['web search notion pricing', 'notion pricing'],
+  ['with web search: notion pricing', 'notion pricing'],
+  ['Based on a web search, what does Notion cost?', 'what does Notion cost?'],
+  ['compare notion and coda using web search', 'compare notion and coda'],
+  ['i need a web search on acme', 'acme'],
+  ['perform a web search for acme', 'acme'],
+  ['do a search on the internet for acme', 'acme'],
+  ['Are there any reviews of Acme on the web?', 'Are there any reviews of Acme ?'],
+  ['What do people say about working at Acme on the internet?', 'What do people say about working at Acme ?'],
+  ['give me information about Acme on the internet', 'give me information about Acme'],
+  ['Find Acme on the internet and tell me the CEO', 'Find Acme and tell me the CEO'],
+  ['can u search the web for acme', 'acme'],
+  ['pls look up acme', 'acme'],
+  ['Would you search for Acme', 'Acme'],
+  ['Can you quickly look up Acme', 'Acme'],
+  ['Who are they? Look them up please.', 'Who are they'],
+  ['Buscar el salario medio de un ingeniero en Madrid', 'el salario medio de un ingeniero en Madrid'],
+  ['Me buscas información de Acme en internet', 'Me buscas información de Acme'],
+  ['Necesito que busques en internet Acme', 'Acme'],
+  ['Dame información de Acme en internet', 'Dame información de Acme'],
+  ['Qué información hay en internet de Acme', 'Qué información hay de Acme'],
+  ['cuanto cuesta notion buscalo en internet', 'cuanto cuesta notion'],
+  ['Write a cover letter for Acme. Search the web for their values', 'Write a cover letter for Acme their values'],
 ];
+
+// Nothing but the request: there is nothing to search for.
+const ONLY_THE_REQUEST = ['look this up please', 'Can you look it up?', 'Can you search the web for me', 'yes, search the web', '¿Lo puedes buscar en internet?', 'use web search'];
 
 // News, prices, weather: these search by themselves outside a meeting, also
 // when "you" is only the one who is asked.
@@ -154,6 +204,76 @@ const CURRENT = [
   '¿Cuál es tu opinión sobre las últimas noticias de la Fed?',
   '¿Has visto las noticias de hoy sobre Tesla?',
   'Qual é a última versão do React?',
+  // "you" is anybody, or the assistant.
+  'Could you compare the latest iPhone with the latest Pixel?',
+  'Could you describe the latest changes in React?',
+  'Could you help me understand the latest Fed decision?',
+  "Could you write a summary of today's news about Nvidia?",
+  'Would you help me find the latest Node LTS version?',
+  "Could you translate today's headlines?",
+  "Could you quickly tell me today's weather in Berlin?",
+  'Could you please also check the latest price of Notion?',
+  'How do you install the latest version of Node?',
+  "What's the latest version of Kafka and how do you upgrade to it?",
+  'What is the latest version of Python you can use on Windows 7?',
+  'How much do you pay for the newest MacBook Pro?',
+  'How do you pronounce the name of the newest iPhone?',
+  'What changed in the latest Next.js and how do you migrate?',
+  'What do you get with the latest ChatGPT plan?',
+  'What are the visa rules this year if you come from India?',
+  'How much tax do you pay in Germany in 2026?',
+  'What salary can you expect as a staff engineer in Berlin in 2026?',
+  "What's the news today, and what do you make of it?",
+  "What's happening with Tesla this week? Are you up to date?",
+  'Are you aware of the latest OpenAI release?',
+  'Did you know about the latest Boeing news?',
+  'Which phone would you buy this year?',
+  'Which laptop would you recommend this year?',
+  'What stocks would you buy right now?',
+  "What's the best laptop to buy right now?",
+  'Can you still get the latest Windows 10 updates?',
+  'Do you need a visa for Japan in 2026?',
+  'Do you still need a visa for the UK this year?',
+  "Do you think Nvidia's stock price will rise?",
+  'Do you know if Apple announced anything today?',
+  'Do you know who won the match yesterday?',
+  "Do you know today's exchange rate?",
+  'Did you see the news about Acme today?',
+  'Is the stock market open today? thank you',
+  "Thanks! And what's the weather today? You are great.",
+  'Give me the latest news you have on OpenAI',
+  'Tell me the latest you know about OpenAI',
+  'Show me the latest news you can find about Stripe',
+  "What's the latest news you found about Stripe?",
+  "I need today's exchange rate, can you help?",
+  "I need today's exchange rate, could you help?",
+  "hi how are you, what's the weather in paris today",
+  "Hey, how are you? What's the latest version of React?",
+  'Hello, hope you are well. What are the latest news about Stripe?',
+  "My interview is with Stripe tomorrow, what's the latest news about them? Can you help me prepare?",
+  'What is the weather today in your opinion',
+  'Who is the CEO of your competitor right now?',
+  '¿Cuál es la última versión de React que te gusta?',
+  '¿Me das las últimas noticias de Tesla?',
+  '¿Podrías decirme las últimas noticias de Tesla?',
+  '¿Podrías darme el tipo de cambio?',
+  'Te pido las últimas noticias de Tesla',
+  '¿Tú sabes el precio del dólar hoy?',
+  '¿Te enteraste de las noticias de hoy sobre Tesla?',
+  '¿Cómo estás? ¿Qué tiempo hace hoy en Madrid?',
+  'Hola, ¿cómo estás? Dame las últimas noticias de Tesla',
+  '¿Cuál es la última película de Almodóvar?',
+  '¿Cuál es su última película?',
+  'Almodóvar y su última película',
+  'What is Apple and its latest iPhone?',
+  'Tesla y su último modelo',
+  'la empresa Tesla y su último modelo',
+  'Qual è il suo ultimo film?',
+  'implement the latest OpenAI API in Python',
+  'build with the latest Next.js version',
+  'Design trends this year',
+  'design trends 2026',
+  'Implementing the latest version of Kafka',
 ];
 
 describe('a typed question searches only when it asks to', () => {
@@ -175,6 +295,10 @@ describe('a typed question searches only when it asks to', () => {
     assert.deepEqual(ASKED.map(([q]) => [q, inMeeting(q).kind, inMeeting(q).query]), ASKED.map(([q, query]) => [q, 'explicit', query]));
   });
 
+  test('a message that is only the request starts no search for its own words', () => {
+    assert.deepEqual(ONLY_THE_REQUEST.map((q) => [q, inMeeting(q).query]), ONLY_THE_REQUEST.map((q) => [q, '']));
+  });
+
   test('news, prices and weather still search by themselves outside a meeting', () => {
     assert.deepEqual(others(CURRENT, outside, 'current'), []);
     assert.deepEqual(others(CURRENT, inMeeting, 'none'), []);
@@ -194,7 +318,10 @@ describe('one chat turn', () => {
 
   test('a long paste is decided at once', () => {
     const start = performance.now();
-    for (const paste of [`x${'\n'.repeat(100_000)}x`, 'now, and then '.repeat(20_000), `find ${'online x '.repeat(20_000)}`]) outside(paste);
+    // Nothing here may read the text again from every position.
+    for (const paste of [`x${'\n'.repeat(100_000)}x`, 'now, and then '.repeat(20_000), `find ${'online x '.repeat(20_000)}`,
+      'please can you '.repeat(20_000), `${'i need you to '.repeat(20_000)}x`, 'do a quick web '.repeat(20_000), 'without the use '.repeat(20_000),
+      `how do ${'write a new very old '.repeat(15_000)}`, `${' '.repeat(100_000)}search`, 'en la web '.repeat(20_000)]) outside(paste);
     assert.ok(performance.now() - start < 2000, `${Math.round(performance.now() - start)} ms`);
   });
 });

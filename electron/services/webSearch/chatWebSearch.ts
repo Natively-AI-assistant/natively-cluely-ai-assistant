@@ -40,78 +40,118 @@ const MAX_HITS = 5;
 const wordOf = (body: string): string => `(?<![\\p{L}\\p{N}_])(?:${body})(?![\\p{L}\\p{N}_])`;
 const wordRegex = (body: string): RegExp => new RegExp(wordOf(body), 'iu');
 
-// A request to search, not the word "search" or a place on the internet:
-// "Search in Rotated Sorted Array", "Design a web search engine" and "How are
-// packets routed on the internet?" waited up to 8 s for the web in the middle
-// of an interview (2026-12-25). The verb opens the message, or a later sentence
-// of it when the web is named ("…? look it up"), after polite words at most.
-const POLITE = "(?:please|(?:can|could|would|will)\\s+you|i(?:['’]d\\s+like|\\s+want|\\s+need)\\s+you\\s+to|por\\s+favor|(?:me\\s+)?(?:puedes?|podr[íi]as?)|quiero\\s+que)[\\s,]+";
+// A request to search counts wherever it stands: "who is the ceo of acme search
+// the web". What must not count is a question whose TOPIC is the web or a
+// search: "Search in Rotated Sorted Array", "Design a web search engine", "How
+// are packets routed on the internet?" waited up to 8 s for the web in the
+// middle of an interview (2026-12-25).
+const POLITE = "(?:please|pls|plz|kindly|(?:can|could|would|will)\\s+(?:you|u)(?:\\s+(?:also|just|quickly|maybe))?|i(?:['’]d\\s+like|\\s+would\\s+like|\\s+want|\\s+need)\\s+(?:you|u)\\s+to"
+  + '|por\\s+favor|(?:me\\s+|lo\\s+)?(?:puedes?|podr[íi]as?)|(?:quiero|necesito)\\s+que)[\\s,]+';
 const FILLER = '(?:hey|hi|ok(?:ay)?|yes|now|also|and|then|so|just|you\\s+(?:can|could|should)|oye|vale|ahora|y|luego)[\\s,]+';
+const OPENING = `^[\\s¿¡]*(?:${POLITE}|${FILLER}){0,4}`;
 const SENTENCE_START = '(?:^|[.,:;?!(\\n])[\\s¿¡]{0,20}';
-const ONLINE = '(?:online|on\\s+(?:the\\s+(?:web|internet)|google))';
+// Not "on the web browser", "check the internet connection".
+const THE_WEB = '(?:the\\s+)?(?:web|internet)(?!\\s*-?\\s*(?:connections?|browsers?|servers?|pages?|apps?|applications?|sockets?|sites?|workers?|frameworks?|apis?|clients?|services?|protocols?|traffic|search(?:es)?|crawlers?|components?|design|dev\\p{L}*|scal\\p{L}*|scrap\\p{L}*))';
+const ONLINE = `(?:online|on\\s+(?:${THE_WEB}|google))`;
 const EN_LA_WEB = 'en\\s+(?:internet|la\\s+web|google|l[íi]nea)';
 const QUESTION_WORDS = 'who|what|when|where|why|how|which|whether|if';
 const anyOf = (...phrases: string[]): string => `(?:${phrases.join('|')})`;
 
-const EXPLICIT_ANYWHERE = new RegExp(anyOf(
-  `${SENTENCE_START}(?:${POLITE}|${FILLER}){0,4}${anyOf(
-    '(?:search|browse)\\s+(?:(?:on\\s+|in\\s+)?(?:the\\s+)?(?:web|internet)|(?:on\\s+)?google|online)(?:\\s+for)?',
-    `(?:look|find)\\s+${ONLINE}(?:\\s+for)?|check\\s+on\\s+the\\s+(?:web|internet)`,
-    '(?:do|run|use)\\s+(?:an?\\s+)?(?:quick\\s+)?(?:web|online|internet|google)\\s+search(?:\\s+(?:for|on|about))?',
-    `(?:busca(?:r|me)?|búscame|busques?|mira|consulta|encuentra|investiga|averigua)\\s+${EN_LA_WEB}`,
-    `haz\\s+una\\s+b[úu]squeda\\s+(?:web|${EN_LA_WEB})(?:\\s+(?:de|sobre))?`,
-  )}`,
-  // Not "hash the key, then look it up in the table".
-  `${SENTENCE_START}(?:${POLITE}){0,4}${anyOf(
-    `look\\s+(?:it|this|that|them)\\s+up(?:\\s+${ONLINE}|(?!\\s*,|\\s+in\\s))|google\\s+(?:it|this|that|them)`,
-    `search\\s+(?:it|this|that|them)\\s+(?:up|${ONLINE})|b[úu]scal[oa]s?(?:\\s+${EN_LA_WEB}|(?!\\s+en\\s))`,
-  )}`,
-  `\\sand\\s+(?:search\\s+(?:the\\s+(?:web|internet)|online)|look\\s+(?:it|this|that|them)\\s+up\\s+${ONLINE})`,
-  `\\sy\\s+(?:busca|b[úu]scal[oa]s?)\\s+${EN_LA_WEB}`,
-  // "What can you find on the internet about Acme?"
-  `\\s${ONLINE}(?=\\s+about\\s)|\\s${EN_LA_WEB}(?=\\s+sobre\\s)`,
-) + '(?![\\p{L}\\p{N}_])', 'iu');
-// After "search": the user's own meeting and files, or a coding problem.
-const NOT_FOR_THE_WEB = '(?:' + wordOf('in|an?|my|our|through|within|inside|by|with|using|and|or|(?:th(?:e|is|at|ese|ose)\\s+)?(?:meetings?|calls?|chats?|conversations?|transcripts?|documents?|docs?|files?|pages?|notes?|code(?:base)?|repo(?:sitory)?)')
-  + '|.*' + wordOf('arrays?|matri(?:x|ces)|linked\\s+lists?|sorted|rotated|binary|substrings?|complexity') + ')';
 // "search acme funding" asks for a search; "Search Insert Position" and "search engine design" are the topic.
 const SEARCH_THE_NOUN = wordOf('insert|suggestions?|auto-?complete|type-?ahead|engines?|algorithms?|ind(?:ex(?:es|ing)?|ices)|services?|bars?|box|inputs?|fields?|forms?|filters?|features?|functions?|functionality'
   + '|components?|results?|rank(?:ing|er)|relevance|quality|latency|systems?|platforms?|infrastructure|clusters?|quer(?:y|ies)|apis?|endpoints?|trees?|spaces?|problems?|histor(?:y|ies)|ads|teams?|vs|versus|is|was|does|works?');
+
+// Asked for in so many words. Not after "don't" or "without".
+const NOT_REFUSED = "(?<!(?<![\\p{L}\\p{N}_])(?:don['’]?t|do\\s+not|without|never|no\\s+need\\s+to|instead\\s+of|sin|no)\\s+(?:(?:an?|any|the|use|using|do|doing|run|running|even|need\\s+to|have\\s+to|una?)\\s+){0,3})";
+const SEARCH_IT = anyOf(
+  `(?:search|browse|look|check)(?:ing)?\\s+(?:(?:it|this|that|them)\\s+)?(?:up\\s+)?(?:(?:on|in)\\s+)?(?:${THE_WEB}|online|(?:on\\s+)?google)`,
+  `look\\s+(?:it|this|that|them)\\s+up\\s+${ONLINE}|google\\s+(?:it|this|that|them)`,
+  `(?:b[úu]scal[oa]s?|buscar(?:l[oa]s?)?|buscas?|busques?|mira|consulta|encuentra|investiga|averigua)\\s+${EN_LA_WEB}`,
+);
+const LOOK_IT_UP = 'look\\s+(?:it|this|that|them)\\s+up|b[úu]scal[oa]s?(?!\\s+en\\s)';
+const WEB_SEARCH = anyOf(
+  `(?<!(?:^|\\s)(?:is|does|are)\\s+(?:the\\s+)?)(?:web|online|internet|google)\\s+search(?:es)?(?!\\s+${SEARCH_THE_NOUN})`,
+  `search\\s+web|b[úu]squeda\\s+(?:web|${EN_LA_WEB})`,
+);
+const ON_THE_WEB = `on\\s+${THE_WEB}|en\\s+(?:internet|la\\s+web)`;
+const request = (phrases: string): RegExp => new RegExp(
+  `(?<![\\p{L}\\p{N}_])(?:(?:${POLITE}|(?:and|then|y)\\s+){0,4}(?:(?:(?:i\\s+)?need|do|run|use|using|with|try|make|perform|conduct|start|based\\s+on|haz|usa)\\s+)?(?:(?:an?|some|una)\\s+)?(?:(?:quick|deep)\\s+)?)?${NOT_REFUSED}(?:${phrases})(?:\\s+(?:please|pls))?(?![\\p{L}\\p{N}_])`, 'iu');
+const REQUESTED = request(anyOf(SEARCH_IT, LOOK_IT_UP, WEB_SEARCH, ON_THE_WEB));
+const REQUESTED_IN_HOW = request(SEARCH_IT);
+// At the start of a sentence it is a request whatever the rest is about:
+// "Write a cover letter for Acme. Search the web for their values."
+const REQUESTED_AS_SENTENCE = new RegExp(`${SENTENCE_START}(?:${POLITE}|${FILLER}){0,4}${anyOf(
+  SEARCH_IT, `(?:look|find)\\s+${ONLINE}|(?:do|run|use)\\s+(?:an?\\s+)?(?:quick\\s+)?(?:web|online|internet|google)\\s+search`, `haz\\s+una\\s+b[úu]squeda\\s+(?:web|${EN_LA_WEB})`,
+)}(?:\\s+(?:for|on|about|de|sobre)(?=\\s))?(?![\\p{L}\\p{N}_])`, 'iu');
+// Not "hash the key, then look it up in the table".
+const LOOK_IT_UP_AS_SENTENCE = new RegExp(`${SENTENCE_START}(?:${POLITE}){0,4}(?:${LOOK_IT_UP})(?!\\s*,|\\s+in\\s)(?![\\p{L}\\p{N}_])`, 'iu');
+const A_LOOKUP_TABLE = wordRegex('hash(?:ed|ing)?|keys?|tables?|(?:hash)?maps?|dict(?:ionar(?:y|ies))?|arrays?|index(?:es)?|cached?|tries?|trees?|(?:when|if|while)\\s+(?:you|we|it|i)\\s+look');
+
+// A thing to build, or how something works.
+const TO_BUILD = `(?:(?:how\\s+(?:would|do|can|could|should|to)|explain\\s+how|let['’]?s|(?:i|we)\\s+(?:want|need|have)\\s+to|c[óo]mo)\\s+(?:(?:you|we|i|one|to)\\s+)?){0,2}`;
+const A_PIECE_OF_CODE = '(?:write|create|make|escrib\\p{L}+|crea\\p{L}*)\\s+(?:me\\s+)?(?:code|(?:an?|the|some|una?)\\s+(?:[\\p{L}-]+\\s+){0,3}(?:code|crawlers?|scrapers?|functions?|methods?|class(?:es)?|programs?|scripts?|algorithms?|apps?|applications?|apis?|services?|bots?|agents?|tools?|parsers?|engines?|components?|quer(?:y|ies)|tests?'
+  + '|funci[óo]n(?:es)?|clases?|programas?|algoritmos?|servicios?|agentes?|buscador(?:es)?))';
+const BUILDING = new RegExp(`${OPENING}${TO_BUILD}${anyOf(
+  '(?:design|implement|build|architect|develop|code|scale)(?:ing)?', '(?:diseñ|implement|constru|desarroll|program)\\p{L}+', A_PIECE_OF_CODE,
+)}(?![\\p{L}\\p{N}_])`, 'iu');
+const HOW_IT_WORKS = new RegExp(`${OPENING}${anyOf(
+  '(?:(?:explain|describe)\\s+)?(?:how|why)\\s+(?:do|does|did|is|are|was|were|can|could|would|should|to)', 'what\\s+happens', '(?:explain|describe)\\s+(?:how|why|what)',
+  'what(?:\\s+is|\\s+are|[\'’]?s)\\s+(?:an?\\s+|the\\s+)?(?:web|online|internet)\\s+search', 'c[óo]mo|por\\s+qu[ée]',
+)}(?![\\p{L}\\p{N}_])`, 'iu');
+const ABOUT_THEIR_WORK = wordRegex('your\\s+(?:own\\s+)?(?:experience|background|work|role|projects?|team|career|job)');
+
+// After "search": the user's own meeting and files, or a coding problem.
+const NOT_FOR_THE_WEB = '(?:' + wordOf('in|an?|my|our|through|within|inside|by|with|using|and|or|(?:th(?:e|is|at|ese|ose)\\s+)?(?:meetings?|calls?|chats?|conversations?|transcripts?|documents?|docs?|files?|pages?|notes?|code(?:base)?|repo(?:sitory)?)')
+  + '|.*' + wordOf('arrays?|matri(?:x|ces)|linked\\s+lists?|sorted|rotated|binary|substrings?|complexity') + ')';
+// "Search for a target in a sorted array", "Look up a key in a hash map".
+const IN_A_STRUCTURE = '\\s+(?:tables?|(?:an?|the)\\s+(?:given\\s+)?(?:target|value|element|number|integer|key|node|item|entry|word|pattern|character)s?\\s+(?:in|within|inside|by))(?![\\p{L}\\p{N}_])|\\s+the\\s+tree';
+const EN_LO_MIO = '\\s+en\\s+(?:un|el|l[ao]|mi)|.*' + wordOf('arrays?|arreglos?|matri(?:z|ces)|listas?|[áa]rbol(?:es)?|ordenad[oa]s?|rotad[oa]s?|binari[oa]s?');
 const EXPLICIT_LEADING = new RegExp(`^[\\s¿¡]*(?:(?:${POLITE})*${anyOf(
-  'search\\s+(?:for|about|up)|look\\s+up|browse\\s+for|(?:web|online|internet)\\s+search(?:\\s+(?:for|on|about)|(?=\\s*:|\\s+(?:this|the)\\s))',
+  `(?:search\\s+(?:for|about|up)|look\\s+up)(?!${IN_A_STRUCTURE})`, 'browse\\s+for|(?:web|online|internet)\\s+search(?:\\s+(?:for|on|about)|(?=\\s*:|\\s+(?:this|the)\\s))',
   `search(?=\\s*[:"“«]|\\s+(?!${NOT_FOR_THE_WEB}|${SEARCH_THE_NOUN}))`,
   `google(?=\\s+(?:for|about|the|an?|${QUESTION_WORDS})\\s)`,
   `(?:(?:re)?search|find|look\\s+for)(?=\\s.*(?<!\\s(?:is|are|be))\\s${ONLINE}[\\s.?!]*$)`,
-  'busca(?:me)?(?!\\s+en\\s+(?:un|el|l[ao]|mi))|búscame|investiga|googlea',
+  `busca(?:me|r)?(?!${EN_LO_MIO})|búscame|investiga|googlea`,
 )}`
-  + `|(?:${POLITE})+(?:search(?!\\s+${NOT_FOR_THE_WEB})|google|buscar(?!\\s+en\\s+(?:un|el|l[ao]|mi)))`
+  + `|(?:${POLITE})+(?:search(?!\\s+${NOT_FOR_THE_WEB})|google|buscar(?!${EN_LO_MIO}))`
   + ')(?![\\p{L}\\p{N}_])[\\s:,]*', 'iu');
+
+/** The request in `text`, or null: what is asked for without it is the query. */
+function searchRequest(text: string): RegExp | null {
+  if (REQUESTED_AS_SENTENCE.test(text)) return REQUESTED_AS_SENTENCE;
+  if (LOOK_IT_UP_AS_SENTENCE.test(text)) return LOOK_IT_UP_AS_SENTENCE;
+  if (BUILDING.test(text)) return null;
+  if (HOW_IT_WORKS.test(text) || A_LOOKUP_TABLE.test(text) || ABOUT_THEIR_WORK.test(text)) return REQUESTED_IN_HOW.test(text) ? REQUESTED_IN_HOW : null;
+  return REQUESTED.test(text) ? REQUESTED : null;
+}
 
 // Things a model's training data cannot know. Conservative on purpose: each
 // match costs a search, so words that are mostly about the conversation
 // ("current", "recent") are not here.
 const CURRENT_CUES = wordRegex(
-  "latest|newest|today|today's|tonight|yesterday|this\\s+(?:week|month|year)|right\\s+now|news|headlines"
+  "latest|newest|today|today's|tonight|yesterday|this\\s+(?:week|month|year)|right\\s+now|news(?!\\s*-?feed)|headlines"
   + '|stock\\s+price|share\\s+price|exchange\\s+rate|weather|forecast|release\\s+date'
   + '|[úu]ltim[oa]s?|hoy|ayer|esta\\s+semana|este\\s+(?:mes|año)|ahora\\s+mismo|noticias|titulares'
   + '|precio\\s+(?:de|del|actual)|cotizaci[óo]n|tipo\\s+de\\s+cambio|clima(?!\\s+laboral)|pron[óo]stico|fecha\\s+de\\s+lanzamiento',
 );
 
-// Nothing the web knows: a question about the person asked ("your latest
-// project", "what did you ship this year?", "tu último proyecto") or a thing to
-// build ("design a news feed").
-const NOT_ON_THE_WEB = wordRegex(
-  '^(?:design|implement|build|diseña|implementa)|you|your|yours|yourself|(?:my|our)\\s+(?:latest|newest)|did\\s+(?:we|i)'
-  + '|t[úu]s?|te|usted(?:es)?|vuestr[oa]s?|estás|c[óo]mo\\s+estas|eres|hiciste|has\\s+(?!o[íi]do|le[íi]do)\\p{L}+(?:[ai]do|cho)|voc[êe]s?'
-  + '|(?:mi|su|nuestr[oa]|meu|minha|seu|sua|noss[oa]|mio|mia|tuo|tua|suo)s?\\s+[úu]ltim[oa]s?',
-);
-// "you" there is only the one who is asked for the news, the price or a view.
-const WAYS_OF_ASKING = new RegExp(
-  "(?<![\\p{L}\\p{N}_])(?:(?:can|should)\\s+you|you\\s+(?:can|should)|are\\s+you\\s+sure|(?:could|would|will)\\s+you\\s+(?:please\\s+)?(?:tell|give|show|check|find|get|explain|list|look|say|recommend|summari[sz]e)"
-  + "|you\\s+(?:know|think|recommend)|(?:have|did)\\s+you\\s+(?:hear|heard|see|seen|read)|do\\s+you\\s+have\\s+(?:(?:the|any)\\s+)?(?:latest|newest|news|today's)"
-  + '|(?:want|need)\\s+you\\s+to|thank\\s+you|your\\s+(?:opinion|thoughts|take|view)|tu\\s+opini[óo]n|te\\s+parecen?|(?:sabe|puede|podr[íi]a)\\s+usted)(?![\\p{L}\\p{N}_])',
-  'giu',
-);
+// What the web does not know: the person asked ("your latest project", "what
+// did you ship this year?", "tu último proyecto") and the user's own meeting.
+// "you" alone says nothing: "Which phone would you buy this year?" is for it.
+const ABOUT_THE_PERSON = wordRegex([
+  '(?:your|my|our)\\s+(?:own\\s+)?(?:latest|newest|news)', 'yourself', 'brings?\\s+you', 'you\\s+available',
+  '(?:did|have|had|were)\\s+you(?!\\s+(?:hear|heard|see|seen|read|know|check(?:ed)?|find|found|notice|watch|catch))',
+  "you(?:['’]ve|\\s+have)\\s+(?:ever\\s+|recently\\s+)?(?:\\p{L}{2,}ed|been|done|made|built|learnt|written|led|taken|given|grown)",
+  '(?:are|were)\\s+you\\s+\\p{L}+ing',
+  'do\\s+you\\s+(?:keep|stay|want|plan|like|enjoy|prefer|work|feel|manage|handle|approach|follow|see\\s+yourself|have\\s+(?:any\\s+|some\\s+)?(?:questions?|experience|plans?|time))',
+  'would\\s+you\\s+(?:like|say|describe|handle|change|do|be|want|consider|join|move)',
+  '(?:did|have|had|were|was|am)\\s+(?:we|i)',
+  '(?:t[úu]s?|mis?|nuestr[oa]s?|tu[oa]|mi[oa]|meu|minha|noss[oa])\\s+[úu]ltim[oa]s?', 'vuestr[oa]s?', 'te\\s+trae', 'hiciste', 'est[áa]s\\s+\\p{L}+ndo',
+  '(?:sus?|seus?|suas?|suo)\\s+[úu]ltim[oa]s?\\s+(?:empleo|trabajo|puesto|proyecto|rol|cargo|experiencia|empresa|jefe|sueldo|salario|logro|reto|projeto|emprego|trabalho|progetto|lavoro|impiego|ruolo)',
+  'has\\s+(?!o[íi]do|le[íi]do)\\p{L}+(?:[ai]do|cho)',
+].join('|'));
+/** "Design a news feed", "Build a stock price tracker"; not "build with the latest Next.js". */
+const A_THING_TO_BUILD = new RegExp(`${OPENING}${TO_BUILD}(?:(?:design|implement|build|code|diseña|implementa)\\s+(?:an?|your|una?|the(?!\\s+(?:latest|newest)))\\s|${A_PIECE_OF_CODE}(?![\\p{L}\\p{N}_]))`, 'iu');
 
 /**
  * Whether a typed message should search, and with what query.
@@ -126,9 +166,8 @@ export function detectWebSearchIntent(
   const text = (message ?? '').trim();
   if (!text) return { kind: 'none' };
 
-  if (EXPLICIT_ANYWHERE.test(text)) {
-    return { kind: 'explicit', query: clampQuery(text.replace(EXPLICIT_ANYWHERE, ' ')) };
-  }
+  const request = searchRequest(text);
+  if (request) return { kind: 'explicit', query: queryWithout(text, request) };
   const leading = EXPLICIT_LEADING.exec(text);
   if (leading && text.length > leading[0].length) {
     return { kind: 'explicit', query: clampQuery(text.slice(leading[0].length)) };
@@ -137,10 +176,19 @@ export function detectWebSearchIntent(
 
   const year = (opts.now ?? new Date()).getFullYear();
   const mentionsNow = new RegExp(`\\b(?:${year}|${year + 1})\\b`).test(text);
-  if ((CURRENT_CUES.test(text) || mentionsNow) && !NOT_ON_THE_WEB.test(text.replace(WAYS_OF_ASKING, ' '))) {
+  if ((CURRENT_CUES.test(text) || mentionsNow) && !ABOUT_THE_PERSON.test(text) && !A_THING_TO_BUILD.test(text)) {
     return { kind: 'current', query: clampQuery(text) };
   }
   return { kind: 'none' };
+}
+
+// What stays of "look this up please" or "can you search the web for me" is no query.
+const NO_QUERY = new Set('please pls for me it this that them up again more now thanks thank you can could u and tell ok okay yes por favor'.split(' '));
+
+/** The message without the request in it; '' when nothing but the request was said. */
+function queryWithout(text: string, request: RegExp): string {
+  const rest = clampQuery(text.replace(request, ' ').replace(/\(\s*\)|\s[-(]\s*$/g, ' ').replace(/^\s*(?:for|about|on|de|sobre)\s+|\s(?:please|pls)[\s.?!]*$/giu, ''));
+  return rest.toLowerCase().split(/[^\p{L}\p{N}]+/u).every((word) => !word || NO_QUERY.has(word)) ? '' : rest;
 }
 
 function clampQuery(q: string): string {
