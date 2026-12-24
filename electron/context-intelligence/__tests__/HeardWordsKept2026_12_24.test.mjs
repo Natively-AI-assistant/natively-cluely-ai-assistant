@@ -42,6 +42,9 @@ describe('a word of the question is not taken for a filler', () => {
     'What should I do so you can approve it?', 'How did revenue change from twenty twenty two to twenty twenty three?', 'the port is eighty eighty',
     'Based on what you know would you recommend it?', 'What is the use of like in SQL?',
     'Does the function return 1 1 2 3 5?', 'What is the complexity of n log log n?', 'Can you draw an ER diagram for this?', 'Wie lange ist er schon im Team?',
+    'What does i mean in this loop?', 'Spricht er Deutsch?', 'Kommt er um 9 oder um 10 Uhr?', 'Você tem um exemplo?', 'Er du klar?',
+    // A border between letters is not the end of a word: these lost their "er" and "um".
+    'Il faut créer une table ici', 'Kdy je večer schůzka?', 'Jest tłum ludzi na scenie',
   ]) {
     test(q, () => {
       for (const field of ['transcriptQuestion', 'manualQuestion']) {
