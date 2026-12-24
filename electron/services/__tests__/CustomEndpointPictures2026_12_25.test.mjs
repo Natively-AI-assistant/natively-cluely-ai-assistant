@@ -4,6 +4,8 @@
 //     every typed question (it sent an empty picture) and, in the Anthropic and Ollama formats, on every
 //     screenshot too: a second one was added in OpenAI's format.
 //   - answers in Ollama's /api/chat format and Anthropic's event stream were shown as raw JSON.
+//   - a connection that broke after "data: [DONE]" marked a whole answer as cut off, and one the server
+//     left open kept it "being written".
 //
 // The endpoint here is a local server as strict about pictures as those APIs, written after their
 // reference pages. The real request functions run against it; no other request leaves the machine.
@@ -56,6 +58,7 @@ before(async () => {
       const [, dialect, atMost] = req.url.split('/');
       const body = JSON.parse(raw);
       const entry = { body, status: 200 }; requests.push(entry);
+      if (typeof reply === 'function') { res.writeHead(200, { 'content-type': 'text/event-stream' }); reply(res); return; }
       if (reply) { res.writeHead(200, { 'content-type': 'text/event-stream' }); res.end(reply); return; }
       let text;
       try {
@@ -134,6 +137,23 @@ for (const [way, ask] of Object.entries(WAYS)) {
     } finally { reply = undefined; }
   });
 }
+
+test('an answer that says it is finished is whole, whatever the connection does then', async () => {
+  const frames = ['Use a ', 'heap.'].map((content) => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`).join('');
+  const ask = async () => { let text = ''; for await (const piece of helper(TEMPLATES['OpenAI, the text alone']()).streamWithCustom('q', '', [], 'sys')) text += piece; return text; };
+  try {
+    for (const done of ['data: [DONE]\n\n', 'data:[DONE]']) {
+      reply = (res) => { res.write(frames + done); setTimeout(() => res.destroy(), 60); };
+      assert.equal(await ask(), 'Use a heap.', 'the connection breaks');
+      const start = performance.now();
+      reply = (res) => { res.write(frames + done); };
+      assert.equal(await ask(), 'Use a heap.', 'the connection stays open');
+      assert.ok(performance.now() - start < 5000);
+    }
+    reply = (res) => { res.write(frames); setTimeout(() => res.destroy(), 60); };
+    await assert.rejects(ask, 'without that word a broken connection still is one');
+  } finally { reply = undefined; }
+});
 
 test('a question that mentions a placeholder is sent as it was typed', () => {
   const { data } = applyCurlVariables({ data: { q: '{{TEXT}} | {{CONTEXT}}', image: '{{IMAGE_BASE64}}' } }, { TEXT: 'What do {{CONTEXT}} and {{IMAGE_BASE64}} do?', CONTEXT: 'the notes' }, [{ base64: 'QUJD', mimeType: 'image/jpeg' }]);
