@@ -478,6 +478,7 @@ export const IntelligenceSettings: React.FC<{ autoAnswer?: React.ReactNode; auto
   const [testing, setTesting] = useState(false);
   const [healthy, setHealthy] = useState<boolean | null>(null);
   const [savedAt, setSavedAt] = useState(false);
+  const [saveRefused, setSaveRefused] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
   const [showDev, setShowDev] = useState(false);
   // Motion stays off until the first flags + Hindsight read has rendered, so opening
@@ -642,9 +643,15 @@ export const IntelligenceSettings: React.FC<{ autoAnswer?: React.ReactNode; auto
     // "Applied" indicator double-flashes and the second save's result can clobber the
     // first's error). The explicit save is authoritative; drop the pending one.
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null; }
-    setSaving(true); setSavedAt(false);
+    setSaving(true); setSavedAt(false); setSaveRefused(false);
     try {
       const res = await window.electronAPI.setHindsightConfig?.(payloadRef.current());
+      if (res?.success === false) {
+        // Not saved (the settings file cannot be written): what was typed stays in the fields.
+        setSaveRefused(true);
+        setTimeout(() => setSaveRefused(false), 2000);
+        return;
+      }
       setApiKey(''); // never keep the raw key in component state after save
       if (res && typeof res.healthy === 'boolean') setHealthy(res.healthy);
       setSavedAt(true);
@@ -1093,8 +1100,8 @@ export const IntelligenceSettings: React.FC<{ autoAnswer?: React.ReactNode; auto
                         </Presence>
                       }
                     >
-                      <Presence kind="text" id={savedAt ? 'applied' : 'apply'}>
-                        {savedAt ? t('Applied') : t('Apply now')}
+                      <Presence kind="text" id={savedAt ? 'applied' : saveRefused ? 'refused' : 'apply'}>
+                        {savedAt ? t('Applied') : saveRefused ? t('Could not save') : t('Apply now')}
                       </Presence>
                     </LiquidGlassButton>
                     <button type="button" onClick={onTest} disabled={testing || !baseUrl.trim()} className={SETTINGS_BTN}>

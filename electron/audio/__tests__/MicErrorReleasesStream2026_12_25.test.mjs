@@ -73,6 +73,15 @@ for (const [name, Capture] of Object.entries(wrappers)) {
     assert.deepEqual(created.map((c) => [c.running, c.stops]), [[false, 1]], 'closed, and nothing opened for later');
   });
 
+  test(`${name}: an error the native side still had queued at the end has nobody to go to, and throws nothing`, async (t) => {
+    const { capture, seen } = recording(t);
+    const [stream] = created;
+    await capture.destroy();
+    // Thrown out of the native callback it would be an uncaught exception, which ends the app.
+    assert.doesNotThrow(() => stream.onData(new Error('the device is gone')));
+    assert.deepEqual(seen.errors, []);
+  });
+
   test(`${name}: start() after a native error opens a new stream`, async (t) => {
     const { capture, seen } = recording(t);
     created[0].onData(new Error('the device is gone'));

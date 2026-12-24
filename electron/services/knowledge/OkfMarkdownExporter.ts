@@ -7,6 +7,7 @@
 // required `type` field per the "Natively Adaptation" rule in
 // docs/investigations/okf-official-spec-notes.md.
 
+import { localDay } from '../outputs/notesDocument';
 import type { KnowledgeCard, KnowledgePack } from './types';
 
 export interface ExportedFile {
@@ -188,7 +189,7 @@ function buildBundleRootIndexMarkdown(packs: KnowledgePack[]): string {
 }
 
 function buildLogMarkdown(pack: KnowledgePack): string {
-  const date = pack.updatedAt.slice(0, 10);
+  const date = localDay(Date.parse(pack.updatedAt));
   return `# Change Log\n\n## ${date}\n\n**Creation**: Knowledge pack generated from "${pack.fileName}" — ${pack.stats.cardCount} cards, ${pack.stats.entityCount} entities (pack v${pack.packVersion}).\n`;
 }
 
@@ -233,7 +234,7 @@ export function exportBundleRoot(packs: KnowledgePack[]): ExportedFile[] {
     { path: 'index.md', content: buildBundleRootIndexMarkdown(packs) },
     {
       path: 'log.md',
-      content: `# Change Log\n\n${packs.map((p) => `## ${p.updatedAt.slice(0, 10)}\n\n**Update**: "${p.fileName}" pack regenerated (v${p.packVersion}).\n`).join('\n')}`,
+      content: `# Change Log\n\n${packs.map((p) => `## ${localDay(Date.parse(p.updatedAt))}\n\n**Update**: "${p.fileName}" pack regenerated (v${p.packVersion}).\n`).join('\n')}`,
     },
   ];
 }
