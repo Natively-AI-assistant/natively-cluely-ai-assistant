@@ -30,7 +30,7 @@
 //   node scripts/write-mac-update-manifest.mjs                 # write release/latest-mac.yml
 //   node scripts/write-mac-update-manifest.mjs --dry-run       # print it, write nothing
 //   node scripts/write-mac-update-manifest.mjs --verify [file] # compare a manifest to the artifacts
-//   node scripts/write-mac-update-manifest.mjs --out-dir dist --version 2.8.7
+//   node scripts/write-mac-update-manifest.mjs --out-dir dist --version 3.3.3
 //
 // Pure Node (no unzip/shell), so it runs identically on macOS and Windows.
 
@@ -44,9 +44,14 @@ import { isEntryScript } from './lib/is-entry-script.mjs';
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
 
-/** The updater payloads, in the order electron-builder emits them (x64, then arm64). */
-export function macZipNames(productName, version) {
-  return [`${productName}-${version}-mac.zip`, `${productName}-${version}-arm64-mac.zip`];
+/**
+ * The updater payloads, in the order electron-builder lists them (x64, then arm64), named
+ * by package.json's build.mac.artifactName as the build names them.
+ */
+export function macZipNames(artifactName, version) {
+  return ['x64', 'arm64'].map((arch) =>
+    artifactName.replace('${version}', version).replace('${arch}', arch).replace('${ext}', 'zip')
+  );
 }
 
 /** Streaming sha512 → base64, so a ~1 GB artifact never lands in one Buffer. */
@@ -122,10 +127,9 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
   const version = opts.version || pkg.version;
-  const productName = pkg.build?.productName || pkg.productName || 'Natively';
   const outDir = path.isAbsolute(opts.outDir) ? opts.outDir : path.join(repoRoot, opts.outDir);
 
-  const names = macZipNames(productName, version);
+  const names = macZipNames(pkg.build.mac.artifactName, version);
   const missing = names.filter((n) => !fs.existsSync(path.join(outDir, n)));
   if (missing.length) {
     console.error(

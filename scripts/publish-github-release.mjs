@@ -272,16 +272,16 @@ function downloadAssetText(repo, tag, name) {
   return r.status === 0 ? r.stdout : null;
 }
 
-function loadAppBuilder() {
+/**
+ * electron-builder's own blockmap writer: (file, 'gzip', output) → {size, sha512}. An internal
+ * module that an electron-builder update can move, so it is loaded before anything is downloaded.
+ */
+export function loadBlockmapBuilder() {
   const require = createRequire(import.meta.url);
-  const p = require.resolve('app-builder-lib/out/util/appBuilder', { paths: [repoRoot] });
-  return require(p);
-}
-
-/** Same `app-builder blockmap` call electron-builder makes; returns {size, sha512}. */
-async function generateBlockmap(input, output) {
-  const { executeAppBuilderAsJson } = loadAppBuilder();
-  return executeAppBuilderAsJson(['blockmap', '--input', input, '--output', output]);
+  const p = require.resolve('app-builder-lib/out/targets/blockmap/blockmap', { paths: [repoRoot] });
+  const { buildBlockMap } = require(p);
+  if (typeof buildBlockMap !== 'function') throw new Error(`${p} has no buildBlockMap`);
+  return buildBlockMap;
 }
 
 /** Report whether clients on the previous release can diff against `tag`. */
@@ -426,6 +426,7 @@ async function backfill(o, ctx) {
     console.log(`[backfill] ${o.tag}: every ${manifest} file already has a blockmap`);
     return;
   }
+  const buildBlockMap = loadBlockmapBuilder();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-blockmap-'));
   try {
     for (const f of files) {
@@ -433,7 +434,7 @@ async function backfill(o, ctx) {
       gh(['release', 'download', o.tag, '--repo', repo, '--pattern', f.url, '--dir', tmp, '--clobber'], { inherit: true });
       const file = path.join(tmp, f.url);
       const out = path.join(tmp, blockmapName(f.url));
-      const info = await generateBlockmap(file, out);
+      const info = await buildBlockMap(file, 'gzip', out);
       // The blockmap must describe the exact bytes the updater validates against.
       if (info.size !== f.size || info.sha512 !== f.sha512) {
         throw new Error(`${f.url}: downloaded bytes do not match ${manifest} (size ${info.size}/${f.size}) — not uploading`);
@@ -459,7 +460,7 @@ async function main() {
   const repo = repoSlug(pkg);
   if (!o.tag) {
     if (o.mode !== 'publish') throw new Error('--tag is required with --verify-remote / --backfill');
-    o.tag = `V${version}`; // matches the V2.8.8 release; checkTagDerivation guards the choice
+    o.tag = `v${version}`; // as every release since 2.9.2; checkTagDerivation guards the choice
   }
   const ctx = { repo, platform, version, productName };
   if (o.mode === 'verify') await verifyRemote(o, ctx);

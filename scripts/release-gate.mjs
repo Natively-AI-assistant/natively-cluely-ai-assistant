@@ -4,7 +4,7 @@
 // PHASE-2F: release-blocking CI gate for v2.8.x.
 //
 // Runs a battery of pre-publish assertions and exits non-zero on any
-// failure. Use in CI before tagging `vX.Y.Z` and pushing to GitHub.
+// failure. Run it after `git tag vX.Y.Z`, before the release is published.
 //
 // What it checks:
 //   1. package.json#version matches the latest git tag (if any). If the
@@ -76,22 +76,20 @@ check('package.json#version is set and well-formed semver', () => {
   console.log(`    package.json#version = ${v}`);
 });
 
-check('latest git tag (if any) is <= current version', () => {
+check('current version has its git tag, and no tag is above it', () => {
   if (process.env.NATIVELY_ALLOW_UNTAGGED_RELEASE === '1') {
     console.log('    skipped (NATIVELY_ALLOW_UNTAGGED_RELEASE=1)');
     return;
   }
-  const tags = shell('git tag --list "v*" --sort=-v:refname').split('\n').filter(Boolean);
+  // Releases up to 2.8.8 were tagged V2.8.8. Sorted here, because git's version sort puts
+  // every "v" tag above every "V" tag.
+  const tags = shell('git tag --list "[vV]*"').split('\n')
+    .map((t) => t.replace(/^v/i, ''))
+    .filter((t) => /^\d/.test(t))
+    .sort((x, y) => y.localeCompare(x, 'en', { numeric: true }));
   const pkg = readJson(path.join(repoRoot, 'package.json'));
   const current = pkg.version.replace(/^v/, '');
-  if (tags.length === 0) {
-    throw new Error(
-      `no v* git tags found. Tag the release with "git tag v${current}" before publishing — ` +
-      `otherwise latest-mac.yml on GitHub Releases will keep pointing at the previous version ` +
-      `(this is the exact failure that caused the v2.8.0 user report).`
-    );
-  }
-  const latest = tags[0].replace(/^v/, '');
+  const latest = tags[0] ?? '0';
   console.log(`    latest tag = v${latest}, current = v${current}`);
   // Simple semver major.minor.patch compare (no pre-release for tags).
   const parse = (s) => s.split(/[.-]/).map((p) => /^\d+$/.test(p) ? parseInt(p, 10) : p);
@@ -102,6 +100,13 @@ check('latest git tag (if any) is <= current version', () => {
       throw new Error(`package.json#version ${current} is BELOW the latest tag v${latest}. Cannot ship a downgrade.`);
     }
     if ((b[i] ?? 0) > (a[i] ?? 0)) break;
+  }
+  if (!tags.includes(current)) {
+    throw new Error(
+      `no git tag for ${current}. Tag the release with "git tag v${current}" before publishing — ` +
+      `otherwise latest-mac.yml on GitHub Releases will keep pointing at the previous version ` +
+      `(this is the exact failure that caused the v2.8.0 user report).`
+    );
   }
 });
 
@@ -199,4 +204,4 @@ if (failures.length) {
   }
   process.exit(1);
 }
-console.log('[release-gate] OK — release is ready to tag and publish.');
+console.log('[release-gate] OK — release is ready to publish.');
