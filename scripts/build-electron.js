@@ -19,6 +19,7 @@ const WATCH = process.argv.includes('--watch');
 const CORE_SMOKE = process.env.NATIVELY_CORE_SMOKE === '1';
 const path = require('path');
 const fs = require('fs');
+const { execFileSync } = require('child_process');
 
 const rootDir = path.resolve(__dirname, '..');
 const outDir = path.resolve(rootDir, 'dist-electron');
@@ -225,6 +226,29 @@ const recordBuildInfo = async () => {
   recordCoreOnlyBuild(outDir, CORE_ONLY);
 };
 
+// main.js compiled ahead of time for this computer's platform and CPU
+// (electron/utils/mainCodeCache.ts), so each release gets it by being built on
+// its own platform. A build for another CPU (the Intel Mac app, built on Apple
+// silicon) ships without one and compiles main.js at launch, as before. Never a
+// reason to fail the build.
+const writeMainCodeCache = () => {
+  const mainFile = path.resolve(outDir, 'electron/main.js');
+  for (const name of fs.readdirSync(path.dirname(mainFile))) {
+    if (name.endsWith('.v8cache')) fs.rmSync(path.join(path.dirname(mainFile), name));
+  }
+  try {
+    const { ELECTRON_RUN_AS_NODE, NODE_OPTIONS, ...env } = process.env;
+    execFileSync(require('electron'), [path.join(__dirname, 'make-main-code-cache.cjs'), mainFile], {
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+      stdio: ['ignore', 'inherit', 'inherit'],
+      timeout: 60000,
+      windowsHide: true,
+    });
+  } catch (err) {
+    console.warn(`[build-electron] No code cache for main.js, so the app compiles it at launch: ${err.message}`);
+  }
+};
+
 if (CORE_SMOKE) {
   console.log('[build-electron] Core smoke mode: private premium imports are external');
 } else if (!PREMIUM_PRESENT) {
@@ -243,6 +267,7 @@ if (WATCH) {
   }).catch(onFailure);
 } else {
   build(buildOptions).then(async () => {
+    writeMainCodeCache();
     copyAssets();
     await recordBuildInfo();
     console.log(`[build-electron] Done in ${Date.now() - start}ms`);

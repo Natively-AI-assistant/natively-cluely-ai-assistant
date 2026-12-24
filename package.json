@@ -1,7 +1,7 @@
 {
   "name": "natively",
   "version": "3.3.3",
-  "main": "dist-electron/electron/main.js",
+  "main": "dist-electron/electron/launch.js",
   "engines": {
     "node": ">=22.13.0"
   },
