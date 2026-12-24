@@ -11,7 +11,7 @@
 // arm (showInactive, never focus) and a macOS one: both are driven, by giving
 // the helper module its own `process`. Not executed on Windows.
 
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import Module, { createRequire } from 'node:module';
@@ -63,20 +63,21 @@ test('a ready window is shown at once; the last ask wins; a cancelled one never 
   assert.deepEqual(calls, ['second', 'now']);
 });
 
-test('a page that never reports is shown a moment after its first paint, a closed one never', async () => {
-  const silent = new WindowReadiness(20);
-  const gone = new WindowReadiness(20);
-  let shown = 0;
-  let ghost = 0;
-  silent.whenReady(() => shown++);
-  gone.whenReady(() => ghost++);
-  silent.markPainted();
-  gone.markPainted();
-  gone.dispose();
-  assert.equal(shown, 0);
+test('a page that never reports is shown a moment after it loaded and painted; one that did not load, or closed, never', async () => {
+  const shown = { silent: 0, late: 0, failed: 0, gone: 0 };
+  const gate = Object.fromEntries(Object.keys(shown).map((k) => [k, new WindowReadiness(20)]));
+  for (const k of Object.keys(shown)) gate[k].whenReady(() => shown[k]++);
+  gate.silent.markPainted();
+  gate.silent.markLoaded();
+  gate.late.markLoaded(); // loaded before its first paint
+  gate.late.markPainted();
+  gate.failed.markPainted(); // an error page paints too
+  gate.gone.markPainted();
+  gate.gone.markLoaded();
+  gate.gone.dispose();
+  assert.deepEqual(shown, { silent: 0, late: 0, failed: 0, gone: 0 });
   await sleep(60);
-  assert.equal(shown, 1);
-  assert.equal(ghost, 0);
+  assert.deepEqual(shown, { silent: 1, late: 1, failed: 0, gone: 0 });
 });
 
 // ------------------------------------------------------- when they are built
@@ -142,6 +143,7 @@ test('nothing is built while quitting, and a failing one does not stop the other
 
 const created = [];
 const ipc = new EventEmitter();
+let loads = () => Promise.resolve();
 let displays = [{ id: 1, bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 0, width: 1440, height: 900 }, scaleFactor: 1 }];
 let cursor = { x: 10, y: 10 };
 
@@ -170,11 +172,11 @@ class FakeWindow extends EventEmitter {
   setPosition(x, y) { this.bounds.x = x; this.bounds.y = y; }
   setSize(w, h) { this.bounds.width = w; this.bounds.height = h; }
   isAlwaysOnTop() { return true; }
-  loadURL() { return Promise.resolve(); }
+  loadURL() { this.calls.push('loadURL'); return loads(); }
   show() { this.visible = true; this.calls.push('show'); this.emit('show'); }
   showInactive() { this.visible = true; this.calls.push('showInactive'); this.emit('show'); }
   hide() { this.visible = false; this.calls.push('hide'); }
-  destroy() { this.destroyed = true; }
+  destroy() { if (this.destroyed) return; this.destroyed = true; this.visible = false; this.emit('closed'); }
 }
 
 const electron = {
@@ -315,6 +317,131 @@ for (const platform of ['darwin', 'win32']) {
   });
 }
 
+const tick = async (ms) => { mock.timers.tick(ms); for (let i = 0; i < 5; i++) await Promise.resolve(); };
+const quietly = async (run) => {
+  const { error, warn } = console;
+  console.error = console.warn = () => {};
+  try { return await run(); } finally { console.error = error; console.warn = warn; }
+};
+
+for (const platform of ['darwin', 'win32']) {
+  test(`${platform}: a popup whose page cannot be loaded is not shown empty, and the next open builds a new one`, () => quietly(async () => {
+    for (const [file, name, get] of [
+      ['SettingsWindowHelper.js', 'SettingsWindowHelper', 'getSettingsWindow'],
+      ['ModelSelectorWindowHelper.js', 'ModelSelectorWindowHelper', 'getWindow'],
+    ]) {
+      const helper = new (loadHelper(file, platform)[name])();
+      loads = () => Promise.reject(Object.assign(new Error('ERR_FILE_NOT_FOUND'), { code: 'ERR_FILE_NOT_FOUND' }));
+      try {
+        helper.toggleWindow(300, 200);
+        const dead = created.at(-1);
+        dead.emit('ready-to-show'); // the error page paints
+        await sleep(0);
+        assert.equal(dead.isDestroyed(), true, name);
+        assert.equal(shows(dead), 0, name);
+        assert.ok(!helper[get](), `${name} forgets it`);
+
+        // A reload that took over is not a failure.
+        loads = () => Promise.reject(Object.assign(new Error('ERR_ABORTED'), { code: 'ERR_ABORTED' }));
+        helper.toggleWindow(300, 200);
+        const next = created.at(-1);
+        assert.notEqual(next, dead);
+        await sleep(0);
+        assert.equal(next.isDestroyed(), false, name);
+      } finally {
+        loads = () => Promise.resolve();
+      }
+    }
+  }));
+
+  test(`${platform}: a cropper whose page cannot be loaded ends the screenshot and is replaced by the next one`, () => quietly(async () => {
+    const { CropperWindowHelper } = loadHelper('CropperWindowHelper.js', platform);
+    mock.timers.enable({ apis: ['setTimeout'] });
+    loads = () => Promise.reject(new Error('ERR_FILE_NOT_FOUND'));
+    const helper = new CropperWindowHelper();
+    try {
+      let picked = 'waiting';
+      helper.showCropper(30_000).then((b) => { picked = b; });
+      const dead = created.at(-1);
+      dead.emit('ready-to-show');
+      await tick(0);
+      await tick(1000);
+      assert.equal(picked, 'waiting', 'three tries first');
+      await tick(2000);
+      assert.equal(dead.calls.filter((c) => c === 'loadURL').length, 3);
+      assert.equal(picked, null, 'a cancelled screenshot, long before its 30 s limit');
+      assert.equal(shows(dead), 0);
+      assert.equal(dead.isDestroyed(), true);
+
+      loads = () => Promise.resolve();
+      helper.showCropper(30_000).then((b) => { picked = b; });
+      const win = created.at(-1);
+      assert.notEqual(win, dead);
+      win.emit('ready-to-show');
+      ipc.emit('cropper-ready', { sender: helper.getCropperWindow().webContents });
+      assert.equal(shows(win), 1);
+    } finally {
+      loads = () => Promise.resolve();
+      helper.dispose();
+      mock.timers.reset();
+    }
+  }));
+
+  test(`${platform}: a load that outlives its cropper window does not touch the one that replaced it`, () => quietly(async () => {
+    const { CropperWindowHelper } = loadHelper('CropperWindowHelper.js', platform);
+    mock.timers.enable({ apis: ['setTimeout'] });
+    loads = () => Promise.reject(new Error('ERR_FAILED'));
+    const helper = new CropperWindowHelper();
+    try {
+      helper.preload();
+      const old = created.at(-1);
+      await tick(0);
+      old.destroy();
+      loads = () => Promise.resolve();
+      helper.preload();
+      const win = created.at(-1);
+      assert.notEqual(win, old);
+      await tick(1000);
+      await tick(2000);
+      assert.equal(old.calls.filter((c) => c === 'loadURL').length, 1);
+      assert.equal(win.calls.filter((c) => c === 'loadURL').length, 1);
+      assert.equal(win.isDestroyed(), false);
+    } finally {
+      loads = () => Promise.resolve();
+      helper.dispose();
+      mock.timers.reset();
+    }
+  }));
+
+  test(`${platform}: a cropper that is only slow cancels the first screenshot after 8 s and serves the next`, () => quietly(async () => {
+    const { CropperWindowHelper } = loadHelper('CropperWindowHelper.js', platform);
+    mock.timers.enable({ apis: ['setTimeout'] });
+    loads = () => new Promise(() => {});
+    const helper = new CropperWindowHelper();
+    try {
+      let picked = 'waiting';
+      helper.showCropper(30_000).then((b) => { picked = b; });
+      const win = created.at(-1);
+      await tick(7999);
+      assert.equal(picked, 'waiting');
+      await tick(1);
+      assert.equal(picked, null);
+      win.emit('ready-to-show');
+      ipc.emit('cropper-ready', { sender: helper.getCropperWindow().webContents });
+      assert.equal(shows(win), 0, 'the cancelled one does not come up');
+      helper.showCropper(30_000).catch(() => {});
+      assert.equal(created.at(-1), win, 'the same window, ready by now');
+      assert.equal(shows(win), 1);
+      await tick(8000);
+      assert.equal(win.isVisible(), true, 'the limit is for loading, not for choosing');
+    } finally {
+      loads = () => Promise.resolve();
+      helper.dispose();
+      mock.timers.reset();
+    }
+  }));
+}
+
 test('win32, screens with different scaling: a first area screenshot follows the mouse, as later ones do', async () => {
   const { CropperWindowHelper } = loadHelper('CropperWindowHelper.js', 'win32');
   const saved = displays;
@@ -357,6 +484,19 @@ test('a popup still loading cannot come up in a screenshot, or after the overlay
   assert.match(hide, /settingsWindowHelper\.cancelPendingOpen\(\)/);
   const dismiss = methodBody(readSource('electron/WindowHelper.ts'), 'dismissOverlayPopovers');
   assert.equal((dismiss.match(/cancelPendingOpen/g) ?? []).length, 2);
+});
+
+test('nor over stealth typing: the tap cancels both before it looks for open ones', () => {
+  const stealth = methodBody(readSource('electron/services/StealthKeyboardManager.ts'), 'hideAuxWindowsForStealth');
+  for (const helper of ['settingsWindowHelper', 'modelSelectorWindowHelper']) {
+    const cancel = stealth.indexOf(`${helper}?.cancelPendingOpen?.()`);
+    assert.ok(cancel !== -1 && cancel < stealth.indexOf('isVisible()'), helper);
+  }
+});
+
+test('the picker only reads the Ollama list; a restart belongs to launch and to the user', () => {
+  assert.doesNotMatch(readSource('src/components/ModelSelectorWindow.tsx'), /forceRestartOllama/);
+  assert.match(readSource('electron/main.ts'), /ensureRunning\(\{[\s\S]{0,260}?\}\)\.then\(\(\) => OllamaManager\.getInstance\(\)\.replaceIfDeafAfterLaunch\(appState\.processingHelper\.getLLMHelper\(\)\)\)/);
 });
 
 test('quick settings takes Fast Response from main when it loads, and sends its copy only if main has none', () => {

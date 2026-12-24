@@ -326,8 +326,11 @@ export class SettingsWindowHelper {
             ? `${startUrl}?window=settings`
             : `${startUrl}?window=settings` // file url also works with search params in modern Electron
 
-        this.settingsWindow.loadURL(settingsUrl).catch(e => {
+        createdWindow.loadURL(settingsUrl).then(() => readiness.markLoaded(), (e) => {
             console.error('[SettingsWindowHelper] Failed to load URL:', e);
+            // Not shown empty and not kept: the next open builds it again.
+            // (Aborted = a reload took over, and that page reports itself.)
+            if (e?.code !== 'ERR_ABORTED' && !createdWindow.isDestroyed()) createdWindow.destroy();
         });
 
         this.settingsWindow.once('ready-to-show', () => {

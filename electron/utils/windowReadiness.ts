@@ -8,17 +8,20 @@
 // would take focus from the meeting app.
 //
 // Ready = painted once AND the page said it is up (its first size report, or
-// the cropper's 'cropper-ready'). A page that paints but never reports is shown
-// anyway after a moment: late is better than never.
+// the cropper's 'cropper-ready'). A page that loaded and painted but never
+// reports is shown anyway after a moment: late is better than never. A page
+// that did NOT load paints as well (an empty one), so that wait starts only
+// once the load has finished.
 //
 // Pure module: no electron import and no platform branch, so macOS and Windows
 // run the same code.
 
-/** How long after the first paint a silent page is still waited for. */
+/** How long a page that has loaded and painted, but says nothing, is still waited for. */
 export const PAGE_READY_FALLBACK_MS = 1500;
 
 export class WindowReadiness {
   private painted = false;
+  private loaded = false;
   private pageReady = false;
   private disposed = false;
   private pending: (() => void) | null = null;
@@ -39,10 +42,15 @@ export class WindowReadiness {
   public markPainted(): void {
     if (this.disposed || this.painted) return;
     this.painted = true;
-    if (!this.pageReady) {
-      this.fallback = setTimeout(() => this.markPageReady(), this.fallbackMs);
-    }
+    this.startFallback();
     this.settle();
+  }
+
+  /** The page's load finished (loadURL resolved). */
+  public markLoaded(): void {
+    if (this.disposed || this.loaded) return;
+    this.loaded = true;
+    this.startFallback();
   }
 
   /** The page is up. Pages report more than once; only the first counts. */
@@ -79,6 +87,11 @@ export class WindowReadiness {
     const show = this.pending;
     this.pending = null;
     show();
+  }
+
+  private startFallback(): void {
+    if (this.fallback || this.pageReady || !this.painted || !this.loaded) return;
+    this.fallback = setTimeout(() => this.markPageReady(), this.fallbackMs);
   }
 
   private clearFallback(): void {

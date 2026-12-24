@@ -85,12 +85,58 @@ test('an unsupported OS is refused, not run through another platform', async () 
   await assert.rejects(stopOllamaPid(1, { platform: 'linux' }), /Unsupported platform: linux/);
 });
 
+test('after launch, a selected Ollama that does not answer is replaced once; a healthy, starting or unselected one is left alone', async () => {
+  const { OllamaManager } = require(path.join(repoRoot, 'dist-electron/electron/services/OllamaManager.js'));
+  const manager = OllamaManager.getInstance();
+  const run = async ({ selected, reachable, health }) => {
+    manager.__resetForTests();
+    if (health) manager.lastStatus = { health };
+    let restarts = 0;
+    await manager.replaceIfDeafAfterLaunch({
+      isUsingOllama: () => selected,
+      isOllamaReachable: async () => reachable,
+      forceRestartOllama: async () => { restarts++; return true; },
+    }, 5);
+    return restarts;
+  };
+  try {
+    assert.equal(await run({ selected: true, reachable: false, health: 'unavailable' }), 1);
+    assert.equal(await run({ selected: true, reachable: true, health: 'ready' }), 0);
+    assert.equal(await run({ selected: true, reachable: false, health: 'degraded' }), 0, 'our own is still coming up');
+    assert.equal(await run({ selected: false, reachable: false, health: 'unavailable' }), 0);
+  } finally {
+    manager.__resetForTests();
+  }
+});
+
+test('once the Ollama that held the port is stopped, the start it made fail no longer puts the next one on hold', async () => {
+  const { OllamaManager } = require(path.join(repoRoot, 'dist-electron/electron/services/OllamaManager.js'));
+  const manager = OllamaManager.getInstance();
+  const saved = { check: manager.checkIsRunning, start: manager.startOllama, poll: manager.pollUntilReady };
+  let starts = 0;
+  try {
+    manager.__resetForTests();
+    manager.checkIsRunning = async () => false;
+    manager.startOllama = async () => { starts++; return { ok: true }; };
+    manager.pollUntilReady = () => {};
+    manager.missingBackoffUntil = Date.now() + 60_000; // `ollama serve` exited: address in use
+    assert.equal((await manager.ensureRunning({ reason: 'user-action' })).health, 'missing_optional_dependency');
+    assert.equal(starts, 0);
+    manager.forgetFailedStart();
+    assert.equal((await manager.ensureRunning({ reason: 'user-action' })).health, 'degraded');
+    assert.equal(starts, 1);
+  } finally {
+    Object.assign(manager, { checkIsRunning: saved.check, startOllama: saved.start, pollUntilReady: saved.poll });
+    manager.__resetForTests();
+  }
+});
+
 test('forceRestartOllama uses it; the old lsof/kill -9 is gone', () => {
   const src = fs.readFileSync(path.join(repoRoot, 'electron/LLMHelper.ts'), 'utf8');
   const fn = src.slice(src.indexOf('public async forceRestartOllama()'));
   const body = fn.slice(0, fn.indexOf('\n  }\n'));
   assert.match(body, /ollamaPidsListeningOn\(port\)/);
-  assert.match(body, /await stopOllamaPid\(pid\)/);
+  assert.match(body, /await stopOllamaPid\(pid\);[\s\S]{0,200}forgetFailedStart\(\)/);
   const code = body.replace(/\/\/.*$/gm, '');
   assert.equal(/lsof|kill -9|execAsync/.test(code), false);
 });

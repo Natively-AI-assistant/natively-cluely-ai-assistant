@@ -16562,6 +16562,8 @@ let isMultimodal = !!(imagePaths?.length);
         for (const pid of await ollamaPidsListeningOn(port)) {
           console.log(`[LLMHelper] Ollama (PID ${pid}) holds port ${port} but does not answer. Stopping it...`);
           await stopOllamaPid(pid);
+          // A start that failed on the held port would put this one on hold.
+          require('./services/OllamaManager').OllamaManager.getInstance().forgetFailedStart();
         }
       } catch (e: any) {
         console.warn('[LLMHelper] Could not stop the Ollama holding the port (non-fatal):', e?.message ?? e);

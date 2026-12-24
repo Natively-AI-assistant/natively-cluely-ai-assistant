@@ -12690,7 +12690,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
   // Liveness probe distinct from get-available-ollama-models. Lets callers tell
   // "Ollama daemon is down" apart from "Ollama is up but has no models pulled"
-  // so they don't destructively restart a healthy daemon (see ModelSelectorWindow).
+  // so they don't destructively restart a healthy daemon.
   safeHandle('is-ollama-reachable', async () => {
     try {
       const llmHelper = appState.processingHelper.getLLMHelper();

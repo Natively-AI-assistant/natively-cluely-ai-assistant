@@ -352,8 +352,11 @@ export class ModelSelectorWindowHelper {
             ? `${startUrl}?window=model-selector`
             : `${startUrl}?window=model-selector`
 
-        this.window.loadURL(url).catch(e => {
+        win.loadURL(url).then(() => readiness.markLoaded(), (e) => {
             console.error('[ModelSelectorWindowHelper] Failed to load URL:', e);
+            // Not shown empty and not kept: the next open builds it again.
+            // (Aborted = a reload took over, and that page reports itself.)
+            if (e?.code !== 'ERR_ABORTED' && this.window === win) this.disposeWindow(win);
         });
 
         this.window.once('ready-to-show', () => {

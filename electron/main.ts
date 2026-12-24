@@ -12740,7 +12740,8 @@ async function initializeApp() {
       OllamaManager.getInstance().ensureRunning({
         reason: settingsManager.get('autoStartOllama') === true ? 'auto-start-setting' : 'startup-selected',
         selectedModel: defaultModel,
-      }).catch((err: any) => console.warn('[OllamaManager] Startup ensureRunning failed (non-fatal):', err?.message || err));
+      }).then(() => OllamaManager.getInstance().replaceIfDeafAfterLaunch(appState.processingHelper.getLLMHelper()))
+        .catch((err: any) => console.warn('[OllamaManager] Startup ensureRunning failed (non-fatal):', err?.message || err));
     } else {
       OllamaManager.getInstance().skipStartup('Ollama not selected; startup skipped');
       console.log('[OllamaManager] Skipping Ollama startup; Ollama provider not selected');
