@@ -2809,6 +2809,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       options?: { skipSystemPrompt?: boolean; ignoreKnowledgeMode?: boolean; surface?: 'live' | 'chat'; liveQuestion?: boolean; parallel?: boolean; clientRequestId?: string },
     ): Promise<null> => {
       let myController: AbortController | null = null;
+      /** This answer's card on the paired phone (closed in `finally`). */
+      let phoneCardId: string | null = null;
       let _manualFgToken: string | null = null;
       // The Answer button routes a SPOKEN question through this handler
       // (`liveQuestion`). Its reply is recorded on the 'manual_chat' surface
@@ -2850,6 +2852,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           try { return appState.getWindowHelper?.()?.getOverlayWindow?.()?.webContents?.id === senderId ? 'live' : 'chat'; } catch { return 'chat'; }
         })();
         const myStreamId = ++_chatStreamId;
+        phoneCardId = String(myStreamId);
         // One diagnostic event for this question, whichever way it ends (answerTrace.ts); sent from `finally`.
         answerTracer.submitted(chatTrace.requestId, {
           trigger: options?.liveQuestion ? 'press' : answerSurface === 'live' ? 'typed' : 'chat',
@@ -3741,8 +3744,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               for await (const tok of v3Stream.stream) {
                 if (!_chatStreams.isLive(senderId, myStreamId)) {
                   finishDebug(finalText, false, 'superseded_by_newer_stream');
-                  try { PhoneMirrorService.getInstance().publishError(String(myStreamId), 'a newer question replaced it'); } catch { /* mirror only */ }
-                  return null;
+                  return null; // the phone's card: `finally`
                 }
                 if (!v3SawFirstToken) {
                   v3SawFirstToken = true;
@@ -8429,6 +8431,14 @@ export function initializeIpcHandlers(appState: AppState): void {
         throw error;
       } finally {
         if (_manualFgToken) ForegroundGate.end(_manualFgToken);
+        // Stopped, replaced, or given up on: no end was sent to the phone. An
+        // aborted provider mostly RETURNS, so the loops above end without
+        // passing any of their own exits.
+        if (phoneCardId) {
+          try {
+            PhoneMirrorService.getInstance().endIfOpen(phoneCardId, _chatStreams.stoppedBy(myController) === 'superseded' ? 'a newer question replaced it' : undefined);
+          } catch { /* mirror only */ }
+        }
         _chatStreams.finish(event.sender.id, myController);
         settleAnswer(chatTrace.requestId, answerLlmHelper, myController?.signal, _chatStreams.stoppedBy(myController));
       }
@@ -23939,6 +23949,9 @@ export function initializeIpcHandlers(appState: AppState): void {
           win?.webContents.send('gemini-stream-error', err?.message || 'stream error', { streamId: null, source: 'phone-mirror' });
         }
       } finally {
+        try {
+          phoneMirror.endIfOpen(String(myStreamId), _phoneChatLatestId !== myPhoneId ? 'a newer question replaced it' : undefined);
+        } catch { /* mirror only */ }
         settleAnswer(phoneAnswerId, phoneLlmHelper, phoneSignal, 'superseded');
       }
     } else if (cmd.type === 'screenshot') {

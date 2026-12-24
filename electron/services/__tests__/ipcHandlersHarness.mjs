@@ -23,9 +23,11 @@ const noop = () => {};
 
 /**
  * `appState` is what the handlers are given; anything it leaves out answers
- * undefined. `fetch` is the network (refused unless given).
+ * undefined. `fetch` is the network (refused unless given). `inside` names
+ * classes to hand out as `h.inside.<name>`: the compiled handlers carry their
+ * own copy of every singleton, which a `require` of the service's file misses.
  */
-export function loadHandlers({ appState = {}, fetch, electron = {} } = {}) {
+export function loadHandlers({ appState = {}, fetch, electron = {}, inside = [] } = {}) {
   // The temp folder and the profile are this test's own.
   const userData = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'natively-ipc-')));
   const temp = path.join(userData, 'tmp');
@@ -80,15 +82,28 @@ export function loadHandlers({ appState = {}, fetch, electron = {} } = {}) {
     return originalLoad.call(this, request, ...rest);
   };
   const state = stub(appState);
+  const handed = {};
   // Built after the stand-ins are in place: a test's own app state may need compiled classes.
-  const start = () => { require(compiled('ipcHandlers.js')).initializeIpcHandlers(state); };
+  const start = () => {
+    const file = compiled('ipcHandlers.js');
+    const loadJs = Module._extensions['.js'];
+    if (inside.length) {
+      Module._extensions['.js'] = (m, name) => (name === file
+        ? m._compile(`${fs.readFileSync(name, 'utf8')}\n;${inside.map((n) => `init_${n}();`).join('')} module.exports.__inside = { ${inside.join(', ')} };`, name)
+        : loadJs(m, name));
+    }
+    const loaded = require(file);
+    Module._extensions['.js'] = loadJs;
+    Object.assign(handed, loaded.__inside);
+    loaded.initializeIpcHandlers(state);
+  };
   const windowOf = (id) => {
     const sent = [];
     const sender = { id, send: (channel, data) => sent.push({ channel, data }), isDestroyed: () => false, once: noop, on: noop, removeListener: noop, getURL: () => 'http://127.0.0.1/?window=overlay' };
     return { sent, event: { sender }, invoke: (channel, ...args) => handlers.get(channel)({ sender }, ...args), send: (channel, ...args) => listeners.get(channel)?.({ sender }, ...args) };
   };
   return {
-    userData, temp, handlers, listeners, sends, win, electron: fakeElectron, state, start, windowOf, require,
+    userData, temp, handlers, listeners, sends, win, electron: fakeElectron, state, start, windowOf, require, inside: handed,
     /** Remove the profile (the timers the handlers started are the caller's to outlive: end with process.exit). */
     remove: () => { try { fs.rmSync(userData, { recursive: true, force: true }); } catch { /* Windows may still hold a file */ } },
   };
