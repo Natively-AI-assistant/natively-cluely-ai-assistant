@@ -20,6 +20,8 @@ export interface OllamaEnsureOptions {
 
 const DEFAULT_OLLAMA_URL = 'http://127.0.0.1:11434';
 const OPTIONAL_MISSING_BACKOFF_MS = 60_000;
+/** How long after launch a selected Ollama has to answer before it is replaced. */
+const AFTER_LAUNCH_WAIT_MS = 6_000;
 
 export class OllamaManager {
   private static instance: OllamaManager;
@@ -204,6 +206,27 @@ export class OllamaManager {
     };
     console.warn('[OllamaManager] Ollama not available:', status.message);
     return this.recordStatus(status);
+  }
+
+  /** The daemon that held the port was stopped: a start that failed because of it says nothing any more. */
+  public forgetFailedStart(): void {
+    this.missingBackoffUntil = 0;
+  }
+
+  /**
+   * Once, after launch: an Ollama that is selected but holds its port without
+   * answering is replaced. The model picker did this while it loaded its list
+   * at launch; it is now built with the first overlay, where a restart could
+   * cut off an answer that is being written.
+   */
+  public async replaceIfDeafAfterLaunch(
+    llm: { isUsingOllama(): boolean; isOllamaReachable(): Promise<boolean>; forceRestartOllama(): Promise<boolean> },
+    waitMs = AFTER_LAUNCH_WAIT_MS,
+  ): Promise<void> {
+    await new Promise<void>((resolve) => { setTimeout(resolve, waitMs).unref?.(); });
+    // Our own may still be coming up: pollUntilReady is watching it.
+    if (this.lastStatus?.health === 'degraded') return;
+    if (llm.isUsingOllama() && !(await llm.isOllamaReachable())) await llm.forceRestartOllama();
   }
 
   /**

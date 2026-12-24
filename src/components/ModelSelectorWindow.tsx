@@ -89,10 +89,7 @@ const ModelSelectorWindow = () => {
 
 
     // Load Data
-    // StrictMode-safe: dev-mode mount→unmount→remount would otherwise issue a
-    // second `forceRestartOllama` IPC round-trip (and double-paint the spinner)
-    // on every launcher paint. The `loadModelsOnceRef` survives the second
-    // mount. Live updates from settings/model-changes still come through the
+    // Live updates from settings/model-changes come through the
     // `onModelChanged` IPC subscription below — the previous `focus` listener
     // was redundant and high-frequency when toggling launcher ↔ overlay.
     useEffect(() => {
@@ -139,32 +136,11 @@ const ModelSelectorWindow = () => {
                 // 4. Ollama
                 let ollamaModels: string[] = [];
                 try {
-                    let oModels = await window.electronAPI?.getAvailableOllamaModels?.();
-
-                    // If no models found, the daemon might be DOWN — or it might
-                    // simply be UP with zero models pulled. Only restart in the
-                    // former case: getAvailableOllamaModels returns [] for BOTH,
-                    // and forceRestartOllama does a `kill -9` that would tear down a
-                    // perfectly healthy user-managed daemon (and abort an in-flight
-                    // embedding-model pull). Probe reachability first.
-                    if (!oModels || oModels.length === 0) {
-                        try {
-                            const reachable = await window.electronAPI?.isOllamaReachable?.();
-                            // Reachable === false means the daemon isn't answering; only
-                            // then is a restart warranted. If reachable (or the probe is
-                            // unavailable on an older preload → undefined), leave it alone.
-                            if (reachable === false && window.electronAPI?.forceRestartOllama) {
-                                await window.electronAPI.forceRestartOllama();
-                                // Wait a moment for server to come up
-                                await new Promise(resolve => setTimeout(resolve, 1500));
-                                // Retry fetch
-                                oModels = await window.electronAPI?.getAvailableOllamaModels?.();
-                            }
-                        } catch (e) {
-                            console.warn("Retrying Ollama failed", e);
-                        }
-                    }
-
+                    // Only reads: this list loads as the first overlay comes up,
+                    // and restarting an Ollama that is too busy to reply would cut
+                    // off the answer it is writing. One that does not answer is
+                    // replaced at launch (OllamaManager.replaceIfDeafAfterLaunch).
+                    const oModels = await window.electronAPI?.getAvailableOllamaModels?.();
                     if (oModels) ollamaModels = oModels;
                 } catch (e) {
                     // Ignore ollama errors here
