@@ -143,8 +143,10 @@ export class OllamaManager {
 
     const isRunning = await this.checkIsRunning(url);
     if (isRunning) {
-      console.log('[OllamaManager] Ollama is already running. App will not manage its lifecycle.');
-      this.isAppManaged = false;
+      // Ours stays ours when it is asked for again (picking another Ollama model):
+      // disowned here, `ollama serve` kept running after the app was quit.
+      this.isAppManaged = this.ollamaProcess != null;
+      console.log(`[OllamaManager] Ollama is already running${this.isAppManaged ? ' (started by this app)' : '. App will not manage its lifecycle.'}`);
       return this.recordStatus({
         id: 'ollama',
         kind: 'external_local',
@@ -153,8 +155,16 @@ export class OllamaManager {
         requiredForCoreFallback: false,
         message: 'Ollama is running',
         recoverable: true,
-        details: { url, reason: options.reason, selectedModel: options.selectedModel || null, appManaged: false },
+        details: { url, reason: options.reason, selectedModel: options.selectedModel || null, appManaged: this.isAppManaged },
       });
+    }
+
+    // Ours is alive but does not answer yet (starting, or busy loading a model).
+    // A second `ollama serve` could not take the port, and its exit made the app
+    // forget the first one.
+    if (this.ollamaProcess) {
+      if (!this.pollInterval) this.pollUntilReady(url);
+      return this.recordStatus(this.waitingStatus(url, options));
     }
 
     const now = Date.now();
@@ -176,16 +186,7 @@ export class OllamaManager {
     const startResult = await this.startOllama();
     if (startResult.ok) {
       this.pollUntilReady(url);
-      return this.recordStatus({
-        id: 'ollama',
-        kind: 'external_local',
-        health: 'degraded',
-        requiredForStartup: false,
-        requiredForCoreFallback: false,
-        message: 'Ollama process started; waiting for readiness',
-        recoverable: true,
-        details: { url, reason: options.reason, selectedModel: options.selectedModel || null, appManaged: true },
-      });
+      return this.recordStatus(this.waitingStatus(url, options));
     }
 
     this.missingBackoffUntil = Date.now() + OPTIONAL_MISSING_BACKOFF_MS;
@@ -208,9 +209,40 @@ export class OllamaManager {
     return this.recordStatus(status);
   }
 
-  /** The daemon that held the port was stopped: a start that failed because of it says nothing any more. */
-  public forgetFailedStart(): void {
+  private waitingStatus(url: string, options: OllamaEnsureOptions): ProviderStatus {
+    return {
+      id: 'ollama',
+      kind: 'external_local',
+      health: 'degraded',
+      requiredForStartup: false,
+      requiredForCoreFallback: false,
+      message: 'Ollama process started; waiting for readiness',
+      recoverable: true,
+      details: { url, reason: options.reason, selectedModel: options.selectedModel || null, appManaged: true },
+    };
+  }
+
+  /**
+   * The daemon that held the port was stopped: a start that failed because of it says nothing any more.
+   * If it was ours (`pid`), its exit is no failure either, and the next start is a new one.
+   */
+  public forgetFailedStart(pid?: number): void {
     this.missingBackoffUntil = 0;
+    if (pid !== undefined && this.ollamaProcess?.pid === pid) {
+      this.ollamaProcess = null;
+      this.isAppManaged = false;
+      this.clearPoll();
+    }
+  }
+
+  /** Ours, still alive although the port has no Ollama on it (a restart was asked for): it goes, so that a new one can start. */
+  public endOwnProcess(): void {
+    const pid = this.ollamaProcess?.pid;
+    if (!pid) return;
+    this.forgetFailedStart(pid);
+    treeKill(pid, 'SIGKILL', (err) => {
+      if (err) console.warn('[OllamaManager] Could not end the Ollama this app started:', err);
+    });
   }
 
   /**
@@ -282,6 +314,7 @@ export class OllamaManager {
         });
 
         child.on('error', (err: NodeJS.ErrnoException) => {
+          if (this.ollamaProcess !== child) return;
           this.isAppManaged = false;
           this.ollamaProcess = null;
           this.clearPoll();
@@ -289,6 +322,8 @@ export class OllamaManager {
         });
 
         child.on('close', (code) => {
+          // Stopped on purpose for a restart (forgetFailedStart).
+          if (this.ollamaProcess !== child) return;
           // 2026-07-07 fix: surface the close event in the ProviderStatus
           // contract. Without this, an app-managed spawn that died would leave
           // the status at `degraded: "Ollama process started; waiting for

@@ -1381,10 +1381,24 @@ export function initializeIpcHandlers(appState: AppState): void {
   // (runLicenceRecheck's onLost): Pro is off for those few seconds, and a stand-
   // down then would switch off what the pack's Pro keeps (2026-11-18).
   let packTakingOverPro = false;
+  // The licence, or the key a pack or trial is on, is on disk but this session
+  // cannot read it (a denied keychain prompt): that says nothing about Pro, and a
+  // stand-down would take a paying user's mode and profile switch away for good.
+  const proCannotBeRead = (): boolean => {
+    try {
+      const { CredentialsManager } = require('./services/CredentialsManager') as typeof import('./services/CredentialsManager');
+      if (CredentialsManager.getInstance().wasExistingStoreUnreadable()) return true;
+      const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+      return LicenseManager.getInstance().storedLicenceState?.() === 'unreadable';
+    } catch {
+      return false;
+    }
+  };
   const standDownIfNoPro = (reason: string): boolean => {
     try {
       if (packTakingOverPro) return false;
       if (isProOrTrialActive()) return false;
+      if (proCannotBeRead()) return false;
       let changed = false;
       try {
         const orchestrator = appState.getKnowledgeOrchestrator();
