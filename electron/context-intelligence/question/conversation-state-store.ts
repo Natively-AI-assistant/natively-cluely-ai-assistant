@@ -21,6 +21,7 @@
 // referent aid, never evidence (§12.3).
 
 import type { EvidenceScope } from '../contracts/types';
+import { isProviderTransportError } from '../../llm/answerPolish';
 import {
   advance, appendTurn, withTurnScreen, resolveReference, MAX_SUMMARY_CHARS, MAX_TURN_ANSWER_CHARS, SHARED_SESSION_BUCKET,
   type ConversationState, type HistoryTurn, type ResolvedReference,
@@ -231,6 +232,9 @@ export function recordAnswerSummary(
     screenSource?: string;
   },
 ): HistoryTurn | null {
+  // The provider's failure, shown instead of an answer: the turn stays open, as
+  // it does for an answer that was cut off.
+  if (isProviderTransportError(String(answerText ?? ''))) return null;
   const s = store();
   let cur = s.get(sessionId);
   if (!cur && question?.trim()) {
