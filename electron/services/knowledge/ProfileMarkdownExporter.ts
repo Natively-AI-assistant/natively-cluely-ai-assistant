@@ -13,6 +13,7 @@
 // / JD text into the bundle (privacy — the raw document stays in the premium
 // store; the bundle is the curated, card-level view).
 
+import { localDay } from '../outputs/notesDocument';
 import { yamlEscapeScalar, yamlList, okfTypeFor } from './OkfMarkdownExporter';
 import type { ExportedFile } from './OkfMarkdownExporter';
 import type { KnowledgeCard, KnowledgePack } from './types';
@@ -157,7 +158,7 @@ export function exportProfileBundle(params: {
   const cardCount = allCards.length;
   files.push({
     path: 'log.md',
-    content: `# Change Log\n\n## ${nowIso.slice(0, 10)}\n\n**Creation**: Profile knowledge bundle generated — ${cardCount} concept cards across ${[...byDir.keys()].length} directories.\n`,
+    content: `# Change Log\n\n## ${localDay(Date.parse(nowIso))}\n\n**Creation**: Profile knowledge bundle generated — ${cardCount} concept cards across ${[...byDir.keys()].length} directories.\n`,
   });
 
   return files;

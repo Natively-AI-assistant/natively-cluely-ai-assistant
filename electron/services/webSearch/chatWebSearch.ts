@@ -14,6 +14,8 @@
 // Pure apart from the provider passed in, so intent detection and the prompt
 // block are tested without the network.
 
+import { localDay } from '../outputs/notesDocument';
+
 export type WebSearchIntent =
   | { kind: 'none' }
   | { kind: 'explicit' | 'current'; query: string };
@@ -190,7 +192,7 @@ export function buildWebSearchPromptBlock(
   hits: WebSearchHit[] | null,
   now: Date = new Date(),
 ): string {
-  const date = now.toISOString().slice(0, 10);
+  const date = localDay(now.getTime());
   if (hits === null) {
     if (intent.kind !== 'explicit') return '';
     return [

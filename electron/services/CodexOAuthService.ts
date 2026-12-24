@@ -699,6 +699,8 @@ export class CodexOAuthService extends EventEmitter {
           redirect_uri: redirectUri,
           code_verifier: codeVerifier,
         }).toString(),
+        // A server that never answers left the sign-in open for good.
+        signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
       });
     } catch (e: any) {
       throw new Error(`Codex token exchange network error: ${e?.message || e}`);
