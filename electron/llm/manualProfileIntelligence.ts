@@ -3,6 +3,7 @@ import type { AnswerType } from './AnswerPlanner';
 import type { SourceKind } from './customModeExecutionContract';
 import type { SourceOwner } from './sourceOwnership';
 import type { FinalGenerationMode } from './FinalAnswerGenerationPolicy';
+import { resumePeriod } from '../utils/resumeDates';
 
 export type ManualProfileSource = 'manual_input' | 'what_to_answer' | 'transcript' | 'system';
 
@@ -442,21 +443,7 @@ const formatIntro = (profile: MaybeStructured<StructuredProfileFacts>, question?
 // should never be asked to compute these (and shouldn't need to; a wrong
 // answer here is a pure math error, not a judgment call). Dates are
 // normalized "YYYY-MM" per the extraction schema; a null/missing end_date
-// means "ongoing" and resolves to the current month.
-const parseYearMonth = (raw: unknown): { y: number; m: number } | null => {
-  const s = clean(raw);
-  const m = s.match(/^(\d{4})-(\d{2})$/);
-  if (!m) return null;
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  if (!Number.isFinite(y) || !Number.isFinite(mo) || mo < 1 || mo > 12) return null;
-  return { y, m: mo };
-};
-const monthIndex = (d: { y: number; m: number }): number => d.y * 12 + (d.m - 1);
-const nowYearMonth = (): { y: number; m: number } => {
-  const d = new Date();
-  return { y: d.getFullYear(), m: d.getMonth() + 1 };
-};
+// means "ongoing" and resolves to the current month (utils/resumeDates.ts).
 const formatDurationMonths = (months: number): string => {
   if (months <= 0) return 'less than a month';
   if (months < 12) return `${months} month${months === 1 ? '' : 's'}`;
@@ -468,14 +455,12 @@ const formatDurationMonths = (months: number): string => {
 // A single experience entry's [start, end) span in absolute month-index form,
 // with metadata for rendering. `end` resolves ongoing roles to "now".
 const experienceSpan = (entry: ProfileExperience): { start: number; end: number; company: string; role: string } | null => {
-  const start = parseYearMonth((entry as Record<string, unknown>).start_date);
-  if (!start) return null;
-  const endRaw = (entry as Record<string, unknown>).end_date;
-  const end = endRaw ? parseYearMonth(endRaw) : nowYearMonth();
-  const resolvedEnd = end || nowYearMonth();
+  const { start_date, end_date } = entry as Record<string, unknown>;
+  const period = resumePeriod(start_date, end_date) ?? resumePeriod(start_date, null);
+  if (!period) return null;
   return {
-    start: monthIndex(start),
-    end: monthIndex(resolvedEnd),
+    start: period.from,
+    end: period.to,
     company: firstNonEmpty(entry.company, entry.organization, entry.employer),
     role: firstNonEmpty(entry.role, entry.title, entry.position),
   };
