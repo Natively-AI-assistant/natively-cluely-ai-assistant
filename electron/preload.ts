@@ -757,10 +757,10 @@ interface ElectronAPI {
     callback: (data: { reason: string; generationId?: number }) => void,
   ) => () => void;
   onIntelligenceCodeVerified: (
-    callback: (data: { question: string; passed: number; total: number; language: string }) => void,
+    callback: (data: { question: string; passed: number; total: number; language: string; generationId?: number; clientRequestId?: string }) => void,
   ) => () => void;
   onIntelligenceCodeCorrection: (
-    callback: (data: { question: string; answer: string; note: string; reVerified: boolean }) => void,
+    callback: (data: { question: string; answer: string; note: string; reVerified: boolean; generationId?: number; clientRequestId?: string }) => void,
   ) => () => void;
   onIntelligenceRefinedAnswer: (
     callback: (data: { answer: string; intent: string }) => void,
@@ -2789,7 +2789,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   // Verified code execution: ✓ badge when shown code passed executed tests.
   onIntelligenceCodeVerified: (
-    callback: (data: { question: string; passed: number; total: number; language: string }) => void,
+    callback: (data: { question: string; passed: number; total: number; language: string; generationId?: number; clientRequestId?: string }) => void,
   ) => {
     const subscription = (_: any, data: any) => callback(data);
     ipcRenderer.on('intelligence-code-verified', subscription);
@@ -2797,7 +2797,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   // Verified code execution: a NEW corrected message when shown code failed.
   onIntelligenceCodeCorrection: (
-    callback: (data: { question: string; answer: string; note: string; reVerified: boolean }) => void,
+    callback: (data: { question: string; answer: string; note: string; reVerified: boolean; generationId?: number; clientRequestId?: string }) => void,
   ) => {
     const subscription = (_: any, data: any) => callback(data);
     ipcRenderer.on('intelligence-code-correction', subscription);

@@ -9859,11 +9859,11 @@ export class AppState {
     // Verified code execution (background): a ✓ badge when the shown code passed
     // its executed test cases, and a NEW corrected message when it failed and a
     // re-verified fix was produced. Both arrive AFTER the answer was shown.
-    this.intelligenceManager.on('code_verified', (info: { question: string; passed: number; total: number; language: string }) => {
+    this.intelligenceManager.on('code_verified', (info: { question: string; passed: number; total: number; language: string; generationId: number }) => {
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-code-verified', info)
     })
-    this.intelligenceManager.on('code_correction', (info: { question: string; answer: string; note: string; reVerified: boolean }) => {
+    this.intelligenceManager.on('code_correction', (info: { question: string; answer: string; note: string; reVerified: boolean; generationId: number }) => {
       flushBatchesBeforeFinal();
       const win = answerWindow()
       this.sendToWindow(win, 'intelligence-code-correction', info)

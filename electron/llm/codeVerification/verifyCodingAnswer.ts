@@ -16,7 +16,7 @@ import {
 import { isLocallyRunnable, smokeCase } from './drivers';
 import { runCase as defaultRunCase, localLanguageAvailable as defaultLangAvailable, runSqlCase as defaultRunSql } from './localRunner';
 import { renderValue } from './judge';
-import type { CodingShape } from '../codingContract';
+import { stripVerificationSpec, type CodingShape } from '../codingContract';
 import { UNKNOWN_AI, aiErrorFields } from '../../services/telemetry/userRunAi.mjs';
 
 /** Injected model-correction: given a repair prompt, return the corrected full answer. */
@@ -253,7 +253,7 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
     ];
     const modelCases = spec?.cases ?? [];
     let cases = mergeTestCases(problemCases, modelCases);
-    // No real cases anywhere → smoke test (run-without-crash) still catches
+    // No real cases anywhere → smoke test (the code is only loaded) still catches
     // syntax/compile errors like the ", 1" bug.
     if (cases.length === 0) cases = [smokeCase()];
     if (acceptsAnyOrder(opts.question) || acceptsAnyOrder(opts.screenText)) cases = cases.map(c => ({ ...c, anyOrder: true }));
@@ -270,6 +270,12 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
     if (verdict.skipped) {
       emit('code_verify_skipped', { reason: 'unverifiable', language });
       return { verdict };
+    }
+
+    // Code that only loads was not tested: no "1/1 test case passed" (2026-12-25).
+    if (verdict.passed && cases.every((c) => c.source === 'smoke')) {
+      emit('code_verify_skipped', { reason: 'no_test_cases', language });
+      return { verdict: emptyVerdict('no_spec', language) };
     }
 
     if (verdict.passed) {
@@ -318,23 +324,47 @@ export const verifyCodingAnswer = async (opts: VerifyCodingOptions): Promise<Ver
   }
 };
 
-// Best-effort entry guess when the model omitted the spec: first def/function/
-// public method name in the code. Returns '' when nothing is confidently found.
+/**
+ * The correction that may take the place of the answer on the screen: its code
+ * passed the same cases, and every code block in it is closed. Anything else is
+ * not shown (a cut or still wrong one replaced a whole answer until 2026-12-24).
+ */
+export const correctionToShow = (outcome: VerificationOutcome): { answer: string; note: string; reVerified: true } | null => {
+  const c = outcome.corrected;
+  if (!c?.reVerifiedPassed || (c.answer.match(/```/g) ?? []).length % 2 !== 0) return null;
+  return { answer: stripVerificationSpec(c.answer), note: c.note, reVerified: true };
+};
+
+const PYTHON_FUNCTION = /^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/;
+const JS_FUNCTION = new RegExp([
+  String.raw`^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(`,
+  String.raw`^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>|\($)`,
+  String.raw`^\s*(?:async\s+)?(?!(?:if|for|while|switch|catch|function|constructor)\b)([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{`,
+].join('|'));
+
+/**
+ * The function to call when the model named none: the first one that no other
+ * function of the code uses. A helper written above the solver was called in
+ * its place, and right code counted as wrong (2026-12-25). Returns '' when the
+ * code has no function. A function's text is its own line and the deeper
+ * indented ones under it.
+ */
 const guessEntry = (code: string, language: VerifyLanguage): string => {
-  if (language === 'python') {
-    const defs = [...code.matchAll(/^\s*def\s+([A-Za-z_]\w*)\s*\(/gm)].map(m => m[1]).filter(n => n !== '__init__');
-    // Prefer a non-dunder method/function; the LAST top-levelish def is often the solver.
-    return defs.find(n => !n.startsWith('_')) || defs[0] || '';
-  }
-  if (language === 'javascript' || language === 'typescript') {
-    const fn = code.match(/function\s+([A-Za-z_$][\w$]*)\s*\(/);
-    if (fn) return fn[1];
-    const arrow = code.match(/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?\(/);
-    if (arrow) return arrow[1];
-    const method = code.match(/^\s*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/m);
-    return method ? method[1] : '';
-  }
-  return '';
+  const define = language === 'python' ? PYTHON_FUNCTION : language === 'javascript' || language === 'typescript' ? JS_FUNCTION : null;
+  if (!define) return '';
+  const lines = code.split('\n');
+  const depth = (line: string): number => line.search(/\S/);
+  const functions = lines.flatMap((line, i) => {
+    const name = define.exec(line)?.slice(1).find(Boolean);
+    if (!name || name === '__init__') return [];
+    let end = i + 1;
+    while (end < lines.length && (!lines[end].trim() || depth(lines[end]) > depth(line))) end++;
+    return [{ name, text: lines.slice(i, end).join('\n') }];
+  });
+  const uses = (text: string, name: string): boolean => new RegExp(String.raw`(?<![\w$])${name.replace(/\$/g, '\\$')}(?![\w$])`).test(text);
+  const unused = functions.filter((f) => !functions.some((other) => other.name !== f.name && uses(other.text, f.name)));
+  const candidates = (unused.length > 0 ? unused : functions).map((f) => f.name);
+  return candidates.find((name) => !name.startsWith('_')) ?? candidates[0] ?? '';
 };
 
 // performance.now via globalThis (Node test env has it); falls back to 0 deltas

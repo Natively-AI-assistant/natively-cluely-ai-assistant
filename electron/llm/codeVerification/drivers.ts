@@ -20,6 +20,8 @@ export const RESULT_SENTINEL_END = '__NATIVELY_RESULT_END__';
 /** Around the first argument after the call, added behind the result when the function returned nothing. */
 export const FIRST_ARG_SENTINEL = '__NATIVELY_FIRST_ARG__';
 export const TC_ENV = 'NATIVELY_TC';
+/** In place of the arguments when there is no test case: the code is loaded, and nothing in it is called. */
+export const LOAD_ONLY = 'null';
 
 export interface Driver {
   /** Full source to write to a temp file and execute. */
@@ -178,6 +180,9 @@ def __nat_encode(v, hint):
 
 def __natively_main():
     raw = os.environ.get(${JSON.stringify(TC_ENV)}, "[]")
+    if raw == ${JSON.stringify(LOAD_ONLY)}:
+        sys.stdout.write(${JSON.stringify(RESULT_SENTINEL_START + 'null' + RESULT_SENTINEL_END)})
+        return
     args = json.loads(raw)
     arg_types = __HINTS.get("argTypes", [])
     args = [__nat_decode(a, arg_types[i] if i < len(arg_types) else "value") for i, a in enumerate(args)]
@@ -234,6 +239,7 @@ function __natEncode(v,h){ return h==='list'?__natFromList(v):h==='tree'?__natFr
 
 (function __nativelyMain() {
   let args = JSON.parse(process.env[${JSON.stringify(TC_ENV)}] || '[]');
+  if (args === null) { process.stdout.write(${JSON.stringify(RESULT_SENTINEL_START + 'null' + RESULT_SENTINEL_END)}); return; }
   const at = __HINTS.argTypes || [];
   args = args.map((a,i) => __natDecode(a, at[i] || 'value'));
   let fn = null;
@@ -275,5 +281,6 @@ export const parseDriverResult = (stdout: string): { found: boolean; value?: unk
   }
 };
 
-/** Smoke case: call the entry with a trivial arg so we at least exercise parse+run. */
+/** No test case anywhere: the code is only loaded, which finds a syntax error. Until 2026-12-25 its function was called
+ *  without arguments, so right code failed and a correction was asked for. */
 export const smokeCase = (): TestCase => ({ input: [], expected: undefined, source: 'smoke' });

@@ -338,6 +338,7 @@ import {
   type OverlayResizeDirection,
 } from '../lib/overlayCustomSize.mjs';
 import { boundChatKey, isBoundChatKey, routeBoundChatEvent, cardsOfStoppedStreams, startedIsNewestQuestion } from '../lib/parallelChatAnswers.mjs';
+import { splitCodeChecks, withCodeChecks, type CodeCheck } from '../lib/codeCheckResult.mjs';
 import { resolveChatStreamToken, resolveChatStreamDone, resolveLiveAnswerBatch, resolveChatStreamSurfaceError, isStaleDesktopChatEvent, shouldApplyLiveAnswerDiscard, liveAnswerDiscardKeepsThinking } from '../lib/chatStreamGuard.mjs';
 import { buildDirectWhatToSayPayload } from '../lib/directAssistWhatToSayPayload.mjs';
 import { resolveScreenshotPromptText, getScreenshotPresetPrompt } from '../lib/screenshotPrompt';
@@ -6536,6 +6537,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const legacyIntelligenceTombstonedRef = useRef(false);
   // Newest live-answer generation received, shown or not (ids only grow).
   const newestLiveGenIdRef = useRef(-1);
+  // The last live answer that finished, and its card: where the result of its code check goes.
+  const finishedLiveAnswerRef = useRef<{ generationId: number; rowId: string } | null>(null);
+  const [codeChecks, setCodeChecks] = useState<CodeCheck<Message>[]>([]);
+  useEffect(() => {
+    if (codeChecks.length === 0) return;
+    const { due, waiting } = splitCodeChecks(messages, codeChecks);
+    if (due.length > 0) setMessages((prev) => withCodeChecks(prev, due));
+    if (waiting.length < codeChecks.length) setCodeChecks(waiting);
+  }, [messages, codeChecks]);
   /**
    * Whether Direct Assist retired the live answer this event belongs to. One
    * first received while a Direct answer is being written is retired as well:
@@ -8673,6 +8683,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         }
         const answerText = labelLateAnswer(liveRowId, isStale ? data.question : undefined, data.answer);
         finalizeStreamingByIntent('what_to_answer', answerText);
+        // Its card, for the result of its code check. An answer that arrived whole got its card just now.
+        const rowId = liveRowId ?? liveAnswerRowId();
+        const generationId = (data as { generationId?: number }).generationId;
+        finishedLiveAnswerRef.current = rowId != null && generationId != null ? { generationId, rowId } : null;
       }),
     );
 
@@ -8720,55 +8734,32 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       }) ?? (() => {}),
     );
 
-    // Verified code execution: the shown code passed its executed test cases.
-    // Attach a ✓ badge to the most recent assistant (system) message — but ONLY
-    // if it is still the LAST message. If a newer user turn arrived since (the
-    // last row is a user/interviewer message), this badge belongs to a now-
-    // superseded answer, so we drop it rather than badge the wrong row. (The
-    // engine also guards by generationId; this is the renderer-side backstop.)
+    // Verified code execution ("Verify coding answers"): a ✓ badge when the
+    // shown code passed its test cases; when it failed and a re-verified fix was
+    // produced, the fix REPLACES the wrong answer in its own card (same format),
+    // so the compact overlay doesn't grow and the user ends on the correct code.
+    // Each result goes to the card it is about (codeCheckResult.mjs): a question
+    // of the overlay says its card's id, a live answer its generation.
+    const codeCheckRow = (data: { generationId?: number; clientRequestId?: string }) => data.clientRequestId
+      ?? (data.generationId != null && data.generationId === finishedLiveAnswerRef.current?.generationId ? finishedLiveAnswerRef.current.rowId : null);
     cleanups.push(
       window.electronAPI.onIntelligenceCodeVerified?.((data) => {
-        if (activeDirectAssistRef.current) return;
-        if (legacyIntelligenceTombstonedRef.current) return;
-        setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (!last || last.role !== 'system') return prev; // superseded by a newer turn
-          const next = [...prev];
-          next[next.length - 1] = { ...last, codeVerified: { passed: data.passed, total: data.total, language: data.language } };
-          return next;
-        });
+        const rowId = codeCheckRow(data);
+        if (rowId == null) return;
+        setCodeChecks((prev) => [...prev, { rowId, change: { codeVerified: { passed: data.passed, total: data.total, language: data.language } } }]);
       }) ?? (() => {}),
     );
-
-    // Verified code execution: the shown code FAILED and a (re-verified) fix was
-    // produced. REPLACE the wrong answer IN PLACE (same markdown coding card, same
-    // format) so the compact overlay doesn't grow — the user always ends on the
-    // CORRECT code, marked with a small "corrected" header + ✓ verified badge.
-    // Only replace when the wrong card is still the LAST message (same
-    // supersession guard as the badge); if a newer turn arrived, append instead
-    // so a genuine correction is never silently dropped.
     cleanups.push(
       window.electronAPI.onIntelligenceCodeCorrection?.((data) => {
-        if (activeDirectAssistRef.current) return;
-        if (legacyIntelligenceTombstonedRef.current) return;
-        setMessages((prev) => {
-          const last = prev[prev.length - 1];
-          const corrected = {
-            text: data.answer,
-            isCode: true,
-            isCorrection: true,
-            correctionNote: data.note,
-            codeVerified: data.reVerified ? { passed: 1, total: 1, language: 'verified' } : undefined,
-          };
-          if (last && last.role === 'system' && !last.isStreaming) {
-            // In-place swap: keep the same message id so React reuses the row.
-            const next = [...prev];
-            next[next.length - 1] = { ...last, ...corrected };
-            return next;
-          }
-          // Superseded / not a finalized system row → append (never lose the fix).
-          return [...prev, { id: `correction-${Date.now()}`, role: 'system', ...corrected }];
-        });
+        const rowId = codeCheckRow(data);
+        if (rowId == null) return;
+        setCodeChecks((prev) => [...prev, { rowId, change: {
+          text: data.answer,
+          isCode: true,
+          isCorrection: true,
+          correctionNote: data.note,
+          codeVerified: data.reVerified ? { passed: 1, total: 1, language: 'verified' } : undefined,
+        } }]);
       }) ?? (() => {}),
     );
 

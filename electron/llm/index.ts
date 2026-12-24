@@ -134,7 +134,7 @@ export type { ProfileIntelligenceDecision, ProfileContextType, AnswerPerspective
 export { detectCodingShape, NARROW_CODING_SHAPES } from "./codingShape";
 export { CODING_SHAPES, CODING_SHAPE_CONTRACTS, CODE_PRODUCING_SHAPES, type CodingShape } from "./codingContract";
 export { CODING_CONTRACT, CODING_CONTRACT_TINY, CODING_SECTIONS, CODING_SECTION_HEADINGS, CODING_VERIFICATION_INSTRUCTION, VERIFICATION_SPEC_RE, stripVerificationSpec, StreamingSpecStripper } from "./codingContract";
-export { verifyCodingAnswer } from "./codeVerification/verifyCodingAnswer";
+export { verifyCodingAnswer, correctionToShow } from "./codeVerification/verifyCodingAnswer";
 export type { VerifyCodingOptions, CorrectionFn } from "./codeVerification/verifyCodingAnswer";
 export type { Verdict, VerificationOutcome, VerifyLanguage, TestCase, RunResult, VerificationSpec } from "./codeVerification/types";
 export { extractVerificationSpec, parseProblemExamples, extractCodeBlock } from "./codeVerification/extractTests";
