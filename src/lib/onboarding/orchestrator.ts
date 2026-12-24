@@ -134,6 +134,8 @@ export interface UserState {
   nativelyQuotaResetsAt: number | null;
   /** How the Natively key in use is paid for; 'none' once refused, null when not known (cardInputs.mjs). */
   apiBilling: 'monthly' | 'yearly' | 'pack' | 'none' | null;
+  /** The plan of the Natively key in use, by the key's own answer; null when not known. */
+  apiPlan: string | null;
   /** The last checkout this install opened (main remembers it); null when none. For the purchase survey card. */
   lastCheckout: LastCheckout | null;
   /** The Auto Answer offer card waiting to show (main: auto-answer:offer); null when none. */
@@ -292,6 +294,7 @@ export const DEFAULT_USER_STATE: UserState = {
   nativelyQuotaPct: 0,
   nativelyQuotaResetsAt: null,
   apiBilling: null,
+  apiPlan: null,
   lastCheckout: null,
   autoAnswerOffer: null,
   serverNotice: null,
