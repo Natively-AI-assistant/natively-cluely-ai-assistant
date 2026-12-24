@@ -923,9 +923,9 @@ export class KeybindManager {
 
     /**
      * Tell the Windows stealth shortcut-guard that the chord table
-     * changed, so an already-running guard re-arms with the new accelerators.
+     * changed, so the guard re-arms with the new accelerators.
      * Lazy require() to avoid a StealthKeyboardManager ↔ KeybindManager import
-     * cycle; no-op when the guard isn't running or off Windows.
+     * cycle; no-op when the guard is switched off or off Windows.
      */
     private notifyChordsChanged(): void {
         if (process.platform !== 'win32') return;
