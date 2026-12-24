@@ -60,6 +60,7 @@ const onListeners = new Map();
 const resized = [];
 const streamChatCalls = [];
 const dropped = [];
+const deleted = [];
 let exposed = null;
 
 function fakeWebContents(name) {
@@ -136,6 +137,7 @@ const appState = {
   getIntelligenceManager: () => intelligenceManager,
   takePhoneChatImages: () => [PHONE_PHOTO],
   dropPhoneImage: (p) => dropped.push(p),
+  deleteScreenshot: async (p) => { deleted.push(p); return { success: true }; },
   processingHelper: {
     // Whatever else the phone path asks the helper answers "no".
     getLLMHelper: () => new Proxy({
@@ -264,6 +266,8 @@ describe('overlay → phone, executed', () => {
     const told = overlay.webContents.sent.filter((s) => s.channel === 'phone-mirror:detach');
     assert.deepEqual(told.map((s) => s.data), [{ path: PHONE_PHOTO }], 'the overlay is told which one, by path');
     assert.deepEqual(dropped, [PHONE_PHOTO]);
+    // Code hint and Brainstorm read the screenshot queue when nothing is attached (review 2026-12-24).
+    assert.deepEqual(deleted, [PHONE_PHOTO], 'and its file goes, off the queue too');
     assert.equal(typeof exposed.onPhoneMirrorDetach, 'function', 'the overlay can listen for it');
   });
 

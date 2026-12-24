@@ -6143,6 +6143,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     return () => unsubscribe();
   }, []);
 
+  // Taken off the tray by the user: its file goes too. Code hint and Brainstorm
+  // read the screenshot queue when nothing is attached, and sent it anyway.
+  const discardShots = (paths: string[]) => {
+    for (const path of paths) void window.electronAPI?.deleteScreenshot?.(path)?.catch(() => {});
+  };
+
   const handleScreenshotAttach = (data: { path: string; preview: string; formulaCapture?: string; quiet?: boolean }) => {
     // A phone capture or photo is quiet: it joins the tray (which the phone
     // shows) without the overlay popping up on the desktop.
@@ -14207,8 +14213,14 @@ Provide only the answer, nothing else.`;
                     and closed with the card instead of jumping it. */}
                 <ScreenshotTray
                   shots={attachedContext}
-                  onRemove={(path) => setAttachedContext((prev) => prev.filter((shot) => shot.path !== path))}
-                  onClear={() => setAttachedContext([])}
+                  onRemove={(path) => {
+                    setAttachedContext((prev) => prev.filter((shot) => shot.path !== path));
+                    discardShots([path]);
+                  }}
+                  onClear={() => {
+                    discardShots(attachedContext.map((shot) => shot.path));
+                    setAttachedContext([]);
+                  }}
                   overlayVisible={isExpanded}
                   requestHeightMotion={requestChromeHeightMotion}
                   surfaceClassName={subtleSurfaceClass}

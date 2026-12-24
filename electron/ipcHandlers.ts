@@ -8496,6 +8496,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     try { require('./utils/lifecycleTracker').LifecycleTracker.getInstance().markRestart('restart-app'); } catch { /* best-effort */ }
     // So does this: what a running meeting heard, and the diagnostics not sent yet.
     try { appState.saveMeetingAudioForExit(); } catch { /* never in the way of the restart */ }
+    // And the screenshots, which before-quit deletes.
+    try { appState.clearQueues(); } catch { /* the next launch removes them */ }
     app.relaunch();
     app.exit(0);
   });
@@ -16854,9 +16856,11 @@ export function initializeIpcHandlers(appState: AppState): void {
     if (clean && !isProOrTrialActive()) return proRefusal();
     return SettingsManager.getInstance().set('userBio', clean) ? { success: true, bio: clean } : { success: false, error: 'settings_store_degraded' };
   });
-  // The notes window's "Attach image": a picture kept with the running meeting
-  // and described for the notes (the same describer shared screens use). Only
-  // the description reaches the notes prompt; the file stays on this machine.
+  // The notes window's "Attach image": a picture described for the running
+  // meeting's notes (the same describer shared screens use). Only the
+  // description is kept. The describer reads files inside the user-data folder
+  // only, so it gets a copy, which goes once it has been read: until 2026-12-24
+  // every copy stayed, also after the meeting was deleted.
   safeHandle('live-notes:attach-image', async () => {
     const { dialog: dlg, app: electronApp } = require('electron') as typeof import('electron');
     const fsp = require('fs/promises') as typeof import('fs/promises');
@@ -16882,6 +16886,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     // A description that never comes leaves "(not described)": the notes just
     // say an image was attached.
     const entry = { path: dest, name, description: `Image "${name}" (not described)`, at: Date.now() };
+    const dropCopy = () => { void fsp.unlink(dest).catch(() => {}); };
     try {
       const { transcribeScreenForMemory, awaitDescriptionWithin, notePendingImageDescription } = require('./services/screen/screenTranscription');
       const { SCREEN_UNDERSTANDING_TOTAL_BUDGET_MS } = require('./services/screen/ScreenUnderstandingService');
@@ -16889,9 +16894,12 @@ export function initializeIpcHandlers(appState: AppState): void {
         Promise.resolve().then(() => transcribeScreenForMemory([dest], 'A picture the user attached to their meeting notes: describe what it shows, including any text, in a few sentences.')),
         SCREEN_UNDERSTANDING_TOTAL_BUDGET_MS,
       );
-      if (text) entry.description = text;
-      else notePendingImageDescription(entry, late.then((lateText: string) => { if (lateText) entry.description = lateText; return lateText; }));
-    } catch { /* kept without a description */ }
+      if (text) { entry.description = text; dropCopy(); }
+      else {
+        notePendingImageDescription(entry, late.then((lateText: string) => { if (lateText) entry.description = lateText; return lateText; }));
+        void late.then(dropCopy, dropCopy);
+      }
+    } catch { dropCopy(); /* listed without a description */ }
     const list = Array.isArray(meta.attachedImages) ? meta.attachedImages : [];
     list.push(entry);
     meta.attachedImages = list.slice(-12);
@@ -18811,6 +18819,8 @@ export function initializeIpcHandlers(appState: AppState): void {
                 electronScreen.getAllDisplays().map(({ bounds, scaleFactor }: Electron.Display) => ({ ...bounds, scaleFactor })),
               );
               if (crop) {
+                // Kept for as long as the screenshot it was made from.
+                appState.getScreenshotHelper().noteDerivedImage(croppedImagePath);
                 const retryPaths = validatedImagePaths.slice(0, -1).concat(croppedImagePath);
                 const retryAnswer = await phonePress.run(() => intelligenceManager.runWhatShouldISay(
                   question,
@@ -19387,6 +19397,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const intelligenceManager = appState.getIntelligenceManager();
       intelligenceManager.reset();
+      // The overlay empties its tray with this: no later Code hint may still send them.
+      appState.clearQueues();
       return { success: true };
     } catch (error: any) {
       return { success: false, error: error.message };
@@ -23890,6 +23902,8 @@ export function initializeIpcHandlers(appState: AppState): void {
       appState.dropPhoneImage(cmd.path);
       const overlay = appState.getWindowHelper().getOverlayWindow();
       if (overlay && !overlay.isDestroyed()) overlay.webContents.send('phone-mirror:detach', { path: cmd.path });
+      // Off the queue as well, which Code hint and Brainstorm read when nothing is attached.
+      await appState.deleteScreenshot(cmd.path);
     }
   });
 

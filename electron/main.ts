@@ -1370,6 +1370,7 @@ import { LiveNotesSession } from "./services/meeting/liveNotesSession"
 import { CropperWindowHelper } from "./CropperWindowHelper"
 import { OverlayCompanions } from "./utils/overlayCompanions"
 import { ScreenshotHelper } from "./ScreenshotHelper"
+import { getImageOptimizer } from "./services/screen/ImageOptimizer"
 import { KeybindManager } from "./services/KeybindManager"
 import { clickThroughExitLive } from "./utils/clickThroughExit"
 import { ProcessingHelper } from "./ProcessingHelper"
@@ -8893,6 +8894,11 @@ export class AppState {
       });
     } catch { /* non-fatal */ }
 
+    // The overlay empties its tray on the session-reset below, so the screenshots
+    // go too: Code hint and Brainstorm read this queue when nothing is attached,
+    // and sent the last meeting's screens with this meeting's question.
+    try { this.clearQueues(); } catch (e) { console.warn('[Main] screenshots of the last meeting not cleared:', (e as Error)?.message); }
+
     // Emit session reset to clear UI state immediately. A resume hands the
     // overlay the saved meeting's answers, so its chat carries on where it
     // stopped (meetingResume.resumedChatFrom; renderer src/lib/resumedChat.mjs).
@@ -10209,8 +10215,10 @@ export class AppState {
     this.windowHelper.setWindowDimensions(width, height)
   }
 
+  /** Forget the screenshots taken so far, with the smaller copies made of them for the AI. */
   public clearQueues(): void {
     this.screenshotHelper.clearQueues()
+    getImageOptimizer().cleanupAll()
 
     // Clear problem info
     this.problemInfo = null
@@ -13068,6 +13076,14 @@ if (process.env.THINKING_MATRIX === '1') {
   }, 8000);
   proReconcileTimer.unref?.();
 
+  // Pictures of the screen an earlier run left behind (it crashed or was killed).
+  const leftoverPicturesTimer = setTimeout(() => {
+    Promise.all([appState.getScreenshotHelper().removeLeftovers(), getImageOptimizer().removeLeftovers()])
+      .then(([shots, copies]) => { if (shots + copies > 0) console.log(`[Main] Removed ${shots + copies} screen pictures left by an earlier run`); })
+      .catch((e) => console.warn('[Main] leftover screen pictures not removed:', e?.message));
+  }, 12_000);
+  leftoverPicturesTimer.unref?.();
+
   // Opt-in: NATIVELY_LOG_GPU_STATUS=1 logs Chromium's GPU feature status once
   // at boot (whether gpu_compositing/rasterization are 'enabled' vs.
   // 'software'/'disabled') — useful when diagnosing a renderer that freezes
@@ -14444,6 +14460,7 @@ if (process.env.THINKING_MATRIX === '1') {
     // (F-111, live-reproduced in scripts/audit/F-111-repro.mjs).
     try {
       appState.getScreenshotHelper()?.clearQueues();
+      getImageOptimizer().cleanupAll();
       console.log('[Main] Screenshot queues cleared on quit');
     } catch (e) {
       console.error('[Main] Failed to clear screenshot queues on quit:', e);

@@ -16,15 +16,17 @@
 //     Natively-API image compression). We centralize provider-ready optimization
 //     here so the vision pipeline has a single source of truth for sizes/quality.
 //   - We do NOT delete optimized files immediately — VisionProviderFallbackChain
-//     may retry the same payload across providers in one request. Callers should
-//     invoke `cleanup()` after the request completes, or rely on `cleanupAll()`
-//     at meeting end.
+//     may retry the same payload across providers in one request. They go with
+//     the screenshots they were made from (AppState.clearQueues): at a meeting's
+//     start, at a reset and at quit, and each launch removes what an earlier run
+//     left. Until 2026-12-24 nothing called the clean-up, so every copy stayed.
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { v4 as uuidv4 } from 'uuid';
 import sharp from 'sharp';
+import { deletePicturesNow, removeLeftoverPictures } from '../../utils/leftoverPictures';
 
 export type OptimizationProfile = 'fast' | 'balanced' | 'technical' | 'best';
 export type ProviderHint =
@@ -150,9 +152,12 @@ export class ImageOptimizer {
     const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
     const cacheKey = opts.cacheKey ? `${opts.cacheKey}|${profile}|${provider}|${maxLongEdgePx}|${format}|${quality}` : undefined;
 
-    if (cacheKey && this.cache.has(cacheKey)) {
-      const cached = this.cache.get(cacheKey)!;
-      return { ...cached, cacheHit: true };
+    const cached = cacheKey ? this.cache.get(cacheKey) : undefined;
+    if (cached) {
+      if (await this.fileExists(cached.path)) return { ...cached, cacheHit: true };
+      // Cleaned up since (or by another Natively sharing the temp folder): make it again.
+      this.cache.delete(cacheKey!);
+      this.outputsByPath.delete(path.resolve(cached.path));
     }
 
     // Re-encoding our OWN output is a second lossy pass over pixels that were
@@ -268,9 +273,10 @@ export class ImageOptimizer {
       cacheHit: false,
     };
 
+    // Every file written is ours to delete, with a cache key or without.
+    this.ownedFiles.set(cacheKey ?? outPath, outPath);
     if (cacheKey) {
       this.cache.set(cacheKey, result);
-      this.ownedFiles.set(cacheKey, outPath);
       // Only recorded alongside an ownedFiles entry. Recording unconditionally
       // put files in the reuse map that cleanupAll() — which walks ownedFiles —
       // would never delete, leaking exactly the temp files this class promises
@@ -336,17 +342,20 @@ export class ImageOptimizer {
   }
 
   /**
-   * Delete every optimized file written by this optimizer. Call at meeting end.
+   * Delete every optimized file written by this optimizer. Synchronous, so it
+   * is done before a quit or a restart ends the process.
    */
-  async cleanupAll(): Promise<void> {
-    const tasks: Promise<void>[] = [];
-    for (const [, p] of this.ownedFiles.entries()) {
-      tasks.push(fs.unlink(p).catch((): void => undefined));
-    }
-    await Promise.all(tasks);
+  cleanupAll(): void {
+    const files = [...this.ownedFiles.values()];
     this.ownedFiles.clear();
     this.cache.clear();
     this.outputsByPath.clear();
+    deletePicturesNow(files);
+  }
+
+  /** Copies an earlier run could not delete. Run once per launch. */
+  removeLeftovers(): Promise<number> {
+    return removeLeftoverPictures(this.tempDir);
   }
 
   /**

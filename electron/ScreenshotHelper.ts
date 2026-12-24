@@ -9,6 +9,7 @@ import sharp, { type OverlayOptions } from "sharp"
 import { exec as execShell } from "child_process"
 import { FORMULA_IMAGE_PREFIX } from "./services/formulaScreenshotHandoff"
 import { isDeletableScreenshotPath } from "./utils/screenshotPathPolicy"
+import { deletePicturesNow, removeLeftoverPictures } from "./utils/leftoverPictures"
 
 // Module-level: promisified shell exec created once per process lifetime.
 // Uses the shell-capable exec variant (not execFile) because Linux screenshot
@@ -490,6 +491,8 @@ export class ScreenshotHelper {
   // The newest capture's, and the one before it in case an answer is still
   // reading those.
   private readonly MAX_FORMULA_IMAGE_CAPTURES = 2
+  // Pictures made from a queued one (the browser-page crop of a refused answer).
+  private derivedImages: string[] = []
 
   private readonly screenshotDir: string
   private readonly extraScreenshotDir: string
@@ -908,35 +911,30 @@ export class ScreenshotHelper {
     return this.extraScreenshotQueue
   }
 
+  /** A picture made from a queued one: it goes when the queues do. */
+  public noteDerivedImage(imagePath: string): void {
+    this.derivedImages.push(imagePath)
+  }
+
+  /**
+   * Empty the queues and delete their files. Synchronous: at quit and at
+   * "Restart now" the process can be gone before an asynchronous delete ran.
+   */
   public clearQueues(): void {
-    // Clear screenshotQueue
-    this.screenshotQueue.forEach((screenshotPath) => {
-      fs.unlink(screenshotPath, (err) => {
-        if (err) {
-          // console.error(`Error deleting screenshot at ${screenshotPath}:`, err)
-        }
-      })
-    })
+    const files = [...this.screenshotQueue, ...this.extraScreenshotQueue, ...this.formulaImageCaptures.flat(), ...this.derivedImages]
     this.screenshotQueue = []
-
-    // Clear extraScreenshotQueue
-    this.extraScreenshotQueue.forEach((screenshotPath) => {
-      fs.unlink(screenshotPath, (err) => {
-        if (err) {
-          // console.error(
-          //   `Error deleting extra screenshot at ${screenshotPath}:`,
-          //   err
-          // )
-        }
-      })
-    })
     this.extraScreenshotQueue = []
-
-    this.formulaImageCaptures.flat().forEach((imagePath) => {
-      fs.unlink(imagePath, () => {})
-    })
     this.formulaImageCaptures = []
     this.formulaImageRanges.clear()
+    this.derivedImages = []
+    deletePicturesNow(files)
+  }
+
+  /** Screenshots an earlier run could not delete (a crash, a forced quit). Run once per launch. */
+  public async removeLeftovers(): Promise<number> {
+    let removed = 0
+    for (const dir of this.getScreenshotDirectories()) removed += await removeLeftoverPictures(dir)
+    return removed
   }
 
   /**
