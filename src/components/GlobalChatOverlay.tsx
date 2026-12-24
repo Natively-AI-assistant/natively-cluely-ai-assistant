@@ -145,16 +145,33 @@ type ChatState = 'idle' | 'waiting_for_llm' | 'streaming_response' | 'error';
 // This is the backstop: no matter what breaks on the other side of the IPC
 // boundary, the user gets an answer (even if it's "something went wrong")
 // within a bounded time instead of a silently frozen chat bubble.
+//
+// It limits the SILENCE, so every piece of the answer starts it again: the call returns only
+// once the whole answer is written, and a limit on the call deleted a long answer at 20 s
+// while it was still being written (2026-12-24).
 const RAG_QUERY_CLIENT_TIMEOUT_MS = 20000;
 
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+/** How long the chat waits for a stream's done event after its call returns (as MeetingChatOverlay). */
+const STREAM_SETTLE_MS = 3000;
+
+/** `onArmed` receives the function that starts the wait again. */
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string, onArmed: (restart: () => void) => void): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => {
-            reject(new Error(`${label} timed out after ${ms}ms — the main process never responded`));
-        }, ms);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let over = false;
+        const arm = () => {
+            clearTimeout(timer);
+            if (over) return;
+            timer = setTimeout(() => {
+                over = true;
+                reject(new Error(`${label} timed out after ${ms}ms — the main process never responded`));
+            }, ms);
+        };
+        arm();
+        onArmed(arm);
         promise.then(
-            (v) => { clearTimeout(timer); resolve(v); },
-            (e) => { clearTimeout(timer); reject(e); },
+            (v) => { over = true; clearTimeout(timer); resolve(v); },
+            (e) => { over = true; clearTimeout(timer); reject(e); },
         );
     });
 }
@@ -186,13 +203,22 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
     // whatever the other call had already buffered, so the eventual
     // completion can render empty. A ref updates immediately, no batching.
     const submitInFlightRef = useRef(false);
+    // Ends the question being answered. Closing the sheet calls it: the closed question kept
+    // submitInFlightRef until its answer was written, so one asked after opening the sheet
+    // again was dropped without a word (2026-12-24).
+    const abandonRef = useRef<(() => void) | null>(null);
+    useEffect(() => {
+        if (!isOpen) return;
+        return () => abandonRef.current?.();
+    }, [isOpen]);
 
     // Submit initial query when overlay opens
     useEffect(() => {
         if (isOpen && initialQuery && messages.length === 0) {
-            setTimeout(() => {
+            const timer = setTimeout(() => {
                 submitQuestion(initialQuery);
             }, 100);
+            return () => clearTimeout(timer);
         }
     }, [isOpen, initialQuery]);
 
@@ -222,11 +248,20 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
         }
     }, [onClose]);
 
+    // Sends what is in the box. While an answer is being written submitQuestion takes nothing,
+    // so the text stays; the box was emptied all the same (2026-12-24).
+    const sendQuery = () => {
+        if (!query.trim() || submitInFlightRef.current) return;
+        submitQuestion(query);
+        setQuery('');
+    };
+
     const handleInputKeyDown = (e: React.KeyboardEvent) => {
+        // An IME (Japanese, Chinese, Korean) confirms its text with Return: that Return is its own (2026-12-24).
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter' && query.trim()) {
             e.preventDefault();
-            submitQuestion(query);
-            setQuery('');
+            sendQuery();
         }
     };
 
@@ -258,10 +293,34 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
         // top of submitQuestion silently drops every subsequent message
         // (no user-message push, no response).
         let activeCleanups: Array<() => void> = [];
+        // Resolved by the stream's own done/error event. The reply to the call can reach the
+        // page before the last pieces of the answer (they travel apart), and tearing the
+        // listeners down then left the answer cut, as in the meeting chat (2026-10-31).
+        let settle: () => void = () => {};
+        const settled = new Promise<void>((resolve) => { settle = resolve; });
+        const awaitSettled = () => Promise.race([settled, new Promise<void>((r) => setTimeout(r, STREAM_SETTLE_MS))]);
+        let restartLimit: () => void = () => {};
+
+        let abandoned = false;
+        // Main goes on writing unless it is told to stop.
+        let stopMain: () => void = () => {
+            window.electronAPI?.ragCancelQuery?.({ global: true })?.catch(() => { /* best-effort */ });
+        };
+        const abandon = () => {
+            abandoned = true;
+            abandonRef.current = null;
+            activeCleanups.forEach(fn => fn());
+            activeCleanups = [];
+            streamBuffer.reset();
+            submitInFlightRef.current = false;
+            stopMain();
+        };
+        abandonRef.current = abandon;
 
         try {
             // Add typing indicator delay (200ms) - makes the AI feel "thoughtful"
             await new Promise(resolve => setTimeout(resolve, 200));
+            if (abandoned) return;
 
             // Create assistant message placeholder
             setMessages(prev => [...prev, {
@@ -283,6 +342,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
             const isGlobal = (d: any) => d?.global === true;
             const tokenCleanup = window.electronAPI?.onRAGStreamChunk((data: { chunk: string }) => {
                 if (!isGlobal(data)) return;
+                restartLimit();
                 setChatState('streaming_response');
                 streamBuffer.appendToken(data.chunk, (content) => {
                     setMessages(prev => prev.map(msg =>
@@ -312,6 +372,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
                 tokenCleanup?.();
                 doneCleanup?.();
                 errorCleanup?.();
+                settle();
             });
 
             const errorCleanup = window.electronAPI?.onRAGStreamError((data: { error: string }) => {
@@ -324,6 +385,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
                 tokenCleanup?.();
                 doneCleanup?.();
                 errorCleanup?.();
+                settle();
             });
 
             if (tokenCleanup) activeCleanups.push(tokenCleanup);
@@ -337,10 +399,14 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
             try {
                 const call = window.electronAPI?.ragQueryGlobal(question);
                 result = call
-                    ? await withTimeout(call, RAG_QUERY_CLIENT_TIMEOUT_MS, 'ragQueryGlobal')
+                    ? await withTimeout(call, RAG_QUERY_CLIENT_TIMEOUT_MS, 'ragQueryGlobal', (restart) => { restartLimit = restart; })
                     : undefined;
             } catch (timeoutErr) {
+                if (abandoned) return;
                 console.error('[GlobalChat] ragQueryGlobal client-side timeout:', timeoutErr);
+                stopMain();
+                // What was already written stays; the error line under it says it is not all.
+                const written = streamBuffer.getBufferedContent().trim();
                 // Tear down the RAG listeners we just registered — the main
                 // process may still respond well after this point (its own
                 // internal timeouts run on a longer clock), and a late
@@ -352,13 +418,15 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
                 activeCleanups = [];
                 setMessages(prev => prev.map(msg =>
                     msg.id === assistantMessageId
-                        ? { ...msg, content: "This is taking longer than expected. Please try again.", isStreaming: false }
+                        ? { ...msg, content: written || "This is taking longer than expected. Please try again.", isStreaming: false }
                         : msg
                 ));
                 setChatState('error');
                 setErrorMessage("The search took too long to respond. Please try again.");
                 return;
             }
+            if (result && !result.fallback) await awaitSettled();
+            if (abandoned) return;
 
             // If electronAPI is unavailable or IPC failed, result will be undefined.
             // Treat this as a fallback case to ensure the user gets SOME response.
@@ -369,6 +437,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
                 doneCleanup?.();
                 errorCleanup?.();
                 activeCleanups = [];
+                stopMain = () => { window.electronAPI?.cancelChatStream?.(); };
 
                 // Setup fallback listeners (Standard Gemini)
                 streamBuffer.reset();
@@ -386,6 +455,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
                 };
                 const oldTokenCleanup = window.electronAPI?.onGeminiStreamToken((token: string, meta?: { streamId?: number }) => {
                     if (!acceptsMeta(meta)) return;
+                    restartLimit();
                     setChatState('streaming_response');
                     streamBuffer.appendToken(token, (content) => {
                         setMessages(prev => prev.map(msg =>
@@ -411,6 +481,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
                     oldTokenCleanup?.();
                     oldDoneCleanup?.();
                     oldErrorCleanup?.();
+                    settle();
                 });
 
                 const oldErrorCleanup = window.electronAPI?.onGeminiStreamError((error: string, meta?: { streamId?: number | null; source?: string }) => {
@@ -424,6 +495,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
                     oldTokenCleanup?.();
                     oldDoneCleanup?.();
                     oldErrorCleanup?.();
+                    settle();
                 });
 
                 if (oldTokenCleanup) activeCleanups.push(oldTokenCleanup);
@@ -434,19 +506,22 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
                 const fallbackCall = window.electronAPI?.streamGeminiChat(question, undefined, undefined, { skipSystemPrompt: false });
                 if (fallbackCall) {
                     try {
-                        await withTimeout(fallbackCall, RAG_QUERY_CLIENT_TIMEOUT_MS, 'streamGeminiChat');
+                        await withTimeout(fallbackCall, RAG_QUERY_CLIENT_TIMEOUT_MS, 'streamGeminiChat', (restart) => { restartLimit = restart; });
+                        await awaitSettled();
                     } catch (timeoutErr) {
+                        if (abandoned) return;
                         console.error('[GlobalChat] streamGeminiChat client-side timeout:', timeoutErr);
                         // Abandoning without cancelling left main streaming into
                         // listeners the NEXT submit registers.
-                        try { (window.electronAPI as any)?.cancelChatStream?.(); } catch { /* best-effort */ }
+                        stopMain();
+                        const written = streamBuffer.getBufferedContent().trim();
                         oldTokenCleanup?.();
                         oldDoneCleanup?.();
                         oldErrorCleanup?.();
                         activeCleanups = [];
                         setMessages(prev => prev.map(msg =>
                             msg.id === assistantMessageId
-                                ? { ...msg, content: "This is taking longer than expected. Please try again.", isStreaming: false }
+                                ? { ...msg, content: written || "This is taking longer than expected. Please try again.", isStreaming: false }
                                 : msg
                         ));
                         setChatState('error');
@@ -456,20 +531,35 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
             }
 
         } catch (error) {
+            if (abandoned) return;
             console.error('[GlobalChat] Error:', error);
             setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
             setErrorMessage("Something went wrong. Please try again.");
             setChatState('error');
         } finally {
-            // Always remove listeners and reset chatState — even if the
-            // IPC done/error callbacks never fired. Without this, a single
-            // hung stream leaves chatState stuck and silently drops every
-            // subsequent submitQuestion (no user-message push, no response).
-            activeCleanups.forEach(fn => fn());
-            activeCleanups = [];
-            setChatState(prev => (prev === 'error' ? prev : 'idle'));
-            streamBuffer.reset();
-            submitInFlightRef.current = false;
+            // An abandoned question is already torn down, and the next one may be
+            // running: the buffer, the state and the guard are its own now.
+            if (!abandoned) {
+                // Text that streamed in but never got its done event: keep it, never drop it.
+                const pending = streamBuffer.getBufferedContent();
+                if (pending) {
+                    setMessages(prev => prev.map(msg =>
+                        msg.id === assistantMessageId && msg.isStreaming
+                            ? { ...msg, content: pending, isStreaming: false }
+                            : msg
+                    ));
+                }
+                // Always remove listeners and reset chatState — even if the
+                // IPC done/error callbacks never fired. Without this, a single
+                // hung stream leaves chatState stuck and silently drops every
+                // subsequent submitQuestion (no user-message push, no response).
+                activeCleanups.forEach(fn => fn());
+                activeCleanups = [];
+                setChatState(prev => (prev === 'error' ? prev : 'idle'));
+                streamBuffer.reset();
+                submitInFlightRef.current = false;
+                abandonRef.current = null;
+            }
         }
     }, []);
 
@@ -560,12 +650,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
                                 <span className="absolute top-[6px] right-[6px] flex">
                                     <LiquidGlassButton
                                         variant="lavender"
-                                        onClick={() => {
-                                            if (query.trim()) {
-                                                submitQuestion(query);
-                                                setQuery('');
-                                            }
-                                        }}
+                                        onClick={sendQuery}
                                         disabled={!query.trim()}
                                         aria-label="Send"
                                         className="lg-sm lg-lav-tinted mn-ask-send"

@@ -104,11 +104,17 @@ export function prepareIntelligenceStreamPlaceholderMessages(
   ];
 }
 
+/** A row with nothing in it. (A coaching card keeps its content beside `text`.) */
+const isEmptyRow = (m) => !m.text && !m.isNegotiationCoaching;
+
 /**
  * Apply WTA null-invoke feedback to message rows (cooldown / empty answer path).
  * `extra` is merged into the feedback row (the overlay marks it as a note).
+ * `rowId` is the row the press opened: the feedback goes there while it has no
+ * words, and never into the open row of a press made since (Brainstorm opens
+ * one of the same intent, 2026-12-24).
  */
-export function applyWhatToAnswerNullFeedbackMessages(prev, feedback, idFactory = _defaultIdFactory, extra = {}) {
+export function applyWhatToAnswerNullFeedbackMessages(prev, feedback, idFactory = _defaultIdFactory, extra = {}, rowId = null) {
   if (!Array.isArray(prev)) {
     return [
       {
@@ -121,9 +127,9 @@ export function applyWhatToAnswerNullFeedbackMessages(prev, feedback, idFactory 
       },
     ];
   }
-  const openIdx = prev.findLastIndex(
-    (m) => m.role === 'system' && m.intent === 'what_to_answer' && m.isStreaming,
-  );
+  const openIdx = rowId != null
+    ? prev.findIndex((m) => m.id === rowId && isEmptyRow(m))
+    : prev.findLastIndex((m) => m.role === 'system' && m.intent === 'what_to_answer' && m.isStreaming);
   if (openIdx !== -1) {
     const updated = [...prev];
     updated[openIdx] = {
@@ -180,4 +186,10 @@ export function dropSealedEmptyByIntentMessages(prev, intent) {
   if (!Array.isArray(prev)) return [];
   const isSealedEmpty = (m) => m.role === 'system' && m.intent === intent && !m.isStreaming && !m.text;
   return prev.some(isSealedEmpty) ? prev.filter((m) => !isSealedEmpty(m)) : prev;
+}
+
+/** Remove one row, by id, when it has nothing in it. */
+export function dropEmptyRowMessages(prev, rowId) {
+  if (!Array.isArray(prev)) return [];
+  return prev.some((m) => m.id === rowId && isEmptyRow(m)) ? prev.filter((m) => m.id !== rowId) : prev;
 }

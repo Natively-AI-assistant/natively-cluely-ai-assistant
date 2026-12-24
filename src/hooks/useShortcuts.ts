@@ -365,17 +365,17 @@ export const useShortcuts = () => {
             ['⌃', 'Control', 'Ctrl'].includes(k);
 
         const hasCommandOrControl = keys.some(isCommandOrControl);
-        const hasCtrlOnly = !hasCommandOrControl && keys.some(isCtrl);
+        const hasCtrl = keys.some(isCtrl);
         const hasAlt = keys.some(k => ['⌥', 'Alt', 'Option'].includes(k));
         const hasShift = keys.some(k => ['⇧', 'Shift'].includes(k));
 
         if (isMac) {
-            // On Mac: ⌘ = metaKey, ⌃ = ctrlKey
+            // On Mac: ⌘ = metaKey, ⌃ = ctrlKey, and a shortcut can hold both
             if (event.metaKey !== hasCommandOrControl) return false;
-            if (event.ctrlKey !== hasCtrlOnly) return false;
+            if (event.ctrlKey !== hasCtrl) return false;
         } else {
             // On Win/Linux: both ⌘ and Ctrl map to ctrlKey
-            const needsCtrl = hasCommandOrControl || hasCtrlOnly;
+            const needsCtrl = hasCommandOrControl || hasCtrl;
             if (event.ctrlKey !== needsCtrl) return false;
             if (event.metaKey) return false; // metaKey should never be pressed on Windows
         }
