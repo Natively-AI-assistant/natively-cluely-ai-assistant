@@ -562,13 +562,14 @@ function parseSkillMarkdown(content: string, fallbackId: string, source: SkillSo
     const key = keyMatch[1].trim();
     let value = keyMatch[2].trim();
 
-    if (value === '>' || value === '|') {
+    // Also ">-", "|+", ">2": how to treat line ends and indentation.
+    if (/^[>|][-+\d]{0,2}$/.test(value)) {
       const block: string[] = [];
-      while (i + 1 < lines.length && /^\s+/.test(lines[i + 1])) {
+      while (i + 1 < lines.length && /^(?:\s|$)/.test(lines[i + 1])) {
         i += 1;
         block.push(lines[i].trim());
       }
-      value = block.join(value === '|' ? '\n' : ' ');
+      value = block.join(value.startsWith('|') ? '\n' : ' ');
     }
 
     metadata[key] = value.replace(/^['"]|['"]$/g, '').trim();
@@ -624,7 +625,13 @@ export class SkillsManager {
   }
 
   public listSkills(): SkillSummary[] {
-    return this.loadSkills().map(({ instructions: _instructions, filePath: _filePath, ...summary }) => summary);
+    const skills = this.loadSkills();
+    const sent = this.everyAnswerBlocks(skills);
+    return skills.map(({ instructions: _instructions, filePath: _filePath, ...summary }) => ({
+      ...summary,
+      // The switch shows what happens: off for a skill the size limit leaves out.
+      alwaysOn: summary.alwaysOn && (!summary.enabled || sent.has(summary.id)),
+    }));
   }
 
   public getSkill(id: string): SkillDetails | null {
@@ -781,6 +788,18 @@ ${skill.instructions}
     const folderName = path.basename(path.dirname(skill.filePath));
     const state = this.readSkillsState();
     const current = state.alwaysOnFolders.includes(folderName);
+    if (alwaysOn) {
+      // Refused here, where the user sees it. It used to be left out of every answer with the switch on.
+      const others = [...this.everyAnswerBlocks(this.loadSkills().filter(s => s.id !== skill.id)).values()].join('').length;
+      const size = this.buildPromptBlock(skill).length;
+      if (others + size > ALWAYS_ON_MAX_CHARS) {
+        const n = (chars: number) => chars.toLocaleString('en-US');
+        return {
+          success: false,
+          error: `Too long to use in every answer: ${n(size)} characters${others ? `, with ${n(others)} already switched on` : ''}. The limit is ${n(ALWAYS_ON_MAX_CHARS)}. Type /${skill.id} to use it.`,
+        };
+      }
+    }
     if (alwaysOn && !current) {
       this.writeSkillsState({ ...state, alwaysOnFolders: [...state.alwaysOnFolders, folderName] });
     } else if (!alwaysOn && current) {
@@ -798,19 +817,24 @@ ${skill.instructions}
     // Runs on every answer: with nothing switched on (the common case) answer
     // from the small state file instead of loading every SKILL.md from disk.
     if (this.readSkillsState().alwaysOnFolders.length === 0) return '';
-    const blocks: string[] = [];
+    return [...this.everyAnswerBlocks(this.loadSkills().filter(skill => skill.id !== excludeId)).values()].join('\n\n');
+  }
+
+  /** Prompt block by id of each enabled always-on skill, in list order, as far as ALWAYS_ON_MAX_CHARS reaches. */
+  private everyAnswerBlocks(skills: SkillDetails[]): Map<string, string> {
+    const blocks = new Map<string, string>();
     let total = 0;
-    for (const skill of this.loadSkills()) {
-      if (!skill.alwaysOn || skill.enabled === false || skill.id === excludeId) continue;
+    for (const skill of skills) {
+      if (!skill.alwaysOn || skill.enabled === false) continue;
       const block = this.buildPromptBlock(skill);
       if (total + block.length > ALWAYS_ON_MAX_CHARS) {
         console.warn(`[SkillsManager] always-on skill "${skill.id}" left out: the always-on skills pass ${ALWAYS_ON_MAX_CHARS} chars`);
         continue;
       }
-      blocks.push(block);
+      blocks.set(skill.id, block);
       total += block.length;
     }
-    return blocks.join('\n\n');
+    return blocks;
   }
 
   private ensureSkillsDir(): void {
