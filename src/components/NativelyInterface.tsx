@@ -341,6 +341,7 @@ import { boundChatKey, isBoundChatKey, routeBoundChatEvent, cardsOfStoppedStream
 import { splitCodeChecks, withCodeChecks, type CodeCheck } from '../lib/codeCheckResult.mjs';
 import { resolveChatStreamToken, resolveChatStreamDone, resolveLiveAnswerBatch, resolveChatStreamSurfaceError, isStaleDesktopChatEvent, shouldApplyLiveAnswerDiscard, liveAnswerDiscardKeepsThinking } from '../lib/chatStreamGuard.mjs';
 import { buildDirectWhatToSayPayload } from '../lib/directAssistWhatToSayPayload.mjs';
+import { directHistoryToSend } from '../lib/directAssistHistory.mjs';
 import { resolveScreenshotPromptText, getScreenshotPresetPrompt } from '../lib/screenshotPrompt';
 import { getKeepAnswerStartInView } from '../lib/answerStartInView';
 import { chatFailureFromError, isProviderFailureSentence } from '../lib/chatFailure.mjs';
@@ -8052,7 +8053,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // prompt rewriting or instruction injection.
         currentRequest,
         skillId: directAssistSkillId(currentRequest),
-        history: directAssistHistoryRef.current.slice(-24),
+        history: directHistoryToSend(directAssistHistoryRef.current),
         ...(directPageContext ? { pageContext: directPageContext } : {}),
         ...(imagePaths && imagePaths.length > 0 ? { imagePaths } : {}),
         ...(transcript ? { transcript } : {}),

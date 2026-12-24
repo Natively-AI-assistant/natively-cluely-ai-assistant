@@ -82,6 +82,41 @@ function joinNonEmpty(values: readonly unknown[]): string {
     .join('\n\n');
 }
 
+/**
+ * The texts of one question's screenshots as one text, in the question's order
+ * (2026-12-25). One that could not be read says so in its place, or a follow-up
+ * takes the others' text for its own. '' when none could be read.
+ */
+export function joinScreenDescriptions(texts: readonly string[]): string {
+  if (texts.length < 2 || !texts.some(Boolean)) return texts[0] ?? '';
+  return texts
+    .map((text, i) => `Screenshot ${i + 1} of ${texts.length}:\n${text || SCREEN_NOT_TRANSCRIBED}`)
+    .join('\n\n');
+}
+
+/** Appended when a screen transcription IS cut, so the model knows the screen
+ *  continued rather than that it has seen all of it. Without this a truncated
+ *  transcription is indistinguishable from a short screen, and the model
+ *  answers "that is everything that was shown" about a page it half saw. */
+export const SCREEN_TRUNCATION_MARKER =
+  '\n[TRUNCATED: the rest of this screen transcription is NOT available. Do not infer or extrapolate anything from the missing part.]';
+
+/**
+ * Cuts a turn's screen text to `maxChars`, the marker included. Several
+ * screenshots (joinScreenDescriptions) share the room, and a short one leaves
+ * its rest to the others: cut at the end, the last one was gone.
+ */
+export function capScreenText(text: string, maxChars: number): string {
+  const parts = text.split(/\n\n(?=Screenshot \d+ of \d+:\n)/);
+  let room = maxChars - parts.length * SCREEN_TRUNCATION_MARKER.length - 2 * (parts.length - 1);
+  [...parts.keys()].sort((a, b) => parts[a].length - parts[b].length).forEach((at, done) => {
+    const share = Math.max(0, Math.floor(room / (parts.length - done)));
+    room -= Math.min(share, parts[at].length);
+    if (parts[at].length > share) parts[at] = parts[at].slice(0, share) + SCREEN_TRUNCATION_MARKER;
+  });
+  return parts.join('\n\n');
+}
+
 export function composeScreenDescription(
   result: ScreenUnderstandingResult | null | undefined,
 ): string {

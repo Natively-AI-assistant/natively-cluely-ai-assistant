@@ -22,6 +22,7 @@ import { isRetrievalFixEnabled } from '../contracts/retrieval-flags';
 import { isBareFollowUp, isResponseRequest, isContinuationFragment, responseRequestNamesItsSubject } from './turn-classifier';
 import { isRefinementFollowUp, requestNamesItsObject, comparativeNamesAThing } from '../../llm/FollowUpResolver';
 import { mentionsToolWord } from '../../llm/experienceQuestion';
+import { capScreenText, SCREEN_TRUNCATION_MARKER } from '../../services/screen/screenDescription';
 
 export interface ConversationTurn {
   role: 'user' | 'interviewer' | 'assistant';
@@ -229,12 +230,7 @@ export const MAX_TURN_ANSWER_CHARS = 1200;
  *  this against the old prompt's output would have quietly re-imposed the
  *  summary the transcription was written to replace. ~2k tokens per screen. */
 export const MAX_TURN_SCREEN_CHARS = 8000;
-/** Appended when a screen transcription IS cut, so the model knows the screen
- *  continued rather than that it has seen all of it. Without this a truncated
- *  transcription is indistinguishable from a short screen, and the model
- *  answers "that is everything that was shown" about a page it half saw. */
-export const SCREEN_TRUNCATION_MARKER =
-  '\n[TRUNCATED: the rest of this screen transcription is NOT available. Do not infer or extrapolate anything from the missing part.]';
+export { SCREEN_TRUNCATION_MARKER };
 
 /** Per-turn cap on the USER side of a history exchange.
  *
@@ -261,10 +257,7 @@ export function appendTurn(
     : rawQuestion;
   const answer = String(a ?? '').slice(0, MAX_TURN_ANSWER_CHARS);
   if (!question.trim() || !answer.trim()) return [...turns];
-  const rawShot = String(screen ?? '').trim();
-  const shot = rawShot.length > MAX_TURN_SCREEN_CHARS
-    ? rawShot.slice(0, MAX_TURN_SCREEN_CHARS) + SCREEN_TRUNCATION_MARKER
-    : rawShot;
+  const shot = capScreen(screen);
   return [...turns, {
     q: question, a: answer, ...(shot ? { screen: shot } : {}), ...(from ? { from } : {}), ...(shot && screenSource ? { screenSource } : {}),
   }]
@@ -274,7 +267,7 @@ export function appendTurn(
 /** The screen text as a turn stores it: trimmed, capped, marked when cut. */
 function capScreen(screen: unknown): string {
   const raw = String(screen ?? '').trim();
-  return raw.length > MAX_TURN_SCREEN_CHARS ? raw.slice(0, MAX_TURN_SCREEN_CHARS) + SCREEN_TRUNCATION_MARKER : raw;
+  return raw.length > MAX_TURN_SCREEN_CHARS ? capScreenText(raw, MAX_TURN_SCREEN_CHARS + SCREEN_TRUNCATION_MARKER.length) : raw;
 }
 
 /**

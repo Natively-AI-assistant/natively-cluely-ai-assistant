@@ -310,7 +310,7 @@ export class ScreenUnderstandingService {
     const resultKind = request.userAction === 'transcribe' ? 'transcribe' : 'answer';
     if (imageHash && resultKind !== 'transcribe') {
       const cached = this.cacheLookup(imageHash, resultKind);
-      if (cached) return cached;
+      if (cached) return this.sayWhichScreenshot(cached, validPaths);
     }
 
     // Build the provider list per mode. Production callers inject this via
@@ -476,10 +476,21 @@ export class ScreenUnderstandingService {
     if (mode === 'private_vision' && out.status === 'available') out.keptOnDevice = true;
     this.lastResult = out;
     this.lastResultKind = resultKind;
-    return out;
+    return this.sayWhichScreenshot(out, validPaths);
   }
 
   // ── helpers ────────────────────────────────────────────────────────────
+
+  /**
+   * A call reads one screenshot, the latest: before an answer only a local
+   * custom or cURL endpoint reads, and those take one image. With several
+   * attached the text says which one it is about (2026-12-25).
+   */
+  private sayWhichScreenshot(result: ScreenUnderstandingResult, imagePaths: string[]): ScreenUnderstandingResult {
+    if (imagePaths.length < 2 || result.status !== 'available') return result;
+    const label = `Screenshot ${imagePaths.length} of ${imagePaths.length} (only this one is described here): `;
+    return { ...result, visibleSummary: label + result.visibleSummary, ocrText: label + result.ocrText };
+  }
 
   private collectBuildInputs(
     request: ScreenUnderstandingRequest,

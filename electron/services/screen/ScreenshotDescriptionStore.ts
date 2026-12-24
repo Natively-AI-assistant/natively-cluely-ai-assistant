@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { joinScreenDescriptions } from './screenDescription';
 
 /**
  * Cache of screenshot transcriptions, keyed by the exact bytes of the image.
@@ -99,32 +100,6 @@ export function hashImageFile(imagePath: string): string | null {
 }
 
 /**
- * The key for an attachment SET, which is the unit a description actually
- * describes: one `understand()` call over N images returns ONE result about all
- * of them, so there is no honest way to attribute it to any single image.
- *
- * Keying per-image meant a multi-image turn could never be cached — it could
- * not be WRITTEN without attributing one description to one arbitrary screen,
- * so it was never READ either. Keying by the set removes the attribution
- * question instead of answering it wrongly.
- *
- * Sorted before hashing so the same screenshots in a different order are the
- * same set. Null if ANY member is unreadable: a partial set is a different set,
- * and serving its description would describe screens that are not in the turn.
- */
-export function hashImageSet(imagePaths: readonly string[]): string | null {
-  if (!imagePaths.length) return null;
-  const members: string[] = [];
-  for (const imagePath of imagePaths) {
-    const hash = hashImageFile(imagePath);
-    if (!hash) return null;
-    members.push(hash);
-  }
-  if (members.length === 1) return members[0];
-  return crypto.createHash('sha256').update(members.sort().join(':')).digest('hex');
-}
-
-/**
  * hashImageFile without blocking the main process on the read (2026-11-06),
  * for the screen service's cache key on every read. Same hash.
  */
@@ -208,8 +183,15 @@ export function putScreenshotDescription(
   }
 }
 
-/** Convenience for the read side: hash the attachment set and look it up. */
+/**
+ * The stored texts of a question's screenshots as one text; null unless every
+ * one has been transcribed. A row belongs to ONE screenshot (2026-12-25): a row
+ * per attachment set held the last one's text as the text of all of them.
+ */
 export function getDescriptionForImageSet(imagePaths: readonly string[]): string | null {
-  const sha = hashImageSet(imagePaths);
-  return sha ? getScreenshotDescription(sha)?.description ?? null : null;
+  const texts = imagePaths.map((imagePath) => {
+    const sha = hashImageFile(imagePath);
+    return (sha && getScreenshotDescription(sha)?.description) || '';
+  });
+  return texts.every(Boolean) ? joinScreenDescriptions(texts) || null : null;
 }

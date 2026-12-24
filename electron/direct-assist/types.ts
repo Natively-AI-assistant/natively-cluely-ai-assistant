@@ -99,11 +99,8 @@ export interface DirectAssistHistoryTurn {
   /**
    * The turn's screenshots as text, from the shared ScreenshotDescriptionStore.
    *
-   * ONE string for the whole attachment set, not one per image: a single
-   * `understand()` call over N images returns ONE result about all of them, so
-   * there is no honest way to attribute it to any single screenshot. The
-   * earlier positionally-aligned array had to be padded, could silently
-   * mis-pair, and made a multi-image turn uncacheable in both directions.
+   * ONE string for all of them (joinScreenDescriptions labels each), and only
+   * when every one has been transcribed: otherwise the pictures are carried.
    *
    * Text is strictly better than bytes for an OLD turn: a fraction of the
    * tokens, and it survives the file being unlinked, a text-only model, and a
