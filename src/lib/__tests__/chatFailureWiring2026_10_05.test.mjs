@@ -153,7 +153,7 @@ test('nothing about an answer is written into the answer: it is a quiet note bes
 
   // Nothing to answer yet: main's reason when it gives one, ours otherwise.
   assert.ok(overlay.includes('const feedback = result.error ?? CHAT_NOTES.noneYet;'));
-  assert.ok(overlay.includes("applyWhatToAnswerNullFeedbackMessages(prev, feedback, undefined, { note: noneYet })"));
+  assert.ok(overlay.includes("applyWhatToAnswerNullFeedbackMessages(prev, feedback, undefined, { note: noneYet }, answerRowId)"));
 
   // Drawn at footnote size; a note that stands alone replaces the text, one
   // about an answer sits above (late) or under it.

@@ -15,8 +15,12 @@ export const isLinux = platform === 'linux';
 
 export function getModifierSymbol(modifier: 'commandorcontrol' | 'ctrl' | 'control' | 'cmd' | 'command' | 'meta' | 'alt' | 'option' | 'shift'): string {
     const m = modifier.toLowerCase();
-    if (m === 'commandorcontrol' || m === 'cmd' || m === 'command' || m === 'meta' || m === 'ctrl' || m === 'control') {
+    if (m === 'commandorcontrol' || m === 'cmd' || m === 'command' || m === 'meta') {
         return isMac ? '⌘' : 'Ctrl';
+    }
+    // Control is a key of its own on a Mac: a ⌃ shortcut was shown, and matched, as ⌘ (2026-12-24).
+    if (m === 'ctrl' || m === 'control') {
+        return isMac ? '⌃' : 'Ctrl';
     }
     if (m === 'alt' || m === 'option') {
         return isMac ? '⌥' : 'Alt';

@@ -1949,6 +1949,9 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
     }, [isChatOpen, imageViewer, onChatOpenChange]);
     useEffect(() => () => onChatOpenChange?.(false), [onChatOpenChange]);
     const [submittedQuery, setSubmittedQuery] = useState('');
+    // Rises with every question sent. The same words sent again (after an error, say) changed
+    // nothing in submittedQuery, so the chat never saw the second try (2026-12-24).
+    const [submittedSeq, setSubmittedSeq] = useState(0);
 
     // Esc goes back to the meeting list (no visible hint). It yields to anything
     // else Esc should close first: the meeting chat, a field being edited, an open
@@ -2883,6 +2886,7 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
     const handleSubmitQuestion = () => {
         if (query.trim()) {
             setSubmittedQuery(query);
+            setSubmittedSeq(seq => seq + 1);
             if (!isChatOpen) {
                 setIsChatOpen(true);
             }
@@ -2891,6 +2895,8 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
     };
 
     const handleInputKeyDown = (e: React.KeyboardEvent) => {
+        // An IME (Japanese, Chinese, Korean) confirms its text with Return: that Return is its own (2026-12-24).
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
         if (e.key === 'Enter' && query.trim()) {
             e.preventDefault();
             handleSubmitQuestion();
@@ -4256,6 +4262,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                     transcript: meeting.transcript
                 }}
                 initialQuery={submittedQuery}
+                querySeq={submittedSeq}
                 onNewQuery={(newQuery) => {
                     setSubmittedQuery(newQuery);
                 }}
