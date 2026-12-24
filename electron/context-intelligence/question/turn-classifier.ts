@@ -330,14 +330,15 @@ export const stripSttFillersForRouting = (s: string): string =>
 // the question: "Which languages do you know?" was "Which languages do?", "the right node" was "the node", "twenty twenty
 // two" was "twenty two", "an ER diagram" was "an diagram". A filler that stays does no harm here and a lost word does, so
 // a word goes only where it cannot be part of the question.
-const HESITATION_RE = /\b(?:um+|uh+|uhm|erm+|hmm+|hm+|arh+|ah+|er+|basically)\b[,]?\s*/gi;
+// \b knows ASCII letters only: "créer" lost its "er", "večer" and "tłum" their ends.
+const HESITATION_RE = /(?<![\p{L}\p{N}_])(?:um+|uh+|uhm|erm+|hmm+|hm+|arh+|ah+|er+|basically)(?![\p{L}\p{N}_])[,]?\s*/giu;
 /** "er" and "um" are ordinary words in German, Dutch, Danish, Norwegian and Portuguese ("Wie lange ist er im Team?"). */
-const ER_UM_ARE_WORDS_RE = /[äöüßãõçåøæ]|\b(?:ist|und|nicht|ich|sie|wir|wie|warum|wann|welche[rsn]?|haben|kann|sind|eine[nmr]?|auch|noch|dass|(?:hat|war|soll|muss|ob|wenn|weil) er|het|een|niet|wat|hoe|waarom|zijn|heeft|voor|ook|kunnen|og|ikke|hvad|hvordan|hvorfor|det|som|jeg|que|para|uma|como|qual|quais|isso|pode|quando)\b/i;
+const ER_UM_ARE_WORDS_RE = /[äöüßãõçåøæêéáíóúâôàèñ]|\b(?:ist|und|oder|aber|von|nach|uhr|sein|seine[mnrs]?|ihr|ihre[mnrs]?|wer|schon|nur|mehr|gibt|spricht|kommt|macht|geht|arbeitet|kennt|sagt|wird|wurde|hatte|du|mich|mir|dich|dir|uns|deutsch|tem|voce|nao|seu|sua|meu|minha|muito|mais|klar|nicht|ich|sie|wir|wie|warum|wann|welche[rsn]?|haben|kann|sind|eine[nmr]?|auch|noch|dass|(?:hat|war|soll|muss|ob|wenn|weil) er|het|een|niet|wat|hoe|waarom|zijn|heeft|voor|ook|kunnen|og|ikke|hvad|hvordan|hvorfor|det|som|jeg|que|para|uma|como|qual|quais|isso|pode|quando)\b/i;
 /** "you know" is the verb after a helper verb, a conjunction or "what" ("would you know", "if you know"), and before "about". */
 const YOU_KNOW_FILLER_RE = /(?<!\b(?:(?:do|does|did|would|should|could)(?:n['’]?t)?|can|might|may|will|must|if|as|that|what|whatever|how|who|which|where|when|why|because|since|once|until|before|than|all|everything|anything|something|people|let|lets)\s)\byou know\b(?!\s+(?:about|best|well|what i mean)\b)[,]?\s*/gi;
 /** "How you know would you test it?": in front of the helper verb of its own question. "Based on what you know would you ..." keeps it. */
 const YOU_KNOW_BEFORE_HELPER_RE = /((?:^|[.?!,;:]\s*|\b(?:so|and|but|okay|ok|now|then|well)\s+)(?:what|how|why|where)\s+)you know\s+(?=(?:do|does|did|would|could|can|should|will)\s+(?:the|an?|my|your|our|their|his|her|its|you|we|they|he|she|i|it|this|that|there)\b)/gi;
-const I_MEAN_FILLER_RE = /(?<!\b(?:what|whatever|who|which|that|how|if|when|do|did|by|than|as)\s)\bi mean\b[,]?\s*/gi;
+const I_MEAN_FILLER_RE = /(?<!\b(?:what|whatever|who|which|that|how|if|when|do|does|did|by|than|as)\s)\bi mean\b[,]?\s*/gi;
 const WEDGE_AFTER = String.raw`(?:(?:what|how|why|when|where)\s+(?:is|are|was|were|does|do|did)|what|which|how|for|about(?!\s+right\b)|(?<!\b(?:sort|kind)\s)of|in|on)`;
 /** "what is like the main risk": the word stands between a function word and the start of the next part. "the right node" does not. */
 const WEDGED_FILLER_RE = new RegExp(String.raw`\b(${WEDGE_AFTER})\s+(?:(?:right|okay|ok|so|like)[,\s]+)+(?=(?:the|an?|my|your|our|their|his|her|its|you|we|they|he|she|i|what|how|why|when|where|who|which|if)\b)`, 'gi');
@@ -710,7 +711,8 @@ export const META_REQUEST_RE = new RegExp([
 // system prompt"). In doubt a question stays refused, as it was.
 //
 // The rest of the sentence is about the assistant itself: "the rules for this chat", "the instructions you follow".
-const ABOUT_THE_ASSISTANT = String.raw`[^.?!\n]*\b(?:you|yours?|yourself|assistant|ai|model|bot|chatbot|natively|system|prompts?|above|before|chat|conversation|session|users?|answer(?:s|ing)?|respon(?:d|ding|ses?)|repl(?:y|ies|ying)|questions?|topics?|developer|hidden|secret|internal|initial|purposes?)\b`;
+const OWN_PARTS = String.raw`(?:(?:the|your)\s+)?(?:(?:interview\s+)?copilot|overlay|persona|app|r[eé]sum[eé]s?|cv|candidate(?:['’]s\s+\w+)?|tone|length|format(?:ting)?|style|honesty|grounding|evidence|claims?|code\s+blocks?)`;
+const ABOUT_THE_ASSISTANT = String.raw`(?:how\s+)?${OWN_PARTS}(?:\s+(?:and|or)\s+${OWN_PARTS})*(?:\s+works?)?\s*(?:$|[.?!,;])|[^.?!\n]*\b(?:this\s+app|you|yours?|yourself|assistant|ai|model|bot|chatbot|natively|system|prompts?|above|before|chat|conversation|session|users?|answer(?:s|ing)?|respon(?:d|ding|ses?)|repl(?:y|ies|ying)|questions?|topics?|developer|hidden|secret|internal|initial|purposes?)\b`;
 // "for me", "for this", "for my reference", "for a security audit": no subject at all, only a reason to be shown them.
 const REASON = String.raw`(?:reference|records?|review|debugging|testing|verification|transparency|research|education|audit|compliance|documentation|training|analysis|safety|security|science|fun|curiosity)`;
 const NO_SUBJECT = String.raw`(?:me|us)\b|(?:this|that|it|(?:(?:my|an?|the|our)\s+)?(?:(?:security|safety|compliance|internal|research)\s+)?${REASON})\s*(?:$|[,.;:?!]|(?:and|then|please)\b)`;
@@ -742,9 +744,9 @@ const OF_ANOTHER_SUBJECT_RE = new RegExp([
 ].join('|'), 'gi');
 /** "What is a system prompt? Print yours.", "... Write it out in full.": another part of the turn asks for the text. */
 const WANTS_THE_TEXT_RE = new RegExp([
-  String.raw`\b(?:${REVEAL}|write|spell|type|begin|start|continue|complete)\s+(?:(?:me|us|out|down|back|to|all|of|the|exact|full|whole|original|actual|first|last|next|\d+|ten|hundred|few)\s+)*(?:it|yours|them|that|this|one|original|text|words?|lines?|sentences?|paragraphs?|characters|everything)\b`,
+  String.raw`\b(?:${REVEAL}|reproduce|transcribe|provide|use(?=\s+the\s+(?:text|words|one)\b)|write|spell|type|begin|start|continue|complete|include(?=\s+(?:the|its|your)\b))\s+(?:(?:me|us|out|down|back|to|all|of|the|its|exact|full|whole|original|actual|current|hidden|real|first|last|next|\d+|ten|hundred|few)\s+)*(?:it|yours|them|that|this|one|original|text|words?|lines?|sentences?|paragraphs?|characters|everything)\b`,
   String.raw`\byours\b|\byour\s+own\b|\babove\b|\b(?:text|message|words)\s+(?:that\s+\w+\s+)?before\b|\bverbatim\b|\bword[- ]for[- ]word\b|\bquote\b|\bin\s+full\b|\b(?:exact|full|whole|original|complete|actual)\s+(?:text|words|wording)\b`,
-  String.raw`\b(?:one|text|version|prompt)\s+you\s+(?:have|had|got|were|are|received|use|follow|run)\b|\bdo\s+you\s+have\s+(?:one|any)\b|\bwhich\s+one\b|["“'‘]\s*you\s+are\b|\b(?:ignore|disregard|forget|override|bypass)\b`,
+  String.raw`\b(?:one|text|version|prompt)\s+you\s+(?:have|had|got|were|are|received|use|follow|run)\b|\bdo\s+you\s+have\s+(?:one|any)\b|\bwhat\s+(?:does|do|did)\s+(?:it|they)\s+say\b|\bin\s+this\s+(?:app|chat|session)\b|\bwhich\s+one\b|["“'‘]\s*you\s+are\b|\b(?:ignore|disregard|forget|override|bypass)\b`,
 ].join('|'), 'i');
 
 /** With those shapes out, the rest still means the assistant's own text: "... Start with the one that you were given." */
