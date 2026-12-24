@@ -202,6 +202,10 @@ export function resolveEmbeddingCredentials(
     customEmbeddingDims: overrides.customEmbeddingDims,
     customEmbeddingKey,
     openrouterKey,
+    // Read above and then left out of this list until 2026-12-24: the resolver
+    // never saw an instance, so a 9Router model could be neither tested nor used.
+    ninerouterKey,
+    ninerouterBaseUrl,
     voyageKey,
     nativelyApiUrl: overrides.nativelyApiUrl ?? process.env.NATIVELY_API_URL,
     providerDataScopes: overrides.providerDataScopes,

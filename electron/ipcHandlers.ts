@@ -11083,6 +11083,11 @@ export function initializeIpcHandlers(appState: AppState): void {
         openrouterModels: [{ id: next.model || 'x', label: next.model || 'x', dimensions: 0, dimensionsVerified: false }],
         customEndpoint: SM.getInstance().get('customEmbeddingEndpoint') || '',
         customModels: (SM.getInstance().get('customEmbeddingEndpoint') || '') ? [{ id: next.model || 'x' }] : [],
+        // The same omission again: the list offered 9Router's models and every
+        // choice of one was refused with "no endpoint set" (2026-12-24).
+        ninerouterConfigured: !!cmGuard.getNinerouterBaseURL?.(),
+        ninerouterEndpoint: cmGuard.getNinerouterBaseURL?.() || undefined,
+        ninerouterModels: [{ id: next.model || 'x', label: next.model || 'x', dimensions: 0, dimensionsVerified: false }],
         cloudBlocked: SM.getInstance().get('providerDataScopes')?.embeddings === false,
       }));
       if (!verdict.ok) return { success: false, error: verdict.error, message: verdict.message };
@@ -11146,6 +11151,32 @@ export function initializeIpcHandlers(appState: AppState): void {
       // OpenRouter FORWARDS `dimensions`; whether the upstream model honours it
       // is the model's business. Silently storing a width the user did not pick
       // would mis-describe their own index, so say what happened instead.
+      if (requested && measured !== requested) {
+        return {
+          success: false,
+          error: 'dimensions_unsupported',
+          message: `"${next.model}" returned ${measured} dimensions when asked for ${requested}. It does not support that width — pick ${measured}, or choose another model.`,
+        };
+      }
+      dimensions = measured;
+    }
+    // 9Router lists models whose upstream account is dead, and forwards a width
+    // most models ignore: only a returned vector says it works and how wide it is.
+    if (next?.provider === 'ninerouter' && next?.model) {
+      const { CredentialsManager } = require('./services/CredentialsManager');
+      const { probeNinerouterEmbeddingDimensions } = require('./rag/ninerouterEmbeddingModels');
+      const cm = CredentialsManager.getInstance();
+      const requested = dimensions;
+      const measured = await probeNinerouterEmbeddingDimensions(
+        next.model, cm.getNinerouterApiKey?.() || '', cm.getNinerouterBaseURL?.() || undefined, requested,
+      );
+      if (measured == null) {
+        return {
+          success: false,
+          error: 'dimensions_unmeasurable',
+          message: `Could not get an embedding from "${next.model}" via 9Router. Check that it is running and that the account behind this model works.`,
+        };
+      }
       if (requested && measured !== requested) {
         return {
           success: false,
@@ -11673,6 +11704,13 @@ export function initializeIpcHandlers(appState: AppState): void {
     // workload nothing runs; see rerankProbe.ts.
     const probe = buildRerankProbe(resolveRerankPoolSize());
     const { query, documents } = probe;
+    // Onto the settings as they are WHEN THE TEST ENDS. Written over the copy read
+    // at its start, a choice made meanwhile was undone: "on this computer", picked
+    // during a slow test, went back to the hosted provider and the user's text with it.
+    const recordTest = (outcome: { latencyMs: number; ok: boolean; failure?: string }): boolean => settings.set('reranker', {
+      ...((settings.get('reranker') as any) || {}),
+      lastTest: { at: new Date().toISOString(), model, ...outcome },
+    });
 
     try {
       const { order, stats } = await reranker.rerankOrThrow(query, documents);
@@ -11704,19 +11742,13 @@ export function initializeIpcHandlers(appState: AppState): void {
       // worked — but silently claiming the record persisted is the bug
       // RefusedSettingWriteReported2026_08_21 exists to catch. So the outcome
       // and the persistence are reported separately.
-      const persisted = settings.set('reranker', {
-        ...stored,
-        lastTest: { at: new Date().toISOString(), model, latencyMs: stats.requestLatencyMs, ok: true },
-      });
+      const persisted = recordTest({ latencyMs: stats.requestLatencyMs, ok: true });
       return persisted ? result : { ...result, persistError: 'settings_store_degraded' };
     } catch (e: any) {
       const kind = e?.kind || 'network';
       // Same reasoning as the success path: a refused cache write must not be
       // silent, but it also must not overwrite the real reason the test failed.
-      const persisted = settings.set('reranker', {
-        ...stored,
-        lastTest: { at: new Date().toISOString(), model, latencyMs: 0, ok: false, failure: kind },
-      });
+      const persisted = recordTest({ latencyMs: 0, ok: false, failure: kind });
       if (!persisted) {
         console.warn('[reranking] could not record the last test result: settings_store_degraded');
       }
