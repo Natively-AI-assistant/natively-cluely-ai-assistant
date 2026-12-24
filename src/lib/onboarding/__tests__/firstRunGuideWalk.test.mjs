@@ -193,7 +193,7 @@ test('the guide starts by itself only for a brand-new user; Setup & Help restart
   const ipc = readFileSync(new URL('../../../../electron/ipcHandlers.ts', import.meta.url), 'utf8');
   assert.ok(ipc.includes('hasMeetings: DatabaseManager.getInstance().hasOwnMeeting()'), 'main says, not a window');
   const db = readFileSync(new URL('../../../../electron/db/DatabaseManager.ts', import.meta.url), 'utf8');
-  assert.ok(db.includes("SELECT 1 FROM meetings WHERE id != 'demo-meeting' LIMIT 1"), 'the seeded demo does not count');
+  assert.ok(db.includes("SELECT 1 FROM meetings WHERE id NOT IN ('demo-meeting', '${LIVE_INDEX_MEETING_ID}') LIMIT 1"), 'neither the seeded demo nor the live search index row counts');
   const help = readFileSync(new URL('../../../components/SettingsOverlay.tsx', import.meta.url), 'utf8');
   assert.ok(/onShowGuide=\{\(\) => \{ dispatchGui[^}]*restart/.test(help), 'Setup & Help: Start restarts it');
 });
