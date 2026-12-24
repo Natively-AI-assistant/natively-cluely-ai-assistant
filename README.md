@@ -624,16 +624,18 @@ While Natively is **free for personal, educational, research, and non-commercial
 
 ### What's New in v3.3.3 (Latest Release)
 
-**A holiday sale and a steadier app.** Until 10 January 2027, the first month is 25% off on Max, 30% off on Ultra and 35% off on Unlimited, from the card on Natively's home screen. Also new: larger overlay text, active window screenshots, and fixes for crashes at start-up and in meetings.
+**A holiday sale and a sharper Auto Answer.** Until 10 January 2027, the first month is 25% off on Max, 30% off on Ultra and 35% off on Unlimited, from the card on Natively's home screen. Also new: earlier answers that stay, larger overlay text, your own AI first, active window screenshots, and fixes for crashes at start-up and in meetings.
 
 #### New
 
 | Feature | What it does |
 | :------ | :----------- |
+| **Sharper Auto Answer model** | The on-device model that decides which questions are meant for you was retrained on about 2,400 more shared meetings, and catches 84% of the real questions in our tests, up from 75%. It decides before Auto Answer starts writing, so an answer never starts from half a question. In **Settings → Intelligence**. New in v3.3.3. |
+| **Earlier answers stay** | Ask a new question in the overlay, typed or spoken, while one is still being answered, and both answers keep going. New in v3.3.3. |
 | **Text size** | Make answers, code and the transcript larger or smaller, from 12 to 20 px, in **Settings → Overlay**. An open overlay follows at once. New in v3.3.3. |
+| **Your own AI first** | When your own model is slow or fails, your other providers step in before Natively AI. **Natively AI as backup** in **Settings → AI Providers** turns that backup off. New in v3.3.3. |
 | **Active window screenshot** | A shortcut that captures only the window you are working in. Choose its keys in **Settings → Keybinds**. New in v3.3.3. |
 | **Pro on your own keys** | **Project Intel** needs only a Pro licence, no Natively key, and **Profile Intelligence** runs on every AI provider, including OpenRouter, NVIDIA NIM, LiteLLM, OpenCode and Groq. New in v3.3.1. |
-| **Auto Answer decides first** | Auto Answer decides a question is meant for you before it starts writing, so an answer never starts from half a question, and the on-device model that decides installs in the background. In **Settings → Intelligence**. New in v3.3.2. |
 | **Your projects in interviews** | Add your public GitHub repositories in **Profile Intelligence → Project Intel**. Natively reads each one before your interview, so answers about your code name its real functions and files. |
 | **Hidden on shared screens** | With Undetectable on, Natively hides while your screen is mirrored to a projector or TV (AirPlay, Miracast, Win+P Duplicate) and comes back when the mirror ends. |
 | **Run results in page capture** | On HackerRank and LeetCode, **⌘/Ctrl+Y** also brings your code's run result: the status, compiler and runtime errors, your output and the expected output. |

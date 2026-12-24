@@ -5,7 +5,7 @@ import {
     Github, Twitter, Linkedin, Instagram, Send, Star, Bug, Mail, Heart,
     LayoutGrid, Search, FileText, PlayCircle,
     HardDrive, Sliders, Lock, ArrowRight, Check, HandCoins,
-    FolderGit2, MonitorOff, ALargeSmall, KeyRound,
+    MessagesSquare, AppWindow, ALargeSmall, KeyRound,
 } from 'lucide-react';
 import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
 import { AutoAnswerIcon } from './AutoAnswerIcon';
@@ -97,15 +97,20 @@ interface AboutItem { title: string; body: string; badge?: string; Icon: AboutIc
 // 3.3.2 (2026-12-17), a patch row for the same heading: Auto Answer decides
 // first (062eeef3f) replaces "Better Auto Answer model", the model
 // it builds on, to keep five.
-// 3.3.3 (2026-12-24), a patch row for the same heading: Text size (af7d4f539,
-// #673) leads and "Run results in page capture" moved out to keep five. The
-// holiday sale is not a row: it ends on 10 January and this list does not.
+// 3.3.3 (2026-12-24), five new rows: 3.3.2 was never published, so everyone
+// updating from 3.3.1 sees its changes here for the first time. The owner asked
+// for the new Auto Answer model first (decider student v6, f19fcb1b2, with
+// decide-first 062eeef3f in the same row). Then earlier answers that stay
+// (636bc88ee), Text size (af7d4f539, #673), own providers before Natively AI
+// (63df2dc4b) and the active window shortcut (3609e0b7f, #849). The 3.3.0 and
+// 3.3.1 rows moved out. The holiday sale is not a row: it ends on 10 January
+// and this list does not.
 const WHATS_NEW: AboutItem[] = [
+    { title: 'Sharper Auto Answer model', body: 'It catches more of the questions meant for you, and decides before it starts writing. In Intelligence.', Icon: AutoAnswerIcon },
+    { title: 'Earlier answers stay', body: 'Ask a new question while one is still being answered, and both answers keep going. In the overlay.', Icon: MessagesSquare },
     { title: 'Text size', body: 'Larger or smaller answers, code and transcript, and an open overlay follows at once. In Overlay.', Icon: ALargeSmall },
-    { title: 'Pro on your own keys', body: 'Project Intel needs only a Pro licence, and Profile Intelligence runs on any AI provider.', Icon: KeyRound },
-    { title: 'Auto Answer decides first', body: 'It decides a question is for you before it writes, so no answer starts from half a question. In Intelligence.', Icon: AutoAnswerIcon },
-    { title: 'Your projects in interviews', body: 'Add your GitHub repos and answers draw on your real work. In Profile Intelligence › Project Intel.', Icon: FolderGit2 },
-    { title: 'Hidden on shared screens', body: 'In Undetectable mode, Natively hides while your screen is mirrored to a projector or TV, and comes back after.', Icon: MonitorOff },
+    { title: 'Your own AI first', body: 'When your model is slow or fails, your other providers step in before Natively AI. In AI Providers.', Icon: KeyRound },
+    { title: 'Active window screenshot', body: 'A shortcut that captures only the window you are working in. Choose its keys in Keybinds.', Icon: AppWindow },
 ];
 
 // Compressed 2026-09-25 at the owner's request. Not numbered: they are not a

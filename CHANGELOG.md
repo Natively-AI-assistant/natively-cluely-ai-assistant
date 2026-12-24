@@ -2,7 +2,7 @@
 
 ## [3.3.3] - 2026-12-24
 
-A holiday sale and a steadier app: up to 35% off the first month of Max, Ultra and Unlimited, a Text size setting, active window screenshots, and fixes for crashes at start-up and in meetings. Full notes: [v3.3.3](docs/releases/v3.3.3.md).
+A holiday sale and a steadier app: up to 35% off the first month of Max, Ultra and Unlimited, a Text size setting, active window screenshots, and fixes for crashes at start-up and in meetings. 3.3.2 was never published, so this release also brings everything in its entry below. Full notes: [v3.3.3](docs/releases/v3.3.3.md).
 
 ### Added
 
@@ -51,12 +51,14 @@ A holiday sale and a steadier app: up to 35% off the first month of Max, Ultra a
 
 ## [3.3.2] - 2026-12-19
 
+Tagged but not published; released as part of 3.3.3.
+
 Answers that wait for the question: Auto Answer that decides first on a sharper model, earlier answers that stay, your own AI first, and WeChat Pay in China. Full notes: [v3.3.2](docs/releases/v3.3.2.md).
 
 ### Added
 
 - **Auto Answer decides first** — Auto Answer no longer drafts an answer while the decider is still ruling or on interim speech; it starts the answer when a "yes" verdict is held to the end of the turn. Replayed on 8 recorded interviews and calls (89 questions): as many answers shown, and none written from an unfinished question.
-- **Auto Answer model in the background** — the on-device decider (~151 MB) installs in the background for a Pro licence or an accepted Natively API key, never during a meeting, and stops after two meeting cancels in a run; a free trial can install it from Settings. A Remove made before 2026-12-12 is respected.
+- **Auto Answer model in the background** — the on-device decider (~151 MB) installs in the background for a Pro licence, an accepted Natively API key, or a free user who shares transcripts, never during a meeting, and stops after two meeting cancels in a run; a free trial can install it from Settings. A Remove made before 2026-12-12 is respected.
 - **Decider student v6** — the on-device Auto Answer model (2026.12.18-student-v6), the same recipe as v5 on 2,363 more cleaned shared meetings, every label by Claude Opus 5.5. Held-out test against v5: right 83.1% vs 78.9%, real questions caught 934 vs 841 of 1,117, decided alone 66% vs 63% with 80 costly mistakes vs 92; gold 33 of 34 questions caught vs 29, 152 of 187 decided alone vs 136. Cut-offs answer 0.84, silent 0.61, wait 0.775, fitted on calib only. Same size and speed.
 - **Still in a meeting?** — an OS notification with a Keep listening button comes with the one-minute notice before the silence stop. Never while Undetectable or a disguise is on.
 - **Earlier answers stay** — a question asked in the overlay while an earlier one is still being answered no longer aborts it; both stream, and the overlay keeps following the newest answer when earlier content changes height.
