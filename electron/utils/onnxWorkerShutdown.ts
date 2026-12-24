@@ -40,6 +40,8 @@
 // and Windows. The abort is a property of the N-API binding, not of the OS, so
 // the same rule applies on both.
 
+import { Worker } from 'worker_threads';
+
 /** The message a worker script must answer with `process.exit(0)`. */
 export const ONNX_WORKER_SHUTDOWN_MESSAGE = Object.freeze({ type: 'shutdown' as const });
 
@@ -96,11 +98,37 @@ function canObserve(worker: unknown): worker is ObservableWorker {
 }
 
 /**
+ * Windows: opens onnxruntime-node and sharp in the main process when a model
+ * thread starts here, and leaves them open.
+ *
+ * When a thread ends, Node closes the native libraries it opened, and Windows
+ * unloads one that nobody else has open. That has never happened to these two:
+ * the main process had opened them at every start (the start-up check, the
+ * screenshot code). Since 2026-12-25 it does not, so it does now, before the
+ * first thread can end.
+ *
+ * macOS keeps the engine loaded by itself, and must not hold it: once a model
+ * thread has run, a main process with onnxruntime-node open aborts when it
+ * exits ("mutex lock failed", 134), and ends cleanly without. 30 starts and
+ * stops of the app's own three model threads, both ways, 2026-12-25.
+ */
+export function holdModelLibraries(
+    platform: NodeJS.Platform = process.platform,
+    open: { [name: string]: () => unknown } = { 'onnxruntime-node': () => require('onnxruntime-node'), sharp: () => require('sharp') },
+): void {
+    if (platform !== 'win32') return;
+    for (const load of Object.values(open)) {
+        try { load(); } catch { /* the thread itself says what does not load */ }
+    }
+}
+
+/**
  * Register a freshly spawned ONNX worker. Returns the same worker, so it wraps
  * the `new Worker(...)` expression. A stand-in with no exit event (unit tests)
  * is returned untouched.
  */
 export function trackOnnxWorker<T>(worker: T, kind?: LocalModelKind): T {
+    if (worker instanceof Worker) holdModelLibraries();
     if (!canObserve(worker)) return worker;
     const reg = registry();
     if (reg.live.has(worker) || reg.exited.has(worker)) return worker;

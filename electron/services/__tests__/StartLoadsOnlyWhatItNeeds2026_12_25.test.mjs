@@ -85,3 +85,45 @@ test('main.js loads the image library with the first picture', () => {
   const direct = sources.filter((file) => /^import (?!type\b)[^;\n]*from ['"]sharp['"]/m.test(fs.readFileSync(path.join(ROOT, 'electron', file), 'utf8')));
   assert.deepEqual(direct, [], 'import it from electron/utils/lazySharp instead');
 });
+
+// A model thread's libraries, when it ends. Windows would unload them there, which the main
+// process has always prevented; on macOS the main process holding them is what aborts the exit.
+const { holdModelLibraries } = createRequire(import.meta.url)(path.join(ROOT, 'dist-electron/electron/utils/onnxWorkerShutdown.js'));
+
+test('Windows: the main process opens both libraries when a model thread starts; macOS: neither', () => {
+  const opened = (platform) => {
+    const names = [];
+    holdModelLibraries(platform, { 'onnxruntime-node': () => { names.push('onnxruntime-node'); throw new Error('does not load'); }, sharp: () => names.push('sharp') });
+    return names;
+  };
+  assert.deepEqual([opened('win32'), opened('darwin')], [['onnxruntime-node', 'sharp'], []]);
+  const src = (file) => fs.readFileSync(path.join(ROOT, 'electron/utils', file), 'utf8');
+  assert.match(src('onnxWorkerShutdown.ts'), /if \(worker instanceof Worker\) holdModelLibraries\(\);/, 'every model thread is registered there');
+  assert.match(src('modelWorkerHost.ts'), /holdModelLibraries\(\);\s*return env \? new Worker/, 'and a speech model that falls back to a thread');
+});
+
+test('model threads that start and end one after another leave a process that exits cleanly', { skip: process.platform !== 'darwin' }, () => {
+  const script = path.join(room, 'threads.cjs');
+  // The smallest model there is, as protobuf: y = Identity(x), one float each.
+  const field = (number, value) => (typeof value === 'number' ? Buffer.from([number << 3, value]) : Buffer.concat([Buffer.from([(number << 3) | 2, value.length]), Buffer.from(value)]));
+  const message = (number, ...parts) => field(number, Buffer.concat(parts));
+  const value = (number, name) => message(number, field(1, name), message(2, message(1, field(1, 1), message(2, message(1, field(1, 1))))));
+  const graph = Buffer.concat([field(1, 8), message(8, field(1, ''), field(2, 13)),
+    message(7, message(1, field(1, 'x'), field(2, 'y'), field(4, 'Identity')), field(2, 'g'), value(11, 'x'), value(12, 'y'))]);
+  fs.writeFileSync(path.join(room, 'one.onnx'), graph);
+  fs.writeFileSync(script, `
+    const { Worker } = require('worker_threads');
+    const { trackOnnxWorker, retireOnnxWorkerAndWait } = require(${JSON.stringify(path.join(ROOT, 'dist-electron/electron/utils/onnxWorkerShutdown.js'))});
+    const body = "const { parentPort } = require('worker_threads'); const ort = require(" + JSON.stringify(${JSON.stringify(createRequire(path.join(ROOT, 'x.js')).resolve('onnxruntime-node'))}) + ");"
+      + "ort.InferenceSession.create(" + JSON.stringify(${JSON.stringify(path.join(room, 'one.onnx'))}) + ").then(async (s) => { const { y } = await s.run({ x: new ort.Tensor('float32', [7], [1]) }); parentPort.postMessage(y.data[0]); }, (e) => parentPort.postMessage(e.message));"
+      + "parentPort.on('message', () => process.exit(0));";
+    (async () => {
+      for (let i = 0; i < 4; i++) {
+        const worker = trackOnnxWorker(new Worker(body, { eval: true }), 'embed');
+        console.log(await new Promise((r) => worker.once('message', r)), await retireOnnxWorkerAndWait(worker, 10_000));
+      }
+      process.exit(0);
+    })();`);
+  const out = execFileSync(process.execPath, [script], { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', timeout: 60_000 });
+  assert.equal(out.trim(), Array(4).fill('7 true').join('\n'));
+});

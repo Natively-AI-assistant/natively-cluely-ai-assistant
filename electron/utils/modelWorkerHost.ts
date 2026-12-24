@@ -57,6 +57,7 @@
 import { EventEmitter } from 'events';
 import path from 'path';
 import { Worker } from 'worker_threads';
+import { holdModelLibraries } from './onnxWorkerShutdown';
 
 /** 'thread' keeps every local model in a worker thread; 'process' asks for a utility process. */
 export const MODEL_WORKER_ENV = 'NATIVELY_MODEL_WORKER';
@@ -176,7 +177,10 @@ function defaultFork(): ForkFn | null {
     }
 }
 
-const defaultThread: ThreadFn = (script, env) => (env ? new Worker(script, { env }) : new Worker(script));
+const defaultThread: ThreadFn = (script, env) => {
+    holdModelLibraries();
+    return env ? new Worker(script, { env }) : new Worker(script);
+};
 
 const defaultLog: LogFn = (level, line) => {
     if (level === 'warn') console.warn(line);
