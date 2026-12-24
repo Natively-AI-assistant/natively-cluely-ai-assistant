@@ -171,7 +171,7 @@ test('building a window never rebuilds one: createWindow tears the old one down 
 });
 
 test('a panel that reports itself taller than its budget is told the budget again', () => {
-  const size = methodBody(picker, 'setContentSize');
+  const size = methodBody(picker, 'applyContentSize');
   assert.match(size, /if \(height > this\.heightBudget\)\s*\{\s*this\.window\.webContents\.send\('model-selector:height-budget', this\.heightBudget\)/);
 });
 

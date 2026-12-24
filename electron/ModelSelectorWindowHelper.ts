@@ -4,6 +4,7 @@ import { attachNoActivate } from "./utils/windowsFocusPolicy"
 import { setVisibleOnAllWorkspacesKeepingDock } from "./utils/macDockPolicy"
 import { modelSelectorHeightBudget } from "./utils/modelSelectorHeightBudget"
 import { allowRespawn, hasLiveRenderer, onRendererGone } from "./utils/rendererLiveness"
+import { WindowReadiness } from "./utils/windowReadiness"
 
 // Force production mode if running as packaged app — matches WindowHelper.ts's
 // isDev predicate. A stray NODE_ENV=development in a packaged launch's
@@ -28,6 +29,9 @@ export class ModelSelectorWindowHelper {
     private opacityTimeout: NodeJS.Timeout | null = null;
     // Tallest the window may be where it now sits (see modelSelectorHeightBudget).
     private heightBudget: number = Number.POSITIVE_INFINITY;
+
+    // Of the current window: painted, and its page up (utils/windowReadiness.ts).
+    private readiness: WindowReadiness | null = null;
 
     // Set once the app starts quitting: renderers going away then is the
     // teardown, and nothing must be rebuilt in its place.
@@ -57,19 +61,29 @@ export class ModelSelectorWindowHelper {
         return this.window
     }
 
+    // Hidden, ahead of its first use: called when the overlay comes up
+    // (utils/overlayCompanions.ts).
     public preloadWindow(): void {
         if (!this.window || !hasLiveRenderer(this.window)) {
-            this.createWindow(-10000, -10000, false);
+            this.createWindow(-10000, -10000);
         }
+    }
+
+    /** A first open still loading: forget it. True when there was one. */
+    public cancelPendingOpen(): boolean {
+        return this.readiness?.cancelPending() ?? false;
     }
 
     public showWindow(x: number, y: number, options: WindowActivationOptions = {}): void {
         // Not just isDestroyed(): a window whose renderer has died is still a
         // window, and showing it puts an empty rectangle on screen.
-        if (!this.window || !hasLiveRenderer(this.window)) {
-            this.createWindow(x, y, true, options)
+        if (!this.window || !hasLiveRenderer(this.window)) this.createWindow(x, y)
+        // Still loading: shown as soon as it is painted and sized.
+        if (this.readiness && !this.readiness.isReady) {
+            this.readiness.whenReady(() => this.showWindow(x, y, options))
             return
         }
+        if (!this.window) return
 
         const activate = options.activate ?? true;
 
@@ -152,6 +166,13 @@ export class ModelSelectorWindowHelper {
     // pre-warm position must stay offscreen.
     public setContentSize(width: number, height: number): void {
         if (!this.window || this.window.isDestroyed()) return;
+        this.applyContentSize(width, height);
+        // Sized first, then shown (a first open waits on this report).
+        this.readiness?.markPageReady();
+    }
+
+    private applyContentSize(width: number, height: number): void {
+        if (!this.window || this.window.isDestroyed()) return;
         const w = Math.round(Math.min(Math.max(width, 120), 480));
         const h = Math.round(Math.min(Math.max(height, 40), 560, this.heightBudget));
         // A panel taller than its budget has not heard the budget: it was sent
@@ -182,6 +203,7 @@ export class ModelSelectorWindowHelper {
     }
 
     public hideWindow(): void {
+        this.cancelPendingOpen();
         if (this.window && !this.window.isDestroyed()) {
             this.window.setParentWindow(null);
             this.window.hide();
@@ -206,6 +228,8 @@ export class ModelSelectorWindowHelper {
     }
 
     public toggleWindow(x: number, y: number, options: WindowActivationOptions = {}): void {
+        // Clicked again while the first open is still loading: the second click closes.
+        if (this.cancelPendingOpen()) return;
         if (this.window && hasLiveRenderer(this.window)) {
             if (this.window.isVisible()) {
                 this.hideWindow()
@@ -213,7 +237,7 @@ export class ModelSelectorWindowHelper {
                 this.showWindow(x, y, options)
             }
         } else {
-            this.createWindow(x, y, true, options)
+            this.showWindow(x, y, options)
         }
     }
 
@@ -236,6 +260,8 @@ export class ModelSelectorWindowHelper {
     // Tears the window down and forgets it. Builds nothing.
     private disposeWindow(win: BrowserWindow): void {
         if (this.window === win) this.window = null;
+        this.readiness?.dispose();
+        this.readiness = null;
         this.overlayAnchor = null;
         // The next window's renderer has not been told its budget.
         this.heightBudget = Number.POSITIVE_INFINITY;
@@ -251,12 +277,8 @@ export class ModelSelectorWindowHelper {
         win.destroy();
     }
 
-    private createWindow(
-        x?: number,
-        y?: number,
-        showWhenReady: boolean = true,
-        showOptions: WindowActivationOptions = {},
-    ): void {
+    // Always hidden: showWindow() shows it once it is ready.
+    private createWindow(x?: number, y?: number): void {
         const isMac = process.platform === 'darwin';
         const windowSettings: Electron.BrowserWindowConstructorOptions = {
             // Starting size only; the renderer reports the panel's real size
@@ -306,6 +328,8 @@ export class ModelSelectorWindowHelper {
         const win = new BrowserWindow(windowSettings)
         require('./preloadBridgeGuard').attachPreloadBridgeGuard(win, 'model-selector')
         this.window = win
+        const readiness = new WindowReadiness()
+        this.readiness = readiness
         onRendererGone(win, () => this.discardDeadWindow(win))
         // Windows counterpart of the NSPanel stealth attributes applied below
         // on macOS: WS_EX_NOACTIVATE so clicking the model selector mid-meeting
@@ -357,13 +381,7 @@ export class ModelSelectorWindowHelper {
                     console.error('[ModelSelectorWindowHelper] applyStealthToWindow failed:', e);
                 }
             }
-            if (showWhenReady) {
-                this.showWindow(
-                    this.window?.getBounds().x || 0,
-                    this.window?.getBounds().y || 0,
-                    showOptions,
-                )
-            }
+            readiness.markPainted()
         })
 
         // Close-on-blur is intentionally NOT wired up here. A per-window

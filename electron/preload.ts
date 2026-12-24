@@ -809,7 +809,7 @@ interface ElectronAPI {
   toggleSettingsWindow: (coords?: { x: number; y: number }) => Promise<void>;
 
   // Groq Fast Text Mode
-  getGroqFastTextMode: () => Promise<{ enabled: boolean }>;
+  getGroqFastTextMode: () => Promise<{ enabled: boolean; saved?: boolean | null }>;
   setGroqFastTextMode: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
   getCodexCliConfig: () => Promise<{
     enabled: boolean;
@@ -1417,6 +1417,7 @@ interface ElectronAPI {
   setAnswerLength: (value: 'shorter' | 'smart' | 'longer') => Promise<{ success: boolean; error?: string; message?: string }>;
   cropperPickDisplay: () => void;
   cropperDrag: (active: boolean) => void;
+  cropperReady: () => void;
   getScreenUnderstandingMode: () => Promise<'vision_first' | 'vision_only' | 'private_vision'>;
   setScreenUnderstandingMode: (
     mode: 'vision_first' | 'vision_only' | 'private_vision',
@@ -3889,6 +3890,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   cropperCancelled: () => ipcRenderer.send('cropper-cancelled'),
   cropperPickDisplay: () => ipcRenderer.send('cropper-display-picked'),
   cropperDrag: (active: boolean) => ipcRenderer.send('cropper-drag', active === true),
+  cropperReady: () => ipcRenderer.send('cropper-ready'),
   /** Launcher only: the boot reveal animation has fully landed. */
   notifyLauncherRevealComplete: () => ipcRenderer.send('launcher:reveal-complete'),
   onResetCropper: (callback: (data: { hudPosition: { x: number; y: number } }) => void) => {

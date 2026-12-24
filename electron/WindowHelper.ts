@@ -1728,6 +1728,9 @@ export class WindowHelper {
   public dismissOverlayPopovers(opts?: { settings?: boolean; model?: boolean }): void {
     const closeSettings = opts?.settings !== false;
     const closeModel = opts?.model !== false;
+    // One still loading is not visible yet, but was asked for: that ends too.
+    if (closeSettings) this.appState.settingsWindowHelper?.cancelPendingOpen?.();
+    if (closeModel) this.appState.modelSelectorWindowHelper?.cancelPendingOpen?.();
     if (closeSettings) {
       const w = this.appState.settingsWindowHelper?.getSettingsWindow();
       if (w && !w.isDestroyed() && w.isVisible()) this.appState.settingsWindowHelper.closeWindow();
@@ -2902,6 +2905,9 @@ export class WindowHelper {
       this.launcherWindow.hide();
       this.lastLauncherShowInactive = null;
     }
+
+    // The windows a meeting needs, created now rather than at launch.
+    this.appState.overlayCompanions?.overlayComingUp({ hidden: !!opts?.hidden });
   }
 
   /**

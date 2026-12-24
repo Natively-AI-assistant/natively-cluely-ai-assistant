@@ -17373,9 +17373,12 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle('get-groq-fast-text-mode', () => {
     try {
       const llmHelper = appState.processingHelper.getLLMHelper();
-      return { enabled: llmHelper.getGroqFastTextMode() };
+      // `saved`: the user's setting, null when none was ever stored. `enabled` is
+      // the running value, which an answer can raise for its own duration.
+      const saved = SettingsManager.getInstance().get('groqFastTextMode');
+      return { enabled: llmHelper.getGroqFastTextMode(), saved: typeof saved === 'boolean' ? saved : null };
     } catch (error: any) {
-      return { enabled: false };
+      return { enabled: false, saved: null };
     }
   });
 
@@ -17795,6 +17798,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   // mousedown that isn't on the toggle button itself; if the model selector
   // is open, we close it. No-op when closed (toggleWindow handled the open).
   safeHandle('model-selector:close-if-open', () => {
+    appState.modelSelectorWindowHelper.cancelPendingOpen();
     const win = appState.modelSelectorWindowHelper.getWindow();
     if (win && !win.isDestroyed() && win.isVisible()) {
       appState.modelSelectorWindowHelper.hideWindow();

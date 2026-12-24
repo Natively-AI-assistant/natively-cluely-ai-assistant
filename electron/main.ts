@@ -1368,6 +1368,7 @@ import { ModelSelectorWindowHelper } from "./ModelSelectorWindowHelper"
 import { NotesWindowHelper } from "./NotesWindowHelper"
 import { LiveNotesSession } from "./services/meeting/liveNotesSession"
 import { CropperWindowHelper } from "./CropperWindowHelper"
+import { OverlayCompanions } from "./utils/overlayCompanions"
 import { ScreenshotHelper } from "./ScreenshotHelper"
 import { KeybindManager } from "./services/KeybindManager"
 import { clickThroughExitLive } from "./utils/clickThroughExit"
@@ -1638,6 +1639,17 @@ export class AppState {
   public settingsWindowHelper: SettingsWindowHelper
   public modelSelectorWindowHelper: ModelSelectorWindowHelper
   public cropperWindowHelper: CropperWindowHelper
+  /** Creates the picker, quick settings and cropper when the overlay first comes up. */
+  public readonly overlayCompanions = new OverlayCompanions({
+    popups: [
+      () => this.modelSelectorWindowHelper.preloadWindow(),
+      () => this.settingsWindowHelper.preloadWindow(),
+    ],
+    cropper: () => {
+      if (process.platform === 'win32' || process.platform === 'darwin') this.cropperWindowHelper.preload();
+    },
+    quitting: () => this._isQuitting,
+  })
   // The notes window (`?window=notes`) and the text typed in it for the
   // running meeting (2026-10-15; services/meeting/liveNotesSession.ts).
   public notesWindowHelper: NotesWindowHelper
@@ -2057,10 +2069,6 @@ export class AppState {
       if (action === 'owed-launcher') this.windowHelper.showOwedLauncher(inactive);
       else if (action === 'launcher') this.windowHelper.setWindowMode('launcher', inactive);
     });
-
-    if (process.platform === 'win32' || process.platform === 'darwin') {
-      this.cropperWindowHelper.preload();
-    }
 
     // Warm the local Whisper worker in the background so the first recording
     // session starts instantly instead of waiting for model load from disk.
@@ -10002,8 +10010,8 @@ export class AppState {
   }
 
   // Non-constructing read of the singleton. The browser-window-created handler
-  // MUST use this, not getInstance(): the AppState constructor itself creates a
-  // BrowserWindow (CropperWindowHelper.preload), so a window born mid-construction
+  // MUST use this, not getInstance(): a window born while the AppState constructor
+  // runs (the cropper was, until 2026-12-24)
   // would otherwise re-enter getInstance() with instance still null and nest a
   // second AppState — duplicate IPC registrations, repeated init, death spiral.
   public static peekInstance(): AppState | null {
@@ -10329,6 +10337,10 @@ export class AppState {
   }
 
   private hideWindowsForScreenshot(session: ScreenshotCaptureSession): void {
+    // A popup still loading must not come up in the middle of the capture.
+    this.modelSelectorWindowHelper.cancelPendingOpen();
+    this.settingsWindowHelper.cancelPendingOpen();
+
     if (session.wasNotesVisible) {
       this.notesWindowHelper.hide(false);
     }
@@ -12020,10 +12032,9 @@ export class AppState {
     }
 
     // Model-selector and cropper: same guard + disguise title. Both are born
-    // outside _applyDisguise's original three — the cropper is even pre-created
-    // during the AppState constructor (so the browser-window-created handler
-    // deliberately skips it via peekInstance) and the model-selector is lazily
-    // created on first open, possibly after the last disguise apply. Without
+    // outside _applyDisguise's original three, when the overlay first comes up or
+    // on first use (utils/overlayCompanions.ts), possibly after the last disguise
+    // apply (the browser-window-created handler guards those). Without
     // this they settle on the renderer's <title>Natively</title> while
     // undetectable. In normal mode the guard is inert and the title is the
     // expected "Natively".
@@ -12384,13 +12395,11 @@ async function initializeApp() {
   // inert in normal mode (reads isUndetectable at event time). Registered before
   // whenReady so it covers every window, including the first.
   //
-  // MUST use peekInstance(), never getInstance(): the AppState constructor
-  // itself creates a BrowserWindow (CropperWindowHelper.preload at construction),
-  // so a window born mid-construction would re-enter getInstance() with instance
+  // MUST use peekInstance(), never getInstance(): a window born while the
+  // AppState constructor runs (the cropper was, until 2026-12-24)
+  // would re-enter getInstance() with instance
   // still null and nest a second AppState — duplicate IPC registrations
   // ("second handler for 'keybinds:get-all'"), repeated init, death spiral.
-  // A pre-AppState window (only the constructor-born cropper) is covered by the
-  // explicit cropper block in _applyDisguise instead.
   app.on('browser-window-created', (_event, win) => {
     try {
       const appState = AppState.peekInstance();
@@ -13211,9 +13220,9 @@ if (process.env.THINKING_MATRIX === '1') {
   // moved) and the overlay off-screen check after it. Listeners only; never throws.
   watchDisplays(screen);
 
-  // Pre-create detached overlay companion windows in background for faster first open
-  appState.settingsWindowHelper.preloadWindow()
-  appState.modelSelectorWindowHelper.preloadWindow()
+  // The quick settings popup, the model picker and the cropper are created when
+  // the overlay first comes up (AppState.overlayCompanions), not here: hidden at
+  // launch they held about 100 MB for as long as the app was open (2026-12-24).
 
   // Restore Phone Mirror service if it was enabled in a previous session.
   // Failure here is non-fatal — the user can re-enable from Settings.
