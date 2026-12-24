@@ -11,6 +11,8 @@
 //   4. Behind a provider that never answers, a job upload never came back and
 //      every later one queued up behind it.
 //   5. A salary offer heard in one meeting was "their latest offer" in the next.
+//   6. A cover letter or script being written while another job was uploaded was
+//      stored, and shown, as the new job's (2026-12-25).
 // A real in-memory database, a stand-in model, no network. Nothing here depends
 // on the operating system.
 
@@ -176,6 +178,59 @@ test('two jobs, the first one slower: its results do not land on the second', { 
   assert.match(pipeline.getCachedNegotiationScript().opening_line, /Nordwind/);
   assert.equal(sql.prepare('SELECT COUNT(*) n FROM aot_results WHERE document_id = ?').get(acme.id).n, 0);
   assert.equal(pipeline.getStatus().companyResearch, 'done');
+});
+
+test('a cover letter and a script being written when the job or résumé changes are not taken for the new one', { skip }, async () => {
+  for (const change of [
+    (o) => o.ingestDocument(NORD, 'job_description'),
+    (o) => o.ingestDocument(BEN, 'resume'),
+    (o) => { o.deleteDocumentsByType('resume'); },
+    (o) => { o.deleteDocumentsByType('job_description'); },
+  ]) {
+    const { o, db, m, rows, settled } = engine();
+    await o.ingestDocument(ANNA, 'resume');
+    await o.ingestDocument(ACME, 'job_description');
+    await settled();
+    const slow = gate();
+    // Only the two texts asked for here wait, not what is prepared for the new documents.
+    let asked = 0;
+    m.before = async (kind) => { if ((kind === 'letter' || kind === 'script') && asked < 2) { asked++; await slow.wait; } };
+    const both = [o.generateCoverLetterOnDemand(), o.generateNegotiationScriptOnDemand()];
+    const ended = Promise.allSettled(both);
+    while (asked < 2) await new Promise((r) => setTimeout(r, 5));
+    await change(o);
+    if (o.activeResume && o.activeJD) await settled();
+    const stored = JSON.stringify(rows());
+    slow.open();
+    for (const r of await ended) assert.match(String(r.reason), /changed while this was being written/);
+    assert.equal(JSON.stringify(rows()), stored, 'nothing is stored for them');
+    assert.equal(o.getCoverLetter(), null);
+    assert.equal(o.getNegotiationTracker().getState().userTarget, null);
+  }
+  // Nothing changed: stored as before.
+  const { o, settled } = engine();
+  await o.ingestDocument(ANNA, 'resume');
+  await o.ingestDocument(ACME, 'job_description');
+  await settled();
+  assert.match((await o.generateCoverLetterOnDemand()).full_text, /Anna writes/);
+  assert.match(o.getCoverLetter().full_text, /Anna writes/);
+  assert.match((await o.generateNegotiationScriptOnDemand()).opening_line, /Anna asks Acme/);
+});
+
+test('a claim confirmed for one résumé is not saved to the one that replaced it meanwhile', { skip }, async () => {
+  const { o, db } = engine();
+  await o.ingestDocument(ANNA, 'resume');
+  const claims = () => db.getAllNodes().filter((n) => n.tags.includes('user_confirmed')).map((n) => n.text_content);
+  assert.equal(await o._appendUserConfirmedEvidence('Anna ran Kafka for two years.', 'Kafka'), true);
+  assert.deepEqual(claims(), ['Anna ran Kafka for two years.']);
+  const slow = gate();
+  o.setEmbedFn(async (text) => { if (/Rust/.test(text)) await slow.wait; return [1, 0, 0, 0]; });
+  const saving = o._appendUserConfirmedEvidence('Anna wrote Rust services.', 'Rust');
+  o.deleteDocumentsByType('resume');
+  await o.ingestDocument(BEN, 'resume');
+  slow.open();
+  assert.equal(await saving, false);
+  assert.deepEqual(claims(), []);
 });
 
 test('a résumé replaced while the company is still being researched waits for that research and uses it', { skip }, async () => {
