@@ -11532,6 +11532,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     if (!settings.set('reranker', merged)) {
       return { success: false, error: 'settings_store_degraded' };
     }
+    // A local model this choice no longer uses is let go now, not at the next search.
+    try { require('./services/reranking/RerankerRegistry').getRerankerRegistry().releaseUnused(); } catch { /* the next search does it */ }
     return { success: true, reranker: merged };
   });
 
