@@ -52,6 +52,17 @@ describe('a word that only opens the previous answer is not the referent', () =>
     });
   }
 
+  // Heard and typed questions often have no question mark: the question ran on into the answer under it, and the answer's
+  // first word counted as written mid-sentence (2026-12-24).
+  test('nor when the question before it has no question mark', () => {
+    for (const [pq, pa, q, word] of CAPTURED) {
+      const s = chain([pq.replace('?', ''), pa]);
+      assert.equal(previousAnswerReferent(s), undefined, word);
+      assert.ok(!resolveReference(q, s).resolved.includes('named in the previous answer'), word);
+    }
+    assert.equal(previousAnswerReferent(chain(['tell me about Kafka', 'A log.'], ['is it fast', 'Kafka handles it.'])), 'Kafka', 'a name the conversation uses still counts');
+  });
+
   test('a weekday, a month or a number word in the middle of the sentence is not the referent either', () => {
     assert.equal(previousAnswerReferent(chain(['When is it?', 'It is on Saturday 19 June.'])), undefined);
     assert.equal(previousAnswerReferent(chain(['How many came?', 'About Twenty, give or take.'])), undefined);

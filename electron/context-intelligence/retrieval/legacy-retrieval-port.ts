@@ -281,11 +281,13 @@ export function createLegacyRetrievalPort(deps: LegacyPortDeps): RetrievalPort {
       // question names an exact identifier that no admitted chunk contains, or
       // targets a document position. Never expands to unauthorized sources —
       // the retry runs through the same runPass filters.
-      const identifiers = extractIdentifiers(decision.resolvedQuestion);
+      // Read from the question as asked: the routing text has lost some words ("ER-2026-14" is "-2026-14" there, 2026-12-24).
+      const asked = decision.askedQuestion ?? decision.resolvedQuestion;
+      const identifiers = extractIdentifiers(asked);
       const identifierMissing =
         identifiers.length > 0 &&
         !primary.some((e) => identifiers.some((id) => e.content.toLowerCase().includes(id.toLowerCase())));
-      const direction = positionalDirection(decision.resolvedQuestion);
+      const direction = positionalDirection(asked);
 
       let merged = primary;
       if (identifierMissing || direction) {
@@ -293,7 +295,7 @@ export function createLegacyRetrievalPort(deps: LegacyPortDeps): RetrievalPort {
           ? identifiers.join(' ')
           // Strip the positional compound so lexical search finds the asked-for
           // head term wherever it sits ("last-page canary" → "canary").
-          : decision.resolvedQuestion.replace(new RegExp(POSITIONAL_RE.source, 'gi'), ' ').replace(/\s+/g, ' ').trim();
+          : asked.replace(new RegExp(POSITIONAL_RE.source, 'gi'), ' ').replace(/\s+/g, ' ').trim();
         const retry = retryQuery
           ? await runPass(retryQuery, 2, identifierMissing ? 'targeted_exact_lookup' : 'targeted_positional')
           : [];

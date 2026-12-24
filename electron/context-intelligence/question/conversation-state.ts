@@ -21,6 +21,7 @@ import { scopeKey } from '../contracts/types';
 import { isRetrievalFixEnabled } from '../contracts/retrieval-flags';
 import { isBareFollowUp, isResponseRequest, isContinuationFragment, responseRequestNamesItsSubject } from './turn-classifier';
 import { isRefinementFollowUp, requestNamesItsObject, comparativeNamesAThing } from '../../llm/FollowUpResolver';
+import { mentionsToolWord } from '../../llm/experienceQuestion';
 
 export interface ConversationTurn {
   role: 'user' | 'interviewer' | 'assistant';
@@ -105,6 +106,10 @@ export function screenSourceKey(from: { imagePaths?: readonly string[]; page?: s
   return createHash('sha1').update([...[...paths].sort(), page ? `page:${page}` : ''].join('\n')).digest('hex').slice(0, 16);
 }
 
+/** The parts of the state a follow-up is resolved against. */
+type FollowUpAnchors = Pick<ConversationState,
+  'previousQuestion' | 'activeTopic' | 'activePerson' | 'activeEntities' | 'previousDecision'>;
+
 export interface ConversationState {
   scopeId: string;
   /**
@@ -128,6 +133,8 @@ export interface ConversationState {
   activePerson?: string;
   activeEntities: string[];
   previousQuestion?: string;
+  /** What `previousQuestion` itself was resolved against, for a second run of it (see stateBefore). */
+  anchorsBefore?: FollowUpAnchors;
   /** A SUMMARY of the assistant's last answer, usable only to resolve
    *  references. Never promoted to evidence.
    *
@@ -441,6 +448,27 @@ function trimLeadingFiller(name: string): string {
   return parts.join(' ');
 }
 
+/**
+ * Words before 's that name no person (2026-12-24). "There's also the import job", "Monday's interview, how long is it?"
+ * and "Kafka's retention" each took the place of the person being talked about, so after "Who is Sarah Chen?" the next
+ * "What did she say about the deadline?" went out as "(referring to: There)". "April" and "June" stay out of the list,
+ * and so do tools that are first names: a colleague may be called that.
+ */
+const NOT_A_PERSON = new Set(('there here she they one another other each someone somebody anyone anybody everyone everybody nobody nothing something everything '
+  + 'today yesterday tomorrow tonight monday tuesday wednesday thursday friday saturday sunday january february march may july august september october november december '
+  + 'sales marketing legal finance engineering product support operations management procurement').split(' '));
+const NAMES_AN_ORGANISATION = new Set(('google amazon microsoft apple facebook meta netflix uber airbnb spotify tesla intel nvidia adobe samsung apache natively '
+  + 'america europe china india germany france japan canada britain england').split(' '));
+const FIRST_NAME_AND_TOOL_RE = /^(?:cassandra|claude|jasmine|jenkins|julia|miro|ruby|travis)$/i;
+function personBeforePossessive(captured: string): string | undefined {
+  const parts = trimLeadingFiller(captured).split(/\s+/);
+  // "Today Sarah's team said ..." is about Sarah.
+  if (parts.length > 1 && /^(?:today|yesterday|tomorrow|tonight|there|here)$/i.test(parts[0])) parts.shift();
+  const head = parts[0].toLowerCase();
+  if (NAMES_AN_ORGANISATION.has(head) || (mentionsToolWord(parts[0]) && !FIRST_NAME_AND_TOOL_RE.test(head))) return undefined;
+  return parts.length === 1 && NOT_A_PERSON.has(head) ? undefined : parts.join(' ');
+}
+
 export function extractPersonEntities(text: string): string[] {
   const s = String(text);
   const out: string[] = [];
@@ -450,7 +478,7 @@ export function extractPersonEntities(text: string): string[] {
     if (!t || seen.has(t) || STOP.has(t.toLowerCase()) || SENTENCE_STARTERS.has(t.toLowerCase())) return;
     seen.add(t); out.push(t);
   };
-  for (const m of s.matchAll(POSSESSIVE_PERSON_RE)) add(m[1]);
+  for (const m of s.matchAll(POSSESSIVE_PERSON_RE)) add(personBeforePossessive(m[1]));
   for (const m of s.matchAll(TITLE_PERSON_RE)) add(m[1]);
   for (const m of s.matchAll(WHO_PERSON_RE)) add(m[1]);
   return out;
@@ -553,6 +581,44 @@ const boundDecision = (d: PriorTurnDecision): PriorTurnDecision => ({
   ...(d.precedenceReason ? { precedenceReason: d.precedenceReason } : {}),
 });
 
+const sameWords = (text: string | undefined) => String(text ?? '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}+#]+/gu, ' ').trim();
+
+/**
+ * Is `question` the previous question once more: the same words, or a follow-up that was answered too early and has its
+ * last words now? The early one counts only while it has no recorded answer: "Why?", answered, then "Why not?" are two.
+ */
+function isAskedAgain(question: string, state: ConversationState): boolean {
+  const before = sameWords(state.previousQuestion);
+  const now = sameWords(question);
+  if (!before || !now.startsWith(before)) return false;
+  return now === before || (now[before.length] === ' ' && isReferentialTurn(state.previousQuestion ?? '')
+    && sameWords(state.turns?.[state.turns.length - 1]?.q) !== before);
+}
+
+/** The anchors to keep for a second run of `question`, which is about to become the previous question. */
+export function anchorsBefore(question: string, state: ConversationState): FollowUpAnchors | undefined {
+  if (isAskedAgain(question, state)) return state.anchorsBefore;
+  const { previousQuestion, activeTopic, activePerson, activeEntities, previousDecision } = state;
+  return { previousQuestion, activeTopic, activePerson, activeEntities, previousDecision };
+}
+
+/**
+ * The state as it was before `question` was first asked; the state itself for a new question.
+ *
+ * The same follow-up is often run twice: the hotkey pressed again, a heard question answered before it was finished, a
+ * stopped answer asked once more. The first run had already become the previous question, so the second one was sent as
+ * "Why did you choose that? (follow-up to: "Why did you choose that?")" and what "that" meant was lost (2026-12-24).
+ */
+export function stateBefore(question: string, state: ConversationState): ConversationState {
+  if (!isAskedAgain(question, state)) return state;
+  const own = sameWords(question);
+  const turns = [...(state.turns ?? [])];
+  while (turns.length && sameWords(turns[turns.length - 1].q) === own) turns.pop();
+  return { ...state, ...(state.anchorsBefore ?? {
+    previousQuestion: undefined, activeTopic: undefined, activePerson: undefined, activeEntities: [], previousDecision: undefined,
+  }), turns };
+}
+
 /**
  * Advance the state after a turn.
  *
@@ -563,7 +629,8 @@ const boundDecision = (d: PriorTurnDecision): PriorTurnDecision => ({
 export function advance(prev: ConversationState | null, input: AdvanceInput): ConversationState {
   const sid = scopeKey(input.scope);
   // Same CONVERSATION, not same evidence scope — see conversationKey.
-  const base = prev && isSameConversation(prev, input.scope) ? prev : emptyState(input.scope);
+  const known = prev && isSameConversation(prev, input.scope) ? prev : emptyState(input.scope);
+  const base = stateBefore(input.question, known);
 
   const fresh = extractEntities(input.question);
   // A self-contained question moves the conversation on (2026-09-24): its
@@ -591,6 +658,7 @@ export function advance(prev: ConversationState | null, input: AdvanceInput): Co
     activePerson: persons[0] ?? base.activePerson,
     activeEntities: merged,
     previousQuestion: input.question,
+    anchorsBefore: anchorsBefore(input.question, known),
     previousAnswerSummary: input.answerSummary
       ? input.answerSummary.slice(0, MAX_SUMMARY_CHARS)
       : undefined,
@@ -601,8 +669,8 @@ export function advance(prev: ConversationState | null, input: AdvanceInput): Co
     // manual-chat path does not (the stream has not finished), and completes
     // the turn via recordAnswerSummary instead.
     turns: input.answerSummary
-      ? appendTurn(base.turns, input.question, input.answerSummary)
-      : [...base.turns],
+      ? appendTurn(known.turns, input.question, input.answerSummary)
+      : [...known.turns],
     previousEvidenceIds: input.evidenceIds ?? [],
     previousSourceIds: input.sourceIds ?? [],
     previousDecision: input.decision ? boundDecision(input.decision) : base.previousDecision,
@@ -986,7 +1054,8 @@ export function previousAnswerReferent(state: ConversationState | null): string 
     const opensSentence = /^[\s*_"'“‘(\[]*$/.test(first.slice(0, m.index ?? 0));
     if (opensSentence && /^[A-Z][a-z0-9]+$/.test(token)) {
       const spoken = [answer, pq, ...(state.turns ?? []).flatMap((t) => [t.q, t.a])].join('\n');
-      const midSentence = new RegExp(String.raw`[^.!?;:\s*_]\**\s+\**${token}\b`).test(spoken);
+      // On one line only: a question without its "?" ran on into the answer under it, and every opener counted (2026-12-24).
+      const midSentence = new RegExp(String.raw`[^.!?;:\s*_]\**[^\S\n]+\**${token}\b`).test(spoken);
       // An answer that INTRODUCES a name opens with it too: "Ledgerline, a Go reconciliation service I led", "Atlas is a
       // Python pipeline". That shape, on a word the conversation never writes in lowercase, is a name.
       const rest = first.slice((m.index ?? 0) + token.length);
@@ -1088,6 +1157,8 @@ export function resolveReference(
   if (scope && isRetrievalFixEnabled('referentScopeCheck') && !isSameConversation(state, scope)) {
     return { resolved: q, usedState: false, reason: 'SCOPE_CHANGED' };
   }
+  const latest = state;
+  state = stateBefore(q, state);
 
   // Pronoun DETECTION only: drop the `its own` / `their own` idiom, which can
   // never refer outside the sentence (see NONREFERENTIAL_POSSESSIVE_RE). `q`
@@ -1212,7 +1283,8 @@ export function resolveReference(
   // to the person slot only) and not for a rephrase request, which is about
   // how to say the previous answer, not about a thing it named.
   if (!personal && !rephrase && (pronoun || bare || fragment)) {
-    const fromAnswer = previousAnswerReferent(state);
+    // TYPED again, "Why?" asks about the answer it just got. HEARD again, it is one spoken question answered twice.
+    const fromAnswer = (opts?.heard === true ? undefined : previousAnswerReferent(latest)) ?? previousAnswerReferent(state);
     if (fromAnswer) {
       return {
         resolved: `${q} (referring to: ${fromAnswer}, named in the previous answer)`,

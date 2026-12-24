@@ -293,6 +293,7 @@ static void __nat_emit_str(const std::string& s){ std::cout << '"'; for(char c: 
 int main(){
 ${decls.join('\n')}
     auto __res = ${callExpr};
+    std::cout.precision(17); // the default of 6 digits printed 12345.678 as 12345.7
     std::cout << "${RESULT_SENTINEL_START}";
     ${cppSerialize(sig.returnType, '__res')}
     std::cout << "${RESULT_SENTINEL_END}";

@@ -183,7 +183,9 @@ export function performanceHooks(opts: PerformanceHookOptions): PerformanceHooks
   const profile = store.lookup(identity.providerId, identity.modelId, network.id);
   const workload = classifyWorkload(opts.inputTokens, opts.hasImages);
 
-  const streamIdle = streamIdleTimeoutMs(identity.route, profile);
+  // lookup() falls back to another model of the same provider. How smoothly that one streams says nothing about how long
+  // this one pauses, so only the model's own answers may shorten its guard (2026-12-24).
+  const streamIdle = streamIdleTimeoutMs(identity.route, profile?.modelId === identity.modelId ? profile : null);
   // The flag gates the ACT, not the MEASUREMENT. With adaptiveStreamIdle off we
   // still compute the decision (so diagnostics can show what it would have
   // been) and still hand the driver the shipped constant.
@@ -259,6 +261,14 @@ export function performanceHooks(opts: PerformanceHookOptions): PerformanceHooks
     }
 
     if (sample) emitTelemetry(sample, network.interfaceClass, answered?.identity.userRunAi);
+
+    // The shortened guard cut this answer off. A cut pause is never recorded as a gap (see recorder.ts), so the evidence
+    // that shortened the guard could not correct itself: every later answer with such a pause lost its end as well.
+    // Back to the full wait until the model has streamed smoothly again (2026-12-24).
+    if (observation.reason === 'stall_timeout' && effectiveStallMs < LIVE_INTER_TOKEN_STALL_MS
+        && !signals.contaminatedSince(startedAt)) {
+      store.forgetGaps(identity.providerId, identity.modelId);
+    }
 
     try {
       const shown = answered?.identity ?? identity;

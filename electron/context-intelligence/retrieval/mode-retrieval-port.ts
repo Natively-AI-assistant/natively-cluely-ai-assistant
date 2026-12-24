@@ -67,17 +67,23 @@ const JD_NAME = /\b(job[\s_-]?description|jd|job[\s_-]?post(ing)?|role[\s_-]?spe
 // planned JOB_DESCRIPTION and never saw the file (measured live: "What is the
 // compensation range for the Helio Labs role?" → "the job posting doesn't
 // list a compensation range" while the profile's OTHER JD was quoted instead).
+//
+// GAP is \s without the line breaks (2026-12-24). A heading is one line, but \s also ran over the empty lines around it,
+// in every combination: a file with 1,000 empty lines took 1.4 s here and nothing else ran meanwhile.
+const GAP = String.raw`[^\S\n\r\u2028\u2029]*`;
+const lineStart = (words: string) => new RegExp(String.raw`^${GAP}(?:#{1,3}${GAP})?${words}`, 'im');
+const headingLine = (words: string) => lineStart(String.raw`${words}${GAP}(?::${GAP})?$`);
 const RESUME_MARKERS = [
-  /^\s*#{0,3}\s*(work\s+)?experience\s*:?\s*$/im, /^\s*#{0,3}\s*education\s*:?\s*$/im, /^\s*#{0,3}\s*(notable\s+)?projects?\s*:?\s*$/im,
-  /\bcgpa\b|\bgpa\b/i, /^\s*#{0,3}\s*(technical\s+)?skills?\s*:?\s*$/im, /^\s*#{0,3}\s*(professional\s+)?summary\s*:?\s*$/im,
+  headingLine(String.raw`(work\s+)?experience`), headingLine('education'), headingLine(String.raw`(notable\s+)?projects?`),
+  /\bcgpa\b|\bgpa\b/i, headingLine(String.raw`(technical\s+)?skills?`), headingLine(String.raw`(professional\s+)?summary`),
   /\bportfolio\b/i, /\bgithub\.com\/|\bgithub:/i,
 ];
 const JD_MARKERS = [
-  /minimum\s+qualifications/i, /preferred\s+qualifications/i, /^\s*#{0,3}\s*responsibilities\s*:?\s*$/im,
+  /minimum\s+qualifications/i, /preferred\s+qualifications/i, headingLine('responsibilities'),
   /about\s+the\s+role/i, /what\s+you.{0,3}ll\s+do/i, /\byears?\s+of\s+(professional\s+)?experience\b/i,
-  /we\s+are\s+looking\s+for/i, /^\s*#{0,3}\s*compensation\b/im,
-  /^\s*#{0,3}\s*job\s+description\b/im, /\bcompensation\s+(range|band)\s*:/i, /^\s*(role|position)\s*:/im,
-  /^\s*#{0,3}\s*(must[\s-]+haves?|nice[\s-]+to[\s-]+haves?|requirements)\s*:?\s*$/im,
+  /we\s+are\s+looking\s+for/i, lineStart(String.raw`compensation\b`),
+  lineStart(String.raw`job\s+description\b`), /\bcompensation\s+(range|band)\s*:/i, new RegExp(String.raw`^${GAP}(role|position)\s*:`, 'im'),
+  headingLine(String.raw`(must[\s-]+haves?|nice[\s-]+to[\s-]+haves?|requirements)`),
 ];
 
 const countMatches = (text: string, pats: RegExp[]) => pats.reduce((n, p) => n + (p.test(text) ? 1 : 0), 0);

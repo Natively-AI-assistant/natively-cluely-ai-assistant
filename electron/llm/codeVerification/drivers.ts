@@ -17,6 +17,8 @@ import type { TestCase, VerifyLanguage } from './types';
 
 export const RESULT_SENTINEL_START = '__NATIVELY_RESULT_START__';
 export const RESULT_SENTINEL_END = '__NATIVELY_RESULT_END__';
+/** Around the first argument after the call, added behind the result when the function returned nothing. */
+export const FIRST_ARG_SENTINEL = '__NATIVELY_FIRST_ARG__';
 export const TC_ENV = 'NATIVELY_TC';
 
 export interface Driver {
@@ -188,13 +190,17 @@ def __natively_main():
     if fn is None:
         sys.stderr.write("entry not found: ${entry}")
         sys.exit(3)
-    result = fn(*args)
-    result = __nat_encode(result, __HINTS.get("retType", "value"))
+    returned = fn(*args)
+    result = __nat_encode(returned, __HINTS.get("retType", "value"))
     # Strict JSON: allow_nan=False makes inf/-inf/nan raise (an HONEST "couldn't
     # verify" error) instead of emitting bare Infinity/NaN that isn't valid JSON
     # and would be mis-judged as a raw string. No default= coercion, so a
     # non-serializable return errors rather than silently stringifying to a pass.
     sys.stdout.write(${JSON.stringify(RESULT_SENTINEL_START)} + json.dumps(result, allow_nan=False) + ${JSON.stringify(RESULT_SENTINEL_END)})
+    # Nothing returned: a function that works in place (Move Zeroes) leaves its answer in the first argument.
+    if returned is None and args:
+        first = __nat_encode(args[0], arg_types[0] if arg_types else "value")
+        sys.stdout.write(${JSON.stringify(FIRST_ARG_SENTINEL)} + json.dumps(first, allow_nan=False) + ${JSON.stringify(FIRST_ARG_SENTINEL)})
 
 if __name__ == "__main__":
     __natively_main()
@@ -242,20 +248,28 @@ function __natEncode(v,h){ return h==='list'?__natFromList(v):h==='tree'?__natFr
     process.stderr.write('entry not found: ${entry}');
     process.exit(3);
   }
-  let result = fn(...args);
-  result = __natEncode(result, __HINTS.retType || 'value');
-  process.stdout.write(${JSON.stringify(RESULT_SENTINEL_START)} + JSON.stringify(result === undefined ? null : result) + ${JSON.stringify(RESULT_SENTINEL_END)});
+  const returned = fn(...args);
+  const result = __natEncode(returned, __HINTS.retType || 'value');
+  let out = ${JSON.stringify(RESULT_SENTINEL_START)} + JSON.stringify(result === undefined ? null : result) + ${JSON.stringify(RESULT_SENTINEL_END)};
+  // Nothing returned: a function that works in place (Move Zeroes) leaves its answer in the first argument.
+  if (returned === undefined && args.length > 0) {
+    try { out += ${JSON.stringify(FIRST_ARG_SENTINEL)} + JSON.stringify(__natEncode(args[0], at[0] || 'value')) + ${JSON.stringify(FIRST_ARG_SENTINEL)}; } catch (e) { /* not JSON: no answer */ }
+  }
+  process.stdout.write(out);
 })();
 `;
 
-/** Parse the sentinel-delimited result out of stdout. Returns undefined if absent. */
-export const parseDriverResult = (stdout: string): { found: boolean; value?: unknown; raw?: string } => {
+/** Parse the sentinel-delimited result out of stdout. Returns undefined if absent. `firstArg`: the first argument after
+ *  the call, only when the function returned nothing. */
+export const parseDriverResult = (stdout: string): { found: boolean; value?: unknown; raw?: string; firstArg?: unknown } => {
   const start = stdout.lastIndexOf(RESULT_SENTINEL_START);
   const end = stdout.lastIndexOf(RESULT_SENTINEL_END);
   if (start < 0 || end < 0 || end <= start) return { found: false };
   const raw = stdout.slice(start + RESULT_SENTINEL_START.length, end);
+  let firstArg: unknown;
+  try { firstArg = JSON.parse(stdout.slice(end).split(FIRST_ARG_SENTINEL)[1]); } catch { /* the function returned something */ }
   try {
-    return { found: true, value: JSON.parse(raw), raw };
+    return { found: true, value: JSON.parse(raw), raw, firstArg };
   } catch {
     return { found: true, value: raw, raw };
   }
