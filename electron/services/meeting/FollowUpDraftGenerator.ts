@@ -16,7 +16,7 @@
 //   general/other      → email
 
 import type { LLMHelper } from '../../LLMHelper';
-import type { ActionItem, DecisionItem, FollowUpDraft, FollowUpDraftType, FollowUpTone, MeetingSummaryV3, QuestionItem } from './MeetingSummaryV3';
+import { hasOtherLetters, type ActionItem, type DecisionItem, type FollowUpDraft, type FollowUpDraftType, type FollowUpTone, type MeetingSummaryV3, type QuestionItem } from './MeetingSummaryV3';
 import { buildFollowUpBody, INCLUDE_NEXT_STEPS } from './MeetingSummaryReducer';
 import { generateStructured, NOTE_CALL_TIMEOUT_MS } from './generateStructured';
 
@@ -573,17 +573,16 @@ MEETING NOTES: the context that follows.`;
       const cleaned = tidySubject(raw);
       if (!cleaned) return undefined;
       // Tokenise against the note corpus.
-      const subjTokens = new Set(
-        cleaned.toLowerCase().split(/\W+/).filter(w => w.length >= 4)
-      );
+      const otherLetters = hasOtherLetters(cleaned);
+      const subjTokens = new Set(subjectWords(cleaned, otherLetters));
       if (subjTokens.size === 0) return undefined;
-      const corpus = [
+      const corpus = subjectWords([
         params.summary.title || '',
         ...(params.summary.tldr || []),
         ...(params.summary.whatChanged || []),
         params.summary.overview || '',
         ...(params.summary.sections || []).flatMap(s => (s.bullets || []).map(b => b?.text || '')),
-      ].join(' ').toLowerCase().split(/\W+/).filter(w => w.length >= 4);
+      ].join(' '), otherLetters);
       if (corpus.length === 0) {
         // No usable corpus (sparse summary) — accept the subject rather than drop it;
         // subjectFromContent has nothing better to fall back to either.
@@ -608,6 +607,20 @@ MEETING NOTES: the context that follows.`;
       ...(decisions.length ? { basedOnDecisionIds: decisions.map(d => d.id).filter(Boolean) as string[] } : {}),
     };
   }
+}
+
+/**
+ * The words a subject is checked by. ASCII words alone turned down every subject in
+ * Russian or Chinese, and the mail got the meeting's title instead (2026-12-24).
+ * With other letters a word counts by its first five, since endings change
+ * ("договор", "договора"), and Chinese, Japanese and Korean by two characters in a row.
+ */
+function subjectWords(text: string, otherLetters: boolean): string[] {
+  const lower = text.toLowerCase();
+  if (!otherLetters) return lower.split(/\W+/).filter(w => w.length >= 4);
+  const words = lower.split(/[^\p{L}\p{N}\p{M}]+/u).filter(w => w.length >= 4).map(w => w.slice(0, 5));
+  const runs = lower.match(/[\p{Script=Han}\p{Script=Katakana}\p{Script=Hangul}ー]{2,}/gu) || [];
+  return [...words, ...runs.flatMap(run => Array.from({ length: run.length - 1 }, (_, i) => run.slice(i, i + 2)))];
 }
 
 // Titles that look fine but are generic filler (auto-created meetings, default

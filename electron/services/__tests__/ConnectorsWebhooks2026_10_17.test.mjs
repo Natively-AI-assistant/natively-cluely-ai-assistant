@@ -304,7 +304,8 @@ test('an endpoint turned off between tries is not tried again', async () => {
     hooks.create(baseInput());
     await hooks.dispatchEvent('note.generated', 'm1');
     assert.equal(f.calls.length, 1);
-    assert.equal(hooks.list()[0].lastDelivery.status, 'pending');
+    // No try is coming, so the row says what went wrong, not "Sending…" (2026-12-24).
+    assert.deepEqual([hooks.list()[0].lastDelivery.status, hooks.list()[0].lastDelivery.message], ['failed', 'hooks.example.com is having trouble right now.']);
 });
 
 test('Send test delivers a sample note.generated once, with no retries, and leaves the row alone', async () => {

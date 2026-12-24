@@ -72,8 +72,12 @@ export class SpeakerLabelService {
   applyLabels(transcript: TranscriptSegment[], labels?: SpeakerLabelMap): TranscriptSegment[] {
     if (!labels || Object.keys(labels).length === 0) return transcript;
     return (Array.isArray(transcript) ? transcript : []).map(seg => {
-      const { speakerId } = canonicalSpeaker(seg.speaker);
-      const renamed = labels[speakerId];
+      const channel = canonicalSpeaker(seg.speaker).speakerId;
+      // A line the call gave to one of the people on the other side is stored with
+      // that person's id. Read by its channel (until 2026-12-24) it lost the name,
+      // and Regenerate and Resume wrote "Speaker 2" into the notes. The mic is
+      // always the user, whatever voice id it carries.
+      const renamed = labels[channel !== 'me' && seg.speakerId ? seg.speakerId : channel];
       if (renamed && renamed.trim()) return { ...seg, speaker: renamed.trim() };
       return seg;
     });

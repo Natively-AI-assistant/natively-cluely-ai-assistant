@@ -23,7 +23,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import type { WritingSampleInfo, WritingStyleStatus } from '../../../src/types/meetingOutputs';
-import { writeFileAtomicSync } from './atomicFile';
+import { readTextFileSync, writeFileAtomicSync } from './atomicFile';
 
 /** The global file from before styles were per mode; only read to migrate it. */
 export const WRITING_STYLE_FILE = 'writing_style.json';
@@ -280,12 +280,18 @@ export class WritingStyleService {
     }
     private now(): number { return (this.opts.now || Date.now)(); }
 
-    private read(): StyleFile {
+    /**
+     * The saved samples. Throws while the file is there but cannot be read (a
+     * Windows scanner holds it), and keeps nothing: until 2026-12-24 that was
+     * kept as "no samples", and the next one saved replaced all the others.
+     */
+    private load(): StyleFile {
         if (this.cache) return this.cache;
+        const saved = readTextFileSync(this.file);
         let data: StyleFile = { version: 1, samples: [] };
         try {
-            if (fs.existsSync(this.file)) {
-                const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+            if (saved.state === 'read') {
+                const raw = JSON.parse(saved.text);
                 data = {
                     version: 1,
                     samples: (Array.isArray(raw?.samples) ? raw.samples : [])
@@ -300,6 +306,16 @@ export class WritingStyleService {
         }
         this.cache = data;
         return data;
+    }
+
+    /** The samples to show or write from: none while the file cannot be read. Never saved back. */
+    private read(): StyleFile {
+        try {
+            return this.load();
+        } catch (e: any) {
+            console.warn('[WritingStyle] The saved style cannot be read right now:', e?.code || 'read failed');
+            return { version: 1, samples: [] };
+        }
     }
 
     private write(data: StyleFile): void {
@@ -329,11 +345,11 @@ export class WritingStyleService {
             .map((s) => ({ id: s.id, source: s.source, at: s.at, preview: s.text.replace(/\s+/g, ' ').trim().slice(0, 140) }));
     }
 
-    /** Adds a sample, dropping the oldest learned one (then the oldest pasted) past the cap. */
+    /** Adds a sample, dropping the oldest learned one (then the oldest pasted) past the cap. Throws while the saved ones cannot be read. */
     addSample(text: string, source: WritingSample['source'], key?: string): WritingSample | null {
         const clean = String(text || '').replace(/\r\n?/g, '\n').trim().slice(0, SAMPLE_MAX_CHARS);
         if (clean.length < SAMPLE_MIN_CHARS) return null;
-        const d = this.read();
+        const d = this.load();
         const norm = normaliseForCompare(clean);
         if (d.samples.some((s) => normaliseForCompare(s.text) === norm)) return null;
         const sample: WritingSample = { id: crypto.randomUUID(), source, text: clean, at: this.now(), ...(key ? { key } : {}) };
@@ -348,7 +364,7 @@ export class WritingStyleService {
     }
 
     removeSample(id: string): void {
-        const d = this.read();
+        const d = this.load();
         this.write({ ...d, samples: d.samples.filter((s) => s.id !== id) });
     }
 
@@ -358,7 +374,8 @@ export class WritingStyleService {
      */
     recordFollowUp(finalText: string, draftText?: string, key?: string): boolean {
         if (!finalText || normaliseForCompare(finalText) === normaliseForCompare(draftText || '')) return false;
-        return this.addSample(finalText, 'followup', key) !== null;
+        // The email is already on its way: a file that cannot be read only means nothing is learned from it.
+        try { return this.addSample(finalText, 'followup', key) !== null; } catch { return false; }
     }
 
     /** The cached profile, or null when there is none or it no longer matches the samples. */
@@ -370,7 +387,7 @@ export class WritingStyleService {
 
     /** Re-derives the profile from the samples. The counted profile stands in when the model gives nothing. */
     async derive(call: StyleModelCall | null): Promise<StyleProfile | null> {
-        const d = this.read();
+        const d = this.load();
         if (!d.samples.length) {
             if (d.profile) this.write({ ...d, profile: undefined });
             return null;

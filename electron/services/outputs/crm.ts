@@ -15,7 +15,7 @@
 
 import type { ConnectionErrorKind, CrmService } from '../../../src/types/meetingOutputs';
 import { errorKindOf, httpRequest, type FetchLike } from './httpRequest';
-import { notesToMarkdown, notesToPlainText, type NotesDocument } from './notesDocument';
+import { localDay, notesToMarkdown, notesToPlainText, type NotesDocument } from './notesDocument';
 
 export const CRM_LABELS: Record<CrmService, string> = { hubspot: 'HubSpot', attio: 'Attio', affinity: 'Affinity', salesforce: 'Salesforce', pipedrive: 'Pipedrive' };
 
@@ -48,10 +48,10 @@ function soqlEscape(value: string): string {
     return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
-/** Salesforce ActivityDate wants YYYY-MM-DD; fall back to today for a bad date. */
+/** Salesforce ActivityDate is a day with no time or zone, YYYY-MM-DD: the user's own; fall back to today for a bad date. */
 export function salesforceActivityDate(dateIso: string, now: () => number = Date.now): string {
     const ms = Date.parse(dateIso);
-    return new Date(Number.isNaN(ms) ? now() : ms).toISOString().slice(0, 10);
+    return localDay(Number.isNaN(ms) ? now() : ms);
 }
 
 /** Attendees looked up per send; more are not worth a burst of requests. */

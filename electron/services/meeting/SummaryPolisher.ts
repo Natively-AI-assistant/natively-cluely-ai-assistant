@@ -464,6 +464,15 @@ const STOPWORDS = new Set([
 const MONTHS = new Set(['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']);
 const WEEKDAYS = new Set(['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'today', 'tomorrow', 'tonight', 'week', 'month', 'quarter']);
 
+// German gives every noun a capital, so there it is no sign of a name: until
+// 2026-12-24 nearly every German overview was rejected for its nouns. Three
+// different ones of these small words make a text German; no other language that
+// writes in Latin letters has three.
+const GERMAN_WORDS_RE = /(?<!\p{L})(?:der|das|dem|und|ist|sind|nicht|wird|wurde|wurden|werden|hat|eine|einen|einem|einer|mit|für|um|auf|bei|beim|von|vom|nach|über|zur|zum|sich|dass|auch|noch|oder|aus|durch|bis)(?!\p{L})/giu;
+const isGerman = (s: string): boolean => new Set((s.match(GERMAN_WORDS_RE) ?? []).map((w) => w.toLowerCase())).size >= 3;
+// "März" is not here: the comparison drops the ä and could never find it in the notes.
+const GERMAN_DATES = new Set(['montag', 'dienstag', 'mittwoch', 'donnerstag', 'freitag', 'samstag', 'sonnabend', 'sonntag', 'januar', 'februar', 'mai', 'juni', 'juli', 'oktober', 'dezember']);
+
 function normalizeForCompare(s: string): string {
   // A full stop stays only inside a number ("31.16"); at the end of a word it is
   // punctuation, or every word that ends a source sentence ("by Thursday.") would
@@ -474,12 +483,13 @@ function normalizeForCompare(s: string): string {
 /**
  * Every number in the text by its value: "$31.16" → 31.16, "1,300" → 1300.
  * Only a thousands separator is dropped, never a decimal point, so "$50.00"
- * and "$5,000" stay different numbers.
+ * and "$5,000" stay different numbers. A comma before one, two or four digits is
+ * a decimal one, as most of Europe writes it: "12,5" → 12.5.
  */
 function numberValues(s: string): Set<number> {
   const out = new Set<number>();
   for (const raw of s.match(/\d[\d,]*(?:\.\d+)?/g) || []) {
-    const v = Number(raw.replace(/,(?=\d{3}(?!\d))/g, ''));
+    const v = Number(raw.replace(/,(?=\d{3}(?!\d))/g, '').replace(/,(?=\d)/, '.'));
     if (Number.isFinite(v)) out.add(v);
   }
   return out;
@@ -493,6 +503,7 @@ export function newSignificantTokens(polished: string, grounded: string): string
   const groundedJoined = new Set(normalizeForCompare(grounded.replace(/['’](?!s\b)/g, '')).split(' ').filter(Boolean));
   const offending: string[] = [];
   const seen = new Set<string>();
+  const german = isGerman(polished);
 
   // Tokenize the polished text preserving original case to detect proper nouns.
   const rawTokens = polished.split(/\s+/);
@@ -521,8 +532,9 @@ export function newSignificantTokens(polished: string, grounded: string): string
 
       const isNumberLike = /\d/.test(lowerCore) || /[%$]/.test(lowerCore);
       // "week", "month", "quarter" inside a compound ("24-month") is a unit, not a date.
-      const isCalendar = MONTHS.has(lowerCore) || (WEEKDAYS.has(lowerCore) && !(parts.length > 1 && /^(week|month|quarter)$/.test(lowerCore)));
-      const isProperNoun = !isFirstWord && /^[A-Z][a-zA-Z'’]+$/.test(raw);
+      const isCalendar = MONTHS.has(lowerCore) || (WEEKDAYS.has(lowerCore) && !(parts.length > 1 && /^(week|month|quarter)$/.test(lowerCore))) || (german && GERMAN_DATES.has(lowerCore));
+      // In German only a second capital ("HubSpot", "AWS") tells a name.
+      const isProperNoun = !isFirstWord && (german ? /^[A-Z][a-zA-Z'’]*[A-Z][a-zA-Z'’]*$/ : /^[A-Z][a-zA-Z'’]+$/).test(raw);
 
       if (!isNumberLike && !isCalendar && !isProperNoun) continue; // only police fact-shaped tokens
       if (groundedSet.has(lowerCore) || groundedJoined.has(lowerCore)) continue; // present in source → fine

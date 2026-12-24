@@ -145,8 +145,9 @@ describe('auth and origin checks', () => {
         // enabled, and Pro or a trial (connectors are Pro, 2026-11-07).
         assert.match(body, /\.\.\.\(port \? \{ port, url: mcpUrl\(port\) \} : \{\}\)/);
         assert.match(body, /\.\.\.\(s\.token && s\.enabled && unlocked \? \{ token: s\.token \} : \{\}\)/);
-        // A port is picked and kept the first time, so a never-enabled install has an address too.
-        assert.match(body, /if \(!st\.mcpSettings\(\)\.port\) st\.setMcp\(\{ port: randomMcpPort\(\)/);
+        // A port is picked and kept the first time, so a never-enabled install has an address too
+        // (not while the saved connections cannot be read: it is in there, 2026-12-24).
+        assert.match(body, /if \(!st\.mcpSettings\(\)\.port && st\.isLoaded\(\)\) st\.setMcp\(\{ port: randomMcpPort\(\)/);
     });
 });
 

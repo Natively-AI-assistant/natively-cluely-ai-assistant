@@ -131,9 +131,11 @@ describe('test connection', () => {
 });
 
 describe('activity date', () => {
+    // The field is a day with no time zone, so it is the user's own day, not the UTC
+    // one (2026-12-24; LocalDays2026_12_24.test.mjs checks it across time zones).
     test('YYYY-MM-DD from the meeting date, today for a bad date', () => {
-        assert.equal(crm.salesforceActivityDate('2026-10-14T15:00:00.000Z'), '2026-10-14');
-        assert.equal(crm.salesforceActivityDate('not-a-date', () => Date.parse('2026-01-02T00:00:00Z')), '2026-01-02');
+        assert.equal(crm.salesforceActivityDate(new Date(2026, 9, 14, 23, 30).toISOString()), '2026-10-14');
+        assert.equal(crm.salesforceActivityDate('not-a-date', () => new Date(2026, 0, 2, 0, 5).getTime()), '2026-01-02');
     });
 });
 

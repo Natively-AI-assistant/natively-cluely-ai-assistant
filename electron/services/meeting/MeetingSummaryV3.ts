@@ -255,7 +255,21 @@ export function cleanString(value: unknown): string {
 }
 
 export function cleanNoteText(value: unknown, max = 240): string {
-  return cleanString(value).replace(FENCE_RE, '').replace(FILLER_RE, '').replace(/\s+/g, ' ').trim().slice(0, max);
+  return cutAtWord(cleanString(value).replace(FENCE_RE, '').replace(FILLER_RE, '').replace(/\s+/g, ' ').trim(), max);
+}
+
+/**
+ * At most `max` characters, ended on a whole word with an ellipsis (as
+ * capAtSentence ends an overview). Until 2026-12-24 a long decision stopped
+ * wherever the count ran out ("both sign off in writin"), or on half an emoji.
+ */
+function cutAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const wordEnd = text[max - 1] === ' ' ? cut.length : cut.lastIndexOf(' ');
+  // One long word (a link), or a language written without spaces: cut where it is.
+  const whole = wordEnd > max / 2 ? cut.slice(0, wordEnd) : cut.replace(/[\uD800-\uDBFF]$/, '');
+  return `${whole.replace(/[\s,;:–—-]+$/, '')}…`;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -829,8 +843,24 @@ function inferSeverity(value: unknown): RiskItem['severity'] {
   return 'low';
 }
 
+// The characters a comparison leaves out of a (lower case) text. With a-z and 0-9
+// alone every text in Russian, Chinese or Hindi had the same empty key, and its
+// decisions, action items, questions and sections were lost as duplicates
+// (2026-12-24). Letters of every script are kept now, with one exception: text in
+// Western European letters (é, ü, ñ) is still cut at its accents. The merge rules
+// were tuned on that, and whole words made them merge points they had kept apart.
+export function hasOtherLetters(text: string): boolean {
+  return /(?![\u0000-\u00ffœŒ])\p{L}/u.test(text);
+}
+export function outsideKey(lowerCaseText: string): RegExp {
+  return hasOtherLetters(lowerCaseText) ? /[^\p{L}\p{N}\p{M}\s]/gu : /[^a-z0-9\s]/g;
+}
+
+const KEY_STOP_WORDS_RE = /(?<![\p{L}\p{N}\p{M}])(?:the|a|an|to|for|and|or|of|in|on|by)(?![\p{L}\p{N}\p{M}])/gu;
+
 function normalizedKey(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9\s]/g, '').replace(/\b(the|a|an|to|for|and|or|of|in|on|by)\b/g, '').replace(/\s+/g, ' ').trim();
+  const text = value.toLowerCase();
+  return text.replace(outsideKey(text), '').replace(KEY_STOP_WORDS_RE, '').replace(/\s+/g, ' ').trim();
 }
 
 function cleanId(value: unknown): string {

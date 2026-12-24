@@ -4709,24 +4709,30 @@ export class DatabaseManager {
         const clean = terms.map((t) => String(t || '').toLowerCase().trim()).filter((t) => t.length > 1).slice(0, 8);
         if (clean.length === 0) return [];
         const pattern = (t: string) => `%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-        const has = `(content LIKE ? ESCAPE '\\')`;
-        const patterns = clean.map(pattern);
+        // SQLite's LIKE ignores case for a-z only, so "договор" never found a line that
+        // begins with "Договор" (2026-12-24). A term with other letters is looked for the
+        // ways text writes it: договор, Договор, ДОГОВОР (and Иван Петров for a phrase).
+        const forms = (t: string): string[] => /^[\x00-\x7f]*$/.test(t) ? [t] : [...new Set([
+            t, t.charAt(0).toUpperCase() + t.slice(1), t.replace(/(?<![\p{L}\p{N}\p{M}])\p{L}/gu, (c) => c.toUpperCase()), t.toUpperCase(),
+        ])];
+        const has = (written: string[]) => `(${written.map(() => `content LIKE ? ESCAPE '\\'`).join(' OR ')})`;
+        const patterns = clean.map((t) => forms(t).map(pattern));
         const whole = String(phrase || '').toLowerCase().trim();
-        const scored = clean.length > 1 && whole ? [...patterns, pattern(whole)] : patterns;
+        const scored = clean.length > 1 && whole ? [...patterns, forms(whole).map(pattern)] : patterns;
         try {
             return this.db.prepare(`
                 SELECT meetingId, speaker, content, timestampMs FROM (
                     SELECT meeting_id AS meetingId, speaker, content, timestamp_ms AS timestampMs,
                            ROW_NUMBER() OVER (
                                PARTITION BY meeting_id
-                               ORDER BY ${scored.map(() => has).join(' + ')} DESC, timestamp_ms
+                               ORDER BY ${scored.map(has).join(' + ')} DESC, timestamp_ms
                            ) AS place
                     FROM transcripts
-                    WHERE ${patterns.map(() => has).join(' OR ')}
+                    WHERE ${patterns.map(has).join(' OR ')}
                 )
                 ORDER BY place
                 LIMIT ?
-            `).all(...scored, ...patterns, Math.max(1, Math.min(limit, 10_000))) as any[];
+            `).all(...scored.flat(), ...patterns.flat(), Math.max(1, Math.min(limit, 10_000))) as any[];
         } catch (error) {
             console.error('[DatabaseManager] searchTranscriptLines failed:', error);
             return [];

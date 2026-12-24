@@ -70,7 +70,13 @@ export class RepoBriefManager extends EventEmitter {
   private readonly results = new Map<string, RepoBriefResult>();
   /** Bumped by remove/refresh so a build already in flight stops writing to the entry. */
   private readonly generation = new Map<string, number>();
+  /** Builds since the last bump that were accepted and never finished: the server forgot the job, or it ran past its time. */
+  private readonly unfinished = new Map<string, number>();
   private pumping: Promise<void> | null = null;
+  /** Waits for GitHub's allowance. They run beside the queue, which goes on with the other repositories. */
+  private readonly waits = new Set<Promise<void>>();
+  /** Ends the queue's own pause while only waits are left. */
+  private wake: (() => void) | null = null;
   private disposed = false;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -183,6 +189,7 @@ export class RepoBriefManager extends EventEmitter {
   /** Start the background loop if there is work and it is not running. Returns it, for tests. */
   kick(): Promise<void> {
     if (this.disposed) return Promise.resolve();
+    this.wake?.();
     if (!this.pumping && this.repos.some((r) => r.status === 'queued')) {
       this.pumping = this.pump().finally(() => { this.pumping = null; });
     }
@@ -208,6 +215,7 @@ export class RepoBriefManager extends EventEmitter {
 
   private bump(key: string): void {
     this.generation.set(key, (this.generation.get(key) ?? 0) + 1);
+    this.unfinished.delete(key);
   }
 
   private alive(r: StoredRepo, gen: number): boolean {
@@ -215,10 +223,11 @@ export class RepoBriefManager extends EventEmitter {
   }
 
   private async pump(): Promise<void> {
-    for (;;) {
+    while (!this.disposed) {
       const next = this.repos.find((r) => r.status === 'queued');
-      if (!next || this.disposed) return;
-      await this.build(next);
+      if (next) { await this.build(next); continue; }
+      if (this.waits.size === 0) return;
+      await Promise.race([...this.waits, new Promise<void>((resolve) => { this.wake = resolve; })]);
     }
   }
 
@@ -226,14 +235,9 @@ export class RepoBriefManager extends EventEmitter {
     const maxAttempts = this.deps.maxAttempts ?? 5;
     const gen = this.generation.get(r.key) ?? 0;
     try {
-      let job: RepoBriefJob | null = null;
-      if (r.jobId) {
-        try { job = await this.deps.client.status(r.jobId); } catch (e) {
-          // job_not_found after a restart: the server forgot the job; ask again.
-          if (asRepoBriefApiError(e)?.code !== 'job_not_found') throw e;
-        }
-      }
-      if (!job) job = await this.deps.client.request(r.url, this.deps.getLogin?.() ?? null);
+      let job: RepoBriefJob = r.jobId
+        ? await this.deps.client.status(r.jobId)
+        : await this.deps.client.request(r.url, this.deps.getLogin?.() ?? null);
       if (!this.alive(r, gen)) return;
       this.update(r, { status: 'building', jobId: job.id, stage: job.stage ?? null, error: null, attempts: 0 });
 
@@ -275,12 +279,26 @@ export class RepoBriefManager extends EventEmitter {
       if (err.code === 'github_rate_limited' && err.retryAfterMs) {
         const wait = Math.min(Math.max(err.retryAfterMs, this.deps.retryMs ?? 60_000), RATE_LIMIT_WAIT_MAX_MS);
         this.update(r, { status: 'building', stage: 'retrying', jobId: null, error: { code: err.code, message: 'GitHub is limiting requests', retryAt: this.now() + wait } });
-        await this.sleep(wait);
-        if (this.alive(r, gen) && r.status === 'building') this.update(r, { status: 'queued' });
+        // Not awaited: until 2026-12-24 it was, and every other repository, one added
+        // meanwhile too, stood still for up to 65 min.
+        const over = this.sleep(wait).then(() => {
+          this.waits.delete(over);
+          if (this.alive(r, gen) && r.status === 'building') this.update(r, { status: 'queued' });
+        });
+        this.waits.add(over);
+        return;
+      }
+      // Counted apart: `attempts` starts again at each acceptance, so a job that never
+      // ended was followed for good (2026-12-24).
+      const unfinished = (this.unfinished.get(r.key) ?? 0) + (err.code === 'job_not_found' || err.code === 'build_timeout' ? 1 : 0);
+      this.unfinished.set(r.key, unfinished);
+      // The server forgot the job (it restarted, or an hour went by): ask again.
+      if (err.code === 'job_not_found' && unfinished < maxAttempts) {
+        this.update(r, { status: 'queued', jobId: null, stage: null, error: null });
         return;
       }
       const attempts = (r.attempts ?? 0) + 1;
-      if (isTransient(err) && attempts < maxAttempts) {
+      if (isTransient(err) && attempts < maxAttempts && unfinished < maxAttempts) {
         this.update(r, { status: 'building', stage: 'retrying', error, attempts });
         await this.sleep(this.deps.retryMs ?? 60_000);
         if (this.alive(r, gen) && r.status === 'building') this.update(r, { status: 'queued' });
