@@ -13,6 +13,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath, pathToFileURL } from 'url';
+import { decodeText } from './textEncoding';
 
 /** The complete shared document-format contract for Modes + Profile uploads. */
 export const SAFE_DOCUMENT_EXTENSIONS = new Set([
@@ -191,9 +192,9 @@ const pinPdfjsWorkerSrcOnce = async (): Promise<void> => {
 /**
  * Decode a plain-text extension's bytes to a Unicode string. BOM is
  * stripped. UTF-16 BE is detected and byte-swapped; UTF-16 LE is detected
- * via BOM; UTF-8 with BOM is stripped; everything else is decoded as
- * UTF-8. A run of NUL bytes in the first 2 KiB throws — the file is
- * almost certainly binary and was mislabeled.
+ * via BOM; UTF-8 with BOM is stripped; everything else is UTF-8 or an old
+ * code page (textEncoding.ts). A run of NUL bytes in the first 2 KiB
+ * throws — the file is almost certainly binary and was mislabeled.
  */
 const parseTextFile = (buffer: Buffer, fileName: string, ext: string): string => {
   if (buffer.length === 0) throw new Error(`${fileName} is empty`);
@@ -214,7 +215,17 @@ const parseTextFile = (buffer: Buffer, fileName: string, ext: string): string =>
   if (buffer.subarray(0, Math.min(2048, buffer.length)).includes(0)) {
     throw new Error(`${fileName} looks binary despite ${ext}`);
   }
-  return buffer.toString('utf8');
+  return decodeText(buffer, systemLanguages());
+};
+
+/** The likeliest origin of a file that is not Unicode: a computer set like this one. */
+const systemLanguages = (): string[] => {
+  try {
+    const { app } = require('electron') as typeof import('electron');
+    return [app.getSystemLocale(), ...app.getPreferredSystemLanguages()];
+  } catch {
+    return [Intl.DateTimeFormat().resolvedOptions().locale];
+  }
 };
 
 export interface SafeDocumentTextExtractResult {
