@@ -47,7 +47,7 @@ import { cardInputsFromSources } from './lib/cards/cardInputs.mjs'
 import { forcedCardFromQuery } from './lib/onboarding/devOverrides.ts'
 import { isMac } from "./utils/platformUtils"
 import { trackAppOpen } from "./lib/toasterGating"
-import { PREMIUM_ADS_AVAILABLE, PREMIUM_IN_BUILD } from './premium'
+import { HOLIDAY_SALE_AVAILABLE, PREMIUM_ADS_AVAILABLE, PREMIUM_IN_BUILD } from './premium'
 import { analytics } from "./lib/analytics/analytics.service"
 import { ErrorBoundary } from "./components/ErrorBoundary"
 import type { RendererNotice } from "./types/electron"
@@ -606,6 +606,7 @@ const App: React.FC = () => {
         ...cardInputsFromSources({ creds, licence, profile, trialLocal, extension, usage, lastCheckout, funnelEnabled }),
         adsAvailable: PREMIUM_ADS_AVAILABLE,
         premiumInBuild: PREMIUM_IN_BUILD,
+        holidaySaleAvailable: HOLIDAY_SALE_AVAILABLE,
         autoAnswerOffer: autoAnswerOffer === 'paid' || autoAnswerOffer === 'free' ? autoAnswerOffer : null,
       });
     };

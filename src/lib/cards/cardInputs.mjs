@@ -41,6 +41,16 @@ export function quotaPercent(usage) {
   return max;
 }
 
+/**
+ * How the Natively key in use is paid for: 'monthly', 'yearly' or 'pack', 'none'
+ * once the server has refused the key (lapsed, cancelled), null when not known. A
+ * server that predates billing_period only sold monthly.
+ */
+function apiBillingOf(usage) {
+  if (usage?.ok) return usage.billing_period === 'yearly' || usage.billing_period === 'pack' ? usage.billing_period : 'monthly';
+  return usage?.status === 401 || usage?.status === 403 ? 'none' : null;
+}
+
 /** When the current Natively quota cycle ends (ms), or undefined. */
 export function quotaCycleEnd(usage) {
   const t = Date.parse(usage?.quota?.resets_at ?? '');
@@ -67,6 +77,9 @@ export function cardInputsFromSources({ creds, licence, profile, trialLocal, ext
     patch.isPremium = !!licence.isPremium;
     patch.planTier = planTierOf(licence, usage);
   }
+  // No Natively key: no plan of ours. With one, only its own answer counts.
+  if (usage) patch.apiBilling = apiBillingOf(usage);
+  else if (creds && !creds.hasNativelyKey) patch.apiBilling = null;
   if (profile) {
     patch.hasProfile = !!profile.hasProfile;
     patch.hasJD = !!(profile.jdFactsReady || profile.jd_structured_extraction_complete);

@@ -1,0 +1,29 @@
+/* The holiday sale card's picture (HolidayScene.tsx). Transforms and opacity
+   only, so nothing here repaints the artwork. */
+.hs-frame { position: absolute; inset: 0; overflow: hidden; }
+.hs-scene { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); transform-origin: center; }
+.hs-canvas, .hs-lights { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+.hs-team { position: absolute; left: 0; top: 0; }
+.hs-team svg { display: block; width: 100%; height: auto; overflow: visible; }
+.hs-near { width: 159px; transform-origin: 80px 28px; }
+.hs-far { width: 50px; transform-origin: 0 0; filter: brightness(0.32) saturate(0.7); }
+
+@keyframes hs-twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+@keyframes hs-front-legs { from { transform: rotate(-24deg); } to { transform: rotate(20deg); } }
+@keyframes hs-back-legs { from { transform: rotate(18deg); } to { transform: rotate(-22deg); } }
+
+.hs-lights { animation: hs-twinkle 3.4s ease-in-out infinite; }
+.hs-nose { animation: hs-twinkle 1.3s ease-in-out infinite; }
+.hs-lf { animation: hs-front-legs 0.42s ease-in-out infinite alternate; }
+.hs-lb { animation: hs-back-legs 0.42s ease-in-out infinite alternate; }
+
+/* Held while the card pours in or out. */
+.hs-frame[data-still] .hs-lights,
+.hs-frame[data-still] .hs-nose,
+.hs-frame[data-still] .hs-lf,
+.hs-frame[data-still] .hs-lb { animation-play-state: paused; }
+
+@media (prefers-reduced-motion: reduce) {
+  .hs-lights, .hs-nose, .hs-lf, .hs-lb { animation: none; }
+}

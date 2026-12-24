@@ -24,6 +24,11 @@ export const CARDS = Object.freeze({
   natively_api_new: Object.freeze({ cls: 'onboarding', priority: null }),
   // The full setup & demo film (src/components/onboarding/DemoVideoToaster.tsx).
   demo_video: Object.freeze({ cls: 'onboarding', priority: null }),
+  // The holiday sale (2026-12-24, src/lib/holidaySale.mjs). Dated, so it goes before
+  // the promos that can wait. Two ids: "Not now" at Christmas (a 7-day wait) or a
+  // checkout opened then and not paid must not use up the New Year one.
+  xmas_sale: Object.freeze({ cls: 'promo', priority: 0 }),
+  newyear_sale: Object.freeze({ cls: 'promo', priority: 0 }),
   max_ultra: Object.freeze({ cls: 'promo', priority: 1, actedRetiresUntilCycleEnd: true }),
   natively_api_existing: Object.freeze({ cls: 'promo', priority: 2 }),
   profile_ad: Object.freeze({ cls: 'promo', priority: 3 }),

@@ -7,6 +7,7 @@
  * fallbacks are used instead. No build errors.
  */
 import React from 'react';
+import { saleCodesComplete, type HolidaySaleCodes } from '../lib/holidaySale.mjs';
 
 // ─── No-op fallbacks ────────────────────────────────────────────────
 const NullComponent: React.FC<any> = () => null;
@@ -76,6 +77,11 @@ const _roleInsight = import.meta.glob<any>(
   { eager: true }
 );
 
+const _holidaySaleCodes = import.meta.glob<any>(
+  '../../premium/src/holidaySaleCodes.ts',
+  { eager: true }
+);
+
 // ─── Helper ──────────────────────────────────────────────────────────
 function get<T>(mods: Record<string, any>, name: string, fallback: T): T {
   const mod = Object.values(mods)[0];
@@ -123,3 +129,8 @@ export const AutoAnswerAccessDialog: React.FC<any> =
 export const AutoAnswerOfferCard: React.FC<any> =
   get(_autoAnswerOfferCard, 'AutoAnswerOfferCard', NullComponent);
 export const AutoAnswerStopSharingDialog: React.FC<any> = get(_autoAnswerStopSharingDialog, 'AutoAnswerStopSharingDialog', NullComponent);
+
+/** The holiday sale's Dodo codes, one per plan (src/lib/holidaySale.mjs). Kept in premium/ because this repository is public. */
+export const HOLIDAY_SALE_CODES: HolidaySaleCodes = get(_holidaySaleCodes, 'HOLIDAY_SALE_CODES', {});
+/** Every plan on the sale card has its code. The card is only scheduled when this is true. */
+export const HOLIDAY_SALE_AVAILABLE = saleCodesComplete(HOLIDAY_SALE_CODES);

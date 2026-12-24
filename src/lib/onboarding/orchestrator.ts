@@ -70,7 +70,9 @@ export type ToasterId =
   | 'found_us'
   | 'auto_answer_paid'
   | 'auto_answer_free'
-  | 'server_notice';
+  | 'server_notice'
+  | 'xmas_sale'
+  | 'newyear_sale';
 
 export interface OrchestratorState {
   version: string;
@@ -130,6 +132,8 @@ export interface UserState {
   nativelyQuotaPct: number;
   /** When the current Natively quota cycle ends (ms): Max/Ultra "acted" retires until then. */
   nativelyQuotaResetsAt: number | null;
+  /** How the Natively key in use is paid for; 'none' once refused, null when not known (cardInputs.mjs). */
+  apiBilling: 'monthly' | 'yearly' | 'pack' | 'none' | null;
   /** The last checkout this install opened (main remembers it); null when none. For the purchase survey card. */
   lastCheckout: LastCheckout | null;
   /** The Auto Answer offer card waiting to show (main: auto-answer:offer); null when none. */
@@ -148,6 +152,8 @@ export interface UserState {
    * unlock Pro, so the plans card is not offered there.
    */
   premiumInBuild: boolean;
+  /** The holiday sale's checkout codes are in this build (src/premium/index.tsx): without them its card could not keep its price. */
+  holidaySaleAvailable: boolean;
   /** A free trial was ever claimed on this device (one per device). */
   trialClaimed: boolean;
   /** The main-process card ledger (cards:get); null until it has loaded. */
@@ -285,11 +291,13 @@ export const DEFAULT_USER_STATE: UserState = {
   hasJD: false,
   nativelyQuotaPct: 0,
   nativelyQuotaResetsAt: null,
+  apiBilling: null,
   lastCheckout: null,
   autoAnswerOffer: null,
   serverNotice: null,
   adsAvailable: false,
   premiumInBuild: true,
+  holidaySaleAvailable: false,
   trialClaimed: false,
   cardLedger: null,
   trialEndedOpen: false,

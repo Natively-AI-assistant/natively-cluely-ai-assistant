@@ -41,6 +41,8 @@ test('catalog order and card links', () => {
       ['found_us', 5.5, 'found_us'],
       ['profile_intelligence', 6, null],
       ['modes_manager', 7, null],
+      ['xmas_sale', 8, 'xmas_sale'],
+      ['newyear_sale', 9, 'newyear_sale'],
       ['max_ultra', 10, 'max_ultra'],
       ['natively_api_existing', 11, 'natively_api_existing'],
       ['profile_ad', 12, 'profile_ad'],
@@ -56,7 +58,7 @@ test('onboarding cards wait for permissions; promos wait for nothing', () => {
   for (const id of ['plans', 'demo_video', 'natively_api_new', 'browser_extension']) {
     assert.deepEqual(byId[id].requiresStages, ['permissions'], id);
   }
-  for (const id of ['max_ultra', 'natively_api_existing', 'profile_ad', 'jd_ad', 'review_prompt', 'support']) {
+  for (const id of ['xmas_sale', 'newyear_sale', 'max_ultra', 'natively_api_existing', 'profile_ad', 'jd_ad', 'review_prompt', 'support']) {
     assert.equal(byId[id].requiresStages, undefined, id);
   }
 });

@@ -19,6 +19,7 @@ import type { Ctx, StageConfig, ToasterId, UserState, Triggers } from './orchest
 import { entryOf } from '../cards/cardPolicy.mjs';
 import { purchaseReasonEligible } from '../cards/purchaseReason.mjs';
 import { foundUsEligible, earliestSchedulerTime } from '../cards/foundUs.mjs';
+import { holidaySaleOn, holidaySaleRelevant, type HolidaySale } from '../holidaySale.mjs';
 
 /**
  * Engagement policy for the review prompt, mirrored from the review ledger
@@ -87,6 +88,16 @@ const hasNoKeys = (s: UserState) => !s.hasNativelyKey && !s.hasOwnAiKey;
 /** No promotional card during a free trial, none for Max/Ultra subscribers. */
 const promoAudience = (s: UserState) => !s.hasTrialToken && s.planTier !== 'max' && s.planTier !== 'ultra' && s.planTier !== 'unlimited';
 
+/** The holiday sale card for one season: only while that season's sale runs, by this computer's clock. */
+const holidaySaleStage = (id: 'xmas_sale' | 'newyear_sale', sale: HolidaySale, order: number): StageConfig => ({
+  id,
+  order,
+  card: id,
+  triggers: home(10_000),
+  customPredicate: (ctx) =>
+    holidaySaleOn(ctx.now) === sale && promoAudience(ctx.userState) && holidaySaleRelevant(ctx.userState),
+});
+
 export const STAGE_ORDER: ToasterId[] = [
   'permissions',
   'auto_answer_paid',
@@ -99,6 +110,8 @@ export const STAGE_ORDER: ToasterId[] = [
   'found_us',
   'profile_intelligence',
   'modes_manager',
+  'xmas_sale',
+  'newyear_sale',
   'max_ultra',
   'natively_api_existing',
   'profile_ad',
@@ -276,6 +289,9 @@ export const STAGES: StageConfig[] = [
   },
 
   // ── Promotional (1 per 72 h, from 24 h after first launch; order = priority) ──
+  // The holiday sale first: it ends, the others can wait (src/lib/holidaySale.mjs).
+  holidaySaleStage('xmas_sale', 'christmas', 8),
+  holidaySaleStage('newyear_sale', 'newyear', 9),
   {
     id: 'max_ultra',
     order: 10,

@@ -57,6 +57,7 @@ export const SURFACES = Object.freeze([
   'overlay',               // the meeting overlay's trial notice
   'trial_meter',           // the launcher's small card: trial clock, voice and AI used
   'server_notice',         // a card the server sent (lib/notices), its buttons' links
+  'holiday_sale',          // the Christmas and New Year sale card (2026-12-24)
   'other',
 ])
 
@@ -76,6 +77,8 @@ export const CARD_IDS = Object.freeze([
   'auto_answer_paid', 'auto_answer_free',
   // 2026-12-20: a message from the server (the notice cards).
   'server_notice',
+  // 2026-12-24: the holiday sale, one card per season.
+  'xmas_sale', 'newyear_sale',
 ])
 
 /**

@@ -24,6 +24,8 @@ test('card classes and priorities match the spec', () => {
       trial_promo: ['onboarding', null],
       natively_api_new: ['onboarding', null],
       demo_video: ['onboarding', null],
+      xmas_sale: ['promo', 0],
+      newyear_sale: ['promo', 0],
       max_ultra: ['promo', 1],
       natively_api_existing: ['promo', 2],
       profile_ad: ['promo', 3],
