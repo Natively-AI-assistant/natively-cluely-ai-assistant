@@ -6323,6 +6323,11 @@ export class AppState {
       return;
     }
     console.log('[Main] System resume — restarting captures so CoreAudio/cpal handles are fresh.');
+    // Stop (or a new meeting) can land in every wait below. What is built after
+    // one belongs to the meeting that was running at wake-up and to no other:
+    // it used to leave the microphone open and transcribing with no meeting.
+    const resumeGeneration = this._meetingGeneration;
+    const isResumeMeeting = () => this.isMeetingActive && this._meetingGeneration === resumeGeneration;
 
     // B7: reset ALL audio recovery state BEFORE recreating captures. State is
     // tied to a SPECIFIC capture instance's failure history; once we destroy
@@ -6372,19 +6377,26 @@ export class AppState {
     // does not negotiate input while the aggregate device IO proc is active.
     // Mic usually survives sleep, but recreate to be safe; cpal exclusive mode
     // on Windows can silently drop the stream.
-    if (this.microphoneCapture) {
+    const sleptMic = this.microphoneCapture;
+    if (sleptMic) {
       try {
-        await this.microphoneCapture.destroy();
+        await sleptMic.destroy();
       } catch (e) {
         console.warn('[Main] Resume: mic capture destroy threw:', e);
       }
-      this.microphoneCapture = null;
+      if (!isResumeMeeting()) return;
     }
     try {
-      this.microphoneCapture = new MicrophoneCapture(this._lastRequestedInputDeviceId);
-      this._micSttRateApplied = false;
-      this.wireMicCapture(this.microphoneCapture, '(Resume)');
-      this.microphoneCapture.start();
+      if (this.microphoneCapture !== sleptMic) {
+        // The user picked another microphone meanwhile (reconfigureAudio).
+        console.warn('[Main] Resume: mic capture rebuilt by another flow mid-await — keeping theirs.');
+      } else {
+        this.microphoneCapture = null;
+        this.microphoneCapture = new MicrophoneCapture(this._lastRequestedInputDeviceId);
+        this._micSttRateApplied = false;
+        this.wireMicCapture(this.microphoneCapture, '(Resume)');
+        this.microphoneCapture.start();
+      }
     } catch (err) {
       console.error('[Main] Resume: failed to restart mic capture:', err);
       this.meetingAudio.captureFailed('mic', err);
@@ -6401,16 +6413,19 @@ export class AppState {
     // System audio (CoreAudio Tap is the most fragile across sleep cycles).
     // Start it after the mic stream has been constructed to avoid CoreAudio HAL
     // contention during resume as well as initial meeting start.
-    if (this.systemAudioCapture) {
+    const sleptSystemAudio = this.systemAudioCapture;
+    if (sleptSystemAudio) {
       try {
-        await this.systemAudioCapture.destroy();
+        await sleptSystemAudio.destroy();
       } catch (e) {
         console.warn('[Main] Resume: system capture destroy threw:', e);
       }
-      this.systemAudioCapture = null;
+      if (!isResumeMeeting()) return;
+      if (this.systemAudioCapture === sleptSystemAudio) this.systemAudioCapture = null;
     }
     try {
       const screenCapability = await resolveMacSystemAudioCapability('resume capture restart');
+      if (!isResumeMeeting()) return;
       if (screenCapability.effectiveDenied) {
         this.sendSystemAudioPermissionDenied(
           screenCapability.message ?? formatPermissionMessage('screen-recording-denied'),
@@ -6435,6 +6450,7 @@ export class AppState {
         this.systemAudioCapture.start();
       }
     } catch (err) {
+      if (!isResumeMeeting()) return;
       console.error('[Main] Resume: failed to restart system capture:', err);
       this.meetingAudio.captureFailed('system', err);
       this.sendAudioCaptureFailed( {
@@ -8056,13 +8072,18 @@ export class AppState {
             // stream while the CoreAudio aggregate device IO proc is active —
             // same HAL ordering invariant as startMeeting.
             {
-              if (this.microphoneCapture) {
-                await this.microphoneCapture.destroy();
+              const deadMic = this.microphoneCapture;
+              if (deadMic) {
+                await deadMic.destroy();
+                // Stop, or another rebuild (wake-up, a device change), can land
+                // in that wait: what the field holds now is not ours to replace.
+                if (!isMicRecoveryCurrentMeeting() || this.microphoneCapture !== deadMic) return;
                 this.microphoneCapture = null;
               }
               this._micSttRateApplied = false;
 
               this.microphoneCapture = new MicrophoneCapture(this._lastRequestedInputDeviceId);
+              const freshMic = this.microphoneCapture;
 
               // Use the canonical wiring path (wireMicCapture) instead of hand-rolling
               // data/sample_rate_changed/speech_ended. Hand-rolled wiring drifts: this
@@ -8098,6 +8119,8 @@ export class AppState {
                 // any deferred orphan teardown so it cannot race the fresh
                 // device open on the HAL.
                 await this.microphoneCapture.retargetDevice(null);
+                // As above. Stop has already destroyed this one.
+                if (!isMicRecoveryCurrentMeeting() || this.microphoneCapture !== freshMic) return;
                 this._lastRequestedInputDeviceId = undefined;
                 this.microphoneCapture.start();
                 this.broadcastDeviceSelection({
@@ -8177,7 +8200,12 @@ export class AppState {
   public async startAudioTest(deviceId?: string): Promise<void> {
     // P2-12: guard against two concurrent calls both passing the async permission check
     // before either has created a capture — the second call would orphan the first capture.
-    if (this._audioTestStarting) return;
+    // The second runs after the first, which may have been stopped meanwhile
+    // (another device picked, the tab left and opened again).
+    if (this._audioTestStarting) {
+      this._audioTestNext = { deviceId };
+      return;
+    }
     // Block audio test while a meeting is live. Both code paths construct
     // their own MicrophoneCapture instance against the same device; on Windows
     // cpal grants exclusive access, so the second open silently degrades, and
@@ -8191,11 +8219,24 @@ export class AppState {
     }
     this._audioTestStarting = true;
     try {
-      await this._startAudioTestImpl(deviceId);
+      let next: { deviceId?: string } | null = { deviceId };
+      while (next) {
+        this._audioTestNext = null;
+        try {
+          await this._startAudioTestImpl(next.deviceId);
+        } catch (err) {
+          if (!this._audioTestNext) throw err;
+        }
+        next = this._audioTestNext;
+      }
     } finally {
       this._audioTestStarting = false;
+      this._audioTestNext = null;
     }
   }
+
+  /** Asked for while another start was still running; a stop takes it back. */
+  private _audioTestNext: { deviceId?: string } | null = null;
 
   // UX4: system-audio probe runs in parallel with the mic test so users can
   // verify their system-audio capture path BEFORE starting a meeting.
@@ -8231,7 +8272,11 @@ export class AppState {
     const startEpoch = ++this._audioTestEpoch;
     const isCurrentTest = () => this._audioTestEpoch === startEpoch;
 
-    if (!(await ensureMacMicrophoneAccess('audio test'))) {
+    const micAllowed = await ensureMacMicrophoneAccess('audio test');
+    // Settings closed, or a meeting started, while macOS was asking: allowing it
+    // then must not open the microphone for a test nobody is looking at.
+    if (!isCurrentTest() || this.isMeetingActive) return;
+    if (!micAllowed) {
       // The title is prepended here, not folded back into the body. Banner
       // copy is now remedy-only ("Enable Natively under…") because the UI
       // renders the fault as a separate title; an Error carries no title, so
@@ -8407,6 +8452,7 @@ export class AppState {
     // awaiting resolveMacScreenCaptureCapability sees the change and skips
     // constructing the system capture (avoids orphaned-capture race).
     this._audioTestEpoch++;
+    this._audioTestNext = null;
     // HANG FIX: cancel a pending debounced system-audio probe. If the user
     // switched away from the Audio tab before the 600ms timer fired, the
     // CoreAudio tap was never created — clearing the timer here ensures it
@@ -10105,8 +10151,8 @@ export class AppState {
 
   // Window management methods
 
-  public createWindow(): void {
-    this.windowHelper.createWindow()
+  public createWindow(opts?: { forMeeting?: boolean }): void {
+    this.windowHelper.createWindow(opts)
   }
 
   public hideMainWindow(): void {
@@ -10279,7 +10325,7 @@ export class AppState {
       windowMode: this.windowHelper.getCurrentWindowMode(),
       wasSettingsVisible: !!settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible(),
       wasModelSelectorVisible: !!modelSelectorWindow && !modelSelectorWindow.isDestroyed() && modelSelectorWindow.isVisible(),
-      wasNotesVisible: this.notesWindowHelper.isVisible(),
+      wasNotesVisible: this.notesWindowHelper.isVisible() || this.notesWindowHelper.isOpening(),
       overlayBounds: this.windowHelper.getLastOverlayBounds(),
       overlayDisplayId: this.windowHelper.getLastOverlayDisplayId(),
       restoreWithoutFocus: process.platform === 'darwin' || !restoreFocus,
@@ -13335,9 +13381,15 @@ if (process.env.THINKING_MATRIX === '1') {
       launcher.webContents.send('meeting:start-request', req);
       return;
     }
+    // macOS keeps the app running after its windows are closed. Without them
+    // the meeting recorded with nothing on screen.
+    if (!launcher) appState.createWindow({ forMeeting: true });
     appState
       .startMeeting(req.calendarEventId ? { title: req.title, calendarEventId: req.calendarEventId, source: 'calendar' } : undefined)
-      .catch((err) => console.error('[Main] Meeting start from a notification failed:', err));
+      .catch((err) => {
+        console.error('[Main] Meeting start from a notification failed:', err);
+        if (!launcher) appState.getWindowHelper().switchToLauncher(true);
+      });
   };
 
   // When a call starts in Zoom, Teams, Meet (…), offer to start Natively.
@@ -13908,15 +13960,6 @@ if (process.env.THINKING_MATRIX === '1') {
   }
 
   app.on('will-quit', () => {
-    // FIRST, and deliberately so: record() is a synchronous INSERT into the
-    // same SQLite file that checkpointDatabase('will-quit') below is about to
-    // checkpoint, and record() swallows its own errors — so writing after the
-    // checkpoint would lose the row with no signal at all. Ordering is the
-    // whole correctness argument here.
-    //
-    // Only the graceful path emits this. SIGTERM/SIGINT call app.exit(), which
-    // bypasses will-quit — so a killed app records no shutdown, which is the
-    // honest outcome rather than a fabricated one.
     // Flush the Provider Performance Profile before anything else touches the
     // disk. Its writes are debounced and the timer is unref'd (a cache must
     // never hold the event loop open), so without this the last few turns of a
@@ -13926,10 +13969,6 @@ if (process.env.THINKING_MATRIX === '1') {
       const { getProviderPerformanceStore } = require('./llm/performance/ProviderPerformanceStore');
       getProviderPerformanceStore().dispose();
     } catch { /* a cache that cannot flush is not a reason to block quit */ }
-    try {
-      const { recordAppShutdown } = require('./services/usageInstrumentation');
-      recordAppShutdown();
-    } catch { /* instrumentation must never block a quit */ }
     try { require('./services/FunnelTelemetry').funnelTelemetry.stop(); } catch { /* never blocks a quit */ }
     // Extension utilityProcesses are children of this process. One left running
     // keeps the app alive after every window has closed, which presents as a
@@ -14163,8 +14202,15 @@ if (process.env.THINKING_MATRIX === '1') {
   // the app, so the bound covers the slowest model this app offers. Idle
   // workers exit in milliseconds, so an ordinary quit is not slowed.
   const ONNX_WORKER_QUIT_WAIT_MS = 15_000;
+  let localEmbeddingQuitDrainRunning = false;
   /** True when the quit was deferred; before-quit returns and re-runs on app.quit(). */
   const deferQuitForLocalEmbeddingDrain = (event: Electron.Event): boolean => {
+    // Quit asked for again meanwhile: the drain quits when it is done. Letting
+    // this one through ended the app inside the native call the drain waits for.
+    if (localEmbeddingQuitDrainRunning) {
+      event.preventDefault();
+      return true;
+    }
     if (localEmbeddingQuitDrainStarted) return false;
     localEmbeddingQuitDrainStarted = true;
     try {
@@ -14172,6 +14218,7 @@ if (process.env.THINKING_MATRIX === '1') {
       const { liveOnnxWorkerCount, retireAllOnnxWorkers } = require('./utils/onnxWorkerShutdown');
       if (!LocalEmbeddingProvider.hasInFlightWorkForQuit() && liveOnnxWorkerCount() === 0) return false;
       event.preventDefault();
+      localEmbeddingQuitDrainRunning = true;
       appState.setQuitting(true);
       const startedAt = Date.now();
       console.log(`[Main] Quit deferred: stopping ${liveOnnxWorkerCount()} local model worker(s) before exit...`);
@@ -14184,9 +14231,13 @@ if (process.env.THINKING_MATRIX === '1') {
           if (r.stillAlive > 0) console.warn(`[Main] ${r.stillAlive} local model worker(s) still inside a native call at the quit deadline; quitting anyway.`);
         })
         .catch((e: unknown) => console.warn('[Main] Local model worker quit stop failed; quitting anyway:', e))
-        .finally(() => app.quit());
+        .finally(() => {
+          localEmbeddingQuitDrainRunning = false;
+          app.quit();
+        });
       return true;
     } catch (e) {
+      localEmbeddingQuitDrainRunning = false;
       console.warn('[Main] Local embedding quit drain unavailable; quitting normally:', e);
       return false;
     }
@@ -14346,6 +14397,16 @@ if (process.env.THINKING_MATRIX === '1') {
     // closes the better-sqlite3 connection so the file lock is released
     // before the process exits. A stale lock on a brand-new user profile
     // would cause the next launch to hang on `new Database(dbPath)`.
+    //
+    // The shutdown is recorded first: record() is a synchronous INSERT into the
+    // same file and swallows its own errors, so after the close (it ran in
+    // will-quit) the row was lost with no signal. Only the graceful path emits
+    // it: SIGTERM/SIGINT call app.exit(), which skips before-quit, and a killed
+    // app records no shutdown.
+    try {
+      const { recordAppShutdown } = require('./services/usageInstrumentation');
+      recordAppShutdown();
+    } catch { /* instrumentation must never block a quit */ }
     try {
       const { DatabaseManager } = require('./db/DatabaseManager');
       const dbMgr = DatabaseManager.getInstance();

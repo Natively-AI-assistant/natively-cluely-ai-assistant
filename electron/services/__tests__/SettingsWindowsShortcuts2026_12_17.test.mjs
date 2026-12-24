@@ -374,7 +374,7 @@ describe('overlay_visibility, from the app', () => {
         // The notepad meeting's hidden switch: its branch is pinned (MeetingNotesWindow), so it is
         // told once after the if/else block, still in switchToOverlay.
         const sw = body(windowHelperSrc, 'public switchToOverlay(')
-        assert.match(sw, /this\.setWindowVisible\(true\);\s*\/\/[^\n]*\n\s*if \(opts\?\.hidden\) windowTelemetry\(\)\?\.tellOverlayHidden\?\.\(\);/)
+        assert.match(sw, /this\.setWindowVisible\(!opts\?\.hidden\);\s*\/\/[^\n]*\n\s*if \(opts\?\.hidden\) windowTelemetry\(\)\?\.tellOverlayHidden\?\.\(\);/)
         continue
       }
       const at = after.indexOf(want)

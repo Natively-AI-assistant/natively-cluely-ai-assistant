@@ -118,6 +118,6 @@ describe('main.ts defers the quit for the drain (source pin)', () => {
     assert.doesNotMatch(helper, /\.terminate\(/);
     assert.match(helper, /event\.preventDefault\(\)/);
     assert.match(helper, /shutdownAllForQuit\(LOCAL_EMBEDDING_QUIT_DRAIN_MS\)/);
-    assert.match(helper, /\.finally\(\(\) => app\.quit\(\)\)/);
+    assert.match(helper, /\.finally\(\(\) => \{\s*localEmbeddingQuitDrainRunning = false;\s*app\.quit\(\);\s*\}\)/, 'a second quit is let through only from here (run in WindowsAndQuitEdges2026_12_24)');
   });
 });

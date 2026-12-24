@@ -556,7 +556,8 @@ export class WindowHelper {
   // src/lib/overlayCustomSize.mjs for why the invariant is per-animation
   // rather than per-lifetime.
 
-  public createWindow(): void {
+  /** `forMeeting`: a meeting is starting and shows its own window (switchToOverlay); the launcher loads behind it. */
+  public createWindow(opts?: { forMeeting?: boolean }): void {
     if (this.launcherWindow !== null) return; // Already created
 
     const primaryDisplay = screen.getPrimaryDisplay();
@@ -1023,6 +1024,7 @@ export class WindowHelper {
 
     // --- 3. Startup Sequence ---
     this.launcherWindow.once('ready-to-show', () => {
+      if (opts?.forMeeting) return;
       this.switchToLauncher();
       this.setWindowVisible(true);
     });
@@ -2813,7 +2815,6 @@ export class WindowHelper {
       if (opts?.hidden) {
         this.applyOverlayAuxVisibility(false);
         if (this.overlayWindow.isVisible()) this.overlayWindow.hide();
-        this.setWindowVisible(false);
       } else
       // Restore opacity before showing (it may have been zeroed by hideMainWindow).
       // The opacity shield only matters when the overlay is actually going to be
@@ -2895,7 +2896,9 @@ export class WindowHelper {
         // Only grab focus for explicit user-initiated shows (not shortcut/ghost shows)
         if (!inactive) this.overlayWindow.focus();
       }
-      this.setWindowVisible(true);
+      // Hidden: Toggle Visibility brings the overlay up at the first press, and
+      // a screenshot does not put it on screen afterwards.
+      this.setWindowVisible(!opts?.hidden);
       // The notepad meeting's hidden switch, told after its block (its window calls stay as they were).
       if (opts?.hidden) windowTelemetry()?.tellOverlayHidden?.();
     }

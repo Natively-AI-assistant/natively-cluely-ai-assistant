@@ -177,6 +177,15 @@ export function showNotesWindow(
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 
+/** The work area the window can be reached on (at least 80 px of it, its top edge included), if any. */
+export function notesWindowArea(bounds: NotesWindowBounds, workAreas: WorkArea[]): WorkArea | undefined {
+    const VISIBLE = 80;
+    return workAreas.find((a) =>
+        bounds.x + bounds.width - VISIBLE >= a.x && bounds.x + VISIBLE <= a.x + a.width
+        && bounds.y >= a.y - 8 && bounds.y + VISIBLE <= a.y + a.height,
+    );
+}
+
 /**
  * Where the window opens: its saved bounds when they still land on a screen
  * (at least 80 px of it visible on some work area, size clamped to that work
@@ -197,11 +206,7 @@ export function resolveNotesWindowBounds(
         y: primary.y,
     };
     if (!saved || saved.layout !== NOTES_WINDOW_LAYOUT || !finite(saved.x) || !finite(saved.y) || !finite(saved.width) || !finite(saved.height)) return fallback;
-    const VISIBLE = 80;
-    const area = workAreas.find((a) =>
-        saved.x! + saved.width! - VISIBLE >= a.x && saved.x! + VISIBLE <= a.x + a.width
-        && saved.y! >= a.y - 8 && saved.y! + VISIBLE <= a.y + a.height,
-    );
+    const area = notesWindowArea(saved as NotesWindowBounds, workAreas);
     if (!area) return fallback;
     const width = Math.min(Math.max(saved.width, NOTES_WINDOW_MIN_SIZE.width), area.width);
     const height = Math.min(Math.max(saved.height, NOTES_WINDOW_MIN_SIZE.height), area.height);
