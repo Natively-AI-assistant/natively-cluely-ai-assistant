@@ -81,3 +81,26 @@ test('an embedding key that was not removed is still shown as stored, with the r
   assert.ok(remove(), 'the key is still there');
   await page.unmount();
 });
+
+test('a speech provider that main refuses is not shown as picked', async () => {
+  let locked = true; let stored = 'soniox';
+  const { app, page } = await openSettings('audio', {
+    getStoredCredentials: async () => ({ sttProvider: stored, sttModels: {} }),
+    setSttProvider: async (provider) => { if (locked) return { success: false, error: 'credential_store_degraded', message: told('save').replace('the key', 'the speech provider') }; stored = provider; return { success: true }; },
+  });
+  const picker = () => app.body.querySelectorAll('button[aria-haspopup="listbox"]').find((el) => /Soniox|Deepgram/.test(el.textContent));
+  const pick = async () => {
+    await app.click(picker());
+    await app.click(app.body.querySelectorAll('button').find((el) => el !== picker() && /Deepgram/.test(el.textContent)), 150);
+  };
+  assert.match(picker().textContent, /Soniox/);
+  await pick();
+  assert.deepEqual(app.callsTo('setSttProvider'), [['deepgram']]);
+  assert.match(picker().textContent, /Soniox/, 'the one in use');
+  assert.match(app.find('[role="alert"]').textContent, /^Could not save the speech provider/);
+  locked = false;
+  await pick();
+  assert.match(picker().textContent, /Deepgram/);
+  assert.equal(app.find('[role="alert"]'), undefined);
+  await page.unmount();
+});
