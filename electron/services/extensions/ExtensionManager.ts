@@ -16,7 +16,8 @@ import { ExtensionRegistry, type ExtensionRecord } from './ExtensionRegistry';
 import { ModelStore } from './ModelStore';
 import { CrashSupervisor, createExtensionHost, type ExtensionHost } from './ExtensionHost';
 import { createPermissionBroker } from './PermissionBroker';
-import { extensionDir, isSafeExtensionId, stagedExtensionDir } from './paths';
+import { extensionDir, isSafeExtensionId, replacedExtensionDir, stagedExtensionDir } from './paths';
+import { throughLockSync } from '../outputs/atomicFile';
 import {
   isHighRiskPermission,
   type ExtensionContext,
@@ -322,14 +323,14 @@ export class ExtensionManager {
 
     if (this.isStaged(params.payloadDir)) {
       // The version being replaced is still running from the files that go.
+      const wasRunning = this.hosts.has(manifest.id) || this.loading.has(manifest.id);
       await this.unload(manifest.id).catch((e) => {
         this.logger.warn(`unload before update failed for "${manifest.id}"`, errText(e));
       });
       try {
-        const destination = extensionDir(manifest.id, this.rootOverride);
-        fs.rmSync(destination, { recursive: true, force: true });
-        fs.renameSync(params.payloadDir, destination);
+        this.putInPlace(params.payloadDir, manifest.id);
       } catch (e) {
+        if (wasRunning) void this.load(manifest.id);
         return { ok: false, errors: [`could not put the payload in place: ${errText(e)}`] };
       }
     }
@@ -351,6 +352,40 @@ export class ExtensionManager {
     fs.mkdirSync(this.modelStore.modelDir(manifest.id), { recursive: true });
 
     return { ok: true, record, warnings: validation.warnings };
+  }
+
+  /**
+   * The staged version in place of the installed one, or that one untouched: it steps
+   * aside until the new one is there. Windows refuses to rename a folder while a scanner
+   * reads one of its files, which it does right after they were copied. That is waited
+   * out, and after that the files are copied, which a reader does not stop. The old
+   * version used to be deleted first: such an update left the extension without files,
+   * while the list still showed it as enabled.
+   */
+  private putInPlace(staged: string, id: string): void {
+    const destination = extensionDir(id, this.rootOverride);
+    const aside = replacedExtensionDir(id, this.rootOverride);
+    fs.rmSync(aside, { recursive: true, force: true });
+    const replaces = directoryExists(destination);
+    if (replaces) throughLockSync(() => fs.renameSync(destination, aside));
+    try {
+      try {
+        throughLockSync(() => fs.renameSync(staged, destination));
+      } catch {
+        fs.cpSync(staged, destination, { recursive: true });
+      }
+    } catch (e) {
+      fs.rmSync(destination, { recursive: true, force: true });
+      if (replaces) throughLockSync(() => fs.renameSync(aside, destination));
+      throw e;
+    }
+    for (const dir of [aside, staged]) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch (e) {
+        this.logger.warn(`could not remove ${dir}`, errText(e));
+      }
+    }
   }
 
   /**

@@ -107,6 +107,49 @@ describe('an update', () => {
   });
 });
 
+// 2026-12-25. Windows refuses to rename a folder while a virus scanner reads one of its files,
+// which it does right after they were copied. The locks are simulated: `refuse` says which
+// renames fail, and how often.
+describe('an update while something holds its files', () => {
+  async function update(refuse, also = {}) {
+    const s = setup();
+    await s.install(source('1.0.0'));
+    s.manager.enable(ID);
+    await s.manager.load(ID);
+    s.log.length = 0;
+    const { renameSync, cpSync } = fs;
+    let tries = 0;
+    fs.renameSync = (from, to) => {
+      if (fs.statSync(from).isDirectory() && refuse({ from: path.basename(from), to: path.basename(to), n: ++tries })) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+      return renameSync(from, to);
+    };
+    if (also.copyFails) fs.cpSync = (from, to) => { fs.mkdirSync(to, { recursive: true }); throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); };
+    try { s.result = await s.install(source('2.0.0')); } finally { Object.assign(fs, { renameSync, cpSync }); }
+    await new Promise((r) => setTimeout(r, 5));
+    return s;
+  }
+  const isUpdated = (s) => {
+    assert.equal(s.result.ok, true, s.result.errors?.join());
+    assert.equal(s.code(), '/* code of 2.0.0 */');
+    assert.deepEqual([s.files(), s.leftovers(), s.manager.get(ID).manifest.version], [['only-in-2.0.0.txt'], [], '2.0.0']);
+  };
+  const isAsBefore = (s) => {
+    assert.equal(s.result.ok, false);
+    assert.equal(s.code(), '/* code of 1.0.0 */');
+    assert.deepEqual([s.files(), s.leftovers()], [['only-in-1.0.0.txt'], []]);
+    assert.deepEqual([s.manager.get(ID).manifest.version, s.manager.get(ID).enabled, s.manager.running()], ['1.0.0', true, [ID]]);
+  };
+
+  test('for a moment: the update waits for it', async () => isUpdated(await update(({ n }) => n <= 2)));
+  test('for long: the new files are copied instead', async () => isUpdated(await update(({ to }) => to === ID)));
+  test('the version in use cannot step aside: it stays, and runs again', async () => isAsBefore(await update(({ from }) => from === ID)));
+  test('nor be copied: the version in use comes back, and runs again', async () => {
+    let refused = 0;
+    isAsBefore(await update(({ from, to }) => to === ID && !from.startsWith('.replaced') && ++refused > 0, { copyFails: true }));
+    assert.ok(refused > 1);
+  });
+});
+
 test('a first install that is declined leaves nothing', async () => {
   const s = setup();
   s.agrees = false;
