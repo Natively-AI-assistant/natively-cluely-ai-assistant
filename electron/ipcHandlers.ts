@@ -20404,19 +20404,13 @@ export function initializeIpcHandlers(appState: AppState): void {
   const activeRAGQueries = new Map<string, AbortController>();
 
   // Phase 6 (answer-pipeline-rebuild) concurrency fix: a NEW query of the same
-  // class (same meetingId, or live, or global) starting while a PRIOR one of
-  // that class is still streaming previously had no backend-side supersession
-  // at all — only the renderer finalized its own stale message bubble
-  // (forceFinalizeStaleRagStream in NativelyInterface.tsx), while the old
-  // backend generator kept running and kept emitting rag:stream-chunk events.
-  // Those late chunks then got appended into whatever text buffer was current
-  // by the time they arrived — corrupting the NEW answer with leftover tokens
-  // from the abandoned one. rag:cancel-query exists but is never invoked by
-  // any renderer call site, and (by its own pre-existing comment) can't even
-  // reach `live-` keys. Fixed at the source: abort any still-active query
-  // matching this class BEFORE minting a new one, mirroring the same
-  // "abort the old, start the new" pattern ipcHandlers.ts's manual-chat
-  // stream supersession (_chatStreams) already uses.
+  // class (same meetingId, or global) starting while a PRIOR one of that class
+  // is still streaming previously had no backend-side supersession at all: the
+  // old generator kept running and kept emitting rag:stream-chunk events, which
+  // carry no id of their own, so its late chunks were appended to the NEW
+  // answer. Fixed at the source: abort any still-active query matching this
+  // class BEFORE minting a new one. (The live query is not one of them: its
+  // answer is a chat stream with its own id, see rag:query-live.)
   function abortPriorRAGQueriesOfClass(matchesClass: (key: string) => boolean): void {
     for (const [key, controller] of activeRAGQueries) {
       if (matchesClass(key)) {
@@ -20512,11 +20506,10 @@ export function initializeIpcHandlers(appState: AppState): void {
    * BUG-MODE-BLEEDING (final review pass on #552): this helper used to write
    * straight into `_manualConversationMemory` and the conversation ring with
    * NO mode check, unlike the V3 site above which has carried this guard
-   * since the original mode-bleeding fix. `modes:set-active` clears
-   * `_manualConversationMemory` and the ring for the OUTGOING mode but does
-   * NOT abort an in-flight `rag:query-live` stream, so a mode switch
-   * mid-stream let this helper re-populate both with the OLD mode's Q/A pair
-   * right after the switch had cleared them for the NEW one. `manualActiveMode`
+   * since the original mode-bleeding fix, so a mode switch mid-stream let it
+   * re-populate both with the OLD mode's Q/A pair right after the switch had
+   * cleared them for the NEW one. (`modes:set-active` ends the search itself
+   * since 2026-12-25; a mode can change in other ways.) `manualActiveMode`
    * is the mode captured by the caller before the stream started;
    * `liveModeIdAtRecord` reads it again here, and a mismatch skips the
    * answer-side sinks exactly like the V3 guard does.
@@ -20539,6 +20532,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     query: string,
     answer: string,
     manualActiveMode: import('./services/ModesManager').Mode | null,
+    /** False when another question was asked while this one was being answered. */
+    stillNewest: boolean,
   ): void {
     const ragLiveAnswer = answer.trim();
     if (!query.trim() || !ragLiveAnswer) return;
@@ -20586,19 +20581,19 @@ export function initializeIpcHandlers(appState: AppState): void {
         // Seeds state for a turn that never went through orchestrate(); see
         // recordAnswerSummary's `question` docblock.
         query,
-        // This turn completed synchronously and is certainly the newest —
-        // unlike the deferred what-to-answer writer, it cannot land after a
-        // later turn has already advanced the state. Anchoring moves
-        // `previousQuestion` so the NEXT typed follow-up ("expand on that")
-        // resolves against THIS voice turn instead of whatever typed question
-        // preceded it (task 7b, issue #552, live-verified).
+        // Anchoring moves `previousQuestion` so the NEXT typed follow-up
+        // ("expand on that") resolves against THIS voice turn instead of
+        // whatever typed question preceded it (task 7b, issue #552,
+        // live-verified). Not once a later question has advanced the state
+        // (answers run side by side since 2026-12-13): the follow-up means
+        // that one, and this answer is only kept beside it.
         //
         // `from: 'meeting'`: this is the voice path — the user repeating the
         // interviewer's question aloud (the renderer's own prompt says so), a
         // question relayed from the meeting rather than something the user
         // told the assistant. Rendered as "User:" it would now read as a
         // statement the model may rely on (2026-09-24 grounding policy).
-        { anchor: true, from: 'meeting' },
+        stillNewest ? { anchor: true, from: 'meeting' } : { aside: true, from: 'meeting' },
       );
     } catch { /* continuity only */ }
     try {
@@ -20614,8 +20609,15 @@ export function initializeIpcHandlers(appState: AppState): void {
     } catch { /* continuity only */ }
   }
 
-  // Query live meeting with JIT RAG
-  safeHandle('rag:query-live', async (event, { query }: { query: string }) => {
+  // Query live meeting with JIT RAG: a spoken question about the meeting,
+  // answered from the transcript. For the overlay its answer is a chat answer
+  // like any other: the same events under a stream id of its own, tied to the
+  // question's card (`clientRequestId`). So it shows there while it is being
+  // written, a question asked meanwhile leaves it alone, and Stop, a mode
+  // switch and the limit of answers at once end it. It had events without an
+  // id, painted onto the last card: that stayed blank until the whole answer
+  // was there, and the next question got the rest of it (2026-12-25).
+  safeHandle('rag:query-live', async (event, { query, clientRequestId }: { query: string; clientRequestId?: string }) => {
     const ragManager = appState.getRAGManager();
 
     if (!ragManager || !ragManager.isReady()) {
@@ -20632,20 +20634,11 @@ export function initializeIpcHandlers(appState: AppState): void {
       return { fallback: true };
     }
 
-    // Auto-supersede any still-active LIVE query before starting this one —
-    // see abortPriorRAGQueriesOfClass's doc comment. rag:cancel-query can't
-    // reach `live-` keys (its own comment below), so this is the ONLY
-    // supersession path for this class; without it a rapid-fire follow-up
-    // question mid-stream would leave the old generator running forever,
-    // its late chunks bleeding into whatever answer is on screen by then.
-    abortPriorRAGQueriesOfClass((key) => key.startsWith('live-'));
-
     // A turn that asks for a DRAWING — a new one, or a change to the one on
     // the table — is not a meeting-search question: this route has a prompt of
     // its own and no diagram contract, so the answer would come back as prose
     // with no card. The chat path the renderer falls back to carries the
-    // contract. (After the supersession above: a search answer still streaming
-    // must be stopped whichever route this turn takes.)
+    // contract.
     //
     // Only a drawing. A QUESTION stays with the meeting's evidence even when
     // it names a part of the design ("what did John say about the API
@@ -20655,94 +20648,87 @@ export function initializeIpcHandlers(appState: AppState): void {
         return { fallback: true };
       }
     } catch { /* the search answers */ }
-    const abortController = new AbortController();
-    // Date.now() alone collides when two queries fire in the same ms — the
-    // second `set` would overwrite the first AbortController, the first
-    // stream would become un-cancellable, and the `finally` `delete` would
-    // evict the wrong entry. UUID guarantees uniqueness.
-    // (Note: rag:cancel-query only matches `meeting-` and `global` prefixes,
-    // so `live-` keys aren't cancellable through THAT path — mitigated above
-    // by auto-superseding on the next live query instead.)
-    const queryKey = `live-${crypto.randomUUID()}`;
-    activeRAGQueries.set(queryKey, abortController);
+    const senderId = event.sender.id;
 
     // Captured BEFORE the stream starts (BUG-MODE-BLEEDING, final review pass
-    // on #552): recordLiveRagTurn below compares this against the mode that
-    // is active when the stream actually finishes. A `modes:set-active` mid-
-    // stream clears `_manualConversationMemory`/the ring for the OUTGOING
-    // mode but does not abort this stream, so without the comparison the
-    // recorder would re-populate both with the OLD mode's turn right after
-    // the switch cleared them for the NEW one. Same idiom as the V3
+    // on #552): recordLiveRagTurn above compares this against the mode that
+    // is active when the stream actually finishes. Same idiom as the V3
     // manual-chat site above (`const mm = ModesManager.getInstance()`).
     const { ModesManager } = require('./services/ModesManager');
     const manualActiveMode = ModesManager.getInstance().getActiveMode();
+    const { getConversationState } = require('./context-intelligence/question/conversation-state-store') as
+      typeof import('./context-intelligence/question/conversation-state-store');
+    const lastQuestion = () => getConversationState(v3ConversationSessionId(appState, senderId))?.previousQuestion;
+    const questionBefore = lastQuestion();
 
     // The phone's Speak chip shows this turn too: the question once the first
     // words arrive (a fallback before then publishes it itself), then the
     // answer under the same id, which resolves the chip's Thinking.
+    const streamId = ++_chatStreamId;
+    const phoneCardId = String(streamId);
     let onPhone = false;
     const mirrorToPhone = (send: (phone: PhoneMirrorService) => void) => {
       try { send(PhoneMirrorService.getInstance()); } catch { /* mirror only */ }
     };
 
+    // Accumulated so the turn can be RECORDED (issue #552). A RAG-answered
+    // turn used to leave no trace in main: not in the conversation ring V3
+    // reads for follow-ups, not in conversation memory, not in the session
+    // transcript, not in the usage log. The renderer's bubble history looked
+    // complete, but the next turn to reach V3 had no antecedent — "do via
+    // stack" after a RAG-answered "lc 573" had nothing to refer to.
+    let ragLiveAnswer = '';
+    const abortController = new AbortController();
+    const stoppedStreamIds = _chatStreams.start(senderId, streamId, abortController, { parallel: true, max: MAX_PARALLEL_CHAT_ANSWERS });
     try {
-      const stream = ragManager.queryMeeting(liveMeetingId, query, abortController.signal);
-
-      // Accumulated so the turn can be RECORDED (issue #552). A RAG-answered
-      // turn used to leave no trace in main: not in the conversation ring V3
-      // reads for follow-ups, not in conversation memory, not in the session
-      // transcript, not in the usage log. The renderer's bubble history looked
-      // complete, but the next turn to reach V3 had no antecedent — "do via
-      // stack" after a RAG-answered "lc 573" had nothing to refer to.
-      let ragLiveAnswer = '';
-      for await (const chunk of stream) {
+      event.sender.send('gemini-stream-started', { streamId, clientRequestId, stoppedStreamIds });
+      for await (const chunk of ragManager.queryMeeting(liveMeetingId, query, abortController.signal)) {
         if (abortController.signal.aborted) break;
         ragLiveAnswer += chunk;
-        event.sender.send('rag:stream-chunk', { live: true, chunk });
+        event.sender.send('gemini-stream-token', chunk, { streamId });
         mirrorToPhone((phone) => {
-          if (!onPhone) phone.publishUserMessage(queryKey, query, { awaitingAnswer: true });
+          if (!onPhone) phone.publishUserMessage(phoneCardId, query, { awaitingAnswer: true });
           onPhone = true;
-          phone.publishToken(queryKey, chunk);
+          phone.publishToken(phoneCardId, chunk);
         });
       }
 
+      // Ended by the user, or past the limit: the overlay has closed its card.
+      if (abortController.signal.aborted) return { success: true };
       // The model wrote nothing: the normal chat answers instead of an empty card.
-      if (!abortController.signal.aborted && !ragLiveAnswer.trim()) return { fallback: true };
+      if (!ragLiveAnswer.trim()) return { fallback: true };
 
-      // See the meeting-scoped handler's identical comment above — a stale
-      // complete event for a superseded live query would otherwise finalize
-      // the NEW placeholder as done before its first real chunk arrives.
-      if (!abortController.signal.aborted) {
-        event.sender.send('rag:stream-complete', { live: true });
-        recordLiveRagTurn(event.sender.id, query, ragLiveAnswer, manualActiveMode);
-        if (onPhone) mirrorToPhone((phone) => phone.publishDone(queryKey, ragLiveAnswer));
-      } else if (onPhone) {
-        mirrorToPhone((phone) => phone.publishError(queryKey, 'a newer question replaced it'));
-      }
+      event.sender.send('gemini-stream-done', { streamId });
+      recordLiveRagTurn(senderId, query, ragLiveAnswer, manualActiveMode, lastQuestion() === questionBefore);
+      if (onPhone) mirrorToPhone((phone) => phone.publishDone(phoneCardId, ragLiveAnswer));
       return { success: true };
     } catch (error: any) {
-      // Cut off mid-answer (a fallback below publishes the question again).
-      if (onPhone) mirrorToPhone((phone) => phone.publishError(queryKey, error?.name === 'AbortError' ? 'a newer question replaced it' : 'it was cut off'));
-      if (error.name !== 'AbortError') {
-        const msg = error.message || '';
-        // If JIT RAG failed (no embeddings yet, no relevant context), fallback to regular chat
-        if (msg.includes('NO_RELEVANT_CONTEXT') || msg.includes('NO_MEETING_EMBEDDINGS')) {
-          console.log(`[RAG] JIT query failed with '${msg}', falling back to regular live chat`);
-          return { fallback: true };
-        }
-        console.error('[RAG] Live query error:', error);
-        // No rag:stream-error here (F-118): the {success:false} return below
-        // makes the renderer fall through to regular live chat, so a terminal
-        // error event would DOUBLE-SIGNAL — the error handler stapled
-        // "[RAG Error: …]" into the bubble and cleared streaming state, and
-        // the fallback then streamed fresh tokens into that torn-down row.
-        // For the live class the fallback owns the UX; the meeting/global
-        // handlers keep their terminal events because nothing falls back.
-        // Live-reproduced in scripts/audit/F-118-repro.mjs.
+      // Nor does the chat answer a question that was stopped.
+      if (abortController.signal.aborted) return { success: true };
+      const msg = error?.message || '';
+      // As for every answer: one that has begun is not written anew by the
+      // chat below it, it is marked as cut off.
+      if (ragLiveAnswer.trim()) {
+        console.error('[RAG] Live query broke off:', error);
+        event.sender.send('gemini-stream-done', { streamId, incomplete: true, incompleteReason: 'provider_failed_after_first_token' });
+        if (onPhone) mirrorToPhone((phone) => phone.publishError(phoneCardId, 'it was cut off'));
+        return { success: true };
       }
-      return { success: false, error: error.message };
+      // If JIT RAG failed (no embeddings yet, no relevant context), fallback to regular chat
+      if (msg.includes('NO_RELEVANT_CONTEXT') || msg.includes('NO_MEETING_EMBEDDINGS')) {
+        console.log(`[RAG] JIT query failed with '${msg}', falling back to regular live chat`);
+        return { fallback: true };
+      }
+      console.error('[RAG] Live query error:', error);
+      // No error event here (F-118): the {success:false} return below makes the
+      // renderer fall through to regular live chat, so a terminal error event
+      // would DOUBLE-SIGNAL. For the live class the fallback owns the UX; the
+      // meeting/global handlers keep their terminal events because nothing
+      // falls back.
+      return { success: false, error: msg };
     } finally {
-      activeRAGQueries.delete(queryKey);
+      if (onPhone) mirrorToPhone((phone) => phone.endIfOpen(phoneCardId, _chatStreams.stoppedBy(abortController) === 'superseded' ? 'a newer question replaced it' : undefined));
+      _chatStreams.finish(senderId, abortController);
     }
   });
 
@@ -20758,7 +20744,8 @@ export function initializeIpcHandlers(appState: AppState): void {
 
     abortPriorRAGQueriesOfClass((key) => key.startsWith('global-'));
     const abortController = new AbortController();
-    // See live-${...} comment above for why Date.now() alone is unsafe.
+    // Date.now() alone collides when two queries fire in the same ms: the
+    // second `set` would overwrite the first AbortController.
     const queryKey = `global-${crypto.randomUUID()}`;
     activeRAGQueries.set(queryKey, abortController);
 

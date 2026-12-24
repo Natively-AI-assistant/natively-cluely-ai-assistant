@@ -1106,8 +1106,10 @@ interface ElectronAPI {
     meetingId: string,
     query: string,
   ) => Promise<{ success?: boolean; fallback?: boolean; error?: string }>;
+  /** Its answer arrives as a chat answer's does (onGeminiStream…), tied to the card named here. */
   ragQueryLive: (
     query: string,
+    clientRequestId?: string,
   ) => Promise<{ success?: boolean; fallback?: boolean; error?: string }>;
   ragQueryGlobal: (
     query: string,
@@ -3392,7 +3394,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // RAG API
   ragQueryMeeting: (meetingId: string, query: string) =>
     ipcRenderer.invoke('rag:query-meeting', { meetingId, query }),
-  ragQueryLive: (query: string) => ipcRenderer.invoke('rag:query-live', { query }),
+  ragQueryLive: (query: string, clientRequestId?: string) => ipcRenderer.invoke('rag:query-live', { query, clientRequestId }),
   ragQueryGlobal: (query: string, scope?: { folderId?: string }) => ipcRenderer.invoke('rag:query-global', { query, ...(scope?.folderId ? { folderId: scope.folderId } : {}) }),
   organise: {
     listFolders: () => ipcRenderer.invoke('organise:folders:list'),

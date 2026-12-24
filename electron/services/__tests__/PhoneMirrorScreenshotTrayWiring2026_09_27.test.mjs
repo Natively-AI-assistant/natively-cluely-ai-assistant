@@ -366,7 +366,7 @@ describe('the overlay reports its tray (renderer call sites)', () => {
     const stop = src.indexOf('setIsManualRecording(false);\n', src.indexOf('const handleAnswerNow = async'));
     const reported = src.indexOf('window.electronAPI?.phoneMirrorSetRecording?.(false);', stop);
     assert.ok(stop > 0 && reported > stop, 'reported at the stop');
-    for (const send of ['ragQueryLive?.(question)', 'streamGeminiChat(', 'beginDirectAssist(', 'handleWhatToSay()']) {
+    for (const send of ['ragQueryLive?.(question', 'streamGeminiChat(', 'beginDirectAssist(', 'handleWhatToSay()']) {
       assert.ok(reported < src.indexOf(send, stop), `before ${send}`);
     }
   });
