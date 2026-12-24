@@ -906,6 +906,17 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
         }
     }, [isOpen]);
 
+    // A plan bought or a key entered while Settings is open changes who may run Auto Answer
+    // (2026-12-24: someone who had just paid was still asked to share their transcripts).
+    useEffect(() => {
+        if (!isOpen) return;
+        const offs = [
+            window.electronAPI?.onLicenseStatusChanged?.(() => refreshAutoAnswerAccess()),
+            window.electronAPI?.onCredentialsChanged?.(() => refreshAutoAnswerAccess()),
+        ];
+        return () => offs.forEach((off) => off?.());
+    }, [isOpen, refreshAutoAnswerAccess]);
+
 
 
     useEffect(() => {
@@ -1733,6 +1744,17 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     };
     const [sttTestStatus, setSttTestStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
     const [sttTestError, setSttTestError] = useState('');
+    /**
+     * Main refuses a region or server it will not send the key to by resolving
+     * { success: false }. The reason goes in the section's note line, as for a refused
+     * key (2026-12-24: the field said "Saved" while the old one stayed in use).
+     */
+    const sttFieldRefused = (result: { success: boolean; error?: string } | undefined) => {
+        const refused = result?.success === false;
+        setSttTestStatus((status) => (refused ? 'error' : status === 'error' ? 'idle' : status));
+        setSttTestError((refused && result.error) || '');
+        return refused;
+    };
     const [sttSaving, setSttSaving] = useState(false);
     const [sttSaved, setSttSaved] = useState(false);
     const [googleServiceAccountPath, setGoogleServiceAccountPath] = useState<string | null>(null);
@@ -1822,6 +1844,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                     if (creds.sttModels) setSttModels((cur) => ({ ...cur, ...creds.sttModels }));
                     setHasNativelyKey(creds.hasNativelyKey || false);
                     setHasStoredSttGroqKey(creds.hasSttGroqKey);
+                    setHasStoredNvidiaNimKey(creds.hasNvidiaNimKey || false);
                     setHasStoredSttOpenaiKey(creds.hasSttOpenaiKey);
                     setHasStoredDeepgramKey(creds.hasDeepgramKey);
                     setHasStoredElevenLabsKey(creds.hasElevenLabsKey);
@@ -1833,7 +1856,8 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             }
         });
         return () => unsubscribe();
-    }, []); // mount-once: isOpen is checked inside the callback
+        // With [] the callback kept the isOpen of the app's start, false, and never reloaded (2026-12-24).
+    }, [isOpen]);
 
     const handleSttProviderChange = async (provider: 'none' | 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'soniox' | 'qwen' | 'nvidia_nim' | 'natively' | 'local-whisper' | 'apple-speech') => {
         setSttProvider(provider);
@@ -1934,7 +1958,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             setSttTestStatus('success');
             setTimeout(() => setSttTestStatus('idle'), 3000);
 
-            let saveResult: { success?: boolean; error?: string } | undefined;
+            let saveResult: { success?: boolean; error?: string; message?: string } | undefined;
             if (provider === 'groq') {
                 // @ts-ignore
                 saveResult = await window.electronAPI?.setGroqSttApiKey?.(key.trim());
@@ -1968,7 +1992,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             // restart. The provider stays selected (it works this session).
             if (saveResult && saveResult.success === false) {
                 setSttTestStatus('error');
-                setSttTestError(saveResult.error || 'API key could not be saved to disk and will not survive a restart.');
+                setSttTestError(saveResult.message || saveResult.error || 'API key could not be saved to disk and will not survive a restart.');
                 setSttSaving(false);
                 return;
             }
@@ -2062,6 +2086,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             elevenlabs: sttElevenLabsKey, azure: sttAzureKey, ibmwatson: sttIbmKey,
             soniox: sttSonioxKey,
             qwen: sttQwenAsrKey,
+            nvidia_nim: sttNvidiaNimKey,
         };
         const keyToTest = keyMap[sttProvider]?.trim() || '';
 
@@ -2082,6 +2107,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                 case 'ibmwatson':  return hasStoredIbmWatsonKey;
                 case 'soniox':     return hasStoredSonioxKey;
                 case 'qwen':       return hasStoredQwenAsrKey;
+                case 'nvidia_nim': return hasStoredNvidiaNimKey;
                 default:           return false;
             }
         })();
@@ -2165,6 +2191,12 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
 
         return () => unsubs.forEach(unsub => unsub());
     }, [isOpen, onClose]);
+
+    // The answer to a check is heard only while Settings is open (above). Closed before it
+    // came, the button stayed on "Checking" and could not be pressed again (2026-12-24).
+    useEffect(() => {
+        if (!isOpen) setUpdateStatus((status) => (status === 'checking' ? 'idle' : status));
+    }, [isOpen]);
 
     // Escape closes Settings — except during opacity preview (slider is the
     // active gesture, dismiss-on-Escape would interrupt the drag).
@@ -3189,9 +3221,14 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             checked={meetingRetention === 'never'}
                                                             label={t('Do not save meetings')}
                                                             onChange={() => {
-                                                                const nextRetention = meetingRetention === 'never' ? 'forever' : 'never';
+                                                                const was = meetingRetention;
+                                                                const nextRetention = was === 'never' ? 'forever' : 'never';
                                                                 setMeetingRetention(nextRetention);
-                                                                window.electronAPI?.setMeetingRetention?.(nextRetention);
+                                                                // Refused means nothing changed: it must not say that
+                                                                // meetings are not saved while they are (2026-12-24).
+                                                                window.electronAPI?.setMeetingRetention?.(nextRetention)
+                                                                    .then((r) => { if (!r?.success) setMeetingRetention(was); })
+                                                                    .catch(() => setMeetingRetention(was));
                                                             }}
                                                             className={`mt-2 ${meetingRetention === 'never' ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}`}
                                                         />
@@ -3331,7 +3368,10 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                 // Swallow rejection: a missing handler (pre-rebuild) must not
                                                                 // spam the console with unhandledrejection noise like the
                                                                 // other toggle-style settings also use optional chaining.
-                                                                window.electronAPI?.setCodeVerification?.(newState)?.catch?.(() => { });
+                                                                // Rolled back when it was not saved, like the rows above.
+                                                                window.electronAPI?.setCodeVerification?.(newState)
+                                                                    .then((r) => { if (!r?.success) setCodeVerification(!newState); })
+                                                                    .catch(() => setCodeVerification(!newState));
                                                             }}
                                                             className={codeVerification ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
                                                         />
@@ -4135,7 +4175,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                                 const region = sttAzureRegion.trim();
                                                                                 if (!region) return;
                                                                                 // @ts-ignore
-                                                                                await window.electronAPI?.setAzureRegion?.(region);
+                                                                                if (sttFieldRefused(await window.electronAPI?.setAzureRegion?.(region))) return;
                                                                                 setSavedAzureRegion(region);
                                                                                 markSttFieldSaved('region');
                                                                             }}
@@ -4186,7 +4226,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                                                 onClick={async () => {
                                                                                     const url = sttOpenaiBaseUrl.trim();
                                                                                     // @ts-ignore
-                                                                                    await window.electronAPI?.setOpenAiSttBaseUrl?.(url);
+                                                                                    if (sttFieldRefused(await window.electronAPI?.setOpenAiSttBaseUrl?.(url))) return;
                                                                                     setSavedOpenaiBaseUrl(url);
                                                                                     markSttFieldSaved('baseUrl');
                                                                                 }}
@@ -4541,7 +4581,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                 (download state, slot budget) further down the panel. */}
                                             {/* An English-only Deepgram model says so; it transcribes
                                                 English whatever was stored before. */}
-                                            {deepgramLanguageCapability && (
+                                            {deepgramEnglishOnly && deepgramLanguageCapability && (
                                                 <div className="flex gap-2 items-center mt-2 px-1 settings-swap-in">
                                                     <Info size={14} className="text-text-secondary shrink-0" />
                                                     <p className="text-xs text-text-secondary">{t('This model transcribes English only.')}</p>
