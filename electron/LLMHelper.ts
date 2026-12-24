@@ -16563,7 +16563,7 @@ let isMultimodal = !!(imagePaths?.length);
           console.log(`[LLMHelper] Ollama (PID ${pid}) holds port ${port} but does not answer. Stopping it...`);
           await stopOllamaPid(pid);
           // A start that failed on the held port would put this one on hold.
-          require('./services/OllamaManager').OllamaManager.getInstance().forgetFailedStart();
+          require('./services/OllamaManager').OllamaManager.getInstance().forgetFailedStart(pid);
         }
       } catch (e: any) {
         console.warn('[LLMHelper] Could not stop the Ollama holding the port (non-fatal):', e?.message ?? e);
@@ -16572,6 +16572,7 @@ let isMultimodal = !!(imagePaths?.length);
       // 2. Restart Ollama through the Manager (which handles polling and background spawn)
       // We don't want to use exec('ollama serve') here directly anymore to avoid duplicate tracking
       const { OllamaManager } = require('./services/OllamaManager');
+      OllamaManager.getInstance().endOwnProcess();
       await OllamaManager.getInstance().ensureRunning({
         reason: 'user-action',
         selectedModel: this.ollamaModel || undefined,

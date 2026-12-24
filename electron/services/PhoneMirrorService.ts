@@ -203,6 +203,8 @@ const RATE_WINDOW_MS = 60_000;
 const RATE_HTTP_LIMIT = 120;
 const TOKEN_BYTES = 24;
 const HANDSHAKE_TIMEOUT_MS = 5_000;
+/** How long a client gets to answer the close when the server stops. */
+const CLOSE_GRACE_MS = 1_000;
 const STATUS_LISTENERS_KEY = Symbol('phone-mirror-status-listeners');
 
 // One-click /pair: how long the "Connect browser extension" button keeps the
@@ -417,7 +419,17 @@ export class PhoneMirrorService {
     }
   }
 
+  /** A start still under way has nothing to tear down yet: it would come up after the stop. */
+  private async settleStart(): Promise<void> {
+    try {
+      await this.starting;
+    } catch {
+      /* its caller hears about it */
+    }
+  }
+
   async stop(opts?: { persist?: boolean }): Promise<void> {
+    await this.settleStart();
     if (opts?.persist !== false) {
       SettingsManager.getInstance().set('phoneMirrorEnabled', false);
     }
@@ -426,6 +438,7 @@ export class PhoneMirrorService {
   }
 
   async restart(opts: { exposeOnLan: boolean; persist?: boolean }): Promise<PhoneMirrorInfo> {
+    await this.settleStart();
     await this._teardown();
     return this.start({ exposeOnLan: opts.exposeOnLan, persist: opts.persist });
   }
@@ -440,6 +453,7 @@ export class PhoneMirrorService {
     if (value === true && !this.hasShownLanBindDialog) {
       throw new LANBindConfirmationRequired();
     }
+    await this.settleStart();
     SettingsManager.getInstance().set('phoneMirrorExposeOnLan', value);
     if (!this.isRunning()) {
       this.exposeOnLan = value;
@@ -493,6 +507,7 @@ export class PhoneMirrorService {
   }
 
   async dispose(): Promise<void> {
+    await this.settleStart();
     await this._teardown();
     this.statusListeners.clear();
     this.phoneCommandListeners.clear();
@@ -1602,10 +1617,18 @@ export class PhoneMirrorService {
           /* noop */
         }
       }
+      // A phone that is asleep or off the Wi-Fi never answers the close, and ws
+      // waits 30 s for it: turning LAN access on or off hung that long.
+      const cut = setTimeout(() => {
+        for (const c of wss.clients) c.terminate();
+      }, CLOSE_GRACE_MS);
       await new Promise<void>((resolve) => wss.close(() => resolve()));
+      clearTimeout(cut);
     }
     if (server) {
+      const cut = setTimeout(() => server.closeAllConnections(), CLOSE_GRACE_MS);
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      clearTimeout(cut);
     }
   }
 
@@ -1617,7 +1640,16 @@ export class PhoneMirrorService {
       return;
     }
 
-    const fullUrl = new URL(req.url || '/', 'http://localhost');
+    // Before any token check, so any device that reaches the port can send it:
+    // `GET //` is no URL to the parser, and its throw used to end the app.
+    let fullUrl: URL;
+    try {
+      fullUrl = new URL(req.url || '/', 'http://localhost');
+    } catch {
+      res.writeHead(400, { 'Content-Type': 'text/plain' });
+      res.end('Bad Request');
+      return;
+    }
     const requestOrigin = req.headers.origin || '';
     // Enforce strict 32-character [a-p] Chrome extension ID structure to prevent generic extension spoofing
     const originMatch = requestOrigin.match(/^chrome-extension:\/\/([a-p]{32})$/);
@@ -1670,6 +1702,7 @@ export class PhoneMirrorService {
 
       let body = '';
       let limitExceeded = false;
+      req.setEncoding('utf8'); // a character can be split over two chunks
       req.on('data', (chunk) => {
         if (limitExceeded) return;
         body += chunk;
@@ -1805,6 +1838,7 @@ export class PhoneMirrorService {
       }
       let body = '';
       let tooLarge = false;
+      req.setEncoding('utf8');
       req.on('data', (chunk) => {
         if (tooLarge) return;
         body += chunk;
@@ -2399,7 +2433,9 @@ function loadOrCreatePersistedExtToken(): string {
     const existing = cm.getPhoneMirrorToken();
     if (existing && /^[A-Za-z0-9_-]{16,}$/.test(existing)) return existing;
     const fresh = generateToken();
-    cm.setPhoneMirrorToken(fresh);
+    // Nobody asked for this write. When the saved keys could not be read this
+    // session (a denied keychain prompt), the token among them is not lost either.
+    if (!cm.wasExistingStoreUnreadable()) cm.setPhoneMirrorToken(fresh);
     return fresh;
   } catch (_) {
     return generateToken();
@@ -2596,8 +2632,11 @@ function timingSafeEqualStr(a: string, b: string): boolean {
 // - bridge*: Internet Sharing / Thunderbolt bridge — different subnet
 // - vmnet*, vboxnet*, docker*: virtualization-only networks
 // - veth*, br-*: Linux container networks
+// Windows names adapters in words: "vEthernet (WSL)" (veth above), "VMware Network
+// Adapter VMnet8", "VirtualBox Host-Only Network". The last two hold a
+// 192.168.x address, so one of them could be the one in the QR code.
 const VIRTUAL_IFACE_RE =
-  /^(utun|awdl|llw|anpi|ap\d|bridge|vmnet|vboxnet|docker|veth|br-|gif|stf|tap)/i;
+  /^(utun|awdl|llw|anpi|ap\d|bridge|vmnet|vmware|vboxnet|virtualbox|docker|veth|br-|gif|stf|tap)/i;
 
 function isPrivateLanIPv4(ip: string): boolean {
   // RFC1918 — the only ranges a phone on the same Wi-Fi will share with the desktop.
@@ -2626,9 +2665,8 @@ function rankLanIp(name: string, ip: string): number {
   return score;
 }
 
-function getLanIPs(): string[] {
+export function getLanIPs(ifaces = os.networkInterfaces()): string[] {
   const candidates: { ip: string; name: string }[] = [];
-  const ifaces = os.networkInterfaces();
   for (const [name, list] of Object.entries(ifaces)) {
     if (!list) continue;
     if (VIRTUAL_IFACE_RE.test(name)) continue;

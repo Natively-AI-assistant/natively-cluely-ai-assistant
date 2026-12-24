@@ -541,6 +541,23 @@ export class CredentialsManager {
      */
     private credentialStoresAmbiguous = false;
 
+    /**
+     * A keyring file exists, but the OS keyring was unavailable at load (macOS: a
+     * denied keychain prompt, a locked keychain), so nothing read it. That used to
+     * pass for "nothing stored", and the first save, often one nobody asked for
+     * (Phone Mirror's token at launch), deleted the file with every key in it.
+     *
+     * Saves still work: they go to the fallback, also when the keyring comes back
+     * during the session, and the keyring file stays. The next launch that can read
+     * it finds the newer fallback beside it and runs from both (R-10 above).
+     */
+    private keyringNotRead = false;
+    /** The above, and no fallback was read either: what is stored is not known this session. */
+    private storedSetUnknown = false;
+
+    /** After scrubMemory() at quit: `credentials` is empty, and a save would store that. */
+    private scrubbed = false;
+
     private constructor() {
         // Load on construction after app ready
     }
@@ -587,7 +604,7 @@ export class CredentialsManager {
      * rather than user-intended.
      */
     public wasExistingStoreUnreadable(): boolean {
-        return this.keyringUnreadable || this.keyMismatchWouldDestroy();
+        return this.keyringUnreadable || this.storedSetUnknown || this.keyMismatchWouldDestroy();
     }
 
     /**
@@ -2459,7 +2476,8 @@ export class CredentialsManager {
         this.saveSoon('persist trial clock');
     }
 
-    private saveSoonPending = false;
+    /** What the pending save is for, while there is one. */
+    private saveSoonPending: string | null = null;
     /**
      * Save on the next turn of the event loop, not inside the caller. The trial
      * clock and the trial-ended mark are written from proAccess.isProOrTrialActive,
@@ -2470,16 +2488,20 @@ export class CredentialsManager {
      */
     private saveSoon(op: string): void {
         if (this.saveSoonPending) return;
-        this.saveSoonPending = true;
-        setTimeout(() => {
-            this.saveSoonPending = false;
-            try {
-                if (this.refuseWriteWhileDegraded(op)) return;
-                this.saveCredentials();
-            } catch (e: any) {
-                console.warn(`[CredentialsManager] ${op} failed:`, e?.message || e);
-            }
-        }, 0);
+        this.saveSoonPending = op;
+        setTimeout(() => this.savePending(), 0);
+    }
+
+    private savePending(): void {
+        const op = this.saveSoonPending;
+        if (!op) return;
+        this.saveSoonPending = null;
+        try {
+            if (this.refuseWriteWhileDegraded(op)) return;
+            this.saveCredentials();
+        } catch (e: any) {
+            console.warn(`[CredentialsManager] ${op} failed:`, e?.message || e);
+        }
     }
 
     /**
@@ -2595,7 +2617,12 @@ export class CredentialsManager {
     }
 
     public clearAll(): void {
+        this.saveSoonPending = null;
         this.scrubMemory();
+        // The app goes on with an empty store: what is saved from here on is meant.
+        this.scrubbed = false;
+        this.keyringNotRead = false;
+        this.storedSetUnknown = false;
         if (fs.existsSync(CREDENTIALS_PATH)) {
             fs.unlinkSync(CREDENTIALS_PATH);
         }
@@ -2617,8 +2644,14 @@ export class CredentialsManager {
     /**
      * Scrub all API keys from memory to minimize exposure window.
      * Called on app quit and credential clear.
+     *
+     * Nothing is saved after it: the app still runs for a moment while it quits,
+     * and a trial-clock save or a token refresh that landed then wrote the emptied
+     * set over every stored key. A save already waiting for its turn goes first.
      */
     public scrubMemory(): void {
+        this.savePending();
+        this.scrubbed = true;
         // Overwrite each string field with empty before discarding
         for (const key of Object.keys(this.credentials) as (keyof StoredCredentials)[]) {
             const val = this.credentials[key];
@@ -2729,6 +2762,10 @@ export class CredentialsManager {
      * to decide whether to warn.
      */
     private saveCredentials(): boolean {
+        if (this.scrubbed) {
+            console.warn('[CredentialsManager] Not saved: the app is quitting and the keys are already out of memory');
+            return false;
+        }
         // REFUSE to write over a keyring file we could not read at load.
         // `this.credentials` is empty-or-partial in that state, and this method
         // serializes the whole object, so writing would replace intact stored
@@ -2826,6 +2863,10 @@ export class CredentialsManager {
     }
 
     private refuseWriteWhileDegraded(op: string): boolean {
+        if (this.scrubbed) {
+            console.warn(`[CredentialsManager] "${op}" not applied: the app is quitting and the keys are already out of memory`);
+            return true;
+        }
         if (!this.keyringUnreadable && !this.keyMismatchWouldDestroy()) return false;
         // Permanent failure: the user is re-entering by hand and must be allowed
         // to. Mirrors the same escape hatch in saveCredentials() — the two have to
@@ -2866,7 +2907,8 @@ export class CredentialsManager {
             // user's current credentials after a whole-profile restore. Skip to the
             // fallback branch, which is additionally stopped from calling
             // removeKeyringFile(), so BOTH files survive.
-            if (safeStorage.isEncryptionAvailable() && !this.credentialStoresAmbiguous) {
+            // The same goes for a keyring file nothing read (keyringNotRead).
+            if (safeStorage.isEncryptionAvailable() && !this.credentialStoresAmbiguous && !this.keyringNotRead) {
                 const data = JSON.stringify(this.credentials);
                 const encrypted = safeStorage.encryptString(data);
                 const tmpEnc = CREDENTIALS_PATH + '.tmp';
@@ -2920,6 +2962,9 @@ export class CredentialsManager {
                     + '(both credential stores are present and neither can be proven newer). '
                     + 'RECOVERY: if your keys look out of date, quit the app and delete credentials.fallback.enc from the '
                     + 'user-data directory — the keyring file still holds the other set.');
+            } else if (this.keyringNotRead) {
+                console.warn('[CredentialsManager] Saved to the app-managed fallback. The keyring file was not read this session '
+                    + '(the OS keyring was unavailable at launch) and is left as it is: a launch that can read it has both.');
             } else {
                 this.removeKeyringFile();
                 console.warn('[CredentialsManager] OS keyring unavailable; saved via app-managed encrypted fallback (machine-bound, will survive restart)');
@@ -3026,6 +3071,9 @@ export class CredentialsManager {
         // Recomputed from scratch on every load (init() may run more than once).
         this.keyringUnreadable = false;
         this.credentialStoresAmbiguous = false;
+        this.keyringNotRead = false;
+        this.storedSetUnknown = false;
+        this.scrubbed = false;
         // KEY IDENTITY, checked BEFORE anything can be written.
         //
         // Every other protection here reacts to a decrypt that was attempted and
@@ -3074,6 +3122,7 @@ export class CredentialsManager {
             if (fs.existsSync(CREDENTIALS_PATH)) {
                 let keyringAvailable = false;
                 try { keyringAvailable = safeStorage.isEncryptionAvailable(); } catch { keyringAvailable = false; }
+                this.keyringNotRead = !keyringAvailable;
 
                 if (keyringAvailable && fs.existsSync(FALLBACK_PATH)) {
                     try {
@@ -3384,6 +3433,10 @@ export class CredentialsManager {
                     + 'credentials this session. The existing credential file is preserved and saves are DISABLED so it '
                     + 'cannot be overwritten; restart after unlocking your keychain / signing in to your profile.',
                 );
+            } else if (this.keyringNotRead) {
+                this.storedSetUnknown = true;
+                console.warn('[CredentialsManager] There are stored credentials, but the OS keyring is unavailable, so they could not be '
+                    + 'read. Starting without them; the file is kept. RECOVERY: quit and reopen the app, and allow it to use the keychain.');
             } else {
                 console.log('[CredentialsManager] No stored credentials found');
             }

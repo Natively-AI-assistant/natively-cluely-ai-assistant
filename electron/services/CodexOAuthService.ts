@@ -86,19 +86,17 @@ export const CODEX_OAUTH_CALLBACK_PATH = '/auth/callback';
 // proactively so an in-flight request doesn't race a 401.
 export const CODEX_OAUTH_REFRESH_LEAD_MS = 5 * 60 * 1000;
 
-// Proactive re-auth window: if the last successful token exchange
-// (initial login OR refresh) is older than 8 days, the refresh_token is
-// treated as stale and credentials are cleared BEFORE attempting a refresh.
-// OpenAI's ChatGPT OAuth occasionally invalidates refresh_tokens that
-// have been aging too long without a fresh exchange; the result would
-// otherwise be a sudden `invalid_grant` mid-use with no prior warning.
+// Proactive refresh window: 8 days after the last token exchange (login or
+// refresh) the tokens are exchanged again, although the access token is still
+// good (ChatGPT's lives 10 days), so the refresh token does not age unused.
 //
-// This mirrors open-sse's `maxRefreshAgeMs: 691200000` (8 days) and
-// `trackRefreshAt: true` at codex.md:1167 / 1329. The 8-day cap is
-// deliberately shorter than the actual refresh_token lifetime (~30
-// days in normal operation) so the user gets a clean re-auth prompt
-// instead of a broken session.
+// It used to clear the sign-in at 8 days without trying. The access token
+// outlives that, so nothing had refreshed it by then: everyone was signed out
+// 8 days after signing in, also with daily use. Only a refresh the server
+// refuses for good (refreshTokens) ends a sign-in now.
 export const CODEX_OAUTH_MAX_REFRESH_AGE_MS = 8 * 24 * 60 * 60 * 1000;
+
+const REFRESH_TIMEOUT_MS = 15_000;
 
 // Localhost redirect URI is implicit; the codex CLI uses the same scheme.
 function buildRedirectUri(port: number): string {
@@ -233,7 +231,7 @@ function tryListen(server: http.Server, port: number, host = '127.0.0.1'): Promi
  * never completes the browser flow, the promise rejects so the renderer
  * UI doesn't hang forever.
  */
-function startCallbackServer(): { portReady: Promise<number>; waitForCallback: Promise<CallbackResult>; close: () => void } {
+function startCallbackServer(): { portReady: Promise<number>; waitForCallback: Promise<CallbackResult>; close: (reason?: Error) => void } {
   let resolveCallback: ((r: CallbackResult) => void) | null = null;
   let rejectCallback: ((e: Error) => void) | null = null;
   const waitForCallback = new Promise<CallbackResult>((resolve, reject) => {
@@ -272,10 +270,12 @@ function startCallbackServer(): { portReady: Promise<number>; waitForCallback: P
 
   let boundPort = 0;
   let closed = false;
-  const close = () => {
+  // Nothing calls back once it is closed: whoever still waits is told so.
+  const close = (reason?: Error) => {
     if (closed) return;
     closed = true;
     try { server.close(); } catch { /* swallow */ }
+    rejectCallback?.(reason ?? new Error('Codex login was cancelled.'));
   };
 
   // Try preferred port (1455 — matches codex CLI). On EADDRINUSE, pick a
@@ -360,7 +360,9 @@ export class CodexOAuthService extends EventEmitter {
   /** In-flight refresh promise — dedupes concurrent refresh requests. */
   private refreshInFlight: Promise<CodexOAuthTokens | null> | null = null;
   /** Active callback server handle, so signOut / error can close it. */
-  private activeCallbackServer: { close: () => void } | null = null;
+  private activeCallbackServer: { close: (reason?: Error) => void } | null = null;
+  /** Goes up on every sign-in and sign-out: a refresh that was out meanwhile belongs to neither. */
+  private signIn = 0;
 
   private constructor() {
     super();
@@ -474,31 +476,10 @@ export class CodexOAuthService extends EventEmitter {
     if (!tokens || !tokens.refreshToken) return null;
 
     const now = Date.now();
-    // 8-day proactive re-auth: if the last successful token exchange
-    // (initial login OR refresh) is older than 8 days, the refresh
-    // token is treated as stale. Clear credentials BEFORE attempting
-    // a refresh so the UI can re-prompt the user before they hit a
-    // broken call. Mirrors open-sse maxRefreshAgeMs: 691200000.
-    // (codex.md:1167 + 1329)
-    //
-    // If lastRefreshAt is missing (older bundle written before this
-    // check existed), fall back to the access-token expiry as the
-    // "age" — the accessToken is always set with the bundle, so this
-    // gives a sane upper bound. The user just gets prompted to re-auth
-    // earlier than they otherwise would.
-    const lastExchange = tokens.lastRefreshAt ?? tokens.expiresAt;
-    if (lastExchange && now - lastExchange > CODEX_OAUTH_MAX_REFRESH_AGE_MS) {
-      console.warn(
-        `[CodexOAuthService] Refresh token is ${Math.round((now - lastExchange) / (24 * 60 * 60 * 1000))} days old ` +
-        `(cap=${CODEX_OAUTH_MAX_REFRESH_AGE_MS / (24 * 60 * 60 * 1000)}d) — clearing credentials and prompting re-auth`,
-      );
-      this.clearStorage();
-      this.cachedTokens = null;
-      this.emit('login:failed', { reason: 'refresh_token_stale', message: 'Codex session expired — please sign in again.' });
-      return null;
-    }
-
     if (tokens.accessToken && tokens.expiresAt - now > CODEX_OAUTH_REFRESH_LEAD_MS) {
+      // Beside the request, not before it: this token still answers.
+      const lastExchange = tokens.lastRefreshAt ?? tokens.expiresAt;
+      if (now - lastExchange > CODEX_OAUTH_MAX_REFRESH_AGE_MS) void this.refreshTokens();
       return tokens.accessToken;
     }
     const refreshed = await this.refreshTokens();
@@ -515,6 +496,7 @@ export class CodexOAuthService extends EventEmitter {
   public async refreshTokens(): Promise<CodexOAuthTokens | null> {
     if (this.refreshInFlight) return this.refreshInFlight;
 
+    const signIn = this.signIn;
     const inflight = (async () => {
       const tokens = this.cachedTokens || this.loadFromStorage();
       if (!tokens || !tokens.refreshToken) {
@@ -533,6 +515,8 @@ export class CodexOAuthService extends EventEmitter {
             grant_type: 'refresh_token',
             refresh_token: tokens.refreshToken,
           }),
+          // An answer waits for this one when the token has run out.
+          signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
         });
       } catch (e: any) {
         console.error('[CodexOAuthService] Refresh network error:', e?.message || e);
@@ -546,6 +530,7 @@ export class CodexOAuthService extends EventEmitter {
         const combined = errorText.toLowerCase();
         const permanent = ['refresh_token_expired', 'refresh_token_reused', 'refresh_token_invalidated', 'invalid_grant']
           .some((m) => combined.includes(m));
+        if (signIn !== this.signIn) return null;
         if (permanent) {
           console.error('[CodexOAuthService] Refresh token invalid; clearing credentials and requiring re-login.');
           this.cachedTokens = null;
@@ -585,6 +570,8 @@ export class CodexOAuthService extends EventEmitter {
         accountId: claims?.['https://api.openai.com/auth']?.chatgpt_account_id || tokens.accountId,
       };
 
+      // Signed out (or in again) while this was out: saving would undo that.
+      if (signIn !== this.signIn) return null;
       this.cachedTokens = newTokens;
       this.saveToStorage(newTokens);
       this.emit('tokens:refreshed', { expiresAt: newTokens.expiresAt });
@@ -632,11 +619,10 @@ export class CodexOAuthService extends EventEmitter {
     // Hard 5-minute timeout (matches open-sse codex.md:5973). If the user
     // never completes the browser flow, the promise rejects.
     const HARD_TIMEOUT_MS = 5 * 60 * 1000;
+    // It ends the wait below: closing the server alone left this call, and
+    // the one from Settings, open for good.
     const timeoutHandle = setTimeout(() => {
-      const err = new Error('Codex login timed out (5 minutes).');
-      this.emit('login:failed', err);
-      try { close(); } catch { /* swallow */ }
-      this.activeCallbackServer = null;
+      close(new Error('Codex login timed out (5 minutes).'));
     }, HARD_TIMEOUT_MS);
 
     let callback: CallbackResult;
@@ -684,6 +670,7 @@ export class CodexOAuthService extends EventEmitter {
     }
 
     const tokens = await this.exchangeCode(callback.code, redirectUri, codeVerifier);
+    this.signIn++;
     this.cachedTokens = tokens;
     this.saveToStorage(tokens);
     this.emit('login:complete', { email: tokens.email });
@@ -750,6 +737,7 @@ export class CodexOAuthService extends EventEmitter {
   // ---------------------------------------------------------------------------
 
   public signOut(): void {
+    this.signIn++;
     this.cachedTokens = null;
     this.clearStorage();
     if (this.activeCallbackServer) {

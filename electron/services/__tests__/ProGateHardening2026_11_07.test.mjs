@@ -250,7 +250,7 @@ test('the trial clock and the trial-ended mark write on the next tick, not insid
     assert.match(pick(name), /this\.saveSoon\(/, name);
   }
   const soon = cm.slice(cm.indexOf('private saveSoon('), cm.indexOf('\n    }\n', cm.indexOf('private saveSoon(')));
-  assert.match(soon, /setTimeout\(\(\) => \{[\s\S]*this\.saveCredentials\(\)/);
+  assert.match(soon, /setTimeout\(\(\) => this\.savePending\(\), 0\)/);
 });
 
 // ── 2. the offline limit, and legacy licences ────────────────────────────
