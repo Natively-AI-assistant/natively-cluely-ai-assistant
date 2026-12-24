@@ -3479,6 +3479,15 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
     // Per-model reasoning capability from the catalogue, so the thinking
     // dropdown offers what THIS model can actually do.
     const [ninerouterModelMeta, setNinerouterModelMeta] = useState<Record<string, { reasoning?: boolean; thinkingCanDisable?: boolean; thinkingFormat?: string }>>({});
+    // The fields of these two forms as they were last loaded or saved. A key saved on any card,
+    // or a model list that arrives, loads everything again: a field that was edited since keeps
+    // its text (2026-12-24: a proxy address that was being typed was wiped).
+    const loadedGatewayFields = useRef<Record<string, string>>({});
+    const loadGatewayField = (name: string, stored: string, set: React.Dispatch<React.SetStateAction<string>>) => {
+        const loaded = loadedGatewayFields.current[name] ?? '';
+        loadedGatewayFields.current[name] = stored;
+        set((shown) => (shown === loaded ? stored : shown));
+    };
     // Provider visibility filters. `disabledProviders` hides a provider's models
     // without touching its stored credential; `cloudEnabledModels[prov]` narrows
     // which of that provider's models reach the picker (empty = all).
@@ -3851,11 +3860,11 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                     // Prefill stored LiteLLM config so re-saving doesn't silently reset it.
                     // (baseURL is config, not a secret; the key stays masked/blank = keep.)
                     // Also clear the fields when another window removes the proxy.
-                    setLitellmBaseURL(creds.litellmBaseURL || '');
-                    setLitellmMaxTokens(creds.litellmMaxTokens ? String(creds.litellmMaxTokens) : '');
-                    setNinerouterBaseURL((creds as any).ninerouterBaseURL || '');
-                    setNinerouterMaxTokens((creds as any).ninerouterMaxTokens ? String((creds as any).ninerouterMaxTokens) : '');
-                    setNinerouterThinking((creds as any).ninerouterThinking || '');
+                    loadGatewayField('litellmBaseURL', creds.litellmBaseURL || '', setLitellmBaseURL);
+                    loadGatewayField('litellmMaxTokens', creds.litellmMaxTokens ? String(creds.litellmMaxTokens) : '', setLitellmMaxTokens);
+                    loadGatewayField('ninerouterBaseURL', (creds as any).ninerouterBaseURL || '', setNinerouterBaseURL);
+                    loadGatewayField('ninerouterMaxTokens', (creds as any).ninerouterMaxTokens ? String((creds as any).ninerouterMaxTokens) : '', setNinerouterMaxTokens);
+                    loadGatewayField('ninerouterThinking', (creds as any).ninerouterThinking || '', setNinerouterThinking);
                     setNinerouterModelMeta((creds as any).ninerouterModelMeta || {});
                     // Load preferred models
                     const pm: Record<string, string> = {};
@@ -4168,6 +4177,39 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
         return opts;
     };
 
+    /**
+     * The saved default while its provider is set up, switched on and ticked but has
+     * not listed any model: the list is still loading, Ollama is not started, or the
+     * gateway is down. An empty list does not say the model is gone, so the check
+     * below leaves the default alone and the Active Model picker keeps showing it.
+     * modelAvailable() in ipcHandlers.ts never asks for these lists either.
+     * (2026-12-24: opening this page saved the first cloud model over an Ollama
+     * default, and over a gateway's while its list was empty.)
+     */
+    const defaultStillUnlisted = (): { id: string; name: string } | null => {
+        const lists: Record<string, [models: unknown[] | undefined, tag: string]> = {
+            ollama: [ollamaModels, 'Local'],
+            litellm: [litellmModels, 'LiteLLM'],
+            ninerouter: [ninerouterModels, '9Router'],
+            opencode: [opencodeModels, 'OpenCode'],
+            fluxion: [cloudFetchedModels.fluxion, 'Sidrune'],
+            agentrouter: [cloudFetchedModels.agentrouter, 'AgentRouter'],
+        };
+        const isOllama = defaultModel.startsWith('ollama-');
+        const provider = isOllama ? 'ollama' : defaultModel.split('/')[0];
+        const entry = lists[provider];
+        if (!entry || entry[0]?.length || !(isOllama || hasStoredKey[provider])) return null;
+        if (!isProviderEnabled(provider) || !isModelEnabled(provider, defaultModel)) return null;
+        const name = isOllama ? defaultModel.slice('ollama-'.length) : gatewayModelLabel(defaultModel);
+        return { id: defaultModel, name: `${name} (${entry[1]})` };
+    };
+
+    const buildActiveModelOptions = (): { id: string; name: string }[] => {
+        const opts = buildAvailableModelOptions();
+        const saved = defaultStillUnlisted();
+        return !saved || opts.some((o) => o.id === saved.id) ? opts : [...opts, saved];
+    };
+
     const fastModelCandidateKey = buildAvailableModelOptions().map((o) => o.id).join(',');
     useEffect(() => {
         let cancelled = false;
@@ -4198,6 +4240,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
     useEffect(() => {
         if (!credentialsLoaded) return;
         if (defaultModel.startsWith('antigravity:') && antigravityStatus.signedIn && antigravityError) return;
+        if (defaultStillUnlisted()) return;
         const opts = buildAvailableModelOptions();
         if (!defaultModel || opts.some(o => o.id === defaultModel) || opts.length === 0) return;
         // A Codex model that is no longer offered (the CLI catalogue dropped it,
@@ -4212,7 +4255,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
             || opts[0].id;
         setDefaultModel(next);
         window.electronAPI?.setDefaultModel?.(next).catch(console.error);
-    }, [credentialsLoaded, defaultModel, hasStoredKey, preferredModels, isCodexReady, codexCliConfig.model, codexModelCatalog, customProviders, ollamaModels, litellmModels, ninerouterModels, disabledProviders, cloudEnabledModels, antigravityStatus.signedIn, antigravityModels, antigravityError]);
+    }, [credentialsLoaded, defaultModel, hasStoredKey, preferredModels, isCodexReady, codexCliConfig.model, codexModelCatalog, customProviders, ollamaModels, litellmModels, ninerouterModels, opencodeModels, cloudFetchedModels, disabledProviders, cloudEnabledModels, antigravityStatus.signedIn, antigravityModels, antigravityError]);
 
     // Load LiteLLM model IDs only when the proxy is configured. The active-model
     // selector should not expose stale `litellm/...` choices after the proxy is
@@ -4992,6 +5035,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
         const url = ninerouterBaseURL.trim();
         if (!url) return;
         setSavingStatus(prev => ({ ...prev, ninerouter: true }));
+        setKeyWriteError(prev => ({ ...prev, ninerouter: '' }));
         try {
             const parsedMax = parseInt(ninerouterMaxTokens, 10);
             const result = await window.electronAPI.setNinerouterConfig({
@@ -5001,6 +5045,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                 thinking: ninerouterThinking || undefined,
             });
             if (result && result.success) {
+                Object.assign(loadedGatewayFields.current, { ninerouterBaseURL, ninerouterMaxTokens, ninerouterThinking });
                 setSavedStatus(prev => ({ ...prev, ninerouter: true }));
                 setHasStoredKey(prev => ({ ...prev, ninerouter: true }));
                 setNinerouterApiKey('');
@@ -5008,6 +5053,8 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                     .then((models) => setNinerouterModels(Array.isArray(models) ? models.filter(Boolean) : []))
                     .catch(() => setNinerouterModels([]));
                 setTimeout(() => setSavedStatus(prev => ({ ...prev, ninerouter: false })), 2000);
+            } else {
+                setKeyWriteError(prev => ({ ...prev, ninerouter: keyWriteFailureText(result, 'save') }));
             }
         } catch (e) {
             console.error('Failed to save 9Router config:', e);
@@ -5056,6 +5103,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
     const handleRemoveNinerouter = () => setPendingConfirm({ kind: 'ninerouter' });
 
     const performRemoveNinerouter = async () => {
+        setKeyWriteError(prev => ({ ...prev, ninerouter: '' }));
         try {
             const result = await window.electronAPI.setNinerouterConfig({ apiKey: '', baseURL: '' });
             if (result && result.success) {
@@ -5074,6 +5122,8 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                     const { ninerouter: _removed, ...rest } = prev;
                     return rest;
                 });
+            } else {
+                setKeyWriteError(prev => ({ ...prev, ninerouter: keyWriteFailureText(result, 'remove') }));
             }
         } catch (e) {
             console.error('Failed to remove 9Router config:', e);
@@ -5087,6 +5137,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
         const url = litellmBaseURL.trim();
         if (!url) return;
         setSavingStatus(prev => ({ ...prev, litellm: true }));
+        setKeyWriteError(prev => ({ ...prev, litellm: '' }));
         try {
             const parsedMax = parseInt(litellmMaxTokens, 10);
             const result = await window.electronAPI.setLitellmConfig({
@@ -5095,6 +5146,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                 maxTokens: Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : undefined,
             });
             if (result && result.success) {
+                Object.assign(loadedGatewayFields.current, { litellmBaseURL, litellmMaxTokens });
                 setSavedStatus(prev => ({ ...prev, litellm: true }));
                 setHasStoredKey(prev => ({ ...prev, litellm: true }));
                 setLitellmApiKey('');
@@ -5102,6 +5154,8 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                     .then((models) => setLitellmModels(Array.isArray(models) ? models.filter(Boolean) : []))
                     .catch(() => setLitellmModels([]));
                 setTimeout(() => setSavedStatus(prev => ({ ...prev, litellm: false })), 2000);
+            } else {
+                setKeyWriteError(prev => ({ ...prev, litellm: keyWriteFailureText(result, 'save') }));
             }
         } catch (e) {
             console.error('Failed to save LiteLLM config:', e);
@@ -5117,6 +5171,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
     const handleRemoveLitellm = () => setPendingConfirm({ kind: 'litellm' });
 
     const performRemoveLitellm = async () => {
+        setKeyWriteError(prev => ({ ...prev, litellm: '' }));
         try {
             const result = await window.electronAPI.setLitellmConfig({ apiKey: '', baseURL: '' });
             if (result && result.success) {
@@ -5132,6 +5187,8 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                     const { litellm: _removed, ...rest } = prev;
                     return rest;
                 });
+            } else {
+                setKeyWriteError(prev => ({ ...prev, litellm: keyWriteFailureText(result, 'remove') }));
             }
         } catch (e) {
             console.error('Failed to remove LiteLLM config:', e);
@@ -5437,7 +5494,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                         containerClassName={AIP_ACTIVE_SELECT_CONTAINER}
                         minLabel={HERO_MODEL_PICKER_MIN_LABEL}
                         value={defaultModel}
-                        options={buildAvailableModelOptions()}
+                        options={buildActiveModelOptions()}
                         onChange={(val) => {
                             setDefaultModel(val);
                             // @ts-ignore - persist as default + update runtime + broadcast
@@ -6392,6 +6449,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                                 />
                             )}
                         </div>
+                        {keyWriteError.litellm && <p className="text-[10px] aip-danger-fg" role="alert">{keyWriteError.litellm}</p>}
                     </div>
                 </div>
             </div>
@@ -6579,6 +6637,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                                 />
                             )}
                         </div>
+                        {keyWriteError.ninerouter && <p className="text-[10px] aip-danger-fg" role="alert">{keyWriteError.ninerouter}</p>}
                         {ninerouterTest.message && (
                             <p className={`text-[10px] ${ninerouterTest.ok ? 'aip-ok-fg' : 'aip-danger-fg'}`} role="status">
                                 {ninerouterTest.message}
@@ -7054,7 +7113,9 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                                 setTechnicalInterviewVisionFirst(next);
                                 const api: any = window.electronAPI;
                                 if (api?.setTechnicalInterviewVisionFirst) {
-                                    api.setTechnicalInterviewVisionFirst(next);
+                                    api.setTechnicalInterviewVisionFirst(next)
+                                        .then((r: any) => { if (r?.success === false) setTechnicalInterviewVisionFirst(!next); })
+                                        .catch(() => setTechnicalInterviewVisionFirst(!next));
                                 } else {
                                     window.electronAPI?.setTechnicalInterviewDirectVision?.(next);
                                 }
@@ -7164,7 +7225,11 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                                         onChange={() => {
                                             const next = { ...providerDataScopes, [key]: !allowed };
                                             setProviderDataScopes(next);
-                                            window.electronAPI?.setProviderDataScopes?.(next);
+                                            // Refused means the old scopes still apply: "off" would
+                                            // promise that nothing is sent (2026-12-24).
+                                            window.electronAPI?.setProviderDataScopes?.(next)
+                                                .then((r) => { if (r?.success === false) setProviderDataScopes(providerDataScopes); })
+                                                .catch(() => setProviderDataScopes(providerDataScopes));
                                         }}
                                     />
                                 </div>

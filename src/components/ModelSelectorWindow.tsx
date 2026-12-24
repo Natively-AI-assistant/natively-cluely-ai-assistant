@@ -99,6 +99,8 @@ const ModelSelectorWindow = () => {
         // change could land after the reload it triggered and overwrite the
         // fresher list with the stale one.
         let runToken = 0;
+        // Ollama's models as the last load read them; null until the first one has.
+        let ollamaListed: string[] | null = null;
 
         const loadModels = async () => {
             const myToken = ++runToken;
@@ -145,6 +147,7 @@ const ModelSelectorWindow = () => {
                 } catch (e) {
                     // Ignore ollama errors here
                 }
+                ollamaListed = ollamaModels;
 
                 // Build the list
                 const models: ModelOption[] = [];
@@ -323,11 +326,22 @@ const ModelSelectorWindow = () => {
         const unsubCatalogue = window.electronAPI?.onLiveCatalogUpdated?.((data) => {
             if (data?.provider && LIVE_CATALOGUE_PROVIDERS.has(data.provider)) loadModels();
         });
+        // Nothing announces an Ollama that is started, or gets a model, later on: its rows
+        // were missing until a restart (2026-12-24). So every opening asks it, and only a
+        // model that is not listed yet reloads: a busy Ollama answers with none.
+        const unsubShown = window.electronAPI?.onModelSelectorShown?.(() => {
+            window.electronAPI?.getAvailableOllamaModels?.()
+                .then((models) => {
+                    if (!cancelled && ollamaListed && models?.some((m) => !ollamaListed?.includes(m))) loadModels();
+                })
+                .catch(() => { /* not running: the list stays as it is */ });
+        });
         return () => {
             cancelled = true;
             unsubscribe?.();
             unsubCredentials?.();
             unsubCatalogue?.();
+            unsubShown?.();
         };
     }, []);
 
