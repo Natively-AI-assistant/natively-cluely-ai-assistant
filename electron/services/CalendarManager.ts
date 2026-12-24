@@ -10,6 +10,7 @@ import { describeOAuthError, renderOAuthCallbackPage, type OAuthCallbackOutcome 
 import type { CalendarEvent, CalendarEventProvider, CalendarSourceId, CalendarSourceStatus } from './calendar/providers/types';
 import { CalendarSourceError } from './calendar/providers/types';
 import { calendarSourcesFor, createCalendarProviders } from './calendar/providers/registry';
+import { throughLockSync, writeFileAtomicSync } from './outputs/atomicFile';
 import { mergeCalendarEvents } from './calendar/providers/mergeEvents';
 import {
     CALENDAR_BACKGROUND_REFRESH_MS,
@@ -572,10 +573,7 @@ export class CalendarManager extends EventEmitter {
             name: this.accountName,
         });
 
-        const encrypted = safeStorage.encryptString(data);
-        const tmpPath = TOKEN_PATH + '.tmp';
-        fs.writeFileSync(tmpPath, encrypted);
-        fs.renameSync(tmpPath, TOKEN_PATH);
+        writeFileAtomicSync(TOKEN_PATH, safeStorage.encryptString(data));
     }
 
     private loadTokens() {
@@ -584,7 +582,7 @@ export class CalendarManager extends EventEmitter {
         try {
             if (!safeStorage.isEncryptionAvailable()) return;
 
-            const encrypted = fs.readFileSync(TOKEN_PATH);
+            const encrypted = throughLockSync(() => fs.readFileSync(TOKEN_PATH));
             const decrypted = safeStorage.decryptString(encrypted);
             const data = JSON.parse(decrypted);
 

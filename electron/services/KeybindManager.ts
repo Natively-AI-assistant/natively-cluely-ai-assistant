@@ -1,6 +1,5 @@
 import { app, globalShortcut, Menu, BrowserWindow, ipcMain } from 'electron';
 import path from 'path';
-import fs from 'fs';
 import {
     type KeybindRegistrationFailures,
     NO_REGISTRATION_FAILURES,
@@ -12,6 +11,7 @@ import { isRegisterableAccelerator, probeAccelerator } from './acceleratorValida
 import { buildChordTable, type Win32Chord } from './winChord';
 import { buildMacEditChordTable, type MacEditChord } from './macEditChord';
 import { SettingsManager } from './SettingsManager';
+import { readTextFileSync, writeFileAtomicSync } from './outputs/atomicFile';
 
 export interface KeybindConfig {
     id: string;
@@ -318,14 +318,20 @@ export class KeybindManager {
         this.windowHelper = windowHelper;
     }
 
+    /** The user's shortcuts are saved but could not be read (another program held the file): read again before the next change, never written over. */
+    private unread = false;
+
     private load() {
         // 1. Load Defaults
         DEFAULT_KEYBINDS.forEach(kb => this.keybinds.set(kb.id, { ...kb }));
 
         // 2. Load Overrides
+        this.unread = true;
         try {
-            if (fs.existsSync(this.filePath)) {
-                const data = JSON.parse(fs.readFileSync(this.filePath, 'utf-8'));
+            const saved = readTextFileSync(this.filePath);
+            this.unread = false;
+            if (saved.state === 'read') {
+                const data = JSON.parse(saved.text);
 
                 // Migrate renamed IDs so saved user customizations survive renames
                 const ID_MIGRATIONS: Record<string, string> = {
@@ -393,14 +399,13 @@ export class KeybindManager {
     }
 
     private save() {
+        if (this.unread) return;
         try {
             const data = Array.from(this.keybinds.values()).map(kb => ({
                 id: kb.id,
                 accelerator: kb.accelerator
             }));
-            const tmpPath = this.filePath + '.tmp';
-            fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2));
-            fs.renameSync(tmpPath, this.filePath);
+            writeFileAtomicSync(this.filePath, JSON.stringify(data, null, 2));
         } catch (error) {
             console.error('[KeybindManager] Failed to save keybinds:', error);
         }
@@ -415,6 +420,7 @@ export class KeybindManager {
     }
 
     public setKeybind(id: string, accelerator: string) {
+        if (this.unread) this.load();
         if (!this.keybinds.has(id)) return;
 
         // Refuse an accelerator Electron cannot convert rather than persisting it
@@ -462,6 +468,7 @@ export class KeybindManager {
     public resetKeybinds() {
         this.keybinds.clear();
         DEFAULT_KEYBINDS.forEach(kb => this.keybinds.set(kb.id, { ...kb }));
+        this.unread = false; // the saved ones are to go
         SettingsManager.getInstance().set('globalShortcutsEnabled', true);
         this.save();
         this.registerGlobalShortcuts();
