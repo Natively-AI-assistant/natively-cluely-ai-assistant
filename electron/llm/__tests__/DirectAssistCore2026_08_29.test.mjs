@@ -1303,6 +1303,9 @@ test('history shed for budget takes its carried screenshots with it, so no image
   const history = [
     { role: 'user', content: `old turn ${'x'.repeat(6_000)}`, imagePaths: [shot] },
     { role: 'assistant', content: 'ok' },
+    // The last question is made shorter instead, so the one to go is an older one.
+    { role: 'user', content: 'and the next one?' },
+    { role: 'assistant', content: 'fine' },
   ];
 
   const roomy = prepareDirectAssistPrompt(baseInput({ history }));

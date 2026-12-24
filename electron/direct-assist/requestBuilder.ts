@@ -108,6 +108,7 @@ const truncationMarker = (fileName: string, totalChars: number): string =>
   + `request. Do not infer or extrapolate anything from the missing part.]`;
 /** Bare marker kept for the unstructured legacy path, which has no file name. */
 const REFERENCE_CONTEXT_TRUNCATION_MARKER = '\n[TRUNCATED: the rest of this reference material is NOT available in this request. Do not infer or extrapolate anything from the missing part.]';
+const MESSAGE_TRUNCATION_MARKER = '\n[TRUNCATED: the rest of this message is NOT available in this request. Do not infer or extrapolate anything from the missing part.]';
 const REFERENCE_SECTION_SEPARATOR = '\n\n---\n\n';
 /** A section carrying less than this is a stub, not evidence — the file is
  *  reported as omitted instead of being shown as a name plus two sentences. */
@@ -287,12 +288,12 @@ export function tailTranscriptToFit(transcript: string, maxChars: number): strin
 
 /** Last resort for a pre-rendered reference string with no file structure to
  *  share out — truncation from the front is all that is available. */
-function truncateToFit(text: string, maxChars: number): string {
+function truncateToFit(text: string, maxChars: number, marker = REFERENCE_CONTEXT_TRUNCATION_MARKER): string {
   if (!text) return '';
   if (text.length <= maxChars) return text;
-  const room = maxChars - REFERENCE_CONTEXT_TRUNCATION_MARKER.length;
+  const room = maxChars - marker.length;
   return room > MIN_REFERENCE_BODY_CHARS
-    ? `${text.slice(0, room)}${REFERENCE_CONTEXT_TRUNCATION_MARKER}`
+    ? `${text.slice(0, room)}${marker}`
     : '';
 }
 
@@ -804,6 +805,9 @@ const VOICE_DRIVEN_DROP_ORDER: readonly DropOrderField[] =
  *  dropped instead. */
 const SHRINKABLE_FIELDS: readonly DropOrderField[] = ['referenceContext', 'meetingTranscript'];
 const MIN_SHRUNK_FIELD_CHARS = 400;
+/** What the last question's own words and its answer leave to the files and the
+ *  speech, or a quarter of the room when that is less. */
+const CHARS_LEFT_BY_LAST_EXCHANGE = 4_000;
 /** Escaping (& < >) expands a body after it is sized, so a shrink target can
  *  still overshoot. Re-aim a few times before giving up and dropping. */
 const SHRINK_ATTEMPTS = 4;
@@ -896,14 +900,21 @@ export function prepareDirectAssistPrompt(input: DirectAssistRequestInput | Dire
   }
 
   // Gives up the oldest turn; the last question first gives up part of its
-  // screenshots' text, which can be longer than a small window (2026-12-25).
+  // screenshots' text, which can be longer than a small window (2026-12-25),
+  // then the end of its own words: "now add validation to step3" is about the
+  // code pasted there.
+  const leastScreenText = (turn: DirectAssistNormalizedHistoryTurn): number => MIN_SHRUNK_FIELD_CHARS * Math.max(1, turn.imageCount);
   const dropOldestTurn = (overflow: number): void => {
     const oldest = parts.history[0];
-    const text = oldest.imageDescription;
     // The overflow counts escaped characters, so it is taken as a share.
-    const left = Math.floor(text.length * (1 - overflow / Math.max(1, escapeXmlData(text).length)));
-    if (parts.history.length === 2 && left >= MIN_SHRUNK_FIELD_CHARS * Math.max(1, oldest.imageCount)) {
-      parts.history[0] = { ...oldest, imageDescription: capScreenText(text, left) };
+    const left = (text: string): number => Math.floor(text.length * (1 - overflow / Math.max(1, escapeXmlData(text).length)));
+    const screenLeft = left(oldest.imageDescription);
+    const wordsLeft = left(oldest.content);
+    if (parts.history.length === 2 && screenLeft >= leastScreenText(oldest)) {
+      parts.history[0] = { ...oldest, imageDescription: capScreenText(oldest.imageDescription, screenLeft) };
+      markShortened('history');
+    } else if (parts.history.length === 2 && wordsLeft >= MIN_SHRUNK_FIELD_CHARS) {
+      parts.history[0] = { ...oldest, content: truncateToFit(oldest.content, wordsLeft, MESSAGE_TRUNCATION_MARKER) };
       markShortened('history');
     } else {
       parts.history.shift();
@@ -912,8 +923,11 @@ export function prepareDirectAssistPrompt(input: DirectAssistRequestInput | Dire
 
   // In a long session the oldest chat turns give way before the files and the
   // speech are made smaller: after 11 screenshot questions a fifth of them was
-  // left (2026-12-25). The newest stay: the last exchange up to three quarters
-  // of the room, older turns up to a third, their equal share beside the two.
+  // left (2026-12-25). The newest stay: older turns up to a third of the room,
+  // their equal share beside the two, the last exchange up to three quarters.
+  // Once only what was typed is left of its question, it may take all but
+  // CHARS_LEFT_BY_LAST_EXCHANGE: a long paste is worth more there than all of
+  // the speech.
   if (parts.history.length > 1 && (referenceWant || meetingWant)) {
     const withoutChat: MutablePromptParts = { ...parts, history: [] };
     const baseLength = renderUserPrompt(request, withoutChat).length;
@@ -924,10 +938,12 @@ export function prepareDirectAssistPrompt(input: DirectAssistRequestInput | Dire
     const wholeLength = renderUserPrompt(request, withoutChat).length;
     const room = request.maxContextChars - baseLength;
     let chatLength = renderUserPrompt(request, parts).length - baseLength;
-    const chatOverflow = (): number => Math.min(
-      wholeLength + chatLength - request.maxContextChars,
-      chatLength - room * (parts.history.length > 2 ? 1 / 3 : 3 / 4),
-    );
+    const chatRoom = (): number => {
+      if (parts.history.length > 2) return room / 3;
+      const [question] = parts.history;
+      return question.imageDescription.length > leastScreenText(question) ? room * 3 / 4 : room - Math.min(room / 4, CHARS_LEFT_BY_LAST_EXCHANGE);
+    };
+    const chatOverflow = (): number => Math.min(wholeLength + chatLength - request.maxContextChars, chatLength - chatRoom());
     while (parts.history.length > 1 && chatOverflow() > 0) {
       dropOldestTurn(chatOverflow());
       chatLength = renderUserPrompt(request, parts).length - baseLength;
