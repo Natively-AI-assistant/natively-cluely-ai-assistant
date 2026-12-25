@@ -835,6 +835,15 @@ export class IntelligenceEngine extends EventEmitter {
         try {
             (require('./llm/answerPathWarmup') as typeof import('./llm/answerPathWarmup')).scheduleAnswerPathWarmup();
         } catch { /* the first answer just runs cold */ }
+        // And take large attached files into memory: the first question read them from the disk while the
+        // app stood still (five files of 200 pages 1.1 s, 2026-12-25). In small steps, for every meeting.
+        setTimeout(() => {
+            if (this.meetingConversationId !== id) return;
+            try {
+                const { ModesManager } = require('./services/ModesManager') as typeof import('./services/ModesManager');
+                void ModesManager.getInstance().readActiveReferencesAhead().catch(() => { /* the question reads them itself */ });
+            } catch { /* same */ }
+        }, 2500).unref?.();
     }
 
     /**

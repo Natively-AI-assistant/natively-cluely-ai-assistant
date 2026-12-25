@@ -22439,6 +22439,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         void (async () => {
           try {
             await ModesManager.getInstance().prewarmModeReferenceIndex(activeMode.id);
+            if (appState.getIsMeetingActive()) await ModesManager.getInstance().readActiveReferencesAhead();
           } catch (warmErr: any) {
             console.warn('[IPC] mode reference prewarm failed (non-fatal):', warmErr?.message);
           }

@@ -1774,6 +1774,11 @@ export class ModeContextRetriever {
         }
     }
 
+    /** See ModeHybridRetriever.readAhead. */
+    public async readReferencesAhead(files: ModeReferenceFile[], pause: () => Promise<void>): Promise<void> {
+        await this.ensureHybridRetriever()?.readAhead(files, pause);
+    }
+
     /**
      * Lazily create (and cache) the hybrid retriever. Returns null when the
      * database isn't available yet — callers degrade to lexical.
