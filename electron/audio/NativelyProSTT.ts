@@ -9,7 +9,7 @@ import { streamingStttWsOptions } from './dnsHelpers';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { nextVoiceEpoch, voiceIdFromLabel } from './sttDiarization';
 import { SttReopenMark, type SttReopen } from './sttReopen';
-import { GAP_DEFAULTS, pcmRms } from './sttGapRecovery';
+import { GAP_DEFAULTS, pcmRms, SpeechLevel } from './sttGapRecovery';
 import { ServerDoor } from './serverDoor';
 
 /**
@@ -164,8 +164,6 @@ export class NativelyProSTT extends EventEmitter {
     private buffer: Buffer[] = [];
     private bufferedBytes = 0;
     private static readonly BUFFER_MAX_MS = 30_000;
-    /** What stays of a pause when the buffer is full: enough to end a sentence. */
-    private static readonly KEPT_PAUSE_MS = 700;
     /** Audio buffered since the pauses were last taken out. */
     private bytesSincePauses = Infinity;
     private bufferOverflowReported = false;
@@ -620,7 +618,8 @@ export class NativelyProSTT extends EventEmitter {
                 }
             }
             // Log first few buffered chunks so we can tell if audio is arriving before connect
-            if (this.buffer.length <= 3 || this.buffer.length % 100 === 0) {
+            // (a full buffer stays at one length: that was a line for every chunk of a long outage).
+            if (this.buffer.length <= 3 || (this.buffer.length % 100 === 0 && !this.bufferOverflowReported)) {
                 const wsState = this.ws ? ['CONNECTING','OPEN','CLOSING','CLOSED'][this.ws.readyState] || this.ws.readyState : 'null';
                 console.log(`[NativelyProSTT:${this.channel}] Buffering chunk (buffer=${this.buffer.length}, isConnected=${this.isConnected}, ws=${wsState})`);
             }
@@ -644,10 +643,13 @@ export class NativelyProSTT extends EventEmitter {
         // Nothing new to find before another second of audio is in.
         if (this.bytesSincePauses < 1_000 * bytesPerMs) return;
         this.bytesSincePauses = 0;
+        // A quiet voice is not a pause.
+        const level = new SpeechLevel();
+        const rms = this.buffer.map((chunk) => { const r = pcmRms(chunk); level.hear(r, chunk.length / bytesPerMs); return r; });
         let quiet = 0;
-        this.buffer = this.buffer.filter((chunk) => {
-            quiet = pcmRms(chunk) < GAP_DEFAULTS.speechRms ? quiet + chunk.length : 0;
-            return quiet <= NativelyProSTT.KEPT_PAUSE_MS * bytesPerMs;
+        this.buffer = this.buffer.filter((chunk, i) => {
+            quiet = rms[i] < level.rms ? quiet + chunk.length : 0;
+            return quiet <= GAP_DEFAULTS.keptPauseMs * bytesPerMs;
         });
         this.bufferedBytes = this.buffer.reduce((sum, chunk) => sum + chunk.length, 0);
     }
