@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dist = (rel) => pathToFileURL(path.resolve(here, '../../../dist-electron/electron', rel)).href;
-const { trimUserContentToFit, userContentRoomChars, DESIGN_OMITTED_NOTE } = await import(dist('llm/localContextTrim.js'));
+const { trimUserContentToFit, userContentRoomTokens, DESIGN_OMITTED_NOTE } = await import(dist('llm/localContextTrim.js'));
 
 /** What the guard did before: lines off the top until it fits, one line always left. */
 function oldTrim(text, maxChars) {
@@ -69,8 +69,8 @@ describe('ordinary content is cut exactly as before', () => {
   test('the room is what the old test computed', () => {
     // estimateTokens(sys) + estimateTokens(user) + 2000 <= max, four characters to a token.
     const sys = 'x'.repeat(1001); // 251 tokens
-    assert.equal(userContentRoomChars(4096, sys), (4096 - 2000 - 251) * 4);
-    assert.equal(userContentRoomChars(1000, sys), 0);
+    assert.equal(userContentRoomTokens(4096, sys), 4096 - 2000 - 251);
+    assert.equal(userContentRoomTokens(1000, sys), 0);
   });
 });
 
@@ -156,7 +156,7 @@ describe('every local-model trim goes through it', () => {
   test('no line-by-line cut is left in LLMHelper', async () => {
     const { readFileSync } = await import('node:fs');
     const source = readFileSync(path.resolve(here, '../../LLMHelper.ts'), 'utf8');
-    assert.equal((source.match(/trimUserContentToFit\(/g) || []).length, 3, 'callOllama, streamWithOllama, fitContextForCurrentModel');
+    assert.equal((source.match(/trimUserContentToTokens\(/g) || []).length, 3, 'callOllama, streamWithOllama, fitContextForCurrentModel');
     assert.ok(!/lines\.shift\(\)/.test(source));
   });
 });

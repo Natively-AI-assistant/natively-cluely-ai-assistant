@@ -31,7 +31,8 @@ import { getVisionCapabilityStore, normalizeVisionBaseURL, storedVisionAnswer, s
 import { VisionProbe, VISION_PROBE_QUESTION, VISION_PROBE_SYSTEM } from "./llm/visionProbe"
 import { parseOpenRouterVision } from "./llm/providerVisionData"
 import { COMPOSED_CONVERSATION } from "./llm/composedPromptTrim"
-import { trimUserContentToFit, userContentRoomChars } from "./llm/localContextTrim"
+import { trimUserContentToTokens, userContentRoomTokens } from "./llm/localContextTrim"
+import { promptTokens } from "./llm/promptTokens"
 import { orderNotesRungs, qualifiesForNotes, resolveModelLimits, type ModelLimits } from "./llm/notesModelLimits"
 import { getModelCapabilities, ollamaRequestContext, selectPromptTier, estimateTokens, truncateTranscriptToFit, getOpenAiMaxOutput, getOpenAiReasoningEffort, claudeAcceptsSamplingParams, claudeThinkingParam, claudeLowLatencyEffort, type OpenAiReasoningEffort, type PromptTier, type ModelCapabilities } from "./llm/modelCapabilities"
 import { GeminiPromptCache } from "./llm/GeminiPromptCache"
@@ -4148,12 +4149,9 @@ export class LLMHelper {
     if (maxContextTokens >= 100_000) return text;
     const reserved = reservedOutputTokens ?? 2000;
     const cap = Math.floor(maxContextTokens * 0.8);
-    const totalFor = (s: string) => caps.promptBudgetTokens + reserved + estimateTokens(s);
-    if (totalFor(text) <= cap) return text;
     // Oldest lines first, as before; the design on the table is kept whole or
-    // left out whole (see localContextTrim). `totalFor(s) <= cap`, solved for
-    // the length of s at four characters to a token.
-    return trimUserContentToFit(text, Math.max(0, Math.floor(cap - caps.promptBudgetTokens - reserved) * 4));
+    // left out whole (see localContextTrim).
+    return trimUserContentToTokens(text, Math.max(0, Math.floor(cap - caps.promptBudgetTokens - reserved)));
   }
 
   // Trim a transcript array to fit within the active model's prompt budget.
@@ -4200,12 +4198,12 @@ export class LLMHelper {
       // window requested below as num_ctx (ollamaRequestContext).
       let userContent = prompt;
       const maxCtx = ollamaRequestContext(ollamaModel);
-      let total = estimateTokens(sys) + estimateTokens(userContent) + 2000;
+      let total = promptTokens(sys) + promptTokens(userContent) + 2000;
       if (total > maxCtx) {
         console.warn('[Ollama] context overflow', { model: ollamaModel, total, max: maxCtx });
         // Oldest lines first, as before — but never half of the design on the
         // table (see localContextTrim).
-        userContent = trimUserContentToFit(userContent, userContentRoomChars(maxCtx, sys));
+        userContent = trimUserContentToTokens(userContent, userContentRoomTokens(maxCtx, sys));
       }
       const userMessage: any = { role: 'user', content: userContent };
       if (images) userMessage.images = images;
@@ -15448,10 +15446,10 @@ let isMultimodal = !!(imagePaths?.length);
     const ollamaNumCtx = ollamaRequestContext(ollamaModel);
     {
       const maxCtx = ollamaNumCtx;
-      const total = estimateTokens(systemPrompt) + estimateTokens(userContent) + 2000;
+      const total = promptTokens(systemPrompt) + promptTokens(userContent) + 2000;
       if (total > maxCtx) {
         console.warn('[Ollama] context overflow', { model: ollamaModel, total, max: maxCtx });
-        userContent = trimUserContentToFit(userContent, userContentRoomChars(maxCtx, systemPrompt));
+        userContent = trimUserContentToTokens(userContent, userContentRoomTokens(maxCtx, systemPrompt));
       }
     }
 
