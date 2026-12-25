@@ -39,6 +39,8 @@ describe('what was typed comes back', () => {
         'underlined words': page(p('see ', text('C++ basics', 'underline'), ' and C++'), p('th', text('e plan', 'underline'), 's'), p('1+', text('2', 'underline'), '+3')),
         'a table typed with Shift+Enter': page(p('| a | b |', br, '| --- | --- |', br, '| 1 | 2 |')),
         'code signs, a reference, a title line': page(p('```js'), p('use `npm test`'), p('[1]: https://x.example "note"'.replace('https://', '')), p('Title', br, '===', br, 'x')),
+        'spaces a line starts with after Shift+Enter': page(p('Agenda', br, '  - budget', br, '    40k', br, ' x'), bullets([p('a', br, '  b')], 'c'), numbers([p('a', br, '   b')]), boxes([p('a', br, '  b', br, ' c')], 'd')),
+        'a list under a line that ends in two spaces': page(bullets([p('a  '), bullets('b')]), numbers([p('a  '), numbers('b')])),
         'a line break in a checkbox': page(boxes([p('Send deck', br, 'to Priya', br, 'by Friday')], 'Next')),
         'bold that ends in a sign': page(p('the ', text('big:', 'bold'), 'item'), p(text('予算：', 'bold'), '40万円'), p(text('note:', 'italic'), 'x')),
         'signs typed inside a bullet': page(bullets('a', '- b', '# c', '2. d', '---', '+ e'), numbers('- f', '3) g')),
@@ -63,6 +65,24 @@ describe('what was typed comes back', () => {
                 assert.equal(shown(once), shown(page(block, p('after'))), said);
                 assert.equal(shown(readBack(once)), shown(once), `${said}: saved twice`);
             }
+        }
+    });
+
+    test('in a list inside a list, saving again and again adds no spaces to such a line', () => {
+        for (const inner of [bullets, numbers]) for (const outer of [bullets, numbers]) for (const spaces of ['', ' ', '   ', '     ']) {
+            const doc = page(outer([p('a'), inner([p('b', br, `${spaces}next`)])]));
+            let stored = notes.serialize(doc);
+            for (let i = 0; i < 4; i++) stored = notes.serialize(schema.nodeFromJSON(notes.parse(stored)).toJSON());
+            assert.match(shown(notes.parse(stored)), new RegExp(`b⏎ {0,${spaces.length}}next`), JSON.stringify(stored));
+        }
+    });
+
+    test('a long run of spaces is read at once', () => {
+        for (const page of [`a${' '.repeat(50_000)}b`, `- ${' '.repeat(50_000)}b`, `a  \n${' '.repeat(50_000)}b`]) {
+            const from = performance.now();
+            assert.match(shown(notes.parse(page)), /b/);
+            const took = performance.now() - from; // was 2.4 s, is about 1 ms
+            assert.ok(took < 800, `${took.toFixed(0)} ms`);
         }
     });
 
