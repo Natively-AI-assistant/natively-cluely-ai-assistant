@@ -78,8 +78,20 @@ export function screenPromotedCodingSignals(question: string | null | undefined)
 // the interviewer dictated. Inventing a different entry point makes the answer
 // uncompilable against the editor the user is actually typing in.
 
-/** A fenced code block anywhere in the question. */
-const FENCED_BLOCK_RE = /```[\s\S]*?```/;
+/** Every fenced block in the question. */
+const FENCED_BLOCK_RE = /```([\s\S]*?)```/g;
+const PROSE_TAG_RE = /^(?:te?xt|text|plain(?:text)?|md|markdown|e?mail)$/i;
+const CODE_MARK_RE = /[={}<>\\]|\w\(|\[\w|;\s*$|^\s*(?:def|class|import|function|func|fn|public|private|package|#include|print|SELECT|INSERT|UPDATE|CREATE|WITH|DELETE)\b/m;
+/** Code between ``` marks. People also put a mail or a sentence there: "Translate this: ```We meet on Friday```" was
+ *  answered as a programming task (2026-12-26). A block without words (sample input, numbers) counts as code. */
+function hasFencedCode(q: string): boolean {
+  for (const [, block] of q.matchAll(FENCED_BLOCK_RE)) {
+    const tag = /^[ \t]*([\w+#.-]+)[ \t]*\n/.exec(block)?.[1];
+    if (tag && !PROSE_TAG_RE.test(tag)) return true;
+    if (CODE_MARK_RE.test(block) || !/\p{L}{3,}/u.test(block)) return true;
+  }
+  return false;
+}
 
 /** Declaration headers across the languages this product actually sees. */
 const SIGNATURE_RE = new RegExp(
@@ -135,7 +147,7 @@ const TEMPLATE_PHRASE_RE =
 export function detectSuppliedCodeTemplate(question: string | undefined | null): boolean {
   const q = (question || '').trim();
   if (!q) return false;
-  if (FENCED_BLOCK_RE.test(q)) return true;
+  if (hasFencedCode(q)) return true;
   if (SIGNATURE_RE.test(q)) return true;
   if (TEMPLATE_PHRASE_RE.test(q)) return true;
   return false;
@@ -160,7 +172,7 @@ export function detectSuppliedCodeTemplate(question: string | undefined | null):
 export function detectStructuralCodeTemplate(question: string | undefined | null): boolean {
   const q = (question || '').trim();
   if (!q) return false;
-  return FENCED_BLOCK_RE.test(q) || SIGNATURE_RE.test(q);
+  return hasFencedCode(q) || SIGNATURE_RE.test(q);
 }
 
 // A SHORT question whose subject is a demonstrative — the words a person uses

@@ -104,9 +104,15 @@ export function lastYearVerdict(sentence: string, ctx: LastYearFixContext | null
   const oneFigure = process.env.NATIVELY_LAST_YEAR_ONE_FIGURE !== '0' && (ctx.counted?.length ?? 0) > 0;
   if (figures.length < (oneFigure ? 1 : 2) || figures.some((v) => ctx.saidLastYear.has(v))) return null;
   const years = new Set<number>(); const dated = new Set<number>();
+  // The phrase dates its own part of the sentence: "We cut churn from 18% to 11%, and last year we also opened a second
+  // office" became "in 2023 we also opened a second office" (2026-12-26). A part that only points back ("..., and that
+  // was last year") is about what stands before it.
+  const part = clauseOfPhrase(sentence);
+  const own = new Set(numbersIn(part));
+  const pointsBack = own.size === 0 && (/^[\s*_"'(-]*$/.test(part.replace(PHRASE_RE, '')) || (/\b(?:that|this|it|both|which)\b/i.test(part) && part.trim().split(/\s+/).length <= 7));
   for (const line of ctx.lines) {
     const shared = figures.filter((v) => line.numbers.has(v));
-    if (shared.length < 2) continue;
+    if (shared.length < 2 || !(pointsBack || shared.some((v) => own.has(v)))) continue;
     years.add(line.year); shared.forEach((v) => dated.add(v));
   }
   // Only the part of the sentence the phrase stands in: "36 audits last year, plus my ISO 9001 internal auditor

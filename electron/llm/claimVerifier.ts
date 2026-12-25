@@ -681,6 +681,10 @@ export const isClosingFiller = (sentence: string): boolean => CLOSING_FILLER_RE.
  */
 export { denyUnbackedYes, dropUnlinkedWork, verdictNoticeOf, verdictQuestion };
 
+/** Where a sentence starts, in any script. With A to Z only, a Russian, Hindi or Chinese answer was one long sentence
+ *  to the experience gate, and nothing of it was shown before it was finished (2026-12-26). */
+export const SENTENCE_START_RE = /(?<=[.!?।])\s+(?=[*"'(«„“\p{Lu}\p{Lo}])|(?<=[。！？])(?=[^」』”）\s])/gu;
+
 export function dropClosingFiller(question: string, answer: string): string {
   if (!isToolExperienceQuestion(question)) return answer;
   const text = String(answer ?? '');
@@ -689,7 +693,7 @@ export function dropClosingFiller(question: string, answer: string): string {
   const tail = gistAt >= 0 ? text.slice(gistAt) : '';
   const words = (t: string) => t.split(/\s+/).filter(Boolean).length;
   for (let pass = 0; pass < 2; pass++) {
-    const starts = [...body.matchAll(/(?<=[.!?])\s+(?=[*"'(A-Z])/g)].map((m) => (m.index ?? 0) + m[0].length);
+    const starts = [...body.matchAll(SENTENCE_START_RE)].map((m) => (m.index ?? 0) + m[0].length);
     const lastStart = starts.length ? starts[starts.length - 1] : 0;
     const last = body.slice(lastStart);
     const hit = CLOSING_FILLER_RE.exec(last);
