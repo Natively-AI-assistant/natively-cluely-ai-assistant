@@ -54,8 +54,11 @@ export interface PcmFrame {
     durMs: number;
     /** RMS of the int16 samples. */
     rms: number;
-    /** The other side's voice out of the loudspeakers, which this provider does not take (holdsEchoBack). */
-    echo?: boolean;
+    /**
+     * The other side is heard at that moment, and out of the loudspeakers this provider does
+     * not take it (holdsEchoBack): their voice, or a sound no text has come of lately.
+     */
+    echo?: 'voice' | 'sound';
 }
 
 export interface SpeechClip {
@@ -128,6 +131,8 @@ export const GAP_DEFAULTS = {
     liveFinalsKeepMs: 600_000,
     /** What was said this long before a live text arrived may not be in it yet. */
     textDelayMs: 1_500,
+    /** After the final line of a sentence only this much. */
+    finalDelayMs: 300,
     /** After an error the sentence on screen waits this long for its final line. */
     cutOffWaitMs: 3_000,
     /** Live text older than this was taken back by the provider, not cut off. */
@@ -138,10 +143,19 @@ export const GAP_DEFAULTS = {
     cutOffMinWords: 3,
     /** At most this much of an unanswered connection's audio is sent again. */
     resendMs: 30_000,
+    /** After so many reconnects without a word it is noise, also when nothing else shows that the service works. */
+    unheardStalls: 3,
     /** A connection that has just opened, with the audio that waited for it, has this long to answer. */
     openGraceMs: 5_000,
     /** The other side's voice is in the room this long after its last sound (natively-api, lib/echoGate.js). */
     echoTailMs: 600,
+    /** A sound no text came of for this long is not their voice: typing, or a noise on the line. */
+    voiceTextMs: 6_000,
+    /** Theirs shorter than this ("mm-hm") cuts no hole into what is sent again. */
+    shortEchoMs: 1_200,
+    /** The microphone hears them when it is loud for this share of what they certainly say, and this much was said. */
+    heardShare: 0.35,
+    heardMinMs: 2_000,
     /**
      * A provider that does not say when it is open is taken as open when no error came for this long.
      * More than the 20 s gRPC gives a connect: until then a stream may hold all the audio and answer yet.
@@ -497,6 +511,16 @@ export function stallBackoffMs(consecutive: number, stallMs: number, maxMs: numb
 
 // ── Per-source tracker ───────────────────────────────────────────────────
 
+/** The frames of every stretch of `kind` that lasts `minMs` or longer. */
+function longStretches(frames: PcmFrame[], minMs: number, kind: (f: PcmFrame) => boolean): Set<PcmFrame> {
+    const out = new Set<PcmFrame>();
+    let run: PcmFrame[] = [];
+    const end = () => { if (run.reduce((ms, f) => ms + f.durMs, 0) >= minMs) for (const f of run) out.add(f); run = []; };
+    for (const f of frames) { if (kind(f)) run.push(f); else end(); }
+    end();
+    return out;
+}
+
 interface LiveFinal { text: string; atMs: number; no: number }
 /** A line put back by a recovery, and when it was said. */
 interface RecoveredLine { text: string; fromMs: number; toMs: number }
@@ -505,6 +529,7 @@ interface RecoveredLine { text: string; fromMs: number; toMs: number }
 export class SttGapTracker {
     readonly ring: PcmRingBuffer;
     outage: Outage | null = null;
+    private lastOutage: Outage | null = null;
     /** The sentence on screen: live text since the last final line. Its final comes over the same connection, or never. */
     live: { text: string; atMs: number } | null = null;
     private liveFinals: LiveFinal[] = [];
@@ -527,6 +552,11 @@ export class SttGapTracker {
     private dropWarned = false;
     private loudAtMs = -Infinity;
     private textAtMs = -Infinity;
+    /** The first sound since the last text. */
+    private loudFromMs: number | null = null;
+    /** When text came, as far back as the audio is kept. */
+    private textTimes: number[] = [];
+    private lastWasFinal = false;
 
     constructor(
         readonly source: SttSource,
@@ -538,7 +568,7 @@ export class SttGapTracker {
     }
 
     /** Capture path. Returns true when the watchdog declares a stall. `echo`: see PcmFrame. */
-    onAudio(chunk: Buffer, sampleRate: number, nowMs: number, watchdog: boolean, echo: boolean = false): boolean {
+    onAudio(chunk: Buffer, sampleRate: number, nowMs: number, watchdog: boolean, echo?: PcmFrame['echo']): boolean {
         if (!chunk || chunk.length < 2 || !(sampleRate > 0)) return false;
         const durMs = pcmDurationMs(chunk.length, sampleRate);
         const frame: PcmFrame = { pcm: Buffer.from(chunk), sampleRate, startMs: nowMs - durMs, durMs, rms: pcmRms(chunk), ...(echo ? { echo } : {}) };
@@ -556,8 +586,9 @@ export class SttGapTracker {
         if (this.quietSinceMs === null) this.quietSinceMs = frame.startMs;
         if (frame.rms >= this.opts.speechRms) {
             this.loudAtMs = nowMs;
+            this.loudFromMs ??= nowMs;
             // No text comes of it, and that is as it should be: not a sign of a dead connection.
-            if (!echo) this.speechMsSinceQuiet += durMs;
+            if (echo !== 'voice') this.speechMsSinceQuiet += durMs;
         }
         // Stopped right after it had opened, a connection took what it was about to answer with it.
         if (!watchdog || (this.reopened && nowMs - this.openedAtMs < this.opts.openGraceMs)) return false;
@@ -571,22 +602,94 @@ export class SttGapTracker {
             stallSpeechMs: this.opts.stallSpeechMs,
         })) return false;
 
-        // A stall during an open outage keeps that outage (its start is the hole's start).
-        if (!this.outage) this.openOutage('stall', this.quietSinceMs - this.opts.textDelayMs, this.quietSinceMs - this.opts.textDelayMs);
-        this.consecutiveStalls++;
-        this.quietSinceMs = nowMs;
-        this.speechMsSinceQuiet = 0;
+        this.beginStall(nowMs);
         return true;
     }
 
-    /** Somebody speaks here right now: there is sound, and text has been coming of it, or is not due yet. */
-    isSpeaking(nowMs: number): boolean {
-        return nowMs - this.loudAtMs < this.opts.echoTailMs
-            && (nowMs - this.textAtMs < this.opts.stallMs || this.speechMsSinceQuiet < this.opts.stallSpeechMs);
+    private beginStall(nowMs: number): void {
+        // A stall during an open outage keeps that outage (its start is the hole's start).
+        if (!this.outage) this.openOutage('stall', this.unansweredFrom(nowMs), this.unansweredFrom(nowMs));
+        this.consecutiveStalls++;
+        this.quietSinceMs = nowMs;
+        this.speechMsSinceQuiet = 0;
     }
 
-    /** No text has come since the stall before the last one. */
-    get stalledAgain(): boolean { return this.consecutiveStalls > 1; }
+    /** What was said since here may not have come as text. */
+    private unansweredFrom(nowMs: number): number {
+        // After a final line nothing older is missing: its last words came a second time (2026-12-25).
+        return (this.quietSinceMs ?? nowMs) - (this.lastWasFinal ? this.opts.finalDelayMs : this.opts.textDelayMs);
+    }
+
+    /**
+     * This connection is being replaced. True when it leaves speech unanswered: as after a stall,
+     * the next one gets it, also when that speech had just been given to this one.
+     */
+    leavesUnanswered(nowMs: number): boolean {
+        if (this.outage) {
+            const taken = this.reopened;
+            this.reopened = false;
+            return taken;
+        }
+        if (this.speechMsSinceQuiet < this.opts.textDelayMs) return false;
+        this.beginStall(nowMs);
+        return true;
+    }
+
+    /**
+     * What is heard here right now: a voice when text has been coming of it, or is not due
+     * yet. Every sound counted as one: while the interviewer typed or their line was noisy, a
+     * dead microphone connection was not noticed, and the user's answer was lost (2026-12-25).
+     */
+    heardAt(nowMs: number): PcmFrame['echo'] {
+        if (nowMs - this.loudAtMs >= this.opts.echoTailMs) return undefined;
+        return nowMs - Math.max(this.textAtMs, this.loudFromMs ?? -Infinity) < this.opts.voiceTextMs ? 'voice' : 'sound';
+    }
+
+    hadTextSince(ms: number): boolean { return this.textAtMs >= ms; }
+
+    /** Text came of what was heard here at `atMs`. */
+    private gaveText(atMs: number): boolean {
+        let lo = 0; let hi = this.textTimes.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (this.textTimes[mid] < atMs) lo = mid + 1; else hi = mid; }
+        return lo < this.textTimes.length && this.textTimes[lo] - atMs < this.opts.voiceTextMs;
+    }
+
+    /**
+     * Whether the microphone hears this side: loudspeakers, not a headset. It is loud then
+     * whenever somebody certainly speaks here. Null: too little was said to tell.
+     */
+    private isHeardBy(mic: PcmFrame[]): boolean | null {
+        let ms = 0; let loud = 0;
+        for (const f of mic) {
+            if (!f.echo || !this.gaveText(f.startMs)) continue;
+            ms += f.durMs;
+            if (f.rms >= this.opts.speechRms) loud += f.durMs;
+        }
+        return ms < this.opts.heardMinMs ? null : loud >= ms * this.opts.heardShare;
+    }
+
+    private wasOut(atMs: number): boolean {
+        const o = this.outage ?? this.lastOutage;
+        return !!o && atMs >= o.startMs && atMs <= (o.recoveredAtMs ?? Infinity);
+    }
+
+    /** Loud for most of the time since the last text, as speech is and typing is not: no outage yet, but soon. */
+    private seemsUnanswered(nowMs: number): boolean {
+        const ms = nowMs - (this.quietSinceMs ?? nowMs);
+        return ms >= this.opts.voiceTextMs && this.speechMsSinceQuiet >= ms * this.opts.heardShare;
+    }
+
+    /** Which of the microphone's audio is this side's voice. */
+    echoIn(mic: PcmRingBuffer, nowMs: number): (f: PcmFrame) => boolean {
+        const heard = this.isHeardBy(mic.range(-Infinity, nowMs));
+        if (heard === false) return () => false;
+        // While this side's own connection is out, no text can tell a voice from a noise.
+        if (heard) return (f) => f.echo === 'voice' || (!!f.echo && (this.wasOut(f.startMs) || (f.startMs >= (this.quietSinceMs ?? nowMs) && this.seemsUnanswered(nowMs))));
+        return (f) => f.echo === 'voice' && (nowMs - f.startMs < this.opts.voiceTextMs || this.gaveText(f.startMs));
+    }
+
+    /** Stalls since the last text. */
+    get stallsInARow(): number { return this.consecutiveStalls; }
 
     /**
      * A retryable provider error. The outage starts a little before it, or before the last
@@ -596,8 +699,10 @@ export class SttGapTracker {
     onProviderError(nowMs: number): void {
         this.lastErrorMs = nowMs;
         this.reopened = false;
+        // Noise until now, but a question may be asked while it is gone: 87 s late in the transcript (2026-12-25).
+        this.heardNothing = false;
         if (this.outage) return;
-        const unansweredFrom = (this.quietSinceMs ?? nowMs) - this.opts.textDelayMs;
+        const unansweredFrom = this.unansweredFrom(nowMs);
         this.openOutage('error', Math.min(nowMs - this.opts.errorPrerollMs, unansweredFrom), unansweredFrom);
     }
 
@@ -612,14 +717,21 @@ export class SttGapTracker {
         this.lastLineMs = stampMs;
         const cutoff = nowMs - this.opts.liveFinalsKeepMs;
         if (this.liveFinals.length > 2000 || this.liveFinals[0].atMs < cutoff) {
-            this.liveFinals = this.liveFinals.filter((f) => f.atMs >= cutoff).slice(-2000);
+            // The last ones always: after an hour asleep the words before it came a second time (2026-12-25).
+            this.liveFinals = this.liveFinals.filter((f, i, all) => f.atMs >= cutoff || i >= all.length - 10).slice(-2000);
         }
     }
 
     /** Any transcript proves the connection works. Returns the outage it closed, if any. */
     onTranscript(text: string, isFinal: boolean, nowMs: number): Outage | null {
         this.consecutiveStalls = 0;
-        if (text.trim()) this.textAtMs = nowMs;
+        if (text.trim()) {
+            this.textAtMs = nowMs;
+            this.loudFromMs = null;
+            while (this.textTimes.length && this.textTimes[0] < nowMs - this.opts.capMs) this.textTimes.shift();
+            if (!this.textTimes.length || nowMs - this.textTimes[this.textTimes.length - 1] >= 200) this.textTimes.push(nowMs);
+        }
+        this.lastWasFinal = isFinal;
         const closed = this.closeOutage(nowMs);
         if (isFinal) this.noteFinal(text, nowMs);
         else if (text.trim()) this.live = { text, atMs: nowMs };
@@ -636,6 +748,7 @@ export class SttGapTracker {
         closed.linesBefore = this.lines;
         closed.afterMs = this.lastLineMs;
         this.outage = null;
+        this.lastOutage = closed;
         this.dropWarned = false;
         return closed;
     }
@@ -652,15 +765,16 @@ export class SttGapTracker {
      * And not the other side's voice: a new connection of our relay takes everything for a moment,
      * and up to 30 s of what the interviewer said became the user's words (2026-12-25).
      */
-    unansweredAudio(nowMs: number): Buffer[] {
+    unansweredAudio(nowMs: number, other?: SttGapTracker): Buffer[] {
         if (!this.outage || this.reopened) return [];
         const frames = this.ring.range(Math.max(this.unansweredFromMs, nowMs - this.opts.resendMs), nowMs);
         const rate = frames.at(-1)?.sampleRate;
         const out: Buffer[] = [];
         let piece: PcmFrame[] = [];
         const close = () => { if (piece.length) out.push(Buffer.concat(piece.map((f) => f.pcm))); piece = []; };
+        const theirs = other ? longStretches(frames, this.opts.shortEchoMs, other.echoIn(this.ring, nowMs)) : new Set<PcmFrame>();
         for (const f of frames) {
-            if (f.sampleRate !== rate || f.echo) continue;
+            if (f.sampleRate !== rate || theirs.has(f)) continue;
             piece.push(f);
             if (piece.reduce((ms, p) => ms + p.durMs, 0) >= 100) close();
         }
@@ -696,6 +810,7 @@ export class SttGapTracker {
     reset(): void {
         this.ring.clear();
         this.outage = null;
+        this.lastOutage = null;
         this.live = null;
         this.liveFinals = [];
         this.recoveredLines = [];
@@ -711,6 +826,9 @@ export class SttGapTracker {
         this.dropWarned = false;
         this.loudAtMs = -Infinity;
         this.textAtMs = -Infinity;
+        this.loudFromMs = null;
+        this.textTimes = [];
+        this.lastWasFinal = false;
     }
 
     private openOutage(reason: OutageReason, startMs: number, unansweredFromMs: number): void {
@@ -1016,18 +1134,31 @@ export class SttGapRecoveryCoordinator {
         let stalled = false;
         try {
             const now = this.now();
-            const echo = source === 'mic' && !!this.deps.holdsEchoBack?.() && this.trackers.system.isSpeaking(now);
+            const echo = source === 'mic' && this.deps.holdsEchoBack?.() ? this.trackers.system.heardAt(now) : undefined;
             stalled = this.trackers[source].onAudio(chunk, sampleRate, now, this.deps.watchdogEnabled(source), echo);
         } catch { return; }
-        if (stalled) {
-            this.log('warn', `[SttGap] ${source}: speech going in, no transcript coming out; reconnecting`);
-            this.restarting = source;
-            const unanswered = () => this.trackers[source].unansweredAudio(this.now());
-            try { this.deps.restartStt(source, unanswered); } catch (e: any) { this.log('warn', `[SttGap] ${source}: reconnect failed: ${e?.message ?? e}`); }
-            this.restarting = null;
-            this.keepCutOff(source);
-            this.assumeOpen(source);
-        }
+        if (!stalled) return;
+        this.log('warn', `[SttGap] ${source}: speech going in, no transcript coming out; reconnecting`);
+        this.restart(source);
+    }
+
+    /**
+     * Another language was picked, often because no text comes. What was said since the last
+     * text went with the connection that did not understand it, or was dead (2026-12-25).
+     */
+    onLanguageChanged(source: SttSource): void {
+        if (!this.active || !this.deps.watchdogEnabled(source) || !this.trackers[source].leavesUnanswered(this.now())) return;
+        this.log('info', `[SttGap] ${source}: another language, and speech without a transcript; it goes to the new connection`);
+        this.restart(source);
+    }
+
+    private restart(source: SttSource): void {
+        this.restarting = source;
+        const unanswered = () => this.trackers[source].unansweredAudio(this.now(), source === 'mic' ? this.trackers.system : undefined);
+        try { this.deps.restartStt(source, unanswered); } catch (e: any) { this.log('warn', `[SttGap] ${source}: reconnect failed: ${e?.message ?? e}`); }
+        this.restarting = null;
+        this.keepCutOff(source);
+        this.assumeOpen(source);
     }
 
     onProviderError(source: SttSource): void {
@@ -1058,7 +1189,7 @@ export class SttGapRecoveryCoordinator {
         if (!outage || tracker.outage !== outage) return;
         // Noise in the room at the level of speech: it stalls again and again, and an hour of
         // it would be heard a second time, word for word nothing. The next text ends it.
-        if (tracker.stalledAgain && tracker.heardNothing) return;
+        if (tracker.stallsInARow > 1 && tracker.heardNothing) return;
         if (source === 'system') this.otherSideDue++;
         this.enqueue({ outage: tracker.closeOutage(this.now())!, tries: 0 });
     }
@@ -1194,7 +1325,12 @@ export class SttGapRecoveryCoordinator {
         const gen = this.generation;
         const tracker = this.trackers[outage.source];
         const transcribers = clips.length ? this.deps.transcribers(outage.source) : [];
-        if (!transcribers.length) tracker.heardNothing = outage.reason === 'stall';
+        // Nobody can listen again (Natively). There was no word in it when the service has written the
+        // other channel's since the reconnect; when it answers neither, the next connection may get one.
+        if (!transcribers.length) {
+            const other = this.trackers[outage.source === 'mic' ? 'system' : 'mic'];
+            tracker.heardNothing = outage.reason === 'stall' && (other.hadTextSince(tracker.openedAtMs) || tracker.stallsInARow >= this.opts.unheardStalls);
+        }
         if (!clips.length) return;
         if (!transcribers.length) {
             this.log('warn', `[SttGap] ${outage.source}: ${clips.length} missed clip(s), but no transcriber is allowed to recover them`);

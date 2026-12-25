@@ -45,7 +45,7 @@ test('NativelyProSTT.stop() resets buffer-overflow latch and dropped-chunk count
 
     const BUFFER_MAX_CHUNKS = 1500; // 30 s, as much as the server keeps itself (2026-12-25)
     const OVERFLOW_BY = 50; // push 1550 total — guaranteed > cap
-    const chunk = Buffer.alloc(640); // 20 ms at 16 kHz
+    const chunk = Buffer.alloc(640, 0x10); // 20 ms at 16 kHz, loud: silence makes room without a loss (2026-12-25)
 
     // ── Session 1 ─────────────────────────────────────────────────────────
     stt.start();
