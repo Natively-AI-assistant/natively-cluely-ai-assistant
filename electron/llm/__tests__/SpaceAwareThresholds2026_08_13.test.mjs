@@ -73,8 +73,14 @@ test('RAGRetriever passes the space-resolved minSimilarity to searchSimilar (bot
   process.env.NATIVELY_MIN_SIMILARITY_BY_SPACE = JSON.stringify({ 'gemini:gemini-embedding-2:768': 0.19 });
   const { retriever, captured } = makeRetrieverCapture();
   await retriever.retrieve('what was decided?', 'meeting-1').catch(() => {});
-  await retriever.retrieveGlobal?.('what was decided across meetings?')?.catch?.(() => {});
-  assert.ok(captured.length >= 1, 'searchSimilar must have been called');
+  const inOne = captured.length;
+  await retriever.retrieveGlobal('what was decided across meetings?').catch(() => {});
+  assert.ok(inOne >= 1, 'searchSimilar must have been called');
+  // Over all meetings a search that found nothing (this stand-in finds nothing) is followed by one for the
+  // closest few, without a threshold (2026-12-26). Every other search carries the resolved value.
+  const closest = captured.pop();
+  assert.deepEqual([closest.minSimilarity, closest.limit, closest.spaceKey], [-1, 4, 'gemini:gemini-embedding-2:768']);
+  assert.ok(captured.length > inOne, 'the search over all meetings');
   for (const options of captured) {
     assert.equal(options.minSimilarity, 0.19,
       'the env-overridden per-space value must reach VectorStore');
