@@ -44,7 +44,7 @@ export function includesPlannerTerm(text: string, term: string): boolean {
   if (needle.length < 4 || /\d/.test(needle)) return false;
   const words: string[] = haystack.match(/[a-z][a-z-]*/g) || [];
   return words.some((word: string) =>
-    word.length >= 4 && (levenshtein1(word, needle)
+    word.length >= 4 && ((Math.abs(word.length - needle.length) <= 1 && levenshtein1(word, needle))
       // Common English inflection can change two suffix characters ("weigh" →
       // "weighs", "study" → "studies"). This bounded suffix rule remains
       // token-only and never fuzzes acronyms, IDs, or numeric ordinals.
