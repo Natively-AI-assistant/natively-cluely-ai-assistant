@@ -54,7 +54,21 @@ async function openManager(api = {}) {
     await app.act(async () => { tab.querySelector('input').dispatchEvent(new app.win.KeyboardEvent('keydown', { key: 'Enter' })); });
     await app.settle();
   };
-  return { app, page, row, prompt, button, rename, shows: (text) => app.body.textContent.includes(text) };
+  /** Opens the card of a new notes section and fills it. */
+  const addSection = async (title, description) => {
+    await app.click(button('Add section'));
+    const fields = () => app.body.querySelectorAll('input').filter((el) => ['Section title', 'Instructions for Natively'].includes(el.getAttribute('placeholder')));
+    await app.type(fields()[0], title);
+    await app.type(fields()[1], description);
+    return {
+      typed: () => fields().map((field) => field.value),
+      key: async (key, more = {}) => {
+        await app.act(async () => { fields()[0].dispatchEvent(new app.win.KeyboardEvent('keydown', { key, ...more })); });
+        await app.settle();
+      },
+    };
+  };
+  return { app, page, row, prompt, button, rename, addSection, shows: (text) => app.body.textContent.includes(text) };
 }
 
 describe('Modes Manager: a prompt that is not saved yet', { skip }, () => {
@@ -130,6 +144,50 @@ describe('Modes Manager: a change the main process refuses', { skip }, () => {
     await app.click(button('Remove template'), 400);
     assert.ok(shows('Failed to remove template.'));
     assert.ok(shows('Open tickets'));
+    await page.unmount();
+  });
+
+  for (const [how, answer] of [['refused', refused], ['failed', async () => { throw new Error('no answer'); }]]) {
+    test(`a new notes section that was ${how} says so and keeps what was typed`, async () => {
+      const { app, page, shows, addSection } = await openManager({ modesAddNoteSection: answer });
+      const card = await addSection('Next steps', 'Who does what, by when');
+      await card.key('Enter');
+      assert.ok(shows('Failed to add section.'));
+      assert.deepEqual(card.typed(), ['Next steps', 'Who does what, by when']);
+      assert.equal(app.callsTo('modesAddNoteSection').length, 1);
+      await page.unmount();
+    });
+  }
+});
+
+describe('Modes Manager: a new notes section', { skip }, () => {
+  test('a second Return before the answer adds it only once', async () => {
+    let stored;
+    const { app, page, addSection, shows } = await openManager({ modesAddNoteSection: () => new Promise((resolve) => { stored = resolve; }) });
+    const card = await addSection('Next steps', '');
+    await card.key('Enter');
+    await card.key('Enter');
+    assert.equal(app.callsTo('modesAddNoteSection').length, 1);
+    await app.act(async () => { stored({ success: true, section: { id: 's2', modeId: 'a', title: 'Next steps', description: '', sortOrder: 1 } }); });
+    await app.settle();
+    assert.ok(shows('Next steps'));
+    assert.deepEqual(card.typed(), [], 'the card is gone');
+    await page.unmount();
+  });
+
+  test('the Return or Escape of an input method does not end it, nor the renaming of a mode', async () => {
+    const { app, page, row, addSection } = await openManager();
+    const card = await addSection('会議', '');
+    for (const key of ['Enter', 'Escape']) await card.key(key, { isComposing: true, keyCode: 229 });
+    assert.deepEqual(card.typed(), ['会議', '']);
+    await card.key('Escape');
+
+    const tab = row('Support desk');
+    await app.act(async () => { tab.querySelector('span').dispatchEvent(new app.win.MouseEvent('dblclick')); });
+    await app.type(tab.querySelector('input'), '夜間');
+    for (const key of ['Enter', 'Escape']) await app.act(async () => { tab.querySelector('input').dispatchEvent(new app.win.KeyboardEvent('keydown', { key, isComposing: true, keyCode: 229 })); });
+    assert.equal(tab.querySelector('input').value, '夜間');
+    assert.deepEqual(app.calls.filter(([name]) => name === 'modesAddNoteSection' || name === 'modesUpdate'), []);
     await page.unmount();
   });
 });
