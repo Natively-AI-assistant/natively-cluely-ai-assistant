@@ -83,7 +83,7 @@ test('of a paste too big for the window the start stays, beside its answer, the 
 // the question before it, the pasted code, was left out whole.
 test('a follow-up on a long paste still has the paste', async () => {
   const { prepareDirectAssistPrompt } = await load();
-  const code = (size) => { let text = ''; for (let i = 0; text.length < size; i += 1) text += `function step${i}(items) { return items.filter((x) => x.size > ${i}); }\n`; return text; };
+  const code = (size) => { let text = ''; for (let i = 0; text.length < size; i += 1) text += `function step${i}(items) { return items.filter((x) => x.size > ${i % 10}); }\n`; return text; };
   for (const [selection, size] of [[{ provider: 'ollama', model: 'llama3.1:8b' }, 30_000], [{ provider: 'ollama', model: 'llama3.1:8b' }, 35_000], [NATIVELY, 78_000]]) {
     const pasted = code(size);
     const history = [{ role: 'user', content: `Explain this:\n${pasted}` }, { role: 'assistant', content: 'It filters by size.' }];

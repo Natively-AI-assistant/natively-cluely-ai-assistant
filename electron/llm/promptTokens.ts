@@ -12,9 +12,15 @@
 //
 // The weights lie between what the tokenizers of Qwen 3 and gpt-oss count in
 // 20,000 characters of each of 40 languages. Text without accents or other
-// scripts is counted as before, to the token.
+// scripts is counted as before, to the token, but for tables of numbers: Qwen
+// and Gemma make a token of every digit, and of the space or sign in front of a
+// number. A price list of 26,800 characters is 14,000 to 23,000 tokens, not 6,700.
 
 const PLAIN = 0.25;
+const DIGIT = 1;
+/** A stretch of the text, some lines or a part of a long one, is a table when more than one in this many of its characters is a digit. */
+const TABLE_DIGITS = 12;
+const STRETCH = { min: 60, max: 200 };
 const ACCENTED = 1.5;
 /** In Vietnamese most words carry an accent, and the tokenizers know them. */
 const VIETNAMESE = 0.45;
@@ -50,13 +56,31 @@ const SCRIPTS: ReadonlyArray<readonly [from: number, to: number, tokens: number]
 const TOKENS_BY_ROW = new Float32Array(0x1000).fill(PLAIN);
 for (const [from, to, tokens] of SCRIPTS) TOKENS_BY_ROW.fill(tokens, from >> 4, (to >> 4) + 1);
 
+const isDigit = (unit: number): boolean => unit >= 0x30 && unit <= 0x39;
+const isLetter = (unit: number): boolean => unit >= 0xc0 || (unit >= 0x41 && unit <= 0x5a) || (unit >= 0x61 && unit <= 0x7a);
+
 export function promptTokens(text: string): number {
   if (!text) return 0;
   let accented = 0;
   let vietnamese = 0;
   let more = 0;
+  let start = 0;
+  let digits = 0;
+  let digitTokens = 0;
   for (let i = 0; i < text.length; i += 1) {
     const unit = text.charCodeAt(i);
+    if (isDigit(unit)) {
+      const before = i ? text.charCodeAt(i - 1) : 0x41;
+      digits += 1;
+      digitTokens += isDigit(before) || isLetter(before) ? 1 : 2;
+    }
+    const length = i + 1 - start;
+    if (length === STRETCH.max || (unit === 0x0a && length >= STRETCH.min) || i + 1 === text.length) {
+      if (digits * TABLE_DIGITS > length) more += digitTokens * (DIGIT - PLAIN);
+      start = i + 1;
+      digits = 0;
+      digitTokens = 0;
+    }
     if (unit < 0xc0) continue;
     if (unit < 0x250) accented += 1;
     else {

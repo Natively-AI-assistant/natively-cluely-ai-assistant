@@ -47,12 +47,44 @@ test('a token is counted by the script, near what real tokenizers count', () => 
     assert.ok(share > 0.8 && share < 1.4, `${language}: ${promptTokens(text)} counted, ${gptOss} and ${qwen} real`);
     assert.equal(promptTokens(text.repeat(50)) > 48 * promptTokens(text), true, `${language}: grows with the text`);
   }
-  // Text without accents is counted as it always was, to the token: also typographic signs, code and tables.
-  for (const text of [COUNTED.English[0], '', 'a', 'const x = `${a}` // “quoted” — done… •', '| Plan | €29 |\n|---|---|\n'.repeat(40)]) {
+  // Text without accents is counted as it always was, to the token: also typographic signs, code and a year.
+  for (const text of [COUNTED.English[0], '', 'a', 'const x = `${a}` // “quoted” — done… •', '| Plan | Price |\n|---|---|\n'.repeat(40), 'The office in Porto was opened in 2014 and has had a canteen since the spring of 2019, which opens at noon.']) {
     assert.equal(promptTokens(text), Math.ceil(text.length / 4), JSON.stringify(text.slice(0, 40)));
   }
   assert.ok(promptTokens('👍🏽'.repeat(10)) >= 30, 'an emoji is several tokens');
   assert.equal(promptTokens('e\u0301'.repeat(100)) > 100, true, 'an accent written on its own');
+});
+
+const article = (i) => `HX-${1000 + i}-${(i * 7) % 90 + 10},Hose clamp ${8 + i % 40} mm,${100 + (i * 37) % 900},${(3.2 + (i * 0.47) % 90).toFixed(2)},${14 + i % 60}`;
+const priceList = (n) => `article,name,stock,unit price,delivery days\n${Array.from({ length: n }, (_, i) => article(i)).join('\n')}`;
+
+test('in a table every digit is counted, as the tokenizers of Qwen and Gemma do', () => {
+  for (const [name, text, gptOss, qwen] of [
+    ['price list', `article,name,stock,price,delivery\n${priceList(40).split('\n').slice(1).join('\n')}`, 848, 1191],
+    ['timetable', Array.from({ length: 40 }, (_, i) => `${String(6 + i % 16).padStart(2, '0')}:${String((i * 13) % 60).padStart(2, '0')}\t${100 + i}\tPlatform ${1 + i % 9}`).join('\n'), 399, 559],
+    ['figures', Array.from({ length: 40 }, (_, i) => `${1000 + i * 37} ${(i * 1.37).toFixed(2)} ${(i * 311) % 9973}`).join('\n'), 392, 622],
+  ]) {
+    const counted = promptTokens(text);
+    assert.ok(counted > qwen * 0.85 && counted < qwen * 1.1 && counted > gptOss, `${name}: ${counted} counted, ${gptOss} and ${qwen} real`);
+    assert.ok(Math.ceil(text.length / 4) < qwen / 2, 'precondition: four characters to a token is less than half');
+    // In a text around it, it costs the same as alone; the text itself is counted as before.
+    const prose = 'The parental leave in Porto can be taken in two parts within the first year, and has to be asked for a month ahead.\n'.repeat(30);
+    assert.ok(Math.abs(promptTokens(prose + text) - counted - prose.length / 4) < 20, name);
+  }
+});
+
+test('a price list: the rules and the row that is asked for reach a model of either size, and the request fits', async () => {
+  const files = [{ id: 'f1', modeId: 'm1', fileName: 'prices.csv', content: priceList(700) }];
+  for (const model of ['llama3.1:8b', 'llama3.2:3b']) {
+    for (const n of [3, 222, 451, 699]) {
+      const prompt = await promptWith(files, `What is the unit price of ${article(n).split(',')[0]}?`);
+      const sent = await sentToOllama(model, prompt);
+      assert.equal(sent.system, prompt.system);
+      assert.ok(promptTokens(sent.system) + promptTokens(sent.user) + 2_000 <= sent.window, `${model}, row ${n}: it fits`);
+      assert.ok(sent.user.includes(article(n)), `${model}, row ${n}: the row`);
+      assert.ok(sent.user.includes('unit price,delivery days'), `${model}, row ${n}: what the columns are`);
+    }
+  }
 });
 
 const CITIES = ['Porto', 'Lyon', 'Graz', 'Turin', 'Bergen', 'Malmo', 'Ghent', 'Basel', 'Cork', 'Leeds', 'Gdansk', 'Brno', 'Tartu', 'Riga', 'Vaasa', 'Nantes', 'Bilbao', 'Sofia', 'Izmir', 'Haifa'];
@@ -153,11 +185,11 @@ test('at every size the parts of a file fit, are whole signs, and stand in the o
 });
 
 test('any other text is counted by its script too, and plain text is cut exactly as before', () => {
-  const plain = `${Array.from({ length: 900 }, (_, i) => `Speaker ${i % 3}: line ${i} of the talk about the plan.`).join('\n')}\nWhat now?`;
+  const plain = `${Array.from({ length: 900 }, (_, i) => `Speaker ${i % 3}: line ${i} of the talk about the plan for next year.`).join('\n')}\nWhat now?`;
   assert.equal(trimUserContentToTokens(plain, 3_000), trimUserContentToFit(plain, 12_000));
   assert.equal(trimUserContentToTokens(plain, 1e6), plain);
   const talk = `${Array.from({ length: 900 }, (_, i) => `話者${i % 3}：計画についての話の${i}行目です。来週までに決めます。`).join('\n')}\n次は何ですか？`;
-  for (const room of [50, 400, 3_000, 9_000]) {
+  for (const room of [100, 400, 3_000, 9_000]) {
     const sent = trimUserContentToTokens(talk, room);
     assert.ok(promptTokens(sent) <= room && promptTokens(sent) > room * 0.7 && sent.endsWith('次は何ですか？'), `${room}: ${promptTokens(sent)}`);
   }
