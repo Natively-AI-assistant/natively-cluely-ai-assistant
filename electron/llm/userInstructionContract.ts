@@ -765,18 +765,24 @@ const EACH_SMALL_THING_RE = new RegExp(String.raw`(?<!(?:${NUM_SRC})[\s-]+(?:sho
 const EACH_SMALL_THING_MAX_WORDS = 30;
 const EACH_RE = new RegExp(String.raw`\beach(?:\s+one)?\s+(?:is\s+|being\s+|should\s+be\s+|must\s+be\s+|kept\s+)?(?:under|below|within|at\s+most|max(?:imum)?|no\s+(?:more|longer)\s+than|(?:less|fewer|shorter)\s+than|up\s+to|about|around|with|of|in|${NUM_SRC})\b|(?:${NUM_SRC})[\s-]*(?:${UNIT_CORE})\s*(?:max(?:imum)?\s+)?each\b`, 'i');
 /** "First …", "Start with …" in one or two sentences, when something else is to follow it. */
+/** "40 words each", "two sentences each": each answer, unless a part of the answer is named beside it or just before. */
+const COUNTED_BY_EACH_RE = new RegExp(String.raw`(?:${NUM_SRC})[\s-]*(?:short\s+|brief\s+)?(?:${UNIT_CORE})\s*(?:max(?:imum)?\s+)?(?=each\b)|(?<=\beach\s+(?:[\w-]+\s+){0,4})(?:${NUM_SRC})[\s-]*(?:short\s+|brief\s+)?(?:${UNIT_CORE})\b`, 'gi');
+const PART_NAMED_RE = new RegExp(String.raw`\b(?:bullets?|points?|sentences?|lines?|steps?|items?|paragraphs?|sections?|reasons?|tips?|ideas?|options?|${LENGTH_PART_NOUN_SRC})`, 'i');
+/** "Use bullet points and keep it under 30 words", "Give talking points in 30 words or less": the answer, not a point. */
+const OF_THE_WHOLE_RE = new RegExp(String.raw`\b(?:keep|make|hold)\s+(?:it|this|everything|all|(?:the\s+)?(?:whole|entire)\b)|\bstay(?:ing)?\b|\bin\s+(?:(?:under|about|around|at\s+most|max(?:imum)?|less\s+than|fewer\s+than|no\s+more\s+than|up\s+to)\s+)?(?:${NUM_SRC})[\s-]*words?\b`, 'i');
 const OPENING_STEP_RE = /^(?:first(?:ly)?|start|begin|open|lead)\b/i;
 const ONE_OR_TWO_RE = /\b(?:a|an|one|two|1|2|1-2|one\s+or\s+two)[\s-]+(?:short\s+|quick\s+|single\s+)?(?:sentences?|lines?)\b/i;
 const NEXT_STEP_RE = /^(?:and\s+)?(?:then|next|after\s+that|afterwards|followed?|finish|end|close|add|give|explain|expand)\b/i;
 const NAMED_PART_RE = new RegExp(String.raw`^(?:limit|keep|make|cap|write)\s+${LENGTH_PART_NOUN_SRC}\s+(?:to|under|at|within|below|in|no|max(?:imum)?|short)\b`, 'i');
-const isLengthOfAPart = (clause: string, whole: string, followedBy: string | undefined): boolean => {
+const isLengthOfAPart = (clause: string, whole: string, followedBy: string | undefined, spokenOf: string): boolean => {
   if (NAMED_PART_RE.test(clause)) return true;
   if (OPENING_STEP_RE.test(clause)) return ONE_OR_TWO_RE.test(clause) && (NEXT_STEP_RE.test(followedBy ?? '') || /(?:,|\band)\s+then\b/i.test(clause));
   if (/\b(?:answers?|responses?|repl(?:y|ies)|total|overall)\b/i.test(clause)) return false;
-  if (EACH_RE.test(clause)) return true;
+  // "Use short sentences, keep them under 15 words".
+  if (EACH_RE.test(clause) || /\b(?:them|these|those)\b/i.test(clause)) return !/\b(?:answers|responses|replies)\b/i.test(spokenOf) && PART_NAMED_RE.test(spokenOf.replace(COUNTED_BY_EACH_RE, ' '));
   // With its aside: "Use short sentences (max 15 words)".
   const small = EACH_SMALL_THING_RE.exec(whole);
-  return Boolean(small) && parseCount(small![1]) <= EACH_SMALL_THING_MAX_WORDS;
+  return Boolean(small) && !OF_THE_WHOLE_RE.test(small![0]) && parseCount(small![1]) <= EACH_SMALL_THING_MAX_WORDS;
 };
 
 // A length scoped to "most" turns is the user's DEFAULT, and one scoped to "all"
@@ -838,7 +844,7 @@ const scanLength = (lines: InstructionLine[]): LengthScan => {
         const read = withoutPartLengths(normalizeLengthPhrasing(lengthAside(rawClause)));
         const c = reply && index === clauses.length - 1 ? `${read.replace(/[\s?]+$/, '')} ${reply}` : read;
         if (isFirstPersonFact(c) || PART_SCOPED_RE.test(c) || !(acceptsInstructionClause(c) || turnsALength(c))) continue;
-        if (isLengthOfAPart(c, rawClause, clauses[index + 1] ?? l.sentences[sentenceIndex + 1] ?? lines[lines.indexOf(l) + 1]?.sentences[0])) continue;
+        if (isLengthOfAPart(c, rawClause, clauses[index + 1] ?? l.sentences[sentenceIndex + 1] ?? lines[lines.indexOf(l) + 1]?.sentences[0], `${l.sentences[sentenceIndex - 1] ?? ''} ${s}`)) continue;
         if (SEQUENCER_RE.test(c) && !WHOLE_ANSWER_RE.test(c.replace(LEAD_IN_RE, ''))) continue;
         if (isNotAnAnswerLength(c)) continue;
         if ((c.match(LENGTH_EXPR_RE) || []).length > 0) candidates.push({ clause: c, sentence: s, lead: index > 0 ? clauses[index - 1] : '' });

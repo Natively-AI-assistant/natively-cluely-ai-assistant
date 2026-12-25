@@ -422,6 +422,9 @@ function namedRe(name: string): RegExp {
   const short = name.replace(/[^\p{L}\p{N}]/gu, '').length < 4;
   return new RegExp(`(?:^|[^\\p{L}\\p{N}.+#-])${phraseRe(name)}(?![\\p{L}\\p{N}+#])(?!\\.[\\p{L}\\p{N}])${short ? '(?!-)' : ''}`, short ? 'u' : 'iu');
 }
+/** "Scalable" is no Scala and "excellent" no Excel: ordinary words that begin like a tool (2026-12-26). */
+const NO_TOOL_RE = /^(?:scalab|excell|reacti|reacted|swiftly|swiftness|springtime|springboard|express(?:ed|es|ing|ion|ly)|spark(?:ed|ing|le)|consult|slacke|linearly|flutter(?:ed|ing))/;
+
 /** The record has something close to the name without naming it: another case, a compound, a longer or shorter word. */
 function nearlyNamed(name: string, text: string): boolean {
   const lower = text.toLowerCase();
@@ -438,7 +441,7 @@ function nearlyNamed(name: string, text: string): boolean {
     // A short name inside a longer one is close enough to stop a "no": SQL in PostgreSQL and SQLite, Git in GitHub,
     // CSS in TailwindCSS. Someone who lists those has used it.
     if (n.length < 4) return t !== n && (t.startsWith(n) || t.endsWith(n));
-    return t.length >= 4 && t !== n && (t.startsWith(n) || n.startsWith(t));
+    return t.length >= 4 && t !== n && ((t.startsWith(n) && !NO_TOOL_RE.test(t)) || n.startsWith(t));
   });
 }
 

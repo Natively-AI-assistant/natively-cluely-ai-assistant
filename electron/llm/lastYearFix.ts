@@ -107,9 +107,10 @@ export function lastYearVerdict(sentence: string, ctx: LastYearFixContext | null
   // The phrase dates its own part of the sentence: "We cut churn from 18% to 11%, and last year we also opened a second
   // office" became "in 2023 we also opened a second office" (2026-12-26). A part that only points back ("..., and that
   // was last year") is about what stands before it.
-  const part = clauseOfPhrase(sentence, OWN_PART_CUT);
+  const part = datedPart(sentence);
   const own = new Set(numbersIn(part));
-  const pointsBack = own.size === 0 && (/^[\s*_"'(-]*$/.test(part.replace(PHRASE_RE, '')) || (/\b(?:that|this|it|both|which)\b/i.test(part) && part.trim().split(/\s+/).length <= 7));
+  const pointsBack = own.size === 0 && part.trim().split(/\s+/).length <= 7
+    && (/\b(?:that|this|it|both|which)\b/i.test(part) || ASIDE_AT_THE_END_RE.test(sentence.slice(sentence.lastIndexOf(part)).replace(PHRASE_RE, ' ')));
   for (const line of ctx.lines) {
     const shared = figures.filter((v) => line.numbers.has(v));
     if (shared.length < 2 || !(pointsBack || shared.some((v) => own.has(v)))) continue;
@@ -138,10 +139,38 @@ function saidCounts(sentence: string): Array<{ figure: number; things: Set<strin
 }
 
 /** As below, but "and" only where somebody new is spoken of: in "We cut cover from 41 days to 26 and reached 95% last year" the phrase dates both. */
-const OWN_PART_CUT = /[,;:]|\s(?:but|while|whereas)\s|\s(?:and|plus)\s+(?=(?:last|past|over|in|i|we|they|he|she|it|you|my|our|the|that|this)\b)/gi;
+const OWN_PART_CUT = /,(?!\d|\s*(?:which|whose|where)\s)|;|\s(?:but|while|whereas)\s|\s(?:and|plus)\s+(?=(?:last|past|over|in|i|we|they|he|she|it|you|my|our|the|that|this)\b)/gi;
+
+/** "Last year at Brightwell", "So last year", "In my current role last year": it says when or where, and nothing of its own. */
+const OPENS_ONLY_RE = /^[\s*_"'(-]*(?:(?:so|and|but|well|yes|yeah|okay|ok|for example|for instance|just|only|then|actually|in fact)[\s*_]+)*(?:(?:at|in|on|for|with|during|as|under|within|across|alone|back)(?![\p{L}])(?!.*\s(?:i|we|they|he|she|it|you|was|were|is|are|had|has|have|did)\s).*)?$/iu;
+/** ", last year.", ", my biggest win last year.", ", mostly over the last year.": no statement of its own, and nothing after it. */
+const ASIDE_AT_THE_END_RE = /^(?!.*(?<![\p{L}])(?:i|we|they|he|she|you|was|were|is|are|had|has|have|did)(?![\p{L}]))[^,;:.!?\d]*[\s*_"'.!?)]*$/iu;
+/** Somebody or something new is spoken of: what stands before is over. */
+const NEW_SUBJECT_RE = /^[\s*_"'(-]*(?:i|we|they|he|she|it|you|my|our|their|his|her|the|this|that|there|\p{Lu}[\p{L}-]+)(?![\p{L}])/iu;
+
+/** The part of the sentence the phrase dates. An opening without a statement of its own dates what follows it:
+ *  "Last year at Brightwell, I cut cover from 41 days to 26" was left with the wrong year (2026-12-26). */
+function datedPart(sentence: string): string {
+  const part = clauseOfPhrase(sentence, OWN_PART_CUT);
+  const from = sentence.indexOf(part);
+  if (from < 0 || !OPENS_ONLY_RE.test(part.replace(PHRASE_RE, ' '))) return part;
+  let to = from + part.length;
+  // At the end, or before "and opened an office", it points back.
+  const rest = (): string => sentence.slice(to).replace(/^[,;:]\s*/, '');
+  if (!rest().trim() || (numbersIn(sentence.slice(0, from)).length > 0 && !NEW_SUBJECT_RE.test(rest()))) return part;
+  for (let guard = 0; guard < 4 && to < sentence.length; guard++) {
+    const skip = /^[,;:]\s*/.exec(sentence.slice(to))?.[0].length ?? 0;
+    const next = [...sentence.matchAll(OWN_PART_CUT)].find((c) => (c.index ?? 0) >= to + Math.max(skip, 1));
+    const until = next?.index ?? sentence.length;
+    const piece = sentence.slice(to + skip, until);
+    to = until;
+    if (!OPENS_ONLY_RE.test(piece)) break;
+  }
+  return sentence.slice(from, to);
+}
 
 /** The stretch between commas (or "and", "plus", "but") that holds the phrase. The whole sentence when the phrase is not found. */
-function clauseOfPhrase(sentence: string, CUT = /[,;:]|\s(?:and|plus|but|while|whereas)\s/gi): string {
+function clauseOfPhrase(sentence: string, CUT = /,(?!\d)|;|:(?!\d)|\s(?:and|plus|but|while|whereas)\s/gi): string {
   const m = PHRASE_RE.exec(sentence);
   if (!m) return sentence;
   let from = 0; let to = sentence.length;
