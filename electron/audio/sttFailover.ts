@@ -57,6 +57,8 @@ export interface LiveSegment {
     isFinal: boolean;
     confidence?: number;
     speakerId?: string;
+    /** Handed out because its connection is gone: no sign that the provider works. */
+    cut?: boolean;
 }
 
 export type FailoverPhase = 'primary' | 'fallback';
@@ -270,7 +272,7 @@ export class SttFailover {
             }
             return !repeatsLiveText(text, this.recentTexts());
         }
-        if (!seg.isFinal || !text) return false;
+        if (!seg.isFinal || !text || seg.cut) return false;
         const recent = this.recentTexts();
         this.disengage('recovered');
         // Kept for the flush that follows (above).

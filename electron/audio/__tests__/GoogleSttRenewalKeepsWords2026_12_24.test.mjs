@@ -24,7 +24,7 @@ const require = createRequire(import.meta.url);
 const Module = require('node:module');
 const realLoad = Module._load;
 Module._load = function (id, ...rest) {
-  return id === '@google-cloud/speech' ? { SpeechClient: class { streamingRecognize() { return googleStream(); } } } : realLoad.call(this, id, ...rest);
+  return id === '@google-cloud/speech' ? { SpeechClient: class { streamingRecognize(request) { return Object.assign(googleStream(), { language: request.config.languageCode }); } } } : realLoad.call(this, id, ...rest);
 };
 const { GoogleSTT } = require(path.resolve(__dirname, '../../../dist-electron/electron/audio/GoogleSTT.js'));
 
@@ -198,4 +198,84 @@ test('Google refuses for good while the change is due: the next speech end asks 
   pass(300_000);
   assert.equal(streams.length, 1);
   assert.equal(errors.length, 1);
+});
+
+// Another language, rate or channel count needs another stream too. The old one was destroyed for it,
+// with the sentence it was hearing: 79 of 1,051 simulated words with ten changes (2026-12-25).
+test('another language in the middle of a sentence: its final still comes, and the next words are in the new one', () => {
+  pass(2000);
+  say(1, 2);
+  stt.setRecognitionLanguage('french');
+  say(3);
+  pass(250);
+  assert.deepEqual(streams.map((s) => s.language), ['en-US', 'fr-FR']);
+  say(4);
+  pass(400);
+  streams.at(-1).pause();
+  assert.deepEqual(finals(), ['w1 w2 w3', 'w4']);
+  assert.deepEqual(errors, []);
+  pass(100_000);
+  assert.equal(streams.length, 2);
+});
+
+test('another sample rate and channel count: the same', () => {
+  say(1);
+  stt.setSampleRate(48_000);
+  say(2);
+  stt.setAudioChannelCount(2);
+  say(3);
+  pass(400);
+  streams.at(-1).pause();
+  assert.deepEqual(finals().sort(), ['w1', 'w2', 'w3']);
+  assert.equal(streams.length, 3);
+});
+
+test('the language given before the start is the first stream\'s, and no second one takes its place in the first word', () => {
+  const other = new GoogleSTT('other');
+  other.setRecognitionLanguage('german');
+  other.start();
+  other.write(Buffer.alloc(640, 1));
+  pass(5000);
+  assert.deepEqual(streams.slice(1).map((s) => s.language), ['de-DE']);
+  other.stop();
+  // Google v1 does not know the shared 'zh-CN'.
+  other.setRecognitionLanguage('chinese');
+  other.start();
+  other.write(Buffer.alloc(640, 1));
+  assert.equal(streams.at(-1).language, 'cmn-Hans-CN');
+  other.stop();
+});
+
+test('the language it has already: nothing is opened', () => {
+  stt.setRecognitionLanguage('french');
+  pass(250);
+  const opened = streams.length;
+  stt.setRecognitionLanguage('french');
+  say(1);
+  pass(250);
+  assert.equal(streams.length, opened);
+});
+
+test('a language changed right before Stop is the next meeting\'s', async () => {
+  stt.setRecognitionLanguage('french');
+  stt.stop();
+  await settle();
+  pass(5000);
+  const opened = streams.length;
+  stt.start();
+  say(1);
+  assert.deepEqual(streams.slice(opened).map((s) => s.language), ['fr-FR']);
+});
+
+test('Google refused the last language for good: another one tries again', () => {
+  say(1);
+  streams[0].fail(3, 'INVALID_ARGUMENT: language not supported');
+  pass(1000);
+  const opened = streams.length;
+  stt.setRecognitionLanguage('french');
+  pass(250);
+  say(2);
+  streams.at(-1).pause();
+  assert.ok(streams.length > opened);
+  assert.equal(finals().at(-1), 'w2');
 });
