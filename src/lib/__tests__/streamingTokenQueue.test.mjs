@@ -272,18 +272,22 @@ test('pre-wired what_to_answer placeholder + sync finalize stays one row (contro
   assert.equal(wta[0].isStreaming, false);
 });
 
-test('RC-F: late WTA finalize ignored when chat placeholder active after manual submit', () => {
+// It was refused whole until 2026-12-25, and an Auto Answer that came in one
+// piece while a typed question was being answered was lost (run for real in
+// OverlayAnswersSideBySide2026_12_25.test.mjs).
+test('RC-F: a live answer finishing after a manual submit leaves the chat placeholder alone', () => {
   const afterManualSubmit = [
     { id: 'u1', role: 'user', text: 'my question' },
     { id: 'ph-chat', role: 'system', text: '', intent: 'chat', isStreaming: true },
   ];
   const rows = simulateLateWtaAfterChatPlaceholder(afterManualSubmit, {
-    wtaAnswer: 'stale WTA answer',
+    wtaAnswer: 'An Auto Answer.',
     chatPlaceholderId: 'ph-chat',
   });
-  assert.equal(rows.length, 2);
-  assert.equal(rows.find((m) => m.id === 'ph-chat')?.isStreaming, true);
-  assert.equal(rows.filter((m) => m.intent === 'what_to_answer').length, 0);
+  assert.deepEqual(rows.slice(0, 2), afterManualSubmit);
+  assert.deepEqual(rows.slice(2), [{ ...rows[2], id: 'late-wta', text: 'An Auto Answer.', intent: 'what_to_answer', isStreaming: false }]);
+  const without = simulateLateWtaAfterChatPlaceholder(afterManualSubmit, { wtaAnswer: '', chatPlaceholderId: 'ph-chat' });
+  assert.equal(without, afterManualSubmit, 'one without words adds nothing');
 });
 
 // Regression: orphan-placeholder race fix in NativelyInterface.queueToken.
@@ -373,16 +377,19 @@ test('cross-intent finalize does not clobber different-intent placeholder', asyn
   assert.equal(next.length, 2, 'exactly two rows: untouched chat-1 + new wta');
 });
 
-test('shouldAcceptIntelligenceIpc rejects late WTA when chat stream is open', async () => {
+test('shouldAcceptIntelligenceIpc rejects a late WTA without words when a chat stream is open', async () => {
   const { shouldAcceptIntelligenceIpc } = await import('../overlayIntelligenceGeneration.mjs');
-  assert.equal(
-    shouldAcceptIntelligenceIpc({
-      eventIntent: 'what_to_answer',
-      activeStreamIntent: 'chat',
-      hasActiveOpenStream: true,
-    }),
-    false,
-  );
+  for (const hasText of [undefined, false, true]) {
+    assert.equal(
+      shouldAcceptIntelligenceIpc({
+        eventIntent: 'what_to_answer',
+        activeStreamIntent: 'chat',
+        hasActiveOpenStream: true,
+        hasText,
+      }),
+      hasText === true,
+    );
+  }
   assert.equal(
     shouldAcceptIntelligenceIpc({
       eventIntent: 'what_to_answer',

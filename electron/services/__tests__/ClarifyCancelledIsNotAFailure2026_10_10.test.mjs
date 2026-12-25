@@ -178,7 +178,7 @@ describe('nothing else words a null Clarify', () => {
     const src = read('src/components/NativelyInterface.tsx');
     const at = src.indexOf('const handleClarify = async () => {');
     const body = src.slice(at, src.indexOf('const handleCodeHint', at));
-    assert.match(body, /const result = await window\.electronAPI\.generateClarify\(\);\s*(\/\/[^\n]*\n\s*)*if \(!result\?\.clarification\) discardEmptyPlaceholder\('clarify'\);/);
+    assert.match(body, /const result = await window\.electronAPI\.generateClarify\(\);\s*(\/\/[^\n]*\n\s*)*if \(!result\?\.clarification\) discardEmptyPlaceholder\('clarify', rowId\);/);
     assert.match(body, /endOverlayAction\('clarify'\);\s*setIsProcessing\(false\);/, 'and stops showing it as working');
   });
 });

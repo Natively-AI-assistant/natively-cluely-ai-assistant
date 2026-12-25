@@ -193,3 +193,10 @@ export function dropEmptyRowMessages(prev, rowId) {
   if (!Array.isArray(prev)) return [];
   return prev.some((m) => m.id === rowId && isEmptyRow(m)) ? prev.filter((m) => m.id !== rowId) : prev;
 }
+
+/** Stop: no row is being written any more. Rows with words are closed as they stand, the others go. */
+export function closeOpenRowsMessages(prev) {
+  if (!Array.isArray(prev)) return [];
+  if (!prev.some((m) => m.isStreaming)) return prev;
+  return prev.filter((m) => !m.isStreaming || !isEmptyRow(m)).map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m));
+}

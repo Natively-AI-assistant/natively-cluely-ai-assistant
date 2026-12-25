@@ -115,9 +115,10 @@ test('a quick action that failed before a word arrived does not leave "Thinking.
     // Each clears it twice over (2026-10-10): when nothing came back, and in
     // the catch before the failure is posted.
     const body = overlay.slice(at, overlay.indexOf(`endOverlayAction('${intent}');`, at));
-    assert.equal(body.split(`discardEmptyPlaceholder('${intent}');`).length - 1, 2, api);
-    assert.ok(body.indexOf('} catch (err) {') < body.lastIndexOf(`discardEmptyPlaceholder('${intent}');`), `${api}: the second is the one in the catch`);
-    assert.ok(body.indexOf(`discardEmptyPlaceholder('${intent}');`) < body.indexOf('} catch (err) {'), `${api}: the first is for a press that came back with nothing`);
+    // By its own row: another press may have the open one of that kind (2026-12-25).
+    assert.equal(body.split(`discardEmptyPlaceholder('${intent}', rowId);`).length - 1, 2, api);
+    assert.ok(body.indexOf('} catch (err) {') < body.lastIndexOf(`discardEmptyPlaceholder('${intent}', rowId);`), `${api}: the second is the one in the catch`);
+    assert.ok(body.indexOf(`discardEmptyPlaceholder('${intent}', rowId);`) < body.indexOf('} catch (err) {'), `${api}: the first is for a press that came back with nothing`);
   }
   const handler = overlay.slice(overlay.indexOf('window.electronAPI.onIntelligenceError((data) => {'));
   assert.ok(handler.slice(0, handler.indexOf('\n      }),')).includes('discardEmptyPlaceholder(data.mode);'));

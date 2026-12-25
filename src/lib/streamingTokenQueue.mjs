@@ -249,8 +249,9 @@ export function simulatePrewiredPlaceholderWithSyncFinalize(
 }
 
 /**
- * RC-F: late what_to_answer finalize after manual submit opened a chat placeholder.
- * Returns messages unchanged when the generation guard rejects the event.
+ * RC-F: a live answer that finishes after a manual submit opened a chat
+ * placeholder. It never writes into the chat row: with words it gets its own,
+ * without any the messages stay as they are.
  */
 export function simulateLateWtaAfterChatPlaceholder(
   messages,
@@ -263,6 +264,7 @@ export function simulateLateWtaAfterChatPlaceholder(
       eventIntent: 'what_to_answer',
       activeStreamIntent: 'chat',
       hasActiveOpenStream,
+      hasText: Boolean(wtaAnswer),
     })
   ) {
     return messages;
