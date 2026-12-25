@@ -62,7 +62,7 @@ test('after the trial, Auto Answer only the trial switched on goes back to off w
   const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
   const at = main.indexOf('private standDownTrialAutoAnswer(reason: string): boolean {');
   const body = main.slice(at, main.indexOf('\n  }\n', at));
-  assert.match(body, /wasExistingStoreUnreadable\?\.\(\) === true\) return false;/, 'an unreadable credential store never switches a paying user off');
+  assert.match(body, /mayLackStoredKeys\?\.\(\) === true\) return false;/, 'an unreadable credential store never switches a paying user off');
   assert.match(body, /onByTrial: SettingsManager\.getInstance\(\)\.get\('autoAnswerOnByTrial'\) === true,\s*trialActive: !trialTimeIsUp\(\),\s*allowed: this\.getAutoAnswerAccess\(\)\.allowed,/);
   assert.match(body, /if \(!down \|\| !this\.setAutoAnswerEnabled\(false\)\) return false;/);
   assert.match(main, /this\.standDownTrialAutoAnswer\('meeting_start'\);\s*\/\/[^\n]*\n\s*if \(this\._autoAnswerEnabled && !SettingsManager\.getInstance\(\)\.get\('autoAnswerOnByTrial'\)/, 'before the meeting-start prompt');

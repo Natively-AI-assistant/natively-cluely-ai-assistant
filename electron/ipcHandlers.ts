@@ -1440,7 +1440,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   const proCannotBeRead = (): boolean => {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager') as typeof import('./services/CredentialsManager');
-      if (CredentialsManager.getInstance().wasExistingStoreUnreadable()) return true;
+      if (CredentialsManager.getInstance().mayLackStoredKeys()) return true;
       const { LicenseManager } = require('../premium/electron/services/LicenseManager');
       return LicenseManager.getInstance().storedLicenceState?.() === 'unreadable';
     } catch {

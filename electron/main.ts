@@ -11962,7 +11962,7 @@ export class AppState {
     try {
       // A credential store that exists but could not be read hides the trial and the key: never
       // switch a paying user's Auto Answer off on that.
-      if (require('./services/CredentialsManager').CredentialsManager.getInstance().wasExistingStoreUnreadable?.() === true) return false;
+      if (require('./services/CredentialsManager').CredentialsManager.getInstance().mayLackStoredKeys?.() === true) return false;
       const { trialAutoAnswerStandsDown } = require('./services/autoAnswerTrialDefault') as typeof import('./services/autoAnswerTrialDefault');
       const { trialTimeIsUp } = require('./services/proAccess') as typeof import('./services/proAccess');
       const down = trialAutoAnswerStandsDown({

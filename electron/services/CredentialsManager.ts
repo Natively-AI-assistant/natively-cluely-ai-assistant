@@ -618,6 +618,16 @@ export class CredentialsManager {
     }
 
     /**
+     * True when keys may be stored that this session does not have, so that a missing
+     * licence, key or trial says nothing about Pro. Beyond the above: the keychain was
+     * denied at a second launch in a row, and what a setting saved in the first left in
+     * the fallback is all that was read.
+     */
+    public mayLackStoredKeys(): boolean {
+        return this.wasExistingStoreUnreadable() || (this.keyringNotRead && !this.keyringFileHeld);
+    }
+
+    /**
      * True when the store has failed to decrypt on DECRYPT_FAIL_PERMANENT_THRESHOLD
      * separate cold starts and should be treated as lost rather than pending.
      *
