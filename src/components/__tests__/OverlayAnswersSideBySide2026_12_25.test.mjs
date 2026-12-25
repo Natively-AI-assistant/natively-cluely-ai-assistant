@@ -319,6 +319,43 @@ describe('a press that another one replaced', () => {
     await app.close();
   });
 
+  // An Auto Answer is written in a card of its own while the press reads its screenshot, and
+  // the engine then replaces it. One late word of it closed the hint's card for good, and its
+  // discard took the text away that was being read.
+  for (const button of ['codeHint', 'brainstorm']) {
+    for (const events of [['first word', 'late word', 'discard', 'end'], ['discard', 'first word', 'late word', 'end'], ['discard', 'end', 'late word'], ['end', 'late word', 'discard']]) {
+      test(`${button} replaces an Auto Answer that is on screen (${events.join(', ')}): it is whole, and those words stay`, async () => {
+        const app = await overlay();
+        await app.press(button);
+        await app.words('auto', LONG.slice(0, 30).join(' '), 1);
+        await app.pass(2000);
+        assert.deepEqual(app.rows(), [LABELS[button], '', LONG.slice(0, 30).join(' ')]);
+        for (const event of events) {
+          if (event === 'first word') await app.words(button, 'Sort by');
+          else if (event === 'late word') await app.words('auto', ' and one more', 1);
+          else if (event === 'discard') await app.emit('onIntelligenceSuggestedAnswerDiscard', { reason: 'superseded', generationId: 1 });
+          else await app.ends(button, 'Sort by the end time.');
+        }
+        await app.pass(2000);
+        assert.deepEqual(app.rows(), [LABELS[button], 'Sort by the end time.', LONG.slice(0, 30).join(' ')]);
+        await app.close();
+      });
+    }
+  }
+
+  test('"What to answer" that gives way: the Auto Answer in its card is written to its end there', async () => {
+    const app = await overlay();
+    await app.press('whatToAnswer');
+    await app.press('brainstorm');
+    await app.words('auto', LONG.slice(0, 30).join(' '), 2);
+    await app.returnsNothing('whatToAnswer', { replaced: true, gaveWay: true });
+    await app.words('auto', ` ${LONG.slice(30).join(' ')}`, 2);
+    await app.returnsNothing('brainstorm');
+    await app.ends('auto', LONG.join(' '), 2);
+    assert.deepEqual(app.rows(), ['What should I say?', LONG.join(' '), 'Brainstorm']);
+    await app.close();
+  });
+
   test('one that fails before its first word says so', async () => {
     const app = await overlay();
     await app.press('codeHint');
@@ -365,6 +402,19 @@ describe('a press that another one replaced', () => {
         pressBeta: async () => { await app.click(app.all('button').find((button) => /Beta/.test(button.textContent))); await app.pass(100); },
       };
     };
+
+    test('What to answer gives way after an Auto Answer began in its card: one card, whole', async () => {
+      const app = await waiting();
+      await app.press('whatToAnswer');
+      await app.press('recap');
+      await app.words('auto', LONG.slice(0, 30).join(' '), 2);
+      await app.pageComes();
+      await app.words('auto', ` ${LONG.slice(30).join(' ')}`, 2);
+      await app.ends('auto', LONG.join(' '), 2);
+      assert.deepEqual(app.rows().filter((row) => row.includes('word1')), [LONG.join(' ')], app.rows().join(' | '));
+      assert.equal(app.callsTo('generateWhatToSay').length, 0);
+      await app.close();
+    });
 
     for (const [what, press, comes, call, label] of [
       ['What to answer, for the page', (app) => app.press('whatToAnswer'), 'pageComes', 'generateWhatToSay', 'What should I say?'],
