@@ -77,3 +77,15 @@ npx patch-package better-sqlite3 keytar \
 The `--exclude` is mandatory — without it the patch captures compiled
 binaries as diffs and becomes unusable (you'd be committing machine-
 specific compiled .node files into the patch).
+
+# @huggingface/transformers: a model file is not read twice
+
+`transformers.js` opened every local file as soon as it looked at it and queued the whole contents, without a
+limit. A model file is only handed on by its path, so its bytes (118 MB for the bundled search model, more for the
+speech models) stayed in the app's memory for nothing. The patch opens the file when somebody asks for its
+contents. It changes the two files Node can load, `dist/transformers.node.mjs` and `dist/transformers.node.cjs`.
+
+Plain JavaScript, the same on macOS and Windows. Covered by
+`electron/rag/__tests__/ModelThreadsGiveMemoryBack2026_12_26.test.mjs`. When the package is updated: look for
+`class FileResponse` in those two files. If its `body` still starts reading in the constructor, make the same change
+and run `npx patch-package @huggingface/transformers`; if not, delete the patch.
