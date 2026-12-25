@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const modPath = path.resolve(__dirname, '../../dist-test/meeting-tabs.js');
-const { meetingTabsReport, MAX_MEETING_TABS } = await import(pathToFileURL(modPath).href);
+const { isCallPage, meetingTabsReport, MAX_MEETING_TABS } = await import(pathToFileURL(modPath).href);
 
 test('only meetings, as keys, and never the address', () => {
   const report = meetingTabsReport([
@@ -44,4 +44,9 @@ test('incognito never; one entry per meeting; a small, bounded report', () => {
   assert.ok(report.every((t) => t.title.length <= 120));
   assert.ok(JSON.stringify({ type: 'meeting-tabs', tabs: report }).length < 4096, 'fits even the phone-sized frame cap');
   assert.deepEqual(meetingTabsReport([{ pendingUrl: 'https://meet.google.com/abc-defg-hij' }]).map((t) => t.key), ['meet:abc-defg-hij'], 'a tab still loading');
+});
+
+test('which address is the call itself', () => {
+  for (const url of ['https://meet.google.com/abc-defg-hij', 'https://teams.microsoft.com/v2/', 'https://teams.live.com/meet/9312345678901', 'https://app.zoom.us/wc/81234567890/join', 'https://us02web.zoom.us/j/81234567890', 'https://web.webex.com/meeting/1', 'https://acme.webex.com/webappng/sites/acme/meeting/home', 'https://acme.webex.com/meet/jane']) assert.equal(isCallPage(url), true, url);
+  for (const url of ['https://leetcode.com/problems/two-sum/', 'https://zoom.us/pricing', 'https://developers.zoom.us/docs/', 'https://help.webex.com/en-us/article/1', 'https://example.com/meet/jane', '', undefined, 'no address']) assert.equal(isCallPage(url), false, String(url));
 });

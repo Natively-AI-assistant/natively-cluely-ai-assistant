@@ -28,6 +28,15 @@ describe('with "Full page context" on, private pages are still left out', () => 
     'https://bank.barclays.co.uk/olb/balances/',
     'https://meine.deutsche-bank.de/trxm/db/',
     'https://online.citi.com/US/ag/dashboard',
+    'https://online.usbank.com/Auth/dashboard',
+    'https://www.dkb.de/banking',
+    'https://app.mercury.com/dashboard',
+    'https://www.firstnational.bank/accounts',
+    'https://jobs.citi.com/login',
+    'https://www.fastmail.com/mail/Inbox',
+    'https://mail.example.org/inbox/archives-2026',
+    'https://www.x.com/messages/12-34',
+    'https://passwords.google.com/',
     'https://vault.bitwarden.com/#/vault',
     'https://leetcode.com/accounts/login/?next=/problems/two-sum/',
   ]) {
@@ -39,7 +48,10 @@ describe('with "Full page context" on, private pages are still left out', () => 
     });
   }
 
-  for (const url of ['https://www.linkedin.com/jobs/view/123', 'https://x.com/nasa', 'https://www.icloud.com/pages/', 'https://dropbox.com/messages-guide', 'https://en.wikipedia.org/wiki/Bank']) {
+  for (const url of ['https://www.linkedin.com/jobs/view/123', 'https://x.com/nasa', 'https://www.icloud.com/pages/', 'https://dropbox.com/messages-guide', 'https://en.wikipedia.org/wiki/Bank',
+    // A bank's job postings and developer pages, banks of another kind, demos, the archives of mailing lists.
+    'https://www.revolut.com/careers/position/software-engineer-1234/', 'https://n26.com/en/careers/positions/4567', 'https://www.coinbase.com/careers/positions/5432/', 'https://jobs.citi.com/job/new-york/java-developer/287/123', 'https://careers.usbank.com/global/en/job/123/Software-Engineer', 'https://docs.kraken.com/api/docs/guides/spot-rest-intro',
+    'https://data.worldbank.org/indicator/NY.GDP.MKTP.CD', 'https://databank.worldbank.org/source/world-development-indicators', 'https://www.ibquestionbank.com/q/12', 'https://www.jobbank.gc.ca/jobposting/1', 'https://simple-bank.vercel.app/', 'https://mail.python.org/archives/list/python-dev@python.org/thread/ABC/', 'https://mail.openjdk.org/pipermail/jdk-dev/2026-January/1.html']) {
     test(`${url} is an ordinary page`, () => {
       const r = visit(url, '<h1>Text</h1><p>Some words of an ordinary page.</p>', { fullPage: true });
       assert.equal(r.blocked, false);

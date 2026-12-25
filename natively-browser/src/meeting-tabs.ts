@@ -9,7 +9,17 @@
  * are never reported. The key rules are the app's own (meetingLinks.ts), so
  * both sides agree on what counts as the same meeting.
  */
-import { meetingRefOf } from '../../electron/services/meetingDetection/meetingLinks';
+import { meetingRefOf, providerOfHost } from '../../electron/services/meetingDetection/meetingLinks';
+
+/** The call itself, also where its address names no meeting (Teams, the web clients of Zoom and Webex). */
+export function isCallPage(address: string | undefined): boolean {
+  let url: URL;
+  try { url = new URL(address || ''); } catch { return false; }
+  const provider = providerOfHost(url.hostname);
+  if (provider === 'meet' || provider === 'teams') return true;
+  if (provider === 'zoom') return url.pathname.startsWith('/wc') || meetingRefOf(url.href) !== null;
+  return provider === 'webex' && (url.hostname === 'web.webex.com' || /\/(?:wbxmjs|webappng|meet|join)\//.test(url.pathname) || meetingRefOf(url.href) !== null);
+}
 
 export interface MeetingTabReport {
   key: string;

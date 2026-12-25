@@ -39,11 +39,22 @@ const SENSITIVE_URL_TOKENS = [
   '/2fa', '/mfa', '/reset-password', '/checkout', '/payment', '/billing/pay',
 ];
 
+/** Banks of another kind: data.worldbank.org, questionbank.example.edu. */
+const NO_BANK = /^\w*(?:world|data|food|question|blood|power|test|item|word|seed|job|image)bank$/;
+/** Sites that show anybody's project: simple-bank.vercel.app is a demo. */
+const SHARED_HOSTS = /(?:^|\.)(?:vercel\.app|netlify\.app|github\.io|gitlab\.io|pages\.dev|workers\.dev|web\.app|firebaseapp\.com|herokuapp\.com|onrender\.com|replit\.app|surge\.sh|localhost)$/;
+const saysBank = (host: string): boolean => !SHARED_HOSTS.test(host) && host.split(/[.-]/).some((word) => /bank(?:ing)?$/.test(word) && !NO_BANK.test(word));
+
 /** Hosts that say what they are: a bank or a mailbox no rule names (netbanking.example-bank.com, webmail.example.org). */
-const SENSITIVE_HOSTS: ReadonlyArray<{ host: RegExp; category: BrowserContextCategory; reason: string }> = [
-  { host: /(^|[.-])[a-z0-9]*bank(ing)?[.-]/, category: 'banking', reason: 'bank host' },
-  { host: /^(web)?mail\d*\./, category: 'email', reason: 'mail host' },
+const SENSITIVE_HOSTS: ReadonlyArray<{ is: (host: string, path: string) => boolean; category: BrowserContextCategory; reason: string }> = [
+  { is: saysBank, category: 'banking', reason: 'bank host' },
+  // The archive of a mailing list is public (mail.python.org/archives, mail.openjdk.org/pipermail).
+  { is: (host, path) => /^(web)?mail\d*\./.test(host) && !/^\/(?:archives?|pipermail|mailman\d*)\//.test(path), category: 'email', reason: 'mail host' },
 ];
+
+/** A bank's job postings and developer pages are public: no account is on them. */
+const isPublicBankPage = (host: string, path: string): boolean =>
+  /^(?:careers?|jobs?|docs|developers?)\./.test(host) || /^(?:\/[a-z]{2}(?:-[a-z]{2})?){0,2}\/(?:careers?|jobs?)(?:\/|$)/.test(path);
 
 /**
  * Decide whether a page is sensitive. Registry blocked-host rules win first;
@@ -64,8 +75,11 @@ export function detectSensitive(
 
   // 1. Registry blocked-host / blocked-URL rules (email/chat/banking/auth/...).
   const problemPage = isCodingProblemPage(registry, host, url);
+  let path = '';
+  try { path = new URL(url).pathname.toLowerCase(); } catch { /* no address to go by */ }
+  const openPage = isPublicBankPage(host, path);
   const blocked = findBlocked(registry, host, problemPage ? '' : url);
-  if (blocked) {
+  if (blocked && !(openPage && blocked.id === 'more_banks')) {
     reasons.push(`registry blocked host/url rule: ${blocked.id}`);
     return {
       sensitive: true,
@@ -76,7 +90,7 @@ export function detectSensitive(
     };
   }
 
-  const named = SENSITIVE_HOSTS.find((s) => s.host.test(host));
+  const named = SENSITIVE_HOSTS.find((s) => s.is(host, path) && !(openPage && s.category === 'banking'));
   if (named) {
     reasons.push(named.reason);
     return { sensitive: true, category: named.category, sensitivity: 'critical', reasons };
