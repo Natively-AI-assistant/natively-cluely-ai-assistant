@@ -913,7 +913,7 @@ export interface ElectronAPI {
   installExtensionFromRegistry: (id: string) => Promise<{ success: boolean; id?: string; error?: string; errors?: string[]; warnings?: string[] }>
   onExtensionModelProgress: (callback: (p: { id: string; modelKey: string; fraction: number }) => void) => () => void
 
-  testReranker: (choice?: { model?: string }) => Promise<{
+  testReranker: (choice?: { model?: string; provider?: string; endpoint?: string; apiKey?: string }) => Promise<{
     success: boolean
     model?: string
     /** Round trip INCLUDING network. Not model inference time. */
