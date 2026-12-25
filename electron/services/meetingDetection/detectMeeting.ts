@@ -16,7 +16,7 @@
  *
  * Pure: platform and readers are passed in, so both OS branches are tested.
  */
-import { appOfProcess, isSelf, meetingNameOfTitle, meetingServiceOfTitle, type ProcessRef, type SelfIdentity } from './meetingApps';
+import { appOfProcess, isSelf, meetCallOfTitle, meetingNameOfTitle, meetingServiceOfTitle, type ProcessRef, type SelfIdentity } from './meetingApps';
 import type { LiveMeeting } from './liveMeetings';
 import type { MeetingProvider } from './meetingLinks';
 
@@ -37,6 +37,8 @@ export interface Detection {
     title?: string;
     /** meetingLinks key, when known (a meeting tab). */
     key?: string;
+    /** Which Google Meet call its window's title names; the id has only the service. */
+    call?: string;
     /** A chat app's call (meetingApps' `messaging`): announced after a longer hold. */
     messaging?: true;
 }
@@ -129,7 +131,7 @@ export function detectMeeting(input: DetectInput): Detection | null {
     for (const w of windows()) {
         if (appOfProcess(platform, { pid: w.pid, path: w.path })?.name !== browserName) continue;
         const service = meetingServiceOfTitle(w.title);
-        if (service) return { id: `browser:${browserName}:${service}`, app: service, via: 'browser' };
+        if (service) return { id: `browser:${browserName}:${service}`, app: service, via: 'browser', call: meetCallOfTitle(w.title) };
     }
     return null;
 }
