@@ -1598,7 +1598,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     // committed, so a slow pipeline rebuild cannot leave the credentials and the
     // runtime disagreeing if it throws.
     if (sttNeedsRebuild) {
-      try { await appState.reconfigureSttProvider(); }
+      try { await appState.reconfigureSttProvider({ keepWithoutAudio: true }); }
       catch (e: any) { console.warn('[IPC] endExpiredTrialRuntime: STT rebuild failed:', e?.message); }
     }
     return true;
@@ -2051,7 +2051,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           return true;
         },
         applyStt: async () => {
-          try { await appState.reconfigureSttProvider(); } finally { broadcastCredentialsChanged(); }
+          try { await appState.reconfigureSttProvider({ keepWithoutAudio: true }); } finally { broadcastCredentialsChanged(); }
         },
         goneConfirmed: (gone) => {
           if (!gone) { packGoneSince = null; return false; }
@@ -14450,7 +14450,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     syncNativelyModelRuntime(); // retrieval, the model chip, the settings panels
     // The voice pipeline holds its key: rebuild it (mid-meeting too) on the key in use.
     if (cm.getSttProvider() === 'natively') {
-      try { await appState.reconfigureSttProvider(); } catch (e: any) { console.warn('[PackFallback] voice rebuild failed:', e?.message); }
+      try { await appState.reconfigureSttProvider({ keepWithoutAudio: true }); } catch (e: any) { console.warn('[PackFallback] voice rebuild failed:', e?.message); }
     }
     try {
       const { packMeetingClockIfStarted } = require('./services/packs/packClockWiring');
@@ -14755,11 +14755,11 @@ export function initializeIpcHandlers(appState: AppState): void {
         // this is still awaited so that a caller who waits for the start (the
         // automatic one, before it tells the overlay it has settled) gets
         // working transcription with it.
-        if (sttProviderChanged) await appState.reconfigureSttProvider();
+        if (sttProviderChanged) await appState.reconfigureSttProvider({ keepWithoutAudio: true });
         // The provider can already be 'natively' with no key (pre-warmed, or a
         // key cleared): it then stays keyless unless rebuilt for the trial.
         else {
-          try { await appState.rebuildSttIfCredentialsChanged('Free trial started'); }
+          try { await appState.rebuildSttIfCredentialsChanged('Free trial started', { keepWithoutAudio: true }); }
           catch (e: any) { console.warn('[IPC] trial:start: STT rebuild failed:', e?.message ?? e); }
         }
       }
@@ -15322,7 +15322,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         if (llmHelper) llmHelper.setNativelyKey(null);
         syncNativelyModelRuntime();
       });
-      await step('speech provider', () => appState.reconfigureSttProvider());
+      await step('speech provider', () => appState.reconfigureSttProvider({ keepWithoutAudio: true }));
       await step('licence', async () => {
         try {
           const { LicenseManager } = require('../premium/electron/services/LicenseManager');

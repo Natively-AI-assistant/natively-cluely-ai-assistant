@@ -67,6 +67,7 @@ function resumeRig({ permission = async () => ({ effectiveDenied: false }) } = {
     wireMicCapture() {},
     wireSystemCapture() {},
     createSTTProvider: () => ({ start() { app.sttStarted = (app.sttStarted ?? 0) + 1; } }),
+    sttClientsReplaced() {},
   });
   /** What endMeeting() does to the captures it finds. */
   const stop = () => {
