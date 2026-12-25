@@ -216,6 +216,7 @@ import { createAgentRouterClients } from './llm/agentRouterClients'
 import { stripLeadingReasoningBlock } from './llm/reasoningTagFilter'
 import { describeNinerouterFailure, NINEROUTER_EMPTY_ANSWER } from './llm/ninerouterErrors'
 import { renderUserInstructionSystemLayer } from './llm/userInstructionContract'
+import { readToItsEnd } from './services/keptApiConnection'
 // Groq rejects a request carrying more than 5 images. Every other vision
 // provider here takes as many as we send, so the cap lives on the Groq path.
 const GROQ_VISION_MAX_IMAGES = 5
@@ -14444,6 +14445,7 @@ let isMultimodal = !!(imagePaths?.length);
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
     let buf = '';
+    let ended = false; // "[DONE]" was read
 
     try {
       outer: while (true) {
@@ -14460,7 +14462,7 @@ let isMultimodal = !!(imagePaths?.length);
         for (const line of lines) {
           if (!line.startsWith('data: ')) continue;
           const payload = line.slice(6).trim();
-          if (payload === '[DONE]') break outer;
+          if (payload === '[DONE]') { ended = true; break outer; }
 
           let chunk: any;
           try { chunk = JSON.parse(payload); } catch { continue; }
@@ -14573,7 +14575,10 @@ let isMultimodal = !!(imagePaths?.length);
       // terminate the app. Switching AI actions quickly (Ctrl+1 then Ctrl+2 …)
       // aborts one stream per switch, so this was reachable in normal use.
       // Same idiom as CodexCliService/OllamaBootstrap.
-      try { reader.cancel().catch(() => { /* already torn down */ }); } catch { }
+      // A whole answer is read to its end instead: a cancel closes the
+      // connection the next question would use (keptApiConnection.ts).
+      if (ended) readToItsEnd(reader);
+      else try { reader.cancel().catch(() => { /* already torn down */ }); } catch { }
       abortSignal?.removeEventListener('abort', onCallerAbort);
     }
   }

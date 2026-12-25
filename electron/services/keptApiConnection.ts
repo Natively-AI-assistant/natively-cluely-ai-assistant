@@ -13,6 +13,8 @@
  * clock does not). The system checks it every 10 seconds, which also stops a
  * router from forgetting it. And when it turns out to be closed at the moment
  * of the request, the request is sent once more on a new one, as browsers do.
+ * Only at that moment: a connection that drops later took the question with it,
+ * and the server may be answering it already.
  *
  * With a proxy set in the environment Node uses another kind of pool, which
  * knows the proxy: then nothing here applies.
@@ -27,6 +29,10 @@ export const KEEP_MS = 50_000;
 const CHECK_MS = 10_000;
 /** No answer at all for this long: the connections that were open before are not trusted again. */
 const SILENT_MS = 1_500;
+/** A connection that was closed says so within one round trip. */
+const CLOSED_BEFORE_MS = 1_000;
+/** The end of a response follows its last word at once. */
+const END_MS = 2_000;
 
 const WAITED_FOR = /^\/v1\/(chat|embed)$/;
 const CLOSED = new Set(['UND_ERR_SOCKET', 'ECONNRESET', 'ECONNABORTED', 'EPIPE']);
@@ -123,9 +129,22 @@ export function keepApiConnection(original: typeof fetch, opts: KeptConnectionOp
       // A cancel says nothing about the connection, unless nothing came back for seconds.
       if (mine === pool && (failed || now() - startedAt >= SILENT_MS)) letGo();
       const code = (error as { cause?: { code?: string } })?.cause?.code ?? '';
-      const again = failed && (NOT_SENT.has(code) || (wasOpen && CLOSED.has(code)));
+      const again = failed && (NOT_SENT.has(code) || (wasOpen && CLOSED.has(code) && now() - startedAt < CLOSED_BEFORE_MS));
       if (!again || init?.signal?.aborted) throw error;
       return send(poolFor(input, init));
     }
   } as typeof fetch;
+}
+
+/**
+ * For a response whose last word was read ("[DONE]"): what is missing is only
+ * its end, which can come a moment later. Cancelling it there would close the
+ * connection, and the next question would pay for a new one after all.
+ */
+export function readToItsEnd(reader: ReadableStreamDefaultReader<Uint8Array>, limitMs = END_MS): void {
+  const timer = setTimeout(() => { reader.cancel().catch(() => { /* already torn down */ }); }, limitMs);
+  const readOn = (): void => {
+    reader.read().then(({ done }) => (done ? clearTimeout(timer) : readOn()), () => clearTimeout(timer));
+  };
+  readOn();
 }
