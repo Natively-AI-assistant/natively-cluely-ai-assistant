@@ -654,8 +654,10 @@ export class CropperWindowHelper {
             readiness.whenReady(() => this.beginSelection());
             // Natively's own windows are hidden meanwhile: not for the whole
             // selection timeout. The window keeps loading for the next one.
+            const asked = this.resolvePromise;
             setTimeout(() => {
-                if (!readiness.isPending) return;
+                // Only for the selection it was started for: one asked for later has its own time.
+                if (!readiness.isPending || this.resolvePromise !== asked) return;
                 console.warn(`[CropperWindowHelper] still loading after ${CROPPER_CONFIG.READY_LIMIT_MS} ms, selection cancelled`);
                 this.rejectCurrentSelection(null);
                 this.hideOrClose();

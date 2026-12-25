@@ -387,6 +387,31 @@ for (const platform of ['darwin', 'win32']) {
     }
   }));
 
+  test(`${platform}: a slow crop page: the second screenshot has its own 8 seconds, not what the first one left`, () => quietly(async () => {
+    const { CropperWindowHelper } = loadHelper('CropperWindowHelper.js', platform);
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const helper = new CropperWindowHelper();
+    try {
+      let first = 'waiting'; let second = 'waiting';
+      helper.showCropper(30_000).then((b) => { first = b; });
+      const win = created.at(-1);
+      await tick(5_000);
+      ipc.emit('cropper-cancelled', { sender: win.webContents });
+      await tick(0);
+      assert.equal(first, null, 'cancelled with Escape');
+      await tick(1_000);
+      helper.showCropper(30_000).then((b) => { second = b; });
+      assert.equal(created.at(-1), win, 'the same window, still loading');
+      await tick(7_000);
+      assert.equal(second, 'waiting', "the first one's limit is not this one's");
+      await tick(1_000);
+      assert.equal(second, null, 'its own limit still holds');
+    } finally {
+      helper.dispose();
+      mock.timers.reset();
+    }
+  }));
+
   test(`${platform}: a load that outlives its cropper window does not touch the one that replaced it`, () => quietly(async () => {
     const { CropperWindowHelper } = loadHelper('CropperWindowHelper.js', platform);
     mock.timers.enable({ apis: ['setTimeout'] });
