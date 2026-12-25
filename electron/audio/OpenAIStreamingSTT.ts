@@ -886,7 +886,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
                     if (preview) this._emitTranscript(preview, false);
                     break;
                 }
-                const partial = this.turnCoalescer.onDelta(msg.delta ?? '');
+                const partial = this.turnCoalescer.onDelta(msg.delta ?? '', msg.item_id);
                 if (partial) {
                     this._emitTranscript(partial, false);
                 }
@@ -904,7 +904,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
                     try { this.emit('endpoint', { type: 'utterance_end' }); } catch { /* never break the socket */ }
                     break;
                 }
-                const preview = this.turnCoalescer.onCompleted(msg.transcript ?? '');
+                const preview = this.turnCoalescer.onCompleted(msg.transcript ?? '', msg.item_id);
                 // speech_stopped came first (it is what commits the audio), so
                 // this completed IS the stopped turn's final — see
                 // OpenAITranscriptTurnCoalescer "ORDER".
@@ -914,6 +914,13 @@ export class OpenAIStreamingSTT extends EventEmitter {
                 } else if (preview) {
                     this._emitTranscript(preview, false);
                 }
+                break;
+            }
+
+            case 'conversation.item.input_audio_transcription.failed': {
+                console.warn('[OpenAIStreaming] The service could not transcribe one turn');
+                const heard = this._isLiveModel() ? null : this.turnCoalescer.onFailed(msg.item_id);
+                if (heard) this._emitTranscript(heard, true);
                 break;
             }
 
@@ -962,7 +969,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
             // VAD events emitted by the server (informational — we don't need to act on them)
             case 'input_audio_buffer.speech_started': {
                 console.log('[OpenAIStreaming] Server VAD: speech started');
-                const orphan = this.turnCoalescer.onSpeechStarted();
+                const orphan = this.turnCoalescer.onSpeechStarted(msg.item_id);
                 if (orphan) {
                     this._emitTranscript(orphan, true);
                 }
@@ -970,7 +977,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
             }
             case 'input_audio_buffer.speech_stopped': {
                 console.log('[OpenAIStreaming] Server VAD: speech stopped');
-                const finalText = this.turnCoalescer.onSpeechStopped();
+                const finalText = this.turnCoalescer.onSpeechStopped(msg.item_id);
                 if (finalText) {
                     console.log(`[OpenAIStreaming] Final transcript received`, { length: finalText.length });
                     this._emitTranscript(finalText, true);
