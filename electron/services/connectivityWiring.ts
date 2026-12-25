@@ -16,6 +16,7 @@ import { dropSystemCertificates, restoreSystemCertificates, getSystemCertificate
 import { funnelTelemetry } from './FunnelTelemetry';
 import { connectivityState } from './connectivityState';
 import { wrapFetchForApiFailures } from './apiFailureHook';
+import { keepApiConnection } from './keptApiConnection';
 import { describeProbeError } from '../rag/providers/probeError';
 
 function broadcast(channel: string, payload: unknown): void {
@@ -95,12 +96,16 @@ export function connectionWorks(): void {
   if (!notice.healed && notice.verdict !== 'reachable') broadcast('connect-diagnosis', { verdict: 'reachable', message: '', healed: false });
 }
 
-/** Start the connection check for any failed fetch to the Natively API. Call once, after .env is loaded. */
+/**
+ * Start the connection check for any failed fetch to the Natively API, and keep
+ * its connection open between two questions. Call once, after .env is loaded.
+ */
 export function installApiFailureHook(): void {
   try {
     if (typeof globalThis.fetch !== 'function') return;
-    globalThis.fetch = wrapFetchForApiFailures(globalThis.fetch, {
-      apiOrigin: new URL(nativelyApiBase()).origin,
+    const apiOrigin = new URL(nativelyApiBase()).origin;
+    globalThis.fetch = wrapFetchForApiFailures(keepApiConnection(globalThis.fetch, { apiOrigin }), {
+      apiOrigin,
       onFailure: reportApiFailure,
       onAnswer: connectionWorks,
       describe: describeProbeError,
