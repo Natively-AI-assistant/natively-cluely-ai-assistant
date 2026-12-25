@@ -144,7 +144,7 @@ export const GAP_DEFAULTS = {
     finalDelayMs: 300,
     /** After an error the sentence on screen waits this long for its final line. */
     cutOffWaitMs: 3_000,
-    /** Live text older than this was taken back by the provider, not cut off. */
+    /** Live text with so much audio after it was taken back by the provider, not cut off. */
     cutOffMaxAgeMs: 30_000,
     /** A cut-off sentence older than this goes to its own time in the transcript. */
     cutOffLateMs: 5_000,
@@ -564,7 +564,10 @@ export class SttGapTracker {
     outage: Outage | null = null;
     private lastOutage: Outage | null = null;
     /** The sentence on screen: live text since the last final line. Its final comes over the same connection, or never. */
-    live: { text: string; atMs: number } | null = null;
+    live: { text: string; atMs: number; heardMs: number } | null = null;
+    /** So long the capture has been sending. It stands still while the computer sleeps. */
+    heardMs = 0;
+    private audioAtMs = Infinity;
     private liveFinals: LiveFinal[] = [];
     private recoveredLines: RecoveredLine[] = [];
     private lines = 0;
@@ -612,6 +615,8 @@ export class SttGapTracker {
         if (!chunk || chunk.length < 2 || !(sampleRate > 0)) return false;
         const durMs = pcmDurationMs(chunk.length, sampleRate);
         const frame: PcmFrame = { pcm: Buffer.from(chunk), sampleRate, startMs: nowMs - durMs, durMs, rms: pcmRms(chunk), ...(echo ? { echo } : {}) };
+        this.heardMs += Math.max(0, Math.min(1_000, nowMs - this.audioAtMs));
+        this.audioAtMs = nowMs;
         const evicted = this.ring.push(frame);
         if (this.outage && evicted.length) {
             const lost = evicted.filter((f) => f.startMs + f.durMs > this.outage!.startMs);
@@ -806,7 +811,7 @@ export class SttGapTracker {
         this.lastWasFinal = isFinal;
         const closed = this.closeOutage(nowMs);
         if (isFinal) this.noteFinal(text, nowMs);
-        else if (text.trim()) this.live = { text, atMs: nowMs };
+        else if (text.trim()) this.live = { text, atMs: nowMs, heardMs: this.heardMs };
         return closed;
     }
 
@@ -1312,6 +1317,16 @@ export class SttGapRecoveryCoordinator {
     }
 
     /**
+     * The client of a running meeting was replaced (the computer woke up, another key or
+     * provider), and took the sentence it was in with it (2026-12-25). `hearAgain`: not with a
+     * local model, which would be loaded a second time for a few words.
+     */
+    onReplaced(source: SttSource, hearAgain: boolean): void {
+        if (hearAgain) this.onConnected(source, 'planned', true);
+        else if (this.active) this.keepCutOff(source);
+    }
+
+    /**
      * The connection is gone and the sentence on screen with it: what was heard of it becomes
      * a line. It used to vanish, up to a whole sentence at every drop, and with Natively, which
      * cannot be asked again, for good (2026-12-25).
@@ -1321,7 +1336,7 @@ export class SttGapRecoveryCoordinator {
         const live = tracker.live;
         tracker.live = null;
         const now = this.now();
-        if (!live || now - live.atMs > this.opts.cutOffMaxAgeMs || wordsAt(live.text).length < this.opts.cutOffMinWords) return;
+        if (!live || tracker.heardMs - live.heardMs > this.opts.cutOffMaxAgeMs || wordsAt(live.text).length < this.opts.cutOffMinWords) return;
         const late = now - live.atMs > this.opts.cutOffLateMs;
         // A line at its own time does not pass the check of the live ones (micEchoGuard.ts).
         const other = this.trackers.system;

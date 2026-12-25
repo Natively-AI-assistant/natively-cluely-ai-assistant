@@ -228,6 +228,6 @@ describe('app side: every STT provider records its credentials, meeting start dr
   });
   test('the trial start rebuilds a keyless provider when the provider is unchanged', () => {
     const ipc = fs.readFileSync(path.join(ROOT, 'electron/ipcHandlers.ts'), 'utf8');
-    assert.match(ipc, /if \(sttProviderChanged\) await appState\.reconfigureSttProvider\(\);\s*\/\/[^\n]*\n[^\n]*\n\s*else \{\s*try \{ await appState\.rebuildSttIfCredentialsChanged\('Free trial started'\)/);
+    assert.match(ipc, /if \(sttProviderChanged\) await appState\.reconfigureSttProvider\(\{ keepWithoutAudio: true \}\);\s*\/\/[^\n]*\n[^\n]*\n\s*else \{\s*try \{ await appState\.rebuildSttIfCredentialsChanged\('Free trial started', \{ keepWithoutAudio: true \}\)/);
   });
 });

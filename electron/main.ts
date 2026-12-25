@@ -1628,6 +1628,14 @@ function telemetrySinkDeps() {
   };
 }
 
+interface SttRebuildOptions {
+  /**
+   * Nobody asked for it (a trial starts or ends, a pack is used up): it must not
+   * open the microphone in a meeting kept without audio (Ambient AI Chat).
+   */
+  keepWithoutAudio?: boolean;
+}
+
 /** Which capture channels actually started (F-105 per-channel isolation).
  *  Named rather than inline so tooling that extracts method bodies by
  *  brace-matching the signature is not confused by an inline object type. */
@@ -5516,10 +5524,10 @@ export class AppState {
    * In a meeting this rebuilds the live streams; outside one it drops the
    * providers and the next meeting builds them with the current key.
    */
-  public async rebuildSttIfCredentialsChanged(reason: string): Promise<boolean> {
+  public async rebuildSttIfCredentialsChanged(reason: string, opts?: SttRebuildOptions): Promise<boolean> {
     if (!this.hasStaleSttProviders()) return false;
     console.log(`[Main] ${reason}: STT providers were built for other credentials, rebuilding`);
-    await this.reconfigureSttProvider();
+    await this.reconfigureSttProvider(opts);
     return true;
   }
 
@@ -6539,6 +6547,7 @@ export class AppState {
         this.googleSTT_User = null;
       }
     }
+    this.sttClientsReplaced();
   }
 
   /**
@@ -7155,12 +7164,12 @@ export class AppState {
    * chain for the next caller, so the chain link swallows the error here and
    * re-throws to THIS caller only.
    */
-  public async reconfigureSttProvider(): Promise<void> {
+  public async reconfigureSttProvider(opts?: SttRebuildOptions): Promise<void> {
     const run = this._sttReconfigureChain.then(
-      () => this._doReconfigureSttProvider(),
+      () => this._doReconfigureSttProvider(opts),
       // Previous link rejected — its error already surfaced to its own caller.
       // Don't let it poison this link; proceed with our reconfigure.
-      () => this._doReconfigureSttProvider(),
+      () => this._doReconfigureSttProvider(opts),
     );
     // Keep the chain alive regardless of this run's outcome so a failure never
     // wedges all future reconfigures.
@@ -7171,7 +7180,7 @@ export class AppState {
     return run;
   }
 
-  private async _doReconfigureSttProvider(): Promise<void> {
+  private async _doReconfigureSttProvider(opts?: SttRebuildOptions): Promise<void> {
     console.log('[Main] Reconfiguring STT Provider...');
 
     // The meeting's own audio start-up may still be running: it takes seconds,
@@ -7230,7 +7239,8 @@ export class AppState {
     // Outside a meeting, defer pipeline creation to startMeeting() so we never
     // eagerly construct a MicrophoneCapture (which calls build_input_stream on
     // macOS and immediately triggers the orange mic indicator even without .play()).
-    if (isRebuildMeeting()) {
+    // Nor in a meeting kept without audio, when nobody asked for it: "Turn on mic" builds it then.
+    if (isRebuildMeeting() && !(opts?.keepWithoutAudio && this._meetingWithoutAudio)) {
       // No captures at all means this meeting never built them (Ambient AI
       // Chat on, or both failed to open). Build them on the devices the
       // meeting asked for: setupSystemAudioPipeline alone opens the system
@@ -7248,6 +7258,7 @@ export class AppState {
       if (isRebuildMeeting()) {
         // Per-channel isolated start (F-105); mic first for HAL ordering.
         this.startCaptureChannels('reconfigureSttProvider');
+        this.sttClientsReplaced();
       } else if (!this.isMeetingActive) {
         // Stop landed during the setup. endMeeting() had already dropped the
         // captures, so the setup built new ones, for nobody. Starting them
@@ -7265,6 +7276,24 @@ export class AppState {
     const { CredentialsManager: CM } = require('./services/CredentialsManager');
     const newProvider = CM.getInstance().getSttProvider();
     this.broadcast('stt-config-changed', { configured: newProvider !== 'none', provider: newProvider });
+  }
+
+  /**
+   * The running meeting has new transcription clients: the computer woke up, or
+   * another key or provider. The old ones took the sentence they were in with them;
+   * the recovery keeps it and has its end transcribed again (2026-12-25). It starts
+   * here in a meeting that began without transcription in the cloud: a new user's
+   * first, where the trial switches it on.
+   */
+  private sttClientsReplaced(): void {
+    try {
+      const { CredentialsManager } = require('./services/CredentialsManager');
+      const provider = CredentialsManager.getInstance().getSttProvider();
+      const cloud = provider !== 'none' && !LOCAL_STT_PROVIDERS.has(provider);
+      if (cloud && !this.sttGap.isActive()) { this.sttGap.startMeeting(); return; }
+      if (this.googleSTT) this.sttGap.onReplaced('system', cloud);
+      if (this.googleSTT_User) this.sttGap.onReplaced('mic', cloud);
+    } catch { /* recovery is extra; the meeting runs without it */ }
   }
 
   /**
