@@ -33,13 +33,38 @@
  *  single lead-in never matched "Okay, so I should…". */
 const LEAD = String.raw`(?:(?:so|okay|ok|now|first|alright|well|and|since),?\s+){0,2}`;
 
+/** What follows a promise to somebody, not a plan for this answer: "I'll respond by Friday", "I'll reply to
+ *  every review within a day". Taken as planning, the first sentence of a right answer was deleted (2026-12-25). */
+const PROMISE = String.raw`\s+(?:by\s+(?:\w+day|tomorrow|tonight|noon|midnight|end|the\s+end|next|then|\d|eod|cob)|within|to\s+(?:it|them|him|her|you|each|every|all|your)|tomorrow|today|tonight|soon|shortly|on\s+\w+day|as\s+soon|after|before|once|when)\b`;
+
 /** Sentence-level deliberation frames. Each must be a PLANNING statement about
  * the exchange itself, never plausible first-person spoken content. Matched
  * against a quote-normalized copy (’ → ') so "I’ll answer" counts too. */
-const PLANNING_SENTENCE_RES: RegExp[] = [
+/** Narration of the ASKER's move. Not judged when the question is what others said or want. */
+const ASKER_SENTENCE_RES: RegExp[] = [
   // "Since/So the interviewer is asking/pushing/probing…" — narration of the
   // interviewer's move. A candidate never says this aloud.
   /^(?:since|so|okay,?\s*so|now,?\s*)?\s*the interviewer (?:is|was|'s|seems|keeps?|just)\s+(?:asking|pushing|probing|looking|trying|wanting|testing|drilling|really)/i,
+  // 2026-09-30 misses (none of the frames above matched them). Each names the
+  // asker or the question as its SUBJECT — narration about the exchange:
+  //   "The interviewer's question is about scaling."
+  new RegExp(`^${LEAD}(?:the )?interviewer's (?:question|ask|prompt) (?:is|was|asks|seems|boils|really)\\b`, 'i'),
+  //   "The interviewer wants to know / wants me to…"
+  new RegExp(`^${LEAD}the interviewer (?:wants|would like|wanted) (?:to know|to hear|me to|us to)\\b`, 'i'),
+  //   "The candidate is asking about next steps, so give them…" (2026-09-30,
+  //   final set: 7 recruiting answers narrated the ask before answering once
+  //   the heard-question note named the speaker). Same rule as "the user": the
+  //   verb must be about the ASK — "The candidate dodged the question" stays.
+  new RegExp(`^${LEAD}the (?:candidate|prospect|customer|caller|examiner|interviewer|lecturer|professor|colleague|client|student|recruiter|audience member|panel)(?:'s question)? (?:is|was) (?:asking|looking for|trying to find out|wanting)\\b`, 'i'),
+  new RegExp(`^${LEAD}the (?:candidate|prospect|customer|caller|examiner|lecturer|professor|colleague|client|student|recruiter|audience member|panel) (?:asks|asked|wants|would like|needs|wanted) (?:to know|you to|me to|to understand|to hear|(?:for )?an? (?:answer|explanation|example|response|summary|clarification|breakdown|walkthrough|overview))\\b`, 'i'),
+  //   "They want to know how I'd scale…" — only when the object of the ask is
+  //   the speaker ("…how I'd / what my…"), inside one clause: "They want to
+  //   know the timeline, so I send weekly updates." is a real answer about
+  //   stakeholders and stays.
+  new RegExp(`^${LEAD}(?:they|he|she)(?: want| wants| would like|'d like| wanted) to (?:know|hear|understand) (?:how|what|why|whether|if|when|where|which|about)\\b[^.!?\\n,;]{0,60}?\\b(?:I|I'd|I'm|I've|I'll|my|me|you|you'd|you're|you've|your)\\b`, 'i'),
+];
+
+const PLANNING_SENTENCE_RES: RegExp[] = [
   // Self-directed answer planning: "I should answer…", "I'll answer with…",
   // "Let me answer…". Code-review 2026-08-22, two fixes in one:
   //   1. the old alternation required a SPACE before the contraction
@@ -51,33 +76,17 @@ const PLANNING_SENTENCE_RES: RegExp[] = [
   //      start (with an optional short discourse lead-in) and restricted to
   //      verbs that are about ANSWERING itself, never about the subject
   //      matter.
-  new RegExp(`^${LEAD}I(?:'ll|'m going to|\\s+(?:should|will|need to|want to|am going to))\\s+(?:answer|respond|reply|frame|structure|go deeper)\\b`, 'i'),
+  new RegExp(`^${LEAD}I(?:'ll|'m going to|\\s+(?:should|will|need to|want to|am going to))\\s+(?:answer|respond|reply|frame|structure|go deeper)\\b(?!${PROMISE})`, 'i'),
+  new RegExp(`^${LEAD}I should (?:answer|respond|reply) to (?:it|them|him|her|you)\\b(?! (?:by|within|before|today|tomorrow|tonight|on)\\b)`, 'i'),
   /^let me answer\b/i,
-  // 2026-09-30 misses (none of the frames above matched them). Each names the
-  // asker or the question as its SUBJECT — narration about the exchange:
-  //   "The interviewer's question is about scaling."
-  new RegExp(`^${LEAD}(?:the )?interviewer's (?:question|ask|prompt) (?:is|was|asks|seems|boils|really)\\b`, 'i'),
-  //   "The interviewer wants to know / wants me to…"
-  new RegExp(`^${LEAD}the interviewer (?:wants|would like|wanted) (?:to know|to hear|me to|us to)\\b`, 'i'),
   //   "The user is asking…", "So the user wants me to…". "The user base grew"
   //   and "The user wants a faster checkout" are content and stay: the verb
   //   must be about the ASK, not about users.
   new RegExp(`^${LEAD}the user(?:'s question)? (?:is|was) (?:asking|looking for|trying to find out|wanting)\\b`, 'i'),
   new RegExp(`^${LEAD}the user (?:asks|asked|wants|would like|needs|wanted) (?:to know|me to|to understand|to hear|an? (?:answer|explanation|response|summary|breakdown|walkthrough|overview|rundown))\\b`, 'i'),
-  //   "The candidate is asking about next steps, so give them…" (2026-09-30,
-  //   final set: 7 recruiting answers narrated the ask before answering once
-  //   the heard-question note named the speaker). Same rule as "the user": the
-  //   verb must be about the ASK — "The candidate dodged the question" stays.
-  new RegExp(`^${LEAD}the (?:candidate|prospect|customer|caller|examiner|interviewer|lecturer|professor|colleague|client|student|recruiter|audience member|panel)(?:'s question)? (?:is|was) (?:asking|looking for|trying to find out|wanting)\\b`, 'i'),
-  new RegExp(`^${LEAD}the (?:candidate|prospect|customer|caller|examiner|lecturer|professor|colleague|client|student|recruiter|audience member|panel) (?:asks|asked|wants|would like|needs|wanted) (?:to know|you to|me to|to understand|to hear|(?:for )?an? (?:answer|explanation|example|response|summary|clarification|breakdown|walkthrough|overview))\\b`, 'i'),
   //   "The question is asking…", "This question asks…". "The question is a
   //   good one" / "The question is whether we shard" are spoken and stay.
   new RegExp(`^${LEAD}(?:the|this|their|his|her) question (?:is (?:really |basically |essentially |just )?asking|asks|wants|is looking for)\\b`, 'i'),
-  //   "They want to know how I'd scale…" — only when the object of the ask is
-  //   the speaker ("…how I'd / what my…"), inside one clause: "They want to
-  //   know the timeline, so I send weekly updates." is a real answer about
-  //   stakeholders and stays.
-  new RegExp(`^${LEAD}(?:they|he|she)(?: want| wants| would like|'d like| wanted) to (?:know|hear|understand) (?:how|what|why|whether|if|when|where|which|about)\\b[^.!?\\n,;]{0,60}?\\b(?:I|I'd|I'm|I've|I'll|my|me|you|you'd|you're|you've|your)\\b`, 'i'),
   //   The no-story BRIDGE (2026-09-30): "I don't have a specific failure story
   //   I can point to here, so let me answer it honestly in terms of how I
   //   handle it." A candidate never says this about their own career; the
@@ -132,10 +141,15 @@ const SENTENCE_BOUNDARY_RE = /(?<=[.!?…])\s+|[ \t]*\n\s*/;
  *  into the normalized copy are indexes into the original). */
 const normalizeQuotes = (text: string): string => text.replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"');
 
-const isPlanningSentence = (sentence: string): boolean => {
+/** Asked what others said or need, or for a summary: "The client is asking for a 15% discount. They also want
+ *  delivery by June." is the answer, and its first sentence was deleted (2026-12-25). */
+const ASKS_WHAT_OTHERS_SAID_RE = /\b(?:summari[sz]e|summary|sum up|recap|tl;?dr)\b|\bwhat (?:did|does|do|has|have)\b[^?.!\n]{0,40}\b(?:say|said|need|request(?:ed)?|write|wrote|ask(?:ed)? for|want(?:ed)?)\b|\b(?:about|in) (?:this|the|that) (?:e-?mail|message|ticket|letter|call|chat|thread)\b|\b(?:e-?mail|message|ticket|letter|call|chat|thread) (?:is )?about\b/i;
+
+const isPlanningSentence = (sentence: string, question: string): boolean => {
   const s = normalizeQuotes(sentence).trim();
   if (!s) return false;
-  return PLANNING_SENTENCE_RES.some((re) => re.test(s));
+  return PLANNING_SENTENCE_RES.some((re) => re.test(s))
+    || (ASKER_SENTENCE_RES.some((re) => re.test(s)) && !ASKS_WHAT_OTHERS_SAID_RE.test(normalizeQuotes(question)));
 };
 
 export interface PlanningPreambleResult {
@@ -162,7 +176,7 @@ interface PreambleScan {
  * opening units (colon lead-ins, "Answer:" labels, sentences) and stops at the
  * first one that is real content.
  */
-function scanLeadingPreamble(text: string, streaming: boolean): PreambleScan {
+function scanLeadingPreamble(text: string, streaming: boolean, question: string): PreambleScan {
   const norm = normalizeQuotes(text);
   let pos = /^\s*/.exec(norm)![0].length;
   let units = 0;
@@ -178,11 +192,11 @@ function scanLeadingPreamble(text: string, streaming: boolean): PreambleScan {
     const b = SENTENCE_BOUNDARY_RE.exec(rest);
     if (!b) {
       if (streaming) return { end: units ? pos : 0, units, open: true };
-      if (isPlanningSentence(rest)) { pos += rest.length; units++; continue; }
+      if (isPlanningSentence(rest, question)) { pos += rest.length; units++; continue; }
       return { end: units ? pos : 0, units, open: false };
     }
     const sentence = rest.slice(0, b.index);
-    if (!isPlanningSentence(sentence)) return { end: units ? pos : 0, units, open: false };
+    if (!isPlanningSentence(sentence, question)) return { end: units ? pos : 0, units, open: false };
     pos += b.index + b[0].length;
     units++;
   }
@@ -197,13 +211,13 @@ const answerAfter = (text: string, end: number): string =>
  * Strip the answer's leading run of planning sentences. Fenced code at the top
  * (never seen live, but cheap to respect) disables the whole pass.
  */
-export function stripPlanningPreamble(answer: string): PlanningPreambleResult {
+export function stripPlanningPreamble(answer: string, question = ''): PlanningPreambleResult {
   const original = String(answer ?? '');
   const trimmed = original.trim();
   if (!trimmed || trimmed.startsWith('```')) {
     return { text: original, repaired: false, removedSentences: 0 };
   }
-  const scan = scanLeadingPreamble(trimmed, false);
+  const scan = scanLeadingPreamble(trimmed, false, question);
   if (scan.units === 0) return { text: original, repaired: false, removedSentences: 0 };
   // Everything after keeps its original spacing (paragraph breaks included).
   const rest = answerAfter(trimmed, scan.end).trim();
@@ -275,7 +289,8 @@ export class PreambleStreamGate {
   private released = false;
   private removed = 0;
 
-  constructor(private readonly maxHoldChars: number = PREAMBLE_GATE_MAX_HOLD_CHARS) {}
+  /** `question`: what the answer is to, the same one that stripPlanningPreamble gets. */
+  constructor(private readonly maxHoldChars: number = PREAMBLE_GATE_MAX_HOLD_CHARS, private readonly question = '') {}
 
   /** Preamble units removed so far (0 until the gate releases). */
   get removedUnits(): number { return this.removed; }
@@ -290,7 +305,7 @@ export class PreambleStreamGate {
     // Code first: stripPlanningPreamble never touches an answer that opens
     // with a fence, so neither does the gate.
     if (trimmedStart.startsWith('```')) return this.release(this.held);
-    const scan = scanLeadingPreamble(this.held, true);
+    const scan = scanLeadingPreamble(this.held, true, this.question);
     if (!scan.open) {
       return this.release(scan.units ? answerAfter(this.held, scan.end) : this.held, scan.units);
     }
@@ -307,7 +322,7 @@ export class PreambleStreamGate {
     const held = this.held;
     const trimmed = held.trim();
     if (!trimmed || trimmed.startsWith('```')) return this.release(held);
-    const scan = scanLeadingPreamble(held, false);
+    const scan = scanLeadingPreamble(held, false, this.question);
     if (!scan.units) return this.release(held);
     const rest = answerAfter(held, scan.end);
     // All planning, nothing else: fail open exactly like stripPlanningPreamble.

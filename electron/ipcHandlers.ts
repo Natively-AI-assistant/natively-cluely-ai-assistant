@@ -3783,7 +3783,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             const v3PreambleGate = (() => {
               try {
                 const pp = require('./llm/planningPreamble') as typeof import('./llm/planningPreamble');
-                return pp.asksAboutTheQuestion(String(message || '')) ? null : new pp.PreambleStreamGate();
+                return pp.asksAboutTheQuestion(String(message || '')) ? null : new pp.PreambleStreamGate(undefined, String(message || ''));
               } catch { return null; }
             })();
             const emitV3Visible = (visible: string) => {
@@ -6914,7 +6914,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               if (isNonCandidateContent) {
                 piTelemetry.emit('pi_coding_skip_candidate_sanitizer', { answerType: answerPlan.answerType });
               } else {
-              const sani = sanitizeCandidateAnswer(fullResponse);
+              const sani = sanitizeCandidateAnswer(fullResponse, String(message || ''));
               if (sani.repaired && !sani.needsFallback) {
                 fullResponse = sani.text;
                 finalText = sani.text;
