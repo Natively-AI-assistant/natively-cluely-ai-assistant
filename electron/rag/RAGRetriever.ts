@@ -41,8 +41,8 @@ export interface RetrievedContext {
 }
 
 
-/** Pieces read for a question over all meetings when none is near enough. */
-const CLOSEST_WHEN_NONE_IS_NEAR = 4;
+/** The closest pieces a question over all meetings reads, near enough or not. */
+const ALWAYS_READ = 4;
 
 /**
  * RAGRetriever - Orchestrates the retrieval pipeline
@@ -210,18 +210,19 @@ export class RAGRetriever {
 
         // Search both chunks and summaries
         const spaceKey = this.embeddingPipeline.getActiveSpaceKey();
-        const search = (limit: number, minSimilarity: number) => this.vectorStore.searchSimilar(queryEmbedding, {
-            limit,
-            minSimilarity,
+        // The four closest are read however far they are. A short meeting is one piece about many
+        // subjects and close to none of them: "Who owns the rollout plan?" reached 0.23 of 0.25, and
+        // "That didn't come up in your meetings" was the answer although it had been said. The model
+        // says when they do not answer the question (asked with 11 things never said, 2026-12-26: none
+        // was made up).
+        const near = resolveMinSimilarity(spaceKey);
+        const closest = await this.vectorStore.searchSimilar(queryEmbedding, {
+            limit: topK * 2,
+            minSimilarity: -1,
             spaceKey,
             ...(options.meetingIds ? { meetingIds: options.meetingIds } : {}),
         });
-        let chunkResults = await search(topK * 2, resolveMinSimilarity(spaceKey));
-        // A short meeting is one piece about many subjects and close to none of them: "Who owns the
-        // rollout plan?" reached 0.23 of 0.25, and "That didn't come up in your meetings" was the answer
-        // although it had been said. The closest few are read then; the model says when they do not
-        // answer the question (asked with 11 things never said, 2026-12-26: none was made up).
-        if (chunkResults.length === 0) chunkResults = await search(CLOSEST_WHEN_NONE_IS_NEAR, -1);
+        const chunkResults = closest.filter(chunk => chunk.similarity >= near);
 
         const summaryResults = await this.vectorStore.searchSummaries(queryEmbedding, 5, spaceKey, options.meetingIds);
 
@@ -244,6 +245,12 @@ export class RAGRetriever {
         }));
 
         ranked.sort((a, b) => (b.finalScore || 0) - (a.finalScore || 0));
+
+        // Behind them those that were not near enough, the closest first: this far off, how recent
+        // a piece is would decide on its own.
+        for (const chunk of closest.slice(0, ALWAYS_READ)) {
+            if (chunk.similarity < near) ranked.push({ ...chunk, finalScore: chunk.similarity });
+        }
 
         // Select within budget
         const selected: ScoredChunk[] = [];

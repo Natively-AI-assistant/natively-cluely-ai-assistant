@@ -69,23 +69,26 @@ function makeRetrieverCapture() {
   return { retriever: new RAGRetriever(vectorStore, embeddingPipeline), captured };
 }
 
-test('RAGRetriever passes the space-resolved minSimilarity to searchSimilar (both paths)', async () => {
+test('RAGRetriever uses the space-resolved minSimilarity (both paths)', async () => {
   process.env.NATIVELY_MIN_SIMILARITY_BY_SPACE = JSON.stringify({ 'gemini:gemini-embedding-2:768': 0.19 });
   const { retriever, captured } = makeRetrieverCapture();
   await retriever.retrieve('what was decided?', 'meeting-1').catch(() => {});
-  const inOne = captured.length;
-  await retriever.retrieveGlobal('what was decided across meetings?').catch(() => {});
-  assert.ok(inOne >= 1, 'searchSimilar must have been called');
-  // Over all meetings a search that found nothing (this stand-in finds nothing) is followed by one for the
-  // closest few, without a threshold (2026-12-26). Every other search carries the resolved value.
-  const closest = captured.pop();
-  assert.deepEqual([closest.minSimilarity, closest.limit, closest.spaceKey], [-1, 4, 'gemini:gemini-embedding-2:768']);
-  assert.ok(captured.length > inOne, 'the search over all meetings');
+  assert.ok(captured.length >= 1, 'searchSimilar must have been called');
   for (const options of captured) {
     assert.equal(options.minSimilarity, 0.19,
       'the env-overridden per-space value must reach VectorStore');
     assert.equal(options.spaceKey, 'gemini:gemini-embedding-2:768');
   }
+  // Over all meetings the closest four are read however far they are (2026-12-26), so the search has no
+  // threshold and the retriever applies the resolved value to the rest: 0.2 is near enough here, 0.18 is not.
+  captured.length = 0;
+  retriever.vectorStore.searchSimilar = async (_query, options) => {
+    captured.push(options);
+    return [0.5, 0.45, 0.4, 0.35, 0.2, 0.18].map((similarity, id) => ({ id, meetingId: 'm', chunkIndex: id, speaker: 'a', text: `${similarity}`, startMs: 0, endMs: 1, tokenCount: 5, similarity }));
+  };
+  const { chunks } = await retriever.retrieveGlobal('what was decided across meetings?');
+  assert.deepEqual(captured.map((o) => [o.minSimilarity, o.limit, o.spaceKey]), [[-1, 16, 'gemini:gemini-embedding-2:768']]);
+  assert.deepEqual(chunks.map((c) => c.text).sort(), ['0.2', '0.35', '0.4', '0.45', '0.5']);
 });
 
 test('RAGRetriever default is byte-identical to legacy (0.25)', async () => {
