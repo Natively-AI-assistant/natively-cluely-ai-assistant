@@ -73,18 +73,41 @@ describe('GeminiEmbeddingProvider — key rotation', () => {
     assert.ok(log.includes('k2'), 'healthy key k2 used');
   });
 
-  test('all keys 429 → throws (within bounded wait) rather than hanging', async () => {
-    // Short cooldown/wait via env so the test is fast.
-    process.env.NATIVELY_GEMINI_EMBED_COOLDOWN_MS = '50';
-    process.env.NATIVELY_GEMINI_EMBED_MAX_WAIT_MS = '0'; // don't wait — fail fast
-    // Re-import with fresh module state so the new env is read at module load.
-    const mod = await import(pathToFileURL(provPath).href + `?t=${Date.now()}`);
-    const P = mod.GeminiEmbeddingProvider;
-    global.fetch = stubFetch({ k1: '429', k2: '429' });
-    const p = new P(['k1', 'k2'], 'gemini-embedding-2', DIMS);
-    await assert.rejects(() => p.embed('x'), /429|rate-limited/i);
-    delete process.env.NATIVELY_GEMINI_EMBED_COOLDOWN_MS;
-    delete process.env.NATIVELY_GEMINI_EMBED_MAX_WAIT_MS;
+  test('all keys 429: said at once, with how long to wait; not one request more (2026-12-26)', async () => {
+    const log = [];
+    global.fetch = async (url, init) => {
+      log.push(init.headers['x-goog-api-key']);
+      return { ok: false, status: 429, statusText: 'Too Many Requests', text: async () => '{"details":[{"retryDelay":"70s"}]}' };
+    };
+    const p = new GeminiEmbeddingProvider(['k1', 'k2'], 'gemini-embedding-2', DIMS);
+    const started = Date.now();
+    for (const ask of [() => p.embedBatch(['a', 'b', 'c']), () => p.embed('x'), () => p.embedBatch(['a'])]) {
+      await assert.rejects(ask, (e) => e.status === 429 && e.retryAfter >= 60 && e.retryAfter <= 71 && /429/.test(e.message));
+    }
+    assert.ok(Date.now() - started < 2_000, 'it waited in here');
+    assert.deepEqual(log, ['k1', 'k2'], 'resting keys are not asked, one by one or otherwise');
+    // A question cannot wait a minute: the pipeline tries again shortly, and searches by words then.
+    await assert.rejects(() => p.embedQuery('q'), (e) => e.status === 429 && !('retryAfter' in e));
+  });
+
+  test('the check at startup still waits for the key', async () => {
+    let now = 1_000_000; const real = { now: Date.now, setTimeout: globalThis.setTimeout };
+    let asked = 0;
+    global.fetch = async () => (++asked === 1
+      ? { ok: false, status: 429, statusText: '', text: async () => '' }
+      : { ok: true, status: 200, statusText: 'OK', json: async () => ({ embedding: { values: fakeVector() } }) });
+    Date.now = () => now; globalThis.setTimeout = (fn, ms) => { now += ms; queueMicrotask(fn); return 0; };
+    try {
+      assert.equal(await new GeminiEmbeddingProvider('k1', 'gemini-embedding-2', DIMS).isAvailable(), true);
+    } finally { Date.now = real.now; globalThis.setTimeout = real.setTimeout; }
+    assert.equal(asked, 2);
+    assert.ok(now >= 1_060_000);
+  });
+
+  test('refused keys are not taken for resting ones: the same error again', async () => {
+    global.fetch = async () => ({ ok: false, status: 403, statusText: 'Forbidden', text: async () => 'PERMISSION_DENIED' });
+    const p = new GeminiEmbeddingProvider(['k1', 'k2'], 'gemini-embedding-2', DIMS);
+    for (let i = 0; i < 2; i++) await assert.rejects(() => p.embed('x'), (e) => e.permanentAuthFailure === true && e.status === 403);
   });
 
   test('embedBatch rotates keys on a 429 sub-batch before serial fallback', async () => {

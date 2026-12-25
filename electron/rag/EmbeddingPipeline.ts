@@ -944,6 +944,7 @@ export class EmbeddingPipeline {
             let askedWaits = 0;
             // Texts the provider refused by themselves: they wait until the others have been asked for.
             const refused = new Set<number>();
+            let refusedInARow = 0;
             while (true) {
                 await ForegroundGate.waitUntilIdle();
                 if (this.stopped) break;
@@ -1019,6 +1020,7 @@ export class EmbeddingPipeline {
                         await this.embedChunksTogether(pieces, activeProvider);
                         batchFailures = 0;
                         askedWaits = 0;
+                        refusedInARow = 0;
                         continue;
                     }
                     if (pending.chunk_id) {
@@ -1027,6 +1029,7 @@ export class EmbeddingPipeline {
                         await this.embedMeetingSummary(pending.meeting_id, activeProvider);
                     }
                     askedWaits = 0;
+                    refusedInARow = 0;
 
                     // The embed call awaited above may have outlived a shutdown;
                     // never write to a database that may already be closed. The
@@ -1062,9 +1065,9 @@ export class EmbeddingPipeline {
 
                     // One text the provider refuses, where it took others of the same meeting: that is not an
                     // outage either. The whole meeting went to the on-device model, was not found, and was
-                    // paid for again at every start (2026-12-26). Three of them and nothing taken: it is not the text.
+                    // paid for again at every start (2026-12-26). Three in a row and nothing taken: it is not the text.
                     const refusesText = !useFallback && pieces.length === 1 && [400, 413, 422].includes(error?.status);
-                    if (refusesText) refused.add(pending.id);
+                    if (refusesText) { refused.add(pending.id); refusedInARow += 1; }
                     if (error?.unusableEmbedding || (refusesText && stamped)) {
                         // The provider answered, with a vector that cannot be
                         // searched (all zeros, or a NaN). It is retried like any
@@ -1082,7 +1085,7 @@ export class EmbeddingPipeline {
                         if (newRetryCount < MAX_RETRIES && !useFallback) {
                             await this.delay(RETRY_DELAY_BASE_MS * Math.pow(2, Math.max(0, pending.retry_count)));
                         }
-                    } else if (!useFallback && (newRetryCount >= MAX_RETRIES || error?.permanentAuthFailure || (refusesText && refused.size >= 3)) && this.fallbackProvider) {
+                    } else if (!useFallback && (newRetryCount >= MAX_RETRIES || error?.permanentAuthFailure || (refusesText && refusedInARow >= 3)) && this.fallbackProvider) {
                         // Primary provider exhausted, or failed with an auth/account error
                         // that cannot self-heal on retry. Downgrade the meeting to local fallback.
                         await this.activateMeetingFallback(pending.meeting_id);
