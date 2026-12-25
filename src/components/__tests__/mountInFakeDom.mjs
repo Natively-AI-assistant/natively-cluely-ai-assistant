@@ -113,6 +113,13 @@ class FakeNode extends FakeTarget {
   get parentElement() { return this.parentNode?.nodeType === 1 ? this.parentNode : null; }
   get isConnected() { return this.getRootNode().nodeType === 9; }
   getRootNode() { return this.parentNode ? this.parentNode.getRootNode() : this; }
+  /** Framer Motion sorts the children of a staggered list by it. */
+  compareDocumentPosition(other) {
+    if (other === this) return 0;
+    const order = []; const walk = (n) => { order.push(n); for (const c of n.childNodes) walk(c); }; walk(this.getRootNode());
+    const a = order.indexOf(this), b = order.indexOf(other);
+    return b < 0 ? 1 : a < b ? 4 : 2;
+  }
   contains(node) { for (let n = node; n; n = n.parentNode) if (n === this) return true; return false; }
   appendChild(child) { return this.insertBefore(child, null); }
   insertBefore(child, before) {
