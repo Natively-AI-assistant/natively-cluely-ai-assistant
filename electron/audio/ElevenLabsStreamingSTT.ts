@@ -9,6 +9,7 @@ import { streamingStttWsOptions } from './dnsHelpers';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { ELEVENLABS_RT_MODEL } from './sttModelCatalog';
 import { SttReopenMark, type SttErrorReopen } from './sttReopen';
+import { ServerDoor } from './serverDoor';
 
 const ELEVENLABS_WS_URL = 'wss://api.elevenlabs.io/v1/speech-to-text/realtime';
 // Cap reconnect attempts so a flapping network can't drive an indefinite WS
@@ -116,6 +117,7 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
     private sessionStartTimer: NodeJS.Timeout | null = null;
     /** Why the next session opens, for the diagnostics (sttReopen.ts). */
     private readonly reopen = new SttReopenMark();
+    private readonly door = new ServerDoor(() => ELEVENLABS_WS_URL, () => this.dialNow());
     private inputSampleRate = 48000; // what the mic/system audio captures at
     private targetSampleRate = 16000; // what ElevenLabs Scribe realtime requires
     
@@ -203,6 +205,7 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
             this.reconnectTimer = null;
         }
         this.clearSessionStartTimer();
+        this.door.leave();
         if (this.ws) {
             // safeDetachAndClose (F-201): setRecognitionLanguage does
             // stop()+start(), so this runs mid-handshake — a CONNECTING
@@ -383,6 +386,7 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
         if (this.isConnecting) return;
         this.isConnecting = true;
         this.isSessionReady = false;
+        this.door.watch();
         
         console.log(`[ElevenLabsStreaming] Connecting`, { hasApiKey: Boolean(this.apiKey) });
 
@@ -424,6 +428,7 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
             // into the same list, without end. The whole app stood still for good
             // when that message took more than a chunk to arrive (2026-12-25).
             this.sessionStartTimer = setTimeout(() => ws.terminate(), ELEVENLABS_SESSION_START_MS);
+            this.door.leave();
             console.log('[ElevenLabsStreaming] Connected');
 
             // Note: ElevenLabs requires waiting for 'session_started' before sending audio.
@@ -543,10 +548,25 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
         this.emit('error', elevenLabsServerError(msg));
     }
 
+    /** The network is back (serverDoor.ts): dial now, not at the end of the wait. */
+    private dialNow(): void {
+        if (!this.shouldReconnect || this.ws?.readyState === WebSocket.OPEN) return;
+        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+        // A dial made while packets vanished would hang on until its own limit.
+        if (this.ws) safeDetachAndClose(this.ws);
+        this.ws = null;
+        this.isConnecting = false;
+        this.reconnectAttempts = 0;
+        this.connect();
+    }
+
     private scheduleReconnect(): void {
         if (!this.shouldReconnect) return;
+        this.door.watch();
 
-        if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) {
+        // Not while the network is away: that is no reason to give up on ElevenLabs.
+        if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS && !this.door.shut) {
             console.error(`[ElevenLabsStreaming] Max reconnect attempts (${RECONNECT_MAX_ATTEMPTS}) reached — giving up`);
             // Latch off the reconnect path so write()'s lazy-connect (line 154)
             // cannot resurrect the storm on the next audio chunk. start() resets

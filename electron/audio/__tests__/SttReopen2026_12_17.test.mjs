@@ -8,6 +8,7 @@
 // a fake gRPC stream: no network, no key, no audio device. What they say goes to the real
 // recorder through the lines main.ts has for it. No class here has a platform branch, so
 // one run is the same code on macOS and Windows.
+import './_noNetwork.mjs';   // nothing here leaves the computer
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

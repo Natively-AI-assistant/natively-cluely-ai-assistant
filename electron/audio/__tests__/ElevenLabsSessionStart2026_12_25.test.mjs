@@ -18,6 +18,7 @@
 // Platform: shared code, no platform branch; one run covers darwin and win32.
 //
 // Run: npm run build:electron && node --test electron/audio/__tests__/ElevenLabsSessionStart2026_12_25.test.mjs
+import './_noNetwork.mjs';   // nothing here leaves the computer
 import { test, before, after, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';

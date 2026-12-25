@@ -7,6 +7,7 @@
 // and — critically — that with the flag OFF the resolver is never called and
 // connect() dials BACKEND_URL with the legacy frame.
 
+import './_noNetwork.mjs';   // nothing here leaves the computer
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import Module from 'node:module';

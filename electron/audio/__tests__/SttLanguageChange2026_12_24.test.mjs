@@ -9,6 +9,7 @@
 //
 // The real classes, bundled from source, on fake sockets: no network, no key, no audio.
 // None of them has a platform branch: one run is the same code on macOS and Windows.
+import './_noNetwork.mjs';   // nothing here leaves the computer
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
