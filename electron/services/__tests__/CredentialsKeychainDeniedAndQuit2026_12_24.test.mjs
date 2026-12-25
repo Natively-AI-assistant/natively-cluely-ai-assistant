@@ -12,6 +12,8 @@
 // 3. (2026-12-25) After 1 there are two files until the "two key sets" card is
 //    answered, and a key removed meanwhile came back from the older one at every
 //    launch.
+// 4. (2026-12-25) A key bought in such a session: the trial it ended came back
+//    from the older file, was over by then, and its end removed the résumé.
 //
 // Same class as Issue322KeychainPersistence (keyring available, decrypt fails);
 // here the keyring itself is unavailable. On Windows safeStorage is available
@@ -161,6 +163,24 @@ test('denied and nothing saved: the next launch is as if nothing happened', () =
   assert.equal(next.getGeminiApiKey(), 'AIza-stored-gemini-key-0123456789');
   assert.equal(next.getAmbiguousStoreSummary(), null, 'no "two key sets" question');
   assert.equal(next.wasExistingStoreUnreadable(), false);
+});
+
+test('a key bought in a denied session ends the trial for good; a session without one leaves it', () => {
+  for (const [bought, trial] of [[true, undefined], [false, 'natively_trial_token']]) {
+    const e = profile();
+    const cm = launch(e);
+    cm.setGeminiApiKey('AIza-stored-gemini-key-0123456789');
+    cm.setTrialToken('natively_trial_token', '2026-12-25T10:30:00Z', '2026-12-25T10:00:00Z');
+    const denied = launch(e, false);
+    if (bought) denied.setNativelyApiKey('natively_sk_bought_0123456789');
+    else denied.setGroqApiKey('gsk_typed_in_again_0123456789');
+    for (const next of [launch(e), launch(e)]) {
+      assert.equal(next.getTrialToken(), trial);
+      assert.equal(next.getTrialExpiresAt(), trial && '2026-12-25T10:30:00Z');
+      assert.equal(next.getGeminiApiKey(), 'AIza-stored-gemini-key-0123456789');
+      if (bought) assert.equal(next.getNativelyApiKey(), 'natively_sk_bought_0123456789');
+    }
+  }
 });
 
 test('no keyring and nothing stored is a fresh install, not an unreadable one', () => {
