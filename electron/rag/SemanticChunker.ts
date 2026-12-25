@@ -61,8 +61,6 @@ function buildChunk(
     };
 }
 
-const isQuestionTurn = (seg: CleanedSegment): boolean => seg.isQuestion || /\?\s*$/.test(seg.text);
-
 /**
  * Exchange-based chunking with overlap (2026-09-24).
  *
@@ -81,10 +79,13 @@ const isQuestionTurn = (seg: CleanedSegment): boolean => seg.isQuestion || /\?\s
  *    is a question (so its answer sits with it), otherwise the last turn if it
  *    is short (~OVERLAP_TARGET_TOKENS) — continuity across the boundary.
  * 4. A single turn over MAX_TOKENS is its own chunk (rare edge case).
+ *
+ * `overlap: false` for a reader of all chunks in a row: no turn comes twice.
  */
 export function chunkTranscript(
     meetingId: string,
-    segments: CleanedSegment[]
+    segments: CleanedSegment[],
+    opts: { overlap?: boolean } = {}
 ): Chunk[] {
     if (segments.length === 0) return [];
 
@@ -92,6 +93,7 @@ export function chunkTranscript(
     let current: CleanedSegment[] = [];
     let currentTokens = 0;
     let chunkIndex = 0;
+    let carried: CleanedSegment | null = null;
 
     const flush = (next: CleanedSegment) => {
         chunks.push(buildChunk(meetingId, chunkIndex++, current));
@@ -99,8 +101,9 @@ export function chunkTranscript(
         const lastTokens = estimateTokens(turnLine(last));
         // Carry the last turn when it is a question the next turn answers, or
         // when it is short enough to be cheap context.
-        const carry = (isQuestionTurn(last) && next.speaker !== last.speaker && lastTokens < MAX_TOKENS)
-            || lastTokens <= OVERLAP_TARGET_TOKENS;
+        const carry = opts.overlap !== false && ((last.isQuestion && next.speaker !== last.speaker && lastTokens < MAX_TOKENS)
+            || lastTokens <= OVERLAP_TARGET_TOKENS);
+        carried = carry ? last : null;
         current = carry ? [last] : [];
         currentTokens = carry ? lastTokens : 0;
     };
@@ -111,10 +114,10 @@ export function chunkTranscript(
         if (current.length > 0 && currentTokens + segTokens > TARGET_TOKENS) {
             const last = current[current.length - 1];
             // The answer to a question stays with it, up to the hard maximum.
-            const answersLast = isQuestionTurn(last) && seg.speaker !== last.speaker
+            const answersLast = last.isQuestion && seg.speaker !== last.speaker
                 && currentTokens + segTokens <= MAX_TOKENS;
             // A lone carried turn is not a chunk of its own.
-            const onlyCarry = current.length === 1 && chunks.length > 0;
+            const onlyCarry = current.length === 1 && last === carried;
             if (!answersLast && !(onlyCarry && currentTokens + segTokens <= MAX_TOKENS)) flush(seg);
         }
 
@@ -131,8 +134,7 @@ export function chunkTranscript(
 
     // Flush the remainder, unless it is only the overlap already in the last chunk.
     if (current.length > 0) {
-        const tailIsCarryOnly = chunks.length > 0 && current.length === 1
-            && chunks[chunks.length - 1].endMs === current[0].endMs;
+        const tailIsCarryOnly = current.length === 1 && current[0] === carried;
         if (!tailIsCarryOnly) chunks.push(buildChunk(meetingId, chunkIndex++, current));
     }
 
