@@ -141,9 +141,11 @@ function fitExchanges(exchanges: string, maxChars: number): string {
  */
 export function fitLongQuestion(text: string, maxChars: number): string | null {
   const talk = COMPOSED_CONVERSATION.exec(text);
-  const at = text.indexOf('# Question\n', talk ? talk.index + talk[0].length : 0);
-  if (at < 0 || (at > 0 && text[at - 1] !== '\n')) return null;
-  const question = text.slice(at);
+  // Behind the evidence: a document can have a heading "Question" of its own.
+  const past = talk ? talk.index + talk[0].length : evidenceIn(text).to;
+  const heading = /^# Question\n/m.exec(text.slice(past));
+  if (!heading) return null;
+  const question = text.slice(past + heading.index);
   const room = maxChars - QUESTION_MIDDLE_LEFT_OUT.length;
   if (question.length <= maxChars || room < MIN_SHARED_CHARS / 2) return null;
   const top = Math.min(QUESTION_TOP_CHARS, Math.floor(room / 4));

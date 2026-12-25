@@ -20,7 +20,7 @@ const at = (y, m) => y * 12 + m - 1;
 
 test('the months of the languages résumés here are written in', () => {
   // Written the way the computer itself writes them, short and long.
-  for (const language of ['en', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'sv', 'da', 'nb']) for (const style of ['short', 'long']) for (let m = 1; m <= 12; m++) {
+  for (const language of ['en', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'sv', 'da', 'nb', 'fi']) for (const style of ['short', 'long']) for (let m = 1; m <= 12; m++) {
     const text = new Intl.DateTimeFormat(language, { month: style, year: 'numeric', timeZone: 'UTC' }).format(Date.UTC(2019, m - 1, 15));
     for (const raw of [text, text.toUpperCase(), text.normalize('NFD').normalize('NFC')]) assert.equal(resumeMonth(raw, true), at(2019, m), `${language}: ${raw}`);
   }

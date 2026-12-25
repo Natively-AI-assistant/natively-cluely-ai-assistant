@@ -165,6 +165,26 @@ test('a text pasted into the question that is too long by itself loses its middl
   assert.equal(trimUserContentToFit(`${'a '.repeat(3_000)}\nWhat now?`, 1_200), 'What now?', 'any other text is cut as before');
 });
 
+// A FAQ on the screen or in a file has its own heading "Question": the first one was taken for the prompt's.
+test('a heading "Question" in the evidence is not the question', async () => {
+  const pasted = Array.from({ length: 400 }, (_, i) => `The supplier shall deliver part ${i} of the order within a month.`).join(' ');
+  for (const heading of ['# Question', '## Question', 'The # Question', '# Question 1']) {
+    const text = `FAQ about the harbour\n\n${heading}\nCan I cancel?\n\n${'Yes, until the evening before. '.repeat(80)}`.trim();
+    for (const conversationSummary of [undefined, speech(6)]) {
+      const sessionId = `faq ${heading} ${!!conversationSummary}`; // without what was asked in the tests above
+      const { user } = await buildV3Prompt({ ...common, scope: { sessionId }, question: `Summarise this contract for me: ${pasted} END-OF-PASTE`, modeTemplateType: 'technical-interview', hasScreenContext: true, conversationSummary, screenText: text, retrieval: createScreenRetrievalPort({ description: text, userId: 'local', sessionId }) });
+      assert.ok(items(user)[0].body.includes(`${heading}\nCan I cancel?`) && user.length > 25_000, 'precondition');
+      assert.equal(user.includes('# Conversation so far'), !!conversationSummary, 'precondition');
+      for (const max of [6_000, 16_460]) {
+        const sent = trimUserContentToFit(user, max);
+        const name = `${heading}, ${conversationSummary ? 'with' : 'without'} talk, ${max}`;
+        assert.ok(sent.length <= max, `${name}: ${sent.length}`);
+        assert.ok(sent.includes('Summarise this contract for me') && sent.includes('END-OF-PASTE'), `${name}: the request`);
+      }
+    }
+  }
+});
+
 test('whatever the composer puts between the talk and the question stays whole', async () => {
   const last = 'I could start on 4 May 2026.';
   recordAnswerSummary('s2', `I would ask for 120,000 euros a year and say why in one sentence. ${last}`, undefined, 'What should I ask for?');

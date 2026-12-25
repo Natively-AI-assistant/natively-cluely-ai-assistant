@@ -2,8 +2,8 @@
 // also writes "2019", "Mar 2019", "03/2019" or "Present", and a single one of those made the total
 // experience NaN ("Total Experience: NaN years" in the salary prompt) or dropped the role (2026-12-25).
 
-/** How the months begin in English, German, French, Spanish, Italian, Portuguese, Dutch and the Scandinavian languages. */
-const MONTHS = ['jan|gen|ene', 'f[eé][bv]', 'm[aä]r|mrt|maa', 'a[pbv]r', 'ma[yijg]|mei', 'jui?n|giu', 'jui?l|lug', 'aug|ao[uû]|ago', 'se[pt]', 'o[ckut]t', 'nov', 'd(?:[ei][cz]|éc|es(?:em|\\.|\\s?\\d))']
+/** How the months begin in English, German, French, Spanish, Italian, Portuguese, Dutch, the Scandinavian languages and Finnish, whose November begins like March. */
+const MONTHS = ['jan|gen|ene|tammi', 'f[eé][bv]|helmi', 'm[aä]r(?!ras)|mrt|maa', 'a[pbv]r|huhti', 'ma[yijg]|mei|touko', 'jui?n|giu|kesä', 'jui?l|lug|heinä', 'aug|ao[uû]|ago|elo(?:kuu|\\b)', 'se[pt]|syys', 'o[ckut]t|loka', 'nov|marras', 'd(?:[ei][cz]|éc|es(?:em|\\.|\\s?\\d))|joulu']
   .map((names) => new RegExp(`(?<!\\p{L})(?:${names})`, 'iu'));
 const ONGOING_RE = new RegExp(`^(?:${[
   '(?:(?:up )?to |till? |until )?(?:the )?(?:present|current|now|today)', 'to date', 'till? date', 'ongoing', 'still',
