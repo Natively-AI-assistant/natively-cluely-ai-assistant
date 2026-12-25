@@ -38,6 +38,8 @@ const DOCUMENT_TYPE = /\bsource_type="(?:REFERENCE_FILE|PROJECT_FILE|JOB_DESCRIP
 const PART_SIZE = { minTokens: 60, mergeUntilTokens: 150, targetTokens: 200, maxTokens: 250, maxBlockTokens: 300 };
 /** A part with less than this share of the best one's score only has a common word of the question: in a short document "with" and "you" are rare words too. */
 const PART_SCORE_FLOOR = 0.5;
+/** An article number, a year, an error code. */
+const CODE = /[\p{L}\p{N}][\p{L}\p{N}-]{3,}/gu;
 const PART_LEFT_OUT = '[…]';
 const QUESTION_MIDDLE_LEFT_OUT = '\n[… the middle of this text was left out: it is too long for this model …]\n';
 
@@ -119,6 +121,12 @@ function documentParts(items: readonly EvidenceItem[], question: string): Map<nu
   for (const { id, score } of new Bm25Index(all.map(({ text }, i) => ({ id: String(i), text }))).scoreNormalized(question)) {
     all[Number(id)].score = score >= PART_SCORE_FLOOR ? score : 0;
   }
+  // "What is the unit price of HX-1007-45?": in a price list the words are all in its first line, the number in
+  // the one that answers. Where one or two parts have it, those come first (2026-12-25).
+  for (const code of new Set((question.toLowerCase().match(CODE) ?? []).filter((word) => /\d/.test(word)))) {
+    const having = all.filter(({ text }) => text.toLowerCase().includes(code));
+    if (having.length <= 2) for (const part of having) part.score += 1;
+  }
   return all.some(({ score }) => score > 0) ? documents : new Map();
 }
 
@@ -146,6 +154,26 @@ function cutDocument({ open }: EvidenceItem, parts: readonly Part[], chosen: rea
   return `${tagOfPart(open)}\n${body.trimEnd()}\n${TRIMMED_EVIDENCE_MARKER}\n</evidence>`;
 }
 
+/** A document sent whole; the passages the search found in it stand behind it. */
+export const WHOLE_DOCUMENT = ' section="Document (whole)"';
+const isWhole = ({ open }: EvidenceItem): boolean => open.includes(WHOLE_DOCUMENT);
+const isTalk = ({ open }: EvidenceItem): boolean => open.includes(' source_type="MEETING_TRANSCRIPT"');
+const isOwnRecord = ({ open }: EvidenceItem): boolean => open.includes(' source_type="RESUME"');
+
+/**
+ * What goes first of every source: its best item, or what the search found in that when it is a whole document too
+ * long to send. The user's own record before the rest: asked "do you have experience with PostgreSQL?", an 8k model
+ * was sent the job's requirements and, of the résumé, its first lines or nothing (2026-12-25). The meeting's
+ * speech stands in the conversation too, so unless it is the best of all it waits.
+ */
+function leadsOf(items: readonly EvidenceItem[], fits: (item: EvidenceItem) => boolean): number[] {
+  const bySource = new Map<string, number[]>();
+  items.forEach(({ open }, i) => bySource.set(sourceOf(open), [...(bySource.get(sourceOf(open)) ?? []), i]));
+  const leads = [...bySource.values()].map(([best, found]) => (found !== undefined && isWhole(items[best]) && !fits(items[best]) ? found : best));
+  const place = (i: number): number => (isOwnRecord(items[i]) ? 0 : i > 0 && isTalk(items[i]) ? 2 : 1);
+  return leads.sort((a, b) => place(a) - place(b) || a - b);
+}
+
 /**
  * The items, best first, in at most `maxChars`: the top of every source's best passage as far as that fits, the
  * parts of long documents that have the question's words in up to half of it, their beginnings, then by rank.
@@ -154,15 +182,17 @@ function fitEvidence(items: readonly EvidenceItem[], maxChars: number, question:
   const sizes = items.map(() => 0);
   let room = maxChars;
   const whole = ({ text }: EvidenceItem) => text.length + 2;
-  const give = (i: number, upTo: number) => {
-    const more = Math.max(0, Math.min(upTo - sizes[i], whole(items[i]) - sizes[i], room));
-    sizes[i] += more;
-    room -= more;
+  /** Nothing when it would be too little to send: that room was lost to the others. */
+  const give = (i: number, upTo: number, least = shellOf(items[i].open) + MIN_PART_CHARS + 2) => {
+    const size = Math.min(upTo, whole(items[i]), sizes[i] + room);
+    if (size <= sizes[i] || size < Math.min(least, whole(items[i]))) return;
+    room -= size - sizes[i];
+    sizes[i] = size;
   };
   const documents = items.reduce((n, item) => n + whole(item), 0) > maxChars ? documentParts(items, question) : new Map<number, Part[]>();
-  const sources = new Set<string>();
-  const best = items.map(({ open }) => !sources.has(sourceOf(open)) && !!sources.add(sourceOf(open)));
-  items.forEach((_, i) => { if (best[i] && !documents.has(i)) give(i, SOURCE_TOP_CHARS); });
+  const leads = leadsOf(items, (item) => whole(item) <= SOURCE_TOP_CHARS).filter((i) => !documents.has(i));
+  const later = leads.filter((i) => i > 0 && isTalk(items[i]));
+  for (const i of leads) if (!later.includes(i)) give(i, SOURCE_TOP_CHARS);
 
   const chosen: Part[] = [];
   let forParts = Math.min(room, maxChars / 2);
@@ -171,14 +201,16 @@ function fitEvidence(items: readonly EvidenceItem[], maxChars: number, question:
     if (cost > forParts) break;
     chosen.push(part);
     forParts -= cost;
-    give(part.item, sizes[part.item] + cost);
+    give(part.item, sizes[part.item] + cost, 0);
   }
   for (const i of documents.keys()) {
-    const later = chosen.filter((part) => part.item === i && part.at > 0).reduce((n, part) => n + costOf(part), 0);
-    give(i, later + SOURCE_TOP_CHARS);
+    const further = chosen.filter((part) => part.item === i && part.at > 0).reduce((n, part) => n + costOf(part), 0);
+    give(i, further + SOURCE_TOP_CHARS);
   }
-
-  items.forEach((item, i) => give(i, whole(item)));
+  for (const i of later) give(i, SOURCE_TOP_CHARS);
+  // What the search found in a long document before that document from its top.
+  const tooLong = (item: EvidenceItem): boolean => isWhole(item) && whole(item) > Math.max(SOURCE_TOP_CHARS, maxChars / 2);
+  for (const long of [false, true]) items.forEach((item, i) => { if (tooLong(item) === long) give(i, whole(item)); });
   return items
     .map((item, i) => {
       if (sizes[i] >= whole(item)) return item.text;

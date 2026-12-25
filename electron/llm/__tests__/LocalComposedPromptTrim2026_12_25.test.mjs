@@ -18,6 +18,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const require = createRequire(import.meta.url);
 const built = (p) => require(path.join(root, 'dist-electron/electron', p));
 const { trimUserContentToFit } = built('llm/localContextTrim.js');
+const { WHOLE_DOCUMENT } = built('llm/composedPromptTrim.js');
 const { buildV3Prompt } = built('context-intelligence/orchestration/engine-bridge.js');
 const { renderHistory } = built('context-intelligence/question/history-render.js');
 const { recordAnswerSummary } = built('context-intelligence/question/conversation-state-store.js');
@@ -95,6 +96,41 @@ test('at every size: it fits, nothing is left half open, and the rest of the pro
       assert.ok(said.at(-1).includes(newest));
     }
     assert.ok(checked > 40, `${checked} sizes`);
+  }
+});
+
+// A small model was sent the job's requirements and, of a résumé of two pages, its first lines or nothing:
+// "What should I say?" reached an 8k model with the line that answers for 1 of 16 questions in 3.3.3.
+test('of a résumé too long to send, what the search found in it goes first, before the job and its own top', async () => {
+  const job = (company, role, bulletsOf) => ({ company, role, start_date: '2019-06', end_date: '2023-01', bullets: bulletsOf });
+  const small = (of) => Array.from({ length: 5 }, (_, i) => `Kept the ${of} running with two colleagues, part ${i + 1}.`);
+  const experience = [
+    job('Northwind', 'Staff Engineer', ['Moved the order service to a stream of events.', ...small('order service')]),
+    job('Contoso', 'Senior Engineer', ['Built the billing pipeline that handles 1.7 million invoices.', ...small('billing pipeline')]),
+    job('Tailspin', 'Engineer', ['Migrated the booking monolith to twelve services.', ...small('booking site')]),
+  ];
+  const text = ['JANE DOE', 'RESUME-TOP Engineer with eleven years of experience.', ...experience.flatMap((e) => [`${e.role}, ${e.company}`, ...e.bullets.map((b) => `- ${b}`)])].join('\n');
+  const long = [doc('resume', text, { identity: { name: 'Jane Doe' }, experience, skills: {}, skills_flat: [] }),
+    doc('jd', POSTING, { title: 'Staff Engineer', company: 'Woodgrove', requirements: ['Ten years of experience with billing and booking systems', 'Deep knowledge of PostgreSQL'], responsibilities: [] })];
+  for (const [question, answer] of [['What did you do at Tailspin?', 'Migrated the booking monolith to twelve services'], ['What did you build at Contoso?', 'handles 1.7 million invoices']]) {
+    const { user } = await interviewPrompt(question, speech(40), {
+      profileWhole: profileWholeInfo(long, policy.allowedSourceTypes, policy.profileSources),
+      retrieval: createProfileRetrievalPort({ docs: long, allowedSourceTypes: policy.allowedSourceTypes, profileSources: policy.profileSources, userId: 'local' }),
+    });
+    const all = items(user);
+    assert.ok(all.some((i) => i.type === 'RESUME' && i.tag.includes(WHOLE_DOCUMENT)) && all.some((i) => i.type === 'RESUME' && !i.tag.includes(WHOLE_DOCUMENT)), 'precondition: the whole résumé, and passages found in it');
+    const evidence = user.slice(user.indexOf('<evidence'), user.lastIndexOf('</evidence>')).length;
+    let checked = 0;
+    for (let room = 1_000; room < evidence; room += 150) {
+      const talk = 1_000;
+      const sent = trimUserContentToFit(user, user.length - evidence - speech(40).length + room + talk);
+      const kept = items(sent);
+      if (!kept.length) continue;
+      checked += 1;
+      assert.ok(sent.includes(answer), `${question} room ${room}: ${kept.map((i) => `${i.type} ${i.body.length}`)}`);
+      assert.ok(kept.every((i) => i.body.length >= 190), `room ${room}: no scrap of an item`);
+    }
+    assert.ok(checked > 10, `${checked} sizes`);
   }
 });
 
