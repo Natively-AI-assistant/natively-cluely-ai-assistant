@@ -21,7 +21,7 @@
 // a late result is cached, not shown). See docs/diagrams/README.md.
 
 import DOMPurify from 'dompurify';
-import { checkDiagramSource, isDiagramSvgTooLarge, isSafeDiagramSvg } from './diagramPolicy.mjs';
+import { showBrackets, checkDiagramSource, isDiagramSvgTooLarge, isSafeDiagramSvg } from './diagramPolicy.mjs';
 
 export interface DiagramThemeColors {
   /** Primary text / stroke colour. */
@@ -443,7 +443,7 @@ async function renderNow(source: string, colors: DiagramThemeColors): Promise<Di
   let rawSvg: string;
   try {
     const out = await mermaid.render(id, policy.renderSource);
-    rawSvg = out.svg;
+    rawSvg = policy.type === 'mindmap' ? showBrackets(out.svg) : out.svg;
   } catch (err) {
     return { ok: false, stage: 'render', code: 'layout', message: 'The diagram could not be laid out.', diagnostic: boundDiagnostic(err) };
   } finally {

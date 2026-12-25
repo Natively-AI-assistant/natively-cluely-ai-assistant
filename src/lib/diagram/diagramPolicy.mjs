@@ -545,6 +545,20 @@ export function renameReservedFlowchartIds(source) {
   return { text: renamed.size ? inStep.join('\n') : normaliseNewlines(source), renamed: [...renamed.keys()] };
 }
 
+/** `<` and `>` inside a label as entities: with text labels the pinned Mermaid drops a lone `>` ("count >= 100?" was drawn "count = 100?", 2026-12-26). Formatting tags stay. */
+function keepLabelSigns(source) {
+  return source.split('\n').map((line, i) => {
+    if (i === 0 || !/[<>]/.test(line)) return line;
+    const masked = maskFlowLabels(line);
+    return line.replace(/<\/?(?:br|b|i|em|strong|u|s|small|sub|sup|span|code|p|div|font)(?:\s[^<>]*)?\/?>|[<>]/gi, (sign, at) => (sign.length > 1 || masked[at] !== ' ' ? sign : sign === '<' ? '&lt;' : '&gt;'));
+  }).join('\n');
+}
+
+/** Brackets in a mind map's plain text as stand-ins: Mermaid reads "Cache (Redis)" as a shape named Redis. mermaidRenderer puts them back. */
+const MINDMAP_BRACKETS = '()[]{}';
+const hideBrackets = (line) => line.replace(/[()[\]{}]/g, (c) => String.fromCharCode(0xe100 + MINDMAP_BRACKETS.indexOf(c)));
+export const showBrackets = (svg) => svg.replace(/[\ue100-\ue105]/g, (c) => MINDMAP_BRACKETS[c.charCodeAt(0) - 0xe100]);
+
 export function checkDiagramSource(source, options = {}) {
   const limits = { ...DIAGRAM_LIMITS, ...(options.limits || {}) };
   const allowed = options.allowedTypes || SUPPORTED_DIAGRAM_TYPES;
@@ -596,7 +610,7 @@ export function checkDiagramSource(source, options = {}) {
   if (type === 'mindmap') {
     const plain = text
       .split('\n')
-      .map((line, i) => (i === 0 ? line : plainMindmapLine(line)))
+      .map((line, i) => (i === 0 || /^\s*(?:%%|::)/.test(line) ? line : hideBrackets(plainMindmapLine(line))))
       .join('\n');
     if (plain !== text) {
       text = plain;
@@ -629,6 +643,7 @@ export function checkDiagramSource(source, options = {}) {
     return reject(DIAGRAM_REJECTION.TOO_LARGE, { type, view, complexity });
   }
 
+  if (type === 'flowchart') text = keepLabelSigns(text);
   return { ok: true, type, view, renderSource: text, neutralised, complexity };
 }
 
