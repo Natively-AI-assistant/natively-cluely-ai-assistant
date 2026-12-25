@@ -2,6 +2,7 @@
 // LLM mode routing and orchestration.
 // Extracted from IntelligenceManager to decouple LLM logic from state management.
 
+import { responseLanguageIsPinned } from './llm/quickActionTurn';
 import { asksSomething } from './llm/ownSpokenQuestion';
 import type { SessionWriteDecision } from './llm/FinalAnswerGenerationPolicy';
 import { LiveHelperLLM, LIVE_HELPER_EMPTY, LIVE_HELPER_WINDOW_SECONDS, catchUpWindowSeconds, liveHelperDisplayKind, type LiveHelperAction } from './llm/liveHelpers';
@@ -4503,6 +4504,7 @@ export class IntelligenceEngine extends EventEmitter {
                 recordLegacyTurn({
                     requestId: String((canonicalTurn as any).turnId ?? `wta-${Date.now()}`),
                     surface: 'what-to-answer',
+                    answerLanguagePinned: responseLanguageIsPinned(this.llmHelper),
                     scope: { userId: 'local', meetingId: _s?.getMeetingMetadata?.()?.id ?? undefined },
                     originalQuestion: _q,
                     resolvedQuestion: _q,
@@ -5110,6 +5112,7 @@ export class IntelligenceEngine extends EventEmitter {
                         // the facts in the mode's Real-time prompt, "Use in every answer" skills.
                         ...(require('./services/answerPersonalContext') as typeof import('./services/answerPersonalContext')).personalContextForAnswers({ answerType: answerPlan.answerType, modeId: snapshotModeInfo?.id, explicitSkillId: options?.activeSkill?.id ?? null }),
                         surface: 'what-to-answer',
+                        answerLanguagePinned: responseLanguageIsPinned(this.llmHelper),
                         // The user's own spoken line was chosen above: its "we" is theirs.
                         questionSpeaker: askedByApp ? 'app' : questionSpokenByUser && !question?.trim() ? 'user' : 'other',
                         // Never resolved against the previous exchange: that is the question that gave way.
@@ -8874,6 +8877,7 @@ export class IntelligenceEngine extends EventEmitter {
                 // the facts in the mode's Real-time prompt, "Use in every answer" skills.
                 ...(require('./services/answerPersonalContext') as typeof import('./services/answerPersonalContext')).personalContextForAnswers({ modeId: ctx.modeUniqueId }),
                 surface: pinned?.surface ?? 'assist',
+                answerLanguagePinned: responseLanguageIsPinned(this.llmHelper),
                 // Low-confidence query rewrite: the user's fast model, 1.5 s hard cap.
                 // Not for Brainstorm, which only wants the evidence: a model
                 // call ahead of its first word is a cost the press never had.
@@ -9649,6 +9653,7 @@ export class IntelligenceEngine extends EventEmitter {
                 recordLegacyTurn({
                     requestId: `manual-answer-${Date.now()}`,
                     surface: 'manual-chat',
+                    answerLanguagePinned: responseLanguageIsPinned(this.llmHelper),
                     scope: { userId: 'local', meetingId: (this.session as any)?.getMeetingMetadata?.()?.id ?? undefined },
                     originalQuestion: question,
                     resolvedQuestion: question,
@@ -9698,6 +9703,7 @@ export class IntelligenceEngine extends EventEmitter {
                         // the facts in the mode's Real-time prompt, "Use in every answer" skills.
                         ...(require('./services/answerPersonalContext') as typeof import('./services/answerPersonalContext')).personalContextForAnswers({ answerType: answerPlan.answerType, modeId: _ctx.modeUniqueId }),
                         surface: 'manual-chat',
+                        answerLanguagePinned: responseLanguageIsPinned(this.llmHelper),
                         diagramTurn: (() => {
                             try {
                                 return (require('./llm/diagramPromptSignals') as typeof import('./llm/diagramPromptSignals')).v3DiagramTurn(manualDiagramTurn);

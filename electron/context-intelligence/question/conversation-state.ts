@@ -211,8 +211,10 @@ export const MAX_SUMMARY_CHARS = 280;
 export const MAX_HISTORY_TURNS = 400;
 /** Per-answer cap in the ring. Deliberately far above MAX_SUMMARY_CHARS (280),
  *  which truncated a screenshot description mid-sentence and dropped the
- *  details every follow-up then asked about. */
-export const MAX_TURN_ANSWER_CHARS = 1200;
+ *  details every follow-up then asked about. At 1,200 "Translate it to German" and "Make the last
+ *  paragraph friendlier" saw only the first half of a mail (2026-12-25). Twenty long answers in a
+ *  row make the prompt 4% longer: what goes out of the ring is limited where the prompt is made. */
+export const MAX_TURN_ANSWER_CHARS = 6000;
 /** Per-turn cap on the SCREEN transcription, separate from the answer cap.
  *
  *  They were the same constant, and that was wrong in kind rather than in
