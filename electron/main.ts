@@ -5187,7 +5187,7 @@ export class AppState {
     };
     stt.on('connected', (about?: { reopen?: SttReopen | 'none' }) => this.meetingAudio.sttConnected(gapSource, about?.reopen));
     // Not while a stand-in leads: what is on screen is its sentence.
-    stt.on('connected', (about?: { reopen?: SttReopen | 'none' }) => { if (!failover.active) this.sttGap.onConnected(gapSource, about?.reopen); });
+    stt.on('connected', (about?: { reopen?: SttReopen | 'none'; cut?: boolean }) => { if (!failover.active) this.sttGap.onConnected(gapSource, about?.reopen, about?.cut); });
     stt.on('transcript', (segment: { text: string, isFinal: boolean, confidence: number, speakerId?: string, voiceEpoch?: number }) => {
       // While a stand-in leads, the primary's partials wait; its first final
       // means it is back (and is dropped when the stand-in already said it).

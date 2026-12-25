@@ -3,6 +3,10 @@
 // "Answer Now" with NVIDIA NIM) is not a connection that was lost, and only the
 // class that opens it knows which it is.
 //
+// `cut` (2026-12-25) is for the recovery of what was being said (sttGapRecovery.ts):
+// the old connection ended by itself, on purpose or not. Our own server restarts at
+// every deploy; that is no drop, but the sentence it was hearing is gone.
+//
 // It says so on the notices it gives anyway: `reopen` in what 'connected' carries,
 // and on the Error of an 'error'. Nothing here decides when or how a class
 // reconnects, and no class reads it back.
@@ -33,11 +37,14 @@ export class SttReopenMark {
   private why: SttReopen | null = null;
   /** What the provider said about the end of the connection that is still open. */
   private said: SttReopen | null = null;
+  /** A connection ended by itself since the last one was open. */
+  private cut = false;
 
   /** start(): the next connection is a first one. */
   clear(): void {
     this.why = null;
     this.said = null;
+    this.cut = false;
   }
 
   /** The connection is replaced, or was lost, for this reason. */
@@ -54,19 +61,21 @@ export class SttReopenMark {
   lost(code: number | undefined, said?: SttReopen): void {
     this.because(said ?? this.said ?? (code === undefined || ENDED_NORMALLY.has(code) ? 'unknown' : 'closed'));
     this.said = null;
+    this.cut = true;
   }
 
   /** The class applies a setting with its own stop() and start(). What was lost before that stays lost. */
   restart(stopAndStart: () => void): void {
-    const why = this.why ?? 'planned';
+    const { why, cut } = this;
     stopAndStart();
-    this.because(why);
+    this.because(why ?? 'planned');
+    this.cut = cut;
   }
 
   /** What 'connected' carries: nothing for a first connection. */
-  opened(): { reopen?: SttReopen } {
-    const why = this.why;
+  opened(): { reopen?: SttReopen; cut?: true } {
+    const { why, cut } = this;
     this.clear();
-    return why ? { reopen: why } : {};
+    return why ? { reopen: why, ...(cut ? { cut } : {}) } : {};
   }
 }

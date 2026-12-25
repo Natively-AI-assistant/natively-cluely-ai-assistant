@@ -118,6 +118,26 @@ describe('the sentence on screen when its connection is lost', () => {
         });
     }
 
+    // Our own server restarts at every deploy and says so ("planned"). The sentence being said
+    // then vanished: nobody took it for a loss (12 simulated restarts: 46 words, now none).
+    test('"planned" by the server, in the middle of a sentence: as lost as any other', async () => {
+        const m = meeting();
+        await m.say(1, 5);
+        m.c.onTranscript('system', w(1, 5), false);
+        await m.say(6, 7);
+        m.c.onConnected('system', 'planned', true);
+        assert.deepEqual(m.said(), [w(1, 5)]);
+        await m.quiet(10_000);
+        assert.deepEqual(m.said(), [w(1, 5), w(6, 7)], 'and what was said after the last text is heard once more');
+    });
+
+    test('ended by the server after ten minutes without a word: nothing to look for', async () => {
+        const m = meeting();
+        await m.quiet(5_000);
+        m.c.onConnected('system', 'idle', true);
+        assert.equal(m.c.getOutage('system'), null);
+    });
+
     test('a connection that answers no more: kept at the restart, at the time it was said', async () => {
         const m = meeting();
         await m.say(1, 5);
@@ -400,7 +420,7 @@ test('main puts a cut-off sentence into the meeting like any other line, and han
     assert.match(main, /onCutOff: \(source, line\) => this\._sttKeepCutOff\[source\]\?\.\(line\),/);
     assert.match(main, /onSegment\(\{ confidence: 1, \.\.\.segment, text, isFinal: true \}, sttId, true\);/);
     assert.match(main, /if \(!cutOff\) this\.sttGap\.onTranscript\(gapSource, segment\.text, segment\.isFinal\);/, 'it is no sign of life');
-    assert.match(main, /if \(!failover\.active\) this\.sttGap\.onConnected\(gapSource, about\?\.reopen\);/, 'what a stand-in shows is not the primary\'s');
+    assert.match(main, /if \(!failover\.active\) this\.sttGap\.onConnected\(gapSource, about\?\.reopen, about\?\.cut\);/, 'what a stand-in shows is not the primary\'s');
     assert.match(main, /if \(!REPLAY_CAPABLE_PROVIDERS\.has\(this\._sttGapProvider\[source\]\.effective\)\) for \(const pcm of unanswered\(\)\) stt\.write\(pcm\);/);
     assert.match(main, /saysWhenOpen: \(source\) => SAYS_WHEN_OPEN\.has\(this\._sttGapProvider\[source\]\.effective\),/);
     assert.match(main, /!seg\.mostlyKnown && recoveredLineMayBeAnswered\(seg, Date\.now\(\)\)[\s\S]{0,120}text: seg\.heard,/, 'Auto Answer judges the whole question');
