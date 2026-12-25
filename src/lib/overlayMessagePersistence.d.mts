@@ -35,3 +35,7 @@ export function dropEmptyRowMessages<T extends { id: string; role: string; text:
   prev: T[],
   rowId: string,
 ): T[];
+
+export function closeOpenRowsMessages<T extends { id: string; role: string; text: string; isStreaming?: boolean }>(
+  prev: T[] | null | undefined,
+): T[];

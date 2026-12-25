@@ -1,0 +1,12 @@
+export function answerKindOfPress(actionKey: string): string | null;
+
+export function kindOfNamedLiveAnswer(answer?: { question?: string; generationId?: number }): 'code_hint' | 'brainstorm' | null;
+
+export function pressesOfErrorMode(mode: string, inFlight: Iterable<string>): string[];
+
+export function showsForPresses(presses: string[], muted: ReadonlySet<string>, otherwise: boolean): boolean;
+
+export function showsPressAnswer(
+  kind: string | null,
+  presses: { inFlight: Iterable<string>; muted: ReadonlySet<string>; otherwise: boolean },
+): boolean;

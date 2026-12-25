@@ -174,7 +174,7 @@ test('late legacy provider, phone and intelligence events cannot mix into a Dire
     'window.electronAPI.onGeminiStreamToken((token, meta) => {',
     'window.electronAPI.onGeminiStreamDone((data) => {',
     'window.electronAPI.onGeminiStreamError((error, meta?',
-    'window.electronAPI.onPhoneMirrorIncomingChat(({ message }) => {',
+    'window.electronAPI.onPhoneMirrorIncomingChat(({ message, streamId }) => {',
     'window.electronAPI.onIntelligenceSuggestedAnswerToken((data) => {',
     'window.electronAPI.onIntelligenceSuggestedAnswer((data) => {',
     'window.electronAPI.onIntelligenceSuggestedAnswerDiscard?.((data) => {', // F-CTX-09: carries generationId
@@ -203,7 +203,7 @@ test('Direct start tombstones tagged and id-less legacy Intelligence finals beyo
   const finalMarker = 'window.electronAPI.onIntelligenceSuggestedAnswer((data) => {';
   const finalStart = interfaceSource.indexOf(finalMarker);
   assert.ok(finalStart >= 0);
-  const finalHandler = interfaceSource.slice(finalStart, finalStart + 2400);
+  const finalHandler = interfaceSource.slice(finalStart, interfaceSource.indexOf('onIntelligenceSuggestedAnswerDiscard?.(', finalStart));
   const tombstoneGuard = finalHandler.indexOf('if (retired) return;');
   const appendPath = finalHandler.indexOf("finalizeStreamingByIntent('what_to_answer', answerText)");
   assert.ok(tombstoneGuard >= 0 && appendPath > tombstoneGuard);

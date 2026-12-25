@@ -126,8 +126,8 @@ describe('the overlay closes a refinement\'s bubble when nothing came back', () 
     const at = src.indexOf("const handleFollowUp = async (intent: string = 'rephrase') => {");
     assert.ok(at > 0, 'located handleFollowUp');
     const body = src.slice(at, src.indexOf('const handleRecap', at));
-    assert.match(body, /const result = await window\.electronAPI\.generateFollowUp\(intent\);\s*(\/\/[^\n]*\n\s*)*if \(!result\?\.refined\) discardEmptyPlaceholder\(intent\);/);
-    assert.match(body, /\} catch \(err\) \{\s*discardEmptyPlaceholder\(intent\);/);
+    assert.match(body, /const result = await window\.electronAPI\.generateFollowUp\(intent\);\s*(\/\/[^\n]*\n\s*)*if \(!result\?\.refined\) discardEmptyPlaceholder\(intent, rowId\);/);
+    assert.match(body, /\} catch \(err\) \{\s*discardEmptyPlaceholder\(intent, rowId\);/);
   });
 
   // The engine's mode is 'follow_up'; the bubble is named for the refinement.
