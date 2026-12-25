@@ -22,6 +22,8 @@
 // magnitudes and comma-grouped digits are the same quantity and must produce the
 // same token.
 
+import { isWrittenWithoutSpaces, wordsOfRun } from '../../utils/spokenWords';
+
 /**
  * What each number word is worth. Below 100 they add up ("forty two"); `hundred` multiplies
  * the pending value and the larger ones close a group. A Map, not an object: there every
@@ -171,17 +173,27 @@ const isAscii = (text: string): boolean => !/[^\x00-\x7f]/.test(text);
  * (o + U+0301) that did not even match the composed form. NFKD also splits
  * ligatures ("ﬁ" → "fi"). Only U+0300–U+036F is dropped: Devanagari vowel
  * signs, Japanese voicing marks and the like are other blocks and survive,
- * and NFC puts them back together.
+ * and NFC puts them back together. All but the Thai and Lao vowel "am", which
+ * no dictionary has in its two halves: words with it were cut in wrong places.
  */
 export function foldForMatching(text: string): string {
   if (isAscii(text)) return text.toLowerCase();
-  return text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').toLowerCase();
+  return text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC')
+    .replace(/\u0e4d\u0e32/g, '\u0e33').replace(/\u0ecd\u0eb2/g, '\u0eb3').toLowerCase();
 }
+
+/**
+ * Two letters are a word that counts in the scripts written without spaces ("家賃",
+ * "预算", "งบ"), unlike "is" and "of". Two hiragana are not: those are endings ("です").
+ */
+const isShortWord = (word: string): boolean => word.length === 2 && isWrittenWithoutSpaces(word) && !/^[\u3040-\u309f]+$/.test(word);
 
 export function wordsOf(text: string, options: WordsOfOptions = {}): string[] {
   const shortNumerics = options.shortNumerics === true;
   const lower = foldForMatching(text);
-  const base = (lower
+  const keep = shortNumerics ? keepToken : (word: string) => word.length > 2;
+  const ascii = isAscii(lower);
+  const runs = (lower
     // English possessive: collapse "Green's" → "green", "interviewer's" →
     // "interviewer", symmetrically on query and chunk.
     .replace(/['’]s\b/g, '')
@@ -194,8 +206,12 @@ export function wordsOf(text: string, options: WordsOfOptions = {}): string[] {
     // fallback before the (multilingual) embedder ever saw the query. Marks
     // (\p{M}) must stay: Devanagari vowel signs and virama are combining marks,
     // and dropping them splits a word mid-syllable. ASCII input is unchanged.
-    .match(isAscii(lower) ? /[a-z0-9-]+/g : /[\p{L}\p{M}\p{N}-]+/gu) ?? [])
-    .filter(shortNumerics ? keepToken : (word) => word.length > 2);
+    .match(ascii ? /[a-z0-9-]+/g : /[\p{L}\p{M}\p{N}-]+/gu) ?? []);
+  // Japanese, Chinese, Thai, Lao, Burmese and Khmer put no space between words: a clause
+  // was one token there that no question could share, and without vectors a long file in
+  // them answered nothing (2026-12-25).
+  const base = ascii || !isWrittenWithoutSpaces(lower) ? runs.filter(keep)
+    : runs.flatMap(wordsOfRun).filter((word) => keep(word) || isShortWord(word));
 
   const hyphenExtra = lower.includes('-') ? hyphenSubTokens(base, shortNumerics) : [];
   const withHyphens = hyphenExtra.length ? base.concat(hyphenExtra) : base;

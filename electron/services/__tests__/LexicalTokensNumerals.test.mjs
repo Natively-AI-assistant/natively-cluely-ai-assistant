@@ -103,6 +103,7 @@ describe('a text and its words', () => {
   test('are the same in every script, with and without the shorter ways', () => {
     const plain = (text, short) => text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').toLowerCase()
       .replace(/['’]s\b/g, '').replace(/['’]/g, '').replace(/[^\p{L}\p{M}\p{N}\s-]/gu, ' ').split(/\s+/)
+      .flatMap((word) => word.split(/(日本語)/)) // a word of its own, whatever stands beside it
       .filter((word) => word.length > 2 || (short && /\d/.test(word)));
     const pieces = ['Budget', "Green's", 'don’t', 'a-b', 'TECH-SMALL-524', '--', 'WORKER_SIZE', '[Page 12]', '3.4.1', '$1,200', 'q3', 'C++', 'ten thousand', '.', ',', '\n', '\t', '…', '\u00a0', 'café', 'o\u0301', 'ﬁn', 'Straße', 'İ', 'Привет', '日本語', 'हिन्दी', '한국어', '𠮷', '½', '👍'];
     let seed = 5;

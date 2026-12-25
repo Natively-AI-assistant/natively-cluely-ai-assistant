@@ -51,7 +51,7 @@ describe('accents do not split a word in two', () => {
   test('marks outside the Latin accent block are kept', () => {
     // Devanagari vowel signs and virama, Japanese voiced kana: other blocks.
     assert.deepEqual(wordsOf('नमस्ते दुनिया'), ['नमस्ते', 'दुनिया']);
-    assert.deepEqual(wordsOf('データベース 設計'), ['データベース']);
+    assert.deepEqual(wordsOf('データベース 設計'), ['データベース', '設計']);
   });
 
   test('an unaccented question finds the accented passage', async () => {
