@@ -102,11 +102,10 @@ export class RepoBriefManager extends EventEmitter {
     }
     this.loaded = true;
     for (const r of this.repos) {
-      if (r.status === 'ready') {
-        const result = this.deps.store.loadResult(r.key);
-        if (result) this.results.set(r.key, result);
-        else Object.assign(r, { status: 'queued', jobId: null, error: null });
-      }
+      // Whatever became of the last update: the brief from before it is still there, and used.
+      const result = r.generatedAt || r.status === 'ready' ? this.deps.store.loadResult(r.key) : null;
+      if (result) this.results.set(r.key, result);
+      else if (r.status === 'ready') Object.assign(r, { status: 'queued', jobId: null, error: null });
       // A build cut off by quitting resumes from its job id (the server keeps
       // jobs an hour, and its brief cache longer).
       if (r.status === 'building') r.status = 'queued';

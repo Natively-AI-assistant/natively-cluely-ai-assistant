@@ -2000,6 +2000,7 @@ export const PT_GENERATED: Record<string, string> = {
     "{count} didn't fit. The list holds {max} words.": "{count} não couberam. A lista comporta {max} palavras.",
     "That change wasn't saved. Try again.": "Essa alteração não foi salva. Tente novamente.",
     "All meetings": "Todas as reuniões",
+    "Deleted folder": "Pasta excluída",
     "Could not add that. Try again.": "Não foi possível adicionar. Tente novamente.",
     "When a meeting’s notes are ready, Natively sends them here by itself, once per meeting. It runs while Natively is open.": "Quando as notas de uma reunião ficam prontas, o Natively as envia para cá automaticamente, uma vez por reunião. Isso funciona enquanto o Natively estiver aberto.",
     "Send automatically": "Enviar automaticamente",

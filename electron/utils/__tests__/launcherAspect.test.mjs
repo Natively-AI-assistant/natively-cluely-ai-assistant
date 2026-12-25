@@ -144,7 +144,8 @@ test('createWindow applies the native aspect lock via the shared constant', () =
   );
   assert.match(
     windowHelperSource,
-    /minWidth:\s*LAUNCHER_MIN_WIDTH[\s\S]{0,160}minHeight:\s*LAUNCHER_MIN_HEIGHT/,
+    // Smaller only where they do not fit the screen; width and height are 3:2 there too.
+    /const \{ width, height \} = clampSizeToAspectRatio\([\s\S]*?minWidth:\s*Math\.min\(LAUNCHER_MIN_WIDTH, width\)[\s\S]{0,160}minHeight:\s*Math\.min\(LAUNCHER_MIN_HEIGHT, height\)/,
     'BUG: min size must come from the 3:2-derived constants; a hand-typed non-3:2 minimum ' +
       'fights the aspect lock at the smallest corner drag.',
   );

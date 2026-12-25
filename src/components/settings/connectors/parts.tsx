@@ -353,7 +353,8 @@ export const FolderSelect: React.FC<{ folders: FolderOption[]; value: string | n
     );
 };
 
-export const folderName = (folders: FolderOption[], id: string | null, all: string): string => (id ? folders.find((f) => f.id === id)?.name ?? all : all);
+/** A rule for a folder that was deleted sends nothing: never "All meetings". */
+export const folderName = (folders: FolderOption[], id: string | null, all: string, deleted: string): string => (id ? folders.find((f) => f.id === id)?.name ?? deleted : all);
 
 /** "1 min ago", "3 h ago", "2 days ago", from a timestamp. */
 export function ago(at: number, now: number = Date.now()): string {

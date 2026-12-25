@@ -10557,7 +10557,10 @@ export class AppState {
 
   private restoreWindowsAfterScreenshot(session: ScreenshotCaptureSession): void {
     const activate = !session.restoreWithoutFocus;
-    const shouldRestoreMainWindow = session.wasMainWindowVisible;
+    // The meeting ended or began while the picture was taken (Stop on the phone, the
+    // automatic end): the window that belongs to it now is up already.
+    const sameMode = this.windowHelper.getCurrentWindowMode() === session.windowMode;
+    const shouldRestoreMainWindow = session.wasMainWindowVisible && sameMode;
 
     if (shouldRestoreMainWindow) {
       if (session.windowMode === 'overlay') {
@@ -10575,7 +10578,7 @@ export class AppState {
       }
     }
 
-    if (session.wasModelSelectorVisible) {
+    if (session.wasModelSelectorVisible && sameMode) {
       const modelSelectorWindow = this.modelSelectorWindowHelper.getWindow();
       if (modelSelectorWindow && !modelSelectorWindow.isDestroyed()) {
         const { x, y } = modelSelectorWindow.getBounds();
