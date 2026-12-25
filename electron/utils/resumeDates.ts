@@ -30,10 +30,12 @@ export function resumeMonth(raw: unknown, exact = false): number | null {
   return named < 0 && exact ? null : month(+year[1], named < 0 ? 1 : named + 1);
 }
 
+/** No end date, or a word for "until today": the role still goes on. */
+export const isOngoing = (end: unknown): boolean => { const last = String(end ?? '').trim(); return !last || ONGOING_RE.test(last); };
+
 /** First and last month of a role. No end date, or "Present", is a role that still goes on. Null when either cannot be read. */
 export function resumePeriod(start: unknown, end: unknown, now: Date = new Date(), exact = false): { from: number; to: number } | null {
   const from = resumeMonth(start, exact);
-  const last = String(end ?? '').trim();
-  const to = !last || ONGOING_RE.test(last) ? now.getFullYear() * 12 + now.getMonth() : resumeMonth(last, exact);
+  const to = isOngoing(end) ? now.getFullYear() * 12 + now.getMonth() : resumeMonth(end, exact);
   return from === null || to === null ? null : { from, to };
 }
