@@ -58,7 +58,7 @@ test('a page that leaves room for the rest stays whole, as before', () => {
 
 test('no room for a useful part of it: the page is left out and the question still goes', () => {
   const max = prepare().request.maxContextChars;
-  const long = 'q'.repeat(max - 300);
+  const long = 'What does it say about the plan? '.repeat(max).slice(0, max - 300).trimEnd();
   const p = prepare({ currentRequest: long, referenceFiles: [], meetingTranscript: '', history: [] });
   fits(p);
   assert.ok(p.userPrompt.includes(long));

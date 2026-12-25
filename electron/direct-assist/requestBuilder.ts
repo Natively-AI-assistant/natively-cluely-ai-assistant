@@ -436,15 +436,19 @@ function freezePageContext(page: DirectAssistPageContext | null | undefined): Di
  * How many characters of what the user sends make a token: four, the app's usual figure, unless it is
  * written in a script with more tokens to a character. Only for a model on this computer, whose window
  * is small: a Japanese file sized at four was twice the window, and Ollama dropped the start (promptTokens).
+ * Read from the part of each text that has room: a table of numbers of 2 MB, of which 2 pages go out, made
+ * the room for everything beside it a third too small, and a long text file was left out (2026-12-25).
  */
-function charsPerTokenOf(input: DirectAssistRequestInput): number {
+function charsPerTokenOf(input: DirectAssistRequestInput, roomTokens: number): number {
   const texts = [
     input.currentRequest, input.manualContext, input.referenceContext, input.transcript, input.meetingTranscript,
     input.pageContext?.dom, input.pageContext?.ocr, ...(input.referenceFiles ?? []).map((file) => file?.content), ...(input.history ?? []).map((turn) => turn?.content),
   ].filter((text): text is string => typeof text === 'string');
+  const room = maxMinShares(texts.map((text) => text.length), roomTokens * 4);
   let chars = 0;
   let more = 0;
-  for (const text of texts) {
+  for (const [i, whole] of texts.entries()) {
+    const text = whole.slice(0, room[i]);
     chars += text.length;
     more += promptTokens(text) - Math.ceil(text.length / 4);
   }
@@ -516,7 +520,8 @@ export function buildDirectAssistRequest(input: DirectAssistRequestInput): Direc
     reportedWindow,
   );
   // Leave the provider's output budget plus a fixed system/serialization reserve.
-  const inputChars = Math.floor((contextTokens - capabilities.outputBudgetTokens - 1_000) * (isOllama ? charsPerTokenOf(input) : 4));
+  const inputTokens = contextTokens - capabilities.outputBudgetTokens - 1_000;
+  const inputChars = Math.floor(inputTokens * (isOllama ? charsPerTokenOf(input, inputTokens) : 4));
   const modelInputChars = Math.max(MIN_MAX_CONTEXT_CHARS, inputChars);
   // No bound from the caller means the model's own input window. A fixed
   // 64 000-char default used to cap every model at ~16k tokens, so on a 128k+

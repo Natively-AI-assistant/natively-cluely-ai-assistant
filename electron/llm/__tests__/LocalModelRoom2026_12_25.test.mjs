@@ -211,3 +211,17 @@ test('Direct Assist sizes a request for Ollama by its script too; other provider
   assert.equal(buildDirectAssistRequest(english).maxContextChars, bare.maxContextChars);
   assert.equal(bare.modelInputChars - bare.maxContextChars, 4_000);
 });
+
+test('Direct Assist: a large table does not take the room of the text file beside it', () => {
+  // Its density was read from the whole file, of which two pages go out: the room for all of them came out a third
+  // too small, and of the text file nothing was sent.
+  const table = Array.from({ length: 12_000 }, (_, i) => `[row${i}] ${(i * 7919) % 99991},${(i * 104729) % 99989},${(i * 1299709) % 99971},${i % 13}`).join('\n');
+  const prose = Array.from({ length: 4_000 }, (_, i) => `[line${i}] ${COUNTED.English[0]}`).join('\n');
+  const file = (id, content) => ({ id, name: `${id}.txt`, content });
+  const request = (files) => prepareDirectAssistPrompt(buildDirectAssistRequest({ requestId: 'r', source: 'typed', currentRequest: 'What is said about the notice period?', selection: { provider: 'ollama', model: 'llama3.1:8b' }, contextWindowTokens: 8192, referenceFiles: files }));
+  const lines = (prompt, tag) => (prompt.userPrompt.match(new RegExp(`\\[${tag}\\d+\\]`, 'g')) ?? []).length;
+  const both = request([file('prose', prose), file('table', table)]);
+  assert.ok(lines(both, 'line') >= 15, `${lines(both, 'line')} lines of the text`);
+  assert.ok(lines(both, 'row') >= 15, `${lines(both, 'row')} rows of the table`);
+  assert.ok(promptTokens(both.systemPrompt) + promptTokens(both.userPrompt) < 8192, 'and it fits');
+});
