@@ -84,13 +84,70 @@ describe('OpenAITranscriptTurnCoalescer', () => {
         assert.strictEqual(c.takeAwaitedFinal(), null, 'stop already produced this turn\'s final');
     });
 
-    test('a new speech_started clears a stale awaiting flag', () => {
+    // 2026-12-26: the start of the next turn forgot the one still waiting for its text (the
+    // service sends that 0.3-0.5 s after the stop): the final came a turn late, and the next
+    // turn's too.
+    for (const [name, a, b] of [['with item ids', 'a', 'b'], ['without', undefined, undefined]]) {
+        test(`the speaker goes on before the text has come, ${name}: each turn gets its own, at once`, () => {
+            const c = new OpenAITranscriptTurnCoalescer();
+            c.onSpeechStarted(a);
+            assert.strictEqual(c.onSpeechStopped(a), null);
+            assert.strictEqual(c.onDelta('Tell me', a), 'Tell me');
+            assert.strictEqual(c.onSpeechStarted(b), null, 'not half a sentence as a final');
+            assert.strictEqual(c.onDelta(' about a project', a), 'Tell me about a project');
+            c.onCompleted('Tell me about a project', a);
+            assert.strictEqual(c.takeAwaitedFinal(), 'Tell me about a project');
+            assert.strictEqual(c.onSpeechStopped(b), null);
+            c.onCompleted('that changed late.', b);
+            assert.strictEqual(c.takeAwaitedFinal(), 'that changed late.');
+            assert.strictEqual(c.takeAwaitedFinal(), null);
+            assert.strictEqual(c.flush(), null);
+        });
+    }
+
+    test('the text of the later turn comes first: neither gets the other\'s', () => {
         const c = new OpenAITranscriptTurnCoalescer();
-        c.onSpeechStarted();
-        c.onSpeechStopped();
-        c.onSpeechStarted();
-        c.onCompleted('next turn word');
+        for (const id of ['a', 'b']) { c.onSpeechStarted(id); c.onSpeechStopped(id); }
+        c.onDelta('One', 'a');
+        c.onCompleted('Two.', 'b');
+        assert.strictEqual(c.takeAwaitedFinal(), 'Two.');
+        c.onCompleted('One.', 'a');
+        assert.strictEqual(c.takeAwaitedFinal(), 'One.');
+    });
+
+    test('a turn without words, and one the service failed on: the next is not held up', () => {
+        const c = new OpenAITranscriptTurnCoalescer();
+        c.onSpeechStarted('a'); c.onSpeechStopped('a');
+        assert.strictEqual(c.onCompleted('', 'a'), null);
         assert.strictEqual(c.takeAwaitedFinal(), null);
+        c.onSpeechStarted('b'); c.onSpeechStopped('b');
+        c.onDelta('half a', 'b');
+        assert.strictEqual(c.onFailed('b'), 'half a', 'what was heard is kept');
+        c.onSpeechStarted('c'); c.onSpeechStopped('c');
+        c.onCompleted('Next.', 'c');
+        assert.strictEqual(c.takeAwaitedFinal(), 'Next.');
+        assert.strictEqual(c.flush(), null);
+    });
+
+    test('a text that never comes holds nothing up, with and without item ids', () => {
+        for (const id of [(i) => `i${i}`, () => undefined]) {
+            const c = new OpenAITranscriptTurnCoalescer();
+            for (let i = 0; i < 40; i++) {
+                c.onSpeechStarted(id(i)); c.onSpeechStopped(id(i));
+                if (i % 3 === 0) continue;
+                c.onCompleted(`turn ${i}`, id(i));
+                assert.strictEqual(c.takeAwaitedFinal(), `turn ${i}`);
+            }
+            assert.strictEqual(c.flush(), null);
+        }
+    });
+
+    test('the connection ends with two turns waiting: both are kept, in order', () => {
+        const c = new OpenAITranscriptTurnCoalescer();
+        c.onSpeechStarted('a'); c.onSpeechStopped('a'); c.onDelta('One', 'a');
+        c.onSpeechStarted('b'); c.onSpeechStopped('b'); c.onDelta('two', 'b');
+        assert.strictEqual(c.flush(), 'One two');
+        assert.strictEqual(c.flush(), null);
     });
 
     test('reset clears all pending state', () => {
