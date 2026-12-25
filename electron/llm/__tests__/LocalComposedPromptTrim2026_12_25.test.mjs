@@ -185,6 +185,24 @@ test('a heading "Question" in the evidence is not the question', async () => {
   }
 });
 
+// The same heading in the notes of a mode: a list of prepared questions often has it.
+test('a heading "Question" in the mode\'s notes is not the question', async () => {
+  const pasted = Array.from({ length: 400 }, (_, i) => `The supplier shall deliver part ${i} of the order within a month.`).join(' ');
+  const modeNotes = `Things I prepared\n\n# Question\nWhy do you want to work here?\n\n# Answer\n${'I led the billing team and we moved it to Kafka in 2023.\n'.repeat(40)}`;
+  for (const userBio of [undefined, 'I live in Graz.']) {
+    for (const conversationSummary of [undefined, speech(6)]) {
+      const { user } = await buildV3Prompt({ surface: 'manual-chat', questionSource: 'manual', inLiveMeeting: false, attachedSourceCount: 0, attachedFileNames: [], scope: { sessionId: `notes ${!!userBio} ${!!conversationSummary}` }, question: `Summarise this contract for me: ${pasted} END-OF-PASTE`, modeTemplateType: 'general', modeNotes, userBio, conversationSummary });
+      assert.ok(user.includes('# Question\nWhy do you want to work here?') && user.length > 25_000, 'precondition');
+      for (const max of [6_000, 16_460]) {
+        const sent = trimUserContentToFit(user, max);
+        const name = `${userBio ? 'with' : 'without'} About you, ${conversationSummary ? 'with' : 'without'} talk, ${max}`;
+        assert.ok(sent.length <= max, `${name}: ${sent.length}`);
+        assert.ok(sent.includes('Summarise this contract for me') && sent.includes('END-OF-PASTE'), `${name}: the request`);
+      }
+    }
+  }
+});
+
 test('whatever the composer puts between the talk and the question stays whole', async () => {
   const last = 'I could start on 4 May 2026.';
   recordAnswerSummary('s2', `I would ask for 120,000 euros a year and say why in one sentence. ${last}`, undefined, 'What should I ask for?');
