@@ -4514,6 +4514,7 @@ export class AppState {
       enabled: SettingsManager.getInstance().get('meetingAutoStopEnabled') ?? true,
       inactivityMinutes: inactivityMinutes(SettingsManager.getInstance().get('meetingInactivityStopMinutes')),
     }),
+    muted: () => meetingMuteSync.isMuted(),
     // The Auto Answer judge's ladder: the user's fast model, then a small
     // model per provider, each honouring the data-scope settings. Bounded by
     // the check's own 4 s deadline through `signal`.

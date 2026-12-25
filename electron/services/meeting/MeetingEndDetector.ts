@@ -5,12 +5,14 @@
  *
  *   a. The app that held the microphone for the call (Zoom, Teams, a browser
  *      in a Meet tab…) lets it go, the linked calendar event ends within
- *      ±5 min of now, and the other side was heard for at least 3 min:
- *      the call is over. No model call.
+ *      ±5 min of now, and the other side was heard for at least 3 min and is
+ *      silent now: the call is over. No model call. Some apps let the
+ *      microphone go for a mute, with the others still talking.
  *   b. The same release without that calendar match: a small model reads the
  *      last ~100 words and answers ENDED or NOT_ENDED (endOfCallCheck.ts).
  *      No answer, a failure or NOT_ENDED: keep going, (d) still applies.
- *   c. The Companion extension's tab for this call is gone: the call is over.
+ *   c. The Companion extension's tab for this call, which had its sound, is
+ *      gone: the call is over.
  *   d. Nothing said by anyone for N minutes: a notice in the overlay says
  *      Natively stops in 1 minute, with Keep going; then it stops.
  *
@@ -21,6 +23,8 @@
  * clock and the model check are all injected, so both OS branches and every
  * timing are tested without Electron (MeetingAutoStop2026_10_15.test.mjs).
  */
+
+import { isWrittenWithoutSpaces, spokenWords } from '../../utils/spokenWords';
 
 export type MeetingEndReason =
     | 'mic_released_calendar_end'
@@ -41,8 +45,10 @@ export interface MeetingEndSignals {
     calendarEventEnd(): number | null;
     /** The Companion extension's call this session is in (`meet:abc-defg-hij`), or null. */
     callKey(): string | null;
-    /** Whether a browser tab for that call is open now; null: no extension information. */
+    /** Whether the browser tab that call runs in is open now; null: no extension information, or the call does not run in the tab. */
     callTabOpen(key: string): boolean | null;
+    /** The meeting app shows the user as muted now: whoever holds the microphone, the call goes on. */
+    muted?(): boolean;
     /** Display names for the two channels, for the model check ("Evin", "Priya"). */
     speakerNames(): { me: string; them: string };
     /**
@@ -106,6 +112,11 @@ interface Line {
 
 const MAX_LINES = 400;
 
+/** The others must have been silent this long before a release is the call's end. */
+const OTHERS_SILENT_MS = 10_000;
+/** What they said last arrives a few seconds after a call ends. Text later than this is the call going on. */
+const CALL_GOES_ON_MS = 20_000;
+
 export class MeetingEndDetector {
     private readonly o: Required<MeetingEndDetectorOptions>;
     private readonly now: () => number;
@@ -116,11 +127,15 @@ export class MeetingEndDetector {
     private lines: Line[] = [];
     private firstThemAt: number | null = null;
     private lastThemAt: number | null = null;
+    /** As lastThemAt, interim text included. */
+    private themHeardAt = -Infinity;
     private lastActivityAt = 0;
     private lastTypingAt = -Infinity;
     private lastResumeAt = -Infinity;
 
     private callApp: string | null = null;
+    /** Another app than the call's holds the microphone. */
+    private micTakenOver = false;
     private releasedSince: number | null = null;
     private releaseChecked = false;
     private checkInFlight = false;
@@ -160,9 +175,11 @@ export class MeetingEndDetector {
         this.finished = false;
         this.lines = [];
         this.firstThemAt = this.lastThemAt = null;
+        this.themHeardAt = -Infinity;
         this.lastActivityAt = now;
         this.lastTypingAt = this.lastResumeAt = -Infinity;
         this.callApp = null;
+        this.micTakenOver = false;
         this.releasedSince = null;
         this.releaseChecked = false;
         this.checkInFlight = false;
@@ -194,6 +211,7 @@ export class MeetingEndDetector {
         const clean = String(text || '').trim();
         if (!clean) return;
         this.lastActivityAt = now;
+        if (channel === 'them') this.themHeardAt = now;
         this.clearWarning();
         if (!final) return;
         this.lines.push({ channel, text: clean, at: now });
@@ -268,10 +286,14 @@ export class MeetingEndDetector {
         let words = 0;
         for (let i = this.lines.length - 1; i >= 0 && words < this.o.checkWords; i--) {
             const line = this.lines[i];
-            let parts = line.text.split(/\s+/).filter(Boolean);
-            if (words + parts.length > this.o.checkWords) parts = parts.slice(parts.length - (this.o.checkWords - words));
-            words += parts.length;
-            out.unshift(`${line.channel === 'me' ? names.me : names.them}: ${parts.join(' ')}`);
+            const parts = spokenWords(line.text);
+            const room = this.o.checkWords - words;
+            // Without spaces (Japanese, Thai…) a word is two characters or so.
+            const text = isWrittenWithoutSpaces(line.text)
+                ? (parts.length > room ? line.text.slice(-2 * room) : line.text)
+                : parts.slice(-room).join(' ');
+            words += Math.min(parts.length, room);
+            out.unshift(`${line.channel === 'me' ? names.me : names.them}: ${text}`);
         }
         return out.join('\n');
     }
@@ -310,11 +332,12 @@ export class MeetingEndDetector {
             const end = this.deps.signals.calendarEventEnd();
             const heardMs = this.firstThemAt !== null && this.lastThemAt !== null ? this.lastThemAt - this.firstThemAt : 0;
             const calendarMatch = end !== null && Math.abs(now - end) <= this.o.calendarWindowMs;
-            if (calendarMatch && heardMs >= this.o.minSystemTranscriptMs) {
+            const settled = calendarMatch && heardMs >= this.o.minSystemTranscriptMs;
+            if (settled && !this.othersGoOn(now)) {
                 this.finish('mic_released_calendar_end', `${this.callApp} released the microphone; the calendar event ends ${fmtOffset(end! - now)}; other side heard for ${Math.round(heardMs / 1000)} s`);
                 return;
             }
-            if (!this.releaseChecked && !this.checkInFlight) {
+            if (!settled && !this.releaseChecked && !this.checkInFlight) {
                 this.releaseChecked = true;
                 const why = end === null ? 'no linked calendar event'
                     : !calendarMatch ? `calendar event ends ${fmtOffset(end - now)}, outside ±${Math.round(this.o.calendarWindowMs / 60_000)} min`
@@ -356,8 +379,20 @@ export class MeetingEndDetector {
             }
             return;
         }
-        if (apps.includes(this.callApp)) {
-            if (this.releasedSince !== null) this.log(`${this.callApp} holds the microphone again`);
+        let muted = false;
+        try {
+            muted = this.deps.signals.muted?.() === true;
+        } catch { /* not known */ }
+        const holds = apps.includes(this.callApp);
+        this.micTakenOver = !holds && apps.length > 0;
+        if (this.micTakenOver && this.heardLongAfterRelease()) {
+            this.log(`the call goes on in ${apps[0]}, not in ${this.callApp}`);
+            this.callApp = apps[0];
+            this.micTakenOver = false;
+            this.releasedSince = null;
+            this.releaseChecked = false;
+        } else if (holds || muted) {
+            if (this.releasedSince !== null) this.log(holds ? `${this.callApp} holds the microphone again` : 'the user is muted in the call');
             this.releasedSince = null;
             this.releaseChecked = false;
         } else if (this.releasedSince === null) {
@@ -400,6 +435,19 @@ export class MeetingEndDetector {
         return this.callApp !== null && this.releasedSince !== null && now - this.releasedSince >= this.o.releaseConfirmMs;
     }
 
+    private heardLongAfterRelease(): boolean {
+        return this.releasedSince !== null && this.themHeardAt - this.releasedSince > CALL_GOES_ON_MS;
+    }
+
+    /**
+     * The others still talk, so letting go of the microphone was a mute or the call
+     * moving to another app. Another app holding it is the next call, whose people
+     * may be talking already: only long after the release does that count.
+     */
+    private othersGoOn(now: number): boolean {
+        return this.heardLongAfterRelease() || (!this.micTakenOver && now - this.themHeardAt < OTHERS_SILENT_MS);
+    }
+
     private tabGone(now: number): boolean {
         return this.tabGoneSince !== null && now - this.tabGoneSince >= this.o.tabGoneConfirmMs;
     }
@@ -416,7 +464,7 @@ export class MeetingEndDetector {
 
     private runCheck(why: string): void {
         const words = this.recentTranscript();
-        const count = words ? words.split(/\s+/).length : 0;
+        const count = spokenWords(words).length;
         if (!this.deps.checkEnded) {
             this.log(`${this.callApp} released the microphone (${why}); no model to ask, falling back to the inactivity stop`);
             return;
