@@ -95,6 +95,8 @@ interface BreakerEntry {
   lastFailAt: number;
   openUntil: number;
   probeInFlight: boolean;
+  /** What the last call failed with. */
+  lastError?: unknown;
 }
 
 export type BreakerDecision = 'closed' | 'probe' | 'open';
@@ -144,11 +146,17 @@ export class ProviderCircuitBreaker {
     this.entries.delete(family);
   }
 
-  recordFailure(family: string): void {
+  /** What `family` last failed with, for the message while it is skipped. */
+  lastError(family: string): unknown {
+    return this.entries.get(family)?.lastError;
+  }
+
+  recordFailure(family: string, error?: unknown): void {
     const now = this.now;
     const e = this.entries.get(family) ?? { consecutiveFails: 0, lastFailAt: 0, openUntil: 0, probeInFlight: false };
     const wasProbe = e.probeInFlight;
     e.probeInFlight = false;
+    if (error !== undefined) e.lastError = error;
     if (wasProbe) {
       // The probe failed: straight back to open.
       e.consecutiveFails += 1;
@@ -172,12 +180,13 @@ export class ProviderCircuitBreaker {
 }
 
 /** The error for a family the breaker is skipping. 503 so every classifier
- *  reads it as "the provider is unavailable", which is what it is. */
-export function circuitOpenError(name: string, retryInMs: number): Error {
+ *  reads it as "the provider is unavailable", which is what it is. `cause` is
+ *  why: a rejected key, no network. */
+export function circuitOpenError(name: string, retryInMs: number, cause?: unknown): Error {
   const secs = Math.max(1, Math.ceil(retryInMs / 1000));
   return Object.assign(
     new Error(`${name} failed repeatedly (503 unavailable); not calling it again for ${secs}s`),
-    { status: 503, code: PROVIDER_CIRCUIT_OPEN_CODE },
+    { status: 503, code: PROVIDER_CIRCUIT_OPEN_CODE, cause },
   );
 }
 
@@ -207,7 +216,7 @@ export function guardProviderOpen(opts: {
   const { family, name, turnKey, budget, breaker, outerSignal, open } = opts;
   return (signal: AbortSignal) => (async function* () {
     const admitted = breaker.admit(family);
-    if (admitted === 'open') throw circuitOpenError(name, breaker.retryInMs(family));
+    if (admitted === 'open') throw circuitOpenError(name, breaker.retryInMs(family), breaker.lastError(family));
     if (!budget.tryTake(turnKey)) {
       if (admitted === 'probe') breaker.recordNeutral(family);
       throw turnBudgetExhaustedError(name);
@@ -235,7 +244,7 @@ export function guardProviderOpen(opts: {
       if (!committed) {
         settled = true;
         if (outerSignal?.aborted || isHedgeLoss(signal)) breaker.recordNeutral(family);
-        else breaker.recordFailure(family);
+        else breaker.recordFailure(family, e);
       }
       throw e;
     } finally {

@@ -1922,6 +1922,7 @@ export class LLMHelper {
   }
 
   public setApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     // Cache resource names are scoped to the old key's project — drop them so
     // we don't reuse a stale/expired-key cache (the root cause behind the
@@ -1958,6 +1959,7 @@ export class LLMHelper {
   }
 
   public setGroqApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this._groqLocalDisabled = false;
     this.visionHealth.delete('groq'); // fresh key → retry immediately, skip auth cooldown
@@ -1975,6 +1977,7 @@ export class LLMHelper {
   }
 
   public setOpenaiApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this.visionHealth.delete('openai'); // fresh key → retry immediately, skip auth cooldown
     this.visionHealth.delete('openai_selected');
@@ -1992,6 +1995,7 @@ export class LLMHelper {
   }
 
   public setClaudeApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this.visionHealth.delete('claude'); // fresh key → retry immediately, skip auth cooldown
     this.visionHealth.delete('claude_selected');
@@ -2009,6 +2013,7 @@ export class LLMHelper {
   }
 
   public setDeepseekApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this.visionHealth.delete('deepseek'); // fresh key → its selection leads again at once
     this.judgeDeadKeys?.delete('deepseek'); this.ownKeyRefusalReported?.delete('deepseek');
@@ -2034,6 +2039,7 @@ export class LLMHelper {
   }
 
   public setNvidiaNimApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this.nvidiaNimApiKey = trimmed || null;
     this.nvidiaNimClient = trimmed ? new OpenAI({ apiKey: trimmed, baseURL: NVIDIA_NIM_BASE_URL }) : null;
@@ -2048,6 +2054,7 @@ export class LLMHelper {
    * chat client; the retrieval side is activated by CredentialsManager itself.
    */
   public setOpenrouterApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this.openrouterApiKey = trimmed || null;
     this.openrouterClient = trimmed
@@ -2115,6 +2122,7 @@ export class LLMHelper {
    * whose decision it was.
    */
   public setAgentRouterApiKey(apiKey: string) {
+    this._providerBreaker = undefined; // a new key is asked at once
     const trimmed = (apiKey || '').trim();
     this.agentrouterApiKey = trimmed || null;
     const clients = trimmed ? createAgentRouterClients(trimmed) : null;
@@ -2141,6 +2149,7 @@ export class LLMHelper {
    * resolves each model's budget from the proxy's /model/info.
    */
   public setLitellmConfig(apiKey: string, baseURL: string, maxTokens?: number) {
+    this._providerBreaker = undefined;
     const trimmedURL = (baseURL || '').trim();
     this.visionHealth.delete('litellm'); // new config → its selection leads again at once
     if (!trimmedURL) {
@@ -2680,6 +2689,7 @@ export class LLMHelper {
     // Clearing the key (a trial that ended) keeps it, so later answers still
     // say why there is nothing to answer them.
     if (key && key !== this.nativelyKey) this.nativelyQuota.clear();
+    if (key !== this.nativelyKey) this._providerBreaker = undefined;
     this.nativelyKey = key || null;
     this.resetNativelyRouteHealth(); // fresh key → its selection leads again at once
     console.log(`[LLMHelper] Natively key ${key ? 'set' : 'cleared'}`);
