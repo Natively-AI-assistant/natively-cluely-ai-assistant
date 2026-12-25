@@ -13,6 +13,8 @@
 //   5. A salary offer heard in one meeting was "their latest offer" in the next.
 //   6. A cover letter or script being written while another job was uploaded was
 //      stored, and shown, as the new job's (2026-12-25).
+//   7. After the update from 3.3.3 the introduction of a résumé replaced there
+//      was still read out, until the next upload (2026-12-25).
 // A real in-memory database, a stand-in model, no network. Nothing here depends
 // on the operating system.
 
@@ -59,8 +61,7 @@ const ACME = file('acme.txt', 'Platform Engineer at Acme');
 const NORD = file('nord.txt', 'Platform Engineer at Nordwind');
 
 /** The app's knowledge engine on an empty database, with a model that can be told to wait, fail or stay silent. */
-function engine() {
-  const sql = new Database(':memory:');
+function engine(sql = new Database(':memory:')) {
   const db = new KnowledgeDatabaseManager(sql);
   const o = new KnowledgeOrchestrator(db);
   const calls = [];
@@ -122,6 +123,39 @@ test('a new résumé: nothing prepared from the old one is left, and the job is 
   o.setKnowledgeMode(true);
   const r = await o.processQuestion('Tell me about yourself');
   assert.equal(r.introResponse, "I'm Ben, for Acme.");
+});
+
+test('an introduction 3.3.3 left from a replaced or deleted résumé is not read out after the update', { skip }, async () => {
+  for (const left of ['replaced', 'deleted', 'current']) {
+    const first = engine();
+    await first.o.ingestDocument(ANNA, 'resume');
+    await first.o.ingestDocument(ACME, 'job_description');
+    await first.settled();
+    await first.o.generateCoverLetterOnDemand();
+    // What 3.3.3 did with another résumé: the document is swapped, what was prepared stays.
+    const { sql } = first;
+    const at = (table, where, time) => sql.prepare(`UPDATE ${table} SET created_at = ? WHERE ${where}`).run(time);
+    at('aot_results', '1 = 1', '2026-12-01 10:00:05');
+    at('knowledge_documents', "type = 'resume'", '2026-12-01 10:00:00');
+    if (left !== 'current') sql.prepare("DELETE FROM knowledge_documents WHERE type = 'resume'").run();
+    if (left === 'replaced') {
+      sql.prepare("INSERT INTO knowledge_documents (type, source_uri, structured_data, created_at) VALUES ('resume', ?, ?, '2026-12-10 09:00:00')").run(BEN, JSON.stringify(person('Ben Ortiz', 'NewLab', 'ML engineer')));
+    }
+    const before = first.rows().map((r) => r.result_type);
+
+    const packs = [];
+    const next = engine(sql);                                       // the first start of this version
+    next.o._generateProfileOkfPack = (kind) => packs.push(kind);
+    await new Promise((r) => setImmediate(r));
+    assert.equal(next.db.getIntro(next.o.activeJD.id), left === 'current' ? "I'm Anna, for Acme." : null, left);
+    assert.deepEqual(next.rows().map((r) => r.result_type), before.filter((t) => left === 'current' || t !== 'intro'), 'what the user can see stays');
+    assert.deepEqual(packs, left === 'current' ? [] : ['jd'], 'its card goes from the job\'s pack too');
+    if (left !== 'replaced') continue;
+    next.o.setKnowledgeMode(true);
+    next.calls.length = 0;
+    const r = await next.o.processQuestion('Tell me about yourself');
+    assert.equal(r.introResponse, "I'm Ben, for Acme.");
+  }
 });
 
 test('a résumé uploaded after the job gets its preparation too', { skip }, async () => {
