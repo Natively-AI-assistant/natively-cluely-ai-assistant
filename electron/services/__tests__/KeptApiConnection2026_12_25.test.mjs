@@ -127,6 +127,16 @@ describe('a connection that turns out to be closed at the moment of the request'
     assert.equal(seen.length, 3); assert.equal(state.failures.length, 1);
   });
 
+  // The server may be answering it already: sent again it would be answered, and charged, twice.
+  test('a connection that drops while the server is answering: the question is not sent again', async () => {
+    const { ask, state } = computer();
+    await ask('one');
+    answer = (_n, req) => { state.skipped += 1_200; req.socket.destroy(); };
+    await assert.rejects(ask('two'), TypeError);
+    assert.deepEqual(seen.map(([, , body]) => body), ['one', 'two']);
+    assert.equal(state.failures.length, 1);
+  });
+
   test('a question that was cancelled is not sent again, and the next one still finds an open connection', async () => {
     const { ask } = computer();
     answer = (_n, _req, res) => setTimeout(() => res.end('ok'), 30);
