@@ -683,6 +683,8 @@ export class IntelligenceEngine extends EventEmitter {
      * would put Thinking back).
      */
     private pressRestartReplacedGenerationId: number | null = null;
+    /** The run the user stopped last (stopRunningAnswer): its discard says so. */
+    private stoppedGenerationId: number | null = null;
     /**
      * Generation id of the engine's own SPECULATIVE prefetch, or null. Without
      * it, isManualAnswerActive read the prefetch (mode 'what_to_say', no
@@ -736,7 +738,7 @@ export class IntelligenceEngine extends EventEmitter {
     /** The running prefetch as an answer request: it becomes one when the dispatch adopts it (answerTrace.ts). */
     private speculativeAnswerRef: AnswerRef | null = null;
     /** Why the engine was last reset, and the generation that left behind: an answer cut short by it says so (answerTrace.ts). */
-    private lastReset: { why: 'session_ended' | 'mode_changed'; generationId: number } | null = null;
+    private lastReset: { why: 'session_ended' | 'mode_changed' | 'user_stopped'; generationId: number } | null = null;
     /**
      * The generation a dispatch adopted while it was STILL STREAMING. Adoption
      * used to be recorded only through `automaticGenerationId`, which is set
@@ -1440,9 +1442,11 @@ export class IntelligenceEngine extends EventEmitter {
         });
     }
 
-    /** Discard a replaced run's open row (reason: see pressRestartReplacedGenerationId). */
+    /** Discard a replaced run's open row (reason: see pressRestartReplacedGenerationId and stoppedGenerationId). */
     private emitSupersededDiscard(generationId: number): void {
-        const reason = generationId === this.pressRestartReplacedGenerationId ? 'restarted' : 'superseded';
+        const reason = generationId === this.pressRestartReplacedGenerationId
+            ? 'restarted'
+            : generationId === this.stoppedGenerationId ? 'stopped' : 'superseded';
         this.emit('suggested_answer_discard', reason, generationId);
     }
 
@@ -2042,7 +2046,7 @@ export class IntelligenceEngine extends EventEmitter {
         if (superseded()) {
             console.log('[IntelligenceEngine] adopted draft dropped: a newer run started during its claim check');
             if (finished.answerRef?.id) answerTracer.ending(finished.answerRef.id, { errorKind: this.automaticTriggerCancelled ? 'user_spoke' : this.replacedBy() });
-            if (streamed?.emitted) this.emit('suggested_answer_discard', 'superseded', finished.generationId);
+            if (streamed?.emitted) this.emitSupersededDiscard(finished.generationId);
             return;
         }
         const { deferredClaimCheck: _done, ...checked } = finished;
@@ -2235,6 +2239,56 @@ export class IntelligenceEngine extends EventEmitter {
         this.whatToAnswerCancellationToken.abort(reason);
         this.automaticGenerationId = null;
         return true;
+    }
+
+    /**
+     * The Stop key: end the answer being written, whoever asked for it (a
+     * button, What to answer, Auto Answer), and nothing else. Unlike reset(),
+     * the session, its transcript and the answers given so far stay.
+     *
+     * The engine was never told about a Stop: the overlay closed its card, the
+     * run went on, and its whole answer came back in a second card (2026-12-25).
+     *
+     * A draft made ahead is not on screen and goes on: an Auto Answer may still
+     * use it. Returns the newest run that ended here or before, so the overlay
+     * can tell what a stopped run still sends from the next answer. A finished
+     * draft is shown under its own number, so it is never among those.
+     */
+    stopRunningAnswer(): number {
+        // An automatic question still at the planner starts nothing after this.
+        if (this.automaticTriggerPending) this.automaticTriggerCancelled = true;
+        const unseenDraft = this.activeMode === 'what_to_say'
+            && this.speculativeGenerationId !== null
+            && this.speculativeGenerationId === this.currentGenerationId
+            && this.speculativeAdoptedGenerationId !== this.currentGenerationId;
+        if (unseenDraft) return this.currentGenerationId - 1;
+        const finishedDraft = this.speculativeAnswer?.generationId;
+        if (this.activeMode === 'idle' && !this.deferredClaimCheckPending) {
+            return finishedDraft === undefined ? this.currentGenerationId : Math.min(this.currentGenerationId, finishedDraft - 1);
+        }
+        // Older than the answer that ends here: its question is answered afresh.
+        if (finishedDraft !== undefined) {
+            this.speculativeText = null;
+            this.speculativeTextExpiry = Infinity;
+            this.speculativeQuestionId = null;
+            this.speculativeAnswer = null;
+        }
+
+        const stopped = this.currentGenerationId;
+        this.stoppedGenerationId = stopped;
+        this.currentGenerationId++; // ends every stream that checks it
+        this.lastReset = { why: 'user_stopped', generationId: this.currentGenerationId };
+        this.pressAwaitingQuestionEnd = null;
+        const token = this.whatToAnswerCancellationToken;
+        this.whatToAnswerCancellationToken = null;
+        token?.abort('user_stopped');
+        if (this.assistCancellationToken) {
+            this.assistCancellationToken.abort();
+            this.assistCancellationToken = null;
+        }
+        this.setMode('idle');
+        console.log(`[IntelligenceEngine] answer stopped by the user (gen ${stopped})`);
+        return stopped;
     }
 
     private async planSuggestionTrigger(trigger: SuggestionTrigger): Promise<PlannerDecision> {
@@ -2968,6 +3022,7 @@ export class IntelligenceEngine extends EventEmitter {
         const recordWtaCancellation = () => {
             // Not when a restart of the same press took over: the request goes on in that run.
             if (!answerRef.signal || answerRef.signal === whatToAnswerCancellationToken.signal) {
+                answerRef.replaced = true;
                 answerTracer.ending(trace.requestId, { errorKind: whatToAnswerCancellationToken.signal.reason === 'user_barge_in' ? 'user_spoke' : this.replacedBy() });
             }
             try {
@@ -9132,32 +9187,34 @@ export class IntelligenceEngine extends EventEmitter {
                 fullSummary += token;
             }
 
+            // Cancelled or overtaken: no answer, like every other button. The
+            // words so far were returned as if they were the recap: the overlay
+            // took the press for answered and left its row open (2026-12-25).
+            if (streamAborted || this.currentGenerationId !== generationId) return null;
+
             // The stream ended with no words and nothing overtook it: said, not
             // left as a press that vanishes (see runClarify).
-            if (!streamAborted && !fullSummary.trim() && this.currentGenerationId === generationId) {
+            if (!fullSummary.trim()) {
                 this.setMode('idle');
                 this.emit('error', new Error('No recap came back. Try again.'), 'recap');
                 return null;
             }
 
-            // Only emit final if not aborted
-            if (!streamAborted && fullSummary && this.currentGenerationId === generationId) {
-                this.emit('recap', fullSummary);
+            this.emit('recap', fullSummary);
 
-                // Track recap as an assistant message so "make it shorter" / other
-                // refinements can target it via FollowUpLLM (which reads the last
-                // assistant message).
-                this.session.addAssistantMessage(fullSummary, undefined, 'what_to_answer');
+            // Track recap as an assistant message so "make it shorter" / other
+            // refinements can target it via FollowUpLLM (which reads the last
+            // assistant message).
+            this.session.addAssistantMessage(fullSummary, undefined, 'what_to_answer');
 
-                this.session.pushUsage({
-                    type: 'chat',
-                    timestamp: Date.now(),
-                    question: 'Recap Meeting',
-                    answer: fullSummary,
-                    source: 'generated_action',
-                    synthetic: true,
-                });
-            }
+            this.session.pushUsage({
+                type: 'chat',
+                timestamp: Date.now(),
+                question: 'Recap Meeting',
+                answer: fullSummary,
+                source: 'generated_action',
+                synthetic: true,
+            });
             if (this.currentGenerationId === generationId) {
                 this.setMode('idle');
             }
@@ -9217,7 +9274,8 @@ export class IntelligenceEngine extends EventEmitter {
                 fullClarification += token;
             }
 
-            if (streamAborted) {
+            // Also when it was overtaken after its last word: it returned its text then.
+            if (streamAborted || this.currentGenerationId !== generationId) {
                 // Cancelled, or overtaken by an answer: not a failure, so
                 // nothing is emitted. The user moved on. The mode is left
                 // alone too: reset() has already made it idle, and after an
@@ -9323,7 +9381,7 @@ export class IntelligenceEngine extends EventEmitter {
                 this.emit('live_helper_token', token, action);
                 full += token;
             }
-            if (aborted) return null;
+            if (aborted || this.currentGenerationId !== generationId) return null;
             if (!full.trim() && this.currentGenerationId === generationId) {
                 this.setMode('idle');
                 this.emit('error', new Error('Nothing came back. Try again.'), shownAs);
@@ -9395,7 +9453,7 @@ export class IntelligenceEngine extends EventEmitter {
                 this.emit('custom_button_token', token, button.name);
                 full += token;
             }
-            if (aborted) return null;
+            if (aborted || this.currentGenerationId !== generationId) return null;
             if (!full.trim() && this.currentGenerationId === generationId) {
                 this.setMode('idle');
                 this.emit('error', new Error('Nothing came back. Try again.'), 'recap');
@@ -9492,7 +9550,7 @@ export class IntelligenceEngine extends EventEmitter {
                 fullQuestions += token;
             }
 
-            if (streamAborted) {
+            if (streamAborted || this.currentGenerationId !== generationId) {
                 // The mode is left alone (see runClarify): setting idle here
                 // told main the engine was free while the answer that
                 // overtook this press was still streaming.

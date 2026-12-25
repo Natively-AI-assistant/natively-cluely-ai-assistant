@@ -270,7 +270,8 @@ import {
 } from './direct-assist';
 import { nativelyApiBase } from './services/nativelyApiBase';
 import { nativelyIdentityHeaders } from './services/nativelyIdentity';
-import { startPhonePress, PHONE_LABELS, liveHelperLabel, formatCodeCorrection } from './services/phoneMirrorLiveAnswers';
+import { startPhonePress, endStoppedPhoneAnswers, PHONE_LABELS, liveHelperLabel, formatCodeCorrection } from './services/phoneMirrorLiveAnswers';
+import { createPressStops } from './services/pressStops';
 import { proRefusal } from './services/proGate';
 import { createIpCountryLookup, fetchCheckoutGeo } from '../src/lib/ipCountry.mjs';
 import { tellLauncherCheckoutOpened } from '../src/lib/funnel/checkoutLinks.mjs';
@@ -18486,6 +18487,26 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Intelligence Mode Handlers
   // ==========================================
 
+  // The Stop key (the overlay's Reset / Cancel, while an answer is being
+  // written): the answer of a button, of What to answer or of Auto Answer ends,
+  // and nothing else. The chat's own answers end with gemini-chat-stream-stop.
+  // It never reached the engine: the whole answer came back in a second card
+  // after the Stop (2026-12-25). `stoppedThrough` is the newest engine run that
+  // is over, for the overlay to tell its late words from the next answer's.
+  const pressStops = createPressStops();
+  safeHandle('stop-live-answer', async () => {
+    const stoppedThrough = appState.getIntelligenceManager().stopRunningAnswer();
+    // Before the presses return: the phone keeps the words written so far, as the overlay does.
+    endStoppedPhoneAnswers(stoppedThrough);
+    const releasePresses = pressStops.stopAll();
+    // Words are sent one step after they came (main.ts scheduleBatchFlush). The
+    // last ones go out before the presses return: the overlay knows them as a
+    // stopped answer's only while the press is still open.
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    releasePresses();
+    return { stoppedThrough };
+  });
+
   // MODE 1: Assist (Passive observation)
   // ── Usage-ledger feature instrumentation (phase 4) ─────────────────────────
   //
@@ -18557,6 +18578,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     ) => {
       // The press, for the answer's latency trace (PiTraceInit.startedAt).
       const pressedAt = tracerNow();
+      const press = pressStops.begin();
       // When the press was made, on the clock the session stamps answers with.
       // The cropped-screenshot retry below is the same press: the refusal it
       // retries must not read as "this question was already answered"
@@ -18772,7 +18794,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
         // Question and imagePaths are now optional - IntelligenceManager infers from transcript
         const phonePress = startPhonePress();
-        let answer = await phonePress.run(() => intelligenceManager.runWhatShouldISay(
+        let answer = await phonePress.run(() => press.run(() => intelligenceManager.runWhatShouldISay(
           question,
           0.8,
           validatedImagePaths,
@@ -18801,7 +18823,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 : undefined,
             domContext: effectiveDomContext,
           },
-        ));
+        )));
         // The refusal-triggered retry of #647's Problem A. The refusal ("I
         // can't provide a solution for a live HackerRank test") is the MODEL's
         // judgement of a FULL-SCREEN capture: a background "Test Login" tab
@@ -18835,7 +18857,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                 // Kept for as long as the screenshot it was made from.
                 appState.getScreenshotHelper().noteDerivedImage(croppedImagePath);
                 const retryPaths = validatedImagePaths.slice(0, -1).concat(croppedImagePath);
-                const retryAnswer = await phonePress.run(() => intelligenceManager.runWhatShouldISay(
+                const retryAnswer = await phonePress.run(() => press.run(() => intelligenceManager.runWhatShouldISay(
                   question,
                   0.8,
                   retryPaths,
@@ -18856,7 +18878,7 @@ export function initializeIpcHandlers(appState: AppState): void {
                     // the original capture, tab strip and all, and its text
                     // would re-tell the model what we cropped away.
                   },
-                ));
+                )));
                 if (retryAnswer) {
                   // Both runs recorded a turn, each with the screenshot: the
                   // refusal is dropped from the conversation, so it neither
@@ -18908,6 +18930,10 @@ export function initializeIpcHandlers(appState: AppState): void {
           visionFailureReason,
           imageCount: validatedImagePaths?.length || 0,
           usedImageInput: Boolean(validatedImagePaths?.length),
+          // No answer because another one took its place or the user stopped
+          // it: the overlay then leaves out "No answer yet", which asks to
+          // wait for speech and press again.
+          ...(!answer && (answerRef.replaced || press.stopped) ? { replaced: true } : {}),
           // #647 Problem A: the screenshot answer came back as an assessment
           // refusal and was retried with the capture cropped to the browser's
           // page area. `cropped`: a crop was made; `improved`: the retry
@@ -18936,7 +18962,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         throw e;
       } finally {
         try {
-          if (answerRef.id) settleAnswer(answerRef.id, appState.processingHelper.getLLMHelper(), answerRef.signal, pressFailure);
+          if (answerRef.id) settleAnswer(answerRef.id, appState.processingHelper.getLLMHelper(), answerRef.signal, pressFailure ?? (press.stopped ? 'user_stopped' : undefined));
           else if (pressFailure) refusedAnswer({ trigger: 'press', at: pressedAt }, pressFailure, appState.processingHelper.getLLMHelper());
         } catch { /* diagnostics only */ }
         let pressKind: ReturnType<typeof classifyAnswerPress> | null = null;
@@ -18961,7 +18987,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const intelligenceManager = appState.getIntelligenceManager();
       const phonePress = startPhonePress();
-      const clarification = await phonePress.run(() => intelligenceManager.runClarify());
+      const clarification = await phonePress.run(() => pressStops.begin().run(() => intelligenceManager.runClarify()));
       // A null is not worded here. The engine reports its own failures (an
       // error event with the reason), and the other way to get a null is a
       // Clarify the user cancelled or an answer overtook. This handler used to
@@ -19021,6 +19047,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   }
 
   safeHandle('generate-code-hint', async (_, imagePaths?: string[], problemStatement?: string) => {
+    const press = pressStops.begin();
     return _tracked(async () => {
     try {
       // If no explicit images were passed from the frontend, fall back to the
@@ -19060,10 +19087,10 @@ export function initializeIpcHandlers(appState: AppState): void {
 
       const intelligenceManager = appState.getIntelligenceManager();
       const phonePress = startPhonePress();
-      const hint = await phonePress.run(() => intelligenceManager.runCodeHint(
+      const hint = await phonePress.run(() => press.run(() => intelligenceManager.runCodeHint(
         optimizedPaths.length > 0 ? optimizedPaths : undefined,
         problemStatement,
-      ));
+      )));
       if (hint) {
         try {
           if (!phonePress.answeredOnPhone) PhoneMirrorService.getInstance().publishAssistantMessage(
@@ -19081,6 +19108,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   });
 
   safeHandle('generate-brainstorm', async (_, imagePaths?: string[], problemStatement?: string) => {
+    const press = pressStops.begin();
     return _tracked(async () => {
     try {
       // If no explicit images were passed from the frontend, fall back to the
@@ -19119,10 +19147,10 @@ export function initializeIpcHandlers(appState: AppState): void {
 
       const intelligenceManager = appState.getIntelligenceManager();
       const phonePress = startPhonePress();
-      const script = await phonePress.run(() => intelligenceManager.runBrainstorm(
+      const script = await phonePress.run(() => press.run(() => intelligenceManager.runBrainstorm(
         optimizedPaths.length > 0 ? optimizedPaths : undefined,
         problemStatement,
-      ));
+      )));
       if (script) {
         try {
           if (!phonePress.answeredOnPhone) PhoneMirrorService.getInstance().publishAssistantMessage(
@@ -19150,7 +19178,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const intelligenceManager = appState.getIntelligenceManager();
       const phonePress = startPhonePress();
-      const refined = await phonePress.run(() => intelligenceManager.runFollowUp(intent, userRequest));
+      const refined = await phonePress.run(() => pressStops.begin().run(() => intelligenceManager.runFollowUp(intent, userRequest)));
       if (refined) {
         try {
           if (!phonePress.answeredOnPhone) PhoneMirrorService.getInstance().publishAssistantMessage(
@@ -19173,7 +19201,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const intelligenceManager = appState.getIntelligenceManager();
       const phonePress = startPhonePress();
-      const summary = await phonePress.run(() => intelligenceManager.runRecap());
+      const summary = await phonePress.run(() => pressStops.begin().run(() => intelligenceManager.runRecap()));
       if (summary) {
         try {
           if (!phonePress.answeredOnPhone) PhoneMirrorService.getInstance().publishAssistantMessage(
@@ -19196,7 +19224,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const intelligenceManager = appState.getIntelligenceManager();
       const phonePress = startPhonePress();
-      const questions = await phonePress.run(() => intelligenceManager.runFollowUpQuestions());
+      const questions = await phonePress.run(() => pressStops.begin().run(() => intelligenceManager.runFollowUpQuestions()));
       if (questions) {
         try {
           if (!phonePress.answeredOnPhone) PhoneMirrorService.getInstance().publishAssistantMessage(
@@ -19222,7 +19250,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     const sinceMs = typeof opts?.sinceMs === 'number' && Number.isFinite(opts.sinceMs) ? opts.sinceMs : undefined;
     return _tracked(async () => {
       const phonePress = startPhonePress();
-      const text = await phonePress.run(() => appState.getIntelligenceManager().runLiveHelper(action, { sinceMs }));
+      const text = await phonePress.run(() => pressStops.begin().run(() => appState.getIntelligenceManager().runLiveHelper(action, { sinceMs })));
       if (text) {
         try {
           if (!phonePress.answeredOnPhone) PhoneMirrorService.getInstance().publishAssistantMessage(crypto.randomUUID(), text, liveHelperLabel(action));
@@ -19360,7 +19388,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     const readSeconds = customButtonReadSeconds(readMinutes);
     return _tracked(async () => {
       const phonePress = startPhonePress();
-      const text = await phonePress.run(() => appState.getIntelligenceManager().runCustomButton(button, paths, readSeconds));
+      const text = await phonePress.run(() => pressStops.begin().run(() => appState.getIntelligenceManager().runCustomButton(button, paths, readSeconds)));
       if (text) {
         try {
           if (!phonePress.answeredOnPhone) PhoneMirrorService.getInstance().publishAssistantMessage(crypto.randomUUID(), text, button.name);

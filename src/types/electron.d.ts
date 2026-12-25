@@ -567,7 +567,11 @@ export interface ElectronAPI {
     usedImageInput?: boolean;
     /** #647 Problem A: the screenshot answer was an assessment refusal that was retried with the capture cropped to the browser's page area. */
     refusalRetry?: { cropped: boolean; improved: boolean };
+    /** No answer because another one took its place, or the user stopped it. */
+    replaced?: boolean;
   }>
+  /** The Stop key: the answer of a button or of Auto Answer being written ends. `stoppedThrough`: the newest engine run that is over. */
+  stopLiveAnswer?: () => Promise<{ stoppedThrough: number }>
   startDirectAssist: (request: DirectAssistRequest) => Promise<{
     accepted: boolean
     requestId: string
