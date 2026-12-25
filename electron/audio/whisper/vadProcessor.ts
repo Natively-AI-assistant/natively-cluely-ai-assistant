@@ -17,6 +17,9 @@ export interface SpeechSegment {
 const WINDOW_SIZE = 480;       // 30ms at 16kHz
 const MIN_SPEECH_FRAMES = 4;   // ~120ms minimum to avoid transcribing tiny noise bursts
 const MAX_SPEECH_MS = 15000;
+// softCommit: how far back a quiet place is looked for, and how long it has to be quiet.
+const CUT_SEARCH_FRAMES = 166; // 5 s
+const CUT_QUIET_FRAMES = 5;    // 150 ms
 
 function rms(samples: Float32Array, start: number, end: number): number {
   let sum = 0;
@@ -32,6 +35,8 @@ export class VadProcessor {
 
   private buffer: Float32Array[] = [];
   private speechBuffer: Float32Array[] = [];
+  /** For each frame of speechBuffer: was it speech (over the gate)? */
+  private voiced: boolean[] = [];
   private hangoverCount = 0;
   private inSpeech = false;
   private speechFrameCount = 0;
@@ -76,6 +81,7 @@ export class VadProcessor {
           this.inSpeech = true;
           this.speechFrameCount = 0;
           this.speechBuffer = this.preRoll;
+          this.voiced = this.preRoll.map(() => false);
           this.speechDurationMs = this.preRoll.length * 30;
           this.preRoll = [];
           this.segmentIdCounter++;
@@ -87,6 +93,7 @@ export class VadProcessor {
 
       if (this.inSpeech) {
         this.speechBuffer.push(window.slice());
+        this.voiced.push(isSpeech);
         this.speechDurationMs += 30;
 
         // Only voiced frames count toward MIN_SPEECH_FRAMES. Counting the
@@ -151,36 +158,58 @@ export class VadProcessor {
     return { samples: combined, durationMs: this.speechDurationMs };
   }
 
+  /** How long the open segment is by now; 0 when none is. Copies nothing: asked with every piece of sound. */
+  openSegmentMs(): number {
+    return this.inSpeech ? this.speechDurationMs : 0;
+  }
+
   /**
-   * Soft-commit: emits the currently-open segment as a closed segment AND
-   * carries the last ~SOFT_COMMIT_TAIL_FRAMES (300ms) of audio forward so
-   * the next segment has acoustic context across the cut. Without the tail
-   * keep, Whisper's first words on the post-commit segment frequently miss
-   * because there's no audio overlap and no decoder conditioning.
+   * Soft-commit: closes the open segment while somebody is still speaking, at the
+   * quietest place of its last seconds, and what comes after that place opens the
+   * next one. Every sample is in exactly one of the two.
+   *
+   * It was cut where it happened to be, in the middle of a word as often as not,
+   * with the last 300 ms in both: the word at the cut came out broken, or twice
+   * (2026-12-26).
+   *
+   * `alreadyHeard`: samples of this segment a streaming engine has been given. The
+   * cut is never before them, or they would be heard again. Null when there is no
+   * such place yet; the caller asks again with the next piece of sound.
    */
-  softCommit(): SpeechSegment | null {
+  softCommit(alreadyHeard = 0): SpeechSegment | null {
     if (!this.inSpeech) return null;
+    const frames = this.speechBuffer;
+    const first = Math.max(1, frames.length - CUT_SEARCH_FRAMES, Math.ceil(alreadyHeard / WINDOW_SIZE));
+    if (first >= frames.length) return null;
+    const width = Math.min(CUT_QUIET_FRAMES, frames.length - first);
+    const power = frames.slice(first).map((frame) => rms(frame, 0, frame.length) ** 2);
+    let cut = first, quietest = Infinity;
+    for (let at = 0; at + width <= power.length; at++) {
+      let sum = 0;
+      for (let i = at; i < at + width; i++) sum += power[i];
+      // Of equals the last: the longer the first part, the more the model has to go by.
+      if (sum <= quietest) { quietest = sum; cut = first + at + (width >> 1); }
+    }
+
+    const rest = frames.slice(cut), voiced = this.voiced.slice(cut);
+    this.speechBuffer = frames.slice(0, cut);
+    this.speechDurationMs = cut * 30;
     const seg = this.buildSegment();
 
-    // Carry forward up to ~300ms of trailing audio (10 frames) into a fresh
-    // open segment so the post-commit transcript starts with continuity.
-    const TAIL_FRAMES = Math.min(10, this.speechBuffer.length);
-    const tail = TAIL_FRAMES > 0 ? this.speechBuffer.slice(-TAIL_FRAMES) : [];
-
+    // The rest is the same speech going on: it counts in full, so a short word
+    // right after the cut is still sent. Cut in a pause that has begun, there is
+    // nothing in it: the pause goes on counting, and no model is asked what silence says.
+    const hangover = this.hangoverCount;
     this.resetSpeech();
-
-    if (tail.length > 0) {
-      this.inSpeech = true;
-      this.speechBuffer = tail;
-      // The tail comes from a segment that already passed the minimum, so it
-      // counts in full: a short word right after the cut is still sent.
-      this.speechFrameCount = tail.length;
-      this.speechDurationMs = tail.length * 30;
-      this.hangoverCount = this.tuning.hangoverFrames;
-      // Tail-keep starts a NEW logical segment (caller should re-stamp any
-      // per-segment timers) — bump the id so callers detect the boundary.
-      this.segmentIdCounter++;
-    }
+    this.inSpeech = true;
+    this.speechBuffer = rest;
+    this.voiced = voiced;
+    this.speechFrameCount = voiced.includes(true) ? rest.length : 0;
+    this.speechDurationMs = rest.length * 30;
+    this.hangoverCount = Math.max(1, hangover);
+    // A NEW logical segment (caller should re-stamp any per-segment timers):
+    // bump the id so callers detect the boundary.
+    this.segmentIdCounter++;
     return seg;
   }
 
@@ -250,5 +279,6 @@ export class VadProcessor {
     this.speechFrameCount = 0;
     this.speechDurationMs = 0;
     this.speechBuffer = [];
+    this.voiced = [];
   }
 }
