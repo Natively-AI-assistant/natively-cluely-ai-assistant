@@ -458,9 +458,9 @@ describe('sound without text', () => {
         return { missing: w(1, to).split(' ').filter((x) => !got.includes(x)).join(' '), twice: got.filter((x, i) => got.indexOf(x) !== i).join(' ') };
     }
 
-    test('noise in the room is heard a second time at the first two restarts, not for an hour', async () => {
+    test('noise in the room is heard again until three connections had no word for it, not for an hour', async () => {
         const m = await tenMinutes(() => '');
-        assert.ok(m.heardMs < 90_000, `${m.heardMs / 1000} s of ten minutes`);
+        assert.ok(m.heardMs < 120_000, `${m.heardMs / 1000} s of ten minutes`);
         assert.deepEqual(m.said(), []);
         const tried = m.tried;
         m.c.onTranscript('system', 'so where were we', true);
