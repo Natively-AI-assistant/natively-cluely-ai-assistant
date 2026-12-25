@@ -18,3 +18,5 @@ export function olderLiveKey(kind: string | null): string;
 export function isOlderLiveKey(key: string): boolean;
 
 export function pressOfOlderLiveKey(key: string): string;
+
+export function givesWayToLaterPress(actionKey: string, state: { inFlight: ReadonlySet<string>; waiting: ReadonlySet<string>; muted: ReadonlySet<string> }): boolean;

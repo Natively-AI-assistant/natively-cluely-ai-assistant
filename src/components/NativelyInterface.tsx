@@ -340,7 +340,7 @@ import {
 } from '../lib/overlayCustomSize.mjs';
 import { boundChatKey, isBoundChatKey, routeBoundChatEvent, cardsOfStoppedStreams, startedIsNewestQuestion } from '../lib/parallelChatAnswers.mjs';
 import {
-  answerKindOfPress, isNamedPress, isOlderLiveKey, kindOfNamedLiveAnswer, olderLiveKey, pressOfOlderLiveKey, pressesOfErrorMode, showsForPresses, showsPressAnswer,
+  answerKindOfPress, givesWayToLaterPress, isNamedPress, isOlderLiveKey, kindOfNamedLiveAnswer, olderLiveKey, pressOfOlderLiveKey, pressesOfErrorMode, showsForPresses, showsPressAnswer,
 } from '../lib/overlayPressAnswers.mjs';
 import { splitCodeChecks, withCodeChecks, type CodeCheck } from '../lib/codeCheckResult.mjs';
 import { resolveChatStreamToken, resolveChatStreamDone, resolveLiveAnswerBatch, resolveChatStreamSurfaceError, isStaleDesktopChatEvent, shouldApplyLiveAnswerDiscard, liveAnswerDiscardKeepsThinking } from '../lib/chatStreamGuard.mjs';
@@ -2328,6 +2328,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // Brainstorm) replaced by another one. What still arrives for them is not
   // shown (src/lib/overlayPressAnswers.mjs).
   const mutedPressesRef = useRef(new Set<string>());
+  // Those still waiting here for their page or screenshot: the engine has not been asked yet.
+  const waitingPressesRef = useRef(new Set<string>());
   const lastOverlayActionRef = useRef<{ key: string; atMs: number } | null>(null);
   // Set when the user tried to engage the tap but Accessibility isn't
   // granted yet. Renders the inline permission banner so we never silently
@@ -5222,8 +5224,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
   // Cmd/Ctrl+B and the pill's Hide / Show.
   const toggleExpanded = useCallback(() => {
-    takeFocusOnShowRef.current = !isExpandedRef.current;
-    setIsExpanded((prev) => !prev);
+    // Set with the state: of two presses before React draws, the second takes the first one back.
+    setIsExpanded((prev) => {
+      takeFocusOnShowRef.current = !prev;
+      return !prev;
+    });
   }, []);
 
   useEffect(() => {
@@ -7792,9 +7797,18 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     return true;
   }, []);
 
+  // The wait of a press is over: whether it still asks the engine. Not when a button pressed after it is being answered.
+  const takesItsTurn = useCallback((actionKey: string): boolean => {
+    waitingPressesRef.current.delete(actionKey);
+    return !givesWayToLaterPress(actionKey, {
+      inFlight: overlayActionInFlightRef.current, waiting: waitingPressesRef.current, muted: mutedPressesRef.current,
+    });
+  }, []);
+
   const endOverlayAction = useCallback((actionKey: string) => {
     overlayActionInFlightRef.current.delete(actionKey);
     mutedPressesRef.current.delete(actionKey);
+    waitingPressesRef.current.delete(actionKey);
     // Clear the dedupe stamp once the action has fully completed. The stamp only
     // exists to collapse a near-simultaneous double-fire of the SAME trigger; the
     // in-flight Set already blocks true concurrency. Leaving it set meant a
@@ -9332,6 +9346,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       postChatHint('what_to_say');
       return;
     }
+    waitingPressesRef.current.add('what_to_say');
     const dynamicPromptInstruction =
       typeof promptInstruction === 'string' ? promptInstruction : undefined;
     setIsExpanded(true);
@@ -9489,6 +9504,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // Stopped while the page was awaited: nothing is asked (Stop closed the
       // row), and a page that came stays attached for the next question.
       if (mutedPressesRef.current.has('what_to_say')) return;
+      if (!takesItsTurn('what_to_say')) {
+        closeAnswerRow(answerRowId);
+        return;
+      }
 
       // Safe to read synchronously right after the await above: the extension's
       // SW awaits the /dom POST (which fires the `dom-context-received` IPC →
@@ -11061,6 +11080,7 @@ Provide only the answer, nothing else.`;
     try {
       const imagePaths: string[] = [];
       if (button.screenshot) {
+        waitingPressesRef.current.add(actionKey);
         try {
           const shot = await window.electronAPI.takeScreenshot();
           if (shot?.path) imagePaths.push(shot.path);
@@ -11068,7 +11088,7 @@ Provide only the answer, nothing else.`;
           console.warn('[custom-button] screenshot failed; asking without it:', err);
         }
       }
-      if (mutedPressesRef.current.has(actionKey)) return; // stopped while the screen was read
+      if (mutedPressesRef.current.has(actionKey) || !takesItsTurn(actionKey)) return; // stopped while the screen was read, or a later press is being answered
       rowId = prepareIntelligenceStreamPlaceholder('recap');
       // A button saved before its contract was written runs on the user's own words.
       // The description always goes too: the contract is short and can drop details.

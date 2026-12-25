@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  answerKindOfPress, isNamedPress, isOlderLiveKey, kindOfNamedLiveAnswer, olderLiveKey, pressOfOlderLiveKey, pressesOfErrorMode, showsForPresses, showsPressAnswer,
+  answerKindOfPress, givesWayToLaterPress, isNamedPress, isOlderLiveKey, kindOfNamedLiveAnswer, olderLiveKey, pressOfOlderLiveKey, pressesOfErrorMode, showsForPresses, showsPressAnswer,
 } from '../overlayPressAnswers.mjs';
 import { closeOpenRowsMessages } from '../overlayMessagePersistence.mjs';
 import { shouldAcceptIntelligenceIpc } from '../overlayIntelligenceGeneration.mjs';
@@ -56,6 +56,17 @@ test('an answer is shown while one of its presses wants it; without a press the 
   assert.equal(shown('code_hint', ['code_hint'], true), false);
   for (const otherwise of [true, false]) assert.equal(shown('clarify', ['clarify'], otherwise), otherwise);
   assert.equal(showsForPresses([], new Set(), true), true);
+});
+
+test('a press that waited gives way to one pressed after it that is being answered, and to no other', () => {
+  const givesWay = (inFlight, { waiting = [], muted = [] } = {}) => givesWayToLaterPress('what_to_say', { inFlight: new Set(inFlight), waiting: new Set(waiting), muted: new Set(muted) });
+  assert.equal(givesWay(['what_to_say']), false);
+  assert.equal(givesWay(['what_to_say', 'recap']), true);
+  assert.equal(givesWay(['recap', 'what_to_say']), false, 'the earlier one is replaced');
+  assert.equal(givesWay(['what_to_say', 'custom:b1'], { waiting: ['custom:b1'] }), false, 'that one waits too');
+  assert.equal(givesWay(['what_to_say', 'code_hint'], { muted: ['code_hint'] }), false, 'that one is over');
+  assert.equal(givesWay(['what_to_say', 'answer_now']), false, 'that one is written beside the engine');
+  assert.equal(givesWay(['what_to_say', 'custom:b1', 'recap'], { waiting: ['custom:b1'] }), true);
 });
 
 test('Stop closes every open row and leaves the others as they are', () => {

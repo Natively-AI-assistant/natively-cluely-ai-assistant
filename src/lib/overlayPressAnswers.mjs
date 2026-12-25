@@ -63,3 +63,16 @@ export function showsForPresses(presses, muted, otherwise) {
 export function showsPressAnswer(kind, { inFlight, muted, otherwise }) {
   return showsForPresses([...inFlight].filter((key) => answerKindOfPress(key) === kind), muted, otherwise);
 }
+
+/**
+ * Whether a button pressed after `actionKey` is being answered. The engine writes one
+ * answer at a time, so a press that was still waiting for its page or its screenshot
+ * gives way to it, as one that waits in main does (electron/services/pressStops.ts):
+ * its own answer ended the later one in the middle. `inFlight` is in the order of the
+ * presses, `waiting` holds those the engine has not been asked for yet.
+ */
+export function givesWayToLaterPress(actionKey, { inFlight, waiting, muted }) {
+  const presses = [...inFlight];
+  return presses.slice(presses.indexOf(actionKey) + 1)
+    .some((key) => answerKindOfPress(key) !== null && !waiting.has(key) && !muted.has(key));
+}

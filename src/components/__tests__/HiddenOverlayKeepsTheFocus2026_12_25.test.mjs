@@ -88,3 +88,14 @@ test('the toggle brings it back ready to type in, and only the toggle', async ()
   assert.deepEqual(app.shows(), [false, true], 'the next one is quiet again');
   await app.close();
 });
+
+test('two toggles before the overlay is drawn change nothing, also not who may take the focus next', async () => {
+  const app = await hiddenOverlay();
+  await app.act(() => { app.send('onToggleExpand'); app.send('onToggleExpand'); });
+  await app.pass(1000);
+  assert.deepEqual(app.shows(), []);
+  await app.emit('onGlobalShortcut', { action: 'recap' });
+  await app.pass(1000);
+  assert.deepEqual(app.shows(), [true]);
+  await app.close();
+});
