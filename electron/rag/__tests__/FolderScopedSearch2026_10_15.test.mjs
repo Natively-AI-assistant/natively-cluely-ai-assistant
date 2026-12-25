@@ -94,3 +94,28 @@ test('retrieveGlobal passes the folder through: the context names only its meeti
         fs.rmSync(dir, { recursive: true, force: true });
     }
 });
+
+// A short meeting is one piece about many subjects: what was said in it reached 0.23 of the 0.25 a match
+// needs, and "That didn't come up in your meetings" was the answer (seen in the real app, 2026-12-26).
+test('no piece near enough: the closest few are read, best first, and only from the folder', opts, async () => {
+    const { db, dir } = makeDb();
+    try {
+        const at = (angle) => { const v = new Float32Array(DIM); v[0] = Math.cos(angle); v[1] = Math.sin(angle); return v; };
+        db.exec('DELETE FROM chunks; DELETE FROM chunk_summaries;');
+        const put = (id, n, similarity) => db.prepare(`INSERT INTO chunks (meeting_id, chunk_index, cleaned_text, token_count, embedding, start_timestamp_ms, end_timestamp_ms)
+            VALUES (?, ?, ?, 5, ?, 0, 1000)`).run(id, n, `${id}${n} at ${similarity}`, Buffer.from(at(Math.acos(similarity)).buffer));
+        [0.23, 0.05, 0.2, 0.1].forEach((x, n) => put('A', n, x));
+        [0.22, 0.02].forEach((x, n) => put('B', n, x));
+        const store = new VectorStore(db);
+        const retriever = new RAGRetriever(store, { getEmbeddingForQuery: async () => Array.from(at(0)), getActiveSpaceKey: () => SPACE });
+        const found = async (options) => (await retriever.retrieveGlobal('Who owns the rollout plan?', options)).chunks.map((c) => c.text);
+        assert.deepEqual((await found()).sort(), ['A0 at 0.23', 'A2 at 0.2', 'A3 at 0.1', 'B0 at 0.22']);
+        assert.deepEqual((await found({ meetingIds: ['B'] })).sort(), ['B0 at 0.22', 'B1 at 0.02']);
+        assert.deepEqual(await found({ meetingIds: ['C'] }), [], 'a folder without a piece finds nothing, as before');
+        put('C', 0, 0.4);
+        assert.deepEqual(await found(), ['C0 at 0.4'], 'one near enough: the far ones stay out, as before');
+    } finally {
+        db.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});

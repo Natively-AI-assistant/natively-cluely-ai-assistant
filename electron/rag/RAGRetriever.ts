@@ -41,6 +41,9 @@ export interface RetrievedContext {
 }
 
 
+/** Pieces read for a question over all meetings when none is near enough. */
+const CLOSEST_WHEN_NONE_IS_NEAR = 4;
+
 /**
  * RAGRetriever - Orchestrates the retrieval pipeline
  * 
@@ -207,12 +210,18 @@ export class RAGRetriever {
 
         // Search both chunks and summaries
         const spaceKey = this.embeddingPipeline.getActiveSpaceKey();
-        const chunkResults = await this.vectorStore.searchSimilar(queryEmbedding, {
-            limit: topK * 2,
-            minSimilarity: resolveMinSimilarity(spaceKey),
+        const search = (limit: number, minSimilarity: number) => this.vectorStore.searchSimilar(queryEmbedding, {
+            limit,
+            minSimilarity,
             spaceKey,
             ...(options.meetingIds ? { meetingIds: options.meetingIds } : {}),
         });
+        let chunkResults = await search(topK * 2, resolveMinSimilarity(spaceKey));
+        // A short meeting is one piece about many subjects and close to none of them: "Who owns the
+        // rollout plan?" reached 0.23 of 0.25, and "That didn't come up in your meetings" was the answer
+        // although it had been said. The closest few are read then; the model says when they do not
+        // answer the question (asked with 11 things never said, 2026-12-26: none was made up).
+        if (chunkResults.length === 0) chunkResults = await search(CLOSEST_WHEN_NONE_IS_NEAR, -1);
 
         const summaryResults = await this.vectorStore.searchSummaries(queryEmbedding, 5, spaceKey, options.meetingIds);
 
