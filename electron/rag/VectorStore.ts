@@ -343,6 +343,7 @@ export class VectorStore {
         // top-k, so it is read from the stored vectors until it is complete.
         if (this.useNativeVec && !isVecTableRebuildPending(this.db, `vec_chunks_${queryEmbedding.length}`)) {
             try {
+                await this.readVectorsIn(queryEmbedding.length);
                 return this.searchSimilarNative(queryEmbedding, limit, minSimilarity, spaceKey);
             } catch (e) {
                 console.error('[VectorStore] Native vec search failed, falling back to JS:', e);
@@ -350,6 +351,31 @@ export class VectorStore {
             }
         }
         return this.searchSimilarJS(queryEmbedding, undefined, limit, minSimilarity, spaceKey);
+    }
+
+    private readonly vectorsRead = new Map<number, Promise<void>>();
+
+    /**
+     * A search over every meeting reads all vectors of that width. The first one after a start
+     * reads them from the disk: 250 meetings, 80 MB, 1.1 s in which the app stood still (later
+     * ones 0.05 s). So they are read block by block before it, and the app runs in between.
+     */
+    private readVectorsIn(dim: number): Promise<void> {
+        let read = this.vectorsRead.get(dim);
+        if (!read) {
+            read = (async () => {
+                try {
+                    const blocks = `vec_chunks_${dim}_vector_chunks00`;
+                    const touch = this.db.prepare(`SELECT substr(vectors, -1) FROM ${blocks} WHERE rowid = ?`);
+                    for (const { id } of this.db.prepare(`SELECT rowid AS id FROM ${blocks}`).all() as { id: number }[]) {
+                        touch.get(id);
+                        await new Promise<void>((resolve) => setImmediate(resolve));
+                    }
+                } catch { /* the search reads them itself */ }
+            })();
+            this.vectorsRead.set(dim, read);
+        }
+        return read;
     }
 
     /**
@@ -547,9 +573,7 @@ export class VectorStore {
                 UPDATE meetings
                 SET embedding_provider = ?, embedding_dimensions = ?
                 WHERE embedding_provider IS NULL
-                  AND id IN (
-                      SELECT DISTINCT meeting_id FROM chunks WHERE embedding IS NOT NULL
-                  )
+                  AND EXISTS (SELECT 1 FROM chunks c WHERE c.meeting_id = meetings.id AND c.embedding IS NOT NULL)
             `).run(providerName, dimensions);
 
             if (affected.changes > 0) {
