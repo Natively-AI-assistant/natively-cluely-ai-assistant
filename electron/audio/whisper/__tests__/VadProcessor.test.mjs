@@ -381,67 +381,88 @@ describe('VadProcessor — softCommit', () => {
     assert.equal(vad.currentSegmentId(), 0);
   });
 
-  test('emits the open audio and carries the last 10 frames into a new segment', () => {
+  // Cut where it happened to be, with the last 300 ms in both parts, until 2026-12-26: a word at
+  // the cut came out broken, or twice.
+  test('cuts at the quietest place of the last 5 s, and every sample is in one part only', () => {
     const vad = new VadProcessor(WIN32_TUNING.vad);
-    // 15 frames with distinct amplitudes so the tail can be identified.
-    const amps = Array.from({ length: 15 }, (_, i) => 0.1 + i * 0.01);
-    vad.push(concat(...amps.map((a) => frames(1, a))));
+    // 14 s of talk: a pause between two words at 3 s (too long ago) and another, less deep, at 11 s.
+    const said = concat(speech(100, 0.2), speech(5, 0.01), speech(262, 0.2), speech(5, 0.03), speech(94, 0.2));
+    assert.deepEqual(vad.push(said), []);
+    const first = vad.softCommit();
+    const rest = vad.peekOpenSegment();
+    assert.ok(first.durationMs >= 367 * FRAME_MS && first.durationMs <= 372 * FRAME_MS, `cut at ${first.durationMs} ms`);
+    assert.deepEqual(concat(first.samples, rest.samples), said);
+    assert.equal(first.durationMs + rest.durationMs, 466 * FRAME_MS);
+    assert.equal(vad.isInSpeech(), true);
+    assert.equal(vad.currentSegmentId(), 2, 'the rest is a new logical segment');
+  });
+
+  test('one level all the way: the first part is as long as it can be', () => {
+    const vad = new VadProcessor(WIN32_TUNING.vad);
+    vad.push(speech(466));
+    assert.equal(vad.softCommit().durationMs, 463 * FRAME_MS);
+    assert.equal(vad.peekOpenSegment().durationMs, 3 * FRAME_MS);
+  });
+
+  test('never before what a streaming engine was given already; no place yet, no cut', () => {
+    const vad = new VadProcessor(WIN32_TUNING.vad);
+    vad.push(concat(speech(400, 0.2), speech(5, 0.01), speech(61, 0.2)));
+    assert.equal(vad.softCommit(466 * WINDOW), null);
+    assert.equal(vad.softCommit(465 * WINDOW + 1), null);
     assert.equal(vad.currentSegmentId(), 1);
-
-    const seg = vad.softCommit();
-    assert.equal(seg.durationMs, 450);
-    assert.equal(seg.samples.length, 15 * WINDOW);
-
-    assert.equal(vad.isInSpeech(), true);
-    assert.equal(vad.currentSegmentId(), 2, 'tail-keep is a new logical segment');
-    const tail = vad.peekOpenSegment();
-    assert.equal(tail.durationMs, 300);
-    assert.equal(tail.samples.length, 10 * WINDOW);
-    assert.deepEqual(tail.samples, seg.samples.subarray(5 * WINDOW));
+    assert.equal(vad.peekOpenSegment().durationMs, 466 * FRAME_MS, 'nothing was taken');
+    const first = vad.softCommit(450 * WINDOW + 1);
+    assert.ok(first.samples.length >= 451 * WINDOW);
+    assert.equal(first.durationMs + vad.peekOpenSegment().durationMs, 466 * FRAME_MS);
   });
 
-  test('with fewer than 10 frames open the whole buffer is carried', () => {
+  test('cut in a pause that has begun: the pause goes on counting, and silence is not sent', () => {
     const vad = new VadProcessor(WIN32_TUNING.vad);
-    vad.push(speech(3));
-    const seg = vad.softCommit();
-    assert.equal(seg.durationMs, 90);
-    const tail = vad.peekOpenSegment();
-    assert.equal(tail.durationMs, 90);
-    assert.deepEqual(tail.samples, seg.samples);
-  });
-
-  test('the carried tail is followed by a full hangover before closing', () => {
-    const vad = new VadProcessor(WIN32_TUNING.vad);
-    vad.push(concat(speech(12), silence(8)));   // 8 frames into the hangover
-    const seg = vad.softCommit();
-    assert.equal(seg.durationMs, 600);
-    // Hangover was re-armed to HANGOVER: one frame short does not close it...
-    assert.deepEqual(vad.push(silence(HANGOVER - 1)), []);
+    vad.push(concat(speech(458, 0.2), silence(8)));   // 8 frames into the hangover
+    const first = vad.softCommit();
+    assert.ok(first.durationMs >= 458 * FRAME_MS, 'every word is in the first part');
+    assert.deepEqual(vad.push(silence(BASE_HANGOVER - 9)), []);
     assert.equal(vad.isInSpeech(), true);
-    // ...the last does, and the segment is tail (10) + silence (HANGOVER).
-    const out = vad.push(silence(1));
-    assert.equal(out.length, 1);
-    assert.equal(out[0].durationMs, (10 + HANGOVER) * FRAME_MS);
+    assert.deepEqual(vad.push(silence(1)), []);
     assert.equal(vad.isInSpeech(), false);
   });
 
-  test('speech pushed after a soft-commit appends to the carried tail', () => {
+  test('cut in a pause that has begun, and the talk goes on: heard from its first sound', () => {
     const vad = new VadProcessor(WIN32_TUNING.vad);
-    vad.push(speech(12, 0.1));
-    vad.softCommit();
-    vad.push(speech(2, 0.3));
-    assert.equal(vad.currentSegmentId(), 2, 'no extra bump: the tail segment was already open');
-    const peek = vad.peekOpenSegment();
-    assert.equal(peek.durationMs, 12 * FRAME_MS);
-    assert.ok(Math.abs(peek.samples[0] - 0.1) < 1e-6);
-    assert.ok(Math.abs(peek.samples[peek.samples.length - 1] - 0.3) < 1e-6);
+    vad.push(concat(speech(458, 0.2), silence(8)));
+    const first = vad.softCommit();
+    vad.push(speech(20, 0.2));
+    const [second] = vad.flush();
+    assert.equal(first.durationMs + second.durationMs, 486 * FRAME_MS);
+    assert.deepEqual(second.samples.subarray(-20 * WINDOW), speech(20, 0.2));
   });
 
-  test('the carried duration still counts toward the 15 s cap', () => {
+  test('a short word right after the cut is still sent', () => {
+    const vad = new VadProcessor(WIN32_TUNING.vad);
+    vad.push(concat(speech(460, 0.2), speech(5, 0.01), speech(1, 0.2)));
+    vad.softCommit();
+    vad.push(speech(3, 0.2));
+    const out = vad.push(silence(HANGOVER * 2 + 1));
+    assert.equal(out.length, 1);
+    assert.equal(vad.currentSegmentId(), 2);
+  });
+
+  test('the length of the open segment, without copying it', () => {
+    const vad = new VadProcessor(WIN32_TUNING.vad);
+    assert.equal(vad.openSegmentMs(), 0);
+    vad.push(speech(20));
+    assert.equal(vad.openSegmentMs(), 20 * FRAME_MS);
+    vad.softCommit();
+    assert.equal(vad.openSegmentMs(), vad.peekOpenSegment().durationMs);
+    vad.flush();
+    assert.equal(vad.openSegmentMs(), 0);
+  });
+
+  test('what is left still counts toward the 15 s cap', () => {
     const vad = new VadProcessor(WIN32_TUNING.vad);
     vad.push(speech(20));
-    vad.softCommit();                              // 10 frames (300 ms) carried
-    assert.deepEqual(vad.push(speech(MAX_FRAMES - 11)), []);
+    vad.softCommit();                              // 3 frames are left
+    assert.deepEqual(vad.push(speech(MAX_FRAMES - 4)), []);
     const out = vad.push(speech(1));
     assert.equal(out.length, 1);
     assert.equal(out[0].durationMs, 15000);

@@ -785,12 +785,11 @@ export class LocalWhisperSTT extends EventEmitter {
         segs.forEach(s => this.dispatchFinal(s.samples));
 
         // Soft-commit: if a segment has grown past MAX_SEGMENT_MS, force a
-        // final pass and start a new (tail-keep) segment. The softCommit
+        // final pass and go on in a new segment, cut at a quiet place. The softCommit
         // bumps the segment id, so the boundary check below picks it up.
         let continuesSpeech = false;
-        const open = this.vad.peekOpenSegment();
-        if (open && open.durationMs >= LocalWhisperSTT.MAX_SEGMENT_MS) {
-            const committed = this.vad.softCommit();
+        if (this.vad.openSegmentMs() >= LocalWhisperSTT.MAX_SEGMENT_MS) {
+            const committed = this.vad.softCommit(this.isNemotronModel ? this.nemotronSentSamples : 0);
             if (committed) {
                 this.dispatchFinal(committed.samples);
                 // The segment that opens now is the same speech carrying on,
