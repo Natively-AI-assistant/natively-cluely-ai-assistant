@@ -15,6 +15,7 @@
 // platform branches. Dates are formatted with Intl in the event's own time zone,
 // which behaves the same on macOS and Windows.
 
+import { hasOnDeviceScreenText } from '../../context-intelligence/question/on-device-screen';
 import { SHARED_SCREENS_RULES } from './screenShareNotes';
 import type { CalendarEventSnapshot, MatchableAttendee } from '../calendar/calendarSessionMatch';
 import { cleanEventDescription } from '../calendar/calendarSessionMatch';
@@ -426,13 +427,17 @@ export interface AttachedImageEntry { description: string; at?: number; name?: s
 
 export const ATTACHED_IMAGES_RULES = `HOW TO USE THE USER'S ATTACHED IMAGES: these are pictures the user added to their notes (a whiteboard, a slide, a photo of a document), each described by what it shows. Use them as context and evidence like the transcript; refer to them as "the attached image" or by their caption. Never invent detail that is not in a description.`;
 
-/** "IMAGES THE USER ATTACHED:" followed by one described image per line, or '' when none. */
-export function formatAttachedImagesBlock(raw: unknown): string {
+/**
+ * "IMAGES THE USER ATTACHED:" followed by one described image per line, or '' when none.
+ * onDevice: only this device can write the notes (LLMHelper.notesStayOnDevice). Without it, what a
+ * picture kept on this device shows is left out.
+ */
+export function formatAttachedImagesBlock(raw: unknown, opts: { onDevice?: boolean } = {}): string {
   const list = (Array.isArray(raw) ? raw : []) as AttachedImageEntry[];
   const lines = list
     .filter((e) => e && typeof e.description === 'string' && e.description.trim())
     .slice(0, 12)
-    .map((e, i) => `${i + 1}. ${e.name ? `${clip(e.name, 80)}: ` : ''}${clip(e.description, 1200)}`);
+    .map((e, i) => `${i + 1}. ${e.name ? `${clip(e.name, 80)}: ` : ''}${!opts.onDevice && hasOnDeviceScreenText(e.description) ? '(kept on this device; what it shows is not available here)' : clip(e.description, 1200)}`);
   return lines.length ? `IMAGES THE USER ATTACHED:\n${lines.join('\n')}` : '';
 }
 

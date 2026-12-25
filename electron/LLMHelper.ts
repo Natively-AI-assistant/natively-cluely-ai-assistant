@@ -3639,7 +3639,7 @@ export class LLMHelper {
     if (this.isLocalOnlyMode) return spares;
     // …and none for a turn carrying text from a kept-on-device screenshot:
     // every spare is a cloud provider, and the boundary would refuse each one.
-    if (hasOnDeviceScreenText(userContent)) return spares;
+    if (hasOnDeviceScreenText(userContent) || hasOnDeviceScreenText(finalSystemPrompt)) return spares;
     const skip = new Set(excludeIds);
     let prio = 1;
     // The user's OWN providers come first and Natively comes LAST (2026-12-09).
@@ -6489,7 +6489,7 @@ let isMultimodal = !!(imagePaths?.length);
     // The Background Model is a cloud provider. A turn carrying text from a
     // kept-on-device screenshot is answered by the Active Model, which is the
     // local one that turn was assembled for.
-    if (hasOnDeviceScreenText(userContent)) return null;
+    if ([userContent, systemPromptOverride, baseSystemPrompt].some(hasOnDeviceScreenText)) return null;
     const pick = turn ? this.fastPickAtDispatch(turn) : this.fastPickForTextTurn();
     if (!pick) {
       if (this.groqFastTextMode && this.fastModelId) {
@@ -18026,6 +18026,19 @@ let isMultimodal = !!(imagePaths?.length);
     return leads ? NOTES_OWN_MODEL_CHUNK_TOKENS : undefined;
   }
 
+  /**
+   * Whether nothing but this device can write the meeting notes: a local
+   * endpoint or Ollama is selected and generateMeetingSummary has no hosted
+   * rung to seat (a new one there belongs here too). Text kept on this device
+   * goes into the notes' prompts only then.
+   */
+  public notesStayOnDevice(): boolean {
+    const hosted = this.hasNatively() || this.isCodexAvailable() || !!this.antigravityFallbackModel()
+      || !!this.groqClient || !!this.client || this.keyTextCalls().length > 0;
+    return !hosted && this.selectionStaysOnDevice()
+      && (!this.useOllama || customProviderIsLocal({ curlCommand: this.ollamaUrl }));
+  }
+
   public async generateMeetingSummary(systemPrompt: string, context: string, groqSystemPrompt?: string, opts?: MeetingSummaryCallOpts): Promise<string> {
     console.log(`[LLMHelper] generateMeetingSummary called. Context length: ${context.length}`);
     // Short-circuit on empty/whitespace context. With no transcript content to
@@ -18038,6 +18051,12 @@ let isMultimodal = !!(imagePaths?.length);
     if (!context || context.trim().length === 0) {
       console.log('[LLMHelper] Empty context — skipping summary generation.');
       return '';
+    }
+    // The backstop for text kept on this device: the providers' own checks read
+    // only the user part of a request, and the notes carry such text in the
+    // system part. The callers leave it out unless notesStayOnDevice().
+    if ([systemPrompt, groqSystemPrompt, context].some(hasOnDeviceScreenText) && !this.notesStayOnDevice()) {
+      throw new VisionPolicyError('notes', ON_DEVICE_SCREEN_REFUSED_MESSAGE);
     }
     const summaryDeniedScopes = getDeniedDataScopes(['post_call_summary'], this.getProviderScopePolicy());
     if (summaryDeniedScopes.includes('post_call_summary')) {

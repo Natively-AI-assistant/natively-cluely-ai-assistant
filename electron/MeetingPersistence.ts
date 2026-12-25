@@ -28,7 +28,7 @@ import { LiveMeetingJournal, type LiveJournalSnapshot, type MeetingRecoveryMeta 
 import { getUserDictionary } from './audio/userDictionary';
 import { bioForNotes, isProOrTrialActive } from './services/proAccess';
 import { isArchivableEarlierNotes, isArchivableNotes } from './services/meeting/notesVersions';
-import { applyResumeCarry, fitResumedCallNames, isNotesPendingStatus, resumedPartAddedNothing, isResumePart, isSavedPartLine, mergeResumedMeeting, resumeMergeSuggestions, resumeBaseFrom, resumeCarryFrom, resumedSharedScreens, resumeMetadata, savedPartSpeakerIds, type MeetingSurfaceKind, type ResumeBase, type ResumeCarry, type ResumePart } from './services/meeting/meetingResume';
+import { applyResumeCarry, attachedPictures, fitResumedCallNames, isNotesPendingStatus, resumedPartAddedNothing, isResumePart, isSavedPartLine, mergeResumedMeeting, resumeMergeSuggestions, resumeBaseFrom, resumeCarryFrom, resumedSharedScreens, resumeMetadata, savedPartSpeakerIds, type MeetingSurfaceKind, type ResumeBase, type ResumeCarry, type ResumePart } from './services/meeting/meetingResume';
 import { applyNoteTemplate, noteTemplateById, type NoteTemplate } from './services/meeting/noteTemplates';
 import { setScreenshotMeeting, storeScreenshotTexts } from './services/screen/ScreenshotDescriptionStore';
 const crypto = require('crypto');
@@ -287,16 +287,17 @@ function formatDuration(durationMs: number): string {
  * the caller passed one. Undefined when the list is empty, so the prompts stay
  * exactly as before for users without a dictionary.
  */
-/** The notes' SHARED SCREENS block for a meeting's saved descriptions; undefined for none. */
-function attachedImagesBlockFor(raw: unknown): string | undefined {
+/** What the notes read of the pictures attached to them; undefined for none. */
+function attachedImagesBlockFor(raw: unknown, onDevice: boolean): string | undefined {
     const { formatAttachedImagesBlock } = require('./services/meeting/meetingNotesContext') as typeof import('./services/meeting/meetingNotesContext');
-    return formatAttachedImagesBlock(raw) || undefined;
+    return formatAttachedImagesBlock(raw, { onDevice }) || undefined;
 }
 
-function sharedScreensBlockFor(raw: unknown): string | undefined {
+/** The notes' SHARED SCREENS block for a meeting's saved descriptions; undefined for none. */
+function sharedScreensBlockFor(raw: unknown, onDevice: boolean): string | undefined {
     let timeZone: string | undefined;
     try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* UTC */ }
-    return formatSharedScreensBlock(raw, { timeZone }) || undefined;
+    return formatSharedScreensBlock(raw, { timeZone, onDevice }) || undefined;
 }
 
 function notesVocabulary(explicit?: string[]): string[] | undefined {
@@ -334,7 +335,7 @@ type ProcessMetadata = {
     /** Whether the meeting app showed itself recording the call (read-only, callFacts.recordingFromTree). */
     callRecording?: boolean;
     /** Pictures the user attached to their notes during the meeting, each described for the notes. */
-    attachedImages?: Array<{ path: string; name?: string; description: string; at: number }>;
+    attachedImages?: Array<{ name?: string; description: string; at: number }>;
     /** What others shared on screen, described (ScreenShareContext): context for the notes. */
     sharedScreens?: import('./services/meeting/ScreenShareContext').SharedScreenEntry[];
     /** The user's own notes typed during the meeting; the notes are built around them when present. */
@@ -387,6 +388,8 @@ export function recoveryMetadataFor(
     if (saved?.callRoster && Array.isArray(saved.callRoster.participants) && Array.isArray(saved.callRoster.spans)) metadata.callRoster = saved.callRoster;
     if (typeof saved?.callSelfName === 'string' && saved.callSelfName.trim()) metadata.callSelfName = saved.callSelfName;
     if (Array.isArray(saved?.sharedScreens) && saved.sharedScreens.length > 0) metadata.sharedScreens = saved.sharedScreens;
+    const pictures = attachedPictures(saved?.attachedImages);
+    if (pictures.length > 0) metadata.attachedImages = pictures;
     // The user's notes from the meeting: the live copy's, else the meeting row's.
     const userNotes = typeof saved?.userNotes === 'string' && saved.userNotes.trim() ? saved.userNotes : details.userNotes;
     if (typeof userNotes === 'string' && userNotes.trim()) metadata.userNotes = userNotes;
@@ -973,17 +976,18 @@ export class MeetingPersistence {
             return resumed ? { meetingId: resumed.meetingId, memoryEligibleCount: 0 } : null;
         }
 
-        // A resumed part that added nothing (no line, answer or shared screen,
-        // the notes as they were): the saved meeting and its notes stay exactly
+        // A resumed part that added nothing (no line, answer, shared screen or
+        // attached picture, the notes as they were): the saved meeting and its notes stay exactly
         // as they were, as if Resume had not been pressed (2026-11-03).
         if (resumed) {
             let addedNothing = false;
             try {
-                const screens = (this.session.getMeetingMetadata() as any)?.sharedScreens;
+                const { sharedScreens: screens, attachedImages } = (this.session.getMeetingMetadata() ?? {}) as any;
                 addedNothing = resumedPartAddedNothing({
                     lines: this.session.getPersistableTranscript().length,
                     answers: this.session.getPersistableUsage().length + this.liveUsageOverflow().length,
                     sharedScreens: Array.isArray(screens) ? screens.length : 0,
+                    attachedImages: attachedPictures(attachedImages).length,
                     userNotes,
                     savedUserNotes: resumed.userNotes,
                     noteTemplatePicked: noteTemplateId !== undefined,
@@ -1220,6 +1224,8 @@ export class MeetingPersistence {
             if (metadata.source === 'manual' || metadata.source === 'calendar') meta.source = metadata.source;
             if (typeof metadata.callSelfName === 'string' && metadata.callSelfName) meta.callSelfName = metadata.callSelfName;
             if (Array.isArray(metadata.sharedScreens) && metadata.sharedScreens.length > 0) meta.sharedScreens = metadata.sharedScreens;
+            const pictures = attachedPictures(metadata.attachedImages);
+            if (pictures.length > 0) meta.attachedImages = pictures;
             if (noteTemplateById(metadata.noteTemplateId)) meta.noteTemplateId = metadata.noteTemplateId;
             if (metadata.resumeCarry && typeof metadata.resumeCarry === 'object') meta.resumeCarry = metadata.resumeCarry;
             if (isResumePart(metadata.resumePart)) meta.resumePart = metadata.resumePart;
@@ -1564,14 +1570,17 @@ export class MeetingPersistence {
             const { awaitPendingImageDescriptions } = require('./services/screen/screenTranscription') as typeof import('./services/screen/screenTranscription');
             await awaitPendingImageDescriptions(metadata?.attachedImages);
         }
+        // Read after that wait, which fills the descriptions in; with a resumed meeting's earlier ones.
+        const pictures = attachedPictures(resumeCarry?.attachedImages, metadata?.attachedImages);
+        const onDevice = this.llmHelper.notesStayOnDevice?.() === true;
         const notesContextParams = {
             meetingContextBlock: notesInputs?.meetingContextBlock,
             lastTimeBlock: notesInputs?.lastTimeBlock,
             userNotes: notesInputs?.userNotes,
             vocabulary: notesInputs?.vocabulary,
             // What others shared on screen ("Snapshot shared screens"), described.
-            sharedScreensBlock: notesInputs ? sharedScreensBlockFor(metadata?.sharedScreens) : undefined,
-            attachedImagesBlock: notesInputs ? attachedImagesBlockFor(metadata?.attachedImages) : undefined,
+            sharedScreensBlock: notesInputs ? sharedScreensBlockFor(metadata?.sharedScreens, onDevice) : undefined,
+            attachedImagesBlock: notesInputs ? attachedImagesBlockFor(pictures, onDevice) : undefined,
         };
 
         try {
@@ -1960,9 +1969,11 @@ export class MeetingPersistence {
                 if (callLabels) summaryData = { ...summaryData, speakerLabels: { ...callLabels, ...(summaryData.speakerLabels || {}) } };
                 if (callConfidence && Object.keys(callConfidence).length > 0) summaryData = { ...summaryData, speakerConfidence: callConfidence };
                 if (callParticipants.length > 0) summaryData = { ...summaryData, callParticipants };
-                // Kept with the meeting so Regenerate writes from the same screens.
+                // Kept with the meeting so Regenerate writes from the same screens, and from the
+                // same attached pictures (until 2026-12-25 only the first notes knew those).
                 const screens = sharedScreenEntries(metadata?.sharedScreens);
                 if (screens.length > 0) summaryData = { ...summaryData, sharedScreens: screens };
+                if (pictures.length > 0) summaryData = { ...summaryData, attachedImages: pictures };
                 // A resumed meeting keeps what its saved notes had (names, people, a follow-up draft).
                 summaryData = applyResumeCarry(summaryData, resumeCarry);
                 summaryData = this.withNamesGivenMeanwhile(meetingId, summaryData, storedTranscript);
@@ -2657,6 +2668,7 @@ export class MeetingPersistence {
         try {
             const startedMs = Date.now();
             const assembler = new MeetingContextAssembler(this.llmHelper);
+            const onDevice = this.llmHelper.notesStayOnDevice?.() === true;
             const assembled = await assembler.assembleSummary({
                 transcript,
                 title: details.title,
@@ -2679,7 +2691,8 @@ export class MeetingPersistence {
                 lastTimeBlock: regenInputs?.lastTimeBlock,
                 userNotes: regenInputs?.userNotes,
                 vocabulary: regenInputs?.vocabulary,
-                sharedScreensBlock: regenInputs ? sharedScreensBlockFor((details.detailedSummary as any)?.sharedScreens) : undefined,
+                sharedScreensBlock: regenInputs ? sharedScreensBlockFor((details.detailedSummary as any)?.sharedScreens, onDevice) : undefined,
+                attachedImagesBlock: regenInputs ? attachedImagesBlockFor((details.detailedSummary as any)?.attachedImages, onDevice) : undefined,
             });
 
             if (resumedSince()) {
@@ -2731,6 +2744,8 @@ export class MeetingPersistence {
             if (prevMemory) detailedSummary.meetingMemory = prevMemory;
             const prevScreens = sharedScreenEntries(replaced?.sharedScreens);
             if (prevScreens.length > 0) detailedSummary.sharedScreens = prevScreens;
+            const prevPictures = attachedPictures(replaced?.attachedImages);
+            if (prevPictures.length > 0) detailedSummary.attachedImages = prevPictures;
             // The notes being replaced stay as a version the meeting page shows
             // in its own tab (bounded; DatabaseManager.archiveNotesVersion).
             if (resumedSince()) { settleTakenOver(); return false; }

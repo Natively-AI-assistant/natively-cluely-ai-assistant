@@ -197,6 +197,8 @@ export class SessionTracker {
         callParticipantCount?: number;
         /** What others shared on screen, described (services/meeting/ScreenShareContext.ts). */
         sharedScreens?: import('./services/meeting/ScreenShareContext').SharedScreenEntry[];
+        /** Pictures attached to the notes, described (ipcHandlers 'live-notes:attach-image'). */
+        attachedImages?: Array<{ name?: string; description: string; at: number }>;
     } | null = null;
 
     // Full Session Tracking: every segment of the session, oldest first. The

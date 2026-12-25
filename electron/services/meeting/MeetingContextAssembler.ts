@@ -58,6 +58,8 @@ export interface AssembleSummaryParams {
   vocabulary?: string[];
   /** screenShareNotes.formatSharedScreensBlock: what others shared on screen. */
   sharedScreensBlock?: string;
+  /** meetingNotesContext.formatAttachedImagesBlock: the pictures the user attached to the notes. */
+  attachedImagesBlock?: string;
   // ── Fewer calls and tokens for the same notes (2026-12-13, discussion #840). ──
   /** Ask each chunk for the lean reply (ChunkSummaryGenerator.buildChunkPrompt). */
   leanExtraction?: boolean;
@@ -72,11 +74,13 @@ export interface AssembleSummaryParams {
 }
 
 /** The NotesPromptContext for these params, or null when they carry none. */
-export function notesContextFromParams(params: Pick<AssembleSummaryParams, 'meetingContextBlock' | 'lastTimeBlock' | 'userNotes' | 'vocabulary' | 'sharedScreensBlock'>): NotesPromptContext | null {
+export function notesContextFromParams(params: Pick<AssembleSummaryParams, 'meetingContextBlock' | 'lastTimeBlock' | 'userNotes' | 'vocabulary' | 'sharedScreensBlock' | 'attachedImagesBlock'>): NotesPromptContext | null {
   const ctx: NotesPromptContext = {
     ...(params.meetingContextBlock?.trim() ? { meetingContextBlock: params.meetingContextBlock.trim() } : {}),
     ...(params.lastTimeBlock?.trim() ? { lastTimeBlock: params.lastTimeBlock.trim() } : {}),
     ...(params.sharedScreensBlock?.trim() ? { sharedScreensBlock: params.sharedScreensBlock.trim() } : {}),
+    // Left out until 2026-12-25: an attached picture was described and never reached the notes.
+    ...(params.attachedImagesBlock?.trim() ? { attachedImagesBlock: params.attachedImagesBlock.trim() } : {}),
   };
   const notes = cleanUserNotes(params.userNotes);
   if (notes) ctx.userNotes = notes;
