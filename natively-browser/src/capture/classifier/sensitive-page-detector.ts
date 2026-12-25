@@ -46,7 +46,7 @@ const NO_BANK_HOST = /\.(?:edu|gov|mil)(?:\.[a-z]{2})?$|\.ac\.[a-z]{2}$/;
 /** Sites that show anybody's project: simple-bank.vercel.app is a demo. */
 const SHARED_HOSTS = /(?:^|\.)(?:vercel\.app|netlify\.app|github\.io|gitlab\.io|pages\.dev|workers\.dev|web\.app|firebaseapp\.com|herokuapp\.com|onrender\.com|replit\.app|surge\.sh|localhost)$/;
 const saysBank = (host: string): boolean => !SHARED_HOSTS.test(host)
-  && host.split('.').some((label) => /banking(?:-|$)/.test(label)
+  && host.split('.').some((label) => /(?:banking|sparkasse)(?:-|$)/.test(label)
     || (/bank(?:-|$)/.test(label) && !NO_BANK_HOST.test(host) && !NO_BANK.test(label.replace(/-/g, ''))));
 
 /** Hosts that say what they are: a bank or a mailbox no rule names (netbanking.example-bank.com, webmail.example.org). */
@@ -61,8 +61,8 @@ const CAREERS = 'careers?|karriere|stellen(?:angebote|markt)|recrutement|carrier
 /** "Stellen" is also what one does with an application, "empleo" also a field of one: /antrag/stellen is no job page. */
 const CAREERS_FIRST = `${CAREERS}|stellen|empleos?`;
 const JOB_HOST = new RegExp(`^(?:jobs?|docs|developers?|${CAREERS_FIRST})\\.`);
-/** Under a country, a language or "about us": /en/careers, /ueber-uns/karriere.html. "jobs" may also be what an account is at work on, so it stands first. */
-const JOB_PATH = new RegExp(`^(?:/[a-z]{2}(?:-[a-z]{2})?){0,2}/(?:jobs?|blog|newsroom|developers?|${CAREERS_FIRST}|[a-z-]+/(?:${CAREERS}))(?:[/.]|$)`);
+/** Under a country, a language or "about us": /en/careers, /global/en/careers.html, /ueber-uns/karriere.html, a Sparkasse's /de/home/. "jobs" may also be what an account is at work on, so it stands first. */
+const JOB_PATH = new RegExp(`^(?:/(?:global|[a-z]{2}(?:-[a-z]{2})?)){0,2}(?:(?<=/[a-z]{2})/home)?/(?:jobs?|blog|newsroom|developers?|${CAREERS_FIRST}|[a-z-]+/(?:${CAREERS}))(?:[/.]|$)`);
 
 /** A bank's job postings, blog and developer pages are public: no account is on them. */
 const isPublicBankPage = (host: string, path: string): boolean => JOB_HOST.test(host) || JOB_PATH.test(path);
