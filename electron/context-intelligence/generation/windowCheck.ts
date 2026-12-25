@@ -54,7 +54,9 @@ export function clockTimeIn(text: string): { h: number; m: number } | null {
   if (m) { const h = Number(m[1]) % 12 + (m[3].startsWith('p') ? 12 : 0); return { h, m: Number(m[2] ?? 0) }; }
   // "the 19.30 ferry" is a time too, but not with a money sign before it or a currency after it ("19.50 euros").
   m = t.match(/(?<![\p{Sc}\d.,])\b([01]?\d|2[0-3])([:.])([0-5]\d)\b(?![.,]?\d)(?!\s*(?:[a-z]{3}\b(?<=\b(?:eur|usd|gbp|chf|sek|nok|dkk|pln|czk|aud|cad|nzd|inr|jpy))|euros?|dollars?|pounds?|francs?|kronor|kroner|krona|zloty|złoty|rupees?|yen|cents?|pence|percent|%))/u);
-  if (m) return { h: Number(m[1]), m: Number(m[3]) };
+  // "3:30" is said of the afternoon, not of the night: read as 03:30, an appointment tomorrow at 3:30 was already
+  // inside its 24 hours. Written "03:30", or with "in the morning" or "at night", it is what it says (2026-12-25).
+  if (m) { const h = Number(m[1]); return { h: h >= 1 && h <= 6 && m[1].length === 1 && !/\b(?:morning|night|overnight)\b/.test(t) ? h + 12 : h, m: Number(m[3]) }; }
   const word = `(${Object.keys(NUM_WORDS).join('|')}|1[0-2]|[1-9])`;
   m = t.match(new RegExp(String.raw`\b(?:(half|quarter)\s+past\s+)?${word}(?:\s+o'?clock)?\s+(?:in the|at)\s+(morning|afternoon|evening|night)\b`));
   if (m) {

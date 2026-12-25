@@ -52,6 +52,9 @@ const TODAY_RE = /(?<![\p{L}])(?:today|right now|this (?:morning|afternoon|eveni
 const STARTS_ON_IT_RE = /(?<![\p{L}])(?:starts?|started|starting|begins?|beginning|kicks? off)(?![\p{L}])/iu;
 const ASKS_THE_END_RE = /(?<![\p{L}])(?:finish(?:ed|es)?|ends?|ended|done|completed?|over|last day|the last)(?![\p{L}])/iu;
 const LATEST_START_RE = /(?<![\p{L}])(?:by when|how early|how far ahead|how long before|at the latest|the latest)(?![\p{L}])/iu;
+/** "When do we have to order so that the desks are here by 20 April?": the date is the end, the start is asked for.
+ *  Ten working days AFTER 20 April were given (2026-12-25). */
+export const ASKS_THE_START_RE = /\bwhen\b[^.?!,;]{0,25}?\b(?:have to|has to|need to|needs to|must|should|ought to|to|(?:do|would) (?:i|we|you|they))\s+(?:\w+\s+){0,2}?(?:order|give|hand in|put in|resign|apply|submit|send|book|ask|request|file|register)\b/i;
 const WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fourteen: 14, fifteen: 15, eighteen: 18, twenty: 20, thirty: 30,
   'forty five': 45, 'forty-five': 45, sixty: 60, ninety: 90 };
 const COUNT = String.raw`(\d{1,3}|${Object.keys(WORDS).join('|')})`;
@@ -234,7 +237,7 @@ export function questionDateSum(input: { question: string | undefined; material?
   if (!count) return null;
   const sentenceEnd = line.slice(end).search(/[.;!?](?:\s|$)/);
   const afterPeriod = sentenceEnd < 0 ? line.slice(end) : line.slice(end, end + sentenceEnd);
-  const back = /(?<![\p{L}])before(?![\p{L}])/iu.test(afterPeriod) || LATEST_START_RE.test(question);
+  const back = /(?<![\p{L}])before(?![\p{L}])/iu.test(afterPeriod) || LATEST_START_RE.test(question) || (!from.today && ASKS_THE_START_RE.test(question));
   const working = kind === 'working' || kind === 'business';
   const sixDayWeek = working && SIX_DAY_RE.test(line);
   const sign = back ? -1 : 1;

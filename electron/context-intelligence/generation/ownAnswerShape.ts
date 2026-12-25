@@ -42,7 +42,10 @@ interface OwnAnswerTopic {
   id: string;
   /** How the section names the topic when the user's own material already speaks to it. */
   label: string;
-  /** Something the user provided mentions it, so their own answer may be on record. */
+  /**
+   * Something the user provided states it, so their own answer may be on record. The bare word is not enough: "Visa
+   * payments", "on-site search" or "compensation for delays" in a file made the app say the user's answer is known (2026-12-25).
+   */
   own: RegExp;
   /**
    * The user SAID it aloud in this meeting ([ME] lines). Strict first-person statements only: the loose vocabulary
@@ -66,27 +69,27 @@ interface OwnAnswerTopic {
 
 export const OWN_ANSWER_TOPICS: readonly OwnAnswerTopic[] = [
   { id: 'other_processes', label: 'other interviews or offers',
-    own: /\b(?:offers?|final rounds?|interviewing|in process|mid-process|onsite with|other compan)/i,
+    own: /\b(?:(?:an?|another|other|one|two|three|competing|no|outstanding|pending|verbal|written) (?:\w+ )?offers?\b|offers? (?:from|in hand|until|by|on the table|due)\b|final rounds?|interviewing|in process|mid-process|onsite with|other compan(?:y|ies) (?:too|as well|right now|at the moment))/i,
     said: /\b(?:other|another|competing|two|three|couple of|few) (?:offers?|compan(?:y|ies)|interviews?|process(?:es)?)\b|\bfinal rounds?\b|\boffers? (?:in hand|on the table)\b|\binterviewing (?:with|at|elsewhere|anywhere)\b|\bno (?:other )?offers\b|\bnot (?:interviewing|talking to)\b/i,
     asked: /\b(?:are|were) you (?:\w+ ){0,2}(?:interviewing|talking|speaking|in (?:process|talks|conversations?))\b[^?.]{0,25}\b(?:with|to|at|anywhere|elsewhere|other|anyone)\b|\b(?:do|did) you have (?:any |some )?(?:other|competing|outstanding|pending) (?:offers?|interviews?|process(?:es)?)\b|\b(?:any|other|competing) offers? (?:on the table|in hand|pending|right now|at the moment|we should)\b|\b(?:anything|anyone|anywhere) else\b[^?.]{0,30}\b(?:final (?:stages?|rounds?)|late stages?|offers?|interview\w*|in the works)\b|\bso we don['’]t lose you\b/i },
   { id: 'authorization', label: 'work authorization or sponsorship', resume: true,
-    own: /\bcitizen|\bauthori[sz]ed to work|\bwork authori[sz]ation|\bgreen card\b|\bpermanent resident\b|\bvisas?\b|\bsponsorship\b|\bright to work\b|\bwork permit\b/i,
+    own: /\bcitizen(?:ship)?\b(?! (?:portal|services?|developers?|science|app|accounts?))|\bauthori[sz]ed to work|\bwork authori[sz]ation|\bgreen card\b|\bpermanent resident\b|\b(?:h-?1b|l-?1|o-?1|tn|work|worker|student|graduate|dependent|dependant|spouse|partner|talent|tier \d)(?: \(?[\w-]+\)?)? visas?\b|\bvisa (?:status|holder|sponsor\w*|until|valid|expires|type)\b|\b(?:need|have|hold|require|without|on) (?:\w+ ){0,3}visa\b|\b(?:need|require|visa|no|without|want)\w* sponsorship\b|\bright to work\b|\bwork permit\b/i,
     said: /\bcitizen\b|\bgreen card\b|\bpermanent resident\b|\bsponsorship\b|\bauthori[sz]ed to work\b|\bwork (?:visa|permit|authori[sz]ation)\b|\bh-?1b\b|\bon an? (?:\w+ )?visa\b|\bneed a visa\b/i,
     asked: /\b(?:visa|work|employment|immigration) sponsorship\b|\bsponsorship\b[^?.]{0,40}\b(?:to work|visa|now or|in the future|from us|on our side)\b|\b(?:need|require|want)\w*\b[^?.]{0,20}\bsponsorship\b|\bsponsor (?:you|your visa|a visa|an? h-?1b)\b|\b(?:need|require|want) (?:us|me|the company|them) to sponsor\b|\b(?:authori[sz]ed|eligible|legally (?:able|allowed)) to work\b|\bwork (?:authori[sz]ation|permit)\b|\bright to work\b/i },
   { id: 'relocation', label: 'relocating', resume: true,
-    own: /\brelocat|\bnot moving\b|\b(?:willing|open) to mov/i,
+    own: /\brelocation\b|\b(?:to|not|be|consider|considering|of) relocat(?:e|ing)\b|\bnot moving\b|\b(?:willing|open) to mov/i,
     said: /\b(?:i|i'm|i'd|i am|i would|we|we'd)\b[^.?!]{0,40}\b(?:relocat(?:e|ing)|move|moving) (?:to|for|there|here|out|anywhere)\b|\b(?:willing|open|happy|able|ready|not looking) to (?:relocate|move)\b|\bnot (?:relocating|moving)\b|\b(?:can't|cannot|won't|wouldn't) (?:relocate|move)\b/i,
     asked: /\b(?:open|willing|able|prepared|happy|planning) to relocat(?:e|ing)\b(?=\s+(?:to|for|if|here|there|at|in)\b|\s*[?.,]|\s*$)|\b(?:would|will|could|can|do|did) you (?:ever |need to |have to |be (?:open|willing|able) to |consider |plan to |want to )?relocat(?:e|ing)\b(?=\s+(?:to|for|if|here|there|at|in)\b|\s*[?.,]|\s*$)/i },
   { id: 'schedule', label: 'office days or working hours',
-    own: /\bhybrid\b|\bin[- ]office\b|\bon-?site\b|\bcommut|\boffice days?\b|\bfully remote\b|\btime ?zone\b|\bworking hours\b/i,
+    own: /\bhybrid\b(?! (?:cloud|app|search|infrastructure|environment|architecture|model|approach))|\bin[- ]office\b|\bon-?site (?:days?|\d|is|ok|fine|max|only|work)\b|\b\d (?:days? )?on-?site\b|\bcommut|\boffice days?\b|\bfully remote\b|\btime ?zone\b|\bworking hours\b/i,
     said: /\b(?:i|i'd|i'm|i am)\b[^.?!]{0,40}\b(?:prefer|need|can do|can only do|can't do|want|would rather|keep|work best)\b[^.?!]{0,40}\b(?:remote|hybrid|office|on-?site|hours|days? a week|schedule)\b/i,
     asked: /\b(?:in (?:the |our )?office|on-?site|office days?|days? (?:a|per|each) week|(?:working|core|business) hours|commut\w+|on[- ]call (?:rotation|week|shift)s?)\b[^?]{0,90}\b(?:work(?:s)? for you|ok(?:ay)? (?:for|with|by) you|fine (?:for|with|by) you|a problem for you|an issue for you|doable for you|a dealbreaker|are you (?:ok|okay|fine|comfortable) with (?:that|it|this))\b|\b(?:do you prefer|would you (?:prefer|rather))\b[^?.]{0,50}\b(?:fully remote|work(?:ing)? remotely|remote work|on-?site|in (?:the|an|our) office|coming into (?:the|an) office)\b/i },
   { id: 'pay', label: 'pay',
-    own: /\bsalary|\bcompensation\b|\bbase (?:pay|salary|of|between)\b|\bpay (?:range|floor|expectations?)\b|\bwalk[- ]away\b|\bmy (?:range|floor|number)\b|\bcurrent base\b|\btarget(?:ing)?\b[^.\n]{0,30}(?:\$\s?\d|\b\d{2,3}k\b)|\$\s?\d[\d,]*k?\s+base\b/i,
+    own: /\bsalary|\b(?:my|target|current|expected|total|desired) compensation\b|\bcompensation\s*[:=]|\bbase (?:pay|salary|of|between)\b|\bpay (?:range|floor|expectations?)\b|\bwalk[- ]away\b|\bmy (?:range|floor|number)\b|\bcurrent base\b|\btarget(?:ing)?\b[^.\n]{0,30}(?:\$\s?\d|\b\d{2,3}k\b)|\$\s?\d[\d,]*k?\s+base\b/i,
     said: /\b(?:i'm|i am|i) (?:currently )?(?:on|making|make|earn(?:ing)?|targeting|looking (?:for|at)|expecting|asking for|after)\b[^.?!]{0,40}(?:\$|\b\d{2,3}(?:k|,\d{3})\b|\bbase\b|\bsalary\b|\brange\b)|\bmy (?:salary|base|comp(?:ensation)?|range|number|floor|expectations?)\b[^.?!]{0,20}\b(?:is|are|would be|sits)\b/i,
     asked: /\b(?:what|how much)\b[^?.]{0,20}\b(?:are|were) you (?:currently |presently )?(?:making|earning|paid|getting paid)\b(?! (?:the|a|an|it|this|that|sure|of|use)\b)|\bwhat(?:['’]s| is| are| were) your (?:(?:current|present|desired|expected|target) )?(?:salary|base salary|base pay|comp(?:ensation)?|total comp(?:ensation)?|pay|package)(?: expectations?| requirements?| range)?\b|\b(?:salary|pay|comp(?:ensation)?) (?:expectations?|requirements?)\b|\bwhat (?:kind of |sort of )?(?:salary|base salary|base|comp(?:ensation)?|pay)(?: range)? (?:are|were|do|would) you\b|(?:\$\s?\d|\b\d{2,3}k\b|\b(?:salary|pay|comp(?:ensation)?|base) (?:range|band)\b|\b(?:range|band)\b[^?.]{0,40}\b(?:base|salary|equity)\b)[^?]{0,80}\b(?:work(?:s)? for you|ok(?:ay)? (?:for|with|by) you|fine (?:for|with|by) you|in line with (?:what )?you|where do you (?:sit|land|fall)|in the ballpark|what you(?:['’]re| are) (?:looking|expecting|after))\b/i },
   { id: 'notice_start', label: 'notice period or start date',
-    own: /\bnotice\b|\bstart date\b|\bearliest start\b|\bavailable from\b/i,
+    own: /\bnotice period\b|\b(?:weeks?|months?|days?)['’]? (?:of )?notice\b|\bmy notice\b|\bnotice\s*[:=]|\bstart date\b|\bearliest start\b|\bavailable from\b/i,
     said: /\b(?:weeks?|months?|days?)['’]? (?:of )?notice\b|\bnotice period is\b|\bmy notice\b|\b(?:can|could|able to) start (?:on|in|by|after|immediately|right away|as soon|within)\b|\bstart date (?:is|would be)\b/i,
     asked: /\b(?:your )?notice period\b|\bhow (?:much|long)(?: of)?(?: a)? notice\b|\b(?:what|how much) notice (?:do|would|will|did) you\b|\b(?:when|how soon|how quickly)\b[^?.]{0,25}\b(?:could|can|would|will) you (?:\w+ ){0,2}(?:start|join)(?=\s+(?:with us|here|if|by)\b|\s*[?,.]|\s*$)|\bearliest (?:you (?:could|can) start|start date|you could join)\b|\byour (?:start date|earliest start)\b/i },
 ];

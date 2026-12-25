@@ -83,7 +83,15 @@ function asideOnly(q: string): boolean {
     && !q.includes('?') && !ASIDE_BUSINESS_RE.test(q) && !NOT_ASIDE_RE.test(q.replace(/^[^.!:]*[.!:]\s*/, '')) && !NOT_ASIDE_RE.test(q.slice(0, 40).replace(ASIDE_OPENER2_RE, ''));
 }
 
+/** "How was your flight? Now tell me about your experience with distributed systems.": an ask of its own after the
+ *  pleasantry, five words or more, is what gets the answer (2026-12-25). */
 export function isSmallTalk(question: string | undefined): boolean {
+  if (!readsAsSmallTalk(question)) return false;
+  const sentences = String(question ?? '').split(/(?<=[.?!])\s+/);
+  return sentences.length < 2 || !sentences.some((s) => /\?\s*$|\b(?:tell me|walk me|talk me|explain|describe)\b/i.test(s) && s.trim().split(/\s+/).length >= 5 && !readsAsSmallTalk(s));
+}
+
+function readsAsSmallTalk(question: string | undefined): boolean {
   const q = String(question ?? '').replace(/\s*\((?:referring to|follow-up to|rephrasing request):[\s\S]*\)\s*$/, '');
   if (!(q.length > 0 && q.length <= 220) || SUBJECT_RE.test(q)) return false;
   if (BUSINESS_RE.test(q)) return asideOnly(q);
