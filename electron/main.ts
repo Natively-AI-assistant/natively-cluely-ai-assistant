@@ -19,7 +19,7 @@ import './llm/promptDebug';
 import './utils/pinUserData';
 
 import { buildEmbeddingConfig } from './rag/embeddingConfigIdentity';
-import { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, systemPreferences, screen, desktopCapturer, clipboard } from "electron"
+import { app, autoUpdater as nativeUpdater, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell, systemPreferences, screen, desktopCapturer, clipboard } from "electron"
 import * as crypto from "crypto"
 import path from "path"
 import fs from "fs"
@@ -14317,6 +14317,10 @@ if (process.env.THINKING_MATRIX === '1') {
   app.on('gpu-info-update', () => {
     logToFile('[DIAG:gpu-info-update] GPU process info changed');
   });
+
+  // "Restart and update" on macOS closes every window before before-quit is sent:
+  // an overlay that is up must not take that for a click on its close button.
+  nativeUpdater?.once('before-quit-for-update', () => appState.setQuitting(true));
 
   // Local embedding workers must be idle before the process exits (2026-09-22):
   // quitting while one was inside a native ONNX call aborted the app with
