@@ -123,6 +123,18 @@ describe('what was asked narrowly, or is about code that exists, keeps its shape
     ['Create a login form component. The console shows an error', 'debug'],
     ['Implement an LRU cache. put() throws an error', 'debug'],
     ['Implement binary search, keeps failing on the last element', 'debug'],
+    ['Implement a parser. A test fails after the last change', 'debug'],
+    ['Write a sort function. Some of the hidden tests fail', 'debug'],
+    ['Implement a queue. The code crashes and returns nothing', 'debug'],
+    ['Write a query for the second highest salary. The query fails on an empty table', 'debug'],
+    // A sentence that says when something fails is a rule for the new code (2026-12-25).
+    ['Implement a bank account class. A withdrawal fails if the balance is too low.', 'code'],
+    ['Implement a booking system. Booking fails if it overlaps with an existing one.', 'code'],
+    ['Implement a login function. Login fails after three wrong passwords.', 'code'],
+    ['Implement a stack. Pop fails and returns null when it is empty', 'code'],
+    ['Implement a job scheduler. Jobs fail with a probability of 10 percent and are retried.', 'code'],
+    ['Write a script that watches a process. The process crashes sometimes and has to be started again.', 'code'],
+    ['Write a Python function that calls an API. Requests fail about 5% of the time.', 'code'],
     // A textbook operation and the question for its complexity: nothing is to be solved.
     ["Insert an element into a heap, what's the complexity?", 'complexity'],
     ['Insert a node at the head of a linked list, time complexity?', 'complexity'],
