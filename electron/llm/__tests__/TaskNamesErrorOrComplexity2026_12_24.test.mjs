@@ -60,6 +60,11 @@ describe('a task that names an error is a coding task, not a debugging one', () 
     'Implement a retry helper: if it fails, try again up to three times and then throw the last error',
     'Implement a circuit breaker which opens once the call fails five times',
     'Implement a logger with three levels: info, warning and error',
+    // The sentence after the task says when it fails, or what to do then (2026-12-25).
+    'Write a retry helper. When the request fails, wait and try again',
+    'Implement a cache. If the backend fails, serve the old value',
+    'Implement a bank account class. Withdrawing too much raises an error.',
+    'Implement a parser. On a syntax error, report the line',
   ]) {
     test(q.slice(0, 70), () => {
       assert.equal(typeOf(q), 'coding_question_answer');
@@ -69,6 +74,8 @@ describe('a task that names an error is a coding task, not a debugging one', () 
 
   test('a stated problem with an error word in its text is solved', () => {
     assert.equal(detectCodingShape('Implement a stack class. It throws an exception when it is empty.'), 'code');
+    assert.equal(detectCodingShape('Implement a stack. Pop on an empty stack throws an error'), 'code');
+    assert.equal(detectCodingShape('Implement a queue. Dequeue should throw an exception when it is empty'), 'code');
     assert.equal(detectCodingShape('Detect whether a linked list has an infinite loop'), 'solve');
     assert.equal(detectCodingShape('You have a set of integers s, which originally contains the numbers from 1 to n. Due to some error, one of them got duplicated. Find the number that occurs twice.'), 'solve');
     assert.equal(detectCodingShape('The latest version of your product fails the quality check. Suppose you have n versions. Implement a function to find the first bad version.'), 'code');
@@ -105,6 +112,17 @@ describe('what was asked narrowly, or is about code that exists, keeps its shape
     ['Write the code again because it crashes with a null pointer exception', 'debug'],
     ['Can you write the query again? It returns an error.', 'debug'],
     ['Implement the function again without the exception', 'debug'],
+    // A sentence after the task tells of a failure, whatever its subject (2026-12-25).
+    ['Implement merge sort. One test fails', 'debug'],
+    ['Write a function to parse a date. Runtime error', 'debug'],
+    ['Implement an LRU cache. The get method crashes when the cache is empty', 'debug'],
+    ['Implement quicksort. Stack overflow on sorted input', 'debug'],
+    ['Find the k largest numbers. Three tests fail', 'debug'],
+    ['Write a SQL query for the top customers. Syntax error near GROUP', 'debug'],
+    ['Implement a rate limiter. Under load it crashes', 'debug'],
+    ['Create a login form component. The console shows an error', 'debug'],
+    ['Implement an LRU cache. put() throws an error', 'debug'],
+    ['Implement binary search, keeps failing on the last element', 'debug'],
     // A textbook operation and the question for its complexity: nothing is to be solved.
     ["Insert an element into a heap, what's the complexity?", 'complexity'],
     ['Insert a node at the head of a linked list, time complexity?', 'complexity'],
@@ -129,7 +147,7 @@ describe('what was asked narrowly, or is about code that exists, keeps its shape
 
   test('a very long line is read at once', () => {
     const start = performance.now();
-    for (const line of ['it throws '.repeat(3_000), `Find a, ${'x'.repeat(30_000)}`, `Sort an array${' of n'.repeat(6_000)}, complexity?`, 'and it, '.repeat(4_000), `Insert ${'the last '.repeat(4_000)}node, big o`]) detectCodingShape(line);
+    for (const line of ['it throws '.repeat(3_000), `Implement a stack. ${'the runtime '.repeat(3_000)}`, `Implement a stack. ${'tests fail when '.repeat(3_000)}`, `Find a, ${'x'.repeat(30_000)}`, `Sort an array${' of n'.repeat(6_000)}, complexity?`, 'and it, '.repeat(4_000), `Insert ${'the last '.repeat(4_000)}node, big o`]) detectCodingShape(line);
     assert.ok(performance.now() - start < 1500, `${Math.round(performance.now() - start)} ms`);
   });
 
