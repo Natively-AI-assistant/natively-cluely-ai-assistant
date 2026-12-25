@@ -286,6 +286,11 @@ export class IntelligenceManager extends EventEmitter {
         return this.engine.cancelAutomaticAnswer(reason);
     }
 
+    /** The Stop key: end the running answer, keep the session. See IntelligenceEngine.stopRunningAnswer. */
+    stopRunningAnswer(): number {
+        return this.engine.stopRunningAnswer();
+    }
+
     /** Auto Answer V3 offer card: register an externally built action so accept/dismiss IPC resolves it. */
     registerDynamicAction(action: import('./services/dynamic-actions/DynamicAction').DynamicAction): void {
         this.engine.registerDynamicAction(action);
