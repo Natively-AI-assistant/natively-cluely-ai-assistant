@@ -15,7 +15,14 @@ import { getSttContextTerms, googleSpeechContexts } from './sttContextTerms';
  */
 function createSpeechClient(keyFilename: string | undefined): SpeechClient {
     const speech = require('@google-cloud/speech') as typeof import('@google-cloud/speech');
-    return new speech.SpeechClient({ keyFilename });
+    return new speech.SpeechClient({
+        keyFilename,
+        // While Google cannot be reached, the gRPC channel waits longer and
+        // longer before it connects again, up to two minutes, and every new
+        // stream fails at once until then: 45 s without a network kept the live
+        // text away for 21 s more, 150 s for 41 s more (2026-12-25).
+        'grpc.max_reconnect_backoff_ms': 2_000,
+    });
 }
 
 /**

@@ -1,8 +1,9 @@
 import { EventEmitter } from 'events';
 import { RECOGNITION_LANGUAGES } from '../config/languages';
-import { createNvcfStreamingRecognize } from './rivaProto';
+import { createNvcfStreamingRecognize, NVCF_GRPC_TARGET } from './rivaProto';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { SttReopenMark } from './sttReopen';
+import { ServerDoor } from './serverDoor';
 import {
   DEFAULT_NVIDIA_NIM_STT_MODEL,
   NVIDIA_NIM_STT_MODEL_CONFIG,
@@ -74,6 +75,7 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
   private session = 0;
   /** Why the next stream opens, for the diagnostics (sttReopen.ts). */
   private readonly reopen = new SttReopenMark();
+  private readonly door = new ServerDoor(() => `https://${NVCF_GRPC_TARGET}`, () => this.dialNow());
 
   /**
    * The gRPC stream factory, injectable so the response handling — notably the
@@ -141,6 +143,7 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
     this.active = false;
     this.silenceTail.cancel();
     this.clearReconnectTimer();
+    this.door.leave();
     this.dropBuffer();
     try { this.stream?.end(); } catch {}
     this.stream = null;
@@ -243,6 +246,15 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
     if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
   }
 
+  /** The network is back (serverDoor.ts): open a stream now, not at the end of the wait. */
+  private dialNow() {
+    // One that is still connecting holds the audio written into it and goes on by itself.
+    if (!this.active || this.stream) return;
+    this.clearReconnectTimer();
+    this.reconnectAttempts = 0;
+    this.connect();
+  }
+
   /**
    * A gRPC stream that ends or errors mid-meeting is normal (idle timeouts,
    * network blips). Without this the class stayed `active` with a null stream
@@ -251,11 +263,13 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
    */
   private scheduleReconnect() {
     if (!this.active || this.reconnectTimer) return;
+    this.door.watch();
     // Clear anything left over from an earlier gap. Audio written DURING this
     // gap still buffers (bounded to MAX_BUFFERED_BYTES) and is flushed on
     // reconnect, so a short blip costs latency rather than the user's words.
     this.dropBuffer();
-    if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) {
+    // Not while the network is away: that is no reason to give up on NVIDIA.
+    if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS && !this.door.shut) {
       console.error('[NvidiaNimSTT] Max reconnect attempts reached — giving up');
       // terminal: this class never retries again, so main must show "failed"
       // rather than the "reconnecting" its one earlier error left up.
@@ -283,7 +297,7 @@ export class NvidiaNimStreamingSTT extends EventEmitter {
         if (session !== this.session) return;
         // A response proves the session works; clear the backoff so a later
         // blip starts from 1s again instead of inheriting this session's count.
-        if (gen === this.generation) this.reconnectAttempts = 0;
+        if (gen === this.generation) { this.reconnectAttempts = 0; this.door.leave(); }
         // A gRPC stream has no "open": its first response is the proof. Main
         // maps it to awaiting-audio, which clears "Transcription Reconnecting"
         // after a reconnect (2026-11-09). Once per stream.

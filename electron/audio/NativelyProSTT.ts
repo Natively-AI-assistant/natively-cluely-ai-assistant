@@ -9,6 +9,7 @@ import { streamingStttWsOptions } from './dnsHelpers';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { nextVoiceEpoch, voiceIdFromLabel } from './sttDiarization';
 import { SttReopenMark, type SttReopen } from './sttReopen';
+import { ServerDoor } from './serverDoor';
 
 /**
  * Real-time silence guaranteed after the local VAD says speech ended.
@@ -240,6 +241,7 @@ export class NativelyProSTT extends EventEmitter {
     private livenessTimer: NodeJS.Timeout | null = null;
     /** Why the next connection opens, for the diagnostics (sttReopen.ts). */
     private readonly reopen = new SttReopenMark();
+    private readonly door = new ServerDoor(() => this.connectUrl(), () => this.dialNow());
     private static readonly LIVENESS_STALE_MS = 75_000;
     private static readonly LIVENESS_CHECK_MS = 15_000;
     // Server verdicts about the CREDENTIAL, not the network. Reconnecting cannot
@@ -663,6 +665,7 @@ export class NativelyProSTT extends EventEmitter {
 
         this.isConnecting = true;
         this.isConnected  = false;
+        this.door.watch();
 
         // Pick the URL for THIS attempt: the current fallback-chain target when
         // the relay flag resolved one, else the hardcoded Railway URL (flag-off
@@ -702,6 +705,7 @@ export class NativelyProSTT extends EventEmitter {
         };
 
         ws.on('open', () => guard(() => {
+            this.door.leave();
             if (!this.isActive) { ws.close(); return; }
 
             // Build the auth + config handshake for THIS url. buildAuthFrame
@@ -955,8 +959,18 @@ export class NativelyProSTT extends EventEmitter {
         }));
     }
 
+    /** The network is back (serverDoor.ts): dial now, not at the end of the wait. */
+    private dialNow(): void {
+        if (!this.isActive || this.ws?.readyState === WebSocket.OPEN) return;
+        // The wait, and a dial made while packets vanished: it would hang on until its own limit.
+        this.closeUpstream();
+        this.reconnectAttempts = 0;
+        this.connect();
+    }
+
     private scheduleReconnect(): void {
         if (!this.isActive || this.reconnectTimer) return;
+        this.door.watch();
         this._chunksSent = 0;  // Reset per-session counter so chunk #N logs reflect the new session
         // Connection dropped before stability window — cancel the backoff reset
         if (this.stabilityTimer) { clearTimeout(this.stabilityTimer); this.stabilityTimer = null; }
@@ -1357,6 +1371,7 @@ export class NativelyProSTT extends EventEmitter {
         this.serverFinishes = false;
         this.finishUntil = 0;
         this.stopLivenessWatch();
+        this.door.leave();
 
         // Clear every owned timer here, not just at stop()/start() boundaries.
         // Any path that tears down the upstream connection (intentional close,

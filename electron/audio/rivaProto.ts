@@ -48,11 +48,15 @@ const LOAD_OPTIONS = { keepCase: false, longs: String, enums: String, defaults: 
  * serializes to an empty message rather than throwing.
  */
 export function loadRivaAsrPackage(): any {
-    const grpc = require('@grpc/grpc-js');
-    const loader = require('@grpc/proto-loader');
-    const definition = loader.loadSync(resolveRivaAsrProtoPath(), LOAD_OPTIONS);
-    return grpc.loadPackageDefinition(definition).nvidia.riva.asr;
+    if (!rivaAsrPackage) {
+        const grpc = require('@grpc/grpc-js');
+        const loader = require('@grpc/proto-loader');
+        const definition = loader.loadSync(resolveRivaAsrProtoPath(), LOAD_OPTIONS);
+        rivaAsrPackage = grpc.loadPackageDefinition(definition).nvidia.riva.asr;
+    }
+    return rivaAsrPackage;
 }
+let rivaAsrPackage: any = null;
 
 /** Hosted NVIDIA Cloud Functions endpoint for Riva speech services. */
 export const NVCF_GRPC_TARGET = 'grpc.nvcf.nvidia.com:443';
@@ -71,5 +75,9 @@ export function createNvcfStreamingRecognize(apiKey: string, functionId: string)
     const grpc = require('@grpc/grpc-js');
     const pkg = loadRivaAsrPackage();
     const client = new pkg.RivaSpeechRecognition(NVCF_GRPC_TARGET, grpc.credentials.createSsl());
-    return client.streamingRecognize(buildNvcfMetadata(apiKey, functionId));
+    const call = client.streamingRecognize(buildNvcfMetadata(apiKey, functionId));
+    // Every call has its own connection. It stayed open for the library's 30 idle
+    // minutes after the call: one more for each "What to answer" and each reconnect.
+    call.on('status', () => client.close());
+    return call;
 }

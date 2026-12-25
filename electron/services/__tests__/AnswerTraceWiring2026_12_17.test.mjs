@@ -445,6 +445,7 @@ const appState = stub({
   getIntelligenceManager: () => intelligenceManager,
   processingHelper: { getLLMHelper: () => llmHelper },
   getMainWindow: () => win,
+  getWindowHelper: () => stub({ getOverlayWindow: () => win }),
   withFormulaScreenshot: async (_d, p) => p, formulaTextFor: (d) => d,
 })
 const phoneListeners = []

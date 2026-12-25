@@ -4,6 +4,7 @@ import WebSocket from 'ws';
 import { RECOGNITION_LANGUAGES } from '../config/languages';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { SttReopenMark, type SttErrorReopen } from './sttReopen';
+import { ServerDoor } from './serverDoor';
 
 const URL = 'wss://dashscope.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime';
 const OUTPUT_RATE = 16_000;
@@ -69,6 +70,7 @@ export class QwenRealtimeSTT extends EventEmitter {
     private terminalFailure = false;
     /** Why the next session opens, for the diagnostics (sttReopen.ts). */
     private readonly reopen = new SttReopenMark();
+    private readonly door = new ServerDoor(() => URL, () => this.dialNow());
 
     private readonly silenceTail = new RealtimeSilenceTail({
         tailMs: 800,
@@ -122,6 +124,7 @@ export class QwenRealtimeSTT extends EventEmitter {
         this.silenceTail.cancel();
         if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
         this.reconnectTimer = null;
+        this.door.leave();
         this.queued = [];
         this.queuedBytes = 0;
         const ws = this.socket;
@@ -184,6 +187,8 @@ export class QwenRealtimeSTT extends EventEmitter {
         this.ready = false;
         this.configured = false;
         const session = this.session;
+        this.door.watch();
+        ws.on('open', () => { if (this.socket === ws) this.door.leave(); });
 
         // terminate() below raises a second, generic error for the same refusal;
         // reported, it would turn main's 'failed' back into 'reconnecting'.
@@ -273,6 +278,7 @@ export class QwenRealtimeSTT extends EventEmitter {
                 this.reconnectAttempts = 0;
             }
             this.readyAt = 0;
+            this.door.watch();
             if (++this.reconnectAttempts > 5) {
                 this.reconnectTimer = setTimeout(() => {
                     this.reconnectTimer = null;
@@ -288,6 +294,20 @@ export class QwenRealtimeSTT extends EventEmitter {
                 this.connect();
             }, delay);
         });
+    }
+
+    /** The network is back (serverDoor.ts): dial now, not at the end of the wait. */
+    private dialNow(): void {
+        if (!this.active || this.terminalFailure || this.socket?.readyState === WebSocket.OPEN) return;
+        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+        // A dial made while packets vanished would hang on until its own limit.
+        // Its handlers ignore a socket that is not this.socket any more.
+        const hanging = this.socket;
+        this.socket = null;
+        hanging?.terminate();
+        this.reconnectAttempts = 0;
+        this.connect();
     }
 
     private sendAudio(chunk: Buffer): void {
