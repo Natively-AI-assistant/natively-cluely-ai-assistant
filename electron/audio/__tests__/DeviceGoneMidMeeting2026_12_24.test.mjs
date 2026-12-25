@@ -268,4 +268,11 @@ describe('a picked output device', () => {
     }
     assert.equal(speakers({ platform: 'win32' }).lists, 0);
   });
+
+  test('ScreenCaptureKit is not a device: on a tap while the displays sleep, it stays what was asked for', async () => {
+    const rig = speakers({ picked: 'sck', bound: 'speakers-uid' });
+    await pass(20);
+    assert.equal(rig.made.length, 1);
+    assert.equal(rig.app._lastRequestedOutputDeviceId, 'sck', 'the way back to it (SckReprobe) runs only then');
+  });
 });
