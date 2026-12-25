@@ -54,7 +54,9 @@ const ASKS_THE_END_RE = /(?<![\p{L}])(?:finish(?:ed|es)?|ends?|ended|done|comple
 const LATEST_START_RE = /(?<![\p{L}])(?:by when|how early|how far ahead|how long before|at the latest|the latest)(?![\p{L}])/iu;
 /** "When do we have to order so that the desks are here by 20 April?": the date is the end, the start is asked for.
  *  Ten working days AFTER 20 April were given (2026-12-25). */
-export const ASKS_THE_START_RE = /\bwhen\b[^.?!,;]{0,25}?\b(?:have to|has to|need to|needs to|must|should|ought to|to|(?:do|would) (?:i|we|you|they))\s+(?:\w+\s+){0,2}?(?:order|give|hand in|put in|resign|apply|submit|send|book|ask|request|file|register)\b/i;
+export const ASKS_THE_START_RE = /\bwhen\b[^.?!,;]{0,25}?\b(?:have to|has to|need to|needs to|must|should|ought to|to|(?:do|would) (?:i|we))\s+(?:\w+\s+){0,2}?(?:order|give|hand in|put in|resign|apply|submit|send|book|ask|request|file|register)\b/i;
+/** "... if the return arrives on 20 April": the date is where the count starts, whoever has to act after it (2026-12-26). */
+const DATE_IS_THE_CONDITION_RE = new RegExp(String.raw`(?<!^\s*(?:and|so|but|ok|okay)?\s*)\b(?:if|after|once|when|as soon as)\b[^.?!]*?(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?${MONTH}|${MONTH}\s+(?:the\s+)?\d{1,2})`, 'i');
 const WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fourteen: 14, fifteen: 15, eighteen: 18, twenty: 20, thirty: 30,
   'forty five': 45, 'forty-five': 45, sixty: 60, ninety: 90 };
 const COUNT = String.raw`(\d{1,3}|${Object.keys(WORDS).join('|')})`;
@@ -237,7 +239,7 @@ export function questionDateSum(input: { question: string | undefined; material?
   if (!count) return null;
   const sentenceEnd = line.slice(end).search(/[.;!?](?:\s|$)/);
   const afterPeriod = sentenceEnd < 0 ? line.slice(end) : line.slice(end, end + sentenceEnd);
-  const back = /(?<![\p{L}])before(?![\p{L}])/iu.test(afterPeriod) || LATEST_START_RE.test(question) || (!from.today && ASKS_THE_START_RE.test(question));
+  const back = /(?<![\p{L}])before(?![\p{L}])/iu.test(afterPeriod) || LATEST_START_RE.test(question) || (!from.today && ASKS_THE_START_RE.test(question) && !DATE_IS_THE_CONDITION_RE.test(question));
   const working = kind === 'working' || kind === 'business';
   const sixDayWeek = working && SIX_DAY_RE.test(line);
   const sign = back ? -1 : 1;

@@ -35,7 +35,7 @@ const LEAD = String.raw`(?:(?:so|okay|ok|now|first|alright|well|and|since),?\s+)
 
 /** What follows a promise to somebody, not a plan for this answer: "I'll respond by Friday", "I'll reply to
  *  every review within a day". Taken as planning, the first sentence of a right answer was deleted (2026-12-25). */
-const PROMISE = String.raw`\s+(?:by\s+(?:\w+day|tomorrow|tonight|noon|midnight|end|the\s+end|next|then|\d|eod|cob)|within|to\s+(?:it|them|him|her|you|each|every|all|your)|tomorrow|today|tonight|soon|shortly|on\s+\w+day|as\s+soon|after|before|once|when)\b`;
+const PROMISE = String.raw`\s+(?:by\s+(?:\w+day|tomorrow|tonight|noon|midnight|end|the\s+end|next|then|\d|eod|cob)|within|to\s+(?:it|them|him|her|you|each|every|all|your)(?!\s+questions?\b)(?![^.!?]*\bwith\s+(?:an?|my|the|one)\s+(?:[\w-]+\s+){0,2}(?:example|story|anecdote)\b)|tomorrow|today|tonight|soon|shortly|on\s+\w+day|as\s+soon|after|before|once|when)\b`;
 
 /** Sentence-level deliberation frames. Each must be a PLANNING statement about
  * the exchange itself, never plausible first-person spoken content. Matched
@@ -142,8 +142,9 @@ const SENTENCE_BOUNDARY_RE = /(?<=[.!?…])\s+|[ \t]*\n\s*/;
 const normalizeQuotes = (text: string): string => text.replace(/[‘’ʼ]/g, "'").replace(/[“”]/g, '"');
 
 /** Asked what others said or need, or for a summary: "The client is asking for a 15% discount. They also want
- *  delivery by June." is the answer, and its first sentence was deleted (2026-12-25). */
-const ASKS_WHAT_OTHERS_SAID_RE = /\b(?:summari[sz]e|summary|sum up|recap|tl;?dr)\b|\bwhat (?:did|does|do|has|have)\b[^?.!\n]{0,40}\b(?:say|said|need|request(?:ed)?|write|wrote|ask(?:ed)? for|want(?:ed)?)\b|\b(?:about|in) (?:this|the|that) (?:e-?mail|message|ticket|letter|call|chat|thread)\b|\b(?:e-?mail|message|ticket|letter|call|chat|thread) (?:is )?about\b/i;
+ *  delivery by June." is the answer, and its first sentence was deleted (2026-12-25). Not "What do you want from
+ *  your next role?": that is asked of the user (2026-12-26). */
+const ASKS_WHAT_OTHERS_SAID_RE = /\b(?:summari[sz]e|summary|sum up|recap|tl;?dr)\b|\bwhat (?:did|does|do|has|have)\b(?!\s+you\b)[^?.!\n]{0,40}\b(?:say|said|need|request(?:ed)?|write|wrote|ask(?:ed)? for|want(?:ed)?)\b|\b(?:about|in) (?:this|the|that) (?:e-?mail|message|ticket|letter|call|chat|thread)\b|\b(?:e-?mail|message|ticket|letter|call|chat|thread) (?:is )?about\b/i;
 
 const isPlanningSentence = (sentence: string, question: string): boolean => {
   const s = normalizeQuotes(sentence).trim();

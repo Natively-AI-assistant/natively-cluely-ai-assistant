@@ -56,7 +56,8 @@ export function clockTimeIn(text: string): { h: number; m: number } | null {
   m = t.match(/(?<![\p{Sc}\d.,])\b([01]?\d|2[0-3])([:.])([0-5]\d)\b(?![.,]?\d)(?!\s*(?:[a-z]{3}\b(?<=\b(?:eur|usd|gbp|chf|sek|nok|dkk|pln|czk|aud|cad|nzd|inr|jpy))|euros?|dollars?|pounds?|francs?|kronor|kroner|krona|zloty|złoty|rupees?|yen|cents?|pence|percent|%))/u);
   // "3:30" is said of the afternoon, not of the night: read as 03:30, an appointment tomorrow at 3:30 was already
   // inside its 24 hours. Written "03:30", or with "in the morning" or "at night", it is what it says (2026-12-25).
-  if (m) { const h = Number(m[1]); return { h: h >= 1 && h <= 6 && m[1].length === 1 && !/\b(?:morning|night|overnight)\b/.test(t) ? h + 12 : h, m: Number(m[3]) }; }
+  // So does "the early ferry at 6:15" (2026-12-26).
+  if (m) { const h = Number(m[1]); return { h: h >= 1 && h <= 6 && m[1].length === 1 && !/\b(?:morning|night|overnight)\b/.test(t) && !(h >= 4 && /\b(?:early|earliest|first|breakfast|sunrise|dawn)\b/.test(t)) ? h + 12 : h, m: Number(m[3]) }; }
   const word = `(${Object.keys(NUM_WORDS).join('|')}|1[0-2]|[1-9])`;
   m = t.match(new RegExp(String.raw`\b(?:(half|quarter)\s+past\s+)?${word}(?:\s+o'?clock)?\s+(?:in the|at)\s+(morning|afternoon|evening|night)\b`));
   if (m) {
@@ -66,6 +67,10 @@ export function clockTimeIn(text: string): { h: number; m: number } | null {
   }
   return null;
 }
+
+/** A ferry "at 6:15" goes in the morning or in the evening: no sum then. A wrong one said that a limit already past was open. */
+const EITHER_HALF_RE = /^(?=[\s\S]*(?<![\d.,])[56][:.][0-5]\d(?!\d))[\s\S]*\b(?:flights?|fly(?:ing)?|ferry|ferries|trains?|bus(?:es)?|boats?|coach|sailings?|departures?|shuttle|transfer|pick-?up)\b/i;
+const HALF_SAID_RE = /\b(?:morning|afternoon|evening|tonight|night|overnight|early|earliest|first|last|late|breakfast|dinner|sunrise|sunset|dawn)\b|\d\s*[ap]\.?m\b/i;
 
 /** The day the question names: a weekday (the next one, today included when the time is still ahead), today, tomorrow. */
 function dayIn(question: string, now: Date): Date | null {
@@ -84,6 +89,7 @@ function hoursNote(question: string, lines: string[], now: Date): string {
   if (windows.length !== 1) return '';
   const day = dayIn(question, now);
   const time = clockTimeIn(question);
+  if (EITHER_HALF_RE.test(question) && !HALF_SAID_RE.test(question)) return '';
   if (!day || !time) return '';
   const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), time.h, time.m);
   const hours = (at.getTime() - now.getTime()) / 3_600_000;
