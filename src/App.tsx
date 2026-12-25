@@ -169,7 +169,7 @@ const App: React.FC = () => {
     // Google while the app is undetectable. Only the launcher used to set it,
     // after analytics had already started everywhere.
     let cancelled = false;
-    void analytics.startAnalytics(window.electronAPI?.getUndetectable).then((running) => {
+    void analytics.startAnalytics(window.electronAPI?.getUndetectable, window.electronAPI?.getUsageStatistics).then((running) => {
       if (cancelled || !running) return;
       if (isLauncherWindow || isDefault) {
         analytics.trackAppOpen();
@@ -182,6 +182,7 @@ const App: React.FC = () => {
       analytics.setUndetectable(undetectable);
       if (!undetectable) analytics.initAnalytics();
     });
+    const removeStatisticsListener = window.electronAPI?.onUsageStatisticsChanged?.((on) => analytics.setStatisticsOff(!on));
 
     // Cleanup / Session End
     const handleUnload = () => {
@@ -197,6 +198,7 @@ const App: React.FC = () => {
     return () => {
       cancelled = true;
       removeUndetectableListener?.();
+      removeStatisticsListener?.();
       window.removeEventListener('beforeunload', handleUnload);
     };
   }, [isLauncherWindow, isOverlayWindow, isDefault]);
