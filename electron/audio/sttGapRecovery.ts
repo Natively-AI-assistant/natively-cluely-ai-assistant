@@ -123,8 +123,17 @@ export const GAP_DEFAULTS = {
      * two minutes were gone from the ring before anybody asked for them (2026-12-25).
      */
     maxStallBackoffMs: 85_000,
-    /** Frame RMS that counts as speech (the native VAD's start level, VAD_START_RMS). */
+    /** Frame RMS that counts as speech in a noisy room (the native VAD's start level, VAD_START_RMS). */
     speechRms: 185,
+    /**
+     * And in a quiet one: from here on the capture passes sound on (silence_suppression.rs). A quiet
+     * voice is no louder than this, and nothing of it was sent again after a drop (2026-12-25).
+     */
+    quietSpeechRms: 60,
+    /** Twice the room's own level is speech, between the two above. A louder room is known after a few seconds. */
+    roomRiseMs: 3_000,
+    /** What was heard again without a word in it is known as noise this long after the last text. */
+    noiseKeepMs: 180_000,
     /** Wait after recovery before transcribing, so the provider's own flush lands first. */
     settleMs: 8_000,
     /** Live finals kept for de-duplication. */
@@ -143,6 +152,8 @@ export const GAP_DEFAULTS = {
     cutOffMinWords: 3,
     /** At most this much of an unanswered connection's audio is sent again. */
     resendMs: 30_000,
+    /** Of a pause in it this much counts, and stays when Natively's buffer is full: enough to end a sentence. */
+    keptPauseMs: 700,
     /** After so many reconnects without a word it is noise, also when nothing else shows that the service works. */
     unheardStalls: 3,
     /** A connection that has just opened, with the audio that waited for it, has this long to answer. */
@@ -153,8 +164,13 @@ export const GAP_DEFAULTS = {
     voiceTextMs: 6_000,
     /** Theirs shorter than this ("mm-hm") cuts no hole into what is sent again. */
     shortEchoMs: 1_200,
-    /** The microphone hears them when it is loud for this share of what they certainly say, and this much was said. */
-    heardShare: 0.35,
+    /** Speech is loud for this share of the time, typing is not. */
+    speechShare: 0.35,
+    /**
+     * The microphone hears them when it is loud for this share of every so many ms they certainly
+     * speak. On a headset that is nothing at all; out of quiet loudspeakers at times only 14 %.
+     */
+    heardShare: 0.08,
     heardMinMs: 2_000,
     /**
      * A provider that does not say when it is open is taken as open when no error came for this long.
@@ -187,6 +203,23 @@ export function pcmRms(chunk: Buffer, stride: number = 4): number {
 /** Duration of int16 mono PCM at `sampleRate`. */
 export function pcmDurationMs(bytes: number, sampleRate: number): number {
     return sampleRate > 0 ? ((bytes >> 1) / sampleRate) * 1000 : 0;
+}
+
+/**
+ * From which loudness on a channel carries speech: what stands out of the room, 60 in a quiet
+ * one and 185 in a noisy one. A fan at 120 is no speech, a quiet voice at 100 is.
+ */
+export class SpeechLevel {
+    /** Of late, without the zeros the capture sends in a pause. */
+    private quietest = Infinity;
+
+    constructor(private readonly opts: Pick<GapOptions, 'speechRms' | 'quietSpeechRms' | 'roomRiseMs'> = GAP_DEFAULTS) {}
+
+    hear(rms: number, ms: number): void {
+        if (rms > 0) this.quietest = Math.min(rms, this.quietest * (1 + ms / this.opts.roomRiseMs));
+    }
+
+    get rms(): number { return Math.max(this.opts.quietSpeechRms, Math.min(this.opts.speechRms, 2 * this.quietest)); }
 }
 
 // ── Ring buffer ──────────────────────────────────────────────────────────
@@ -557,6 +590,9 @@ export class SttGapTracker {
     /** When text came, as far back as the audio is kept. */
     private textTimes: number[] = [];
     private lastWasFinal = false;
+    level: SpeechLevel;
+    /** A fan, typing, music: so loud was what was heard a second time and had no word in it. */
+    private noise = { rms: 0, untilMs: 0 };
 
     constructor(
         readonly source: SttSource,
@@ -565,10 +601,14 @@ export class SttGapTracker {
         private readonly log: GapLogger,
     ) {
         this.ring = new PcmRingBuffer(opts.capMs);
+        this.level = new SpeechLevel(opts);
     }
 
-    /** Capture path. Returns true when the watchdog declares a stall. `echo`: see PcmFrame. */
-    onAudio(chunk: Buffer, sampleRate: number, nowMs: number, watchdog: boolean, echo?: PcmFrame['echo']): boolean {
+    /**
+     * Capture path. Returns true when the watchdog declares a stall. `echo`: see PcmFrame; `headset`:
+     * the microphone does not hear the other side, what it hears then is the user all the same.
+     */
+    onAudio(chunk: Buffer, sampleRate: number, nowMs: number, watchdog: boolean, echo?: PcmFrame['echo'], headset = false): boolean {
         if (!chunk || chunk.length < 2 || !(sampleRate > 0)) return false;
         const durMs = pcmDurationMs(chunk.length, sampleRate);
         const frame: PcmFrame = { pcm: Buffer.from(chunk), sampleRate, startMs: nowMs - durMs, durMs, rms: pcmRms(chunk), ...(echo ? { echo } : {}) };
@@ -584,11 +624,12 @@ export class SttGapTracker {
             }
         }
         if (this.quietSinceMs === null) this.quietSinceMs = frame.startMs;
-        if (frame.rms >= this.opts.speechRms) {
+        this.level.hear(frame.rms, durMs);
+        if (frame.rms >= this.speechFrom(nowMs)) {
             this.loudAtMs = nowMs;
             this.loudFromMs ??= nowMs;
             // No text comes of it, and that is as it should be: not a sign of a dead connection.
-            if (echo !== 'voice') this.speechMsSinceQuiet += durMs;
+            if (echo !== 'voice' || headset) this.speechMsSinceQuiet += durMs;
         }
         // Stopped right after it had opened, a connection took what it was about to answer with it.
         if (!watchdog || (this.reopened && nowMs - this.openedAtMs < this.opts.openGraceMs)) return false;
@@ -604,6 +645,27 @@ export class SttGapTracker {
 
         this.beginStall(nowMs);
         return true;
+    }
+
+    /** From this loudness on a sound is speech that should come as text. */
+    private speechFrom(nowMs: number): number {
+        return Math.max(this.level.rms, nowMs < this.noise.untilMs ? this.noise.rms : 0);
+    }
+
+    /** How loud the loudest `share` of the sound in it is. */
+    private loudness(frames: PcmFrame[], share: number): number {
+        const loud = frames.map((f) => f.rms).filter((rms) => rms >= this.level.rms).sort((a, b) => b - a);
+        return loud[Math.floor(loud.length * share)] ?? 0;
+    }
+
+    /**
+     * This outage's audio had no word in it. The noise it was does not make a new connection every
+     * 15 to 85 s from now on: 14 in 20 minutes with a fan or a keyboard next to the microphone (2026-12-25).
+     */
+    noWordsIn(outage: Outage, nowMs: number): void {
+        // The other side's voice out of the loudspeakers aside: that gives no text either.
+        const rms = 1.1 * this.loudness(this.ring.range(outage.startMs, outage.recoveredAtMs ?? nowMs).filter((f) => !f.echo), 0.1);
+        if (rms) this.noise = { rms: Math.max(rms, nowMs < this.noise.untilMs ? this.noise.rms : 0), untilMs: nowMs + this.opts.noiseKeepMs };
     }
 
     private beginStall(nowMs: number): void {
@@ -657,15 +719,23 @@ export class SttGapTracker {
     /**
      * Whether the microphone hears this side: loudspeakers, not a headset. It is loud then
      * whenever somebody certainly speaks here. Null: too little was said to tell.
+     * By the clock, for in a pause the capture sends 20 ms of every 100. And stretch by stretch: the
+     * user's answer over an "okay" is loud on a headset too, but the question before it was not (2026-12-25).
      */
-    private isHeardBy(mic: PcmFrame[]): boolean | null {
-        let ms = 0; let loud = 0;
-        for (const f of mic) {
+    isHeardBy(mic: SttGapTracker, nowMs: number): boolean | null {
+        const level = mic.speechFrom(nowMs);
+        const frames = mic.ring.range(-Infinity, nowMs);
+        let ms = 0; let loud = 0; let least: number | null = null;
+        for (const [i, f] of frames.entries()) {
             if (!f.echo || !this.gaveText(f.startMs)) continue;
-            ms += f.durMs;
-            if (f.rms >= this.opts.speechRms) loud += f.durMs;
+            const lasts = Math.min(200, Math.max(f.durMs, (frames[i + 1]?.startMs ?? 0) - f.startMs));
+            ms += lasts;
+            if (f.rms >= level) loud += lasts;
+            if (ms < this.opts.heardMinMs) continue;
+            least = Math.min(least ?? 1, loud / ms);
+            ms = 0; loud = 0;
         }
-        return ms < this.opts.heardMinMs ? null : loud >= ms * this.opts.heardShare;
+        return least === null ? null : least >= this.opts.heardShare;
     }
 
     private wasOut(atMs: number): boolean {
@@ -676,12 +746,12 @@ export class SttGapTracker {
     /** Loud for most of the time since the last text, as speech is and typing is not: no outage yet, but soon. */
     private seemsUnanswered(nowMs: number): boolean {
         const ms = nowMs - (this.quietSinceMs ?? nowMs);
-        return ms >= this.opts.voiceTextMs && this.speechMsSinceQuiet >= ms * this.opts.heardShare;
+        return ms >= this.opts.voiceTextMs && this.speechMsSinceQuiet >= ms * this.opts.speechShare;
     }
 
     /** Which of the microphone's audio is this side's voice. */
-    echoIn(mic: PcmRingBuffer, nowMs: number): (f: PcmFrame) => boolean {
-        const heard = this.isHeardBy(mic.range(-Infinity, nowMs));
+    echoIn(mic: SttGapTracker, nowMs: number): (f: PcmFrame) => boolean {
+        const heard = this.isHeardBy(mic, nowMs);
         if (heard === false) return () => false;
         // While this side's own connection is out, no text can tell a voice from a noise.
         if (heard) return (f) => f.echo === 'voice' || (!!f.echo && (this.wasOut(f.startMs) || (f.startMs >= (this.quietSinceMs ?? nowMs) && this.seemsUnanswered(nowMs))));
@@ -730,6 +800,8 @@ export class SttGapTracker {
             this.loudFromMs = null;
             while (this.textTimes.length && this.textTimes[0] < nowMs - this.opts.capMs) this.textTimes.shift();
             if (!this.textTimes.length || nowMs - this.textTimes[this.textTimes.length - 1] >= 200) this.textTimes.push(nowMs);
+            // Words, and nothing louder than the noise was heard: it was a voice. (The first come after 0.3 s of it.)
+            if (nowMs < this.noise.untilMs) this.noise.untilMs = this.loudness(this.ring.range(nowMs - 5_000, nowMs), 0.04) < 1.3 * this.noise.rms ? 0 : nowMs + this.opts.noiseKeepMs;
         }
         this.lastWasFinal = isFinal;
         const closed = this.closeOutage(nowMs);
@@ -767,12 +839,23 @@ export class SttGapTracker {
      */
     unansweredAudio(nowMs: number, other?: SttGapTracker): Buffer[] {
         if (!this.outage || this.reopened) return [];
-        const frames = this.ring.range(Math.max(this.unansweredFromMs, nowMs - this.opts.resendMs), nowMs);
+        const all = this.ring.range(this.unansweredFromMs, nowMs);
+        // The last 30 s of it. By the clock, half of that was pauses, and a quarter of the words of a
+        // longer outage was gone (2026-12-25).
+        let from = all.length;
+        const level = this.level.rms;
+        for (let ms = 0, quiet = 0; from > 0; from--) {
+            const f = all[from - 1];
+            quiet = f.rms < level ? quiet + f.durMs : 0;
+            if (quiet <= this.opts.keptPauseMs) ms += f.durMs;
+            if (ms > this.opts.resendMs) break;
+        }
+        const frames = all.slice(from);
         const rate = frames.at(-1)?.sampleRate;
         const out: Buffer[] = [];
         let piece: PcmFrame[] = [];
         const close = () => { if (piece.length) out.push(Buffer.concat(piece.map((f) => f.pcm))); piece = []; };
-        const theirs = other ? longStretches(frames, this.opts.shortEchoMs, other.echoIn(this.ring, nowMs)) : new Set<PcmFrame>();
+        const theirs = other ? longStretches(frames, this.opts.shortEchoMs, other.echoIn(this, nowMs)) : new Set<PcmFrame>();
         for (const f of frames) {
             if (f.sampleRate !== rate || theirs.has(f)) continue;
             piece.push(f);
@@ -829,6 +912,8 @@ export class SttGapTracker {
         this.loudFromMs = null;
         this.textTimes = [];
         this.lastWasFinal = false;
+        this.level = new SpeechLevel(this.opts);
+        this.noise = { rms: 0, untilMs: 0 };
     }
 
     private openOutage(reason: OutageReason, startMs: number, unansweredFromMs: number): void {
@@ -1135,11 +1220,18 @@ export class SttGapRecoveryCoordinator {
         try {
             const now = this.now();
             const echo = source === 'mic' && this.deps.holdsEchoBack?.() ? this.trackers.system.heardAt(now) : undefined;
-            stalled = this.trackers[source].onAudio(chunk, sampleRate, now, this.deps.watchdogEnabled(source), echo);
+            stalled = this.trackers[source].onAudio(chunk, sampleRate, now, this.deps.watchdogEnabled(source), echo, echo === 'voice' && this.onHeadset(now));
         } catch { return; }
         if (!stalled) return;
         this.log('warn', `[SttGap] ${source}: speech going in, no transcript coming out; reconnecting`);
         this.restart(source);
+    }
+
+    /** Looked at every 2 s, while the other side speaks. */
+    private headset = { atMs: -Infinity, is: false };
+    private onHeadset(now: number): boolean {
+        if (Math.abs(now - this.headset.atMs) >= 2_000) this.headset = { atMs: now, is: this.trackers.system.isHeardBy(this.trackers.mic, now) === false };
+        return this.headset.is;
     }
 
     /**
@@ -1189,7 +1281,7 @@ export class SttGapRecoveryCoordinator {
         if (!outage || tracker.outage !== outage) return;
         // Noise in the room at the level of speech: it stalls again and again, and an hour of
         // it would be heard a second time, word for word nothing. The next text ends it.
-        if (tracker.stallsInARow > 1 && tracker.heardNothing) return;
+        if (tracker.stallsInARow > 1 && tracker.heardNothing) { tracker.noWordsIn(outage, this.now()); return; }
         if (source === 'system') this.otherSideDue++;
         this.enqueue({ outage: tracker.closeOutage(this.now())!, tries: 0 });
     }
@@ -1293,6 +1385,7 @@ export class SttGapRecoveryCoordinator {
         this.otherSideDue = 0;
         this.trackers.mic.reset();
         this.trackers.system.reset();
+        this.headset = { atMs: -Infinity, is: false };
     }
 
     private kick(): void {
@@ -1304,7 +1397,8 @@ export class SttGapRecoveryCoordinator {
                 const { outage } = job;
                 const gen = this.generation;
                 try {
-                    job.clips ??= splitIntoSpeechClips(this.trackers[outage.source].ring.range(outage.startMs, outage.recoveredAtMs ?? this.now()), this.deps.clipOptions);
+                    const { ring, level } = this.trackers[outage.source];
+                    job.clips ??= splitIntoSpeechClips(ring.range(outage.startMs, outage.recoveredAtMs ?? this.now()), { speechRms: level.rms, ...this.deps.clipOptions });
                     // The other side first: a microphone clip may be their voice out of the loudspeakers.
                     if (outage.source === 'mic' && (this.otherSideDue > 0 || this.trackers.system.outage) && (job.waited ?? 0) < 10) {
                         this.later(() => this.enqueue({ ...job, waited: (job.waited ?? 0) + 1 }), 3_000);
@@ -1329,7 +1423,9 @@ export class SttGapRecoveryCoordinator {
         // other channel's since the reconnect; when it answers neither, the next connection may get one.
         if (!transcribers.length) {
             const other = this.trackers[outage.source === 'mic' ? 'system' : 'mic'];
-            tracker.heardNothing = outage.reason === 'stall' && (other.hadTextSince(tracker.openedAtMs) || tracker.stallsInARow >= this.opts.unheardStalls);
+            tracker.heardNothing = outage.reason === 'stall' && !tracker.hadTextSince(tracker.openedAtMs)
+                && (other.hadTextSince(tracker.openedAtMs) || tracker.stallsInARow >= this.opts.unheardStalls);
+            if (tracker.heardNothing) tracker.noWordsIn(outage, this.now());
         }
         if (!clips.length) return;
         if (!transcribers.length) {
@@ -1346,6 +1442,7 @@ export class SttGapRecoveryCoordinator {
         }
         if (gen !== this.generation) return;
         tracker.heardNothing = outage.reason === 'stall' && !heard.words && failed.length === 0;
+        if (tracker.heardNothing) tracker.noWordsIn(outage, this.now());
         this.log('info', `[SttGap] ${outage.source}: outage ${outage.id} (${outage.reason}) recovered ${recovered} line(s) from ${clips.length} clip(s)`);
         // Dropped for good when the network was gone again at that moment (2026-12-25).
         if (failed.length && tries < this.opts.retries) this.later(() => this.enqueue({ outage, clips: failed, tries: tries + 1 }), this.opts.retryMs * 2 ** tries);
