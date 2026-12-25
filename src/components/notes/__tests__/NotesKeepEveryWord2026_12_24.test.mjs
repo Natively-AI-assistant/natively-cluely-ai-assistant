@@ -55,6 +55,30 @@ describe('what was typed comes back', () => {
     };
     for (const [name, doc] of Object.entries(SAME)) test(name, () => assert.equal(shown(readBack(doc)), shown(doc)));
 
+    // Read back twice and more: the first time gave a page the editor could not hold, the second a damaged list.
+    const kept = (doc, times = 3) => {
+        for (let i = 0; i < times; i++) {
+            doc = readBack(doc);
+            schema.nodeFromJSON(doc).check();
+        }
+        return shown(doc);
+    };
+    const LISTS = {
+        'an empty bullet with the bullets that were under the one before': page(bullets('Budget', [p(), bullets('40k', 'Q3')], 'Hiring')),
+        'the same in a numbered list': page(numbers('Budget', [p(), numbers('40k', 'Q3')], 'Hiring')),
+        'bullets under an empty number': page(numbers('Budget', [p(), bullets('40k', 'Q3')], 'Hiring')),
+        'an empty bullet two lists in': page(bullets([p('Budget'), bullets([p(), bullets('40k')], 'Q3')], 'Hiring')),
+        'the first bullet emptied, the one under it kept': page(bullets([p(), bullets('40k')])),
+        'a line broken in a bullet under another': page(bullets([p(text('Budget', 'bold')), bullets([p('40k', br, 'or less')], 'Q3')], 'Hiring')),
+        'a line broken twice in a number under a bullet': page(bullets([p('Budget ', text('Q3', 'italic')), numbers([p('40k', br, br, 'or less')], 'Q3')], 'Hiring')),
+    };
+    for (const [name, doc] of Object.entries(LISTS)) test(name, () => assert.equal(kept(doc), shown(doc)));
+
+    test('a bullet that only holds a line break leaves the list around it as it is', () => {
+        const back = kept(page(bullets([p('Budget'), bullets([p(br)], 'Q3')], 'Hiring')));
+        assert.match(back, /^doc\(bulletList\(listItem\(¶Budget bulletList\(listItem\(¶.*\) listItem\(¶Q3\)\)\) listItem\(¶Hiring\)\)\)$/);
+    });
+
     test('a line under a line break stays there, whatever sign it starts with', () => {
         const LINES = ['#4512 is open', '# x', '## x', '### x', '####### x', '#', '---', '--------', '- x', '-', '+ x', '* x', '2. x', '2) x', '10. x', '> x', '===', '```', '| a |', '[x] y', ''];
         for (const said of LINES) {
