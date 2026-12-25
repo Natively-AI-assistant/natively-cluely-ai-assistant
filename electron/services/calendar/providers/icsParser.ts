@@ -20,8 +20,8 @@
  * A rule it cannot read (FREQ=HOURLY, BYYEARDAY, BYWEEKNO) keeps the first
  * occurrence only rather than guessing the rest.
  *
- * Pure: no Electron, no I/O. Bounded: at most MAX_VEVENTS events and
- * MAX_RULE_STEPS rule periods per series.
+ * Pure: no Electron, no I/O. Bounded: at most MAX_VEVENTS events (single ones
+ * already over are not counted) and MAX_RULE_STEPS rule periods per series.
  */
 import { cleanEventDescription } from '../calendarSessionMatch';
 import type { CalendarAttendee, CalendarEvent } from './types';
@@ -498,11 +498,29 @@ interface MasterEvent {
 }
 
 /**
+ * A feed's text without its single events that ended before `fromMs`. A
+ * calendar kept for years is mostly those. They filled MAX_VEVENTS before the
+ * events to come were reached (most feeds are oldest first), so nothing was
+ * listed and no reminder came, and each read spent its time on them. Left out
+ * only when the raw text says so plainly: one end, more than two days past
+ * (whatever its zone), and nothing that repeats or stands for an occurrence.
+ */
+function withoutPastEvents(text: string, fromMs: number): string {
+    const over = Number(utcStamp(fromMs - 2 * DAY_MS).slice(0, 8));
+    return text.replace(/^BEGIN:VEVENT[ \t]*\r?\n[\s\S]*?^END:VEVENT[ \t]*(?:\r?\n|$)/gim, (event) => {
+        const lines = event.replace(/\r?\n[ \t]/g, '');
+        const ends = lines.match(/^DTEND[^\r\n]*/gim);
+        const end = ends?.length === 1 ? /:(\d{8})(?:T\d{4,6}Z?)?[ \t]*$/.exec(ends[0]) : null;
+        return end && Number(end[1]) < over && !/^(?:RRULE|RDATE|RECURRENCE-ID)[;:]/im.test(lines) ? '' : event;
+    });
+}
+
+/**
  * The timed events of a feed overlapping [fromMs, toMs], soonest first, each
  * occurrence of a series as its own event. Null when the text is not a calendar.
  */
 export function readIcsCalendar(text: string, fromMs: number, toMs: number, options: IcsReadOptions = {}): IcsCalendar | null {
-    const cal = parseIcs(text);
+    const cal = parseIcs(withoutPastEvents(text, fromMs));
     if (!cal) return null;
     const ctx: ParseContext = { zones: new Map(), floatingZone: options.floatingZone || systemTimeZone() };
     readTimezones(cal, ctx);
