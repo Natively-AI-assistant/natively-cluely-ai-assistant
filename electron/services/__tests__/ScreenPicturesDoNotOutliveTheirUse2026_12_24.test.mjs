@@ -119,6 +119,22 @@ test('a launch removes what an earlier run left, and nothing else', async () => 
   assert.equal(await new ImageOptimizer(path.join(h.temp, 'not there')).removeLeftovers(), 0);
 });
 
+// 2026-12-25: 3.3.3 kept such a copy for good, also after the meeting was deleted.
+test('a launch removes the copies of attached pictures an older version kept', async () => {
+  const { removeLeftoverAttachedCopies } = h.require(compiled('utils/leftoverPictures.js'));
+  const dir = path.join(h.userData, 'meeting-attachments');
+  assert.equal(await removeLeftoverAttachedCopies(h.userData), 0, 'no such folder yet');
+  const old = new Date(Date.now() - 86_400_000);
+  const put = (name, at) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, name), png); if (at) fs.utimesSync(path.join(dir, name), at, at); };
+  for (const name of ['1791118297000-whiteboard_photo.png', '1791118297001-IMG_2041.HEIC', '1791118297002-_.gif']) put(name, old);
+  put('not ours.png', old);
+  put(`${Date.now()}-being_read.png`);
+  assert.equal(await removeLeftoverAttachedCopies(h.userData), 3);
+  assert.deepEqual(list(dir).map((n) => n.replace(/^\d{13}/, 'now')).sort(), ['not ours.png', 'now-being_read.png']);
+  assert.match(fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8'), /removeLeftoverAttachedCopies\(app\.getPath\('userData'\)\)/);
+  fs.rmSync(dir, { recursive: true });
+});
+
 test('a picture attached to the notes is not kept once it was described', async () => {
   const picked = path.join(h.userData, 'whiteboard photo.png');
   fs.writeFileSync(picked, png);

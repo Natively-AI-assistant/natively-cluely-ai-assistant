@@ -1371,6 +1371,7 @@ import { CropperWindowHelper } from "./CropperWindowHelper"
 import { OverlayCompanions } from "./utils/overlayCompanions"
 import { ScreenshotHelper } from "./ScreenshotHelper"
 import { getImageOptimizer } from "./services/screen/ImageOptimizer"
+import { removeLeftoverAttachedCopies } from "./utils/leftoverPictures"
 import { KeybindManager } from "./services/KeybindManager"
 import { clickThroughExitLive } from "./utils/clickThroughExit"
 import { ProcessingHelper } from "./ProcessingHelper"
@@ -13159,8 +13160,8 @@ if (process.env.THINKING_MATRIX === '1') {
 
   // Pictures of the screen an earlier run left behind (it crashed or was killed).
   const leftoverPicturesTimer = setTimeout(() => {
-    Promise.all([appState.getScreenshotHelper().removeLeftovers(), getImageOptimizer().removeLeftovers()])
-      .then(([shots, copies]) => { if (shots + copies > 0) console.log(`[Main] Removed ${shots + copies} screen pictures left by an earlier run`); })
+    Promise.all([appState.getScreenshotHelper().removeLeftovers(), getImageOptimizer().removeLeftovers(), removeLeftoverAttachedCopies(app.getPath('userData'))])
+      .then((removed) => { const n = removed.reduce((a, b) => a + b, 0); if (n > 0) console.log(`[Main] Removed ${n} pictures left by an earlier run`); })
       .catch((e) => console.warn('[Main] leftover screen pictures not removed:', e?.message));
   }, 12_000);
   leftoverPicturesTimer.unref?.();
