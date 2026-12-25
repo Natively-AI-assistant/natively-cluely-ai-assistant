@@ -33,11 +33,16 @@ const INTERJECTIONS = new Set(['uh', 'um', 'umm', 'uhm', 'hmm', 'hm', 'mm', 'mhm
 // "(upbeat music)" and "(gunshot)" (2026-11-18). Never something a person said.
 const BRACKET_TOKEN_RE = /^(\s*(\[[^\]]*\]|\([^)]*\)))+\s*$/;
 
+// One sign that is a whole answer: 对 好 是 不, 네 예, "7". The sounds of the list above
+// in those scripts (嗯 啊, 어 음) are not, and neither is a single kana (え, ん).
+const ONE_SIGN_ANSWER_RE = /^[\p{Script=Han}\p{Script=Hangul}\p{Nd}]$/u;
+const ONE_SIGN_SOUNDS = '嗯啊哦呃额唉哎噢喔嘿哈어아음오으에흠흥';
+
 export function filterHallucination(text: string): string {
   const trimmed = text.trim();
 
   // Too short
-  if (trimmed.length < 2) return '';
+  if (trimmed.length < 2 && !(ONE_SIGN_ANSWER_RE.test(trimmed) && !ONE_SIGN_SOUNDS.includes(trimmed))) return '';
 
   const lower = trimmed.toLowerCase();
 

@@ -543,6 +543,13 @@ class ModelPreloader {
                 this.pendingModelId = null;
                 this.loading = false;
             }
+            // Ended while it waited, warm, for a meeting (the system takes such a process
+            // when memory is short): handed over anyway, that channel had no text for the
+            // whole meeting and no error. The meeting loads the model itself now.
+            if (this.warmWorker === w) {
+                this.warmWorker = null;
+                this.warmModelId = null;
+            }
             (w as any).__slotRelease?.();
         });
         w.on('error', () => { (w as any).__slotRelease?.(); });
