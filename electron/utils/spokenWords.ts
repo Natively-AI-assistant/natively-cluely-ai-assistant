@@ -11,8 +11,10 @@
 // A line without such letters is split at its spaces exactly as split(/\s+/) does.
 // Pure: no Electron, no state but the word splitter, the same on macOS and Windows.
 
-/** One letter of a script written without spaces between its words. */
-const UNSPACED_LETTER = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]/;
+/** The letters of the scripts written without spaces between their words, as a regular expression's character class has them. */
+const UNSPACED = '\\u0e00-\\u0eff\\u1000-\\u109f\\u1780-\\u17ff\\u3005-\\u3007\\u3040-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff\\uff66-\\uff9f';
+const UNSPACED_LETTER = new RegExp(`[${UNSPACED}]`);
+const STRETCH = new RegExp(`[${UNSPACED}]+|[^${UNSPACED}]+`, 'g');
 
 /** A question mark of any script, anywhere in the text. */
 export const ANY_QUESTION_MARK = /[?？؟]/;
@@ -40,6 +42,12 @@ export function spokenWords(text: string): string[] {
     const words: string[] = [];
     for (const part of splitter.segment(text)) if (part.isWordLike) words.push(part.segment);
     return words;
+}
+
+/** The words of a run of letters and digits: its stretches without spaces cut into words, what stands between them ("inc-2601") left whole. */
+export function wordsOfRun(run: string): string[] {
+    if (!UNSPACED_LETTER.test(run)) return [run];
+    return run.match(STRETCH)!.flatMap((part) => (UNSPACED_LETTER.test(part) ? spokenWords(part) : [part]));
 }
 
 /** The sentences of a stretch of speech. "。？！" need no space after them, the other marks do. */
