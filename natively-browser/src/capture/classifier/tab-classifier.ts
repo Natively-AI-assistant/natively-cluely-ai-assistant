@@ -290,7 +290,8 @@ export function classifyTab(input: ClassifyInput): TabCandidate {
     hasSelection: Boolean(sig.hasSelection),
     blockedHost: false,
     passwordField: Boolean(sig.hasPasswordField),
-    paymentWords: Boolean(sig.hasPaymentWords),
+    // Past the floor above these words only name a coding task.
+    paymentWords: false,
     loginPage: Boolean(sig.hasLoginForm),
   };
   const scored = scoreSignals(scoreSig, false);
