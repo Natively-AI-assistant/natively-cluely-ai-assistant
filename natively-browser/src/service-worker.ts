@@ -21,7 +21,7 @@ import { originPatternFromUrl } from './capture/originPattern';
 // through runtime.sendMessage, so chrome.permissions.request reached that way
 // throws "must be called during a user gesture" (verified live, Chrome 148).
 import { requestOriginPermission, requestAllSitesPermission, hasAllSitesPermission } from './capture/permissions';
-import { meetingTabsReport } from './meeting-tabs';
+import { isCallPage, meetingTabsReport } from './meeting-tabs';
 import { formulaImageLimitsOf, type FormulaImageLimits } from './formula-sheet';
 import { openThemeWatch, toolbarIconFor } from './toolbar-icon';
 
@@ -412,8 +412,11 @@ async function readLastActive(): Promise<LastActive | null> {
   return null;
 }
 
-// A test, a call or an installed site often runs in a window without tabs.
+// A test or an installed site often runs in a window without tabs. A call does
+// too: that one is never the page a question is about (2026-12-25).
 const PAGE_WINDOWS: chrome.windows.windowTypeEnum[] = ['normal', 'popup', 'app'];
+const isCallWindow = (win: chrome.windows.Window | undefined, tab: chrome.tabs.Tab): boolean =>
+  !!win?.type && win.type !== 'normal' && isCallPage(tab.url);
 
 /**
  * Record the user's last-foregrounded capturable tab (on tab/window events).
@@ -425,7 +428,7 @@ async function recordLastActive(tab: chrome.tabs.Tab): Promise<void> {
   if (!isCapturable(tab)) return;
   try {
     const front = await chrome.windows.getLastFocused({ windowTypes: PAGE_WINDOWS });
-    if (front?.id !== tab.windowId) return;
+    if (front?.id !== tab.windowId || isCallWindow(front, tab)) return;
     const rec: LastActive = {
       tabId: tab.id as number,
       windowId: tab.windowId,
@@ -446,23 +449,26 @@ async function recordLastActive(tab: chrome.tabs.Tab): Promise<void> {
  * skipping internal/new-tab pages to the next-best window instead of erroring.
  */
 async function resolveCaptureTab(): Promise<chrome.tabs.Tab | undefined> {
-  // Gather active tabs across all windows with a page, last-focused FIRST.
+  // Gather active tabs across all windows with a page, last-focused FIRST and a
+  // call's own window last.
   const ordered: chrome.tabs.Tab[] = [];
+  const calls: chrome.tabs.Tab[] = [];
   let lastFocusedId: number | undefined;
   try {
     const lf = await chrome.windows.getLastFocused({ populate: true, windowTypes: PAGE_WINDOWS });
     lastFocusedId = lf?.id;
     const a = lf?.tabs?.find((t) => t.active);
-    if (a) ordered.push(a);
+    if (a) (isCallWindow(lf, a) ? calls : ordered).push(a);
   } catch { /* fall through */ }
   try {
     const wins = await chrome.windows.getAll({ populate: true, windowTypes: PAGE_WINDOWS });
     for (const w of wins) {
       if (w.id === lastFocusedId) continue; // already added, keep it first
       const a = w.tabs?.find((t) => t.active);
-      if (a) ordered.push(a);
+      if (a) (isCallWindow(w, a) ? calls : ordered).push(a);
     }
   } catch { /* fall through */ }
+  ordered.push(...calls);
   // Currency fallback when window enumeration yielded nothing.
   if (ordered.length === 0) {
     try {
