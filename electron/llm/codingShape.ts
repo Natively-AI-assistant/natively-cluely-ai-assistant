@@ -113,11 +113,28 @@ const COMPLAINT_RE = new RegExp([
 // pop.": what the code does is told, with "it" or without a subject. Crashing,
 // failing or looping forever is never what a task wants; throwing may be ("it
 // throws an exception when the stack is empty"), and then it says when.
-const TOLD = String.raw`(?:(?<!\b(?:if|when|whenever|once|until|unless|after|before|while|where|whether|that|as|case)\s)\bit\s+|(?:^|[,:(]|\bbut\b|\band\b)\s*(?=[tcfgrhis]))(?:(?:still|just|always|now|then|sometimes|only|also|often)\s+)?`;
-const IT_BREAKS_RE = new RegExp(String.raw`${TOLD}(?:crashes|fails(?!\s+fast)|is\s+broken|(?:(?:goes|runs|gets|falls)\s+(?:in\s?to\s+)?|(?:has|hits|causes|gives)\s+)?(?:an?\s+)?(?:infinite\s+loop|stack\s*overflow)(?=\s*$|\s+(?:on|at|for|with|in|when|if|after|error)\b))`, 'i');
+const TOLD = String.raw`(?:(?<!\b(?:if|when|whenever|once|until|unless|after|before|while|where|whether|that|as|case)\s)\bit\s+|(?:^|[,:(]|\bbut\b|\band\b)\s*(?=[tcfgrhisk]))(?:(?:still|just|always|now|then|sometimes|only|also|often)\s+)?`;
+const IT_BREAKS_RE = new RegExp(String.raw`${TOLD}(?:crashes|keeps\s+(?:crashing|failing|breaking)|fails(?!\s+fast)|is\s+broken|(?:(?:goes|runs|gets|falls)\s+(?:(?:stuck\s+)?in(?:\s?to)?\s+)?|(?:has|hits|causes|gives)\s+)?(?:an?\s+)?(?:infinite\s+loop|stack\s*overflow)(?=\s*$|\s+(?:on|at|for|with|in|when|if|after|error)\b))`, 'i');
 const IT_THROWS_RE = new RegExp(String.raw`${TOLD}(?:(?:throws|raises)\s+(?:on|at|for)\s+the\b|(?:throws|raises|hits|gets)\b[^.?!\n]{0,40}\b(?:\w*error|\w*exception)\b)|\bit\s+(?:(?:still|just|always|now|then|sometimes)\s+)?(?:returns|gives|shows|says|causes|prints)\b[^.?!\n]{0,40}\b(?:error|exception)\b|\bthe\s+(?:code|program|solution|output|query|script|build)\s+(?:\w+\s+)?${FAILS}|(?:^|,\s*)(?:an?\s+)?\w+(?:error|exception)\b`, 'i');
 const SAYS_WHEN_RE = /\b(?:if|when|whenever|unless|should|must|shall|(?:has|have|needs?)\s+to|in\s+case|invalid|bad|missing|negative|unknown|unsupported|illegal|duplicate)\b/i;
-const complains = (text: string): boolean => COMPLAINT_RE.test(text)
+// A sentence after the task that tells of a failure, whatever its subject: "One test fails", "The get
+// method crashes when the cache is empty", "Runtime error". Read as part of the task, the user got new
+// code and no word about the fault (2026-12-25).
+const FAILS_AFTER_RE = new RegExp([
+  String.raw`\b(?:crash(?:es|ed|ing)(?!\s+into)|(?:\w+s|two|three)\s+fail\b(?!\s+(?:fast|if|when|on))|fails(?!\s+fast)|(?:is|are|keeps?)\s+(?:still\s+)?failing|(?:goes|ends?(?:\s+up)?|runs|gets|stuck)\s+(?:\w+\s+)?in(?:to)?\s+an\s+infinite\s+loop|(?:causes?|hits?|gets?|has)\s+an?\s+(?:infinite\s+loop|stack\s*overflow))\b`,
+  String.raw`^\s*(?:(?:now|still|there's|there\s+is|an?|the)\s+)*(?:(?:compil\w+|syntax|run-?time|segmentation|fault|time|limit|exceeded|index|type|key|value|memory|recursion)\s+){0,3}(?:error|exception|infinite\s+loop)\b(?=\s*$|:|\s+(?:on|at|in|near|when|for)\b)`,
+  String.raw`\b(?:shows?|gives?|says?|reports?)\s+(?:an?\s+)?(?:run-?time|compil\w+|syntax)\s+error\b`,
+  // "Put throws an error", "The console shows an error"; not "Popping an empty stack throws an error", which says when it should.
+  String.raw`^\s*(?:the\s+)?[\w.()]+\s+(?:throws?|raises?|shows?|gives?)\s+(?:an?\s+|some\s+)?(?:errors?|exceptions?)\s*$`,
+].join('|'), 'i');
+/** Before the failing word: then it says when it should fail, or what to do about it. */
+const WANTED_RE = /\b(?:if|when|whenever|once|until|unless|after|before|while|where|whether|that|which|who|as|in\s+case|should|must|shall|will|would|can|could|may|might|to|let|not|never|without|or|report|print|return|log|show)\b/i;
+function tellsOfAFailure(text: string): boolean {
+  const said = text.split(/[.?!;\n]+/);
+  const task = said.findIndex((sentence) => { const ask = clausesOf(sentence)[0] ?? ''; return NEW_CODE_RE.test(ask) || PROBLEM_RE.test(ask); });
+  return task >= 0 && said.slice(task + 1).some((sentence) => { const at = sentence.search(FAILS_AFTER_RE); return at >= 0 && !WANTED_RE.test(sentence.slice(0, at)); });
+}
+const complains = (text: string): boolean => COMPLAINT_RE.test(text) || tellsOfAFailure(text)
   || text.split(/[.?!;\n]+/).some((said) => IT_BREAKS_RE.test(said.trim()) || (IT_THROWS_RE.test(said.trim()) && !SAYS_WHEN_RE.test(said)));
 
 /** An error word that belongs to the task ("... and throw an error on a missing key"), not to code that misbehaves. */
