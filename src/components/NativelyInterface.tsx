@@ -7367,6 +7367,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       retireNamedAnswers([pressOfOlderLiveKey(key)]);
     }
   }, [sealParkedStream, retireNamedAnswers]);
+  // A Code hint or Brainstorm still reading its screenshot, while an older or an automatic answer is written.
+  const isNamedPressWaiting = useCallback((): boolean => (
+    [...parkedStreamsRef.current].some(([key, parked]) => isOlderLiveKey(key) && !parked.text && isNamedPress(pressOfOlderLiveKey(key)))
+  ), []);
   const parkedKeyOfRow = useCallback((rowId: string): string | null => (
     [...parkedStreamsRef.current].find(([, parked]) => parked.msgId === rowId)?.[0] ?? null
   ), []);
@@ -8805,11 +8809,23 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       else if (parked && parked.streamId !== generationId) sealParkedStream('what_to_answer');
       if (generationId !== generationBefore && streamingIntentRef.current === 'what_to_answer' && streamingTextRef.current) flushToken();
     };
+    // A Code hint or Brainstorm that waited for its screenshot is being answered: the engine
+    // has replaced the run that wrote a card of its own meanwhile. That card keeps the words it
+    // showed, like one written before the press. One late word of it cut the hint off for good,
+    // and its discard took the card away (2026-12-25).
+    const closeReplacedLiveRun = () => {
+      endedLiveAnswersRef.current = Math.max(endedLiveAnswersRef.current, newestLiveGenIdRef.current);
+      if (streamingIntentRef.current === 'what_to_answer' && streamingTextRef.current && liveAnswerGenIdRef.current != null) flushToken();
+    };
+    const namedPressStarts = (olderKey: string, generationId: unknown) => {
+      if (generationId == null && !parkedStreamsRef.current.get(olderKey)?.text) closeReplacedLiveRun();
+    };
     // Words of an answer that a later press parked, and its end, go into its own card. False for any other.
     const writeOlderLiveAnswer = (item: { token: string; question?: string; generationId?: number }): boolean => {
       const olderKey = olderLiveKeyOf(item);
       if (!olderKey) return false;
       isRetiredLiveAnswer(item.generationId);
+      namedPressStarts(olderKey, item.generationId);
       queueToken(olderKey, item.token);
       return true;
     };
@@ -8818,6 +8834,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       if (!olderKey) return false;
       const { answer, generationId, stopReason } = data;
       isRetiredLiveAnswer(generationId);
+      namedPressStarts(olderKey, generationId);
       const rowId = parkedStreamsRef.current.get(olderKey)!.msgId;
       const ownStop = liveAnswerStopFailure(stopReason);
       if (ownStop) setMessages((prev) => prev.map((m) => (m.id === rowId ? { ...m, failure: ownStop } : m)));
@@ -8919,6 +8936,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           else dropParkedStream('what_to_answer');
           return;
         }
+        // Its words stand in a card of their own, above or below a press that waited: they stay.
+        if (data?.reason === 'superseded' && streamingTextRef.current.trim() && isNamedPressWaiting()) return closeReplacedLiveRun();
         // A restart (#774) is still answering the same press: keep Thinking up
         // until its first words. The press's own finally clears it either way.
         if (!liveAnswerDiscardKeepsThinking(data?.reason)) setIsProcessing(false);
@@ -9505,7 +9524,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // row), and a page that came stays attached for the next question.
       if (mutedPressesRef.current.has('what_to_say')) return;
       if (!takesItsTurn('what_to_say')) {
-        closeAnswerRow(answerRowId);
+        dropUnansweredRow(answerRowId); // it never ran: words in its row are an Auto Answer's, still being written
         return;
       }
 
@@ -9583,7 +9602,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // Another answer took its place, or Stop: nothing went wrong, and "No
         // answer yet" stood under a question that was being answered (2026-12-25).
         if (result.replaced || mutedPressesRef.current.has('what_to_say')) {
-          closeAnswerRow(answerRowId);
+          // Closed in the middle, that Auto Answer came a second time below.
+          if (result.gaveWay) dropUnansweredRow(answerRowId);
+          else closeAnswerRow(answerRowId);
           return;
         }
         // A quiet note, not a sentence at reading size where an answer would
