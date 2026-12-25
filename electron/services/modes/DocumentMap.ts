@@ -427,7 +427,12 @@ export function tabularChunks(content: string, rowsPerChunk?: number): string[] 
 export function sentenceAwareWindows(text: string, targetWords: number, overlapWords: number): string[] {
     const clean = text.replace(/\s+/g, ' ').trim();
     if (!clean) return [];
-    const wordCount = (s: string) => (s.match(/\S+/g) || []).length;
+    // One space between two words, none around them: `clean`, its sentences and its windows.
+    const wordCount = (s: string) => {
+        let n = 1;
+        for (let at = s.indexOf(' '); at !== -1; at = s.indexOf(' ', at + 1)) n++;
+        return n;
+    };
     if (wordCount(clean) <= targetWords) return [clean];
     // Hard word-cap fallback for text the sentence splitter cannot DIVIDE —
     // deliberately NOT for a sentence that is merely long.
@@ -797,17 +802,12 @@ function resolveByContent(query: string, map: DocumentMap, qOrdinals: Set<string
     const lowerHeadings = sectionsWithBody.map(s =>
         s.heading.toLowerCase().replace(/^\d+(?:\.\d+)*\s+/, ''),
     );
-    const sf = new Map<string, number>();
-    for (const w of contentWords) {
-        let n = 0;
-        for (const lb of lowerBodies) if (includesPlannerTerm(lb, w)) n++;
-        sf.set(w, n);
-    }
+    const holds = new Map(contentWords.map((w) => [w, lowerBodies.map((body) => includesPlannerTerm(body, w))]));
+    const sf = new Map(contentWords.map((w) => [w, holds.get(w)!.filter(Boolean).length]));
     const total = sectionsWithBody.length;
     const rarest = [...contentWords].sort((a, b) => (sf.get(a) || total) - (sf.get(b) || total))[0];
     const bodyScored: Array<{ num: string; score: number }> = [];
     for (let i = 0; i < sectionsWithBody.length; i++) {
-        const bodyLower = lowerBodies[i];
         // An entity word is often the rarest term, but a field/value subsection
         // may deliberately omit that entity while carrying the requested fact
         // (e.g. a table row headed "Weight"). Score every section on the terms
@@ -815,7 +815,7 @@ function resolveByContent(query: string, map: DocumentMap, qOrdinals: Set<string
         // advisory target, while the fact-bearing child can now join it.
         let score = 0;
         for (const w of contentWords) {
-            if (!includesPlannerTerm(bodyLower, w)) continue;
+            if (!holds.get(w)![i]) continue;
             const freq = sf.get(w) || total;
             score += Math.log((total + 1) / (freq + 1));
         }
