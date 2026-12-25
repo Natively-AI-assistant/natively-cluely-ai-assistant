@@ -21,6 +21,8 @@ export interface ApiFailureHookOptions {
   /** e.g. https://api.natively.software */
   apiOrigin: string;
   onFailure(reason: 'api_call', description: string): void;
+  /** The API answered, with any status: the connection works. */
+  onAnswer?(): void;
   describe(error: unknown): string;
 }
 
@@ -43,7 +45,9 @@ export function wrapFetchForApiFailures(original: typeof fetch, opts: ApiFailure
 
   return async function natively_fetch(this: unknown, ...args: Parameters<typeof fetch>): Promise<Response> {
     try {
-      return await original.apply(this, args);
+      const response = await original.apply(this, args);
+      try { if (opts.onAnswer && apiOrigin && urlOf(args[0])?.origin === apiOrigin) opts.onAnswer(); } catch { /* never change what the caller sees */ }
+      return response;
     } catch (error) {
       try {
         const url = urlOf(args[0]);
