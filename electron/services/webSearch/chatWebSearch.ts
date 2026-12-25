@@ -86,6 +86,9 @@ const DOING_IT = '(?:by|try|with)\\s+(?:search|brows|look|check)ing';
 const SEARCH_IT_INSIDE = anyOf(
   `${NOT_THEIRS}(?:${DOING_IT}|search|browse|look|check)\\s+(?:(?:it|this|that|them)\\s+)?(?:up\\s+)?(?:(?:on|in)\\s+)?(?:${THE_WEB}|(?:on\\s+)?google)`,
   `${DOING_IT}\\s+online`,
+  // "Go on the internet and check when Acme was founded"
+  `${NOT_THEIRS_EITHER}go\\s+(?:on|to)\\s+${THE_WEB}\\s+and\\s+(?:check|find|look\\s+up|search\\s+for|see|get|tell\\s+me)`,
+  `(?<=pued(?:es|e)\\s+|podr[íi]as?\\s+)(?:mirar|consultar|averiguar|investigar|comprobar)\\s+${EN_LA_WEB}`,
   `${NOT_THEIRS_EITHER}(?:search\\s+(?:(?:it|this|that|them)\\s+)?online|(?:look|check|browse)\\s+online${ENDS}|google\\s+(?:it|this|that|them)${ENDS})`,
   `${NOT_LOOKED_UP_BY_THEM}look\\s+(?:it|this|that|them)\\s+up\\s+${ONLINE}`,
   `(?:b[úu]scal[oa]s?|buscar(?:l[oa]s?)?|buscas?|busques?|mira|consulta|encuentra|investiga|averigua)\\s+${EN_LA_WEB}`,
@@ -100,7 +103,15 @@ const WHERE = `(?:on\\s+${THE_WEB}|en\\s+(?:internet|la\\s+web))`;
 const ASKS_FOR_FACTS = wordOf('search|find|look|check|research|verify|get|see|reviews?|info(?:rmation|rmaci[óo]n)?|news|noticias|rese[ñn]as|(?:data|facts|figures|table|list|overview|competitors)\\s+(?:of|about|on|for)'
   + '|(?:people|others|customers|employees|users|reviewers|critics)\\s+(?:(?:are|have)\\s+)?(?:say|saying|said|think|write|writing)\\s+(?:about|of)'
   + '|busca(?:me|r|s)?|b[úu]scame|encuentra|investiga|averigua|consulta|mira|tabla|lista');
+// "Is there anything on the web about Acme's layoffs?", "What's on the internet about them?",
+// "¿Qué hay en internet sobre Acme?": what the web holds is what is asked.
+const TOPIC_FOLLOWS = '(?=\\s+(?:about|regarding|sobre|acerca\\s+de)\\s)';
+const HELD_THERE = wordOf('(?:is|are)\\s+there|anything|something|show|articles?|links?|posts?|complaints?|hay|algo|art[íi]culos?|opiniones|quejas');
 const ON_THE_WEB = anyOf(
+  `${WHERE}(?<=${HELD_THERE}(?:(?!\\b(?:you|your|we|our|i)\\b)[^.?!\\n]){0,40}\\s${WHERE})${TOPIC_FOLLOWS}`,
+  `(?<=what(?:['’]s|\\s+is|\\s+are)\\s+(?:(?:available|written|said|published|posted|known)\\s+)?)${WHERE}${TOPIC_FOLLOWS}`,
+  `(?<=qu[ée]\\s+(?:hay|aparece|sale|encuentras?|(?:se\\s+)?(?:dice|sabe|comenta|opina)(?:\\s+la\\s+gente)?)\\s+)${WHERE}(?=\\s+(?:sobre|de|acerca\\s+de)\\s)`,
+  `(?<=results?\\s+)${WHERE}(?=\\s+for\\s)`,
   `${WHERE}(?<=${ASKS_FOR_FACTS}[^.?!\\n]{0,80}\\s${WHERE})`, `(?<=people\\s+)${WHERE}(?=\\s+(?:say|think|write)\\s)`,
   // "How many employees does Stripe have? On the web", "Based on the web, what are their values?"
   `(?<=[.?!,;:]\\s{0,5})${WHERE}(?=\\s*[.!?]*\\s*$)`, `(?<=based\\s+)${WHERE}(?=\\s*(?:[,;:.?!]|$))`,

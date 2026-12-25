@@ -103,6 +103,8 @@ const COMPLAINT_RE = new RegExp([
   String.raw`\b(?:this|(?:this|your)\s+(?:[\w+#'-]+\s+){0,2}(?:code|function|method|class|solution|program|script|query|loop|test))\s+(?:\w+\s+)?${FAILS}`,
   String.raw`\b(?:i|we)(?:'m|'re|\s+am|\s+are)?\s+(?:(?:keep|still|always)\s+)?(?:get|getting|got|see|seeing|hit|hitting|have)\b[^.?!\n]{0,40}\b(?:error|exception|crash|infinite\s+loop|stack\s*overflow)\b`,
   String.raw`\b(?:error|exception)\s+(?:(?:on|at)\s+line|in\s+(?:my|our|your|this|the\s+(?:code|function|solution|program)))\b`,
+  // "Uploads fail about 5% of the time and I do not know why"
+  String.raw`\b(?:fails?|crash(?:es)?)\b[^.?!\n]{0,60}\b(?:(?:don't|do\s+not)\s+(?:know|see|understand)|no\s+idea)\s+why\b`,
   // "Write me the corrected code, it throws a TypeError": there is code already.
   String.raw`\b(?:corrected|fixed|repaired)\s+(?:[\w+#'-]+\s+){0,2}(?:version|code|function|method|class|solution|query|script|program)\b`,
   // "Write the function again without the exception"; not "... and tries again three times".
@@ -121,7 +123,7 @@ const SAYS_WHEN_RE = /\b(?:if|when|whenever|unless|should|must|shall|(?:has|have
 // method crashes when the cache is empty", "Runtime error". Read as part of the task, the user got new
 // code and no word about the fault (2026-12-25).
 const FAILS_AFTER_RE = new RegExp([
-  String.raw`\b(?:crash(?:es|ed|ing)(?!\s+into)|(?:\w+s|two|three)\s+fail\b(?!\s+(?:fast|if|when|on))|fails(?!\s+fast)|(?:is|are|keeps?)\s+(?:still\s+)?failing|(?:goes|ends?(?:\s+up)?|runs|gets|stuck)\s+(?:\w+\s+)?in(?:to)?\s+an\s+infinite\s+loop|(?:causes?|hits?|gets?|has)\s+an?\s+(?:infinite\s+loop|stack\s*overflow))\b`,
+  String.raw`\b(?:crash(?:es|ed|ing)(?!\s+into)|\w+s\s+crash(?=\s*$|\s+(?:it|this|the)\b)|(?:\w+s|two|three)\s+fail\b(?!\s+(?:fast|if|when|on))|fails(?!\s+fast)|(?:is|are|keeps?)\s+(?:still\s+)?failing|(?:goes|ends?(?:\s+up)?|runs|gets|stuck)\s+(?:\w+\s+)?in(?:to)?\s+an\s+infinite\s+loop|(?:causes?|hits?|gets?|has)\s+an?\s+(?:infinite\s+loop|stack\s*overflow))\b`,
   String.raw`^\s*(?:(?:now|still|there's|there\s+is|an?|the)\s+)*(?:(?:compil\w+|syntax|run-?time|segmentation|fault|time|limit|exceeded|index|type|key|value|memory|recursion)\s+){0,3}(?:error|exception|infinite\s+loop)\b(?=\s*$|:|\s+(?:on|at|in|near|when|for)\b)`,
   String.raw`\b(?:shows?|gives?|says?|reports?)\s+(?:an?\s+)?(?:run-?time|compil\w+|syntax)\s+error\b`,
   // "Put throws an error", "The console shows an error"; not "Popping an empty stack throws an error", which says when it should.
@@ -129,14 +131,22 @@ const FAILS_AFTER_RE = new RegExp([
 ].join('|'), 'i');
 /** Before the failing word: then it says when it should fail, or what to do about it. */
 const WANTED_RE = /\b(?:if|when|whenever|once|until|unless|after|before|while|where|whether|that|which|who|as|in\s+case|should|must|shall|will|would|can|could|may|might|to|let|not|never|without|or|report|print|return|log|show)\b/i;
-/** "A withdrawal fails if the balance is too low", "Every tenth request fails", "Pop fails and returns null": what the code has to do. */
+/**
+ * "A withdrawal fails if the balance is too low", "Every tenth request fails", "A server crashes from
+ * time to time", "Pop fails and returns null": what the code has to do or to live with. Not "Two equal
+ * numbers fail.", "A 3x2 matrix crashes" or "Put fails after 16 entries": those tell what went wrong.
+ */
 const RULE_RE = new RegExp([
-  String.raw`^\s*(?:an?|any|each|every|one|two|three|some)\s+(?:[\w'-]+\s+){1,4}(?:fails?|crash(?:es)?)\b`,
-  String.raw`\bfails?\s+(?:if|unless|once|whenever|silently|randomly|with\s+a\s+probability|about\s+\d|after\s+(?:\d+|two|three|four|five|ten|n|k|several|too\s+many)\b|on\s+an?\s+(?:empty|full|unknown|invalid|missing|duplicate)\b(?=[\w\s]*$))`,
+  String.raw`^\s*(?:(?:each|every)\s+(?:[\w'-]+\s+){1,4}fails?\b|(?:an?|any|one|two|three|some)\s+(?:[\w'-]+\s+){1,4}fails?\b(?!\s*$))`,
+  // Machines and things on a board crash by the rules of the task, input crashes the code.
+  String.raw`^\s*(?:(?:an?|any|each|every|one|two|three|some)\s+(?:[\w'-]+\s+){0,4}?(?:servers?|nodes?|leaders?|replicas?|machines?|hosts?|workers?|process(?:es)?|services?|instances?)|(?:[\w'-]+\s+){0,4}?(?:robots?|cars?|vehicles?|planes?|drones?|snakes?|asteroids?|leader))\s+crash(?:es)?\b`,
+  String.raw`\bfails?\s+(?:if|unless|once|whenever|with\s+a\s+probability|about\s+\d|after\s+(?:\w+\s+){1,3}(?:attempts?|tries|retries|failures?|errors?|milliseconds?|ms|seconds?|minutes?|hours?|days?)\b|after\s+\w+\s+(?:wrong|failed|bad|invalid|incorrect)\s+\w+|on\s+an?\s+(?:empty|full|unknown|invalid|missing|duplicate)\b(?=[\w\s]*$))`,
+  // "Nodes fail randomly"; "The upload fails randomly" is a report.
+  String.raw`^(?!\s*the\b)[^\n]*\bfails?\s+(?:silently|randomly)\b`,
   String.raw`\b(?:fails?|crash(?:es)?)\b[^\n]{0,60}\band\s+(?:(?:it\s+)?returns?\s+(?:false|null|none|nil|undefined|-1|0|an?\s)|[^\n]{0,30}\b(?:must|should|(?:has|have)\s+to|(?:is|are)\s+(?:retried|restarted|chosen|elected|replaced))\b)`,
 ].join('|'), 'i');
-/** Tests, errors and the code itself have no rules: "A test fails after the last change", "The query fails on an empty table". */
-const CHECKED_RE = /\b(?:tests?|cases?|examples?|asserts?|assertions?|errors?|exceptions?|builds?|queries|query|code|version|solution|program|script|it)\b[^.]{0,30}\b(?:fails?|crash(?:es)?)\b/i;
+/** Tests, errors and the code itself have no rules: "A test fails after the last change", "The query fails on an empty table", "The function fails on an empty list". */
+const CHECKED_RE = /\b(?:tests?|cases?|examples?|asserts?|assertions?|errors?|exceptions?|builds?|(?:sub-?)?quer(?:y|ies)|parsing|code|version|solution|program|script|functions?|methods?|class|constructor|algorithm|loop|recursion|parser|regex|pattern|component|hook|handler|endpoint|api|merge\s+step|it)\b[^.]{0,30}\b(?:fails?|crash(?:es)?)\b/i;
 function tellsOfAFailure(text: string): boolean {
   const said = text.split(/[.?!;\n]+/);
   const task = said.findIndex((sentence) => { const ask = clausesOf(sentence)[0] ?? ''; return NEW_CODE_RE.test(ask) || PROBLEM_RE.test(ask); });
