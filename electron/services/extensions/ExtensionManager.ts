@@ -185,6 +185,13 @@ export class ExtensionManager {
       this.logger.warn(`refusing to load "${id}": it is disabled`);
       return null;
     }
+    // Up to 3.3.3 an update was copied over the installed version before the user was
+    // asked: one they declined has been in place since, with the old permissions.
+    const onDisk = this.versionOnDisk(id);
+    if (onDisk && onDisk !== record.manifest.version) {
+      this.logger.warn(`refusing to load "${id}": its files are version ${onDisk}, agreed to is ${record.manifest.version}`);
+      return null;
+    }
 
     const host = this.createHost({
       manifest: record.manifest,
@@ -210,6 +217,14 @@ export class ExtensionManager {
 
     this.hosts.set(id, host);
     return host;
+  }
+
+  private versionOnDisk(id: string): string | undefined {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(extensionDir(id, this.rootOverride), 'extension.json'), 'utf8')).version;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Start every enabled extension. Failures are isolated per extension. */
