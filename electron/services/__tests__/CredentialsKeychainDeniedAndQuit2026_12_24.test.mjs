@@ -9,6 +9,9 @@
 // 2. Quitting: the keys are cleared from memory before the process is gone, and
 //    a save that landed in between (trial clock, a Codex token refresh) wrote
 //    the emptied set over all of them.
+// 3. (2026-12-25) After 1 there are two files until the "two key sets" card is
+//    answered, and a key removed meanwhile came back from the older one at every
+//    launch.
 //
 // Same class as Issue322KeychainPersistence (keyring available, decrypt fails);
 // here the keyring itself is unavailable. On Windows safeStorage is available
@@ -103,6 +106,30 @@ test('allowed later in the same session: the save still does not go over the fil
   const next = launch(e);
   assert.equal(next.getGeminiApiKey(), 'AIza-stored-gemini-key-0123456789');
   assert.equal(next.getGroqApiKey(), 'gsk_typed_in_again_0123456789');
+});
+
+test('with two files waiting for a choice, a key that is removed stays removed', () => {
+  const e = withKeys();
+  launch(e, false).setGroqApiKey('gsk-typed-in-a-denied-session');
+  const keys = (cm) => [cm.getGeminiApiKey(), cm.getNativelyApiKey(), cm.getGroqApiKey()].map((k) => !!k);
+
+  let cm = launch(e);
+  assert.deepEqual(keys(cm), [true, true, true], 'both sets are in use');
+  cm.setGeminiApiKey('');
+  for (const available of [true, true, false, true]) {
+    cm = launch(e, available);
+    assert.deepEqual(keys(cm), [false, true, true], `at a launch with the keychain ${available ? 'allowed' : 'denied'}`);
+    cm.setGroqApiKey(`gsk-changed-${Math.random()}`);   // each session saves something
+  }
+  assert.ok(cm.getAmbiguousStoreSummary(), 'the choice is still the user\'s: both files are there');
+
+  // Another keyring file in its place (a restored backup) was never united with: its keys are.
+  const enc = path.join(e.userData, 'credentials.enc');
+  fs.writeFileSync(enc, `KC:${JSON.stringify({ geminiApiKey: 'AIza-from-a-backup' })}`);
+  fs.utimesSync(enc, new Date(1000), new Date(1000));
+  cm = launch(e);
+  assert.equal(cm.getGeminiApiKey(), 'AIza-from-a-backup');
+  assert.deepEqual(keys(cm), [true, true, true]);
 });
 
 test('denied and nothing saved: the next launch is as if nothing happened', () => {
