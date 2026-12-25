@@ -484,3 +484,26 @@ describe('text after an empty nested blockquote is kept', () => {
   }
 });
 
+
+describe('dollar amounts beside formatting (2026-12-26)', () => {
+  const words = (html) => html.replace(/<[^>]+>/g, '');
+  for (const answer of [
+    'With the discount the subtotal goes from $45,000 to **$40,000**. That is right at the line.',
+    'It would add about $1,700 on top of the **base plan**, so the all-in number is **higher**.',
+    'It is $10/month (~$8/month a year), **billed yearly**.',
+    'From **$100** to **$200**.',
+    'I am looking for $120,000-$140,000 **depending** on the package.',
+  ]) {
+    test(answer, () => {
+      assert.doesNotMatch(renderStreamingMarkdown(answer), /katex/);
+      const unfinished = [...answer.matchAll(/ /g)].map((m) => answer.slice(0, m.index));
+      for (const piece of [...unfinished, answer]) {
+        const plain = renderStreamingMarkdown(piece.replaceAll('$', 'S'));
+        assert.equal(words(renderStreamingMarkdown(piece)).replaceAll('$', 'S').replace(/\u200b/g, ''), words(plain), piece);
+      }
+    });
+  }
+  for (const formula of ['$2 + 2 = 4$', '$5$', '$x^*$', '$|x|$', '$3x + 1$', '$2^n$', '$H^+$']) {
+    test(`${formula} is a formula`, () => assert.match(renderStreamingMarkdown(`So ${formula} here.`), /katex/));
+  }
+});
