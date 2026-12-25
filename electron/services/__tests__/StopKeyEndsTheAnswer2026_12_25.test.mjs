@@ -194,7 +194,7 @@ describe('the buttons', () => {
     await started();
     const recap = overlay.invoke('generate-recap');
     go();
-    assert.deepEqual([(await first).answer, (await first).replaced], [null, true]);
+    assert.deepEqual([(await first).answer, (await first).replaced, 'gaveWay' in (await first)], [null, true, false]);
     assert.equal((await recap).summary, HEAD + TAIL);
     manager = stub({ runWhatShouldISay: async () => null });
     const nothing = await overlay.invoke('generate-what-to-say', Q);
@@ -220,8 +220,8 @@ describe('a press still reading its screenshot when another button is pressed', 
     const recap = overlay.invoke('generate-recap');
     await started();
     older.read();
-    const { answer, replaced } = await older.pressed;
-    assert.deepEqual([answer, replaced], [null, true], 'and the overlay leaves out "No answer yet"');
+    const { answer, replaced, gaveWay } = await older.pressed;
+    assert.deepEqual([answer, replaced, gaveWay], [null, true, true], 'and the overlay leaves out "No answer yet"');
     go();
     assert.equal((await recap).summary, HEAD + TAIL);
     assert.deepEqual(seen, [['recap', HEAD + TAIL]]);

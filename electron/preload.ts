@@ -609,6 +609,8 @@ interface ElectronAPI {
     refusalRetry?: { cropped: boolean; improved: boolean };
     /** No answer because another one took its place, or the user stopped it. */
     replaced?: boolean;
+    /** The later press was being answered when this one got to it: it never ran. */
+    gaveWay?: boolean;
   }>;
   /** The Stop key: the answer of a button or of Auto Answer being written ends. `stoppedThrough`: the newest engine run that is over. */
   stopLiveAnswer: () => Promise<{ stoppedThrough: number }>;
