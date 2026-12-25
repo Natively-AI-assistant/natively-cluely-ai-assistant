@@ -219,7 +219,7 @@ function matchesCompound(el, selector) {
   });
 }
 
-function fakeWindow(extra) {
+function fakeWindow(extra, reducedMotion) {
   const doc = new FakeNode(9, '#document', null);
   const element = (tag, ns = XHTML) => new FakeElement(tag, doc, ns);
   const leaf = (type, name) => (data) => Object.assign(new FakeNode(type, name, doc), { data: String(data) });
@@ -232,6 +232,7 @@ function fakeWindow(extra) {
     createTextNode: leaf(3, '#text'), createComment: leaf(8, '#comment'), createDocumentFragment: () => new FakeNode(11, '#document-fragment', doc),
     querySelector: (s) => html.querySelector(s), querySelectorAll: (s) => html.querySelectorAll(s), getElementById: (id) => html.querySelector(`#${id}`),
   });
+  doc.createTreeWalker = () => ({ nextNode: () => null }); // words do not fade in here
   doc.activeElement = doc.body;
   const stored = new Map();
   const storage = {
@@ -253,8 +254,7 @@ function fakeWindow(extra) {
     ResizeObserver: observer, IntersectionObserver: observer, MutationObserver: observer,
     getSelection: () => ({ rangeCount: 0, removeAllRanges() {}, addRange() {} }),
     getComputedStyle: noStyle,
-    // Reduced motion: the components' own short, simple exits.
-    matchMedia: (media) => ({ media, matches: media.includes('reduced-motion'), addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
+    matchMedia: (media) => ({ media, matches: reducedMotion && media.includes('reduced-motion'), addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
     requestAnimationFrame: (fn) => setTimeout(() => fn(performance.now()), FRAME_MS), cancelAnimationFrame: (id) => clearTimeout(id),
     setTimeout: (...a) => setTimeout(...a), clearTimeout: (id) => clearTimeout(id), setInterval: (...a) => setInterval(...a), clearInterval: (id) => clearInterval(id),
     performance, console, URL, fetch: async () => { throw new Error('no network in tests'); },
@@ -269,8 +269,12 @@ const QUIET_MAIN = {
   getCalendarStatus: async () => ({ connected: false }), getUpcomingEvents: async () => [], getRecentMeetings: async () => [], getMeetingDetails: async () => null,
 };
 
-/** One app window running `code` (from bundle) on `platform`, with `api` as the main process. */
-export function start(code, { platform = 'darwin', api = {}, search = '', now = Date.UTC(2026, 11, 24, 12) } = {}) {
+/**
+ * One app window running `code` (from bundle) on `platform`, with `api` as the main process.
+ * `reducedMotion`: the components' own short, simple exits, and answers that stand there at
+ * once. Without it they are typed out as on most computers, after their last word has come.
+ */
+export function start(code, { platform = 'darwin', api = {}, search = '', now = Date.UTC(2026, 11, 24, 12), reducedMotion = true } = {}) {
   mock.reset(); // a test that failed did not close its app
   mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now });
   const t0 = Date.now();
@@ -294,7 +298,7 @@ export function start(code, { platform = 'darwin', api = {}, search = '', now = 
     },
   });
 
-  const window = fakeWindow({ electronAPI });
+  const window = fakeWindow({ electronAPI }, reducedMotion);
   window.location.search = search;
   const put = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   for (const name of Object.keys(window)) {
