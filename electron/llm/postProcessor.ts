@@ -2,6 +2,8 @@
 // Hard post-processing clamp to enforce constraints
 // Even if Gemini misbehaves, this ensures clean output
 
+import { replaceProseDashes, settledLength } from './proseDashes';
+
 /**
  * Filler phrases to strip from end of responses
  */
@@ -38,8 +40,8 @@ const PREFIXES = [
  * the deterministic backstop that strips them before the user ever sees them.
  *
  * Rules (in order):
- * - Em dash (—) with any surrounding whitespace → ", "
- * - En dash (–) with any surrounding whitespace → ", "
+ * - Em dash (—) and en dash (–) with any surrounding whitespace → ", ", or a hyphen
+ *   where they mean "to" or "minus" ("2019–2021", "–5 °C"): proseDashes.ts
  * - ASCII hyphen used as a sentence connector ("text - more text") → ", "
  *   (Negative lookahead/lookbehind preserves compound words like "well-known",
  *   numeric ranges like "10-15", and line-start bullets like "- item".)
@@ -68,12 +70,12 @@ export function reduceDashes(text: string): string {
         return `INL${inlineCodes.length - 1}`;
     });
 
-    // Em + en dash → comma. Eat any surrounding whitespace.
-    result = result.replace(/\s*[—–]\s*/g, ", ");
-
     // ASCII hyphen as a sentence connector: space-hyphen-space mid-line,
     // not at line start (which is bullet), not as a command-line flag prefix.
     result = result.replace(PROSE_HYPHEN_RE, ", ");
+
+    // Em + en dash → comma, or a hyphen in a range.
+    result = replaceProseDashes(result);
 
     // Tidy up artifacts
     result = result.replace(/,\s*,+/g, ",");      // double commas
@@ -111,25 +113,55 @@ const PROSE_HYPHEN_RE = /(?<=[A-Za-z]{2}) - (?=[A-Za-z]{2}|I\b)/g;
  */
 export class StreamingDashReducer {
     private inFence = false;
+    /** The end of a piece that the next one decides: "40–" may become "40-50". */
+    private held = "";
+    /** The line being written, as far as it was returned. */
+    private line = "";
 
     reduce(chunk: string): string {
         if (!chunk) return chunk;
+        const text = this.held + chunk;
+        this.held = "";
         // Split on ``` fences (kept as tokens) so we can flip fence state and
         // skip dash reduction for anything inside a fenced code block.
-        const parts = chunk.split(/(```)/);
+        const parts = text.split(/(```)/);
         let out = "";
-        for (const part of parts) {
-            if (part === "```") { this.inFence = !this.inFence; out += part; continue; }
-            out += this.inFence ? part : reduceProseDashes(part);
-        }
+        parts.forEach((part, i) => {
+            if (part === "```") { this.inFence = !this.inFence; this.line += part; out += part; return; }
+            const ready = i < parts.length - 1 ? part.length
+                : startsFence(part, this.line) ?? (this.inFence ? part.length : settledLength(part, this.line));
+            this.held = part.slice(ready);
+            out += this.write(part.slice(0, ready));
+        });
         return out;
     }
+
+    /** What is still held when the stream ends. */
+    flush(): string {
+        const rest = this.held;
+        this.held = "";
+        return this.write(rest);
+    }
+
+    private write(text: string): string {
+        if (!text) return "";
+        const out = this.inFence ? text : reduceProseDashes(text, this.line);
+        this.line = (this.line + text).slice(-400).split("\n").pop() ?? "";
+        return out;
+    }
+}
+
+/** Where a line begins with one or two backticks at the end of a piece: the rest of a ``` mark may follow. */
+function startsFence(part: string, line: string): number | null {
+    const mark = /(?:^|\n)[ \t]*(`{1,2})$/.exec(part);
+    if (!mark || (mark.index === 0 && part[0] !== "\n" && line.trim())) return null;
+    return part.length - mark[1].length;
 }
 
 // Reduce dashes in a NON-fenced prose segment, protecting inline code (`...`)
 // and inline math ($...$), and only converting a letter-space-hyphen-space-
 // letter prose connector (never a code/math/numeric minus).
-function reduceProseDashes(segment: string): string {
+function reduceProseDashes(segment: string, context = ""): string {
     const inline: string[] = [];
     // NO space padding around the placeholders (2026-09-07). They used to be
     // padded so the prose-connector rule could not see the letters around a
@@ -141,11 +173,10 @@ function reduceProseDashes(segment: string): string {
     // the user ("**Source:** \u0001INL0\u0001, Section DEBUG-201").
     let s = segment.replace(/`[^`\n]+`/g, (m) => { inline.push(m); return `INL${inline.length - 1}`; });
     const math: string[] = [];
+    // "$120k–$150k" is not math: a closing $ has no figure behind it.
     // "\(a = (v - u)/t\)" is math too (2026-12-20: a lecture answer was shown "(v, u)/t").
-    s = s.replace(/\$[^$\n]+\$|\\\([^\n]*?\\\)|\\\[[^\n]*?\\\]/g, (m) => { math.push(m); return `MATH${math.length - 1}`; });
-    s = s
-        .replace(/\s*[—–]\s*/g, ", ")
-        .replace(PROSE_HYPHEN_RE, ", ");
+    s = s.replace(/\$(?!\s)[^$\n]+(?<!\s)\$(?!\d)|\\\([^\n]*?\\\)|\\\[[^\n]*?\\\]/g, (m) => { math.push(m); return `MATH${math.length - 1}`; });
+    s = replaceProseDashes(s.replace(PROSE_HYPHEN_RE, ", "), context);
     math.forEach((m, i) => { s = s.replace(`MATH${i}`, () => m); });
     inline.forEach((c, i) => { s = s.replace(`INL${i}`, () => c); });
     return s;

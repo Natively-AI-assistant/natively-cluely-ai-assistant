@@ -11676,14 +11676,15 @@ let isMultimodal = !!(imagePaths?.length);
         outcome.reason = 'provider_failed_after_first_token';
         // Release anything the reasoning filter is still holding. A provider
         // that dies mid-think-block would otherwise end the turn blank.
-        const held = flushFilters();
-        if (held) yield dashReducer.reduce(held);
+        const held = dashReducer.reduce(flushFilters()) + dashReducer.flush();
+        if (held) yield held;
         return;
       }
       // May be empty (the filter is holding a partial tag) — never yield an
       // empty chunk, or trackCommit's non-empty predicate sees needless churn.
       const visible = visibleOf(reasoningFilter.feed(chunk));
-      if (visible) yield dashReducer.reduce(visible);
+      const shown = dashReducer.reduce(visible);
+      if (shown) yield shown;
       // Count what the USER actually receives against the runaway cap. Charging
       // suppressed reasoning to the ceiling would end long answers early on a
       // thinking model for output nobody saw.
@@ -11708,8 +11709,8 @@ let isMultimodal = !!(imagePaths?.length);
     }
     // Normal completion. Flush a block the model opened and never closed —
     // showing its reasoning beats showing an empty answer.
-    const tail = flushFilters();
-    if (tail) yield dashReducer.reduce(tail);
+    const tail = dashReducer.reduce(flushFilters()) + dashReducer.flush();
+    if (tail) yield tail;
   }
 
   /**
