@@ -491,6 +491,7 @@ export class SettingsManager {
     }
 
     public get<K extends keyof AppSettings>(key: K): AppSettings[K] {
+        if (this.settingsUnreadable) this.readAgain();
         return this.settings[key];
     }
 
@@ -506,6 +507,7 @@ export class SettingsManager {
      * was unchanged, so the setting silently reverted on restart.
      */
     public set<K extends keyof AppSettings>(key: K, value: AppSettings[K]): boolean {
+        if (this.settingsUnreadable) this.readAgain();
         // R-15: when the store is degraded, saveSettings() refuses. Mutating
         // in-memory first left the process believing the write succeeded while
         // disk still held the old value — and roughly fifteen IPC handlers report
@@ -772,13 +774,35 @@ export class SettingsManager {
     }
 
     /**
-     * This session runs on defaults, but for one: the file may say that usage
-     * statistics are off, so nothing is counted or sent until it can be read.
+     * Until the file can be read the app runs on defaults, but for one: the file
+     * may say that usage statistics are off, so nothing is counted or sent.
      * (Never saved: every write is refused.)
      */
     private continueUnread(): void {
         this.settings = { telemetryEnabled: false };
         this.settingsUnreadable = true;
+        this.readAgainAt = Date.now() + 1000;
+    }
+
+    private readAgainAt = 0;
+    /**
+     * A file held by a virus scanner or a backup for a moment at the start is
+     * free soon after. Looked at once a second, because the defaults allow what
+     * the user may have switched off: the meeting, the files and the résumé went
+     * to the cloud for the whole session (2026-12-25).
+     */
+    private readAgain(): void {
+        if (Date.now() < this.readAgainAt) return;
+        this.readAgainAt = Date.now() + 1000;
+        try {
+            const parsed = JSON.parse(fs.readFileSync(this.settingsPath, 'utf8'));
+            if (typeof parsed !== 'object' || parsed === null) return;
+            this.settings = parsed;
+            this.settingsUnreadable = false;
+        } catch { return; }
+        console.log('[SettingsManager] settings.json can be read again; the saved settings are in use');
+        this.migrateLegacySettings();
+        this.turnAmbientChatOffOnce();
     }
 
     /**
