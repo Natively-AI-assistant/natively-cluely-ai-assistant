@@ -62,8 +62,10 @@ describe('RAGManager._runReindex guard + bail (real compiled method)', () => {
     assert.equal(mgr._reindexInFlight, false, 'flag must reset after completion');
   });
 
-  test('concurrent entry is a no-op (in-flight guard)', async () => {
+  test('concurrent entry is a no-op (in-flight guard), and looked at again afterwards', async () => {
     const { mgr, requeued } = makeManager({ meetingIds: ['a', 'b'] });
+    let lookedAgain = 0;
+    mgr.scheduleAutoReindex = () => { lookedAgain += 1; };
 
     // Make requeue slow so the first _runReindex is still mid-flight when the
     // second is invoked — exactly the auto(setTimeout) + manual(IPC) race.
@@ -80,10 +82,15 @@ describe('RAGManager._runReindex guard + bail (real compiled method)', () => {
     await second;                           // resolves immediately (guard returned)
 
     assert.equal(requeued.length, 1, 'second call must NOT have started any requeue');
+    assert.equal(lookedAgain, 0);
     release();
     await first;
     assert.deepEqual(requeued, ['a', 'b'], 'first call completes all meetings');
     assert.equal(mgr._reindexInFlight, false);
+    // Whoever asked had a reason, such as another provider chosen meanwhile.
+    assert.equal(lookedAgain, 1);
+    await mgr._runReindex();
+    assert.equal(lookedAgain, 1, 'and only once');
   });
 
   test('capped live-meeting pause bails AND resets flag (no forever-stuck)', async (t) => {

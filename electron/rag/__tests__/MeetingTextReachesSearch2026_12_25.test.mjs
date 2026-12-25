@@ -158,7 +158,7 @@ describe('with a database', () => {
     rag.embeddingPipeline.isReady = () => ready;
     rag.embeddingPipeline.getActiveSpaceKey = () => 'test:space:16';
     rag.embeddingPipeline.ensureProviderLoaded = async () => ready;
-    rag.embeddingPipeline.isRunningOnUnpinnedFallback = () => false;
+    rag.embeddingPipeline.isRunningOnStandIn = () => false;
     rag.liveIndexer = { isRunning: () => live, start: () => {}, stop: async () => {} };
     rag._meetingLive = false;
     rag._meetingActiveProbe = null;
