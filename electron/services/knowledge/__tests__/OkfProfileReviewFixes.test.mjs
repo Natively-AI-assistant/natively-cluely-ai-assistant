@@ -66,7 +66,7 @@ test('WIRING: both trial-wipe paths carry the profile OKF PII backstop', () => {
   const wipe = src.slice(src.indexOf('const wipeTrialProfileData = ('), src.indexOf('const expiryWipeAttempted'));
   assert.match(wipe, /ProfilePackBuilder.*getInstance\(\)\.deleteAllProfilePacks\(\)/, 'the shared wipe carries the backstop');
   const byok = src.slice(src.indexOf("safeHandle('trial:end-byok'"), src.indexOf("safeHandle('trial:end-byok'") + 2000);
-  assert.ok(byok.includes('const wiped = wipeTrialProfileData();'), 'BYOK runs the shared wipe');
+  assert.match(byok, /const wiped = keepsPro \? .* : wipeTrialProfileData\(\);/, 'BYOK runs the shared wipe, but for who has Pro');
   const settle = src.slice(src.indexOf('const settleExpiredTrial = ('), src.indexOf('const settleExpiredTrial = (') + 4000);
   assert.ok(settle.includes('const wiped = wipeTrialProfileData();'), 'the expiry settle runs the shared wipe');
 });

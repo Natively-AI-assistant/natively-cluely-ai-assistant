@@ -85,7 +85,7 @@ test('a refusal is worded, and only "this device has had its trial" is remembere
   // attempts this hour" under a used-up trial: it wrote the local claim and
   // showed a trial that had ended, for a device that had never had one and
   // would get one at home the next day.
-  for (const code of ['trial_ip_limit', 'trial_start_rate_limited', 'trial_daily_limit', 'invalid_hwid', 'hardware_id_unavailable']) {
+  for (const code of ['trial_ip_limit', 'trial_start_rate_limited', 'trial_daily_limit', 'invalid_hwid', 'hardware_id_unavailable', 'credential_store_unreadable']) {
     const r = trialRefusal(code);
     assert.ok(r && r.message.length > 10, code);
     assert.equal(r.deviceUsed, false, code);
@@ -95,6 +95,7 @@ test('a refusal is worded, and only "this device has had its trial" is remembere
   assert.equal(trialRefusal('trial_start_rate_limited').message, 'Too many attempts. Try again later.');
   assert.equal(trialRefusal('trial_daily_limit').message, 'Free trials are paused for the moment. Please try again later.');
   assert.equal(trialRefusal('hardware_id_unavailable').message, trialRefusal('invalid_hwid').message);
+  assert.equal(trialRefusal('credential_store_unreadable').message, 'Could not read your saved keys. Restart the app and try again.');
   // Anything else gets one plain sentence, not whatever the code was.
   for (const other of ['ip_blocked', 'network_error', '', undefined, null, 42]) {
     assert.deepEqual(trialRefusal(other), { message: 'Could not start trial. Try again.', deviceUsed: false });
