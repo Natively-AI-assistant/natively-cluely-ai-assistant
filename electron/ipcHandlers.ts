@@ -16881,10 +16881,23 @@ export function initializeIpcHandlers(appState: AppState): void {
     const { dialog: dlg, app: electronApp } = require('electron') as typeof import('electron');
     const fsp = require('fs/promises') as typeof import('fs/promises');
     const pathMod = require('path') as typeof import('path');
-    const meta = appState.getIntelligenceManager().liveMeetingMetadata?.() as { attachedImages?: Array<{ path: string; name?: string; description: string; at: number }> } | null;
-    if (!meta) return { count: 0, message: 'Start a meeting first; attached images go into its notes.' };
+    type Details = { attachedImages?: Array<{ name?: string; description: string; at: number }> };
+    const intelligence = appState.getIntelligenceManager();
+    // A meeting started from a notification has no details until something is
+    // kept in them (main.ts liveMeta): until 2026-12-25 the button did nothing there.
+    const details = (): Details | null => {
+      const have = intelligence.liveMeetingMetadata?.() as Details | null;
+      if (have || !appState.getIsMeetingActive?.()) return have;
+      const made: Details = {};
+      intelligence.setMeetingMetadata(made);
+      return made;
+    };
+    const noMeeting = { count: 0, message: 'Start a meeting first; attached images go into its notes.' };
+    if (!details()) return noMeeting;
     const picked = await dlg.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'heic'] }] });
     const src = picked.canceled ? null : picked.filePaths[0];
+    const meta = details(); // the meeting can have ended while the dialog was open
+    if (!meta) return noMeeting;
     if (!src) return { count: meta.attachedImages?.length ?? 0 };
     const dir = pathMod.join(electronApp.getPath('userData'), 'meeting-attachments');
     await fsp.mkdir(dir, { recursive: true });
@@ -16901,24 +16914,21 @@ export function initializeIpcHandlers(appState: AppState): void {
     //
     // A description that never comes leaves "(not described)": the notes just
     // say an image was attached.
-    const entry = { path: dest, name, description: `Image "${name}" (not described)`, at: Date.now() };
+    const entry = { name, description: `Image "${name}" (not described)`, at: Date.now() };
+    // Listed before it is read: a Stop during the reading ended the meeting
+    // without it (until 2026-12-25).
+    meta.attachedImages = [...(Array.isArray(meta.attachedImages) ? meta.attachedImages : []), entry].slice(-12);
     const dropCopy = () => { void fsp.unlink(dest).catch(() => {}); };
     try {
       const { transcribeScreenForMemory, awaitDescriptionWithin, notePendingImageDescription } = require('./services/screen/screenTranscription');
       const { SCREEN_UNDERSTANDING_TOTAL_BUDGET_MS } = require('./services/screen/ScreenUnderstandingService');
-      const { text, late } = await awaitDescriptionWithin(
-        Promise.resolve().then(() => transcribeScreenForMemory([dest], 'A picture the user attached to their meeting notes: describe what it shows, including any text, in a few sentences.')),
-        SCREEN_UNDERSTANDING_TOTAL_BUDGET_MS,
-      );
-      if (text) { entry.description = text; dropCopy(); }
-      else {
-        notePendingImageDescription(entry, late.then((lateText: string) => { if (lateText) entry.description = lateText; return lateText; }));
-        void late.then(dropCopy, dropCopy);
-      }
+      const described: Promise<string> = Promise.resolve()
+        .then(() => transcribeScreenForMemory([dest], 'A picture the user attached to their meeting notes: describe what it shows, including any text, in a few sentences.'))
+        .then((text: string) => { if (text?.trim()) entry.description = text.trim(); return text; });
+      notePendingImageDescription(entry, described);
+      void described.then(dropCopy, dropCopy);
+      await awaitDescriptionWithin(described, SCREEN_UNDERSTANDING_TOTAL_BUDGET_MS);
     } catch { dropCopy(); /* listed without a description */ }
-    const list = Array.isArray(meta.attachedImages) ? meta.attachedImages : [];
-    list.push(entry);
-    meta.attachedImages = list.slice(-12);
     return { count: meta.attachedImages.length };
   });
   // The notes window's "Shorten": one line, tightened by the user's model, kept only when it adds nothing.
