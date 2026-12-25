@@ -95,3 +95,27 @@ test('a build that never finishes is given up, and "Try again" starts afresh', a
         assert.equal(m.list()[0].status, 'ready', why);
     }
 });
+
+// Also in 3.3.3 (found 2026-12-26): the brief was on disk and no answer used it, until an update succeeded.
+for (const [how, during] of [
+    ['the update fails', () => { throw new RepoBriefApiError('repo_too_large', 'Too large', 422); }],
+    ['the app is closed during the update', () => ({ id: 'k', status: 'running', stage: 'fetching' })],
+]) {
+    test(`a ready brief is still used after a restart when ${how}`, async () => {
+        const store = new RepoBriefStore(fs.mkdtempSync(path.join(os.tmpdir(), 'repo-queue-')));
+        let answer = () => ({ id: 'j', status: 'ready', result: { ...result, generatedAt: '2026-12-26T00:00:00Z' } });
+        const open = () => new RepoBriefManager({ store, client: { request: async () => answer(), status: async () => answer() }, sleep: () => new Promise((r) => setTimeout(r, 5).unref()) });
+        const first = open();
+        first.add('github.com/a/b');
+        await settle();
+        assert.equal(first.readyBriefs().length, 1);
+        answer = during;
+        first.refresh('a/b');
+        await settle();
+        first.dispose();
+        const again = open();
+        await settle();
+        assert.equal(again.readyBriefs().length, 1);
+        again.dispose();
+    });
+}
