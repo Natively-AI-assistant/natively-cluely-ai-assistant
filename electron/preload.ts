@@ -951,6 +951,8 @@ interface ElectronAPI {
   onGeminiStreamError: (callback: (error: string, meta?: { streamId?: number | null; source?: string }) => void) => () => void;
 
   onUndetectableChanged: (callback: (state: boolean) => void) => () => void;
+  /** Settings > General > Usage statistics was switched, in whichever window. */
+  onUsageStatisticsChanged: (callback: (on: boolean) => void) => () => void;
   onSettingsWindowShown: (callback: () => void) => () => void;
   onGroqFastTextChanged: (callback: (enabled: boolean) => void) => () => void;
   onModelChanged: (callback: (modelId: string) => void) => () => void;
@@ -3120,6 +3122,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('undetectable-changed', subscription);
     return () => {
       ipcRenderer.removeListener('undetectable-changed', subscription);
+    };
+  },
+  onUsageStatisticsChanged: (callback: (on: boolean) => void) => {
+    const subscription = (_: any, on: boolean) => callback(on);
+    ipcRenderer.on('usage-statistics-changed', subscription);
+    return () => {
+      ipcRenderer.removeListener('usage-statistics-changed', subscription);
     };
   },
 

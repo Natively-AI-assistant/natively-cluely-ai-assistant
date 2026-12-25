@@ -1098,6 +1098,8 @@ export interface ElectronAPI {
   flushDatabase: () => Promise<{ success: boolean }>;
 
   onUndetectableChanged: (callback: (state: boolean) => void) => () => void;
+  /** Settings > General > Usage statistics was switched, in whichever window. */
+  onUsageStatisticsChanged: (callback: (on: boolean) => void) => () => void;
   onGroqFastTextChanged: (callback: (enabled: boolean) => void) => () => void;
   onModelChanged: (callback: (modelId: string) => void) => () => void;
   onModelSelectorShown: (callback: () => void) => () => void;

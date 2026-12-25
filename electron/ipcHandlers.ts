@@ -8716,6 +8716,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     } catch { /* that service reads the setting again at the next launch */ }
     // Turning it off discards what was queued now, not at the next timer tick.
     if (!enabled) void funnelTelemetry.tick();
+    // Each window reports to Google for itself (analytics.service.ts).
+    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed()) win.webContents.send('usage-statistics-changed', enabled);
     return { success: true };
   });
 

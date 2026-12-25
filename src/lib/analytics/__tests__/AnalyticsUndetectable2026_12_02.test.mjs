@@ -90,6 +90,6 @@ test('switching to undetectable after start stops every event and sets GA opt-ou
 test('App.tsx starts analytics through startAnalytics with the undetectable state, in every window', () => {
     const app = fs.readFileSync(new URL('../../../App.tsx', import.meta.url), 'utf8');
     assert.ok(!/analytics\.initAnalytics\(\);\s*\n\s*\n\s*if \(isLauncherWindow/.test(app), 'the old unconditional init is back');
-    assert.match(app, /analytics\.startAnalytics\(window\.electronAPI\?\.getUndetectable\)/);
+    assert.match(app, /analytics\.startAnalytics\(window\.electronAPI\?\.getUndetectable, window\.electronAPI\?\.getUsageStatistics\)/);
     assert.match(app, /onUndetectableChanged\?\.\(\(undetectable\) => \{\s*analytics\.setUndetectable\(undetectable\);/);
 });
