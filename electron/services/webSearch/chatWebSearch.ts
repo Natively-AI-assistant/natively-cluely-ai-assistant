@@ -64,20 +64,40 @@ const SEARCH_THE_NOUN = wordOf('insert|suggestions?|auto-?complete|type-?ahead|e
 // Asked for in so many words. Not after "don't" or "without".
 const NOT_REFUSED = "(?<!(?<![\\p{L}\\p{N}_])(?:don['’]?t|do\\s+not|without|never|no\\s+need\\s+to|instead\\s+of|sin|no)\\s+(?:(?:an?|any|the|use|using|do|doing|run|running|even|need\\s+to|have\\s+to|una?)\\s+){0,3})";
 const SEARCH_IT = anyOf(
-  `(?:search|browse|look|check)(?:ing)?\\s+(?:(?:it|this|that|them)\\s+)?(?:up\\s+)?(?:(?:on|in)\\s+)?(?:${THE_WEB}|online|(?:on\\s+)?google)`,
+  `(?:search|browse|look|check)\\s+(?:(?:it|this|that|them)\\s+)?(?:up\\s+)?(?:(?:on|in)\\s+)?(?:${THE_WEB}|online|(?:on\\s+)?google)`,
   `look\\s+(?:it|this|that|them)\\s+up\\s+${ONLINE}|google\\s+(?:it|this|that|them)`,
+  `(?:b[úu]scal[oa]s?|buscar(?:l[oa]s?)?|buscas?|busques?|mira|consulta|encuentra|investiga|averigua)\\s+${EN_LA_WEB}`,
+);
+// Inside a sentence the same words also tell what people do: "Most people check online before they
+// visit a store", "Users google it and land on our page" waited 8 s for a search (2026-12-25).
+const ENDS = '(?=\\s*(?:please|pls|for\\s+me)?[\\s.?!)]*(?:$|[.?!;,]))';
+const THEY = 'i|we|they|he|she|who|people|users?|customers?|clients?|visitors?|buyers?|shoppers?|still|probably|often|always|usually|mostly|sometimes';
+const NOT_THEIRS = `(?<!(?<![\\p{L}\\p{N}_])(?:${THEY})\\s+)`;
+const NOT_LOOKED_UP_BY_THEM = `(?<!(?<![\\p{L}\\p{N}_])(?:${THEY}|will|would|can|could|may|might)\\s+)`;
+const NOT_THEIRS_EITHER = `(?<!(?<![\\p{L}\\p{N}_])(?:${THEY}|will|would|can|could|may|might|to|just|first|then)\\s+)`;
+const DOING_IT = '(?:by|try|with)\\s+(?:search|brows|look|check)ing';
+const SEARCH_IT_INSIDE = anyOf(
+  `${NOT_THEIRS}(?:${DOING_IT}|search|browse|look|check)\\s+(?:(?:it|this|that|them)\\s+)?(?:up\\s+)?(?:(?:on|in)\\s+)?(?:${THE_WEB}|(?:on\\s+)?google)`,
+  `${DOING_IT}\\s+online`,
+  `${NOT_THEIRS_EITHER}(?:search\\s+(?:(?:it|this|that|them)\\s+)?online|(?:look|check|browse)\\s+online${ENDS}|google\\s+(?:it|this|that|them)${ENDS})`,
+  `${NOT_LOOKED_UP_BY_THEM}look\\s+(?:it|this|that|them)\\s+up\\s+${ONLINE}`,
   `(?:b[úu]scal[oa]s?|buscar(?:l[oa]s?)?|buscas?|busques?|mira|consulta|encuentra|investiga|averigua)\\s+${EN_LA_WEB}`,
 );
 const LOOK_IT_UP = 'look\\s+(?:it|this|that|them)\\s+up|b[úu]scal[oa]s?(?!\\s+en\\s)';
 const WEB_SEARCH = anyOf(
-  `(?<!(?:^|\\s)(?:is|does|are)\\s+(?:the\\s+)?)(?:web|online|internet|google)\\s+search(?:es)?(?!\\s+${SEARCH_THE_NOUN})`,
+  `(?<!(?:^|\\s)(?:is|does|are)\\s+(?:the\\s+)?)(?:web|online|internet|(?<=(?:do|run|use|using|with|via)\\s+(?:an?\\s+)?(?:quick\\s+)?)google)\\s+search(?:es)?(?!\\s+(?:${SEARCH_THE_NOUN}|volume|traffic|trends?|share|ux))`,
   `search\\s+web|b[úu]squeda\\s+(?:web|${EN_LA_WEB})`,
 );
 const ON_THE_WEB = `on\\s+${THE_WEB}|en\\s+(?:internet|la\\s+web)`;
 const request = (phrases: string): RegExp => new RegExp(
   `(?<![\\p{L}\\p{N}_])(?:(?:${POLITE}|(?:and|then|y)\\s+){0,4}(?:(?:(?:i\\s+)?need|do|run|use|using|with|try|make|perform|conduct|start|based\\s+on|haz|usa)\\s+)?(?:(?:an?|some|una)\\s+)?(?:(?:quick|deep)\\s+)?)?${NOT_REFUSED}(?:${phrases})(?:\\s+(?:please|pls))?(?![\\p{L}\\p{N}_])`, 'iu');
-const REQUESTED = request(anyOf(SEARCH_IT, LOOK_IT_UP, WEB_SEARCH, ON_THE_WEB));
-const REQUESTED_IN_HOW = request(SEARCH_IT);
+const REQUESTED = request(anyOf(SEARCH_IT_INSIDE, `${NOT_LOOKED_UP_BY_THEM}(?:${LOOK_IT_UP})(?!\\s+in\\s)`, WEB_SEARCH, ON_THE_WEB));
+const REQUESTED_BESIDE_A_TABLE = request(anyOf(SEARCH_IT_INSIDE, WEB_SEARCH, ON_THE_WEB));
+const REQUESTED_BESIDE_THEIR_WORK = request(SEARCH_IT_INSIDE);
+// "Explain what Acme does using web search", "Why did Tesla fall? web search".
+const REQUESTED_IN_HOW = request(anyOf(SEARCH_IT_INSIDE, `(?<=(?:^|[.,:;?!(\\n])\\s{0,20}|(?:use|using|with|via|do|run|based\\s+on)\\s+(?:an?\\s+)?(?:quick\\s+)?)(?:web|online|internet)\\s+search${ENDS}`));
+// "Build a table of Acme's competitors using web search".
+const REQUESTED_AT_THE_END = request('(?<=(?:using|based\\s+on)\\s+(?:an?\\s+)?)(?:web|online|internet)\\s+search(?=[\\s.?!)]*$)');
 // At the start of a sentence it is a request whatever the rest is about:
 // "Write a cover letter for Acme. Search the web for their values."
 const REQUESTED_AS_SENTENCE = new RegExp(`${SENTENCE_START}(?:${POLITE}|${FILLER}){0,4}${anyOf(
@@ -89,12 +109,12 @@ const A_LOOKUP_TABLE = wordRegex('hash(?:ed|ing)?|keys?|tables?|(?:hash)?maps?|d
 
 // A thing to build, or how something works.
 const TO_BUILD = `(?:(?:how\\s+(?:would|do|can|could|should|to)|explain\\s+how|let['’]?s|(?:i|we)\\s+(?:want|need|have)\\s+to|c[óo]mo)\\s+(?:(?:you|we|i|one|to)\\s+)?){0,2}`;
-const A_PIECE_OF_CODE = '(?:write|create|make|escrib\\p{L}+|crea\\p{L}*)\\s+(?:me\\s+)?(?:code|(?:an?|the|some|una?)\\s+(?:[\\p{L}-]+\\s+){0,3}(?:code|crawlers?|scrapers?|functions?|methods?|class(?:es)?|programs?|scripts?|algorithms?|apps?|applications?|apis?|services?|bots?|agents?|tools?|parsers?|engines?|components?|quer(?:y|ies)|tests?'
+const A_PIECE_OF_CODE = '(?:write|create|make|escrib\\p{L}+|crea\\p{L}*)\\s+(?:me\\s+)?(?:code|(?:an?|the|some|una?)\\s+(?:(?!(?:of|de|about|on|sobre|for|para)\\s)[\\p{L}-]+\\s+){0,3}(?:code|crawlers?|scrapers?|functions?|methods?|class(?:es)?|programs?|scripts?|algorithms?|apps?|applications?|apis?|services?|bots?|agents?|tools?|parsers?|engines?|components?|quer(?:y|ies)|tests?'
   + '|funci[óo]n(?:es)?|clases?|programas?|algoritmos?|servicios?|agentes?|buscador(?:es)?))';
 const BUILDING = new RegExp(`${OPENING}${TO_BUILD}${anyOf(
   '(?:design|implement|build|architect|develop|code|scale)(?:ing)?', '(?:diseñ|implement|constru|desarroll|program)\\p{L}+', A_PIECE_OF_CODE,
 )}(?![\\p{L}\\p{N}_])`, 'iu');
-const HOW_IT_WORKS = new RegExp(`${OPENING}${anyOf(
+const HOW_IT_WORKS = new RegExp(`${OPENING}(?:(?:tell|show|walk)\\s+me\\s+(?:through\\s+)?)?${anyOf(
   '(?:(?:explain|describe)\\s+)?(?:how|why)\\s+(?:do|does|did|is|are|was|were|can|could|would|should|to)', 'what\\s+happens', '(?:explain|describe)\\s+(?:how|why|what)',
   'what(?:\\s+is|\\s+are|[\'’]?s)\\s+(?:an?\\s+|the\\s+)?(?:web|online|internet)\\s+search', 'c[óo]mo|por\\s+qu[ée]',
 )}(?![\\p{L}\\p{N}_])`, 'iu');
@@ -120,9 +140,9 @@ const EXPLICIT_LEADING = new RegExp(`^[\\s¿¡]*(?:(?:${POLITE})*${anyOf(
 function searchRequest(text: string): RegExp | null {
   if (REQUESTED_AS_SENTENCE.test(text)) return REQUESTED_AS_SENTENCE;
   if (LOOK_IT_UP_AS_SENTENCE.test(text)) return LOOK_IT_UP_AS_SENTENCE;
-  if (BUILDING.test(text)) return null;
-  if (HOW_IT_WORKS.test(text) || A_LOOKUP_TABLE.test(text) || ABOUT_THEIR_WORK.test(text)) return REQUESTED_IN_HOW.test(text) ? REQUESTED_IN_HOW : null;
-  return REQUESTED.test(text) ? REQUESTED : null;
+  if (BUILDING.test(text)) return REQUESTED_AT_THE_END.test(text) ? REQUESTED_AT_THE_END : null;
+  const asked = ABOUT_THEIR_WORK.test(text) ? REQUESTED_BESIDE_THEIR_WORK : HOW_IT_WORKS.test(text) ? REQUESTED_IN_HOW : A_LOOKUP_TABLE.test(text) ? REQUESTED_BESIDE_A_TABLE : REQUESTED;
+  return asked.test(text) ? asked : null;
 }
 
 // Things a model's training data cannot know. Conservative on purpose: each
@@ -144,14 +164,15 @@ const ABOUT_THE_PERSON = wordRegex([
   "you(?:['’]ve|\\s+have)\\s+(?:ever\\s+|recently\\s+)?(?:\\p{L}{2,}ed|been|done|made|built|learnt|written|led|taken|given|grown)",
   '(?:are|were)\\s+you\\s+\\p{L}+ing',
   'do\\s+you\\s+(?:keep|stay|want|plan|like|enjoy|prefer|work|feel|manage|handle|approach|follow|see\\s+yourself|have\\s+(?:any\\s+|some\\s+)?(?:questions?|experience|plans?|time))',
-  'would\\s+you\\s+(?:like|say|describe|handle|change|do|be|want|consider|join|move)',
-  '(?:did|have|had|were|was|am)\\s+(?:we|i)',
+  'would\\s+you\\s+(?:say(?!\\s+(?:is|are|was|were)\\s)|like|describe(?!\\s+the\\s+(?:latest|newest))|handle|change|do|be|want|consider|join|move)',
+  '(?:did|have|had|were|was)\\s+(?:we|i)(?!\\s+(?:miss|have|had)\\s+(?:in\\s+the\\s+news|an?\\s+election|today))',
   '(?:t[úu]s?|mis?|nuestr[oa]s?|tu[oa]|mi[oa]|meu|minha|noss[oa])\\s+[úu]ltim[oa]s?', 'vuestr[oa]s?', 'te\\s+trae', 'hiciste', 'est[áa]s\\s+\\p{L}+ndo',
   '(?:sus?|seus?|suas?|suo)\\s+[úu]ltim[oa]s?\\s+(?:empleo|trabajo|puesto|proyecto|rol|cargo|experiencia|empresa|jefe|sueldo|salario|logro|reto|projeto|emprego|trabalho|progetto|lavoro|impiego|ruolo)',
-  'has\\s+(?!o[íi]do|le[íi]do)\\p{L}+(?:[ai]do|cho)',
+  // Not "What laws has Colorado passed this year?".
+  '(?<=(?:^|[¿,.]|qu[ée]|c[óo]mo|cu[áa]ndo|cu[áa]l|d[óo]nde|t[úu]|te|me|l[oa]s?|nos|ya|no|vez|proyectos?)\\s*)has\\s+(?!o[íi]do|le[íi]do)\\p{L}+(?:[ai]do|cho)',
 ].join('|'));
 /** "Design a news feed", "Build a stock price tracker"; not "build with the latest Next.js". */
-const A_THING_TO_BUILD = new RegExp(`${OPENING}${TO_BUILD}(?:(?:design|implement|build|code|diseña|implementa)\\s+(?:an?|your|una?|the(?!\\s+(?:latest|newest)))\\s|${A_PIECE_OF_CODE}(?![\\p{L}\\p{N}_]))`, 'iu');
+const A_THING_TO_BUILD = new RegExp(`${OPENING}${TO_BUILD}(?:(?:design|implement|build|code|diseña|implementa)\\s+(?:an?|your|una?|the(?!\\s+(?:latest|newest)))\\s(?!(?:[\\p{L}-]+\\s+)?(?:list|table|comparison|summary|overview|timeline|report|lista|tabla|comparaci[óo]n|resumen)\\s+(?:of|about|on|with|comparing|de|sobre|con)\\s)|${A_PIECE_OF_CODE}(?![\\p{L}\\p{N}_]))`, 'iu');
 
 /**
  * Whether a typed message should search, and with what query.
