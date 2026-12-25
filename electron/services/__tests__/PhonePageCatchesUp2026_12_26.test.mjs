@@ -22,7 +22,7 @@ function feed(entries) {
   const did = [];
   const box = vm.createContext({
     entries, clearedAt: 0, lives: {}, liveRaf: 0, droppedStreams: {}, did, clearTimeout() {},
-    timeOf: (t) => t, rebuildFeed() {}, endLive: () => null, awaitingEntry: () => ({}), validThumbs: () => [],
+    pinned: true, unseen: 0, updateJump() {}, timeOf: (t) => t, rebuildFeed() {}, endLive: () => null, awaitingEntry: (id, t) => ({ key: `p:${id}`, t, kind: 'pending', action: 'desktop', streamId: id, local: true }), validThumbs: () => [],
     removeEntry: (e) => { did.push(['removed', e.key]); box.entries.splice(box.entries.indexOf(e), 1); },
     expirePending: (e) => did.push(['nothing came back', e.key]),
     morph: (e, to) => did.push(['became', e.key, to.key]), appendEntry: (e) => did.push(['added', e.key]),
@@ -41,6 +41,38 @@ test('an answer finished while the phone was away ends the Thinking that waited 
   assert.deepEqual([...box.entries].map((e) => e.key), ['p2', 'old', 'a:w1']);
   box.onHistory([{ id: 'a:q1', role: 'assistant', content: 'Sorted keys.', createdAt: 7 }]);
   assert.deepEqual([...box.entries].map((e) => e.key), ['a:q1']);
+});
+
+test('a question typed here has one Thinking after the phone was away, and stands there once', () => {
+  const mine = (over) => ({ key: 'u:8', t: 4, kind: 'user', content: 'Why Kafka?', local: false, ...over });
+  const question = { id: 'u:8', role: 'user', awaiting: true, content: 'Why Kafka?', createdAt: 4 };
+  const confirmed = feed([mine(), thinking('p2')]);
+  confirmed.box.onHistory([question]);
+  assert.deepEqual([...confirmed.box.entries].map((e) => e.key), ['u:8', 'p:8']);
+  const sending = feed([mine({ key: 'u:local:1', local: true, state: 'sending' }), thinking('p2')]);
+  sending.box.onHistory([question]);
+  assert.deepEqual([...sending.box.entries].map((e) => e.key), ['u:8', 'p:8']);
+  // The same words asked before are another question.
+  const again = feed([mine({ key: 'u:3' }), mine({ key: 'u:local:1', local: true, state: 'sending' }), thinking('p2')]);
+  again.box.onHistory([{ ...question, id: 'u:3', awaiting: false }]);
+  assert.deepEqual([...again.box.entries].map((e) => e.key), ['u:local:1', 'p2', 'u:3']);
+});
+
+test('somebody reading further up keeps the place when the page connects again, and is told what is new', () => {
+  const run = (pinned, count) => {
+    const rows = []; const jumps = [];
+    // The browser puts the feed at its top when its rows are taken out.
+    const box = vm.createContext({ entries: Array.from({ length: count }, (_, i) => ({ key: `a:${i}`, t: i + 1, kind: 'assistant' })), clearedAt: 0, lives: {}, liveRaf: 0, pinned, unseen: 0, clearTimeout() {}, timeOf: (t) => t, updateEmpty() {}, validThumbs: () => [],
+      updateJump: () => jumps.push(box.unseen), feed: { scrollTop: 300, scrollHeight: 2_000 }, stick() { box.feed.scrollTop = 1_400; }, empty: {}, buildEntry: (e) => ({ key: e.key, remove() { rows.splice(rows.indexOf(this), 1); box.feed.scrollTop = 0; } }), feedInner: { get children() { return rows; }, appendChild: (n) => rows.push(n) } });
+    vm.runInContext(['takePending', 'rebuildFeed', 'onHistory'].map(own).join('\n'), box);
+    vm.runInContext('entries.forEach(function (e) { feedInner.appendChild(buildEntry(e)); });', box);
+    box.onHistory(Array.from({ length: 6 }, (_, i) => ({ id: `a:${i}`, role: 'assistant', content: 'x', createdAt: i + 1 })));
+    return { at: box.feed.scrollTop, rows: rows.length, pinned: box.pinned, jumps };
+  };
+  assert.deepEqual(run(false, 4), { at: 300, rows: 6, pinned: false, jumps: [2] });
+  assert.deepEqual(run(false, 6), { at: 300, rows: 6, pinned: false, jumps: [] });
+  assert.deepEqual(run(true, 4), { at: 1_400, rows: 6, pinned: true, jumps: [] });
+  assert.deepEqual(run(true, 0), { at: 1_400, rows: 6, pinned: true, jumps: [] }, 'opened for the first time');
 });
 
 test('an answer that ended without words is told at once, one the desktop asked just goes', () => {
