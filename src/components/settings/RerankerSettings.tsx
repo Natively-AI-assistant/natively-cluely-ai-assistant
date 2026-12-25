@@ -1223,10 +1223,9 @@ export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts 
         }
     };
 
-    // The main process tests whichever provider is SELECTED — it does not take
-    // one as an argument, and it must not, because probing a provider would
-    // otherwise mean quietly switching to it. So Test is offered only on the
-    // card that is already active.
+    // Without an argument the main process tests the reranker in use. The
+    // Custom Endpoint card names what it shows (provider, address, model, key);
+    // testing it switches nothing.
     const runTest = async (override?: { provider?: RerankerProvider; model?: string; apiKey?: string; endpoint?: string }) => {
         setTesting(true);
         setTestResult(null);

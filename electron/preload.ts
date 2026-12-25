@@ -2653,7 +2653,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setRerankerCustomEndpoint: (input: { url?: string; apiKey?: string }) => ipcRenderer.invoke('reranker:set-custom-endpoint', input),
   getCustomRerankerModels: () => ipcRenderer.invoke('reranker:get-custom-models'),
   getRerankerHostedProviders: () => ipcRenderer.invoke('reranker:hosted-providers'),
-  testReranker: (choice?: { model?: string }) => ipcRenderer.invoke('reranker:test', choice),
+  testReranker: (choice?: { model?: string; provider?: string; endpoint?: string; apiKey?: string }) => ipcRenderer.invoke('reranker:test', choice),
 
   // Direct model install: download a reranker without staging an extension.
   listLocalRerankerModels: () => ipcRenderer.invoke('reranker:list-local-models'),
