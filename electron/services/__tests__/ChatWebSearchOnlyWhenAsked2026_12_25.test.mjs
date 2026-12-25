@@ -313,7 +313,43 @@ const CURRENT = [
   'Implementing the latest version of Kafka',
 ];
 
+// "we", "always" and "to" beside "search the web" do not mean that somebody else searches.
+const ASKED_WITH_WE_OR_ALWAYS = [
+  ["Can we search the web for Acme's revenue", "Acme's revenue"],
+  ['Should we google it? Who acquired Slack', 'Who acquired Slack'],
+  ['Always search the web before you answer: who acquired Slack', 'before you answer: who acquired Slack'],
+  ['What does Acme earn? Make sure to search online', 'What does Acme earn?'],
+  ['Try to search online for the revenue of Acme', 'the revenue of Acme'],
+  ["I'd like to search online for the revenue of Acme", 'the revenue of Acme'],
+  ['You need to search online for the revenue of Acme', 'the revenue of Acme'],
+  ["What does Acme do? Don't forget to google it", 'What does Acme do?'],
+  // On the web, with a word that asks for something there.
+  ['Find reviews of Acme on the web', 'Find reviews of Acme'],
+  ['How many employees does Stripe have? On the web', 'How many employees does Stripe have?'],
+  ["Based on the web, what are Acme's values?", "what are Acme's values?"],
+  ["What do people on the internet say about Acme's culture?", "What do people say about Acme's culture?"],
+  ['The key competitors of Acme on the internet', 'The key competitors of Acme'],
+  ['Crea una tabla de servicios de nube en internet', 'Crea una tabla de servicios de nube'],
+];
+const ONLY_MENTIONED = [
+  'Our customers compare prices on the internet. How would you win them?', 'Have you sold anything on the internet before?', 'What is your experience with marketing on the web?',
+  'We publish our price list on the web. Is that a mistake?', 'Which of our competitors advertise on the internet?', 'What do you think about privacy on the internet?',
+  'Tell me about a time you found a wrong fact on the internet', 'How do you handle bad reviews on the internet?', 'My son spends five hours a day on the internet, what can I do?',
+  'Is it legal to record calls and put them on the internet?', 'Our shop is not on the web yet. What would you do first?', 'Write a paragraph about bullying on the internet',
+  'Which channels work better for us, the ones on the web or the shops?', 'Summarise what we said about selling on the web', 'What did the client say about their presence on the internet?',
+  'Vendemos seguros en internet. ¿Cómo captarías clientes?', '¿Qué opinas de la privacidad en internet?', 'Escribe un párrafo sobre el acoso en internet', '¿Tienes experiencia vendiendo en internet?',
+  'Based on the web analytics data, what is the bounce rate?', 'The bug only happens on the web, not on iOS. Where do I start?', 'Is it safe to store tokens on the web?',
+];
+
 describe('a typed question searches only when it asks to', () => {
+  test('"can we search", "always search", "make sure to search" ask for it as well', () => {
+    assert.deepEqual(ASKED_WITH_WE_OR_ALWAYS.map(([q]) => [q, inMeeting(q).kind, inMeeting(q).query]), ASKED_WITH_WE_OR_ALWAYS.map(([q, query]) => [q, 'explicit', query]));
+  });
+
+  test('a question that only mentions the internet does not wait for a search', () => {
+    assert.deepEqual(others(ONLY_MENTIONED, inMeeting, 'none'), []);
+  });
+
   test('coding and design questions never search, in a meeting or outside', () => {
     assert.deepEqual(others(CODING, inMeeting, 'none'), []);
     assert.deepEqual(others(CODING, outside, 'none'), []);
