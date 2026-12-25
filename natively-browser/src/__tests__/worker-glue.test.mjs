@@ -29,7 +29,7 @@ async function wake({ windows = [], front, pairing = { port: 4123, token: 't'.re
   });
   const tabs = () => windows.flatMap((w) => w.tabs.map((t) => ({ ...t, windowId: w.id })));
   const known = (w, types) => (types ?? ['normal', 'popup']).includes(w.type ?? 'normal');
-  const withTabs = (w) => w && { id: w.id, tabs: tabs().filter((t) => t.windowId === w.id) };
+  const withTabs = (w) => w && { id: w.id, type: w.type ?? 'normal', tabs: tabs().filter((t) => t.windowId === w.id) };
   globalThis.chrome = {
     runtime: { id: 'x', onMessage: event(), onStartup: event(), onInstalled: event(), getURL: (p) => p },
     storage: { local: area(pairing ? { pairing } : {}), session: area({}) },
@@ -133,6 +133,36 @@ test('a page in a window without tabs is captured when the user is in it', async
     await sleep(10);
     assert.equal(await hotkey(state), 31, type);
   }
+});
+
+test('a call in its own window is not captured in place of the page beside it', async () => {
+  for (const type of ['popup', 'app']) {
+    for (const url of ['https://meet.google.com/abc-defg-hij', 'https://teams.microsoft.com/v2/', 'https://app.zoom.us/wc/81234567890/join']) {
+      const { chrome, state } = await wake({ windows: [TWO()[0], { id: 3, type, tabs: [page(31, url)] }], front: 1 });
+      await sleep(40);
+      chrome.windows.onFocusChanged.fire(1);
+      await sleep(10);
+      state.front = 3; // clicks into the call
+      chrome.windows.onFocusChanged.fire(3);
+      await sleep(10);
+      assert.equal(await hotkey(state), 11, `${type}, ${url}`);
+      const realNow = Date.now;
+      Date.now = () => realNow() + 20 * 60_000;
+      try { assert.equal(await hotkey(state), 11, `${type}, ${url}, twenty minutes later`); } finally { Date.now = realNow; }
+    }
+  }
+});
+
+test('a call is captured when it is all there is, or a tab of the window the user is in', async () => {
+  const only = await wake({ windows: [{ id: 3, type: 'app', tabs: [page(31, 'https://meet.google.com/abc-defg-hij')] }], front: 3 });
+  await sleep(40);
+  assert.equal(await hotkey(only.state), 31);
+  // A problem pasted into the chat of a call in an ordinary window: as before.
+  const { chrome, state } = await wake({ windows: [TWO()[0], { id: 2, tabs: [page(21, 'https://meet.google.com/abc-defg-hij')] }], front: 2 });
+  await sleep(40);
+  chrome.windows.onFocusChanged.fire(2);
+  await sleep(10);
+  assert.equal(await hotkey(state), 21);
 });
 
 test('the tab list stays short, also with a document in an address', async () => {
