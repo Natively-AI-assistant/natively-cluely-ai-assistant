@@ -40,7 +40,11 @@ const HF_HOST = 'huggingface.co';
 const METADATA_TIMEOUT_MS = 20_000;
 /** Time allowed for the response HEADERS. The body itself is not on a clock. */
 const CONNECT_TIMEOUT_MS = 30_000;
-const MAX_RESUME_ATTEMPTS = 3;
+/** Waits between the tries. Without them all three were used up within 10 ms of a lost connection, and a model of
+ *  several hundred megabytes failed because the Wi-Fi changed (2026-12-26). */
+const RESUME_DELAYS_MS = [2_000, 8_000];
+/** A try that brought at least this much was a drop, not a dead server: the count starts again. */
+const PROGRESS_BYTES = 1024 * 1024;
 /** Waits between tries at moving a finished download into place while the old file is held open. */
 const COMMIT_RETRY_DELAYS_MS = [150, 400, 1000];
 
@@ -59,6 +63,8 @@ export interface HuggingFaceDownloaderOptions {
   /** Optional token for gated repos. Sent as a bearer header, never in a URL. */
   getToken?: () => string | undefined;
   logger?: { info(msg: string): void; warn(msg: string): void };
+  /** For tests: the waits between tries. */
+  resumeDelaysMs?: number[];
 }
 
 /**
@@ -189,7 +195,8 @@ export class HuggingFaceModelDownloader implements ModelDownloader {
     // reads as a bug.
     let totalBytes = model.approxBytes > 0 ? model.approxBytes : 0;
 
-    for (let attempt = 0; attempt < MAX_RESUME_ATTEMPTS; attempt++) {
+    const delays = this.options.resumeDelaysMs ?? RESUME_DELAYS_MS;
+    for (let attempt = 0; attempt <= delays.length; attempt++) {
       if (signal.aborted) throw new Error('download cancelled');
 
       const already = safeSize(partPath);
@@ -291,11 +298,18 @@ export class HuggingFaceModelDownloader implements ModelDownloader {
         // finished .part with 416 or with the full body) and then fail at the
         // same rename: two more downloads of a multi-gigabyte model for nothing.
         if (e instanceof CommitFailedError) throw e;
-        const last = attempt === MAX_RESUME_ATTEMPTS - 1;
+        if (safeSize(partPath) - already >= PROGRESS_BYTES) attempt = 0;
+        // Refused is refused: asking again would only make the user wait for the same answer.
+        const last = attempt === delays.length || /^HTTP (?:401|403|404|410|451) /.test(errText(e));
         this.options.logger?.warn(
           `[extensions] download attempt ${attempt + 1} for ${model.key} failed: ${errText(e)}${last ? '' : '; resuming'}`,
         );
         if (last) throw e;
+        await new Promise<void>((resolve) => {
+          const done = () => { clearTimeout(timer); signal.removeEventListener('abort', done); resolve(); };
+          const timer = setTimeout(done, delays[attempt]);
+          signal.addEventListener('abort', done, { once: true });
+        });
       }
     }
   }

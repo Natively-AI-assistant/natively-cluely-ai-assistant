@@ -321,6 +321,7 @@ test('a persistent HTTP error eventually throws, bounded', async () => {
   let attempts = 0;
   const dl = new HuggingFaceModelDownloader({
     logger: { info: () => {}, warn: () => {} },
+    resumeDelaysMs: [1, 1],
     fetchImpl: async (url) => {
       if (String(url).includes('/api/models/')) return metadataResponse('abc');
       attempts += 1;
@@ -610,4 +611,66 @@ test('a file that is only held for a moment is moved into place without fetching
   assert.equal(fs.readFileSync(dest, 'utf8'), 'replacement');
   assert.equal(bodyFetches, 1);
   assert.equal(fs.existsSync(`${dest}.part`), false, 'no debris');
+});
+
+// ── a lost connection ─────────────────────────────────────────────────────
+// All three tries were used up within 10 ms, so a change of Wi-Fi failed a download of hundreds of megabytes (2026-12-26).
+
+test('a try waits before the next one, and a cancel does not wait', async () => {
+  const dir = tmpDir();
+  const tries = [];
+  const dl = new HuggingFaceModelDownloader({
+    logger: { info: () => {}, warn: () => {} },
+    resumeDelaysMs: [60, 5_000],
+    fetchImpl: async (url) => {
+      if (String(url).includes('/api/models/')) return metadataResponse('abc');
+      tries.push(performance.now());
+      throw new TypeError('fetch failed');
+    },
+  });
+  const stop = new AbortController();
+  const started = performance.now();
+  setTimeout(() => stop.abort(), 200);
+  await assert.rejects(() => dl.download(MODEL, path.join(dir, MODEL.file), () => {}, stop.signal), /cancelled/);
+  assert.equal(tries.length, 2);
+  assert.ok(tries[1] - tries[0] >= 55, 'the first wait');
+  assert.ok(performance.now() - started < 2_000, 'the cancel ends the second wait');
+});
+
+test('a connection that drops again and again finishes as long as data arrives', async () => {
+  const dir = tmpDir();
+  const dest = path.join(dir, MODEL.file);
+  const whole = Buffer.alloc(7 * 1024 * 1024, 'm');
+  let tries = 0;
+  const dl = new HuggingFaceModelDownloader({
+    logger: { info: () => {}, warn: () => {} },
+    resumeDelaysMs: [1, 1],
+    fetchImpl: async (url, init) => {
+      if (String(url).includes('/api/models/')) return metadataResponse('abc');
+      tries += 1;
+      const from = Number(/bytes=(\d+)-/.exec(init?.headers?.Range ?? '')?.[1] ?? 0);
+      const piece = whole.subarray(from, from + 1024 * 1024);
+      const more = from + piece.length < whole.length;
+      let sent = false;
+      return { ok: true, status: from ? 206 : 200, headers: { get: (k) => (k.toLowerCase() === 'content-length' ? String(whole.length - from) : null) },
+        body: new ReadableStream({ async pull(c) { if (!sent) { sent = true; c.enqueue(new Uint8Array(piece)); return; } await new Promise((r) => setTimeout(r, 20)); if (more) c.error(new TypeError('terminated')); else c.close(); } }) };
+    },
+  });
+  await dl.download({ ...MODEL, approxBytes: whole.length }, dest, () => {}, new AbortController().signal);
+  assert.equal(tries, 7);
+  assert.ok(fs.readFileSync(dest).equals(whole));
+});
+
+test('a refusal is said at once', async () => {
+  let tries = 0;
+  const dl = new HuggingFaceModelDownloader({
+    logger: { info: () => {}, warn: () => {} },
+    fetchImpl: async (url) => {
+      if (String(url).includes('/api/models/')) return metadataResponse('abc');
+      tries += 1;
+      return { ok: false, status: 403, headers: { get: () => null }, body: null };
+    },
+  });
+  await assert.rejects(() => dl.download(MODEL, path.join(tmpDir(), MODEL.file), () => {}, new AbortController().signal), /HTTP 403/);
+  assert.equal(tries, 1);
 });

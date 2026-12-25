@@ -48,6 +48,8 @@ describe('non-chat ids are not chat models', () => {
     'gpt-4o-mini-tts-2025-12-15', 'gpt-4o-mini-tts', 'gpt-4o-transcribe', 'gpt-4o-mini-transcribe',
     'gpt-4o-realtime-preview', 'gpt-realtime', 'gpt-4o-audio-preview', 'gpt-audio', 'gpt-image-1',
     'gpt-4o-search-preview', 'gemini-2.5-flash-preview-tts', 'gemini-embedding-001',
+    // Served by /v1/responses only: chat/completions answers 400 (2026-12-26).
+    'gpt-5.5-pro', 'gpt-5-pro-2025-10-06', 'o3-pro', 'gpt-5.3-codex', 'o4-mini-deep-research',
   ];
   for (const id of NON_CHAT) {
     test(`${id} is rejected by both classifiers`, () => {
@@ -57,7 +59,7 @@ describe('non-chat ids are not chat models', () => {
     });
   }
 
-  for (const id of ['gpt-5.4', 'gpt-5.4-mini', 'gemini-3.8-flash', 'gemini-3.1-pro-preview', 'claude-sonnet-4-6', 'qwen/qwen3.8-27b']) {
+  for (const id of ['gpt-5.4', 'gpt-5.4-mini', 'gemini-2.5-pro', 'gemini-3.8-flash', 'gemini-3.1-pro-preview', 'claude-sonnet-4-6', 'qwen/qwen3.8-27b']) {
     test(`${id} is still a chat model`, () => {
       assert.equal(isNonChatModelId(id), false);
       assert.notEqual(classifyTextModel(id), null);

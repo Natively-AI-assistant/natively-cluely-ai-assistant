@@ -332,8 +332,16 @@ function isClaudeModelId(lowerModelId: string): boolean {
  * Matched on whole `-` separated words so "gpt-5.4" style ids never trip it.
  */
 const NON_CHAT_MODEL_RE = /(?:^|[-_/.])(tts|transcribe|whisper|audio|realtime|image|embedding|embed|moderation|search|speech)(?:$|[-_/.\d])/;
+/**
+ * OpenAI ids that only /v1/responses serves; chat/completions answers them with 400. The model picker leaves them out
+ * (modelFetcher.filterOpenAIModels), but the check every 14 days took "gpt-5.5-pro" for the newest chat model, and a
+ * search over the meetings then ended in "All AI services are currently unavailable" for users of an own OpenAI key
+ * (2026-12-26).
+ */
+const RESPONSES_ONLY_MODEL_RE = /^(?:gpt-|o\d).*(?:codex|deep-research|computer-use|-pro(?:-|$))/;
 export function isNonChatModelId(modelId: string): boolean {
-  return NON_CHAT_MODEL_RE.test(String(modelId || '').toLowerCase());
+  const id = String(modelId || '').toLowerCase();
+  return NON_CHAT_MODEL_RE.test(id) || RESPONSES_ONLY_MODEL_RE.test(id);
 }
 
 export function classifyModel(modelId: string): ModelFamily | null {
