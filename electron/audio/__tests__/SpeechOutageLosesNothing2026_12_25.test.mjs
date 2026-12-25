@@ -412,15 +412,31 @@ describe('a provider that cannot be asked again (Natively)', () => {
         assert.equal(heard(m.handed[2]).includes('w200 '), false, 'only what came back without text');
     });
 
-    test('a noise nobody can write down is sent again twice, not at every restart', async () => {
+    test('a noise nobody can write down is sent again four times at most, not at every restart', async () => {
         const m = meeting(nobody);
         m.onRestart = () => m.c.onConnected('system', 'planned');
         await m.say(1, 3_000);
         assert.ok(m.restarts.length >= 5, `ten minutes of it: ${m.restarts.length} restarts`);
         const sent = m.handed.filter((p) => p.length).map((p) => heard(p).split(' '));
-        assert.equal(sent.length, 2);
+        assert.equal(sent.length, 4);
         assert.ok(sent.every((s) => s.length > 50));
         assert.equal(new Set(sent.flat()).size, sent.flat().length, 'no word a third time');
+    });
+
+    test('and once more only when the other channel\'s text shows that the service works', async () => {
+        const m = meeting(nobody);
+        m.onRestart = () => m.c.onConnected('system', 'planned');
+        for (let n = 1; n <= 3_000; n += 10) { await m.say(n, n + 9); m.c.onTranscript('mic', `line ${n}`, true); }
+        assert.ok(m.restarts.length >= 5);
+        assert.equal(m.handed.filter((p) => p.length).length, 2);
+    });
+
+    test('a service that takes the audio of both channels and answers nothing for two minutes: every new connection gets what was said', async () => {
+        const m = meeting(nobody);
+        m.onRestart = () => m.c.onConnected('system', 'planned');
+        await m.say(1, 650);
+        assert.equal(m.restarts.length, 3);
+        assert.ok(m.handed.every((p) => heard(p).split(' ').length >= 70), m.handed.map((p) => heard(p).split(' ').length).join());
     });
 });
 

@@ -9,6 +9,7 @@ import { streamingStttWsOptions } from './dnsHelpers';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { nextVoiceEpoch, voiceIdFromLabel } from './sttDiarization';
 import { SttReopenMark, type SttReopen } from './sttReopen';
+import { GAP_DEFAULTS, pcmRms } from './sttGapRecovery';
 import { ServerDoor } from './serverDoor';
 
 /**
@@ -157,12 +158,16 @@ export class NativelyProSTT extends EventEmitter {
     // Audio waiting for a connection. As much of it as the server itself keeps for
     // a replay, 30 s (2.9 MB at 48 kHz): what is dropped here is lost for good, since
     // this provider cannot be asked again afterwards (sttGapRecovery.ts), and 10 s
-    // were too few for a network that is away for 15 (2026-12-25). Above it the
-    // oldest goes. We emit an event so the UI can surface the loss; we log a single
+    // were too few for a network that is away for 15 (2026-12-25). Above it pauses go,
+    // then the oldest. We emit an event so the UI can surface the loss; we log a single
     // rate-limited warning per session so operators can correlate with reconnect storms.
     private buffer: Buffer[] = [];
     private bufferedBytes = 0;
     private static readonly BUFFER_MAX_MS = 30_000;
+    /** What stays of a pause when the buffer is full: enough to end a sentence. */
+    private static readonly KEPT_PAUSE_MS = 700;
+    /** Audio buffered since the pauses were last taken out. */
+    private bytesSincePauses = Infinity;
     private bufferOverflowReported = false;
     private bufferDroppedChunks = 0;
 
@@ -573,6 +578,7 @@ export class NativelyProSTT extends EventEmitter {
         this.closeUpstream();
         this.buffer = [];
         this.bufferedBytes = 0;
+        this.bytesSincePauses = Infinity;
         // Reset overflow counters so the next session's logs reflect its own
         // outage state, not stale numbers from the prior session — otherwise a
         // brand-new reconnect prints e.g. "47 chunks dropped during outage"
@@ -599,9 +605,11 @@ export class NativelyProSTT extends EventEmitter {
         if (!this.isConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
             this.buffer.push(chunk);
             this.bufferedBytes += chunk.length;
+            this.bytesSincePauses += chunk.length;
             // Cap buffer to prevent unbounded memory growth. Beyond BUFFER_MAX_MS
             // the oldest audio goes, but the loss must NOT be silent.
             const maxBytes = this.sampleRate * this.audioChannels * 2 * NativelyProSTT.BUFFER_MAX_MS / 1000;
+            if (this.bufferedBytes > maxBytes) this.dropPauses();
             while (this.bufferedBytes > maxBytes && this.buffer.length > 1) {
                 this.bufferedBytes -= this.buffer.shift()!.length;
                 this.bufferDroppedChunks++;
@@ -624,6 +632,24 @@ export class NativelyProSTT extends EventEmitter {
             console.log(`[NativelyProSTT:${this.channel}] Sent chunk #${this._chunksSent} (${chunk.length}B) to server`);
         }
         this.ws.send(chunk);
+    }
+
+    /**
+     * The buffer is full: silence goes before words. On each channel about half of a
+     * conversation is silence, and after 45 s without a network 15 s of what was said
+     * were gone while as much of nothing was sent (2026-12-25).
+     */
+    private dropPauses(): void {
+        const bytesPerMs = this.sampleRate * this.audioChannels * 2 / 1000;
+        // Nothing new to find before another second of audio is in.
+        if (this.bytesSincePauses < 1_000 * bytesPerMs) return;
+        this.bytesSincePauses = 0;
+        let quiet = 0;
+        this.buffer = this.buffer.filter((chunk) => {
+            quiet = pcmRms(chunk) < GAP_DEFAULTS.speechRms ? quiet + chunk.length : 0;
+            return quiet <= NativelyProSTT.KEPT_PAUSE_MS * bytesPerMs;
+        });
+        this.bufferedBytes = this.buffer.reduce((sum, chunk) => sum + chunk.length, 0);
     }
 
     /** Injected silence goes straight to an OPEN socket and is never buffered:
@@ -1024,6 +1050,7 @@ export class NativelyProSTT extends EventEmitter {
         const pending = this.buffer;
         this.buffer = [];
         this.bufferedBytes = 0;
+        this.bytesSincePauses = Infinity;
         if (this.bufferDroppedChunks > 0) {
             console.warn(`[NativelyProSTT:${this.channel}] Reconnected — flushing ${pending.length} buffered chunks; ${this.bufferDroppedChunks} were dropped during outage`);
         }

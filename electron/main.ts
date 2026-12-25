@@ -10129,6 +10129,8 @@ export class AppState {
     // disagree for exactly this value.
     this.googleSTT?.setRecognitionLanguage(key);
     this.googleSTT_User?.setRecognitionLanguage(key);
+    this.sttGap.onLanguageChanged('system');
+    this.sttGap.onLanguageChanged('mic');
     this.processingHelper.getLLMHelper().setSttLanguage(key);
   }
 
