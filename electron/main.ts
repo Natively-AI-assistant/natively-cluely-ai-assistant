@@ -13537,6 +13537,7 @@ if (process.env.THINKING_MATRIX === '1') {
     native: loadNativeModule(),
     self: { pid: process.pid, execPath: process.execPath },
     isMeetingActive: () => appState.getIsMeetingActive(),
+    muted: () => meetingMuteSync.isMuted(),
     promptsBlocked: () => nativePromptsBlocked(() => appState.getUndetectable()) || appState.getDisguise() !== 'none',
     events: () => {
       try {

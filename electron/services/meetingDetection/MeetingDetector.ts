@@ -8,16 +8,20 @@
  * longer); it is announced once, and only announced again after it
  * has been gone for `rearmMs` (a new call). While a Natively meeting runs,
  * whatever call is on counts as handled, so stopping Natively mid-call doesn't
- * prompt for that same call.
+ * prompt for that same call; a call already over when Natively's meeting ends
+ * is forgotten, so the next one is announced however soon it starts.
  *
  * Timers and clock are injected for the tests; polling runs only while enabled.
  */
 import { detectMeeting, type DetectInput, type Detection } from './detectMeeting';
+import { appOfProcess } from './meetingApps';
 
 export interface MeetingDetectorDeps {
     /** Everything detectMeeting needs, read fresh on each poll. */
     read: () => DetectInput;
     isMeetingActive: () => boolean;
+    /** The user is muted in the meeting app: some let go of the microphone for it, and the call goes on. */
+    muted?: () => boolean;
     onDetected: (detection: Detection) => void;
     /**
      * An announced call is no longer seen (once, until it is seen again),
@@ -77,6 +81,9 @@ export class MeetingDetector {
     private hadMicList = false;
     /** Reads skipped in a row as failed. */
     private skippedReads = 0;
+    /** At the last poll: a Natively meeting ran, and the user was muted in it. */
+    private wasActive = false;
+    private wasMuted = false;
 
     constructor(private readonly deps: MeetingDetectorDeps, options: MeetingDetectorOptions = {}) {
         this.pollMs = options.pollMs ?? 2_000;
@@ -99,6 +106,7 @@ export class MeetingDetector {
             this.calls.clear();
             this.hadMicList = false;
             this.skippedReads = 0;
+            this.wasActive = this.wasMuted = false;
         }
     }
 
@@ -126,7 +134,17 @@ export class MeetingDetector {
             const input = this.deps.read();
             if (input.micUsers !== null) this.hadMicList = true;
             else if (this.hadMicList) failed = true;
-            if (!failed) detection = detectMeeting(input);
+            if (!failed) {
+                detection = detectMeeting(input);
+                // A call known by its window's title is still on behind another tab: its
+                // browser keeps the microphone. Taken as over after a minute, it was
+                // offered again when the tab came back, or started by itself, after the
+                // user had said Not now or pressed Stop (2026-12-25).
+                for (const p of input.micUsers ?? []) {
+                    const inBrowser = `browser:${appOfProcess(input.platform, p)?.name}:`;
+                    for (const [id, call] of this.calls) if (call.announced && id.startsWith(inBrowser)) call.lastSeen = now;
+                }
+            }
         } catch (err) {
             console.warn('[MeetingDetector] reading the signals failed:', (err as Error)?.message);
             failed = true;
@@ -168,6 +186,13 @@ export class MeetingDetector {
                 }
             }
         }
+        const active = this.deps.isMeetingActive();
+        if (this.wasActive && !active && !this.wasMuted) {
+            const over = [...this.calls.values()].filter((c) => c.lastSeen < now).map((c) => c.lastSeen);
+            for (const [id, c] of this.calls) if (c.lastSeen < now || over.some((at) => c.firstSeen > at)) this.calls.delete(id);
+        }
+        this.wasActive = active;
+        this.wasMuted = active && this.deps.muted?.() === true;
         this.lastTickAt = now;
         for (const [id, call] of this.calls) {
             // An announced call missing from this poll: whoever waits on it
