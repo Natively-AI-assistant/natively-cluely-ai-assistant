@@ -43,6 +43,7 @@
  */
 
 import type { SttReopen } from './sttReopen';
+import { isWrittenWithoutSpaces, spokenSentences, spokenWords } from '../utils/spokenWords';
 
 export type SttSource = 'mic' | 'system';
 
@@ -389,7 +390,10 @@ export function splitIntoSpeechClips(frames: readonly PcmFrame[], opts: Partial<
 // ── De-duplication against the live transcript ───────────────────────────
 
 function words(text: string): string[] {
-    return text.toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}']+/gu, ' ').trim().split(' ').filter(Boolean);
+    const lower = text.toLowerCase().normalize('NFC');
+    // Cut at its signs, a line in Japanese or Chinese was one word: known only when all of it was heard the same.
+    if (isWrittenWithoutSpaces(lower)) return spokenWords(lower);
+    return lower.replace(/[^\p{L}\p{N}']+/gu, ' ').trim().split(' ').filter(Boolean);
 }
 
 /**
@@ -412,13 +416,23 @@ export function isCoveredByLive(text: string, liveTexts: readonly string[], thre
 
 /** Shorter microphone lines are never called echo (micEchoGuard.ts). */
 export const MIC_ECHO_MIN_WORDS = 3;
+/** In a script without spaces, where the word splitter makes three or four of a short "yes, I see". */
+export const MIC_ECHO_MIN_WORDS_UNSPACED = 5;
 /** Share of a microphone line's word pairs the interviewer must have said. */
 export const MIC_ECHO_PAIR_SHARE = 0.7;
+/** The end of a question in Japanese, Chinese and Thai, polite endings behind it or not. */
+const ASKS_AT_THE_END = /(?:か|かな|の|吗|嗎|嘛|吧|呢|么|麼|ไหม|มั้ย|หรือ|เปล่า|ล่ะ)(?:ね|ครับ|คะ|ค่ะ|นะ)*[\s。.!！]*$|[?？]\s*$/;
 
 /** Whether a microphone line is the other side's voice out of the user's loudspeakers: it repeats what they said. */
 export function repeatsTheOtherSide(text: string, heard: readonly string[]): boolean {
-    if (heard.length === 0 || text.split(/\s+/).filter(Boolean).length < MIC_ECHO_MIN_WORDS) return false;
-    return isCoveredByLive(text, heard, MIC_ECHO_PAIR_SHARE);
+    const unspaced = isWrittenWithoutSpaces(text);
+    if (heard.length === 0 || spokenWords(text).length < (unspaced ? MIC_ECHO_MIN_WORDS_UNSPACED : MIC_ECHO_MIN_WORDS)) return false;
+    if (!isCoveredByLive(text, heard, MIC_ECHO_PAIR_SHARE)) return false;
+    if (!unspaced || ASKS_AT_THE_END.test(text)) return true;
+    // There an answer can repeat the question word for word without its end: "火曜日でいいですか"
+    // (is Tuesday okay?), "火曜日でいいです". That is the user.
+    const asked = heard.flatMap(spokenSentences).filter((line) => ASKS_AT_THE_END.test(line));
+    return !isCoveredByLive(text, asked, MIC_ECHO_PAIR_SHARE);
 }
 
 let segmenter: Intl.Segmenter | null = null;
