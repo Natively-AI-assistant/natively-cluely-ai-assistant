@@ -307,6 +307,26 @@ describe('OpenAI: gpt-live-transcribe first, committed at the local speech end',
     done();
   });
 
+  test('server-VAD models: a pause of 1.4 s, and both halves are finals when their text is there (2026-12-26)', () => {
+    const { stt, done } = ready(1);
+    const out = [];
+    stt.on('transcript', (t) => out.push(`${t.isFinal ? 'F' : 'P'}:${t.text}`));
+    const buffer = (what, item_id) => stt._handleWsMessage({ type: `input_audio_buffer.${what}`, item_id });
+    const text = (what, item_id, more) => stt._handleWsMessage({ type: `conversation.item.input_audio_transcription.${what}`, item_id, ...more });
+    buffer('speech_started', 'a'); buffer('speech_stopped', 'a');
+    text('delta', 'a', { delta: 'Tell me' });
+    buffer('speech_started', 'b');
+    text('completed', 'a', { transcript: 'Tell me about a project' });
+    buffer('speech_stopped', 'b');
+    text('completed', 'b', { transcript: 'that changed late.' });
+    assert.deepEqual(out, ['P:Tell me', 'F:Tell me about a project', 'F:that changed late.']);
+    buffer('speech_started', 'c'); buffer('speech_stopped', 'c');
+    text('delta', 'c', { delta: 'And' });
+    text('failed', 'c', { error: { code: 'audio_unintelligible' } });
+    assert.deepEqual(out.slice(3), ['P:And', 'F:And']);
+    done();
+  });
+
   test('stop() finalizes pending live text (nothing more will complete)', () => {
     const { stt } = ready();
     const finals = [];

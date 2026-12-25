@@ -14,87 +14,117 @@
  * as ended, and the completed event that follows finalizes it
  * (takeAwaitedFinal). Word-level completeds that arrive BEFORE the stop keep
  * the original behaviour.
+ *
+ * MORE THAN ONE TURN (2026-12-26): who goes on speaking a moment after a pause
+ * starts the next turn before the text of the last one has come. That start used
+ * to forget that a turn was waiting: its final came only when the next one ended,
+ * the next one's a whole turn later, and words already shown were there twice.
+ * Stopped turns now wait in a row, and a text goes to the turn it belongs to: by
+ * its item_id (the order of completed events is not guaranteed), without one to
+ * the turn that has waited longest.
  */
 
-export class OpenAITranscriptTurnCoalescer {
-    private deltaAccum = '';
-    private completedSegments: string[] = [];
-    /** speech_stopped already passed with no text: the next completed is this turn's final. */
-    private awaitingCompletion = false;
-    /** ...and that completed has arrived. */
-    private awaitedCompleted = false;
+interface Turn {
+    id?: string;
+    deltas: string;
+    completed: string[];
+    /** Stopped, and its completed event has come (possibly without any words). */
+    done?: boolean;
+}
 
-    /** Begin a new speech turn; flushes any uncommitted prior turn. */
-    onSpeechStarted(): string | null {
-        this.awaitingCompletion = false;
-        this.awaitedCompleted = false;
-        const orphan = this.takeFinal();
-        this.deltaAccum = '';
-        this.completedSegments = [];
+const newTurn = (id?: string): Turn => ({ id, deltas: '', completed: [] });
+
+/** Turns waiting for a text that never came (the service failed on them) are not kept for ever. */
+const MAX_WAITING = 8;
+
+function textOf(turn: Turn): string | null {
+    const joined = turn.completed.join(' ');
+    const deltas = turn.deltas.trim();
+    return (joined.length >= deltas.length ? joined : deltas) || null;
+}
+
+export class OpenAITranscriptTurnCoalescer {
+    /** The turn being spoken. */
+    private open: Turn = newTurn();
+    /** Turns that stopped without a text, which is still to come; the oldest first. */
+    private waiting: Turn[] = [];
+
+    /** Begin a new speech turn; hands out the text of a turn that never stopped. */
+    onSpeechStarted(itemId?: string): string | null {
+        const orphan = textOf(this.open);
+        this.open = newTurn(itemId);
         return orphan;
     }
 
-    /** Append incremental delta text; returns accumulated partial for UI preview. */
-    onDelta(delta: string): string | null {
-        if (!delta) return this.getPartialText();
-        this.deltaAccum += delta;
-        return this.getPartialText();
+    /** Append incremental delta text; returns that turn's text so far for UI preview. */
+    onDelta(delta: string, itemId?: string): string | null {
+        const turn = this.turnOf(itemId);
+        turn.deltas += delta;
+        return textOf(turn);
     }
 
-    /** Record a per-item completed segment without emitting a final turn yet. */
-    onCompleted(transcript: string): string | null {
-        if (this.awaitingCompletion) this.awaitedCompleted = true;
+    /** Record a completed segment without emitting a final turn yet; returns that turn's text so far. */
+    onCompleted(transcript: string, itemId?: string): string | null {
+        const turn = this.turnOf(itemId);
         const text = transcript.trim();
         if (text) {
-            this.completedSegments.push(text);
-            const joined = this.completedSegments.join(' ');
-            if (joined.length > this.deltaAccum.length) {
-                this.deltaAccum = joined;
-            }
+            turn.completed.push(text);
+            // Deltas of a next segment go on from here.
+            const joined = turn.completed.join(' ');
+            if (joined.length > turn.deltas.length) turn.deltas = joined;
         }
-        return this.getPartialText();
+        if (turn !== this.open) turn.done = true;
+        return textOf(turn);
+    }
+
+    /** The service could not transcribe this turn: nothing more will come for it. */
+    onFailed(itemId?: string): string | null {
+        const turn = this.turnOf(itemId);
+        if (turn === this.open) return null;
+        this.waiting.splice(this.waiting.indexOf(turn), 1);
+        return textOf(turn);
     }
 
     /** End of utterance — emit one coalesced final turn (or await its transcription). */
-    onSpeechStopped(): string | null {
-        const text = this.takeFinal();
-        this.awaitingCompletion = text === null;
-        this.awaitedCompleted = false;
-        return text;
+    onSpeechStopped(itemId?: string): string | null {
+        const turn = this.open;
+        this.open = newTurn();
+        const text = textOf(turn);
+        if (text) return text;
+        if (itemId) turn.id = itemId;
+        this.waiting.push(turn);
+        if (this.waiting.length > MAX_WAITING) this.waiting.shift();
+        return null;
     }
 
     /**
      * Call after onCompleted(): the final for a turn whose speech_stopped came
-     * before its transcription, or null when no stopped turn is waiting.
+     * before its transcription, or null when no stopped turn is complete.
      */
     takeAwaitedFinal(): string | null {
-        if (!this.awaitingCompletion || !this.awaitedCompleted) return null;
-        this.awaitingCompletion = false;
-        this.awaitedCompleted = false;
-        return this.takeFinal();
+        const at = this.waiting.findIndex((turn) => turn.done);
+        return at < 0 ? null : textOf(this.waiting.splice(at, 1)[0]);
     }
 
     /** Flush any pending text (e.g. on stop()/finalize()). */
     flush(): string | null {
-        return this.takeFinal();
-    }
-
-    reset(): void {
-        this.deltaAccum = '';
-        this.completedSegments = [];
-        this.awaitingCompletion = false;
-        this.awaitedCompleted = false;
-    }
-
-    getPartialText(): string | null {
-        const joined = this.completedSegments.map(s => s.trim()).filter(Boolean).join(' ');
-        const text = (joined.length >= this.deltaAccum.trim().length ? joined : this.deltaAccum).trim();
-        return text || null;
-    }
-
-    private takeFinal(): string | null {
         const text = this.getPartialText();
         this.reset();
         return text;
+    }
+
+    reset(): void {
+        this.open = newTurn();
+        this.waiting = [];
+    }
+
+    /** Everything that has no final yet. */
+    getPartialText(): string | null {
+        return [...this.waiting, this.open].map(textOf).filter(Boolean).join(' ') || null;
+    }
+
+    private turnOf(itemId?: string): Turn {
+        const known = itemId && [...this.waiting, this.open].find((turn) => turn.id === itemId);
+        return known || this.waiting.find((turn) => !itemId || !turn.id) || this.open;
     }
 }
