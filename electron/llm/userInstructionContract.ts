@@ -155,7 +155,8 @@ export const parseInstructionLines = (text: string): InstructionLine[] =>
   asText(text).split(/\n+/).map(l => l.trim()).filter(hasWordChar).map((line) => {
     const marker = (LIST_MARKER_RE.exec(line) || [''])[0];
     const body = line.slice(marker.length).trim();
-    const sentences = body.split(/(?<=[.!?])\s+/).map(s => s.trim()).filter(hasWordChar);
+    // "max. 50 words" is one phrase.
+    const sentences = body.split(/(?<=[.!?])(?<!\b(?:max|min|approx|ca)\.(?=\s+\d))\s+/i).map(s => s.trim()).filter(hasWordChar);
     return { line, marker, body, sentences, isListItem: marker !== '' };
   });
 
@@ -586,7 +587,7 @@ const ordersIt = (clause: string): boolean => {
 const boundFor = (prefix: string, suffix: string | undefined, rawNumber: string, ordered: boolean): UserLengthBound | null => {
   // Emphasis and quoting around the number are not words between it and its
   // comparator: "Keep it under **100 words**" rendered "about 100 words".
-  const before = prefix.replace(/[\s*_`"'([]+$/, ' ');
+  const before = prefix.replace(/\b(max|min|approx)\.(?=\s*$)/i, '$1').replace(/[\s*_`"'([]+$/, ' ');
   const sfx = (suffix || '').toLowerCase().replace(/\s+/g, ' ').trim();
   const up = UP_RE.exec(before); const down = DOWN_RE.exec(before);
   const cap = CAP_RE.exec(before); const floor = FLOOR_RE.exec(before); const exact = EXACT_RE.exec(before);
@@ -646,7 +647,7 @@ const TOO_MUCH_RE = new RegExp(String.raw`^${TURNED_SUBJECT_SRC}\s+(?:${TOO_MUCH
 const TOO_LITTLE_RE = new RegExp(String.raw`^${TURNED_SUBJECT_SRC}\s+(?:${TOO_LITTLE_SRC})${END_OF_REJECTION_SRC}`, 'i');
 const TURNED_SUBJECT_RE = /^(?:(?:(?:your|my|the|all|any|an?)\s+)?(?:answers?|responses?|repl(?:y|ies)|explanations?|outputs?)|anything|everything|going|writing|answering|responding|replying|talking|speaking|write|go)?$/i;
 const turnedBound = (prefix: string, after: string): UserLengthBound | null => {
-  const before = prefix.replace(/[\s*_`"'([]+$/, ' ');
+  const before = prefix.replace(/\b(max|min|approx)\.(?=\s*$)/i, '$1').replace(/[\s*_`"'([]+$/, ' ');
   const up = UP_RE.exec(before); const down = DOWN_RE.exec(before);
   if (Boolean(up) === Boolean(down) || CAP_RE.test(before) || FLOOR_RE.test(before) || EXACT_RE.test(before)) return null;
   if (down && /^within\b/i.test(down[0])) return null;
@@ -729,6 +730,9 @@ const POINTS_EXPR_RE = new RegExp(String.raw`(?:${NUM_SRC})[\s-]*points?\b`, 'i'
 const isShortBare = (c: string, n: number): boolean => c.trim().split(/\s+/).length <= n;
 /** A clause whose "length" is really something else: excluded entirely, so it cannot make the user's real length ambiguous. */
 const isNotAnAnswerLength = (c: string): boolean => {
+  // Nobody wants an answer of 45 minutes: "The interview is for a Python position, 45 minutes long."
+  const minutes = /\b(\d{2,4})[\s-]*min/i.exec(c);
+  if (minutes && Number(minutes[1]) > 10) return true;
   if (TIME_EXPR_RE.test(c)) return TIME_NOT_LENGTH_RE.test(c) || !(ABOUT_THE_ANSWER_RE.test(c) || isShortBare(c, 4));
   if (POINTS_EXPR_RE.test(c)) return !(ABOUT_THE_ANSWER_RE.test(c) || /^(?:give|use|max|in|top)\b/i.test(c.replace(LEAD_IN_RE, '')) || isShortBare(c, 3));
   return false;
@@ -752,6 +756,28 @@ const PART_LENGTH_RE = new RegExp(
 const withoutPartLengths = (clause: string): string => clause.replace(PART_LENGTH_RE, ' ');
 
 interface LengthScan { target: UserLengthTarget | null; mentioned: boolean }
+
+// The length of each SENTENCE, of each BULLET or of the OPENING is not the answer's (2026-12-25): "Keep sentences
+// under 15 words", "Give me three short bullet points, each under 10 words", "First give the direct answer in one
+// sentence. Then give an example from my resume" and "Limit intro to 1 sentence" each cut every answer to that.
+/** Many small things named without a number of their own, then a few words: "short sentences, max 12 words". */
+const EACH_SMALL_THING_RE = new RegExp(String.raw`(?<!(?:${NUM_SRC})[\s-]+(?:short\s+|brief\s+)?)\b(?:sentences|bullets|bullet\s+points|points|lines|steps|items)\b[^.;]*?(${NUM_SRC})[\s-]*words?\b`, 'i');
+const EACH_SMALL_THING_MAX_WORDS = 30;
+const EACH_RE = new RegExp(String.raw`\beach(?:\s+one)?\s+(?:is\s+|being\s+|should\s+be\s+|must\s+be\s+|kept\s+)?(?:under|below|within|at\s+most|max(?:imum)?|no\s+(?:more|longer)\s+than|(?:less|fewer|shorter)\s+than|up\s+to|about|around|with|of|in|${NUM_SRC})\b|(?:${NUM_SRC})[\s-]*(?:${UNIT_CORE})\s*(?:max(?:imum)?\s+)?each\b`, 'i');
+/** "First …", "Start with …" in one or two sentences, when something else is to follow it. */
+const OPENING_STEP_RE = /^(?:first(?:ly)?|start|begin|open|lead)\b/i;
+const ONE_OR_TWO_RE = /\b(?:a|an|one|two|1|2|1-2|one\s+or\s+two)[\s-]+(?:short\s+|quick\s+|single\s+)?(?:sentences?|lines?)\b/i;
+const NEXT_STEP_RE = /^(?:and\s+)?(?:then|next|after\s+that|afterwards|followed?|finish|end|close|add|give|explain|expand)\b/i;
+const NAMED_PART_RE = new RegExp(String.raw`^(?:limit|keep|make|cap|write)\s+${LENGTH_PART_NOUN_SRC}\s+(?:to|under|at|within|below|in|no|max(?:imum)?|short)\b`, 'i');
+const isLengthOfAPart = (clause: string, whole: string, followedBy: string | undefined): boolean => {
+  if (NAMED_PART_RE.test(clause)) return true;
+  if (OPENING_STEP_RE.test(clause)) return ONE_OR_TWO_RE.test(clause) && (NEXT_STEP_RE.test(followedBy ?? '') || /(?:,|\band)\s+then\b/i.test(clause));
+  if (/\b(?:answers?|responses?|repl(?:y|ies)|total|overall)\b/i.test(clause)) return false;
+  if (EACH_RE.test(clause)) return true;
+  // With its aside: "Use short sentences (max 15 words)".
+  const small = EACH_SMALL_THING_RE.exec(whole);
+  return Boolean(small) && parseCount(small![1]) <= EACH_SMALL_THING_MAX_WORDS;
+};
 
 // A length scoped to "most" turns is the user's DEFAULT, and one scoped to "all"
 // turns is unconditional; neither is a condition. CONDITIONAL_RE's "for <x>
@@ -812,6 +838,7 @@ const scanLength = (lines: InstructionLine[]): LengthScan => {
         const read = withoutPartLengths(normalizeLengthPhrasing(lengthAside(rawClause)));
         const c = reply && index === clauses.length - 1 ? `${read.replace(/[\s?]+$/, '')} ${reply}` : read;
         if (isFirstPersonFact(c) || PART_SCOPED_RE.test(c) || !(acceptsInstructionClause(c) || turnsALength(c))) continue;
+        if (isLengthOfAPart(c, rawClause, clauses[index + 1] ?? l.sentences[sentenceIndex + 1] ?? lines[lines.indexOf(l) + 1]?.sentences[0])) continue;
         if (SEQUENCER_RE.test(c) && !WHOLE_ANSWER_RE.test(c.replace(LEAD_IN_RE, ''))) continue;
         if (isNotAnAnswerLength(c)) continue;
         if ((c.match(LENGTH_EXPR_RE) || []).length > 0) candidates.push({ clause: c, sentence: s, lead: index > 0 ? clauses[index - 1] : '' });
