@@ -1000,11 +1000,15 @@ export class SttGapRecoveryCoordinator {
         this.kick();
     }
 
-    /** A connection is open; `reopen` says whether it replaces one that was lost (sttReopen.ts). */
-    onConnected(source: SttSource, reopen?: SttReopen | 'none'): void {
+    /**
+     * A connection is open; `reopen` says whether it replaces one that was lost (sttReopen.ts).
+     * `cut`: the old one ended by itself. Our server says why it does (a restart at every
+     * deploy, "planned"), and the sentence it was hearing was lost all the same (2026-12-25).
+     */
+    onConnected(source: SttSource, reopen?: SttReopen | 'none', cut?: boolean): void {
         if (!this.active) return;
         const tracker = this.trackers[source];
-        if (reopen === 'closed' || reopen === 'unknown') {
+        if (reopen === 'closed' || reopen === 'unknown' || (reopen === 'planned' && cut)) {
             this.keepCutOff(source);
             // One that ended without an error left no outage behind.
             if (!tracker.outage) tracker.onProviderError(this.now());
