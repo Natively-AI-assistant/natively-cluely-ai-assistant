@@ -186,7 +186,19 @@ export function foldForMatching(text: string): string {
  * Two letters are a word that counts in the scripts written without spaces ("家賃",
  * "预算", "งบ"), unlike "is" and "of". Two hiragana are not: those are endings ("です").
  */
-const isShortWord = (word: string): boolean => word.length === 2 && isWrittenWithoutSpaces(word) && !/^[\u3040-\u309f]+$/.test(word);
+export const isShortWord = (word: string): boolean => word.length === 2 && isWrittenWithoutSpaces(word) && !/^[\u3040-\u309f]+$/.test(word);
+
+/**
+ * The words a text is searched by, from its runs of letters and digits.
+ *
+ * Japanese, Chinese, Thai, Lao, Burmese and Khmer put no space between words: a clause
+ * was one token there that no question could share. Without vectors a long file in them
+ * answered nothing, and nothing said earlier in a meeting was found (2026-12-25).
+ */
+export function searchWords(text: string, runs: string[], keep: (word: string) => boolean = keepToken): string[] {
+  if (!isWrittenWithoutSpaces(text)) return runs.filter(keep);
+  return runs.flatMap(wordsOfRun).filter((word) => keep(word) || isShortWord(word));
+}
 
 export function wordsOf(text: string, options: WordsOfOptions = {}): string[] {
   const shortNumerics = options.shortNumerics === true;
@@ -207,11 +219,7 @@ export function wordsOf(text: string, options: WordsOfOptions = {}): string[] {
     // (\p{M}) must stay: Devanagari vowel signs and virama are combining marks,
     // and dropping them splits a word mid-syllable. ASCII input is unchanged.
     .match(ascii ? /[a-z0-9-]+/g : /[\p{L}\p{M}\p{N}-]+/gu) ?? []);
-  // Japanese, Chinese, Thai, Lao, Burmese and Khmer put no space between words: a clause
-  // was one token there that no question could share, and without vectors a long file in
-  // them answered nothing (2026-12-25).
-  const base = ascii || !isWrittenWithoutSpaces(lower) ? runs.filter(keep)
-    : runs.flatMap(wordsOfRun).filter((word) => keep(word) || isShortWord(word));
+  const base = ascii ? runs.filter(keep) : searchWords(lower, runs, keep);
 
   const hyphenExtra = lower.includes('-') ? hyphenSubTokens(base, shortNumerics) : [];
   const withHyphens = hyphenExtra.length ? base.concat(hyphenExtra) : base;
