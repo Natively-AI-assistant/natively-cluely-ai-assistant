@@ -18,6 +18,7 @@ import * as http from 'http';
 import * as crypto from 'crypto';
 import { buildNotesDocument, formatOffset, notesToMarkdown, plainTitle, type MeetingLike } from './notesDocument';
 import { CONNECTORS_PRO_HTTP, checkAllowed } from './connectorAccess';
+import { wordsToFind } from '../../utils/spokenWords';
 
 export const MCP_HOST = '127.0.0.1';
 export const MCP_PATH = '/mcp';
@@ -136,10 +137,6 @@ export function parseDateBound(v: string | undefined, end: boolean): number | un
     return end ? midnight(1) - 1 : midnight(0);
 }
 
-function terms(query: string): string[] {
-    return query.toLowerCase().split(/\s+/).map((t) => t.trim()).filter((t) => t.length > 1).slice(0, 8);
-}
-
 function excerpt(text: string, term: string, width = 160): string {
     const i = text.toLowerCase().indexOf(term);
     if (i < 0) return text.slice(0, width);
@@ -198,7 +195,7 @@ export function runTool(source: MeetingSource, name: string, args: Record<string
     if (name === 'search_meetings') {
         const query = str(args.query, 'query', true)!;
         const limit = int(args.limit, 'limit', 10, 50);
-        const ts = terms(query);
+        const ts = wordsToFind(query).slice(0, 8);
         if (!ts.length) throw new ToolInputError('"query" needs at least one word of two or more letters.');
         const all = source.listMeetings(MCP_SCAN_MEETINGS);
         const byId = new Map(all.map((m) => [m.id, m]));
