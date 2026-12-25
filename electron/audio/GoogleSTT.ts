@@ -207,6 +207,20 @@ export class GoogleSTT extends EventEmitter {
         if (this.renewalDue) this.renewStream();
     }
 
+    private openSentenceTimer: NodeJS.Timeout | undefined;
+    private static readonly OPEN_SENTENCE_MS = 1_500;
+
+    /**
+     * Google ends a sentence when it hears enough of a pause, and it hears half a second of
+     * it: the zeros the capture sends after that are not passed on (write()). One still open
+     * 1.5 s after the last sound is asked for, as "Answer now" does. It used to wait for the
+     * next sound, or was lost when Google closed the stream after 10 s without (2026-12-25).
+     */
+    private endSentenceAfterPause(): void {
+        clearTimeout(this.openSentenceTimer);
+        this.openSentenceTimer = setTimeout(() => { if (this.openSentence) this.finalize(); }, GoogleSTT.OPEN_SENTENCE_MS);
+    }
+
     public setAudioChannelCount(count: number): void {
         if (this.audioChannelCount === count) return;
         console.log(`[GoogleSTT/${this.label}] Updating Channel Count to: ${count}`);
@@ -355,6 +369,7 @@ export class GoogleSTT extends EventEmitter {
         console.log(`[GoogleSTT/${this.label}] Stopping stream (wrote ${this.writeCount} chunks total)...`);
         this.isActive = false;
         this.isStreaming = false;
+        clearTimeout(this.openSentenceTimer);
 
         if (this.proactiveRestartTimer) {
             clearTimeout(this.proactiveRestartTimer);
@@ -375,7 +390,7 @@ export class GoogleSTT extends EventEmitter {
             this.stream = null;
         }
         // Their last words would land in the next meeting.
-        for (const stream of this.finishingStreams) stream.destroy();
+        for (const stream of this.finishingStreams.keys()) stream.destroy();
         this.finishingStreams.clear();
 
         this.closeDumpStream();
@@ -389,20 +404,41 @@ export class GoogleSTT extends EventEmitter {
 
     /** The audio of this stream is over; its last words still come, as a final. */
     private letStreamFinish(): void {
-        if (this.stream) {
-            this.finishingStreams.add(this.stream);
+        const stream = this.stream;
+        if (stream) {
+            this.finishingStreams.set(stream, this.openSentence);
             try {
-                this.stream.end();
+                stream.end();
             } catch (err) {
                 console.error(`[GoogleSTT/${this.label}] end() failed:`, err);
             }
+            setTimeout(() => this.giveUpOn(stream), GoogleSTT.LAST_WORDS_MS);
         }
         this.isStreaming = false;
         this.stream = null;
+        this.openSentence = '';
     }
 
-    /** Streams let go by letStreamFinish(), until they have ended. */
-    private finishingStreams = new Set<any>();
+    /** Streams let go by letStreamFinish(), until they have ended, and the sentence each still owes. */
+    private finishingStreams = new Map<any, string>();
+    private static readonly LAST_WORDS_MS = 5_000;
+
+    /**
+     * A stream that was let go and did not end: its connection is dead. What was heard of the
+     * sentence is kept, and what followed is heard again (sttGapRecovery.ts); both used to
+     * vanish (2026-12-25).
+     */
+    private giveUpOn(stream: any): void {
+        const owed = this.finishingStreams.get(stream);
+        if (owed === undefined) return;
+        console.warn(`[GoogleSTT/${this.label}] A stream did not end, its connection is lost`);
+        this.finishingStreams.delete(stream);
+        stream.destroy();
+        if (owed) this.emit('transcript', { text: owed, isFinal: true, confidence: 1, cut: true });
+        // A sentence on the next stream would be taken for the one that was lost. (Not 'connected':
+        // the diagnostics take the time from the start to the first one for that of a connection.)
+        if (!this.openSentence) this.emit('stream-lost');
+    }
 
     private buffer: Buffer[] = [];
     private isConnecting = false;
@@ -416,8 +452,8 @@ export class GoogleSTT extends EventEmitter {
     private static readonly PROACTIVE_RESTART_MS = 270_000; // 4 min 30 sec
     private static readonly PROACTIVE_RESTART_LATEST_MS = 295_000; // 4 min 55 sec
     private renewalDue = false;
-    /** The newest text is not final yet: somebody is in the middle of a sentence. */
-    private midSentence = false;
+    /** The newest text while it is not final yet: somebody is in the middle of a sentence. */
+    private openSentence = '';
 
     /**
      * True only if every byte of the chunk is zero (a Rust-DSP keepalive frame).
@@ -461,6 +497,7 @@ export class GoogleSTT extends EventEmitter {
         // bit-exactly zero (noise floor/dither), so an all-zero chunk is
         // unambiguously a keepalive.
         if (this.isAllZeroChunk(audioData)) return;
+        this.endSentenceAfterPause();
 
         // Diagnostic: capture the exact non-keepalive bytes handed to Google.
         if (this.dumpStream) {
@@ -786,7 +823,11 @@ export class GoogleSTT extends EventEmitter {
 
                     if (transcript) {
                         console.log(`[GoogleSTT/${this.label}] Transcript received`, { final: isFinal, length: transcript.length });
-                        if (stream === this.stream) this.midSentence = !isFinal;
+                        const open = isFinal ? '' : transcript;
+                        if (stream === this.stream) {
+                            this.openSentence = open;
+                            if (open) this.endSentenceAfterPause();
+                        } else if (this.finishingStreams.has(stream)) this.finishingStreams.set(stream, open);
                         this.emit('transcript', {
                             text: transcript,
                             isFinal,
@@ -814,9 +855,9 @@ export class GoogleSTT extends EventEmitter {
         // lost audio until the lazy reconnect in write() fires.
         if (this.proactiveRestartTimer) clearTimeout(this.proactiveRestartTimer);
         this.renewalDue = false;
-        this.midSentence = false;
+        this.openSentence = '';
         this.proactiveRestartTimer = setTimeout(() => {
-            if (!this.midSentence) { this.renewStream(); return; }
+            if (!this.openSentence) { this.renewStream(); return; }
             this.renewalDue = true;
             this.proactiveRestartTimer = setTimeout(
                 () => this.renewStream(),
