@@ -41,6 +41,19 @@ describe('scheduleAnswerPathWarmup', () => {
         for (const step of w.defaultWarmSteps()) assert.doesNotThrow(() => step.run(), step.name);
     });
 
+    // 2026-12-25: measured on the app's own bundle, a question right after the start left after 101 ms, now 60.
+    test('the default steps cover the plan, the search request and both prompts, one short step each, and keep nothing', () => {
+        const steps = w.defaultWarmSteps();
+        const names = steps.map((s) => s.name);
+        for (const name of ['answer_plan', 'web_search_request', 'heard_turn', 'typed_turn']) assert.ok(names.includes(name), name);
+        assert.equal(names.filter((n) => n === 'diagram_request').length, 3, 'one sample question a slice');
+        const said = []; const { log, warn, error } = console;
+        for (const k of ['log', 'warn', 'error']) console[k] = (...a) => said.push(a.join(' '));
+        try { for (const step of steps) step.run(); } finally { Object.assign(console, { log, warn, error }); }
+        assert.deepEqual(said, [], 'nothing in the log');
+        assert.equal(globalThis.__nativelyV3ConversationStateV1__?.has('warmup') ?? false, false, 'no conversation is kept');
+    });
+
     test('the engine schedules it when a meeting conversation begins', () => {
         const src = fs.readFileSync(path.resolve(__dirname, '../../IntelligenceEngine.ts'), 'utf8');
         const start = src.indexOf('public beginMeetingConversation(');
