@@ -553,7 +553,8 @@ test('wiring: only the browser that showed the call can say its tab closed', () 
     const { LiveMeetings } = require(dist('meetingDetection/liveMeetings.js'));
     const live = new LiveMeetings();
     const chrome = {}, arc = {};
-    const call = { key: 'meet:abc-defg-hij', provider: 'meet', via: 'browser', seenAt: 1 };
+    // With its sound: a tab that never had any is not the call (2026-12-25, MeetingEndsOnlyWithTheCall).
+    const call = { key: 'meet:abc-defg-hij', provider: 'meet', via: 'browser', audible: true, seenAt: 1 };
     const w = wiring({ live });
     w.auto.start({ ambientChat: false, undetectable: false });
     const tab = (k) => w.auto.detector.deps.signals.callTabOpen(k);

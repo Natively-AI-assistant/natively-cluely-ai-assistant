@@ -10,7 +10,8 @@
  *   calendar    the session's linked event (SessionCalendarLinker writes it
  *               into the meeting metadata)
  *   tabs        the Companion extension's meeting tabs (liveMeetings), only
- *               while Meeting detection is on (it is what asks for them)
+ *               while Meeting detection is on (it is what asks for them); a
+ *               tab counts once the call's sound came out of it
  *   transcript  main's STT handler, both channels
  *
  * Off when the setting is off and in Ambient AI Chat (no audio, so silence
@@ -81,6 +82,8 @@ export interface MeetingAutoStopDeps {
     /** "me" / "them" display names for the model check. */
     speakerNames: () => { me: string; them: string };
     settings: () => { enabled: boolean; inactivityMinutes: number };
+    /** The user is muted in the meeting app, by its own window or page (MeetingMuteSync). */
+    muted?: () => boolean;
     /** One fast model call (LLMHelper.generateJudgeVerdict), or null without a provider. */
     generate: ((prompt: string, signal: AbortSignal) => Promise<string>) | null;
     /** `quiet`: the silence stop with Undetectable on as it stops: end it without bringing up the launcher. */
@@ -123,6 +126,8 @@ export function createMeetingAutoStop(deps: MeetingAutoStopDeps): MeetingAutoSto
     let undetectable = false;
     let paused = false;
     let settingMinutes = DEFAULT_INACTIVITY_MINUTES;
+    /** The calls whose tab had sound in this meeting. */
+    const heardTabs = new Set<string>();
 
     const signals: MeetingEndSignals = {
         micApps: () => micAppsOf(deps.platform, deps.native?.getMicUsers ? deps.native.getMicUsers() ?? null : null, deps.self),
@@ -138,12 +143,18 @@ export function createMeetingAutoStop(deps: MeetingAutoStopDeps): MeetingAutoSto
         // Only an answer from the browser that showed the call: it still being
         // connected without the tab means the tab was closed; that browser gone
         // (or another one reporting) says nothing about this call.
+        // Nor does a tab that never had sound: the page that opened the Zoom or
+        // Teams app, the next meeting's link looked at for a moment, a Teams tab
+        // whose address stops naming the meeting once joined. Each of them ended
+        // the running meeting ten seconds after it went.
         callTabOpen: (key) => {
-            if (deps.live.tabState) return deps.live.tabState(key);
             const all = deps.live.list();
-            if (all.length === 0) return null;
-            return all.some((m) => m.key === key);
+            const open = deps.live.tabState ? deps.live.tabState(key)
+                : all.length === 0 ? null : all.some((m) => m.key === key);
+            if (open && all.some((m) => m.key === key && m.audible)) heardTabs.add(key);
+            return open === false && !heardTabs.has(key) ? null : open;
         },
+        muted: deps.muted,
         speakerNames: deps.speakerNames,
         activityCount: deps.activityCount,
     };
@@ -157,6 +168,7 @@ export function createMeetingAutoStop(deps: MeetingAutoStopDeps): MeetingAutoSto
             detector = null;
             undetectable = ctx.undetectable;
             paused = false;
+            heardTabs.clear();
             const { enabled, inactivityMinutes: minutes } = deps.settings();
             settingMinutes = minutes;
             if (!enabled) {
