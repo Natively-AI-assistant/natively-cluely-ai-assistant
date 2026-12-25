@@ -26,7 +26,7 @@
  * reading, so they cannot disagree about whether, or about which tool. Every other answer passes through untouched.
  * String work only: no platform branches, same on macOS and Windows.
  */
-import { FULL_RECORD_MODES, dropClosingFiller, isClosingFiller } from './claimVerifier';
+import { FULL_RECORD_MODES, dropClosingFiller, SENTENCE_START_RE, isClosingFiller } from './claimVerifier';
 import {
   denyUnbackedYes, dropUnlinkedWork, opensWithNo, unbackedYesOpening, unlinkedWorkCandidates, verdictNoticeOf,
   verdictQuestion, type VerdictNotice,
@@ -49,8 +49,6 @@ export function cleanExperienceAnswer(_question: string, answer: string, materia
   return notice.verdict === 'listed' ? dropUnlinkedWork(asked, trimmed, material) : trimmed;
 }
 
-/** Where a sentence starts: the boundary dropClosingFiller reads the closing sentence by. */
-const SENTENCE_START_RE = /(?<=[.!?])\s+(?=[*"'(A-Z])/g;
 /** A bulleted or numbered line: not prose. */
 const LIST_ITEM_RE = /(?:^|\n)\s*(?:[-*•]|\d+[.)])\s+\S/;
 
