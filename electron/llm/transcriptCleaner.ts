@@ -2,6 +2,8 @@
 // Deterministic transcript cleaner - NO LLM calls
 // Fast string-based processing for interview copilot
 
+import { isWrittenWithoutSpaces, spokenWords } from '../utils/spokenWords';
+
 export interface TranscriptTurn {
     role: 'interviewer' | 'user' | 'assistant';
     text: string;
@@ -45,8 +47,20 @@ const CONTENT_AMBIGUOUS = new Set([
 
 // A short but genuinely interrogative turn: either it ends in '?', or it is a
 // bare wh-/aux word optionally punctuated. Used to exempt such turns from the
-// length floor in isMeaningfulTurn (see the comment there).
-const SHORT_INTERROGATIVE = /\?\s*$|^(why|how|when|where|what|who|which|whose|whom|really|seriously)[\s!.,?]*$/i;
+// length floor in isMeaningfulTurn (see the comment there). In every language the
+// app hears (2026-12-25): the other side's "予算は？" or "متى؟" was dropped, and the
+// question before it, already answered, was answered again.
+const SHORT_INTERROGATIVE = /[?？؟]\s*$|^(why|how|when|where|what|who|which|whose|whom|really|seriously)[\s!.,?]*$/i;
+/** The same for speech services that write no question marks: a question word alone, or a question particle. Words that also join clauses ("que", "wie", "что") are left out: alone they are a cut-off line. */
+const SHORT_INTERROGATIVE_ELSEWHERE = new RegExp(`^(?:${[
+    'なぜ|なんで|どうして|どう|どこ|どれ|どちら|いつ|誰|だれ|何|なに|いくら|いくつ',
+    '为什么|為什麼|为何|为啥|什么|什麼|怎么|怎麼|谁|誰|哪里|哪裡|哪儿|哪个|哪個|多少|多久|几个|何时|.{1,3}[呢吗嗎]',
+    'ทำไม|ใคร|ไหน',
+    '왜요?|뭐요?|언제요?|누구요?|어디요?|얼마요?',
+    'متى|كم|أين|اين|كيف|ماذا',
+    'कब|कौन|कहाँ|कैसे|क्या',
+    'где|кто|куда|qué|cómo|cuál|quoi|wann|hoe',
+].join('|')})[\\s!.,。、！，]*$`, 'iu');
 
 function cleanText(text: string): string {
     let result = text.toLowerCase().trim();
@@ -100,7 +114,7 @@ function isMeaningfulTurn(turn: TranscriptTurn, cleanedText: string): boolean {
     // project." / "I built an analytics pipeline." / "Why?" selected turn 0
     // instead of turn 2). Keep any interviewer turn that carries interrogative
     // shape, regardless of length.
-    if (turn.role === 'interviewer' && SHORT_INTERROGATIVE.test(cleanedText.trim())) {
+    if (turn.role === 'interviewer' && (SHORT_INTERROGATIVE.test(cleanedText.trim()) || SHORT_INTERROGATIVE_ELSEWHERE.test(cleanedText.trim()))) {
         return true;
     }
 
@@ -110,13 +124,12 @@ function isMeaningfulTurn(turn: TranscriptTurn, cleanedText: string): boolean {
     }
 
     // Minimum 3 words for other roles
-    const wordCount = cleanedText.split(/\s+/).filter(w => w.length > 0).length;
-    if (wordCount < 3) {
+    if (spokenWords(cleanedText).length < 3) {
         return false;
     }
 
-    // Skip pure filler turns
-    if (cleanedText.length < 10) {
+    // Skip pure filler turns. Not where one letter is a syllable or a word: "はい、使いました" is a whole answer.
+    if (cleanedText.length < 10 && !isWrittenWithoutSpaces(cleanedText) && !/\p{Script=Hangul}/u.test(cleanedText)) {
         return false;
     }
 
