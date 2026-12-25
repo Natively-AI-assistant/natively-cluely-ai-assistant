@@ -278,12 +278,14 @@ test('a résumé replaced while the company is still being researched waits for 
   const upload = o.ingestDocument(ACME, 'job_description');
   while (!calls.some((c) => c.startsWith('research'))) await new Promise((r) => setTimeout(r, 5));
   await o.ingestDocument(BEN, 'resume');
+  const asked = calls.length;
   slow.open();
   assert.deepEqual(await upload, { success: true });
   await settled();
   assert.equal(db.getIntro(o.activeJD.id), "I'm Ben, for Acme.");
   assert.equal(calls.filter((c) => c.startsWith('research')).length, 1);
-  assert.ok(!calls.includes('intro:Anna'), 'nothing more is asked for the résumé that is gone');
+  // Since 2026-12-26 the introduction is written while the company is looked up: Anna's was asked for before Ben came.
+  assert.ok(!calls.slice(asked).some((c) => c.endsWith(':Anna')), 'nothing more is asked for the résumé that is gone');
   assert.equal(o.getAOTPipeline().getCachedDossier().company, 'Acme');
 });
 
