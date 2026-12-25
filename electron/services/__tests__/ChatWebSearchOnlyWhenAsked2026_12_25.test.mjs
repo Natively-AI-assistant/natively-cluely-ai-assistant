@@ -108,6 +108,27 @@ const NOT_THE_WEB = [
   'Check the internet connection',
 ];
 
+// What people do on the web, or a product named "search": told, not asked for.
+const WHAT_PEOPLE_DO = [
+  'Estimate the number of Google searches per day',
+  'What would you improve about Google search?',
+  'How would you test Google search?',
+  'Tell me what happens when you do a Google search',
+  'Most people check online before they visit a store. How would you design the funnel?',
+  'Users google it and land on our page. How do I improve conversion?',
+  'Shoppers google it first, then come to the store. What does this mean for our pricing?',
+  'If the customer says they will look online, what is a good comeback?',
+  'They could google it, so why should they pay us?',
+  'The candidate said he would look it up online. Is that a bad sign?',
+  "If I don't know an answer, can I say I would look it up?",
+  'How do you handle a buyer who checks online for a better price?',
+  'Rewrite this sentence: we are searching online for new partners',
+  'Do people still browse the web on desktop?',
+  'Checking online banking balance fails with error 500, how would you debug it?',
+  'What is your experience with web search?',
+  'When we get an unknown ID, we look it up in Redis first. Is that a cache-aside pattern?',
+];
+
 // Asked for, and the words that reach the search.
 const ASKED = [
   ['search for the Kaspersky HTTPS scanning exclusion list', 'the Kaspersky HTTPS scanning exclusion list'],
@@ -174,6 +195,18 @@ const ASKED = [
   ['Qué información hay en internet de Acme', 'Qué información hay de Acme'],
   ['cuanto cuesta notion buscalo en internet', 'cuanto cuesta notion'],
   ['Write a cover letter for Acme. Search the web for their values', 'Write a cover letter for Acme their values'],
+  // Beside a "how", a "why", a thing to make, a table.
+  ['Explain what Acme does using web search', 'Explain what Acme does'],
+  ['Why did Tesla fall? web search', 'Why did Tesla fall?'],
+  ['How many employees does Stripe have? Web search please', 'How many employees does Stripe have?'],
+  ["Build a table of Acme's competitors using web search", "Build a table of Acme's competitors"],
+  ['Write a summary of AI agents based on web search', 'Write a summary of AI agents'],
+  ['Table of the top 5 vendors for CRM on the web', 'Table of the top 5 vendors for CRM'],
+  ['What are the visa rules for Brazil? Google it.', 'What are the visa rules for Brazil'],
+  ['tell me about the Acme layoffs, use google search', 'tell me about the Acme layoffs'],
+  ['Explain the new EU AI Act by searching the web', 'Explain the new EU AI Act'],
+  ['Which phones support satellite messaging, search online', 'Which phones support satellite messaging'],
+  ['I want you to look it up online: who runs Acme', 'who runs Acme'],
 ];
 
 // Nothing but the request: there is nothing to search for.
@@ -182,6 +215,10 @@ const ONLY_THE_REQUEST = ['look this up please', 'Can you look it up?', 'Can you
 // News, prices, weather: these search by themselves outside a meeting, also
 // when "you" is only the one who is asked.
 const CURRENT = [
+  'What laws has Colorado passed this year?',
+  'What new features has Spotify launched this month?',
+  'Build a list of the latest Android phones',
+  'Write a short post about AI agents this year',
   "What's the latest news about OpenAI?",
   'Can you tell me the latest news about Apple?',
   "Could you give me today's headlines?",
@@ -289,6 +326,8 @@ describe('a typed question searches only when it asks to', () => {
   test('the user\'s own notes and meeting are not on the web, and "don\'t search" is heard', () => {
     assert.deepEqual(others(NOT_THE_WEB, inMeeting, 'none'), []);
     assert.deepEqual(others(NOT_THE_WEB, outside, 'none'), []);
+    assert.deepEqual(others(WHAT_PEOPLE_DO, inMeeting, 'none'), []);
+    assert.deepEqual(others(WHAT_PEOPLE_DO, outside, 'none'), []);
   });
 
   test('a request still searches in a live meeting, for the words asked about', () => {
