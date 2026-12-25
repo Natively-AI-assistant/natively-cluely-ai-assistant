@@ -349,6 +349,66 @@ describe('a press that another one replaced', () => {
     await app.close();
   });
 
+  // The engine writes one answer at a time: a press that was still waiting for its page or
+  // its screenshot ended the answer of a button pressed after it in the middle.
+  describe('one still waiting here when a later button is being answered', () => {
+    const BETA = { id: 'custom:bbbbbbbb', name: 'Beta', prompt: 'Do beta', instruction: '', screenshot: true };
+    const waiting = async () => {
+      const page = later(); const shot = later(); const beta = later();
+      const app = await overlay({ phoneMirrorRequestAutoContext: () => page.promise, takeScreenshot: () => shot.promise, generateCustomButton: () => beta.promise });
+      await app.emit('onOverlayCustomButtonsChanged', [BETA]);
+      await app.emit('onOverlayButtonOrderChanged', [BETA.id, 'recap']);
+      return {
+        ...app, beta,
+        pageComes: async () => { await app.act(() => page.resolve({ attached: false })); await app.pass(300); },
+        shotComes: async () => { await app.act(() => shot.resolve({ path: '/shots/1.png', preview: '' })); await app.pass(300); },
+        pressBeta: async () => { await app.click(app.all('button').find((button) => /Beta/.test(button.textContent))); await app.pass(100); },
+      };
+    };
+
+    for (const [what, press, comes, call, label] of [
+      ['What to answer, for the page', (app) => app.press('whatToAnswer'), 'pageComes', 'generateWhatToSay', 'What should I say?'],
+      ['a button of the user\'s own, for its screenshot', (app) => app.pressBeta(), 'shotComes', 'generateCustomButton', 'Beta'],
+    ]) {
+      test(`${what}: it gives way`, async () => {
+        const app = await waiting();
+        await press(app);
+        await app.press('recap');
+        await app.words('recap', 'The first half');
+        await app[comes]();
+        await app.words('recap', ' and the second.');
+        await app.ends('recap', 'The first half and the second.');
+        assert.deepEqual(app.rows(), [label, 'Recap', 'The first half and the second.']);
+        assert.equal(app.callsTo(call).length, 0, 'the engine is not asked');
+        await press(app);
+        await app[comes]();
+        assert.equal(app.callsTo(call).length, 1, 'the next press is a new one');
+        await app.close();
+      });
+
+      test(`${what}: it is answered when the later one is done`, async () => {
+        const app = await waiting();
+        await press(app);
+        await app.press('recap');
+        await app.ends('recap', 'The recap.');
+        await app[comes]();
+        assert.equal(app.callsTo(call).length, 1);
+        await app.close();
+      });
+    }
+
+    test('two that wait are both asked for', async () => {
+      const app = await waiting();
+      await app.press('whatToAnswer');
+      await app.pressBeta();
+      await app.pageComes();
+      assert.equal(app.callsTo('generateWhatToSay').length, 1);
+      await app.shotComes();
+      assert.equal(app.callsTo('generateCustomButton').length, 1);
+      await app.close();
+    });
+  });
+
   test('the check of its code and a card of advice reach the older one too', async () => {
     const app = await overlay();
     await app.words('auto', 'Half', 1);
