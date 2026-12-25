@@ -456,7 +456,8 @@ const formatDurationMonths = (months: number): string => {
 // with metadata for rendering. `end` resolves ongoing roles to "now".
 const experienceSpan = (entry: ProfileExperience): { start: number; end: number; company: string; role: string } | null => {
   const { start_date, end_date } = entry as Record<string, unknown>;
-  const period = resumePeriod(start_date, end_date) ?? resumePeriod(start_date, null);
+  // The user says this number: no guess for a date without its month, and an end that cannot be read is not today.
+  const period = resumePeriod(start_date, end_date, new Date(), true);
   if (!period) return null;
   return {
     start: period.from,
@@ -464,6 +465,11 @@ const experienceSpan = (entry: ProfileExperience): { start: number; end: number;
     company: firstNonEmpty(entry.company, entry.organization, entry.employer),
     role: firstNonEmpty(entry.role, entry.title, entry.position),
   };
+};
+const readableSpans = (profile: MaybeStructured<StructuredProfileFacts>): { spans: NonNullable<ReturnType<typeof experienceSpan>>[]; all: boolean } => {
+  const read = profileExperience(profile).map(experienceSpan);
+  const spans = read.filter((s): s is NonNullable<typeof s> => s !== null);
+  return { spans, all: spans.length === read.length };
 };
 // Find the experience entry whose company name is referenced in the question
 // (e.g. "EstroTech" in "how long were you at EstroTech Robotics?"). Matches
@@ -523,8 +529,8 @@ const formatDurationAtCompany = (profile: MaybeStructured<StructuredProfileFacts
 // entry's INCLUSIVE tenure (deterministic; no double-counting overlaps since
 // resume roles are sequential, not concurrent, for this population).
 const formatTotalExperience = (profile: MaybeStructured<StructuredProfileFacts>): string => {
-  const spans = profileExperience(profile).map(experienceSpan).filter((s): s is NonNullable<typeof s> => s !== null);
-  if (spans.length === 0) return '';
+  const { spans, all } = readableSpans(profile);
+  if (spans.length === 0 || !all) return ''; // a sum without one of the roles is no total
   const totalMonths = spans.reduce((sum, s) => sum + Math.max(0, tenureMonthsInclusive(s)), 0);
   if (totalMonths <= 0) return '';
   const roleCount = spans.length;
@@ -541,7 +547,7 @@ const formatTotalExperience = (profile: MaybeStructured<StructuredProfileFacts>)
 // role ending March and an EstroTech role starting June leaves April and May
 // unaccounted for: a 2-month gap, not 3).
 const formatGapBetweenRoles = (profile: MaybeStructured<StructuredProfileFacts>, q: string): string => {
-  const spans = profileExperience(profile).map(experienceSpan).filter((s): s is NonNullable<typeof s> => s !== null);
+  const { spans, all } = readableSpans(profile);
   if (spans.length < 2) return '';
   // Sort chronologically ascending by start.
   const sorted = [...spans].sort((a, b) => a.start - b.start);
@@ -552,6 +558,7 @@ const formatGapBetweenRoles = (profile: MaybeStructured<StructuredProfileFacts>,
     const head = s.company.toLowerCase().split(/[\s,.]+/).filter(Boolean)[0];
     return head && head.length >= 4 && q.includes(head);
   });
+  if (mentioned.length < 2 && !all) return ''; // the role that is asked about may be the one without a date
   const pair = mentioned.length >= 2 ? mentioned.slice(-2) : sorted.slice(-2);
   const [earlier, later] = pair;
   // `earlier.end` is the INDEX of the last worked month (inclusive, per
@@ -1298,13 +1305,14 @@ export const selectManualProfileEvidence = ({
 
   if (!qualified) {
     if (hasAny(q, GAP_BETWEEN_ROLES_PATTERNS)) {
-      const spans = profileExperience(profile).map(experienceSpan).filter((s): s is NonNullable<typeof s> => s !== null);
-      if (spans.length >= 2) {
-        const sorted = [...spans].sort((a, b) => a.start - b.start);
-        const mentioned = sorted.filter((s) => {
-          const head = s.company.toLowerCase().split(/[\s,.]+/).filter(Boolean)[0];
-          return head && head.length >= 4 && q.includes(head);
-        });
+      const { spans, all } = readableSpans(profile);
+      const sorted = [...spans].sort((a, b) => a.start - b.start);
+      const mentioned = sorted.filter((s) => {
+        const head = s.company.toLowerCase().split(/[\s,.]+/).filter(Boolean)[0];
+        return head && head.length >= 4 && q.includes(head);
+      });
+      // Without both named, a role whose dates cannot be read may be the one that is asked about.
+      if (mentioned.length >= 2 || (all && spans.length >= 2)) {
         const pair = mentioned.length >= 2 ? mentioned.slice(-2) : sorted.slice(-2);
         const [earlier, later] = pair;
         const gapMonths = later.start - earlier.end - 1;
@@ -1323,8 +1331,8 @@ export const selectManualProfileEvidence = ({
       }
     }
     if (hasAny(q, TOTAL_EXPERIENCE_DURATION_PATTERNS)) {
-      const spans = profileExperience(profile).map(experienceSpan).filter((s): s is NonNullable<typeof s> => s !== null);
-      if (spans.length > 0) {
+      const { spans, all } = readableSpans(profile);
+      if (spans.length > 0 && all) { // a sum without one of the roles is no total
         const totalMonths = spans.reduce((sum, s) => sum + Math.max(0, tenureMonthsInclusive(s)), 0);
         return makeEvidenceSelection({
           answerType: 'experience_answer',
