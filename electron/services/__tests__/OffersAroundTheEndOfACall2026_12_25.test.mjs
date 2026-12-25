@@ -6,6 +6,8 @@
 //    "Start automatically" on, Natively recorded it by itself.
 // 2. A call that began within a minute of the last one's end was never offered nor
 //    started: the record of the first call swallowed it.
+// 3. The repair of 2 in turn: the microphone changed in the call just as Stop was pressed,
+//    and the same call was offered again, or recorded again by itself.
 //
 // The real detector and offers on a clock of their own, with both platforms' lists of
 // microphone users and windows.
@@ -112,6 +114,13 @@ for (const platform of ['darwin', 'win32']) {
       test('Stop in the middle of a call that goes on stays silent', () => {
         const r = rig(platform, { auto }).natively(true).zoom().run(600).natively(false).run(1800);
         assert.deepEqual([r.at(), r.started], [[], []]);
+      });
+
+      test('also when the microphone is changed just then', () => {
+        for (const without of [2, 4]) {
+          const r = rig(platform, { auto }).natively(true).zoom().run(600).noCall().run(2).natively(false).run(without).zoom().run(600);
+          assert.deepEqual([r.at(), r.started], [[], []], `${without} s`);
+        }
       });
 
       test('also when a mute had let go of the microphone', () => {

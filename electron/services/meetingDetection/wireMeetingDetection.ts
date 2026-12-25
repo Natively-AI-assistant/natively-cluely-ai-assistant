@@ -51,7 +51,7 @@ export interface MeetingDetectionDeps {
     native: NativeSignals | null;
     self: SelfIdentity;
     isMeetingActive: () => boolean;
-    /** The user is muted in the meeting app (MeetingMuteSync). */
+    /** The user is muted in the meeting app, by its window or page (MeetingMuteSync) or because the others are still heard. */
     muted?: () => boolean;
     /** Undetectable's native-prompt gate, or a disguise. */
     promptsBlocked: () => boolean;

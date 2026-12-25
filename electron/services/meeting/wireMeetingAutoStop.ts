@@ -11,7 +11,8 @@
  *               into the meeting metadata)
  *   tabs        the Companion extension's meeting tabs (liveMeetings), only
  *               while Meeting detection is on (it is what asks for them); a
- *               tab counts once the call's sound came out of it
+ *               tab counts once the call's sound came out of it, and until the
+ *               call moves to the provider's own app
  *   transcript  main's STT handler, both channels
  *
  * Off when the setting is off and in Ambient AI Chat (no audio, so silence
@@ -29,7 +30,9 @@
 import { MeetingEndDetector, type MeetingEndReason, type MeetingEndSignals } from './MeetingEndDetector';
 import { runEndOfCallCheck } from './endOfCallCheck';
 import { appOfProcess, isSelf, type ProcessRef, type SelfIdentity } from '../meetingDetection/meetingApps';
+import { SERVICE_NAME } from '../meetingDetection/detectMeeting';
 import type { LiveMeetingSource } from '../meetingDetection/liveMeetings';
+import type { MeetingProvider } from '../meetingDetection/meetingLinks';
 
 /** The apps holding a microphone, as names, meeting apps before browsers; null: unknown. */
 export function micAppsOf(platform: string, micUsers: ProcessRef[] | null, self: SelfIdentity): string[] | null {
@@ -117,6 +120,8 @@ export interface MeetingAutoStop {
      * resume counts from then. The call ending (mic released, tab gone) still stops it.
      */
     setPaused(paused: boolean): void;
+    /** The call goes on though its app let go of the microphone: the others are still heard. */
+    readonly goesOnWithoutMic: boolean;
     readonly detector: MeetingEndDetector | null;
 }
 
@@ -128,9 +133,12 @@ export function createMeetingAutoStop(deps: MeetingAutoStopDeps): MeetingAutoSto
     let settingMinutes = DEFAULT_INACTIVITY_MINUTES;
     /** The calls whose tab had sound in this meeting. */
     const heardTabs = new Set<string>();
+    /** The calls begun in a tab whose own app (Zoom, Teams, Webex, Meet) has had the microphone since: they are in there. */
+    const movedToApp = new Set<string>();
+    let micNow: string[] | null = null;
 
     const signals: MeetingEndSignals = {
-        micApps: () => micAppsOf(deps.platform, deps.native?.getMicUsers ? deps.native.getMicUsers() ?? null : null, deps.self),
+        micApps: () => (micNow = micAppsOf(deps.platform, deps.native?.getMicUsers ? deps.native.getMicUsers() ?? null : null, deps.self)),
         calendarEventEnd: () => {
             const end = deps.metadata()?.calendarEvent?.endTime;
             const ms = typeof end === 'string' ? Date.parse(end) : NaN;
@@ -148,6 +156,9 @@ export function createMeetingAutoStop(deps: MeetingAutoStopDeps): MeetingAutoSto
         // whose address stops naming the meeting once joined. Each of them ended
         // the running meeting ten seconds after it went.
         callTabOpen: (key) => {
+            const app = SERVICE_NAME[(/^[a-z]+/.exec(key)?.[0] ?? '') as MeetingProvider];
+            if (app && micNow?.includes(app)) movedToApp.add(key);
+            if (movedToApp.has(key)) return null;
             const all = deps.live.list();
             const open = deps.live.tabState ? deps.live.tabState(key)
                 : all.length === 0 ? null : all.some((m) => m.key === key);
@@ -163,12 +174,17 @@ export function createMeetingAutoStop(deps: MeetingAutoStopDeps): MeetingAutoSto
         get detector() {
             return detector;
         },
+        get goesOnWithoutMic() {
+            return detector?.goesOnWithoutMic === true;
+        },
         start(ctx) {
             detector?.dispose();
             detector = null;
             undetectable = ctx.undetectable;
             paused = false;
             heardTabs.clear();
+            movedToApp.clear();
+            micNow = null;
             const { enabled, inactivityMinutes: minutes } = deps.settings();
             settingMinutes = minutes;
             if (!enabled) {
