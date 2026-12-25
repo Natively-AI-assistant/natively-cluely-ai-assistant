@@ -59,7 +59,7 @@ export type StreamEvent =
   | { type: 'user'; id: string; content: string; createdAt: string; awaiting?: boolean }
   | { type: 'token'; streamId: string; token: string; label?: string }
   | { type: 'done'; streamId: string; content: string; createdAt: string; html?: string; gist?: string | null; label?: string }
-  | { type: 'error'; streamId: string; message: string }
+  | { type: 'error'; streamId: string; message: string; label?: string }
   | { type: 'discard'; streamId: string }
   | { type: 'assistant'; id: string; content: string; label: string; createdAt: string; html?: string; gist?: string | null }
   | { type: 'render'; streamId: string; html: string; gist: string | null }
@@ -602,12 +602,13 @@ export class PhoneMirrorService {
     }
   }
 
-  publishError(streamId: string, message: string): void {
+  /** `label`: a button's answer that failed before its first word; the phone ends the Thinking of that button. */
+  publishError(streamId: string, message: string, opts: { label?: string } = {}): void {
     if (!this.isRunning()) return;
     if (this.droppedStreams.delete(streamId)) return;
     this.awaitingAnswers.delete(streamId);
     this.endLiveStream(streamId);
-    this.broadcast({ type: 'error', streamId, message: String(message || 'Stream error') });
+    this.broadcast({ type: 'error', streamId, message: String(message || 'Stream error'), ...(opts.label ? { label: opts.label } : {}) });
   }
 
   /**
