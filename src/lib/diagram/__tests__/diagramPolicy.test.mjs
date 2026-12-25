@@ -13,6 +13,7 @@ import {
   DIAGRAM_SVG_MAX_CHARS,
   renameReservedFlowchartIds,
   RESERVED_FLOWCHART_IDS,
+  showBrackets,
 } from '../diagramPolicy.mjs';
 import { VISUAL_CATALOG, VISUAL_VIEWS, visualKind, fenceTagForView } from '../visualCatalog.mjs';
 import { compileVisualSource } from '../visualArtifact.mjs';
@@ -490,5 +491,28 @@ describe('sequence participants named with quotes', () => {
     assert.equal(checkDiagramSource(colon).renderSource, colon);
     const flow = 'flowchart LR\n    a["participant x as \\"y\\""] --> b';
     assert.ok(!checkDiagramSource(flow).neutralised.includes('alias_quotes'));
+  });
+});
+
+describe('signs and brackets in labels are drawn (2026-12-26)', () => {
+  const drawn = (source) => checkDiagramSource(source).renderSource;
+
+  test('a comparison in a flowchart label keeps its sign', () => {
+    // Mermaid with text labels drops a lone ">": "count >= 100?" was drawn "count = 100?".
+    const source = drawn('flowchart TD\n  R[Request] --> K{tokens > 0?}\n  K -->|"no, < 1"| X["429<br/>retry after > 1 s"]\n  B{"a[i] >= x"} -.-> R');
+    assert.match(source, /K\{tokens &gt; 0\?\}/);
+    assert.match(source, /-->\|"no, &lt; 1"\| X\["429<br\/>retry after &gt; 1 s"\]/);
+    assert.match(source, /B\{"a\[i\] &gt;= x"\} -\.-> R/);
+  });
+
+  test('arrows, shapes and what has no such sign stay as written', () => {
+    for (const source of [FLOW, 'flowchart LR\n  a>flag] --> b\n  a <--> c\n  a ==> d', 'flowchart LR\n  a["<b>Bold</b> text"] --> b["x &gt; 1"]', 'sequenceDiagram\n  C->>S: retry if > 3 s']) assert.equal(drawn(source), source);
+  });
+
+  test('a mind map keeps the words before a bracket', () => {
+    // Mermaid reads "Cache (Redis)" as a node of the shape "( )" named Redis.
+    const source = drawn('mindmap\n  root((Tech stack))\n    Cache (Redis)\n    API (Node.js, Express)\n    Database [Postgres]');
+    assert.doesNotMatch(source, /[()[\]]/);
+    assert.equal(showBrackets(source), 'mindmap\n  Tech stack\n    Cache (Redis)\n    API (Node.js, Express)\n    Database [Postgres]');
   });
 });
