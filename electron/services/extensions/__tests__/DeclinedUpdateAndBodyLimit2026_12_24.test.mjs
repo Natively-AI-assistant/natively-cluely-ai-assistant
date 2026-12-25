@@ -90,6 +90,22 @@ describe('an update', () => {
     assert.deepEqual(s.log, ['runs /* code of 1.0.0 */']);
   });
 
+  test('that was declined under 3.3.3, which had put it in place already, does not run (2026-12-25)', async () => {
+    const s = setup();
+    await s.install(source('1.0.0'));
+    s.manager.enable(ID);
+    fs.cpSync(source('2.0.0', ['filesystem.models', 'process.spawn']), path.join(s.root, 'extensions', ID), { recursive: true });
+    s.log.length = 0;
+    assert.equal(await s.manager.load(ID), null);
+    assert.deepEqual(s.log, []);
+    // Agreed to now, it runs.
+    assert.equal((await s.install(source('2.0.0'))).ok, true);
+    s.manager.enable(ID);
+    s.log.length = 0;
+    await s.manager.load(ID);
+    assert.deepEqual(s.log, ['runs /* code of 2.0.0 */']);
+  });
+
   test('that is accepted replaces the version, which is stopped first', async () => {
     const s = setup();
     await s.install(source('1.0.0'));
