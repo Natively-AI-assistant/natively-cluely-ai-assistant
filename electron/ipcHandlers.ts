@@ -40,6 +40,7 @@ import { nativePromptsBlocked, UNDETECTABLE_REFUSAL_ERROR, UNDETECTABLE_REFUSAL_
 import { TEXT_PLACEHOLDER_RE } from './utils/curlPlaceholderPolicy';
 import { routeOverlayUiAction } from './utils/overlayUiActionRouter';
 import { overlayUiStateFor } from './utils/overlayUiStateQuery';
+import { tooLongToOpen } from './utils/externalLink';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -18456,6 +18457,11 @@ export function initializeIpcHandlers(appState: AppState): void {
       const allowedSystemSettingsUrl =
         parsed.protocol === 'x-apple.systempreferences:' && process.platform === 'darwin';
 
+      if (tooLongToOpen(url)) {
+        console.warn('[IPC] open-external: the link is too long for this system', { length: url.length });
+        return { ok: false };
+      }
+
       if (allowedWebUrl || allowedSystemSettingsUrl) {
         // A checkout link leaves with the install id, the surface and the
         // product on it, so a purchase can be tied back to where it started,
@@ -20309,6 +20315,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       try {
         const { buildMailtoLink } = require('./utils/emailUtils');
         const mailtoUrl = buildMailtoLink(to, subject, body);
+        if (tooLongToOpen(mailtoUrl)) return { success: false, error: 'too_long' };
         await shell.openExternal(mailtoUrl);
         return { success: true };
       } catch (error: any) {
