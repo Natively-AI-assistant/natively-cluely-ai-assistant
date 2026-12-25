@@ -31,8 +31,9 @@ test('set() reports whether the write actually landed', () => {
   // The explanatory comments are intentionally detailed and can grow without
   // making this source contract lose sight of the success return.
   const body = sm.slice(i, i + 1800);
-  const refusal = body.slice(body.indexOf('this.settingsUnreadable'));
-  assert.ok(/return false/.test(refusal.slice(0, 400)), 'the refusal path must return false');
+  // (The file is read once more first: one that was only locked for a moment is no refusal.)
+  assert.match(body, /if \(this\.settingsUnreadable\) \{[\s\S]{0,400}?return false;\s*\}/, 'the refusal path must return false');
+  assert.ok(body.indexOf('return false') < body.indexOf('this.settings[key] = value'), 'before anything is changed in memory');
   assert.ok(/return true/.test(body), 'the success path must return true');
 });
 
