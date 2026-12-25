@@ -57,9 +57,11 @@ test('a page that leaves room for the rest stays whole, as before', () => {
 });
 
 test('no room for a useful part of it: the page is left out and the question still goes', () => {
-  const max = prepare().request.maxContextChars;
-  const long = 'What does it say about the plan? '.repeat(max).slice(0, max - 300).trimEnd();
-  const p = prepare({ currentRequest: long, referenceFiles: [], meetingTranscript: '', history: [] });
+  const words = (length) => 'What does it say about the plan? '.repeat(1_000).slice(0, length).trimEnd();
+  const alone = { referenceFiles: [], meetingTranscript: '', history: [] };
+  // The room is counted from what is sent: from a request with a long question, as the one below.
+  const long = words(prepare({ ...alone, currentRequest: words(12_000) }).request.maxContextChars - 300);
+  const p = prepare({ ...alone, currentRequest: long });
   fits(p);
   assert.ok(p.userPrompt.includes(long));
   assert.deepEqual([...p.trimmedFields], ['pageContext']);
