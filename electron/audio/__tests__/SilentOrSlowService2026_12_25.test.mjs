@@ -91,7 +91,7 @@ function meeting() {
             const due = timers.filter((x) => x.at <= now);
             timers = timers.filter((x) => x.at > now);
             for (const x of due.sort((a, b) => a.at - b.at)) x.fn();
-            for (const source of ['system', 'mic']) { const pcm = sound(100, levelOf?.(source, t) ?? 0); live[source].write(pcm); c.onAudio(source, pcm, RATE); }
+            for (const source of ['system', 'mic']) { const pcm = Buffer.concat([levelOf?.(source, t) ?? 0].flat().map((level, _i, all) => sound(100 / all.length, level))); live[source].write(pcm); c.onAudio(source, pcm, RATE); }
             for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
         }
     };
@@ -159,6 +159,67 @@ describe('a service that answers nothing', () => {
         await m.pass(90_000);
         assert.deepEqual(m.wrong('system'), RIGHT);
     });
+});
+
+/** A made-up meeting around `seconds` of silence of the service: who talks, how long and with what pauses comes of `seed`. */
+async function anyMeeting(seed, seconds, { deadBefore = false, deadAfter = false, who }) {
+    let r = seed;
+    const upTo = (n) => (r = (r * 16_807) % 2_147_483_647) % n;
+    const m = meeting();
+    const talkFor = async (ms) => { const from = m.now(); while (m.now() - from < ms) await m.talk(1, [who[upTo(who.length)]], 3 + upTo(22), 300 + 100 * upTo(14)); };
+    const dead = () => { for (const x of ['system', 'mic']) m.live[x].dead = true; };
+    await talkFor(20_000 + upTo(15_000));
+    m.service.deaf = true;
+    if (deadBefore) dead();
+    await talkFor(seconds * 1000);
+    if (deadAfter) dead();
+    m.service.deaf = false;
+    await talkFor(60_000);
+    await m.pass(400_000);
+    const [a, b] = [m.wrong('system'), m.wrong('mic')];
+    return { missing: a.missing + b.missing, twice: a.twice + b.twice };
+}
+
+test('the silence of a service ends in the middle of a sentence: nothing is gone, nothing is there again and again (2026-12-26)', async () => {
+    // Asked for again and again, the same two minutes were written down up to three times: 304 words in one meeting.
+    const wrong = { missing: 0, twice: 0 };
+    for (const who of [['system'], ['system', 'mic']]) for (const seconds of [29, 31, 40, 43, 100]) for (const deadAfter of [false, true]) {
+        const w = await anyMeeting(1 + seconds * 7919 + who.length, seconds, { who, deadAfter, deadBefore: seconds === 100 });
+        wrong.missing += w.missing; wrong.twice += w.twice;
+    }
+    assert.ok(wrong.missing <= 10 && wrong.twice <= 10, JSON.stringify(wrong));
+});
+
+test('music on hold, then the connection dies and the other side comes: they are heard within a minute (2026-12-26)', async () => {
+    const m = meeting();
+    const music = (source) => (source === 'system' ? [4_000, 4_400] : 0);
+    await m.pass(5 * 60_000, music);
+    m.live.system.dead = true;
+    await m.pass(60_000, music);
+    const came = m.now();
+    await m.talk(60);
+    await m.pass(60_000);
+    const first = m.out.lines.find((l) => l.source === 'system');
+    assert.ok(first && first.at - came < 60_000, `${(first?.at - came) / 1000} s`);
+    assert.deepEqual(m.wrong('system'), RIGHT);
+});
+
+test('for Auto Answer: text that waited more than a minute for the connection is late, any other is not (2026-12-26)', async () => {
+    const m = meeting();
+    await m.talk(4);
+    assert.equal(m.c.isLateText('system'), false);
+    await m.pass(150_000);
+    assert.equal(m.c.isLateText('system'), false, 'a long pause alone, with a connection that works');
+    m.c.onProviderError('system');
+    await m.pass(3_000, (s) => (s === 'system' ? loudness(500) : 0));
+    await m.pass(50_000);
+    m.c.onConnected('system', 'closed');
+    assert.equal(m.c.isLateText('system'), false, 'under a minute');
+    await m.pass(20_000);
+    assert.equal(m.c.isLateText('system'), true);
+    assert.equal(m.c.isLateText('mic'), false);
+    await m.pass(500, (s) => (s === 'system' ? loudness(501) : 0));
+    assert.equal(m.c.isLateText('system'), false, 'somebody speaks');
 });
 
 for (const seconds of [8, 11, 14]) {

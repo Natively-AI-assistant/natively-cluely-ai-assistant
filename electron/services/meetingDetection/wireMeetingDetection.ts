@@ -123,6 +123,8 @@ export function wireMeetingDetection(deps: MeetingDetectionDeps): MeetingDetecto
         log: (line) => console.log(`[MeetingDetection] ${line}`),
     });
     lastOffers = offers;
+    /** Which call an id was last detected for (Detection.call). */
+    const callOf = new Map<string, string>();
     const detector = new MeetingDetector({
         read: () => ({
             platform: deps.platform,
@@ -143,6 +145,10 @@ export function wireMeetingDetection(deps: MeetingDetectionDeps): MeetingDetecto
             offers.callBack(id);
         },
         onDetected: (d) => {
+            if (d.call) {
+                if (callOf.has(d.id) && callOf.get(d.id) !== d.call) offers.otherCall(d.id);
+                callOf.set(d.id, d.call);
+            }
             if (deps.promptsBlocked()) {
                 console.log(`[MeetingDetection] ${d.app} call detected; prompt skipped (Undetectable or a disguise is on)`);
                 return;

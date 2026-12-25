@@ -66,7 +66,7 @@ function rig(platform, { auto = false } = {}) {
     natively(on) { active = on; return r; },
     mute(on) { muted = on; return r; },
     zoom() { mic = [os.zoom]; windows = []; return r; },
-    meet() { mic = [os.chrome]; windows = [os.window('Meet – abc-defg-hij')]; return r; },
+    meet(call = 'abc-defg-hij') { mic = [os.chrome]; windows = [os.window(`Meet – ${call}`)]; return r; },
     otherTab() { mic = [os.chrome]; windows = [os.window('Inbox (3) – Gmail')]; return r; },
     noCall() { mic = []; windows = []; return r; },
     at: () => offered.map((o) => o.at),
@@ -95,6 +95,30 @@ for (const platform of ['darwin', 'win32']) {
         r.offered[0].onDismiss();
         r.run(50).noCall().run(600).meet().run(20);
         assert.equal(r.offered.length, 2);
+      });
+
+      // Chrome kept the microphone for something else (a web phone), or the next call came within the minute (2026-12-26).
+      for (const gap of [14, 40, 120, 600]) for (const between of ['otherTab', 'noCall']) {
+        test(`the next Meet call after ${gap} s, ${between === 'otherTab' ? 'the browser keeping the microphone' : 'the microphone free'}`, () => {
+          const stopped = rig(platform, { auto }).natively(true).meet().run(600)[between]().run(6).natively(false).run(gap - 6).meet('xyz-uvwx-rst').run(30);
+          assert.equal(stopped.offered.length, 1);
+          assert.equal(stopped.started.length, auto ? 1 : 0);
+          const declined = rig(platform, { auto }).meet().run(8);
+          declined.offered[0].onDismiss();
+          declined.run(50)[between]().run(gap).meet('xyz-uvwx-rst').run(30);
+          assert.equal(declined.offered.length, 2);
+        });
+      }
+
+      test('what the browser appends to the title, or a call named in the calendar, is no other call', () => {
+        const r = rig(platform, { auto }).meet().run(8);
+        r.offered[0].onDismiss();
+        r.run(20).otherTab().run(90).meet('abc-defg-hij - Camera and microphone recording').run(60).otherTab().run(90).meet('abc-defg-hij – High memory usage').run(60);
+        assert.equal(r.offered.length, 1);
+        const named = rig(platform, { auto }).meet('Weekly sync').run(8);
+        named.offered[0].onDismiss();
+        named.run(20).otherTab().run(90).meet('Weekly sync – Audio playing').run(60);
+        assert.equal(named.offered.length, 1);
       });
 
       for (const gap of [10, 20, 40, 58]) {

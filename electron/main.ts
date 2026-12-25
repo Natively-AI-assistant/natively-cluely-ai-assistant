@@ -5060,7 +5060,8 @@ export class AppState {
 
       if (this.isAutoAnswerActive()) {
         try { this.trainingUploader().noteAutoAnswerRan(); } catch { /* never a blocker */ }
-        this.simpleAutoAnswer.ingest({
+        // Natively's service writes what waited for the network as live text: a question of two minutes ago is history.
+        if (speaker !== 'interviewer' || !this.sttGap.isLateText(gapSource)) this.simpleAutoAnswer.ingest({
           speaker,
           text: segment.text,
           timestamp: Date.now(),

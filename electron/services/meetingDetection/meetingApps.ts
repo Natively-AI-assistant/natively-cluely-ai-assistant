@@ -226,6 +226,15 @@ export function meetingServiceOfTitle(title: string | undefined): string | null 
     return null;
 }
 
+/**
+ * Which call a Google Meet window shows: its code, or the name it has in the calendar. What the browser
+ * appends (its name, the profile, "Camera and microphone recording") comes and goes during a call.
+ */
+export function meetCallOfTitle(title: string | undefined): string | undefined {
+    const rest = title?.match(/(?:^|\s)Meet\s[–-]\s+(.+)/)?.[1];
+    return rest && (rest.match(/^[a-z]{3}-[a-z]{4}-[a-z]{3}\b/)?.[0] ?? (rest.split(/\s[–—-]\s/)[0].trim() || undefined));
+}
+
 /** A meeting app's window title as a meeting name, when it carries one (Teams does). */
 export function meetingNameOfTitle(app: string, title: string | undefined): string | undefined {
     if (!title) return undefined;

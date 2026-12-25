@@ -605,11 +605,15 @@ export class SttGapTracker {
     openedAtMs = 0;
     /** The last stall's audio was heard a second time, and there was no word in it. */
     heardNothing = false;
+    /** Only taken for that: nothing showed that the service worked. */
+    guessed = false;
     private quietSinceMs: number | null = null;
     private speechMsSinceQuiet = 0;
     private consecutiveStalls = 0;
     private dropWarned = false;
     private loudAtMs = -Infinity;
+    /** The last frame that was not silence, however quiet. */
+    private soundAtMs = -Infinity;
     private textAtMs = -Infinity;
     /** The first sound since the last text. */
     private loudFromMs: number | null = null;
@@ -653,6 +657,7 @@ export class SttGapTracker {
         }
         if (this.quietSinceMs === null) this.quietSinceMs = frame.startMs;
         this.level.hear(frame.rms, durMs);
+        if (frame.rms >= this.opts.quietSpeechRms) this.soundAtMs = nowMs;
         if (frame.rms >= this.speechFrom(nowMs)) {
             this.loudAtMs = nowMs;
             this.loudFromMs ??= nowMs;
@@ -697,14 +702,17 @@ export class SttGapTracker {
         // A voice no louder than that has been written down since: it would not be missed when the connection dies.
         const voice = this.loudness(this.ring.range(this.textAtMs - 5_000, this.textAtMs), 0.04);
         if (voice && voice < 1.3 * rms) return;
-        const keepMs = this.opts.noiseKeepMs * 2 ** Math.min(3, this.noise.times);
+        // Music on hold, with nothing to show that the service worked: the other side's voice after it was taken for
+        // more of it, for ten minutes (2026-12-26). A fan next to the microphone may keep the longer time.
+        const doublings = this.guessed && this.source === 'system' ? 0 : Math.min(3, this.noise.times);
+        const keepMs = this.opts.noiseKeepMs * 2 ** doublings;
         this.noise = { rms: Math.max(rms, nowMs < this.noise.untilMs ? this.noise.rms : 0), untilMs: nowMs + keepMs, times: this.noise.times + 1 };
     }
 
     /** There was a voice in it after all. */
     forgetNoise(): void {
         this.noise = { rms: 0, untilMs: 0, times: 0 };
-        this.heardNothing = false;
+        this.heardNothing = this.guessed = false;
     }
 
     /** Somebody was speaking here when it began, or has since. */
@@ -753,6 +761,11 @@ export class SttGapTracker {
     hadTextSince(ms: number): boolean { return this.textAtMs >= ms; }
 
     /** Within a sentence, or right behind it. */
+    /** Text that comes now is of something said long ago, and waited for the connection. */
+    isLateText(nowMs: number): boolean {
+        return this.soundAtMs > 0 && nowMs - this.soundAtMs > RECOVERED_ANSWER_MAX_AGE_MS && (!!this.outage || this.openedAtMs > this.soundAtMs);
+    }
+
     isSpeaking(nowMs: number): boolean { return nowMs - this.loudAtMs < CLIP_DEFAULTS.breakSilenceMs; }
 
     /** Text came of what was heard here at `atMs`. */
@@ -970,7 +983,7 @@ export class SttGapTracker {
         this.recoveredLines = [];
         this.reopened = false;
         this.openedAtMs = 0;
-        this.heardNothing = false;
+        this.heardNothing = this.guessed = false;
         this.lastErrorMs = 0;
         this.lastStallMs = 0;
         this.lines = 0;
@@ -980,6 +993,7 @@ export class SttGapTracker {
         this.consecutiveStalls = 0;
         this.dropWarned = false;
         this.loudAtMs = -Infinity;
+        this.soundAtMs = -Infinity;
         this.textAtMs = -Infinity;
         this.loudFromMs = null;
         this.textTimes = [];
@@ -1217,11 +1231,16 @@ export function createReplayTranscriber(
 
 export type GapLogger = (level: 'info' | 'warn', message: string) => void;
 
+/** So much of what was heard already is heard again, for the word at the cut. */
+const OVERLAP_MS = 600;
+
 interface RecoveryJob {
     outage: Outage;
     /** The outage still lasts, for all we know: its audio up to here is asked for ahead of its end. */
     upToMs?: number;
     clips?: SpeechClip[];
+    /** What it is about, as it was when it was queued; cut into clips when its turn comes. */
+    sound?: { frames: PcmFrame[]; speechRms: number };
     tries: number;
     /** How often a microphone job let the other side's go first. */
     waited?: number;
@@ -1396,7 +1415,8 @@ export class SttGapRecoveryCoordinator {
         const { outage } = job;
         const { ring, level } = this.trackers[outage.source];
         // Now, not when its turn comes: the other side's clips can take minutes, and the ring keeps two (2026-12-25).
-        job.clips ??= splitIntoSpeechClips(ring.range(Math.max(outage.startMs, outage.heardToMs), job.upToMs ?? outage.recoveredAtMs ?? this.now()), { speechRms: level.rms, ...this.deps.clipOptions });
+        // Cut into clips only then: one cut now held words that an earlier one was about to hear (2026-12-26).
+        if (!job.clips) job.sound ??= { frames: ring.range(Math.max(outage.startMs, outage.heardToMs), job.upToMs ?? outage.recoveredAtMs ?? this.now()), speechRms: level.rms };
         this.queue.push(job);
         this.kick();
     }
@@ -1452,6 +1472,9 @@ export class SttGapRecoveryCoordinator {
             this.log('warn', `[SttGap] ${source}: keeping a cut-off sentence failed: ${e?.message ?? e}`);
         }
     }
+
+    /** For Auto Answer: a question asked before the connection came back is an old one (RECOVERED_ANSWER_MAX_AGE_MS). */
+    isLateText(source: SttSource): boolean { return this.trackers[source].isLateText(this.now()); }
 
     onTranscript(source: SttSource, text: string, isFinal: boolean): void {
         if (!this.active) return;
@@ -1520,7 +1543,12 @@ export class SttGapRecoveryCoordinator {
                     // Text has come before its turn, and that asks for all of it.
                     const late = job.upToMs !== undefined && this.trackers[outage.source].outage !== outage;
                     // Heard already, by one that was asked ahead of its end.
-                    const clips = late ? [] : (job.clips ?? []).filter((c) => job.tries > 0 || c.endMs > outage.heardToMs);
+                    const { sound } = job;
+                    // The word it was cut in is heard whole this time; the others of that moment are known by their text.
+                    const clips = late ? [] : job.clips ?? (sound ? splitIntoSpeechClips(
+                        sound.frames.filter((f) => f.startMs + f.durMs > outage.heardToMs - OVERLAP_MS),
+                        { speechRms: sound.speechRms, ...this.deps.clipOptions },
+                    ) : []);
                     // The other side first: a microphone clip may be their voice out of the loudspeakers.
                     if (outage.source === 'mic' && (this.otherSideDue > 0 || this.trackers.system.outage) && (job.waited ?? 0) < 10) {
                         this.later(() => this.enqueue({ ...job, waited: (job.waited ?? 0) + 1 }), 3_000);
@@ -1574,6 +1602,7 @@ export class SttGapRecoveryCoordinator {
         if (tries === 0 && heard.empty.length && tracker.spokeAround(outage)) this.later(() => this.enqueue({ outage, clips: heard.empty, tries: this.opts.retries }), this.opts.retryMs);
         if (tries < this.opts.retries) {
             tracker.heardNothing = outage.reason === 'stall' && (unheard || noise);
+            tracker.guessed = !unheard;
             if (tracker.heardNothing) tracker.noWordsIn(outage, this.now());
         } else if (heard.words) tracker.forgetNoise();
         this.log('info', `[SttGap] ${outage.source}: outage ${outage.id} (${outage.reason}) recovered ${recovered} line(s) from ${clips.length} clip(s)`);
@@ -1621,7 +1650,8 @@ export class SttGapRecoveryCoordinator {
             let sure = works();
             for (const t of transcribers) {
                 try {
-                    text = (await t.transcribe(clip, () => patient && works())).trim();
+                    // Not a long wait for one that showed no sign of life: Stop would lose the end meanwhile (2026-12-26).
+                    text = (await t.transcribe(clip, () => patient && sure && works())).trim();
                     usedId = t.id;
                     if (t.kind === 'local') sure = true;
                     break;
@@ -1640,7 +1670,7 @@ export class SttGapRecoveryCoordinator {
             }
             // The service came back in the middle of this clip: its beginning went where the clips before it went.
             const by = transcribers.find((t) => t.id === usedId);
-            if ((heard.unsure || outage.noAnswer) && !heard.words) try { text = (await by!.transcribe(clip, () => true)).trim() || text; } catch { /* what there is of it */ }
+            if ((heard.unsure || outage.noAnswer || !sure) && !heard.words) try { text = (await by!.transcribe(clip, () => true)).trim() || text; } catch { /* what there is of it */ }
             if (gen !== this.generation) return recovered;
             heard.words = true;
             const live = tracker.liveFinalsBetween(outage.startMs - 5_000, Math.min(this.now(), endMs + 40_000));

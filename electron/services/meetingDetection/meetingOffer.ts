@@ -331,6 +331,12 @@ export class MeetingOffers {
         if (cur.callId) this.withdrawn = { callId: cur.callId, at: this.now(), input: cur.input };
     }
 
+    /** Another call has this id now (Google Meet in a window's title): what was said to the last one is not about it. */
+    otherCall(callId: string): void {
+        this.notNow.delete(callId);
+        if (this.withdrawn?.callId === callId) this.withdrawn = null;
+    }
+
     /** Not now, on either surface: this call is not offered again while it goes on (notNowHolds). */
     dismiss(id: string): void {
         const cur = this.current;
