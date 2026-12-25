@@ -33,6 +33,14 @@ describe('with "Full page context" on, private pages are still left out', () => 
     'https://app.mercury.com/dashboard',
     'https://www.firstnational.bank/accounts',
     'https://jobs.citi.com/login',
+    'https://karriere.commerzbank.de/login',
+    'https://www.ing.de/hilfe/',
+    'https://www.hsbc.co.uk/mortgages',
+    'https://www.revolut.com/app/jobs/42',
+    'https://banking.dkb.de/karriere-sparen',
+    'https://simple-bank.example.com/accounts',
+    'https://my-bank-login.example.com/',
+    'https://www.revolut.com/blogs-of-mine',
     'https://www.fastmail.com/mail/Inbox',
     'https://mail.example.org/inbox/archives-2026',
     'https://www.x.com/messages/12-34',
@@ -51,6 +59,11 @@ describe('with "Full page context" on, private pages are still left out', () => 
   for (const url of ['https://www.linkedin.com/jobs/view/123', 'https://x.com/nasa', 'https://www.icloud.com/pages/', 'https://dropbox.com/messages-guide', 'https://en.wikipedia.org/wiki/Bank',
     // A bank's job postings and developer pages, banks of another kind, demos, the archives of mailing lists.
     'https://www.revolut.com/careers/position/software-engineer-1234/', 'https://n26.com/en/careers/positions/4567', 'https://www.coinbase.com/careers/positions/5432/', 'https://jobs.citi.com/job/new-york/java-developer/287/123', 'https://careers.usbank.com/global/en/job/123/Software-Engineer', 'https://docs.kraken.com/api/docs/guides/spot-rest-intro',
+    // The same in the language of the bank (2026-12-25).
+    'https://karriere.commerzbank.de/stellenangebote/softwareentwickler-1', 'https://www.commerzbank.de/karriere/stelle/1', 'https://www.ing.de/ueber-uns/karriere/', 'https://www.dkb.de/karriere/softwareentwickler', 'https://www.dkb.de/ueber-uns/karriere',
+    'https://group.bnpparibas/emploi-carriere/offre-emploi/ingenieur', 'https://recrutement.boursobank.com/offre/1', 'https://www.kutxabank.es/empleo/oferta-1', 'https://empleo.openbank.es/oferta/1', 'https://vagas.nubank.com.br/1', 'https://carreiras.citi.com/vaga/1',
+    'https://www.sparkasse.de/ueber-uns/karriere.html', 'https://www.kotak.com/en/about-us/careers.html', 'https://www.ing.nl/de-ing/werken-bij', 'https://mercury.com/blog/how-we-build', 'https://api.mercury.com/docs', 'https://www.coinbase.com/blog/how-we-scale',
+    'https://question-bank.collegeboard.org/', 'https://www.phrasebank.manchester.ac.uk/', 'https://www.ukbiobank.ac.uk/', 'https://www.nationalevacaturebank.nl/vacature/1', 'https://datenbank.example.de/kurs',
     'https://data.worldbank.org/indicator/NY.GDP.MKTP.CD', 'https://databank.worldbank.org/source/world-development-indicators', 'https://www.ibquestionbank.com/q/12', 'https://www.jobbank.gc.ca/jobposting/1', 'https://simple-bank.vercel.app/', 'https://mail.python.org/archives/list/python-dev@python.org/thread/ABC/', 'https://mail.openjdk.org/pipermail/jdk-dev/2026-January/1.html']) {
     test(`${url} is an ordinary page`, () => {
       const r = visit(url, '<h1>Text</h1><p>Some words of an ordinary page.</p>', { fullPage: true });

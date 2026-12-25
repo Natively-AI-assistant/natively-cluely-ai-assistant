@@ -39,11 +39,14 @@ const SENSITIVE_URL_TOKENS = [
   '/2fa', '/mfa', '/reset-password', '/checkout', '/payment', '/billing/pay',
 ];
 
-/** Banks of another kind: data.worldbank.org, questionbank.example.edu. */
-const NO_BANK = /^\w*(?:world|data|food|question|blood|power|test|item|word|seed|job|image)bank$/;
+/** Banks of another kind: data.worldbank.org, question-bank.collegeboard.org, nationalevacaturebank.nl, and a "Datenbank". */
+const NO_BANK = /^\w*(?:world|data|daten|food|voedsel|question|quiz|exam|problem|blood|bio|gene?|power|test|item|word|phrase|kennis|seed|job|vacature|image|beeld|sound|werk|soft)bank$/;
+/** A university or an authority is no bank either. */
+const NO_BANK_HOST = /\.(?:edu|gov|mil)(?:\.[a-z]{2})?$|\.ac\.[a-z]{2}$/;
 /** Sites that show anybody's project: simple-bank.vercel.app is a demo. */
 const SHARED_HOSTS = /(?:^|\.)(?:vercel\.app|netlify\.app|github\.io|gitlab\.io|pages\.dev|workers\.dev|web\.app|firebaseapp\.com|herokuapp\.com|onrender\.com|replit\.app|surge\.sh|localhost)$/;
-const saysBank = (host: string): boolean => !SHARED_HOSTS.test(host) && host.split(/[.-]/).some((word) => /bank(?:ing)?$/.test(word) && !NO_BANK.test(word));
+const saysBank = (host: string): boolean => !SHARED_HOSTS.test(host) && !NO_BANK_HOST.test(host)
+  && host.split('.').some((label) => /bank(?:ing)?(?:-|$)/.test(label) && !NO_BANK.test(label.replace(/-/g, '')));
 
 /** Hosts that say what they are: a bank or a mailbox no rule names (netbanking.example-bank.com, webmail.example.org). */
 const SENSITIVE_HOSTS: ReadonlyArray<{ is: (host: string, path: string) => boolean; category: BrowserContextCategory; reason: string }> = [
@@ -52,9 +55,14 @@ const SENSITIVE_HOSTS: ReadonlyArray<{ is: (host: string, path: string) => boole
   { is: (host, path) => /^(web)?mail\d*\./.test(host) && !/^\/(?:archives?|pipermail|mailman\d*)\//.test(path), category: 'email', reason: 'mail host' },
 ];
 
-/** A bank's job postings and developer pages are public: no account is on them. */
-const isPublicBankPage = (host: string, path: string): boolean =>
-  /^(?:careers?|jobs?|docs|developers?)\./.test(host) || /^(?:\/[a-z]{2}(?:-[a-z]{2})?){0,2}\/(?:careers?|jobs?)(?:\/|$)/.test(path);
+/** "Careers" as the banks above write it on their own sites. */
+const CAREERS = 'careers?|karriere|stellen(?:angebote|markt)?|recrutement|carrieres?|emplois?(?:-carriere)?|empleos?|carreiras?|vagas|lavora-con-noi|werken-bij';
+const JOB_HOST = new RegExp(`^(?:jobs?|docs|developers?|${CAREERS})\\.`);
+/** Under a country, a language or "about us": /en/careers, /ueber-uns/karriere.html. "jobs" may also be what an account is at work on, so it stands first. */
+const JOB_PATH = new RegExp(`^(?:/[a-z]{2}(?:-[a-z]{2})?){0,2}/(?:jobs?|blog|newsroom|developers?|(?:[a-z-]+/)?(?:${CAREERS}))(?:[/.]|$)`);
+
+/** A bank's job postings, blog and developer pages are public: no account is on them. */
+const isPublicBankPage = (host: string, path: string): boolean => JOB_HOST.test(host) || JOB_PATH.test(path);
 
 /**
  * Decide whether a page is sensitive. Registry blocked-host rules win first;
