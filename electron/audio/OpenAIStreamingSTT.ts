@@ -30,6 +30,7 @@ import { resolveSttModel } from './sttModelCatalog';
 import { isDefaultOpenAiSttBase } from './openaiSttBaseUrl';
 import { currentWhisperGlossaryPrompt, isGlossaryEcho } from './sttContextTerms';
 import { SttReopenMark, type SttErrorReopen } from './sttReopen';
+import { ServerDoor } from './serverDoor';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -242,6 +243,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
     private static liveModelRejected = false;
     /** Why the next session opens, for the diagnostics (sttReopen.ts). */
     private readonly reopen = new SttReopenMark();
+    private readonly door = new ServerDoor(() => REALTIME_WS_URL, () => this._dialNow());
     private readonly silenceTail = new RealtimeSilenceTail({
         tailMs: OPENAI_SILENCE_TAIL_MS,
         format: () => ({ sampleRate: this.inputSampleRate, channels: this.numChannels }),
@@ -597,6 +599,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         // future refactor), we don't want an orphaned 10s timer to kill the
         // new socket out of nowhere.
         this._clearConnectAndSessionTimers();
+        this.door.watch();
 
         const model: WsModel = this._currentWsModel();
         console.log(`[OpenAIStreaming] Connecting WebSocket (model=${model}, attempt=${this.reconnectAttempts + 1})...`);
@@ -653,6 +656,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
 
         ws.on('open', () => {
             if (ws !== this.ws) return;
+            this.door.leave();
             if (this.connectionTimeoutTimer) {
                 clearTimeout(this.connectionTimeoutTimer);
                 this.connectionTimeoutTimer = null;
@@ -1208,8 +1212,21 @@ export class OpenAIStreamingSTT extends EventEmitter {
         this._finishPendingText();
     }
 
+    /** The network is back (serverDoor.ts): dial now, not when a dial made while packets vanished gives up. */
+    private _dialNow(): void {
+        if (!this.shouldReconnect || this.mode !== 'ws' || this.ws?.readyState === WebSocket.OPEN) return;
+        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+        if (this.ws) safeDetachAndClose(this.ws);
+        this.ws = null;
+        this.isConnecting = false;
+        this.reconnectAttempts = 0;
+        this._connectWs();
+    }
+
     private _scheduleWsReconnect(): void {
         if (!this.shouldReconnect) return;
+        this.door.watch();
         const delay = Math.min(
             RECONNECT_BASE_MS * Math.pow(2, this.reconnectAttempts),
             RECONNECT_MAX_MS,
@@ -1281,6 +1298,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
             clearTimeout(this.reconnectTimer);
             this.reconnectTimer = null;
         }
+        this.door.leave();
         this._clearConnectAndSessionTimers();
     }
 

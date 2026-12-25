@@ -26,6 +26,7 @@ import { shouldReviveExhaustedReconnect, DEFAULT_REVIVE_COOLDOWN_MS } from './st
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { nextVoiceEpoch, runsByVoice } from './sttDiarization';
 import { SttReopenMark } from './sttReopen';
+import { ServerDoor } from './serverDoor';
 
 const SONIOX_WEBSOCKET_URL = 'wss://stt-rt.soniox.com/transcribe-websocket';
 
@@ -134,6 +135,7 @@ export class SonioxStreamingSTT extends EventEmitter {
     private configSent = false;
     /** Why the next session opens, for the diagnostics (sttReopen.ts). */
     private readonly reopen = new SttReopenMark();
+    private readonly door = new ServerDoor(() => SONIOX_WEBSOCKET_URL, () => this.dialNow());
 
     private sampleRate = 16000;
     private numChannels = 1;
@@ -381,6 +383,7 @@ export class SonioxStreamingSTT extends EventEmitter {
         this.silenceTail.cancel();
         this.reconnectExhaustedAt = null; // state hygiene: no stale exhaustion marker across stop
         this.clearTimers();
+        this.door.leave();
 
         if (this.ws) {
             try {
@@ -467,6 +470,7 @@ export class SonioxStreamingSTT extends EventEmitter {
     private connect(): void {
         if (this.isConnecting) return;
         this.isConnecting = true;
+        this.door.watch();
         
         console.log(`[SonioxStreaming] Connecting (rate=${this.sampleRate}, ch=${this.numChannels})...`);
 
@@ -496,6 +500,7 @@ export class SonioxStreamingSTT extends EventEmitter {
             // Guard: stop() may have been called while the WS handshake was in flight.
             // shouldReconnect is set to false by stop() before ws is nulled, so it's a
             // reliable signal that we should abort here without crashing.
+            this.door.leave();
             if (!this.shouldReconnect || !this.isActive) {
                 this.ws?.close();
                 this.ws = null;
@@ -682,10 +687,27 @@ export class SonioxStreamingSTT extends EventEmitter {
         if (this.openedAt && Date.now() - this.openedAt >= SONIOX_HEALTHY_SESSION_MS) this.reconnectAttempts = 0;
     }
 
+    /** The network is back (serverDoor.ts): dial now, not at the end of the wait. */
+    private dialNow(): void {
+        if (!this.shouldReconnect || this.ws?.readyState === WebSocket.OPEN) return;
+        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+        // A dial made while packets vanished would hang on until its own limit.
+        // Its handlers ignore a socket that is not this.ws any more.
+        const hanging = this.ws;
+        this.ws = null;
+        hanging?.terminate();
+        this.isConnecting = false;
+        this.reconnectAttempts = 0;
+        this.connect();
+    }
+
     private scheduleReconnect(): void {
         if (!this.shouldReconnect) return;
+        this.door.watch();
 
-        if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) {
+        // Not while the network is away: that is no reason to give up on Soniox.
+        if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS && !this.door.shut) {
             console.error(`[SonioxStreaming] Max reconnect attempts (${RECONNECT_MAX_ATTEMPTS}) reached — giving up`);
             // Latch off the reconnect path so write()'s lazy-connect cannot
             // resurrect the storm on the next audio chunk. Record WHEN we gave

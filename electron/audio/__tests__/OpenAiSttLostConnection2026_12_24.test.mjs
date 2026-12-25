@@ -20,6 +20,7 @@
 //
 // Run: npm run build:electron && node --test electron/audio/__tests__/OpenAiSttLostConnection2026_12_24.test.mjs
 
+import './_noNetwork.mjs';   // nothing here leaves the computer
 import { test, describe, before, after, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';

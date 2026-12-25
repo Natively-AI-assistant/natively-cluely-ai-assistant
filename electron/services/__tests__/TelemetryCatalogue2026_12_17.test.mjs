@@ -447,6 +447,8 @@ async function loadTelemetryService() {
   return import(pathToFileURL(out).href)
 }
 const svcMod = await loadTelemetryService()
+// The PostHog sink of these tests really sent their made-up events (28 per run). withFetch() below still sees its own.
+globalThis.fetch = async () => ({ ok: true })
 
 function harness(catalogue) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telemetry-svc-'))

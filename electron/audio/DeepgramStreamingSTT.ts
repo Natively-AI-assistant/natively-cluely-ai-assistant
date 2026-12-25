@@ -15,10 +15,13 @@ import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { isEnglishOnlySttModel, sttModelRejectsLanguage, resolveSttModel } from './sttModelCatalog';
 import { probeDeepgramHandshake, deepgramHandshakeVerdict } from './deepgramHandshakeProbe';
 import { SttReopenMark } from './sttReopen';
+import { ServerDoor } from './serverDoor';
 
 const RECONNECT_BASE_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 30000;
 const RECONNECT_MAX_ATTEMPTS = 10;
+/** Where the SDK dials (its default host). */
+const DEEPGRAM_URL = 'wss://api.deepgram.com';
 const KEEPALIVE_INTERVAL_MS = 8000;
 
 /**
@@ -72,6 +75,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
     private isConnecting = false;
     /** Why the next connection opens, for the diagnostics (sttReopen.ts). */
     private readonly reopen = new SttReopenMark();
+    private readonly door = new ServerDoor(() => DEEPGRAM_URL, () => this.dialNow());
     // Opt-in provider diarization (#3). When on, Deepgram returns a per-word `speaker`
     // index; we surface it as a canonical speakerId on the transcript event so multiple
     // remote speakers can be distinguished. Default OFF — must never destabilize the
@@ -171,6 +175,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
         this.shouldReconnect = false;
         this.silenceTail.cancel();
         this.clearTimers();
+        this.door.leave();
 
         if (this.live) {
             try {
@@ -231,6 +236,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
     private connect(): void {
         if (this.isConnecting) return;
         this.isConnecting = true;
+        this.door.watch();
         // Deepgram numbers voices afresh on every connection: this one's lines
         // carry its own window number (sttDiarization.nextVoiceEpoch).
         const voiceEpoch = nextVoiceEpoch();
@@ -285,6 +291,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
                 opened = true;
                 this.isConnecting = false;
                 this.isOpen = true;
+                this.door.leave();
                 console.log('[DeepgramStreaming] Connected');
 
                 // Register Transcript inside Open per SDK README pattern.
@@ -408,14 +415,30 @@ export class DeepgramStreamingSTT extends EventEmitter {
         }
     }
 
+    /** The network is back (serverDoor.ts): dial now, not at the end of the wait. */
+    private dialNow(): void {
+        if (!this.shouldReconnect || this.isOpen) return;
+        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+        // A dial made while packets vanished would hang on until its own limit.
+        const hanging = this.live;
+        this.live = null;
+        try { hanging?.disconnect(); } catch { /* it is given up either way */ }
+        this.isConnecting = false;
+        this.reconnectAttempts = 0;
+        this.connect();
+    }
+
     private scheduleReconnect(): void {
         if (!this.shouldReconnect) return;
+        this.door.watch();
 
         // Discard stale buffered audio — replaying seconds-old audio on reconnect
         // overwhelms Deepgram's real-time endpoint and causes EPIPE storms.
         this.buffer = [];
 
-        if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) {
+        // Not while the network is away: that is no reason to give up on Deepgram.
+        if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS && !this.door.shut) {
             console.error(`[DeepgramStreaming] Max reconnect attempts reached — giving up`);
             // Latch off: sendAudio()'s lazy connect used to start a new
             // handshake on every chunk after this, with no backoff, emitting

@@ -9,6 +9,9 @@ import dns from 'dns';
 const _dnsCache = new Map<string, { addr: string; expires: number }>();
 const DNS_CACHE_TTL_MS = 60_000;
 
+/** The address `hostname` had when it was last resolved, however long ago (serverDoor.ts). */
+export const lastKnownAddress = (hostname: string): string | undefined => _dnsCache.get(hostname)?.addr;
+
 /**
  * IPv4-only DNS resolver for STT WebSocket connections.
  *
