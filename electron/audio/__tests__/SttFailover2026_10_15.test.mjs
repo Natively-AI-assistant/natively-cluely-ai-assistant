@@ -262,3 +262,35 @@ test('main passes the quota cause to the notice, set before engage()', () => {
     assert.match(main, /failoverNotice\(effectiveSttId, st\.fallback, failoverCause\)/);
     assert.match(main, /failoverCause = isQuotaError \? 'quota' : 'other';\s*\n\s*if \(failover\.engage\(isQuotaError \? 'quota' : 'errors'\)\) return;/);
 });
+
+// Until 2026-12-25 the provider in Settings decided this, also while a stand-in transcribed. A file-based
+// one gives its words after the stop, so Auto Answer judged a question without its last words.
+test('Auto Answer hears of a speech end by the rule of whoever transcribes now', () => {
+    const main = fs.readFileSync(path.join(REPO, 'electron/main.ts'), 'utf8');
+    const at = main.indexOf("capture.on('speech_ended'", main.indexOf('SystemAudioCapture rate updated dynamically'));
+    const handler = main.slice(main.indexOf('() => {', at), main.indexOf("capture.on('speech_edge'", at)).trim().replace(/\);$/, '');
+    const wordsBeforeTheStop = (id) => !['groq', 'local-whisper'].includes(id);
+
+    const { failover } = rig('system', { candidates: ['local-whisper'] });
+    const capture = {};
+    let inSettings = 'soniox';
+    const told = [];
+    const speechEnds = new Function('capture', 'require', 'loadAutoAnswerPremium', `return ${handler}`).call(
+        {
+            systemAudioCapture: capture, _sttFailover: { system: failover }, isMeetingActive: true, isAutoAnswerActive: () => true,
+            simpleAutoAnswer: { onLocalSpeechEnd: () => told.push('words are in'), onLocalSpeechEndBeforeFinal: () => told.push('words follow') },
+        },
+        capture,
+        () => ({ CredentialsManager: { getInstance: () => ({ getSttProvider: () => inSettings }) } }),
+        () => ({ acceptsLocalSpeechEndHint: wordsBeforeTheStop }),
+    );
+    speechEnds();
+    failover.engage();
+    speechEnds();
+    failover.acceptPrimary({ text: 'back again', isFinal: true });
+    speechEnds();
+    assert.deepEqual(told.splice(0), ['words are in', 'words follow', 'words are in']);
+    inSettings = 'groq';
+    speechEnds();
+    assert.deepEqual(told, ['words follow']);
+});
