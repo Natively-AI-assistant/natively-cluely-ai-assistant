@@ -83,12 +83,17 @@ function asideOnly(q: string): boolean {
     && !q.includes('?') && !ASIDE_BUSINESS_RE.test(q) && !NOT_ASIDE_RE.test(q.replace(/^[^.!:]*[.!:]\s*/, '')) && !NOT_ASIDE_RE.test(q.slice(0, 40).replace(ASIDE_OPENER2_RE, ''));
 }
 
+/** The user's work: what a second sentence must speak of to be a question of its own. "Did you manage to get any sleep
+ *  on the plane?" is still the pleasantry (2026-12-26). */
+const OWN_WORK_RE = /\b(?:roles?|experiences?|company|companies|projects?|jobs?|positions?|teams?|career|work(?:s|ed|ing)?|clients?|customers?|products?|r[ée]sum[ée]s?|cv|interview(?:s|ing)?|strengths?|weakness(?:es)?|salary|manage(?:rs?|d|ment)|skills?|hir(?:e|ed|ing)|yourself|about us|why (?:us|do you want)|notice period|start date|available|systems?|design(?:s|ed|ing)?|code|coding|software|technolog(?:y|ies)|tools?|questions?|meeting|slides?|demo)\b/i;
+
 /** "How was your flight? Now tell me about your experience with distributed systems.": an ask of its own after the
  *  pleasantry, five words or more, is what gets the answer (2026-12-25). */
 export function isSmallTalk(question: string | undefined): boolean {
   if (!readsAsSmallTalk(question)) return false;
   const sentences = String(question ?? '').split(/(?<=[.?!])\s+/);
-  return sentences.length < 2 || !sentences.some((s) => /\?\s*$|\b(?:tell me|walk me|talk me|explain|describe)\b/i.test(s) && s.trim().split(/\s+/).length >= 5 && !readsAsSmallTalk(s));
+  return sentences.length < 2 || !sentences.some((s) => (/\b(?:tell me|walk me|talk me|explain|describe)\b/i.test(s) || (/\?\s*$/.test(s) && (OWN_WORK_RE.test(s) || BUSINESS_RE.test(s))))
+    && s.trim().split(/\s+/).length >= 5 && !readsAsSmallTalk(s));
 }
 
 function readsAsSmallTalk(question: string | undefined): boolean {

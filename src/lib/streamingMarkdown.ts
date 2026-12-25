@@ -174,7 +174,8 @@ function isInlineMathBody(body: string): boolean {
   // Two amounts with something between them: "from $45,000 to **$40,000**", "$10/month (~$8 a year)". A formula that
   // starts with a digit does not end in an operator or an opening bracket (2026-12-26; the phone page kept such a
   // "formula" for good).
-  if (/[=+\-*/^~≈<>([{"'“‘–—→|]$/.test(body)) return false;
+  // "2H^+", "4e^-", "0^+": there the sign is the exponent.
+  if (/[=+\-*/^~≈<>([{"'“‘–—→|]$/.test(body) && !/\^[+\-*]$/.test(body)) return false;
   return /^\d$/.test(body) || /[=+\-*/^]/.test(body);
 }
 

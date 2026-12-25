@@ -10,7 +10,15 @@ const LEAD_INS = String.raw`(?:(?:so|okay|ok|and|but|also|well|right|sure|yeah|y
 const SOMEONE = String.raw`(?:anyone|anybody|someone|somebody|we|they|he|she|it|you|i|that|this|these|those|there|the\s+\w+|our\s+\w+|your\s+\w+|their\s+\w+|my\s+\w+)`;
 const AUX = String.raw`(?:is|are|was|were|do|does|did|will|can|could|should|would|has|have|had)`;
 const ASKS = [
-  String.raw`(?:what|which|who|whom|when|where|why|how)(?:'s\b|\s+${AUX}\b)`,
+  String.raw`(?:what|which|who|whom|when|where|why|how)(?:'s\b|(?:\s+exactly)?\s+${AUX}\b)`,
+  // "what happens if we cancel", "what about the length", "which plan includes SSO", "what time works for you" (2026-12-26);
+  // not "what happens is that", "which reduces costs".
+  String.raw`what\s+happens\s+(?:if|when|after|next|then|to|with|once|at|on|in)\b`,
+  String.raw`what\s+(?:about|if|(?:percentage|share|part|proportion|number|amount)\s+of)\b`,
+  String.raw`(?:what|which)\s+(?:kind|sort|type)s?\s+of\b`,
+  String.raw`(?:what|which)\s+(?![a-z]*s\b)[\w-]+\s+(?:includes|works|covers|comes|gives|has|needs|owns|handles|supports|applies|fits|runs|uses|offers|requires|goes|starts|ends|counts|matters)\b`,
+  String.raw`(?:tell|show|give)\s+(?:me|us)\b`,
+  String.raw`i(?:'d|\s+would)\s+(?:like|love)\s+to\s+(?:know|ask|understand|hear)\b`,
   String.raw`how\s+(?:many|much|long|often|big|far|soon)\b`,
   // "what window did they mention", "which vendor was it"; not "what matters to me is", an answer.
   String.raw`(?:what|which)\s+(?!(?:i|we|they|he|she|it|you|means|matters|happens|happened|helps|helped|works|worked|makes|made|drives|really|also|then)\b)[\w-]+(?:\s+[\w-]+)?\s+(?:${AUX})\b`,

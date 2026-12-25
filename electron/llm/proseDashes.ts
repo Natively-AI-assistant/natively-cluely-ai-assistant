@@ -39,6 +39,21 @@ function sameKind(before: string, after: string): boolean {
     || (!!a[1] && a[1] === b[1]) || (!!a[3] && a[3].toLowerCase() === b[3]?.toLowerCase());
 }
 
+const closed = (before: string): string => before.replace(/[*_]+$/, '');
+const YEAR_BEFORE = /(?<!\d)(?:19|20)\d\d$/;
+const TO_THIS_DAY = /^(?:present|now|today|current|heute|jetzt|presente|actualidad|oggi|heden|atual)(?!\p{L})/iu;
+const QUARTER_BEFORE = /(?<![\p{L}\d])([QH])[1-4]$/u;
+
+/** "**$120k** – **$150k**", "Q1 – Q3", "2021 — present": a span too, shown as two things with a comma (2026-12-26). */
+function markedSpan(before: string, after: string): boolean {
+  const b = closed(before), a = after.replace(/^[*_]+/, '');
+  if (YEAR_BEFORE.test(b) && TO_THIS_DAY.test(a)) return true;
+  const quarter = QUARTER_BEFORE.exec(b);
+  if (quarter) return a[0] === quarter[1] && /^.[1-4](?![\p{L}\d])/u.test(a);
+  return (b !== before || a !== after) && FIGURE_BEFORE.test(b) && sameKindOrBare(b, a);
+}
+const sameKindOrBare = (b: string, a: string): boolean => sameKind(b, a) || (/(?<![\d.,])\d{1,3}$/.test(b) && /^\d{1,3}(?![\d.,:%°])/.test(a));
+
 /** What stands in for one dash. `before` and `after` are the text around it, `left` and `right` its spaces. */
 function standIn(before: string, left: string, dash: string, right: string, after: string): string {
   if (!before || before.endsWith('\n')) return right || !after ? `${left}- ` : FIGURE_AFTER.test(after) ? `${left}-` : left;
@@ -49,6 +64,7 @@ function standIn(before: string, left: string, dash: string, right: string, afte
   const en = dash === '–';
   if (!left && !right) return en || (/\d$/.test(before) && FIGURE_AFTER.test(after)) || sameKind(before, after) ? '-' : ', ';
   if (en && left && !right && /^\d/.test(after)) return `${left}-`;
+  if (left && right && markedSpan(before, after)) return ' - ';
   if (en ? FIGURE_AFTER.test(after) : sameKind(before, after)) return ' - ';
   if (en && /\d$/.test(before) && /^\p{Lu}\p{L}{2,}\.?\s\d/u.test(after)) return ' - ';
   if (isDateName(lastWord(before)) && isDateName(firstWord(after))) return ' - ';
@@ -81,6 +97,9 @@ export function settledLength(text: string, context = ''): number {
     const waits = after === ''
       || (new RegExp(`^[${CURRENCY}]?[\\d.,:]*$`).test(after))
       || (/^[$€£¥₹\d]/.test(after) && text[last] === '—' && /^\S*\s?\S{0,2}$/.test(after))
+      || (/^[*_]*[$€£¥₹]?[\d.,:]*\s?\p{L}{0,2}[*_]*$/u.test(after) && FIGURE_BEFORE.test(closed(before)))
+      || (/^[*_]*\p{L}{0,11}$/u.test(after) && YEAR_BEFORE.test(closed(before)))
+      || (/^[*_]*[QH]?[1-4]?$/.test(after) && QUARTER_BEFORE.test(closed(before)))
       || (/\d$/.test(before) && /^\p{Lu}\S*\s?$/u.test(after))
       || (/^\p{L}+$/u.test(after) && after.length < 14 && isDateName(lastWord(before)));
     if (waits) return start;
