@@ -14,7 +14,8 @@
  * router from forgetting it. And when it turns out to be closed at the moment
  * of the request, the request is sent once more on a new one, as browsers do.
  * Only at that moment: a connection that drops later took the question with it,
- * and the server may be answering it already.
+ * and the server may be answering it already. So does one that was opened for
+ * this question: it was not closed before, whatever happened to it since.
  *
  * With a proxy set in the environment Node uses another kind of pool, which
  * knows the proxy: then nothing here applies.
@@ -39,7 +40,7 @@ const CLOSED = new Set(['UND_ERR_SOCKET', 'ECONNRESET', 'ECONNABORTED', 'EPIPE']
 /** Another request let go of the pool just before this one was sent. */
 const NOT_SENT = new Set(['UND_ERR_CLOSED', 'UND_ERR_DESTROYED']);
 
-interface Pool { close(): Promise<void> }
+interface Pool { close(): Promise<void>; on?(event: 'connect', listener: () => void): unknown }
 type PoolClass = new (options: Record<string, unknown>) => Pool;
 type Init = RequestInit & { dispatcher?: unknown };
 
@@ -74,6 +75,7 @@ export function keepApiConnection(original: typeof fetch, opts: KeptConnectionOp
   const apiOrigin = new URL(opts.apiOrigin).origin;
   let pool: Pool | null = null;
   let answered = false;
+  let opened = 0;
   let usedAt = 0;
   let usedFrom = '';
 
@@ -93,6 +95,7 @@ export function keepApiConnection(original: typeof fetch, opts: KeptConnectionOp
       const Agent = poolClass();
       if (!Agent) return null;
       pool = new Agent({ keepAliveTimeout: keepMs, keepAliveMaxTimeout: keepMs, connect: { keepAliveInitialDelay: CHECK_MS } });
+      pool.on?.('connect', () => { opened += 1; });
     }
     usedAt = at;
     usedFrom = from;
@@ -121,6 +124,7 @@ export function keepApiConnection(original: typeof fetch, opts: KeptConnectionOp
       return response;
     };
     const wasOpen = answered;
+    const openedBefore = opened;
     const startedAt = now();
     try {
       return await send(mine);
@@ -129,7 +133,8 @@ export function keepApiConnection(original: typeof fetch, opts: KeptConnectionOp
       // A cancel says nothing about the connection, unless nothing came back for seconds.
       if (mine === pool && (failed || now() - startedAt >= SILENT_MS)) letGo();
       const code = (error as { cause?: { code?: string } })?.cause?.code ?? '';
-      const again = failed && (NOT_SENT.has(code) || (wasOpen && CLOSED.has(code) && now() - startedAt < CLOSED_BEFORE_MS));
+      const onKept = wasOpen && opened === openedBefore;
+      const again = failed && (NOT_SENT.has(code) || (onKept && CLOSED.has(code) && now() - startedAt < CLOSED_BEFORE_MS));
       if (!again || init?.signal?.aborted) throw error;
       return send(poolFor(input, init));
     }
