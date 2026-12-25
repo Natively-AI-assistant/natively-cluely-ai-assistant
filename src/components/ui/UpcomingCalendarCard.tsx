@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarCheck } from 'lucide-react';
 import { useT, useLanguage } from '../../i18n';
+import { clockRange, clockTime } from '../../lib/clockRange.mjs';
 import calendarBackdrop from '../../UI_comp/calendar.jpg';
 import crimsonBackdrop from '../../UI_comp/xmas/curtain-crimson.jpg';
 import { XmasSnow } from '../xmas/XmasSnow';
@@ -92,10 +93,8 @@ const capitalize = (text: string, lang: string) => text.charAt(0).toLocaleUpperC
 // Clock times read like the Launcher's meeting list right below this card
 // (Launcher.tsx formatTime): "2:25 pm". The same window should not show
 // "14:25" here and "2:25 pm" there.
-const clockFormat = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-const clockOf = (d: Date) => clockFormat.format(d).toLowerCase();
-const rangeOf = (start: Date, end: Date | null) =>
-    end && end > start ? clockFormat.formatRange(start, end).toLowerCase() : clockOf(start);
+const clockOf = clockTime;
+const rangeOf = clockRange;
 
 /**
  * The linked heading, once there are meetings: what the deck can't say at a
