@@ -1,4 +1,4 @@
-import { BrowserWindow, screen, app } from "electron"
+import { BrowserWindow, screen, app, autoUpdater } from "electron"
 import path from "node:path"
 import { DEV_SERVER_URL } from './devServerUrl';
 import { attachNoActivate } from "./utils/windowsFocusPolicy"
@@ -44,10 +44,14 @@ export class NotesWindowHelper {
     private closedByUserListener: (() => void) | null = null
 
     constructor() {
-        app.once('before-quit', () => {
+        const quit = (): void => {
             this.quitting = true
             this.saveState()
-        })
+        }
+        app.once('before-quit', quit)
+        // "Restart and update" on macOS closes every window first and says before-quit after
+        // that. This one only hid, so the app neither quit nor updated (2026-12-25).
+        autoUpdater?.once('before-quit-for-update', quit)
     }
 
     public getWindow(): BrowserWindow | null {
