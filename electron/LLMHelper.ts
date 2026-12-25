@@ -1813,15 +1813,12 @@ export class LLMHelper {
   }
 
   /**
-   * Does a model on this device answer generateContentStructured first? It works on one request at a time
-   * and gives each up after two minutes, the waiting included: whoever has several asks them one by one.
-   * Follows the order of the ladder there, so a user's cloud key comes before a selected local model.
+   * Can a model on this device answer generateContentStructured? It works on one request at a time and gives
+   * each up after two minutes, the waiting included: whoever has several asks them one by one. Also beside a
+   * cloud key, which is asked first there: behind one that has run out every request ends at the local model.
    */
   public structuredAnswersOneAtATime(): boolean {
-    const onDevice = this.useOllama || this.selectionStaysOnDevice();
-    if (!onDevice) return false;
-    if (getDeniedDataScopes(['profile_history'], this.getProviderScopePolicy()).length > 0) return true;
-    return !this.openaiClient && !this.claudeClient && !this.client && !this.isCodexAvailable();
+    return this.useOllama || this.selectionStaysOnDevice();
   }
 
   private getDeniedOutboundScopes(text: string, imagePaths?: string[], extraScopes: ProviderDataScope[] = []): ProviderDataScope[] {

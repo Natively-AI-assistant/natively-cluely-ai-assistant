@@ -126,6 +126,40 @@ test('a new résumé: nothing prepared from the old one is left, and the job is 
   assert.equal(r.introResponse, "I'm Ben, for Acme.");
 });
 
+// Ollama works on one request at a time and gives each up after two minutes, the waiting included. The salary
+// estimate of a new résumé ran beside the preparation of the job: at 65 s an answer only one step was left.
+test('a new résumé on a local model: one request at a time, the salary estimate last, and only for a résumé still in use', { skip }, async () => {
+  const { o, m, calls } = engine();
+  await o.ingestDocument(ANNA, 'resume'); await o.ingestDocument(ACME, 'job_description');
+  await new Promise((r) => setTimeout(r, 60));
+  o.setOneCallAtATimeFn(() => true);
+  let open = 0, most = 0; const model = o.generateContentFn;
+  o.setGenerateContentFn(async (contents) => { most = Math.max(most, ++open); try { await new Promise((r) => setTimeout(r, 5)); return await model(contents); } finally { open--; } });
+  let estimates = 0; const estimate = o._estimateAndPersistSalary.bind(o);
+  o._estimateAndPersistSalary = (...a) => { estimates++; assert.ok(calls.some((c) => c === 'script:Ben'), 'after the preparation'); return estimate(...a); };
+  calls.length = 0;
+  assert.deepEqual(await o.ingestDocument(BEN, 'resume'), { success: true });
+  for (let i = 0; i < 400 && !estimates; i++) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(estimates, 1); assert.equal(most, 1, 'never two requests at once');
+
+  // Replaced again before the preparation ended: the first one's salary is not asked for any more.
+  estimates = 0; const held = gate(); m.before = async (kind, who) => { if (kind === 'intro' && who === 'Anna') await held.wait; };
+  await o.ingestDocument(ANNA, 'resume'); await new Promise((r) => setTimeout(r, 40)); m.before = async () => {};
+  const asked = []; o._estimateAndPersistSalary = async (resume) => { asked.push(resume.identity.name); return null; };
+  const again = o.ingestDocument(BEN, 'resume'); await new Promise((r) => setTimeout(r, 40)); held.open(); await again;
+  for (let i = 0; i < 400 && !asked.length; i++) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(asked, ['Ben Ortiz']);
+});
+
+test('a new résumé with a cloud provider: the salary estimate does not wait for the preparation', { skip }, async () => {
+  const { o, m } = engine(); await o.ingestDocument(ANNA, 'resume'); await o.ingestDocument(ACME, 'job_description');
+  const held = gate(); m.before = async (kind) => { if (kind === 'intro') await held.wait; };
+  let estimates = 0; o._estimateAndPersistSalary = async () => { estimates++; return null; };
+  await o.ingestDocument(BEN, 'resume'); assert.equal(estimates, 1); held.open();
+});
+
 test('an introduction 3.3.3 left from a replaced or deleted résumé is not read out after the update', { skip }, async () => {
   for (const left of ['replaced', 'deleted', 'stock', 'current']) {
     const first = engine();
