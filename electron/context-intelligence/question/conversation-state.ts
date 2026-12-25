@@ -329,15 +329,26 @@ const SENTENCE_STARTERS = new Set(['tell', 'what', 'how', 'why', 'when', 'where'
 export function extractEntities(text: string): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
-  const add = (v: string) => { if (!seen.has(v)) { seen.add(v); out.push(v); } };
+  const add = (v: string) => {
+    if (seen.has(v)) return;
+    seen.add(v);
+    if (!STOP.has(v.toLowerCase())) out.push(v);
+  };
+  // A pasted text can hold thousands of capitals: what stands before one is read
+  // backwards from it, and the words with a capital in mid-sentence are collected once.
+  const lastBefore = (at: number): string => { let i = at; while (i > 0 && /\s/.test(text[i - 1])) i--; return text[i - 1] ?? ''; };
+  let midSentence: Set<string> | undefined;
+  const capitalInMidSentence = (token: string): boolean => {
+    midSentence ??= new Set([...text.matchAll(/(?<=\s)[A-Z]\w*/g)].filter((m) => /[^.!?]/.test(lastBefore(m.index))).map((m) => m[0]));
+    return midSentence.has(token);
+  };
 
   for (const m of text.matchAll(/\b([A-Z][A-Za-z0-9]{2,}(?:\s+[A-Z][A-Za-z0-9]{2,})?)\b/g)) {
     const token = m[1];
     const idx = m.index ?? 0;
     // Sentence-initial = start of string, or preceded only by whitespace after
     // sentence-ending punctuation.
-    const before = text.slice(0, idx);
-    const sentenceInitial = /(^|[.!?]\s*)$/.test(before);
+    const sentenceInitial = idx === 0 || /[.!?]/.test(lastBefore(idx));
     if (sentenceInitial && SENTENCE_STARTERS.has(token.split(/\s+/)[0].toLowerCase())) continue;
     // Any sentence's first word is capitalised, so that capital says nothing
     // (2026-09-24). SENTENCE_STARTERS only knew question words, and live STT
@@ -348,12 +359,15 @@ export function extractEntities(text: string): string[] {
     // it mid-sentence; acronyms, CamelCase and two-word names keep their
     // own signal.
     if (sentenceInitial && /^[A-Z][a-z0-9]+$/.test(token)
-        && !new RegExp(String.raw`[^.!?\s]\s+${token}\b`).test(text)) continue;
+        && !capitalInMidSentence(token)) continue;
     add(token);
+    if (out.length === MAX_ENTITIES) return out;
   }
-  for (const m of text.matchAll(/\b([a-z]+[A-Z]\w+|\w+\.\w+|\w+_\w+)\b/g)) add(m[1]);
-
-  return out.filter((e) => !STOP.has(e.toLowerCase())).slice(0, MAX_ENTITIES);
+  for (const m of text.matchAll(/\b([a-z]+[A-Z]\w+|\w+\.\w+|\w+_\w+)\b/g)) {
+    add(m[1]);
+    if (out.length === MAX_ENTITIES) return out;
+  }
+  return out;
 }
 
 /**
