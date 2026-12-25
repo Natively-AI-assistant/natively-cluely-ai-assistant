@@ -202,6 +202,55 @@ describe('the buttons', () => {
   });
 });
 
+describe('a press still reading its screenshot when another button is pressed', () => {
+  const pressReading = async () => {
+    let read;
+    screenshot = () => new Promise((r) => { read = r; });
+    const pressed = overlay.invoke('generate-what-to-say', Q);
+    await until(() => read);
+    screenshot = async (_dom, paths) => paths;
+    return { pressed, read: () => read(undefined) };
+  };
+  const real = (engine) => new Proxy(engine, { get: (t, key) => (key in t ? (typeof t[key] === 'function' ? t[key].bind(t) : t[key]) : () => undefined) });
+
+  test('gives way to the answer being written: that one is written to its end', async () => {
+    const { engine, seen, go, started } = engineAt();
+    manager = real(engine);
+    const older = await pressReading();
+    const recap = overlay.invoke('generate-recap');
+    await started();
+    older.read();
+    const { answer, replaced } = await older.pressed;
+    assert.deepEqual([answer, replaced], [null, true], 'and the overlay leaves out "No answer yet"');
+    go();
+    assert.equal((await recap).summary, HEAD + TAIL);
+    assert.deepEqual(seen, [['recap', HEAD + TAIL]]);
+  });
+
+  for (const [name, summary] of [['has its answer', 'A recap.'], ['found nothing to say', null]]) {
+    test(`is answered when the other one ${name} by then`, async () => {
+      manager = stub({ runWhatShouldISay: async () => 'An answer.', runRecap: async () => summary });
+      const older = await pressReading();
+      assert.equal((await overlay.invoke('generate-recap')).summary, summary);
+      older.read();
+      assert.equal((await older.pressed).answer, 'An answer.');
+    });
+  }
+
+  test('a refused screenshot asked again is the same press: a later one is not cut for it', async () => {
+    const stops = createPressStops();
+    const [first, second] = [stops.begin(), stops.begin()];
+    assert.equal(await first.run(async () => 'a refusal'), 'a refusal');
+    let end;
+    const later = second.run(() => new Promise((r) => { end = r; }));
+    assert.equal(await first.run(async () => { throw new Error('asked again'); }), null);
+    assert.deepEqual([first.gaveWay, first.stopped, second.gaveWay], [true, false, false]);
+    end('the later answer');
+    assert.equal(await later, 'the later answer');
+    assert.equal(await first.run(async () => 'asked again'), 'asked again');
+  });
+});
+
 test('a stopped press: its late answer or error is not looked at, and it returns when it is released', async () => {
   const stops = createPressStops();
   const late = []; // resolve and reject of two running calls

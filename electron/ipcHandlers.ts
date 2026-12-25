@@ -18935,7 +18935,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           // No answer because another one took its place or the user stopped
           // it: the overlay then leaves out "No answer yet", which asks to
           // wait for speech and press again.
-          ...(!answer && (answerRef.replaced || press.stopped) ? { replaced: true } : {}),
+          ...(!answer && (answerRef.replaced || press.stopped || press.gaveWay) ? { replaced: true } : {}),
           // #647 Problem A: the screenshot answer came back as an assessment
           // refusal and was retried with the capture cropped to the browser's
           // page area. `cropped`: a crop was made; `improved`: the retry
