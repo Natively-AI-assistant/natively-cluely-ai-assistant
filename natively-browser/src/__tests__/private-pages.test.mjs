@@ -46,6 +46,8 @@ describe('with "Full page context" on, private pages are still left out', () => 
     'https://www.santander.com/solicitud/empleo',
     'https://simple-bank.example.com/accounts',
     'https://my-bank-login.example.com/',
+    'https://www.bankwest.com.au/personal/accounts', 'https://trader.degiro.nl/trader/#/portfolio', 'https://app.scalable.capital/broker/',
+    'https://www.vr.de/konto', 'https://www.landsbankinn.is/konto', 'https://app.trading212.com/', 'https://banking.careers-union.example/konto',
     // Large banks whose address does not say "bank", and every Sparkasse (2026-12-25).
     'https://www.sparkasse-koelnbonn.de/de/home/onlinebanking/finanzstatus.html',
     'https://www.berliner-sparkasse.de/de/home/onlinebanking/finanzstatus.html',
@@ -84,6 +86,12 @@ describe('with "Full page context" on, private pages are still left out', () => 
   for (const url of ['https://www.linkedin.com/jobs/view/123', 'https://x.com/nasa', 'https://www.icloud.com/pages/', 'https://dropbox.com/messages-guide', 'https://en.wikipedia.org/wiki/Bank',
     // A bank's job postings and developer pages, banks of another kind, demos, the archives of mailing lists.
     'https://www.revolut.com/careers/position/software-engineer-1234/', 'https://n26.com/en/careers/positions/4567', 'https://www.coinbase.com/careers/positions/5432/', 'https://jobs.citi.com/job/new-york/java-developer/287/123', 'https://careers.usbank.com/global/en/job/123/Software-Engineer', 'https://docs.kraken.com/api/docs/guides/spot-rest-intro',
+    // Shops, towns, charities and standards with "bank" in the name were left out without a word (2026-12-25).
+    'https://www.powerbank-shop.de/anker-20000', 'https://www.gartenbank.de/teak', 'https://www.burbank.com/', 'https://www.eyebank.org/', 'https://www.milkbank.org/',
+    'https://standards.openbanking.org.uk/api-specifications/', 'https://openbanking.atlassian.net/wiki/spaces/DZ/overview', 'https://bank-holidays.org.uk/',
+    'https://www.riverbankcomputing.com/static/Docs/PyQt6/', 'https://left-bank.com/menu', 'https://www.sitzbank-shop.de/leder',
+    'https://www.53.com/content/fifth-third/en/careers.html', 'https://www.sc.com/en/global-careers/', 'https://seb.se/karriar', 'https://www.bankinter.com/trabaja-con-nosotros',
+    'https://apis.developer.nedbank.co.za/', 'https://tech.groww.in/how-we-scale',
     // The same in the language of the bank (2026-12-25).
     'https://karriere.commerzbank.de/stellenangebote/softwareentwickler-1', 'https://www.commerzbank.de/karriere/stelle/1', 'https://www.ing.de/ueber-uns/karriere/', 'https://www.dkb.de/karriere/softwareentwickler', 'https://www.dkb.de/ueber-uns/karriere',
     'https://group.bnpparibas/emploi-carriere/offre-emploi/ingenieur', 'https://recrutement.boursobank.com/offre/1', 'https://www.kutxabank.es/empleo/oferta-1', 'https://empleo.openbank.es/oferta/1', 'https://vagas.nubank.com.br/1', 'https://carreiras.citi.com/vaga/1',
