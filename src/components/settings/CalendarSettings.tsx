@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { AlertCircle, ArrowUpRight, Bell, CalendarDays, CalendarRange, Check, Info, Link2, Loader2, PhoneOff, RefreshCw, ScreenShare, Video } from 'lucide-react';
 import { useLanguage, useT } from '../../i18n';
+import { clockRange } from '../../lib/clockRange.mjs';
 import { useResolvedTheme } from '../../hooks/useResolvedTheme';
 import { Collapse, CollapseItem, Presence, SettingsMotionReady, SettingsSectionHeading, SwapLabel, useMotionReadyAfter, useSettledFlag } from './SettingsRow';
 import { SettingsToggle } from './SettingsToggle';
@@ -64,9 +65,7 @@ const providerOf = (link?: string): string | null => {
 };
 
 // Clock times read like the Launcher's meeting list and calendar card: "2:25 pm".
-const clockFormat = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-const rangeOf = (start: Date, end: Date) =>
-  end > start ? clockFormat.formatRange(start, end).toLowerCase() : clockFormat.format(start).toLowerCase();
+const rangeOf = clockRange;
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 const capitalize = (text: string, lang: string) => text.charAt(0).toLocaleUpperCase(lang) + text.slice(1);
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Copy, Mail, X } from 'lucide-react';
 import { useT } from '../../i18n';
 import { buildReminderDraft, clipboardText, mailtoUrl, reminderGmailUrl, type ReminderDraft, type ReminderKind } from '../../lib/reminderDrafts.mjs';
@@ -23,6 +23,10 @@ interface AssistTodayProps {
   draftRequest?: { event: AssistEvent; kind: ReminderKind; seq: number } | null;
 }
 
+/** The last request drawn, across mounts: the list unmounts under a meeting's page, and a request that arrived there
+ *  was taken for handled when the list came back ("Running late" did nothing; 2026-12-26). */
+let handledDraftSeq = 0;
+
 export const AssistToday: React.FC<AssistTodayProps> = ({ isLight, draftRequest }) => {
   const t = useT();
   const [draftFor, setDraftFor] = useState<{ event: AssistEvent; kind: ReminderKind } | null>(null);
@@ -34,10 +38,9 @@ export const AssistToday: React.FC<AssistTodayProps> = ({ isLight, draftRequest 
 
   // App receives the reminder's request (always mounted) and the Launcher
   // hands it down here.
-  const handledDraft = useRef(draftRequest?.seq ?? 0);
   useEffect(() => {
-    if (!draftRequest || draftRequest.seq === handledDraft.current) return;
-    handledDraft.current = draftRequest.seq;
+    if (!draftRequest || draftRequest.seq === handledDraftSeq) return;
+    handledDraftSeq = draftRequest.seq;
     setDraftFor({ event: draftRequest.event, kind: draftRequest.kind });
   }, [draftRequest]);
 

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { CalendarDays, CalendarPlus, Check, ChevronDown } from 'lucide-react';
 import { useT } from '../../i18n';
+import { clockRange } from '../../lib/clockRange.mjs';
 import SwapText from '../ui/SwapText';
 import {
     durationParts, eventMs, firstName, initials, namesAndRest, otherAttendees,
@@ -43,7 +44,7 @@ const MENU_CLOSE_MS = 150;
 const REVEAL_STAGGER_MS = 40;
 const REVEAL_STAGGER_CAP = 6;
 const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-const range = (a: number, b: number) => (b > a ? clock.formatRange(new Date(a), new Date(b)) : clock.format(new Date(a))).toLowerCase();
+const range = (a: number, b: number) => clockRange(new Date(a), new Date(b));
 // "10:00", "9:30": the menu's header carries the am/pm.
 const shortClock = (ms: number) => clock.format(new Date(ms)).replace(/\s?[AP]M$/i, '');
 const TOGGLE_INK_DARK = 'var(--toggle-on)';
