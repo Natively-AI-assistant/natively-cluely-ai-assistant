@@ -114,16 +114,27 @@ function checkboxesReadable(markdown: string): string {
         .replace(CHECKBOX_AND_INDENTED, (lines) => lines.replace(/\n[^\S\n]+/g, (indent) => indent.replaceAll('\t', '    ').padEnd(3)));
 }
 
+/**
+ * Lines broken with Shift+Enter, the first of them not further in: the spaces that the
+ * others start with are the user's, and the reader takes them into the line break. In a
+ * list inside a list they are the writer's, so the lines end where such a list starts.
+ */
+const BROKEN_LINES = /^\S(?:.* {2}\n(?![ \t]+(?:[-+*]|\d+[.)]) ))+.*/gm;
+const OWN_SPACES = /(?<= {2}\n)(?=[ \t]+\S)/g;
 /** A line that starts with "#", is a rule or is empty, after a line break. No block starts there: the page puts an empty line between two. */
-const LINE_AFTER_BREAK = /(?<= {2}\n[ \t]*)(?=\\?(?:#|-{3,}[ \t]*$)| {2}$)/gm;
+const LINE_AFTER_BREAK = /( {2}\n[ \t]*)(?=\\?(?:#|-{3,}[ \t]*$)| {2}$)/gm;
 /** A list item that starts with a sign or a number, as notes saved until 3.3.3 have it. A list inside an item starts on its next line. */
-const ITEM_STARTS_WITH_SIGN = /(?<=^[ \t]*(?:\d+\.|[-+*]) +)(?=(?:#{1,6}|[-+]|-{3,}|\d+[.)])(?:\s|$))/gm;
+const ITEM_STARTS_WITH_SIGN = /^([ \t]*(?:\d+\.|[-+*]) +)(?=(?:#{1,6}|[-+]|-{3,}|\d+[.)])(?:\s|$))/gm;
 /** The empty line between a heading and a checkbox, which the reader takes into the heading. */
 const EMPTY_AFTER_HEADING = /(?<=^#{1,3} .*\n\n)(?=\n\n[-+*] \[[ xX]\] )/gm;
 
 /** The text with a mark where Markdown would take a line of text for something else. */
 function linesReadable(markdown: string): string {
-    return markdown.replace(LINE_AFTER_BREAK, TEXT).replace(ITEM_STARTS_WITH_SIGN, TEXT).replace(EMPTY_AFTER_HEADING, '&nbsp;');
+    return markdown
+        .replace(BROKEN_LINES, (lines) => lines.replace(OWN_SPACES, TEXT))
+        .replace(LINE_AFTER_BREAK, `$1${TEXT}`)
+        .replace(ITEM_STARTS_WITH_SIGN, `$1${TEXT}`)
+        .replace(EMPTY_AFTER_HEADING, '&nbsp;');
 }
 
 /** The page without the marks it was read with. */
