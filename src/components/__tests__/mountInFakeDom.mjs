@@ -130,6 +130,9 @@ class FakeNode extends FakeTarget {
   }
   remove() { this.parentNode?.removeChild(this); }
   append(...nodes) { for (const n of nodes) this.appendChild(typeof n === 'string' ? this.ownerDocument.createTextNode(n) : n); }
+  insertAdjacentElement(where, node) { // dialogs put a focus guard at each end of the page
+    return where === 'afterbegin' ? this.insertBefore(node, this.firstChild) : this.appendChild(node);
+  }
   replaceChildren(...nodes) { for (const c of [...this.childNodes]) this.removeChild(c); this.append(...nodes); }
   get textContent() { return this.nodeType === 3 ? this.data : this.childNodes.filter((c) => c.nodeType !== 8).map((c) => c.textContent).join(''); }
   set textContent(text) {
@@ -248,7 +251,7 @@ function fakeWindow(extra, reducedMotion) {
     navigator: { platform: '', userAgent: '', language: 'en-US', languages: ['en-US'], clipboard: { writeText: async () => {} } },
     history: { replaceState() {}, pushState() {} }, localStorage: storage, sessionStorage: storage,
     innerWidth: 1200, innerHeight: 800, devicePixelRatio: 2, scrollTo() {},
-    Node: FakeNode, Element: FakeElement, HTMLElement: FakeElement, SVGElement: FakeElement, HTMLIFrameElement: class {},
+    Node: FakeNode, Element: FakeElement, HTMLElement: FakeElement, SVGElement: FakeElement, HTMLIFrameElement: class {}, HTMLInputElement: class {},
     Event: FakeEvent, CustomEvent: FakeEvent, KeyboardEvent: FakeEvent, MouseEvent: FakeEvent,
     NodeFilter: { SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 }, CSS: { escape: String, supports: () => false },
     ResizeObserver: observer, IntersectionObserver: observer, MutationObserver: observer,

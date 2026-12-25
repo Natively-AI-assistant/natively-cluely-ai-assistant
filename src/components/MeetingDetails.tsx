@@ -2616,6 +2616,21 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
     useEffect(() => { setFuToDraft(null); }, [meeting.id]);
     const fuToShown = fuToDraft ?? followUpTo.map((r) => r.email).join(', ');
     const fuToList = () => fuToShown.split(/[,;\s]+/).filter((a) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a));
+    // The email travels in the link, and Windows opens no link over 2,081 characters:
+    // about 280 words, or 50 in Hindi or Chinese. A longer one opened nothing and said
+    // nothing (until 2026-12-25). It is copied, and the window opens without it.
+    const openFilledIn = async (body: string, open: (body: string) => Promise<boolean>) => {
+        setGmailSend((g) => ({ ...g, message: undefined }));
+        if (await open(body)) return;
+        const copied = await copyText(body).then(() => true, () => false);
+        const opened = await open('');
+        setGmailSend((g) => ({
+            ...g,
+            message: !copied ? 'Could not copy. Select the text and copy it instead.'
+                : opened ? 'The email is too long to fill in, so it was copied. Paste it into the message.'
+                    : 'No mail app opened. The email is on your clipboard instead.',
+        }));
+    };
     // Gmail's compose window, addressed and filled in, in the calendar's own
     // Google account (followUpRecipients.mjs says why Gmail over mailto).
     const emailFollowUp = async () => {
@@ -2653,25 +2668,23 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
         const { subject, body } = followUpText();
         void saveFollowUp(true);
         const status = await window.electronAPI?.getCalendarStatus?.().catch(() => null);
-        const url = gmailComposeUrl({
-            to: fuToList(),
-            subject,
-            body,
-            account: status?.connected ? status.email : undefined,
-        });
-        await window.electronAPI?.openExternal?.(url);
+        const to = fuToList();
+        const account = status?.connected ? status.email : undefined;
+        await openFilledIn(body, async (text) => !!(await window.electronAPI?.openExternal?.(gmailComposeUrl({ to, subject, body: text, account })))?.ok);
     };
     // "Send with default client": the system's mail app (Mail, Outlook…), filled in.
     const mailFollowUp = async () => {
         const { subject, body } = followUpText();
         void saveFollowUp(true);
-        await window.electronAPI?.openMailto?.({ to: fuToList().join(','), subject, body }).catch(() => undefined);
+        const to = fuToList().join(',');
+        await openFilledIn(body, async (text) => !!(await window.electronAPI?.openMailto?.({ to, subject, body: text }).catch(() => undefined))?.success);
     };
     // Outlook on the web's compose window, filled in (the send menu).
     const outlookFollowUp = async () => {
         const { subject, body } = followUpText();
         void saveFollowUp(true);
-        await window.electronAPI?.openExternal?.(outlookComposeUrl({ to: fuToList(), subject, body }));
+        const to = fuToList();
+        await openFilledIn(body, async (text) => !!(await window.electronAPI?.openExternal?.(outlookComposeUrl({ to, subject, body: text })))?.ok);
     };
 
     const handleRegenerateFollowUp = async (tone?: FollowUpTone) => {
