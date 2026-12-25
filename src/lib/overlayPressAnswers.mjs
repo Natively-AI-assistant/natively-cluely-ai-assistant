@@ -27,11 +27,24 @@ export function answerKindOfPress(actionKey) {
 /** Code hint and Brainstorm write on the live answer's channel, under these names. */
 const NAMED_LIVE_ANSWERS = { 'Code Hint': 'code_hint', 'Brainstorming Approaches': 'brainstorm' };
 
+/** Whether a press is one of those two. */
+export const isNamedPress = (actionKey) => Object.values(NAMED_LIVE_ANSWERS).includes(actionKey);
+
 /** The kind of press behind a live answer: null for What to answer and Auto Answer, which carry a run's id. */
 export function kindOfNamedLiveAnswer({ question, generationId } = {}) {
   if (typeof generationId === 'number') return null;
   return Object.hasOwn(NAMED_LIVE_ANSWERS, question ?? '') ? NAMED_LIVE_ANSWERS[question] : null;
 }
+
+/**
+ * Where a live answer is parked that a later What to answer, Code hint or Brainstorm is about
+ * to take the place of: by the kind of press behind it, null for What to answer and Auto Answer.
+ */
+const OLDER_LIVE = 'what_to_answer:';
+export const olderLiveKey = (kind) => `${OLDER_LIVE}${kind ?? 'run'}`;
+export const isOlderLiveKey = (key) => key.startsWith(OLDER_LIVE);
+/** The overlay's key of the press behind such an answer, or '' (an Auto Answer has none, and nor has another key). */
+export const pressOfOlderLiveKey = (key) => (isOlderLiveKey(key) ? key.slice(OLDER_LIVE.length).replace(/^run$/, 'what_to_say') : '');
 
 /** The presses an error of the engine (its `mode`) can be about. */
 export function pressesOfErrorMode(mode, inFlight) {
