@@ -11,6 +11,7 @@ import * as fs from 'fs';
 import { parentPort } from 'worker_threads';
 import { getBoundedOnnxSessionOptions } from '../../utils/onnxThreadConfig';
 import { classifyWorkerFailure } from '../../utils/workerStatus';
+import { collectGarbageHere, collectWhenQuiet } from '../../utils/workerMemory';
 import { finalizeGgufVector } from './ggufEmbeddingVector';
 import { sliceEmbeddingTensor } from './embeddingTensorSlice';
 import { BUNDLED_LOCAL_EMBEDDING } from '../bundledLocalEmbedding';
@@ -37,6 +38,11 @@ let lastConfig: any = null;
 let idleTimer: NodeJS.Timeout | null = null;
 const IDLE_UNLOAD_TIMEOUT_MS = 15 * 60 * 1000; // 15m idle timeout to free RAM/VRAM
 
+/** Texts after which a file's leftovers are worth collecting; a question is one text. */
+const TEXTS_WORTH_COLLECTING = 16;
+const leftovers = collectWhenQuiet();
+let textsSinceCollected = 0;
+
 function resetIdleTimer(): void {
   if (idleTimer) {
     clearTimeout(idleTimer);
@@ -44,6 +50,8 @@ function resetIdleTimer(): void {
   idleTimer = setTimeout(async () => {
     console.log('[LocalEmbeddingWorker] Idle for 15 minutes. Unloading weights to free system memory.');
     await disposeAll();
+    // The tokenizer went with the model, but only a collection gives its memory back.
+    await collectGarbageHere();
   }, IDLE_UNLOAD_TIMEOUT_MS);
   if (idleTimer && typeof (idleTimer as any).unref === 'function') {
     (idleTimer as any).unref();
@@ -202,8 +210,10 @@ parentPort.on('message', async (msg: any) => {
   }
   try {
     if (msg.type === 'init') {
+      leftovers.busy();
       await ensureLoaded(msg);
       resetIdleTimer();
+      leftovers.idle(runtime === 'onnx');
       parentPort!.postMessage({ type: 'ready', requestId: msg.requestId });
       return;
     }
@@ -216,8 +226,10 @@ parentPort.on('message', async (msg: any) => {
     }
 
     if (msg.type === 'embed') {
+      leftovers.busy();
       if ((runtime === 'onnx' && !pipe) || (runtime === 'gguf' && !ggufContext)) {
         await ensureLoaded(msg.modelPath ? msg : lastConfig);
+        textsSinceCollected = TEXTS_WORTH_COLLECTING;
       }
       resetIdleTimer();
 
@@ -261,6 +273,10 @@ parentPort.on('message', async (msg: any) => {
         vectors = sliceEmbeddingTensor(output, texts.length, currentDimensions, currentModelId);
       }
       parentPort!.postMessage({ type: 'result', requestId: msg.requestId, vectors, dimensions: vectors[0]?.length });
+      textsSinceCollected += texts.length;
+      const many = textsSinceCollected >= TEXTS_WORTH_COLLECTING;
+      if (many) textsSinceCollected = 0;
+      leftovers.idle(many);
       return;
     }
 
@@ -270,6 +286,7 @@ parentPort.on('message', async (msg: any) => {
       error: `Unknown message type: ${msg.type}`,
     });
   } catch (e: any) {
+    leftovers.idle(false);
     parentPort!.postMessage({
       type: 'error',
       requestId: msg.requestId,

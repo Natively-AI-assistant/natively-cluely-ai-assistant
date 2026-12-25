@@ -1,0 +1,60 @@
+diff --git a/node_modules/@huggingface/transformers/dist/transformers.node.cjs b/node_modules/@huggingface/transformers/dist/transformers.node.cjs
+index e22c838..94b8365 100644
+--- a/node_modules/@huggingface/transformers/dist/transformers.node.cjs
++++ b/node_modules/@huggingface/transformers/dist/transformers.node.cjs
+@@ -32498,17 +32498,21 @@ class FileResponse {
+ 
+             this.updateContentType();
+ 
+-            const stream = node_fs__WEBPACK_IMPORTED_MODULE_0__.createReadStream(filePath);
++            // Natively: read only when somebody asks for the body. A model file is handed on by its
++            // path, and reading it here as well kept the whole file in memory (this queue has no limit).
++            let stream = null;
+             this.body = new ReadableStream({
+-                start(controller) {
++                pull(controller) {
++                    if (stream) return;
++                    stream = node_fs__WEBPACK_IMPORTED_MODULE_0__.createReadStream(filePath);
+                     stream.on('data', (chunk) => controller.enqueue(chunk));
+                     stream.on('end', () => controller.close());
+                     stream.on('error', (err) => controller.error(err));
+                 },
+                 cancel() {
+-                    stream.destroy();
++                    stream?.destroy();
+                 }
+-            });
++            }, { highWaterMark: 0 });
+         } else {
+             this.status = 404;
+             this.statusText = 'Not Found';
+diff --git a/node_modules/@huggingface/transformers/dist/transformers.node.mjs b/node_modules/@huggingface/transformers/dist/transformers.node.mjs
+index e39f187..fa224f4 100644
+--- a/node_modules/@huggingface/transformers/dist/transformers.node.mjs
++++ b/node_modules/@huggingface/transformers/dist/transformers.node.mjs
+@@ -32383,17 +32383,21 @@ class FileResponse {
+ 
+             this.updateContentType();
+ 
+-            const stream = node_fs__WEBPACK_IMPORTED_MODULE_0__["default"].createReadStream(filePath);
++            // Natively: read only when somebody asks for the body. A model file is handed on by its
++            // path, and reading it here as well kept the whole file in memory (this queue has no limit).
++            let stream = null;
+             this.body = new ReadableStream({
+-                start(controller) {
++                pull(controller) {
++                    if (stream) return;
++                    stream = node_fs__WEBPACK_IMPORTED_MODULE_0__["default"].createReadStream(filePath);
+                     stream.on('data', (chunk) => controller.enqueue(chunk));
+                     stream.on('end', () => controller.close());
+                     stream.on('error', (err) => controller.error(err));
+                 },
+                 cancel() {
+-                    stream.destroy();
++                    stream?.destroy();
+                 }
+-            });
++            }, { highWaterMark: 0 });
+         } else {
+             this.status = 404;
+             this.statusText = 'Not Found';
