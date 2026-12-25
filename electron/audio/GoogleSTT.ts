@@ -424,9 +424,9 @@ export class GoogleSTT extends EventEmitter {
     private static readonly LAST_WORDS_MS = 5_000;
 
     /**
-     * A stream that was let go and did not end: its connection is dead. What was heard of the
-     * sentence is kept, and what followed is heard again (sttGapRecovery.ts); both used to
-     * vanish (2026-12-25).
+     * A stream that was let go and did not end, or broke off first: its connection is dead. What
+     * was heard of the sentence is kept, and what followed is heard again (sttGapRecovery.ts);
+     * both used to vanish (2026-12-25).
      */
     private giveUpOn(stream: any): void {
         const owed = this.finishingStreams.get(stream);
@@ -702,6 +702,7 @@ export class GoogleSTT extends EventEmitter {
                 interimResults: true,
             })
             .on('error', (err: Error) => {
+                if (this.finishingStreams.get(stream)) this.giveUpOn(stream);
                 if (stream !== this.stream) return; // F-203 stale-stream guard
                 this.isConnecting = false;
                 this.isStreaming = false;
