@@ -126,6 +126,10 @@ const WHAT_PEOPLE_DO = [
   'Do people still browse the web on desktop?',
   'Checking online banking balance fails with error 500, how would you debug it?',
   'What is your experience with web search?',
+  'Is there anything you wrote on the web about design?',
+  'Do people go on the internet and check prices first?',
+  'What is it you like on the web about design?',
+  'How would you handle an employee who complains about the company on the internet?',
   'When we get an unknown ID, we look it up in Redis first. Is that a cache-aside pattern?',
 ];
 
@@ -195,6 +199,16 @@ const ASKED = [
   ['Qué información hay en internet de Acme', 'Qué información hay de Acme'],
   ['cuanto cuesta notion buscalo en internet', 'cuanto cuesta notion'],
   ['Write a cover letter for Acme. Search the web for their values', 'Write a cover letter for Acme their values'],
+  // What the web holds about somebody.
+  ["Is there anything on the web about Acme's layoffs?", "Is there anything about Acme's layoffs?"],
+  ["What's on the internet about this company?", "What's about this company?"],
+  ['Show me articles on the web about Acme', 'Show me articles about Acme'],
+  ['Are there any complaints on the internet about Acme?', 'Are there any complaints about Acme?'],
+  ['What are the top results on the web for "Acme lawsuit"?', 'What are the top results for "Acme lawsuit"?'],
+  ['go on the internet and check when acme was founded', 'when acme was founded'],
+  ['¿Qué hay en internet sobre Acme?', 'Qué hay sobre Acme?'],
+  ['¿Qué se dice en internet de Acme?', 'Qué se dice de Acme?'],
+  ['¿Puedes mirar en internet si Acme sigue contratando?', 'si Acme sigue contratando?'],
   // Beside a "how", a "why", a thing to make, a table.
   ['Explain what Acme does using web search', 'Explain what Acme does'],
   ['Why did Tesla fall? web search', 'Why did Tesla fall?'],
