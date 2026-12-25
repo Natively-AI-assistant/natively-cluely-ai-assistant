@@ -50,10 +50,10 @@ test('zh-CN is translated to cmn-Hans-CN for Google v1', () => {
     /'zh-CN'\s*:\s*'cmn-Hans-CN'/.test(gSource),
     "BUG: V1_LANGUAGE_CODE_OVERRIDES must map 'zh-CN' -> 'cmn-Hans-CN'. Google STT v1 does not list zh-CN as a language code; sending it fails the stream with INVALID_ARGUMENT.",
   );
-  const setLangBody = extractMethodBody('setRecognitionLanguage');
+  const setLangBody = extractMethodBody('applyLanguage'); // setRecognitionLanguage() and start() go through it
   assert.ok(
     /V1_LANGUAGE_CODE_OVERRIDES\s*\[\s*config\.bcp47\s*\]\s*\?\?\s*config\.bcp47/.test(setLangBody),
-    'BUG: setRecognitionLanguage() must apply V1_LANGUAGE_CODE_OVERRIDES to config.bcp47 before assigning this.languageCode — otherwise the shared zh-CN tag reaches the Google API verbatim.',
+    'BUG: applyLanguage() must apply V1_LANGUAGE_CODE_OVERRIDES to config.bcp47 before assigning this.languageCode — otherwise the shared zh-CN tag reaches the Google API verbatim.',
   );
 });
 

@@ -380,7 +380,7 @@ export class NativelyProSTT extends EventEmitter {
             // Same 250ms gap pattern as setRecognitionLanguage to avoid the
             // server's concurrent_session_blocked race.
             if (this.pendingConnectTimer) clearTimeout(this.pendingConnectTimer);
-            this.reopen.because('planned');
+            this.reopen.replaced();
             this.pendingConnectTimer = setTimeout(() => {
                 this.pendingConnectTimer = null;
                 if (this.isActive) this.connect();
@@ -404,7 +404,7 @@ export class NativelyProSTT extends EventEmitter {
             this.intentionalClose  = true;
             this.closeUpstream();
             if (this.pendingConnectTimer) clearTimeout(this.pendingConnectTimer);
-            this.reopen.because('planned');
+            this.reopen.replaced();
             this.pendingConnectTimer = setTimeout(() => {
                 this.pendingConnectTimer = null;
                 if (this.isActive) this.connect();
@@ -461,7 +461,7 @@ export class NativelyProSTT extends EventEmitter {
             // Small delay so the server processes the old socket's close event before
             // the new connection arrives — prevents concurrent_session_blocked race.
             if (this.pendingConnectTimer) clearTimeout(this.pendingConnectTimer);
-            this.reopen.because('planned');
+            this.reopen.replaced();
             this.pendingConnectTimer = setTimeout(() => {
                 this.pendingConnectTimer = null;
                 if (this.isActive) this.connect();

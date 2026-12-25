@@ -254,8 +254,8 @@ describe('Natively', () => {
     aDrop(t, 'natively', 'closed', (h) => { closes(h.socket, 1006); h.wait(3000); h.again() })
   })
   // For the recovery of what was being said: the server ending a connection by itself, for
-  // whatever reason, leaves a sentence behind; the class doing it does not (2026-12-25).
-  test('a connection that ended by itself says so, one the app replaced does not', (t) => {
+  // whatever reason, leaves a sentence behind, and so does the class when it replaces it (2026-12-25).
+  test('a connection that ended by itself, and one replaced for another language: both say that something was cut', (t) => {
     const heard = []
     const h = after(t, 'natively', (h) => {
       h.stt.on('connected', (about) => heard.push([about.reopen, about.cut]))
@@ -266,7 +266,7 @@ describe('Natively', () => {
         h.wait(15_000)
       }
     })
-    assert.deepEqual(heard, [['planned', true], ['planned', true], ['closed', true], ['planned', undefined]])
+    assert.deepEqual(heard, [['planned', true], ['planned', true], ['closed', true], ['planned', true]])
     assert.equal(h.sockets.length, 5)
   })
   test('main.ts hands both to the recovery', () => {
@@ -404,6 +404,23 @@ describe('Qwen', () => {
     aDrop(t, 'qwen', 'unknown', (h) => { closes(h.socket, 1000); h.wait(1000); h.again() })
   })
 })
+
+// The old connection is closed in the middle of a sentence and its last words never come: 58 to 79
+// of 1,051 simulated words were lost with ten changes. NVIDIA and Qwen let the old one finish.
+for (const [provider, cut] of [['natively', true], ['deepgram', true], ['elevenlabs', true], ['soniox', true], ['openai', true], ['nvidia_nim', undefined], ['qwen', undefined]]) {
+  test(`${provider}, another language in the middle of a sentence: ${cut ? 'the recovery is told that something was cut' : 'the old connection still finishes it'}`, (t) => {
+    const heard = []
+    after(t, provider, (h) => {
+      h.stt.on('connected', (about) => heard.push(about))
+      h.speak()
+      h.stt.setRecognitionLanguage('french')
+      h.wait(3000)
+      if (h.sockets.length > h.seen) h.again()
+    })
+    if (cut) assert.deepEqual(heard.map((about) => [about.reopen, about.cut]), [['planned', true]])
+    else assert.ok(heard.every((about) => !about.cut), JSON.stringify(heard))
+  })
+}
 
 test('every streaming class says why with "connected", and no class without a connection says it', () => {
   const dir = path.join(ROOT, 'electron/audio')

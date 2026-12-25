@@ -13,6 +13,11 @@
 //   - The watchdog's restart emptied the audio waiting for a connection, which
 //     Natively's next connection needed.
 //
+// And what a review of that recovery found the same day: Natively's own relay takes no
+// microphone while the interviewer speaks, so on loudspeakers the watchdog took every
+// longer talk for a dead connection, and sent the talk again, into the user's channel;
+// a connection was stopped before it could answer; noise was heard twice for an hour.
+//
 // The built module with a fake clock. A "word" is 200 ms of its own loudness, so
 // the fake transcribers really hear the audio they are given.
 //
@@ -34,7 +39,7 @@ const { SessionTracker } = require(path.join(REPO, 'dist-electron/electron/Sessi
 const D = gap.GAP_DEFAULTS;
 
 const RATE = 16_000;
-const loudness = (n) => 1000 + n * 50;
+const loudness = (n) => 1000 + n * 10;
 function sound(ms, level) {
     const b = Buffer.alloc((RATE * ms) / 1000 * 2);
     for (let i = 0; i < b.length; i += 2) b.writeInt16LE(level, i);
@@ -47,13 +52,13 @@ function hear(pcm) {
     for (let i = 0; i + 1 < pcm.length; i += 2) {
         const v = pcm.readInt16LE(i);
         if (v !== value) { value = v; run = 0; }
-        if (++run === RATE / 10 && v >= 1000) words.push(`w${(v - 1000) / 50}`);
+        if (++run === RATE / 10 && v >= 1000) words.push(`w${(v - 1000) / 10}`);
     }
     return words.join(' ');
 }
 const w = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `w${from + i}`).join(' ');
 
-function meeting({ online = () => true, transcribers, saysWhenOpen, watchdog = true, options } = {}) {
+function meeting({ online = () => true, transcribers, saysWhenOpen, holdsEchoBack, watchdog = true, options } = {}) {
     let now = 1_000_000;
     const timers = [];
     const out = { lines: [], restarts: [], tried: 0, handed: [] };
@@ -64,6 +69,7 @@ function meeting({ online = () => true, transcribers, saysWhenOpen, watchdog = t
         restartStt: (source, unanswered) => { out.restarts.push(now); out.handed.push(unanswered()); out.onRestart?.(); },
         watchdogEnabled: () => watchdog,
         saysWhenOpen: saysWhenOpen && (() => saysWhenOpen.now),
+        holdsEchoBack: () => !!holdsEchoBack,
         now: () => now,
         schedule: (fn, ms) => { const h = { fn, at: now + ms }; timers.push(h); return h; },
         cancel: (h) => { const i = timers.indexOf(h); if (i >= 0) timers.splice(i, 1); },
@@ -75,6 +81,13 @@ function meeting({ online = () => true, transcribers, saysWhenOpen, watchdog = t
         c,
         /** Words said on a channel, 200 ms each. */
         async say(from, to, source = 'system') { for (let n = from; n <= to; n++) for (let k = 0; k < 10; k++) { now += 20; c.onAudio(source, sound(20, loudness(n)), RATE); await due(); } },
+        /** The interviewer talks, on the system channel and out of the loudspeakers into the microphone; their text comes every second. */
+        async loudspeakers(from, to, { text = true } = {}) {
+            for (let n = from; n <= to; n++) {
+                for (let k = 0; k < 10; k++) { now += 20; c.onAudio('system', sound(20, loudness(n)), RATE); c.onAudio('mic', sound(20, loudness(n)), RATE); await due(); }
+                if (text && n % 5 === 0) c.onTranscript('system', w(Math.max(from, n - 19), n), n % 20 === 0);
+            }
+        },
         async quiet(ms, source = 'system') { for (let t = 0; t < ms; t += 100) { now += 100; c.onAudio(source, sound(100, 0), RATE); await due(); } },
         said: (source = 'system') => out.lines.filter((l) => l.source === source).sort((a, b) => a.timestamp - b.timestamp).map((l) => l.text),
     });
@@ -344,6 +357,25 @@ describe('a recovered line among the live ones', () => {
     });
 });
 
+test('a clip that gets too long is cut in a breath, not in a word', () => {
+    // A minute without a pause of 0.8 s: words of 200 ms, and 200 ms of breath after every twelfth.
+    const frames = [];
+    let at = 0;
+    const add = (n) => { for (let k = 0; k < 10; k++) { const pcm = sound(20, n ? loudness(n) : 0); frames.push({ pcm, sampleRate: RATE, startMs: at, durMs: 20, rms: gap.pcmRms(pcm) }); at += 20; } };
+    for (let n = 1; n <= 300; n++) { add(n); if (n % 12 === 0) add(0); }
+    const clips = gap.splitIntoSpeechClips(frames);
+    assert.equal(clips.length, 3);
+    assert.ok(clips.every((c) => c.endMs - c.startMs <= 25_020), 'none longer than before');
+    assert.deepEqual(clips.map((c) => hear(c.pcm)).join(' '), w(1, 300));
+    for (const c of clips.slice(0, -1)) assert.equal(+hear(c.pcm).split(' ').at(-1).slice(1) % 12, 0, 'after a breath');
+    assert.equal(clips.reduce((ms, c) => ms + c.speechMs, 0), 60_000, 'no sound left out, none twice');
+    // One level all through: as long as it was allowed to be before.
+    const hum = Array.from({ length: 3_000 }, (_, i) => ({ pcm: sound(20, 900), sampleRate: RATE, startMs: i * 20, durMs: 20, rms: 900 }));
+    const cut = gap.splitIntoSpeechClips(hum);
+    assert.equal(cut.reduce((ms, c) => ms + c.endMs - c.startMs, 0), 60_000);
+    assert.deepEqual(cut.map((c) => c.endMs - c.startMs), [25_000, 25_000, 10_000]);
+});
+
 describe('a provider that cannot be asked again (Natively)', () => {
     const nobody = { transcribers: () => [] };
     const heard = (pieces) => hear(Buffer.concat(pieces));
@@ -380,15 +412,176 @@ describe('a provider that cannot be asked again (Natively)', () => {
         assert.equal(heard(m.handed[2]).includes('w200 '), false, 'only what came back without text');
     });
 
-    test('a noise nobody can write down is sent again once, not at every restart', async () => {
+    test('a noise nobody can write down is sent again twice, not at every restart', async () => {
         const m = meeting(nobody);
         m.onRestart = () => m.c.onConnected('system', 'planned');
-        await m.say(1, 600);
-        assert.equal(m.handed.length, 2, 'two minutes of it');
-        const sent = m.handed.map((p) => heard(p).split(' '));
+        await m.say(1, 3_000);
+        assert.ok(m.restarts.length >= 5, `ten minutes of it: ${m.restarts.length} restarts`);
+        const sent = m.handed.filter((p) => p.length).map((p) => heard(p).split(' '));
+        assert.equal(sent.length, 2);
         assert.ok(sent.every((s) => s.length > 50));
         assert.equal(new Set(sent.flat()).size, sent.flat().length, 'no word a third time');
     });
+});
+
+describe('sound without text', () => {
+    /** Words `from` to `to` in sentences of 20, with a breath between them. */
+    const talk = async (m, from, to) => { for (let n = from; n <= to; n += 20) { await m.say(n, Math.min(to, n + 19)); await m.quiet(700); } };
+    /** Ten minutes of it on a provider that opens at once and says nothing; `hears` is what a second hearing finds. */
+    async function tenMinutes(hears, saysWhenOpen) {
+        let heardMs = 0;
+        const m = meeting({ saysWhenOpen, transcribers: () => [{ id: 'x', kind: 'same-provider', async transcribe(clip) { m.tried++; heardMs += clip.endMs - clip.startMs; return hears(clip); } }] });
+        if (!saysWhenOpen) m.onRestart = () => m.c.onConnected('system', 'planned');
+        await talk(m, 1, 2_600);
+        await m.quiet(120_000);
+        return Object.assign(m, { heardMs });
+    }
+    /** What the transcript lacks of 1 to `to`, and what it has twice. */
+    function wrong(m, to) {
+        const got = m.said().join(' ').split(' ').filter(Boolean);
+        return { missing: w(1, to).split(' ').filter((x) => !got.includes(x)).join(' '), twice: got.filter((x, i) => got.indexOf(x) !== i).join(' ') };
+    }
+
+    test('noise in the room is heard a second time at the first two restarts, not for an hour', async () => {
+        const m = await tenMinutes(() => '');
+        assert.ok(m.heardMs < 90_000, `${m.heardMs / 1000} s of ten minutes`);
+        assert.deepEqual(m.said(), []);
+        const tried = m.tried;
+        m.c.onTranscript('system', 'so where were we', true);
+        await m.say(3_001, 3_010);
+        m.c.onProviderError('system');
+        m.c.onTranscript('system', 'and that is all', true);
+        await m.quiet(9_000);
+        assert.ok(m.tried > tried, 'a real outage after it is looked at as before');
+    });
+
+    test('a provider that is really dead for ten minutes: every word is heard, also when it cannot say that it is open', async () => {
+        for (const saysWhenOpen of [undefined, { now: false }]) {
+            const m = await tenMinutes((clip) => hear(clip.pcm), saysWhenOpen);
+            assert.deepEqual(wrong(m, 2_600), { missing: '', twice: '' });
+        }
+    });
+
+    test('nobody there to hear it a second time while it lasts is not "no word in it"', async () => {
+        let up = false;
+        const m = meeting({ online: () => up });
+        m.onRestart = () => m.c.onConnected('system', 'planned');
+        await talk(m, 1, 400);
+        up = true;
+        await m.quiet(100_000);
+        assert.deepEqual(wrong(m, 400), { missing: '', twice: '' });
+    });
+});
+
+describe('Natively on loudspeakers: its relay takes no microphone while the interviewer speaks', () => {
+    const relay = { holdsEchoBack: true, transcribers: () => [] };
+
+    test('three minutes of the interviewer: the microphone is not restarted, and none of it is sent as the user', async () => {
+        const m = meeting(relay);
+        await m.loudspeakers(1, 900);
+        assert.deepEqual([m.restarts.length, m.handed.length], [0, 0]);
+        // With any other provider the echo comes as text, and none is a dead connection.
+        const own = meeting({ transcribers: () => [] });
+        await own.loudspeakers(1, 900);
+        assert.ok(own.restarts.length > 0);
+    });
+
+    test('the user speaks and nothing comes: restarted, and sent again without what the interviewer said in between', async () => {
+        const m = meeting(relay);
+        await m.loudspeakers(1, 40);
+        await m.quiet(1_000);
+        await m.say(101, 112, 'mic');
+        await m.loudspeakers(41, 60);
+        await m.quiet(1_000);
+        await m.say(113, 130, 'mic');
+        assert.equal(m.restarts.length, 1);
+        assert.equal(hear(Buffer.concat(m.handed[0])), w(101, 120));
+    });
+
+    test('the interviewer\'s own channel gives no text either: the relay is dead, and the microphone counts', async () => {
+        const m = meeting(relay);
+        await m.loudspeakers(1, 200, { text: false });
+        assert.ok(m.restarts.length >= 2, 'both channels');
+    });
+
+    test('the interviewer has stopped: what comes 0.6 s later is the user', async () => {
+        const m = meeting(relay);
+        await m.loudspeakers(1, 40);
+        await m.quiet(700);
+        await m.say(101, 180, 'mic');
+        assert.equal(m.restarts.length, 1);
+    });
+});
+
+test('a connection that has just opened has 5 s to answer before the watchdog stops it', async () => {
+    const m = meeting();
+    await m.say(1, 5);
+    m.c.onTranscript('system', w(1, 5), true);
+    m.c.onProviderError('system');
+    await m.say(6, 74);                       // 13.8 s
+    m.c.onConnected('system', 'closed');      // 1.2 s before it is due
+    await m.say(75, 98);
+    assert.equal(m.restarts.length, 0);
+    m.c.onTranscript('system', w(6, 95), true);
+    await m.say(99, 110);
+    assert.equal(m.restarts.length, 0, 'it was busy with what had waited');
+    // The same, and it does not answer.
+    const dead = meeting();
+    await dead.say(1, 5);
+    dead.c.onTranscript('system', w(1, 5), true);
+    dead.c.onProviderError('system');
+    await dead.say(6, 74);
+    dead.c.onConnected('system', 'closed');
+    const opened = dead.now;
+    await dead.say(75, 105);
+    assert.equal(dead.restarts.length, 1);
+    assert.ok(dead.restarts[0] - opened >= D.openGraceMs && dead.restarts[0] - opened < D.openGraceMs + 200);
+});
+
+test('the interviewer\'s sentence out of the loudspeakers, on screen as the user\'s when the microphone\'s connection hangs: not a line', async () => {
+    for (const [text, kept] of [[w(1, 8), []], ['no I have never done that before', ['no I have never done that before']]]) {
+        const m = meeting({ watchdog: false });
+        await m.loudspeakers(1, 8, { text: false });
+        m.c.onTranscript('system', w(1, 8), true);
+        m.c.onTranscript('mic', text, false);
+        await m.quiet(9_000, 'mic');
+        m.c.onConnected('mic', 'closed', true);
+        assert.deepEqual(m.said('mic'), kept);
+    }
+});
+
+describe('for Auto Answer', () => {
+    /** The live line the drop left, what the second hearing makes of its seconds, and the first live line after it. */
+    async function recovered(live, clip, next) {
+        const m = meeting({ watchdog: false, transcribers: () => [{ id: 'x', kind: 'same-provider', async transcribe() { return clip; } }] });
+        await m.say(1, 10);
+        m.c.onTranscript('system', live, true);
+        m.c.onProviderError('system');
+        await m.say(11, 14);
+        await m.quiet(1_500);
+        m.c.onConnected('system', 'closed');
+        if (next) m.c.onTranscript('system', next, true);
+        await m.quiet(9_000);
+        return m.lines.filter((l) => l.how === 'recovered').map((l) => [l.text, l.mostlyKnown]);
+    }
+
+    test('the end of a question the drop cut in two is new, however little it is', async () => {
+        assert.deepEqual(await recovered('So tell me, what is your current', 'So tell me, what is your current notice period?'), [['notice period?', false]]);
+    });
+    test('words before what the live line has are not', async () => {
+        assert.deepEqual(await recovered('Thank you for that', 'Fine, so what is your current notice period and when could you start', 'your current notice period and when could you start?'), [['Fine, so what is', true]]);
+    });
+});
+
+test('OpenAI: the socket answers no more and closes later; the sentence it hands out then does not hide what it swallowed', async () => {
+    const m = meeting({ watchdog: false });
+    await m.say(1, 5);
+    m.c.onTranscript('system', w(1, 5), false);
+    await m.say(6, 30);
+    m.c.onCutOffText('system', w(1, 5));      // main has it as a line
+    m.c.onConnected('system', 'closed', true);
+    await m.quiet(9_000);
+    assert.deepEqual(m.said(), [w(6, 30)]);
 });
 
 test('the old connection says its last sentence while it is being replaced: that proves nothing about the new one', async () => {
@@ -423,5 +616,7 @@ test('main puts a cut-off sentence into the meeting like any other line, and han
     assert.match(main, /if \(!failover\.active\) this\.sttGap\.onConnected\(gapSource, about\?\.reopen, about\?\.cut\);/, 'what a stand-in shows is not the primary\'s');
     assert.match(main, /if \(!REPLAY_CAPABLE_PROVIDERS\.has\(this\._sttGapProvider\[source\]\.effective\)\) for \(const pcm of unanswered\(\)\) stt\.write\(pcm\);/);
     assert.match(main, /saysWhenOpen: \(source\) => SAYS_WHEN_OPEN\.has\(this\._sttGapProvider\[source\]\.effective\),/);
+    assert.match(main, /holdsEchoBack: \(\) => this\._sttGapProvider\.mic\.effective === 'natively',/, 'only our relay does');
+    assert.match(main, /if \(segment\.cut\) this\.sttGap\.onCutOffText\(gapSource, segment\.text\);\s+onSegment\(segment, effectiveSttId, !!segment\.cut\);/);
     assert.match(main, /!seg\.mostlyKnown && recoveredLineMayBeAnswered\(seg, Date\.now\(\)\)[\s\S]{0,120}text: seg\.heard,/, 'Auto Answer judges the whole question');
 });
