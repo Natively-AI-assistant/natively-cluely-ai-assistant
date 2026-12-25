@@ -115,6 +115,9 @@ for (const source of ['mic', 'system']) {
         // Partials from the primary while it reconnects wait.
         assert.equal(failover.acceptPrimary({ text: 'the budget', isFinal: false }), false);
         assert.equal(failover.active, true);
+        // The sentence it had begun, handed out because its connection is gone again: not back.
+        assert.equal(failover.acceptPrimary({ text: 'the budget is', isFinal: true, cut: true }), false);
+        assert.equal(failover.active, true);
         // Its first final: back. This one repeats the stand-in's line (flushed buffer).
         assert.equal(failover.acceptPrimary({ text: 'The budget is twelve thousand.', isFinal: true }), false);
         assert.equal(failover.active, false);

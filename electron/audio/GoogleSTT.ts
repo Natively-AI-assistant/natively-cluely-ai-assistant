@@ -195,8 +195,7 @@ export class GoogleSTT extends EventEmitter {
         this.sampleRateHertz = rate;
         if (this.isStreaming || this.isActive) {
             console.warn(`[GoogleSTT/${this.label}] Config changed while active. Restarting stream...`);
-            this.stop();
-            this.start();
+            this.replaceStream();
         }
     }
 
@@ -214,66 +213,80 @@ export class GoogleSTT extends EventEmitter {
         this.audioChannelCount = count;
         if (this.isStreaming || this.isActive) {
             console.warn(`[GoogleSTT/${this.label}] Config changed while active. Restarting stream...`);
-            this.stop();
-            this.start();
+            this.replaceStream();
         }
     }
 
     private pendingLanguageChange?: NodeJS.Timeout;
+    /** The language asked for last, until it is applied. */
+    private wantedLanguage: string | null = null;
 
     public setRecognitionLanguage(key: string): void {
+        this.wantedLanguage = key;
         // Debounce to prevent rapid restarts (e.g. scrolling through list)
         if (this.pendingLanguageChange) {
             clearTimeout(this.pendingLanguageChange);
         }
 
         this.pendingLanguageChange = setTimeout(() => {
-            if (key === 'auto') {
-                // Google STT v1 supports up to 3 alternativeLanguageCodes.
-                // Use en-US as primary with the most common languages as alternates.
-                this.languageCode = 'en-US';
-                this.alternativeLanguageCodes = ['fr-FR', 'es-ES', 'de-DE'];
-                console.log(`[GoogleSTT/${this.label}] Language set to auto-detect (en-US + fr/es/de alternates)`);
-            } else {
-                const config = RECOGNITION_LANGUAGES[key];
-                if (!config) {
-                    console.warn(`[GoogleSTT/${this.label}] Unknown language key: ${key}`);
-                    return;
-                }
-
-                this.languageCode = GoogleSTT.V1_LANGUAGE_CODE_OVERRIDES[config.bcp47] ?? config.bcp47;
-                console.log(`[GoogleSTT/${this.label}] Updating recognition language to: ${key} (${this.languageCode})`);
-
-                if ('alternates' in config) {
-                    this.alternativeLanguageCodes = (config as EnglishVariant).alternates;
-                } else {
-                    this.alternativeLanguageCodes = [];
-                }
-
-                console.log(`[GoogleSTT/${this.label}] Primary:`, this.languageCode);
-                if (this.alternativeLanguageCodes.length > 0) {
-                    console.log(`[GoogleSTT/${this.label}] Alternates:`, this.alternativeLanguageCodes.join(', '));
-                }
-            }
-
-            // A downgrade is a fact about the OLD language+model pair, so the new
-            // language gets its own latest_long attempt. (start() resets this too,
-            // but only the active path reaches start().)
-            this.modelDowngraded = false;
-
-            // Restart if active
-            if (this.isStreaming || this.isActive) {
-                console.log(`[GoogleSTT/${this.label}] Language changed while active. Restarting stream...`);
-                this.stop();
-                this.start();
-            }
-
             this.pendingLanguageChange = undefined;
+            // Restart if active
+            if (this.applyLanguage() && (this.isStreaming || this.isActive)) {
+                console.log(`[GoogleSTT/${this.label}] Language changed while active. Restarting stream...`);
+                this.replaceStream();
+            }
         }, 250);
+    }
+
+    /** Takes over the language asked for last. False when the next stream would be opened as the last one was. */
+    private applyLanguage(): boolean {
+        const key = this.wantedLanguage;
+        this.wantedLanguage = null;
+        if (key === null) return false;
+        const before = [this.languageCode, ...this.alternativeLanguageCodes].join();
+        if (key === 'auto') {
+            // Google STT v1 supports up to 3 alternativeLanguageCodes.
+            // Use en-US as primary with the most common languages as alternates.
+            this.languageCode = 'en-US';
+            this.alternativeLanguageCodes = ['fr-FR', 'es-ES', 'de-DE'];
+            console.log(`[GoogleSTT/${this.label}] Language set to auto-detect (en-US + fr/es/de alternates)`);
+        } else {
+            const config = RECOGNITION_LANGUAGES[key];
+            if (!config) {
+                console.warn(`[GoogleSTT/${this.label}] Unknown language key: ${key}`);
+                return false;
+            }
+
+            this.languageCode = GoogleSTT.V1_LANGUAGE_CODE_OVERRIDES[config.bcp47] ?? config.bcp47;
+            console.log(`[GoogleSTT/${this.label}] Updating recognition language to: ${key} (${this.languageCode})`);
+
+            if ('alternates' in config) {
+                this.alternativeLanguageCodes = (config as EnglishVariant).alternates;
+            } else {
+                this.alternativeLanguageCodes = [];
+            }
+
+            console.log(`[GoogleSTT/${this.label}] Primary:`, this.languageCode);
+            if (this.alternativeLanguageCodes.length > 0) {
+                console.log(`[GoogleSTT/${this.label}] Alternates:`, this.alternativeLanguageCodes.join(', '));
+            }
+        }
+
+        if (before === [this.languageCode, ...this.alternativeLanguageCodes].join()) return this.isFatalError;
+        // A downgrade is a fact about the OLD language+model pair, so the new
+        // language gets its own latest_long attempt. (start() resets this too,
+        // but only the active path reaches start().)
+        this.modelDowngraded = false;
+        return true;
     }
 
     public start(): void {
         if (this.isActive) return;
+        // A new provider is given its language and started at once: for this stream, not for one
+        // that takes its place a quarter of a second into the first word (2026-12-25).
+        if (this.pendingLanguageChange) clearTimeout(this.pendingLanguageChange);
+        this.pendingLanguageChange = undefined;
+        this.applyLanguage();
         this.isActive = true;
         // isAuthFatal is sticky: a known-broken credential stays broken across a
         // re-start() (only setCredentials() clears it), so don't reopen a stream
@@ -348,15 +361,9 @@ export class GoogleSTT extends EventEmitter {
             this.proactiveRestartTimer = null;
         }
 
-        // Clear any in-flight 250ms language-change debounce. Without this,
-        // a user who changes language right before clicking Stop would have
-        // the debounce body fire ~250ms after endMeeting() — the body would
-        // see isStreaming=false and isActive=false (so it skips the
-        // stop()+start() restart), BUT the timer's libuv slot survives, and
-        // more importantly the closed-over `key` lock could leak the
-        // language alternates into a NEXT session if start() runs before the
-        // timer fires. Cancelling here keeps the next meeting's language
-        // state clean.
+        // Clear any in-flight 250ms language-change debounce: nothing may fire
+        // after endMeeting(). The language itself is kept (wantedLanguage) and
+        // is the next meeting's.
         if (this.pendingLanguageChange) {
             clearTimeout(this.pendingLanguageChange);
             this.pendingLanguageChange = undefined;
@@ -819,13 +826,24 @@ export class GoogleSTT extends EventEmitter {
     }
 
     /**
+     * A new setting needs a new stream. The one that is open still owes the sentence it is
+     * hearing (2026-12-25), and stop() destroys it; without one, a fresh start clears what
+     * the old setting ran into (a language the model refused).
+     */
+    private replaceStream(): void {
+        if (this.isActive && this.stream && !this.isFatalError) { this.renewStream(); return; }
+        this.stop();
+        this.start();
+    }
+
+    /**
      * The next stream takes over before Google's 305 s limit ends this one. This
      * one still owes the final of what it has heard: destroying it here lost
      * the sentence being spoken, every 4.5 minutes (2026-12-24).
      */
     private renewStream(): void {
         if (!this.isActive || this.isFatalError) return;
-        console.log(`[GoogleSTT/${this.label}] Proactive stream restart to preempt Google's 305s limit`);
+        console.log(`[GoogleSTT/${this.label}] The next stream takes over`);
         this.letStreamFinish();
         this.startStream();
     }

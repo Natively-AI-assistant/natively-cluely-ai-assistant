@@ -175,7 +175,7 @@ async function begin(model = 'gpt-live-transcribe') {
   stt = new OpenAIStreamingSTT('sk-test', undefined, model);
   lines = [];
   errors = [];
-  stt.on('transcript', (l) => lines.push({ text: l.text, isFinal: l.isFinal }));
+  stt.on('transcript', (l) => lines.push({ text: l.text, isFinal: l.isFinal, ...(l.cut ? { cut: true } : {}) }));
   stt.on('error', (e) => errors.push(e));
   stt.setSampleRate(16_000);
   stt.setAudioChannelCount(1);
@@ -251,6 +251,8 @@ describe('the live model', () => {
     await say(5);
     await sentenceEnds(2);
     assert.deepEqual(finals(), ['w1 w2 w3', 'w4 w5']);
+    // Taken for a sign that the connection works, it hid the seconds nothing had come of before the cut.
+    assert.deepEqual(lines.filter((l) => l.isFinal).map((l) => !!l.cut), [true, false], 'told apart from a line OpenAI finished');
     assert.ok(lines.slice(cut).every((l) => !l.text.includes('w1')), `glued to later text: ${JSON.stringify(lines.slice(cut))}`);
     stt.stop();
     assert.deepEqual(finals(), ['w1 w2 w3', 'w4 w5'], 'nothing left over at the end of the meeting');

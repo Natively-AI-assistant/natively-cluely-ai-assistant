@@ -290,7 +290,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         if (changed && this.isActive && this.mode === 'ws') {
             console.log('[OpenAIStreaming] Reconnecting WS to apply new API key');
             this._closeWs(true);
-            this.reopen.because('planned');
+            this.reopen.replaced();
             this._connectWs();
         }
     }
@@ -313,7 +313,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         if (key !== prev && this.isActive && this.mode === 'ws') {
             console.log(`[OpenAIStreaming] Language changed to ${key} — restarting WS session`);
             this._closeWs(true);
-            this.reopen.because('planned');
+            this.reopen.replaced();
             this._connectWs();
         }
     }
@@ -805,7 +805,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         this._clearKeepAlive();
         this._clearConnectAndSessionTimers();
         console.log(`[OpenAIStreaming] WS closed (code=${code}, reason=${reason.toString() || 'none'})`);
-        this._finishPendingText();
+        this._finishPendingText(true);
 
         if (!this.shouldReconnect) return;
         this.reopen.lost(code);
@@ -1043,7 +1043,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         }
     }
 
-    private _emitTranscript(text: string, isFinal: boolean): void {
+    private _emitTranscript(text: string, isFinal: boolean, cut: boolean = false): void {
         const trimmed = text.trim();
         if (!trimmed) return;
         if (isFinal) {
@@ -1062,6 +1062,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
             text:       trimmed,
             isFinal,
             confidence: 1.0,
+            ...(cut ? { cut } : {}),
         });
     }
 
@@ -1076,18 +1077,23 @@ export class OpenAIStreamingSTT extends EventEmitter {
      * The session is over and completes nothing more, so what it has heard is
      * final. Left pending, a sentence cut by a lost socket was glued to all
      * later interims and became a line only at stop() (2026-12-24).
+     *
+     * `cut`: the socket is gone. The line is told apart from one OpenAI
+     * finished: taken for a sign that all is well, it hid that nothing had
+     * been answered for some seconds before the close, and nobody asked
+     * again for what was said in them (2026-12-25).
      */
-    private _finishPendingText(): void {
-        this._flushTurnCoalescer();
+    private _finishPendingText(cut: boolean = false): void {
+        this._flushTurnCoalescer(cut);
         const livePending = this.liveItems.flush();
-        if (livePending) this._emitTranscript(livePending, true);
+        if (livePending) this._emitTranscript(livePending, true, cut);
     }
 
-    private _flushTurnCoalescer(): void {
+    private _flushTurnCoalescer(cut: boolean = false): void {
         const finalText = this.turnCoalescer.flush();
         if (finalText) {
             console.log(`[OpenAIStreaming] Flushed coalesced transcript`, { length: finalText.length });
-            this._emitTranscript(finalText, true);
+            this._emitTranscript(finalText, true, cut);
         }
     }
 
@@ -1209,7 +1215,7 @@ export class OpenAIStreamingSTT extends EventEmitter {
         this.pcmAccumulator = [];
         this.pcmAccumulatorLen = 0;
         // Timers were already cleared at the top of this method via _clearTimers().
-        this._finishPendingText();
+        this._finishPendingText(true);
     }
 
     /** The network is back (serverDoor.ts): dial now, not when a dial made while packets vanished gives up. */

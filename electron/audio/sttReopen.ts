@@ -4,8 +4,9 @@
 // class that opens it knows which it is.
 //
 // `cut` (2026-12-25) is for the recovery of what was being said (sttGapRecovery.ts):
-// the old connection ended by itself, on purpose or not. Our own server restarts at
-// every deploy; that is no drop, but the sentence it was hearing is gone.
+// the old connection is gone, on purpose or not, and what it was hearing with it. Our
+// own server restarts at every deploy, and a change of the language replaces the
+// connection: neither is a drop, but the sentence is lost all the same.
 //
 // It says so on the notices it gives anyway: `reopen` in what 'connected' carries,
 // and on the Error of an 'error'. Nothing here decides when or how a class
@@ -37,7 +38,7 @@ export class SttReopenMark {
   private why: SttReopen | null = null;
   /** What the provider said about the end of the connection that is still open. */
   private said: SttReopen | null = null;
-  /** A connection ended by itself since the last one was open. */
+  /** A connection ended without its last words since the last one was open. */
   private cut = false;
 
   /** start(): the next connection is a first one. */
@@ -64,12 +65,18 @@ export class SttReopenMark {
     this.cut = true;
   }
 
-  /** The class applies a setting with its own stop() and start(). What was lost before that stays lost. */
+  /** The class applies a setting with a new connection, and does not wait for the last words of the old one. */
+  replaced(): void {
+    this.because('planned');
+    this.cut = true;
+  }
+
+  /** The same with its own stop() and start(). What was lost before that stays lost. */
   restart(stopAndStart: () => void): void {
-    const { why, cut } = this;
+    const { why } = this;
     stopAndStart();
-    this.because(why ?? 'planned');
-    this.cut = cut;
+    if (why) this.because(why);
+    this.replaced();
   }
 
   /** What 'connected' carries: nothing for a first connection. */
