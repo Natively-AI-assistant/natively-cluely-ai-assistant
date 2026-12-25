@@ -24,6 +24,8 @@ import { createLegacyRetrievalPort } from './legacy-retrieval-port';
 import type { LegacyChunk } from './legacy-adapter';
 import { Bm25Index } from './bm25';
 import { looksLikeQuestion } from '../question/question-resolver';
+import { isShortWord, keepToken } from '../../services/modes/lexicalTokens';
+import { isWrittenWithoutSpaces, wordsOfRun } from '../../utils/spokenWords';
 
 export interface LiveTranscriptSegment {
   speaker: string;
@@ -56,6 +58,28 @@ export const MEETING_RECAP_SOURCE_ID = 'transcript:recap';
  * was about versioning" for a redesign never discussed, measured 2026-10-15).
  */
 export const MEETING_OVERVIEW_RE = /\b(?:summari[sz]e|summary|recap|catch (?:me|us) up|overview|(?:key|main|big(?:gest)?) (?:decisions?|points?|takeaways?|topics?)|action items?|so far)\b/i;
+/** The same request in the other languages of the app. "Résumé", "resume" and "резюме" alone are a CV, and "これまで" alone asks about somebody's past. */
+const MEETING_OVERVIEW_OTHER_RE = new RegExp(`(?<![\\p{L}\\p{M}])(?:${[
+  // German; Dutch and Nordic
+  'zusammenfass\\p{L}*|fass\\p{L}*\\s.{0,80}?zusammen|bisher\\p{L}*|überblick|wichtigste\\p{L}* (?:punkte|themen|entscheidungen|ergebnisse)',
+  'samenvat\\p{L}*|vat .{0,80}?samen|tot nu toe|sammanfatt\\p{L}*|hittills|op+summer\\p{L}*|yhteenve\\p{L}*',
+  // Spanish; French; Portuguese and Italian
+  'resum(?:en|ir|iendo|irme|ime|eme|enme|a|o)|resume (?:la|el|lo|los|las|esta|este|esto|todo)|hasta (?:ahora|el momento)|(?:puntos|decisiones|temas) (?:clave|principales)',
+  'résum(?:er|ez|ons|e)|(?:un|le) résumé|récapitul\\p{L}*|jusqu[\'’](?:ici|à présent|à maintenant)|(?:points|décisions) (?:clés|princip\\p{L}*)',
+  'até (?:agora|aqui)|(?:pontos|decisões) (?:chave|principais)|riassu\\p{L}*|finora|(?:punti|decisioni) (?:chiave|principali)',
+  // Polish, Czech, Romanian, Hungarian; Russian and Ukrainian
+  'podsum\\p{L}*|stre(?:ść|szcz\\p{L}*)|do tej pory|shr(?:ň|nu)\\p{L}*|rezum\\p{L}*|până acum|foglal\\p{L}* össze|összefoglal\\p{L}*',
+  'подыт\\p{L}*|подвед\\p{L}* итог\\p{L}*|обобщ\\p{L}*|итоги|(?:ключев|главн|основн)\\p{L}* (?:момент|решени|тем|пункт)\\p{L}*|підсум\\p{L}*',
+  // Turkish, Vietnamese, Indonesian, Greek
+  'özet\\p{L}*|ş(?:imdiye|u ana) kadar|tóm tắt|tổng kết|ringkas\\p{L}*|rangkum\\p{L}*|sejauh ini|περίληψ\\p{L}*|σ[υύ]ν[οό]ψ\\p{L}*',
+].join('|')})(?![\\p{L}\\p{M}])|${[
+  // Languages that write other words together with these: Indian languages; Arabic, Persian, Urdu, Hebrew; Japanese, Chinese, Korean, Thai
+  'सारांश|संक्षेप|अब तक|সারাংশ|সারসংক্ষেপ|সংক্ষেপে|சுருக்க|సారాంశ',
+  'لخ[صّ]|ملخص|خلاص[ةه]|خلاصہ|حتى الآن|סכם|סיכום',
+  '要約|まとめて|要点|サマリー|(?:これ|ここ|それ)までの(?:会議|話|内容|議論|打ち合わせ|ミーティング)|总结|總結|概括|摘要|小结|目前为止|目前為止|要點',
+  '요약|정리해|지금까지(?:의)? ?(?:회의|내용|논의|이야기|대화)|สรุป|ประเด็นสำคัญ',
+].join('|')}`, 'iu');
+export const asksForOverview = (query: string): boolean => MEETING_OVERVIEW_RE.test(query) || MEETING_OVERVIEW_OTHER_RE.test(query);
 /**
  * The recap must fit the turn's evidence budget, or the packer drops it whole:
  * past this many characters each block keeps only its first lines.
@@ -76,8 +100,20 @@ export function renderMeetingRecap(recaps: ReadonlyArray<{ text: string }>, max 
   });
   return `Recap of the meeting so far, oldest first (a summary of what was said, not a quotation; the latest minutes are in the transcript):\n${parts.join('\n')}`;
 }
-/** Target size of one retrievable window of speech. */
+/** Target size of one retrievable window of speech, as the length English would have (speechLength). */
 export const LIVE_TRANSCRIPT_CHUNK_CHARS = 600;
+/**
+ * How long a line would be in English. A Japanese or Chinese sentence takes less than
+ * half the letters, so a window of 600 held ten lines instead of four, most of them about
+ * something else. In a three-hour meeting that found 28 of 100 facts; sized by what is
+ * said it is 54, with 40 % of the text. Korean and Thai gain the same way (2026-12-25).
+ */
+function speechLength(line: string): number {
+  if (!/[\u0e00-\uffff]/.test(line)) return line.length;
+  const count = (letters: RegExp): number => line.match(letters)?.length ?? 0;
+  return line.length + 1.5 * count(/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/g)
+    + count(/[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\uac00-\ud7a3]/g);
+}
 /** Windows below this share are noise for the question, not evidence. */
 export const LIVE_TRANSCRIPT_MIN_NORMALIZED_SCORE = 0.2;
 /**
@@ -132,21 +168,34 @@ export function chunkLiveTranscript(
   const chunks: string[] = [];
   let current: string[] = [];
   let len = 0;
+  let last = 0;
   for (const line of lines) {
-    if (current.length && len + line.length + 1 > max) {
+    const size = speechLength(line);
+    if (current.length && len + size + 1 > max) {
       chunks.push(current.join('\n'));
-      const carry = current[current.length - 1];
-      current = [carry];
-      len = carry.length;
+      current = [current[current.length - 1]];
+      len = last;
     }
     current.push(line);
-    len += line.length + 1;
+    len += size + 1;
+    last = size;
   }
   if (current.length) chunks.push(current.join('\n'));
   return chunks;
 }
 
-const normalizeSpeech = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/**
+ * Speech as its words with one space between them. The marks (\p{M}) are letters of a
+ * word in Hindi, Tamil and Thai: without them "कार्यालय" fell into pieces too short to
+ * search by, and a Hindi meeting was hardly found (8 of 60 questions, 2026-12-25).
+ */
+const normalizeSpeech = (s: string): string => {
+  const speech = s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+  return isWrittenWithoutSpaces(speech) ? speech.split(' ').flatMap(wordsOfRun).join(' ') : speech;
+};
+const countsAsWord = (word: string): boolean => word.length > 2 || isShortWord(word);
+/** The words of a stretch of speech that tell it from another. */
+export const speechWords = (text: string): string[] => normalizeSpeech(text).split(' ').filter(countsAsWord);
 
 /**
  * True when a window holds nothing but the question being answered (2026-09-29).
@@ -193,6 +242,8 @@ export function stemSpeechToken(token: string): string {
   return w;
 }
 const stemSpeech = (text: string): string => normalizeSpeech(text).split(' ').map(stemSpeechToken).join(' ');
+/** The words of stemSpeech's text that are searched by: those tokenize() keeps, without cutting it again. */
+const searchedBy = (stemmed: string): string[] => stemmed.split(' ').filter((w) => keepToken(w) || isShortWord(w));
 
 /**
  * The query-independent work on a window, cached by its text (2026-10-15).
@@ -230,7 +281,7 @@ function mayRestate(p: PreparedWindow, q: { norm: string; words: Set<string> }):
 
 function prepareQuery(query: string): { norm: string; words: Set<string> } {
   const norm = normalizeSpeech(query);
-  return { norm, words: new Set(norm.split(' ').filter((w) => w.length > 2)) };
+  return { norm, words: new Set(norm.split(' ').filter(countsAsWord)) };
 }
 
 /**
@@ -242,7 +293,7 @@ function prepareQuery(query: string): { norm: string; words: Set<string> } {
 function restates(lineNorm: string, q: { norm: string; words: Set<string> }): boolean {
   if (!q.norm || !lineNorm) return false;
   if (lineNorm === q.norm) return true;
-  const words = lineNorm.split(' ').filter((w) => w.length > 2);
+  const words = lineNorm.split(' ').filter(countsAsWord);
   if (q.words.size < 4 || words.length > q.words.size * 1.5 + 2) return false;
   let shared = 0;
   for (const w of q.words) if (words.includes(w)) shared++;
@@ -286,12 +337,12 @@ export function createLiveTranscriptRetrievalPort(input: LiveTranscriptPortInput
         })
         .filter((w) => w.text.trim().length > 0);
       if (!windows.length) return [];
-      const index = new Bm25Index(windows.map((w, i) => ({ id: String(i), text: w.prepared.stemmed })));
+      const index = new Bm25Index(windows.map((w, i) => ({ id: String(i), text: searchedBy(w.prepared.stemmed) })));
       const textOf = new Map(windows.map((w) => [w.chunkIndex, w.text]));
       // A hit already served inside a widened one is not served twice.
       const served = new Set<number>();
       const out: LegacyChunk[] = [];
-      if (recapText && MEETING_OVERVIEW_RE.test(query)) {
+      if (recapText && asksForOverview(query)) {
         out.push({
           sourceId: MEETING_RECAP_SOURCE_ID,
           fileName: 'transcript:recap',
@@ -302,7 +353,7 @@ export function createLiveTranscriptRetrievalPort(input: LiveTranscriptPortInput
           provenance: 'MEETING_NOTE',
         });
       }
-      for (const s of index.scoreNormalized(stemSpeech(query))
+      for (const s of index.scoreNormalized(searchedBy(stemSpeech(query)))
         .filter((x) => x.score >= LIVE_TRANSCRIPT_MIN_NORMALIZED_SCORE)
         .slice(0, Math.max(1, opts.topK))) {
         const w = windows[Number(s.id)];
