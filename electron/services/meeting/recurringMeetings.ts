@@ -146,7 +146,8 @@ function str(v: unknown): string {
 /** The parts of stored notes (V3 or the older V2 shape) a recap reads. */
 export function readPreviousNotes(detailed: any, fallbackTitle?: string): PreviousNotes {
   const d = detailed && typeof detailed === 'object' ? detailed : {};
-  const actionsSource: any[] = Array.isArray(d.actionItemsV3) && d.actionItemsV3.length
+  // An empty V3 list is an answer (see readActions in services/assist/assistNotes.ts).
+  const actionsSource: any[] = Array.isArray(d.actionItemsV3)
     ? d.actionItemsV3
     : Array.isArray(d.actionItemsStructured) && d.actionItemsStructured.length
       ? d.actionItemsStructured

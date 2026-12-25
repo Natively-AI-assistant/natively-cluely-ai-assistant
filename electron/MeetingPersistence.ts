@@ -1879,7 +1879,9 @@ export class MeetingPersistence {
                 ? {
                     ...summaryData,
                     coachingInsights: postCallEnhancements.coachingInsights,
-                    actionItemsStructured: Array.isArray(summaryData.actionItemsStructured) && summaryData.actionItemsStructured.length > 0
+                    // An empty list is an answer too: the page shows no tasks. The word patterns stood in for it
+                    // ("I will be honest with you"), and only a shared copy or a brief showed them (2026-12-25).
+                    actionItemsStructured: Array.isArray(summaryData.actionItemsStructured)
                         ? summaryData.actionItemsStructured
                         : postCallEnhancements.actionItemsStructured,
                     // No follow-up draft: it is written only when the user asks

@@ -40,10 +40,13 @@ export function notesReady(m: AssistMeeting): boolean {
   return !!m.detailedSummary && typeof m.detailedSummary === 'object';
 }
 
-/** Action items from the notes, newest shape first (V3, then structured V2, then plain strings). */
+/**
+ * Action items from the notes, newest shape first (V3, then structured V2, then plain strings). An
+ * empty V3 list is an answer: the lists behind it hold tasks guessed from the transcript's wording.
+ */
 export function readActions(detailed: any): NoteAction[] {
   const d = detailed && typeof detailed === 'object' ? detailed : {};
-  const source: any[] = Array.isArray(d.actionItemsV3) && d.actionItemsV3.length
+  const source: any[] = Array.isArray(d.actionItemsV3)
     ? d.actionItemsV3
     : Array.isArray(d.actionItemsStructured) && d.actionItemsStructured.length
       ? d.actionItemsStructured
@@ -201,7 +204,7 @@ export function parseDeadline(deadline: string | undefined | null, meetingStartM
 
   const iso = text.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
   if (iso) return end({ y: Number(iso[1]), m: Number(iso[2]) - 1, d: Number(iso[3]) });
-  if (/\b(today|eod|end of day|tonight)\b/.test(text)) return end(base);
+  if (/\b(today|tonight)\b/.test(text)) return end(base);
   if (/\btomorrow\b/.test(text)) return end(addDays(base, 1));
   if (/\b(end of (the )?week|eow|this week)\b/.test(text)) return end(addDays(base, toFriday()));
   if (/\bnext week\b/.test(text)) return end(addDays(base, toFriday() + 7));
@@ -228,7 +231,8 @@ export function parseDeadline(deadline: string | undefined | null, meetingStartM
       return end(addDays(base, ahead + nextWeek));
     }
   }
-  return null;
+  // Last: "EOD Friday" and "end of day tomorrow" name another day.
+  return /\b(eod|end of (the )?day)\b/.test(text) ? end(base) : null;
 }
 
 /**
