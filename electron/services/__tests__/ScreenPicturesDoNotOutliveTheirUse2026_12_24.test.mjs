@@ -130,6 +130,30 @@ test('a picture attached to the notes is not kept once it was described', async 
   assert.match(meta.attachedImages[0].description, /whiteboard photo\.png/);
 });
 
+// 2026-12-25: the picture joined the meeting only once it was read (up to 6 s), and a meeting started
+// from a notification, which has no details yet, refused it without a word.
+test('an attached picture is with the meeting at once, also when that has no details yet', async () => {
+  const picked = path.join(h.userData, 'slide.png');
+  fs.writeFileSync(picked, png);
+  h.electron.dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
+  let details = null, running = true;
+  const before = h.state.getIntelligenceManager;
+  h.state.getIsMeetingActive = () => running;
+  h.state.getIntelligenceManager = () => stub({ liveMeetingMetadata: () => details, setMeetingMetadata: (m) => { details = m; } });
+  try {
+    const attaching = overlay.invoke('live-notes:attach-image');
+    for (let i = 0; i < 100 && !details?.attachedImages; i += 1) await sleep(2);
+    const atStop = details.attachedImages;
+    assert.equal(atStop.length, 1, 'there before it was read, so a Stop now takes it along');
+    assert.deepEqual(Object.keys(atStop[0]).sort(), ['at', 'description', 'name'], 'no path to a file that will be gone');
+    assert.deepEqual(await attaching, { count: 1 });
+    // The meeting ends while the file dialog is open: no picture is said to be added.
+    h.electron.dialog.showOpenDialog = async () => { details = null; running = false; return { canceled: false, filePaths: [picked] }; };
+    assert.equal((await overlay.invoke('live-notes:attach-image')).count, 0);
+    assert.equal((await overlay.invoke('live-notes:attach-image')).count, 0, 'and none without a meeting');
+  } finally { h.state.getIntelligenceManager = before; }
+});
+
 test('main.ts: a meeting starts without the last one\'s screenshots; quit and launch clean up too', () => {
   const main = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8').replace(/\r\n/g, '\n');
   const clear = main.slice(main.indexOf('public clearQueues(): void {'), main.indexOf('public clearQueues(): void {') + 300);
