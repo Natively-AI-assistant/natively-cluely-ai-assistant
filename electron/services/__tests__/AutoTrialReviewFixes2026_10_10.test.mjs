@@ -17,7 +17,8 @@ test('an unreadable credential store never starts a trial by itself', () => {
   // had a trial". The hook would spend an existing customer's one trial, and
   // could not switch them onto it (CredentialsManager refuses writes then).
   const hook = ipc.slice(ipc.indexOf('const autoStartTrialForMeeting = async'), ipc.indexOf('appState.autoStartTrialForMeeting ='));
-  assert.ok(hook.includes('credentialsReadable: !cm.isCredentialStoreDegraded(),'));
+  // Also a denied keychain, which refuses no write (run in TrialLeavesPaidThings2026_12_25).
+  assert.ok(hook.includes('credentialsReadable: !cm.mayLackStoredKeys(),'));
   assert.ok(hook.indexOf('credentialsReadable') < hook.indexOf("tell({ state: 'pending' })"), 'decided before the overlay is told anything');
 });
 
