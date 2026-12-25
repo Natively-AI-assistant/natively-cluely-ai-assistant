@@ -81,15 +81,17 @@ const CHOSEN = 7, STAND_IN = 3, OTHER = 5;
 
 describe('one meeting, one embedding space', () => {
     test('another provider chosen half-way: the whole meeting is in the new space, once', async () => {
-        const other = provider('openai', OTHER);
-        const first = provider('gemini', CHOSEN, (n) => { if (n === 2) pipeline.provider = other; });
-        pipeline.provider = first;
-        queue('m', meeting('m', 5));
-        await quiet(() => pipeline.processQueue());
-        assert.deepEqual(madeBy('m'), [OTHER, OTHER, OTHER, OTHER, OTHER]);
-        assert.equal(spaceOf('m'), other.space);
-        assert.equal(other.calls, 5, 'it starts over once, not again and again');
-        assert.equal(pendingOf('m'), 0);
+        // 'ollama' is asked for one piece at a time, a hosted provider for 32.
+        for (const [name, pieces] of [['ollama', 5], ['gemini', 40]]) {
+            const other = provider('openai', OTHER);
+            pipeline.provider = provider(name, CHOSEN, (n) => { if (n === 2) pipeline.provider = other; });
+            queue(name, meeting(name, pieces));
+            await quiet(() => pipeline.processQueue());
+            assert.deepEqual(madeBy(name), Array(pieces).fill(OTHER));
+            assert.equal(spaceOf(name), other.space);
+            assert.equal(other.calls, pieces, 'it starts over once, not again and again');
+            assert.equal(pendingOf(name), 0);
+        }
     });
 
     test('the usual case is untouched: one provider, every piece embedded once', async () => {

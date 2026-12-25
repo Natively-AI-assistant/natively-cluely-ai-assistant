@@ -98,7 +98,7 @@ describe('past meetings get their transcript back in search', () => {
     rag.embeddingPipeline.getActiveSpaceKey = () => 'test:space:16';
     // A lazily-loaded provider (the bundled model): not ready until asked to load.
     rag.embeddingPipeline.ensureProviderLoaded = async () => { loads++; if (loadable) ready = true; return ready; };
-    rag.embeddingPipeline.isRunningOnUnpinnedFallback = () => standIn;
+    rag.embeddingPipeline.isRunningOnStandIn = () => standIn;
     rag.liveIndexer = { isRunning: () => live, start: () => {}, stop: async () => {} };
     rag._meetingLive = false;
     rag._meetingActiveProbe = null;
@@ -645,7 +645,7 @@ describe('past meetings get their transcript back in search', () => {
 
   test('it is armed wherever the embedding provider is resolved, and cancelled on teardown', () => {
     const src = fs.readFileSync(path.join(root, 'electron/rag/RAGManager.ts'), 'utf8');
-    assert.equal((src.match(/this\.scheduleChunkBackfill\(\);/g) || []).length, 5, 'constructor init, initializeEmbeddings, its synchronous path, after a walk that a request arrived during, and for a recovered meeting');
+    assert.equal((src.match(/this\.scheduleChunkBackfill\(\);/g) || []).length, 6, 'constructor init, initializeEmbeddings, its synchronous path, when a stand-in ends, after a walk that a request arrived during, and for a recovered meeting');
     const cancel = src.slice(src.indexOf('cancelPendingReindex(): void {'));
     assert.match(cancel.slice(0, 500), /_chunkBackfillTimer/);
     // processMeeting, not reprocessMeeting: the latter deletes the summary and
