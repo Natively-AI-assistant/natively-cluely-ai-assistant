@@ -18,7 +18,7 @@ import {
   easeLauncherResize,
   interpolateBounds,
 } from './utils/launcherResizeAnimation';
-import { attachNoActivate, isNoActivateManaged, restoreFocusableOffTaskbar } from './utils/windowsFocusPolicy';
+import { attachNoActivate, deliverClicksUnactivated, isNoActivateManaged, restoreFocusableOffTaskbar } from './utils/windowsFocusPolicy';
 import { raiseAboveOverlay } from './utils/overlayStackOrder';
 import { HOVER_PROBE_INTERVAL_MS, hoverProbePoint, shouldProbeHover } from './utils/overlayHoverProbe';
 import { setVisibleOnAllWorkspacesKeepingDock } from './utils/macDockPolicy';
@@ -557,7 +557,11 @@ export class WindowHelper {
   // rather than per-lifetime.
 
   /** `forMeeting`: a meeting is starting and shows its own window (switchToOverlay); the launcher loads behind it. */
-  public createWindow(opts?: { forMeeting?: boolean }): void {
+  /** There was a launcher, and it was closed (not: there is none yet, at the start). */
+  private launcherWasClosed = false;
+
+  /** `inactive`: its first show leaves the focus where it is. */
+  public createWindow(opts?: { forMeeting?: boolean; inactive?: boolean }): void {
     if (this.launcherWindow !== null) return; // Already created
 
     const primaryDisplay = screen.getPrimaryDisplay();
@@ -565,14 +569,19 @@ export class WindowHelper {
 
     // The launcher is freely resizable but SHAPE-LOCKED to 3:2 (see
     // electron/utils/launcherAspect.ts). 1200x800 is that ratio.
-    const width = LAUNCHER_DEFAULT_WIDTH;
-    const height = LAUNCHER_DEFAULT_HEIGHT;
+    // On a screen it does not fit (1920x1080 at 150 %, 1366x768) it opens as large
+    // as fits, the size the move handler and Cmd/Ctrl+B have allowed there since
+    // October: 1200x800 put its lower edge, or its title row, off the screen.
+    const { width, height } = clampSizeToAspectRatio(
+      Math.min(LAUNCHER_DEFAULT_WIDTH, workArea.width),
+      Math.min(LAUNCHER_DEFAULT_HEIGHT, workArea.height),
+    );
 
     // Calculate centered X, and top-centered Y (5% from top)
     const x = Math.round(workArea.x + (workArea.width - width) / 2);
     // Ensure y is at least workArea.y (don't go offscreen top)
     const topMargin = Math.round(workArea.height * 0.05);
-    const y = Math.round(workArea.y + topMargin);
+    const y = Math.min(Math.round(workArea.y + topMargin), workArea.y + workArea.height - height);
 
     // --- 1. Create Launcher Window ---
     const isMac = process.platform === 'darwin';
@@ -584,8 +593,8 @@ export class WindowHelper {
       y: y,
       // Min size is 3:2 as well (600x400). A non-3:2 minimum would fight the
       // aspect lock at the smallest corner drag.
-      minWidth: LAUNCHER_MIN_WIDTH,
-      minHeight: LAUNCHER_MIN_HEIGHT,
+      minWidth: Math.min(LAUNCHER_MIN_WIDTH, width),
+      minHeight: Math.min(LAUNCHER_MIN_HEIGHT, height),
       webPreferences: {
         nodeIntegration: false,
         contextIsolation: true,
@@ -1025,7 +1034,7 @@ export class WindowHelper {
     // --- 3. Startup Sequence ---
     this.launcherWindow.once('ready-to-show', () => {
       if (opts?.forMeeting) return;
-      this.switchToLauncher();
+      this.switchToLauncher(opts?.inactive);
       this.setWindowVisible(true);
     });
 
@@ -1324,6 +1333,8 @@ export class WindowHelper {
       }
       this.overlayWindow = null;
       this.setWindowVisible(false);
+      // Last: closing the overlay above asks for the launcher, and that is no wish for a new one.
+      this.launcherWasClosed = true;
     });
 
     // Listen for overlay close (e.g. Cmd+W). Never truly destroy it — either
@@ -1815,6 +1826,9 @@ export class WindowHelper {
       ...(isMac ? { type: 'panel' as const } : {}),
     });
     this.popoverCatcher.setContentProtection(this.contentProtection);
+    // Without it Windows takes the click away before the page sees it: the open
+    // menu stayed, and nothing behind this window could be clicked.
+    deliverClicksUnactivated(this.popoverCatcher);
     if (isMac) {
       setVisibleOnAllWorkspacesKeepingDock(this.popoverCatcher, true, true);
       this.popoverCatcher.setHiddenInMissionControl(true);
@@ -2718,8 +2732,22 @@ export class WindowHelper {
       this.switchToOverlay(stealthShow ? true : undefined);
     } else {
       this.switchToLauncher(stealthShow ? true : undefined);
-      this.launcherWindow?.center();
+      this.centerLauncher();
     }
+  }
+
+  /** In the middle of its screen, and no larger than it (the scaling or the screen may have changed since). */
+  private centerLauncher(): void {
+    const win = this.launcherWindow;
+    if (!win || win.isDestroyed()) return;
+    const bounds = win.getBounds();
+    const { workArea } = screen.getDisplayMatching(bounds);
+    if (bounds.width <= workArea.width && bounds.height <= workArea.height) {
+      win.center();
+      return;
+    }
+    this.refreshLauncherMinimum(workArea);
+    win.setBounds(shortcutRestoreBounds(bounds, workArea, true, { launcher: !this.launcherFilled }), false);
   }
 
   // --- Swapping Logic ---
@@ -3022,6 +3050,13 @@ export class WindowHelper {
       }
       this.lastLauncherShowInactive = requestedInactive;
       this.setWindowVisible(true);
+    } else if (!this.launcherWindow && this.launcherWasClosed) {
+      // Closed with the red button (macOS, where the app goes on without a window).
+      // Cmd+B and the menu bar's "Show Natively" did nothing from then on. The new
+      // window comes back here when it is painted.
+      this.launcherShowOwed = false;
+      if (!this.appState.isQuitting()) this.createWindow({ inactive });
+      return;
     }
 
     // Hide Overlay SECOND

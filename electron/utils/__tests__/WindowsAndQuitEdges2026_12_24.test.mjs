@@ -165,7 +165,7 @@ test('with every window closed, the windows are built before the meeting starts,
 
   const create = readSource('electron/WindowHelper.ts');
   const ready = braceBlock(create, create.indexOf("this.launcherWindow.once('ready-to-show'"));
-  assert.match(ready, /if \(opts\?\.forMeeting\) return;\s*this\.switchToLauncher\(\);/);
+  assert.match(ready, /if \(opts\?\.forMeeting\) return;\s*this\.switchToLauncher\(opts\?\.inactive\);/);
 });
 
 // ------------------------------------------------------------------- quitting
