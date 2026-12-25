@@ -199,6 +199,8 @@ export interface BridgeInput {
    */
   diagramTurn?: { note?: string; activeDesignBlock?: string };
   conversationSummary?: string;
+  /** The language of the answers is fixed in Settings. See ComposeInput.answerLanguagePinned. */
+  answerLanguagePinned?: boolean;
   /** The speech of the whole meeting, for a typed question about what the user said. See ComposeInput.ownSpeech. */
   ownSpeech?: string;
   /**
@@ -696,6 +698,7 @@ export async function buildV3Prompt(input: BridgeInput): Promise<BridgeResult | 
       codeRepos,
       diagramTurn,
       conversationSummary: convoSummary,
+      answerLanguagePinned: input.answerLanguagePinned,
       // What-to-answer answers the OTHER person's question: their "I" is theirs.
       heardQuestion: input.surface === 'what-to-answer' && input.questionSpeaker !== 'user' && input.questionSpeaker !== 'app',
       questionSpokenByUser: input.surface === 'what-to-answer' && input.questionSpeaker === 'user',
