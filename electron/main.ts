@@ -9891,12 +9891,12 @@ export class AppState {
     // batches first so a late scaffold batch can't re-mount the row afterwards.
     // The generation id rides along so the overlay ignores a late discard from
     // a replaced run instead of clearing the newer answer (F-CTX-09, 2026-11-13).
-    this.intelligenceManager.on('suggested_answer_discard', (reason: string, generationId?: number) => {
+    this.intelligenceManager.on('suggested_answer_discard', (reason: string, generationId?: number, byAutoAnswer?: boolean) => {
       this.autoAnswerUsage.stopAwaitingAnswer();
       try { require('./services/FunnelTelemetry').funnelTelemetry.autoAnswerDiscarded(); } catch { /* analytics never blocks an answer */ }
       flushBatchesBeforeFinal();
       const win = answerWindow()
-      this.sendToWindow(win, 'intelligence-suggested-answer-discard', { reason, ...(typeof generationId === 'number' ? { generationId } : {}) })
+      this.sendToWindow(win, 'intelligence-suggested-answer-discard', { reason, ...(typeof generationId === 'number' ? { generationId } : {}), ...(byAutoAnswer ? { byAutoAnswer } : {}) })
     })
 
     // Verified code execution (background): a ✓ badge when the shown code passed

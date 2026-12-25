@@ -7634,6 +7634,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     if (ANSWER_PANEL_INTENTS.has(intent)) {
       pinAnswerPanelRef.current();
     }
+    // A parked answer of the same intent (a Code hint reading its screenshot) still waits for its words:
+    // closed here, its card went empty and stayed so until the whole answer was there (2026-12-25).
+    const stillWaited = parkedRowIds(parkedStreamsRef.current);
     reactStartTransition(() => {
       setMessages((prev) => {
         // ALWAYS use the synchronously-reserved id. Do NOT search for an
@@ -7656,13 +7659,15 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
             m.role === 'system' &&
             m.isStreaming &&
             m.intent === intent &&
-            m.id !== reservedId,
+            m.id !== reservedId &&
+            !stillWaited.has(m.id),
         )
           ? prev.map((m) =>
               m.role === 'system' &&
               m.isStreaming &&
               m.intent === intent &&
-              m.id !== reservedId
+              m.id !== reservedId &&
+              !stillWaited.has(m.id)
                 ? { ...m, isStreaming: false }
                 : m,
             )
@@ -8937,7 +8942,8 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           return;
         }
         // Its words stand in a card of their own, above or below a press that waited: they stay.
-        if (data?.reason === 'superseded' && streamingTextRef.current.trim() && isNamedPressWaiting()) return closeReplacedLiveRun();
+        // Another Auto Answer in its place takes them away, as always.
+        if (data?.reason === 'superseded' && !data.byAutoAnswer && streamingTextRef.current.trim() && isNamedPressWaiting()) return closeReplacedLiveRun();
         // A restart (#774) is still answering the same press: keep Thinking up
         // until its first words. The press's own finally clears it either way.
         if (!liveAnswerDiscardKeepsThinking(data?.reason)) setIsProcessing(false);

@@ -26,8 +26,8 @@ test('a discard for the live generation, a newer one, or one without an id appli
 
 test('main forwards the generation id with the discard, and the overlay checks it', () => {
   const main = fs.readFileSync(path.join(root, 'electron/main.ts'), 'utf8');
-  assert.match(main, /on\('suggested_answer_discard', \(reason: string, generationId\?: number\)/);
-  assert.match(main, /'intelligence-suggested-answer-discard', \{ reason, \.\.\.\(typeof generationId === 'number' \? \{ generationId \} : \{\}\) \}/);
+  assert.match(main, /on\('suggested_answer_discard', \(reason: string, generationId\?: number, byAutoAnswer\?: boolean\)/);
+  assert.match(main, /'intelligence-suggested-answer-discard', \{ reason, \.\.\.\(typeof generationId === 'number' \? \{ generationId \} : \{\}\), \.\.\.\(byAutoAnswer \? \{ byAutoAnswer \} : \{\}\) \}/);
   const ui = fs.readFileSync(path.join(root, 'src/components/NativelyInterface.tsx'), 'utf8');
   assert.match(ui, /shouldApplyLiveAnswerDiscard\(liveAnswerGenIdRef\.current, data\?\.generationId\)/);
 });
