@@ -12143,6 +12143,10 @@ let isMultimodal = !!(imagePaths?.length);
           // through the token stream.
           if (knowledgeResult.liveNegotiationResponse) {
             this.negotiationCoachingHandler?.(knowledgeResult.liveNegotiationResponse);
+            // The words to say are also the answer of this question's own row. Without them the card was followed by
+            // "The model did not produce an answer in time" (2026-12-26).
+            const toSay = String((knowledgeResult.liveNegotiationResponse as { exactScript?: unknown }).exactScript ?? '').trim();
+            if (toSay) yield toSay;
             return;
           }
           // Inject knowledge system prompt — prepend CORE_IDENTITY so the

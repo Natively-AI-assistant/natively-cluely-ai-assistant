@@ -268,6 +268,18 @@ test('streamChat: handler IS invoked when active mode allows coaching (looking-f
   assert.deepEqual(chunks, []);
 });
 
+test('streamChat: the words to say on the card are also the answer of the question (2026-12-26)', async () => {
+  // With no words the chat waited, then showed "The model did not produce an answer in time" under the card.
+  const helper = buildHelper();
+  helper.setKnowledgeOrchestrator(buildOrchestratorStub({ payload: { tacticalNote: 'They want a number first.', exactScript: ' What range did you have in mind? ' } }));
+  const captured = [];
+  helper.setNegotiationCoachingHandler(payload => captured.push(payload));
+
+  installActiveMode('looking-for-work');
+  assert.deepEqual(await drainStream(helper.streamChat('What are your salary expectations?')), ['What range did you have in mind?']);
+  assert.equal(captured.length, 1);
+});
+
 // Profile Intelligence eligibility (2026-09-30): the intercept is built from
 // the résumé/JD, so it runs only in a mode whose TEMPLATE opts into PI
 // (looking-for-work, technical-interview). No active mode used to default OPEN;

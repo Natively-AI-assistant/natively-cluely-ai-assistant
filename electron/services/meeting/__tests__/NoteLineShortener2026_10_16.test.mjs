@@ -16,7 +16,9 @@ describe('shortenInput', () => {
         assert.equal(s.shortenInput('  so  basically   Dana said the contract  '), 'so basically Dana said the contract');
         assert.equal(s.shortenInput('- ok'), null);
         assert.equal(s.shortenInput(''), null);
-        assert.ok(s.shortenInput('x'.repeat(2000)).length <= 600);
+        // The reply replaces the line: a cut one lost everything after its 600th character (2026-12-26).
+        assert.equal(s.shortenInput('x'.repeat(2000)).length, 2000);
+        assert.equal(s.shortenInput('x'.repeat(4001)), null);
     });
 });
 

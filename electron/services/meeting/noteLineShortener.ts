@@ -10,7 +10,9 @@
  */
 
 export const SHORTEN_TIMEOUT_MS = 12_000;
-const MAX_INPUT_CHARS = 600;
+/** A longer line is not shortened at all: cut to 600 characters first, everything after them was gone from the note
+ *  once the reply replaced the line (2026-12-26). */
+const MAX_INPUT_CHARS = 4_000;
 
 export const SHORTEN_SYSTEM_PROMPT = `You tighten one line of someone's meeting notes while they are in the meeting.
 
@@ -31,11 +33,10 @@ Reply: - Move weekly sync Tue → Thu afternoon (London team)
 Line: # Pricing
 Reply: # Pricing`;
 
-/** The one line to send, bounded; null when there is nothing to shorten. */
+/** The whole line to send; null when there is nothing to shorten, or too much. */
 export function shortenInput(raw: unknown): string | null {
     const line = String(raw ?? '').replace(/\s+/g, ' ').trim();
-    if (line.length < 12) return null;
-    return line.slice(0, MAX_INPUT_CHARS);
+    return line.length < 12 || line.length > MAX_INPUT_CHARS ? null : line;
 }
 
 const TOKEN = /[\p{L}\p{N}][\p{L}\p{N}'’.-]*/gu;
