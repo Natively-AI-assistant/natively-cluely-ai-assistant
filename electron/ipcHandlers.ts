@@ -11578,8 +11578,13 @@ export function initializeIpcHandlers(appState: AppState): void {
     const provider = ['custom', 'jina', 'voyage', 'natively'].includes(asked) ? asked : 'openrouter';
     const { normalizeCustomBaseUrl } = require('./rag/providers/CustomEmbeddingProvider') as typeof import('./rag/providers/CustomEmbeddingProvider');
     const typedEndpoint = typeof choice?.endpoint === 'string' ? choice.endpoint.trim() : '';
-    const customEndpoint = provider === 'custom' ? normalizeCustomBaseUrl(typedEndpoint || settings.get('customRerankerEndpoint') || '') : '';
+    const savedEndpoint = normalizeCustomBaseUrl(settings.get('customRerankerEndpoint') || '');
+    const customEndpoint = provider === 'custom' ? (typedEndpoint ? normalizeCustomBaseUrl(typedEndpoint) : savedEndpoint) : '';
     const typedKey = typeof choice?.apiKey === 'string' ? choice.apiKey.trim() : '';
+    // The saved key belongs to the saved server: another one, typed and not saved yet, never gets it.
+    // Another path on the same server does.
+    const originOf = (address: string | null) => { try { return new URL(address || '').origin; } catch { return null; } };
+    const savedKeyFits = provider !== 'custom' || (originOf(customEndpoint) !== null && originOf(customEndpoint) === originOf(savedEndpoint));
     const descriptor = provider === 'custom' ? null : hostedRerankProvider(provider);
     const model = (choice?.model || readHostedModel({ ...stored, provider }) || '').trim();
 
@@ -11612,7 +11617,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       providerId: provider,
       allowAnonymousApiKey: provider === 'custom',
       wire: descriptor?.wire,
-      getApiKey: () => typedKey || readHostedApiKey(provider),
+      getApiKey: () => typedKey || (savedKeyFits ? readHostedApiKey(provider) : ''),
       getModel: () => model,
     });
 
@@ -16626,8 +16631,10 @@ export function initializeIpcHandlers(appState: AppState): void {
           } catch (elErr: any) {
             const elStatus = elErr?.response?.data?.detail?.status;
             // If the error is "invalid_api_key", the key itself is wrong — fail.
+            // No answer, or the service is down: nobody has looked at the key. Any key passed
+            // without a network (2026-12-26).
             // Any other error (missing permission, etc.) means the key IS valid, just possibly scoped.
-            if (elStatus === 'invalid_api_key') {
+            if (elStatus === 'invalid_api_key' || !elErr?.response || elErr.response.status >= 500) {
               throw elErr;
             }
             // Key is valid but scoped — pass with a warning

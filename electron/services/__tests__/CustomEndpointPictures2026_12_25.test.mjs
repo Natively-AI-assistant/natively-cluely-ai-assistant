@@ -96,6 +96,27 @@ const WAYS = {
   async streamed(curlCommand, question, pictures) { let text = ''; for await (const piece of helper(curlCommand).streamWithCustom(question, 'the notes', pictures, 'sys')) text += piece; return text; },
   whole: (curlCommand, question, pictures) => helper(curlCommand).executeCustomProvider(curlCommand, question, 'sys', question, 'the notes', pictures),
 };
+const collect = async (pieces) => { let text = ''; for await (const piece of pieces) text += piece; return text; };
+/** Direct Assist on a custom endpoint, and the raw cURL provider's two ways: all three asked with every picture and gave up (2026-12-26). */
+const DIRECT = {
+  'Direct Assist': (curlCommand, question, pictures) => collect(helper(curlCommand).streamWithCustom(question, undefined, pictures, 'sys', undefined, { id: 'c', name: 'Mine', curlCommand }, true, false)),
+  'Direct Assist, cURL': (curlCommand, question, pictures) => collect(helper(curlCommand).streamWithDirectCurl({ id: 'c', name: 'Mine', curlCommand, responsePath: 'choices[0].message.content' }, question, 'sys', pictures)),
+  cURL: (curlCommand, question, pictures) => Object.assign(helper(curlCommand), { activeCurlProvider: { id: 'c', name: 'Mine', curlCommand, responsePath: 'choices[0].message.content' } }).chatWithCurl(question, 'sys', pictures),
+};
+for (const [way, ask] of Object.entries(DIRECT)) {
+  test(`${way}: an endpoint that takes one picture still answers`, async () => {
+    requests = [];
+    assert.equal(await ask(curl('openai/1', user('{{TEXT}}')), 'What is on it?', shots), 'I see 1');
+    assert.deepEqual(requests.map((r) => r.status), [400, 200]);
+    assert.equal(requests[1].pictures[0], requests[0].pictures[0], 'the first screenshot, as before');
+    for (const n of [1, 2]) {
+      requests = [];
+      const outcome = await Promise.resolve(ask(curl('openai/0', user('{{TEXT}}')), 'What is on it?', shots.slice(0, n))).catch((e) => `Error: ${e.message}`);
+      assert.match(outcome, /Error: .*400/, 'refused for good: said, not hidden');
+      assert.equal(requests.length, n, 'asked again once at most');
+    }
+  });
+}
 
 for (const [way, ask] of Object.entries(WAYS)) {
   for (const [name, template] of Object.entries(TEMPLATES)) {

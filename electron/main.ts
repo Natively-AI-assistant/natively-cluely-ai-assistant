@@ -10622,7 +10622,9 @@ export class AppState {
     // Consequence, named rather than hidden: Settings + stealth collapses to
     // stealth-only, which is a valid state, rather than a window that looks
     // usable and is not.
-    if (session.stealthTypingTarget) {
+    // Not for an overlay that stays hidden because the meeting ended meanwhile: macOS engages the
+    // tap all the same, and what is typed elsewhere would go to a window nobody sees (2026-12-26).
+    if (session.stealthTypingTarget && (sameMode || session.stealthTypingTarget !== 'overlay')) {
       this.restoreStealthTypingAfterScreenshot(session.stealthTypingTarget);
     }
   }

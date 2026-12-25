@@ -9794,6 +9794,9 @@ let isMultimodal = !!(imagePaths?.length);
       return JSON.stringify(answer); // Fallback if they pointed to an object
 
     } catch (error: any) {
+      if (pictures.length > 1 && LLMHelper.MAYBE_TOO_MANY_PICTURES.has(error?.response?.status)) {
+        return this.chatWithCurl(userMessage, systemPrompt, imagePaths.slice(0, 1));
+      }
       console.error("[LLMHelper] cURL Execution Error:", error.message);
       return `Error: ${error.message}`;
     }
@@ -15662,17 +15665,24 @@ let isMultimodal = !!(imagePaths?.length);
       throw new DirectAssistError('INVALID_REQUEST', `The custom provider endpoint was refused: ${blockedHost}`);
     }
 
-    const response = await axios({
-      method: curlConfig.method || 'POST',
-      url,
-      headers,
-      data,
-      timeout: 60_000,
-      signal: abortSignal,
-      // The initial URL is validated immediately above. Refuse redirects so
-      // Axios cannot resend Direct Assist data to an unvalidated destination.
-      maxRedirects: 0,
-    });
+    let response;
+    try {
+      response = await axios({
+        method: curlConfig.method || 'POST',
+        url,
+        headers,
+        data,
+        timeout: 60_000,
+        signal: abortSignal,
+        // The initial URL is validated immediately above. Refuse redirects so
+        // Axios cannot resend Direct Assist data to an unvalidated destination.
+        maxRedirects: 0,
+      });
+    } catch (error: any) {
+      if (abortSignal?.aborted || pictures.length < 2 || !LLMHelper.MAYBE_TOO_MANY_PICTURES.has(error?.response?.status)) throw error;
+      yield* this.streamWithDirectCurl(provider, userMessage, systemPrompt, imagePaths.slice(0, 1), abortSignal);
+      return;
+    }
     if (abortSignal?.aborted) return;
 
     const answer = provider.responsePath
@@ -15821,7 +15831,8 @@ let isMultimodal = !!(imagePaths?.length);
         // all, so nothing that already depends on it changes. Everything below
         // is the NON-strict path, which used to yield the error as if it were an
         // answer.
-        if (strictErrors) {
+        const onePicture = pictures.length > 1 && LLMHelper.MAYBE_TOO_MANY_PICTURES.has(response.status);
+        if (strictErrors && !onePicture) {
           const error = new Error(`Custom Provider returned HTTP ${response.status}`) as Error & { status?: number };
           error.status = response.status;
           throw error;
@@ -15831,9 +15842,9 @@ let isMultimodal = !!(imagePaths?.length);
         // and SensitiveLogRedaction pins this exact line as the redaction-safe
         // shape (status only, never a body snippet).
         console.error('[LLMHelper] Custom Provider stream HTTP error', { status: response.status });
-        if (pictures.length > 1 && LLMHelper.MAYBE_TOO_MANY_PICTURES.has(response.status)) {
+        if (onePicture) {
           void response.body?.cancel().catch(() => {});
-          yield* this.streamWithCustom(message, context, imagePaths?.slice(0, 1), systemPrompt, abortSignal, selectedCustomProvider);
+          yield* this.streamWithCustom(message, context, imagePaths?.slice(0, 1), systemPrompt, abortSignal, selectedCustomProvider, strictErrors, bypassCloudDataScopes);
           return;
         }
         // THROW, never yield. Yielding made a provider failure indistinguishable
