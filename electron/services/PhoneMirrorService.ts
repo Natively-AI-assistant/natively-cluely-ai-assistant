@@ -220,6 +220,9 @@ const CAPTURE_TIMEOUT_MS = 2_500;
 // provider degrades to "no browser context" rather than hanging the answer.
 const AUTO_CONTEXT_AI_TIMEOUT_MS = 6_000;
 const LIST_TABS_TIMEOUT_MS = 1_500;
+// The longest frame an extension may send, and what the picker keeps of one tab.
+const EXTENSION_FRAME_MAX_CHARS = 4 * 1024 * 1024;
+const TAB_TEXT_MAX_CHARS = 2_048;
 // Application-level keepalive cadence to extension clients (under Chrome's ~30s MV3
 // idle-kill). Each `ka` frame runs the SW onmessage handler → resets its idle timer.
 const EXT_KEEPALIVE_MS = 20_000;
@@ -346,6 +349,8 @@ export class PhoneMirrorService {
   private pendingCaptures = new Map<string, {
     resolve: (r: DomCaptureResult) => void;
     timer: ReturnType<typeof setTimeout>;
+    /** The request's own limit, which a sign of life starts again. */
+    waitMs: number;
     /** From the request's /dom POST: formulas its text could not carry (#645). */
     unreadableFormulas?: number;
     /** From the request's /dom POST: the extension's image of the formulas with no text (#645). */
@@ -1075,12 +1080,22 @@ export class PhoneMirrorService {
     });
   }
 
+  /**
+   * A companion extension's socket: from its token, or from its `hello` when it
+   * was paired with the phone's. A browser waking the extension can open two
+   * sockets, and the one that never says hello counted as a phone: answers were
+   * rendered for it, about three times the work each (2026-12-25).
+   */
+  private isExtensionSocket(ws: WebSocket): boolean {
+    return this.extTokenSockets.has(ws) || this.extClients.has(ws);
+  }
+
   /** Count of connected PHONE clients (excludes companion extension sockets). */
   private phoneClientCount(): number {
     if (!this.wss) return 0;
     let n = 0;
     for (const c of this.wss.clients) {
-      if (this.extClients.has(c)) continue;
+      if (this.isExtensionSocket(c)) continue;
       n++;
     }
     return n;
@@ -1125,6 +1140,7 @@ export class PhoneMirrorService {
     // any later duplicate (a 2nd browser that also captured) is gated out. The entry
     // is consumed on first /dom POST or cleared on settle below.
     this.openCaptureReqIds.add(reqId);
+    const waitMs = opts?.timeoutMs ?? CAPTURE_TIMEOUT_MS;
     return new Promise((resolve) => {
       const settle = (r: DomCaptureResult) => {
         this.openCaptureReqIds.delete(reqId);
@@ -1133,8 +1149,8 @@ export class PhoneMirrorService {
       const timer = setTimeout(() => {
         this.pendingCaptures.delete(reqId);
         settle({ ok: false, reason: 'timeout' });
-      }, opts?.timeoutMs ?? CAPTURE_TIMEOUT_MS);
-      this.pendingCaptures.set(reqId, { resolve: settle, timer });
+      }, waitMs);
+      this.pendingCaptures.set(reqId, { resolve: settle, timer, waitMs });
       try {
         target.send(
           JSON.stringify({ type: 'capture-dom', reqId, tabId: opts?.tabId }),
@@ -1184,7 +1200,7 @@ export class PhoneMirrorService {
     // The AI path does an extra /classify round-trip + a second extract, so allow
     // a longer deadline when it's enabled (still bounded; the `started` ack also
     // extends once). Non-AI captures keep the snappy default.
-    const defaultTimeout = aiClassify ? AUTO_CONTEXT_AI_TIMEOUT_MS : CAPTURE_TIMEOUT_MS;
+    const waitMs = opts?.timeoutMs ?? (aiClassify ? AUTO_CONTEXT_AI_TIMEOUT_MS : CAPTURE_TIMEOUT_MS);
     this.openCaptureReqIds.add(reqId);
     return new Promise((resolve) => {
       const settle = (r: DomCaptureResult) => {
@@ -1203,8 +1219,8 @@ export class PhoneMirrorService {
       const timer = setTimeout(() => {
         this.pendingCaptures.delete(reqId);
         settle({ ok: false, reason: 'timeout' });
-      }, opts?.timeoutMs ?? defaultTimeout);
-      this.pendingCaptures.set(reqId, { resolve: settle, timer });
+      }, waitMs);
+      this.pendingCaptures.set(reqId, { resolve: settle, timer, waitMs });
       try {
         target.send(
           JSON.stringify({
@@ -1434,7 +1450,9 @@ export class PhoneMirrorService {
               // clears openCaptureReqIds and resolves. Delete the in-flight entry too.
               this.pendingCaptures.delete(reqId);
               pending.resolve({ ok: false, reason: 'timeout' });
-            }, CAPTURE_TIMEOUT_MS);
+              // The AI page check asks for 6 s: its first sign of life cut that
+              // to 2.5 s, and a slower check never reached the answer (2026-12-25).
+            }, Math.max(CAPTURE_TIMEOUT_MS, pending.waitMs));
             (timer as any)?.unref?.();
             pending.timer = timer;
           }
@@ -1453,8 +1471,8 @@ export class PhoneMirrorService {
                 .filter((t) => typeof t.id === 'number')
                 .map((t) => ({
                   id: t.id as number,
-                  title: typeof t.title === 'string' ? t.title : '',
-                  url: typeof t.url === 'string' ? t.url : '',
+                  title: typeof t.title === 'string' ? t.title.slice(0, TAB_TEXT_MAX_CHARS) : '',
+                  url: typeof t.url === 'string' ? t.url.slice(0, TAB_TEXT_MAX_CHARS) : '',
                 }))
             : [];
           pending.resolve(tabs);
@@ -2147,43 +2165,7 @@ export class PhoneMirrorService {
 
   private handleWsConnection(ws: WebSocket, req: http.IncomingMessage): void {
     // Send recent history immediately so a phone joining mid-session has context.
-    try {
-      const replay = this.history
-        .slice(-HISTORY_LIMIT)
-        .map((m) => (m.role === 'user' && this.awaitingAnswers.has(m.id.slice(2)) ? { ...m, awaiting: true } : m));
-      ws.send(JSON.stringify({ type: 'history', messages: replay }));
-      // Replay in-flight partial as a SINGLE token frame containing the full
-      // accumulated content so far.  Previously this sent one frame per token
-      // (up to 500+ frames for a long response) — now it's always 1 frame.
-      for (const [streamId, stream] of this.liveStreams) {
-        if (!stream.content) continue;
-        ws.send(JSON.stringify({ type: 'token', streamId, token: stream.content, ...(stream.label ? { label: stream.label } : {}) }));
-        const rendered = this.renderAnswer(stream.content, true);
-        if (rendered) {
-          ws.send(JSON.stringify({ type: 'render', streamId, html: rendered.html, gist: rendered.gist }));
-        }
-      }
-      // Extension sockets also land here before their `hello`; broadcast() never
-      // sends them phone events, and this frame is ignored by the extension.
-      ws.send(
-        JSON.stringify({
-          type: 'transcript-history',
-          segments: this.transcriptFinals,
-          partial: this.transcriptPartial,
-          meetingActive: this.meetingActive,
-          meetingEnded: this.meetingEnded,
-        }),
-      );
-      // Always sent, so a phone coming back never keeps a tray the desktop has since cleared.
-      ws.send(JSON.stringify({ type: 'attachments', items: this.attachments }));
-      // Likewise, so a phone that reconnects never keeps reading Stop.
-      ws.send(JSON.stringify({ type: 'recording', active: this.recording }));
-      if (this.desktopVisible !== null) {
-        ws.send(JSON.stringify({ type: 'visibility', visible: this.desktopVisible }));
-      }
-    } catch (_) {
-      /* client may be gone already */
-    }
+    if (!this.isExtensionSocket(ws)) this.greetPhone(ws);
 
     // Keepalive heartbeat. Drop dead clients within ~45s.
     let alive = true;
@@ -2224,8 +2206,9 @@ export class PhoneMirrorService {
       try {
         const raw = typeof data === 'string' ? data : (data as Buffer).toString('utf8');
         // Guard oversized payloads. An extension's `tabs` reply lists every open
-        // tab, which passes 4 KB at about 20 tabs, so its sockets get more room.
-        if (raw.length > (this.extTokenSockets.has(ws) ? 65_536 : 4096)) return;
+        // tab: at about 400 tabs, or with one very long address, it passed the
+        // 64 KB there were, and the tab picker stayed empty (2026-12-25).
+        if (raw.length > (this.extTokenSockets.has(ws) ? EXTENSION_FRAME_MAX_CHARS : 4096)) return;
         const cmd = JSON.parse(raw) as unknown;
         if (!cmd || typeof cmd !== 'object') return;
         const c = cmd as Record<string, unknown>;
@@ -2271,8 +2254,47 @@ export class PhoneMirrorService {
       }
     });
 
-    console.log(`[PhoneMirror] phone connected from ${req.socket.remoteAddress}`);
+    console.log(`[PhoneMirror] ${this.isExtensionSocket(ws) ? 'browser extension' : 'phone'} connected from ${req.socket.remoteAddress}`);
     this.emitStatusClientCount();
+  }
+
+  /** What a phone needs to show the session it joins. */
+  private greetPhone(ws: WebSocket): void {
+    try {
+      const replay = this.history
+        .slice(-HISTORY_LIMIT)
+        .map((m) => (m.role === 'user' && this.awaitingAnswers.has(m.id.slice(2)) ? { ...m, awaiting: true } : m));
+      ws.send(JSON.stringify({ type: 'history', messages: replay }));
+      // Replay in-flight partial as a SINGLE token frame containing the full
+      // accumulated content so far.  Previously this sent one frame per token
+      // (up to 500+ frames for a long response) — now it's always 1 frame.
+      for (const [streamId, stream] of this.liveStreams) {
+        if (!stream.content) continue;
+        ws.send(JSON.stringify({ type: 'token', streamId, token: stream.content, ...(stream.label ? { label: stream.label } : {}) }));
+        const rendered = this.renderAnswer(stream.content, true);
+        if (rendered) {
+          ws.send(JSON.stringify({ type: 'render', streamId, html: rendered.html, gist: rendered.gist }));
+        }
+      }
+      ws.send(
+        JSON.stringify({
+          type: 'transcript-history',
+          segments: this.transcriptFinals,
+          partial: this.transcriptPartial,
+          meetingActive: this.meetingActive,
+          meetingEnded: this.meetingEnded,
+        }),
+      );
+      // Always sent, so a phone coming back never keeps a tray the desktop has since cleared.
+      ws.send(JSON.stringify({ type: 'attachments', items: this.attachments }));
+      // Likewise, so a phone that reconnects never keeps reading Stop.
+      ws.send(JSON.stringify({ type: 'recording', active: this.recording }));
+      if (this.desktopVisible !== null) {
+        ws.send(JSON.stringify({ type: 'visibility', visible: this.desktopVisible }));
+      }
+    } catch (_) {
+      /* client may be gone already */
+    }
   }
 
   private broadcast(event: StreamEvent): void {
@@ -2285,7 +2307,7 @@ export class PhoneMirrorService {
       if (client.readyState !== WebSocket.OPEN) continue;
       // Phone StreamEvents (history/token/done/chat) are for phones only — never
       // leak them to a companion extension socket.
-      if (this.extClients.has(client)) continue;
+      if (this.isExtensionSocket(client)) continue;
       // Backpressure guard: skip if buffered amount has run away (slow client).
       if ((client as any).bufferedAmount > 1_000_000) continue;
       try {
