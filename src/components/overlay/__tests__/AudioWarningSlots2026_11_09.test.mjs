@@ -6,7 +6,7 @@
 //      its channel.
 //  O2  a warning reopened a hidden overlay with show()+focus(), taking the
 //      keyboard from the call. Only a blocked permission or a capture that gave
-//      up reopens it, and without focus (isStealthRef first).
+//      up reopens it, and without focus (HiddenOverlayKeepsTheFocus2026_12_25).
 //  O7  a milder warning replaced a more serious one in the single slot.
 //  O10 advice (a Bluetooth mic in call mode) reaches the user, once per meeting,
 //      and its button goes to Settings › Audio on macOS and Windows alike.
@@ -106,9 +106,8 @@ test('overlay: recovered clears; terminal/stuck are offered; advice too; transie
 });
 
 test('overlay: reopening is quiet (no focus) and leaves an open overlay alone (O2)', () => {
-  const at = overlay.indexOf('const revealOverlayForWarning = useCallback(() => {');
-  const fn = overlay.slice(at, overlay.indexOf('}, []);', at));
-  assert.match(fn, /if \(isExpandedRef\.current\) return;\s*isStealthRef\.current = true;\s*setIsExpanded\(true\);/);
+  assert.match(overlay, /const revealOverlayForWarning = useCallback\(\(\) => setIsExpanded\(true\), \[\]\);/);
+  assert.equal(overlay.match(/takeFocusOnShowRef\.current = (?!false)/g).length, 1, 'only the user\'s own toggle takes the focus');
   const denied = overlay.slice(overlay.indexOf('onSystemAudioPermissionDenied?.((message: string, titleKey?: string) => {'));
   assert.match(denied.slice(0, 700), /revealOverlayForWarning\(\);/);
   assert.doesNotMatch(denied.slice(0, 700), /setIsExpanded\(true\)/);

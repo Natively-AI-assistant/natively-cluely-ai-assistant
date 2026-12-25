@@ -2213,7 +2213,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   const [voiceInput, setVoiceInput] = useState(''); // Accumulated user voice input
   const voiceInputRef = useRef<string>(''); // Ref for capturing in async handlers
   const textInputRef = useRef<HTMLInputElement>(null); // Ref for input focus
-  const isStealthRef = useRef<boolean>(false); // Tracks if the next expansion should be stealthy
+  // Set by the user's own toggle: the one way a collapsed overlay comes back
+  // with the keyboard. All else that reopens it (a screenshot landing, a
+  // shortcut, a phone question, a warning) leaves the focus in the app it is in.
+  // It was the other way round, a "quiet" mark each caller set and a 500 ms timer
+  // took away: a capture that took longer took the focus with it (2026-12-25).
+  const takeFocusOnShowRef = useRef(false);
   // Startup-flicker guards (restored from 2de1b62, reverted by 18b139b):
   //  - isExpandedEffectInitializedRef: skip the FIRST run of the visibility-sync
   //    effect so the mount-time isExpanded=true does not fire showWindow() and
@@ -3310,18 +3315,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     setAudioWarnings((s) => offerAudioWarning(s, w));
   }, []);
   // A warning that stops the meeting being heard (a blocked permission, a
-  // capture that gave up) reopens a collapsed overlay, WITHOUT focus: set
-  // isStealthRef first, as onEnsureExpanded does, or the [isExpanded] effect
-  // calls show()+focus() and the overlay takes the keyboard from the call
-  // (WindowHelper). An overlay already open is left alone, so the next
-  // expansion the user makes is not made quiet. A warning that main is still
+  // capture that gave up) reopens a collapsed overlay, without focus
+  // (takeFocusOnShowRef). A warning that main is still
   // retrying, or advice, only sets the banner: someone who hid the overlay
   // mid-call is not interrupted for it.
-  const revealOverlayForWarning = useCallback(() => {
-    if (isExpandedRef.current) return;
-    isStealthRef.current = true;
-    setIsExpanded(true);
-  }, []);
+  const revealOverlayForWarning = useCallback(() => setIsExpanded(true), []);
   // UX2: in-flight guard for the "Repair Permissions" button so a double-click
   // can't fire two concurrent tccutil sequences (whose second-arriving response
   // would clobber the first's banner mid-render).
@@ -5220,6 +5218,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     interfaceTheme,
   ]);
 
+  // Cmd/Ctrl+B and the pill's Hide / Show.
+  const toggleExpanded = useCallback(() => {
+    takeFocusOnShowRef.current = !isExpandedRef.current;
+    setIsExpanded((prev) => !prev);
+  }, []);
+
   useEffect(() => {
     const unsubscribe = window.electronAPI?.onOverlayUiAction?.((action) => {
       switch (action?.type) {
@@ -5227,7 +5231,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
           handleManualResizeToggle();
           break;
         case 'toggle-expand':
-          setIsExpanded((prev) => !prev);
+          toggleExpanded();
           break;
         // Main has already ended the meeting (the pill's Stop no longer
         // round-trips through this renderer); this is bookkeeping only.
@@ -5888,18 +5892,16 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // First run is the mount-time isExpanded=true. main.startMeeting() has
     // already shown the overlay via switchToOverlay(); calling showWindow()
     // here would re-enter switchToOverlay() (a second setBounds + focus()),
-    // producing the startup focus flash. Skip it exactly once. The
-    // `ensure-expanded` IPC handler still sets isStealthRef before any later
-    // expansion, so stealth is preserved.
+    // producing the startup focus flash. Skip it exactly once.
     if (!isExpandedEffectInitializedRef.current) {
       isExpandedEffectInitializedRef.current = true;
-      isStealthRef.current = false;
       return;
     }
 
     if (isExpanded) {
-      window.electronAPI.showWindow(isStealthRef.current);
-      isStealthRef.current = false; // Reset back to default
+      const withoutFocus = !takeFocusOnShowRef.current;
+      takeFocusOnShowRef.current = false;
+      window.electronAPI.showWindow(withoutFocus);
       // Force a re-measure after re-expand. While hidden, reportShellSize is
       // suppressed (see its !isExpandedRef guard) AND the ResizeObserver does
       // not fire on opacity/scale/y transforms (they don't change offsetHeight)
@@ -5978,22 +5980,14 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // Keyboard shortcut to toggle expanded state (via Main Process)
   useEffect(() => {
     if (!window.electronAPI?.onToggleExpand) return;
-    const unsubscribe = window.electronAPI.onToggleExpand(() => {
-      setIsExpanded((prev) => !prev);
-    });
+    const unsubscribe = window.electronAPI.onToggleExpand(toggleExpanded);
     return () => unsubscribe();
-  }, []);
+  }, [toggleExpanded]);
 
   // Ensure overlay is expanded when requested by main process (e.g. after switching to overlay mode).
-  // IMPORTANT: set isStealthRef before setIsExpanded so that if isExpanded was false, the
-  // isExpanded effect fires showWindow(true) instead of showWindow(false). Without this,
-  // ensure-expanded on a collapsed overlay would trigger show()+focus(), breaking stealth.
   useEffect(() => {
     if (!window.electronAPI?.onEnsureExpanded) return;
-    const unsubscribe = window.electronAPI.onEnsureExpanded(() => {
-      isStealthRef.current = true;
-      setIsExpanded(true);
-    });
+    const unsubscribe = window.electronAPI.onEnsureExpanded(() => setIsExpanded(true));
     return () => unsubscribe();
   }, []);
 
@@ -12220,8 +12214,6 @@ Provide only the answer, nothing else.`;
       const handlers = handlersRef.current;
       const generalHandlers = generalHandlersRef.current;
 
-      isStealthRef.current = true;
-
       if (action === 'whatToAnswer') handlers.handleWhatToSay();
       else if (action === 'shorten') handlers.handleFollowUp('shorten');
       else if (action === 'followUp') handlers.handleFollowUpQuestions();
@@ -12250,11 +12242,6 @@ Provide only the answer, nothing else.`;
       else if (action === 'takeScreenshot') generalHandlers.takeScreenshot();
       else if (action === 'selectiveScreenshot') generalHandlers.selectiveScreenshot();
       else if (action === 'activeWindowScreenshot') generalHandlers.activeWindowScreenshot();
-
-      // Safety reset if it didn't trigger an expansion
-      setTimeout(() => {
-        isStealthRef.current = false;
-      }, 500);
     });
     return unsubscribe;
   }, []);
@@ -12294,7 +12281,6 @@ Provide only the answer, nothing else.`;
         // Auto-expand the overlay so the user can see what they're
         // typing. We do NOT call .focus() — the whole point of the
         // tap is to avoid window-level focus.
-        isStealthRef.current = true;
         setIsExpanded(true);
         setStealthPermissionMissing(false);
         escSuppressUntilNextActive = false;

@@ -2639,6 +2639,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     // show requests (WindowHelper.isOverlayHeldHidden).
     const wh = appState.getWindowHelper();
     if (wh.isOverlayHeldHidden() && wh.getOverlayWindow()?.webContents.id === event.sender.id) return;
+    // With no meeting running it would bring up the launcher in its place.
+    if (wh.getCurrentWindowMode() === 'launcher' && wh.getOverlayWindow()?.webContents.id === event.sender.id) return;
     // Default show main window (Launcher usually)
     appState.showMainWindow(inactive);
   });
@@ -23464,7 +23466,13 @@ export function initializeIpcHandlers(appState: AppState): void {
   // the existing action system (global-shortcut events, chat stream) handles
   // them without duplicating logic.
   PhoneMirrorService.getInstance().onPhoneCommand(async (cmd) => {
-    const win = appState.getMainWindow();
+    // The overlay in every window mode, as the engine's answers
+    // (setupIntelligenceEvents). getMainWindow() is the launcher while no
+    // meeting runs: the overlay never heard of the question, kept the
+    // screenshots sent with it, and they went again with the next one; a
+    // chat open in the launcher took the answer for its own (2026-12-25).
+    const overlayWindow = appState.getWindowHelper().getOverlayWindow();
+    const win = overlayWindow && !overlayWindow.isDestroyed() ? overlayWindow : appState.getMainWindow();
 
     if (cmd.type === 'visibility') {
       // Show / Hide (#667): main's Toggle Visibility path, not the renderer's

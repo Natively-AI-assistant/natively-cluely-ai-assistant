@@ -76,6 +76,7 @@ function fakeWebContents(name) {
 }
 const overlay = { id: 2, isDestroyed: () => false, webContents: fakeWebContents('overlay') };
 const launcher = { id: 1, isDestroyed: () => false, webContents: fakeWebContents('launcher') };
+let mainWindow = overlay; // the launcher while no meeting runs
 
 const noop = () => {};
 const fakeElectron = {
@@ -133,7 +134,7 @@ const intelligenceManager = new Proxy({
 }, { get: (t, k) => (k in t ? t[k] : k === 'then' ? undefined : noop) });
 const appState = {
   getWindowHelper: () => ({ getOverlayWindow: () => overlay, getLauncherWindow: () => launcher }),
-  getMainWindow: () => overlay,
+  getMainWindow: () => mainWindow,
   getIntelligenceManager: () => intelligenceManager,
   takePhoneChatImages: () => [PHONE_PHOTO],
   dropPhoneImage: (p) => dropped.push(p),
@@ -237,6 +238,18 @@ describe('overlay → phone, executed', () => {
     await settle(20);
     assert.deepEqual((await askFromPhone('what is on my screen?')).imagePaths, [CAPTURE, PHONE_PHOTO]);
     assert.ok(overlay.webContents.sent.some((s) => s.channel === 'phone-mirror:incoming-chat'), 'the overlay is told (it clears its tray)');
+  });
+
+  test('with no meeting running (the launcher in front) it is still the overlay that hears of it', async () => {
+    mainWindow = launcher;
+    const heard = (w) => w.webContents.sent.filter((s) => /^(phone-mirror:incoming-chat|gemini-stream-)/.test(s.channel)).length;
+    const before = { overlay: heard(overlay), launcher: heard(launcher) };
+    try {
+      await askFromPhone('what does this say?');
+      await settle(60);
+    } finally { mainWindow = overlay; }
+    assert.ok(heard(overlay) >= before.overlay + 2, 'the question and how its answer ended');
+    assert.equal(heard(launcher), before.launcher, 'a chat open in the launcher would take the answer for its own');
   });
 
   test('a phone photo the overlay has sent or removed does not ride along again', async () => {
