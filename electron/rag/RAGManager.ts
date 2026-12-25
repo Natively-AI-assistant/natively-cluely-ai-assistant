@@ -1051,6 +1051,8 @@ export class RAGManager {
             if (!this.isDatabaseUsable()) return stranded;
             await this.requeueUnusableStoredVectors();
             if (!this.isDatabaseUsable()) return stranded;
+            stranded += await this.reindexMeetingsStoredInPart(maxMeetings);
+            if (!this.isDatabaseUsable()) return stranded;
             // Meetings were added outside the save path (rag/backfillRearm): go
             // back to the top and stop at the first of them. Taken here, at the
             // start of a walk, so a request made while a walk is under way is
@@ -1094,33 +1096,9 @@ export class RAGManager {
                     if (!this.isDatabaseUsable() || !this.embeddingPipeline.isReady() || this.embeddingPipeline.isRunningOnUnpinnedFallback()) { interrupted = true; break; }
                     if (this.isMeetingLive()) { interrupted = true; waitForLiveMeeting(); break; }
                     examined++;
-                    let leftUnqueued = false;
-                    if (!this._reprocessInFlight.has(row.id)) {
-                        this._reprocessInFlight.add(row.id);
-                        try {
-                            const meeting = this.loadMeetingForIndexing(row.id);
-                            const segments = (meeting?.transcript || []).filter(isSpokenSavedLine).map((t: any) => ({
-                                speaker: t.speaker,
-                                text: t.text,
-                                timestamp: t.timestamp,
-                            }));
-                            if (segments.length > 0) {
-                                const summary = buildSummaryTextForSearch(meeting.detailedSummary, meeting.summary) || undefined;
-                                const { chunkCount } = await this.processMeeting(row.id, segments, summary, { providerLoad: 'await' });
-                                // Chunks saved but nothing queued: the provider
-                                // dropped out, or the app is quitting. Counting
-                                // that as done would put the cursor past a
-                                // meeting nobody will embed.
-                                if (chunkCount > 0 && !this.hasQueuedOrEmbeddedChunks(row.id)) leftUnqueued = true;
-                                else if (chunkCount > 0) indexed++;
-                            }
-                        } catch (e: any) {
-                            console.warn(`[RAGManager] Transcript re-index skipped ${row.id}:`, e?.message || e);
-                        } finally {
-                            this._reprocessInFlight.delete(row.id);
-                        }
-                    }
-                    if (leftUnqueued) { interrupted = true; break; }
+                    const outcome = await this.indexPastMeeting(row.id);
+                    if (outcome === 'unqueued') { interrupted = true; break; }
+                    if (outcome === 'indexed') indexed++;
                     cursor = row.rid;
                     saveCursor.run(CURSOR_KEY, String(cursor));
                     await new Promise<void>(resolve => setImmediate(resolve));
@@ -1141,6 +1119,80 @@ export class RAGManager {
             this._chunkBackfillInFlight = false;
         }
         return indexed + stranded;
+    }
+
+    /**
+     * One past meeting into search. 'unqueued': its chunks are saved but nothing
+     * is queued, because the provider dropped out or the app is quitting.
+     * Counting that as done would put a cursor past a meeting nobody will embed.
+     */
+    private async indexPastMeeting(id: string): Promise<'indexed' | 'nothing' | 'unqueued'> {
+        if (this._reprocessInFlight.has(id)) return 'nothing';
+        this._reprocessInFlight.add(id);
+        try {
+            const meeting = this.loadMeetingForIndexing(id);
+            const segments = (meeting?.transcript || []).filter(isSpokenSavedLine).map((t: any) => ({
+                speaker: t.speaker,
+                text: t.text,
+                timestamp: t.timestamp,
+            }));
+            if (segments.length === 0) return 'nothing';
+            const summary = buildSummaryTextForSearch(meeting.detailedSummary, meeting.summary) || undefined;
+            const { chunkCount } = await this.processMeeting(id, segments, summary, { providerLoad: 'await' });
+            if (chunkCount === 0) return 'nothing';
+            return this.hasQueuedOrEmbeddedChunks(id) ? 'indexed' : 'unqueued';
+        } catch (e: any) {
+            console.warn(`[RAGManager] Transcript re-index skipped ${id}:`, e?.message || e);
+            return 'nothing';
+        } finally {
+            this._reprocessInFlight.delete(id);
+        }
+    }
+
+    /** The letters of scripts written without spaces: Thai, Lao, Burmese, Khmer, Japanese, Chinese. */
+    private static readonly NO_SPACES = '[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff66-\uff9f]';
+
+    /**
+     * Index again, once, the meetings in a language without spaces whose chunks
+     * hold less than half of what was said. Until 2026-12-25 nearly every turn of
+     * them was left out (TranscriptPreprocessor.ts). Newest first, with its own
+     * cursor; for every other meeting this is one look at its lines.
+     */
+    private async reindexMeetingsStoredInPart(maxMeetings: number): Promise<number> {
+        const KEY = 'chunk_text_loss_cursor_v1';
+        const stored = (this.db.prepare('SELECT value FROM app_state WHERE key = ?').get(KEY) as { value?: string } | undefined)?.value;
+        if (stored === 'done') return 0;
+        let cursor = stored !== undefined && Number.isFinite(Number(stored)) ? Number(stored) : Number.MAX_SAFE_INTEGER;
+        const save = this.db.prepare('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)');
+        const next = this.db.prepare(`
+            SELECT m.rowid AS rid, m.id,
+                   (SELECT SUM(LENGTH(t.content)) FROM transcripts t WHERE t.meeting_id = m.id AND t.content GLOB @noSpaces) AS said,
+                   (SELECT SUM(LENGTH(c.cleaned_text)) FROM chunks c WHERE c.meeting_id = m.id) AS kept
+            FROM meetings m WHERE m.rowid < @cursor AND m.id != 'live-meeting-current'
+            ORDER BY m.rowid DESC LIMIT 1
+        `);
+        const noSpaces = new RegExp(RAGManager.NO_SPACES);
+        let indexed = 0;
+        while (indexed < maxMeetings) {
+            if (!this.isDatabaseUsable() || this.isMeetingLive() || this.embeddingPipeline.isRunningOnUnpinnedFallback()) break;
+            const row = next.get({ cursor, noSpaces: `*${RAGManager.NO_SPACES}*` }) as { rid: number; id: string; said: number | null; kept: number | null } | undefined;
+            if (!row) { save.run(KEY, 'done'); break; }
+            const inPart = (said: number) => (row.kept ?? 0) * 2 < said;
+            // Typed chat and answers are among those lines: count again what was spoken.
+            if (inPart(row.said ?? 0) && inPart((this.loadMeetingForIndexing(row.id)?.transcript || [])
+                .filter((t: any) => isSpokenSavedLine(t) && noSpaces.test(t.text ?? ''))
+                .reduce((n: number, t: any) => n + t.text.length, 0))) {
+                if (!(await this.embeddingPipeline.ensureProviderLoaded())) break;
+                const outcome = await this.indexPastMeeting(row.id);
+                if (outcome === 'unqueued') break;
+                if (outcome === 'indexed') indexed++;
+            }
+            cursor = row.rid;
+            save.run(KEY, String(cursor));
+            await new Promise<void>(resolve => setImmediate(resolve));
+        }
+        if (indexed > 0) console.log(`[RAGManager] Indexed ${indexed} past meeting(s) again that search held only in part`);
+        return indexed;
     }
 
     /**

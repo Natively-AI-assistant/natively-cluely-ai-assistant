@@ -195,7 +195,7 @@ export class LiveRAGIndexer {
                 const cleaned = preprocessTranscript(toChunk);
                 // Carry this slice's trailing question turn into the next tick.
                 const lastTurn = cleaned[cleaned.length - 1];
-                if (lastTurn && (lastTurn.isQuestion || /\?\s*$/.test(lastTurn.text))) {
+                if (lastTurn?.isQuestion) {
                     const speaker = toChunk[toChunk.length - 1].speaker;
                     let k = toChunk.length;
                     while (k > 0 && toChunk[k - 1].speaker === speaker && toChunk.length - k < 3) k--;

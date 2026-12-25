@@ -18,22 +18,18 @@ export interface CleanedSegment {
     isActionItem: boolean;
 }
 
-// Filler words to remove (extended from transcriptCleaner.ts)
-const FILLERS = new Set([
-    'uh', 'um', 'ah', 'hmm', 'hm', 'er', 'erm',
-    'like', 'you know', 'i mean', 'basically', 'actually',
-    'so', 'well', 'anyway', 'anyways'
-]);
+/**
+ * Sounds, not words, in any language. "um", "er" and "ah" are missing on
+ * purpose: German "um zehn Uhr" and "er sagt", Portuguese "um milhão".
+ */
+const SOUNDS = new Set(['uh', 'uhh', 'uhm', 'umm', 'erm', 'hm', 'hmm', 'hmmm', 'mm', 'mmm', 'mhm', 'mm-hm', 'mm-hmm', 'uh-huh']);
 
-const ACKNOWLEDGEMENTS = new Set([
-    'okay', 'ok', 'yeah', 'yes', 'right', 'sure', 'got it',
-    'gotcha', 'uh-huh', 'uh huh', 'mm-hmm', 'mm hmm', 'mhm',
-    'cool', 'great', 'nice', 'perfect', 'alright', 'all right'
-]);
+/** A turn made of nothing else says "go on", unless it answers a question. */
+const NOD = /^(?:(?:okay|ok|yeah|yep|yes|right|sure|got it|gotcha|cool|great|nice|perfect|alright|all right|i see|um|er|ah|oh|so|well|like|basically|actually|anyways?)(?: |$))+$/;
 
 // Detection patterns for semantic markers
 const QUESTION_PATTERNS = [
-    /\?$/,
+    /[?？؟]["'”’」』)）]*$/,
     /^(what|who|when|where|why|how|can|could|would|should|is|are|do|does|did)\b/i
 ];
 
@@ -46,32 +42,24 @@ const ACTION_PATTERNS = [
     /\b(by|before|deadline|next week|tomorrow|end of day|eod)\b/i
 ];
 
+const bare = (word: string): string => word.toLowerCase().replace(/[.,!?;:…。、！？]/g, '');
+
 /**
- * Clean a single text segment - remove fillers and normalize
+ * The words as they were said, without the sounds between them.
+ *
+ * Until 2026-12-25 "like", "right", "sure", "yes" and others were deleted
+ * wherever they stood ("I'm not sure" was stored as "I'm not"), and this text
+ * is what the answers about a meeting are written from.
  */
 function cleanText(text: string): string {
-    let result = text.trim();
-
-    // Remove repeated words (yeah yeah, okay okay)
-    result = result.replace(/\b(\w+)(\s+\1)+\b/gi, '$1');
-
-    // Split into words and filter fillers
-    const words = result.split(/\s+/);
-    const cleaned = words.filter(word => {
-        const normalized = word.toLowerCase().replace(/[.,!?;:]/g, '');
-        return !FILLERS.has(normalized) && !ACKNOWLEDGEMENTS.has(normalized);
-    });
-
-    // Reconstruct
-    result = cleaned.join(' ').trim();
-
-    // Clean up punctuation
-    result = result.replace(/\s+([.,!?;:])/g, '$1');
-    result = result.replace(/([.,!?;:])+/g, '$1');
-    result = result.replace(/\s+/g, ' ');
-
-    return result;
+    return text.trim().split(/\s+/).filter(word => !SOUNDS.has(bare(word))).join(' ')
+        .replace(/\s+([.,!?;:])/g, '$1')
+        .replace(/([.,!?;:])\1+/g, '$1');
 }
+
+const isNod = (text: string): boolean => NOD.test(bare(text));
+/** Also when a sentence follows the question: "Is Friday okay? Monday works too." */
+const asks = (seg: CleanedSegment): boolean => seg.isQuestion || /[?？؟]/.test(seg.text.slice(-200));
 
 /**
  * Normalize speaker labels for consistency
@@ -112,6 +100,9 @@ function detectActionItem(text: string): boolean {
     return ACTION_PATTERNS.some(pattern => pattern.test(text));
 }
 
+/** Longer than this a turn is not merged on: somebody who hardly pauses would make one piece of an hour, and search returns none over 1,500. */
+const MERGED_TURN_TOKENS = 200;
+
 /**
  * Merge consecutive segments from the same speaker
  * This reduces fragmentation from real-time transcription
@@ -134,7 +125,7 @@ function mergeConsecutiveSpeakerSegments(
         const gap = seg.timestamp - current.endMs;
 
         // Merge if same speaker and gap < 5 seconds
-        if (seg.speaker === current.speaker && gap < 5000) {
+        if (seg.speaker === current.speaker && gap < 5000 && estimateTokens(current.text) + estimateTokens(seg.text) <= MERGED_TURN_TOKENS) {
             current.text += ' ' + seg.text;
             current.endMs = seg.timestamp;
         } else {
@@ -155,8 +146,15 @@ function mergeConsecutiveSpeakerSegments(
 /**
  * Main preprocessing pipeline
  * Takes raw transcript segments and returns cleaned, annotated segments
+ *
+ * A short turn stays: "Friday." is the answer to "When is the deadline?".
+ * Turns of fewer than three words were left out until 2026-12-25, counted by
+ * the spaces between them. Chinese, Japanese and Thai have none, so about 93 %
+ * of a meeting in those languages never reached the search. Only a bare nod
+ * ("Yeah.", "Okay, great.") that answers nothing is left out, unless the reader
+ * wants every turn (`everyNod`: the whole meeting goes to the model).
  */
-export function preprocessTranscript(segments: RawSegment[]): CleanedSegment[] {
+export function preprocessTranscript(segments: RawSegment[], opts: { everyNod?: boolean } = {}): CleanedSegment[] {
     if (segments.length === 0) return [];
 
     // 1. Merge consecutive segments from same speaker
@@ -167,13 +165,14 @@ export function preprocessTranscript(segments: RawSegment[]): CleanedSegment[] {
 
     for (const seg of merged) {
         const text = cleanText(seg.text);
+        if (!/[\p{L}\p{N}]/u.test(text)) continue;
 
-        // Skip if too short after cleaning (less than 3 words)
-        const wordCount = text.split(/\s+/).filter(w => w.length > 0).length;
-        if (wordCount < 3) continue;
+        const speaker = normalizeSpeaker(seg.speaker);
+        const before = cleaned[cleaned.length - 1];
+        if (!opts.everyNod && isNod(text) && !(before && before.speaker !== speaker && asks(before))) continue;
 
         cleaned.push({
-            speaker: normalizeSpeaker(seg.speaker),
+            speaker,
             text,
             startMs: seg.startMs,
             endMs: seg.endMs,
@@ -186,10 +185,17 @@ export function preprocessTranscript(segments: RawSegment[]): CleanedSegment[] {
     return cleaned;
 }
 
+/** A letter of these is about a token of its own: Chinese and Japanese. */
+const TOKEN_EACH = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]/g;
+/** Two of these make a token: Thai, Lao, Burmese, Khmer. */
+const HALF_EACH = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff]/g;
+
 /**
  * Estimate token count for a text string
  * Rough estimate: 1 token ≈ 4 characters for English
  */
 export function estimateTokens(text: string): number {
-    return Math.ceil(text.length / 4);
+    const whole = text.match(TOKEN_EACH)?.length ?? 0;
+    const half = text.match(HALF_EACH)?.length ?? 0;
+    return Math.ceil((text.length - whole - half) / 4 + whole + half / 2);
 }
