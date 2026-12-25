@@ -297,3 +297,27 @@ test('Auto Answer hears of a speech end by the rule of whoever transcribes now',
     speechEnds();
     assert.deepEqual(told, ['words follow']);
 });
+
+test('the stand-in is told of another language, and asked for its last words on Answer (2026-12-26)', () => {
+    const r = rig('mic');
+    r.failover.setRecognitionLanguage('german');
+    assert.equal(r.failover.finalize(), false, 'nobody stands in');
+    r.failover.engage();
+    const told = [];
+    const standIn = r.made[0];
+    standIn.setRecognitionLanguage = (key) => told.push(key);
+    standIn.finalize = () => { told.push('finalize'); return true; };
+    r.failover.setRecognitionLanguage('german');
+    assert.equal(r.failover.finalize(), true);
+    standIn.finalize = () => undefined;
+    assert.equal(r.failover.finalize(), false, 'a cloud service says nothing about what is on its way');
+    delete standIn.finalize;
+    assert.equal(r.failover.finalize(), false);
+    assert.deepEqual(told, ['german', 'finalize']);
+
+    const text = fs.readFileSync(path.join(REPO, 'dist-electron/electron/main.js'), 'utf8');
+    const method = text.match(/\n( *)finalizeMicSTT\(\) \{[\s\S]*?\n\1\}/)[0];
+    const Main = new Function(`return class { ${method} }`)();
+    const pending = (own, standsIn) => Object.assign(new Main(), { googleSTT_User: own && { finalize: () => own.is }, _sttFailover: { mic: standsIn === undefined ? null : { finalize: () => standsIn } } }).finalizeMicSTT().pending;
+    assert.deepEqual([pending({ is: true }), pending({ is: undefined }), pending({ is: undefined }, true), pending(null, true), pending(null, false), pending(null)], [true, false, true, true, false, false]);
+});
