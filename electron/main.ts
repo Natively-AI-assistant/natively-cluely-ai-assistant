@@ -7586,11 +7586,13 @@ export class AppState {
    * macOS: a tap on an unplugged device ends without an error, so the other side
    * went untranscribed. (Windows reports it, and the recovery opens the default.)
    * `boundId` is empty for a capture that hears every device: nothing to lose.
+   * 'sck' names the way of capturing, not a device. While every display sleeps it
+   * runs on a tap, and the re-probe below brings it back only while it is asked for.
    * Missing twice: a Bluetooth device can vanish for a moment when it changes mode.
    */
   private _pickedOutputMissing = 0;
   private pickedOutputIsGone(pickedId: string, boundId: string): boolean {
-    if (process.platform !== 'darwin' || !boundId) return false;
+    if (process.platform !== 'darwin' || !boundId || pickedId === 'sck') return false;
     const listed = AudioDevices.getOutputDevices();
     const missing = listed.length > 0 && !listed.some((d) => d.id === pickedId);
     this._pickedOutputMissing = missing ? this._pickedOutputMissing + 1 : 0;
