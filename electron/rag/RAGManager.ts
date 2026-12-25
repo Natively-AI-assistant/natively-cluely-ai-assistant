@@ -156,9 +156,12 @@ export class RAGManager {
         this.embeddingPipeline = new EmbeddingPipeline(config.db, this.vectorStore);
         this.retriever = new RAGRetriever(this.vectorStore, this.embeddingPipeline);
         this.liveIndexer = new LiveRAGIndexer(this.vectorStore, this.embeddingPipeline);
-        // The pipeline signals when the user's pinned embedding space is active
-        // again; the sweep deferred while a stand-in was running belongs here.
-        this.embeddingPipeline.setPinnedSpaceRestoredHandler(() => this.scheduleAutoReindex());
+        // The pipeline signals when it no longer runs on a stand-in; what was
+        // deferred until then belongs here.
+        this.embeddingPipeline.setPinnedSpaceRestoredHandler(() => {
+            this.scheduleAutoReindex();
+            this.scheduleChunkBackfill();
+        });
 
         // Forward the WHOLE embedding config. Hand-listing fields here is what
         // dropped nativelyApiKey / nativelyTrialToken / nativelyApiUrl /
@@ -1030,7 +1033,7 @@ export class RAGManager {
      */
     async backfillMeetingChunks(maxMeetings = 50): Promise<number> {
         if (this._chunkBackfillInFlight || !this.isDatabaseUsable()) return 0;
-        if (!this.embeddingPipeline.getActiveSpaceKey() || this.embeddingPipeline.isRunningOnUnpinnedFallback()) return 0;
+        if (!this.embeddingPipeline.getActiveSpaceKey() || this.embeddingPipeline.isRunningOnStandIn()) return 0;
         const CURSOR_KEY = RAGManager.CHUNK_BACKFILL_CURSOR_KEY;
         const waitForLiveMeeting = () => {
             if (this._chunkBackfillLiveWaits >= RAGManager.CHUNK_BACKFILL_MAX_LIVE_WAITS) return;
@@ -1093,7 +1096,7 @@ export class RAGManager {
                     // A meeting that just started, a provider that just dropped
                     // out, or a quit: stop BEFORE this meeting, cursor on the last
                     // one actually handled.
-                    if (!this.isDatabaseUsable() || !this.embeddingPipeline.isReady() || this.embeddingPipeline.isRunningOnUnpinnedFallback()) { interrupted = true; break; }
+                    if (!this.isDatabaseUsable() || !this.embeddingPipeline.isReady() || this.embeddingPipeline.isRunningOnStandIn()) { interrupted = true; break; }
                     if (this.isMeetingLive()) { interrupted = true; waitForLiveMeeting(); break; }
                     examined++;
                     const outcome = await this.indexPastMeeting(row.id);
@@ -1174,7 +1177,7 @@ export class RAGManager {
         const noSpaces = new RegExp(RAGManager.NO_SPACES);
         let indexed = 0;
         while (indexed < maxMeetings) {
-            if (!this.isDatabaseUsable() || this.isMeetingLive() || this.embeddingPipeline.isRunningOnUnpinnedFallback()) break;
+            if (!this.isDatabaseUsable() || this.isMeetingLive() || this.embeddingPipeline.isRunningOnStandIn()) break;
             const row = next.get({ cursor, noSpaces: `*${RAGManager.NO_SPACES}*` }) as { rid: number; id: string; said: number | null; kept: number | null } | undefined;
             if (!row) { save.run(KEY, 'done'); break; }
             const inPart = (said: number) => (row.kept ?? 0) * 2 < said;
@@ -1277,6 +1280,8 @@ export class RAGManager {
     private get _reindexInFlight(): boolean { return this._jobGuards.reindexing; }
     private set _reindexInFlight(v: boolean) { this._jobGuards.reindexing = v; }
     private _autoReindexTimer: ReturnType<typeof setTimeout> | null = null;
+    /** Asked for while one was running: the provider changed under it, and what it had done by then is in the wrong space. */
+    private _reindexAgain = false;
     private static readonly AUTO_REINDEX_DEFER_MS = 15_000;
     private static readonly REINDEX_LIVE_RECHECK_MS = 30_000;
     private static readonly REINDEX_MAX_LIVE_WAITS = 20; // ~10 min cap, then bail + retry next launch
@@ -1286,19 +1291,19 @@ export class RAGManager {
     scheduleAutoReindex(): void {
         const activeSpace = this.embeddingPipeline.getActiveSpaceKey();
         if (!activeSpace) return;
-        // Never migrate the corpus INTO a stand-in space. A pinned provider that
-        // is missing or down leaves something else active, and to
+        // Never migrate the corpus INTO a stand-in space. A provider that is
+        // pinned and missing, or down, leaves something else active, and to
         // getIncompatibleSpaceCount() that is indistinguishable from the user
         // deliberately switching provider — so the sweep would clear every
         // vector in the pinned space and re-embed the corpus at the stand-in's
-        // width, then do it all again in reverse when the pin came back.
-        // Deferred, not cancelled: promoteFallbackProvider re-arms this the
-        // moment the pinned provider is active again, and the sweep then also
-        // reconciles anything indexed at the stand-in's width in the meantime.
-        if (this.embeddingPipeline.isRunningOnUnpinnedFallback()) {
+        // width, then do it all again in reverse when the provider came back.
+        // Deferred, not cancelled: the pipeline re-arms this the moment the
+        // provider is active again (or, in auto mode, was given up), and the sweep
+        // then also reconciles anything indexed at the stand-in's width meanwhile.
+        if (this.embeddingPipeline.isRunningOnStandIn()) {
             console.warn(
                 `[RAGManager] Deferring re-index: running on ${this.embeddingPipeline.getActiveProviderName()} `
-                + `(${activeSpace}) while the selected embedding provider is unavailable. `
+                + `(${activeSpace}) while the embedding provider is unavailable. `
                 + `Existing vectors are left in their own space and will be used again as soon as it returns.`
             );
             if (this._autoReindexTimer) clearTimeout(this._autoReindexTimer);
@@ -1350,7 +1355,8 @@ export class RAGManager {
     /** Shared guarded re-index routine for both the auto and manual paths. */
     private async _runReindex(): Promise<void> {
         if (this._reindexInFlight) {
-            console.log('[RAGManager] Re-index already in flight — skipping duplicate trigger.');
+            console.log('[RAGManager] Re-index already in flight — looking again once it is done.');
+            this._reindexAgain = true;
             return;
         }
         const activeSpace = this.embeddingPipeline.getActiveSpaceKey();
@@ -1390,6 +1396,8 @@ export class RAGManager {
                 }
                 // Atomic clear + enqueue (crash-safe — see requeueMeetingForReindex).
                 await this.embeddingPipeline.requeueMeetingForReindex(meetingId);
+                // A thousand meetings in one go stopped the whole app for five seconds (2026-12-25).
+                await new Promise<void>(resolve => setImmediate(resolve));
             }
 
             console.log(`[RAGManager] Re-index: requeued ${total} meeting(s). Awaiting background embedding...`);
@@ -1421,6 +1429,10 @@ export class RAGManager {
             console.log(`[RAGManager] Re-index ${stillPending > 0 ? 'partially ' : ''}complete (${stillPending} queue item(s) still pending).`);
         } finally {
             this._reindexInFlight = false;
+            if (this._reindexAgain) {
+                this._reindexAgain = false;
+                this.scheduleAutoReindex();
+            }
         }
     }
 

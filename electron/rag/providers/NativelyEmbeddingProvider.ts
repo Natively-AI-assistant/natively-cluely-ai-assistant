@@ -182,6 +182,7 @@ export class NativelyEmbeddingProvider implements IEmbeddingProvider {
       // 401/403 are structural (revoked/absent key): let the resolver demote
       // immediately instead of retrying a key that will never work.
       err.permanentAuthFailure = res.status === 401 || res.status === 403;
+      err.quotaExhausted = err.serverError === 'embedding_quota_exceeded';
       // The plan's knowledge allowance may be used up: a held pack can take
       // over (nativelyPackFallback.ts decides from /v1/usage, so a provider
       // rate limit only costs one look). A trial has no pack.
@@ -248,13 +249,18 @@ export class NativelyEmbeddingProvider implements IEmbeddingProvider {
     return values as number[];
   }
 
+  /** Why the last isAvailable() returned false, as in OpenAIEmbeddingProvider: a used-up allowance is no outage. */
+  public lastProbeError: (Error & { quotaExhausted?: boolean }) | null = null;
+
   async isAvailable(): Promise<boolean> {
     if (!this.apiKey) return false;
     if (this.apiKey === TRIAL_SENTINEL_KEY && !this.trialToken) return false;
     try {
       await this.embed('natively embedding availability probe');
+      this.lastProbeError = null;
       return true;
     } catch (error: any) {
+      this.lastProbeError = error ?? null;
       // Let the resolver see a structural auth failure and demote at once; any
       // other error is transient and answers "not available right now".
       if (error?.permanentAuthFailure) throw error;

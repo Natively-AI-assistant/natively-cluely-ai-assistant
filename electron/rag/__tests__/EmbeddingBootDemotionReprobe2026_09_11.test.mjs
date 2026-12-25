@@ -59,13 +59,43 @@ describe('resolveWithDemotion names the pinned provider that failed transiently'
       assert.equal(r.demotedPinned, null);
     } finally { restore(); }
   });
-  test('auto mode (nothing pinned) never hands a provider back', async () => {
-    const restore = withProbe({ natively: 'transient' });
+  // Until 2026-12-25 nothing was handed back in auto mode, which is the default:
+  // opened before the network was there, the app stayed on the bundled model.
+  test('auto mode: the first provider that could not be reached is handed back', async () => {
+    const auto = { embeddingMode: 'auto', nativelyApiKey: 'nk_test_key_1234567890', openaiKey: 'sk-test' };
+    const restore = withProbe({ natively: 'transient', openai: 'transient' });
     try {
-      const r = await EmbeddingProviderResolver.resolveWithDemotion({ embeddingMode: 'auto', nativelyApiKey: 'nk_test_key_1234567890' });
+      const r = await EmbeddingProviderResolver.resolveWithDemotion(auto);
       assert.equal(r.provider.name, 'local');
-      assert.equal(r.demotedPinned, null);
+      assert.equal(r.demotedPinned?.name, 'natively');
     } finally { restore(); }
+    const second = withProbe({ natively: 'transient', openai: 'available' });
+    try {
+      const r = await EmbeddingProviderResolver.resolveWithDemotion(auto);
+      assert.equal(r.provider.name, 'openai', 'the next one that answers stands in');
+      assert.equal(r.demotedPinned?.name, 'natively');
+    } finally { second(); }
+  });
+  test('auto mode: a refused key and a used-up allowance are nothing to wait for', async () => {
+    const auto = { embeddingMode: 'auto', nativelyApiKey: 'nk_test_key_1234567890' };
+    const restore = withProbe({ natively: 'permanent' });
+    try {
+      assert.equal((await EmbeddingProviderResolver.resolveWithDemotion(auto)).demotedPinned, null);
+    } finally { restore(); }
+    // The server's own answer, through the real probe.
+    const { fetch: realFetch } = globalThis;
+    const { log, warn } = console;
+    let asked = 0;
+    globalThis.fetch = async (url) => {
+      if (!String(url).endsWith('/v1/embed')) throw new Error('offline');
+      asked += 1;
+      return new Response(JSON.stringify({ error: 'embedding_quota_exceeded', code: 'RESOURCE_LIMIT_EXCEEDED', retry_after: 900_000 }), { status: 429 });
+    };
+    console.log = console.warn = () => {};
+    try {
+      assert.equal((await EmbeddingProviderResolver.resolveWithDemotion(auto)).demotedPinned, null);
+      assert.equal(asked, 1, 'and it is asked once');
+    } finally { globalThis.fetch = realFetch; Object.assign(console, { log, warn }); }
   });
   test('resolve() is unchanged for every existing caller', async () => {
     const restore = withProbe({ natively: 'available' });

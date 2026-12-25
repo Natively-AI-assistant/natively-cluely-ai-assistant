@@ -17,6 +17,17 @@ import { isWrittenWithoutSpaces, spokenWords } from '../utils/spokenWords';
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_BASE_MS = 2000;
+/**
+ * Pieces of a meeting sent to a hosted provider in one request. One request for
+ * each took 37 s for an hour's meeting, and a meeting of three hours used up the
+ * 120 requests a minute that a Natively key has for everything, live answers
+ * included (2026-12-25).
+ */
+const MEETING_BATCH = 32;
+/** How often in a row the queue waits as long as a provider asks before that counts as a failure. */
+const MAX_ASKED_WAITS = 20;
+/** A longer wait than this is a used-up allowance, not a rate limit. */
+const LONGEST_ASKED_WAIT_MS = 120_000;
 // BUG-5: Maximum time to wait for a single embed() call.
 // A frozen API (network partition / provider hang) would otherwise lock isProcessing=true
 // forever, silently stalling the entire pipeline until app restart.
@@ -169,17 +180,36 @@ const PRIMARY_REPROBE_INTERVAL_MS = 60_000;
  * re-embedding the corpus into the bundled model's space.
  */
 export const BOOT_REPROBE_FIRST_DELAY_MS = 5_000;
+/**
+ * In auto mode, the re-probes a provider gets that could not be reached when the
+ * app opened. After them (about ten minutes) the app settles on what it runs on
+ * and indexes past meetings with it. It did so at once: opened three seconds
+ * before the network was there, it indexed every meeting and file anew on this
+ * computer, and sent them all to the provider again at the next start (2026-12-25).
+ */
+const AUTO_BOOT_REPROBES = 10;
 
 /** `Retry-After` in seconds or as an HTTP date, when the provider sent one. */
 function retryAfterMs(err: unknown): number | null {
+    const asked = askedWaitMs(err);
+    return asked === null ? null : Math.min(asked, 30_000);
+}
+
+/** How long the server asks to wait, uncapped. */
+function askedWaitMs(err: unknown): number | null {
     const raw = (err as { retryAfter?: unknown; headers?: Record<string, unknown> })?.retryAfter
         ?? (err as { headers?: Record<string, unknown> })?.headers?.['retry-after'];
     if (raw == null) return null;
     const asNumber = Number(raw);
-    if (Number.isFinite(asNumber) && asNumber >= 0) return Math.min(asNumber * 1000, 30_000);
+    if (Number.isFinite(asNumber) && asNumber >= 0) return asNumber * 1000;
     const asDate = Date.parse(String(raw));
-    if (Number.isFinite(asDate)) return Math.max(0, Math.min(asDate - Date.now(), 30_000));
-    return null;
+    return Number.isFinite(asDate) ? Math.max(0, asDate - Date.now()) : null;
+}
+
+/** "Too many requests, come back in 40 seconds": the provider works, and nothing is wrong with the text. */
+function askedToWaitMs(err: unknown): number | null {
+    const asked = (err as { status?: number })?.status === 429 ? askedWaitMs(err) : null;
+    return asked === null || asked > LONGEST_ASKED_WAIT_MS ? null : Math.max(asked, 1_000);
 }
 
 const isRateLimited = (err: unknown): boolean => {
@@ -189,6 +219,8 @@ const isRateLimited = (err: unknown): boolean => {
     return /\b429\b|rate.?limit|too many requests|quota/i.test(
         err instanceof Error ? err.message : String(err ?? ''));
 };
+
+interface QueueRow { id: number; meeting_id: string; chunk_id: number | null; retry_count: number }
 
 /**
  * EmbeddingPipeline - Handles post-meeting embedding generation
@@ -205,6 +237,11 @@ export class EmbeddingPipeline {
     private fallbackProvider: IEmbeddingProvider | null = null;
     /** Set of meeting IDs that have been downgraded to local fallback after primary provider exhaustion. */
     private fallbackMeetings = new Set<string>();
+    /** Those given back to the provider once in this session (see scheduleReturn). */
+    private returnedMeetings = new Set<string>();
+    private returnTimer: ReturnType<typeof setTimeout> | null = null;
+    /** A new configuration is being resolved: the queue waits for the provider it brings. */
+    private choosingProvider = false;
     private db: Database.Database;
     /** Set at shutdown: the drain loop exits at the next safe point and no new
      *  work is accepted, so no embedding write can race the DB close. */
@@ -232,8 +269,8 @@ export class EmbeddingPipeline {
      */
     private pinnedProviderName = '';
     /**
-     * Called when the active provider becomes the pinned one again, so the
-     * re-index sweep that was deferred while running on a stand-in can be
+     * Called when the app no longer runs on a stand-in (the provider is back, or
+     * in auto mode was given up), so the re-index sweep that was deferred can be
      * re-armed. Set by RAGManager, which owns the sweep.
      */
     private onPinnedSpaceRestored: (() => void) | null = null;
@@ -282,7 +319,17 @@ export class EmbeddingPipeline {
             embeddingProvider: config.embeddingProvider || null,
         });
         const generation = ++this.initGeneration;
-        this.initPromise = this._doInitialize(config, generation);
+        // Nobody waits for the provider of the choice before this one any more: it
+        // came back a minute after the user had picked "On this computer", and the
+        // next meeting's text was sent to it (2026-12-25).
+        this.stopPrimaryReprobe();
+        this.queryFailureHistory = [];
+        this.fallbackMeetings.clear();
+        this.returnedMeetings.clear();
+        this.choosingProvider = true;
+        this.initPromise = this._doInitialize(config, generation).finally(() => {
+            if (generation === this.initGeneration) this.choosingProvider = false;
+        });
         return this.initPromise;
     }
 
@@ -386,12 +433,13 @@ export class EmbeddingPipeline {
                 // recovery a mid-session promotion already had.
                 const pinned = resolution.demotedPinned;
                 console.warn(
-                    `[EmbeddingPipeline] ${pinned.name} failed its startup probe (transient); running on the bundled model `
+                    `[EmbeddingPipeline] ${pinned.name} failed its startup probe (transient); running on ${this.provider.name} `
                     + `and re-probing it (first in ${BOOT_REPROBE_FIRST_DELAY_MS / 1000}s) so the ${pinned.space} space comes back without a restart.`
                 );
-                const first = setTimeout(() => { void this.reprobePrimaryOnce(pinned); }, BOOT_REPROBE_FIRST_DELAY_MS);
-                (first as unknown as { unref?: () => void }).unref?.();
                 this.schedulePrimaryReprobe(pinned);
+                this.reprobesLeft = this.pinnedProviderName ? null : AUTO_BOOT_REPROBES;
+                this.firstReprobeTimer = setTimeout(() => { void this.reprobePrimaryOnce(pinned); }, BOOT_REPROBE_FIRST_DELAY_MS);
+                (this.firstReprobeTimer as unknown as { unref?: () => void }).unref?.();
             }
 
             // If the primary IS local, point fallbackProvider at the same instance to avoid
@@ -452,6 +500,18 @@ export class EmbeddingPipeline {
                     this.db.prepare("INSERT OR REPLACE INTO app_state (key, value) VALUES ('last_embedding_space', ?)").run(this.provider.space);
                 } catch (_) { /* non-fatal — DB may not have app_state yet in edge cases */ }
             }
+        }
+
+        // New tries for what has run out of them in a meeting without any vector:
+        // the provider was down, and there was too little memory for the on-device
+        // model. Such a meeting was never found again (2026-12-25).
+        try {
+            this.db.prepare(`
+                UPDATE embedding_queue SET retry_count = 0
+                WHERE status = 'pending' AND retry_count >= ? AND meeting_id IN (SELECT id FROM meetings WHERE embedding_space IS NULL)
+            `).run(MAX_RETRIES);
+        } catch (err: any) {
+            console.warn('[EmbeddingPipeline] Could not renew the tries of unindexed meetings:', err?.message || err);
         }
 
         // Flush any queue items submitted during the startup race window (i.e. before the
@@ -649,9 +709,11 @@ export class EmbeddingPipeline {
     /**
      * True while the active provider is a stand-in the app expects to hand back:
      * a pinned provider that is missing or down (isRunningOnUnpinnedFallback),
-     * or, in auto mode, a runtime promotion whose primary is being re-probed
-     * (schedulePrimaryReprobe). The second case returns on its own within a
-     * minute of the primary answering, and restores the primary's space.
+     * or, in auto mode, one that could not be reached at the start or failed
+     * later and is being re-probed (schedulePrimaryReprobe). The second case
+     * returns on its own within a minute of the primary answering, and restores
+     * the primary's space. And while a new configuration is being resolved: what
+     * runs until then may be such a stand-in.
      *
      * isRunningOnUnpinnedFallback() alone reads false in auto mode, so the
      * reference-file indexer took a 429 burst's promotion for a provider change:
@@ -661,9 +723,7 @@ export class EmbeddingPipeline {
      */
     isRunningOnStandIn(): boolean {
         if (this.isRunningOnUnpinnedFallback()) return true;
-        return this.primaryReprobeTimer !== null
-            && this.provider !== null
-            && this.provider === this.fallbackProvider;
+        return this.provider !== null && Boolean(this.primaryReprobeTimer || this.choosingProvider);
     }
 
     /**
@@ -785,6 +845,10 @@ export class EmbeddingPipeline {
      * AND queue rows (crash after commit → queue drains on next launch). No orphan.
      */
     async requeueMeetingForReindex(meetingId: string): Promise<void> {
+        if (this.stopped) return;
+        // Into the space now in use, also when it once went to the on-device model:
+        // it went there again each time, and was never found (2026-12-25).
+        this.fallbackMeetings.delete(meetingId);
         const chunks = this.clearAndQueueMeeting(meetingId);
         console.log(`[EmbeddingPipeline] Requeued meeting ${meetingId} for re-index (${chunks} chunks + summary, atomic)`);
 
@@ -840,6 +904,9 @@ export class EmbeddingPipeline {
      */
     stop(): void {
         this.stopped = true;
+        this.stopPrimaryReprobe();
+        if (this.returnTimer) clearTimeout(this.returnTimer);
+        this.returnTimer = null;
     }
 
     async processQueue(): Promise<void> {
@@ -849,8 +916,8 @@ export class EmbeddingPipeline {
             return;
         }
 
-        if (!this.provider) {
-            console.log('[EmbeddingPipeline] No provider, skipping queue processing');
+        if (!this.provider || this.choosingProvider) {
+            console.log('[EmbeddingPipeline] No provider yet, skipping queue processing');
             return;
         }
 
@@ -872,9 +939,12 @@ export class EmbeddingPipeline {
             // loop. Yield to any in-flight manual/WTA answer between items so a
             // post-meeting embedding backlog can't make live questions lag.
             const { ForegroundGate } = require('../services/ForegroundGate') as typeof import('../services/ForegroundGate');
+            let batchFailures = 0;
+            let askedWaits = 0;
             while (true) {
                 await ForegroundGate.waitUntilIdle();
-                if (this.stopped) break;
+                // initialize() starts the queue again with the provider it brings.
+                if (this.stopped || this.choosingProvider) break;
                 // Fetch next pending item. Items marked for local fallback (retry_count = -1)
                 // are also eligible, so we use a broad filter.
                 //
@@ -899,6 +969,7 @@ export class EmbeddingPipeline {
 
                 if (!pending) {
                     console.log('[EmbeddingPipeline] Queue empty');
+                    this.scheduleReturn();
                     break;
                 }
 
@@ -934,16 +1005,24 @@ export class EmbeddingPipeline {
                 }
 
                 // Mark as processing
-                this.db.prepare(
-                    `UPDATE embedding_queue SET status = 'processing' WHERE id = ?`
-                ).run(pending.id);
+                const pieces: QueueRow[] = [pending, ...(batchFailures < 2 ? this.piecesWith(pending, activeProvider) : [])];
+                const take = this.db.prepare(`UPDATE embedding_queue SET status = 'processing' WHERE id = ?`);
+                const giveBack = this.db.prepare(`UPDATE embedding_queue SET status = 'pending' WHERE id = ? AND status = 'processing'`);
+                for (const { id } of pieces) take.run(id);
 
                 try {
+                    if (pieces.length > 1) {
+                        await this.embedChunksTogether(pieces, activeProvider);
+                        batchFailures = 0;
+                        askedWaits = 0;
+                        continue;
+                    }
                     if (pending.chunk_id) {
                         await this.embedChunk(pending.chunk_id, activeProvider);
                     } else {
                         await this.embedMeetingSummary(pending.meeting_id, activeProvider);
                     }
+                    askedWaits = 0;
 
                     // The embed call awaited above may have outlived a shutdown;
                     // never write to a database that may already be closed. The
@@ -959,6 +1038,17 @@ export class EmbeddingPipeline {
 
                 } catch (error: any) {
                     if (this.stopped) break;
+                    for (const { id } of pieces) giveBack.run(id);
+                    // Of several only the first counts as failed, and is tried again by
+                    // itself: one text the provider refuses cannot hold up the others.
+                    if (pieces.length > 1) batchFailures += 1;
+                    const asked = useFallback ? null : askedToWaitMs(error);
+                    if (asked !== null && askedWaits < MAX_ASKED_WAITS) {
+                        askedWaits += 1;
+                        console.warn(`[EmbeddingPipeline] ${activeProvider.name} asks to wait (${error.message}); going on in ${Math.round(asked / 1000)}s.`);
+                        await this.delay(asked);
+                        continue;
+                    }
                     const newRetryCount = (pending.retry_count === -1 ? 0 : pending.retry_count) + 1;
                     console.error(
                         `[EmbeddingPipeline] Error processing queue item ${pending.id} ` +
@@ -1278,11 +1368,7 @@ export class EmbeddingPipeline {
         // The pinned space is back. Any re-index that was deferred while a
         // stand-in was active is now the RIGHT thing to run — and it is what
         // reconciles anything indexed at the stand-in's width during the gap.
-        if (wasUnpinned && !this.isRunningOnUnpinnedFallback()) {
-            try { this.onPinnedSpaceRestored?.(); } catch (e: any) {
-                console.warn('[EmbeddingPipeline] Deferred re-index re-arm threw (non-fatal):', e?.message || e);
-            }
-        }
+        if (wasUnpinned && !this.isRunningOnUnpinnedFallback()) this.noteStandInEnded();
         try {
             this.db.prepare("INSERT OR REPLACE INTO app_state (key, value) VALUES ('last_embedding_space', ?)").run(fallback.space);
         } catch (dbErr: any) {
@@ -1571,6 +1657,10 @@ export class EmbeddingPipeline {
      */
     private queryRetryBackoffMs: number[] = QUERY_RETRY_BACKOFF_MS;
     private primaryReprobeTimer: ReturnType<typeof setInterval> | null = null;
+    private firstReprobeTimer: ReturnType<typeof setTimeout> | null = null;
+    private reprobed: IEmbeddingProvider | null = null;
+    /** Re-probes left before the app settles on the stand-in (AUTO_BOOT_REPROBES); null: as many as it takes. */
+    private reprobesLeft: number | null = null;
 
     /** One success clears the streak — the bar is CONSECUTIVE failures. */
     private noteQuerySuccess(): void {
@@ -1596,7 +1686,9 @@ export class EmbeddingPipeline {
      * one.
      */
     private schedulePrimaryReprobe(primary: IEmbeddingProvider): void {
-        if (this.primaryReprobeTimer) return;
+        if (this.primaryReprobeTimer && this.reprobed === primary) return;
+        this.stopPrimaryReprobe();
+        this.reprobed = primary;
         this.primaryReprobeTimer = setInterval(() => { void this.reprobePrimaryOnce(primary); }, PRIMARY_REPROBE_INTERVAL_MS);
         // Never hold the event loop open for a background probe.
         (this.primaryReprobeTimer as unknown as { unref?: () => void }).unref?.();
@@ -1612,9 +1704,12 @@ export class EmbeddingPipeline {
             this.stopPrimaryReprobe();
             return true;
         }
+        const generation = this.initGeneration;
+        const isStale = () => this.stopped || generation !== this.initGeneration || (this.reprobed ?? primary) !== primary;
         try {
             await primary.embedQuery('probe');
         } catch (error: any) {
+            if (isStale()) return false;
             // Still down; try again later — but SAY SO, and why. This was a bare
             // `catch { return false }`: measured 2026-09-19, a session sat on
             // the bundled model for four minutes, the re-probe announced at
@@ -1622,16 +1717,24 @@ export class EmbeddingPipeline {
             // line about it. One line per failed re-probe (at most one a minute).
             const status = error?.status ? `HTTP ${error.status} · ` : '';
             console.warn(`[EmbeddingPipeline] ${primary.name} re-probe failed (${status}${describeProbeError(error)}); still on the fallback, retrying in ${PRIMARY_REPROBE_INTERVAL_MS / 1000}s.`);
+            if (this.reprobesLeft !== null && --this.reprobesLeft <= 0) {
+                console.warn(`[EmbeddingPipeline] ${primary.name} has not been reachable since the start; settling on ${this.provider?.name} for this session.`);
+                this.stopPrimaryReprobe();
+                this.noteStandInEnded();
+            }
             return false;
         }
+        if (isStale()) return false;               // another provider was chosen meanwhile
         console.log(
             `[EmbeddingPipeline] ${primary.name} recovered — demoting the fallback and `
             + `restoring the ${primary.space} space (no re-index: the persisted vectors `
             + `are already in it).`
         );
+        this.stopPrimaryReprobe();                 // first: whoever is told below asks isRunningOnStandIn()
         this.promoteFallbackProvider(primary);     // idempotent; persists the space
         this.queryFailureHistory = [];
-        this.stopPrimaryReprobe();
+        // For what the stand-in indexed. (The line above tells it when the provider is pinned.)
+        if (!this.pinnedProviderName) this.noteStandInEnded();
         // What waited for it (see processQueue). Nothing else starts the queue
         // before the next meeting ends or the app is opened again.
         this.processQueue().catch((err: any) => {
@@ -1641,9 +1744,57 @@ export class EmbeddingPipeline {
     }
 
     private stopPrimaryReprobe(): void {
-        if (!this.primaryReprobeTimer) return;
-        clearInterval(this.primaryReprobeTimer);
+        if (this.firstReprobeTimer) clearTimeout(this.firstReprobeTimer);
+        if (this.primaryReprobeTimer) clearInterval(this.primaryReprobeTimer);
+        this.firstReprobeTimer = null;
         this.primaryReprobeTimer = null;
+        this.reprobed = null;
+        this.reprobesLeft = null;
+    }
+
+    private noteStandInEnded(): void {
+        try { this.onPinnedSpaceRestored?.(); } catch (e: any) {
+            console.warn('[EmbeddingPipeline] Deferred re-index re-arm threw (non-fatal):', e?.message || e);
+        }
+    }
+
+    /**
+     * A meeting that went to the on-device model because the provider failed a few
+     * times in a row is given back to it once it answers. Questions are searched
+     * with the provider's vectors: after nine seconds without a network at the end
+     * of a meeting, it was not found until the app was opened again (2026-12-25).
+     */
+    private scheduleReturn(): void {
+        if (this.returnTimer || this.stopped) return;
+        if (![...this.fallbackMeetings].some((id) => !this.returnedMeetings.has(id))) return;
+        this.returnTimer = setTimeout(() => {
+            this.returnTimer = null;
+            void this.returnFallbackMeetings();
+        }, PRIMARY_REPROBE_INTERVAL_MS);
+        (this.returnTimer as unknown as { unref?: () => void }).unref?.();
+    }
+
+    private async returnFallbackMeetings(): Promise<void> {
+        const provider = this.provider;
+        // On a stand-in: reprobePrimaryOnce starts the queue when the provider is back, and that comes here again.
+        if (this.stopped || !provider || provider === this.fallbackProvider || this.isRunningOnStandIn()) return;
+        try {
+            await provider.embedQuery('probe');
+        } catch (error: any) {
+            // A key that has ended needs another one, and that starts everything over.
+            if (!error?.permanentAuthFailure) this.scheduleReturn();
+            return;
+        }
+        if (this.stopped || this.provider !== provider || this.isRunningOnStandIn()) return;
+        for (const id of [...this.fallbackMeetings]) {
+            if (this.returnedMeetings.has(id)) continue;
+            this.returnedMeetings.add(id);          // once: what fails there again waits for the next start
+            this.fallbackMeetings.delete(id);
+            this.clearAndQueueMeeting(id);
+        }
+        await this.processQueue().catch((err: any) => {
+            console.warn('[EmbeddingPipeline] The queue did not start for the meetings given back:', err?.message || err);
+        });
     }
 
     /**
@@ -1722,6 +1873,58 @@ export class EmbeddingPipeline {
         });
     }
 
+    /** The other pieces of its meeting that go into one request with `pending`. None for a model on this computer. */
+    private piecesWith(pending: QueueRow, provider: IEmbeddingProvider): QueueRow[] {
+        const most = Math.min(provider.maxBatchSize ?? MEETING_BATCH, MEETING_BATCH);
+        if (!pending.chunk_id || pending.retry_count !== 0 || !EmbeddingProviderResolver.isHosted(provider.name)) return [];
+        return this.db.prepare(`
+            SELECT * FROM embedding_queue
+            WHERE meeting_id = ? AND id != ? AND chunk_id IS NOT NULL AND status = 'pending' AND retry_count = 0
+            ORDER BY created_at ASC, id ASC LIMIT ?
+        `).all(pending.meeting_id, pending.id, most - 1) as QueueRow[];
+    }
+
+    /** embedChunk for several pieces of one meeting, in one request, and their queue rows. */
+    private async embedChunksTogether(pieces: readonly QueueRow[], provider: IEmbeddingProvider): Promise<void> {
+        const textOf = this.db.prepare('SELECT cleaned_text AS text FROM chunks WHERE id = ?');
+        // Without those that are gone with their meeting.
+        const sent = pieces.flatMap((piece) => {
+            const row = textOf.get(piece.chunk_id) as { text: string } | undefined;
+            return row ? [{ piece, text: row.text }] : [];
+        });
+        const vectors = sent.length ? await this.embedBatchWithTimeout(provider, sent.map((s) => s.text)) : [];
+        // As in processQueue: nothing is written to a database that may be closed.
+        if (this.stopped) return;
+        if (vectors.length !== sent.length) throw new Error(`${provider.name} returned ${vectors.length} vectors for ${sent.length} chunks`);
+
+        const vectorOf = new Map(sent.map(({ piece }, i) => [piece.id, vectors[i]]));
+        const completed = this.db.prepare(`UPDATE embedding_queue SET status = 'completed', processed_at = ? WHERE id = ?`);
+        const again = this.db.prepare(`UPDATE embedding_queue SET status = 'pending', retry_count = 1, error_message = ? WHERE id = ?`);
+        for (const { id, chunk_id } of pieces) {
+            const vector = vectorOf.get(id);
+            try {
+                if (vector) this.vectorStore.storeEmbedding(chunk_id as number, vector);
+                completed.run(new Date().toISOString(), id);
+            } catch (error: any) {
+                if (!error?.unusableEmbedding) throw error;
+                again.run(error.message, id);          // by itself next time, as in processQueue
+            }
+        }
+        this.stampMeeting(pieces[0].meeting_id, provider);
+        console.log(`[EmbeddingPipeline] Embedded ${sent.length} chunks of meeting ${pieces[0].meeting_id} via ${provider.name}`);
+    }
+
+    /** Notes which space the meeting's vectors are in, with the first of them. */
+    private stampMeeting(meetingId: string, provider: IEmbeddingProvider): void {
+        try {
+            this.db.prepare(
+                'UPDATE meetings SET embedding_provider = ?, embedding_dimensions = ?, embedding_space = ? WHERE id = ? AND embedding_provider IS NULL'
+            ).run(provider.name, provider.dimensions, provider.space, meetingId);
+        } catch (e) {
+            // Non-fatal — metadata is for safety filtering, not critical path
+        }
+    }
+
     /**
      * Embed a single chunk using the given provider (defaults to this.provider).
      */
@@ -1739,14 +1942,7 @@ export class EmbeddingPipeline {
         const embedding = await this.embedWithTimeout(p, row.cleaned_text, `chunk ${chunkId}`);
         this.vectorStore.storeEmbedding(chunkId, embedding);
 
-        // Record provider metadata on the meeting after first successful embedding
-        try {
-            this.db.prepare(
-                'UPDATE meetings SET embedding_provider = ?, embedding_dimensions = ?, embedding_space = ? WHERE id = ? AND embedding_provider IS NULL'
-            ).run(p.name, p.dimensions, p.space, row.meeting_id);
-        } catch (e) {
-            // Non-fatal — metadata is for safety filtering, not critical path
-        }
+        this.stampMeeting(row.meeting_id, p);
 
         console.log(`[EmbeddingPipeline] Embedded chunk ${chunkId} via ${p.name}`);
     }
@@ -1792,13 +1988,7 @@ export class EmbeddingPipeline {
         // P2-8: record provider metadata on the meeting row so that provider-switch
         // compatibility checks (which gate search queries by embedding_provider) also
         // cover meetings whose only embedding is a summary (no chunks).
-        try {
-            this.db.prepare(
-                'UPDATE meetings SET embedding_provider = ?, embedding_dimensions = ?, embedding_space = ? WHERE id = ? AND embedding_provider IS NULL'
-            ).run(p.name, p.dimensions, p.space, meetingId);
-        } catch (e) {
-            // Non-fatal — metadata is for safety filtering, not critical path
-        }
+        this.stampMeeting(meetingId, p);
 
         console.log(`[EmbeddingPipeline] Embedded summary for meeting ${meetingId} via ${p.name}`);
     }

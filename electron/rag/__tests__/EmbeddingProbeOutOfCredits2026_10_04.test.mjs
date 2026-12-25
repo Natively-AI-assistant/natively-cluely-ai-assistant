@@ -82,10 +82,16 @@ describe('the startup probe', () => {
   });
 
   test('a pinned provider that is out of credits is still handed back for re-probing', async () => {
-    const src = (await import('node:fs')).readFileSync(path.resolve(root, 'electron/rag/EmbeddingProviderResolver.ts'), 'utf8');
-    assert.match(src, /if \(outcome === 'transient' && chosenProvider && provider\.name === chosenProvider/);
-    const quota = src.slice(src.indexOf('lastProbeError?.quotaExhausted'));
-    assert.match(quota.slice(0, 260), /return 'transient';/);
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+      if (!String(url).includes('api.openai.com')) throw new Error('offline');
+      return new Response(NO_CREDITS_BODY, { status: 429, statusText: 'Too Many Requests' });
+    };
+    const resolve = (config) => quiet(() => EmbeddingProviderResolver.resolveWithDemotion({ openaiKey: 'sk-test', ...config }));
+    try {
+      assert.equal((await resolve({ embeddingMode: 'manual', embeddingProvider: 'openai' })).demotedPinned?.name, 'openai');
+      assert.equal((await resolve({ embeddingMode: 'auto' })).demotedPinned, null, 'one the user never chose is not waited for');
+    } finally { globalThis.fetch = realFetch; }
   });
 
   test('an ordinary rate limit still gets the full retry budget', async () => {
