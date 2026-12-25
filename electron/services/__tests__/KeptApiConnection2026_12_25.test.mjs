@@ -137,6 +137,36 @@ describe('a connection that turns out to be closed at the moment of the request'
     assert.equal(state.failures.length, 1);
   });
 
+  // After a stopped answer, after "Connection: close" and beside another question there is no open connection to use:
+  // the question goes out on a new one, and a new one was not closed before.
+  for (const [how, before] of [
+    ['after an answer that was stopped', async ({ fetch }) => {
+      const stop = new AbortController();
+      answer = (_n, _req, res) => { res.write('first '); };
+      const running = await fetch(`${API}/v1/chat`, { method: 'POST', body: 'long', signal: stop.signal });
+      const reader = running.body.getReader(); await reader.read(); stop.abort(); await reader.read().catch(() => {}); await sleep(50);
+    }],
+    ['after the server closed the connection behind an answer', async ({ ask }) => {
+      answer = (_n, _req, res) => { res.setHeader('connection', 'close'); res.end('ok'); };
+      await ask('last on this one'); await sleep(50);
+    }],
+    ['beside another question', async ({ ask }) => {
+      answer = (_n, _req, res) => setTimeout(() => res.end('ok'), 400);
+      void ask('takes long').catch(() => {}); await sleep(50);
+    }],
+  ]) {
+    test(`${how}: a question the server took on a new connection is not sent again`, async () => {
+      const pc = computer();
+      await pc.ask('one');
+      await before(pc);
+      answer = (_n, req) => setTimeout(() => req.socket.destroy(), 150);
+      await assert.rejects(pc.ask('two'), TypeError);
+      await sleep(300);
+      assert.equal(seen.filter(([, , body]) => body === 'two').length, 1);
+      assert.equal(pc.state.failures.length, 1);
+    });
+  }
+
   test('a question that was cancelled is not sent again, and the next one still finds an open connection', async () => {
     const { ask } = computer();
     answer = (_n, _req, res) => setTimeout(() => res.end('ok'), 30);
