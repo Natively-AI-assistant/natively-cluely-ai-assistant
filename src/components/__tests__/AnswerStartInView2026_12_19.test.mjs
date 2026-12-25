@@ -149,10 +149,10 @@ test('each chat row carries its id, which is how the held row is found', () => {
   assert.match(src, /querySelector<HTMLElement>\(`\[data-msg-id="\$\{CSS\.escape\(holdId\)\}"\]`\)/);
 });
 
-test('Code Hint, which opens no placeholder, drops an earlier hold before its answer arrives', () => {
+test('Code Hint drops an earlier hold before its answer arrives, and is followed to its end', () => {
   // Review 12-19: a finished held answer stays active, so a code hint with no
-  // screenshot (no scrollToLatest, no placeholder) hit the Auto Answer arm in
-  // queueToken and streamed below the fold.
+  // screenshot (no scrollToLatest, no placeholder then) hit the Auto Answer arm
+  // in queueToken and streamed below the fold.
   const src = overlay();
   const at = src.indexOf('const handleCodeHint = async () => {');
   const body = src.slice(at, src.indexOf('const handleBrainstorm = async () => {'));
@@ -160,5 +160,7 @@ test('Code Hint, which opens no placeholder, drops an earlier hold before its an
   const release = body.indexOf('releaseAnswerStartHold();');
   assert.ok(release > 0, 'handleCodeHint releases the hold');
   assert.ok(release < body.indexOf('setMessages('), 'before the question card is added');
-  assert.doesNotMatch(body, /prepareIntelligenceStreamPlaceholder/);
+  // Since 2026-12-25 it has a row of its own, as Brainstorm (the hint landed under whatever
+  // was asked meanwhile). That row's hold goes at once: Code Hint never kept its start in view.
+  assert.match(body, /const answerRowId = prepareIntelligenceStreamPlaceholder\('what_to_answer'\);\s*namedAnswerRowRef\.current\.code_hint = answerRowId;\s*releaseAnswerStartHold\(\);/);
 });

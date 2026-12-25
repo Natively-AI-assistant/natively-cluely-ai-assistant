@@ -196,12 +196,12 @@ describe('the overlay takes an empty bubble away when nothing came back', () => 
 
   test('Recap', () => {
     const body = bodyOf('handleRecap', 'handleFollowUpQuestions');
-    assert.match(body, /const result = await window\.electronAPI\.generateRecap\(\);\s*(\/\/[^\n]*\n\s*)*if \(!result\?\.summary\) discardEmptyPlaceholder\('recap'\);/);
+    assert.match(body, /const result = await window\.electronAPI\.generateRecap\(\);\s*(\/\/[^\n]*\n\s*)*if \(!result\?\.summary\) discardEmptyPlaceholder\('recap', rowId\);/);
   });
 
   test('Follow-up questions', () => {
     const body = bodyOf('handleFollowUpQuestions', 'handleClarify');
-    assert.match(body, /const result = await window\.electronAPI\.generateFollowUpQuestions\(\);\s*(\/\/[^\n]*\n\s*)*if \(!result\?\.questions\) discardEmptyPlaceholder\('follow_up_questions'\);/);
+    assert.match(body, /const result = await window\.electronAPI\.generateFollowUpQuestions\(\);\s*(\/\/[^\n]*\n\s*)*if \(!result\?\.questions\) discardEmptyPlaceholder\('follow_up_questions', rowId\);/);
   });
 
   // Found in review: a stream that failed after its first words left them in

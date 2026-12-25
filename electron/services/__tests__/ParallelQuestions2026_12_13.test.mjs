@@ -118,8 +118,9 @@ describe('wiring', () => {
     assert.match(ipc, /_chatStreams\.finish\(event\.sender\.id, myController\);/);
   });
   test('overlay: both send paths park the earlier answer, register the card and send it', () => {
-    assert.equal((ui.match(/parkChatForNewQuestion\(\);/g) || []).length, 2, 'typed and spoken; the phone path keeps its own rule');
-    assert.equal((ui.match(/desktopChatRowsRef\.current\.add\(placeholderId\);/g) || []).length, 2);
+    // Typed, spoken, and since 2026-12-25 a question asked on the phone.
+    assert.equal((ui.match(/parkChatForNewQuestion\(\);/g) || []).length, 3);
+    assert.equal((ui.match(/desktopChatRowsRef\.current\.add\(placeholderId\);/g) || []).length, 3);
     assert.equal((ui.match(/parallel: true, clientRequestId: placeholderId/g) || []).length, 3);
   });
   test('overlay: token, done and error route a tied stream before the stale guard drops it', () => {
@@ -144,7 +145,8 @@ describe('wiring', () => {
     assert.ok(started.indexOf('closeStoppedChatCards(') < started.indexOf('startedIsNewestQuestion('));
   });
   test('overlay: a spoken question resumed after the transcript search claims the stream only if still the newest', () => {
-    assert.match(ui, /const claimDesktopChat = \(\) => \{\n\s+if \(newestChatRowRef\.current !== placeholderId\) return;\n\s+chatStreamIdRef\.current = null;\n\s+chatStreamSourceRef\.current = 'desktop';[\s\S]{0,200}awaitingChatStreamStartRef\.current = true;/);
+    // The slot's claim only while the card holds it: a phone question may have taken it (2026-12-25).
+    assert.match(ui, /const claimDesktopChat = \(\) => \{\n\s+if \(newestChatRowRef\.current !== placeholderId\) return;\n(?:\s+\/\/[^\n]*\n)*\s+if \(streamingMsgIdRef\.current === placeholderId\) \{\n\s+chatStreamIdRef\.current = null;\n\s+chatStreamSourceRef\.current = 'desktop';\n\s+\}[\s\S]{0,200}awaitingChatStreamStartRef\.current = true;/);
     assert.match(ui, /if \(ragResult\?\.success \|\| !desktopChatRowsRef\.current\.has\(placeholderId\)\) \{\n\s+endBoundChatRow\(placeholderId\);\n\s+return;/);
   });
   test('overlay: both catches decide "a newer question exists" by the newest card, and mark their own card by id', () => {
