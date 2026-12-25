@@ -107,6 +107,10 @@ export interface Outage {
     /** How many lines the transcript had when it ended, and the time of the last of them. */
     linesBefore: number;
     afterMs: number;
+    /** So far its audio was heard again already, while it still lasted. */
+    heardToMs: number;
+    /** It was asked for, and nothing came back from a service that may not work. */
+    noAnswer?: boolean;
 }
 
 export const GAP_DEFAULTS = {
@@ -133,7 +137,7 @@ export const GAP_DEFAULTS = {
     quietSpeechRms: 60,
     /** Twice the room's own level is speech, between the two above. A louder room is known after a few seconds. */
     roomRiseMs: 3_000,
-    /** What was heard again without a word in it is known as noise this long after the last text. */
+    /** What was heard again without a word in it is known as noise this long after the last text; each time it comes back twice as long, up to eight times. */
     noiseKeepMs: 180_000,
     /** Wait after recovery before transcribing, so the provider's own flush lands first. */
     settleMs: 8_000,
@@ -181,6 +185,10 @@ export const GAP_DEFAULTS = {
     /** Clips no transcriber could take are tried again after this long, twice that, and four times. */
     retryMs: 20_000,
     retries: 3,
+    /** Live text this long before a clip is heard again, or since: the service works. */
+    worksMs: 10_000,
+    /** A clip with this much speech and not a word of text is heard once more. */
+    emptyClipMs: 2_000,
 } as const;
 
 export type GapOptions = { -readonly [K in keyof typeof GAP_DEFAULTS]: number };
@@ -452,8 +460,8 @@ function wordsAt(text: string): Array<{ word: string; start: number; end: number
  * A word heard differently the second time costs three heard alike.
  */
 function repeatedWords(prev: readonly string[], next: readonly string[]): number {
-    const a = prev.slice(-60);
-    const b = next.slice(0, 60);
+    const a = prev.slice(-90);
+    const b = next.slice(0, 90);
     // Edit distance between the first j words of b and any stretch that ends where a ends.
     let row = Array.from({ length: b.length + 1 }, (_, j) => j);
     for (const word of a) {
@@ -592,6 +600,7 @@ export class SttGapTracker {
     reopened = false;
     /** When the last error came. */
     lastErrorMs = 0;
+    private lastStallMs = 0;
     /** When the connection that is open now opened. */
     openedAtMs = 0;
     /** The last stall's audio was heard a second time, and there was no word in it. */
@@ -609,7 +618,7 @@ export class SttGapTracker {
     private lastWasFinal = false;
     level: SpeechLevel;
     /** A fan, typing, music: so loud was what was heard a second time and had no word in it. */
-    private noise = { rms: 0, untilMs: 0 };
+    private noise = { rms: 0, untilMs: 0, times: 0 };
 
     constructor(
         readonly source: SttSource,
@@ -684,12 +693,27 @@ export class SttGapTracker {
     noWordsIn(outage: Outage, nowMs: number): void {
         // The other side's voice out of the loudspeakers aside: that gives no text either.
         const rms = 1.1 * this.loudness(this.ring.range(outage.startMs, outage.recoveredAtMs ?? nowMs).filter((f) => !f.echo), 0.1);
-        if (rms) this.noise = { rms: Math.max(rms, nowMs < this.noise.untilMs ? this.noise.rms : 0), untilMs: nowMs + this.opts.noiseKeepMs };
+        if (!rms) return;
+        // A voice no louder than that has been written down since: it would not be missed when the connection dies.
+        const voice = this.loudness(this.ring.range(this.textAtMs - 5_000, this.textAtMs), 0.04);
+        if (voice && voice < 1.3 * rms) return;
+        const keepMs = this.opts.noiseKeepMs * 2 ** Math.min(3, this.noise.times);
+        this.noise = { rms: Math.max(rms, nowMs < this.noise.untilMs ? this.noise.rms : 0), untilMs: nowMs + keepMs, times: this.noise.times + 1 };
     }
+
+    /** There was a voice in it after all. */
+    forgetNoise(): void {
+        this.noise = { rms: 0, untilMs: 0, times: 0 };
+        this.heardNothing = false;
+    }
+
+    /** Somebody was speaking here when it began, or has since. */
+    spokeAround(outage: Outage): boolean { return this.hadTextSince(outage.startMs); }
 
     private beginStall(nowMs: number): void {
         // A stall during an open outage keeps that outage (its start is the hole's start).
         if (!this.outage) this.openOutage('stall', this.unansweredFrom(nowMs), this.unansweredFrom(nowMs));
+        this.lastStallMs = nowMs;
         this.consecutiveStalls++;
         this.quietSinceMs = nowMs;
         this.speechMsSinceQuiet = 0;
@@ -727,6 +751,9 @@ export class SttGapTracker {
     }
 
     hadTextSince(ms: number): boolean { return this.textAtMs >= ms; }
+
+    /** Within a sentence, or right behind it. */
+    isSpeaking(nowMs: number): boolean { return nowMs - this.loudAtMs < CLIP_DEFAULTS.breakSilenceMs; }
 
     /** Text came of what was heard here at `atMs`. */
     private gaveText(atMs: number): boolean {
@@ -820,6 +847,7 @@ export class SttGapTracker {
             while (this.textTimes.length && this.textTimes[0] < nowMs - this.opts.capMs) this.textTimes.shift();
             if (!this.textTimes.length || nowMs - this.textTimes[this.textTimes.length - 1] >= 200) this.textTimes.push(nowMs);
             // Words, and nothing louder than the noise was heard: it was a voice. (The first come after 0.3 s of it.)
+            this.noise.times = 0;
             if (nowMs < this.noise.untilMs) this.noise.untilMs = this.loudness(this.ring.range(nowMs - 5_000, nowMs), 0.04) < 1.3 * this.noise.rms ? 0 : nowMs + this.opts.noiseKeepMs;
         }
         this.lastWasFinal = isFinal;
@@ -836,13 +864,35 @@ export class SttGapTracker {
         const closed = this.outage;
         if (!closed) return null;
         closed.recoveredAtMs = nowMs;
-        closed.linesBefore = this.lines;
-        closed.afterMs = this.lastLineMs;
+        this.markLines(closed);
         this.outage = null;
         this.lastOutage = closed;
         this.dropWarned = false;
         return closed;
     }
+
+    /** What the transcript has until now is what stands before the outage. */
+    markLines(outage: Outage): void {
+        outage.linesBefore = this.lines;
+        outage.afterMs = this.lastLineMs;
+    }
+
+    /**
+     * The audio of the outage up to `atMs` was heard again. That ends it, unless the connection was lost
+     * another time since, or something was said that no text has come of: it goes on from there.
+     */
+    settle(outage: Outage, atMs: number, nowMs: number): void {
+        outage.heardToMs = atMs;
+        if (this.outage !== outage) return;
+        this.unansweredFromMs = Math.max(this.unansweredFromMs, atMs);
+        if (this.lastErrorMs > atMs || this.lastStallMs > atMs) return;
+        const level = this.speechFrom(nowMs);
+        const saidMs = this.ring.range(atMs, nowMs).reduce((ms, f) => ms + (f.rms >= level && f.echo !== 'voice' ? f.durMs : 0), 0);
+        if (saidMs < CLIP_DEFAULTS.minSpeechMs) this.closeOutage(nowMs);
+    }
+
+    /** Something was said here since the last text, and by now it should have come. */
+    get isUnanswered(): boolean { return !!this.outage || this.speechMsSinceQuiet >= this.opts.stallSpeechMs; }
 
     noteRecovered(text: string, fromMs: number, toMs: number): void {
         this.recoveredLines.push({ text, fromMs, toMs });
@@ -886,10 +936,12 @@ export class SttGapTracker {
 
     /** What the transcript says right before the outage and right after it (with the sentence on screen). */
     linesAround(outage: Outage): { before: string; after: string } {
-        const before = this.liveFinals.filter((f) => f.no <= outage.linesBefore).slice(-3).map((f) => f.text);
-        // An outage that goes on where the last one was closed.
-        for (const r of this.recoveredLines) if (r.fromMs < outage.startMs && r.toMs > outage.startMs - 1_000) before.push(r.text);
-        const after = this.liveFinals.filter((f) => f.no > outage.linesBefore).slice(0, 5).map((f) => f.text);
+        // As many as a clip can repeat: a slow service's five short ones were fewer (2026-12-25).
+        const before = this.liveFinals.filter((f) => f.no <= outage.linesBefore).slice(-10).map((f) => f.text);
+        // An outage that goes on where the last one was closed, or where it was heard before.
+        const startMs = Math.max(outage.startMs, outage.heardToMs);
+        for (const r of this.recoveredLines) if (r.fromMs < startMs && r.toMs > startMs - 1_000) before.push(r.text);
+        const after = this.liveFinals.filter((f) => f.no > outage.linesBefore).slice(0, 40).map((f) => f.text);
         if (this.live) after.push(this.live.text);
         // And one that went on from here, when this one's audio is heard only at a later try.
         const endMs = outage.recoveredAtMs ?? Infinity;
@@ -920,6 +972,7 @@ export class SttGapTracker {
         this.openedAtMs = 0;
         this.heardNothing = false;
         this.lastErrorMs = 0;
+        this.lastStallMs = 0;
         this.lines = 0;
         this.lastLineMs = 0;
         this.quietSinceMs = null;
@@ -932,7 +985,7 @@ export class SttGapTracker {
         this.textTimes = [];
         this.lastWasFinal = false;
         this.level = new SpeechLevel(this.opts);
-        this.noise = { rms: 0, untilMs: 0 };
+        this.noise = { rms: 0, untilMs: 0, times: 0 };
     }
 
     private openOutage(reason: OutageReason, startMs: number, unansweredFromMs: number): void {
@@ -948,6 +1001,7 @@ export class SttGapTracker {
             droppedMs: 0,
             linesBefore: 0,
             afterMs: 0,
+            heardToMs: 0,
         };
         this.log('warn', `[SttGap] ${this.source}: transcript outage (${reason}); keeping its audio for recovery`);
     }
@@ -960,8 +1014,11 @@ export type RecoveryTranscriberKind = 'same-provider' | 'cloud' | 'local';
 export interface RecoveryTranscriber {
     id: string;
     kind: RecoveryTranscriberKind;
-    /** Text of the clip ('' for no speech). Throws when the transcriber failed. */
-    transcribe(clip: SpeechClip): Promise<string>;
+    /**
+     * Text of the clip ('' for no speech). Throws when the transcriber failed. While `patient` says so,
+     * a clip nothing has come of is waited for longer: the service may only be slow.
+     */
+    transcribe(clip: SpeechClip, patient?: () => boolean): Promise<string>;
     /** Called once the outage's clips are done. */
     dispose?(): void;
 }
@@ -1045,6 +1102,8 @@ export interface ReplayOptions {
     tailSilenceMs: number;
     /** Done after this long with no new transcript once the audio is in. */
     idleMs: number;
+    /** The same for the first one, when the caller is patient. */
+    firstTextMs: number;
     /** Hard limit beyond the feeding time. */
     timeoutPadMs: number;
     sleep: (ms: number) => Promise<void>;
@@ -1060,6 +1119,7 @@ export const REPLAY_DEFAULTS: ReplayOptions = {
     sliceMs: 100,
     tailSilenceMs: 1_200,
     idleMs: 3_000,
+    firstTextMs: 15_000,
     timeoutPadMs: 20_000,
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     now: () => Date.now(),
@@ -1082,7 +1142,7 @@ export function createReplayTranscriber(
     // The instance in use and where its events go for the clip being fed.
     let held: ReplayableStt | null = null;
     let heldRate = 0;
-    let sink: { finals: string[]; lastEventAt: number; lastError: Error | null; open: boolean } | null = null;
+    let sink: { finals: string[]; lastEventAt: number; lastError: Error | null; open: boolean; heard: boolean } | null = null;
     const close = (stt: ReplayableStt) => {
         try { stt.stop(); } catch { /* closing a private instance never matters */ }
         try { stt.removeAllListeners?.('transcript'); } catch { /* ignore */ }
@@ -1094,6 +1154,7 @@ export function createReplayTranscriber(
         stt.on('transcript', (s) => {
             if (!sink) return;
             sink.lastEventAt = o.now();
+            if (s?.text?.trim?.()) sink.heard = true;
             if (s?.isFinal && typeof s.text === 'string' && s.text.trim()) sink.finals.push(s.text.trim());
         });
         stt.on('error', (e) => { if (sink) sink.lastError = e instanceof Error ? e : new Error(String(e)); });
@@ -1107,10 +1168,10 @@ export function createReplayTranscriber(
     return {
         id,
         kind,
-        async transcribe(clip: SpeechClip): Promise<string> {
+        async transcribe(clip: SpeechClip, patient?: () => boolean): Promise<string> {
             // A reused instance keeps its rate; a clip at another rate gets a fresh one.
             if (held && heldRate !== clip.sampleRate) { close(held); held = null; }
-            const mine = { finals: [] as string[], lastEventAt: o.now(), lastError: null as Error | null, open: !o.saysWhenOpen };
+            const mine = { finals: [] as string[], lastEventAt: o.now(), lastError: null as Error | null, open: !o.saysWhenOpen, heard: false };
             sink = mine;
             const stt = open(clip.sampleRate);
             try {
@@ -1129,7 +1190,8 @@ export function createReplayTranscriber(
                 try { stt.finalize?.(); } catch { /* optional */ }
                 mine.lastEventAt = Math.max(mine.lastEventAt, o.now());
                 const deadline = feedStart + (clip.endMs - clip.startMs) / o.speed + o.timeoutPadMs;
-                const waiting = () => (mine.open ? o.now() - mine.lastEventAt < o.idleMs : !mine.lastError);
+                const idleMs = () => (!mine.heard && patient?.() ? Math.max(o.idleMs, o.firstTextMs) : o.idleMs);
+                const waiting = () => (mine.open ? o.now() - mine.lastEventAt < idleMs() : !mine.lastError);
                 while (waiting() && o.now() < deadline) {
                     await o.sleep(Math.min(250, o.idleMs));
                 }
@@ -1157,6 +1219,8 @@ export type GapLogger = (level: 'info' | 'warn', message: string) => void;
 
 interface RecoveryJob {
     outage: Outage;
+    /** The outage still lasts, for all we know: its audio up to here is asked for ahead of its end. */
+    upToMs?: number;
     clips?: SpeechClip[];
     tries: number;
     /** How often a microphone job let the other side's go first. */
@@ -1295,17 +1359,44 @@ export class SttGapRecoveryCoordinator {
      * text: a question asked during it, whose answer the other side then waited for, came into
      * the transcript when they spoke again, too late to be answered (2026-12-25).
      */
-    private closeQuietly(source: SttSource, outage: Outage | null): void {
+    private closeQuietly(source: SttSource, outage: Outage | null, waited: number = 0): void {
         const tracker = this.trackers[source];
         if (!outage || tracker.outage !== outage) return;
         // Noise in the room at the level of speech: it stalls again and again, and an hour of
         // it would be heard a second time, word for word nothing. The next text ends it.
         if (tracker.stallsInARow > 1 && tracker.heardNothing) { tracker.noWordsIn(outage, this.now()); return; }
-        if (source === 'system') this.otherSideDue++;
-        this.enqueue({ outage: tracker.closeOutage(this.now())!, tries: 0 });
+        // Not in the middle of a sentence: its text ends the outage, or its end is heard with it.
+        // A noise has no pause, and the ring keeps two minutes.
+        const unheardMs = this.now() - Math.max(outage.startMs, outage.heardToMs);
+        if (waited < 8 && unheardMs < 0.75 * this.opts.capMs && tracker.isSpeaking(this.now()) && this.deps.transcribers(source).length) {
+            this.later(() => this.closeQuietly(source, outage, waited + 1), 1_000);
+            return;
+        }
+        this.askAhead(outage, 0);
+    }
+
+    /**
+     * The outage goes on until its audio has been heard again. It ended here whatever came of that:
+     * a service that answers nothing for a while (its connections open, and it says no error) had
+     * nothing to say to the second connection either, which was taken for "no word in it", and all
+     * that was said until then was gone. 45 s of it: 580 of 2,237 words, 3.3.3 lost 25 (2026-12-25).
+     */
+    private askAhead(outage: Outage, tries: number): void {
+        const { source } = outage;
+        const tracker = this.trackers[source];
+        if (tracker.outage !== outage) return;
+        if (source === 'system' && tries === 0) this.otherSideDue++;
+        // Natively cannot be asked: its new connection was sent the audio, and that was all.
+        if (!this.deps.transcribers(source).length) { this.enqueue({ outage: tracker.closeOutage(this.now())!, tries }); return; }
+        tracker.markLines(outage);
+        this.enqueue({ outage, upToMs: this.now(), tries });
     }
 
     private enqueue(job: RecoveryJob): void {
+        const { outage } = job;
+        const { ring, level } = this.trackers[outage.source];
+        // Now, not when its turn comes: the other side's clips can take minutes, and the ring keeps two (2026-12-25).
+        job.clips ??= splitIntoSpeechClips(ring.range(Math.max(outage.startMs, outage.heardToMs), job.upToMs ?? outage.recoveredAtMs ?? this.now()), { speechRms: level.rms, ...this.deps.clipOptions });
         this.queue.push(job);
         this.kick();
     }
@@ -1426,14 +1517,16 @@ export class SttGapRecoveryCoordinator {
                 const { outage } = job;
                 const gen = this.generation;
                 try {
-                    const { ring, level } = this.trackers[outage.source];
-                    job.clips ??= splitIntoSpeechClips(ring.range(outage.startMs, outage.recoveredAtMs ?? this.now()), { speechRms: level.rms, ...this.deps.clipOptions });
+                    // Text has come before its turn, and that asks for all of it.
+                    const late = job.upToMs !== undefined && this.trackers[outage.source].outage !== outage;
+                    // Heard already, by one that was asked ahead of its end.
+                    const clips = late ? [] : (job.clips ?? []).filter((c) => job.tries > 0 || c.endMs > outage.heardToMs);
                     // The other side first: a microphone clip may be their voice out of the loudspeakers.
                     if (outage.source === 'mic' && (this.otherSideDue > 0 || this.trackers.system.outage) && (job.waited ?? 0) < 10) {
                         this.later(() => this.enqueue({ ...job, waited: (job.waited ?? 0) + 1 }), 3_000);
                         continue;
                     }
-                    await this.recover(job, job.clips);
+                    if (!late) await this.recover(job, clips);
                 } catch (e: any) {
                     this.log('warn', `[SttGap] ${outage.source}: recovery failed: ${e?.message ?? e}`);
                 }
@@ -1444,57 +1537,93 @@ export class SttGapRecoveryCoordinator {
         })();
     }
 
-    private async recover({ outage, tries }: RecoveryJob, clips: SpeechClip[]): Promise<void> {
+    private async recover({ outage, tries, upToMs }: RecoveryJob, clips: SpeechClip[]): Promise<void> {
         const gen = this.generation;
         const tracker = this.trackers[outage.source];
+        const other = this.trackers[outage.source === 'mic' ? 'system' : 'mic'];
         const transcribers = clips.length ? this.deps.transcribers(outage.source) : [];
         // Nobody can listen again (Natively). There was no word in it when the service has written the
         // other channel's since the reconnect; when it answers neither, the next connection may get one.
         if (!transcribers.length) {
-            const other = this.trackers[outage.source === 'mic' ? 'system' : 'mic'];
             tracker.heardNothing = outage.reason === 'stall' && !tracker.hadTextSince(tracker.openedAtMs)
                 && (other.hadTextSince(tracker.openedAtMs) || tracker.stallsInARow >= this.opts.unheardStalls);
             if (tracker.heardNothing) tracker.noWordsIn(outage, this.now());
         }
-        if (!clips.length) return;
+        if (!clips.length) {
+            if (upToMs !== undefined) tracker.settle(outage, upToMs, this.now());
+            return;
+        }
         if (!transcribers.length) {
             this.log('warn', `[SttGap] ${outage.source}: ${clips.length} missed clip(s), but no transcriber is allowed to recover them`);
             return;
         }
         let recovered = 0;
         const failed: SpeechClip[] = [];
-        const heard = { words: false };
+        const heard = { words: false, unsure: 0, empty: [] as SpeechClip[] };
         try {
-            recovered = await this.recoverClips(outage, clips, transcribers, gen, failed, heard);
+            recovered = await this.recoverClips(outage, upToMs, clips, transcribers, gen, failed, heard);
         } finally {
             for (const t of transcribers) { try { t.dispose?.(); } catch { /* ignore */ } }
         }
         if (gen !== this.generation) return;
-        tracker.heardNothing = outage.reason === 'stall' && !heard.words && failed.length === 0;
-        if (tracker.heardNothing) tracker.noWordsIn(outage, this.now());
+        const unheard = !heard.words && failed.length === 0;
+        // Nothing shows that the service works. After so many reconnects it is a noise all the same,
+        // unless the other side gets no answer either.
+        const noise = !heard.words && failed.length === heard.unsure && tracker.stallsInARow >= this.opts.unheardStalls && !other.isUnanswered;
+        // Its connection can have died as silently as the one before.
+        if (tries === 0 && heard.empty.length && tracker.spokeAround(outage)) this.later(() => this.enqueue({ outage, clips: heard.empty, tries: this.opts.retries }), this.opts.retryMs);
+        if (tries < this.opts.retries) {
+            tracker.heardNothing = outage.reason === 'stall' && (unheard || noise);
+            if (tracker.heardNothing) tracker.noWordsIn(outage, this.now());
+        } else if (heard.words) tracker.forgetNoise();
         this.log('info', `[SttGap] ${outage.source}: outage ${outage.id} (${outage.reason}) recovered ${recovered} line(s) from ${clips.length} clip(s)`);
+        if (upToMs !== undefined) {
+            if (heard.words || unheard) tracker.settle(outage, upToMs, this.now());
+            else {
+                outage.noAnswer ||= heard.unsure > 0;
+                // It goes on until a text shows that the service answers again. A question may be in it that everybody waits for.
+                if (!noise && tries < this.opts.retries && (outage.source === 'system' || failed.length > heard.unsure)) this.later(() => this.askAhead(outage, tries + 1), this.opts.retryMs * 2 ** tries);
+                return;
+            }
+        }
         // Dropped for good when the network was gone again at that moment (2026-12-25).
         if (failed.length && tries < this.opts.retries) this.later(() => this.enqueue({ outage, clips: failed, tries: tries + 1 }), this.opts.retryMs * 2 ** tries);
     }
 
-    /** `failed` takes the clips no transcriber could take; `heard` says whether there was a word in any other. */
-    private async recoverClips(outage: Outage, clips: SpeechClip[], transcribers: RecoveryTranscriber[], gen: number, failed: SpeechClip[], heard: { words: boolean }): Promise<number> {
+    /**
+     * `failed` takes the clips no transcriber could take, and those (`heard.unsure` of them) nothing came of
+     * while nothing showed that the service works, `heard.empty` the long ones it had no word for;
+     * `heard.words` says whether there was a word in any other.
+     */
+    private async recoverClips(outage: Outage, upToMs: number | undefined, clips: SpeechClip[], transcribers: RecoveryTranscriber[], gen: number, failed: SpeechClip[], heard: { words: boolean; unsure: number; empty: SpeechClip[] }): Promise<number> {
         const tracker = this.trackers[outage.source];
-        const endMs = outage.recoveredAtMs ?? this.now();
+        const endMs = upToMs ?? outage.recoveredAtMs ?? this.now();
+        const sinceMs = Math.min(this.now() - this.opts.worksMs, outage.recoveredAtMs ?? Infinity);
+        const works = () => this.trackers.mic.hadTextSince(sinceMs) || this.trackers.system.hadTextSince(sinceMs);
+        // A slow service was taken for one that heard no words. One long wait: a noise in every clip would hold up the rest.
+        let patient = true;
         let recovered = 0;
         let inARow = 0;
+        // Nothing came back the last time: its newest clip alone shows whether it does now.
+        const probe = upToMs !== undefined && !!outage.noAnswer && clips.length > 1;
+        if (probe) clips = [clips[clips.length - 1], ...clips.slice(0, -1)];
         for (const [i, clip] of clips.entries()) {
-            // Two in a row: it is not the clip. The rest waits with them.
-            if (inARow === 2) { failed.push(...clips.slice(i)); break; }
+            if (probe && i === 1 && heard.unsure) { failed.push(...clips.slice(1)); heard.unsure += clips.length - 1; break; }
+            // Two in a row: it is not the clip. The rest waits with them. Nor is it asked for twice:
+            // text has come meanwhile, and that asks for all of it.
+            if (inARow === 2 || (upToMs !== undefined && tracker.outage !== outage && !heard.words)) { failed.push(...clips.slice(i)); break; }
             if (gen !== this.generation) return recovered;
             // Behind anything the live path has queued.
             await new Promise<void>((r) => setImmediate(r));
             let text = '';
             let usedId = '';
+            // Known before it was asked: one that answered nothing until a moment ago has not heard this either.
+            let sure = works();
             for (const t of transcribers) {
                 try {
-                    text = (await t.transcribe(clip)).trim();
+                    text = (await t.transcribe(clip, () => patient && works())).trim();
                     usedId = t.id;
+                    if (t.kind === 'local') sure = true;
                     break;
                 } catch (e: any) {
                     this.log('warn', `[SttGap] ${outage.source}: ${t.id} could not transcribe a missed clip: ${e?.message ?? e}`);
@@ -1503,7 +1632,16 @@ export class SttGapRecoveryCoordinator {
             if (gen !== this.generation) return recovered;
             if (!usedId) { failed.push(clip); inARow++; continue; }
             inARow = 0;
-            if (!text) continue;
+            if (!text) {
+                if (!sure) { failed.push(clip); heard.unsure++; continue; }
+                patient = false;
+                if (clip.speechMs >= this.opts.emptyClipMs) heard.empty.push(clip);
+                continue;
+            }
+            // The service came back in the middle of this clip: its beginning went where the clips before it went.
+            const by = transcribers.find((t) => t.id === usedId);
+            if ((heard.unsure || outage.noAnswer) && !heard.words) try { text = (await by!.transcribe(clip, () => true)).trim() || text; } catch { /* what there is of it */ }
+            if (gen !== this.generation) return recovered;
             heard.words = true;
             const live = tracker.liveFinalsBetween(outage.startMs - 5_000, Math.min(this.now(), endMs + 40_000));
             if (tracker.live) live.push(tracker.live.text);   // on screen, and a line in a moment

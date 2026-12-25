@@ -185,12 +185,13 @@ test('stop while it is lost: nothing opens and nothing is said any more', () => 
   say(1);
   pass(2000);
   streams[0].fail(14, 'UNAVAILABLE');
+  assert.deepEqual(finals(), ['w1'], 'it was asked for its last words already');
   stt.stop();
   stt.notifySpeechEnded();
   say(2);
   pass(300_000);
   assert.equal(streams.length, 1);
-  assert.deepEqual(finals(), []);
+  assert.deepEqual(finals(), ['w1']);
 });
 
 test('Google refuses for good while the change is due: the next speech end asks no more', () => {
@@ -360,6 +361,38 @@ test('its connection has died: what was heard of the sentence is kept as cut off
   pass(60_000);
   assert.deepEqual(finals(), ['w1 w2', 'w4']);
   assert.equal(lost, 1);
+});
+
+test('it breaks right after its last words were asked for: they are kept at once, and the recovery is told', () => {
+  let lost = 0;
+  stt.on('stream-lost', () => lost++);
+  say(1, 2);
+  stt.finalize();
+  pass(200);
+  streams[0].fail(14, '14 UNAVAILABLE: read ECONNRESET');
+  streams[0].destroy();
+  assert.deepEqual(lines.filter((l) => l.isFinal), [{ text: 'w1 w2', isFinal: true, confidence: 1, cut: true }]);
+  assert.equal(lost, 1);
+  assert.deepEqual(errors, [], 'the next stream is not in trouble');
+  pass(2_000);
+  say(3);
+  streams.at(-1).pause();
+  pass(60_000);
+  assert.deepEqual(finals(), ['w1 w2', 'w3']);
+  assert.equal(lost, 1);
+});
+
+test('one that owes nothing breaks: nothing happens', async () => {
+  let lost = 0;
+  stt.on('stream-lost', () => lost++);
+  say(1);
+  streams[0].pause();
+  stt.finalize();
+  streams[0].fail(14, '14 UNAVAILABLE: read ECONNRESET');
+  streams[0].destroy();
+  await settle();
+  pass(60_000);
+  assert.deepEqual([finals(), lost, errors], [['w1'], 0, []]);
 });
 
 test('the user goes on talking meanwhile: their new sentence is not taken for the lost one', () => {
