@@ -1404,6 +1404,19 @@ export class ModesManager {
         return out;
     }
 
+    /**
+     * A meeting has started: take the active mode's files into memory, so that the first question
+     * does not wait for the disk (ModeHybridRetriever.readAhead). Only files that are searched: a
+     * set that fits the prompt is read whole.
+     */
+    public async readActiveReferencesAhead(): Promise<void> {
+        const mode = this.getActiveMode();
+        const files = mode ? this.getReferenceFiles(mode.id) : [];
+        const { isWholePackCorpus } = require('../context-intelligence/retrieval/mode-retrieval-port') as typeof import('../context-intelligence/retrieval/mode-retrieval-port');
+        if (files.length === 0 || isWholePackCorpus(files)) return;
+        await this.modeContextRetriever.readReferencesAhead(files, () => new Promise((resolve) => { setTimeout(resolve, 5); }));
+    }
+
     /** Kick indexing for every not-yet-ready file of a mode (mode activation prewarm). */
     public async prewarmModeReferenceIndex(modeId: string): Promise<void> {
         const files = this.getReferenceFiles(modeId);

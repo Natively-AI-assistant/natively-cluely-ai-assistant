@@ -8,7 +8,7 @@ import { VectorStore, ScoredChunk } from '../../rag/VectorStore';
 import { EmbeddingPipeline } from '../../rag/EmbeddingPipeline';
 import Database from 'better-sqlite3';
 import { buildDocumentMap, resolveTargetSections, sectionAwareChunksFromMap, selectTableOfContentsEntries, sentenceAwareWindows, tabularChunks } from './DocumentMap';
-import { wordsOf, buildLexicalStats, queryWeights, weightedOverlapScore, anchorTerms, anchorCoverage, corpusAnchorsQuestion, smallPoolAnchorsQuestion, isProbeFunctionWord, type LexicalStats } from './lexicalTokens';
+import { wordsOf, poolWords, buildLexicalStats, queryWeights, weightedOverlapScore, anchorTerms, anchorCoverage, corpusAnchorsQuestion, smallPoolAnchorsQuestion, isProbeFunctionWord, type LexicalStats } from './lexicalTokens';
 import { chunkerVersionOf, semanticChunks, normalizeLineEndings } from './semanticChunker';
 import { resolveRerankBudgetMs, rerankBudgetFitsDeadline, type RerankSurface } from '../reranking/rerankBudget';
 import { buildRerankPool, RERANK_CANDIDATE_POOL, resolveRerankPoolSize } from './rerankPool';
@@ -1375,6 +1375,45 @@ export class ModeHybridRetriever {
         return out;
     }
 
+    /** What readAhead last went through: the files as they were indexed then. */
+    private readAheadOf = '';
+
+    /**
+     * Take the files into memory before the first question needs them. That question read every
+     * stored vector from the disk and counted the words of every file, all in one go: five files
+     * of 200 pages, first question after a start, 1.3 s in which the app stood still (later ones
+     * 0.1 s, 2026-12-25). Here it is the same reading in small steps, `pause` between them. A
+     * question that comes meanwhile does the rest itself, as before.
+     */
+    public async readAhead(files: ModeReferenceFile[], pause: () => Promise<void>): Promise<void> {
+        const space = this.embeddingPipeline.getActiveSpaceKey?.() ?? null;
+        const state = JSON.stringify([space, ...files.map((file) => [file.id, this.persistedVectorStamp(file.id)])]);
+        if (state === this.readAheadOf) return;
+        this.readAheadOf = state;
+        const touch = this.db.prepare('SELECT substr(embedding, -1) FROM mode_reference_chunks WHERE file_id = ? AND chunk_index BETWEEN ? AND ?');
+        const words = new Map<string, Array<Set<string>>>();
+        let room = PERSISTED_VECTOR_CACHE_MAX;
+        for (const file of files) {
+            await pause();
+            if (this.removedFiles.has(file.id)) continue;
+            const pieces = this.getModeFileChunks([file]);
+            room -= pieces.length;
+            const stored = !!space && room >= 0 && this.getIndexState(file.id)?.status === 'ready'
+                && !this.needsReindexing(file) && !this.persistedVecCache.has(file.id);
+            const sets: Array<Set<string>> = [];
+            for (let from = 0; from < pieces.length; from += 64) {
+                await pause();
+                if (stored) touch.all(file.id, from, from + 63);
+                for (const piece of pieces.slice(from, from + 64)) sets.push(poolWords(piece.text));
+            }
+            words.set(file.id, sets);
+            if (stored && !this.removedFiles.has(file.id)) this.loadPersistedEmbeddings([file.id], space);
+        }
+        await pause();
+        const kept = files.filter((file) => !this.removedFiles.has(file.id));
+        this.lexicalStatsFor(this.getModeFileChunks(kept), kept.flatMap((file) => words.get(file.id) ?? []));
+    }
+
     /**
      * Parse mode reference files from JSON-serialized storage in mode_reference_files table
      */
@@ -1492,7 +1531,7 @@ export class ModeHybridRetriever {
      */
     private lexicalStatsCache: { pool: ChunkCandidate[]; stats: LexicalStats | null; index: Map<string, number> } | null = null;
 
-    private lexicalStatsFor(pool: ChunkCandidate[]): { stats: LexicalStats | null; index: Map<string, number> } {
+    private lexicalStatsFor(pool: ChunkCandidate[], counted?: Array<Set<string>>): { stats: LexicalStats | null; index: Map<string, number> } {
         if (this.lexicalStatsCache?.pool === pool) return this.lexicalStatsCache;
         // ACROSS QUESTIONS (autopilot 2026-11-27): getModeFileChunks() returns a new array every retrieve(), so the
         // identity check above never held from one question to the next and a ~500k-token file rebuilt its idf table
@@ -1506,7 +1545,7 @@ export class ModeHybridRetriever {
             this.lexicalStatsCache = { pool, stats: prev.stats, index: prev.index };
             return this.lexicalStatsCache;
         }
-        const stats = buildLexicalStats(pool.map((c) => c.text));
+        const stats = buildLexicalStats(pool.map((c) => c.text), counted);
         const index = new Map<string, number>();
         pool.forEach((c, i) => index.set(`${c.sourceId}:${c.chunkIndex}`, i));
         this.lexicalStatsCache = { pool, stats, index };
@@ -1561,8 +1600,8 @@ export class ModeHybridRetriever {
             && cached.chunkArrays.every((c, i) => c === chunkArrays[i])) {
             return cached;
         }
-        const texts = pool.map((c) => c.text);
-        this.probePoolCache = { chunkArrays, texts, stats: buildLexicalStats(texts) };
+        // The search's own statistics of the same pool, not a second set of them.
+        this.probePoolCache = { chunkArrays, texts: pool.map((c) => c.text), stats: this.lexicalStatsFor(pool).stats };
         return this.probePoolCache;
     }
 
