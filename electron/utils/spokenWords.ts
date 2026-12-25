@@ -50,6 +50,18 @@ export function wordsOfRun(run: string): string[] {
     return run.match(STRETCH)!.flatMap((part) => (UNSPACED_LETTER.test(part) ? spokenWords(part) : [part]));
 }
 
+/**
+ * What a search looks for in a text: the words typed, those of one letter left out. A run without spaces
+ * is looked for as it was typed and by its words, so that "製品の発売日" also finds "製品は三月に発売".
+ * There a single letter can be the whole word ("税", tax).
+ */
+export function wordsToFind(query: string): string[] {
+    return query.toLowerCase().split(/\s+/).flatMap((typed) => {
+        if (!UNSPACED_LETTER.test(typed)) return typed.length > 1 ? [typed] : [];
+        return [...new Set([typed, ...spokenWords(typed).filter((word) => word.length > 1)])];
+    });
+}
+
 /** The sentences of a stretch of speech. "。？！" need no space after them, the other marks do. */
 export function spokenSentences(text: string): string[] {
     return text.split(/(?<=[.?!؟।])\s+|(?<=[。？！])\s*/).map(s => s.trim()).filter(Boolean);
