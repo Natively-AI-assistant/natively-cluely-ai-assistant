@@ -14693,7 +14693,8 @@ export function initializeIpcHandlers(appState: AppState): void {
         return { ok: false, error: body.error || 'request_failed', status: res.status };
       }
 
-      const data = (await res.json()) as any;
+      const { onThisClock } = require('./services/trialClock') as typeof import('./services/trialClock');
+      const data = onThisClock((await res.json()) as any, res.headers?.get?.('date'));
 
       let persisted = true;
       if (data.ok && data.trial_token && !data.expired) {
@@ -14855,7 +14856,8 @@ export function initializeIpcHandlers(appState: AppState): void {
           if (!win.isDestroyed()) win.webContents.send('trial-allowance-low', { expiresAt: cm.getTrialExpiresAt() ?? null });
         });
       }
-      return data;
+      // The windows count down on this computer's clock: the times as stored at the start (onThisClock).
+      return { ...data, started_at: cm.getTrialStartedAt() ?? data.started_at, expires_at: cm.getTrialExpiresAt() ?? data.expires_at };
     } catch (error: any) {
       return { ok: false, error: error.message || 'network_error' };
     }
