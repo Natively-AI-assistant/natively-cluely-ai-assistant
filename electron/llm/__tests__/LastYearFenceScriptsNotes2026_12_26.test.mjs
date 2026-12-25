@@ -24,6 +24,7 @@ test('a right "last year" stays, whatever the rest of the sentence counts', () =
     ['Last year revenue was $4.2 million with 310 customers.', 'In 2024 revenue was $4.2 million with 310 customers.'],
     ['Last year, revenue was $4.2 million with 310 customers.', 'In 2024, revenue was $4.2 million with 310 customers.'],
     ['We cut churn from 18% to 11%, and that was last year.', 'We cut churn from 18% to 11%, and that was in 2023.'],
+    ['We cut churn from 18% to 11% and lost 40 customers last year.', 'We cut churn from 18% to 11% and lost 40 customers.'],
     ['We cut churn from 18%, which was far too much, to 11% last year.', 'We cut churn from 18%, which was far too much, to 11% in 2023.'],
   ]) assert.equal(fixLastYear(said, ctx).text, right);
 });

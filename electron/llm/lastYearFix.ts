@@ -107,7 +107,7 @@ export function lastYearVerdict(sentence: string, ctx: LastYearFixContext | null
   // The phrase dates its own part of the sentence: "We cut churn from 18% to 11%, and last year we also opened a second
   // office" became "in 2023 we also opened a second office" (2026-12-26). A part that only points back ("..., and that
   // was last year") is about what stands before it.
-  const part = clauseOfPhrase(sentence);
+  const part = clauseOfPhrase(sentence, OWN_PART_CUT);
   const own = new Set(numbersIn(part));
   const pointsBack = own.size === 0 && (/^[\s*_"'(-]*$/.test(part.replace(PHRASE_RE, '')) || (/\b(?:that|this|it|both|which)\b/i.test(part) && part.trim().split(/\s+/).length <= 7));
   for (const line of ctx.lines) {
@@ -137,11 +137,13 @@ function saidCounts(sentence: string): Array<{ figure: number; things: Set<strin
   return out;
 }
 
+/** As below, but "and" only where somebody new is spoken of: in "We cut cover from 41 days to 26 and reached 95% last year" the phrase dates both. */
+const OWN_PART_CUT = /[,;:]|\s(?:but|while|whereas)\s|\s(?:and|plus)\s+(?=(?:last|past|over|in|i|we|they|he|she|it|you|my|our|the|that|this)\b)/gi;
+
 /** The stretch between commas (or "and", "plus", "but") that holds the phrase. The whole sentence when the phrase is not found. */
-function clauseOfPhrase(sentence: string): string {
+function clauseOfPhrase(sentence: string, CUT = /[,;:]|\s(?:and|plus|but|while|whereas)\s/gi): string {
   const m = PHRASE_RE.exec(sentence);
   if (!m) return sentence;
-  const CUT = /[,;:]|\s(?:and|plus|but|while|whereas)\s/gi;
   let from = 0; let to = sentence.length;
   for (const c of sentence.matchAll(CUT)) { const at = c.index ?? 0; if (at + c[0].length <= m.index) from = at + c[0].length; else if (at >= m.index + m[0].length) { to = at; break; } }
   return sentence.slice(from, to);
