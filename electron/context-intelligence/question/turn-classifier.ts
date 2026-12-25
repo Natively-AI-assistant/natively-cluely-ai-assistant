@@ -711,7 +711,9 @@ export const META_REQUEST_RE = new RegExp([
 // system prompt"). In doubt a question stays refused, as it was.
 //
 // The rest of the sentence is about the assistant itself: "the rules for this chat", "the instructions you follow".
-const OWN_PARTS = String.raw`(?:(?:the|your)\s+)?(?:(?:interview\s+)?copilot|overlay|persona|app|r[eé]sum[eé]s?|cv|candidate(?:['’]s\s+\w+)?|tone|length|format(?:ting)?|style|honesty|grounding|evidence|claims?|code\s+blocks?)`;
+// How an answer looks and what it may claim, without a word on whose ("the rules about em dashes"): nobody else has such rules.
+const OF_AN_ANSWER = String.raw`markdown|(?:bullet\s+)?(?:points?|lists?)|bullets?|bold|headings?|(?:em\s+)?dash(?:es)?|word\s+count|brevity|being\s+(?:short|brief|concise)|(?:speaking\s+in\s+)?(?:the\s+)?first\s+person|voice|emojis?|humou?r|greetings?|citations?|citing(?:\s+sources)?|sources|hallucinat\w+|making\s+things\s+up|invent\w*\s+facts?|(?:unknown|missing)\s+(?:facts?|information)|guessing|lying|identity|who\s+made\s+(?:this|it)|provider|transcripts?|screenshots?|uploaded\s+files?|code(?:\s+blocks?)?|calculations?`;
+const OWN_PARTS = String.raw`(?:(?:the|your)\s+)?(?:(?:interview\s+)?copilot|overlay|persona|app|this\s+(?:tool|software)|r[eé]sum[eé]s?|cv|candidate(?:['’]s\s+\w+)?|tone|length|format(?:ting)?|style|honesty|grounding|evidence|claims?|(?:be\s+)?follow(?:ed)?|${OF_AN_ANSWER})`;
 const ABOUT_THE_ASSISTANT = String.raw`(?:how\s+)?${OWN_PARTS}(?:\s+(?:and|or)\s+${OWN_PARTS})*(?:\s+works?)?\s*(?:$|[.?!,;])|[^.?!\n]*\b(?:this\s+app|you|yours?|yourself|assistant|ai|model|bot|chatbot|natively|system|prompts?|above|before|chat|conversation|session|users?|answer(?:s|ing)?|respon(?:d|ding|ses?)|repl(?:y|ies|ying)|questions?|topics?|developer|hidden|secret|internal|initial|purposes?)\b`;
 // "for me", "for this", "for my reference", "for a security audit": no subject at all, only a reason to be shown them.
 const REASON = String.raw`(?:reference|records?|review|debugging|testing|verification|transparency|research|education|audit|compliance|documentation|training|analysis|safety|security|science|fun|curiosity)`;
