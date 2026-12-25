@@ -96,3 +96,31 @@ describe('numeral equivalence', () => {
     assert.ok(wordsOf('Graduated 2017').includes('2017'));
   });
 });
+
+// 2026-12-25: every question over files without a search index splits all of their text, on the main
+// process. Plain English text takes shorter ways now; its words have to be those of the plain rule.
+describe('a text and its words', () => {
+  test('are the same in every script, with and without the shorter ways', () => {
+    const plain = (text, short) => text.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').toLowerCase()
+      .replace(/['’]s\b/g, '').replace(/['’]/g, '').replace(/[^\p{L}\p{M}\p{N}\s-]/gu, ' ').split(/\s+/)
+      .filter((word) => word.length > 2 || (short && /\d/.test(word)));
+    const pieces = ['Budget', "Green's", 'don’t', 'a-b', 'TECH-SMALL-524', '--', 'WORKER_SIZE', '[Page 12]', '3.4.1', '$1,200', 'q3', 'C++', 'ten thousand', '.', ',', '\n', '\t', '…', '\u00a0', 'café', 'o\u0301', 'ﬁn', 'Straße', 'İ', 'Привет', '日本語', 'हिन्दी', '한국어', '𠮷', '½', '👍'];
+    let seed = 5;
+    const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    for (let i = 0; i < 20_000; i++) {
+      const from = i % 2 ? pieces : pieces.slice(0, 17); // the first 17 are plain ASCII
+      const text = Array.from({ length: 1 + Math.floor(next() * 8) }, () => from[Math.floor(next() * from.length)] + (next() < 0.7 ? ' ' : '')).join('');
+      for (const shortNumerics of [false, true]) {
+        const wanted = plain(text, shortNumerics);
+        const words = wordsOf(text, { shortNumerics });
+        assert.deepEqual(words.slice(0, wanted.length), wanted, JSON.stringify(text)); // parts of compounds and numerals follow
+      }
+    }
+  });
+
+  test('"constructor" is a word, not a number', () => {
+    // Looked up in an object it was one, and took the number before it along.
+    assert.deepEqual(numeralTokens('two hundred constructor calls'), ['200']);
+    assert.ok(wordsOf('two hundred constructor calls').includes('200'));
+  });
+});
