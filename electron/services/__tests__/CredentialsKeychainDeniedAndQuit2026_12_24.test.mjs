@@ -98,6 +98,28 @@ test('keychain denied at launch: a save keeps the stored file, and the next laun
   assert.equal(next.getGroqApiKey(), 'gsk_typed_in_again_0123456789');
 });
 
+test('denied again at the next launch, after a setting was saved: the keys are still not known', () => {
+  const e = withKeys();
+  const denied = launch(e, false);
+  assert.equal(denied.mayLackStoredKeys(), true);
+  denied.setSttLanguage('german');
+  for (let i = 0; i < 2; i++) {
+    const again = launch(e, false);
+    assert.equal(again.getSttLanguage(), 'german');
+    assert.equal(again.getNativelyApiKey(), undefined);
+    assert.equal(again.mayLackStoredKeys(), true, 'a missing key or trial is no reason to switch Pro off');
+    assert.equal(again.wasExistingStoreUnreadable(), false, 'what this session has was read: Phone Mirror may keep its token');
+  }
+  const next = launch(e);
+  assert.equal(next.getNativelyApiKey(), 'natively_sk_stored_key_0123456789');
+  assert.equal(next.mayLackStoredKeys(), false);
+  next.setSttLanguage('french');
+  // Saved from both files, the fallback holds everything: denied once more, nothing is missing.
+  const full = launch(e, false);
+  assert.equal(full.getNativelyApiKey(), 'natively_sk_stored_key_0123456789');
+  assert.equal(full.mayLackStoredKeys(), false);
+});
+
 test('allowed later in the same session: the save still does not go over the file nothing read', () => {
   const e = withKeys();
   const denied = launch(e, false);
@@ -145,6 +167,7 @@ test('no keyring and nothing stored is a fresh install, not an unreadable one', 
   const e = profile();
   const cm = launch(e, false);
   assert.equal(cm.wasExistingStoreUnreadable(), false);
+  assert.equal(cm.mayLackStoredKeys(), false);
   cm.setGeminiApiKey('AIza-first-key-0123456789');
   assert.equal(launch(e, false).getGeminiApiKey(), 'AIza-first-key-0123456789', 'the fallback carries it');
   assert.equal(launch(e).getGeminiApiKey(), 'AIza-first-key-0123456789', 'and moves up once the keyring works');
@@ -156,6 +179,7 @@ test('clearing all keys in a denied session clears them', () => {
   const denied = launch(e, false);
   denied.clearAll();
   assert.equal(denied.wasExistingStoreUnreadable(), false);
+  assert.equal(denied.mayLackStoredKeys(), false);
   denied.setGroqApiKey('gsk_after_clearing_0123456789');
   const next = launch(e);
   assert.equal(next.getGeminiApiKey(), undefined);
@@ -189,7 +213,7 @@ test('quit: a save already waiting for its turn is written, not dropped and not 
 test('Pro that cannot be read is not Pro lost: nothing is switched off', () => {
   const ipc = fs.readFileSync(path.join(repoRoot, 'electron/ipcHandlers.ts'), 'utf8');
   const guard = ipc.slice(ipc.indexOf('const proCannotBeRead = '), ipc.indexOf('const standDownIfNoPro = '));
-  assert.match(guard, /wasExistingStoreUnreadable\(\)/);
+  assert.match(guard, /mayLackStoredKeys\(\)/);
   assert.match(guard, /storedLicenceState\?\.\(\) === 'unreadable'/);
   const down = ipc.slice(ipc.indexOf('const standDownIfNoPro = '), ipc.indexOf('const restorePackStandDown'));
   assert.ok(down.indexOf('if (proCannotBeRead()) return false;') > 0);
