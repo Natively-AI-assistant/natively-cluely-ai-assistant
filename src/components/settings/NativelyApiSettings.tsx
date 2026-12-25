@@ -1148,6 +1148,8 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   const [proNotice, setProNotice] = useState<string | null>(null);
   // The connection check found something it could not fix: offer the opt-in report.
   const [diagOffer, setDiagOffer] = useState(false);
+  // What the connection check said here, to take back when it no longer holds.
+  const connectionNotice = useRef<string | null>(null);
   // The retry succeeded in the background — the notice has done its job.
   useEffect(() => {
     const off = window.electronAPI?.onLicenseStatusChanged?.((d) => { if (d?.isPremium) { setProNotice(null); setDiagOffer(false); } });
@@ -1156,10 +1158,14 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
     // needs no notice; Pro turns on by itself.
     // A finding that arrived while this panel was closed.
     void window.electronAPI?.getLastConnectionNotice?.().then((d) => {
-      if (d && !d.healed && d.verdict !== 'reachable') { setProNotice((cur) => cur ?? d.message); setDiagOffer(true); }
+      if (d && !d.healed && d.verdict !== 'reachable') { connectionNotice.current = d.message; setProNotice((cur) => cur ?? d.message); setDiagOffer(true); }
     }).catch(() => {});
     const offDiag = window.electronAPI?.onConnectDiagnosis?.((d) => {
-      if (d && !d.healed && d.verdict !== 'reachable') { setProNotice(d.message); setDiagOffer(true); }
+      if (!d) return;
+      if (!d.healed && d.verdict !== 'reachable') { connectionNotice.current = d.message; setProNotice(d.message); setDiagOffer(true); return; }
+      // Natively answers again: the finding is over (a Pro notice is not).
+      setProNotice((cur) => (cur === connectionNotice.current ? null : cur));
+      setDiagOffer(false);
     });
     return () => { off?.(); offDiag?.(); };
   }, []);
