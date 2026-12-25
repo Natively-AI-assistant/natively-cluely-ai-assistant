@@ -81,16 +81,31 @@ function numberedList(token: MarkdownToken, helpers: MarkdownParseHelpers): Mark
     return helpers.createNode('orderedList', { start: Number(token.start) || 1 }, helpers.parseChildren(token.items ?? []));
 }
 
+type ReadItem = (token: MarkdownToken, helpers: MarkdownParseHelpers) => MarkdownParseResult;
+
 /**
- * The kit's extensions, two of them read another way: the underline by the rule every
- * reader of the notes shares, and a numbered list by Markdown's own rule. The kit's rule
- * takes letters for a number too: "Dr. Lee agreed" came back as "1. Lee agreed".
+ * A list item with every line in it read, and a line of its own first, as the page needs it.
+ * The kit leaves an item's text as raw Markdown when a line comes after the list inside it,
+ * and gives none to an item that starts with a list (Enter at the end of a bullet that has
+ * bullets under it). The editor cannot hold either, and the next save wrote the list damaged.
+ */
+const listItem = (read: ReadItem): ReadItem => (token, helpers) => {
+    const item = read({ ...token, tokens: token.tokens?.map((t) => (t.type === 'text' ? { ...t, type: 'paragraph' } : t)) }, helpers) as JSONContent;
+    return item.content?.[0]?.type === 'paragraph' ? item : { ...item, content: [{ type: 'paragraph' }, ...(item.content ?? [])] };
+};
+
+/**
+ * The kit's extensions, three of them read another way: the underline by the rule every
+ * reader of the notes shares, a list item as above, and a numbered list by Markdown's own
+ * rule. The kit's rule takes letters for a number too: "Dr. Lee agreed" came back as
+ * "1. Lee agreed".
  */
 const NotesKit = StarterKit.extend({
     addExtensions() {
         return (this.parent?.() ?? []).map((extension: AnyExtension) => {
             if (extension.name === 'underline') return extension.extend({ markdownTokenizer: underline });
             if (extension.name === 'orderedList') return extension.extend({ markdownTokenizer: null, parseMarkdown: numberedList });
+            if (extension.name === 'listItem') return extension.extend({ parseMarkdown: listItem(extension.config.parseMarkdown as ReadItem) });
             return extension;
         });
     },
