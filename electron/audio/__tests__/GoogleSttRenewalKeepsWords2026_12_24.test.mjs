@@ -12,6 +12,7 @@
 
 import { test, before, after, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
@@ -58,6 +59,8 @@ function googleStream() {
       setTimeout(() => { s.say(true); if (!s.destroyed) { events.emit('end'); events.emit('close'); } }, 400);
     },
     destroy() { s.destroyed = true; queueMicrotask(() => events.emit('close')); },
+    /** The connection dies without a word: nothing comes back any more, not even an error. */
+    die() { s.dead = true; s.say = () => {}; s.end = () => { s.ended = true; }; },
     /** The call breaks off: no final for what it has heard. */
     fail(code, message) { s.destroyed = true; events.emit('error', Object.assign(new Error(message), { code })); },
   };
@@ -111,16 +114,15 @@ test('somebody talks through the change without a pause: every word once and in 
 
 test('the change waits for the end of the sentence', () => {
   pass(269_000);
-  say(1, 2);
-  pass(5000);
-  say(3);
+  say(1);
+  for (let n = 2; n <= 6; n++) { pass(1000); say(n); }
   assert.equal(streams.length, 1, 'changed in the middle of a sentence');
   stt.notifySpeechEnded();
   assert.equal(streams.length, 2);
-  say(4);
+  say(7);
   pass(400);
   streams[1].pause();
-  assert.deepEqual(finals(), ['w1 w2 w3', 'w4']);
+  assert.deepEqual(finals(), ['w1 w2 w3 w4 w5 w6', 'w7']);
   pass(100_000);
   assert.equal(streams.length, 2, 'the next change is 4.5 minutes away again');
 });
@@ -165,7 +167,9 @@ test('"Answer" in the middle of a sentence: its final still comes, and the next 
 test('the stream is lost in the middle of a sentence when the change is due: one new stream, with all that is said from then on', () => {
   pass(269_000);
   say(1);
-  pass(2000); // the change is due and waits for the pause
+  pass(1000);
+  say(1);
+  pass(1000); // the change is due and waits for the pause
   streams[0].fail(14, 'UNAVAILABLE');
   say(2, 3);
   stt.notifySpeechEnded();
@@ -192,7 +196,9 @@ test('stop while it is lost: nothing opens and nothing is said any more', () => 
 test('Google refuses for good while the change is due: the next speech end asks no more', () => {
   pass(269_000);
   say(1);
-  pass(2000);
+  pass(1000);
+  say(1);
+  pass(1000);
   streams[0].fail(7, 'PERMISSION_DENIED');
   stt.notifySpeechEnded();
   pass(300_000);
@@ -278,4 +284,123 @@ test('Google refused the last language for good: another one tries again', () =>
   streams.at(-1).pause();
   assert.ok(streams.length > opened);
   assert.equal(finals().at(-1), 'w2');
+});
+
+// Google hears half a second of a pause: the zeros the capture sends after it are not passed on.
+// A sentence that was not over for Google by then stayed open until the next sound, and was lost
+// when it closed the stream after 10 s without one: 1,263 of 2,096 simulated words of the user's,
+// who says something and then listens (2026-12-25).
+const SILENCE = () => stt.write(Buffer.alloc(640));
+test('a sentence Google has not ended 1.5 s after the last sound is asked for, and the next one has its own stream', () => {
+  say(1, 2);
+  pass(1_000);
+  say(3);
+  for (let i = 0; i < 14; i++) { SILENCE(); pass(100); }
+  assert.equal(streams[0].ended, false, 'too early');
+  for (let i = 0; i < 6; i++) { SILENCE(); pass(100); }
+  assert.deepEqual(finals(), ['w1 w2 w3']);
+  pass(20_000);
+  assert.equal(streams.length, 1, 'nothing is opened for silence');
+  say(4);
+  streams.at(-1).pause();
+  assert.deepEqual(finals(), ['w1 w2 w3', 'w4']);
+  assert.equal(streams.length, 2);
+  assert.deepEqual(errors, []);
+});
+
+test('its text comes later than the last sound: asked for all the same', () => {
+  const { say: answer } = streams[0];
+  streams[0].say = () => {};
+  say(1);
+  pass(4_000);
+  streams[0].say = answer;
+  streams[0].say(false);
+  pass(1_500);
+  pass(400);
+  assert.deepEqual(finals(), ['w1']);
+});
+
+test('one Google has ended itself, and a noise without a word: the stream stays', () => {
+  say(1, 2);
+  streams[0].pause();
+  pass(9_000);
+  streams[0].say = () => {};
+  say(3);
+  pass(9_000);
+  assert.equal(streams[0].ended, false);
+  assert.equal(streams.length, 1);
+});
+
+test('Stop in that pause: nothing is asked for any more, and nothing reaches the next meeting', async () => {
+  say(1);
+  stt.stop();
+  await settle();
+  stt.start();
+  pass(10_000);
+  assert.deepEqual(finals(), []);
+  assert.equal(streams.at(-1).ended, false);
+});
+
+test('its connection has died: what was heard of the sentence is kept as cut off, and the recovery is told', () => {
+  let lost = 0;
+  stt.on('stream-lost', () => lost++);
+  say(1, 2);
+  streams[0].die();
+  say(3);
+  pass(1_500);
+  assert.equal(streams[0].ended, true);
+  pass(4_900);
+  assert.deepEqual(finals(), [], 'a slow answer may still come');
+  pass(200);
+  assert.deepEqual(lines.filter((l) => l.isFinal), [{ text: 'w1 w2', isFinal: true, confidence: 1, cut: true }]);
+  assert.equal(lost, 1);
+  assert.equal(streams[0].destroyed, true);
+  say(4);
+  streams.at(-1).pause();
+  pass(60_000);
+  assert.deepEqual(finals(), ['w1 w2', 'w4']);
+  assert.equal(lost, 1);
+});
+
+test('the user goes on talking meanwhile: their new sentence is not taken for the lost one', () => {
+  let lost = 0;
+  stt.on('stream-lost', () => lost++);
+  say(1);
+  streams[0].die();
+  pass(1_500);
+  for (let n = 2; n <= 12; n++) { say(n); pass(500); }
+  assert.deepEqual(finals(), ['w1']);
+  assert.equal(lost, 0);
+  streams.at(-1).pause();
+  assert.deepEqual(finals(), ['w1', 'w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12']);
+});
+
+test('an answer that comes in time is no lost connection', () => {
+  let lost = 0;
+  stt.on('stream-lost', () => lost++);
+  say(1);
+  stt.finalize();
+  pass(30_000);
+  assert.deepEqual(finals(), ['w1']);
+  assert.equal(lost, 0);
+});
+
+test('Stop while a dead stream is waited for: it says nothing in the next meeting', async () => {
+  let lost = 0;
+  stt.on('stream-lost', () => lost++);
+  say(1);
+  streams[0].die();
+  pass(1_500);
+  stt.stop();
+  await settle();
+  stt.start();
+  pass(30_000);
+  assert.deepEqual(finals(), []);
+  assert.equal(lost, 0);
+});
+
+test('main tells the recovery, not the diagnostics', () => {
+  const main = fs.readFileSync(path.resolve(__dirname, '../../main.ts'), 'utf8');
+  assert.match(main, /stt\.on\('stream-lost', \(\) => \{ if \(!failover\.active\) this\.sttGap\.onConnected\(gapSource, 'closed'\); \}\);/);
+  assert.equal(main.split("'stream-lost'").length, 2);
 });
