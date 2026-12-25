@@ -8675,10 +8675,23 @@ export class AppState {
     // a meeting begun without audio (Ambient AI Chat) becomes one with it: only
     // when a capture actually started, or the overlay would say it is listening
     // to nothing.
+    const begunWithout = this._meetingWithoutAudio;
     if (this.isMeetingActive && ((started.mic && this.microphoneCapture) || (started.system && this.systemAudioCapture))) {
       this.setMeetingWithoutAudio(false);
+      if (begunWithout) this.meetingHearsNow();
     }
     return started;
+  }
+
+  /**
+   * A meeting begun without audio has it from here on: what its start left out.
+   * Without the automatic end it recorded until somebody stopped it, hours after
+   * the call; the call's window was not read for the names and the mute (2026-12-25).
+   */
+  private meetingHearsNow(): void {
+    this.meetingAutoStop.start({ ambientChat: false, undetectable: this.isUndetectable });
+    if (this.transcriptionPause.isPaused()) this.meetingAutoStop.setPaused(true);
+    this.startDesktopCallSpeakers(null, this._meetingGeneration);
   }
 
   /**
@@ -11710,9 +11723,7 @@ export class AppState {
    * on the devices the meeting asked for, as the meeting start would. Queued
    * behind any mic switch so a double click cannot build the pipeline twice.
    * startCaptureChannels clears _meetingWithoutAudio, which drops the overlay's
-   * "Mic is off" banner.
-   * ponytail: desktop-call speaker labels stay off for the rest of this meeting
-   * (startDesktopCallSpeakers runs only at meeting start); they return next meeting.
+   * "Mic is off" banner, and starts the rest (meetingHearsNow).
    */
   private startAudioForMeetingWithoutAudio(): Promise<unknown> {
     const run = async (): Promise<void> => {
@@ -11753,6 +11764,7 @@ export class AppState {
       if (current()) await this.setupSystemAudioPipeline();
       if (current()) {
         this.startCaptureChannels('ambientChatOff');
+        this.sttClientsReplaced();
       } else if (!this.isMeetingActive) {
         // Stop landed during the setup: release what it built for nobody.
         this.releaseOrphanedRebuild();
