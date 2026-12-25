@@ -449,6 +449,27 @@ export function compileExpression(expression, variable = 'x') {
   }
 }
 
+/**
+ * Between two samples of opposite sign: a pole, or a crossing of zero? Closes
+ * in on the change of sign: the values shrink there when the curve crosses the
+ * axis, and grow without limit at a pole. Looking at the middle alone joined
+ * most poles of tan(x), which seldom lie there (2026-12-25).
+ */
+function poleBetween(fn, x0, y0, x1, y1) {
+  let [lo, hi, atLo, atHi] = [x0, x1, y0, y1];
+  for (let k = 0; k < 60; k += 1) {
+    const mid = (lo + hi) / 2;
+    if (mid <= lo || mid >= hi) break;
+    let v = Number.NaN;
+    try { v = fn(mid); } catch { /* undefined there */ }
+    if (!isNum(v)) return true;
+    if (v === 0) return false;
+    if (Math.sign(v) === Math.sign(y0)) [lo, atLo] = [mid, v];
+    else [hi, atHi] = [mid, v];
+  }
+  return Math.max(Math.abs(atLo), Math.abs(atHi)) > 4 * Math.max(Math.abs(y0), Math.abs(y1));
+}
+
 /** Sample y = f(x) on [min, max]. Points where f is undefined are gaps (null), never zero. */
 export function evaluateFunction(input = {}) {
   const fn = compileExpression(input.expression, input.variable || 'x');
@@ -480,13 +501,7 @@ export function evaluateFunction(input = {}) {
     const a = ys[k - 1];
     const b = ys[k];
     if (a === null || b === null || Math.sign(a) === Math.sign(b) || a === 0 || b === 0) continue;
-    let mid;
-    try {
-      mid = fn((xs[k - 1] + xs[k]) / 2);
-    } catch {
-      mid = Number.NaN;
-    }
-    if (!isNum(mid) || Math.abs(mid) > 4 * Math.max(Math.abs(a), Math.abs(b))) ys[k] = null;
+    if (poleBetween(fn, xs[k - 1], a, xs[k], b)) ys[k] = null;
   }
   return { ok: true, kind: 'function', xs, ys, formula: `y = ${String(input.expression).trim()}`, inputs: { expression: String(input.expression).trim(), min: input.min, max: input.max, samples } };
 }

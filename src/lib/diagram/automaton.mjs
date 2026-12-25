@@ -160,7 +160,13 @@ export function automatonAccepts(model, word) {
   return [...current].some((s) => model.accepting.includes(s));
 }
 
-const quote = (text) => `"${String(text).replace(/"/g, "'").replace(/[<>]/g, '')}"`;
+// A label as Mermaid draws it. "<", ">" and "&" go in as its codes: dropped, an
+// automaton for < <= <> was refused as a syntax error, or drawn with the wrong
+// symbols (2026-12-25). It has no code that works for the others: a quote is
+// drawn as an apostrophe, and an invisible joiner keeps a leading backtick from
+// opening a Markdown label and the two characters "\n" from becoming a line break.
+const CODES = { '&': '#amp;', '<': '#lt;', '>': '#gt;' };
+const quote = (text) => `"${String(text).replace(/"/g, "'").replace(/[&<>]/g, (c) => CODES[c]).replace(/^`/, '\u2060`').replace(/\\n/g, '\\\u2060n')}"`;
 const stateLabel = (name) => quote(name);
 
 /**
