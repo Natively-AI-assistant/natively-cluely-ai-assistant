@@ -14,6 +14,7 @@
 // `resolved.confidence === 0` when the fragment is not a recognisable follow-up,
 // so the caller keeps the extractor's original routing.
 
+import { QUESTION_MARK, INTERROGATIVE_LEAD, IMPERATIVE_ASK, TASK_DIRECTIVE } from './questionShapes';
 import type { AnswerType } from './AnswerPlanner';
 
 export interface FollowUpContext {
@@ -321,7 +322,9 @@ export function resolveFollowUpOrClarify(
 
 const EXPAND_RE = /^(?:ok(?:ay)?,?\s*|so,?\s*|hmm,?\s*|right,?\s*)*(?:why|how so|how come|can you (?:expand|elaborate|go deeper)|expand|elaborate|tell me more|go on|continue|in more detail)\b[\s?.!]*$/i;
 // "and <skill>?" / "what about <skill>?" — a topic shift to a new skill/tech.
-const TOPIC_SHIFT_RE = /\b(?:and|what about|how about|what's your|and your)\s+([a-z0-9+#.\- ]{2,30}?)\s*\??$/i;
+// "And what about the rest?" is one lead: read as "and" + "what about the rest", the question sent was
+// "What is your experience with what about the rest?" (2026-12-25).
+const TOPIC_SHIFT_RE = /\b(?:(?:and\s+)?(?:what about|how about|what's your)|and your|and)\s+([a-z0-9+#.\- ]{2,30}?)\s*\??$/i;
 
 // Skill/tech tokens we recognise inside a topic-shift fragment.
 const SKILL_TOKEN_RE = /\b(python|sql|java(?:script)?|typescript|react|node(?:\.?js)?|c\+\+|go(?:lang)?|rust|aws|gcp|azure|docker|kubernetes|graphql|rest|fastapi|django|flask|spring|pandas|numpy|spark|hadoop|tableau|power\s?bi|excel|tensorflow|pytorch|coding|backend|frontend|full[\s-]?stack|data|analytics|databases?|dashboards?|machine learning|ml|statistics?)\b/i;
@@ -336,8 +339,10 @@ function prevWasSkill(ctx: FollowUpContext): boolean {
     || /\b(rate|out of (?:10|ten)|how (?:good|comfortable|proficient)|have you used|experience with|how have you used)\b/.test(t);
 }
 function prevWasCoding(ctx: FollowUpContext): boolean {
+  // "When do we implement the new CRM?" asks for a date; no code was written that "Why?" could be about.
+  if (/^(?:(?:and|so|ok(?:ay)?),?\s+)?(?:when|who|how soon)\b/.test(lc(ctx.previousQuestion))) return false;
   return ctx.previousAnswerType === 'coding_question_answer' || ctx.previousAnswerType === 'dsa_question_answer'
-    || /\b(solve|implement|write (?:code|a|the)|two sum|binary search|reverse|palindrome|leetcode)\b/.test(lc(ctx.previousQuestion));
+    || /\b(?:write (?:code|a|the)|two sum|binary search|palindrome|leetcode)\b|(?:^|[,.:;!]\s*|\b(?:please|you|to|now|let's|just|and|then)\s+)(?:solve|implement|reverse)\b/.test(lc(ctx.previousQuestion));
 }
 function prevWasProject(ctx: FollowUpContext): boolean {
   return ctx.previousAnswerType === 'project_answer' || ctx.previousAnswerType === 'project_followup_answer'
@@ -406,7 +411,10 @@ export function resolveFollowUp(ctx: FollowUpContext): ResolvedFollowUp {
       const corr = raw.match(CORRECTION_RE);
       if (corr && corr[1] && prevRaw) {
         const focus = corr[1].trim();
-        if (focus.split(/\s+/).length <= 4) {
+        // One name for another: "Sorry, I meant the invoice" after "Did Anna send the contract to Peter?" made
+        // "...the contract to the invoice?" (2026-12-25).
+        const isDate = (word: string): boolean => /^(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|february|march|april|may|june|july|august|september|october|november|december)$/i.test(word);
+        if (/^[A-Z][\w+#.]*(?:\s+[A-Z][\w+#.]*)?$/.test(focus) || focus.replace(SKILL_TOKEN_RE, '') === '') {
           // Swap the LAST non-sentence-initial proper-noun-ish token of the
           // previous question for the corrected one ("Why did you choose
           // Redis?" + "Kafka" → "Why did you choose Kafka?").
@@ -414,7 +422,7 @@ export function resolveFollowUp(ctx: FollowUpContext): ResolvedFollowUp {
           const properRe = /\b[A-Z][A-Za-z0-9+#.]*\b/g;
           let m: RegExpExecArray | null;
           while ((m = properRe.exec(prevRaw)) !== null) {
-            if (m.index > 0) swapTarget = m[0];
+            if (m.index > 0 && isDate(m[0]) === isDate(focus)) swapTarget = m[0];
           }
           if (swapTarget) {
             const lastIdx = prevRaw.lastIndexOf(swapTarget);
@@ -447,7 +455,9 @@ export function resolveFollowUp(ctx: FollowUpContext): ResolvedFollowUp {
   const shift = q.match(TOPIC_SHIFT_RE);
   if (shift) {
     const skillRaw = shift[1].trim();
-    const skillMatch = skillRaw.match(SKILL_TOKEN_RE);
+    // "And what about the backend?" is about theirs, not about a skill of the user's.
+    const isTheirs = /^(?:the|our|your|that|this|these|those|his|her|their|its)\b/.test(skillRaw);
+    const skillMatch = isTheirs ? null : skillRaw.match(SKILL_TOKEN_RE);
     if (skillMatch && prevWasSkill(ctx)) {
       const skill = skillMatch[0];
       // WTA audit fix (wta_skill_054, 2026-08-18): keep the FULL shifted
@@ -473,7 +483,7 @@ export function resolveFollowUp(ctx: FollowUpContext): ResolvedFollowUp {
       };
     }
     // "what about data?" after a JD-fit/role discussion → still a fit question.
-    if (/\b(data|analytics|stakeholders?|metrics?)\b/.test(skillRaw) && prevWasJdFit(ctx)) {
+    if (!isTheirs && /\b(data|analytics|stakeholders?|metrics?)\b/.test(skillRaw) && prevWasJdFit(ctx)) {
       return {
         resolvedQuestion: `How does my ${skillRaw} experience fit this role?`,
         resolvedAnswerType: 'jd_fit_answer',
@@ -519,6 +529,9 @@ export function resolveFollowUp(ctx: FollowUpContext): ResolvedFollowUp {
 
   // 2. EXPAND on the prior answer: "Why?", "How so?", "Can you expand?".
   if (EXPAND_RE.test(q)) {
+    // "Why?" after "We are going to hire two people in March." asks about that, not why the user fits the role.
+    const before = (ctx.previousQuestion || '').trim();
+    if (before && !(QUESTION_MARK.test(before) || INTERROGATIVE_LEAD.test(before) || IMPERATIVE_ASK.test(before) || TASK_DIRECTIVE.test(before))) return NONE;
     if (prevWasCoding(ctx)) {
       // "what about complexity?" / "why?" after a coding answer → coding/technical
       // follow-up, profile STILL forbidden.
@@ -562,7 +575,7 @@ export function resolveFollowUp(ctx: FollowUpContext): ResolvedFollowUp {
   }
 
   // 3. "what about complexity?" without an EXPAND lead but after coding.
-  if (/\bcomplexity\b/.test(q) && prevWasCoding(ctx)) {
+  if (/\bcomplexity\b(?!\s+of\s+(?:your|our|their|the\s+(?:team|project|role|company|system))\b)/.test(q) && prevWasCoding(ctx)) {
     return { resolvedQuestion: `What is the time and space complexity of the previous solution?`, resolvedAnswerType: 'technical_concept_answer', confidence: 0.8, reason: 'complexity_followup' };
   }
 
@@ -581,7 +594,8 @@ export function resolveFollowUp(ctx: FollowUpContext): ResolvedFollowUp {
 
   // 5. "how are you improving it?" / "how do you improve that?" after a weakness /
   //    behavioral turn — continues the behavioral story (self-improvement).
-  if (/^how (?:are|do) (?:you|i) (?:improv|work|address|fix|develop|get better)\w*\b/.test(q)
+  //    Only when it is about "it": "How do you work under pressure?" is a question of its own (2026-12-25).
+  if (/^how (?:are|do) (?:you|i) (?:improv|work|address|fix|develop|get(?:ting)? better)\w*(?:\s+(?:on|at|with|to improve))?(?:\s+(?:it|that|this|them|those))?(?:\s+(?:now|today|currently|these days|at the moment|then))?[\s?.!]*$/.test(q)
     && (ctx.previousAnswerType === 'behavioral_interview_answer'
         || /\b(weakness|struggle|challenge|difficult|conflict|fail)\b/.test(lc(ctx.previousQuestion)))) {
     return {
