@@ -61,8 +61,15 @@ const SALARY_VALUE_RE = /\b\d{2,3}\s?k\b|\b\d{1,3}\s?(?:lpa|lakh|lakhs)\b|[$Â£â‚
 /**
  * Extract salient entities from one turn's text. `speakerRole` lets us treat a short
  * candidate answer ("Natively.") as a project name. Returns [] for filler/noise.
+ * `askedBefore`: the question it answers, when known. "Five people." after "How big was the team?" and "Berlin."
+ * after "Where are you based?" were taken for projects, and "What was the hardest part of it?" went on as "the
+ * hardest part of Five" (2026-12-25).
  */
-export function extractTranscriptEntities(text: string, speakerRole?: 'interviewer' | 'user' | 'assistant'): ExtractedEntity[] {
+const ASKS_FOR_A_PROJECT_RE = /\b(?:projects?|products?|apps?|applications?|tools?|platforms?|startups?|called|names?|proud|built|build(?:ing)?|work(?:ed|ing)? on)\b/i;
+const ASKS_FOR_A_FACT_RE = /\b(?:how (?:big|many|long|much|often|old|large|far)|where|when|who|whose|which (?:city|country|language|team|company|year|month|day))\b/i;
+/** What may stand beside a name in a short reply: "The Atlas project." */
+const BESIDE_A_NAME_RE = /^(?:the|a|an|my|our|it's|its|is|was|project|app|product|platform|tool|called|and|or|mostly|mainly|probably)$/i;
+export function extractTranscriptEntities(text: string, speakerRole?: 'interviewer' | 'user' | 'assistant', askedBefore?: string): ExtractedEntity[] {
   const out: ExtractedEntity[] = [];
   const t = String(text || '');
   if (!t.trim()) return out;
@@ -132,7 +139,9 @@ export function extractTranscriptEntities(text: string, speakerRole?: 'interview
   // a SHORT candidate answer that is just a proper noun ("Natively.") names a project.
   if (speakerRole !== 'interviewer') {
     const words = t.trim().replace(/[.?!,]/g, '').split(/\s+/).filter(Boolean);
-    if (words.length <= 3) {
+    const isAName = words.every((w) => /^[A-Z]/.test(w) || BESIDE_A_NAME_RE.test(w))
+      && (!askedBefore || (ASKS_FOR_A_PROJECT_RE.test(askedBefore) && !ASKS_FOR_A_FACT_RE.test(askedBefore)));
+    if (words.length <= 3 && isAName) {
       for (const w of words) {
         if (/^[A-Z][a-z][a-zA-Z0-9]{2,}$/.test(w) && !STOP_PROPER.has(w) && !isSkillToken(w) && !out.some(e => e.value === w)) {
           out.push({ kind: 'project', value: w });
