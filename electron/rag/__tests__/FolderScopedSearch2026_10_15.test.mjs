@@ -113,7 +113,27 @@ test('no piece near enough: the closest few are read, best first, and only from 
         assert.deepEqual((await found({ meetingIds: ['B'] })).sort(), ['B0 at 0.22', 'B1 at 0.02']);
         assert.deepEqual(await found({ meetingIds: ['C'] }), [], 'a folder without a piece finds nothing, as before');
         put('C', 0, 0.4);
-        assert.deepEqual(await found(), ['C0 at 0.4'], 'one near enough: the far ones stay out, as before');
+        assert.deepEqual(await found(), ['C0 at 0.4', 'A0 at 0.23', 'B0 at 0.22', 'A2 at 0.2'], 'one near enough in another meeting does not hide the others');
+        [0.5, 0.45, 0.42].forEach((x, n) => put('C', n + 1, x));
+        assert.deepEqual((await found()).sort(), ['C0 at 0.4', 'C1 at 0.5', 'C2 at 0.45', 'C3 at 0.42'], 'four near enough: the far ones stay out, as before');
+    } finally {
+        db.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+// This far from the question, "today" outweighed "closest": the one piece that answered it, three weeks old,
+// stood behind three unrelated ones from today and no longer fitted in.
+test('of the pieces that are not near enough, the closest is read first, however old it is', opts, async () => {
+    const { db, dir } = makeDb();
+    try {
+        const at = (angle) => { const v = new Float32Array(DIM); v[0] = Math.cos(angle); v[1] = Math.sin(angle); return v; };
+        db.exec('DELETE FROM chunks; DELETE FROM chunk_summaries;');
+        const put = (id, n, similarity, daysOld, tokens) => db.prepare(`INSERT INTO chunks (meeting_id, chunk_index, cleaned_text, token_count, embedding, start_timestamp_ms, end_timestamp_ms)
+            VALUES (?, ?, ?, ?, ?, ?, ?)`).run(id, n, `${similarity}`, tokens, Buffer.from(at(Math.acos(similarity)).buffer), Date.now() - daysOld * 86_400_000, Date.now());
+        put('A', 0, 0.23, 21, 320); [0.05, 0.04, 0.03].forEach((x, n) => put('B', n, x, 0, 400));
+        const retriever = new RAGRetriever(new VectorStore(db), { getEmbeddingForQuery: async () => Array.from(at(0)), getActiveSpaceKey: () => SPACE });
+        assert.deepEqual((await retriever.retrieveGlobal('Who owns the rollout plan?')).chunks.map((c) => c.text).sort(), ['0.04', '0.05', '0.23']);
     } finally {
         db.close();
         fs.rmSync(dir, { recursive: true, force: true });
