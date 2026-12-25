@@ -25,7 +25,7 @@ import { app } from 'electron';
 import { IEmbeddingProvider } from './IEmbeddingProvider';
 import { embeddingSpaceKey } from '../embeddingSpace';
 import { acquireOnnxSlot, acquireOnnxSlotWithin, checkMemoryForOnnxSession, describeModelMemoryShortfall } from '../../utils/onnxThreadConfig';
-import { retireOnnxWorkerAndWait, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
+import { MAX_WORKER_DEATHS_IN_A_ROW, retireOnnxWorkerAndWait, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
 import {
     clearLoadSentinel as clearOnnxLoadSentinel,
     consumePoisonedOnnxLoad,
@@ -128,6 +128,8 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
   private slotRelease: (() => void) | null = null;
   private lastWorkerStatus: LocalWorkerStatus | null = null;
   private nonRecoverableLoadError: Error | null = null;
+  /** Deaths of a worker whose model was ready, since the last vector. */
+  private deathsInARow = 0;
   private modelPath: string;
 
   constructor(opts?: LocalEmbeddingOptions) {
@@ -250,6 +252,8 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
       this.worker = spawned;
       liveProviders().add(this);
       spawned.once('exit', () => { if (this.worker === spawned || this.worker === null) liveProviders().delete(this); });
+      // An error is followed by the exit: one death, counted once.
+      let errored = false;
 
       this.worker.on('message', (msg: { type: string; requestId?: number; vectors?: number[][]; error?: string; status?: LocalWorkerStatus }) => {
         if (msg.type === 'status' && msg.status) {
@@ -268,6 +272,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
         if (msg.type === 'error') {
           pending.reject(new Error(msg.error || 'Worker error'));
         } else {
+          if (msg.vectors) this.deathsInARow = 0;
           pending.resolve(msg);
         }
       });
@@ -278,13 +283,10 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
         // belong to a replacement worker on this instance.
         if (this.worker !== spawned) return;
         console.error('[LocalEmbeddingProvider] Worker error:', err);
+        errored = true;
+        this.noteWorkerDeath(`Worker error before ready: ${err?.message || err}`);
         this.loaded = false;
         this.loadingPromise = null;
-        // Worker died mid-load — latch non-recoverable so future embed
-        // calls don't spin up a fresh worker against the same broken asset.
-        if (!this.loaded && !this.nonRecoverableLoadError) {
-          this.latchNonRecoverableLoadError(`Worker error before ready: ${err?.message || err}`);
-        }
         if (this.slotRelease) { this.slotRelease(); this.slotRelease = null; }
         this.rejectAllPending(err);
       });
@@ -299,14 +301,12 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
         // Clear on clean exit; non-zero exit keeps the sentinel so the
         // next launch knows the previous attempt died hard.
         if (code === 0) clearOnnxLoadSentinel('embeddings', this.model);
+        if (!errored) this.noteWorkerDeath(`Worker exited with code ${code} before model loaded`);
         this.worker = null;
         this.loaded = false;
         this.loadingPromise = null;
         if (this.slotRelease) { this.slotRelease(); this.slotRelease = null; }
         this.rejectAllPending(new Error(`Worker exited with code ${code}`));
-        if (!this.loaded && !this.nonRecoverableLoadError) {
-          this.latchNonRecoverableLoadError(`Worker exited with code ${code} before model loaded`);
-        }
       });
 
       // Do not let this worker hold the Node event loop open.
@@ -487,6 +487,19 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
    */
   __getNonRecoverableLoadError(): Error | null {
     return this.nonRecoverableLoadError;
+  }
+
+  /**
+   * The worker died by itself. Before the model was ready that is a broken file: no further worker is started for
+   * it. After that it says nothing about the model, and the next text starts a new one, unless that has now
+   * happened three times in a row without a vector between. (Asked after `loaded` was cleared, every death
+   * counted as a failed load: one error ended on-device search until a restart, and the app said its files are
+   * missing and asked to be installed again, 2026-12-25.)
+   */
+  private noteWorkerDeath(message: string): void {
+    this.deathsInARow += 1;
+    if (this.nonRecoverableLoadError) return;
+    if (!this.loaded || this.deathsInARow >= MAX_WORKER_DEATHS_IN_A_ROW) this.latchNonRecoverableLoadError(message);
   }
 
   /**

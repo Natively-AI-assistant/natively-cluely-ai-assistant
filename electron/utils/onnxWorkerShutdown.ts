@@ -45,6 +45,12 @@ import { Worker } from 'worker_threads';
 /** The message a worker script must answer with `process.exit(0)`. */
 export const ONNX_WORKER_SHUTDOWN_MESSAGE = Object.freeze({ type: 'shutdown' as const });
 
+/**
+ * A worker that dies by itself after its model was ready is started again at the next request. After this many
+ * deaths without a result between them it is not: something in it fails every time.
+ */
+export const MAX_WORKER_DEATHS_IN_A_ROW = 3;
+
 export interface RetirableWorker {
     postMessage(message: unknown): void;
 }
