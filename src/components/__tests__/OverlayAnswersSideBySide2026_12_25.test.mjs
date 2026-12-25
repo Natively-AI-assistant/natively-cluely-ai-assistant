@@ -329,7 +329,7 @@ describe('a press that another one replaced', () => {
         await app.press(button);
         await app.words('auto', LONG.slice(0, 30).join(' '), 1);
         await app.pass(2000);
-        assert.deepEqual(app.rows(), [LABELS[button], '', LONG.slice(0, 30).join(' ')]);
+        assert.deepEqual(app.rows(), [LABELS[button], 'Thinking', LONG.slice(0, 30).join(' ')]);
         for (const event of events) {
           if (event === 'first word') await app.words(button, 'Sort by');
           else if (event === 'late word') await app.words('auto', ' and one more', 1);
@@ -341,6 +341,33 @@ describe('a press that another one replaced', () => {
         await app.close();
       });
     }
+
+    test(`${button} that waited behind an Auto Answer is written word by word, not only shown at its end`, async () => {
+      const app = await overlay();
+      await app.press(button);
+      await app.words('auto', LONG.slice(0, 30).join(' '), 1);
+      await app.pass(2000);
+      for (const [token, shown] of [['Sort', 'Sort'], [' by the', 'Sort by the'], [' end time.', 'Sort by the end time.']]) {
+        await app.words(button, token);
+        await app.pass(500);
+        assert.deepEqual(app.rows(), [LABELS[button], shown, LONG.slice(0, 30).join(' ')]);
+      }
+      await app.close();
+    });
+
+    test(`while ${button} waits, an Auto Answer that another one replaces goes, as always`, async () => {
+      const app = await overlay();
+      await app.press(button);
+      await app.words('auto', LONG.slice(0, 30).join(' '), 1);
+      await app.emit('onIntelligenceSuggestedAnswerDiscard', { reason: 'superseded', generationId: 1, byAutoAnswer: true });
+      await app.pass(300);
+      assert.deepEqual(app.rows(), [LABELS[button], 'Thinking']);
+      await app.words('auto', 'The second one', 2);
+      await app.ends('auto', 'The second one.', 2);
+      await app.ends(button, 'Sort by the end time.');
+      assert.deepEqual(app.rows(), [LABELS[button], 'Sort by the end time.', 'The second one.']);
+      await app.close();
+    });
   }
 
   test('"What to answer" that gives way: the Auto Answer in its card is written to its end there', async () => {

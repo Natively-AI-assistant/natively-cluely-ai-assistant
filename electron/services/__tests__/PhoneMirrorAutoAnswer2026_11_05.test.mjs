@@ -770,7 +770,7 @@ describe('wiring', () => {
     const src = fs.readFileSync(path.join(repoRoot, 'electron/IntelligenceEngine.ts'), 'utf8');
     const emits = src.match(/emit\('suggested_answer_discard', [^)]*\)/g) || [];
     assert.ok(emits.length >= 4);
-    for (const e of emits) assert.match(e, /, (generationId|finished\.generationId)\)$/, e);
+    for (const e of emits) assert.match(e, /, (generationId|finished\.generationId)(, this\.automaticGenerationId === this\.currentGenerationId)?\)$/, e);
     // A replaced run's discard goes through emitSupersededDiscard (#774 'restarted' reason).
     const superseded = src.match(/emitSupersededDiscard\([^)]*\)/g) || [];
     assert.ok(superseded.length >= 3);
