@@ -71,10 +71,17 @@ const SEARCH_IT = anyOf(
 // Inside a sentence the same words also tell what people do: "Most people check online before they
 // visit a store", "Users google it and land on our page" waited 8 s for a search (2026-12-25).
 const ENDS = '(?=\\s*(?:please|pls|for\\s+me)?[\\s.?!)]*(?:$|[.?!;,]))';
-const THEY = 'i|we|they|he|she|who|people|users?|customers?|clients?|visitors?|buyers?|shoppers?|still|probably|often|always|usually|mostly|sometimes';
-const NOT_THEIRS = `(?<!(?<![\\p{L}\\p{N}_])(?:${THEY})\\s+)`;
-const NOT_LOOKED_UP_BY_THEM = `(?<!(?<![\\p{L}\\p{N}_])(?:${THEY}|will|would|can|could|may|might)\\s+)`;
-const NOT_THEIRS_EITHER = `(?<!(?<![\\p{L}\\p{N}_])(?:${THEY}|will|would|can|could|may|might|to|just|first|then)\\s+)`;
+const notAfter = (words: string): string => `(?<!(?<![\\p{L}\\p{N}_])(?:${words})\\s+)`;
+// "They always search online" tells, "Always search online first" asks.
+const amongTheirs = (words: string): string => `(?<=[\\p{L}\\p{N}]\\s+)${notAfter('please|you|and|or|but|so|to|should|must')}(?:${words})`;
+// "Can we search the web for it" asks as well.
+const THEY = `i|${notAfter('can|could|shall|should|may|might')}we|they|he|she|who|people|users?|customers?|clients?|visitors?|buyers?|shoppers?|${amongTheirs('still|probably|often|always|usually|mostly|sometimes')}`;
+const THEY_MAY = `${notAfter('you')}(?:will|would|can|could|may|might)`;
+// "Users open the app to check online", but "Try to search online", "You need to google it".
+const TO = `${notAfter("(?:you|i|we)\\s+(?:need|have|want|like)|(?:i['’]d|would)\\s+like|(?:want|need|like)\\s+you|try|sure|remember|forget|free")}to`;
+const NOT_THEIRS = notAfter(THEY);
+const NOT_LOOKED_UP_BY_THEM = notAfter(`${THEY}|${THEY_MAY}`);
+const NOT_THEIRS_EITHER = notAfter(`${THEY}|${THEY_MAY}|${TO}|${amongTheirs('just|first|then')}`);
 const DOING_IT = '(?:by|try|with)\\s+(?:search|brows|look|check)ing';
 const SEARCH_IT_INSIDE = anyOf(
   `${NOT_THEIRS}(?:${DOING_IT}|search|browse|look|check)\\s+(?:(?:it|this|that|them)\\s+)?(?:up\\s+)?(?:(?:on|in)\\s+)?(?:${THE_WEB}|(?:on\\s+)?google)`,
@@ -88,9 +95,20 @@ const WEB_SEARCH = anyOf(
   `(?<!(?:^|\\s)(?:is|does|are)\\s+(?:the\\s+)?)(?:web|online|internet|(?<=(?:do|run|use|using|with|via)\\s+(?:an?\\s+)?(?:quick\\s+)?)google)\\s+search(?:es)?(?!\\s+(?:${SEARCH_THE_NOUN}|volume|traffic|trends?|share|ux))`,
   `search\\s+web|b[úu]squeda\\s+(?:web|${EN_LA_WEB})`,
 );
-const ON_THE_WEB = `on\\s+${THE_WEB}|en\\s+(?:internet|la\\s+web)`;
+// "Find reviews of Acme on the web" asks for it, "What do you think about privacy on the internet?" does not.
+const WHERE = `(?:on\\s+${THE_WEB}|en\\s+(?:internet|la\\s+web))`;
+const ASKS_FOR_FACTS = wordOf('search|find|look|check|research|verify|get|see|reviews?|info(?:rmation|rmaci[óo]n)?|news|noticias|rese[ñn]as|(?:data|facts|figures|table|list|overview|competitors)\\s+(?:of|about|on|for)'
+  + '|(?:people|others|customers|employees|users|reviewers|critics)\\s+(?:(?:are|have)\\s+)?(?:say|saying|said|think|write|writing)\\s+(?:about|of)'
+  + '|busca(?:me|r|s)?|b[úu]scame|encuentra|investiga|averigua|consulta|mira|tabla|lista');
+const ON_THE_WEB = anyOf(
+  `${WHERE}(?<=${ASKS_FOR_FACTS}[^.?!\\n]{0,80}\\s${WHERE})`, `(?<=people\\s+)${WHERE}(?=\\s+(?:say|think|write)\\s)`,
+  // "How many employees does Stripe have? On the web", "Based on the web, what are their values?"
+  `(?<=[.?!,;:]\\s{0,5})${WHERE}(?=\\s*[.!?]*\\s*$)`, `(?<=based\\s+)${WHERE}(?=\\s*(?:[,;:.?!]|$))`,
+);
+// Cut with the request: "Make sure to search online" is no part of what is asked about.
+const LEADING_UP = "(?:(?:can|could|shall|should)\\s+we|make\\s+sure\\s+(?:to|you)|don['’]?t\\s+forget\\s+to|(?:remember|try|feel\\s+free)\\s+to|always|first|(?:you|we|i)\\s+(?:need|have|want)\\s+to|i(?:['’]d|\\s+would)\\s+like\\s+to|based)\\s+";
 const request = (phrases: string): RegExp => new RegExp(
-  `(?<![\\p{L}\\p{N}_])(?:(?:${POLITE}|(?:and|then|y)\\s+){0,4}(?:(?:(?:i\\s+)?need|do|run|use|using|with|try|make|perform|conduct|start|based\\s+on|haz|usa)\\s+)?(?:(?:an?|some|una)\\s+)?(?:(?:quick|deep)\\s+)?)?${NOT_REFUSED}(?:${phrases})(?:\\s+(?:please|pls))?(?![\\p{L}\\p{N}_])`, 'iu');
+  `(?<![\\p{L}\\p{N}_])(?:(?:${POLITE}|${LEADING_UP}|(?:and|then|y)\\s+){0,4}(?:(?:(?:i\\s+)?need|do|run|use|using|with|try|make|perform|conduct|start|based\\s+on|haz|usa)\\s+)?(?:(?:an?|some|una)\\s+)?(?:(?:quick|deep)\\s+)?)?${NOT_REFUSED}(?:${phrases})(?:\\s+(?:please|pls))?(?![\\p{L}\\p{N}_])`, 'iu');
 const REQUESTED = request(anyOf(SEARCH_IT_INSIDE, `${NOT_LOOKED_UP_BY_THEM}(?:${LOOK_IT_UP})(?!\\s+in\\s)`, WEB_SEARCH, ON_THE_WEB));
 const REQUESTED_BESIDE_A_TABLE = request(anyOf(SEARCH_IT_INSIDE, WEB_SEARCH, ON_THE_WEB));
 const REQUESTED_BESIDE_THEIR_WORK = request(SEARCH_IT_INSIDE);
