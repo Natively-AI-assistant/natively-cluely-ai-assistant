@@ -3,7 +3,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { answerKindOfPress, kindOfNamedLiveAnswer, pressesOfErrorMode, showsForPresses, showsPressAnswer } from '../overlayPressAnswers.mjs';
+import {
+  answerKindOfPress, isNamedPress, isOlderLiveKey, kindOfNamedLiveAnswer, olderLiveKey, pressOfOlderLiveKey, pressesOfErrorMode, showsForPresses, showsPressAnswer,
+} from '../overlayPressAnswers.mjs';
 import { closeOpenRowsMessages } from '../overlayMessagePersistence.mjs';
 import { shouldAcceptIntelligenceIpc } from '../overlayIntelligenceGeneration.mjs';
 
@@ -20,6 +22,20 @@ test('Code hint and Brainstorm are known by their name; an answer with a run id 
   assert.equal(kindOfNamedLiveAnswer({ question: 'Code Hint' }), 'code_hint');
   assert.equal(kindOfNamedLiveAnswer({ question: 'Brainstorming Approaches' }), 'brainstorm');
   for (const event of [{ question: 'Code Hint', generationId: 4 }, { question: 'constructor' }, { question: 'Why?' }, {}, undefined]) assert.equal(kindOfNamedLiveAnswer(event), null);
+});
+
+test('a live answer that a later press is about to replace has a key of its own, which names its press', () => {
+  for (const [kind, press] of [['code_hint', 'code_hint'], ['brainstorm', 'brainstorm'], [null, 'what_to_say']]) {
+    const key = olderLiveKey(kind);
+    assert.ok(isOlderLiveKey(key), key);
+    assert.equal(pressOfOlderLiveKey(key), press);
+    assert.equal(answerKindOfPress(press), kind ?? 'what_to_answer');
+  }
+  for (const key of ['what_to_answer', 'code_hint', 'recap', 'chat', 'chat:7']) {
+    assert.equal(isOlderLiveKey(key), false, key);
+    assert.equal(pressOfOlderLiveKey(key), '', key);
+  }
+  assert.deepEqual(['code_hint', 'brainstorm', 'what_to_say', 'recap', undefined].map(isNamedPress), [true, true, false, false, false]);
 });
 
 test('an error of the engine is about the presses of its mode', () => {
