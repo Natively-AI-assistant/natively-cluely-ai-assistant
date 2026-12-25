@@ -13,7 +13,7 @@
 
 import type { BrowserContextCategory, BrowserContextSensitivity } from '../types';
 import type { CaptureRegistry } from '../registry/registry-types';
-import { findBlocked } from '../registry/registry';
+import { findBlocked, isCodingProblemPage } from '../registry/registry';
 
 /** Light, boolean-only page signals — gathered just-in-time at capture time. */
 export interface PageSignals {
@@ -39,10 +39,20 @@ const SENSITIVE_URL_TOKENS = [
   '/2fa', '/mfa', '/reset-password', '/checkout', '/payment', '/billing/pay',
 ];
 
+/** Hosts that say what they are: a bank or a mailbox no rule names (netbanking.example-bank.com, webmail.example.org). */
+const SENSITIVE_HOSTS: ReadonlyArray<{ host: RegExp; category: BrowserContextCategory; reason: string }> = [
+  { host: /(^|[.-])[a-z0-9]*bank(ing)?[.-]/, category: 'banking', reason: 'bank host' },
+  { host: /^(web)?mail\d*\./, category: 'email', reason: 'mail host' },
+];
+
 /**
  * Decide whether a page is sensitive. Registry blocked-host rules win first;
  * then strong URL tokens; then page signals (password/payment) raise an auth /
  * banking block even on otherwise-unknown hosts.
+ *
+ * On the problem page of a known coding site the address and the words name the
+ * task ("/challenges/payment-processing", "check a card number", "the expiry of
+ * an entry"), not the page: there only the host and the page's fields count.
  */
 export function detectSensitive(
   registry: CaptureRegistry,
@@ -53,7 +63,8 @@ export function detectSensitive(
   const reasons: string[] = [];
 
   // 1. Registry blocked-host / blocked-URL rules (email/chat/banking/auth/...).
-  const blocked = findBlocked(registry, host, url);
+  const problemPage = isCodingProblemPage(registry, host, url);
+  const blocked = findBlocked(registry, host, problemPage ? '' : url);
   if (blocked) {
     reasons.push(`registry blocked host/url rule: ${blocked.id}`);
     return {
@@ -65,8 +76,14 @@ export function detectSensitive(
     };
   }
 
+  const named = SENSITIVE_HOSTS.find((s) => s.host.test(host));
+  if (named) {
+    reasons.push(named.reason);
+    return { sensitive: true, category: named.category, sensitivity: 'critical', reasons };
+  }
+
   // 2. Strong sensitive URL tokens on any host.
-  const u = (url || '').toLowerCase();
+  const u = problemPage ? '' : (url || '').toLowerCase();
   const tokenHit = SENSITIVE_URL_TOKENS.find((t) => u.includes(t));
   if (tokenHit) {
     const category: BrowserContextCategory =
@@ -83,7 +100,7 @@ export function detectSensitive(
     reasons.push('password field present');
     return { sensitive: true, category: 'auth', sensitivity: 'critical', reasons };
   }
-  if (signals.hasCardInput || signals.hasPaymentWords) {
+  if (signals.hasCardInput || (signals.hasPaymentWords && !problemPage)) {
     reasons.push(signals.hasCardInput ? 'card input present' : 'payment words present');
     return { sensitive: true, category: 'banking', sensitivity: 'high', reasons };
   }

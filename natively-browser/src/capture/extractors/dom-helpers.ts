@@ -162,6 +162,104 @@ export function allText(
   return joined.length > cap ? joined.slice(0, cap) : joined;
 }
 
+const LINE_SELECTOR = '.view-line, .cm-line, .CodeMirror-line, .ace_line';
+const EDITOR_SELECTOR = '.monaco-editor, .cm-editor, .CodeMirror, .ace_editor';
+
+/** True for an element of a code editor, whose text comes from editorTexts. */
+export function isInEditor(el: Element): boolean {
+  return !!el.closest?.(EDITOR_SELECTOR);
+}
+
+/**
+ * An editor's lines from top to bottom, or its textContent when it has no line
+ * elements. Monaco reuses its line elements, so after typing or scrolling their
+ * order in the page is not the order on screen: a loop typed into a function
+ * was read behind the function's closing brace (2026-12-25). A line's place is
+ * its `top`; editors whose lines have none keep the order.
+ */
+function editorText(el: Element): string {
+  const lines = Array.from(el.querySelectorAll(LINE_SELECTOR));
+  if (!lines.length) return el.textContent || '';
+  const placed = lines.map((line) => ({ text: line.textContent || '', top: styled(line, 'top') }));
+  if (placed.every((l) => !Number.isNaN(l.top))) placed.sort((a, b) => a.top - b.top);
+  return placed.map((l) => l.text).join('\n');
+}
+
+/** A length of the element's own style in pixels, NaN when it has none. */
+function styled(el: Element | null | undefined, name: 'top' | 'height'): number {
+  return Number.parseFloat((el as HTMLElement | null)?.style?.[name] || '');
+}
+
+const HIDDEN_LINES_NOTE = '…(only the lines on screen; the file goes on above or below them)';
+
+/**
+ * An editor draws only the lines on screen. True when it holds more of the
+ * file: its first line number is not 1, or its height says more is to come.
+ */
+function hidesLines(el: Element): boolean {
+  const editor = el.closest?.(EDITOR_SELECTOR) ?? el;
+  const numbers = Array.from(editor.querySelectorAll('.line-numbers, .CodeMirror-linenumber, .ace_gutter-cell'))
+    .map((n) => Number.parseInt(n.textContent || '', 10))
+    .filter((n) => n > 0);
+  if (numbers.length && Math.min(...numbers) > 1) return true;
+  // CodeMirror 6 puts a gap in place of the lines it does not draw.
+  if (el.querySelectorAll('.cm-gap').length) return true;
+  // Monaco: do the lines reach the lower edge, with more height below? With
+  // `scrollBeyondLastLine` its height has an empty screen below the last line.
+  const lines = Array.from(el.querySelectorAll('.view-line'));
+  const tops = lines.map((line) => styled(line, 'top'));
+  const lineHeight = styled(lines[0], 'height');
+  if (!lines.length || Number.isNaN(Math.min(...tops) + lineHeight)) return false;
+  if (Math.min(...tops) >= 2 * lineHeight) return true;
+  const last = Math.max(...tops) + lineHeight;
+  const height = styled(el, 'height');
+  const view = styled(el.closest?.('.overflow-guard'), 'height');
+  const scrolled = -styled(el.closest?.('.lines-content'), 'top') || 0;
+  const withoutEmptyScreen = height - (view - lineHeight);
+  return last >= scrolled + view - 1 && height > last + 1 && Math.abs(withoutEmptyScreen - last) > 1;
+}
+
+/** The code of every editor on the page, saying so when an editor holds more than it draws. */
+export function editorTexts(doc: ParentNode): string[] {
+  const query = (sel: string): Element[] => {
+    try {
+      return Array.from(doc.querySelectorAll(sel));
+    } catch {
+      return [];
+    }
+  };
+  // Monaco's line container, or the editor itself when it has none. Without
+  // lines (still loading) its text is not code.
+  const monaco = query('.monaco-editor').flatMap((editor) => {
+    const containers = Array.from(editor.querySelectorAll('.view-lines'));
+    return containers.length ? containers : [editor];
+  });
+  const editors = new Set([
+    ...monaco.filter((el) => el.querySelectorAll('.view-line').length > 0),
+    ...query('.cm-content, .CodeMirror-code'),
+    ...query('.ace_content'),
+  ]);
+  return Array.from(editors, (el) => {
+    const text = cleanCode(editorText(el));
+    return text && hidesLines(el) ? `${text}\n${HIDDEN_LINES_NOTE}` : text;
+  });
+}
+
+/**
+ * Code as it is written: no-break spaces as spaces, no trailing space, no empty
+ * lines around it. The first line keeps its indentation when more lines follow.
+ */
+export function cleanCode(raw: string | null | undefined): string {
+  const text = (raw || '')
+    .replace(/[\u200b\ufeff]/g, '')
+    .replace(/\u00a0/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/^\n+/, '')
+    .trimEnd();
+  return text.includes('\n') ? text : text.trim();
+}
+
 /**
  * Extract verbatim editor code from Monaco / CodeMirror / Ace / textarea.
  * Whitespace is PRESERVED (this is code). Returns '' if no editor is found.
@@ -172,16 +270,11 @@ export function extractEditorCode(doc: ParentNode, extraSelectors?: string[], ca
   // run-together textContent ("class Solution {public:") is one chunk.
   const seen = new Set<string>();
   const push = (raw: string | null | undefined) => {
-    const t = (raw || '').replace(/ /g, ' ').replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim();
+    const t = cleanCode(raw);
     const key = t.replace(/\s+/g, '');
     if (t.length < 2 || seen.has(key)) return;
     seen.add(key);
     chunks.push(t);
-  };
-  /** An editor's lines joined by newlines, or its textContent when it has no line elements. */
-  const editorText = (el: Element): string | null => {
-    const lines = el.querySelectorAll('.view-line, .cm-line, .CodeMirror-line, .ace_line');
-    return lines.length ? Array.from(lines).map((l) => l.textContent || '').join('\n') : el.textContent;
   };
 
   const safeQuery = (sel: string): Element[] => {
@@ -192,23 +285,7 @@ export function extractEditorCode(doc: ParentNode, extraSelectors?: string[], ca
     }
   };
 
-  // Monaco: each line in .view-line.
-  for (const ed of safeQuery('.monaco-editor .view-lines, .monaco-editor')) {
-    const lines = ed.querySelectorAll('.view-line');
-    if (lines.length) push(Array.from(lines).map((l) => l.textContent || '').join('\n'));
-  }
-  // CodeMirror 6 (.cm-content/.cm-line) and CM5 (.CodeMirror-code/.CodeMirror-line).
-  for (const ed of safeQuery('.cm-content, .CodeMirror-code')) {
-    const lines = ed.querySelectorAll('.cm-line, .CodeMirror-line');
-    if (lines.length) push(Array.from(lines).map((l) => l.textContent || '').join('\n'));
-    else push(ed.textContent);
-  }
-  // Ace editor (.ace_content / .ace_line).
-  for (const ed of safeQuery('.ace_content')) {
-    const lines = ed.querySelectorAll('.ace_line');
-    if (lines.length) push(Array.from(lines).map((l) => l.textContent || '').join('\n'));
-    else push(ed.textContent);
-  }
+  for (const text of editorTexts(doc)) push(text);
   // Plain <textarea> editors.
   for (const ta of safeQuery('textarea')) {
     const v = (ta as HTMLTextAreaElement).value || ta.textContent;
@@ -217,7 +294,7 @@ export function extractEditorCode(doc: ParentNode, extraSelectors?: string[], ca
   // Any platform-specific code selectors.
   if (extraSelectors) {
     for (const sel of extraSelectors) {
-      for (const el of safeQuery(sel)) push(editorText(el));
+      for (const el of safeQuery(sel)) if (!isInEditor(el)) push(editorText(el));
     }
   }
 
@@ -259,7 +336,8 @@ export function extractPreBlocks(doc: ParentNode, cap = 4000, skip?: (el: Elemen
     return '';
   }
   nodes?.forEach((el) => {
-    if (skip?.(el)) return;
+    // CodeMirror 5 draws each line of the editor as a <pre>.
+    if (skip?.(el) || isInEditor(el)) return;
     const t = (el.textContent || '').replace(/\r\n?/g, '\n').trim();
     if (t.length >= 2 && !seen.has(t)) {
       seen.add(t);
@@ -299,15 +377,19 @@ export function sliceSection(body: string, signals: string[] | undefined, maxLen
   return '';
 }
 
+const NO_TEXT_SELECTOR = 'script, style, noscript, template';
+/** The same and the code editors, for a caller that sends their code (editorTexts) beside the text. */
+export const NO_TEXT_OR_EDITOR_SELECTOR = `${NO_TEXT_SELECTOR}, ${EDITOR_SELECTOR}`;
+
 /** `body.innerText`-style fallback with script/style removed. */
-export function bodyInnerText(doc: Document, cap = 12000, formulas?: InlineFormulasOptions): string {
+export function bodyInnerText(doc: Document, cap = 12000, formulas?: InlineFormulasOptions, drop = NO_TEXT_SELECTOR): string {
   const body = doc.body;
   if (!body) return '';
   const clone = body.cloneNode(true) as HTMLElement;
   // Formulas first: MathJax 2 keeps each TeX source in a <script> dropped below.
   inlineFormulas(clone as never, formulas);
   try {
-    clone.querySelectorAll('script, style, noscript, template').forEach((n) => n.parentNode?.removeChild(n));
+    clone.querySelectorAll(drop).forEach((n) => n.parentNode?.removeChild(n));
   } catch {
     /* shim without querySelectorAll */
   }

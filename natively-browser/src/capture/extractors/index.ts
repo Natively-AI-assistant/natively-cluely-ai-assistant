@@ -29,6 +29,7 @@ import type { TabCandidate } from '../types';
 import {
   allText,
   bodyInnerText,
+  NO_TEXT_OR_EDITOR_SELECTOR,
   collapseWhitespace,
   editorLanguage,
   extractEditorCode,
@@ -126,7 +127,7 @@ function extractCodingProblem(input: ExtractInput, formulas?: InlineFormulasOpti
   const problemTitle =
     firstText(doc, hints?.titleSelectors, formulas) || readable.title || (doc.title || '').trim();
   const statementFromSelectors = allText(doc, hints?.statementSelectors, MAX_PAYLOAD_FIELD, formulas);
-  const problemStatement = statementFromSelectors || readable.text || bodyInnerText(doc, undefined, formulas);
+  const problemStatement = statementFromSelectors || readable.text || bodyInnerText(doc, undefined, formulas, NO_TEXT_OR_EDITOR_SELECTOR);
   const examples = sliceSection(problemStatement, hints?.examplesSignals || ['Example', 'Sample Input', 'Sample Output']);
   const constraints = sliceSection(problemStatement, hints?.constraintsSignals || ['Constraints', 'Constraint']);
   const visibleCode = extractEditorCode(doc, hints?.codeSelectors);

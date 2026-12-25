@@ -260,7 +260,7 @@ describe('#645: formulas inside a highlighted selection', () => {
     };
     const r = run(true);
     assert.equal(r.text, run(false).text);
-    assert.match(r.text, /def rotate\(matrix, r\):\n for layer in range\(4\):/);
+    assert.match(r.text, /def rotate\(matrix, r\):\n    for layer in range\(4\):/);
     assert.deepEqual(r.formulas, []);
   });
 });

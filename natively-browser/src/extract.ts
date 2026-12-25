@@ -46,7 +46,7 @@ import {
   type InlineFormulasOptions,
 } from './math-text';
 import { DEFAULT_REGISTRY, findPlatform, normalizeHost } from './capture/registry/registry';
-import { blockText, editorLanguage, outermost } from './capture/extractors/dom-helpers';
+import { blockText, cleanCode, editorLanguage, editorTexts, isInEditor, NO_TEXT_OR_EDITOR_SELECTOR, outermost } from './capture/extractors/dom-helpers';
 import { isInRunResult, readRunResult } from './capture/run-result';
 
 // Mirror of DOM_CONTEXT_MAX_CHARS in electron/config/constants.ts and
@@ -148,7 +148,7 @@ function collapseWhitespace(s: string): string {
     .trim();
 }
 
-/** `body.innerText` with script/style/noscript subtrees removed first. */
+/** `body.innerText` with script/style/noscript subtrees and code editors removed first. */
 function innerTextFallback(doc: Document, formulas: InlineFormulasOptions): string {
   const body = doc.body;
   if (!body) return '';
@@ -156,7 +156,7 @@ function innerTextFallback(doc: Document, formulas: InlineFormulasOptions): stri
   const clone = body.cloneNode(true) as HTMLElement;
   // Formulas first: MathJax 2 keeps each TeX source in a <script> dropped below.
   inlineFormulas(clone as never, formulas);
-  const drop = clone.querySelectorAll('script, style, noscript, template');
+  const drop = clone.querySelectorAll(NO_TEXT_OR_EDITOR_SELECTOR);
   drop.forEach((n) => n.parentNode?.removeChild(n));
   // A detached clone's innerText is its textContent in Chrome (no layout), so
   // a real node is read block by block; innerText only for a shim without one.
@@ -233,14 +233,14 @@ function headingOutline(doc: Document): string {
  * hallucinates variable names and the wrong skeleton.
  *
  * We pull, in order: <pre> (problem examples / I-O), real <code> blocks, and the
- * live editor text from Monaco (.view-lines) and CodeMirror (.cm-content / .CodeMirror-code).
+ * live editor text (editorTexts: Monaco, CodeMirror, Ace).
  * Whitespace is PRESERVED (these are code).
  */
 function extractCodeBlocks(doc: Document): string {
   const seen = new Set<string>();
   const chunks: string[] = [];
   const push = (raw: string | null | undefined) => {
-    const t = (raw || '').replace(/ /g, ' ').replace(/\r\n?/g, '\n').replace(/[ \t]+$/gm, '').trim();
+    const t = cleanCode(raw);
     // Keep only multi-char, non-duplicate blocks that look like code/IO (newlines
     // or code-ish punctuation), to avoid pulling prose styled as <code>.
     if (t.length < 2 || seen.has(t)) return;
@@ -266,29 +266,15 @@ function extractCodeBlocks(doc: Document): string {
 
   // <pre> and standalone <code> (skip <code> nested in <pre> — already captured).
   // A run result's input and output are not code: they go in RUN RESULT (#646).
+  // The lines of an editor come below, in one piece.
   doc.querySelectorAll('pre').forEach((el) => {
-    if (!isInRunResult(el)) push(codeText(el));
+    if (!isInRunResult(el) && !isInEditor(el)) push(codeText(el));
   });
   doc.querySelectorAll('code').forEach((el) => {
     if (!el.closest('pre') && !isInRunResult(el)) push(codeText(el));
   });
 
-  // Live editors. Monaco renders each line in .view-line; join with newlines.
-  doc.querySelectorAll('.monaco-editor .view-lines, .monaco-editor').forEach((ed) => {
-    const lines = ed.querySelectorAll('.view-line');
-    if (lines.length) {
-      push(Array.from(lines).map((l) => l.textContent || '').join('\n'));
-    }
-  });
-  // CodeMirror 6 (.cm-content / .cm-line) and CM5 (.CodeMirror-code / .CodeMirror-line).
-  doc.querySelectorAll('.cm-content, .CodeMirror-code').forEach((ed) => {
-    const lines = ed.querySelectorAll('.cm-line, .CodeMirror-line');
-    if (lines.length) {
-      push(Array.from(lines).map((l) => l.textContent || '').join('\n'));
-    } else {
-      push(ed.textContent);
-    }
-  });
+  for (const text of editorTexts(doc)) push(text);
 
   // Cap so a giant file can't dominate the budget — keep the first ~8000 chars of code.
   const joined = chunks.join('\n\n');
@@ -310,7 +296,7 @@ function classifyPage(doc: Document, readableLen: number, hasCode: boolean): Pag
   // Use querySelectorAll (not querySelector) — broader DOM-shim compatibility.
   let hasEditor = false;
   try {
-    hasEditor = doc.querySelectorAll('.monaco-editor, .cm-content, .CodeMirror-code').length > 0;
+    hasEditor = doc.querySelectorAll('.monaco-editor, .cm-content, .CodeMirror-code, .ace_content').length > 0;
   } catch { /* shim without querySelectorAll — treat as no editor */ }
   let host = '';
   try {
@@ -436,9 +422,13 @@ export function extractPageContent(deps: ExtractDeps): ExtractResult {
   const rawTitle = (doc.title || '').replace(/\s+/g, ' ').trim();
   const tokens = new FormulaTokens(deps.serializeFormula);
   // Selection: don't collapse internal newlines for the primary-selection case so
-  // highlighted code keeps its structure; light-trim only.
+  // highlighted code keeps its structure; light-trim only. Indented lines are
+  // code: they keep every space.
   const selectionRaw = selectionText(deps, tokens.options(doc));
-  const selection = selectionRaw.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  const selection = (/\n[ \t\u00a0]+\S/.test(selectionRaw)
+    ? cleanCode(selectionRaw)
+    : selectionRaw.replace(/[ \t]+/g, ' ').trim()
+  ).replace(/\n{3,}/g, '\n\n');
   const outline = headingOutline(doc);
   // Capture code BEFORE Readability runs (it mutates a clone, but we read the live
   // doc here so editor DOM is intact).

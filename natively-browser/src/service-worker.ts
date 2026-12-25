@@ -158,30 +158,31 @@ const PORT_RANGE = 12;
 
 /**
  * Find the live PhoneMirror port by probing /healthz across the candidate range.
- * Tries `hint` first (the last-known good port) for a fast path. Returns the first
- * port whose /healthz returns 200 {ok:true}, or null if none respond (Phone Mirror
- * off). Pure relative to the injected fetch — unit-testable without a browser.
+ * Tries `hint` first (the last-known good port) for a fast path, then the others
+ * together: Windows takes about 2 s to refuse a closed port, so one after the
+ * other took over 20 s whenever Natively was not running (2026-12-25). Returns
+ * the lowest port whose /healthz returns 200 {ok:true}, or null if none respond
+ * (Phone Mirror off). Pure relative to the injected fetch — unit-testable
+ * without a browser.
  */
 export async function resolveLivePort(
   fetchImpl: FetchLike,
   hint?: number,
 ): Promise<number | null> {
-  const candidates: number[] = [];
-  if (hint && hint >= PORT_BASE && hint < PORT_BASE + PORT_RANGE) candidates.push(hint);
-  for (let p = PORT_BASE; p < PORT_BASE + PORT_RANGE; p++) {
-    if (p !== hint) candidates.push(p);
-  }
-  for (const port of candidates) {
+  const isLive = async (port: number): Promise<boolean> => {
     try {
       const res = await fetchImpl(`http://127.0.0.1:${port}/healthz`, { method: 'GET' });
-      if (res.status === 200) {
-        const body = (await res.json().catch(() => null)) as { ok?: boolean } | null;
-        if (body && body.ok === true) return port;
-      }
+      if (res.status !== 200) return false;
+      const body = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+      return body?.ok === true;
     } catch {
-      // refused / timeout — try the next candidate.
+      return false; // refused / timeout
     }
-  }
+  };
+  const range = Array.from({ length: PORT_RANGE }, (_, i) => PORT_BASE + i);
+  if (hint && range.includes(hint) && (await isLive(hint))) return hint;
+  const others = range.filter((port) => port !== hint).map((port) => ({ port, live: isLive(port) }));
+  for (const { port, live } of others) if (await live) return port;
   return null;
 }
 
@@ -411,10 +412,20 @@ async function readLastActive(): Promise<LastActive | null> {
   return null;
 }
 
-/** Record the user's last-foregrounded capturable tab (on tab/window events). */
+// A test, a call or an installed site often runs in a window without tabs.
+const PAGE_WINDOWS: chrome.windows.windowTypeEnum[] = ['normal', 'popup', 'app'];
+
+/**
+ * Record the user's last-foregrounded capturable tab (on tab/window events).
+ * The front tab of ANOTHER window also loads, refreshes itself and changes its
+ * address: recorded as well, it was captured in place of the page the user was
+ * on (2026-12-25).
+ */
 async function recordLastActive(tab: chrome.tabs.Tab): Promise<void> {
   if (!isCapturable(tab)) return;
   try {
+    const front = await chrome.windows.getLastFocused({ windowTypes: PAGE_WINDOWS });
+    if (front?.id !== tab.windowId) return;
     const rec: LastActive = {
       tabId: tab.id as number,
       windowId: tab.windowId,
@@ -435,17 +446,17 @@ async function recordLastActive(tab: chrome.tabs.Tab): Promise<void> {
  * skipping internal/new-tab pages to the next-best window instead of erroring.
  */
 async function resolveCaptureTab(): Promise<chrome.tabs.Tab | undefined> {
-  // Gather active tabs across all normal windows, last-focused FIRST.
+  // Gather active tabs across all windows with a page, last-focused FIRST.
   const ordered: chrome.tabs.Tab[] = [];
   let lastFocusedId: number | undefined;
   try {
-    const lf = await chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] });
+    const lf = await chrome.windows.getLastFocused({ populate: true, windowTypes: PAGE_WINDOWS });
     lastFocusedId = lf?.id;
     const a = lf?.tabs?.find((t) => t.active);
     if (a) ordered.push(a);
   } catch { /* fall through */ }
   try {
-    const wins = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
+    const wins = await chrome.windows.getAll({ populate: true, windowTypes: PAGE_WINDOWS });
     for (const w of wins) {
       if (w.id === lastFocusedId) continue; // already added, keep it first
       const a = w.tabs?.find((t) => t.active);
@@ -455,7 +466,7 @@ async function resolveCaptureTab(): Promise<chrome.tabs.Tab | undefined> {
   // Currency fallback when window enumeration yielded nothing.
   if (ordered.length === 0) {
     try {
-      const tabs = await chrome.tabs.query({ active: true, windowType: 'normal' });
+      const tabs = await chrome.tabs.query({ active: true });
       ordered.push(...tabs.sort((a, b) => (b.id ?? 0) - (a.id ?? 0)));
     } catch { /* give up */ }
   }
@@ -786,7 +797,7 @@ async function connectionStatus(): Promise<DomPostOutcome | { kind: 'unpaired' }
 // ───────────────────────────────────────────────────────────────────────────
 
 let ws: WebSocket | null = null;
-let wsConnecting = false;
+let wsAttempt: Promise<void> | null = null;
 /**
  * The formula images (#645) the connected desktop takes, from its
  * `desktop-features` frame. Null until it says: an older desktop would drop
@@ -925,12 +936,16 @@ async function handleRequestAutoContext(reqId: string, opts: AutoContextOpts = {
   }
 }
 
+// The desktop took no reply over 64 KB: one address holding a whole document
+// (a playground, a share link) emptied its tab picker.
+const TAB_TEXT_MAX_CHARS = 1_000;
+
 async function handleListTabs(reqId: string): Promise<void> {
   try {
     const tabs = await chrome.tabs.query({});
     const list = tabs
       .filter((t) => isCapturable(t))
-      .map((t) => ({ id: t.id as number, title: t.title || '', url: t.url || '' }));
+      .map((t) => ({ id: t.id as number, title: (t.title || '').slice(0, TAB_TEXT_MAX_CHARS), url: (t.url || '').slice(0, TAB_TEXT_MAX_CHARS) }));
     wsSend({ type: 'tabs', reqId, tabs: list });
   } catch (_) {
     wsSend({ type: 'tabs', reqId, tabs: [] });
@@ -989,20 +1004,33 @@ async function syncMeetReader(): Promise<void> {
   } catch (_) { /* scripting unavailable: nothing to read with */ }
 }
 
-async function ensureWsConnected(): Promise<void> {
-  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
-  if (wsConnecting) return;
+/**
+ * One attempt at a time. A waking worker calls this twice (on load and from the
+ * event that woke it); both looked for the desktop's port and each opened a
+ * socket, of which one never said hello (2026-12-25).
+ */
+function ensureWsConnected(): Promise<void> {
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return Promise.resolve();
+  wsAttempt ??= connectWs().finally(() => { wsAttempt = null; });
+  return wsAttempt;
+}
+
+/** After pairing: an attempt under way may still be using what was stored before. */
+async function connectWithNewPairing(): Promise<void> {
+  await ensureWsConnected();
+  await ensureWsConnected();
+}
+
+async function connectWs(): Promise<void> {
   const pairing = await getPairing();
   if (!pairing) return flushDesktopFeatureWaiters(); // not paired → nothing to connect to
   const port = await resolveLivePort(fetch, pairing.port);
   if (port == null) return flushDesktopFeatureWaiters(); // desktop not running
 
-  wsConnecting = true;
   try {
     const sock = new WebSocket(`ws://127.0.0.1:${port}/ws?t=${encodeURIComponent(pairing.token)}`);
     ws = sock;
     sock.onopen = () => {
-      wsConnecting = false;
       wsBackoffMs = 1000;
       wsSend({ type: 'hello', role: 'extension', v: 1 });
       setTimeout(flushDesktopFeatureWaiters, 200);
@@ -1038,13 +1066,11 @@ async function ensureWsConnected(): Promise<void> {
       // Ignore phone-targeted StreamEvents (history/token/etc.) — not for us.
     };
     sock.onclose = () => {
-      wsConnecting = false;
-      if (ws === sock) {
-        ws = null;
-        desktopFormulaImages = null;
-        desktopAutoFormulaImages = false;
-        flushDesktopFeatureWaiters();
-      }
+      if (ws !== sock) return;
+      ws = null;
+      desktopFormulaImages = null;
+      desktopAutoFormulaImages = false;
+      flushDesktopFeatureWaiters();
       // The desktop forgets this socket's tabs; the next hello asks again.
       meetingTabsOn = false;
       // Reconnect with backoff (only matters while the SW is alive; the alarm
@@ -1053,9 +1079,7 @@ async function ensureWsConnected(): Promise<void> {
       wsBackoffMs = Math.min(wsBackoffMs * 2, WS_BACKOFF_MAX);
     };
     sock.onerror = () => { try { sock.close(); } catch (_) {} };
-  } catch (_) {
-    wsConnecting = false;
-  }
+  } catch (_) { /* no socket: the next event or alarm tries again */ }
 }
 
 // ----- chrome event wiring -----
@@ -1092,13 +1116,13 @@ chrome.runtime.onMessage.addListener((msg: PopupMessage, _sender, sendResponse) 
     switch (msg?.type) {
       case 'pair': {
         const r = await pairFromString(msg.value);
-        if (r.kind === 'success') void ensureWsConnected();
+        if (r.kind === 'success') void connectWithNewPairing();
         sendResponse(r);
         return;
       }
       case 'autopair': {
         const r = await autoPair();
-        if (r.kind === 'paired') void ensureWsConnected();
+        if (r.kind === 'paired') void connectWithNewPairing();
         sendResponse(r);
         return;
       }
