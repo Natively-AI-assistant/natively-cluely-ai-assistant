@@ -26,12 +26,16 @@ const ELSEWHERE = ['macintosh', 'windows-1250', 'windows-1251', 'shift_jis', 'eu
 const LATIN = 'A-Za-z\\u00c0-\\u024f';
 const OTHER_ALPHABETS = '\\p{Script=Cyrillic}\\p{Script=Greek}\\p{Script=Hebrew}\\p{Script_Extensions=Arabic}\\p{Script=Thai}';
 const CJK = '\\p{Script=Han}\\p{Script=Hangul}\\p{Script=Hiragana}\\p{Script=Katakana}';
+const HALF_WIDTH_KANA = '[\\uff61-\\uff9f]'; // what a Japanese bank writes: "ﾌﾘｺﾐ ﾔﾏﾀﾞ ﾀﾛｳ"
 
 /** What the wrong code page makes of a text. */
 const OUT_OF_PLACE = [
-  '[\\ufffd\\u0080-\\u009f\\uff61-\\uff9f\\p{Co}\\p{Cn}]',                       // no character, or half a one
+  '[\\ufffd\\u0080-\\u009f\\p{Co}\\p{Cn}]',                                     // no character
+  `(?<=[A-Za-z\\p{Script=Han}])${HALF_WIDTH_KANA}|${HALF_WIDTH_KANA}(?=[A-Za-z\\p{Script=Han}])`,  // "Grﾟe"
+  '(?<=[\\p{Script=Han}\\d])\\p{Script=Bopomofo}|\\p{Script=Bopomofo}(?=[\\p{Script=Han}\\d])',  // "奀潔ㄩ2026"
   '(?<=\\p{Ll})(?![A-Z])\\p{Lu}|(?<=\\p{Lu})(?![A-Z])\\p{Lu}(?=\\p{Ll})',      // a capital inside a word: "fŸr", "MŸller"
-  '(?<=\\p{L})[^\\x00-\\x7f\\p{L}\\p{M}\\p{Nd}\\s‘’–—…·・]+(?=\\p{L})',         // a sign inside a word: "M¸ller"
+  // a sign inside a word: "M¸ller". Chinese and Japanese have no space around theirs: "田中、佐藤"
+  `(?<=(?![${CJK}])\\p{L})[^\\x00-\\x7f\\p{L}\\p{M}\\p{Nd}\\s‘’–—…·・]+(?=(?![${CJK}])\\p{L})`,
   '(?<=\\p{L})[§¶¿¡¸¨¬¤¦¯‡†‰ˆ˜](?!\\p{L})|[£¥¢](?=(?![A-Za-z])\\p{L})',         // or on its wrong side: "Wei§", "£ódź", but not "£m", "£k"
   '(?<!\\p{L})(?![A-Z])\\p{Lu}(?=\\d)',                                         // "Ł5" for "£5"
   '[\\u00c0-\\u024f]{3,}',                                                      // "Êëèåíò"

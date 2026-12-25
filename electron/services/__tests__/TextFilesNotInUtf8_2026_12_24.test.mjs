@@ -69,6 +69,32 @@ describe('a file in an old encoding', () => {
     }
   }
 
+  // Their signs stand between letters without a space, and a bank's export is in half-width letters.
+  // Both counted as signs of the wrong code page, and these files came out as garbage (2026-12-25).
+  const ASIAN = {
+    'Japanese minutes': ['ja-JP', 'shift_jis', '議事録\n日時：2026年12月3日　14:00～15:00\n出席者：田中、佐藤、鈴木（記録）\n議題：来期の予算、採用計画\n・採用は3名（営業2名、開発1名）。\n'],
+    'Japanese questions and answers': ['ja-JP', 'shift_jis', 'よくある質問\nＱ：返品はできますか？\nＡ：はい、商品到着後14日以内であれば可能です。\n'],
+    'a Japanese talk': ['ja-JP', 'shift_jis', '田中：「おはようございます。」\n佐藤：「今日の議題は？」\n田中：「予算です。」\n'],
+    'a Japanese bank export': ['ja-JP', 'shift_jis', '日付,摘要,お支払金額,お預り金額\n2026/12/01,ﾌﾘｺﾐ ﾔﾏﾀﾞ ﾀﾛｳ,,50000\n2026/12/03,ﾃﾞﾝｷﾀﾞｲ ﾄｳｷﾖｳﾃﾞﾝﾘﾖｸ,8200,\n'],
+    'Chinese minutes': ['zh-Hans-CN', 'gb18030', '会议纪要\n时间：2026年12月3日 14:00\n出席：张三、李四、王五（记录）\n决定：预算增加5%；招聘3人（销售2人，开发1人）。\n'],
+    'a Chinese résumé': ['zh-Hans-CN', 'gb18030', '姓名：张三\n学历：北京大学，计算机专业，硕士\n技能：Java、Python、SQL、Docker\n语言：中文（母语）、英语（流利）\n'],
+    'Taiwanese minutes': ['zh-Hant-TW', 'big5', '會議紀錄\n時間：2026年12月3日\n出席：張三、李四、王五（記錄）\n決議：預算增加5%；招募3人。\n'],
+    'a Korean résumé': ['ko-KR', 'euc-kr', '이름: 홍길동\n경력: (주)샘플, 개발팀, 팀장(5년)\n기술: Java·Python·SQL·Docker\n'],
+  };
+  for (const [name, [language, encoding, text]] of Object.entries(ASIAN)) {
+    test(`${name}: read as written on a computer in that language`, () => {
+      for (const times of [1, 40]) {
+        const bytes = encode(text.repeat(times), encoding);
+        for (const here of [[language], [language, 'en-US'], ['en-US', language]]) assert.equal(decodeText(bytes, here), text.repeat(times), here.join());
+      }
+    });
+  }
+
+  test('and a Western or Russian file still is on such a computer', () => {
+    for (const from of ['de-DE', 'fr-FR', 'es-ES', 'en-GB']) for (const here of ['ja-JP', 'zh-Hans-CN', 'zh-Hant-TW', 'ko-KR']) assert.equal(decodeText(encode(TEXTS[from][0], 'windows-1252'), [here]), TEXTS[from][0], `${from} on ${here}`);
+    assert.equal(decodeText(encode(TEXTS['ru-RU'][0], 'windows-1251'), ['ja-JP']), TEXTS['ru-RU'][0]);
+  });
+
   test('from somewhere else: German, French, Russian, Japanese and Chinese files on computers without these languages', () => {
     for (const from of ['de-DE', 'fr-FR', 'es-ES', 'en-GB', 'ru-RU', 'ja-JP', 'zh-Hans-CN', 'zh-Hant-TW']) {
       const [text, ...encodings] = TEXTS[from];
