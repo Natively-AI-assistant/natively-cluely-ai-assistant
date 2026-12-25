@@ -108,6 +108,12 @@ export interface LiveAnswerMirror {
    * beginDirectAssist tombstone); the phone drops them the same way.
    */
   supersedeLegacyAnswers(): void;
+  /**
+   * The Stop key: every answer still being written ends with the words it has,
+   * as on the overlay. `through` is the newest engine run that is over
+   * (IntelligenceEngine.stopRunningAnswer): what those runs still send is not shown.
+   */
+  endStoppedAnswers(through: number): void;
 }
 
 let activeMirror: LiveAnswerMirror | null = null;
@@ -115,6 +121,11 @@ let activeMirror: LiveAnswerMirror | null = null;
 /** Called by the Direct Assist IPC handler when a request starts. */
 export function supersedeLegacyPhoneAnswers(): void {
   try { activeMirror?.supersedeLegacyAnswers(); } catch { /* mirror only */ }
+}
+
+/** Called by the Stop key's IPC handler, before the stopped presses return (their own ending discards the card). */
+export function endStoppedPhoneAnswers(through: number): void {
+  try { activeMirror?.endStoppedAnswers(through); } catch { /* mirror only */ }
 }
 
 export interface IntelligenceEventSource {
@@ -447,7 +458,7 @@ export function wireLiveAnswersToPhone(
       if (activeMirror === mirror) activeMirror = null;
     },
     supersedeLegacyAnswers() {
-      retiredThrough = maxGenerationSeen;
+      retiredThrough = Math.max(retiredThrough, maxGenerationSeen);
       for (const open of openWta.values()) sink()?.publishDiscard(open.id);
       openWta.clear();
       for (const open of openIdless) {
@@ -455,6 +466,15 @@ export function wireLiveAnswersToPhone(
         sink()?.publishDiscard(open.id);
         open.retired = true;
       }
+    },
+    endStoppedAnswers(through) {
+      // A run passes on the word that was on its way when it ended, then takes
+      // its row back: that reopened the card on the phone and removed it whole.
+      retiredThrough = Math.max(retiredThrough, through);
+      const open = [...openWta.values(), ...openIdless];
+      openWta.clear();
+      openIdless.length = 0;
+      for (const stream of open) endAsWritten(stream);
     },
   };
   activeMirror = mirror;

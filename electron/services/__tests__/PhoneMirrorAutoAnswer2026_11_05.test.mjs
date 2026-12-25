@@ -747,7 +747,8 @@ describe('wiring', () => {
     const src = fs.readFileSync(path.join(repoRoot, 'electron/ipcHandlers.ts'), 'utf8');
     const runs = ['runWhatShouldISay(', 'runClarify(', 'runCodeHint(', 'runBrainstorm(', 'runFollowUp(', 'runRecap(', 'runFollowUpQuestions(', 'runLiveHelper(', 'runCustomButton('];
     for (const run of runs) {
-      const wrapped = new RegExp(`await phonePress\\.run\\(\\(\\) => (?:intelligenceManager|appState\\.getIntelligenceManager\\(\\))\\.${run.replace('(', '\\(')}`);
+      // Inside it the call that Stop can end (services/pressStops.ts, 2026-12-25).
+      const wrapped = new RegExp(`await phonePress\\.run\\(\\(\\) => (?:press|pressStops\\.begin\\(\\))\\.run\\(\\(\\) => (?:intelligenceManager|appState\\.getIntelligenceManager\\(\\))\\.${run.replace('(', '\\(')}`);
       assert.match(src, wrapped, `${run} runs as a press`);
     }
     assert.equal((src.match(/const phonePress = startPhonePress\(\);/g) || []).length, 9);
@@ -773,6 +774,6 @@ describe('wiring', () => {
     // A replaced run's discard goes through emitSupersededDiscard (#774 'restarted' reason).
     const superseded = src.match(/emitSupersededDiscard\([^)]*\)/g) || [];
     assert.ok(superseded.length >= 3);
-    for (const e of superseded) assert.match(e, /\((generationId|generationId: number)\)$/, e);
+    for (const e of superseded) assert.match(e, /\((generationId|generationId: number|finished\.generationId)\)$/, e);
   });
 });
