@@ -53,11 +53,14 @@ export class OpenAIEmbeddingProvider implements IEmbeddingProvider {
   private async errorFromResponse(res: Response, operation: string): Promise<Error> {
     const body = await res.text().catch(() => '');
     const message = `OpenAI ${operation} failed: ${res.status} ${res.statusText} ${body.slice(0, 500)}`;
+    const quotaExhausted = res.status === 429 && isOpenAiQuotaExhaustedBody(body);
+    const retryAfter = quotaExhausted ? null : res.headers?.get('retry-after');
     return Object.assign(new Error(message), {
       status: res.status,
       provider: this.name,
       permanentAuthFailure: res.status === 401 || res.status === 403,
-      quotaExhausted: res.status === 429 && isOpenAiQuotaExhaustedBody(body),
+      quotaExhausted,
+      ...(retryAfter ? { retryAfter } : {}),
     });
   }
 

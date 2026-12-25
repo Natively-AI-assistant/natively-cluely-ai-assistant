@@ -42,6 +42,9 @@ describe('the order in which pieces of several files take the places', () => {
   test('one file keeps its order, and nothing is lost or doubled', () => {
     assert.equal(spread('a1 a2 a3 a4', 2), 'a1 a2 a3 a4');
     assert.deepEqual(spreadOverFiles([], () => 'x', 8), []);
+    // Sixteen CVs that all have it, sixteen places: a second piece of one takes no other's place (2026-12-26).
+    const cvs = 'abcdefghijklmnop';
+    assert.equal(new Set(spread([...cvs].map((c) => `${c}1`).join(' ') + ' ' + [...cvs].map((c) => `${c}2`).join(' '), 16).split(' ').slice(0, 16).map((x) => x[0])).size, 16);
     let seed = 5;
     const next = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
     for (let round = 0; round < 200; round++) {

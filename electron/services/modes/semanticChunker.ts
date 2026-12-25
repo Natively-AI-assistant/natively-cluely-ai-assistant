@@ -120,7 +120,13 @@ export const CHUNKER_VERSION = 4;   // also covers dense (real-PDF) heading dete
  * have every user pay for embedding every file again.
  */
 export const chunkerVersionOf = (content: string): string =>
-  `${CHUNKER_VERSION}${hasOversizedBlock(content) ? 's' : ''}${hasHeadingLinesInCode(content) ? 'f' : ''}`;
+  `${CHUNKER_VERSION}${hasOversizedBlock(content) ? 's' : ''}${hasHeadingLinesInCode(content) ? 'f' : ''}${hasListFence(content) ? 'l' : ''}`;
+
+/** Does a list item open a code block in this file? */
+function hasListFence(content: string): boolean {
+  if (!content.includes('```') && !content.includes('~~~')) return false;
+  return normalizeLineEndings(content).split('\n').some((line) => LIST_FENCE_RE.test(line));
+}
 
 /** Does code in this file have lines that would count as headings outside of it? */
 function hasHeadingLinesInCode(content: string): boolean {
@@ -169,6 +175,8 @@ export function normalizeLineEndings(text: string): string {
 const HEADING_RE = /^\s*(?:(#{1,6})\s+(.*)$|(\d+(?:\.\d+){0,3})\s+(\S.*)$)/;
 const PAGE_MARKER_RE = /^\s*\[Page\s+\d+\]\s*$/;
 const FENCE_RE = /^\s*(?:```|~~~)/;
+/** A list item that opens a block itself: "1. ```bash". Its end stands alone, and was taken for a beginning. */
+const LIST_FENCE_RE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)+(`{3,}|~{3,})[^`]*$/;
 /** The marks that begin or end a code block, and what follows them on the line. */
 const FENCE_PARTS_RE = /^\s*(`+|~+)(.*)$/s;
 const NO_LINES: ReadonlySet<number> = new Set();
@@ -205,6 +213,8 @@ function linesInCode(lines: string[]): ReadonlySet<number> {
   const inside = new Set<number>();
   let open: { at: number; mark: string; named: boolean } | null = null;
   for (let i = 0; i < lines.length; i++) {
+    const item: RegExpExecArray | null = open ? null : LIST_FENCE_RE.exec(lines[i]);
+    if (item) { open = { at: i, mark: item[1], named: true }; continue; }
     if (!FENCE_RE.test(lines[i])) continue;
     const [, mark, rest] = FENCE_PARTS_RE.exec(lines[i])!;
     if (mark[0] === '`' && rest.includes('`')) continue;                                          // ```inline```
@@ -238,7 +248,7 @@ function unitsOf(body: string[]): Unit[] {
   for (let i = 0; i < body.length; i++) {
     const line = body[i];
 
-    if (FENCE_RE.test(line)) {
+    if (FENCE_RE.test(line) || LIST_FENCE_RE.test(line)) {
       flush();
       const fenced = [line];
       i++;
