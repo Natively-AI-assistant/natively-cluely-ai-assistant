@@ -38,6 +38,12 @@ describe('with "Full page context" on, private pages are still left out', () => 
     'https://www.hsbc.co.uk/mortgages',
     'https://www.revolut.com/app/jobs/42',
     'https://banking.dkb.de/karriere-sparen',
+    // A state bank is on an authority's address, and "Volkswagenbank" ends like "gene bank".
+    'https://internetbanking.caixa.gov.br/sinbc/#!nb/home',
+    'https://ebanking.indiapost.gov.in/corp/Finacle',
+    'https://www.volkswagenbank.de/de/konto.html',
+    'https://www.dkb.de/antrag/stellen',
+    'https://www.santander.com/solicitud/empleo',
     'https://simple-bank.example.com/accounts',
     'https://my-bank-login.example.com/',
     'https://www.revolut.com/blogs-of-mine',
