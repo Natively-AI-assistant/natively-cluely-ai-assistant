@@ -13,12 +13,13 @@
 //     contract in the system prompt still pointed at it by name.
 //
 // Nor is a composed prompt a list with its oldest lines on top: that one is made
-// to fit by composedPromptTrim.ts, and comes here only when it cannot be.
+// to fit by composedPromptTrim.ts, and comes here only when it cannot be. Nor is
+// a long text pasted into the question: its beginning and its end stay.
 //
 // Pure: no model, no I/O, so both Ollama entry points share it and it is
 // tested under plain Node.
 
-import { fitComposedPrompt } from './composedPromptTrim';
+import { fitComposedPrompt, fitLongQuestion } from './composedPromptTrim';
 
 const DESIGN_OPEN = /^\s*<active_design\b/;
 const DESIGN_CLOSE = /<\/active_design>/;
@@ -81,6 +82,8 @@ export function trimUserContentToFit(userContent: string, maxChars: number): str
   if (!(maxChars >= 0) || whole.length <= maxChars) return whole;
   const text = fitComposedPrompt(whole, maxChars);
   if (text.length <= maxChars) return text;
+  const question = fitLongQuestion(text, maxChars);
+  if (question !== null) return question;
 
   const segments = segmentsOf(text.split('\n'));
   // Joined length = every line's length + one newline between each pair.

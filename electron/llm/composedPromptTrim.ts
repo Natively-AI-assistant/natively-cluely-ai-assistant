@@ -25,6 +25,9 @@ const MIN_SHARED_CHARS = 1600;
 const MIN_PART_CHARS = 200;
 /** What the best item of every source keeps before the rest goes by rank. */
 const SOURCE_TOP_CHARS = 1200;
+/** What a question that is too long by itself keeps of its beginning; the rest is its end. */
+const QUESTION_TOP_CHARS = 1500;
+const QUESTION_MIDDLE_LEFT_OUT = '\n[… the middle of this text was left out: it is too long for this model …]\n';
 
 interface EvidenceItem { open: string; body: string; text: string }
 
@@ -47,8 +50,8 @@ function evidenceIn(text: string): { from: number; to: number; items: EvidenceIt
 
 /** The conversation and its header, up to the section after it: any of those the composer can put there (pinned by the test). */
 export const COMPOSED_CONVERSATION = /^# Conversation so far\b[^\n]*\n([\s\S]*?)(?=\n\n(?:# (?:Today|A story from the evidence|Calculation|Revise your previous reply|Question)\n|\((?:This asks|The user is asking you) ))/m;
-/** The live meeting's speech stands first, a line each, then the earlier exchanges. */
-const SPEECH = /^(?:\[(?:ME|INTERVIEWER)[^\]\n]*\]:[^\n]*(?:\n|$))+/;
+/** The live meeting's speech stands first, each line with who said it, then the earlier exchanges. A line can hold a line break: some speech servers answer with one per sentence. */
+const SPEECH_LINE = /(?<![^\n])(?=\[(?:ME|INTERVIEWER)[^\]\n]*\]:)/;
 const EXCHANGE_START = /(?<=\n)(?=(?:User|Question heard in the meeting|Previous question): |Earlier in this (?:session|conversation)\b)/;
 const SCREEN_TEXT = /(\[screen attached that turn\] )([\s\S]*?)(?=\nAssistant: |(?![\s\S]))/;
 
@@ -89,7 +92,7 @@ function fitEvidence(items: readonly EvidenceItem[], maxChars: number): string {
 /** The newest of the speech lines; the last one's end when even that is too long. */
 function fitSpeech(speech: string, maxChars: number): string {
   if (speech.length <= maxChars) return speech;
-  const lines = speech.split('\n');
+  const lines = speech.split(SPEECH_LINE).map((line) => line.trimEnd());
   const newest = lines[lines.length - 1];
   if (newest.length > maxChars) {
     const label = newest.slice(0, newest.indexOf(':') + 1);
@@ -130,6 +133,26 @@ function fitExchanges(exchanges: string, maxChars: number): string {
   return kept.join('').trimEnd();
 }
 
+/**
+ * A question longer than `maxChars` by itself (a long text pasted into it): its beginning and
+ * its end, where the user says what to do with the text, without its middle. Cut from the top a
+ * paste in one paragraph went whole, and the model was asked nothing (2026-12-25). Null when the
+ * question fits, or `text` is no composed prompt.
+ */
+export function fitLongQuestion(text: string, maxChars: number): string | null {
+  const talk = COMPOSED_CONVERSATION.exec(text);
+  const at = text.indexOf('# Question\n', talk ? talk.index + talk[0].length : 0);
+  if (at < 0 || (at > 0 && text[at - 1] !== '\n')) return null;
+  const question = text.slice(at);
+  const room = maxChars - QUESTION_MIDDLE_LEFT_OUT.length;
+  if (question.length <= maxChars || room < MIN_SHARED_CHARS / 2) return null;
+  const top = Math.min(QUESTION_TOP_CHARS, Math.floor(room / 4));
+  // Between two words where there is a space near.
+  const start = question.slice(0, top).replace(/(?<=\s)\S{1,40}$/, '').trimEnd();
+  const end = question.slice(question.length - (room - top)).replace(/^\S{1,40}(?=\s)/, '').trimStart();
+  return start + QUESTION_MIDDLE_LEFT_OUT + end;
+}
+
 /** `text` with its evidence and its conversation made smaller, so that it has at most `maxChars` when there is room for that. Any other text comes back as it is. */
 export function fitComposedPrompt(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
@@ -140,13 +163,14 @@ export function fitComposedPrompt(text: string, maxChars: number): string {
   const room = maxChars - (text.length - evidenceLength - conversation.length);
   if (room < MIN_SHARED_CHARS || room >= evidenceLength + conversation.length) return text;
 
-  const heard = SPEECH.exec(conversation)?.[0] ?? '';
+  const firstExchange = conversation.search(SPEECH_LINE) === 0 ? conversation.search(EXCHANGE_START) : 0;
+  const heard = firstExchange < 0 ? conversation : conversation.slice(0, firstExchange);
   const speech = heard.trimEnd();
   const exchanges = conversation.slice(heard.length).trim();
   const [, conversationShare] = maxMinShares([evidenceLength, conversation.length], room);
   const [speechShare, exchangeShare] = maxMinShares([speech.length, exchanges.length], conversationShare - 2);
   const said = [fitSpeech(speech, speechShare), fitExchanges(exchanges, exchangeShare)].filter(Boolean).join('\n\n');
-  const evidence = fitEvidence(items, room - said.length);
+  const evidence = fitEvidence(items, room - said.length + 2); // no empty line after the last item
   if (evidenceLength && !evidence) return text;
 
   // The evidence stands before the conversation, so the later one is replaced first.
