@@ -9,7 +9,11 @@
 //     event, with the others still talking: stopped six seconds later;
 //   - a browser that had the microphone first, before the Zoom app took it: stopped
 //     five minutes before the event ends.
-// The rest of the meeting was not recorded.
+//   - a call that began in the browser and went on in the Zoom or Teams app, its old tab
+//     closed: stopped ten seconds later.
+// The rest of the meeting was not recorded. And the other way round (the first repair of
+// this): text that came late, or a video after the call, sounded like the others going
+// on, and the meeting ran for a quarter of an hour more.
 //
 // The real detector, wiring and list of tabs on a clock of their own; both platforms'
 // microphone readings.
@@ -31,10 +35,12 @@ const T0 = Date.parse('2026-12-28T10:00:00Z');
 const APPS = {
   darwin: {
     Zoom: { name: 'zoom.us', bundleId: 'us.zoom.xos', pid: 1 },
+    Teams: { name: 'MSTeams', bundleId: 'com.microsoft.teams2', pid: 3 },
     Chrome: { name: 'Google Chrome', bundleId: 'com.google.Chrome', pid: 2 },
   },
   win32: {
     Zoom: { name: 'Zoom.exe', path: 'C:\\Users\\a\\AppData\\Roaming\\Zoom\\bin\\Zoom.exe', exePath: 'C:\\Users\\a\\AppData\\Roaming\\Zoom\\bin\\Zoom.exe', pid: 1 },
+    Teams: { name: 'ms-teams.exe', path: 'C:\\Program Files\\WindowsApps\\MSTeams_24_x64__8wekyb3d8bbwe\\ms-teams.exe', exePath: 'C:\\Program Files\\WindowsApps\\MSTeams_24_x64__8wekyb3d8bbwe\\ms-teams.exe', pid: 3 },
     Chrome: { name: 'chrome.exe', path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', exePath: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', pid: 2 },
   },
 };
@@ -101,6 +107,17 @@ for (const platform of ['darwin', 'win32']) {
       const r = await meeting(platform, { mic: (m) => (m < 26 ? ['Zoom'] : []), them: (m) => m < 26 || m > 28, muted: (m) => m >= 26, end: 30, until: 34 });
       assert.equal(r.at, undefined, r.reason);
     });
+    test('the same mute, the others heard for half a minute and then thinking for another', async () => {
+      const r = await meeting(platform, { mic: (m) => (m < 26 ? ['Zoom'] : []), them: (m) => m < 26.5 || m > 27.3, end: 30, until: 34 });
+      assert.equal(r.at, undefined, r.reason);
+    });
+    test('it moved from the browser to the app at 5:00, the tab is closed at 6:00', async () => {
+      for (const [app, key] of [['Zoom', 'zoom:81234567890'], ['Zoom', 'zoom-my:priya'], ['Teams', 'teams:19:meeting_x']]) {
+        const provider = key.startsWith('teams') ? 'teams' : 'zoom';
+        const r = await meeting(platform, { mic: (m) => (m < 5 ? ['Chrome'] : [app]), them: () => true, until: 45, key, tab: (m) => (m < 6 ? { key, provider, audible: m < 5 } : null) });
+        assert.equal(r.at, undefined, `${key} ${r.reason}`);
+      }
+    });
     test('a browser had the microphone for the first minute, the Zoom app has it from then on', async () => {
       const r = await meeting(platform, { mic: (m) => (m < 1 ? ['Chrome'] : ['Zoom']), them: () => true, end: 30, until: 45 });
       assert.equal(r.at, undefined, r.reason);
@@ -117,6 +134,14 @@ for (const platform of ['darwin', 'win32']) {
     });
     test('the app lets go of the microphone near the end of the event, the last sentence arrives three seconds later', async () => {
       at29(await meeting(platform, { mic: (m) => (m < 29 ? ['Zoom'] : []), them: (m) => m < 29.05, end: 30, every: 3 }), 'mic_released_calendar_end', 14);
+    });
+    test('what was said last arrives up to 40 seconds late', async () => {
+      for (const late of [15, 25, 40]) {
+        at29(await meeting(platform, { mic: (m) => (m < 29 ? ['Zoom'] : []), them: (m) => m < 29 + late / 60, end: 30, every: 3 }), 'mic_released_calendar_end', late + 62);
+      }
+    });
+    test('a video with people talking is played right after it, for three minutes', async () => {
+      at29(await meeting(platform, { mic: (m) => (m < 29 ? ['Zoom'] : []), them: (m) => m < 29.02 || (m > 29.1 && m < 32.1), end: 30, every: 3 }), 'mic_released_calendar_end', 186 + 62);
     });
     test('the user was muted from 20:00 on', async () => {
       at29(await meeting(platform, { mic: (m) => (m < 20 ? ['Zoom'] : []), them: (m) => m < 29, muted: (m) => m >= 20 && m < 29, end: 30 }), 'mic_released_calendar_end', 14);

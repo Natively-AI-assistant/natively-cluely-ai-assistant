@@ -190,6 +190,8 @@ export class DesktopCallSpeakers {
     private nextKey: { key: string; reads: number } | null = null;
     private selfName: string | null = null;
     private factsLive = false;
+    /** At the last look the call's app did not hold the microphone. */
+    private micGone = false;
 
     constructor(private readonly deps: DesktopCallSpeakersDeps) {
         this.roster = deps.roster ?? defaultRoster;
@@ -244,7 +246,13 @@ export class DesktopCallSpeakers {
         this.meetingKey = null;
         this.nextKey = null;
         this.selfName = null;
+        this.micGone = false;
         this.reportFacts(null);
+    }
+
+    private over(): number {
+        this.release();
+        return LOCATE_MS;
     }
 
     private reportFacts(report: DesktopCallReport | null): void {
@@ -304,7 +312,9 @@ export class DesktopCallSpeakers {
         const now = this.now();
         if (!this.call || now - this.lastLocate >= LOCATE_MS) {
             this.lastLocate = now;
-            const found = locateDesktopCall(this.deps.platform, native.getMicUsers() ?? null, () => native.getVisibleWindows?.() ?? null, this.deps.self);
+            const holder = locateDesktopCall(this.deps.platform, native.getMicUsers() ?? null, () => native.getVisibleWindows?.() ?? null, this.deps.self);
+            this.micGone = !holder;
+            const found = holder ?? this.call;
             if (!found) {
                 this.release();
                 return LOCATE_MS;
@@ -326,6 +336,7 @@ export class DesktopCallSpeakers {
         const call = this.call;
         const tree = await native.readCallTree(call.pid, TREE_OPTIONS);
         if (run !== this.run || this.call !== call) return POLL_MS;
+        if (this.micGone && !tree?.trusted) return this.over();
         if (!tree) return LOCATE_MS;
         if (!tree.trusted) {
             this.once('untrusted', 'Accessibility is not granted; desktop call names stay off until it is');
@@ -341,6 +352,10 @@ export class DesktopCallSpeakers {
         const knownSelf = [...(this.deps.selfNames?.() ?? []), ...this.learnedSelf];
         const solved = solveCallTree(call.app, tree, knownSelf);
         for (const name of solved.selfNames) this.learnedSelf.add(name);
+        const mute = selfMuteFromTree(call.app, tree, [...knownSelf, ...solved.selfNames]);
+        // An app may let go of the microphone for a mute, and the call goes on. Only its
+        // window tells that from the end of the call: read on while it shows the mute.
+        if (this.micGone && mute.muted !== true) return this.over();
         if (solved.people.length === 0) {
             if (!this.everRecognised && ++this.unrecognised === UNRECOGNISED_LOG_AFTER) {
                 const nodes = tree.windows.reduce((n, w) => n + w.nodes.length, 0);
@@ -355,7 +370,6 @@ export class DesktopCallSpeakers {
         const facts = readCallFacts(call.app, tree, solved);
         if (facts.participantCount !== null) this.roster.noteCount(call.key, facts.participantCount, now);
         this.selfName ??= facts.selfName;
-        const mute = selfMuteFromTree(call.app, tree, [...knownSelf, ...solved.selfNames]);
         this.reportFacts({
             app: call.app,
             platform: this.deps.platform,

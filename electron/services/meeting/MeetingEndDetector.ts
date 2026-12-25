@@ -116,6 +116,12 @@ const MAX_LINES = 400;
 const OTHERS_SILENT_MS = 10_000;
 /** What they said last arrives a few seconds after a call ends. Text later than this is the call going on. */
 const CALL_GOES_ON_MS = 20_000;
+/**
+ * And then they may fall silent for a while: only this much of it is the end. (Text can
+ * also be that late by itself, a local model behind or an outage caught up on, and a
+ * video played after the call sounds like others: the meeting must still end.)
+ */
+const SILENT_IN_A_MUTE_MS = 60_000;
 
 export class MeetingEndDetector {
     private readonly o: Required<MeetingEndDetectorOptions>;
@@ -220,6 +226,11 @@ export class MeetingEndDetector {
             if (this.firstThemAt === null) this.firstThemAt = now;
             this.lastThemAt = now;
         }
+    }
+
+    /** Its app let go of the microphone and the others were still heard long after: a mute, not the end. */
+    get goesOnWithoutMic(): boolean {
+        return this.watching && !this.micTakenOver && this.heardLongAfterRelease();
     }
 
     /** The user asked or typed something in the overlay, took a screenshot… */
@@ -445,7 +456,8 @@ export class MeetingEndDetector {
      * may be talking already: only long after the release does that count.
      */
     private othersGoOn(now: number): boolean {
-        return this.heardLongAfterRelease() || (!this.micTakenOver && now - this.themHeardAt < OTHERS_SILENT_MS);
+        const silent = now - this.themHeardAt;
+        return this.heardLongAfterRelease() ? silent < SILENT_IN_A_MUTE_MS : !this.micTakenOver && silent < OTHERS_SILENT_MS;
     }
 
     private tabGone(now: number): boolean {

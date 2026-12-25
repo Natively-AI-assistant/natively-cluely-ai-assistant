@@ -4514,7 +4514,7 @@ export class AppState {
       enabled: SettingsManager.getInstance().get('meetingAutoStopEnabled') ?? true,
       inactivityMinutes: inactivityMinutes(SettingsManager.getInstance().get('meetingInactivityStopMinutes')),
     }),
-    muted: () => meetingMuteSync.isMuted(),
+    muted: () => meetingMuteSync.appShowsMute(),
     // The Auto Answer judge's ladder: the user's fast model, then a small
     // model per provider, each honouring the data-scope settings. Bounded by
     // the check's own 4 s deadline through `signal`.
@@ -13537,7 +13537,7 @@ if (process.env.THINKING_MATRIX === '1') {
     native: loadNativeModule(),
     self: { pid: process.pid, execPath: process.execPath },
     isMeetingActive: () => appState.getIsMeetingActive(),
-    muted: () => meetingMuteSync.isMuted(),
+    muted: () => meetingMuteSync.appShowsMute() || appState.getMeetingAutoStop().goesOnWithoutMic,
     promptsBlocked: () => nativePromptsBlocked(() => appState.getUndetectable()) || appState.getDisguise() !== 'none',
     events: () => {
       try {

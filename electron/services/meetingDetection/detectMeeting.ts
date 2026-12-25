@@ -58,7 +58,7 @@ export interface DetectInput {
     self: SelfIdentity;
 }
 
-const SERVICE_NAME: Record<MeetingProvider, string> = { meet: 'Google Meet', zoom: 'Zoom', teams: 'Microsoft Teams', webex: 'Webex' };
+export const SERVICE_NAME: Record<MeetingProvider, string> = { meet: 'Google Meet', zoom: 'Zoom', teams: 'Microsoft Teams', webex: 'Webex' };
 
 function tabDetection(tab: LiveMeeting): Detection {
     return {

@@ -9,7 +9,8 @@
  * has been gone for `rearmMs` (a new call). While a Natively meeting runs,
  * whatever call is on counts as handled, so stopping Natively mid-call doesn't
  * prompt for that same call; a call already over when Natively's meeting ends
- * is forgotten, so the next one is announced however soon it starts.
+ * is forgotten unless it is back at once, so the next one is announced however
+ * soon it starts.
  *
  * Timers and clock are injected for the tests; polling runs only while enabled.
  */
@@ -61,9 +62,14 @@ interface CallRecord {
     firstSeen: number;
     lastSeen: number;
     announced: boolean;
+    /** Not seen when Natively's meeting ended: over, unless it is back within BLIP_MS. */
+    over?: boolean;
     goneReported?: boolean;
     via?: Detection['via'];
 }
+
+/** Changing the microphone in a call lets go of it for a few polls. Nobody leaves a call, presses Stop and joins the next one in that time. */
+const BLIP_MS = 8_000;
 
 export class MeetingDetector {
     private readonly pollMs: number;
@@ -163,13 +169,14 @@ export class MeetingDetector {
             this.skippedReads = 0;
         }
         if (detection) {
-            const known = this.calls.get(detection.id);
+            let known = this.calls.get(detection.id);
+            if (known?.over && now - known.lastSeen > BLIP_MS) known = undefined;
             // Missed at least one poll (or reported gone) and back: a withdrawn
             // offer for it may come back (wireMeetingDetection).
             const back = !!known && known.announced && (known.goneReported === true || known.lastSeen < this.lastTickAt);
             const call = known ?? { firstSeen: now, lastSeen: now, announced: false };
             call.lastSeen = now;
-            call.goneReported = false;
+            call.over = call.goneReported = false;
             call.via = detection.via;
             this.calls.set(detection.id, call);
             if (back) {
@@ -189,7 +196,10 @@ export class MeetingDetector {
         const active = this.deps.isMeetingActive();
         if (this.wasActive && !active && !this.wasMuted) {
             const over = [...this.calls.values()].filter((c) => c.lastSeen < now).map((c) => c.lastSeen);
-            for (const [id, c] of this.calls) if (c.lastSeen < now || over.some((at) => c.firstSeen > at)) this.calls.delete(id);
+            for (const [id, c] of this.calls) {
+                if (c.lastSeen < now) c.over = true;
+                else if (over.some((at) => c.firstSeen > at)) this.calls.delete(id);
+            }
         }
         this.wasActive = active;
         this.wasMuted = active && this.deps.muted?.() === true;
