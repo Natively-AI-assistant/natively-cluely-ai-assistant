@@ -129,10 +129,18 @@ const FAILS_AFTER_RE = new RegExp([
 ].join('|'), 'i');
 /** Before the failing word: then it says when it should fail, or what to do about it. */
 const WANTED_RE = /\b(?:if|when|whenever|once|until|unless|after|before|while|where|whether|that|which|who|as|in\s+case|should|must|shall|will|would|can|could|may|might|to|let|not|never|without|or|report|print|return|log|show)\b/i;
+/** "A withdrawal fails if the balance is too low", "Every tenth request fails", "Pop fails and returns null": what the code has to do. */
+const RULE_RE = new RegExp([
+  String.raw`^\s*(?:an?|any|each|every|one|two|three|some)\s+(?:[\w'-]+\s+){1,4}(?:fails?|crash(?:es)?)\b`,
+  String.raw`\bfails?\s+(?:if|unless|once|whenever|silently|randomly|with\s+a\s+probability|about\s+\d|after\s+(?:\d+|two|three|four|five|ten|n|k|several|too\s+many)\b|on\s+an?\s+(?:empty|full|unknown|invalid|missing|duplicate)\b(?=[\w\s]*$))`,
+  String.raw`\b(?:fails?|crash(?:es)?)\b[^\n]{0,60}\band\s+(?:(?:it\s+)?returns?\s+(?:false|null|none|nil|undefined|-1|0|an?\s)|[^\n]{0,30}\b(?:must|should|(?:has|have)\s+to|(?:is|are)\s+(?:retried|restarted|chosen|elected|replaced))\b)`,
+].join('|'), 'i');
+/** Tests, errors and the code itself have no rules: "A test fails after the last change", "The query fails on an empty table". */
+const CHECKED_RE = /\b(?:tests?|cases?|examples?|asserts?|assertions?|errors?|exceptions?|builds?|queries|query|code|version|solution|program|script|it)\b[^.]{0,30}\b(?:fails?|crash(?:es)?)\b/i;
 function tellsOfAFailure(text: string): boolean {
   const said = text.split(/[.?!;\n]+/);
   const task = said.findIndex((sentence) => { const ask = clausesOf(sentence)[0] ?? ''; return NEW_CODE_RE.test(ask) || PROBLEM_RE.test(ask); });
-  return task >= 0 && said.slice(task + 1).some((sentence) => { const at = sentence.search(FAILS_AFTER_RE); return at >= 0 && !WANTED_RE.test(sentence.slice(0, at)); });
+  return task >= 0 && said.slice(task + 1).some((sentence) => { const at = sentence.search(FAILS_AFTER_RE); return at >= 0 && !WANTED_RE.test(sentence.slice(0, at)) && !(RULE_RE.test(sentence) && !CHECKED_RE.test(sentence)); });
 }
 const complains = (text: string): boolean => COMPLAINT_RE.test(text) || tellsOfAFailure(text)
   || text.split(/[.?!;\n]+/).some((said) => IT_BREAKS_RE.test(said.trim()) || (IT_THROWS_RE.test(said.trim()) && !SAYS_WHEN_RE.test(said)));
