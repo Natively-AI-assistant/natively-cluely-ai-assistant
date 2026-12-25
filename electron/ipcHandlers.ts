@@ -558,6 +558,21 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   };
 
+  // The licence, or the key a pack or trial is on, is on disk but this session
+  // cannot read it (a denied keychain prompt): that says nothing about Pro. A
+  // stand-down would take a paying user's mode and profile switch away for good,
+  // a trial's wipe their résumé.
+  const proCannotBeRead = (): boolean => {
+    try {
+      const { CredentialsManager } = require('./services/CredentialsManager') as typeof import('./services/CredentialsManager');
+      if (CredentialsManager.getInstance().mayLackStoredKeys()) return true;
+      const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+      return LicenseManager.getInstance().storedLicenceState?.() === 'unreadable';
+    } catch {
+      return false;
+    }
+  };
+
   // ── Funnel telemetry (electron/services/FunnelTelemetry.ts) ─────────────
   // The one place that answers "what can this install do right now" for a
   // funnel event. Booleans and enums only: no key, no email, no model name.
@@ -770,7 +785,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // A trial user who saved a free (Standard) key, or whose licence was
       // revoked during the trial, skips endExpiredTrialRuntime's clean-up.
       try { standDownIfNoPro('trial ended'); } catch { /* best effort; the read-time checks still hold */ }
-      if (decision.wipe && !expiryWipeAttempted.has(trialId)) {
+      if (decision.wipe && !proCannotBeRead() && !expiryWipeAttempted.has(trialId)) {
         expiryWipeAttempted.add(trialId);
         // What there was to remove, read before the wipe. A user on their own
         // AI keys gets no "Trial ended" card (resolveExpiredTrial), so without
@@ -1435,19 +1450,6 @@ export function initializeIpcHandlers(appState: AppState): void {
   // (runLicenceRecheck's onLost): Pro is off for those few seconds, and a stand-
   // down then would switch off what the pack's Pro keeps (2026-11-18).
   let packTakingOverPro = false;
-  // The licence, or the key a pack or trial is on, is on disk but this session
-  // cannot read it (a denied keychain prompt): that says nothing about Pro, and a
-  // stand-down would take a paying user's mode and profile switch away for good.
-  const proCannotBeRead = (): boolean => {
-    try {
-      const { CredentialsManager } = require('./services/CredentialsManager') as typeof import('./services/CredentialsManager');
-      if (CredentialsManager.getInstance().mayLackStoredKeys()) return true;
-      const { LicenseManager } = require('../premium/electron/services/LicenseManager');
-      return LicenseManager.getInstance().storedLicenceState?.() === 'unreadable';
-    } catch {
-      return false;
-    }
-  };
   const standDownIfNoPro = (reason: string): boolean => {
     try {
       if (packTakingOverPro) return false;
@@ -1589,7 +1591,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         const { LicenseManager } = require('../premium/electron/services/LicenseManager');
         premium = LicenseManager.getInstance().isPremium();
       } catch { /* premium module absent — treat as not premium */ }
-      if (!premium) clearActiveModeOnLicenseLoss();
+      if (!premium && !proCannotBeRead()) clearActiveModeOnLicenseLoss();
       if (!opts.orphan) funnelTelemetry.track('trial_expired', { reason: endedBy });
     } catch (e: any) {
       console.warn('[IPC] endExpiredTrialRuntime failed:', e?.message);
@@ -14622,6 +14624,15 @@ export function initializeIpcHandlers(appState: AppState): void {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
 
+      // The keychain was denied, and the keys in it are not known here: the trial's
+      // placeholder would take the place of a paid key at the next launch, and the
+      // trial's end the résumé with it. A restart that may read it brings them back.
+      // (A store that refuses writes cannot be overwritten: there it runs for this session.)
+      if (cm.mayLackStoredKeys() && !cm.isCredentialStoreDegraded()) {
+        console.warn('[Trial] Not started: the stored keys could not be read in this session.');
+        return { ok: false, error: 'credential_store_unreadable' };
+      }
+
       // Get hardware ID for HWID-binding.
       //
       // F-601: this MUST be a real per-machine identity. LicenseManager
@@ -15012,7 +15023,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         trialClaimed: cm.getTrialClaimed(),
         hasTrialToken: !!cm.getTrialToken(),
         // An unread keychain looks like "nothing set up, never had a trial".
-        credentialsReadable: !cm.isCredentialStoreDegraded(),
+        credentialsReadable: !cm.mayLackStoredKeys(),
       });
       if (!eligible) return;
       if (Date.now() < autoTrialQuietUntil) return;
@@ -15291,7 +15302,11 @@ export function initializeIpcHandlers(appState: AppState): void {
       // that some data was left behind, so nobody is walled in for good.
       const byokExpiresAt = cm.getTrialExpiresAt();
       const byokMode = !!cm.getTrialToken() && !!byokExpiresAt && !trialTimeIsUp() ? 'active' : 'expired';
-      const wiped = wipeTrialProfileData();
+      //
+      // Only a trial's data: who bought Pro while it ran (a licence leaves the trial
+      // running) ends the trial here, and keeps the licence, the mode and the résumé.
+      const keepsPro = isLicensed() || proCannotBeRead();
+      const wiped = keepsPro ? { success: true, failed: [] as string[] } : wipeTrialProfileData();
       if (!wiped.success) {
         console.warn('[IPC] trial:end-byok: wipe incomplete:', wiped.failed.join(', '), opts?.force ? '(ending anyway)' : '');
         if (!opts?.force) {
@@ -15328,18 +15343,20 @@ export function initializeIpcHandlers(appState: AppState): void {
         syncNativelyModelRuntime();
       });
       await step('speech provider', () => appState.reconfigureSttProvider({ keepWithoutAudio: true }));
-      await step('licence', async () => {
-        try {
-          const { LicenseManager } = require('../premium/electron/services/LicenseManager');
-          await LicenseManager.getInstance().deactivate();
-        } catch {
-          /* LicenseManager not available in this build */
-        }
-      });
-      await step('active mode', () => clearActiveModeOnLicenseLoss());
+      if (!keepsPro) {
+        await step('licence', async () => {
+          try {
+            const { LicenseManager } = require('../premium/electron/services/LicenseManager');
+            await LicenseManager.getInstance().deactivate();
+          } catch {
+            /* LicenseManager not available in this build */
+          }
+        });
+        await step('active mode', () => clearActiveModeOnLicenseLoss());
+      }
       BrowserWindow.getAllWindows().forEach((win) => {
         if (!win.isDestroyed()) {
-          win.webContents.send('license-status-changed', { isPremium: false });
+          if (!keepsPro) win.webContents.send('license-status-changed', { isPremium: false });
           win.webContents.send('trial-ended', { choice: 'byok' });
         }
       });
