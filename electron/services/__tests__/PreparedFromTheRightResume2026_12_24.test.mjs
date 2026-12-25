@@ -7,7 +7,8 @@
 //      Deleting the résumé left its content on disk.
 //   2. Of two jobs uploaded one after the other, a slower first one could still
 //      write its results over the second one's.
-//   3. One failed model call stored a stock sentence as the introduction.
+//   3. One failed model call stored a stock sentence as the introduction. One that
+//      3.3.3 stored is written again after the update (2026-12-25).
 //   4. Behind a provider that never answers, a job upload never came back and
 //      every later one queued up behind it.
 //   5. A salary offer heard in one meeting was "their latest offer" in the next.
@@ -126,7 +127,7 @@ test('a new résumé: nothing prepared from the old one is left, and the job is 
 });
 
 test('an introduction 3.3.3 left from a replaced or deleted résumé is not read out after the update', { skip }, async () => {
-  for (const left of ['replaced', 'deleted', 'current']) {
+  for (const left of ['replaced', 'deleted', 'stock', 'current']) {
     const first = engine();
     await first.o.ingestDocument(ANNA, 'resume');
     await first.o.ingestDocument(ACME, 'job_description');
@@ -137,7 +138,9 @@ test('an introduction 3.3.3 left from a replaced or deleted résumé is not read
     const at = (table, where, time) => sql.prepare(`UPDATE ${table} SET created_at = ? WHERE ${where}`).run(time);
     at('aot_results', '1 = 1', '2026-12-01 10:00:05');
     at('knowledge_documents', "type = 'resume'", '2026-12-01 10:00:00');
-    if (left !== 'current') sql.prepare("DELETE FROM knowledge_documents WHERE type = 'resume'").run();
+    if (left === 'replaced' || left === 'deleted') sql.prepare("DELETE FROM knowledge_documents WHERE type = 'resume'").run();
+    // The plain sentence of generateCandidateIntro, as 3.3.3 stored it after a failed call.
+    if (left === 'stock') sql.prepare("UPDATE aot_results SET result_json = ? WHERE result_type = 'intro'").run(JSON.stringify("I'm Anna — I'm currently working as a Payments engineer at OldBank, and I've been in this space for a few years now."));
     if (left === 'replaced') {
       sql.prepare("INSERT INTO knowledge_documents (type, source_uri, structured_data, created_at) VALUES ('resume', ?, ?, '2026-12-10 09:00:00')").run(BEN, JSON.stringify(person('Ben Ortiz', 'NewLab', 'ML engineer')));
     }
@@ -150,11 +153,11 @@ test('an introduction 3.3.3 left from a replaced or deleted résumé is not read
     assert.equal(next.db.getIntro(next.o.activeJD.id), left === 'current' ? "I'm Anna, for Acme." : null, left);
     assert.deepEqual(next.rows().map((r) => r.result_type), before.filter((t) => left === 'current' || t !== 'intro'), 'what the user can see stays');
     assert.deepEqual(packs, left === 'current' ? [] : ['jd'], 'its card goes from the job\'s pack too');
-    if (left !== 'replaced') continue;
+    if (left === 'deleted') continue;
     next.o.setKnowledgeMode(true);
     next.calls.length = 0;
     const r = await next.o.processQuestion('Tell me about yourself');
-    assert.equal(r.introResponse, "I'm Ben, for Acme.");
+    assert.equal(r.introResponse, left === 'replaced' ? "I'm Ben, for Acme." : "I'm Anna, for Acme.");
   }
 });
 
