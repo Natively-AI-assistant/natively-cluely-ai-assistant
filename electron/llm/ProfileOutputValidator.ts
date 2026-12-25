@@ -454,6 +454,12 @@ const ADDRESSES_USER_RE = /\?\s*$|\b(?:you can|you could|you should|you might|yo
 // day". Flipping those (2026-10-15 benchmark: 3 of 4 answers changed after streaming)
 // made the shown answer wrong after the right one had already streamed.
 const STARTS_WITH_YOU_RE = /^[\s"'“‘(*_]*(?:you|your)\b/i;
+// An answer that already says "I" speaks as the candidate, so its "you" is the interviewer: "You are hiring for
+// scale, and I have done exactly that" became "I am hiring for scale" after it was read (2026-12-25).
+const SPEAKS_AS_I_RE = /(?:^|[^\w'’])(?:I|I['’](?:m|ve|d|ll)|[Mm]y|[Mm]e)(?![\w'’])/;
+// So is it when the question is about the interviewer's side: "What do you know about our company?" "You've built
+// a scheduling product for clinics."
+const ABOUT_THEIR_SIDE_RE = /\b(?:about us|join us|our (?:compan(?:y|ies)|products?|teams?|business|website|mission|customers?|culture|values|stack|platform|app)|this (?:role|position|job|company)|work (?:here|with us|for us))\b/i;
 
 function repairCandidatePerspective(sentence: string): { text: string; changed: boolean } {
   if (!STARTS_WITH_YOU_RE.test(sentence)) return { text: sentence, changed: false };
@@ -483,11 +489,12 @@ export interface CandidateSanitizeResult {
  * Returns `needsFallback: true` when the result is empty/too short so the caller
  * substitutes a deterministic profile-grounded answer instead.
  */
-export function sanitizeCandidateAnswer(answer: string): CandidateSanitizeResult {
+export function sanitizeCandidateAnswer(answer: string, question = ''): CandidateSanitizeResult {
   const original = String(answer || '');
   if (!original.trim()) return { text: original, repaired: false, needsFallback: true, removedMarkers: [] };
   const removed = new Set<string>();
   let perspectiveFlipped = false;
+  const youIsTheInterviewer = SPEAKS_AS_I_RE.test(original) || ABOUT_THEIR_SIDE_RE.test(question);
   const markerHit = (s: string): boolean => {
     let hit = false;
     for (let i = 0; i < CANDIDATE_META_MARKERS.length; i++) {
@@ -505,6 +512,7 @@ export function sanitizeCandidateAnswer(answer: string): CandidateSanitizeResult
         .filter(sentence => !markerHit(sentence))
         // A09 fix: flip candidate-addressing 2nd person ("You have…") to 1st ("I have…").
         .map(sentence => {
+          if (youIsTheInterviewer) return sentence;
           const r = repairCandidatePerspective(sentence);
           if (r.changed) perspectiveFlipped = true;
           return r.text;
@@ -513,7 +521,8 @@ export function sanitizeCandidateAnswer(answer: string): CandidateSanitizeResult
       return kept;
     }).join('\n');
   }).join('');
-  const text = cleaned.replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
+  // The spaces before a line of a nested list stay: they are its level.
+  const text = cleaned.replace(/\n{3,}/g, '\n\n').replace(/(\S)[ \t]{2,}/g, '$1 ').trim();
   const repaired = (removed.size > 0 || perspectiveFlipped) && text !== original.trim();
   // If stripping emptied the answer (the whole thing was assistant-meta) or left a
   // fragment too short to be useful, the caller must fall back deterministically.

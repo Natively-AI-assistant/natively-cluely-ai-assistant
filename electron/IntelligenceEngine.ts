@@ -2,6 +2,7 @@
 // LLM mode routing and orchestration.
 // Extracted from IntelligenceManager to decouple LLM logic from state management.
 
+import { asksSomething } from './llm/ownSpokenQuestion';
 import type { SessionWriteDecision } from './llm/FinalAnswerGenerationPolicy';
 import { LiveHelperLLM, LIVE_HELPER_EMPTY, LIVE_HELPER_WINDOW_SECONDS, catchUpWindowSeconds, liveHelperDisplayKind, type LiveHelperAction } from './llm/liveHelpers';
 import { CustomButtonLLM, CUSTOM_BUTTON_EMPTY, CUSTOM_BUTTON_WINDOW_SECONDS } from './llm/customButtons';
@@ -3241,6 +3242,8 @@ export class IntelligenceEngine extends EventEmitter {
                 const ui = lastIdx('user'), ii = lastIdx('interviewer');
                 const userText = ui >= 0 ? String(transcriptTurns[ui].text).trim() : '';
                 const userAskedLast = ui > ii && userText.length >= 12
+                    // Not an answer that has begun ("Sure, so when I was at Acme…"): ownSpokenQuestion.ts.
+                    && (ii < 0 || asksSomething(userText))
                     // Auxiliary-first questions too (2026-09-11, team-meet
                     // simulation): "did anyone mention the elasticsearch window"
                     // matched nothing here, so the extractor kept the other
@@ -5599,11 +5602,12 @@ export class IntelligenceEngine extends EventEmitter {
             // the final text agree and no swap happens. Enabled exactly where
             // that post-stream strip runs (not speculative — completeSpeculativeRun
             // never strips — and not coding).
+            const answeredQuestion = question || extractedQuestion.latestQuestion || lastInterviewerTurn || '';
             const preambleGate = (!isSpeculative && !codingGate && !isCodingAnswerType(answerPlan.answerType))
                 ? (() => {
                     try {
                         const { PreambleStreamGate } = require('./llm/planningPreamble') as typeof import('./llm/planningPreamble');
-                        return new PreambleStreamGate();
+                        return new PreambleStreamGate(undefined, answeredQuestion);
                     } catch { return null; }
                 })()
                 : null;
@@ -7374,7 +7378,7 @@ export class IntelligenceEngine extends EventEmitter {
             if (!isSpeculative && fullAnswer && !isCodingAnswerType(answerPlan.answerType)) {
                 try {
                     const { stripPlanningPreamble } = require('./llm/planningPreamble') as typeof import('./llm/planningPreamble');
-                    const pre = stripPlanningPreamble(fullAnswer);
+                    const pre = stripPlanningPreamble(fullAnswer, answeredQuestion);
                     if (pre.repaired) {
                         fullAnswer = pre.text;
                         trace.mark('repair_used', { reason: 'planning_preamble_stripped', removedSentences: pre.removedSentences });
@@ -7423,7 +7427,7 @@ export class IntelligenceEngine extends EventEmitter {
             // can't share") from a candidate-voice answer.
             if (CANDIDATE_VOICE_ANSWER_TYPES.has(answerPlan.answerType)) {
                 try {
-                    const sani = sanitizeCandidateAnswer(fullAnswer);
+                    const sani = sanitizeCandidateAnswer(fullAnswer, answeredQuestion);
                     if (sani.repaired && !sani.needsFallback) {
                         fullAnswer = sani.text;
                         trace.mark('repair_used', { reason: 'candidate_sanitizer', markers: sani.removedMarkers.length });
@@ -8162,7 +8166,7 @@ export class IntelligenceEngine extends EventEmitter {
                     if (preambleGate) {
                         try {
                             const { stripPlanningPreamble } = require('./llm/planningPreamble') as typeof import('./llm/planningPreamble');
-                            unpainted = stripPlanningPreamble(fullAnswer).text;
+                            unpainted = stripPlanningPreamble(fullAnswer, answeredQuestion).text;
                         } catch { /* paint unmodified */ }
                     }
                     unpainted = ownFinished(unpainted);
