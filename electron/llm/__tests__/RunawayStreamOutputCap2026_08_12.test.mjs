@@ -169,7 +169,8 @@ describe('the cap covers EVERY public streaming entry point', () => {
     // filter's explanatory comment block.
     const start = src.indexOf('for await (const chunk of this._streamChatInner');
     const body = src.slice(start, start + 2000);
-    const yieldIdx = body.search(/yield dashReducer\.reduce\(/);
+    // 2026-12-25: the reducer may hold a dash back, so its result is looked at first (`if (shown) yield shown`).
+    const yieldIdx = body.search(/yield (?:dashReducer\.reduce\(|shown\b)/);
     const capIdx = body.indexOf('emittedChars > outputCeiling');
     assert.ok(yieldIdx > 0 && capIdx > 0, 'could not locate the yield and the cap check');
     assert.ok(yieldIdx < capIdx, 'the chunk must be yielded before the cap check');
