@@ -196,7 +196,8 @@ export function buildNotesDocument(meeting: MeetingLike, opts: BuildNotesOptions
         const templated = v3.some((s: any) => Array.isArray(s?.bullets) && s.bullets.length > 0);
         const decisions = (Array.isArray(d.decisions) ? d.decisions : []).map((x: any) => clean(typeof x === 'string' ? x : x?.text)).filter(Boolean);
         if (!templated && decisions.length) sections.push({ heading: 'Decisions', bullets: decisions });
-        const items = Array.isArray(d.actionItemsV3) && d.actionItemsV3.length
+        // Empty is an answer: notes saved before 2026-12-25 hold guessed tasks in the other list.
+        const items = Array.isArray(d.actionItemsV3)
             ? d.actionItemsV3
             : (Array.isArray(d.actionItemsStructured) ? d.actionItemsStructured : []);
         for (const a of items) {
