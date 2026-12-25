@@ -1821,6 +1821,15 @@ export class LLMHelper {
     return this.useOllama || this.selectionStaysOnDevice();
   }
 
+  /**
+   * How many generateContentStructured answers may be asked for at once. The Natively service takes several
+   * (120 requests a minute); what a user's own key or a local model takes is not known, so those get one.
+   */
+  public structuredAnswersAtOnce(): number {
+    const own = this.useOllama || this.customProvider || this.activeCurlProvider || this.openaiClient || this.claudeClient || this.client || this.isCodexAvailable();
+    return !own && this.hasNatively() ? 4 : 1;
+  }
+
   private getDeniedOutboundScopes(text: string, imagePaths?: string[], extraScopes: ProviderDataScope[] = []): ProviderDataScope[] {
     return getDeniedDataScopes(this.scopesForPayload(text, imagePaths, extraScopes), this.getProviderScopePolicy());
   }
@@ -7759,7 +7768,12 @@ let isMultimodal = !!(imagePaths?.length);
         // it runs its dedicated flash-lite→3.7-flash-only loop (3 cycles then
         // hard-fail) and NEVER falls through to MiniMax/Pro/Scout. Older servers
         // ignore the unknown field and route via their normal flash-first chain.
-        execute: () => this.generateWithNatively(message, undefined, undefined, { purpose: 'extraction', signal })
+        // It answers in one piece when it is done, and a résumé of five pages takes 10 s to read: at the 8 s default
+        // all six tries were hung up on and the rule-based parser made one job of fifteen (2026-12-26). The short
+        // answers of `preferFast` keep the default.
+        execute: () => this.generateWithNatively(message, undefined, undefined, {
+          purpose: 'extraction', signal, ...(opts?.preferFast ? {} : { timeoutMs: NATIVELY_LONG_TEXT_TIMEOUT_MS }),
+        })
       });
     }
 

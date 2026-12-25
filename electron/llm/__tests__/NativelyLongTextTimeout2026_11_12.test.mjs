@@ -55,3 +55,28 @@ test('generateMeetingSummary: the Natively rung defaults to the long-text deadli
   await helper.generateMeetingSummary('sys', 'ctx', 'sys', { timeoutMs: 20_000 });
   assert.deepEqual(seen, [20_000, 'outer:25000']);
 });
+
+// A résumé of five pages takes the service 10 s to read, and it answers in one piece. At the 8 s default all six
+// tries were cut off, the rule-based parser took over and made one job out of fifteen (3.3.3, live, 2026-12-26).
+test('a structured answer that takes longer than 8 s arrives, with one request', { timeout: 40_000 }, async () => {
+  const { LLMHelper } = mod;
+  const helper = Object.assign(Object.create(LLMHelper.prototype), {
+    nativelyKey: 'natively_sk_test', isProviderDisabled: () => false, isCodexAvailable: () => false, hasAgentRouterCredential: () => false,
+    structuredSelectedModelRung: () => null, assertNativelyNotBlocked: () => false, noteNativelyNoAnswer() {}, callFastModel: async () => null, aiResponseLanguage: '',
+  });
+  const real = globalThis.fetch; const asked = [];
+  globalThis.fetch = (url, init) => new Promise((resolve, reject) => {
+    asked.push(String(url));
+    const t = setTimeout(() => resolve(new Response(JSON.stringify({ content: '{"name":"Jordan"}', model: 'm' }), { status: 200, headers: { 'content-type': 'application/json' } })), 9_000);
+    init.signal.addEventListener('abort', () => { clearTimeout(t); reject(init.signal.reason); });
+  });
+  try {
+    const [long, short] = await Promise.all([
+      helper.generateContentStructured('read this résumé'),
+      helper.generateContentStructured('which kind of page is this', { preferFast: true }).catch((e) => e),
+    ]);
+    assert.match(String(long), /Jordan/);
+    assert.ok(short instanceof Error, 'a short answer keeps its 8 s');
+    assert.equal(asked.length, 4, 'one for the résumé, three tries for the short one');
+  } finally { globalThis.fetch = real; }
+});

@@ -35,6 +35,15 @@ test('an own endpoint: on this device yes, a hosted one no', () => {
   assert.equal(oneByOne(at('https://openrouter.ai/api')), false);
 });
 
+test('the stories of a résumé: four at a time from the Natively service, one from an own key or a local model', () => {
+  const atOnce = (state) => helper({ nativelyKey: 'k', isProviderDisabled: () => false, ...state }).structuredAnswersAtOnce();
+  assert.equal(atOnce({}), 4);
+  for (const other of [{ openaiClient: {} }, { claudeClient: {} }, { client: {} }, { isCodexAvailable: () => true }, { useOllama: true }, { customProvider: {} }, { activeCurlProvider: {} },
+    { nativelyKey: null }, { isProviderDisabled: (p) => p === 'natively' }]) assert.equal(atOnce(other), 1, Object.keys(other)[0]);
+  assert.match(fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8'), /setAnswersAtOnceFn\(\(\) => llmHelper\.structuredAnswersAtOnce\(\)\)/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'premium/electron/knowledge/KnowledgeOrchestrator.ts'), 'utf8'), /\{ atOnce: this\.answersAtOnceFn\?\.\(\) \}/);
+});
+
 test('the preparation asks for it', () => {
   assert.match(fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8'), /setOneCallAtATimeFn\(\(\) => llmHelper\.structuredAnswersOneAtATime\(\)\)/);
   assert.match(fs.readFileSync(path.join(ROOT, 'premium/electron/knowledge/KnowledgeOrchestrator.ts'), 'utf8'), /this\.aotPipeline\.setOneCallAtATimeFn\(fn\)/);

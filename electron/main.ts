@@ -3335,6 +3335,9 @@ export class AppState {
         if (typeof this.knowledgeOrchestrator.setOneCallAtATimeFn === 'function') {
           this.knowledgeOrchestrator.setOneCallAtATimeFn(() => llmHelper.structuredAnswersOneAtATime());
         }
+        if (typeof this.knowledgeOrchestrator.setAnswersAtOnceFn === 'function') {
+          this.knowledgeOrchestrator.setAnswersAtOnceFn(() => llmHelper.structuredAnswersAtOnce());
+        }
 
         // Low-latency generation for LIVE negotiation coaching (spoken in real
         // time): Flash-first chain so the tactical note appears fast. The AOT
