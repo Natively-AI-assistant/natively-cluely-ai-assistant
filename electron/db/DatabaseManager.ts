@@ -13,6 +13,7 @@ import { prepareVecRowWriter } from './vecRowWrite';
 import { ensureOrganiseSchema, ORGANISE_TABLES } from './organiseSchema';
 import { runObservedMeetingDelete } from './meetingDeleteObservers';
 import { openMeetingDatabase } from './openDatabase';
+import { isWrittenWithoutSpaces } from '../utils/spokenWords';
 import type { ActionItem, DecisionItem, FollowUpDraft, MeetingSummaryGenerationMeta, MeetingSummaryModeMeta, MeetingSummarySectionV3, NoteBlock, PersonMention, QuestionItem, RiskItem, SourceQualityMeta, SpeakerLabelMap, SummaryStatus, TimelineItem } from '../services/meeting/types';
 
 /** The `meetings` row the running meeting's search index hangs on (RAGManager.startLiveIndexing). Never a meeting of the user's. */
@@ -4741,7 +4742,7 @@ export class DatabaseManager {
      */
     public searchTranscriptLines(terms: string[], limit: number = 2000, phrase?: string): Array<{ meetingId: string; speaker: string; content: string; timestampMs: number }> {
         if (!this.db) return [];
-        const clean = terms.map((t) => String(t || '').toLowerCase().trim()).filter((t) => t.length > 1).slice(0, 8);
+        const clean = terms.map((t) => String(t || '').toLowerCase().trim()).filter((t) => t.length > 1 || isWrittenWithoutSpaces(t)).slice(0, 8);
         if (clean.length === 0) return [];
         const pattern = (t: string) => `%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
         // SQLite's LIKE ignores case for a-z only, so "договор" never found a line that

@@ -41,6 +41,7 @@ import { TEXT_PLACEHOLDER_RE } from './utils/curlPlaceholderPolicy';
 import { routeOverlayUiAction } from './utils/overlayUiActionRouter';
 import { overlayUiStateFor } from './utils/overlayUiStateQuery';
 import { tooLongToOpen } from './utils/externalLink';
+import { wordsToFind } from './utils/spokenWords';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -18035,7 +18036,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       if (filters !== undefined && (typeof filters !== 'object' || filters === null || Array.isArray(filters))) filters = {};
       const q = (query || '').toLowerCase().trim();
       if (!q) return { enabled: true, results: [] };
-      const terms = q.split(/\s+/).filter((t) => t.length > 1);
+      const terms = wordsToFind(q);
       // Every saved meeting (up to 500), not the renderer's 50: the renderer now
       // opens a hit BY ID (getMeetingDetails), so a match in an older meeting is
       // openable. The old 50-window existed only because the renderer looked the
