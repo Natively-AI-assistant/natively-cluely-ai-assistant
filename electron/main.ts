@@ -3217,6 +3217,9 @@ export class AppState {
              this.ragManager.initializeEmbeddings(buildEmbeddingConfig());
              this.scheduleModeReferenceIndexRetry();
           }
+        } else if (result === 'failed') {
+          // Without it the progress stays on the start page until the app is closed.
+          this.broadcast('ollama-error', { message: 'Local AI memory could not be downloaded.' });
         }
       } catch (err) {
          console.error('[AppState] Failed to bootstrap Ollama:', err);

@@ -194,7 +194,7 @@ export const RERANKER_MODEL_CATALOG: LocalRerankerModel[] = [
     bytes: 580038433,
     license: { spdx: 'MIT', url: 'https://huggingface.co/Xenova/bge-reranker-large', commercialUseRestricted: false, requiresAcknowledgement: false },
     params: '560M · int8',
-    note: 'MRR 0.8469 — just above the 0.8368 no-reranker baseline and below the bundled ms-marco-MiniLM-L-6-v2 (0.8688), for a 96MB download and the slowest load measured.',
+    note: 'MRR 0.8469 — just above the 0.8368 no-reranker baseline and below the bundled ms-marco-MiniLM-L-6-v2 (0.8688), for a 580MB download and the slowest load measured.',
   },
 
   // ── Ettin: downloadable bytes, but Core cannot score them. See the header. ──

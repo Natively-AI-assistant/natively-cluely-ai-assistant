@@ -127,27 +127,28 @@ export class OllamaBootstrap {
       const reader = res.body!.getReader();
       const decoder = new TextDecoder();
 
+      const told = (line: string) => {
+        let event: any;
+        try { event = JSON.parse(line); } catch { return; }
+        // Ollama answers 200 and says in the stream that the disk is full or the model unknown.
+        if (event?.error) throw new Error(`Ollama pull failed: ${event.error}`);
+        if (event?.total && event.completed) {
+          const percent = Math.round((event.completed / event.total) * 100);
+          onProgress(event.status ?? 'downloading', percent);
+        } else if (event?.status) {
+          onProgress(event.status, 0);
+        }
+      };
       try {
+        let rest = '';
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
-
-          const lines = decoder.decode(value).split('\n').filter(Boolean);
-
-          for (const line of lines) {
-            try {
-              const event = JSON.parse(line);
-              if (event.total && event.completed) {
-                const percent = Math.round((event.completed / event.total) * 100);
-                onProgress(event.status ?? 'downloading', percent);
-              } else if (event.status) {
-                onProgress(event.status, 0);
-              }
-            } catch {
-              // Partial JSON line — ignore
-            }
-          }
+          const lines = (rest + decoder.decode(value, { stream: true })).split('\n');
+          rest = lines.pop() ?? '';
+          for (const line of lines) if (line) told(line);
         }
+        if (rest) told(rest);
       } finally {
         // Always release the reader lock, even on AbortError, preventing
         // the underlying connection from being held open indefinitely.
@@ -211,6 +212,8 @@ export class OllamaBootstrap {
         onProgress('starting download', 0);
 
         await this.pullModel(model, onProgress);
+        // A stream that ends early is no download: it was announced as ready (2026-12-25).
+        if (!(await this.isModelPulled(model))) throw new Error('the download ended before the model was complete');
 
         onProgress('ready', 100);
         db.setAppState('ollama_pull_status', 'complete');

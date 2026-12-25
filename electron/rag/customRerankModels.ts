@@ -35,14 +35,16 @@ export async function listCustomRerankModels(baseUrl: string, apiKey?: string): 
       if (res.ok) {
         const data: any = await res.json();
         const rows = Array.isArray(data?.models) ? data.models : null;
-        if (rows && rows.length > 0) {
-          return rows
-            .filter((m: any) => typeof m?.id === 'string' && m.id.trim())
-            .map((m: any) => ({
-              id: m.id.trim(),
-              label: m.name || m.id.trim(),
-              note: m.type ? `Type: ${m.type}` : undefined,
-            }));
+        // LM Studio names a model by `key`; `id` belongs to a loaded instance.
+        const named = (rows ?? [])
+          .map((m: any) => ({ id: m?.key ?? m?.id, name: m?.display_name ?? m?.name, type: m?.type }))
+          .filter((m: any) => typeof m.id === 'string' && m.id.trim());
+        if (named.length > 0) {
+          return named.map((m: any) => ({
+            id: m.id.trim(),
+            label: m.name || m.id.trim(),
+            note: m.type ? `Type: ${m.type}` : undefined,
+          }));
         }
       }
     } catch { /* fall through */ }
