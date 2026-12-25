@@ -70,6 +70,7 @@ class CaptureHost {
   private win: BrowserWindowType | null = null;
   private ready: Promise<BrowserWindowType> | null = null;
   private markReady: (() => void) | null = null;
+  private failReady: ((error: Error) => void) | null = null;
   private pending = new Map<string, Pending>();
   private live = new Map<string, CaptureSessionHandlers>();
   private idleTimer: NodeJS.Timeout | null = null;
@@ -227,20 +228,26 @@ class CaptureHost {
     win.on('closed', () => {
       if (this.win === win) this.dropWindow('the capture window closed');
     });
-    this.ready = new Promise<BrowserWindowType>((resolve, reject) => {
+    const ready = new Promise<BrowserWindowType>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('the capture page did not load')), START_TIMEOUT_MS);
       this.markReady = () => {
         clearTimeout(timer);
         this.markReady = null;
         resolve(win);
       };
+      this.failReady = (error) => {
+        clearTimeout(timer);
+        reject(error);
+      };
       win.loadFile(path.join(dir, 'capture.html')).catch((err) => {
         clearTimeout(timer);
         reject(err instanceof Error ? err : new Error(String(err)));
       });
     });
-    this.ready.catch(() => this.dropWindow('the capture page did not load'));
-    return this.ready;
+    this.ready = ready;
+    // Its own window only: the one that came after it may be recording.
+    ready.catch(() => { if (this.ready === ready) this.dropWindow('the capture page did not load'); });
+    return ready;
   }
 
   /**
@@ -250,14 +257,18 @@ class CaptureHost {
    */
   private dropWindow(reason: string, notify = true): void {
     const win = this.win;
+    const failReady = this.failReady;
     this.win = null;
     this.ready = null;
     this.markReady = null;
+    this.failReady = null;
     for (const [id, p] of this.pending) {
       clearTimeout(p.timer);
       p.reject(new Error(reason));
       this.pending.delete(id);
     }
+    // A start still waiting for this page (a no-op once it was up).
+    if (notify) failReady?.(new Error(reason));
     if (notify) for (const id of [...this.live.keys()]) this.endLive(id, reason);
     else this.live.clear();
     if (win && !win.isDestroyed()) win.destroy();
