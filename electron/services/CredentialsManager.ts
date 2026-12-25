@@ -3358,6 +3358,12 @@ export class CredentialsManager {
                                     }
                                 } catch { /* unreadable — the fallback alone is the best we have */ }
                             }
+                            // A key bought while the keyring could not be read has ended the
+                            // trial that only the keyring's file still holds. Brought back,
+                            // it was over at the next launch and took the résumé with it.
+                            if (parsed.nativelyApiKey && parsed.nativelyApiKey !== '__trial__' && !parsed.trialToken) {
+                                keyringSet = { ...keyringSet, trialToken: undefined, trialExpiresAt: undefined, trialStartedAt: undefined };
+                            }
                             this.credentials = { ...keyringSet, ...parsed };
                             console.warn('[CredentialsManager] Both credential stores are present and neither can be proven newer. '
                                 + 'Running from their union (app-managed fallback wins on conflict); BOTH files are preserved and '
