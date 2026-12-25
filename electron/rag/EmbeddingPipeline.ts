@@ -943,8 +943,9 @@ export class EmbeddingPipeline {
             let askedWaits = 0;
             while (true) {
                 await ForegroundGate.waitUntilIdle();
+                if (this.stopped) break;
                 // initialize() starts the queue again with the provider it brings.
-                if (this.stopped || this.choosingProvider) break;
+                if (this.choosingProvider) break;
                 // Fetch next pending item. Items marked for local fallback (retry_count = -1)
                 // are also eligible, so we use a broad filter.
                 //
