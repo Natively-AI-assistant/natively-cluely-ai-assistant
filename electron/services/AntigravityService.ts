@@ -506,7 +506,10 @@ export function dnsRetryDelayMillis(remainingRetries: number): number {
 }
 
 const ANTIGRAVITY_FETCH_TIMEOUT_MS = 30_000;
-const ANTIGRAVITY_STREAM_TIMEOUT_MS = 60_000;
+/** An answer may be silent for this long, and take this long in all. 60 s in all cut every answer that was still being
+ *  written then: a long solution or the notes of a meeting on a slower model (2026-12-26). */
+const ANTIGRAVITY_STREAM_SILENCE_MS = 60_000;
+const ANTIGRAVITY_STREAM_TIMEOUT_MS = 180_000;
 
 async function fetchWithDnsRetry(
   url: string,
@@ -1085,8 +1088,13 @@ export class AntigravityService extends EventEmitter {
     });
     const request = this.registerRequest(input.signal);
     let streamTimedOut = false;
-    const streamDeadline = setTimeout(() => { streamTimedOut = true; request.abort(); }, 60_000);
-    (streamDeadline as any).unref?.();
+    let streamDeadline: ReturnType<typeof setTimeout> | undefined;
+    const waitForMore = () => {
+      clearTimeout(streamDeadline);
+      streamDeadline = setTimeout(() => { streamTimedOut = true; request.abort(); }, ANTIGRAVITY_STREAM_SILENCE_MS);
+      (streamDeadline as any).unref?.();
+    };
+    waitForMore();
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     try {
       const response = await this.authenticatedFetch(ANTIGRAVITY_STREAM_URL, {
@@ -1125,6 +1133,7 @@ export class AntigravityService extends EventEmitter {
       let emitted = false;
       streamLoop: while (true) {
         const item = await reader.read();
+        waitForMore();
         this.assertGeneration(generation);
         if (request.signal.aborted) throw new AntigravityError('cancelled', 'Google request cancelled.');
         buffer += item.done ? decoder.decode() : decoder.decode(item.value, { stream: true });
@@ -1149,7 +1158,7 @@ export class AntigravityService extends EventEmitter {
       if (input.signal?.aborted || (request.signal.aborted && !streamTimedOut && this.generation !== generation)) {
         throw new AntigravityError('cancelled', 'Google request cancelled.');
       }
-      if (streamTimedOut) throw new AntigravityError('request', 'Google request timed out.');
+      if (streamTimedOut || (error as { name?: string } | null)?.name === 'TimeoutError') throw new AntigravityError('request', 'Google request timed out.');
       throw this.normalizeError(error, 'Google returned malformed streaming data.');
     } finally {
       try { await reader?.cancel(); } catch { /* noop */ }

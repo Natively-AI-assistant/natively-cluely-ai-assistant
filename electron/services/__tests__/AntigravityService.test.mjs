@@ -876,3 +876,38 @@ test('Antigravity verify step is wired: IPC channel, preload, types and the Sett
   assert.match(card, /window\.electronAPI\.antigravityOpenVerification\?\.\(\)/);
   assert.match(card, /t\('Verify account'\)/);
 });
+
+// The limit counts from the last piece: 60 s in all cut every answer that was still being written then (2026-12-26).
+for (const [name, seconds, silentAfter, expected] of [
+  ['an answer that is written for 75 s arrives whole', 75, Infinity, 75],
+  ['an answer that falls silent is given up after 60 s', 75, 20, /timed out/],
+]) {
+  test(name, async (t) => {
+    const mod = await loadService();
+    const { service, oldGetter } = prepareService(mod, storageWith({ accessToken: 'a', refreshToken: 'r', expiresAt: Date.now() + 3_600_000, projectId: 'p' }));
+    const oldFetch = globalThis.fetch;
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let body;
+    globalThis.fetch = async (_url, init) => new Response(new ReadableStream({
+      start(controller) { body = controller; init.signal.addEventListener('abort', () => { try { controller.error(new DOMException('Aborted', 'AbortError')); } catch { /* closed */ } }, { once: true }); },
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    try {
+      const got = []; let failed = null;
+      const reading = (async () => { for await (const piece of service.stream({ model: 'gemini-3-flash', userPrompt: 'Q' })) got.push(piece); })().catch((error) => { failed = error; });
+      const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise(setImmediate); };
+      await settle();
+      let second = 0;
+      for (; second < 200 && !failed && got.length < seconds; second += 1) {
+        t.mock.timers.tick(1000);
+        await settle();
+        if (second < silentAfter && !failed) body.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ response: { candidates: [{ content: { parts: [{ text: 'x' }] } }] } })}\n\n`));
+        await settle();
+      }
+      if (typeof expected === 'number') { body.close(); await reading; assert.equal(failed, null); assert.equal(got.length, expected); }
+      else { await reading; assert.match(String(failed?.message), expected); assert.equal(second, silentAfter + 60); }
+    } finally {
+      globalThis.fetch = oldFetch;
+      cleanupService(service, oldGetter);
+    }
+  });
+}
