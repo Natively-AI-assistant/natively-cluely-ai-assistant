@@ -504,11 +504,12 @@ export class EmbeddingPipeline {
 
         // New tries for what has run out of them in a meeting without any vector:
         // the provider was down, and there was too little memory for the on-device
-        // model. Such a meeting was never found again (2026-12-25).
+        // model. Such a meeting was never found again (2026-12-25). Or the app was
+        // closed while the meeting was on its way to that model (-1).
         try {
             this.db.prepare(`
                 UPDATE embedding_queue SET retry_count = 0
-                WHERE status = 'pending' AND retry_count >= ? AND meeting_id IN (SELECT id FROM meetings WHERE embedding_space IS NULL)
+                WHERE status = 'pending' AND (retry_count >= ? OR retry_count = -1) AND meeting_id IN (SELECT id FROM meetings WHERE embedding_space IS NULL)
             `).run(MAX_RETRIES);
         } catch (err: any) {
             console.warn('[EmbeddingPipeline] Could not renew the tries of unindexed meetings:', err?.message || err);
@@ -941,6 +942,8 @@ export class EmbeddingPipeline {
             const { ForegroundGate } = require('../services/ForegroundGate') as typeof import('../services/ForegroundGate');
             let batchFailures = 0;
             let askedWaits = 0;
+            // Texts the provider refused by themselves: they wait until the others have been asked for.
+            const refused = new Set<number>();
             while (true) {
                 await ForegroundGate.waitUntilIdle();
                 if (this.stopped) break;
@@ -964,9 +967,9 @@ export class EmbeddingPipeline {
                           WHERE m.id = embedding_queue.meeting_id
                             AND m.embedding_space IS NOT NULL AND m.embedding_space != @standInSpace
                       ))
-                    ORDER BY created_at ASC
+                    ORDER BY created_at ASC, id IN (SELECT value FROM json_each(@refused)) ASC
                     LIMIT 1
-                `).get({ maxRetries: MAX_RETRIES, standInSpace }) as any;
+                `).get({ maxRetries: MAX_RETRIES, standInSpace, refused: JSON.stringify([...refused]) }) as any;
 
                 if (!pending) {
                     console.log('[EmbeddingPipeline] Queue empty');
@@ -1057,7 +1060,12 @@ export class EmbeddingPipeline {
                         error.message
                     );
 
-                    if (error?.unusableEmbedding) {
+                    // One text the provider refuses, where it took others of the same meeting: that is not an
+                    // outage either. The whole meeting went to the on-device model, was not found, and was
+                    // paid for again at every start (2026-12-26). Three of them and nothing taken: it is not the text.
+                    const refusesText = !useFallback && pieces.length === 1 && [400, 413, 422].includes(error?.status);
+                    if (refusesText) refused.add(pending.id);
+                    if (error?.unusableEmbedding || (refusesText && stamped)) {
                         // The provider answered, with a vector that cannot be
                         // searched (all zeros, or a NaN). It is retried like any
                         // other failure, in case it was a one-off — but it never
@@ -1074,7 +1082,7 @@ export class EmbeddingPipeline {
                         if (newRetryCount < MAX_RETRIES && !useFallback) {
                             await this.delay(RETRY_DELAY_BASE_MS * Math.pow(2, Math.max(0, pending.retry_count)));
                         }
-                    } else if (!useFallback && (newRetryCount >= MAX_RETRIES || error?.permanentAuthFailure) && this.fallbackProvider) {
+                    } else if (!useFallback && (newRetryCount >= MAX_RETRIES || error?.permanentAuthFailure || (refusesText && refused.size >= 3)) && this.fallbackProvider) {
                         // Primary provider exhausted, or failed with an auth/account error
                         // that cannot self-heal on retry. Downgrade the meeting to local fallback.
                         await this.activateMeetingFallback(pending.meeting_id);

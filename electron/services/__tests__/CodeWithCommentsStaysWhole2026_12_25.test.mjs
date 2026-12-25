@@ -35,6 +35,18 @@ const section = (title, code) => `## ${title}\n\nThe idea: sort, then walk once.
 const holding = (chunks, text) => chunks.filter((c) => c.includes(text));
 
 describe('a code block in a Markdown file', () => {
+  test('that a list item opens itself ("1. ```bash") ends where it ends, and the sections after it stay apart (2026-12-26)', () => {
+    for (const [mark, fence] of [['1.', '```'], ['-', '```'], ['2)', '~~~'], ['* 1.', '````']]) for (const eol of ['\n', '\r\n']) {
+      const text = `# Handbook\n\n## Install\n\n${mark} ${fence}bash\n   # get it\n   git clone gateway\n   ${fence}\n\nStart the service.\n\n## Backups\n\nEvery night at two.\n\n## Access\n\nAsk the platform team.\n`.replaceAll('\n', eol);
+      const chunks = semanticChunks(text);
+      assert.equal(chunks.length, 4, `${mark} ${fence}`);
+      assert.match(chunks[2], /## Backups\s+Every night at two\.$/);
+      assert.match(chunks[1], /# get it[^]*git clone gateway[^]*Start the service/);
+      assert.equal(chunkerVersionOf(text), `${CHUNKER_VERSION}fl`, 'indexed anew, once');
+    }
+    assert.equal(chunkerVersionOf("1. ```inline``` and more\n\n- text"), String(CHUNKER_VERSION));
+  });
+
   test('stays in one piece with its comments, under the heading it stands in', () => {
     const code = python('merge_intervals', 41);
     const chunks = semanticChunks(`# Coding notes\n\n${section('How to merge the intervals', code)}\n\n${section('How to rotate the matrix', python('rotate_matrix', 42))}\n`);

@@ -130,6 +130,29 @@ describe('a meeting goes to a hosted provider in few requests', () => {
         assert.ok(requests.length < 20, `${requests.length} requests`);
     });
 
+    test('a text the provider says no to (400) costs that text, not the meeting', async () => {
+        for (const [id, bad] of [['late', 17], ['first', 0]]) {
+            pipeline.fallbackProvider = provider('local', LOCAL);
+            pipeline.provider = provider('voyage', HOSTED, (texts) => { if (texts.includes(`piece ${bad} of the meeting`)) throw failure(400); });
+            meeting(id, 40);
+            await quiet(() => pipeline.processQueue());
+            assert.deepEqual(madeBy(id).sort(), [null, HOSTED].sort(), id);
+            assert.deepEqual(vectors(id).filter(({ v }) => !v).map(({ i }) => i), [bad]);
+            const asked = pipeline.provider.requests.length;
+            await quiet(() => pipeline.processQueue());
+            assert.equal(pipeline.provider.requests.length, asked, 'and it is not asked for again');
+        }
+    });
+
+    test('a provider that says no to every text is not asked for each of them', async () => {
+        pipeline.fallbackProvider = provider('local', LOCAL);
+        pipeline.provider = provider('voyage', HOSTED, () => { throw failure(400); });
+        meeting('m', 60);
+        await quiet(() => pipeline.processQueue());
+        assert.deepEqual(madeBy('m'), [LOCAL]);
+        assert.ok(pipeline.provider.requests.length <= 8, `${pipeline.provider.requests.length} requests`);
+    });
+
     test('a vector that cannot be searched is asked for again by itself', async () => {
         const seen = [];
         pipeline.provider = provider('natively', HOSTED);
@@ -213,6 +236,15 @@ describe('what the user chooses ends the waiting for what was there before', () 
         await quiet(() => pipeline.processQueue());
         assert.deepEqual(madeBy('m'), [LOCAL]);
         assert.deepEqual(hosted.requests, [], 'no text of the meeting left this computer');
+    });
+
+    test('a meeting that was on its way to the on-device model when the app was closed is asked of the provider', async () => {
+        meeting('m', 3);
+        db.prepare(`UPDATE embedding_queue SET retry_count = -1 WHERE meeting_id = 'm'`).run();
+        await choose(AUTO, { provider: provider('natively', HOSTED) });
+        await quiet(() => pipeline.processQueue());
+        await quiet(idle);
+        assert.deepEqual(madeBy('m'), [HOSTED]);
     });
 
     test('while the choice is being looked up, no meeting goes to the provider of before', async () => {
