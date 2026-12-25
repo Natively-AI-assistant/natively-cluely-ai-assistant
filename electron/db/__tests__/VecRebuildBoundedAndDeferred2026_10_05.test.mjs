@@ -717,7 +717,7 @@ describe('wiring', () => {
 
   test('the background pass is started after open and stopped on both close paths', () => {
     const src = read('electron/db/DatabaseManager.ts');
-    assert.match(src, /this\.runMigrations\(\);\s*\n\s*this\.repairVecTables\(\);\s*\n\s*this\.scheduleVecRebuilds\(\);/);
+    assert.match(src, /this\.runMigrations\(\);\s*\n\s*(?:this\.ensureStartIndexes\(\);\s*\n\s*)?this\.repairVecTables\(\);\s*\n\s*this\.scheduleVecRebuilds\(\);/);
     assert.equal((src.match(/this\.cancelScheduledVecRebuilds\(\);/g) || []).length, 2);
     const slices = src.slice(src.indexOf('private async rebuildVecTableInSlices(')).slice(0, 4500)
       .split('\n').filter(line => !line.trim().startsWith('//')).join('\n');
