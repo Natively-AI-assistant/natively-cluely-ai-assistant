@@ -35,7 +35,7 @@ test('main classifies local_stt_unavailable as terminal (failed), not reconnecti
 
 test("finalizeMicSTT's pending report reaches the renderer end to end", () => {
   assert.match(main, /public finalizeMicSTT\(\): \{ pending: boolean \}/);
-  assert.match(main, /return \{ pending: r === true \};/);
+  assert.match(main, /return \{ pending: r === true \|\| standIn \};/);
   assert.match(ipc, /safeHandle\('finalize-mic-stt', async \(\) => \{\n    return appState\.finalizeMicSTT\(\);/);
   assert.match(preload, /finalizeMicSTT: \(\) => Promise<\{ pending: boolean \} \| void>;/);
 });

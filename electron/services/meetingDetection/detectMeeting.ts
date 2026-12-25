@@ -131,7 +131,7 @@ export function detectMeeting(input: DetectInput): Detection | null {
     for (const w of windows()) {
         if (appOfProcess(platform, { pid: w.pid, path: w.path })?.name !== browserName) continue;
         const service = meetingServiceOfTitle(w.title);
-        if (service) return { id: `browser:${browserName}:${service}`, app: service, via: 'browser', call: meetCallOfTitle(w.title) };
+        if (service) return { id: `browser:${browserName}:${service}`, app: service, via: 'browser', call: meetCallOfTitle(w.title, browserName) };
     }
     return null;
 }

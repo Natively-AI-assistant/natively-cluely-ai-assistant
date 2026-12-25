@@ -615,7 +615,7 @@ test('main wiring: the mic chunk goes through the mute gate on its way to speech
     const main = fs.readFileSync(path.join(REPO, 'electron/main.ts'), 'utf8');
     // The notepad's Pause (2026-10-20) wraps the same silence around it.
     assert.match(main, /const heard = this\.transcriptionPause\.gate\(meetingMuteSync\.gate\(chunk\)\);[\s\S]{0,200}this\.googleSTT_User\?\.write\(heard\);/);
-    assert.match(main, /this\.sttGap\.onAudio\('mic', heard, gapRate\)/);
+    assert.match(main, /this\.sttGap\.onAudio\('mic', heard, gapRate, heard !== chunk\)/);
     assert.match(main, /get\('screenShareSnapshots'\) === true && !nativePromptsBlocked\(\(\) => this\.isUndetectable\)/);
     assert.match(main, /this\.stopDesktopCallSpeakers\(\);/, 'the meeting end stops the reader, the snapshots and the mute');
     assert.doesNotMatch(main, /desktopCallSpeakers[\s\S]{0,200}isIntelligenceFlagEnabled\('speakerLabelsV1'\)\) return;/, 'mute and snapshots do not depend on Speaker labels');

@@ -6120,7 +6120,7 @@ export class AppState {
         // Gap recovery's ring buffer (sttGapRecovery.ts): a copy, nothing waits.
         if (this.sttGap.isActive()) {
           if (!gapRate) gapRate = capture.getSampleRate();
-          this.sttGap.onAudio('mic', heard, gapRate);
+          this.sttGap.onAudio('mic', heard, gapRate, heard !== chunk);
         }
         // A stand-in while the provider is down (sttFailover.ts); nothing otherwise.
         this._sttFailover.mic?.write(heard);
@@ -7573,11 +7573,13 @@ export class AppState {
     } catch {
       this._lastObservedDefaultOutputId = '';
     }
+    this._playsOnId = this._lastObservedDefaultOutputId ?? '';
     console.log(`[DefaultOutputWatcher] Started. Initial default output: ${this._lastObservedDefaultOutputId || '(none)'}`);
 
     this._defaultOutputWatcherInterval = setInterval(() => {
       if (this._isQuitting) return;
       if (!this.isMeetingActive) return;
+      this.noteWhereItPlays(NativeModule);
       // The crash fallback (captureStartGuard, macOS) opens system audio on
       // strict ScreenCaptureKit whatever was requested: it captures every
       // output already, so an output change needs no rebuild (each would be a
@@ -7592,6 +7594,7 @@ export class AppState {
         const boundId = this.systemAudioCapture.getBoundOutputId();
         if (!this.pickedOutputIsGone(this._lastRequestedOutputDeviceId, boundId)) return;
         console.warn('[DefaultOutputWatcher] The picked output device is gone. Following the default output.');
+        this.sttGap.outputChanged();
         this._lastRequestedOutputDeviceId = undefined;
         // Already on the default when the device was missing from the start: no rebuild then.
         this._lastObservedDefaultOutputId = boundId;
@@ -7623,6 +7626,17 @@ export class AppState {
     }, 4000);
   }
 
+  /** Loudspeakers or a headset now? Also asked where the capture itself needs no rebuild (a picked device, ScreenCaptureKit). */
+  private _playsOnId = '';
+  private noteWhereItPlays(NativeModule: any): void {
+    let id = '';
+    try { id = NativeModule.getDefaultOutputDeviceId() || ''; } catch { return; }
+    if (!id || id === this._playsOnId) return;
+    const first = !this._playsOnId;
+    this._playsOnId = id;
+    if (!first) this.sttGap.outputChanged();
+  }
+
   /**
    * macOS: a tap on an unplugged device ends without an error, so the other side
    * went untranscribed. (Windows reports it, and the recovery opens the default.)
@@ -7646,6 +7660,7 @@ export class AppState {
       this._defaultOutputWatcherInterval = null;
     }
     this._pickedOutputMissing = 0;
+    this._playsOnId = '';
     this._lastObservedDefaultOutputId = null;
     this._toldDefaultOutputId = '';
     this.stopOutputRouteMismatchWatcher();
@@ -7757,6 +7772,7 @@ export class AppState {
 
     if (decision.type === 'switch') {
       console.warn(`[OutputRouteMismatch] Audio is playing on "${playing}" while the capture on "${listening}" is silent — re-targeting system audio.`);
+      this.sttGap.outputChanged();
       this.handleDefaultOutputChanged(undefined, decision.deviceId).catch((err) => {
         console.error('[OutputRouteMismatch] Re-target failed:', err);
       });
@@ -8612,12 +8628,14 @@ export class AppState {
    */
   public finalizeMicSTT(): { pending: boolean } {
     // We only want to finalize the user microphone, because the context is Manual Answer
+    // A stand-in that transcribes while it is down has the end of the question.
+    const standIn = this._sttFailover.mic?.finalize() === true;
     if (this.googleSTT_User?.finalize) {
       console.log('[Main] Finalizing STT');
       const r: unknown = this.googleSTT_User.finalize();
-      return { pending: r === true };
+      return { pending: r === true || standIn };
     }
-    return { pending: false };
+    return { pending: standIn };
   }
 
   /**
@@ -10179,6 +10197,8 @@ export class AppState {
     // disagree for exactly this value.
     this.googleSTT?.setRecognitionLanguage(key);
     this.googleSTT_User?.setRecognitionLanguage(key);
+    this._sttFailover.system?.setRecognitionLanguage(key);
+    this._sttFailover.mic?.setRecognitionLanguage(key);
     this.sttGap.onLanguageChanged('system');
     this.sttGap.onLanguageChanged('mic');
     this.processingHelper.getLLMHelper().setSttLanguage(key);

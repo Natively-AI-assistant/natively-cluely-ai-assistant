@@ -70,15 +70,15 @@ function meeting({ transcribers = () => [], holdsEchoBack = true } = {}) {
     });
     c.startMeeting();
     const due = async () => { for (const t of timers.filter((x) => x.at <= now)) { const i = timers.indexOf(t); if (i >= 0) { timers.splice(i, 1); t.fn(); } } await c.whenIdle(); };
-    /** `system` and `mic` give the loudness at each step of 20 ms. */
-    const run = async (steps, system, mic) => { for (let k = 0; k < steps; k++) { now += 20; c.onAudio('system', sound(20, system(k)), RATE); c.onAudio('mic', sound(20, mic(k)), RATE); await due(); } };
+    /** `system` and `mic` give the loudness at each step of 20 ms; null: the user is muted in the meeting app. */
+    const run = async (steps, system, mic) => { for (let k = 0; k < steps; k++) { now += 20; c.onAudio('system', sound(20, system(k)), RATE); const level = mic(k); c.onAudio('mic', sound(20, level ?? 0), RATE, level === null); await due(); } };
     const words = (from) => (k) => loudness(from + Math.floor(k / 10));
     return Object.assign(Object.defineProperty(out, 'now', { get: () => now }), {
         c, run, words, skip: (ms) => { now += ms; },
         /** The interviewer asks; their text comes with each fifth word, the last one final. The microphone hears it only on loudspeakers. */
-        async question(from, to, { loudspeakers = false, text = true } = {}) {
+        async question(from, to, { loudspeakers = false, text = true, muted = false } = {}) {
             for (let n = from; n <= to; n++) {
-                await run(10, () => loudness(n), () => (loudspeakers ? loudness(n) : 0));
+                await run(10, () => loudness(n), () => (muted ? null : loudspeakers ? loudness(n) : 0));
                 if (text && (n % 5 === 0 || n === to)) c.onTranscript('system', w(from, n), n === to);
             }
         },
@@ -284,4 +284,52 @@ describe('30 s of audio wait for Natively\'s next connection', () => {
         assert.ok(looked >= 9 && looked <= 11, `${looked} times in 10 s`);
         stt.stop();
     });
+});
+
+describe('no headset (2026-12-26)', () => {
+    test('muted on loudspeakers while the interviewer speaks: afterwards their voice is not sent again as the user\'s', async () => {
+        const m = meeting();
+        await m.question(1, 40, { loudspeakers: true });
+        await m.answer(901, 910);
+        m.c.onTranscript('mic', w(901, 910), true);
+        await m.question(41, 200, { loudspeakers: true, muted: true });
+        for (let n = 201; n < 520; n += 40) { await m.question(n, n + 39, { loudspeakers: true }); await m.run(50, () => 0, () => 0); }
+        assert.deepEqual(m.mic(), []);
+    });
+
+    test('a headset taken off in the middle of the meeting: neither', async () => {
+        const m = meeting();
+        await m.question(1, 200);
+        await m.answer(901, 910);
+        m.c.onTranscript('mic', w(901, 910), true);
+        m.c.outputChanged?.();
+        for (let n = 201; n < 520; n += 40) { await m.question(n, n + 39, { loudspeakers: true }); await m.run(50, () => 0, () => 0); }
+        assert.deepEqual(m.mic(), []);
+    });
+
+    test('muted now and then with a headset, the dead connection is still noticed', async () => {
+        const m = meeting();
+        await m.question(1, 40);
+        await m.question(41, 80, { muted: true });
+        await m.answer(101, 110);
+        m.c.onTranscript('mic', w(101, 110), true);
+        await m.answer(111, 240, hum);
+        assert.equal(m.mic().length, 1);
+        assert.ok(m.mic()[0].handed.length >= 70);
+    });
+});
+
+test('main: every change of where the meeting plays is told, also with a picked output device', () => {
+    const text = fs.readFileSync(path.join(REPO, 'dist-electron/electron/main.js'), 'utf8');
+    const method = text.match(/\n( *)noteWhereItPlays\(\w+\) \{[\s\S]*?\n\1\}/)[0];
+    const Watcher = new Function(`return class { ${method} }`)();
+    let id = 'headset', told = 0;
+    const main = Object.assign(new Watcher(), { _playsOnId: 'headset', sttGap: { outputChanged: () => told++ } });
+    const native = { getDefaultOutputDeviceId: () => { if (id === null) throw new Error('changing'); return id; } };
+    for (const now of ['headset', null, '', 'speakers', 'speakers', 'headset']) { id = now; main.noteWhereItPlays(native); }
+    assert.equal(told, 2);
+    const source = fs.readFileSync(path.join(REPO, 'electron/main.ts'), 'utf8');
+    const tick = source.slice(source.indexOf('this._defaultOutputWatcherInterval = setInterval'));
+    assert.ok(tick.indexOf('this.noteWhereItPlays(') < tick.indexOf('if (systemAudioForceSck()) return;'), 'before the returns for ScreenCaptureKit and a picked device');
+    assert.ok(tick.indexOf('this.noteWhereItPlays(') < tick.indexOf('if (this._lastRequestedOutputDeviceId)'));
 });

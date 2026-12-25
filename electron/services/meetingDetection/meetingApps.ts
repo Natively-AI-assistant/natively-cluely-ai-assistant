@@ -229,10 +229,12 @@ export function meetingServiceOfTitle(title: string | undefined): string | null 
 /**
  * Which call a Google Meet window shows: its code, or the name it has in the calendar. What the browser
  * appends (its name, the profile, "Camera and microphone recording") comes and goes during a call.
+ * Edge writes the number of open tabs behind the name, in its own language ("Weekly sync and 3 more pages"):
+ * there only the code tells calls apart. A new tab made the same call the next one, offered again (2026-12-26).
  */
-export function meetCallOfTitle(title: string | undefined): string | undefined {
+export function meetCallOfTitle(title: string | undefined, browser?: string): string | undefined {
     const rest = title?.match(/(?:^|\s)Meet\s[–-]\s+(.+)/)?.[1];
-    return rest && (rest.match(/^[a-z]{3}-[a-z]{4}-[a-z]{3}\b/)?.[0] ?? (rest.split(/\s[–—-]\s/)[0].trim() || undefined));
+    return rest && (rest.match(/^[a-z]{3}-[a-z]{4}-[a-z]{3}\b/)?.[0] ?? (browser === 'Microsoft Edge' ? undefined : rest.split(/\s[–—-]\s/)[0].trim() || undefined));
 }
 
 /** A meeting app's window title as a meeting name, when it carries one (Teams does). */

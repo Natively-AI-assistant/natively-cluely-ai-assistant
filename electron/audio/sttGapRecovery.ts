@@ -607,6 +607,8 @@ export class SttGapTracker {
     heardNothing = false;
     /** Only taken for that: nothing showed that the service worked. */
     guessed = false;
+    /** This side plays on another device since then: what a microphone heard before says nothing about it. */
+    playsHereSinceMs = -Infinity;
     private quietSinceMs: number | null = null;
     private speechMsSinceQuiet = 0;
     private consecutiveStalls = 0;
@@ -783,7 +785,7 @@ export class SttGapTracker {
      */
     isHeardBy(mic: SttGapTracker, nowMs: number): boolean | null {
         const level = mic.speechFrom(nowMs);
-        const frames = mic.ring.range(-Infinity, nowMs);
+        const frames = mic.ring.range(this.playsHereSinceMs, nowMs);
         let ms = 0; let loud = 0; let least: number | null = null;
         for (const [i, f] of frames.entries()) {
             if (!f.echo || !this.gaveText(f.startMs)) continue;
@@ -1316,17 +1318,28 @@ export class SttGapRecoveryCoordinator {
 
     isActive(): boolean { return this.active; }
 
-    onAudio(source: SttSource, chunk: Buffer, sampleRate: number): void {
+    /**
+     * `muted`: the chunk is the silence written for a mute in the meeting app or a pause. A microphone that
+     * is off hears no loudspeakers either; taken for a headset, the other side's words were sent again as
+     * the user's (2026-12-26).
+     */
+    onAudio(source: SttSource, chunk: Buffer, sampleRate: number, muted = false): void {
         if (!this.active) return;
         let stalled = false;
         try {
             const now = this.now();
-            const echo = source === 'mic' && this.deps.holdsEchoBack?.() ? this.trackers.system.heardAt(now) : undefined;
+            const echo = source === 'mic' && !muted && this.deps.holdsEchoBack?.() ? this.trackers.system.heardAt(now) : undefined;
             stalled = this.trackers[source].onAudio(chunk, sampleRate, now, this.deps.watchdogEnabled(source), echo, echo === 'voice' && this.onHeadset(now));
         } catch { return; }
         if (!stalled) return;
         this.log('warn', `[SttGap] ${source}: speech going in, no transcript coming out; reconnecting`);
         this.restart(source);
+    }
+
+    /** The headset was taken off, or put on: from now on the microphone tells anew which it is. */
+    outputChanged(): void {
+        this.trackers.system.playsHereSinceMs = this.now();
+        this.headset = { atMs: -Infinity, is: false };
     }
 
     /** Looked at every 2 s, while the other side speaks. */
@@ -1575,6 +1588,7 @@ export class SttGapRecoveryCoordinator {
         if (!transcribers.length) {
             tracker.heardNothing = outage.reason === 'stall' && !tracker.hadTextSince(tracker.openedAtMs)
                 && (other.hadTextSince(tracker.openedAtMs) || tracker.stallsInARow >= this.opts.unheardStalls);
+            tracker.guessed = !other.hadTextSince(tracker.openedAtMs);
             if (tracker.heardNothing) tracker.noWordsIn(outage, this.now());
         }
         if (!clips.length) {

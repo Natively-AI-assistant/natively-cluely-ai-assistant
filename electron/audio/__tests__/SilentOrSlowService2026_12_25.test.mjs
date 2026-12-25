@@ -25,7 +25,7 @@ const sound = (ms, level) => { const b = Buffer.alloc((RATE * ms) / 1000 * 2); f
 const loudness = (n) => 1000 + n * 10;
 
 /** A meeting of two channels over a service that can be `deaf` or late. */
-function meeting() {
+function meeting({ listensAgain = true } = {}) {
     let now = 1_000_000;
     let timers = [];
     const service = { deaf: false, lagMs: 0, heardAgainMs: 0, dies: 0 };
@@ -66,7 +66,7 @@ function meeting() {
         live[source].start();
     };
     const c = new SttGapRecoveryCoordinator({
-        transcribers: () => [createReplayTranscriber('x', 'same-provider', () => {
+        transcribers: () => !listensAgain ? [] : [createReplayTranscriber('x', 'same-provider', () => {
             const again = new Connection();
             again.dead = service.dies-- > 0;
             const write = again.write.bind(again);
@@ -202,6 +202,21 @@ test('music on hold, then the connection dies and the other side comes: they are
     const first = m.out.lines.find((l) => l.source === 'system');
     assert.ok(first && first.at - came < 60_000, `${(first?.at - came) / 1000} s`);
     assert.deepEqual(m.wrong('system'), RIGHT);
+});
+
+test('the same with a service that listens to nothing twice, as Natively\'s own: in three minutes at most, not eleven (2026-12-26)', async () => {
+    for (const minutes of [7, 8, 9]) {
+        const m = meeting({ listensAgain: false });
+        // Louder than any voice after it: only the time tells that it is over.
+        const music = (source) => (source === 'system' ? [27_000, 29_000] : 0);
+        await m.pass(minutes * 60_000, music);
+        m.live.system.dead = true;
+        await m.pass(5_000, music);
+        const came = m.now();
+        await m.talk(70, ['system']);
+        const first = m.out.lines.find((l) => l.source === 'system');
+        assert.ok(first && first.at - came < 180_000, `${minutes} min of music: ${(first?.at - came) / 1000} s`);
+    }
 });
 
 test('for Auto Answer: text that waited more than a minute for the connection is late, any other is not (2026-12-26)', async () => {
