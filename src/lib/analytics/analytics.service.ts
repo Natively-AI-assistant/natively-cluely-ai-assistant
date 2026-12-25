@@ -82,6 +82,17 @@ export function detectProviderType(modelName: string): ModelProviderType {
     return 'cloud';
 }
 
+/**
+ * What is told of a model. A name the user may have given it (their own gateway,
+ * Ollama) or an endpoint's id is not: "Never what you say, see or type" is what
+ * the switch in Settings promises.
+ */
+export function reportableModel(name: string): string {
+    const own = /^(ollama|litellm|ninerouter)\b/i.exec(name);
+    if (own) return own[1].toLowerCase();
+    return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(name) ? 'custom' : name;
+}
+
 // --- First-party funnel ---
 //
 // The same moments, reported to Natively's own funnel as "this feature was used
@@ -134,6 +145,7 @@ class AnalyticsService {
     private static instance: AnalyticsService;
     private initialized = false;
     private undetectable = false;
+    private statisticsOff = false;
     private sessionStartTime: number = Date.now();
     private assistantStartTime: number | null = null;
     private totalAssistantDuration: number = 0;
@@ -155,8 +167,22 @@ class AnalyticsService {
     // GA's own opt-out flag stops an already-loaded gtag.js from sending.
     public setUndetectable(isUndetectable: boolean): void {
         this.undetectable = isUndetectable;
+        this.applyOptOut();
+    }
+
+    /**
+     * Settings > General > Usage statistics: off means that Google hears nothing
+     * either. Until 2026-12-25 only the reports to our own server stopped.
+     */
+    public setStatisticsOff(off: boolean): void {
+        this.statisticsOff = off;
+        this.applyOptOut();
+        if (!off) this.initAnalytics();
+    }
+
+    private applyOptOut(): void {
         try {
-            (window as any)[`ga-disable-${GA4_MEASUREMENT_ID}`] = isUndetectable;
+            (window as any)[`ga-disable-${GA4_MEASUREMENT_ID}`] = this.undetectable || this.statisticsOff;
         } catch { /* no window: nothing loaded to stop */ }
     }
 
@@ -165,24 +191,25 @@ class AnalyticsService {
     }
 
     /**
-     * Start analytics in this window once the undetectable state is known.
-     * Fails closed: if the state cannot be read, nothing is loaded.
-     * Resolves true when analytics is running.
+     * Start analytics in this window once the undetectable state and the Usage
+     * statistics switch are known. Fails closed: if one cannot be read, nothing
+     * is loaded. Resolves true when analytics is running.
      */
-    public async startAnalytics(readUndetectable: (() => Promise<boolean>) | undefined): Promise<boolean> {
+    public async startAnalytics(readUndetectable: (() => Promise<boolean>) | undefined, readStatistics?: () => Promise<boolean>): Promise<boolean> {
         let undetectable = true;
         try {
+            if (readStatistics) this.statisticsOff = (await readStatistics()) === false;
             if (readUndetectable) undetectable = (await readUndetectable()) === true;
         } catch {
             undetectable = true;
         }
         this.setUndetectable(undetectable);
         this.initAnalytics();
-        return this.initialized && !this.undetectable;
+        return this.initialized && !this.undetectable && !this.statisticsOff;
     }
 
     public initAnalytics(): void {
-        if (this.initialized || this.undetectable) return;
+        if (this.initialized || this.undetectable || this.statisticsOff) return;
 
         try {
             // 1. Initialize dataLayer
@@ -264,7 +291,7 @@ class AnalyticsService {
     public trackModelUsed(payload: ModelUsedPayload): void {
         if (!this.initialized || this.undetectable) return;
 
-        this.trackEvent('model_used', payload);
+        this.trackEvent('model_used', { ...payload, model_name: reportableModel(payload.model_name) });
     }
 
     public trackCopyAnswer(): void {
@@ -333,7 +360,7 @@ class AnalyticsService {
     // --- Core Event Sender ---
 
     private trackEvent(eventName: AnalyticsEventName, payload?: Record<string, any>): void {
-        if (!this.initialized || this.undetectable) return;
+        if (!this.initialized || this.undetectable || this.statisticsOff) return;
         if (import.meta.env?.DEV) {
             console.log(`[Analytics] ${eventName}`, payload);
         }
