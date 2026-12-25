@@ -29,11 +29,11 @@ const RETURNS = { recap: 'summary', clarify: 'clarification', codeHint: 'hint', 
 const CALLS = { recap: 'generateRecap', clarify: 'generateClarify', codeHint: 'generateCodeHint', brainstorm: 'generateBrainstorm', whatToAnswer: 'generateWhatToSay' };
 const NAMES = { codeHint: 'Code Hint', brainstorm: 'Brainstorming Approaches' };
 
-async function overlay(api = {}) {
+async function overlay(api = {}, more = {}) {
   const calls = {}; // the running call of each button, newest last
   const buttons = Object.fromEntries(Object.entries(CALLS).map(([button, name]) => [name, () => { const call = later(); (calls[button] ??= []).push(call); return call.promise; }]));
   const app = start(code, {
-    search: '?window=overlay',
+    search: '?window=overlay', ...more,
     api: { getDirectAssistEnabled: async () => false, streamGeminiChat: never, stopLiveAnswer: async () => ({ stoppedThrough: 0 }), resetIntelligence: async () => ({ success: true }), ...buttons, ...api },
   });
   await app.show('Overlay');
@@ -344,6 +344,40 @@ describe('each answer under its own question', () => {
     assert.deepEqual(app.rows().slice(4), ['Third', 'Good answer.']);
     await app.close();
   });
+});
+
+// A fast model is done seconds before its text is typed out (about 330 characters a second), and
+// the second of two questions in a row starts right then. Its words went into the row of the first
+// answer, and its final text then replaced that row.
+describe('an Auto Answer that starts while the answer before it is still being typed out', () => {
+  const FIRST = `${Array.from({ length: 200 }, (_, i) => `first${i}`).join(' ')} END1.`;
+  const chunks = FIRST.match(/.{1,40}/gs);
+  for (const [button, gen] of [['auto', 1], ['codeHint', undefined]]) {
+    test(`after ${button === 'auto' ? 'another Auto Answer' : 'a Code hint'}: both stay, word by word or in one piece`, async () => {
+      for (const inOnePiece of [false, true]) {
+        const app = await overlay({}, { reducedMotion: false });
+        if (button !== 'auto') await app.press(button);
+        for (const chunk of chunks) await app.words(button, chunk, gen);
+        await app.emit('onIntelligenceSuggestedAnswer', { answer: FIRST, question: NAMES[button] ?? 'q', confidence: 1, generationId: gen });
+        await app.pass(200);
+        const answers = () => app.rows().filter((row) => row !== 'Code hint');
+        assert.ok(answers()[0].startsWith('first0 ') && !answers()[0].includes('END1.'), 'the first is still being typed out');
+        const both = (when) => {
+          const [first, second, ...more] = answers();
+          assert.ok(first.includes('first0 ') && first.endsWith('END1.'), `${when}, the first: ${first.slice(0, 40)} … ${first.slice(-40)}`);
+          assert.ok(second?.startsWith('Second') && more.length === 0, `${when}, the second: ${second}`);
+        };
+        if (!inOnePiece) {
+          await app.words('auto', 'Second ans', 2);
+          await app.pass(200);
+          both('at its first words');
+          await app.words('auto', 'wer, whole.', 2);
+        }
+        await app.ends('auto', 'Second answer, whole.', 2);
+        both('at its end');
+      }
+    });
+  }
 });
 
 describe('a question from the phone', () => {

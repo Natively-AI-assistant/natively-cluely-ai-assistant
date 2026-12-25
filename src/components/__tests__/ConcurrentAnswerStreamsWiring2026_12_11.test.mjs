@@ -70,7 +70,9 @@ test('a newer stream of the same kind ends the parked one instead of merging int
   const chatToken = between('window.electronAPI.onGeminiStreamToken((token, meta) => {', "queueToken('chat', token);");
   assert.match(chatToken, /parkedChat\.streamId !== meta\.streamId\) sealParkedStream\('chat'\)/);
   const batch = between('window.electronAPI.onIntelligenceTokenBatch((data) => {', "} else if (kind === 'refined_answer') {");
-  assert.match(batch, /parkedWta\.streamId !== generationId\) sealParkedStream\('what_to_answer'\)/);
+  // One rule for its words and for an answer in one piece (OverlayAnswersSideBySide2026_12_25.test.mjs runs it).
+  assert.ok(batch.indexOf('makeRoomForLiveAnswer(') > 0 && batch.indexOf('makeRoomForLiveAnswer(') < batch.indexOf("queueToken('what_to_answer'"));
+  assert.match(between('const makeRoomForLiveAnswer = (', '\n    };'), /parked\.streamId !== generationId\) sealParkedStream\('what_to_answer'\)/);
 });
 
 test('Stop and a new meeting leave no parked stream behind', () => {

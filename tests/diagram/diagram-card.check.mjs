@@ -414,8 +414,9 @@ window.__card = {
     check('a replayed answer (no auto repair) never spends a call', (await calls()).repair.length === before && s.state === 'error', String((await calls()).repair.length - before));
 
     await render('r4', { artifactId: 'm6:d0', source: 'flowchart LR\n    producer["Producer Service"] --> que', complete: false, streaming: false, allowAutoRepair: true });
-    s = await settle('r4', 'cut-off');
-    check('an answer that ended inside the block says it was cut off', s.state === 'cut-off' && /cut off before it finished/.test(s.text), s.text.slice(0, 120));
+    s = await settle('r4', 'img');
+    // Since 5fcb48ebc the part that arrived is drawn (diagramSalvage.mjs) and named as such.
+    check('an answer that ended inside the block shows the part that arrived, and says so', s.imgLoaded && /ended before this diagram was finished/.test(s.text), s.text.slice(0, 120));
     check('…with no spinner, no repair, and no retry offer', s.spinner === 0 && !s.fixButton && (await calls()).repair.length === before, JSON.stringify({ spinner: s.spinner, fix: s.fixButton }));
 
     await render('r5', { artifactId: 'm7:d0', source: UNSAFE, complete: true, streaming: false, allowAutoRepair: true });

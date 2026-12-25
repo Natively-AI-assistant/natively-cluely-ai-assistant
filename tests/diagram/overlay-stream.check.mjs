@@ -19,7 +19,7 @@
 //   5. a refinement stream (an intent outside the code card's whitelist) gets
 //      the same card;
 //   6. a discarded stream leaves nothing behind; an answer cut off inside the
-//      block shows the cut-off fallback, never a spinner;
+//      block shows the part that arrived, never a spinner;
 //   7. code answers are untouched, and a mixed answer shows both cards;
 //   8. with the feature switched off a Mermaid block is an ordinary code card;
 //   9. the card never makes the overlay scroll sideways.
@@ -211,7 +211,7 @@ async function main() {
     check('a discarded stream leaves no card and no spinner behind', s.diagramCards === 0 && s.answerRows === 0, JSON.stringify(s));
 
     r = await streamWta(o.page, DESIGN_ANSWER, { stopAt: midBlock, finalize: true, finalText: DESIGN_ANSWER.slice(0, midBlock) });
-    check('an answer that ended inside the block shows the cut-off fallback', r.final.diagramCards === 1 && r.final.diagramState === 'cut-off' && /cut off before it finished/.test(r.final.text), JSON.stringify({ state: r.final.diagramState, text: r.final.text.slice(-200) }));
+    check('an answer that ended inside the block shows the part that arrived, and says so', r.final.diagramCards === 1 && r.final.diagramState === 'ready' && /ended before this diagram was finished/.test(r.final.text), JSON.stringify({ state: r.final.diagramState, text: r.final.text.slice(-200) }));
     check('…with no spinner', r.final.spinnerInCard === 0, String(r.final.spinnerInCard));
     const repairCalls = await o.page.evaluate(() => window.__calls.filter((c) => c === 'repairDiagram').length);
     check('and no repair request for a cut-off or discarded block', repairCalls === 0, String(repairCalls));

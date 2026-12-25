@@ -8719,6 +8719,19 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       }),
     );
 
+    // A live answer can start while the one before it, already whole, is still being
+    // typed out: the second of two questions in a row. Only a press opens a row of its
+    // own; an Auto Answer's words went on in the finished answer's row, and its final
+    // text then replaced that answer (2026-12-25). A parked answer is of one generation
+    // too: a newer one ends it. Same rule as a parked chat answer's stream id.
+    const makeRoomForLiveAnswer = (generationBefore: number | null, generationId: unknown) => {
+      if (typeof generationId !== 'number') return;
+      const parked = parkedStreamsRef.current.get('what_to_answer');
+      if (parked && parked.streamId == null) parked.streamId = generationId;
+      else if (parked && parked.streamId !== generationId) sealParkedStream('what_to_answer');
+      if (generationId !== generationBefore && streamingIntentRef.current === 'what_to_answer' && streamingTextRef.current) flushToken();
+    };
+
     cleanups.push(
       window.electronAPI.onIntelligenceSuggestedAnswerToken((data) => {
         if (activeDirectAssistRef.current) return;
@@ -8745,12 +8758,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // one — same supersession guard the streaming token path applies via
         // resolveLiveAnswerBatch. Id-less final answers (legacy answerLLM,
         // code-hint, brainstorm) are always accepted.
-        const decision = resolveLiveAnswerBatch(
-          liveAnswerGenIdRef.current,
-          (data as { generationId?: number }).generationId,
-        );
+        const generationId = (data as { generationId?: number }).generationId;
+        const generationBefore = liveAnswerGenIdRef.current;
+        const decision = resolveLiveAnswerBatch(generationBefore, generationId);
         liveAnswerGenIdRef.current = decision.activeId;
         if (!decision.accept) return;
+        makeRoomForLiveAnswer(generationBefore, generationId);
         takeBackWhatToSayNotice(data.answer);
         // Staleness bound (2026-07-31): generation supersession is WTA-relative
         // only, so a slow generation stays "current" through manual turns and
@@ -8776,7 +8789,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         finalizeStreamingByIntent('what_to_answer', answerText);
         // Its card, for the result of its code check. An answer that arrived whole got its card just now.
         const rowId = liveRowId ?? liveAnswerRowId();
-        const generationId = (data as { generationId?: number }).generationId;
         finishedLiveAnswerRef.current = rowId != null && generationId != null ? { generationId, rowId } : null;
       }),
     );
@@ -8882,21 +8894,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
             // stale batch (already queued in main when a newer answer started)
             // can't merge into the new same-intent ('what_to_answer') bubble.
             // id-less items (code-hint/brainstorm/older builds) are always kept.
-            const decision = resolveLiveAnswerBatch(
-              liveAnswerGenIdRef.current,
-              (it as any).generationId,
-            );
+            const generationId = (it as any).generationId;
+            const generationBefore = liveAnswerGenIdRef.current;
+            const decision = resolveLiveAnswerBatch(generationBefore, generationId);
             liveAnswerGenIdRef.current = decision.activeId;
             if (!decision.accept) continue;
-            // A parked live answer is one generation: a token of another
-            // (newer) one ends it, so the new answer gets its own row. Same
-            // rule as a parked chat answer's stream id.
-            const generationId = (it as any).generationId;
-            const parkedWta = parkedStreamsRef.current.get('what_to_answer');
-            if (parkedWta && typeof generationId === 'number') {
-              if (parkedWta.streamId == null) parkedWta.streamId = generationId;
-              else if (parkedWta.streamId !== generationId) sealParkedStream('what_to_answer');
-            }
+            makeRoomForLiveAnswer(generationBefore, generationId);
             queueToken('what_to_answer', (it as any).token);
           }
         } else if (kind === 'refined_answer') {
