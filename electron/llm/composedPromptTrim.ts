@@ -18,7 +18,10 @@
 
 import { TRIMMED_EVIDENCE_MARKER } from '../context-intelligence/generation/context-packer';
 import { SCREEN_EXCERPT_MARKER } from '../context-intelligence/question/history-render';
+import { Bm25Index } from '../context-intelligence/retrieval/bm25';
+import { semanticChunks } from '../services/modes/semanticChunker';
 import { maxMinShares } from './fairShares';
+import { promptTokens } from './promptTokens';
 
 /** With less room than this for all three there is nothing useful to share out. */
 const MIN_SHARED_CHARS = 1600;
@@ -27,6 +30,15 @@ const MIN_PART_CHARS = 200;
 const SOURCE_TOP_CHARS = 1200;
 /** What a question that is too long by itself keeps of its beginning; the rest is its end. */
 const QUESTION_TOP_CHARS = 1500;
+/** A document shorter than this is one part, or two. */
+const DOCUMENT_CHARS = 1_600;
+/** The kinds of document whose parts can stand without each other. Those of a résumé cannot: a line without its employer reads as the job above it. */
+const DOCUMENT_TYPE = /\bsource_type="(?:REFERENCE_FILE|PROJECT_FILE|JOB_DESCRIPTION)"/;
+/** Parts of about 800 characters, a table or a block of code no longer than 1,200. */
+const PART_SIZE = { minTokens: 60, mergeUntilTokens: 150, targetTokens: 200, maxTokens: 250, maxBlockTokens: 300 };
+/** A part with less than this share of the best one's score only has a common word of the question: in a short document "with" and "you" are rare words too. */
+const PART_SCORE_FLOOR = 0.5;
+const PART_LEFT_OUT = '[…]';
 const QUESTION_MIDDLE_LEFT_OUT = '\n[… the middle of this text was left out: it is too long for this model …]\n';
 
 interface EvidenceItem { open: string; body: string; text: string }
@@ -58,37 +70,121 @@ const SCREEN_TEXT = /(\[screen attached that turn\] )([\s\S]*?)(?=\nAssistant: |
 /** Stands behind everything the user wrote about themselves or for the mode, which can have a heading "Question" of its own (pinned by the test). */
 const OWN_WORDS_NOTICE = /^# What the user wrote about themselves\nWhat the user wrote about themselves \(/m;
 
-/** `item` cut from its end; empty when too little of it would be left. */
-function cutItem({ open, body }: EvidenceItem, maxChars: number): string {
-  // A part of a record is not the complete one the absence rules may rely on.
-  const tag = open.replace(' complete_inventory="true"', '');
-  const room = maxChars - `${tag}\n\n${TRIMMED_EVIDENCE_MARKER}\n</evidence>`.length;
-  if (room < MIN_PART_CHARS) return '';
-  const cut = body.slice(0, room);
+const sourceOf = (open: string): string => (open.match(/\bsource_(?:type|name)="[^"]*"/g) ?? []).join();
+
+/** The beginning of `text` in at most `maxChars`, up to a space where there is one near. */
+function beginningOf(text: string, maxChars: number): string {
+  const cut = text.slice(0, maxChars);
   const space = cut.search(/\s\S*$/);
   // Without a space to cut at, not inside an escaped sign ("&am").
-  const kept = space > room * 0.8 ? cut.slice(0, space) : cut.replace(/&[a-z]*$/, '');
-  return `${tag}\n${kept.trimEnd()}\n${TRIMMED_EVIDENCE_MARKER}\n</evidence>`;
+  return (space > maxChars * 0.8 ? cut.slice(0, space) : cut.replace(/&[a-z]*$/, '')).trimEnd();
 }
 
-/** The items, best first, in at most `maxChars`: the top of every source's best one as far as that fits, then by rank. */
-function fitEvidence(items: readonly EvidenceItem[], maxChars: number): string {
+/** The tag of an item of which only a part is sent: that is not the complete record the absence rules may rely on. */
+const tagOfPart = (open: string): string => open.replace(' complete_inventory="true"', '');
+const shellOf = (open: string): number => `${tagOfPart(open)}\n\n${TRIMMED_EVIDENCE_MARKER}\n</evidence>`.length;
+
+/** `item` cut from its end; empty when too little of it would be left. */
+function cutItem({ open, body }: EvidenceItem, maxChars: number): string {
+  const room = maxChars - shellOf(open);
+  if (room < MIN_PART_CHARS) return '';
+  return `${tagOfPart(open)}\n${beginningOf(body, room)}\n${TRIMMED_EVIDENCE_MARKER}\n</evidence>`;
+}
+
+/** One part of a document, and how well it goes with the question (0: none of its words). */
+interface Part { item: number; at: number; text: string; score: number }
+/** A part is counted with the sign for a gap behind it. */
+const costOf = ({ text }: Part): number => text.length + PART_LEFT_OUT.length + 4;
+const byScore = (parts: readonly Part[]): Part[] => parts.filter(({ score }) => score > 0).sort((a, b) => b.score - a.score);
+
+/**
+ * The parts of the documents among `items`, when any of them has words of the question. A file read whole
+ * needs no search, but cut to a small window only its beginning was left: with a handbook of 89,000
+ * characters a 16k model was sent the answer for about half of the questions (2026-12-25).
+ */
+function documentParts(items: readonly EvidenceItem[], question: string): Map<number, Part[]> {
+  const documents = new Map<number, Part[]>();
+  const passagesOf = new Map<string, number>();
+  for (const { open } of items) passagesOf.set(sourceOf(open), (passagesOf.get(sourceOf(open)) ?? 0) + 1);
+  items.forEach(({ open, body }, item) => {
+    // Several of one source are passages the search has chosen and put in order already.
+    if (body.length <= DOCUMENT_CHARS || !DOCUMENT_TYPE.test(open) || passagesOf.get(sourceOf(open)) !== 1) return;
+    // In a script with more tokens to a character the parts are shorter, so that as many of them fit.
+    const size = body.length / 4 / promptTokens(body);
+    const options = Object.fromEntries(Object.entries(PART_SIZE).map(([name, tokens]) => [name, Math.round(tokens * size)]));
+    documents.set(item, semanticChunks(body, options).map((text, at) => ({ item, at, text, score: 0 })));
+  });
+  const all = [...documents.values()].flat();
+  if (!all.length || !question.trim()) return new Map();
+  for (const { id, score } of new Bm25Index(all.map(({ text }, i) => ({ id: String(i), text }))).scoreNormalized(question)) {
+    all[Number(id)].score = score >= PART_SCORE_FLOOR ? score : 0;
+  }
+  return all.some(({ score }) => score > 0) ? documents : new Map();
+}
+
+/** `item` in at most `maxChars`: the `chosen` parts, its beginning, more with the question's words, then from the top; all in the order of the document. */
+function cutDocument({ open }: EvidenceItem, parts: readonly Part[], chosen: readonly Part[], maxChars: number): string {
+  let room = maxChars - shellOf(open);
+  const kept = new Map<number, string>();
+  const keep = (part: Part): boolean => {
+    if (kept.has(part.at)) return true;
+    if (costOf(part) > room) return false;
+    kept.set(part.at, part.text);
+    room -= costOf(part);
+    return true;
+  };
+  for (const part of [...chosen, parts[0], ...byScore(parts)]) keep(part);
+  const cut = parts.find((part) => !keep(part));
+  if (cut && room > MIN_PART_CHARS) kept.set(cut.at, beginningOf(cut.text, room - PART_LEFT_OUT.length - 4));
+  if (!kept.size) return '';
+  let last = -1;
+  const body = [...kept].sort(([a], [b]) => a - b).map(([at, text]) => {
+    const gap = last >= 0 && (at !== last + 1 || last === cut?.at);
+    last = at;
+    return gap ? `${PART_LEFT_OUT}\n\n${text}` : text;
+  }).join('\n\n');
+  return `${tagOfPart(open)}\n${body.trimEnd()}\n${TRIMMED_EVIDENCE_MARKER}\n</evidence>`;
+}
+
+/**
+ * The items, best first, in at most `maxChars`: the top of every source's best passage as far as that fits, the
+ * parts of long documents that have the question's words in up to half of it, their beginnings, then by rank.
+ */
+function fitEvidence(items: readonly EvidenceItem[], maxChars: number, question: string): string {
   const sizes = items.map(() => 0);
   let room = maxChars;
+  const whole = ({ text }: EvidenceItem) => text.length + 2;
   const give = (i: number, upTo: number) => {
-    const more = Math.min(upTo - sizes[i], room);
+    const more = Math.max(0, Math.min(upTo - sizes[i], whole(items[i]) - sizes[i], room));
     sizes[i] += more;
     room -= more;
   };
+  const documents = items.reduce((n, item) => n + whole(item), 0) > maxChars ? documentParts(items, question) : new Map<number, Part[]>();
   const sources = new Set<string>();
-  items.forEach(({ open, text }, i) => {
-    const source = (open.match(/\bsource_(?:type|name)="[^"]*"/g) ?? []).join();
-    if (!sources.has(source)) give(i, Math.min(text.length + 2, SOURCE_TOP_CHARS));
-    sources.add(source);
-  });
-  items.forEach(({ text }, i) => give(i, text.length + 2));
+  const best = items.map(({ open }) => !sources.has(sourceOf(open)) && !!sources.add(sourceOf(open)));
+  items.forEach((_, i) => { if (best[i] && !documents.has(i)) give(i, SOURCE_TOP_CHARS); });
+
+  const chosen: Part[] = [];
+  let forParts = Math.min(room, maxChars / 2);
+  for (const part of byScore([...documents.values()].flat())) {
+    const cost = costOf(part) + (sizes[part.item] ? 0 : shellOf(items[part.item].open) + 2);
+    if (cost > forParts) break;
+    chosen.push(part);
+    forParts -= cost;
+    give(part.item, sizes[part.item] + cost);
+  }
+  for (const i of documents.keys()) {
+    const later = chosen.filter((part) => part.item === i && part.at > 0).reduce((n, part) => n + costOf(part), 0);
+    give(i, later + SOURCE_TOP_CHARS);
+  }
+
+  items.forEach((item, i) => give(i, whole(item)));
   return items
-    .map((item, i) => (sizes[i] >= item.text.length + 2 ? item.text : cutItem(item, sizes[i] - 2)))
+    .map((item, i) => {
+      if (sizes[i] >= whole(item)) return item.text;
+      const parts = documents.get(i);
+      return (parts && cutDocument(item, parts, chosen.filter((part) => part.item === i), sizes[i] - 2)) || cutItem(item, sizes[i] - 2);
+    })
     .filter(Boolean).join('\n\n');
 }
 
@@ -136,6 +232,18 @@ function fitExchanges(exchanges: string, maxChars: number): string {
   return kept.join('').trimEnd();
 }
 
+/** The question of a composed prompt and all that stands behind it, with its heading; empty in any other text. */
+function questionIn(text: string): string {
+  const talk = COMPOSED_CONVERSATION.exec(text);
+  // Behind the evidence and the mode's notes: a document can have a heading "Question" of its own.
+  const past = talk ? talk.index + talk[0].length : Math.max(evidenceIn(text).to, text.search(OWN_WORDS_NOTICE));
+  const heading = /^# Question\n/m.exec(text.slice(past));
+  return heading ? text.slice(past + heading.index) : '';
+}
+
+/** What the user asks, without the composer's notes behind it, each of them in brackets on a line of its own. */
+const askedIn = (text: string): string => questionIn(text).replace(/^# Question\n/, '').split('\n(')[0].slice(0, 2_000);
+
 /**
  * A question longer than `maxChars` by itself (a long text pasted into it): its beginning and
  * its end, where the user says what to do with the text, without its middle. Cut from the top a
@@ -143,12 +251,8 @@ function fitExchanges(exchanges: string, maxChars: number): string {
  * question fits, or `text` is no composed prompt.
  */
 export function fitLongQuestion(text: string, maxChars: number): string | null {
-  const talk = COMPOSED_CONVERSATION.exec(text);
-  // Behind the evidence and the mode's notes: a document can have a heading "Question" of its own.
-  const past = talk ? talk.index + talk[0].length : Math.max(evidenceIn(text).to, text.search(OWN_WORDS_NOTICE));
-  const heading = /^# Question\n/m.exec(text.slice(past));
-  if (!heading) return null;
-  const question = text.slice(past + heading.index);
+  const question = questionIn(text);
+  if (!question) return null;
   const room = maxChars - QUESTION_MIDDLE_LEFT_OUT.length;
   if (question.length <= maxChars || room < MIN_SHARED_CHARS / 2) return null;
   const top = Math.min(QUESTION_TOP_CHARS, Math.floor(room / 4));
@@ -175,7 +279,7 @@ export function fitComposedPrompt(text: string, maxChars: number): string {
   const [, conversationShare] = maxMinShares([evidenceLength, conversation.length], room);
   const [speechShare, exchangeShare] = maxMinShares([speech.length, exchanges.length], conversationShare - 2);
   const said = [fitSpeech(speech, speechShare), fitExchanges(exchanges, exchangeShare)].filter(Boolean).join('\n\n');
-  const evidence = fitEvidence(items, room - said.length + 2); // no empty line after the last item
+  const evidence = fitEvidence(items, room - said.length + 2, askedIn(text)); // no empty line after the last item
   if (evidenceLength && !evidence) return text;
 
   // The evidence stands before the conversation, so the later one is replaced first.

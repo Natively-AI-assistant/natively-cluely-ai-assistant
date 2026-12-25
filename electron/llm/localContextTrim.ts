@@ -20,6 +20,7 @@
 // tested under plain Node.
 
 import { fitComposedPrompt, fitLongQuestion } from './composedPromptTrim';
+import { promptTokens } from './promptTokens';
 
 const DESIGN_OPEN = /^\s*<active_design\b/;
 const DESIGN_CLOSE = /<\/active_design>/;
@@ -137,12 +138,32 @@ export function trimUserContentToFit(userContent: string, maxChars: number): str
 }
 
 /**
- * The room the user content has in a model of `maxContextTokens`, in
- * characters: what the old loop tested line by line
- * (`estimateTokens(sys) + estimateTokens(user) + 2000 > max`, four characters
- * to a token, rounded up), solved for the user content.
+ * `userContent` shortened until a small model reads at most `maxTokens` in it.
+ *
+ * What gives way is decided in characters (trimUserContentToFit). How many of them make a
+ * token depends on the script, and on what is left: a Japanese file goes, the English
+ * around it stays. So it is counted again after the cut.
  */
-export function userContentRoomChars(maxContextTokens: number, systemPrompt: string, reserveTokens = 2000): number {
-  const systemTokens = Math.ceil(String(systemPrompt ?? '').length / 4);
-  return Math.max(0, (Math.floor(maxContextTokens) - reserveTokens - systemTokens) * 4);
+export function trimUserContentToTokens(userContent: string, maxTokens: number): string {
+  const whole = String(userContent ?? '');
+  const tokens = promptTokens(whole);
+  if (!(maxTokens >= 0) || tokens <= maxTokens) return whole;
+  if (tokens === Math.ceil(whole.length / 4)) return trimUserContentToFit(whole, maxTokens * 4);
+  let best = '';
+  let shortest = whole;
+  let maxChars = Math.floor(whole.length * maxTokens / tokens);
+  for (let tries = 0; tries < 4; tries += 1) {
+    const cut = trimUserContentToFit(whole, maxChars);
+    const read = promptTokens(cut);
+    if (cut.length < shortest.length) shortest = cut;
+    if (read <= maxTokens && cut.length > best.length) best = cut;
+    if (read <= maxTokens && read > maxTokens * 0.95) break;
+    maxChars = Math.floor(maxChars * 0.98 * maxTokens / Math.max(1, read));
+  }
+  return best || shortest;
+}
+
+/** The room the user content has in a window of `maxContextTokens`, in tokens: less the system prompt and `reserveTokens` for the answer. */
+export function userContentRoomTokens(maxContextTokens: number, systemPrompt: string, reserveTokens = 2000): number {
+  return Math.max(0, Math.floor(maxContextTokens) - reserveTokens - promptTokens(String(systemPrompt ?? '')));
 }
