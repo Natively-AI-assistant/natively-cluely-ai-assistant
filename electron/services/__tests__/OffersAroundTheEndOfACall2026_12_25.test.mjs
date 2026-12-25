@@ -26,12 +26,14 @@ const { wireMeetingDetection } = require(path.resolve(path.dirname(fileURLToPath
 const OS = {
   darwin: {
     chrome: { pid: 50, path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', bundleId: 'com.google.Chrome' },
+    edge: { pid: 50, path: '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', bundleId: 'com.microsoft.edgemac', owner: 'Microsoft Edge' },
     zoom: { pid: 99, path: '/Applications/zoom.us.app/Contents/MacOS/zoom.us', bundleId: 'us.zoom.xos' },
     window: (title) => ({ pid: 50, owner: 'Google Chrome', title, path: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }),
     self: { pid: 1, execPath: '/Applications/Natively.app/Contents/MacOS/Natively' },
   },
   win32: {
     chrome: { path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' },
+    edge: { path: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', owner: 'msedge.exe' },
     zoom: { path: 'C:\\Program Files\\Zoom\\bin\\Zoom.exe' },
     window: (title) => ({ pid: 50, owner: 'chrome.exe', title: `${title} - Google Chrome`, path: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' }),
     self: { pid: 1, execPath: 'C:\\Program Files\\Natively\\Natively.exe' },
@@ -67,6 +69,7 @@ function rig(platform, { auto = false } = {}) {
     mute(on) { muted = on; return r; },
     zoom() { mic = [os.zoom]; windows = []; return r; },
     meet(call = 'abc-defg-hij') { mic = [os.chrome]; windows = [os.window(`Meet – ${call}`)]; return r; },
+    edge(title, tabs) { mic = [os.edge]; windows = [{ pid: 50, title: `${title}${tabs > 1 ? ` and ${tabs - 1} more page${tabs > 2 ? 's' : ''}` : ''} - Personal - Microsoft Edge`, ...os.edge }]; return r; },
     otherTab() { mic = [os.chrome]; windows = [os.window('Inbox (3) – Gmail')]; return r; },
     noCall() { mic = []; windows = []; return r; },
     at: () => offered.map((o) => o.at),
@@ -119,6 +122,19 @@ for (const platform of ['darwin', 'win32']) {
         named.offered[0].onDismiss();
         named.run(20).otherTab().run(90).meet('Weekly sync – Audio playing').run(60);
         assert.equal(named.offered.length, 1);
+      });
+
+      for (const away of [4, 20, 90]) test(`Edge writes the number of tabs into the title: a new tab for ${away} s makes the same call no other`, () => {
+        for (const name of ['Weekly sync', 'abc-defg-hij']) {
+          const stopped = rig(platform, { auto }).natively(true).edge(`Meet – ${name}`, 3).run(600).natively(false).run(10).edge('Search', 4).run(away).edge(`Meet – ${name}`, 4).run(60);
+          assert.deepEqual([stopped.offered.length, stopped.started], [0, []], name);
+          const declined = rig(platform, { auto }).edge(`Meet – ${name}`, 3).run(8);
+          declined.offered[0].onDismiss();
+          declined.edge('Search', 4).run(away).edge(`Meet – ${name}`, 4).run(60);
+          assert.equal(declined.offered.length, 1, name);
+        }
+        const next = rig(platform, { auto }).natively(true).edge('Meet – abc-defg-hij', 3).run(600).natively(false).run(10).edge('Search', 4).run(away).edge('Meet – xyz-uvwx-rst', 4).run(60);
+        assert.equal(next.offered.length, 1, 'another code is another call');
       });
 
       for (const gap of [10, 20, 40, 58]) {

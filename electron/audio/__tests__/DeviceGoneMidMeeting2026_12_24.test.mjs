@@ -208,8 +208,8 @@ function speakers({ platform = 'darwin', picked = 'headset-uid', bound = picked,
     async destroy() { this.destroyed = true; }
     getBoundOutputId() { return this.bound; }
   }
-  const rig = { made, outputs: [...outputs], defaultOut: 'speakers-uid', lists: 0 };
-  const app = appState(['startDefaultOutputWatcher', 'pickedOutputIsGone', 'handleDefaultOutputChanged'], {
+  const rig = { made, outputs: [...outputs], defaultOut: 'speakers-uid', lists: 0, told: 0 };
+  const app = appState(['startDefaultOutputWatcher', 'noteWhereItPlays', 'pickedOutputIsGone', 'handleDefaultOutputChanged'], {
     console: quiet, SystemAudioCapture: Capture, process: { platform },
     loadNativeModule: () => ({ getDefaultOutputDeviceId: () => rig.defaultOut }),
     AudioDevices: { getOutputDevices: () => { rig.lists++; return rig.outputs.map((id) => ({ id, name: id })); } },
@@ -221,6 +221,7 @@ function speakers({ platform = 'darwin', picked = 'headset-uid', bound = picked,
     _defaultOutputSwitchInProgress: false, _systemAudioRecoveryInProgress: false, _routeChangeRebuildFailures: 0,
     _lastRequestedOutputDeviceId: picked,
     meetingAudio: { deviceChanged() {} }, broadcastDeviceSelection() {}, wireSystemCapture() {},
+    sttGap: { outputChanged() { rig.told++; } },
   });
   app.systemAudioCapture = new Capture(picked);
   app.systemAudioCapture.bound = bound;
@@ -234,14 +235,17 @@ describe('a picked output device', () => {
     const rig = speakers();
     await pass(20);
     assert.equal(rig.made.length, 1, 'while it is there, the choice is respected');
+    assert.equal(rig.told, 0);
     rig.outputs = ['speakers-uid'];
     await pass(10);
     assert.equal(rig.made.length, 2);
     assert.equal(rig.app.systemAudioCapture.bound, 'speakers-uid');
     assert.equal(rig.made[0].destroyed, true);
+    assert.equal(rig.told, 1, 'perhaps no headset any more');
     rig.outputs.push('usb-uid'); rig.defaultOut = 'usb-uid';
     await pass(6);
     assert.equal(rig.app.systemAudioCapture.bound, 'usb-uid');
+    assert.equal(rig.told, 2);
   });
 
   test('that is missing for one look only (Bluetooth changing its mode) is kept', async () => {
