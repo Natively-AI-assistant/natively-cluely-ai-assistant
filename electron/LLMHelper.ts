@@ -16846,6 +16846,8 @@ let isMultimodal = !!(imagePaths?.length);
       systemPrompt: request.systemPrompt,
       userPrompt: request.userPrompt,
       imagePaths: Object.freeze([...request.imagePaths]),
+      // Announced in the prompt ("re-sent here as earlier screenshot 1"), and left behind here until 2026-12-25.
+      historyImagePaths: Object.freeze([...(request.historyImagePaths ?? [])]),
     });
     // The ladder decides WHO answers; request.selection stays the record of who
     // the user picked (the `done` event and the terminal outcome still report
