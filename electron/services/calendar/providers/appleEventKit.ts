@@ -119,11 +119,22 @@ export function mapEventKitEvent(ev: EventKitEvent, opts: { selfEmails?: string[
     };
 }
 
+/**
+ * EventKit's events, soonest first. It hands over one copy per calendar: an
+ * invite in two accounts, or in one shared with the user who is invited too,
+ * comes twice under the same iCalendar UID. That is one meeting, as it is in
+ * Google's own calendars; a copy the user did not decline is the one kept.
+ */
 export function mapEventKitEvents(events: EventKitEvent[] | null | undefined, opts: { selfEmails?: string[] } = {}): CalendarEvent[] {
-    return (Array.isArray(events) ? events : [])
-        .map((ev) => mapEventKitEvent(ev, opts))
-        .filter((ev): ev is CalendarEvent => !!ev)
-        .sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime));
+    const once = new Map<string, CalendarEvent>();
+    for (const raw of Array.isArray(events) ? events : []) {
+        const ev = mapEventKitEvent(raw, opts);
+        if (!ev) continue;
+        const key = `${ev.iCalUID?.toLowerCase() ?? ev.id}|${ev.startTime}`;
+        const kept = once.get(key);
+        if (!kept || (kept.selfResponse === 'declined' && ev.selfResponse !== 'declined')) once.set(key, ev);
+    }
+    return [...once.values()].sort((a, b) => Date.parse(a.startTime) - Date.parse(b.startTime));
 }
 
 /**
