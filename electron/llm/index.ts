@@ -91,7 +91,7 @@ export {
 } from "./promptSystem";
 export type { ActiveModeInfo, ModeContextProfile, ModeTemplateType } from "./modeProfiles";
 export { resolveFollowUp, resolveFollowUpOrClarify, isBareFollowUp, isRefinementFollowUp, isSameSessionFollowUp, buildContextFreeClarification } from "./FollowUpResolver";
-export { classifyProviderError, isClarificationStall, isPermanentKeyError } from "./providerErrorClassifier";
+export { classifyProviderError, errorBehind, isClarificationStall, isPermanentKeyError } from "./providerErrorClassifier";
 export type { ProviderErrorKind, ProviderErrorClassification } from "./providerErrorClassifier";
 export { SessionMemory, isKindAllowedInMode } from "./SessionMemory";
 export type { MemoryMode, MemoryItemKind, MemoryItem, MemoryQuery, MemoryRecall } from "./SessionMemory";
