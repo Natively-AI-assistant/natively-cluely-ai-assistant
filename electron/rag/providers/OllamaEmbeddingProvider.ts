@@ -39,6 +39,11 @@ export class OllamaEmbeddingProvider implements IEmbeddingProvider {
   }
 
   readonly name = 'ollama';
+  /**
+   * A computer without a graphics card needs 0.3 s and more for a text. A hundred of them did not fit in the
+   * 30 s a call has: the document never got its vectors, and what had been done was done again (2026-12-26).
+   */
+  readonly maxBatchSize = 8;
   readonly dimensions: number;
   readonly model: string;
   readonly space: string;

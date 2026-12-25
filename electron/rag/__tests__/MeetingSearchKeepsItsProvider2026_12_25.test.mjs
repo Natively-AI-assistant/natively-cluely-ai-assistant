@@ -84,6 +84,29 @@ afterEach(() => quiet(() => {
     fs.rmSync(dir, { recursive: true, force: true });
 }));
 
+test('one text of each meeting is refused: every meeting stays with its provider (2026-12-26)', async () => {
+    const BAD = 'piece 0 of the meeting';
+    const refuses = provider('natively', HOSTED, (texts) => { if (texts.includes(BAD)) throw failure(400); });
+    pipeline.provider = refuses;
+    pipeline.fallbackProvider = provider('local', LOCAL);
+    const all = Array.from({ length: 12 }, (_, i) => `m${i}`);
+    for (const id of all) meeting(id, 10);
+    await quiet(() => pipeline.processQueue());
+    assert.deepEqual(all.map(spaceOf), all.map(() => refuses.space));
+    for (const id of all) assert.equal(vectors(id).filter(({ v }) => v).length, 9);
+    assert.deepEqual(pipeline.fallbackProvider.requests, []);
+});
+
+test('a provider that refuses every text is given up after three', async () => {
+    const refuses = provider('natively', HOSTED, () => { throw failure(400); });
+    pipeline.provider = refuses;
+    pipeline.fallbackProvider = provider('local', LOCAL);
+    meeting('m', 1); meeting('n', 1); meeting('o', 1);
+    await quiet(() => pipeline.processQueue());
+    assert.ok(refuses.requests.length <= 9, `${refuses.requests.length} requests`);
+    assert.equal(spaceOf('m') ?? spaceOf('n') ?? spaceOf('o'), pipeline.fallbackProvider.space);
+});
+
 describe('a meeting goes to a hosted provider in few requests', () => {
     test('32 pieces at a time, each with its own vector', async () => {
         pipeline.provider = provider('natively', HOSTED);
