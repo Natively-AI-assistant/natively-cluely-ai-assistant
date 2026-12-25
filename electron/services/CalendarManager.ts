@@ -1038,11 +1038,12 @@ export class CalendarManager extends EventEmitter {
             if (failed === calendarIds.length) return null;
 
             // A meeting you were invited to on two calendars is one meeting.
-            // Recurring instances share an iCalUID, so the start time is part of
-            // the key. Primary comes first, so its copy is the one kept.
+            // Recurring instances share an iCalUID, so the start is part of the
+            // key: the instant, as each calendar writes it in its own time zone.
+            // Primary comes first, so its copy is the one kept.
             const seen = new Set<string>();
             const items = perCalendar.flat().filter((item: any) => {
-                const key = `${item.iCalUID || item.id}|${item.start?.dateTime ?? item.start?.date ?? ''}`;
+                const key = `${item.iCalUID || item.id}|${item.start?.dateTime ? Date.parse(item.start.dateTime) : item.start?.date ?? ''}`;
                 if (seen.has(key)) return false;
                 seen.add(key);
                 return true;
