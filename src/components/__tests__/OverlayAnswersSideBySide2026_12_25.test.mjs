@@ -11,6 +11,9 @@
 // - A press that another one replaced said "No answer yet", and a phone question that failed,
 //   or a typed one that came back empty, stayed on "Thinking" for good.
 // - An answer that came in one piece was lost while a typed one was being written.
+// - What to answer, Code hint and Brainstorm wait for their screenshot or the page before the
+//   engine starts on them, and until then it goes on with the older one: whatever that one
+//   still said was dropped, or stood under the later press's heading.
 //
 // The real overlay runs here, on a small fake DOM and a mocked clock (mountInFakeDom.mjs).
 // Main's side is played by the test: what it sends, and when its calls return.
@@ -28,6 +31,8 @@ const DIRECT = { getDirectAssistEnabled: async () => true, startDirectAssist: as
 const RETURNS = { recap: 'summary', clarify: 'clarification', codeHint: 'hint', brainstorm: 'script', whatToAnswer: 'answer' };
 const CALLS = { recap: 'generateRecap', clarify: 'generateClarify', codeHint: 'generateCodeHint', brainstorm: 'generateBrainstorm', whatToAnswer: 'generateWhatToSay' };
 const NAMES = { codeHint: 'Code Hint', brainstorm: 'Brainstorming Approaches' };
+/** What the engine says with a live answer's words: these two have a name, the others a run's id. */
+const about = (button, gen) => (NAMES[button] ? { question: NAMES[button] } : { question: 'q', generationId: gen });
 
 async function overlay(api = {}, more = {}) {
   const calls = {}; // the running call of each button, newest last
@@ -41,7 +46,7 @@ async function overlay(api = {}, more = {}) {
   const input = () => app.find('[data-testid="overlay-chat-input"]');
   const words = (button, token, gen) => app.emit('onIntelligenceTokenBatch', RETURNS[button] === 'summary' || button === 'clarify'
     ? { kind: button, items: [{ token }] }
-    : { kind: 'suggested_answer', items: [{ token, question: NAMES[button] ?? 'q', confidence: 1, generationId: gen }] });
+    : { kind: 'suggested_answer', items: [{ token, confidence: 1, ...about(button, gen) }] });
   let streams = 0;
   return {
     ...app, input, words,
@@ -53,7 +58,7 @@ async function overlay(api = {}, more = {}) {
     ends: async (button, text, gen) => {
       if (button === 'recap') await app.emit('onIntelligenceRecap', { summary: text });
       else if (button === 'clarify') await app.emit('onIntelligenceClarify', { clarification: text });
-      else await app.emit('onIntelligenceSuggestedAnswer', { answer: text, question: NAMES[button] ?? 'q', confidence: 1, generationId: gen });
+      else await app.emit('onIntelligenceSuggestedAnswer', { answer: text, confidence: 1, ...about(button, gen) });
       await app.act(() => calls[button]?.at(-1)?.resolve({ [RETURNS[button]]: text, question: 'q' }));
       await app.pass(2000);
     },
@@ -264,16 +269,99 @@ describe('a press that another one replaced', () => {
     await app.close();
   });
 
-  test('a late word of a replaced Code hint opens no card and does not reach the next answer', async () => {
+  test('a Code hint keeps what it says until the next answer starts; a later word opens no card and does not reach that answer', async () => {
     const app = await overlay();
     await app.press('codeHint');
     await app.words('codeHint', 'Use a set');
     await app.press('whatToAnswer');
     await app.words('codeHint', ' of pairs');
+    await app.words('whatToAnswer', 'I would start', 2);
+    await app.words('codeHint', ' and a map');
     await app.returnsNothing('codeHint');
-    await app.words('whatToAnswer', 'I would start with a set.', 2);
+    await app.words('whatToAnswer', ' with a set.', 2);
     await app.ends('whatToAnswer', 'I would start with a set.', 2);
-    assert.deepEqual(app.rows(), ['Code hint', 'Use a set', 'What should I say?', 'I would start with a set.']);
+    assert.deepEqual(app.rows(), ['Code hint', 'Use a set of pairs', 'What should I say?', 'I would start with a set.']);
+    await app.close();
+  });
+
+  const LONG = Array.from({ length: 60 }, (_, i) => `word${i}`);
+  const LABELS = { whatToAnswer: 'What should I say?', codeHint: 'Code hint', brainstorm: 'Brainstorm' };
+  for (const [older, later] of [['whatToAnswer', 'codeHint'], ['whatToAnswer', 'brainstorm'], ['brainstorm', 'codeHint'], ['codeHint', 'whatToAnswer'], ['brainstorm', 'whatToAnswer'], ['auto', 'whatToAnswer'], ['auto', 'codeHint']]) {
+    for (const [when, before] of [['before its first word', 0], ['after half of it', 30]]) {
+      if (older === 'auto' && !before) continue; // nothing is on screen before its first word
+      test(`${older}, then ${later} ${when}: the older one is written to its end in its own card`, async () => {
+        const app = await overlay();
+        if (older !== 'auto') await app.press(older);
+        if (before) await app.words(older, LONG.slice(0, before).join(' '), 1);
+        await app.press(later);
+        await app.words(older, `${before ? ' ' : ''}${LONG.slice(before).join(' ')}`, 1);
+        await app.ends(older, LONG.join(' '), 1);
+        const own = older === 'auto' ? [] : [LABELS[older]];
+        assert.deepEqual(app.rows(), [...own, LONG.join(' '), LABELS[later], 'Thinking']);
+        await app.words(later, 'The later', 2);
+        await app.ends(later, 'The later answer.', 2);
+        assert.deepEqual(app.rows(), [...own, LONG.join(' '), LABELS[later], 'The later answer.']);
+        await app.close();
+      });
+    }
+  }
+
+  test('a Code hint still reading its screenshot when a later answer is already done: it comes, in its place', async () => {
+    const app = await overlay();
+    await app.press('codeHint');
+    await app.press('whatToAnswer');
+    await app.words('whatToAnswer', 'I would', 1);
+    await app.ends('whatToAnswer', 'I would sort first.', 1);
+    assert.deepEqual(app.rows(), ['Code hint', 'Thinking', 'What should I say?', 'I would sort first.']);
+    await app.words('codeHint', 'Sort');
+    await app.ends('codeHint', 'Sort by the end time.');
+    assert.deepEqual(app.rows(), ['Code hint', 'Sort by the end time.', 'What should I say?', 'I would sort first.']);
+    await app.close();
+  });
+
+  test('one that fails before its first word says so', async () => {
+    const app = await overlay();
+    await app.press('codeHint');
+    await app.press('whatToAnswer');
+    await app.emit('onIntelligenceError', { mode: 'code_hint', error: 'fetch failed' });
+    await app.returnsNothing('codeHint');
+    await app.ends('whatToAnswer', 'I would sort first.', 1);
+    const [label, ...rest] = app.rows();
+    assert.equal(label, 'Code hint');
+    assert.deepEqual(rest.slice(0, 2), ['What should I say?', 'I would sort first.']);
+    assert.equal(rest.length, 3);
+    assert.match(rest[2], /couldn.t|could not|unreachable/i);
+    await app.close();
+  });
+
+  test('Stop ends both, and nothing comes back', async () => {
+    const app = await overlay({ stopLiveAnswer: async () => ({ stoppedThrough: 3 }) });
+    await app.words('auto', 'Half an answer', 1);
+    await app.press('whatToAnswer');
+    await app.press('codeHint');
+    await app.stopKey();
+    assert.deepEqual(app.rows(), ['Half an answer', 'What should I say?', 'Code hint']);
+    await app.words('auto', ' goes on', 1);
+    await app.words('whatToAnswer', 'Late', 2);
+    await app.words('codeHint', 'Late');
+    await app.pass(60_000);
+    assert.deepEqual([app.rows(), app.resets()], [['Half an answer', 'What should I say?', 'Code hint'], 0]);
+    await app.close();
+  });
+
+  test('the check of its code and a card of advice reach the older one too', async () => {
+    const app = await overlay();
+    await app.words('auto', 'Half', 1);
+    await app.press('whatToAnswer');
+    await app.ends('auto', 'Half an answer.', 1);
+    await app.emit('onIntelligenceCodeCorrection', { generationId: 1, answer: 'The corrected answer.', note: 'x', reVerified: true });
+    await app.pass(500);
+    assert.match(app.rows()[0], /The corrected answer\./);
+    await app.press('codeHint');
+    await app.emit('onIntelligenceNegotiationCoaching', { payload: { tacticalNote: 'Wait.', exactScript: 'I would like to hear yours first.', showSilenceTimer: false, phase: 'x', theirOffer: null, yourTarget: null, currency: 'USD' } });
+    await app.pass(300);
+    // The card is a premium component and empty on this page; a row without it says "Thinking".
+    assert.deepEqual(app.rows().slice(1), ['What should I say?', '', 'Code hint', 'Thinking']);
     await app.close();
   });
 

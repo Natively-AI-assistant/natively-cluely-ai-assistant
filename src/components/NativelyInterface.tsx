@@ -339,7 +339,9 @@ import {
   type OverlayResizeDirection,
 } from '../lib/overlayCustomSize.mjs';
 import { boundChatKey, isBoundChatKey, routeBoundChatEvent, cardsOfStoppedStreams, startedIsNewestQuestion } from '../lib/parallelChatAnswers.mjs';
-import { answerKindOfPress, kindOfNamedLiveAnswer, pressesOfErrorMode, showsForPresses, showsPressAnswer } from '../lib/overlayPressAnswers.mjs';
+import {
+  answerKindOfPress, isNamedPress, isOlderLiveKey, kindOfNamedLiveAnswer, olderLiveKey, pressOfOlderLiveKey, pressesOfErrorMode, showsForPresses, showsPressAnswer,
+} from '../lib/overlayPressAnswers.mjs';
 import { splitCodeChecks, withCodeChecks, type CodeCheck } from '../lib/codeCheckResult.mjs';
 import { resolveChatStreamToken, resolveChatStreamDone, resolveLiveAnswerBatch, resolveChatStreamSurfaceError, isStaleDesktopChatEvent, shouldApplyLiveAnswerDiscard, liveAnswerDiscardKeepsThinking } from '../lib/chatStreamGuard.mjs';
 import { buildDirectWhatToSayPayload } from '../lib/directAssistWhatToSayPayload.mjs';
@@ -6502,19 +6504,21 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   }, []);
   // Code hint and Brainstorm write without a run's id: one that another answer
   // takes the place of is known by its press.
-  const retireNamedAnswers = useCallback((except?: string) => {
-    for (const actionKey of ['code_hint', 'brainstorm']) {
-      if (actionKey !== except && overlayActionInFlightRef.current.has(actionKey)) mutedPressesRef.current.add(actionKey);
+  const retireNamedAnswers = useCallback((kinds: string[] = ['code_hint', 'brainstorm']) => {
+    for (const actionKey of kinds) {
+      if (isNamedPress(actionKey) && overlayActionInFlightRef.current.has(actionKey)) mutedPressesRef.current.add(actionKey);
     }
   }, []);
-  // What to Answer, Code hint or Brainstorm was pressed: the engine writes one
-  // answer at a time, so the live answers received until now are over.
+  // What to Answer, Code hint or Brainstorm was pressed. The engine writes one
+  // answer at a time, so the live one is over as soon as it starts on this press;
+  // until then it goes on in its own card (parkOlderLiveAnswer below).
+  const parkOlderLiveAnswerRef = useRef<(actionKey?: string) => void>(() => {});
   const startLiveAnswerPress = useCallback((actionKey: string) => {
     legacyIntelligenceTombstonedRef.current = false;
     endedLiveAnswersRef.current = Math.max(endedLiveAnswersRef.current, newestLiveGenIdRef.current);
+    parkOlderLiveAnswerRef.current(actionKey);
     liveAnswerGenIdRef.current = null;
-    retireNamedAnswers(actionKey);
-  }, [retireNamedAnswers]);
+  }, []);
   // Whether an answer of this kind is shown: one whose press is still running
   // always, unless it was stopped or replaced; one no press here is waiting
   // for (asked from the phone) not while a Direct answer is being written.
@@ -7253,7 +7257,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // A button's answer: its press is still running, and closes the card when
       // it returns. Sealed before that, the answer came whole in a second one.
       const presses = intent === 'what_to_answer' ? [intent, 'code_hint', 'brainstorm'] : [intent];
-      if (presses.some((kind) => showsAnswerOf(kind, false))) { touchParked(intent, parked); return; }
+      if (presses.some((kind) => showsAnswerOf(kind, false)) || overlayActionInFlightRef.current.has(pressOfOlderLiveKey(intent))) { touchParked(intent, parked); return; }
       if (intent === 'chat') idleSealedChatRef.current = { msgId: parked.msgId, streamId: parked.streamId ?? null, text: parked.text };
       // An overlay question's card: its stream may still answer (main sends no
       // done until it has); late words reopen the card with this text.
@@ -7264,7 +7268,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
   // Release the slot from the stream holding it, WITHOUT sealing its row, when
   // a stream of another intent is about to take it. Returns whether it parked.
-  const parkActiveStream = useCallback((incomingIntent: string, opts?: { sameIntent?: boolean }) => {
+  const parkActiveStream = useCallback((incomingIntent: string, opts?: { sameIntent?: boolean; as?: string }) => {
     // A new chat question supersedes any idle-sealed chat stream in main (its
     // done is then suppressed), so that record is no longer needed.
     if (incomingIntent === 'chat') idleSealedChatRef.current = null;
@@ -7280,10 +7284,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // Its provider already finished and a deferred finalize is draining it:
       // nothing more will arrive, so the normal flush commits it.
       activeStreamDone: pendingFinalizeRef.current?.msgId === msgId,
-      parkSameIntent: opts?.sameIntent === true && boundChat,
+      parkSameIntent: opts?.as !== undefined || (opts?.sameIntent === true && boundChat),
     })) return false;
     const parkedId = msgId as string;
-    const parkedIntent = boundChat ? boundChatKey(parkedId) : (intent as string);
+    const parkedIntent = opts?.as ?? (boundChat ? boundChatKey(parkedId) : (intent as string));
     const text = streamingTextRef.current;
     // An older parked answer of the same intent is over: closed as it stands.
     sealParkedStream(parkedIntent);
@@ -7291,7 +7295,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // then); before that the slot's adopted id still belongs to an older one.
     const streamId = !text ? null
       : parkedIntent === 'chat' ? chatStreamIdRef.current
-      : parkedIntent === 'what_to_answer' ? liveAnswerGenIdRef.current
+      : parkedIntent === 'what_to_answer' || parkedIntent === olderLiveKey(null) ? liveAnswerGenIdRef.current
       : null;
     const entry: ParkedStreamEntry = { msgId: parkedId, text, raf: null, idle: null, streamId };
     parkedStreamsRef.current.set(parkedIntent, entry);
@@ -7314,6 +7318,53 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     setMessages((prev) => updateParkedStreamRow(prev, parkedId, withDiagramRepairs(text)));
     return true;
   }, [withDiagramRepairs, sealParkedStream, touchParked]);
+
+  // What to answer, Code hint and Brainstorm read their screenshot or the page first. Until
+  // the answer of such a press starts the engine goes on with the older one, and an older one
+  // still reading its own is answered when the later press is done first. Either was cut,
+  // lost or written under the later press's heading (2026-12-25), so it gets a key of its own.
+  parkOlderLiveAnswerRef.current = (actionKey) => {
+    const rowId = liveAnswerRowId();
+    if (rowId !== null) {
+      const key = olderLiveKey((['code_hint', 'brainstorm'] as const).find((kind) => namedAnswerRowRef.current[kind] === rowId) ?? null);
+      if (streamingIntentRef.current === 'what_to_answer') {
+        parkActiveStream('what_to_answer', { as: key });
+      } else {
+        const parked = forgetParked('what_to_answer')!;
+        sealParkedStream(key);
+        parked.raf = null;
+        parkedStreamsRef.current.set(key, parked);
+        touchParked(key, parked);
+        setMessages((prev) => updateParkedStreamRow(prev, parked.msgId, withDiagramRepairs(parked.text)));
+      }
+    }
+    // The words of a Code hint or Brainstorm carry only its name: from now on they are the new one's.
+    if (isNamedPress(actionKey)) sealParkedStream(olderLiveKey(actionKey!));
+  };
+  // The key of the older answer these words, or this end, belong to; null for the current one's.
+  const olderLiveKeyOf = useCallback((item: { question?: string; generationId?: number }): string | null => {
+    const kind = kindOfNamedLiveAnswer(item);
+    const parked = parkedStreamsRef.current.get(olderLiveKey(kind));
+    if (!parked) return null;
+    if (!kind) {
+      if (typeof item.generationId !== 'number') return null;
+      parked.streamId ??= item.generationId; // the first word of a What to answer that was waiting
+      if (parked.streamId !== item.generationId) return null;
+    }
+    return olderLiveKey(kind);
+  }, []);
+  // The engine writes a later answer now: those cut short keep what they have, and
+  // their last words and their failure are not shown. One still without a word may come yet.
+  const sealOlderLiveAnswers = useCallback(() => {
+    for (const [key, parked] of [...parkedStreamsRef.current]) {
+      if (!isOlderLiveKey(key) || !parked.text) continue;
+      sealParkedStream(key);
+      retireNamedAnswers([pressOfOlderLiveKey(key)]);
+    }
+  }, [sealParkedStream, retireNamedAnswers]);
+  const parkedKeyOfRow = useCallback((rowId: string): string | null => (
+    [...parkedStreamsRef.current].find(([, parked]) => parked.msgId === rowId)?.[0] ?? null
+  ), []);
 
   // A new overlay question (typed or spoken) is starting: the answer still
   // arriving for the one before it keeps going in its own card. Past
@@ -8486,9 +8537,10 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // written by then: that answer lost its words and went on in a second row
   // (2026-12-24). Returns whether the row has no words.
   const releaseEmptyAnswerRow = useCallback((rowId: string): boolean => {
-    if (parkedRowIdFor('what_to_answer') === rowId) {
-      if (parkedStreamsRef.current.get('what_to_answer')!.text) return false;
-      clearParkedStream('what_to_answer');
+    const parkedKey = parkedKeyOfRow(rowId);
+    if (parkedKey) {
+      if (parkedStreamsRef.current.get(parkedKey)!.text) return false;
+      clearParkedStream(parkedKey);
       return true;
     }
     if (streamingMsgIdRef.current !== rowId) return true;
@@ -8515,8 +8567,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // words come, so its row is closed with those it has, or goes.
   const closeAnswerRow = useCallback((rowId: string) => {
     if (releaseEmptyAnswerRow(rowId)) setMessages((prev) => dropEmptyRowMessages(prev, rowId));
-    else if (!(parkedRowIdFor('what_to_answer') === rowId && sealParkedStream('what_to_answer'))) flushToken();
-  }, [releaseEmptyAnswerRow, parkedRowIdFor, sealParkedStream, flushToken]);
+    else {
+      const parkedKey = parkedKeyOfRow(rowId);
+      if (!parkedKey || !sealParkedStream(parkedKey)) flushToken();
+    }
+  }, [releaseEmptyAnswerRow, parkedKeyOfRow, sealParkedStream, flushToken]);
   // The press's call returned, and every word of an answer is here by then: a
   // row still empty is one whose answer failed (its failure stands below), and
   // it stayed on "Thinking" for good (2026-12-25).
@@ -8725,11 +8780,37 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // text then replaced that answer (2026-12-25). A parked answer is of one generation
     // too: a newer one ends it. Same rule as a parked chat answer's stream id.
     const makeRoomForLiveAnswer = (generationBefore: number | null, generationId: unknown) => {
+      // Words of a run in the row of a Code hint or Brainstorm, whose own words carry
+      // its name: that press still waits for its screenshot, or was replaced.
+      const liveRow = typeof generationId === 'number' ? liveAnswerRowId() : null;
+      if (liveRow && Object.values(namedAnswerRowRef.current).includes(liveRow)) parkOlderLiveAnswerRef.current();
+      sealOlderLiveAnswers();
       if (typeof generationId !== 'number') return;
       const parked = parkedStreamsRef.current.get('what_to_answer');
       if (parked && parked.streamId == null) parked.streamId = generationId;
       else if (parked && parked.streamId !== generationId) sealParkedStream('what_to_answer');
       if (generationId !== generationBefore && streamingIntentRef.current === 'what_to_answer' && streamingTextRef.current) flushToken();
+    };
+    // Words of an answer that a later press parked, and its end, go into its own card. False for any other.
+    const writeOlderLiveAnswer = (item: { token: string; question?: string; generationId?: number }): boolean => {
+      const olderKey = olderLiveKeyOf(item);
+      if (!olderKey) return false;
+      isRetiredLiveAnswer(item.generationId);
+      queueToken(olderKey, item.token);
+      return true;
+    };
+    const endOlderLiveAnswer = (data: { answer: string; question?: string; generationId?: number; stopReason?: string }): boolean => {
+      const olderKey = olderLiveKeyOf(data);
+      if (!olderKey) return false;
+      const { answer, generationId, stopReason } = data;
+      isRetiredLiveAnswer(generationId);
+      const rowId = parkedStreamsRef.current.get(olderKey)!.msgId;
+      const ownStop = liveAnswerStopFailure(stopReason);
+      if (ownStop) setMessages((prev) => prev.map((m) => (m.id === rowId ? { ...m, failure: ownStop } : m)));
+      sealParkedStream(olderKey, answer);
+      takeBackWhatToSayNotice(answer);
+      if (generationId != null) finishedLiveAnswerRef.current = { generationId, rowId };
+      return true;
     };
 
     cleanups.push(
@@ -8745,6 +8826,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
 
     cleanups.push(
       window.electronAPI.onIntelligenceSuggestedAnswer((data) => {
+        if (endOlderLiveAnswer(data)) return;
         const named = kindOfNamedLiveAnswer(data);
         if (named) {
           if (!showsNamedLiveAnswer(named)) return;
@@ -8804,6 +8886,11 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         if (legacyIntelligenceTombstonedRef.current) return;
         // The answer a press replaced, or Stop ended: its row is closed, and
         // the open one belongs to the press.
+        const olderKey = typeof data?.generationId === 'number' ? olderLiveKeyOf(data) : null;
+        if (olderKey) {
+          if (parkedStreamsRef.current.get(olderKey)!.text) sealParkedStream(olderKey);
+          return;
+        }
         if (typeof data?.generationId === 'number' && data.generationId <= endedLiveAnswersRef.current) return;
         // A late discard from a replaced run must not clear the newer answer's
         // row: the row is found by intent, not by generation (F-CTX-09).
@@ -8879,6 +8966,7 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       window.electronAPI.onIntelligenceTokenBatch((data) => {
         const { kind } = data;
         const items = data.items?.filter((it) => {
+          if (kind === 'suggested_answer' && writeOlderLiveAnswer(it)) return false;
           const press = kind === 'suggested_answer' ? kindOfNamedLiveAnswer(it) : null;
           if (press) return showsNamedLiveAnswer(press);
           if (kind !== 'suggested_answer') return showsAnswerOf(kind === 'refined_answer' ? it.intent : kind);
@@ -8939,9 +9027,13 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
         // The What to Answer this coaching replaces was parked (another answer
         // holds the slot): its own row becomes the card, and the answer still
         // painting is not flushed.
-        const parkedWtaId = streamingIntentRef.current !== 'what_to_answer' ? parkedRowIdFor('what_to_answer') : null;
-        if (parkedWtaId) {
-          clearParkedStream('what_to_answer');
+        // (The same for one still without a word when Code hint or Brainstorm was pressed.)
+        const olderRun = olderLiveKey(null);
+        const parkedWtaKey = parkedStreamsRef.current.get(olderRun)?.text === '' ? olderRun
+          : streamingIntentRef.current !== 'what_to_answer' ? 'what_to_answer' : null;
+        const parkedWtaId = parkedWtaKey && parkedRowIdFor(parkedWtaKey);
+        if (parkedWtaKey && parkedWtaId) {
+          clearParkedStream(parkedWtaKey);
           if (streamingMsgIdRef.current === null) setIsProcessing(false);
           setMessages((prev) => prev.map((m) => (m.id === parkedWtaId
             ? { ...m, text: '', isStreaming: false, isNegotiationCoaching: true, negotiationCoachingData: data.payload }

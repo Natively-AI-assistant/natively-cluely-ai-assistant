@@ -10,3 +10,11 @@ export function showsPressAnswer(
   kind: string | null,
   presses: { inFlight: Iterable<string>; muted: ReadonlySet<string>; otherwise: boolean },
 ): boolean;
+
+export function isNamedPress(actionKey: string | undefined): boolean;
+
+export function olderLiveKey(kind: string | null): string;
+
+export function isOlderLiveKey(key: string): boolean;
+
+export function pressOfOlderLiveKey(key: string): string;
