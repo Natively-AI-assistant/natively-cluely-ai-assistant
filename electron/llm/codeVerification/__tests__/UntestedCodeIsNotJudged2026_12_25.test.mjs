@@ -104,3 +104,44 @@ describe('code that tries the solver out does not take its place', () => {
     lang(`${name}: wrong code is found`, l, async () => assert.deepEqual(await check(l, wrap(wrong(solver)), EXAMPLE.twoSum), { is: 'wrong', asked: 1, corrected: undefined }));
   }
 });
+
+// A function that only shows what the solver gives was tested in its place, and right code was
+// called wrong; so was code with a second function that builds on the solver.
+describe('right code with other functions around it is not called wrong, and wrong code still is', () => {
+  const SUM = EXAMPLE.twoSum;
+  const FACTORIAL = '\nInput: n = 5\nOutput: 120';
+  const PALINDROME = '\nInput: s = "racecar"\nOutput: true';
+  const DIAGONAL = '\nInput: matrix = [[1,2],[3,4]]\nOutput: 5';
+  const pySum = (back = '[seen[target - n], i]') => `def two_sum(nums, target):\n    seen = {}\n    for i, n in enumerate(nums):\n        if target - n in seen: return ${back}\n        seen[n] = i\n    return []`;
+  const jsSum = (back = '[seen.get(target - nums[i]), i]') => `function twoSum(nums, target) {\n  const seen = new Map();\n  for (let i = 0; i < nums.length; i++) {\n    if (seen.has(target - nums[i])) return ${back};\n    seen.set(nums[i], i);\n  }\n  return [];\n}`;
+  const pyFactorial = (step = 'n * factorial(n - 1)') => `def factorial(n):\n    return 1 if n <= 1 else ${step}`;
+  const SHAPES = [
+    ['a function that prints the result', 'python', SUM, pySum, '[i, i]', (code) => `${code}\n\ndef show(nums, target):\n    print(two_sum(nums, target))\n\nshow([2, 7, 11, 15], 9)`],
+    ['one that prints a table', 'python', FACTORIAL, pyFactorial, 'n + factorial(n - 1)', (code) => `${code}\n\ndef trace(n):\n    for i in range(n + 1):\n        print(i, factorial(i))\n\ntrace(5)`],
+    ['one that measures the time', 'python', FACTORIAL, pyFactorial, 'n + factorial(n - 1)', (code) => `import time\n\n${code}\n\ndef benchmark(n):\n    start = time.time()\n    factorial(n)\n    print(time.time() - start)\n\nbenchmark(100)`],
+    ['one that builds on the solver', 'python', FACTORIAL, pyFactorial, 'n + factorial(n - 1)', (code) => `${code}\n\ndef factorial_table(n):\n    return [factorial(i) for i in range(n + 1)]`],
+    ['a decorator', 'python', FACTORIAL, pyFactorial, 'n + factorial(n - 1)', (code) => `def memo(fn):\n    cache = {}\n    def wrapper(n):\n        if n not in cache:\n            cache[n] = fn(n)\n        return cache[n]\n    return wrapper\n\n@memo\n${code}`],
+    ['a name that begins like "main"', 'python', DIAGONAL, (what = 'matrix[i][i]') => `def main_diagonal_sum(matrix):\n    return sum(${what} for i in range(size(matrix)))`, 'matrix[i][0]', (code) => `${code}\n\ndef size(matrix):\n    return len(matrix)`],
+    ['notes in the parameter list', 'python', SUM, (back) => pySum(back).replace('(nums, target)', "(\n    nums,  # the user's numbers, unsorted\n    target,\n)").replace('return [seen', 'return pair(*[seen').replace(', i]', ', i])'), '[i, i]', (code) => `def pair(a, b):\n    return [a, b]\n\n${code}`],
+    ['a function that logs the result', 'javascript', SUM, jsSum, '[i, i]', (code) => `${code}\n\nconst print = (nums, target) => console.log(twoSum(nums, target));\n\nprint([2, 7, 11, 15], 9);`],
+    ['one that throws', 'javascript', SUM, jsSum, '[i, i]', (code) => `${code}\n\nfunction verify(nums, target) {\n  const [a, b] = twoSum(nums, target);\n  if (nums[a] + nums[b] !== target) throw new Error('bad');\n}`],
+    ['a helper above that nothing in a function uses', 'javascript', SUM, jsSum, '[i, i]', (code) => `const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);\n\n${code}\n\nconsole.log(eq(twoSum([3, 3], 6), [0, 1]));`],
+  ];
+  for (const [name, l, example, solver, mistake, around] of SHAPES) {
+    lang(`${name}: right`, l, async () => assert.deepEqual(await check(l, around(solver()), example), { is: 'passed', asked: 0, corrected: undefined }));
+    lang(`${name}: wrong`, l, async () => assert.deepEqual(await check(l, around(solver(mistake)), example), { is: 'wrong', asked: 1, corrected: undefined }));
+  }
+
+  lang('the correction is told what the solver gave, not what its wrapper gave', 'python', async () => {
+    let prompt = '';
+    await verifyCodingAnswer({ question: `Add up.${SUM}`, answer: answer('python', SHAPES[0][5](pySum('[i, i]'))), correct: async (p) => { prompt = p; return ''; } });
+    assert.match(prompt, /for input \[\[2,7,11,15\],9\] it returned \[1,1\] but the correct output is \[0,1\]/);
+  });
+
+  // "true" is what half of all helpers would give.
+  lang('when another function gives a plain "true" by chance, nothing is said', 'python', async () => {
+    const code = (right) => `def is_palindrome(s):\n    return s ${right ? '==' : '!='} clean(s)[::-1]\n\ndef clean(s):\n    return s.lower()\n\ndef has_letters(s):\n    return any(c.isalpha() for c in s)`;
+    assert.equal((await check('python', code(true), PALINDROME)).is, 'passed');
+    assert.deepEqual(await check('python', code(false), PALINDROME), { is: 'not judged', asked: 0, corrected: undefined });
+  });
+});
