@@ -42,6 +42,8 @@ describe('with "Full page context" on, private pages are still left out', () => 
     'https://internetbanking.caixa.gov.br/sinbc/#!nb/home',
     'https://ebanking.indiapost.gov.in/corp/Finacle',
     'https://www.volkswagenbank.de/de/konto.html',
+    // Real banks whose name ends in one of the short words that are none by themselves (2026-12-26).
+    'https://www.eastwestbank.com/accounts', 'https://www.suedwestbank.de/konto', 'https://www.midwestbank.com/accounts', 'https://www.lakeviewbank.com/accounts',
     'https://www.dkb.de/antrag/stellen',
     'https://www.santander.com/solicitud/empleo',
     'https://simple-bank.example.com/accounts',
