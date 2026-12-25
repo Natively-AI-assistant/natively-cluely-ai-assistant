@@ -170,7 +170,8 @@ export interface IntelligenceModeEvents {
     // generation, declined as a non-answer sentinel, or errored). The renderer
     // must drop the open scaffold row so the user never sees a permanent
     // "Working on…" card (REPORT C1 follow-up — orphaned-scaffold fix).
-    'suggested_answer_discard': (reason: string, generationId?: number) => void;
+    // byAutoAnswer: an Auto Answer took its place, not something the user pressed.
+    'suggested_answer_discard': (reason: string, generationId?: number, byAutoAnswer?: boolean) => void;
     // Emitted when the planner deliberately declines to answer a trigger (e.g.
     // the same utterance arriving twice inside the cooldown window). Without it a
     // skip is indistinguishable from a failure — nothing runs and nothing is said.
@@ -1448,7 +1449,7 @@ export class IntelligenceEngine extends EventEmitter {
         const reason = generationId === this.pressRestartReplacedGenerationId
             ? 'restarted'
             : generationId === this.stoppedGenerationId ? 'stopped' : 'superseded';
-        this.emit('suggested_answer_discard', reason, generationId);
+        this.emit('suggested_answer_discard', reason, generationId, this.automaticGenerationId === this.currentGenerationId);
     }
 
     /** One answer drafted ahead; logs once when the guard starts holding. */

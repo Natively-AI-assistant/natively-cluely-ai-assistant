@@ -154,6 +154,25 @@ test('a press that another one replaces returns no answer, whatever it had writt
   }
 });
 
+// The overlay keeps the words of an Auto Answer that a waiting Code hint replaced; those of one that another
+// Auto Answer replaced go, as always.
+test('an Auto Answer that is replaced says whether another Auto Answer did it', async () => {
+  const other = { ...JUDGED, id: 'q2', text: 'How would you test a web server under load?' };
+  for (const [by, next, byAuto] of [['another Auto Answer', (e) => e.runAutoAnswer(other, { reuseSpeculative: false, context: '' }), true], ['a Code hint', PRESSES['Code hint'], false]]) {
+    const { engine, go, started } = engineAt();
+    engine.planSuggestionTrigger = async () => ANSWER_IT;
+    const said = [];
+    engine.on('suggested_answer_discard', (reason, _generation, byAutoAnswer) => said.push([reason, byAutoAnswer]));
+    const first = engine.runAutoAnswer(JUDGED, { reuseSpeculative: false, context: '' });
+    await started();
+    const second = next(engine);
+    await sleep(50);
+    go();
+    await Promise.all([first, second]);
+    assert.deepEqual(said, [['superseded', byAuto]], by);
+  }
+});
+
 describe('the buttons', () => {
   const BUTTONS = {
     'generate-what-to-say': ['runWhatShouldISay', 'answer'], 'generate-recap': ['runRecap', 'summary'], 'generate-clarify': ['runClarify', 'clarification'],
