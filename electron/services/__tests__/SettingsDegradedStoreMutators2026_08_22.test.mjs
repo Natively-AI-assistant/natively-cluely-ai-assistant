@@ -126,6 +126,20 @@ describe('a degraded settings store must refuse the TYPED setters too', () => {
   });
 });
 
+test('usage statistics are off while the settings cannot be read, and as chosen after that (2026-12-25)', () => {
+  for (const chosen of [false, true, undefined]) {
+    const stored = { ...ORIGINAL, telemetryEnabled: chosen };
+    fs.writeFileSync(settingsPath, JSON.stringify(stored, null, 2));
+    const unread = managerWithUnreadableStore();
+    assert.equal(unread.isDegraded(), true);
+    assert.equal(unread.get('telemetryEnabled'), false, 'the file may say "off"');
+    assert.equal(unread.set('telemetryEnabled', true), false);
+    assert.equal(unread.get('telemetryEnabled'), false);
+    assert.deepEqual(diskNow(), JSON.parse(JSON.stringify(stored)), 'nothing is written over it');
+    assert.equal(freshManager().get('telemetryEnabled'), chosen);
+  }
+});
+
 describe('a HEALTHY store still persists through the same setters', () => {
   let sm;
   before(() => {

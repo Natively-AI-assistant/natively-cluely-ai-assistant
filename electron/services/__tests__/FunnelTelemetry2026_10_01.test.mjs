@@ -35,7 +35,9 @@ const origFetch = globalThis.fetch;
 /** Load a fresh FunnelTelemetry against a fresh user-data directory. */
 function load({ packaged = true, settings, env = {}, state } = {}) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'funnel-telemetry-'));
-  if (settings) fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(settings));
+  // A folder of that name: there, and not readable, on every system.
+  if (settings === 'unreadable') fs.mkdirSync(path.join(userData, 'settings.json'));
+  else if (settings) fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(settings));
   if (state) fs.writeFileSync(path.join(userData, 'funnel_state.json'), JSON.stringify(state));
   for (const k of ENV_KEYS) delete process.env[k];
   Object.assign(process.env, env);
@@ -152,6 +154,17 @@ describe('FunnelTelemetry', { skip: HAVE_BUILD ? false : 'run `npm run build:ele
     assert.equal(throughWebsite(tagged.url).searchParams.get('metadata_install_id'), h.installId(), 'the checkout link carries the install id whatever Usage statistics says');
     await h.ft.tick();
     assert.equal(h.posts.length, 0);
+  });
+
+  test('settings that cannot be read may say "off": nothing is counted or sent (2026-12-25)', async () => {
+    // Another program holds settings.json while the app starts: the app ran on its
+    // defaults, and for this one switch that is "on".
+    const h = load({ packaged: true, settings: 'unreadable' });
+    assert.equal(h.ft.isEnabled(), false);
+    assert.equal(h.ft.track('trial_expired'), 'disabled');
+    await h.ft.tick();
+    assert.equal(h.posts.length + h.registrations.length, 0);
+    assert.equal(h.state(), null);
   });
 
   test('telemetry explicitly on in settings is on', () => {

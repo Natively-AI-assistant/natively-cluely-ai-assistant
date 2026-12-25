@@ -721,8 +721,7 @@ export class SettingsManager {
             // object. (A genuinely absent file is handled by the existsSync
             // branch above and stays writable, so first-run is unaffected.)
             console.error('[SettingsManager] Failed to read settings file; continuing READ-ONLY for this session:', e);
-            this.settings = {};
-            this.settingsUnreadable = true;
+            this.continueUnread();
         }
         this.turnAmbientChatOffOnce();
     }
@@ -773,6 +772,16 @@ export class SettingsManager {
     }
 
     /**
+     * This session runs on defaults, but for one: the file may say that usage
+     * statistics are off, so nothing is counted or sent until it can be read.
+     * (Never saved: every write is refused.)
+     */
+    private continueUnread(): void {
+        this.settings = { telemetryEnabled: false };
+        this.settingsUnreadable = true;
+    }
+
+    /**
      * R-15: a file that cannot be PARSED will never parse — the content is
      * deterministic — so refusing writes for "this session" actually refused them
      * on every launch, forever, with no recovery path (isDegraded() had no
@@ -803,7 +812,7 @@ export class SettingsManager {
                 cause,
             );
         } catch (renameErr) {
-            this.settingsUnreadable = true;
+            this.continueUnread();
             console.error(
                 '[SettingsManager] settings.json could not be parsed AND could not be quarantined; '
                 + 'continuing READ-ONLY so the existing file is not overwritten. Parse cause:',
