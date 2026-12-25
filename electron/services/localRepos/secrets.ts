@@ -80,8 +80,8 @@ const AUTH_RE = /(["']_?auth["']\s*[:=]\s*["'](?=[^\s"']*[\d=])|\b_auth\s*[:=]\s
 const SAID_RE = /(\b(?:password|passphrase|(?:demo|test|default|admin|user|login|root)\s+pass)(?:\s+(?:is|-))?\s+["'`]?)(?!\w+\(\d|(?:base64|md5|sha|argon2|bcrypt|scrypt|pbkdf2|oauth|utf))(?=[^\s"'`]*\d)(?=[^\s"'`]*[a-z])[^\s"'`]{5,}/gi;
 /** "pass Hunter2Secret" but not "pass int64 ids" */
 const SAID_SHORT_RE = /(\bpass(?:\s+(?:is|-))?\s+["'`]?)(?=[^\s"'`]*\d)(?=[^\s"'`]*[A-Z])(?=[^\s"'`]*[a-z])[^\s"'`]{8,}/g;
-/** CREATE USER app IDENTIFIED BY '…', mysql -u root -p…, docker login -p …, Authorization: Token … */
-const COMMAND_LOGIN_RE = /(\bidentified\s+by\s+["']?|\b(?:mysql\w*|docker\s+login|sshpass)\b.*?\s-p\s*|\bauthorization["']?\s*[:=]\s*["']?[a-z]+\s+(?=[^\s"';]{12}))[^\s"';]+/gi;
+/** CREATE USER app IDENTIFIED BY '…', Authorization: Token … */
+const COMMAND_LOGIN_RE = /(\bidentified\s+by\s+["']?|\bauthorization["']?\s*[:=]\s*["']?[a-z]+\s+(?=[^\s"';]{12}))[^\s"';]+/gi;
 /** A value that only names another one: get("DB_PASSWORD"), t("settings.password", "Password"). */
 const A_CONSTANT_RE = /^[A-Z][A-Z\d_]*$/;
 const A_NAME_RE = new RegExp(`^${NAME}$`, 'i');
@@ -94,6 +94,31 @@ const NAMED_ABOVE_RE = new RegExp(`\\bname["']?\\s*[:=]\\s*["']?${NAME}["']?,?\\
 const VALUE_BELOW_NAMED_RE = /^\s*value:\s*[|>][+-]?\s*$/;
 const DEFAULT_RE = /^(\s*default\s*=\s*).*/;
 const VARIABLE_ABOVE_RE = new RegExp(`\\bvariable\\s+["']${NAME}["']\\s*\\{[^}]*$`, 'i');
+
+/** The password in an option of a command: mysql -P 3306 -u root -p…, docker login -p '…', redis-cli -a …, ["mysqladmin", "-p…"]. The case of
+ *  the option counts, as -P is the port of mysql and the password of sqlcmd, and that of the command does not. */
+const anyCase = (names: string): string => names.replace(/(\\.)|[a-z]/g, (one, escaped?: string) => escaped ?? `[${one}${one.toUpperCase()}]`);
+const IN_ONE_COMMAND = `(?:"[^"]*"|'[^']*'|[^"'|;&]){0,500}?`;
+/** -p "$DB_PASSWORD", -p ${password}, -p%s and -p ${{ secrets.TOKEN }} say only where it comes from. */
+const A_REFERENCE = '(?:\\$\\$?[A-Z][A-Z\\d_]*|\\$[{(][\\w.]+[)}]|\\{\\w+\\}|%[sv]|\\$?\\{\\{[^}]*\\}\\})(?![^\\s"\'`;|)\\]\\\\])';
+/** docker run --name mysql -p 3306:3306 */
+const PORTS = '(?:[\\d.]+|localhost|\\$[\\w{(][\\w})]*)(?:-\\d+)?(?::[\\d.-]+)*:\\d{2,5}(?:-\\d+)?(?:/\\w+)?(?![^\\s"\'`;,)\\]])';
+const OPTION_RES = [
+  ['mysql\\w*|sshpass|docker(?:\\.exe)?["\']?[\\s,[]+["\']?login', '(?:[^\\v]{0,500}?|[^|;&]{0,2000}?)', 'p'],
+  ['(?:mariadb(?:-\\w+)?|mongo(?:sh|dump|restore|export|import|(?=[^|;&]*\\s-u))|rabbitmqadmin|(?:podman|registry|acr|az|oc|cf)["\']?[\\s,]+["\']?login)(?=(?:\\.exe)?["\']?[\\s,])', IN_ONE_COMMAND, 'p'],
+  ['(?:redis|valkey|keydb)-(?:cli|benchmark)', IN_ONE_COMMAND, 'a(?!\\w)'], ['(?:sqlcmd|bcp)(?=(?:\\.exe)?["\']?[\\s,])', IN_ONE_COMMAND, 'P'], ['ldap(?:search|add|modify|delete|passwd|whoami)', IN_ONE_COMMAND, 'w'],
+].map(([names, between, option]) => new RegExp(`(\\b(?:${anyCase(names)})(?:${between}(?:\\s|\\v\\s*["'])|(?:\\.exe)?["']\\s*,${between}["'])-${option}(?:`
+  // In quotes, unless that is the end of a text: "mysql -p" + password, "mysql -p", { stdio }, and the name in { "password": … }.
+  + `(?:=|\\s+|["']\\s*[,+]\\s*)?(?<open>\\\\*["'])(?![-\\s+.;,)}\\]{]|${A_REFERENCE}|${PORTS}|[^"']*["']\\s*[:=])`
+  + `|(?:=|\\v\\s*-\\s+|,\\s+(?=[^-\\s"',\\]][^\\s"',\\]]*\\s*[,\\]])|\\s+(?![-<>|&]|${PORTS}))?(?![,)\\]\`.](?:[\\s,.;:)\\]]|$)|</|\\\\*["']|${A_REFERENCE})))`
+  + `(?:(?:(?!\\k<open>)(?:\\\\.|[^\\v]))+|(?:\\$\\{[^}]*\\}|\\$\\([^)]*\\)|\\\\.|&\\w+;|[^\\s"';])+)`, 'g'));
+/** Such a command can go on below, after a "\" or with one argument in each line. */
+const GOES_ON_RE = /[\\^`,+[({]\s*$/, ONE_ARGUMENT_RE = /^\s*-\s+\S+\s*$/;
+function withoutOptions(line: string, above: readonly string[]): string {
+  const goesOn = (one: string) => GOES_ON_RE.test(one) || (ONE_ARGUMENT_RE.test(one) && ONE_ARGUMENT_RE.test(line));
+  const command = [...above.slice(above.findLastIndex((one) => !goesOn(one)) + 1), line].join('\v');
+  return OPTION_RES.reduce((text, option) => text.replace(option, `$1${HIDDEN}`), command).split('\v').at(-1)!;
+}
 
 /** Everything below looks for one of these first: most lines have none. */
 const HINT_RE = /pass|pwd|secret|token|key|credential|authorization/i;
@@ -111,13 +136,13 @@ export function withoutSecrets(line: string, file: string, above: readonly strin
   if (HINT_RE.test(last) && NAME_ABOVE_RE.test(last)) line = line.replace(VALUE_BELOW_RE, `$1$3${HIDDEN}$3`);
   if (HINT_RE.test(last) && NAMED_LAST_RE.test(last)) line = line.replace(DEFAULT_BELOW_RE, `$1$3${HIDDEN}$3`);
   const clean = line.replace(LOGIN_RE, `$1${HIDDEN}`).replace(USER_RE, `$1${HIDDEN}`).replace(COMMAND_LOGIN_RE, `$1${HIDDEN}`).replace(AUTH_RE, `$1${HIDDEN}`).replace(KEY_RE, HIDDEN);
-  if (!HINT_RE.test(clean)) return clean;
+  if (!HINT_RE.test(clean)) return withoutOptions(clean, above);
   const quiet = clean.replace(SECOND_RE, `$1${HIDDEN}`).replace(SAID_RE, `$1${HIDDEN}`).replace(SAID_SHORT_RE, `$1${HIDDEN}`).replace(QUOTED_RE, (whole, before: string, by: string, quote: string, value: string) => (
     value === HIDDEN || value === 'value' || isHarmless(/^[\w.-]+/.exec(before)?.[0] ?? '', value)
       || (/[,(]/.test(by) && !/\d/.test(value) && (A_CONSTANT_RE.test(value) || A_NAME_RE.test(value))) ? whole : `${before}${quote}${HIDDEN}${quote}`))
     .replace(DEFAULT_AFTER_RE, `$1$3${HIDDEN}$3`).replace(INSIDE_RE, (whole, before: string, value: string) => (isHarmless(nameIn(before), value) ? whole : `${before}${HIDDEN}`));
   const prose = CONFIG_FILE_RE.test(file) ? 0 : quiet.search(COMMENT_RE);
-  return prose < 0 ? quiet : quiet.slice(0, prose) + quiet.slice(prose).replace(BARE_RE, (whole, before: string, value: string) => (value.startsWith(HIDDEN) || isHarmless(nameIn(before), value) ? whole : `${before}${HIDDEN}`));
+  return withoutOptions(prose < 0 ? quiet : quiet.slice(0, prose) + quiet.slice(prose).replace(BARE_RE, (whole, before: string, value: string) => (value.startsWith(HIDDEN) || isHarmless(nameIn(before), value) ? whole : `${before}${HIDDEN}`)), above);
 }
 
 /** insert into users (login, password) values (…): the column is named far from its values, and the rows can go on for many lines. */

@@ -516,7 +516,15 @@ describe('from a question to the block', () => {
       'mail.yml': ['mail.pass: 48151623', 'MAIL_PASSWORD_PROD=hunter_monkey_lamp', 'DB_PASS_PROD=hunter2', 'MINIO_SECRET_KEY: hunter_dev_secret', 'MINIO_ROOT_PASSWORD: 48151623', 'PASSWORD_ACCOUNT=hunter_monkey_lamp', 'TOKEN_REFRESH_KEY=hunter_monkey_lamp', 'tokenRefreshSecret: hunter_monkey_lamp', 'smtp.password.main=48151623', 'admin_password: 48151623', '- {name: DB_PASSWORD, value: hunter2}'],
       'a.sql': ["CREATE USER app IDENTIFIED BY 'hunter2'", "CREATE LOGIN app WITH PASSWORD = N'hunter2'"],
       'README.md': ['Log in as admin, password: hunter2'],
-      'deploy.sh': ['mysql -u root -phunter2 shop', 'curl --user admin:hunter2 https://example.com', 'curl -H "Authorization: Token abcdefghijklmnop0123" https://example.com'],
+      'deploy.sh': ['mysql -u root -phunter2 shop', 'curl --user admin:hunter2 https://example.com', 'curl -H "Authorization: Token abcdefghijklmnop0123" https://example.com',
+        // -P is the port of these, and comes first as often as not.
+        'mysql -h db -P 3306 -u root -phunter2 shop', "mysqldump -P3306 -uroot -p'hunter2 horse' shop > dump.sql", 'mysql -P 3306 -uroot -p48151623 shop', 'mariadb -P $PORT -phunter2 shop', 'rabbitmqadmin -P 15672 -u bob -p hunter2 list queues',
+        "docker login -u bob -p 'hunter2' registry.example.com", 'podman login -u bob -p hunter2 registry.example.com', 'sshpass -p "hunter2" ssh -p 2222 bob@host', 'mongodump --port 27017 -u root -p hunter2',
+        'redis-cli -h cache -p 6379 -a hunter2 ping', 'sqlcmd -S db,1433 -U sa -P hunter2 -Q "select 1"', 'ldapsearch -D cn=admin -w hunter2 -p 389',
+        'redis-cli flushall && mysql -uroot -phunter2 shop && ls -a', 'MySqlDump.exe -uroot -phunter2 shop'],
+      'package.json': ['"dump": "docker exec db sh -c \'mysqldump -uroot -p\\"hunter2\\" shop\'",', '{ "cmd": "mysql -u root -p", "password": "hunter2" }'],
+      'Dump.java': ['String cmd = "mysql -u root -p"; String password = "hunter2";', 'new ProcessBuilder("mysqldump", "-uroot", "-phunter2", "shop");'],
+      'compose.yaml': ['test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-phunter2"]', "command: ['mysql', '-u', 'root', '-p', 'hunter2']"],
       'build.gradle': ['storePassword "hunter2"'],
       'settings.xml': ['<password>hunter2</password>', '<add key="ApiKey" value="hunter2"/>', '<entry key="db.password">hunter2</entry>'],
       'app.json': ['"db": "Server=db;User Id=sa;Password=hunter2;"', '"url": "jdbc:postgresql://db/app?user=app&password=hunter2"'],
@@ -532,6 +540,10 @@ describe('from a question to the block', () => {
     for (const above of [['- name: DB_PASSWORD # main'], ['- name: DB_PASSWORD', '  # the main one'], ['- name: DB_PASSWORD', '  value: >-']]) assert.doesNotMatch(withoutSecrets('  value: hunter2', 'deploy.yaml', above), /hunter/, above.join());
     assert.equal(withoutSecrets('  ?: "hunter2"', 'A.kt', ['val p = System.getenv("DB_PASSWORD")']), '  ?: "[hidden]"');
     assert.equal(withoutSecrets('user = "postgres"', 'a.py', ['p = os.getenv("DB_PASSWORD")']), 'user = "postgres"');
+    for (const command of [['docker login \\', '  -u bob \\', '  -p hunter2 \\'], ['- mysqladmin', '- ping', '- -phunter2'], ['- mysql', '- -p', '- hunter2'], ['new ProcessBuilder("mysqldump",', '    "-uroot",', '    "-phunter2",']]) {
+      assert.match(withoutSecrets(command.at(-1), 'a.txt', command.slice(0, -1)), /^\s*(?!.*hunter).*\[hidden\]/, command.join(' '));
+    }
+    assert.equal(withoutSecrets('  && mkdir -p /data \\', 'Dockerfile', ['RUN apt-get install -y mysql-client \\']), '  && mkdir -p /data \\');
     assert.equal(withoutSecrets('  "value": "hunter2"', 'task.json', ['  "name": "DB_PASSWORD",']), '  "value": [hidden]');
     assert.equal(withoutSecrets('  default     = "hunter2"', 'main.tf', ['variable "db_password" {', '  type        = string']), '  default     = [hidden]');
     assert.equal(withoutSecrets('  default = 3', 'main.tf', ['variable "db_password" {', '  type = string', '}', 'variable "replicas" {']), '  default = 3');
@@ -541,7 +553,11 @@ describe('from a question to the block', () => {
         'case "password": return t("settings.password", "Password");', 'char * password = readPassword(prompt);', 'next(); // the token is read below', 'const bypass = "never";', 'connect(get("DB_PASSWORD"))', 'import x from "src/main/java/com/example/project/service/implementation/internal/retry"'],
       'a.go': ['func (s *Store) RefreshToken(ctx context.Context) error {', 'if token == "" {'],
       'app.yaml': ['password: ${DB_PASSWORD}', 'access_token_ttl: 3600', 'max_tokens: 4096', 'refresh_token_ttl: 15m', 'access-token-ttl: PT15M', 'access-token-ttl: 15min', 'url: http://billing:8081', 'cache: redis://redis:6379', 'password-reset: password_reset_events', 'low_pass: 8000', 'max_token: 4096', 'accessTokenTtl: 3600', 'jwt.token-validity: 86400', 'tokenMaxAge: 3600', 'tokens_per_minute: 10000', 'context_tokens: 128000', 'token.bucket.capacity: 1000', 'token-service-port: 8085', 'api-key-ttl: 3600'],
-      'scan.sh': ['python scan.py -u http://billing:8081/api', 'beeline -u jdbc:hive2://hive-main:10000/reports -f report.sql', 'rsync -av -u build:/srv/app/ .'],
+      'scan.sh': ['python scan.py -u http://billing:8081/api', 'beeline -u jdbc:hive2://hive-main:10000/reports -f report.sql', 'rsync -av -u build:/srv/app/ .',
+        'docker run --name mysql -p 3306:3306 mysql:8', 'docker run --name mongo -p 127.0.0.1:27017:27017 mongo', 'mysql -h db -P 3306 -u root shop', 'mysqldump -u root -p > dump.sql', 'redis-cli -h cache -p 6379 ping', 'ssh -p 2222 bob@host',
+        'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" shop', 'docker login -u bob -p ${{ secrets.TOKEN }} registry.example.com', 'RUN apt-get install -y mongodb-org && mkdir -p /data/db', "kubectl patch statefulset mysql -p '{\"spec\":{\"replicas\":3}}'"],
+      'dump.go': ['cmd := exec.Command("mysqldump", "-h"+host, "-P"+port, "-u"+user, "-p"+pass, name)', 'primary := strings.TrimSuffix(mysqlHost, "-primary")'],
+      'dump.ts': ["execSync('mysql -u root -p', { stdio: 'inherit' });", 'execSync(`mysqldump -u ${user} -p${pass} ${name}`);'],
       'App.java': ['@Value("${billing.url:http://localhost:8080}")', '@Value("${auth.access-token.lifetime:3600}") long lifetimeSeconds;', 'tokenProducer.send("order_status_history", row);', 'void shouldReturnAnErrorWhenTheSubscriberDidNotAnswerWithin48HoursAndRetryLimitReached() {'],
       'login.ts': ['this._auth = OAuth2Authenticator(config);', 'constructor(private _auth: Auth0Service) {}', '// the password is base64-encoded before it is sent', '// pass int64 ids to the store', "case 'auth':"],
       'users.sql': ['  password varchar(255) not null,', "insert into orders (id, state) values (1, 'paid');"],
@@ -551,6 +567,7 @@ describe('from a question to the block', () => {
     const hostile = `${'-a'.repeat(28)}${'passwordpwd'.repeat(4)}${' '.repeat(380)}`;
     const started = performance.now();
     for (let i = 0; i < 50; i++) withoutSecrets(hostile, 'a.ts', [hostile]);
+    for (const name of ['mysql ', 'mariadb-', 'mongosh ', 'docker login ']) withoutSecrets(name.repeat(5000), 'a.sh');
     assert.ok(performance.now() - started < 2000, 'a file made to be slow does not stop the app');
   });
   test('the texts in the rows of an insert are hidden when one of its columns holds a password, and nothing after them', () => {
