@@ -86,6 +86,7 @@ import type { AnswerType } from './llm/AnswerPlanner';
 import { isProfileIntelligenceAllowed } from './context-intelligence/policies/mode-policy-registry';
 import { stripUnsupportedDerivedResumeFields } from './context-intelligence/retrieval/profile-derived-support';
 import { DraftAheadGuard } from './llm/draftAheadGuard';
+import { spokenWords } from './utils/spokenWords';
 
 /**
  * Credential-scrub a trace payload before it is stringified.
@@ -9535,7 +9536,7 @@ export class IntelligenceEngine extends EventEmitter {
             // still a lecture.
             const otherPersonSpokeAlone = actionContext?.transcriptLed === true
                 && spoken.length > 0 && spoken.every((item) => item.role === 'interviewer')
-                && spoken.reduce((words, item) => words + item.text.trim().split(/\s+/).filter(Boolean).length, 0) >= IntelligenceEngine.LISTENING_MIN_WORDS;
+                && spoken.reduce((words, item) => words + spokenWords(item.text).length, 0) >= IntelligenceEngine.LISTENING_MIN_WORDS;
             const stream = this.followUpQuestionsLLM.generateStream(context, { contextIsRendered: actionContext?.rendered === true, otherPersonSpokeAlone });
             let streamAborted = false;
 

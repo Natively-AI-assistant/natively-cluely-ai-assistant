@@ -9,6 +9,8 @@
 // Single source of truth; both consumers import from here. The Phase-3 E/I
 // segmenter eventually replaces the lot.
 
+import { ANY_QUESTION_MARK } from '../utils/spokenWords';
+
 // ── Core ask shapes + confidence (unified by code review 2026-08-19) ────────
 // These three regexes and the score table below were duplicated between the
 // live extractor and the shadow ledger, and had already drifted: the ledger
@@ -20,8 +22,8 @@
 // that skew meant the promotion metric was partly measuring copy drift instead
 // of the architectures it is supposed to compare. One definition, one table.
 
-/** Terminal/inline question mark. */
-export const QUESTION_MARK = /\?/;
+/** Terminal/inline question mark, of any script ("？" in Japanese and Chinese, "؟" in Arabic). */
+export const QUESTION_MARK = ANY_QUESTION_MARK;
 
 /**
  * Interrogative lead in CLAUSE-INITIAL position: a wh-word, an auxiliary, or
