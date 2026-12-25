@@ -271,9 +271,13 @@ export interface LexicalStats {
   norms: number[];
 }
 
-export function buildLexicalStats(texts: string[]): LexicalStats | null {
+/** The distinct tokens of one pool entry: what `LexicalStats.sets` holds. */
+export const poolWords = (text: string): Set<string> => new Set(wordsOf(text, { shortNumerics: true }));
+
+/** `counted`: the entries' poolWords, when the caller has them already. */
+export function buildLexicalStats(texts: string[], counted?: Array<Set<string>>): LexicalStats | null {
   if (texts.length < IDF_MIN_POOL) return null;
-  const sets = texts.map((t) => new Set(wordsOf(t, { shortNumerics: true })));
+  const sets = counted?.length === texts.length ? counted : texts.map(poolWords);
   const df = new Map<string, number>();
   for (const set of sets) for (const w of set) df.set(w, (df.get(w) ?? 0) + 1);
   const n = texts.length;
