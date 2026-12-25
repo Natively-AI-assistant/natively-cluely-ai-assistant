@@ -13,6 +13,7 @@ import { describeEmbeddingProvider, type EmbeddingProviderDescription } from './
 import { IEmbeddingProvider } from './providers/IEmbeddingProvider';
 import { LocalEmbeddingProvider } from './providers/LocalEmbeddingProvider';
 import { sendToFit } from './providers/inputTooLong';
+import { isWrittenWithoutSpaces, spokenWords } from '../utils/spokenWords';
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_BASE_MS = 2000;
@@ -42,7 +43,10 @@ const WARM_QUERY_MAX = 4;
 const WARM_QUERY_BUDGET_MS = 1_500;
 
 function queryWords(text: string): string[] {
-    return text.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, ' ').split(/\s+/).filter(Boolean);
+    const lower = text.toLowerCase();
+    // A Japanese or Chinese question is one run without spaces, and was always "too short to judge".
+    if (isWrittenWithoutSpaces(lower)) return spokenWords(lower);
+    return lower.replace(/[^\p{L}\p{N}\s']/gu, ' ').split(/\s+/).filter(Boolean);
 }
 
 /**
@@ -57,13 +61,15 @@ export function isNearQueryText(warm: string, query: string): boolean {
     const q = queryWords(query);
     if (w.length < 4 || q.length < 4) return false;
     if (Math.abs(q.length - w.length) > 3) return false;
-    const contained = (needle: string[], hay: string[]) => {
+    const contained = (needle: string[], hay: string[], text: string) => {
         const have = new Set(hay);
-        return needle.filter((t) => have.has(t)).length / needle.length;
+        const lower = text.toLowerCase();
+        // Without spaces, a clipped last word also changes where the words before it are cut.
+        return needle.filter((t) => have.has(t) || (isWrittenWithoutSpaces(t) && lower.includes(t))).length / needle.length;
     };
     // The warm text's last word is where an interim is clipped ("…with Z").
     const head = w.length > 1 ? w.slice(0, -1) : w;
-    return contained(head, q) >= 0.9 && contained(q, w) >= 0.8;
+    return contained(head, q, query) >= 0.9 && contained(q, w, warm) >= 0.8;
 }
 
 // ── T13 / RC12: query-path hysteresis (2026-08-28) ──────────────────────────
