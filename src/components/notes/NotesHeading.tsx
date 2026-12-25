@@ -103,6 +103,8 @@ export const NotesHeading: React.FC<{
                         onChange={(e) => setTitleDraft(e.target.value.replace(/\n/g, ''))}
                         onMouseDown={onStartTitle}
                         onKeyDown={(e) => {
+                            // This Return or Escape belongs to an input method (Japanese, Chinese, Korean).
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                             if (e.key === 'Enter') { e.preventDefault(); onCommitTitle(); }
                             if (e.key === 'Escape') { e.preventDefault(); onCancelTitle(); }
                         }}
