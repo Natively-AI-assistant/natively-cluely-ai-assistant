@@ -2,6 +2,7 @@ import { DirectAssistError } from './errors';
 import { DIRECT_ASSIST_PROVIDERS } from './types';
 import { getModelCapabilities, hasAssumedContextWindow, ollamaRequestContext } from '../llm/modelCapabilities';
 import { maxMinShares } from '../llm/fairShares';
+import { promptTokens } from '../llm/promptTokens';
 import { capScreenText } from '../services/screen/screenDescription';
 // The shared diagram modules are required at the point of use (see
 // diagramModules below): LLMHelper imports this file statically, and the
@@ -431,6 +432,25 @@ function freezePageContext(page: DirectAssistPageContext | null | undefined): Di
   });
 }
 
+/**
+ * How many characters of what the user sends make a token: four, the app's usual figure, unless it is
+ * written in a script with more tokens to a character. Only for a model on this computer, whose window
+ * is small: a Japanese file sized at four was twice the window, and Ollama dropped the start (promptTokens).
+ */
+function charsPerTokenOf(input: DirectAssistRequestInput): number {
+  const texts = [
+    input.currentRequest, input.manualContext, input.referenceContext, input.transcript, input.meetingTranscript,
+    input.pageContext?.dom, input.pageContext?.ocr, ...(input.referenceFiles ?? []).map((file) => file?.content), ...(input.history ?? []).map((turn) => turn?.content),
+  ].filter((text): text is string => typeof text === 'string');
+  let chars = 0;
+  let more = 0;
+  for (const text of texts) {
+    chars += text.length;
+    more += promptTokens(text) - Math.ceil(text.length / 4);
+  }
+  return more > 0 ? chars / (chars / 4 + more) : 4;
+}
+
 export function buildDirectAssistRequest(input: DirectAssistRequestInput): DirectAssistRequest {
   if (!input || typeof input !== 'object') {
     throw new DirectAssistError('INVALID_REQUEST', 'Direct Assist requires a request object.');
@@ -496,10 +516,8 @@ export function buildDirectAssistRequest(input: DirectAssistRequestInput): Direc
     reportedWindow,
   );
   // Leave the provider's output budget plus a fixed system/serialization reserve.
-  const modelInputChars = Math.max(
-    MIN_MAX_CONTEXT_CHARS,
-    (contextTokens - capabilities.outputBudgetTokens - 1_000) * 4,
-  );
+  const inputChars = Math.floor((contextTokens - capabilities.outputBudgetTokens - 1_000) * (isOllama ? charsPerTokenOf(input) : 4));
+  const modelInputChars = Math.max(MIN_MAX_CONTEXT_CHARS, inputChars);
   // No bound from the caller means the model's own input window. A fixed
   // 64 000-char default used to cap every model at ~16k tokens, so on a 128k+
   // model a mode's reference files arrived cut to an equal share each (#795).
@@ -549,8 +567,8 @@ export function buildDirectAssistRequest(input: DirectAssistRequestInput): Direc
     requestedFormat,
     maxContextChars,
     // What the system prompt may use: the 1,000-token reserve above is part of
-    // the model's input, not extra room.
-    modelInputChars: Math.max(MIN_MAX_CONTEXT_CHARS, (contextTokens - capabilities.outputBudgetTokens) * 4),
+    // the model's input, not extra room. That prompt is English: four characters to a token.
+    modelInputChars: Math.max(MIN_MAX_CONTEXT_CHARS, inputChars + 1_000 * 4),
     smallModel: capabilities.tier === 'local-small',
   });
 }
