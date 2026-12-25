@@ -66,6 +66,9 @@ interface CallRecord {
     over?: boolean;
     goneReported?: boolean;
     via?: Detection['via'];
+    /** Detection.call, and when its window was last seen (`lastSeen` goes on while the browser keeps the microphone). */
+    call?: string;
+    shownAt?: number;
 }
 
 /** Changing the microphone in a call lets go of it for a few polls. Nobody leaves a call, presses Stop and joins the next one in that time. */
@@ -148,7 +151,7 @@ export class MeetingDetector {
                 // user had said Not now or pressed Stop (2026-12-25).
                 for (const p of input.micUsers ?? []) {
                     const inBrowser = `browser:${appOfProcess(input.platform, p)?.name}:`;
-                    for (const [id, call] of this.calls) if (call.announced && id.startsWith(inBrowser)) call.lastSeen = now;
+                    for (const [id, call] of this.calls) if (call.announced && !call.over && id.startsWith(inBrowser)) call.lastSeen = now;
                 }
             }
         } catch (err) {
@@ -171,6 +174,9 @@ export class MeetingDetector {
         if (detection) {
             let known = this.calls.get(detection.id);
             if (known?.over && now - known.lastSeen > BLIP_MS) known = undefined;
+            // Away for a while and back as another one: the next call, though something else in the browser
+            // kept the microphone in between. It was never offered (2026-12-26).
+            if (known?.call && detection.call && known.call !== detection.call && known.shownAt! < this.lastTickAt) known = undefined;
             // Missed at least one poll (or reported gone) and back: a withdrawn
             // offer for it may come back (wireMeetingDetection).
             const back = !!known && known.announced && (known.goneReported === true || known.lastSeen < this.lastTickAt);
@@ -178,6 +184,8 @@ export class MeetingDetector {
             call.lastSeen = now;
             call.over = call.goneReported = false;
             call.via = detection.via;
+            call.call = detection.call ?? call.call;
+            call.shownAt = now;
             this.calls.set(detection.id, call);
             if (back) {
                 try { this.deps.onBack?.(detection.id); } catch (err) { console.warn('[MeetingDetector] onBack failed:', (err as Error)?.message); }
