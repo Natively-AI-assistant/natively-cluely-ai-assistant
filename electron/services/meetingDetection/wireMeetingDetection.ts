@@ -51,6 +51,8 @@ export interface MeetingDetectionDeps {
     native: NativeSignals | null;
     self: SelfIdentity;
     isMeetingActive: () => boolean;
+    /** The user is muted in the meeting app (MeetingMuteSync). */
+    muted?: () => boolean;
     /** Undetectable's native-prompt gate, or a disguise. */
     promptsBlocked: () => boolean;
     /** The calendar's recent list (CalendarManager.getCachedEvents), or null. */
@@ -131,6 +133,7 @@ export function wireMeetingDetection(deps: MeetingDetectionDeps): MeetingDetecto
             self: deps.self,
         }),
         isMeetingActive: deps.isMeetingActive,
+        muted: deps.muted,
         // The call ended before anyone answered: its offer and countdown go.
         onGone: (id) => offers.callGone(id),
         // Back within the minute: the same call, already offered; nothing is
