@@ -58,6 +58,7 @@ const PROVENANCE_PATH = path.join(app.getPath('userData'), 'credentials.provenan
  * holding a different key.
  */
 const KEY_CANARY_PLAINTEXT = 'natively.safe-storage.key-canary.v1';
+const sha256 = (bytes: Buffer): string => crypto.createHash('sha256').update(bytes).digest('hex');
 const DECRYPT_FAIL_PERMANENT_THRESHOLD = 3;
 
 export interface CustomProvider {
@@ -556,6 +557,14 @@ export class CredentialsManager {
     /** The above, and no fallback was read either: what is stored is not known this session. */
     private storedSetUnknown = false;
 
+    /**
+     * The keyring file (its hash) whose keys are all in `credentials`; null = none, or
+     * not known. While the stores are ambiguous every save goes to the fallback and the
+     * keyring file keeps what it had, so a key the user removed came back from it at
+     * the next launch, each time, until the "two key sets" card was answered.
+     */
+    private keyringFileHeld: string | null = null;
+
     /** After scrubMemory() at quit: `credentials` is empty, and a save would store that. */
     private scrubbed = false;
 
@@ -800,8 +809,31 @@ export class CredentialsManager {
     /** Record that we just wrote `bytes` to `key` ('enc' | 'fallback'). */
     private stampProvenance(key: 'enc' | 'fallback', bytes: Buffer): void {
         const next = this.readProvenance();
-        next[key] = crypto.createHash('sha256').update(bytes).digest('hex');
+        next[key] = sha256(bytes);
         this.writeProvenance(next);
+    }
+
+    /**
+     * Record that the fallback just written came from a set that held all of the keyring
+     * file beside it: what it lacks was removed on purpose. Names this one pair of files,
+     * so a file restored or replaced later is united with the other as before.
+     */
+    private stampUnion(blob: Buffer): void {
+        const next = this.readProvenance();
+        if (this.keyringFileHeld) next.union = `${this.keyringFileHeld}:${sha256(blob)}`;
+        else if ('union' in next) delete next.union;
+        else return;
+        this.writeProvenance(next);
+    }
+
+    /** The keyring file's hash when `blob` already holds all of it, else null. */
+    private keyringHeldBy(blob: Buffer): string | null {
+        try {
+            const keyring = sha256(throughLockSync(() => fs.readFileSync(CREDENTIALS_PATH)));
+            return this.readProvenance().union === `${keyring}:${sha256(blob)}` ? keyring : null;
+        } catch {
+            return null;
+        }
     }
 
     /** Stamp the canary with the key THIS session holds. Always paired with an
@@ -863,8 +895,7 @@ export class CredentialsManager {
         const recorded = this.readProvenance()[key];
         if (!recorded) return false;
         try {
-            const actual = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
-            return actual === recorded;
+            return sha256(fs.readFileSync(filePath)) === recorded;
         } catch {
             return false;
         }
@@ -2976,6 +3007,7 @@ export class CredentialsManager {
             fs.writeFileSync(tmpFb, blob, { mode: 0o600 });
             throughLockSync(() => fs.renameSync(tmpFb, FALLBACK_PATH));
             this.stampProvenance('fallback', Buffer.from(blob));
+            if (this.credentialStoresAmbiguous || this.keyringNotRead) this.stampUnion(Buffer.from(blob));
             // Stale keyring file is now out of sync (the fallback has the latest
             // credentials). Remove it so loadCredentials() does not find it on
             // next startup and treat the old keyring data as authoritative —
@@ -3107,6 +3139,7 @@ export class CredentialsManager {
         this.credentialStoresAmbiguous = false;
         this.keyringNotRead = false;
         this.storedSetUnknown = false;
+        this.keyringFileHeld = null;
         this.scrubbed = false;
         // KEY IDENTITY, checked BEFORE anything can be written.
         //
@@ -3301,17 +3334,27 @@ export class CredentialsManager {
                             // (measured: a restored fallback holding only geminiApiKey hid
                             // the user's openai and claude keys, and the next save wrote that
                             // reduced set to disk). Union them, fallback winning on conflict.
+                            // Not again once the fallback was saved from that union: what it
+                            // lacks then, the user has removed since.
                             let keyringSet: StoredCredentials = {};
-                            try {
-                                const kr = JSON.parse(safeStorage.decryptString(throughLockSync(() => fs.readFileSync(CREDENTIALS_PATH))));
-                                if (typeof kr === 'object' && kr !== null) keyringSet = kr;
-                            } catch { /* unreadable — the fallback alone is the best we have */ }
+                            this.keyringFileHeld = this.keyringHeldBy(blob);
+                            if (!this.keyringFileHeld) {
+                                try {
+                                    const bytes = throughLockSync(() => fs.readFileSync(CREDENTIALS_PATH));
+                                    const kr = JSON.parse(safeStorage.decryptString(bytes));
+                                    if (typeof kr === 'object' && kr !== null) {
+                                        keyringSet = kr;
+                                        this.keyringFileHeld = sha256(bytes);
+                                    }
+                                } catch { /* unreadable — the fallback alone is the best we have */ }
+                            }
                             this.credentials = { ...keyringSet, ...parsed };
                             console.warn('[CredentialsManager] Both credential stores are present and neither can be proven newer. '
                                 + 'Running from their union (app-managed fallback wins on conflict); BOTH files are preserved and '
                                 + 'saves will not overwrite the keyring file this session.');
                         } else {
                             this.credentials = parsed;
+                            if (this.keyringNotRead) this.keyringFileHeld = this.keyringHeldBy(blob);
                             console.log('[CredentialsManager] Loaded credentials from app-managed fallback');
                         }
                     } else {
