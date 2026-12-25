@@ -3951,6 +3951,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                                                 placeholder={display}
                                                                 onChange={setSpeakerDraft}
                                                                 onKeyDown={e => {
+                                                                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                                                                     if (e.key === 'Enter') endSpeakerEdit(id, true, e.currentTarget);
                                                                     if (e.key === 'Escape') endSpeakerEdit(id, false, e.currentTarget);
                                                                 }}
