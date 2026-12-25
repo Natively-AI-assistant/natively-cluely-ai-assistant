@@ -43,7 +43,7 @@
  */
 
 import type { SttReopen } from './sttReopen';
-import { isWrittenWithoutSpaces, spokenSentences, spokenWords } from '../utils/spokenWords';
+import { isMostlyWithoutSpaces, isWrittenWithoutSpaces, spokenSentences, spokenWords } from '../utils/spokenWords';
 
 export type SttSource = 'mic' | 'system';
 
@@ -433,7 +433,7 @@ const ASKS_AT_THE_END = /(?:か|かな|の|吗|嗎|嘛|吧|呢|么|麼|ไหม
 
 /** Whether a microphone line is the other side's voice out of the user's loudspeakers: it repeats what they said. */
 export function repeatsTheOtherSide(text: string, heard: readonly string[]): boolean {
-    const unspaced = isWrittenWithoutSpaces(text);
+    const unspaced = isMostlyWithoutSpaces(text);
     if (heard.length === 0 || spokenWords(text).length < (unspaced ? MIC_ECHO_MIN_WORDS_UNSPACED : MIC_ECHO_MIN_WORDS)) return false;
     if (!isCoveredByLive(text, heard, MIC_ECHO_PAIR_SHARE)) return false;
     if (!unspaced || ASKS_AT_THE_END.test(text)) return true;

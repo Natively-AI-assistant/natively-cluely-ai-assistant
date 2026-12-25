@@ -72,6 +72,13 @@ describe('the text kept for search is what was said', () => {
       ['Here is the new design.', 'I like it.', 'We can ship it.', 'No.']);
   });
 
+  test('a unit, an abbreviation or a name that looks like a sound is none', () => {
+    for (const text of ['The plate is 12 mm thick, the tolerance is 0.2 mm.', 'Der Bohrer hat 8 mm Durchmesser und ist ein paar mm zu lang.', 'La lésion mesurait 6 mm en mars.', 'They raised $40 MM last year.',
+      'We built an MMM for the budget and an HMM for the speech.', 'The ERM team signed it.', 'The plant is in Umm Qasr.', 'Tämä sisältää henkilökohtaiset tiedot, mm. salasanat ja kuvat.', 'mm per second is the unit.']) assert.deepEqual(kept(text), [text]);
+    assert.deepEqual(kept('mm'), []);
+    assert.deepEqual(kept('Mm, I see. And, mmm, the other one is 3 mm. Umm, no. Umm I think uh so.'), ['I see. And, the other one is 3 mm. no. I think so.']);
+  });
+
   test('sounds go, and so does a nod that answers nothing', () => {
     assert.deepEqual(kept('We, uh, moved the hmm launch to March.', 'Mm-hmm.', 'And we hired two people.', 'Yeah. Okay, great.', 'They start in May.'),
       ['We, moved the launch to March.', 'And we hired two people.', 'They start in May.']);

@@ -33,6 +33,13 @@ export function isWrittenWithoutSpaces(text: string): boolean {
     return UNSPACED_LETTER.test(text);
 }
 
+/** Whether most of its words are: a name in it ("Is the office in 東京 open?") makes no line a Japanese one. */
+export function isMostlyWithoutSpaces(text: string): boolean {
+    if (!UNSPACED_LETTER.test(text)) return false;
+    const words = spokenWords(text);
+    return 2 * words.filter((w) => UNSPACED_LETTER.test(w)).length >= words.length;
+}
+
 let splitter: Intl.Segmenter | null = null;
 
 /** The words of a line. */
