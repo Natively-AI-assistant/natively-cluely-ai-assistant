@@ -5837,7 +5837,8 @@ export class AppState {
         if (this.isAutoAnswerActive() && this.isMeetingActive) {
           try {
             const { CredentialsManager } = require('./services/CredentialsManager');
-            const provider = CredentialsManager.getInstance().getSttProvider();
+            // While the provider is down its stand-in's words count (sttFailover.ts), and most of those come after the stop.
+            const provider = this._sttFailover.system?.fallbackId ?? CredentialsManager.getInstance().getSttProvider();
             if (loadAutoAnswerPremium().acceptsLocalSpeechEndHint(provider)) {
               this.simpleAutoAnswer.onLocalSpeechEnd();
             } else if (provider && provider !== 'none') {
