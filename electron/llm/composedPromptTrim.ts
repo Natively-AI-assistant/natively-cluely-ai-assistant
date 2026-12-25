@@ -55,6 +55,9 @@ const SPEECH_LINE = /(?<![^\n])(?=\[(?:ME|INTERVIEWER)[^\]\n]*\]:)/;
 const EXCHANGE_START = /(?<=\n)(?=(?:User|Question heard in the meeting|Previous question): |Earlier in this (?:session|conversation)\b)/;
 const SCREEN_TEXT = /(\[screen attached that turn\] )([\s\S]*?)(?=\nAssistant: |(?![\s\S]))/;
 
+/** Stands behind everything the user wrote about themselves or for the mode, which can have a heading "Question" of its own (pinned by the test). */
+const OWN_WORDS_NOTICE = /^# What the user wrote about themselves\nWhat the user wrote about themselves \(/m;
+
 /** `item` cut from its end; empty when too little of it would be left. */
 function cutItem({ open, body }: EvidenceItem, maxChars: number): string {
   // A part of a record is not the complete one the absence rules may rely on.
@@ -141,8 +144,8 @@ function fitExchanges(exchanges: string, maxChars: number): string {
  */
 export function fitLongQuestion(text: string, maxChars: number): string | null {
   const talk = COMPOSED_CONVERSATION.exec(text);
-  // Behind the evidence: a document can have a heading "Question" of its own.
-  const past = talk ? talk.index + talk[0].length : evidenceIn(text).to;
+  // Behind the evidence and the mode's notes: a document can have a heading "Question" of its own.
+  const past = talk ? talk.index + talk[0].length : Math.max(evidenceIn(text).to, text.search(OWN_WORDS_NOTICE));
   const heading = /^# Question\n/m.exec(text.slice(past));
   if (!heading) return null;
   const question = text.slice(past + heading.index);
