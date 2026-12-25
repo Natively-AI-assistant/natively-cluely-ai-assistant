@@ -12,6 +12,10 @@
 //   6. With Docker and Kubernetes on the résumé, Docker was "not a direct match for
 //      Kubernetes", quoting the very line that names both.
 //   7. One résumé date not written "2019-01" made the whole experience "NaN years".
+// The rules that repaired this were read again by a second reviewer, who found usual wordings that
+// they broke: "5+ years of engineering, with strong Python skills" as years of Python, "a great plus"
+// as a requirement, a CKAD as a CKA, "Master Informatik" as no Master's, "a high degree of care" as
+// a degree, "remote, any time zone" as tied to a place. Those lines are in the tables below too.
 // The real engine with a stand-in model that only lists the requirements. No network,
 // nothing that depends on the operating system.
 
@@ -69,6 +73,9 @@ test('the degree a line asks for is the lowest one that satisfies it', { skip },
     ["Master's degree, or Bachelor's degree with 5+ years of experience", "bachelor's with years"], ["Bachelor's or Master's degree and 3+ years of experience", "bachelor's"],
     ["Degree in Computer Science required, Master's preferred", 'any'], ['University degree', 'any'], ['MBA from a top school preferred', "master's"],
     ['High school diploma; must be 18 or older', 'high school'], ['MUST BE 18 OR OLDER', null], ['Proficiency in MS Office', null], ['Certified Scrum Master', null], ['Sales Associate experience', null],
+    ['Master Informatik erforderlich', "master's"], ['Master en informatique requis', "master's"], ['Master 2 en finance', "master's"], ['Master Computer Science required', "master's"], ['Master Data Science', "master's"], ['Master Data Management experience', null], ['Master Services Agreement drafting', null],
+    ['A high degree of attention to detail is required', null], ['High degree of autonomy', null], ['No degree required', null], ['No college degree required, experience counts', null], ["No Bachelor's degree needed", null], ['Work with graduate students', null], ['Experience with 360 degree feedback', null], ['Recent graduates welcome', null], ['Graduate of a coding bootcamp', null],
+    ['Degree or equivalent practical experience required', 'any'], ['College graduate', 'any'], ['Degree of Bachelor of Science', "bachelor's"], ["Master's degree is a great plus!", "master's"],
     ['Licenciatura en Informática', "bachelor's"], ["Bachelor’s degree in CS", "bachelor's"], ['Bachelors degree required', "bachelor's"],
   ]) assert.equal(read(text), want, text);
 });
@@ -78,6 +85,7 @@ test('the degree on a résumé is recognised as people write it', { skip }, () =
   for (const [degree, want] of [
     ['Bachelors of Technology', "bachelor's"], ['B. Tech', "bachelor's"], ['btech', "bachelor's"], ['be', "bachelor's"], ['BSc (Hons)', "bachelor's"], ['B.Com', "bachelor's"],
     ['Masters', "master's"], ['ms', "master's"], ['ME', "master's"], ['MCA', "master's"], ['Integrated M.Tech', "master's"], ['Doctor of Philosophy', 'doctorate'], ['Associate', "associate's"], ['Diploma', 'diploma'],
+    ['Master Informatique', "master's"], ['Master en informatique', "master's"], ['Master 2 Finance', "master's"], ['Master, Computer Science', "master's"], ['Máster en Ingeniería', "master's"], ['Master Electrician', undefined],
     ['Diplom-Informatiker', undefined], ['Certificate', undefined],
   ]) assert.equal(heldDegree([{ degree, field: '' }]).best?.label, want, degree);
 });
@@ -103,13 +111,21 @@ test('a certificate counts by its short name, its long name or its initials, and
     ['CPA required', 'Certified Public Accountant', true], ['CISSP, CISM or CEH', 'CISM', true], ['AWS certification required', 'AWS Certified Solutions Architect – Associate', true], ['CKA or CKAD', 'Certified Kubernetes Administrator', true],
     ['CISSP and CISM required', 'CISSP', false], ['Azure certification', 'AWS Certified Developer', false], ['AWS Certified Solutions Architect – Professional', 'AWS Certified Solutions Architect – Associate', false],
     ['Professional certification required', 'Project Management Professional', false], ['Relevant certifications', 'PMP', false], ['Google Analytics certification', 'Google Data Analytics Certificate', false],
+    // Another certificate of the same family, or a course in the same field.
+    ['Certified Kubernetes Administrator (CKA) required', 'Certified Kubernetes Application Developer (CKAD)', false], ['CKA certification required', 'Certified Kubernetes Application Developer', false], ['Certified Kubernetes Application Developer (CKAD) required', 'CKA', false],
+    ['Certified Scrum Professional (CSP) required', 'Certified Scrum Product Owner (CSPO)', false], ['Project Management Professional (PMP) certification required', 'Certificate in Project Management', false], ['Certified Information Security Manager (CISM) required', 'Certificate in Information Security', false],
+    ['CompTIA Cybersecurity Analyst (CySA+) required', 'Cybersecurity Certificate', false], ['Six Sigma Black Belt certification', 'Six Sigma', false], ['Oracle Certified Java Programmer required', 'Java', false],
+    // An earlier stage of the same one; a later stage includes it.
+    ['ITIL Expert certification required', 'ITIL Foundation', false], ['PRINCE2 Practitioner required', 'PRINCE2 Foundation', false], ['CFA Level 2 required', 'CFA Level 1', false], ['CFA charter required', 'CFA Level 1', false], ['PRINCE2 Foundation required', 'PRINCE2 Practitioner', true],
+    ['ITIL certification required', 'ITIL 4 Foundation', true], ['AWS Certified Solutions Architect Associate required', 'AWS Certified Solutions Architect', true], ['Microsoft Certified: Azure Administrator Associate (AZ-104)', 'Azure Administrator', true],
+    ['Scrum Master certification required', 'Certified ScrumMaster (CSM)', true], ['Data Science certification required', 'Professional Certificate in Data Science', true], ['Certification Voltaire', 'Certificat Voltaire', true],
   ]) assert.equal(Boolean(matchingCertification(asked, [{ name: held }])), want, `${asked} / ${held}`);
   assert.equal((await judge('PMP certification required', 'certification')).status, 'proven');
 });
 
 test('years a line asks for are compared with the time the résumé gives', { skip }, async () => {
   const { yearsAsked } = load('roleInsight/RequirementAssessor.js');
-  for (const [text, want] of [['8+ years of React', 8], ['3-5 years of Java', 3], ['five+ years of SQL', 5], ['published in the last 5 years', null], ['must be 18 years old', null], ['2+ years of Go and 5+ years of Java', null], ['4-year degree', null]]) assert.equal(yearsAsked(text), want, text);
+  for (const [text, want] of [['8+ years of React', 8], ['3-5 years of Java', 3], ['five+ years of SQL', 5], ['published in the last 5 years', null], ['must be 18 years old', null], ['2+ years of Go and 5+ years of Java', null], ['4-year degree', null]]) assert.equal(yearsAsked(text)?.years ?? null, want, text);
   const short = await judge('8+ years of experience with React', 'experience');
   assert.equal(short.status, 'transferable');
   assert.equal(short.explanation, 'Your résumé names React in roles that add up to about 3 months; the role asks for 8 years.');
@@ -121,11 +137,40 @@ test('years a line asks for are compared with the time the résumé gives', { sk
   assert.equal((await judge('8+ years of experience with React', 'experience', { nodes: confirmed })).status, 'proven');
 });
 
+test('years count against a skill only when the line gives them to that skill', { skip }, async () => {
+  const { yearsAsked, skillsOfTheYears } = load('roleInsight/RequirementAssessor.js');
+  const known = ['python', 'java', 'react', 'aws', 'docker', 'kubernetes', 'typescript', 'sql'];
+  for (const [text, want] of [
+    ['5+ years of software engineering experience, with strong Python skills', ''], ['5+ years of experience in software engineering, including experience with Kubernetes', ''], ['8+ years of software engineering experience and good knowledge of AWS', ''],
+    ['7+ years of experience as a software engineer; experience with Python', ''], ['10+ years of experience as a Software Engineer with Python and AWS', ''], ['5+ years of experience and strong proficiency in Python', ''], ['5+ years of experience in software engineering (Python, SQL)', ''],
+    ['Strong Python skills and 5+ years of industry experience', ''],
+    ['5+ years of Python', 'python'], ['5+ years of professional experience with Python', 'python'], ['8 years React', 'react'], ['Python (5+ years)', 'python'], ['Python: at least 5 years', 'python'], ['Kubernetes experience, 3+ years', 'kubernetes'], ['5+ years of hands-on backend development in Java', 'java'],
+    ['5+ years of experience with Python and SQL', 'python and sql'], ['5+ years of Python or Java', 'python or java'], ['5+ years of Python/Java', 'python or java'], ['3+ years with Docker, Kubernetes, or AWS', 'docker or kubernetes or aws'], ['5+ years of experience with Python, Java and SQL', 'python and java and sql'], ['5+ years of experience with Java, Python', 'java or python'],
+    ['5+ years of Python, strong AWS knowledge', 'python'],
+  ]) { const { skills, any } = skillsOfTheYears(text, yearsAsked(text), known); assert.equal(skills.join(any ? ' or ' : ' and '), want, text); }
+
+  assert.deepEqual(skillsOfTheYears('5+ years of Python or Elixir', yearsAsked('5+ years of Python or Elixir'), ['python'], ['python', 'elixir']), { skills: ['python', 'elixir'], any: true });
+  assert.deepEqual(skillsOfTheYears('5+ years of Python and services', yearsAsked('5+ years of Python and services'), ['python'], ['python', 'services']), { skills: ['python'], any: false });
+
+  const resume = {
+    skills_flat: ['Python', 'Java', 'AWS'], experience: [
+      { company: 'Acme', role: 'Senior Software Engineer', start_date: '2023-01', end_date: '2026-12', bullets: ['Built payment services in Python on AWS'] },
+      { company: 'Beta', role: 'Software Engineer', start_date: '2013-01', end_date: '2022-12', bullets: ['Built backend services in Java', 'Software engineering for finance'] },
+    ],
+  };
+  assert.equal((await judge('8+ years of software engineering experience, with strong Python skills', 'experience', { resume })).status, 'proven');
+  assert.equal((await judge('8+ years of experience with Python or Java', 'experience', { resume })).status, 'proven', 'ten years of one of them are enough');
+  assert.equal((await judge('8+ years of experience with Python or Java', 'experience', { resume: { ...resume, skills_flat: ['Python'] } })).status, 'proven', 'also when the skills list leaves it out');
+  assert.equal((await judge('8+ years of experience with Python and Java', 'experience', { resume })).explanation, 'Your résumé names Python in roles that add up to about 4 years; the role asks for 8 years.');
+});
+
 test('what a line requires and what it only wishes for are told apart', { skip }, async () => {
   const { inferMandatory, inferPreferred, inferCategory } = load('roleInsight/RequirementExtractor.js');
   for (const [text, mandatory] of [
     ['The ideal candidate must have 5 years of Kubernetes', true], ['Python plus SQL required', true], ["Bachelor's degree required, Master's preferred", true], ['Must have Java; Kotlin is a bonus', true],
     ['Experience with Go is a plus', false], ['Plus: Rust', false], ['Go preferred, but not required', false], ['Ideally you know Rust', false], ['AWS certification is desirable but not essential', false],
+    ['Experience with Kubernetes is a great plus!', false], ['German is a real plus for the team', false], ['A certification is an added plus in this role', false], ['Plus points for open source work', false], ['Plus if you know Rust', false], ['Experience with Kafka - plus!', false],
+    ["Kubernetes is preferred, but isn't required", false], ['Kubernetes preferred, never mandatory', false], ['Kubernetes preferred. None of it is required', false],
   ]) assert.deepEqual([inferMandatory(text), inferPreferred(text)], [mandatory, !mandatory], text);
   assert.notEqual((await judge('The ideal candidate must have 5 years of Terraform', 'technical_skill')).priority, 'preferred');
   assert.equal(inferCategory('Certified Scrum Master'), 'certification');
@@ -135,7 +180,8 @@ test('what a line requires and what it only wishes for are told apart', { skip }
 test('a remote job that is tied to a place is not open from everywhere', { skip }, async () => {
   assert.notEqual((await judge('Remote, must be located in the United States', 'location')).status, 'proven');
   assert.notEqual((await judge('Remote (EU only)', 'location')).status, 'proven');
-  assert.equal((await judge('Fully remote position', 'location')).status, 'proven');
+  for (const open of ['Fully remote position', 'Fully remote, any time zone', 'We are fully remote across all time zones', '100% remote, our team is based in 14 countries', 'Fully remote company, founded and based in Berlin']) assert.equal((await judge(open, 'location')).status, 'proven', open);
+  for (const tied of ['Remote in Canada', 'Fully remote within Europe', 'Fully remote; we need someone based in Germany', 'Remote, US time zone']) assert.notEqual((await judge(tied, 'location')).status, 'proven', tied);
 });
 
 test('a skill the résumé names is not called a mere relative of another one', { skip }, async () => {
