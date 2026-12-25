@@ -514,7 +514,7 @@ const DEVICE_SYMPTOM_RE = /\b(overheat\w*|(?:gets?|getting|becomes?|becoming|is|
 // ("How many participants were involved?") has the ask but not the operand.
 // The caller additionally rejects any question naming a capitalised entity or
 // pointing at a document — those keep their grounded route.
-const MATH_OPERAND_RE = /\d[\d,.]*\s*(?:%|percent)|[$€£₹]\s?\d|\d[\d,.]*\s*(?:rupees|dollars|euros|pounds|cents)\b|\d\s*(?:\+|−|\*|×|\/|÷)\s*\d|\b\d[\d,.]*\s+(?:per|each|apiece)\b/i;
+const MATH_OPERAND_RE = /(?<!\d)\d[\d,.]*\s*(?:%|percent)|[$€£₹]\s?\d|(?<!\d)\d[\d,.]*\s*(?:rupees|dollars|euros|pounds|cents)\b|\d\s*(?:\+|−|\*|×|\/|÷)\s*\d|\b\d[\d,.]*\s+(?:per|each|apiece)\b/i;
 const MATH_ASK_RE = /\bwhat (?:is|was|will|would)(?: be)? the (?:[\w-]+ )?(?:price|cost|amount|value|total|percentage|interest|profit|loss|average|difference|change)\b|\bhow (?:much|many)\b|\bcalculate\b|\bcompute\b|\bwhat is \d/i;
 const PROJECT_RE = /\b(project|built|build|shipped|implemented|designed|architect(ed|ure) of your)\b/;
 // Status and current-work asks about the user's own work (2026-09-29). With no
