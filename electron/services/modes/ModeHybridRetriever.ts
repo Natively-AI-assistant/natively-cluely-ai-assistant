@@ -12,6 +12,7 @@ import { wordsOf, buildLexicalStats, queryWeights, weightedOverlapScore, anchorT
 import { chunkerVersionOf, semanticChunks, normalizeLineEndings } from './semanticChunker';
 import { resolveRerankBudgetMs, rerankBudgetFitsDeadline, type RerankSurface } from '../reranking/rerankBudget';
 import { buildRerankPool, RERANK_CANDIDATE_POOL, resolveRerankPoolSize } from './rerankPool';
+import { spreadOverFiles } from './spreadOverFiles';
 // Round-8 (seminar-fix-2): use the SHARED 6-clause evidence rule so the hybrid
 // (live) path gives the model the SAME completeness + off-topic-redirect guidance
 // as the lexical path. Previously formatContext had a stale 1-sentence copy.
@@ -3267,40 +3268,16 @@ export class ModeHybridRetriever {
         // PER-FILE FLOOR (multi-doc grounded modes): a large file (e.g. a 14k-row
         // dataset → 120 chunks) can crowd every slot and starve a small file (e.g. a
         // 142-row dataset), so a query for an entity in the small file retrieves
-        // nothing from it and the model says "not in the documents". Guarantee the
-        // top-N highest-scoring chunks from EACH file first, then fill the rest by
-        // global score. N=2 (not 1) because the single top chunk of a file is often
-        // not the one holding the specific fact (a normative clause / a particular
-        // data row / an equation), so one extra per file materially improves recall
-        // without blowing topK. Cheap: at most (#files * PER_FILE_FLOOR) reserved slots.
-        const PER_FILE_FLOOR = Number(process.env.NATIVELY_RETRIEVAL_PER_FILE_FLOOR) || 2;
+        // nothing from it and the model says "not in the documents". The best chunk
+        // of EACH file is taken first, whatever a large file's chunks score, then the
+        // rest in the order of spreadOverFiles.
+        const order = guaranteePerFile ? spreadOverFiles(sorted, (c) => c.sourceId, topK) : sorted;
         if (guaranteePerFile) {
-            // ROUND-ROBIN, not global order (deep-test D3, 2026-08-01): walking
-            // `sorted` globally let a large file's chunks consume the token
-            // budget before a small file's turn ever came — tryAdd rejects on
-            // budget, so the "guarantee" silently guaranteed nothing for
-            // whichever files ranked late. One chunk per file per round means
-            // every file gets its first pick before any file gets its second.
-            const byFile = new Map<string, ChunkCandidate[]>();
-            for (const c of sorted) {
-                const list = byFile.get(c.sourceId);
-                if (list) list.push(c);
-                else byFile.set(c.sourceId, [c]);
-            }
-            // When every file's floor fits, all of it is reserved, as before.
-            // When it cannot (2026-10-29: a mode with 30 PDFs, 12 slots), the
-            // floor used to fill all 12 with one chunk from each of 12 files, so
-            // the file the question was about got one chunk and eleven barely
-            // related files got the rest. Now half the slots are reserved, for
-            // the files that rank best (byFile is in best-chunk order), and the
-            // other half go by score.
-            const reserved = byFile.size * PER_FILE_FLOOR <= topK ? topK : Math.ceil(topK / 2);
-            for (let round = 0; round < PER_FILE_FLOOR; round++) {
-                for (const list of byFile.values()) {
-                    if (selected.length >= reserved) break;
-                    const c = list[round];
-                    if (c) tryAdd(c);
-                }
+            const files = new Set<string>();
+            for (const c of order) {
+                if (files.has(c.sourceId)) break;
+                files.add(c.sourceId);
+                tryAdd(c);
             }
         }
 
@@ -3323,7 +3300,7 @@ export class ModeHybridRetriever {
         const SECTION_CAP = Number(process.env.NATIVELY_RETRIEVAL_SECTION_CAP) || 4;
         {
             const perSection = new Map<string, number>();
-            for (const c of sorted) {
+            for (const c of order) {
                 if (selected.length >= topK) break;
                 const sec = sectionOf(c);
                 const n = perSection.get(sec) || 0;
@@ -3332,7 +3309,7 @@ export class ModeHybridRetriever {
             }
         }
 
-        for (const candidate of sorted) {
+        for (const candidate of order) {
             if (selected.length >= topK) break;
             tryAdd(candidate);
         }

@@ -19,6 +19,7 @@ import type { RetrievalPort } from '../orchestration/orchestrator';
 import type { RetrievalAttemptTrace } from '../observability/answer-trace';
 import { adaptLegacyChunks, type LegacyChunk } from './legacy-adapter';
 import { extractIdentifiers, positionalDirection, POSITIONAL_RE } from './query-rewrite';
+import { spreadOverFiles } from '../../services/modes/spreadOverFiles';
 
 /** The shape the legacy retriever returns (ModeHybridRetriever.retrieve). */
 export interface LegacyRetrieveFn {
@@ -408,8 +409,8 @@ export function createLegacyRetrievalPort(deps: LegacyPortDeps): RetrievalPort {
       //  3. PER-DOCUMENT interleave within a type (all-files stress run): a
       //     large PDF and a small summary are both PROJECT_FILE, and the PDF's
       //     sibling chunks consumed the whole type allotment — the "small file
-      //     loses to large distractor" failure. Documents within a type now
-      //     alternate, best-first; a type with one document is unchanged.
+      //     loses to large distractor" failure. The best chunk of every document
+      //     goes first (spreadOverFiles); a type with one document is unchanged.
       //
       // Exact duplicates (same source, same normalized text) are dropped
       // outright — they add zero information. Deliberately NOT fuzzy: the
@@ -437,31 +438,16 @@ export function createLegacyRetrievalPort(deps: LegacyPortDeps): RetrievalPort {
       for (const cls of classes) {
         if (ranked.length >= max) break;
 
-        // type -> document -> chunks, all in best-first insertion order.
-        const byType = new Map<string, Map<string, EvidenceItem[]>>();
+        // type -> chunks, in best-first insertion order.
+        const byType = new Map<string, EvidenceItem[]>();
         for (const e of cls) {
-          const docs = byType.get(e.sourceType) ?? new Map<string, EvidenceItem[]>();
-          const doc = docs.get(e.sourceId) ?? [];
-          doc.push(e);
-          docs.set(e.sourceId, doc);
-          byType.set(e.sourceType, docs);
+          const items = byType.get(e.sourceType);
+          if (items) items.push(e);
+          else byType.set(e.sourceType, [e]);
         }
 
-        // Interleave documents within each type (rule 3).
-        const perType: EvidenceItem[][] = [...byType.values()].map((docs) => {
-          const lists = [...docs.values()];
-          if (lists.length <= 1) return lists[0] ?? [];
-          const out: EvidenceItem[] = [];
-          for (let round = 0; out.length < cls.length; round++) {
-            let added = false;
-            for (const l of lists) {
-              const item = l[round];
-              if (item) { out.push(item); added = true; }
-            }
-            if (!added) break;
-          }
-          return out;
-        });
+        // Spread each type over its documents (rule 3).
+        const perType: EvidenceItem[][] = [...byType.values()].map((items) => spreadOverFiles(items, (e) => e.sourceId, max));
 
         // Round-robin across types (rule 2), inside this status class only
         // (rule 1).
