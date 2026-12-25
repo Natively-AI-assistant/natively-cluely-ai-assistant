@@ -9,6 +9,9 @@ import path from 'node:path';
 /** The names this app gives such a picture: a UUID, with an optional prefix ("selective-", "phone-") or "-page" at the end. */
 const OUR_PICTURE = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?:-page)?\.(?:png|jpe?g|webp)$/i;
 
+/** The copy of a picture attached to the notes: "<time>-<its name>". Up to 3.3.3 it stayed after it had been described. */
+const ATTACHED_COPY = /^\d{13}-/;
+
 /** When this process started, on the clock file times use. */
 export const processStartedAt = (): number => Date.now() - process.uptime() * 1000;
 
@@ -17,12 +20,12 @@ export const processStartedAt = (): number => Date.now() - process.uptime() * 10
  * process's start, so nothing the running app wrote). Never throws; a folder
  * that is not there and a file Windows holds open are skipped.
  */
-export async function removeLeftoverPictures(dir: string, before: number = processStartedAt()): Promise<number> {
+export async function removeLeftoverPictures(dir: string, before: number = processStartedAt(), ours: RegExp = OUR_PICTURE): Promise<number> {
   let names: string[];
   try { names = await fs.promises.readdir(dir); } catch { return 0; }
   let removed = 0;
   for (const name of names) {
-    if (!OUR_PICTURE.test(name)) continue;
+    if (!ours.test(name)) continue;
     const file = path.join(dir, name);
     try {
       const stat = await fs.promises.lstat(file);
@@ -33,6 +36,10 @@ export async function removeLeftoverPictures(dir: string, before: number = proce
   }
   return removed;
 }
+
+/** The copies of attached pictures an earlier run left; the user's own files are elsewhere. */
+export const removeLeftoverAttachedCopies = (userData: string): Promise<number> =>
+  removeLeftoverPictures(path.join(userData, 'meeting-attachments'), undefined, ATTACHED_COPY);
 
 /** Delete these files now, before the process can end. Missing or locked files are skipped. */
 export function deletePicturesNow(files: Iterable<string>): void {
