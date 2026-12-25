@@ -115,10 +115,22 @@ export const CHUNKER_VERSION = 4;   // also covers dense (real-PDF) heading dete
 /**
  * The version of the chunks THIS content gets; the index hash is built from it.
  *
- * Splitting oversized blocks (2026-12-24) changed the chunks of the few files
- * that have one. A bump would have every user pay for embedding every file again.
+ * Splitting oversized blocks (2026-12-24) and keeping code with comments whole
+ * (2026-12-25) changed the chunks of the few files that have either. A bump would
+ * have every user pay for embedding every file again.
  */
-export const chunkerVersionOf = (content: string): string => `${CHUNKER_VERSION}${hasOversizedBlock(content) ? 's' : ''}`;
+export const chunkerVersionOf = (content: string): string =>
+  `${CHUNKER_VERSION}${hasOversizedBlock(content) ? 's' : ''}${hasHeadingLinesInCode(content) ? 'f' : ''}`;
+
+/** Does code in this file have lines that would count as headings outside of it? */
+function hasHeadingLinesInCode(content: string): boolean {
+  if (!content.includes('```') && !content.includes('~~~')) return false;
+  const lines = normalizeLineEndings(content).split('\n');
+  const code = linesInCode(lines);
+  if (code.size === 0) return false;
+  for (const i of headingsOf(lines, NO_LINES).keys()) if (code.has(i)) return true;
+  return false;
+}
 
 function hasOversizedBlock(content: string): boolean {
   const cap = DEFAULT_CHUNK_OPTIONS.maxBlockTokens;
@@ -157,6 +169,9 @@ export function normalizeLineEndings(text: string): string {
 const HEADING_RE = /^\s*(?:(#{1,6})\s+(.*)$|(\d+(?:\.\d+){0,3})\s+(\S.*)$)/;
 const PAGE_MARKER_RE = /^\s*\[Page\s+\d+\]\s*$/;
 const FENCE_RE = /^\s*(?:```|~~~)/;
+/** The marks that begin or end a code block, and what follows them on the line. */
+const FENCE_PARTS_RE = /^\s*(`+|~+)(.*)$/s;
+const NO_LINES: ReadonlySet<number> = new Set();
 /** A markdown table row. Two in a row make a table. */
 const TABLE_ROW_RE = /^\s*\|.*\|\s*$/;
 /** The line under a table's header: "|---|:--:|". */
@@ -176,6 +191,32 @@ function headingOf(line: string): Heading | null {
   // "2.1.3 Title" — depth is the number of dot-separated components.
   const num = m[3]!;
   return { level: num.split('.').length, text: `${num} ${m[4]!.trim()}` };
+}
+
+/**
+ * The lines inside code blocks. "# sort first" is a comment there and "200 OK" is output, but both read as
+ * headings: the code was cut at each of them, and no question got the whole of it (2026-12-25).
+ *
+ * "```js" ends nothing: the block before it has lost its end, and its lines count as text, as they always did.
+ * When a block that begins with a bare "```" has no end, any mark before it may be the one that is missing;
+ * which lines are code is a guess then, and none count as code.
+ */
+function linesInCode(lines: string[]): ReadonlySet<number> {
+  const inside = new Set<number>();
+  let open: { at: number; mark: string; named: boolean } | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    if (!FENCE_RE.test(lines[i])) continue;
+    const [, mark, rest] = FENCE_PARTS_RE.exec(lines[i])!;
+    if (mark[0] === '`' && rest.includes('`')) continue;                                          // ```inline```
+    if (open && (mark[0] !== open.mark[0] || mark.length < open.mark.length)) continue;           // a block shown inside this one
+    if (open && !rest.trim()) {
+      for (let k = open.at + 1; k < i; k++) inside.add(k);
+      open = null;
+    } else {
+      open = { at: i, mark, named: rest.trim() !== '' };
+    }
+  }
+  return open && !open.named ? NO_LINES : inside;
 }
 
 /**
@@ -382,11 +423,11 @@ const NUMERIC_VALUE_RE = /^[\d.,%$€£\s]+[A-Za-z%]{0,4}$/;
  * table used to switch plain-text detection off for the whole file (30 chunks
  * became 7; review finding). Two ATX lines, or one that opens the document.
  */
-function isMarkdown(lines: string[]): boolean {
+function isMarkdown(lines: string[], code: ReadonlySet<number>): boolean {
   let count = 0; let firstContent = -1;
   for (let i = 0; i < lines.length; i++) {
     if (firstContent < 0 && lines[i].trim()) firstContent = i;
-    if (ATX_RE.test(lines[i])) { count++; if (count >= 2 || i === firstContent) return true; }
+    if (ATX_RE.test(lines[i]) && !code.has(i)) { count++; if (count >= 2 || i === firstContent) return true; }
   }
   return false;
 }
@@ -487,10 +528,12 @@ function sentenceCaseCandidate(lines: string[], i: number): boolean {
   return looksLikeBody(lines[j]);
 }
 
-function plainTextHeadings(lines: string[]): Map<number, Heading> {
+function plainTextHeadings(lines: string[], code: ReadonlySet<number>): Map<number, Heading> {
   const out = new Map<number, Heading>();
-  if (isMarkdown(lines)) return out;
-  if (isDenseText(lines)) return dropEmptyHeadings(lines, denseTextHeadings(lines));
+  if (isMarkdown(lines, code)) return out;
+  // Last, so that a file without a heading in its code comes out as it always did.
+  const outside = (found: Map<number, Heading>) => dropEmptyHeadings(lines, new Map([...found].filter(([i]) => !code.has(i))));
+  if (isDenseText(lines)) return outside(denseTextHeadings(lines));
   const blank = (i: number) => i < 0 || i >= lines.length || lines[i].trim() === '' || PAGE_MARKER_RE.test(lines[i]);
   const found: Array<{ i: number; text: string }> = [];
   const labelled: Array<{ i: number; text: string }> = [];
@@ -526,7 +569,23 @@ function plainTextHeadings(lines: string[]): Map<number, Heading> {
     if ((counts.get(f.text.toLowerCase()) ?? 0) >= REPEATED_HEADING_MIN) continue;   // a recurring label, not a section
     out.set(f.i, { level: 2, text: f.text });
   }
-  return dropEmptyHeadings(lines, out);
+  return outside(out);
+}
+
+/** Every heading of a file, by line. */
+function headingsOf(lines: string[], code: ReadonlySet<number>): Map<number, Heading> {
+  const out = plainTextHeadings(lines, code);
+  // In dense text a wrapped line that happens to start with a number ("118
+  // minutes by Leopold Eklund.") matched the numbered-section rule: 70 false
+  // sections in one 70k handbook. There, only the dense detector may name a
+  // heading (it still recognises "2.1 Methods", with the continuation test).
+  if (!isMarkdown(lines, code) && isDenseText(lines)) return out;
+  for (let i = 0; i < lines.length; i++) {
+    if (out.has(i) || code.has(i) || PAGE_MARKER_RE.test(lines[i])) continue;
+    const h = headingOf(lines[i]);
+    if (h) out.set(i, h);
+  }
+  return out;
 }
 
 function parseSections(content: string): Section[] {
@@ -544,16 +603,10 @@ function parseSections(content: string): Section[] {
   };
 
   const lines = content.split('\n');
-  const plain = plainTextHeadings(lines);
-  const dense = !isMarkdown(lines) && isDenseText(lines);
+  const headings = headingsOf(lines, linesInCode(lines));
   for (let li = 0; li < lines.length; li++) {
     const line = lines[li];
-    if (PAGE_MARKER_RE.test(line)) { body.push(line); continue; }
-    // In dense text a wrapped line that happens to start with a number ("118
-    // minutes by Leopold Eklund.") matched the numbered-section rule: 70 false
-    // sections in one 70k handbook. There, only the dense detector may name a
-    // heading (it still recognises "2.1 Methods", with the continuation test).
-    const h = plain.get(li) ?? (dense ? null : headingOf(line));
+    const h = headings.get(li);
     if (!h) { body.push(line); continue; }
     flush();
     // Pop siblings and deeper levels; what remains is this heading's ancestry.
