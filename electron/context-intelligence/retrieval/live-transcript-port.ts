@@ -274,9 +274,10 @@ function prepareWindow(text: string): PreparedWindow {
 function mayRestate(p: PreparedWindow, q: { norm: string; words: Set<string> }): boolean {
   if (!q.norm) return false;
   if (q.words.size < 4) return p.norm.includes(q.norm);
-  let present = 0;
-  for (const w of q.words) if (p.norm.includes(w)) present++;
-  return present / q.words.size >= 0.9;
+  // Given up as soon as too many are missing: a pasted text is a question of thousands of words.
+  let present = q.words.size;
+  for (const w of q.words) if (!p.norm.includes(w) && --present / q.words.size < 0.9) return false;
+  return true;
 }
 
 function prepareQuery(query: string): { norm: string; words: Set<string> } {

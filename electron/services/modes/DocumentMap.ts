@@ -4,7 +4,7 @@
 
 import { normalizeLineEndings } from './semanticChunker';
 import { normalizeDocumentGroundedRetrievalQuery } from '../../llm/documentGroundedPrompt';
-import { includesPlannerTerm } from './retrievalTextMatch';
+import { includesPlannerTerm, textsHoldingPlannerTerms } from './retrievalTextMatch';
 //
 // WHY THIS EXISTS
 // ---------------
@@ -750,14 +750,15 @@ export function resolveTargetSections(query: string, map: DocumentMap): string[]
             return section ? tokenizeTitle(section.heading) : [];
         }),
     );
-    const extraContentTargets = map.sections
-        .filter((section) => section.num && section.body)
-        .filter((section) => {
-            const body = section.body.toLowerCase();
-            return [...qWords].some((word) => !titleTerms.has(word) && includesPlannerTerm(body, word));
-        })
-        .map((section) => section.num);
-    return [...new Set([...strongTitleTargets, ...extraContentTargets])].slice(0, 4);
+    const otherWords = [...qWords].filter((word) => !titleTerms.has(word));
+    const targets = new Set(strongTitleTargets);
+    for (const section of map.sections) {
+        if (targets.size >= 4) break;
+        if (!section.num || !section.body || targets.has(section.num)) continue;
+        const body = section.body.toLowerCase();
+        if (otherWords.some((word) => includesPlannerTerm(body, word))) targets.add(section.num);
+    }
+    return [...targets];
 }
 
 /**
@@ -796,13 +797,12 @@ function resolveByContent(query: string, map: DocumentMap, qOrdinals: Set<string
     if (contentWords.length === 0) return [];
     const sectionsWithBody = map.sections.filter(s => s.num && s.body);
     if (sectionsWithBody.length === 0) return [];
-    const lowerBodies = sectionsWithBody.map(s => s.body.toLowerCase());
     // Also lowercase each section heading (without number prefix) for the
     // title-word tiebreak below.
     const lowerHeadings = sectionsWithBody.map(s =>
         s.heading.toLowerCase().replace(/^\d+(?:\.\d+)*\s+/, ''),
     );
-    const holds = new Map(contentWords.map((w) => [w, lowerBodies.map((body) => includesPlannerTerm(body, w))]));
+    const holds = textsHoldingPlannerTerms(sectionsWithBody.map(s => s.body), contentWords);
     const sf = new Map(contentWords.map((w) => [w, holds.get(w)!.filter(Boolean).length]));
     const total = sectionsWithBody.length;
     const rarest = [...contentWords].sort((a, b) => (sf.get(a) || total) - (sf.get(b) || total))[0];
