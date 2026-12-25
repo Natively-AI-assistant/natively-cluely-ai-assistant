@@ -3331,6 +3331,11 @@ export class AppState {
           return await llmHelper.generateContentStructured(joinContents(contents), { dataScopes: ['profile_history'] });
         });
 
+        // A model on this device works on one request at a time and gives each up after two minutes.
+        if (typeof this.knowledgeOrchestrator.setOneCallAtATimeFn === 'function') {
+          this.knowledgeOrchestrator.setOneCallAtATimeFn(() => llmHelper.structuredAnswersOneAtATime());
+        }
+
         // Low-latency generation for LIVE negotiation coaching (spoken in real
         // time): Flash-first chain so the tactical note appears fast. The AOT
         // negotiation script + all extraction keep the quality-first fn above.
