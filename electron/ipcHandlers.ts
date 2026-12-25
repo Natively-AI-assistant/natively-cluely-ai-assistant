@@ -11556,7 +11556,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     return await listCustomRerankModels(endpoint, CredentialsManager.getInstance().getCustomRerankerApiKey?.());
   });
 
-  safeHandle('reranker:test', async (_evt, choice?: { model?: string }) => {
+  // `choice`: what the card shows, which need not be what is saved or in use.
+  safeHandle('reranker:test', async (_evt, choice?: { model?: string; provider?: string; endpoint?: string; apiKey?: string }) => {
     // Sends ONE real rerank request through the exact path retrieval uses, so a
     // green test cannot pass while the real call fails. A cheaper probe (a
     // /models read, say) would prove only that the key exists.
@@ -11571,9 +11572,16 @@ export function initializeIpcHandlers(appState: AppState): void {
     const stored = (settings.get('reranker') as any) || {};
     const { readHostedApiKey, readHostedModel } = require('./services/reranking/rerankerConfig');
     const { hostedRerankProvider } = require('./rag/hostedRerankProviders');
-    const provider = ['custom', 'jina', 'voyage', 'natively'].includes(stored.provider) ? stored.provider : 'openrouter';
+    // The card that was tested, not the reranker in use: "Test Connection" on the Custom Endpoint card asked
+    // OpenRouter, or said "works" for a server that was not running (2026-12-26).
+    const asked = typeof choice?.provider === 'string' && choice.provider ? choice.provider : stored.provider;
+    const provider = ['custom', 'jina', 'voyage', 'natively'].includes(asked) ? asked : 'openrouter';
+    const { normalizeCustomBaseUrl } = require('./rag/providers/CustomEmbeddingProvider') as typeof import('./rag/providers/CustomEmbeddingProvider');
+    const typedEndpoint = typeof choice?.endpoint === 'string' ? choice.endpoint.trim() : '';
+    const customEndpoint = provider === 'custom' ? normalizeCustomBaseUrl(typedEndpoint || settings.get('customRerankerEndpoint') || '') : '';
+    const typedKey = typeof choice?.apiKey === 'string' ? choice.apiKey.trim() : '';
     const descriptor = provider === 'custom' ? null : hostedRerankProvider(provider);
-    const model = (choice?.model || readHostedModel(stored) || '').trim();
+    const model = (choice?.model || readHostedModel({ ...stored, provider }) || '').trim();
 
     // The privacy gate applies to the test too. A "Test connection" button that
     // ignores it would be the one request a local-only user never consented to.
@@ -11583,7 +11591,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       const { customRerankPrivacyBlock } = require('./services/reranking/rerankerConfig');
       const blocked = provider === 'custom'
         ? customRerankPrivacyBlock({
-            customEndpoint: settings.get('customRerankerEndpoint') || undefined,
+            customEndpoint: customEndpoint || undefined,
             localOnly: isLocalOnlyMode(),
             referenceFilesScopeAllowed: referenceFilesScopeAllowed(),
           })
@@ -11593,9 +11601,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       if (blocked) return { success: false, error: blocked, message: describeIneligibility(blocked) };
     }
 
-    const baseUrl = provider === 'custom'
-      ? (settings.get('customRerankerEndpoint') || '')
-      : descriptor?.baseUrl;
+    const baseUrl = provider === 'custom' ? customEndpoint : descriptor?.baseUrl;
 
     if (!baseUrl) {
       return { success: false, error: 'no_endpoint', message: 'No endpoint is configured for this reranker provider.' };
@@ -11606,7 +11612,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       providerId: provider,
       allowAnonymousApiKey: provider === 'custom',
       wire: descriptor?.wire,
-      getApiKey: () => readHostedApiKey(provider),
+      getApiKey: () => typedKey || readHostedApiKey(provider),
       getModel: () => model,
     });
 
