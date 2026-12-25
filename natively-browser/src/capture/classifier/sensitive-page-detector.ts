@@ -39,8 +39,8 @@ const SENSITIVE_URL_TOKENS = [
   '/2fa', '/mfa', '/reset-password', '/checkout', '/payment', '/billing/pay',
 ];
 
-/** Banks of another kind: data.worldbank.org, question-bank.collegeboard.org, nationalevacaturebank.nl, and a "Datenbank". A gene bank only as the whole name: volkswagenbank.de ends the same way. */
-const NO_BANK = /^\w*(?:world|data|daten|food|voedsel|question|quiz|exam|problem|blood|bio|power|test|item|word|phrase|kennis|seed|job|vacature|image|beeld|sound|werk|soft|garten|hantel|sitz|eck|holz|dreh|hobel|schlaf|bur|eye|milk|tissue|sperm|tool|time|memory|clothes|baby|river|west|left|right|sand|ew|fair|mounte|idee|ideen)bank$|^gene?bank$/;
+/** Banks of another kind: data.worldbank.org, question-bank.collegeboard.org, nationalevacaturebank.nl, and a "Datenbank". The short words count only as the whole name: volkswagenbank.de ends like a gene bank, eastwestbank.com like a west bank. */
+const NO_BANK = /^\w*(?:world|data|daten|food|voedsel|question|quiz|exam|problem|blood|bio|power|test|item|word|phrase|kennis|seed|job|vacature|image|beeld|sound|werk|soft|garten|hantel|sitz|eck|holz|dreh|hobel|schlaf|idee|ideen)bank$|^(?:gene?|bur|eye|milk|tissue|sperm|tool|time|memory|clothes|baby|river|west|left|right|sand|ew|fair|mounte)bank$/;
 /** A university or an authority is no bank either, unless it says "banking": internetbanking.caixa.gov.br is a state bank's. */
 const NO_BANK_HOST = /\.(?:edu|gov|mil)(?:\.[a-z]{2})?$|\.ac\.[a-z]{2}$/;
 /** Sites that show anybody's project: simple-bank.vercel.app is a demo. */
