@@ -1329,7 +1329,9 @@ test('history shed for budget takes its carried screenshots with it, so no image
   assert.doesNotMatch(squeezed.userPrompt, /earlier screenshot/);
 });
 
-/** Drives the REAL streamDirectAssistFrozen boundary on a bare prototype: only
+/** Drives the REAL streamDirectAssist boundary on a bare prototype (the entrance
+ *  the service uses: called one step further in, these tests never noticed that
+ *  the earlier screenshots were left behind there, 2026-12-25): only
  *  the provider call and the two policy lookups are stubbed, so the actual
  *  ordering of the image checks is what runs. Returns what the provider was
  *  handed. */
@@ -1355,9 +1357,7 @@ async function dispatchDirect(request, { deniedScopes = [], imagesAllowed = true
   self.streamWithDeepseek = (userPrompt) => record(userPrompt, []);
 
   const chunks = [];
-  for await (const chunk of LLMHelper.prototype.streamDirectAssistFrozen.call(
-    self, request, null, null, undefined,
-  )) {
+  for await (const chunk of LLMHelper.prototype.streamDirectAssist.call(self, request)) {
     chunks.push(chunk);
   }
   return { ...seen, chunks };
