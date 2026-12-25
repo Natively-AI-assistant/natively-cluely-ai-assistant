@@ -12,6 +12,7 @@ import {
     type NotesWindowBounds,
 } from "./utils/notesWindowPolicy"
 import { WindowReadiness } from "./utils/windowReadiness"
+import { allowRespawn, onRendererGone } from "./utils/rendererLiveness"
 
 // Same isDev predicate as the other window helpers: a packaged launch never
 // points at a dev server.
@@ -38,6 +39,7 @@ export class NotesWindowHelper {
     private contentProtection = false
     private quitting = false
     private saveTimer: NodeJS.Timeout | null = null
+    private readonly respawnHistory: number[] = []
     private visibilityListener: ((visible: boolean) => void) | null = null
     private closedByUserListener: (() => void) | null = null
 
@@ -194,6 +196,28 @@ export class NotesWindowHelper {
         this.saveTimer = setTimeout(() => { this.saveTimer = null; this.saveState() }, 500)
     }
 
+    /**
+     * The page is gone (crash, out of memory). Nothing reloads it, and the
+     * window stayed up empty, also when it was closed and opened again, until
+     * the app was restarted (2026-12-25). The notes are in main, so a window
+     * that was up comes back with them, without focus; one that was hidden is
+     * built at its next open. At most three times a minute, never while quitting.
+     */
+    private discardDeadWindow(win: BrowserWindow): void {
+        if (this.window !== win || win.isDestroyed()) return
+        const wasUp = win.isVisible() || this.isOpening()
+        // A session typing into it ends with it (the hook swallows keys).
+        this.stealthTyping()?.stopIfTarget('notes')
+        this.saveState()
+        this.readiness?.dispose()
+        this.readiness = null
+        this.window = null
+        win.destroy()
+        if (!wasUp) return
+        if (!this.quitting && allowRespawn(this.respawnHistory, Date.now())) this.open({ activate: false })
+        else this.visibilityListener?.(false)
+    }
+
     private createWindow(): BrowserWindow | null {
         const saved = this.readState()
         const bounds: NotesWindowBounds = resolveNotesWindowBounds(saved, screen.getAllDisplays().map((d) => d.workArea))
@@ -213,6 +237,7 @@ export class NotesWindowHelper {
         this.window = win
         const readiness = new WindowReadiness()
         this.readiness = readiness
+        onRendererGone(win, () => this.discardDeadWindow(win))
         const applied = applyNotesWindowPlatformBehaviour(win, process.platform, this.contentProtection)
         // Windows: never activated by a click, as the overlay (WS_EX_NOACTIVATE
         // via windowsFocusPolicy). Typing goes through the keyboard hook. Skipped

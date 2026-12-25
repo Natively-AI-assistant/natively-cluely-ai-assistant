@@ -14103,7 +14103,6 @@ if (process.env.THINKING_MATRIX === '1') {
     tellRendererGone(urlNow, details);
     // A crash left a dump: read it once it is written (diagnostics/crashReports.ts).
     if (isProcessCrashReason(details?.reason)) scheduleCrashScan(20_000);
-    stopAppManagedHindsight('render-process-gone');
 
     // RECOVERY (2026-07-10): a renderer crash (e.g. the Fontations font trap on
     // macOS 26/27 — see the disable-features mitigation at top-of-module) kills
@@ -14136,6 +14135,9 @@ if (process.env.THINKING_MATRIX === '1') {
       // land here and close the database anyway, leaving the surviving app on a
       // dead handle for the rest of the session.
       if (appState.isQuitting?.()) {
+        // The memory server too: it was stopped for any page of a running app,
+        // and stayed off until the next start (2026-12-25).
+        stopAppManagedHindsight('render-process-gone');
         emergencyCloseDatabase('render-process-gone');
       } else {
         logToFile(`[main] render-process-gone: non-crash reason=${reason} — not reloading, DB left open`);
@@ -14146,9 +14148,9 @@ if (process.env.THINKING_MATRIX === '1') {
     // Only auto-reload real user-facing windows. Transient/hidden helpers
     // (cropper = screenshot overlay; model-selector = hidden preload with a
     // known forceRestartOllama side-effect) should NOT be blindly reloaded.
-    // Both replace their own dead window with a new hidden one instead
-    // (discardDeadWindow in each helper): at most three times a minute, and
-    // never while quitting. A rebuilt picker loads its list as the startup one
+    // Both replace their own dead window with a new hidden one instead, and
+    // the notes window with one that shows again (discardDeadWindow in each
+    // helper): at most three times a minute, and never while quitting. A rebuilt picker loads its list as the startup one
     // does, so it restarts Ollama only if Ollama is not answering. Reload
     // launcher / settings / overlay / aux floating chrome.
     const isRecoverableWindow =
@@ -14208,6 +14210,7 @@ if (process.env.THINKING_MATRIX === '1') {
       // terminal sequence runs AFTER they have seen the message. We told them
       // to restart, so actually end the process — leaving it alive here meant
       // the app kept running on a closed database if they ignored the dialog.
+      stopAppManagedHindsight('render-process-gone-loop-giveup');
       terminateAfterFatalError('render-process-gone-loop-giveup', 1);
       return;
     }
