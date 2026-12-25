@@ -48,6 +48,20 @@ const LINES = {
     ['How would you design a rate limiter?', 'So how would I design a rate limiter', false],
     ['Thank you.', 'Thank you', false],
   ],
+  // A name in another script does not make it a text of that script: with one Japanese word in an English
+  // question the whole of it had to be repeated sign by sign.
+  'English and German with a name in another script': [
+    ['Is the office in 東京 open on Monday?', 'is the office in 東京 open on monday', true],
+    ['Have you worked with the team in 上海 before?', 'have you worked with the team in 上海 before', true],
+    ['So, what did you do for the team in 上海 last year?', 'what did you do for the team in 上海', true],
+    ['Wie lange waren Sie bei 楽天 in der Entwicklung?', 'wie lange waren sie bei 楽天 in der entwicklung', true],
+    ['Did you work with the team in กรุงเทพ last year?', 'did you work with the team in กรุงเทพ last year', true],
+    ['Did you work with the team in กรุงเทพ last year?', 'yes, I led the team in กรุงเทพ for two years', false],
+  ],
+  'Japanese with an English word': [
+    ['Kubernetesを使った経験はありますか？', 'Kubernetesを使った経験はありますか', true],
+    ['Kubernetesを使った経験はありますか？', 'Kubernetesは使ったことがありません', false],
+  ],
   Hindi: [
     ['आपने पिछली कंपनी में क्या काम किया था?', 'पिछली कंपनी में क्या काम किया था', true],
     ['आपने पिछली कंपनी में क्या काम किया था?', 'मैंने गोदाम का सॉफ़्टवेयर बनाया था', false],

@@ -45,6 +45,24 @@ const ACTION_PATTERNS = [
 const bare = (word: string): string => word.toLowerCase().replace(/[.,!?;:…。、！？]/g, '');
 
 /**
+ * "Mm, I see" and "well, umm, no" are sounds; "12 mm", "$40 MM", "an MMM" (marketing mix model),
+ * "Umm Qasr" and ", mm. kuvat" (Finnish: among others) are words.
+ */
+function isSound(word: string, i: number, all: string[]): boolean {
+    const sound = bare(word);
+    if (!SOUNDS.has(sound)) return false;
+    if (sound.includes('-')) return true;
+    if (/^\P{L}*\p{Lu}{2}/u.test(word)) return false;
+    const before = all[i - 1] ?? '';
+    const after = all[i + 1] ?? '';
+    if (/^mm+$/.test(sound)) {
+        const apart = !before || (/[^\p{L}\p{N}]$/u.test(before) && !/\d\W*$/.test(before));
+        return apart && (all.length === 1 || /^M|\P{L}$/u.test(word)) && !(word.endsWith('.') && /^\p{Ll}/u.test(after));
+    }
+    return !(word === 'Umm' && /^\p{Lu}(?!['’]|$)/u.test(after));
+}
+
+/**
  * The words as they were said, without the sounds between them.
  *
  * Until 2026-12-25 "like", "right", "sure", "yes" and others were deleted
@@ -52,7 +70,7 @@ const bare = (word: string): string => word.toLowerCase().replace(/[.,!?;:…。
  * is what the answers about a meeting are written from.
  */
 function cleanText(text: string): string {
-    return text.trim().split(/\s+/).filter(word => !SOUNDS.has(bare(word))).join(' ')
+    return text.trim().split(/\s+/).filter((word, i, all) => !isSound(word, i, all)).join(' ')
         .replace(/\s+([.,!?;:])/g, '$1')
         .replace(/([.,!?;:])\1+/g, '$1');
 }
