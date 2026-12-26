@@ -176,8 +176,10 @@ function isInlineMathBody(body: string): boolean {
   // "formula" for good).
   // "2H^+", "4e^-", "0^+": there the sign is the exponent.
   // "1/|V|", "0=f'": a bar that closes a pair, and a prime.
-  // A bar between two prices closes nothing: "$10/month|Pro|$20/month".
-  const closed = /\^[+\-*]$/.test(body) || /[A-Za-z)]'+$/.test(body) || /[=+\-*/^~≈<>([{,]\s*\|[^|\s](?:[^|]*[^|\s])?\|$/.test(body);
+  // Bars between two prices close nothing, "$10/month|Pro|$20/month": there words stand, in a formula letters and commands.
+  const bare = body.replace(/\\(?:text|mathrm|operatorname)\s*\{[^}]*\}|\\[A-Za-z]+/g, ' ');
+  const pairs = body.endsWith('|') && body.split('|').length % 2 === 1 && !/[A-Za-z]{3}|^[\d.,]+\s*\/\s*[A-Za-z]{2}/.test(bare);
+  const closed = /\^[+\-*]$/.test(body) || /[A-Za-z)]'+$/.test(body) || pairs;
   if (/[=+\-*/^~≈<>([{"'“‘–—→|]$/.test(body) && !closed) return false;
   return /^\d$/.test(body) || /[=+\-*/^]/.test(body);
 }
