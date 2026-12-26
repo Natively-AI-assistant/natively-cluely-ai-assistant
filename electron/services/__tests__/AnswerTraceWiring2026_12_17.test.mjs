@@ -1164,7 +1164,10 @@ describe('who answered, through the real dispatch', () => {
       }
       const after = (ms, message) => async function* () { await sleep(ms); throw new Error(message) }
       // The retry is refused at once while the first call is still out: the chain throws the refusal, as before.
-      const both = await run(after(30, '429'), after(0, 'held back'))
+      // In that order whatever the computer is busy with: two timers of 5 and 30 ms came due together on a loaded Mac.
+      let refused
+      const retryRefused = new Promise((r) => { refused = r })
+      const both = await run(async function* () { await retryRefused; await sleep(10); throw new Error('429') }, async function* () { refused(); throw new Error('held back') })
       assert.equal(both.error, 'held back')
       assert.deepEqual(both.told, [['a', 'held back'], ['a', '429'], ['a', 'held back']])
       // The retry answers: the first call is cancelled, which is not a failure.
