@@ -923,7 +923,7 @@ export const ZH_GENERATED: Record<string, string> = {
     "Uses standard OpenAI keys": "Uses standard OpenAI keys",
     "Debug logging": "调试日志",
     "Usage statistics": "使用统计",
-    "Sends which features are used and how often. Never what you say, see or type.": "发送使用了哪些功能及其使用频率。绝不发送您所说、所见或所输入的内容。",
+    "Sends which features are used, how the app is set up, and errors. Never what you say, see or type.": "发送使用了哪些功能、应用的设置情况以及错误。绝不发送您所说、所见或所输入的内容。",
     "Version": "版本",
     "Via Docker (One command with local PostgreSQL):": "Via Docker (One command with local PostgreSQL):",
     "Via Pip (Bare metal Python service):": "Via Pip (Bare metal Python service):",

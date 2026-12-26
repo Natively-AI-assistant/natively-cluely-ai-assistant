@@ -3370,7 +3370,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             <div>
                                                                 <h3 className="settings-title text-text-primary">{t('Usage statistics')}</h3>
                                                                 <p className="text-xs text-text-secondary mt-0.5">
-                                                                    {t('Sends which features are used and how often. Never what you say, see or type.')}
+                                                                    {t('Sends which features are used, how the app is set up, and errors. Never what you say, see or type.')}
                                                                 </p>
                                                             </div>
                                                         </div>

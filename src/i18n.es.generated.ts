@@ -924,7 +924,7 @@ export const ES_GENERATED: Record<string, string> = {
     "Uses standard OpenAI keys": "Uses standard OpenAI keys",
     "Debug logging": "Registro de depuración",
     "Usage statistics": "Estadísticas de uso",
-    "Sends which features are used and how often. Never what you say, see or type.": "Envía qué funciones se usan y con qué frecuencia. Nunca lo que dices, ves o escribes.",
+    "Sends which features are used, how the app is set up, and errors. Never what you say, see or type.": "Envía qué funciones se usan, cómo está configurada la app y los errores. Nunca lo que dices, ves o escribes.",
     "Version": "Versión",
     "Via Docker (One command with local PostgreSQL):": "Via Docker (One command with local PostgreSQL):",
     "Via Pip (Bare metal Python service):": "Via Pip (Bare metal Python service):",

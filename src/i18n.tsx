@@ -316,7 +316,7 @@ const RU: Record<string, string> = {
     'Do not save meetings': 'Не сохранять встречи',
     'Debug logging': 'Отладочное журналирование',
     'Usage statistics': 'Статистика использования',
-    'Sends which features are used and how often. Never what you say, see or type.': 'Отправляет сведения о том, какие функции используются и как часто. То, что вы говорите, видите или печатаете, не отправляется.',
+    'Sends which features are used, how the app is set up, and errors. Never what you say, see or type.': 'Отправляет сведения о том, какие функции используются, как настроено приложение, и об ошибках. То, что вы говорите, видите или печатаете, не отправляется.',
     'Print detailed audio, STT, and pipeline diagnostics': 'Выводить подробную диагностику звука, STT и пайплайна',
     'Interviewer Transcript': 'Транскрипт интервьюера',
     'Show real-time transcription of the interviewer': 'Показывать транскрипцию интервьюера в реальном времени',

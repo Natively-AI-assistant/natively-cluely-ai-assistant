@@ -19,7 +19,7 @@ const overlay = read('../SettingsOverlay.tsx');
 const row = overlay.slice(overlay.indexOf('{/* Usage statistics */}'), overlay.indexOf('{/* Debug Logging */}'));
 
 const LABEL = 'Usage statistics';
-const DESC = 'Sends which features are used and how often. Never what you say, see or type.';
+const DESC = 'Sends which features are used, how the app is set up, and errors. Never what you say, see or type.';
 
 test('the row sits directly above Debug logging, inside the advanced section', () => {
   assert.ok(row.length > 0, 'the Usage statistics row must come before the Debug Logging row');

@@ -924,7 +924,7 @@ export const JA_GENERATED: Record<string, string> = {
     'Uses standard OpenAI keys': '標準的な OpenAI キーを使用',
     'Debug logging': 'デバッグログ',
     'Usage statistics': '利用統計',
-    'Sends which features are used and how often. Never what you say, see or type.': 'どの機能がどのくらい使われたかを送信します。話した内容、見た内容、入力した内容は送信しません。',
+    'Sends which features are used, how the app is set up, and errors. Never what you say, see or type.': 'どの機能が使われたか、アプリの設定内容、エラーを送信します。話した内容、見た内容、入力した内容は送信しません。',
     'Version': 'バージョン',
     'Via Docker (One command with local PostgreSQL):': 'Docker 経由（ローカル PostgreSQL と一緒に 1 コマンドで）：',
     'Via Pip (Bare metal Python service):': 'Pip 経由（ベアメタルの Python サービス）：',
