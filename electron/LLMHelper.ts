@@ -7765,6 +7765,7 @@ let isMultimodal = !!(imagePaths?.length);
     // (2026-12-26). After 8 s the ladder still goes on to the next provider or try, for a request that got lost, but
     // the first one keeps running until 30 s after the first was sent, and whichever answers first is the answer.
     const over = new AbortController();
+    const untilOver = signal ? AbortSignal.any([signal, over.signal]) : over.signal;
     const stillRunning: Promise<void>[] = [];
     let answerLate: (text: string) => void = () => {};
     const lateAnswer = new Promise<string>((resolve) => { answerLate = resolve; });
@@ -7773,19 +7774,23 @@ let isMultimodal = !!(imagePaths?.length);
       firstAskedAt ||= Date.now();
       const asked = this.generateWithNatively(message, undefined, undefined, {
         purpose: 'extraction',
-        signal: signal ? AbortSignal.any([signal, over.signal]) : over.signal,
+        signal: untilOver,
         timeoutMs: Math.max(STRUCTURED_NEXT_TRY_MS, NATIVELY_LONG_TEXT_TIMEOUT_MS - (Date.now() - firstAskedAt)),
       });
       let timer: ReturnType<typeof setTimeout> | undefined;
       const slow = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), STRUCTURED_NEXT_TRY_MS); });
       const text = await Promise.race([asked, slow]).finally(() => clearTimeout(timer));
       if (text !== null) return text;
+      const waiting = `no answer within ${STRUCTURED_NEXT_TRY_MS / 1000} s; it keeps running`;
+      // Why it failed in the end, unless a later try already said so (a used up allowance, an HTTP 500).
+      const failed = (reason: string) => { if (lastFailureByProvider.get('Natively API') === waiting) lastFailureByProvider.set('Natively API', reason.slice(0, 240)); };
       stillRunning.push(asked.then((late) => {
-        if (!late?.trim() || stopped()) return;
+        if (stopped()) return;
+        if (!late?.trim()) return failed('empty response');
         console.log(`[LLMHelper] ✅ Structured generation succeeded with Natively API, ${Math.round((Date.now() - firstAskedAt) / 1000)} s after the first request`);
         answerLate(late);
-      }, (error: any) => { lastFailureByProvider.set('Natively API', String(error?.message ?? error).slice(0, 240)); }));
-      throw new Error(`no answer within ${STRUCTURED_NEXT_TRY_MS / 1000} s; it keeps running`);
+      }, (error: any) => failed(String(error?.message ?? error))));
+      throw new Error(waiting);
     };
 
     // Priority 8: Natively API — used when no other provider is available, or as final fallback
@@ -7847,7 +7852,7 @@ let isMultimodal = !!(imagePaths?.length);
       const arModel = this.agentRouterAutoModel(AGENTROUTER_DEFAULT_MODEL);
       providers.push({
         name: `AgentRouter (${agentRouterWireModel(arModel)})`,
-        execute: () => this.generateWithAgentRouter(message, undefined, undefined, arModel, signal, { temperature: 0.4 }),
+        execute: () => this.generateWithAgentRouter(message, undefined, undefined, arModel, untilOver, { temperature: 0.4 }),
       });
     }
 
