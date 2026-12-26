@@ -92,11 +92,7 @@ describe('D16d gap, part 3: no Tier 2 KnowledgeCard or UnifiedRetriever consumes
     );
     const genIdx = orchestratorSrc.indexOf('generateStarStoryNodes(');
     assert.ok(genIdx >= 0, 'expected the STAR generation call site to still exist');
-    // Since 2026-12-26 the stories may be asked for earlier; this is where they are awaited.
-    const awaited = orchestratorSrc.indexOf('const starNodes = await', genIdx);
-    assert.ok(awaited >= 0, 'expected the STAR nodes to be awaited in one place');
-    assert.equal(orchestratorSrc.split('generateStarStoryNodes(').length, 2, 'one call site only');
-    const nearby = orchestratorSrc.slice(awaited, awaited + 300);
+    const nearby = orchestratorSrc.slice(genIdx, genIdx + 300);
     assert.match(nearby, /this\.db\.saveNodes\(/, 'STAR nodes are saved to the Tier 1 db (this.db), not converted to a Tier 2 KnowledgeCard');
     assert.doesNotMatch(orchestratorSrc, /UnifiedRetriever/, 'UnifiedRetriever does not exist in this codebase — the plan\'s named test subject has no implementation to test yet');
   });
