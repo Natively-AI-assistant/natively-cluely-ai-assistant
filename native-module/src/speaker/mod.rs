@@ -8,6 +8,10 @@ pub mod stop_signal;
 /// platform; only windows.rs uses it).
 pub mod loopback_target;
 
+/// How the Windows loopback empties the endpoint buffer (pure, tested on every
+/// platform; only windows.rs uses it).
+pub mod packets;
+
 #[cfg(target_os = "macos")]
 pub mod audio_capture_permission;
 #[cfg(target_os = "macos")]
