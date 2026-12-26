@@ -204,9 +204,10 @@ describe('corrupt local model purge', () => {
         // The wiring, not just the predicate: a classifier nothing calls fixes nothing.
         const helper = whisperSrc.slice(whisperSrc.indexOf('private modelLoadFailure(message: string): Error {'));
         const body = helper.slice(0, helper.indexOf('\n    }\n'));
-        const guardIdx = body.indexOf("if (classifyLocalModelLoadFailure(message, ctx) === 'corrupt-files') {");
+        const kindIdx = body.indexOf('const kind = classifyLocalModelLoadFailure(message, ctx);');
+        const guardIdx = body.indexOf("if (kind === 'corrupt-files') {");
         const purgeIdx = body.indexOf('purgeCorruptModel(this.modelId');
-        assert.ok(guardIdx > -1, 'the purge must be gated on the corruption classifier');
+        assert.ok(kindIdx > -1 && guardIdx > kindIdx, 'the purge must be gated on the corruption classifier');
         assert.ok(purgeIdx > guardIdx, 'the guard must wrap the purge, not follow it');
         assert.equal(whisperSrc.split('purgeCorruptModel(this.modelId').length - 1, 1,
             'exactly one purge site: every load failure goes through modelLoadFailure()');
