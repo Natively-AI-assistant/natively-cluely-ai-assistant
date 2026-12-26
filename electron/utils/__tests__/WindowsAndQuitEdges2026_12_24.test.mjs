@@ -178,7 +178,9 @@ test('Quit asked for twice: the second waits for the first, and the app quits on
   const fakes = {
     './rag/providers/LocalEmbeddingProvider': { LocalEmbeddingProvider: { hasInFlightWorkForQuit: () => true, shutdownAllForQuit: () => new Promise((r) => { finish = () => r(['idle']); }) } },
     './utils/onnxWorkerShutdown': { liveOnnxWorkerCount: () => 1, retireAllOnnxWorkers: async () => ({ asked: 1, stillAlive: 0 }) },
+    './services/StealthKeyboardManager': { StealthKeyboardManager: { getInstance: () => ({ stopForQuit: () => hookEnds++ }) } },
   };
+  let hookEnds = 0;
   const defer = new Function('require', 'app', 'appState', 'console', `${code}; return deferQuitForLocalEmbeddingDrain;`)(
     (id) => fakes[id], { quit: () => done.push(defer(event())) }, { setQuitting() {} }, { log() {}, warn() {} },
   );
@@ -189,6 +191,7 @@ test('Quit asked for twice: the second waits for the first, and the app quits on
   assert.equal(defer(second), true);
   assert.deepEqual([first.prevented, second.prevented], [1, 1]);
   assert.deepEqual(done, []);
+  assert.equal(hookEnds, 1, 'the keyboard is free while it waits');
   finish();
   await flush();
   assert.deepEqual(done, [false], 'the quit it asks for itself goes through');
