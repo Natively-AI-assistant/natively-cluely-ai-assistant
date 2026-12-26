@@ -51,6 +51,18 @@ export function throughLockSync<T>(op: () => T): T {
     return whileLocked(op, sleepSync);
 }
 
+/** The same without holding up the main process, for a file that may be held longer (a picture, a copy). */
+export async function throughLock<T>(op: () => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await op();
+        } catch (err: any) {
+            if (!LOCK_CODES.has(err?.code) || attempt >= LOCK_RETRY_WAITS_MS.length) throw err;
+            await new Promise((resolve) => setTimeout(resolve, LOCK_RETRY_WAITS_MS[attempt]));
+        }
+    }
+}
+
 /** Writes `data` to `file` whole or not at all. Throws when it could not. */
 export function writeFileAtomicSync(file: string, data: string | Buffer, opts: { mode?: number } & AtomicFileDeps = {}): void {
     const rename = opts.rename ?? ((from: string, to: string) => fs.renameSync(from, to));

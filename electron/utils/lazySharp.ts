@@ -9,9 +9,19 @@ type MakeSharp = {
   (input?: SharpInput | Array<SharpInput>, options?: SharpOptions): Sharp;
 };
 
+let ready = false;
+
 const sharp: MakeSharp = (...args: unknown[]) => {
   const loaded = require('sharp');
-  return (loaded.default ?? loaded)(...args);
+  const make = loaded.default ?? loaded;
+  if (!ready) {
+    ready = true;
+    // libvips keeps a JPEG or WebP it opened by path open, for a next time. Windows does not delete an open file:
+    // the pictures the app deletes after use (attached to the notes, the smaller copies for the AI) stayed on disk
+    // until the next start. macOS deletes them all the same.
+    if (process.platform === 'win32') make.cache(false);
+  }
+  return make(...args);
 };
 
 export default sharp;
