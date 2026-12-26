@@ -19,6 +19,7 @@ import type { TrialUsage, TrialLimits } from './types/nativelyUsage';
 import { FreeTrialModal }       from "./components/trial/FreeTrialModal"
 import { CheckoutHelpPrompt }   from "./components/CheckoutHelpPrompt"
 import { KeyArrivalPrompt }     from "./components/KeyArrivalPrompt"
+import { askForKey }            from "./lib/keyArrival.mjs"
 import { usageForEndedCard }    from "./lib/trial/endedTrialUsage.mjs"
 import { OrchestratorProvider, OrchestratedToasterHost, setUserState as setOrchestratorUserState, emitOrchestratorEvent } from "./components/onboarding/OrchestratedToasterHost"
 import { LauncherGuide } from "./components/guide/LauncherGuide"
@@ -1704,6 +1705,7 @@ const App: React.FC = () => {
               // settleExpiredTrial). Standard has no modes access.
               await window.electronAPI?.modesSetActive?.(null).catch(() => {});
             }}
+            onHaveKey={() => askForKey()}
             onDone={(reason) => {
               setShowTrialExpiredModal(false);
               setTrialEndedDue(false);
