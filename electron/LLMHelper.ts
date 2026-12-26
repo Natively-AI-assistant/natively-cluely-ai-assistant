@@ -16661,6 +16661,28 @@ let isMultimodal = !!(imagePaths?.length);
     return null;
   }
 
+  /**
+   * The AI in use and the fast model, for the setup report (telemetry/setupCore.mjs,
+   * which sends a model the user runs as 'custom'). With Ollama selected, also that
+   * model's own row of its list: size and precision. Never throws.
+   */
+  public async describeSetup(): Promise<{ provider?: string; model?: string; fastProvider?: string; fastModel?: string; ollama?: unknown }> {
+    const out: { provider?: string; model?: string; fastProvider?: string; fastModel?: string; ollama?: unknown } = {};
+    try { Object.assign(out, this.getDirectAssistSelection()); } catch { /* none selected */ }
+    try {
+      const fast = this.fastModelId;
+      if (fast) { out.fastModel = fast; out.fastProvider = this.classifyCloudModel(fast)?.provider ?? 'custom'; }
+    } catch { /* no fast model */ }
+    if (out.provider === 'ollama') {
+      try {
+        const res = await fetch(`${this.ollamaUrl.replace('localhost', '127.0.0.1')}/api/tags`, { signal: AbortSignal.timeout(1500) });
+        const list = res.ok ? ((await res.json()) as { models?: Array<{ name?: string }> }).models : undefined;
+        out.ollama = list?.find((m) => m?.name === out.model || m?.name === `${out.model}:latest`);
+      } catch { /* not running: the name still goes */ }
+    }
+    return out;
+  }
+
   public getDirectAssistSelection(): DirectAssistSelection {
     let provider: DirectAssistProvider;
     let model: string;

@@ -538,5 +538,5 @@ test('child_gone: which helper crashed, why, its code; the speech process by nam
   const at = main.indexOf("app.on('child-process-gone'");
   const handler = main.slice(at, main.indexOf('\n  });', at));
   assert.match(handler, /if \(appState\.isQuitting\?\.\(\)\) \{[\s\S]*?return;\s*\}/, 'nothing while quitting');
-  assert.match(handler, /if \(isProcessCrashReason\(details\?\.reason\)\) \{[\s\S]*childGoneProps\(details, getDiagnosticState\(\)\)[\s\S]*name: 'child_gone', status: 'error'[\s\S]*scheduleCrashScan\(20_000\);/);
+  assert.match(handler, /if \(isProcessCrashReason\(details\?\.reason\)\) \{[\s\S]*childGoneProps\(details, \{ \.\.\.getDiagnosticState\(\), lastEvents: lastEvents\(\) \}\)[\s\S]*name: 'child_gone', status: 'error'[\s\S]*scheduleCrashScan\(20_000\);/);
 });

@@ -407,6 +407,7 @@ describe('resourceCore: memory and CPU from the heartbeat', () => {
     assert.equal(totalsFromMetrics([{ type: 'Tab' }]), null)
   })
 
+  // Since 2026-12-26 both say which part of the app held the memory; one memory_high per step (LocalModelDiagnostics2026_12_26 has the steps).
   test('memory_high goes once per run past 1,536 MB; meeting and run summaries each once', () => {
     const out = []
     const mon = createResourceMonitor({ emit: (name, props) => out.push([name, props]) })
@@ -418,22 +419,22 @@ describe('resourceCore: memory and CPU from the heartbeat', () => {
     mon.meetingStarted()
     mon.sample([metric('Browser', 1000 * 1024, 20, 1), metric('GPU', 600 * 1024, 40, 2)])
     mon.sample([metric('Browser', 2000 * 1024, 30, 1)])
-    assert.deepEqual(out, [['memory_high', { mem_mb: 1600 }]])
+    assert.deepEqual(out, [['memory_high', { step_mb: 1536, mem_mb: 1600, main_mb: 1000, gpu_mb: 600 }]])
     mon.meetingEnded()
     mon.meetingEnded()
-    assert.deepEqual(out[1], ['resource_summary', { scope: 'meeting', mem_peak_mb: 2000, mem_mean_mb: 1800, cpu_peak_pct: 60, cpu_mean_pct: 45, samples: 2 }])
+    assert.deepEqual(out[1], ['resource_summary', { scope: 'meeting', mem_peak_mb: 2000, mem_mean_mb: 1800, cpu_peak_pct: 60, cpu_mean_pct: 45, samples: 2, main_mb: 2000 }])
     assert.equal(out.length, 2)
     mon.meetingStarted()
     mon.runEnded()
     mon.runEnded()
     assert.deepEqual(out.slice(2), [
       ['resource_summary', { scope: 'meeting', samples: 0 }],
-      ['resource_summary', { scope: 'run', mem_peak_mb: 2000, mem_mean_mb: 1712, cpu_peak_pct: 60, cpu_mean_pct: 33.3, samples: 3 }],
+      ['resource_summary', { scope: 'run', mem_peak_mb: 2000, mem_mean_mb: 1712, cpu_peak_pct: 60, cpu_mean_pct: 33.3, samples: 3, main_mb: 2000 }],
     ])
     // memory_high can come from the baseline reading itself.
     const early = []
     createResourceMonitor({ emit: (name, props) => early.push([name, props]) }).sample([metric('Browser', 1600 * 1024, 0, 1)])
-    assert.deepEqual(early, [['memory_high', { mem_mb: 1600 }]])
+    assert.deepEqual(early, [['memory_high', { step_mb: 1536, mem_mb: 1600, main_mb: 1600 }]])
     mon.sample([metric('Browser', 3000 * 1024, 10, 1)])
     assert.equal(out.filter(([n]) => n === 'memory_high').length, 1)
   })
@@ -611,7 +612,7 @@ describe('through TelemetryService and the relay', () => {
     h.stop()
     h.beforeQuit()
     assert.deepEqual(summaries(h), [['meeting', MEETING, 1], ['run', null, 1]])
-    assert.deepEqual(h.named('resource_summary')[0].properties, { scope: 'meeting', mem_peak_mb: 1600, mem_mean_mb: 1600, cpu_peak_pct: 70, cpu_mean_pct: 70, samples: 1 })
+    assert.deepEqual(h.named('resource_summary')[0].properties, { scope: 'meeting', mem_peak_mb: 1600, mem_mean_mb: 1600, cpu_peak_pct: 70, cpu_mean_pct: 70, samples: 1, main_mb: 900, gpu_mb: 700, models: '', model_ids: '' })
     assert.deepEqual(h.named('memory_high').map((e) => [e.properties.mem_mb, e.meeting_id]), [[1600, MEETING]])
     h.close()
   })

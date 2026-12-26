@@ -106,6 +106,8 @@ export function crashEventProps(summary, nowMs, live) {
     process_age_sec: typeof summary.process_age_sec === 'number' ? summary.process_age_sec : undefined,
     meeting: a.natively_meeting === 'yes' ? true : a.natively_meeting === 'no' ? false : undefined,
     models: typeof a.natively_models === 'string' ? (a.natively_models ? a.natively_models.split(',') : []) : undefined,
+    model_ids: a.natively_model_ids ? a.natively_model_ids.split(',') : undefined,
+    last_events: a.natively_events ? a.natively_events.split(',') : undefined,
     phase: a.natively_phase,
     audio_start: a.natively_capture ? a.natively_capture.split(',') : undefined,
     rss_mb: a.natively_rss_mb ? Number(a.natively_rss_mb) : undefined,
@@ -118,6 +120,7 @@ export function crashEventProps(summary, nowMs, live) {
   if (live && props.meeting === undefined) {
     props.meeting = live.meeting === true
     props.models = Array.isArray(live.models) ? live.models.slice(0, 12) : []
+    if (live.modelIds?.length) props.model_ids = live.modelIds.slice(0, 8)
     props.state_now = true
   }
   for (const k of Object.keys(props)) if (props[k] === undefined) delete props[k]
@@ -161,6 +164,9 @@ export function childGoneProps(details, live) {
     exit_code: Number.isFinite(details.exitCode) ? Math.trunc(details.exitCode) : 0,
     meeting: !!(live && live.meeting),
   }
+  // The registry still names the models of a helper that has just gone: it hears the exit after this.
+  if (live?.modelIds?.length) props.model_ids = live.modelIds.slice(0, 8)
+  if (live?.lastEvents?.length) props.last_events = live.lastEvents.slice(-8)
   if (proc === 'utility') props.service = CHILD_SERVICE.get(String(details.name || '')) || 'other'
   return props
 }

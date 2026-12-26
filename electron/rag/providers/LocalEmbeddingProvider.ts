@@ -33,6 +33,8 @@ import {
     writeLoadSentinel as writeOnnxLoadSentinel,
 } from '../../utils/onnxLoadSentinel';
 import { ProviderStatusRegistry } from '../../services/ProviderStatusRegistry';
+import { describeLocalModel } from '../../utils/onnxWorkerShutdown';
+import { embedModelAbout } from '../searchModelAbout';
 import type { LocalWorkerStatus } from '../../utils/workerStatus';
 import { resolveBundledScript } from '../resolveRagWorker';
 import { BUNDLED_LOCAL_EMBEDDING } from '../bundledLocalEmbedding';
@@ -247,6 +249,7 @@ export class LocalEmbeddingProvider implements IEmbeddingProvider {
       // leaves a recoverable breadcrumb for the next launch's consume.
       writeOnnxLoadSentinel('embeddings', this.model);
       const spawned = trackOnnxWorker(new Worker(this.getWorkerPath()), 'embed');
+      describeLocalModel(spawned, embedModelAbout(this.catalogId));
       this.worker = spawned;
       liveProviders().add(this);
       spawned.once('exit', () => { if (this.worker === spawned || this.worker === null) liveProviders().delete(this); });

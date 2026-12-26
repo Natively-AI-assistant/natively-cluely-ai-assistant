@@ -56,7 +56,8 @@ import { buildWorkerInitMessage } from './whisper/inferenceConfig';
 import { resolveWhisperWorkerPath } from './whisper/workerPathResolver';
 import type { WhisperModelId, WorkerOutMessage } from './whisper/types';
 import { acquireOnnxSlotWithin, checkMemoryForModelSize, describeModelMemoryShortfall, type ModelMemoryCheck } from '../utils/onnxThreadConfig';
-import { retireOnnxWorker, trackOnnxWorker } from '../utils/onnxWorkerShutdown';
+import { describeLocalModel, retireOnnxWorker, trackOnnxWorker } from '../utils/onnxWorkerShutdown';
+import { speechModelAbout } from './whisper/speechModelAbout';
 import { classifyLocalModelLoadFailure, describeLocalModelLoadFailure, type LocalModelLoadFailureKind } from './whisper/loadFailure';
 import { listMissingVcRuntimeDlls, resolveOnnxBindingDir } from './whisper/windowsVcRuntime';
 
@@ -1647,6 +1648,7 @@ export class LocalWhisperSTT extends EventEmitter {
         this.attachWorkerListeners();
         this.worker.postMessage(buildWorkerInitMessage(this.modelId));
         this.armWorkerReadyDeadline();
+        describeLocalModel(this.worker, speechModelAbout(this.modelId, () => buildWorkerInitMessage(this.modelId)));
     }
 
     private armWorkerReadyDeadline(): void {

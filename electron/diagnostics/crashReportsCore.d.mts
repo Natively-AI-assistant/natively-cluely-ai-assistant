@@ -15,13 +15,13 @@ export function crashSignature(summary: MinidumpSummary): string;
 export function crashEventProps(
   summary: MinidumpSummary,
   nowMs: number,
-  live?: { meeting: boolean; models: string[] } | null,
+  live?: { meeting: boolean; models: string[]; modelIds?: string[] } | null,
 ): Record<string, string | number | boolean | string[]>;
 export function crashLogLine(summary: MinidumpSummary, fileName: string): string;
 export function childGoneProps(
   details: { type?: string; reason?: string; exitCode?: number; name?: string } | null | undefined,
-  live?: { meeting: boolean } | null,
-): { process: 'gpu' | 'utility' | 'other'; reason: string; exit_code: number; meeting: boolean; service?: string } | null;
+  live?: { meeting: boolean; modelIds?: string[]; lastEvents?: string[] } | null,
+): { process: 'gpu' | 'utility' | 'other'; reason: string; exit_code: number; meeting: boolean; service?: string; model_ids?: string[]; last_events?: string[] } | null;
 export function createRepeatGate(report?: readonly number[]): (
   props: { signature?: unknown; process?: unknown; service?: unknown; reason?: unknown },
 ) => number;

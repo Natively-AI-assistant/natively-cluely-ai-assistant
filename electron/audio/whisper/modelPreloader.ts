@@ -24,7 +24,8 @@ import { buildWorkerInitMessage } from './inferenceConfig';
 import { resolveWhisperWorkerPath } from './workerPathResolver';
 import { acquireSharedNemotronWorker } from './nemotron/sharedWorkerRegistry';
 import { acquireSharedCohereWorker, cohereChannelsShareWorker, retainSharedCohereWorker } from './cohere/sharedWorker';
-import { keepExitTracked, retireOnnxWorker, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
+import { describeLocalModel, keepExitTracked, retireOnnxWorker, trackOnnxWorker } from '../../utils/onnxWorkerShutdown';
+import { speechModelAbout } from './speechModelAbout';
 
 // Stable channelId for the preloader's warm hold. Distinct from LocalWhisperSTT's
 // per-channel ids ('mic' / 'system'), so it occupies its own registry slot and
@@ -530,6 +531,7 @@ class ModelPreloader {
         writeLoadSentinel(modelId);
         // Own utility process where that works (utils/modelWorkerHost.ts).
         const w = trackOnnxWorker(spawnModelWorker(workerPath, SPEECH_WORKER), 'stt_preload');
+        describeLocalModel(w, speechModelAbout(modelId, () => buildWorkerInitMessage(modelId)));
         this.loadingWorker = w;
         this.attachSlotToWorker(w, acquireOnnxSlot('high', 1));
         w.on('exit', (code) => {

@@ -53,6 +53,8 @@ import {
     isSentinelWithinTtl,
     writeLoadSentinel as writeOnnxLoadSentinel,
 } from '../utils/onnxLoadSentinel';
+import { describeLocalModel } from '../utils/onnxWorkerShutdown';
+import { rerankModelAbout } from './searchModelAbout';
 
 export interface RerankResult {
     /** Index into the input passages array. */
@@ -268,6 +270,7 @@ class LocalRerankerImpl {
             // shared with the Whisper bug.
             writeOnnxLoadSentinel('reranker', this.modelId);
             this.worker = trackOnnxWorker(new Worker(this.getWorkerPath()), 'rerank');
+            describeLocalModel(this.worker, rerankModelAbout(this.modelId, this.dtype));
 
             this.worker.on('message', (msg: { type: string; requestId: number; scores?: number[]; error?: string }) => {
                 const pending = this.pendingRequests.get(msg.requestId);

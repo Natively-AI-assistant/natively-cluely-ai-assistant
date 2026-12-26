@@ -36,6 +36,8 @@ export const MAX_FREEZE_REPORTS_PER_RUN = 10;
 export interface FreezeState {
   meeting: boolean;
   models: string[];
+  /** Which models they are (diagnosticState modelIds). */
+  modelIds?: string[];
   phase: string;
 }
 
@@ -149,6 +151,7 @@ function parseMarker(raw: string): FreezeMarker | null {
       state: {
         meeting: v.state?.meeting === true,
         models: Array.isArray(v.state?.models) ? v.state.models.filter((m: unknown) => typeof m === 'string').slice(0, 12) : [],
+        ...(Array.isArray(v.state?.modelIds) ? { modelIds: v.state.modelIds.filter((m: unknown) => typeof m === 'string').slice(0, 8) } : {}),
         phase: typeof v.state?.phase === 'string' ? v.state.phase.slice(0, 40) : '',
       },
     };

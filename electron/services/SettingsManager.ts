@@ -1,4 +1,5 @@
 import { app } from 'electron';
+import { tellSetupChanged } from '../utils/setupSignal';
 import fs from 'fs';
 import path from 'path';
 
@@ -832,6 +833,7 @@ export class SettingsManager {
                 fs.closeSync(fd);
             }
             fs.renameSync(tmpPath, this.settingsPath);
+            tellSetupChanged();
             return true;
         } catch (e) {
             console.error('[SettingsManager] Failed to save settings:', e);

@@ -251,7 +251,7 @@ test('diagnostic state: one notice per real change, names cleaned, lists sorted 
   DS.noteAudioStarting('system', false);
   assert.equal(seen.length, 7);
   const last = seen.at(-1);
-  assert.deepEqual(last, { meeting: true, models: ['embed', 'stt_whisper'], phase: 'initializeapp_complete', audioStarting: ['mic'] });
+  assert.deepEqual(last, { meeting: true, models: ['embed', 'stt_whisper'], modelIds: [], phase: 'initializeapp_complete', audioStarting: ['mic'] });
   off();
   DS.updateDiagnosticState({ meeting: false });
   assert.equal(seen.length, 7, 'unsubscribed');

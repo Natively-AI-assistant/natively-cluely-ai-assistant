@@ -24,6 +24,8 @@
  * rerank failure rather than the app vanishing.
  */
 
+import { noteOtherModelWorker } from '../utils/onnxWorkerShutdown';
+import { ggufRerankModelAbout } from './searchModelAbout';
 import * as fs from 'fs';
 import * as path from 'path';
 import { Worker } from 'worker_threads';
@@ -133,6 +135,7 @@ export class GgufReranker implements RerankSeamPort {
   private getWorker(): Worker {
     if (this.worker) return this.worker;
     const worker = this.spawnWorker(this.workerPath());
+    noteOtherModelWorker(worker, 'rerank', ggufRerankModelAbout(this.modelPath));
 
     worker.on('message', (msg: any) => {
       const entry = this.pending.get(msg?.requestId);

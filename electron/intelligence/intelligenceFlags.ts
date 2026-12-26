@@ -853,6 +853,19 @@ export function isIntelligenceFlagEnabled(key: IntelligenceFlagKey): boolean {
   return resolveFlagDefault(FLAGS[key]);
 }
 
+/** The flags that stand differently from their default here, for the setup report (telemetry/setupSnapshot.ts). Never throws. */
+export function changedIntelligenceFlags(): { flagsOn: string[]; flagsOff: string[] } {
+  const flagsOn: string[] = [];
+  const flagsOff: string[] = [];
+  for (const key of Object.keys(FLAGS) as IntelligenceFlagKey[]) {
+    try {
+      const on = isIntelligenceFlagEnabled(key);
+      if (on !== resolveFlagDefault(FLAGS[key])) (on ? flagsOn : flagsOff).push(key);
+    } catch { /* the others still count */ }
+  }
+  return { flagsOn, flagsOff };
+}
+
 /**
  * True when the flag's value is FORCED by an environment override (NATIVELY_* var set to
  * a recognized on/off value). When true, the env is the authoritative source — callers

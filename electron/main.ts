@@ -37,7 +37,8 @@ import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, Gpu
 import { recordFreezeLocally, scanCrashDumps, startCrashReporter } from "./diagnostics/crashReports"
 import { childGoneProps, crashScanDueAt as crashScanDueAtFor, createRepeatGate } from "./diagnostics/crashReportsCore.mjs"
 import { getDiagnosticState, noteAudioStarting, onDiagnosticState, updateDiagnosticState, type DiagnosticState } from "./diagnostics/diagnosticState"
-import { holdFreezeWatch, setFreezeWatchState, startFreezeWatch, type FreezeState } from "./diagnostics/freezeWatch"
+import { lastEvents } from "./diagnostics/eventTrail"
+import { holdFreezeWatch, setFreezeWatchState, startFreezeWatch, takePreviousRunFreeze, type FreezeState } from "./diagnostics/freezeWatch"
 import { onLocalModelsChanged } from "./utils/onnxWorkerShutdown"
 import { installResilientDnsLookup } from "./utils/resilientDnsLookup"
 import { trustSystemCertificates } from "./utils/systemCertificates"
@@ -2718,6 +2719,10 @@ export class AppState {
           // The same reading, summed for resource_summary and memory_high: no
           // second getAppMetrics() call, which would also restart the CPU interval.
           this.resourceUsage.sample(metrics);
+          try {
+            const total = metrics.reduce((n: number, m: any) => n + (m.memory?.workingSetSize || 0), 0) / 1024;
+            require('./utils/lifecycleTracker').LifecycleTracker.getInstance().noteBeat(total);
+          } catch { /* the marker is best effort */ }
           procMem = metrics
             .map((m: any) => ({
               type: m.type,
@@ -12234,9 +12239,9 @@ startCrashReporter((line) => console.warn(line));
 // Which local models are loaded, for the crash notes, the freeze watch and the
 // lifecycle marker (a run that vanishes says so).
 try {
-  onLocalModelsChanged((models) => {
-    updateDiagnosticState({ models });
-    try { require('./utils/lifecycleTracker').LifecycleTracker.getInstance().noteModels(models); } catch { /* telemetry only */ }
+  onLocalModelsChanged((models, modelIds) => {
+    updateDiagnosticState({ models, modelIds });
+    try { require('./utils/lifecycleTracker').LifecycleTracker.getInstance().noteModels(models, modelIds); } catch { /* telemetry only */ }
   });
 } catch { /* diagnostics only */ }
 
@@ -12279,7 +12284,22 @@ function scheduleCrashScan(delayMs: number): void {
   } catch { /* diagnostics only */ }
 }
 
-const freezeStateOf = (s: DiagnosticState): FreezeState => ({ meeting: s.meeting, models: s.models, phase: s.phase });
+const freezeStateOf = (s: DiagnosticState): FreezeState => ({ meeting: s.meeting, models: s.models, modelIds: s.modelIds, phase: s.phase });
+
+/** How the last launch ended, when not the normal way (telemetry/previousRun.ts), and this launch's id for the next one. Never throws. */
+function reportPreviousRunSafely(): void {
+  try {
+    const tracker = require('./utils/lifecycleTracker').LifecycleTracker.getInstance();
+    const id = require('./services/telemetry/desktopRelay').launchId();
+    const before = tracker.readPreviousSessionMarker();
+    tracker.noteLaunchId(id);
+    let bootAt: number | null = null;
+    try { bootAt = Date.now() - os.uptime() * 1000; } catch { /* unknown */ }
+    let freeze = null;
+    try { freeze = takePreviousRunFreeze(app.getPath('userData')); } catch { /* none */ }
+    require('./services/telemetry/previousRun').reportPreviousRun(before, summarizeRunEnd(before, app.getVersion(), { lastLogAt: tracker.getPriorLogWrite(), bootAt, freeze }));
+  } catch { /* telemetry only */ }
+}
 
 /** The main-thread freeze watch (diagnostics/freezeWatch.ts), once startup is done. Never throws. */
 function startFreezeWatchSafely(): void {
@@ -12294,13 +12314,14 @@ function startFreezeWatchSafely(): void {
       onFreeze: (ms, state, suspects) => {
         const sec = Math.round(ms / 100) / 10;
         logToFile(`[FreezeWatch] the main process did not answer for ${sec} s (meeting=${state.meeting}, models=${state.models.join(',') || 'none'}, phase=${state.phase}${suspects.length ? `; began as ${suspects.join(', ')} started` : ''})`);
-        recordFreezeLocally(userDataDir, { freeze_sec: sec, meeting: state.meeting, models: state.models, phase: state.phase, ipc_before: suspects });
+        const seen = { freeze_sec: sec, meeting: state.meeting, models: state.models, model_ids: state.modelIds ?? [], phase: state.phase, ipc_before: suspects, last_events: lastEvents() };
+        recordFreezeLocally(userDataDir, seen);
         try {
           require('./services/telemetry/TelemetryService').telemetryService.track({
             name: 'main_freeze',
             // Ten seconds and more is a bug to look at (Sentry); a shorter one is kept with the rest.
             ...(ms >= 10_000 ? { status: 'error' } : {}),
-            properties: { freeze_sec: sec, meeting: state.meeting, models: state.models, phase: state.phase, ipc_before: suspects },
+            properties: seen,
           });
         } catch { /* telemetry only */ }
       },
@@ -12608,6 +12629,7 @@ async function initializeApp() {
     const remote = sinks.filter(s => s.name !== 'local-jsonl').map(s => s.name);
     console.log(`[Telemetry] sinks: local-jsonl${remote.length ? ' + ' + remote.join(' + ') : ' (remote unconfigured)'} release=${release}${isUndetectable ? ' [undetectable: remote sinks suppressed]' : ''}`);
     telemetryService.track({ name: 'app_start', properties: { platform: process.platform, release } });
+    reportPreviousRunSafely();
     logStartupPhase('telemetry-configure:complete', { release, remoteSinks: remote, undetectable: isUndetectable });
   } catch (err) {
     console.warn('[Init] TelemetryService configure threw (non-fatal):', err);
@@ -13780,6 +13802,16 @@ if (process.env.THINKING_MATRIX === '1') {
   // once the launch has settled (diagnostics/).
   startFreezeWatchSafely();
   scheduleCrashScan(30_000);
+  // How the app is set up and which local models it loads (telemetry/setupCore.mjs): a little later, off the start-up path.
+  try {
+    const setup = require('./services/telemetry/setupSnapshot') as typeof import('./services/telemetry/setupSnapshot');
+    setup.startSetupDiagnostics({
+      app, screen, powerMonitor: require('electron').powerMonitor, platform: process.platform, gpuOff: gpuOffThisRun,
+      ai: async () => (await appState.processingHelper.getLLMHelper()?.describeSetup()) ?? {},
+      embedding: () => appState.getRAGManager()?.getEmbeddingPipeline().getActiveProviderDescription(),
+    });
+    setup.startLocalModelDiagnostics(() => getDiagnosticState().phase === 'quitting');
+  } catch { /* diagnostics never stop a launch */ }
 
   // An Intel build on an Apple Silicon Mac now starts (lib/nativeArch.cjs
   // verifyAll); once per version it offers the Apple Silicon build, never
@@ -14119,7 +14151,7 @@ if (process.env.THINKING_MATRIX === '1') {
       // child_gone at once (which helper, why, its exit code; the local speech
       // model's own process is 'speech', utils/modelWorkerHost.ts), then the dump.
       try {
-        const props = childGoneProps(details, getDiagnosticState());
+        const props = childGoneProps(details, { ...getDiagnosticState(), lastEvents: lastEvents() });
         const nth = props ? childGoneRepeats(props) : 0;
         if (props && nth) require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'child_gone', status: 'error', properties: { ...props, nth } });
       } catch { /* telemetry never into crash handling */ }

@@ -1,3 +1,4 @@
+import { noteEvent } from '../../diagnostics/eventTrail';
 import fs from 'fs';
 import path from 'path';
 import eventCatalogue from './eventCatalogue.json';
@@ -144,7 +145,17 @@ export type TelemetryEventName =
   | 'quota_exhausted'
   | 'update_check'
   | 'update_downloaded'
-  | 'app_updated';
+  | 'app_updated'
+  // How the app is set up, the local models it loads, and a run that ended badly
+  // (telemetry/setupSnapshot.ts, telemetry/previousRun.ts)
+  | 'device_info'
+  | 'app_settings'
+  | 'meeting_settings'
+  | 'ai_setup'
+  | 'speech_setup'
+  | 'search_setup'
+  | 'local_model'
+  | 'previous_run';
 
 export type TelemetrySinkName = 'local-jsonl' | 'posthog' | 'axiom' | 'sentry' | 'natively';
 
@@ -432,6 +443,8 @@ export class TelemetryService {
       // and marked uncatalogued (catalogueCore.mjs).
       const routed = routeByCatalogue({ name: String(input.name), properties: callerProps }, this.catalogue);
       if (!routed.known) this.warnUncatalogued(String(input.name));
+
+      if (routed.known) noteEvent(routed.event.name);
 
       const record: TelemetryRecord = {
         name: String(input.name),

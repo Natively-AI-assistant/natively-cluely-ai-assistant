@@ -2329,6 +2329,16 @@ export class DatabaseManager {
         }
     }
 
+    /** A mode's files by name and size, without reading their text into memory. */
+    public getReferenceFileSizes(modeId: string): Array<{ name: string; bytes: number }> {
+        if (!this.db) return [];
+        try {
+            return this.db.prepare('SELECT file_name AS name, octet_length(content) AS bytes FROM mode_reference_files WHERE mode_id = ?').all(modeId) as Array<{ name: string; bytes: number }>;
+        } catch {
+            return [];
+        }
+    }
+
     public getReferenceFiles(modeId: string): any[] {
         if (!this.db) return [];
         try {

@@ -9,7 +9,12 @@
 //
 //   resource_summary { scope: 'meeting' }  when a meeting ends, before its id goes
 //   resource_summary { scope: 'run' }      when the app quits, restarts or Windows ends the session
-//   memory_high { mem_mb }                 once a run, the first sample past MEMORY_HIGH_MB
+//   memory_high { step_mb, mem_mb, … }     once a run for each of MEMORY_STEPS_MB, at the first sample past it
+//
+// 2026-12-26: both also say WHERE the memory is (breakdownFromMetrics: the app's
+// own process, graphics, windows, the speech model's process, …) and which local
+// models were loaded (`about`), at the reading that passed a step and at the
+// peak. "12 GB" alone never said whether a model or a window held it.
 //
 // The run's first reading is only a baseline: percentCPUUsage is measured since
 // the call before, and the first call of a process reports 0. It can still send
@@ -18,8 +23,35 @@
 // platform branch.
 
 export const MEMORY_HIGH_MB = 1536
+/** Each is told once a run; a reading past several tells the highest only. */
+export const MEMORY_STEPS_MB = Object.freeze([MEMORY_HIGH_MB, 3072, 6144, 10240])
 
 const round1 = (n) => Math.round(n * 10) / 10
+
+/** The app's own helpers by the name they were started with (utilityProcess serviceName, the same on both systems). */
+const HELPER_FIELD = new Map([['Natively Speech', 'speech_mb'], ['Natively Auto Answer', 'auto_answer_mb']])
+
+/**
+ * Where the memory is, from the same app.getAppMetrics(): MB per part of the
+ * app. A part that does not run is absent. window_max_mb: the largest window.
+ */
+export function breakdownFromMetrics(metrics) {
+  if (!Array.isArray(metrics)) return {}
+  const kb = {}
+  let windows = 0
+  let largest = 0
+  for (const m of metrics) {
+    const ws = m?.memory?.workingSetSize
+    if (typeof ws !== 'number' || !Number.isFinite(ws) || ws < 0) continue
+    const field = m.type === 'Browser' ? 'main_mb' : m.type === 'GPU' ? 'gpu_mb' : m.type === 'Tab' ? 'windows_mb' : HELPER_FIELD.get(String(m.name || '')) || 'other_mb'
+    kb[field] = (kb[field] || 0) + ws
+    if (m.type === 'Tab') { windows++; if (ws > largest) largest = ws }
+  }
+  const out = {}
+  for (const [k, v] of Object.entries(kb)) out[k] = Math.round(v / 1024)
+  if (windows) { out.windows = windows; out.window_max_mb = Math.round(largest / 1024) }
+  return out
+}
 
 /** Peaks and means of the samples added. summary() leaves the numbers out when there is none. */
 export function createResourceSummary() {
@@ -28,6 +60,7 @@ export function createResourceSummary() {
   let memSum = 0
   let cpuPeak = 0
   let cpuSum = 0
+  let atPeak = {}
   return {
     add(sample) {
       const memMb = sample?.memMb
@@ -36,7 +69,7 @@ export function createResourceSummary() {
       samples++
       memSum += memMb
       cpuSum += cpuPct
-      if (memMb > memPeak) memPeak = memMb
+      if (memMb > memPeak) { memPeak = memMb; atPeak = typeof sample.detail === 'function' ? sample.detail() : {} }
       if (cpuPct > cpuPeak) cpuPeak = cpuPct
     },
     summary() {
@@ -47,6 +80,7 @@ export function createResourceSummary() {
         cpu_peak_pct: round1(cpuPeak),
         cpu_mean_pct: round1(cpuSum / samples),
         samples,
+        ...atPeak,
       }
     },
   }
@@ -76,12 +110,13 @@ export function totalsFromMetrics(metrics) {
  * meetingEnded() around a meeting; runEnded() at the exit (it ends a meeting
  * still running first). Each summary is sent once. Never throws.
  *
- * @param {{ emit: (name: 'resource_summary' | 'memory_high', props: Record<string, unknown>) => void, memoryHighMb?: number }} deps
+ * @param {{ emit: (name: 'resource_summary' | 'memory_high', props: Record<string, unknown>) => void, about?: () => Record<string, unknown>, onHigh?: () => Record<string, unknown>, steps?: readonly number[] }} deps
+ * `about`: what else to say at a peak or a step (the models loaded). `onHigh`: more, for a step only (a reading that costs something)
  */
-export function createResourceMonitor({ emit, memoryHighMb = MEMORY_HIGH_MB }) {
+export function createResourceMonitor({ emit, about = () => ({}), onHigh = () => ({}), steps = MEMORY_STEPS_MB }) {
   const run = createResourceSummary()
   let meeting = null
-  let memoryHighSent = false
+  let stepSent = 0
   let runSent = false
   let baseline = true
   const send = (name, props) => { try { emit(name, props) } catch { /* diagnostics never break the app */ } }
@@ -97,11 +132,20 @@ export function createResourceMonitor({ emit, memoryHighMb = MEMORY_HIGH_MB }) {
         if (runSent) return
         const t = totalsFromMetrics(metrics)
         if (!t) return
+        // Read at most once a sample, and only when something is told or a peak moves.
+        let read = null
+        const detail = () => {
+          if (!read) { try { read = { ...breakdownFromMetrics(metrics), ...about() } } catch { read = breakdownFromMetrics(metrics) } }
+          return read
+        }
         if (baseline) baseline = false
-        else { run.add(t); meeting?.add(t) }
-        if (!memoryHighSent && t.memMb > memoryHighMb) {
-          memoryHighSent = true
-          send('memory_high', { mem_mb: t.memMb })
+        else { run.add({ ...t, detail }); meeting?.add({ ...t, detail }) }
+        const step = steps.filter((mb) => t.memMb > mb).pop() || 0
+        if (step > stepSent) {
+          stepSent = step
+          let more = {}
+          try { more = onHigh() } catch { /* the reading still goes */ }
+          send('memory_high', { step_mb: step, mem_mb: t.memMb, ...detail(), ...more })
         }
       } catch { /* a heartbeat never breaks */ }
     },

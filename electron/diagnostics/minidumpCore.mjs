@@ -102,6 +102,9 @@ export const ANNOTATION_ALLOW = Object.freeze({
   'utility-sub-type': /^[A-Za-z0-9_.:-]{1,80}$/,
   natively_meeting: /^(yes|no)$/,
   natively_models: /^[a-z0-9_,.-]{0,120}$/,
+  // 2026-12-26: which models (our catalogue's ids) and the names of the last events (eventTrail.ts).
+  natively_model_ids: /^[A-Za-z0-9_,./*-]{0,400}$/,
+  natively_events: /^[a-z0-9_,]{0,600}$/,
   natively_phase: /^[a-z0-9_-]{1,40}$/,
   natively_window: /^[a-z0-9_-]{1,40}$/,
   natively_capture: /^[a-z0-9_,-]{0,60}$/,

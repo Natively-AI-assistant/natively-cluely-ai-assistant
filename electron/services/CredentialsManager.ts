@@ -3,6 +3,7 @@
  * Uses Electron's safeStorage API for encryption at rest
  */
 
+import { tellSetupChanged } from '../utils/setupSignal';
 import { app, safeStorage } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -2778,7 +2779,10 @@ export class CredentialsManager {
         }
         // Every writer of the AI or speech choice ends here: one setting_changed per
         // route this write moved. Reads the stored fields; never throws.
-        if (persisted) routeTelemetry()?.tellRoutes(this.routeFields());
+        if (persisted) {
+            routeTelemetry()?.tellRoutes(this.routeFields());
+            tellSetupChanged();
+        }
         return persisted;
     }
 

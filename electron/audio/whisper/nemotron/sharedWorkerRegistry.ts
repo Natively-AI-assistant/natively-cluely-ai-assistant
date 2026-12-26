@@ -29,7 +29,8 @@
 import { Worker } from 'worker_threads';
 import { SPEECH_WORKER, spawnModelWorker } from '../../../utils/modelWorkerHost';
 import { acquireOnnxSlotWithin } from '../../../utils/onnxThreadConfig';
-import { retireOnnxWorker, trackOnnxWorker } from '../../../utils/onnxWorkerShutdown';
+import { describeLocalModel, retireOnnxWorker, trackOnnxWorker } from '../../../utils/onnxWorkerShutdown';
+import { speechModelAbout } from '../speechModelAbout';
 
 /** One kind of model whose channels share a worker. See the file comment. */
 export interface SharedWorkerFamily {
@@ -286,6 +287,7 @@ export async function acquireSharedWorker(
       console.log(`[sharedWorkerRegistry] ONNX slot acquired after ${Date.now() - slotWaitStartedAt}ms — spawning worker for ${modelId}`);
       // Own utility process where that works (utils/modelWorkerHost.ts).
       capturedWorker = trackOnnxWorker(spawnModelWorker(workerPath, SPEECH_WORKER), 'stt_nemotron');
+      describeLocalModel(capturedWorker, speechModelAbout(modelId));
       state.worker = capturedWorker;
       state.modelId = modelId;
       state.refCount = 1;

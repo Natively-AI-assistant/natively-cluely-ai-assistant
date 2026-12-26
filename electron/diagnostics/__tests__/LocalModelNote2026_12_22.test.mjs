@@ -102,8 +102,8 @@ test('the app and server funnel catalogues list the new props alike', () => {
 
 test('wiring: model changes reach the diagnostic state and the lifecycle marker; memory is noted at the heartbeat', () => {
   const main = read('electron/main.ts');
-  assert.match(main, /onLocalModelsChanged\(\(models\) => \{\n\s+updateDiagnosticState\(\{ models \}\);\n\s+try \{ require\('\.\/utils\/lifecycleTracker'\)\.LifecycleTracker\.getInstance\(\)\.noteModels\(models\); \}/);
+  assert.match(main, /onLocalModelsChanged\(\(models, modelIds\) => \{\n\s+updateDiagnosticState\(\{ models, modelIds \}\);\n\s+try \{ require\('\.\/utils\/lifecycleTracker'\)\.LifecycleTracker\.getInstance\(\)\.noteModels\(models, modelIds\); \}/);
   const tracker = read('electron/utils/lifecycleTracker.ts');
-  assert.match(tracker, /noteModels\(models: string\[\]\): void \{/);
+  assert.match(tracker, /noteModels\(models: string\[\], ids: string\[\] = \[\]\): void \{/);
   assert.match(tracker, /this\.noteMemory\(\);\n\s+try \{ this\.writeMarker\(\); \}/);
 });
