@@ -21,7 +21,8 @@ const month = (year: number, m: number): number | null => (year >= 1900 && year 
 export function resumeMonth(raw: unknown, exact = false): number | null {
   const s = String(raw ?? '').trim();
   let m = /^(\d{4})\s?[-/.年년]\s?(\d{1,2})(?:[-/.]\d{1,2}|월.*|月.*)?(?:T.*)?$/.exec(s);
-  if (m) return month(+m[1], +m[2]);
+  // "2019-20" is a school year: read by its year below.
+  if (m && !(+m[2] > 12 && +m[2] === (+m[1] + 1) % 100)) return month(+m[1], +m[2]);
   m = /^(?:(\d{1,2})[-/.])?(\d{1,2})[-/.](\d{4})$/.exec(s);
   if (m) return month(+m[3], +m[2]) ?? (m[1] ? month(+m[3], +m[1]) : null);
   const year = /\b((?:19|20)\d{2})\b/.exec(s);
