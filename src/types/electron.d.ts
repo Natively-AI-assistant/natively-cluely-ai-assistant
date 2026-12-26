@@ -147,6 +147,18 @@ export interface VisionModelState {
   inconclusive?: boolean
 }
 
+/** Local Git folders of the active mode. Mirrors LocalReposView in electron/services/localRepos/localReposIpc.ts. */
+export interface LocalReposView {
+  mode: string;
+  modeKey: string;
+  gitFound: boolean;
+  max: number;
+  folders: Array<{ path: string; name: string; missing: boolean }>;
+  providers: Array<{ key: string; name: string; allowed: boolean; current: boolean }>;
+}
+export type LocalReposProblem = 'no_git' | 'not_git' | 'not_trusted' | 'too_many' | 'undetectable' | 'not_saved' | 'mode_changed';
+export interface LocalReposChange { view: LocalReposView; problems: Array<{ folder: string; problem: LocalReposProblem }> }
+
 /** GitHub repositories the user added for interview briefs (#781). Mirrors RepoBriefView in electron/services/repoBrief. */
 export interface RepoBriefView {
   key: string;
@@ -984,7 +996,7 @@ export interface ElectronAPI {
   onIntelligenceError: (callback: (data: { error: string, mode: string }) => void) => () => void;
   // Session Management
   /** With `resumedChat` when Resume continues a saved meeting: its earlier answers (src/lib/resumedChat.mjs). */
-  onSessionReset: (callback: (payload?: { resumedChat?: Array<{ type: string; timestamp: number; question: string; answer: string; source?: string; synthetic?: boolean; hasImages?: boolean }> }) => void) => () => void;
+  onSessionReset: (callback: (payload?: { resumedChat?: Array<{ type: string; timestamp: number; question: string; answer: string; fromCode?: string; source?: string; synthetic?: boolean; hasImages?: boolean }> }) => void) => () => void;
 
   // Streaming listeners
   streamGeminiChat: (message: string, imagePaths?: string[], context?: string, options?: { skipSystemPrompt?: boolean, ignoreKnowledgeMode?: boolean, liveQuestion?: boolean, parallel?: boolean, clientRequestId?: string }) => Promise<void>
@@ -1323,6 +1335,10 @@ export interface ElectronAPI {
   profileDraftOwnAnswers: () => Promise<{ success: boolean; written?: string[]; error?: string }>;
   onProfileOwnAnswersUpdated: (callback: (data: { written: string[] }) => void) => () => void;
   profileGetProfile: () => Promise<any>
+  localReposGet: () => Promise<LocalReposView>
+  localReposAdd: (modeKey: string) => Promise<LocalReposChange>
+  localReposRemove: (modeKey: string, folder: string) => Promise<LocalReposChange>
+  localReposSetProvider: (key: string, allowed: boolean) => Promise<LocalReposChange>
   repoBriefsList: () => Promise<RepoBriefsState>
   repoBriefsAdd: (url: string, projectName?: string) => Promise<({ success: true } & RepoBriefsState) | { success: false; error?: string; proRequired?: boolean }>
   repoBriefsRemove: (key: string) => Promise<{ success: boolean } & Partial<RepoBriefsState>>

@@ -27,6 +27,8 @@ import {
 import { gatewaySeatReadsImages, readsImages, resolveVision, resolveVisionAuto, type VisionFacts, type VisionModelState, type VisionVerdict } from "./llm/visionResolver"
 import { forgetBreakersOfOtherSelections, orderVisionCandidates } from "./llm/visionOrdering"
 import { hasOnDeviceScreenText, ON_DEVICE_SCREEN_REFUSED_MESSAGE } from "./context-intelligence/question/on-device-screen"
+import { answeredWithoutLocalRepos, followLocalRepoAnswer, hasLocalRepoText, isAboutLocalRepoAnswer, LOCAL_REPO_REFUSED_MESSAGE, markLocalRepoAnswer, markLocalRepoText, isLocalRepoAnswer, withoutLocalRepoText } from "./context-intelligence/question/local-repo-text"
+import { localReposAllowedFor, providerKey, PROVIDER_NAMES } from "./services/localRepos/consent"
 import { getVisionCapabilityStore, normalizeVisionBaseURL, storedVisionAnswer, storedVisionOverride, storedVisionTest, visionWireModel } from "./llm/visionCapabilityStore"
 import { VisionProbe, VISION_PROBE_QUESTION, VISION_PROBE_SYSTEM } from "./llm/visionProbe"
 import { parseOpenRouterVision } from "./llm/providerVisionData"
@@ -87,6 +89,8 @@ import {
   resolveOllamaVision,
   customProviderSupportsVision,
   customProviderIsLocal,
+  isPrivateHost,
+  requestUrl,
   isLegacyRemoteOllamaVisionName,
 } from "./llm/visionCapability"
 import { assertProviderDataScopes, getDeniedDataScopes, routeWithScopeFallback, ProviderRouter, DOCUMENT_GROUNDING_SCOPE_DENIED_MESSAGE, isProviderFamilyDisabled, ProviderDisabledError, type ProviderDataScope, type ProviderDataScopePolicy } from "./llm/ProviderRouter"
@@ -1273,14 +1277,15 @@ export class LLMHelper {
         const startsAt = from + block.index;
         if (startsAt + block[0].length > cap) {
           if (startsAt < cap) head = original.slice(0, startsAt);
-          keptDesign = `\n\n${block[0]}`;
+          keptDesign = `\n\n${isLocalRepoAnswer(block[0]) ? markLocalRepoText(block[0], true) : block[0]}`;
         }
       }
     }
     const inherited = original.length > cap
       ? `${head}\n\n[...answer context truncated for the repair pass...]${keptDesign}`
       : original;
-    const message = `${inherited}\n\n---\n${repairMessage}`;
+    // The repair quotes the answer, and that can quote the user's local code.
+    const message = `${inherited}\n\n---\n${isLocalRepoAnswer(repairMessage) ? markLocalRepoAnswer(repairMessage) : repairMessage}`;
     const replayed = [...args] as Parameters<LLMHelper['streamChat']>;
     replayed[0] = message;
     replayed[7] = signal;
@@ -1770,7 +1775,101 @@ export class LLMHelper {
     if (hasOnDeviceScreenText(text) && !this.outboundLabelIsOnDevice(provider)) {
       throw new VisionPolicyError(provider, ON_DEVICE_SCREEN_REFUSED_MESSAGE);
     }
+    this.assertLocalReposAllowed(provider, text);
     assertProviderDataScopes(provider, this.scopesForPayload(text, imagePaths, extraScopes), this.getProviderScopePolicy());
+  }
+
+  /**
+   * Which entry of the user's list of allowed providers (localRepos/consent.ts) an outbound label stands for right
+   * now. A custom endpoint is allowed one by one: `curlCommand`, when the caller has it, says which one is being
+   * called; without it, the installed one is. An address outside this computer and its network is part of the entry,
+   * so the same one pointed at another server has to be allowed again. null when nobody can say: never allowed.
+   * `ollamaModel`: the one that is called, which for a picture can be another than the selected one.
+   */
+  private localRepoKey(label: string, curlCommand?: string, ollamaModel = this.ollamaModel): string | null {
+    const custom = curlCommand
+      ? [this.customProvider, this.activeCurlProvider, ...(this.configuredCustomProviders ?? [])].find((p) => p?.curlCommand === curlCommand)
+      : label.includes('curl') ? this.activeCurlProvider ?? this.customProvider : this.customProvider ?? this.activeCurlProvider;
+    const key = providerKey(label, custom?.id);
+    const url = key?.startsWith('custom:') ? requestUrl(custom?.curlCommand ?? '')
+      : key === 'ollama' ? this.ollamaUrl : key === 'litellm' ? this.litellmBaseURL : key === 'ninerouter' ? this.ninerouterBaseURL : '';
+    const address = url ? URL.parse(url) : null;
+    const hosts = [
+      ...(!url || (address && isPrivateHost(address.hostname)) ? [] : [address?.host ?? url]),
+      // A ":cloud" model answers through the same address, and from Ollama's servers.
+      ...(key === 'ollama' && /[:-]cloud$/i.test(ollamaModel) ? ['ollama.com'] : []),
+    ];
+    return hosts.length ? `${key}@${hosts.join(' + ')}` : key;
+  }
+
+  /** May this provider be sent this text? Everything without code from the user's folders may. */
+  private mayHaveLocalRepoText(label: string, text: string, curlCommand?: string, ollamaModel?: string): boolean {
+    return !hasLocalRepoText(text) || localReposAllowedFor(this.localRepoKey(label, curlCommand, ollamaModel));
+  }
+
+  /** The last boundary for that code. Called for every provider, a model on this computer included. */
+  private assertLocalReposAllowed(label: string, text: string, curlCommand?: string, ollamaModel?: string): void {
+    if (!this.mayHaveLocalRepoText(label, text, curlCommand, ollamaModel)) throw new Error(LOCAL_REPO_REFUSED_MESSAGE);
+  }
+
+  /**
+   * The provider that will answer the next text turn, when the user allowed it to have code from their local
+   * folders; null otherwise. A Fast Response pick that is not allowed is passed over (openFastModelStream), so the
+   * selected provider decides then.
+   */
+  public localRepoReader(): string | null {
+    const fast = this.fastResponseFamilyNow();
+    return [fast && this.localRepoKey(fast), this.selectedProviderKey()].find((key) => key && localReposAllowedFor(key)) || null;
+  }
+
+  /** The quick model of a provider on the user's list that is known to answer in time, or null. */
+  private quickModelOf(reader: string): string | null {
+    const family = reader.split(/[:@]/)[0];
+    // The first word of Codex alone takes about as long as the whole reply may, and on Groq's free plan the list would take
+    // the tokens of that minute from the answer. That holds for any model picked there.
+    if (family === 'codex' || family === 'groq') return null;
+    // Measured on questions about public projects: Flash finds nearly every file of an answer, Flash-Lite two thirds.
+    if (family === 'gemini') return GEMINI_FLASH_MODEL;
+    if (this.fastModelId && this.resolveFastModelFamily(this.fastModelId) === family) return this.fastModelId;
+    // Behind OpenRouter stand many companies, and only the one whose model the user chose may see what is in the folders.
+    if (family === 'openrouter') return this.currentModelId.startsWith('openrouter/google/') ? OPENROUTER_JUDGE_MODEL : null;
+    return AUTO_FAST_TIERS.find((tier) => tier.family === family)?.model ?? null;
+  }
+
+  /**
+   * A short question about what is in the user's folders, for the provider that is about to answer and for nobody else.
+   * null when there is nobody to ask, '' when that one fails or is late. `fromFolders` is put between the marks here, so that
+   * no caller can forget them and the last boundary (assertLocalReposAllowed) holds for it as well.
+   */
+  public async askLocalRepoReader(ask: string, fromFolders: string, opts: { timeoutMs: number; signal?: AbortSignal }): Promise<string | null> {
+    const reader = this.isLocalOnlyMode ? null : this.localRepoReader();
+    const modelId = reader && this.quickModelOf(reader);
+    if (!modelId) return null;
+    const message = `${ask}\n${markLocalRepoText(fromFolders)}`;
+    try {
+      return (modelId === 'natively'
+        ? await this.generateWithNatively(message, undefined, undefined, { purpose: 'decision', ...opts })
+        : await this.callFastModel(message, { modelId, json: true, thinking: true, ...opts })) || '';
+    } catch { return ''; }
+  }
+
+  /** The provider of the selected model, as the list of allowed providers names it. */
+  public selectedProviderKey(): string | null {
+    try { return this.localRepoKey(this.getDirectAssistSelection().provider); } catch { return null; /* no model selected yet */ }
+  }
+
+  /** Every provider an answer could come from right now, for the list the user allows from. */
+  public answerProviders(): Array<{ key: string; name: string }> {
+    const named = Object.keys(PROVIDER_NAMES).filter((key) => {
+      const provider = (key === 'codex' ? 'codex-cli' : key) as DirectAssistProvider;
+      if (this.isProviderDisabled(provider)) return false;
+      return key === 'codex' ? this.isCodexAvailable() : this.directProviderHasCredential(provider);
+    }).map((key) => ({ key: this.localRepoKey(key), name: PROVIDER_NAMES[key] }));
+    const custom = this.isProviderDisabled('custom') ? [] : [this.customProvider, this.activeCurlProvider, ...(this.configuredCustomProviders ?? [])]
+      .filter((p): p is CustomProvider => Boolean(p?.id)).map((p) => ({ key: this.localRepoKey('custom', p.curlCommand), name: p.name }));
+    // With the address when it is part of the key: the user allows the one, and is asked again for another.
+    const withAddress = (key: string, name: string) => (key.includes('@') ? `${name} (${key.slice(key.indexOf('@') + 1)})` : name);
+    return [...new Map([...named, ...custom].flatMap(({ key, name }) => (key ? [[key, { key, name: withAddress(key, name) }] as const] : []))).values()];
   }
 
   /** Is this outbound label a provider on this device? Only a custom or cURL endpoint can be; every named provider is hosted. */
@@ -3688,7 +3787,24 @@ export class LLMHelper {
         open: (sig) => this.streamWithNatively(userContent, finalSystemPrompt, undefined, sig, INTERACTIVE_CONNECT_TIMEOUT_MS),
       });
     }
-    return spares;
+    if (!hasLocalRepoText(userContent)) return spares;
+    // One that may not have the user's local code stands by with the question without it.
+    const without = isAboutLocalRepoAnswer(userContent) ? []
+      : this.buildTextSpareRungs(withoutLocalRepoText(userContent), finalSystemPrompt, thinkingBudget, excludeIds);
+    return spares.flatMap((spare) => {
+      if (this.mayHaveLocalRepoText(spare.id, userContent)) return spare;
+      const other = without.find(({ id }) => id === spare.id);
+      if (!other) return [];
+      const open = async function* (...args: Parameters<TextStreamProvider['open']>) {
+        let said = false;
+        for await (const piece of other.open(...args)) {
+          if (!said) answeredWithoutLocalRepos(userContent);
+          said = true;
+          yield piece;
+        }
+      };
+      return { ...other, open };
+    });
   }
 
   /**
@@ -3750,6 +3866,8 @@ export class LLMHelper {
     /** Rungs this provider must never fail over to (itself, above all). */
     excludeSpareIds?: string[];
   }): AsyncGenerator<string, void, unknown> {
+    // Said at once: the adapter would refuse too, but as a failure to retry.
+    this.assertLocalReposAllowed(opts.id, opts.userContent);
     // An image-bearing turn gets NO spares and NO hedge. Every spare rung built
     // below is text-only, so failing over would silently drop the screenshot and
     // answer a different question than the user asked. Image turns are supposed
@@ -4181,6 +4299,7 @@ export class LLMHelper {
       // one reads images itself. A text turn is unchanged, and so is a daemon
       // on another machine (localVisionOverride: the selected model answers).
       const ollamaModel = (images && this.localVisionOverride(imagePaths)) || this.ollamaModel;
+      this.assertLocalReposAllowed('ollama', prompt, undefined, ollamaModel);
 
       const sys = systemPrompt ? this.resolveLocalSystemPrompt(systemPrompt) : TINY_SYSTEM_PROMPT;
       // Per-request hard guard: trim userContent (never sys) until total fits the
@@ -6482,6 +6601,8 @@ let isMultimodal = !!(imagePaths?.length);
       return null;
     }
     const { modelId, family, auto } = pick;
+    // Not a provider the user lets read their code: the Active Model, which this turn was assembled for, answers.
+    if (!this.mayHaveLocalRepoText(family, userContent)) return null;
     const system = (base: string) => (skipSystemPrompt ? undefined : this.injectLanguageInstruction(systemPromptOverride || base));
     const openaiShaped = system(OPENAI_SYSTEM_PROMPT);
     let stream: AsyncGenerator<string, void, unknown>;
@@ -6585,6 +6706,14 @@ let isMultimodal = !!(imagePaths?.length);
     const view: LLMHelper = Object.create(this);
     view._fastTurn = this.fastTurnFor(signal);
     return view;
+  }
+
+  /** Before the first read of a textTurn() whose prompt has the user's local code: a pick that may not have that code
+   *  is passed over at dispatch, so the deadline has to be the selected model's from the start. */
+  public pinTurnForLocalCode(signal: AbortSignal, prompt: string | undefined): void {
+    if (!prompt || !hasLocalRepoText(prompt)) return;
+    const pick = this.resolveFastPick();
+    this.fastTurnFor(signal).pick = pick && this.mayHaveLocalRepoText(pick.family, prompt) ? pick : null;
   }
 
   // ── Who answered (2026-12-17) ────────────────────────────────────────────
@@ -7074,7 +7203,7 @@ let isMultimodal = !!(imagePaths?.length);
 
   private async callFastModel(
     message: string,
-    opts: { signal?: AbortSignal; timeoutMs?: number; json?: boolean; modelId?: string } = {},
+    opts: { signal?: AbortSignal; timeoutMs?: number; json?: boolean; modelId?: string; thinking?: boolean } = {},
   ): Promise<string | null> {
     // `modelId` dispatches a specific model through the same seam (the judge's
     // gateway rung); the default is the user's Fast Response pick.
@@ -7219,7 +7348,9 @@ let isMultimodal = !!(imagePaths?.length);
           model: modelId,
           contents: [{ role: 'user', parts: [{ text: message }] }],
           config: {
-            maxOutputTokens: 256, temperature: 0, abortSignal: timer,
+            // `thinking`: a Gemini that thinks counts its thoughts as output, and 256 tokens end in the middle of them.
+            maxOutputTokens: opts.thinking ? 1024 : 256, temperature: 0, abortSignal: timer,
+            ...(opts.thinking ? { thinkingConfig: buildThinkingConfig(modelId, 0) } : {}),
             ...(opts.json ? { responseMimeType: 'application/json' } : {}),
           },
         });
@@ -7277,18 +7408,22 @@ let isMultimodal = !!(imagePaths?.length);
    * after 1.5 s. A rewrite is an optimisation: it uses the one fast provider the
    * user has, honours the outbound data-scope settings like every other call,
    * and returns '' when there is nothing suitable — never a ladder.
+   *
+   * `anyProvider`: for a caller to whom it is not an optimisation. Code is in English, so a question in another
+   * language finds nothing in it without one (services/localRepos/context.ts). See rewriteOnSelectedOrOther.
    */
-  public async generateQueryRewrite(message: string, opts: { timeoutMs?: number; maxOutputTokens?: number } = {}): Promise<string> {
+  public async generateQueryRewrite(message: string, opts: { timeoutMs?: number; maxOutputTokens?: number; anyProvider?: boolean } = {}): Promise<string> {
     const timeoutMs = opts.timeoutMs ?? 1500;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      if (this.isLocalOnlyMode) return '';
+      if (this.isLocalOnlyMode) return opts.anyProvider ? await this.rewriteOnSelectedOrOther(message, controller.signal) : '';
       // The user's chosen fast model first; the Gemini -> Groq -> Natively chain
       // below is the fallback. This method already had exactly this shape, so the
       // seam replaces a hand-rolled copy rather than adding a layer.
       const pickedFast = await this.callFastModel(message, { timeoutMs, signal: controller.signal, json: true });
       if (pickedFast) return pickedFast;
+      if (opts.anyProvider && this.selectionStaysOnDevice()) return await this.rewriteOnSelectedOrOther(message, controller.signal);
       if (this.client) {
         this.assertOutboundScopes('gemini', message);
         // @ts-ignore — abortSignal is accepted by the SDK's request config
@@ -7305,10 +7440,26 @@ let isMultimodal = !!(imagePaths?.length);
         try { return require('./services/CredentialsManager').CredentialsManager.getInstance().getNativelyApiKey() || null; } catch { return null; }
       })();
       if (nativelyKey && !this.isProviderDisabled('natively')) return await this.generateWithNatively(message, undefined, undefined, { timeoutMs, signal: controller.signal });
-      return '';
+      return opts.anyProvider ? await this.rewriteOnSelectedOrOther(message, controller.signal) : '';
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** The providers the rewrite above leaves out, on their quick model, and then the selected model whatever runs it.
+   *  With a selected model on this device nothing else is asked: such a question stays here as well. */
+  private async rewriteOnSelectedOrOther(message: string, signal: AbortSignal): Promise<string> {
+    for (const { family, model } of this.selectionStaysOnDevice() ? [] : AUTO_FAST_TIERS) {
+      if (family !== 'openai' && family !== 'deepseek' && family !== 'claude') continue;
+      const reply = await this.callFastModel(message, { modelId: model, signal, json: true });
+      if (reply) return reply;
+    }
+    const selected = this.resolveFastModelFamily(this.currentModelId);
+    // Its key was refused a moment ago. Asking once more would leave the provider alone for a while, and hide why from the answer.
+    if ((JUDGE_KEY_RUNGS as readonly (string | null)[]).includes(selected) && !this.judgeKeyUsable(selected as JudgeKeyRung)) return '';
+    let reply = '';
+    for await (const piece of this.streamChat(message, undefined, undefined, 'Reply with JSON only.', true, true, undefined, signal)) reply += piece;
+    return reply;
   }
 
   /** Whether the judge may try this own-key rung (judgeDeadKeys). */
@@ -11546,7 +11697,8 @@ let isMultimodal = !!(imagePaths?.length);
     // Callers that need to know whether the turn completed use
     // streamChatWithOutcome; this overload discards the outcome so the nine
     // existing call sites are untouched.
-    yield* this._streamChatTracked({ truncated: false }, undefined, ...args);
+    if (args.some(hasLocalRepoText)) yield* this.streamWithLocalRepos({ truncated: false }, args);
+    else yield* this._streamChatTracked({ truncated: false }, undefined, ...args);
   }
 
   /**
@@ -11582,7 +11734,42 @@ let isMultimodal = !!(imagePaths?.length);
     ...args: Parameters<LLMHelper['_streamChatInner']>
   ): { stream: AsyncGenerator<string, void, unknown>; outcome: StreamOutcome } {
     const outcome: StreamOutcome = { truncated: false };
+    if (args.some(hasLocalRepoText)) return { stream: this.streamWithLocalRepos(outcome, args), outcome };
     return { stream: this._streamChatTracked(outcome, undefined, ...args), outcome };
+  }
+
+  /**
+   * A turn whose prompt has code from the user's local folders. A provider the user allowed to have it answers. When
+   * none does, the question is asked once more without the code, of every provider as usual.
+   */
+  private async * streamWithLocalRepos(
+    outcome: StreamOutcome, args: Parameters<LLMHelper['_streamChatInner']>,
+  ): AsyncGenerator<string, void, unknown> {
+    // The last step before a provider looks at the message and its context, so the code may not stand in the rules (args[3]).
+    args = args.map((arg, i) => (i === 3 && typeof arg === 'string' ? withoutLocalRepoText(arg) : arg)) as typeof args;
+    const follow = followLocalRepoAnswer(args);
+    let answering = false;
+    try {
+      for await (const chunk of this._streamChatTracked(outcome, undefined, ...args)) {
+        answering ||= chunk.length > 0;
+        follow(chunk);
+        yield chunk;
+      }
+    } catch (error: any) {
+      if (answering || args.some((arg) => isAboutLocalRepoAnswer(arg) || (arg instanceof AbortSignal && arg.aborted))) throw error;
+      const selectedMay = localReposAllowedFor(this.selectedProviderKey());
+      // Nobody else to ask, and a third refusal of a wrong key would leave the provider alone for a while and hide why.
+      if (selectedMay && !args[1]?.length && this.answerProviders().length < 2) throw error;
+      console.warn('[LLMHelper] no provider that may have the local code answered; asking without it:', error?.message);
+      const without = args.map((arg) => (typeof arg === 'string' ? withoutLocalRepoText(arg) : arg)) as typeof args;
+      try {
+        yield* this._streamChatTracked(outcome, undefined, ...without);
+      } catch (again) {
+        // The user is told why the selected provider failed, not that it is being left alone after that, nor that the
+        // others may not have the code.
+        throw selectedMay && error?.message !== LOCAL_REPO_REFUSED_MESSAGE ? error : again;
+      }
+    }
   }
 
   private async * _streamChatTracked(
@@ -12071,7 +12258,7 @@ let isMultimodal = !!(imagePaths?.length);
         const pin = routeOptions?.pinnedModeId ?? undefined;
         const groundingInfo = mm.getActiveModeDocumentGroundingInfo?.(pin);
         const groundedContext = await mm
-          .buildRetrievedActiveModeContextBlockHybrid(message, undefined, undefined, undefined, true, pin);
+          .buildRetrievedActiveModeContextBlockHybrid(withoutLocalRepoText(message), undefined, undefined, undefined, true, pin);
         if (groundedContext && groundedContext.trim()) {
           const tagged = groundingInfo
             ? `[Document-grounded mode: ${groundingInfo.modeName}]\n${groundedContext}`
@@ -12476,8 +12663,9 @@ let isMultimodal = !!(imagePaths?.length);
           if (shouldUseHybridRetrieval({ forceDocumentGrounding })) {
             const budgetMs = hybridRetrievalBudgetMs(forceDocumentGrounding);
             const { block, timedOut } = await runHybridModeRetrieval(modesMgr, {
-              query: message,
-              context,
+              // The words go to the embedding provider, which nobody asked about the user's local code.
+              query: withoutLocalRepoText(message),
+              context: context && withoutLocalRepoText(context),
               answerType: modeAnswerType(routeOptions),
               forceDocumentGrounding,
               pinnedModeId: routeOptions?.pinnedModeId ?? undefined,
@@ -13253,6 +13441,8 @@ let isMultimodal = !!(imagePaths?.length);
         // Only surface a graceful message if NOTHING was streamed — once the
         // chain commits to a provider it yields tokens and won't throw here.
         console.error('[LLMHelper] Vision fallback chain exhausted:', visionErr?.message || visionErr);
+        // Those that read pictures may not have the user's local code: streamWithLocalRepos asks again without it.
+        if (!visionYielded && !abortSignal?.aborted && hasLocalRepoText(userContent)) throw visionErr;
         if (!visionYielded && !abortSignal?.aborted) {
           this.noteAnswerError(abortSignal, visionErr);
           // Two different situations. "No vision-capable provider configured" =
@@ -13453,6 +13643,8 @@ let isMultimodal = !!(imagePaths?.length);
       // failure sentence below is still the last word — it just now speaks only
       // once every rung, including the hedge, has failed.
       const commit = { emitted: false };
+      // (Not for local code it may not have: streamWithLocalRepos asks it again without.)
+      this.assertLocalReposAllowed('custom', userContent);
       try {
         yield* this.trackCommit(
           this.streamSelectedProviderWithFailover({
@@ -13886,7 +14078,7 @@ let isMultimodal = !!(imagePaths?.length);
         }
 
         if (textProviders.length > 0) {
-          const ordered = orderTextByHealth(textProviders, this.textHealth, Date.now());
+          const ordered = orderTextByHealth(textProviders.filter((p) => this.mayHaveLocalRepoText(p.id, userContent)), this.textHealth, Date.now());
           const raceStart = Date.now();
           let committedProvider: string | null = null;
           telemetryService.track({ name: 'provider_race_started', properties: { candidates: ordered.map(p => p.id), path: 'text' } });
@@ -13956,7 +14148,7 @@ let isMultimodal = !!(imagePaths?.length);
     }
 
     // 4. Gemini Routing & Fallback
-    if (this.client) {
+    if (this.client && this.mayHaveLocalRepoText('gemini', userContent)) {
       // CACHE: pass system prompt via `systemInstruction` so it is structurally
       // separated from per-request user content. Static content also leads in
       // `userContent` is not the case — userContent is dynamic — so the system
@@ -14014,7 +14206,7 @@ let isMultimodal = !!(imagePaths?.length);
     // OR the Gemini cascade above failed pre-commit (e.g. an expired/no-credit
     // key took out all three rungs). A dead primary provider should fall through
     // to a different one rather than failing the answer.
-    if (this.hasNatively()) {
+    if (this.hasNatively() && this.mayHaveLocalRepoText('natively', userContent)) {
       this.noteAnsweringAi(abortSignal, 'natively');
       try {
         yield* this.trackCommit(this.streamWithNatively(userContent, finalSystemPrompt, imagePaths, abortSignal), commit);
@@ -14051,7 +14243,8 @@ let isMultimodal = !!(imagePaths?.length);
     // isLocalOnlyMode guard (unlike every other cloud provider below), so the
     // gate lives here. Same guard is mirrored in installConfiguredCustomForRace
     // so the Natively TTFT race also respects local-only.
-    if (configuredCustom && !this.isLocalOnlyMode && !(isMultimodal && imagePaths)) {
+    if (configuredCustom && !this.isLocalOnlyMode && !(isMultimodal && imagePaths)
+      && this.mayHaveLocalRepoText('custom', userContent, configuredCustom.curlCommand)) {
       const prevCustom = this.customProvider;
       this.customProvider = configuredCustom;
       // One-shot telemetry — only log the first time the fallback consults the
@@ -15444,6 +15637,7 @@ let isMultimodal = !!(imagePaths?.length);
     this.cancelOllamaRecordFor(abortSignal);
     const ollamaModel = modelOverride || this.ollamaModel;
     let userContent = context ? `CONTEXT:\n${context}\n\nUSER:\n${message}` : message;
+    this.assertLocalReposAllowed('ollama', userContent, undefined, ollamaModel);
     // Per-request hard guard: trim userContent (never systemPrompt) until total
     // fits the window requested below as num_ctx (ollamaRequestContext).
     const ollamaNumCtx = ollamaRequestContext(ollamaModel);
@@ -15601,6 +15795,8 @@ let isMultimodal = !!(imagePaths?.length);
     imagePaths: string[],
     abortSignal?: AbortSignal,
   ): AsyncGenerator<string, void, unknown> {
+    // Before the branch below: an endpoint on this computer skips the cloud checks, and still needs the user's word.
+    this.assertLocalReposAllowed('curl', userMessage, provider.curlCommand);
     if (customProviderIsLocal(provider)) {
       if (this.isProviderDisabled('custom') || this.isProviderDisabled(provider.id)) {
         throw new ProviderDisabledError(provider.id);
@@ -15690,6 +15886,8 @@ let isMultimodal = !!(imagePaths?.length);
       if (strictErrors) throw new Error('Custom provider not configured');
       return;
     }
+    // The conversation arrives in `context`, which the check below does not read, and a local endpoint skips that check.
+    this.assertLocalReposAllowed('custom', [message, context].join('\n'), selectedCustomProvider.curlCommand);
     // We reuse the executeCustomProvider logic but we need it to stream.
     // If the user provided a curl command, it might support streaming (SSE) or not.
     // If we execute it via Child Process, we can read stdout stream.

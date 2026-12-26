@@ -55,6 +55,7 @@ import {
   USER_INSTRUCTION_AUTHORITY_NOTE,
 } from '../../llm/userInstructionContract';
 import { enumerableFormLine, ENUMERABLE_FORM_LINE } from '../../llm/answerStyle';
+import { markLocalRepoText } from '../question/local-repo-text';
 import { looksLikeQuestion } from '../question/question-resolver';
 import { isResponseRequest, responseRequestNamesItsSubject } from '../question/turn-classifier';
 
@@ -147,6 +148,11 @@ export interface ComposeInput {
    * evidence about the code, not the user's own words. Absent ⇒ byte-identical.
    */
   codeRepos?: string;
+  /**
+   * Committed code from Git folders on the user's own computer, found for this question: the whole section, as
+   * services/localRepos/context.ts wrote it. Absent ⇒ byte-identical.
+   */
+  localRepos?: string;
   /**
    * The APP's own per-turn length line (AnswerPlanner.renderLengthDirectiveForPlan).
    * A separate channel on purpose: it used to be concatenated onto
@@ -3474,6 +3480,18 @@ export function repoAnswerShapeSection(codeRepos: string | undefined): string {
     + 'timestamp and id, so new tasks never shift a page, and return the next cursor with each page."';
 }
 
+/**
+ * Right after the question, where a rule about the shape of the answer is followed. '' when no line of the user's local
+ * code was found. Between the marks like the code itself, so a provider that may not have that is not asked to cite it.
+ */
+export function localReposAnswerShape(localRepos: string): string {
+  return localRepos.includes('<local_code ') ? markLocalRepoText(
+    '# If the answer comes from the user\'s local code\n'
+    + 'Give the short answer first, in words the user can say aloud, without file names or line numbers in it. Then a list '
+    + 'with one line ("- ") for each part of the answer: the place it comes from as `repository/path/file:line` (commit), taken '
+    + 'from the source and commit of the lines you used.') : '';
+}
+
 /** The notice with About you and the mode's notes, for callers and tests that name it. */
 export const OWN_WORDS_NOTICE = ownWordsNotice({ bio: true, notes: true });
 
@@ -3819,6 +3837,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
     // found" line cannot be read as covering the user's code. It changes with
     // the question, so it sits past the cached fixed material.
     input.codeRepos?.trim() ? push('code_repos', codeReposSection(input.codeRepos)) : '',
+    input.localRepos?.trim() ? push('local_repos', input.localRepos.trim()) : '',
     push('own_words', ownWordsNotice({
       bio: Boolean(input.userBio?.trim()),
       notes: Boolean(input.modeNotes?.trim()),
@@ -3888,6 +3907,7 @@ export function composePrompt(input: ComposeInput): ComposedPrompt {
         conversation: `${input.conversationSummary ?? ''}\n${packed.evidenceBlock}` })) + namedAddresseeNote(d.resolvedQuestion, true, input.conversationSummary, generalOwnMaterial, { userName: input.userName, modeId: policy.id, resume: generalOwnSide.resume }) + placeAsWrittenNote({ modeId: policy.id, heard: true, ownMaterial: generalOwnMaterial }) :(input.questionSpokenByUser ? USER_SPOKEN_QUESTION_PERSPECTIVE : '') + (input.askedByApp ? SCREEN_PRESS_QUESTION_NOTE : '') + wordingRequestNote({ question: d.resolvedQuestion, heard: false }) + privateTyped + (wordingRequestNote({ question: d.resolvedQuestion, heard: false }) || privateTyped || input.askedByApp || input.questionSpokenByUser ? '' : typedForSelfNote({ modeId: policy.id, typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion })) + (input.askedByApp || input.questionSpokenByUser ? '' : saidAloudNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech, conversation: input.conversationSummary, userName: input.userName })) + (input.askedByApp || input.questionSpokenByUser ? '' : writeUpNextStepsNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, ownSpeech: input.ownSpeech })) + (input.askedByApp || input.questionSpokenByUser ? '' : typedPrivatelyNote({ typedByUser: input.typedByUser === true, heard: false, question: d.resolvedQuestion, aboutTheMeeting: asksOwnPastSpeech, conversation: input.conversationSummary }))}${userNamedInNotesNote(generalOwnSide.notes, input.userName)}`),
     // Right after the question, where the no-invention rules cannot outrank it (see repoAnswerShapeSection).
     input.codeRepos?.trim() ? push('repo_answer_shape', repoAnswerShapeSection(input.codeRepos)) : '',
+    input.localRepos?.trim() ? push('local_repos_answer_shape', localReposAnswerShape(input.localRepos)) : '',
     // Steps or a counted set: the numbered-list rule lives in the system prompt,
     // which the sections above outrank — see isEnumerableAsk. Format, not
     // length, so it rides even when the user set a length. Coding turns keep

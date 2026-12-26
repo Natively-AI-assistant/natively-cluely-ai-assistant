@@ -31,6 +31,7 @@
 import type { DiagramRequest } from '../../src/lib/diagram/diagramRequest.mjs';
 import type { DiagramPromptSignals } from '../../src/lib/diagram/diagramContract.mjs';
 import type { ActiveDesign } from '../../src/lib/diagram/activeDesign.mjs';
+import { markLocalRepoText, isLocalRepoAnswer } from '../context-intelligence/question/local-repo-text';
 import { getRegisteredUserInstructions } from './userInstructionContract';
 import { SYSTEM_DESIGN_ACTION_INSTRUCTION, isVisualActionInstruction } from './systemDesignAction';
 
@@ -368,6 +369,11 @@ export function activeDesignShareable(): boolean {
   }
 }
 
+/** A design drawn from the user's local code goes only to a provider they let have that code. `asked`: the turn is about it,
+ *  and not one the design is handed to in case it is. */
+const designBlock = (block: string, design: ResolveDiagramTurnInput['activeDesign'], asked = true): string => (
+  block && isLocalRepoAnswer(design?.source) ? markLocalRepoText(block, asked) : block);
+
 /** Resolve everything a prompt surface needs for a turn. Never throws. */
 export function resolveDiagramTurn(input: ResolveDiagramTurnInput): DiagramTurn {
   try {
@@ -402,7 +408,7 @@ export function resolveDiagramTurn(input: ResolveDiagramTurnInput): DiagramTurn 
       material: input.material === undefined ? () => getRegisteredConversationText() : input.material,
     });
     const signals = diagramPromptSignals(request, { question: input.question, maxExamples: diagramExampleCount() });
-    const turnBlock = renderDiagramTurnBlock(request, input.activeDesign ?? null);
+    const turnBlock = designBlock(renderDiagramTurnBlock(request, input.activeDesign ?? null), input.activeDesign, !request.undecided);
     // A real turn about the artifact keeps it in focus through its answer. A
     // speculative prefetch may be thrown away, so it changes nothing.
     // Every real turn says which it is: a turn that is NOT about it clears a
@@ -500,7 +506,7 @@ export function alternativeDesignTurn(
       depth: 'brief',
       exampleIds: [],
     };
-    return { request, signals, turnBlock: shared().renderDiagramTurnBlock(request, activeDesign) };
+    return { request, signals, turnBlock: designBlock(shared().renderDiagramTurnBlock(request, activeDesign), activeDesign) };
   } catch {
     return null;
   }

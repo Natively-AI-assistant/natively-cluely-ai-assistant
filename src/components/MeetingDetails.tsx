@@ -701,7 +701,7 @@ const USAGE_TIME_ROW = 'flex items-center h-6 mt-2 opacity-0 translate-y-1 [@med
 // this session — history is read-mostly, so re-viewing must be instant, never a
 // re-cascade.
 const UsageInteraction: React.FC<{
-    interaction: { timestamp: number; question?: string; answer?: string; images?: string[] };
+    interaction: { timestamp: number; question?: string; answer?: string; images?: string[]; fromCode?: string };
     id: string;
     staggerDelay: number;
     /** Open preview `index` of `interaction.images` full size. */
@@ -715,7 +715,7 @@ const UsageInteraction: React.FC<{
     // Persisted answers can end with the live overlay's [[GIST]] line. History has
     // no use for it, so it is stripped before either renderer sees the answer —
     // no chip, and no stray marker line at the end of a coding answer's last section.
-    const answerBody = usageAnswerText(interaction.answer);
+    const answerBody = usageAnswerText(interaction.fromCode ?? interaction.answer);
     const codingSections = answerBody ? parseCodingTemplate(answerBody) : null;
 
     const enter = (offset: { x?: number; y?: number }, delay: number) => {
@@ -785,6 +785,11 @@ const UsageInteraction: React.FC<{
                                 ? <CodingAnswerBlock sections={codingSections} firstView={firstView} />
                                 : <AnswerMarkdown>{answerBody}</AnswerMarkdown>}
                         </div>
+                        {interaction.fromCode && (
+                            <p className="mt-2 text-[12px] leading-relaxed text-text-tertiary">
+                                {t('This answer is about code in your local folders. Notes, exports and other AI providers get only a note in its place.')}
+                            </p>
+                        )}
                         {/* Timestamp — bottom-left, revealed on hover/focus-within. Same row
                             as the question's (USAGE_TIME_ROW). */}
                         <div className={`${USAGE_TIME_ROW} [@media(hover:hover)]:group-hover/a:opacity-100 [@media(hover:hover)]:group-hover/a:translate-y-0 group-focus-within/a:opacity-100 group-focus-within/a:translate-y-0`}>
@@ -1103,6 +1108,8 @@ interface Meeting {
         items?: string[];
         /** JPEG data-URL previews of the screenshots the answer used (electron usagePreviews.ts). */
         images?: string[];
+        /** The answer itself, when `answer` is only a note about it (electron usageMetadata.ts). */
+        fromCode?: string;
     }>;
     summaryStatus?: MeetingSummaryStatus;
     /** What the user typed in the notes window during the meeting, exactly as typed. */
@@ -2955,7 +2962,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
             textToCopy = meeting.transcript.map(t => `[${formatTime(t.timestamp)}] ${resolveSpeakerName(t.speakerId || t.speaker)}: ${t.text}`).join('\n');
         } else if (activeTab === 'usage' && meeting.usage) {
             // Without the overlay's [[GIST]] line, as the tab shows it.
-            textToCopy = meeting.usage.map(u => `Q: ${u.question || ''}\nA: ${usageAnswerText(u.answer)}`).join('\n\n');
+            textToCopy = meeting.usage.map(u => `Q: ${u.question || ''}\nA: ${usageAnswerText(u.fromCode ?? u.answer)}`).join('\n\n');
         }
 
         if (!textToCopy) return false;
