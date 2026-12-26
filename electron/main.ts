@@ -35,7 +35,7 @@ import { FatalMainProcessCoordinator } from "./utils/fatalMainProcess"
 import { APPLE_SILICON_NOTICE_DELAY_MS, maybeShowAppleSiliconNotice } from "./utils/appleSiliconNotice"
 import { applyGpuFallbackAtStartup, crashLoopDialogMessage, gpuFallbackPath, GpuCrashLoopDetector, isProcessCrashReason, recordGpuFallback, type GpuFallbackReason, type GpuRecordOutcome } from "./utils/gpuFallback"
 import { recordFreezeLocally, scanCrashDumps, startCrashReporter } from "./diagnostics/crashReports"
-import { childGoneProps } from "./diagnostics/crashReportsCore.mjs"
+import { childGoneProps, crashScanDueAt as crashScanDueAtFor, createRepeatGate } from "./diagnostics/crashReportsCore.mjs"
 import { getDiagnosticState, noteAudioStarting, onDiagnosticState, updateDiagnosticState, type DiagnosticState } from "./diagnostics/diagnosticState"
 import { holdFreezeWatch, setFreezeWatchState, startFreezeWatch, type FreezeState } from "./diagnostics/freezeWatch"
 import { onLocalModelsChanged } from "./utils/onnxWorkerShutdown"
@@ -12233,13 +12233,20 @@ try {
 
 let crashScanTimer: ReturnType<typeof setTimeout> | null = null;
 let crashScanDueAt = 0;
+let crashScanAskedAt = 0;
+// One helper can crash thousands of times in a run: a few reports say it all.
+const childGoneRepeats = createRepeatGate();
+const nativeCrashRepeats = createRepeatGate([1, 2, 3, 4, 5, 10, 100, 1000]);
 /**
  * Reads new crash dumps after `delayMs` (debounced: a later request moves the
- * scan later, so a burst of crashes is read once, after the last). Never throws.
+ * scan later, so a burst of crashes is read once, after the last; crashes that
+ * never stop move it by a minute at most). Never throws.
  */
 function scheduleCrashScan(delayMs: number): void {
   try {
-    const due = Date.now() + delayMs;
+    const now = Date.now();
+    if (!crashScanTimer) crashScanAskedAt = now;
+    const due = crashScanDueAtFor({ now, delayMs, firstAskedAt: crashScanAskedAt, dueAt: crashScanTimer ? crashScanDueAt : 0 });
     if (crashScanTimer && due <= crashScanDueAt) return;
     if (crashScanTimer) clearTimeout(crashScanTimer);
     crashScanDueAt = due;
@@ -12252,12 +12259,13 @@ function scheduleCrashScan(delayMs: number): void {
         runStartedAtMs: RUN_STARTED_AT_MS,
         report: (props) => {
           try {
+            if (!nativeCrashRepeats(props)) return;
             require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'native_crash', status: 'error', properties: props });
           } catch { /* telemetry only */ }
         },
         log: (line) => logToFile(line),
       });
-    }, delayMs);
+    }, due - now);
     crashScanTimer.unref?.();
   } catch { /* diagnostics only */ }
 }
@@ -14103,7 +14111,8 @@ if (process.env.THINKING_MATRIX === '1') {
       // model's own process is 'speech', utils/modelWorkerHost.ts), then the dump.
       try {
         const props = childGoneProps(details, getDiagnosticState());
-        if (props) require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'child_gone', status: 'error', properties: props });
+        const nth = props ? childGoneRepeats(props) : 0;
+        if (props && nth) require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'child_gone', status: 'error', properties: { ...props, nth } });
       } catch { /* telemetry never into crash handling */ }
       scheduleCrashScan(20_000);
     }

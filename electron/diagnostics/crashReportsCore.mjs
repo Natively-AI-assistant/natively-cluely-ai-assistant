@@ -164,3 +164,40 @@ export function childGoneProps(details, live) {
   if (proc === 'utility') props.service = CHILD_SERVICE.get(String(details.name || '')) || 'other'
   return props
 }
+
+// ── a helper that dies over and over ───────────────────────────────────────
+//
+// 2026-12-25: one PC's audio service crashed at every start, five times a
+// second for 12 minutes. That was 3,826 child_gone events and not one dump
+// read, since every crash moved the reading 20 s further away.
+
+/** Which repeats of one cause are reported: the first ones, then one per power of ten. */
+const REPEATS = [1, 2, 3, 10, 100, 1000]
+
+/**
+ * A counter for one run: gate(props) is the number of this crash among those of
+ * the same cause when it should be reported, else 0. The cause is the crash
+ * site when there is one (native_crash), else the helper and why it ended.
+ */
+export function createRepeatGate(report = REPEATS) {
+  const counts = new Map()
+  return (props) => {
+    const key = props.signature || [props.process, props.service, props.reason].join('|')
+    const nth = (counts.get(key) || 0) + 1
+    counts.set(key, nth)
+    return report.includes(nth) ? nth : 0
+  }
+}
+
+/** The longest a stream of crashes can put off the reading of their dumps. */
+export const CRASH_SCAN_MAX_WAIT_MS = 60_000
+
+/**
+ * When to read the dumps: `delayMs` after the last crash, but never later than
+ * CRASH_SCAN_MAX_WAIT_MS after the first request still waiting. `dueAt` is the
+ * waiting scan's time (0: none); a scan is never moved to an earlier time.
+ */
+export function crashScanDueAt({ now, delayMs, firstAskedAt, dueAt }) {
+  const latest = Math.max(firstAskedAt + CRASH_SCAN_MAX_WAIT_MS, now)
+  return Math.max(dueAt || 0, Math.min(now + delayMs, latest))
+}
