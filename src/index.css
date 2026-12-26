@@ -3467,21 +3467,14 @@ body {
    has scrolled down from the top (the follow-up email's .mn-fu-msg values).
    Each fade grows with the distance to its end, over the last 32px and first
    24px of scroll, so at the very bottom, where a streaming answer sits, the
-   last line is whole, and an answer that fits (no scroll, so the timeline is
-   inactive) gets none. Guarded: without scroll timelines the two animations
-   would run at once to their end and leave a fade at the head for good. */
+   last line is whole, and an answer that fits gets none. The two lengths are
+   set by src/lib/scrollFade.ts. Never by a scroll-driven animation: one that
+   appears while the question box has its caret crashes the window (see there). */
 @property --ov-fade-top { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --ov-fade-bottom { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@keyframes ov-scroll-fade-top { to { --ov-fade-top: 24px; } }
-@keyframes ov-scroll-fade-bottom { from { --ov-fade-bottom: 32px; } to { --ov-fade-bottom: 0px; } }
-@supports (animation-timeline: scroll()) {
-  .overlay-scroll-fade {
-    animation: ov-scroll-fade-top linear both, ov-scroll-fade-bottom linear both;
-    animation-timeline: scroll(self y), scroll(self y);
-    animation-range: 0px 24px, calc(100% - 32px) 100%;
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ov-fade-top), #000 calc(100% - var(--ov-fade-bottom)), transparent 100%);
-            mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ov-fade-top), #000 calc(100% - var(--ov-fade-bottom)), transparent 100%);
-  }
+.overlay-scroll-fade {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ov-fade-top), #000 calc(100% - var(--ov-fade-bottom)), transparent 100%);
+          mask-image: linear-gradient(to bottom, transparent 0, #000 var(--ov-fade-top), #000 calc(100% - var(--ov-fade-bottom)), transparent 100%);
 }
 
 .overlay-chip-surface {
@@ -10822,22 +10815,12 @@ html[data-platform="linux"][data-window="launcher"] body {
 
 /* The message fades out where it scrolls, instead of a line over the toolbar:
    a 32px fade at the foot while there is more below, and 24px at the head
-   once it has scrolled down from the top. A scroll-driven animation sets the
-   two lengths, so an email that fits (no scroll, so the timeline is inactive)
-   gets none, and each fade goes as its end is reached. */
+   once it has scrolled down from the top. src/lib/scrollFade.ts sets the two
+   lengths (a scroll-driven animation crashes the window, see there); an email
+   that fits gets none, and each fade goes as its end is reached. */
 @property --fu-fade-top { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --fu-fade-bottom { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@keyframes mn-fu-msg-fade {
-  0%   { --fu-fade-top: 0px;  --fu-fade-bottom: 32px; }
-  8%   { --fu-fade-top: 24px; }
-  92%  { --fu-fade-bottom: 32px; }
-  100% { --fu-fade-top: 24px; --fu-fade-bottom: 0px; }
-}
 .mn-fu-msg {
-  --fu-fade-top: 0px;
-  --fu-fade-bottom: 0px;
-  animation: mn-fu-msg-fade linear both;
-  animation-timeline: scroll(self y);
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fu-fade-top), #000 calc(100% - var(--fu-fade-bottom)), transparent 100%);
           mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fu-fade-top), #000 calc(100% - var(--fu-fade-bottom)), transparent 100%);
 }

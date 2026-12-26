@@ -51,8 +51,12 @@ import { resumeSpot } from '../../electron/services/meeting/meetingResume';
 import { resumeSavedMeeting } from '../lib/startMeetingRequest';
 import { joinSpeakers, mergeOffers, renameSpeaker, speakerChips, type SpeakerChip } from '../lib/speakerMerge';
 import { MarkdownImage } from './MarkdownImage';
+import { scrollFadeRef } from '../lib/scrollFade';
 
 registerPrismLanguages();
+
+/** The follow-up email's faded edges (index.css, .mn-fu-msg). */
+const fadeFollowUpMessage = scrollFadeRef({ top: 24, bottom: 32, name: '--fu-fade' });
 
 /*
  * Ask-bar glass — the four values that had to be re-derived for a pill.
@@ -4356,10 +4360,9 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                             inside the card's fixed height. While a first draft is written
                             the space says so (the shimmer), then fades; the message rises in.
                             A rewrite dims what is there, then the new text settles in. */}
-                        {/* The row (its entrance) around the scroller (its fade): the fade is a
-                            scroll-driven animation, and the row's entrance owns `animation`. */}
+                        {/* The row (its entrance) around the scroller (its fade). */}
                         <div className="mn-fu-row relative min-h-0 flex-auto flex flex-col" style={{ '--i': 3 } as React.CSSProperties}>
-                        <div className="mn-fu-msg custom-scrollbar min-h-0 flex-1 overflow-y-auto">
+                        <div ref={fadeFollowUpMessage} className="mn-fu-msg custom-scrollbar min-h-0 flex-1 overflow-y-auto">
                             {writingFirst ? (
                                 <div className={`px-10 pt-4 text-[14px] leading-[1.7] text-text-tertiary${hasFollowUpDraft ? ' mn-fu-writing-out' : ''}`}>
                                     {followUpFailed ? (

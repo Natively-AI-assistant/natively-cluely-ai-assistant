@@ -2,6 +2,7 @@ import React, { useCallback } from 'react';
 import { Check, Globe, X } from 'lucide-react';
 import { LiquidGlassButton } from '../../ui-components/LiquidGlassButton';
 import SwapText from '../ui/SwapText';
+import { scrollFadeRef } from '../../lib/scrollFade';
 import '../ui/OverlayBanner.css';
 import './TabPicker.css';
 
@@ -38,6 +39,8 @@ const sameAddress = (a?: string, b?: string): boolean =>
   !!a && !!b && a.split('#')[0] === b.split('#')[0];
 
 const ROW = 'button[data-tp-row]';
+/** The list's faded edges (TabPicker.css, .tp-list). */
+const fadeTabList = scrollFadeRef({ top: 20, bottom: 20, name: '--tp-fade' });
 /** 6 steps of 40ms: the whole stagger stays under a quarter of a second. */
 const STAGGER_CAP = 6;
 
@@ -109,7 +112,7 @@ export const TabPicker: React.FC<TabPickerProps> = ({
       </div>
 
       {loading && (
-        <div className="tp-list" aria-hidden="true">
+        <div ref={fadeTabList} className="tp-list" aria-hidden="true">
           {[0, 1, 2].map((i) => (
             <div key={i} className="tp-row tp-row--skeleton">
               <span className="tp-row-text">
@@ -143,7 +146,7 @@ export const TabPicker: React.FC<TabPickerProps> = ({
       )}
 
       {!loading && tabs.length > 0 && (
-        <div className="tp-list">
+        <div ref={fadeTabList} className="tp-list">
           {tabs.map((tab, index) => {
             const host = hostOf(tab.url) || tab.url;
             const current = sameAddress(tab.url, currentUrl);

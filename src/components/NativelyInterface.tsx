@@ -252,6 +252,7 @@ import {
   shouldDedupeOverlayAction,
 } from '../lib/overlayActionDedup.mjs';
 import { shouldDedupeManualSubmit } from '../lib/overlaySubmitDedup.mjs';
+import { attachScrollFade } from '../lib/scrollFade';
 import { decideScrollInterrupt } from '../lib/scrollInterruptDecision.mjs';
 import {
   answerStartFollowTarget,
@@ -4323,6 +4324,14 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // when it flips — that is the edge that starts both the expand and the
     // contract.
   }, [showAnswerPanel, commitViewportHeight]);
+
+  // The answer area's faded edges (index.css, .overlay-scroll-fade), for as
+  // long as the scroller is mounted.
+  useLayoutEffect(() => {
+    const scroller = scrollContainerRef.current;
+    if (!scroller) return;
+    return attachScrollFade(scroller, { top: 24, bottom: 32, name: '--ov-fade' });
+  }, [showAnswerPanel]);
 
   useEffect(
     () => () => {
