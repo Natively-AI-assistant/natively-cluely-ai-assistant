@@ -192,6 +192,8 @@
       "!**/node_modules/pdf-parse/dist/{node,worker,pdf-parse/esm,pdf-parse/web}/**",
       "!**/node_modules/onnxruntime-node{,-decider}/bin/napi-v6/!(${platform})/**",
       "!**/node_modules/onnxruntime-node{,-decider}/bin/napi-v6/*/!(${arch})/**",
+      "!**/node_modules/onnxruntime-node{,-decider}/bin/napi-v6/win32/*/{dxcompiler,dxil}.dll",
+      "!**/node_modules/onnxruntime-node-decider/bin/napi-v6/win32/*/DirectML.dll",
       "!**/node_modules/@node-llama-cpp/win-*-{cuda,cuda-ext,vulkan}/**",
       "!**/node_modules/@node-llama-cpp/win-!(${arch}*)/**",
       "!**/node_modules/@node-llama-cpp/mac-!(${arch}*)/**",
