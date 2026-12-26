@@ -43,7 +43,7 @@ test('the stories of a résumé: four at a time from the Natively service, one f
     // Asked after Natively, so by every request once its allowance is used up.
     { _deepseekClient: {} }, { hasAgentRouterCredential: () => true }, { structuredSelectedModelRung: () => ({ name: 'Groq' }) }]) assert.equal(atOnce(other), 1, Object.keys(other)[0]);
   assert.match(fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8'), /setAnswersAtOnceFn\(\(\) => llmHelper\.structuredAnswersAtOnce\(\)\)/);
-  assert.match(fs.readFileSync(path.join(ROOT, 'premium/electron/knowledge/KnowledgeOrchestrator.ts'), 'utf8'), /const atOnce = this\.answersAtOnceFn\?\.\(\) \?\? 1;[^]*?generateStarStoryNodes\([^;]*\{ atOnce \}\)/);
+  assert.match(fs.readFileSync(path.join(ROOT, 'premium/electron/knowledge/KnowledgeOrchestrator.ts'), 'utf8'), /const atOnce = this\.answersAtOnceFn\?\.\(\) \?\? 1;[^]*?generateStarStories\([^;]*\{ atOnce \}\)[^]*?generateStarStoryNodes\([^;]*\{ atOnce, stories \}\)/);
 });
 
 test('the preparation asks for it', () => {
