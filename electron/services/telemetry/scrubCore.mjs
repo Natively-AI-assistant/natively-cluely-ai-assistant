@@ -207,9 +207,13 @@ export function scrubDiagnosticText(text, max = 300) {
 /** error_message: scrubbed and at most this many characters, the cut mark included. */
 export const ERROR_MESSAGE_MAX = 300
 
+// The account an AI provider quotes in its own errors (Groq: "in organization
+// `org_01…`"). App side only: the server's rules above do not have it.
+const ORG_ID = /\borg[_-][A-Za-z0-9]{16,}/g
+
 /** The one free-text field: scrubbed, then cut so the result (with "…") stays within ERROR_MESSAGE_MAX. */
 export function scrubErrorMessage(text) {
-  return scrubDiagnosticText(text, ERROR_MESSAGE_MAX - 1)
+  return scrubDiagnosticText(String(text ?? '').replace(ORG_ID, '[org]'), ERROR_MESSAGE_MAX - 1)
 }
 
 const CODE_SHAPE = /^[A-Za-z0-9_.:-]{1,40}$/

@@ -57,7 +57,7 @@
     },
     {
       "name": "update_error",
-      "tells": "The auto-updater reported an error while checking for, downloading or installing an update. Type and code only, no message.",
+      "tells": "The auto-updater reported an error while checking for, downloading or installing an update.",
       "fields": {
         "error_type": {
           "type": "string",
@@ -70,6 +70,14 @@
         "platform": {
           "type": "string",
           "meaning": "Operating system: 'darwin' (macOS), 'win32' (Windows) or 'linux'."
+        },
+        "error_message": {
+          "type": "string",
+          "meaning": "What failed, in the error's own words with paths, emails, keys, hosts, queries and account ids removed; at most 300 characters."
+        },
+        "http_status": {
+          "type": "number",
+          "meaning": "The HTTP status the update server answered with, when there was one."
         }
       }
     },
@@ -481,6 +489,26 @@
         "streak": {
           "type": "number",
           "meaning": "Errors in a row on this channel before this one (0 = the first)."
+        },
+        "reason": {
+          "type": "string",
+          "meaning": "Why speech on this computer could not start (kind 'local_unavailable'): 'low_memory' (refused, too little free memory), 'no_free_slot' (both speech slots were taken), 'download' (the model did not arrive), 'load_timeout' (the load passed its limit), 'load_…' (the load failed, and how), 'worker_stopped' (the engine ended by itself), 'needs_newer_macos' (Apple Speech before macOS 26) or 'apple_speech' (its helper failed).",
+          "values": [
+            "low_memory",
+            "no_free_slot",
+            "download",
+            "load_timeout",
+            "worker_stopped",
+            "load_unsupported-macos",
+            "load_missing-windows-runtime",
+            "load_out-of-memory",
+            "load_download-failed",
+            "load_source-unavailable",
+            "load_corrupt-files",
+            "load_unknown",
+            "needs_newer_macos",
+            "apple_speech"
+          ]
         }
       }
     },
@@ -686,7 +714,7 @@
         },
         "stage": {
           "type": "string",
-          "meaning": "'race_exhausted': every provider in the race failed."
+          "meaning": "'race_exhausted': every provider in the race failed. The error fields are the last one's."
         },
         "provider": {
           "type": "string",
@@ -723,6 +751,26 @@
         "interface_class": {
           "type": "string",
           "meaning": "Network interface class at the time ('wifi', 'ethernet', 'cellular', 'unknown'...), never a network name."
+        },
+        "error_type": {
+          "type": "string",
+          "meaning": "The last provider's error class (text race only)."
+        },
+        "error_code": {
+          "type": "string",
+          "meaning": "Its code when it reads as one (for example ECONNREFUSED)."
+        },
+        "error_message": {
+          "type": "string",
+          "meaning": "What failed, in the error's own words with paths, emails, keys, hosts, queries and account ids removed; at most 300 characters."
+        },
+        "error_where": {
+          "type": "string",
+          "meaning": "File and line of the first frame inside our code, never a path."
+        },
+        "http_status": {
+          "type": "number",
+          "meaning": "The provider's HTTP status, when there was one."
         }
       }
     },

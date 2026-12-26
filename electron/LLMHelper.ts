@@ -81,6 +81,7 @@ import { guardProviderOpen, ProviderCircuitBreaker, sdkRetryOptions, TurnCallBud
 import { telemetryService } from "./services/telemetry/TelemetryService"
 import { answeringAi, type AnsweringAi, type OwnAis } from "./services/telemetry/answerTraceCore.mjs"
 import { userRunAi } from "./services/telemetry/userRunAi.mjs"
+import { errorFields } from "./services/telemetry/scrubCore.mjs"
 import {
   ollamaVisionFromShow,
   resolveOllamaVision,
@@ -13942,7 +13943,7 @@ let isMultimodal = !!(imagePaths?.length);
             }
             lastProviderError = raceErr;
             console.warn('[LLMHelper] Text TTFT race exhausted, falling through to Gemini:', raceErr?.message);
-            telemetryService.track({ name: 'provider_error', durationMs: Date.now() - raceStart, properties: { path: 'text', stage: 'race_exhausted' } });
+            telemetryService.track({ name: 'provider_error', durationMs: Date.now() - raceStart, properties: { path: 'text', stage: 'race_exhausted', ...errorFields(raceErr) } });
             // Fall through to the Gemini block below as the final safety net.
           } finally {
             // Restore this.customProvider in case installConfiguredCustomForRace

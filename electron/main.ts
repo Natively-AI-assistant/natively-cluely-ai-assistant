@@ -1400,6 +1400,7 @@ import { createResourceUsage } from "./services/telemetry/appHealth"
 import type { SttReopen } from "./audio/sttReopen"
 import { rendererCaptureFallbackHere } from "./audio/fallback/fallbackPolicy"
 import { speechCodeToSend, speechProviderToSend } from "./services/telemetry/userRunAi.mjs"
+import { errorFields } from "./services/telemetry/scrubCore.mjs"
 import { resolveAutoAnswerThresholds } from "./context-intelligence/policies/mode-policy-registry"
 import type { SpeechEdge } from "./audio/speechEdge"
 import { SonioxStreamingSTT } from "./audio/SonioxStreamingSTT"
@@ -3647,11 +3648,17 @@ export class AppState {
     })
 
     autoUpdater.on("error", (err) => {
-      // update_error → our server (desktopRelay.ts): the type and code, not the message.
+      // update_error → our server (desktopRelay.ts): what failed, scrubbed of
+      // folders and addresses. Most of these errors have no code of their own.
       try {
+        const said = errorFields(err) as Record<string, unknown>;
         require('./services/telemetry/TelemetryService').telemetryService.track({
           name: 'update_error', status: 'error',
-          properties: { error_type: (err as any)?.name || 'Error', code: String((err as any)?.code ?? '').slice(0, 40), platform: process.platform },
+          properties: {
+            error_type: said.error_type || 'Error', code: String((err as any)?.code ?? '').slice(0, 40), platform: process.platform,
+            error_message: said.error_message,
+            ...(said.http_status ? { http_status: said.http_status } : {}),
+          },
         });
       } catch { /* telemetry never blocks the updater */ }
       if (this.updateChecking) { this.updateChecking = false; accountEvents.reportUpdateCheck('error') }
@@ -5204,14 +5211,16 @@ export class AppState {
 
       console.error(`[Main] STT (${speaker}) Error:`, err);
       // stt_error → our server → Axiom/Sentry (desktopRelay.ts): the verdict,
-      // never the message. Once per streak for a retryable drop (it reconnects
-      // every few seconds), every time for the verdicts that stop it.
+      // never a provider's message. Once per streak for a retryable drop (it
+      // reconnects every few seconds), every time for the verdicts that stop
+      // it. Speech on this computer that could not start says why with a fixed
+      // word of ours: its code is the same for every cause.
       if (verdict.kind !== 'retry' || _consecutiveErrors === 0) {
         try {
           const provider = speechProviderToSend(effectiveSttId, { ownServer: this.usesOwnSpeechServer() });
           require('./services/telemetry/TelemetryService').telemetryService.track({
             name: 'stt_error', provider, status: 'error',
-            properties: { kind: verdict.kind, http_status: verdict.httpStatus || 0, channel: speaker === 'user' ? 'mic' : 'system', code: speechCodeToSend(provider, (err as any)?.code), streak: _consecutiveErrors },
+            properties: { kind: verdict.kind, http_status: verdict.httpStatus || 0, channel: speaker === 'user' ? 'mic' : 'system', code: speechCodeToSend(provider, (err as any)?.code), streak: _consecutiveErrors, ...(verdict.kind === 'local_unavailable' && (err as any).reason ? { reason: (err as any).reason } : {}) },
           });
         } catch { /* telemetry never blocks a meeting */ }
       }
