@@ -44,7 +44,8 @@ const libraries = (platform, arch) => [
     `node_modules/@node-llama-cpp/${arch === 'arm64' ? 'mac-arm64-metal' : 'mac-x64'}/bins/x/llama-addon.node`,
     `native-module/index.darwin-${arch}.node`,
   ] : [
-    'node_modules/@img/sharp-win32-x64/lib/sharp-win32-x64.node',
+    'node_modules/@img/sharp-win32-x64/lib/sharp-win32-x64-0.35.5.node',
+    'node_modules/@img/sharp-win32-x64/lib/libvips-42.dll',
     'node_modules/@napi-rs/canvas-win32-x64-msvc/skia.win32-x64-msvc.node',
     'node_modules/sqlite-vec-windows-x64/vec0.dll',
     'node_modules/@node-llama-cpp/win-x64/bins/win-x64/llama-addon.node',
