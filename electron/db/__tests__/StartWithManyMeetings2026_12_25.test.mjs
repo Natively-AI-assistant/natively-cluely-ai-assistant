@@ -12,6 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { removeProfile } from './_closeDatabases.mjs';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -40,7 +41,7 @@ after(() => {
   close();
   Database.prototype.prepare = prepare;
   if (before === undefined) delete process.env.NATIVELY_TEST_USERDATA; else process.env.NATIVELY_TEST_USERDATA = before;
-  fs.rmSync(tmp, { recursive: true, force: true });
+  removeProfile(tmp);
 });
 const vec = (seed) => Array.from({ length: DIM }, (_, i) => Math.sin(seed * 1.7 + i * 0.9) + (i === seed % DIM ? 2 : 0));
 

@@ -12,10 +12,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { removeProfile } from '../../db/__tests__/_closeDatabases.mjs';
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'local-room-'));
 process.env.NATIVELY_TEST_USERDATA = userData;
-after(() => fs.rmSync(userData, { recursive: true, force: true, maxRetries: 3 }));
+after(() => removeProfile(userData));
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const require = createRequire(import.meta.url);
 const built = (p) => require(path.join(root, 'dist-electron/electron', p));

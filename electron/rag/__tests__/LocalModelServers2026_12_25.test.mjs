@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { removeProfile } from '../../db/__tests__/_closeDatabases.mjs';
 
 const require = createRequire(import.meta.url);
 const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../dist-electron/electron/rag');
@@ -33,7 +34,7 @@ before(async () => {
 after(() => {
   server.close(); server.closeAllConnections();
   if (oldData === undefined) delete process.env.NATIVELY_TEST_USERDATA; else process.env.NATIVELY_TEST_USERDATA = oldData;
-  fs.rmSync(tmp, { recursive: true, force: true });
+  removeProfile(tmp);
 });
 
 describe('the download of the Ollama search model', () => {

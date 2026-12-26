@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { removeProfile } from '../../../db/__tests__/_closeDatabases.mjs';
 
 const require = createRequire(import.meta.url);
 const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../dist-electron/electron');
@@ -27,7 +28,7 @@ const { DatabaseManager } = require(path.join(dist, 'db/DatabaseManager.js'));
 const { buildNotesDocument } = require(path.join(dist, 'services/outputs/notesDocument.js'));
 const { readActions, parseDeadline } = require(path.join(dist, 'services/assist/assistNotes.js'));
 const { readPreviousNotes } = require(path.join(dist, 'services/meeting/recurringMeetings.js'));
-after(() => { fs.rmSync(tmp, { recursive: true, force: true }); setTimeout(() => process.exit(process.exitCode ?? 0), 100); });
+after(() => { removeProfile(tmp); setTimeout(() => process.exit(process.exitCode ?? 0), 100); });
 
 const TALK = [
   ['interviewer', 'Thanks for joining. Tell me about your last project.'],
