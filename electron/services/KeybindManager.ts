@@ -320,6 +320,31 @@ export class KeybindManager {
 
     /** The user's shortcuts are saved but could not be read (another program held the file): read again before the next change, never written over. */
     private unread = false;
+    /** Changed while the file could not be read: written as soon as it can. They were for the session only, and nothing said so (2026-12-27). */
+    private readonly unwritten = new Map<string, string>();
+    private readAgainTimer: ReturnType<typeof setTimeout> | null = null;
+
+    /** The saved shortcuts, with the changes made since on top. */
+    private readAgain(): void {
+        this.load();
+        for (const [id, accelerator] of this.unwritten) this.assign(id, accelerator);
+        if (this.unread) return;
+        if (this.unwritten.size > 0) this.save();
+        this.unwritten.clear();
+    }
+
+    private readAgainSoon(): void {
+        if (this.readAgainTimer) return;
+        this.readAgainTimer = setTimeout(() => {
+            this.readAgainTimer = null;
+            if (!this.unread) return;
+            this.readAgain();
+            if (this.unread) { this.readAgainSoon(); return; }
+            this.registerGlobalShortcuts();
+            this.broadcastUpdate();
+        }, 5000);
+        this.readAgainTimer.unref?.();
+    }
 
     private load() {
         // 1. Load Defaults
@@ -420,7 +445,7 @@ export class KeybindManager {
     }
 
     public setKeybind(id: string, accelerator: string) {
-        if (this.unread) this.load();
+        if (this.unread) this.readAgain();
         if (!this.keybinds.has(id)) return;
 
         // Refuse an accelerator Electron cannot convert rather than persisting it
@@ -436,6 +461,18 @@ export class KeybindManager {
             return;
         }
 
+        this.assign(id, accelerator);
+        if (this.unread) {
+            this.unwritten.set(id, accelerator);
+            this.readAgainSoon();
+        }
+
+        this.save();
+        this.registerGlobalShortcuts(); // Re-register if it was a global one
+        this.broadcastUpdate();
+    }
+
+    private assign(id: string, accelerator: string): void {
         const currentKb = this.keybinds.get(id)!;
         const oldAccelerator = currentKb.accelerator || '';
 
@@ -459,16 +496,13 @@ export class KeybindManager {
 
         currentKb.accelerator = accelerator;
         this.keybinds.set(id, currentKb);
-
-        this.save();
-        this.registerGlobalShortcuts(); // Re-register if it was a global one
-        this.broadcastUpdate();
     }
 
     public resetKeybinds() {
         this.keybinds.clear();
         DEFAULT_KEYBINDS.forEach(kb => this.keybinds.set(kb.id, { ...kb }));
         this.unread = false; // the saved ones are to go
+        this.unwritten.clear();
         SettingsManager.getInstance().set('globalShortcutsEnabled', true);
         this.save();
         this.registerGlobalShortcuts();

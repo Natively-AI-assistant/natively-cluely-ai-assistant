@@ -181,3 +181,20 @@ test('calendar and Gmail logins: read and saved while held for a moment', () => 
   assert.deepEqual(loadSecretJson(deps, 'login.enc'), { refreshToken: 'r2' });
   assert.deepEqual(fs.readdirSync(userData), ['login.enc'], 'no temp file is left');
 });
+
+test('shortcuts: changed while the file is held, they are written once it is free (2026-12-27)', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const first = shortcuts();
+  first.setKeybind('chat:whatToAnswer', 'CommandOrControl+Shift+9');
+  hold('readFileSync', 'keybinds.json', LONG);
+  const next = shortcuts();
+  next.setKeybind('general:process-screenshots', 'CommandOrControl+Shift+7');
+  next.setKeybind('chat:clarify', 'CommandOrControl+Shift+6');
+  assert.deepEqual(['general:process-screenshots', 'chat:clarify'].map((id) => next.getKeybind(id)), ['CommandOrControl+Shift+7', 'CommandOrControl+Shift+6'], 'the second change keeps the first');
+  t.mock.timers.tick(5000);
+  held.clear();
+  t.mock.timers.tick(5000);
+  const after = shortcuts();
+  assert.deepEqual(['chat:whatToAnswer', 'general:process-screenshots', 'chat:clarify'].map((id) => after.getKeybind(id)),
+    ['CommandOrControl+Shift+9', 'CommandOrControl+Shift+7', 'CommandOrControl+Shift+6']);
+});
