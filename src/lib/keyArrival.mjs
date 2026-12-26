@@ -54,6 +54,22 @@ export function keyCardOf(product) {
   return { scene, name, night: scene === 'ultra' || scene === 'unlimited' };
 }
 
+const KEY_ASKED = 'natively:key-asked';
+
+/** "I have a key" on the Trial ended card: the key card opens without a checkout. */
+export function askForKey(target = window) {
+  target.dispatchEvent(new Event(KEY_ASKED));
+}
+
+/**
+ * @param {() => void} heard
+ * @returns {() => void} stops listening
+ */
+export function onKeyAsked(heard, target = window) {
+  target.addEventListener(KEY_ASKED, heard);
+  return () => target.removeEventListener(KEY_ASKED, heard);
+}
+
 /**
  * Save what was pasted: a Natively API key, or a Pro licence (anything else),
  * the same two doors as the key box in Plans & Billing. `natively_sk_` anywhere
