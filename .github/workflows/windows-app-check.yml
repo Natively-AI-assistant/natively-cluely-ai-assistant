@@ -1,0 +1,83 @@
+name: Windows App Check
+
+# Installs the last release on a real Windows, uses it, installs this version over it as an update does, and uses it
+# again: scripts/ci/windows-app-check.mjs. Build Smoke proves that the package is complete; this proves that it starts,
+# keeps the user's data and does what the release did. Start it by hand before a release. A push runs it only when the
+# check itself changed.
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths:
+      - .github/workflows/windows-app-check.yml
+      - scripts/ci/windows-app-check.mjs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-app-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-app-check:
+    name: Installed app against the last release (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Path-limited, and the token never reaches .git/config: see build-smoke.yml.
+      - name: Checkout premium submodule
+        env:
+          SUBMODULE_TOKEN: ${{ secrets.SUBMODULE_TOKEN || secrets.GH_APP_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -c url."https://x-access-token:${SUBMODULE_TOKEN}@github.com/".insteadOf="https://github.com/" \
+              submodule update --init --force -- premium
+          test -f premium/electron/knowledge/CompanyResearchEngine.ts
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Download the released installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: gh release download --repo "$GITHUB_REPOSITORY" --pattern 'Natively-Setup-*.exe' --output released/Setup.exe
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build renderer
+        run: npm run build
+
+      - name: Build Electron main process
+        run: npm run build:electron
+
+      - name: Build native module
+        run: npm run build:native
+
+      - name: Build the installer (unsigned)
+        run: node scripts/package-app.js --win nsis --x64 --publish never
+
+      - name: Verify packaged local fallback assets
+        run: node scripts/verify-packaged-local-assets.mjs --app release/win-unpacked --platform win32
+
+      - name: Use the released app, then this one
+        shell: bash
+        run: node scripts/ci/windows-app-check.mjs released/Setup.exe "$(ls release/Natively-Setup-*.exe)" windows-app-check
+
+      # Numbers and window pictures of an empty profile; never the app itself, this repository is public.
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-app-check
+          path: windows-app-check/
+          retention-days: 14
