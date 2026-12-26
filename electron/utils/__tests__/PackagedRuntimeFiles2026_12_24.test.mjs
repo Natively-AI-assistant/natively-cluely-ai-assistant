@@ -118,6 +118,15 @@ function withDependencies(names) {
 // A dependency of transformers.js that only its browser build loads.
 const BROWSER_ONLY = 'node_modules/onnxruntime-web';
 
+// llama.cpp's builds for graphics cards, about 600 MB. The installed app cannot use them:
+// node-llama-cpp tries one out in a child started from the app's own exe, and with the
+// runAsNode fuse off that child is a second Natively. Run on an RTX 2050 (2026-12-27):
+// fuse off, the CPU build after a second app start; fuse on, Vulkan. So Windows asks
+// for the CPU build, and only while it does may these be missing.
+const { llamaCppOptions } = createRequire(import.meta.url)(path.join(root, 'dist-electron/electron/rag/llamaCppOptions.js'));
+const NOT_USED = (platform) => (platform === 'win32' && llamaCppOptions(platform).gpu === false
+  ? /^node_modules\/@node-llama-cpp\/win-x64-(?:cuda|cuda-ext|vulkan)$/ : /^$/);
+
 const bundles = () => [...LISTED].filter((rel) => rel.endsWith('.js')).map((rel) => fs.readFileSync(path.join(root, rel), 'utf8'));
 
 for (const [platform, arch] of [['darwin', 'arm64'], ['darwin', 'x64'], ['win32', 'x64']]) {
@@ -134,8 +143,10 @@ for (const [platform, arch] of [['darwin', 'arm64'], ['darwin', 'x64'], ['win32'
     const missing = [...packages]
       .filter(([at, pkg]) => fits(pkg.os, platform) && forThisCpu(at, pkg) && !`${at}/`.startsWith(`${BROWSER_ONLY}/`))
       .map(([at]) => at)
+      .filter((at) => !NOT_USED(platform).test(at))
       .filter((at) => !ships(`${at}/package.json`));
     assert.deepEqual(missing, [], 'build.files in package.json leaves it out');
+    if (platform === 'win32') assert.ok(ships('node_modules/@node-llama-cpp/win-x64/package.json'), 'the CPU build ships');
   });
 }
 
