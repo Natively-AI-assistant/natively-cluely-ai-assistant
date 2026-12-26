@@ -66,11 +66,11 @@ test('a structured answer: the first to come, without hanging up on a long one',
   globalThis.fetch = (url, init) => new Promise((resolve, reject) => {
     const s = service.get(JSON.parse(init.body).messages[0].content); const n = s.asked.push(Date.now()) - 1; const after = s.plan[Math.min(n, s.plan.length - 1)];
     let done = false;
-    const timer = after === null ? null : setTimeout(() => { done = true; s.answered++; resolve(new Response(JSON.stringify({ content: `answer ${n + 1}`, model: 'm' }), { status: 200, headers: { 'content-type': 'application/json' } })); }, after * 1000);
+    const timer = after === null ? null : setTimeout(() => { done = true; s.answered++; const refused = s.status?.[n]; resolve(new Response(JSON.stringify(refused ? { error: 'ai_unavailable' } : { content: s.empty ? '' : `answer ${n + 1}`, model: 'm' }), { status: refused ?? 200, headers: { 'content-type': 'application/json' } })); }, after * 1000);
     init.signal.addEventListener('abort', () => { if (done) return; clearTimeout(timer); s.ended++; reject(init.signal.reason); });
   });
-  const ask = async (name, plan, { spare, ...opts } = {}) => {
-    const s = { plan, asked: [], answered: 0, ended: 0 }; service.set(name, s);
+  const ask = async (name, plan, { spare, status, empty, ...opts } = {}) => {
+    const s = { plan, status, empty, asked: [], answered: 0, ended: 0 }; service.set(name, s);
     const helper = Object.assign(Object.create(LLMHelper.prototype), {
       nativelyKey: 'natively_sk_test', isProviderDisabled: () => false, isCodexAvailable: () => false, hasAgentRouterCredential: () => false,
       structuredSelectedModelRung: () => (spare ? { name: 'Spare', execute: spare } : null), assertNativelyNotBlocked: () => false, noteNativelyNoAnswer() {}, callFastModel: async () => null, aiResponseLanguage: '',
@@ -88,6 +88,8 @@ test('a structured answer: the first to come, without hanging up on a long one',
       t.test('silent: the user\'s other key is asked after 8 s', async () => { const r = await ask('silent, spare', [null], { spare: async () => 'the other key' }); assert.equal(r.got, 'the other key'); near(r, 8); assert.equal(r.open, 0); }),
       t.test('an answer while the other key is still at it', async () => { const r = await ask('late, slow spare', [9], { spare: () => new Promise((d) => setTimeout(d, 6000, 'the other key')) }); assert.equal(r.got, 'answer 1'); near(r, 9); assert.equal(r.requests, 1); }),
       t.test('silent for good: three requests, over after 30 s', async () => { const r = await ask('silent', [null]); assert.match(String(r.got), /failed before response.*Timeout/s); near(r, 30); assert.deepEqual([r.requests, r.open], [3, 0]); }),
+      t.test('the reason at the end: the refusal that came, not the wait for the lost one', async () => { const r = await ask('lost, then refused', [null, 0.2], { status: [0, 503, 503] }); assert.match(String(r.got), /HTTP 503/); assert.doesNotMatch(String(r.got), /keeps running|Timeout/); }),
+      t.test('and empty answers are called empty', async () => { const r = await ask('empty', [9], { empty: true }); assert.ok(r.got instanceof Error); assert.doesNotMatch(String(r.got), /keeps running/); near(r, 28); }),
       t.test('cancelled while the first still runs', async () => { const c = new AbortController(); setTimeout(() => c.abort(), 9_500); const r = await ask('cancelled', [12], { signal: c.signal }); assert.equal(r.got.name, 'AbortError'); near(r, 9.5); assert.equal(r.open, 0); }),
       t.test('a short answer keeps its three tries of 8 s', async () => { const r = await ask('short', [9], { preferFast: true }); assert.ok(r.got instanceof Error); near(r, 27); }),
     ]);
