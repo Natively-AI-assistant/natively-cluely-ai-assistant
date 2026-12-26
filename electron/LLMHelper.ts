@@ -269,6 +269,8 @@ const CLAUDE_MODEL = "claude-sonnet-4-6"
  * has no other provider for chatWithGemini to fall back to.
  */
 export const NATIVELY_LONG_TEXT_TIMEOUT_MS = 30_000
+/** generateContentStructured: a Natively request without an answer for this long is not the only one any more. */
+const STRUCTURED_NEXT_TRY_MS = 8_000
 const FAST_MODEL_JUDGE_RUNG_TIMEOUT_MS = 1800
 /** OpenRouter's judge model: the small tier Natively's decision route also runs. */
 export const OPENROUTER_JUDGE_MODEL = 'openrouter/google/gemini-3.1-flash-lite'
@@ -1823,10 +1825,12 @@ export class LLMHelper {
 
   /**
    * How many generateContentStructured answers may be asked for at once. The Natively service takes several
-   * (120 requests a minute); what a user's own key or a local model takes is not known, so those get one.
+   * (120 requests a minute); what a user's own key or a local model takes is not known, so those get one. Also when
+   * they only come after Natively: with its allowance used up, every request ends there.
    */
   public structuredAnswersAtOnce(): number {
-    const own = this.useOllama || this.customProvider || this.activeCurlProvider || this.openaiClient || this.claudeClient || this.client || this.isCodexAvailable();
+    const own = this.useOllama || this.customProvider || this.activeCurlProvider || this.openaiClient || this.claudeClient || this.client || this.isCodexAvailable()
+      || this.deepseekClient || this.hasAgentRouterCredential() || this.structuredSelectedModelRung('', []);
     return !own && this.hasNatively() ? 4 : 1;
   }
 
@@ -7756,6 +7760,34 @@ let isMultimodal = !!(imagePaths?.length);
       });
     }
 
+    // The Natively service answers in one piece when it is done, and reading a résumé of five pages takes it 10 s.
+    // Each try was hung up on after 8 s, so all of them were, and the rule-based parser made one job out of fifteen
+    // (2026-12-26). After 8 s the ladder still goes on to the next provider or try, for a request that got lost, but
+    // the first one keeps running until 30 s after the first was sent, and whichever answers first is the answer.
+    const over = new AbortController();
+    const stillRunning: Promise<void>[] = [];
+    let answerLate: (text: string) => void = () => {};
+    const lateAnswer = new Promise<string>((resolve) => { answerLate = resolve; });
+    let firstAskedAt = 0;
+    const askNatively = async (): Promise<string> => {
+      firstAskedAt ||= Date.now();
+      const asked = this.generateWithNatively(message, undefined, undefined, {
+        purpose: 'extraction',
+        signal: signal ? AbortSignal.any([signal, over.signal]) : over.signal,
+        timeoutMs: Math.max(STRUCTURED_NEXT_TRY_MS, NATIVELY_LONG_TEXT_TIMEOUT_MS - (Date.now() - firstAskedAt)),
+      });
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const slow = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), STRUCTURED_NEXT_TRY_MS); });
+      const text = await Promise.race([asked, slow]).finally(() => clearTimeout(timer));
+      if (text !== null) return text;
+      stillRunning.push(asked.then((late) => {
+        if (!late?.trim() || stopped()) return;
+        console.log(`[LLMHelper] ✅ Structured generation succeeded with Natively API, ${Math.round((Date.now() - firstAskedAt) / 1000)} s after the first request`);
+        answerLate(late);
+      }, (error: any) => { lastFailureByProvider.set('Natively API', String(error?.message ?? error).slice(0, 240)); }));
+      throw new Error(`no answer within ${STRUCTURED_NEXT_TRY_MS / 1000} s; it keeps running`);
+    };
+
     // Priority 8: Natively API — used when no other provider is available, or as final fallback
     const nativelyKeyForStructured = this.nativelyKey || (() => {
       try { return require('./services/CredentialsManager').CredentialsManager.getInstance().getNativelyApiKey() || null; } catch { return null; }
@@ -7768,12 +7800,7 @@ let isMultimodal = !!(imagePaths?.length);
         // it runs its dedicated flash-lite→3.7-flash-only loop (3 cycles then
         // hard-fail) and NEVER falls through to MiniMax/Pro/Scout. Older servers
         // ignore the unknown field and route via their normal flash-first chain.
-        // It answers in one piece when it is done, and a résumé of five pages takes 10 s to read: at the 8 s default
-        // all six tries were hung up on and the rule-based parser made one job of fifteen (2026-12-26). The short
-        // answers of `preferFast` keep the default.
-        execute: () => this.generateWithNatively(message, undefined, undefined, {
-          purpose: 'extraction', signal, ...(opts?.preferFast ? {} : { timeoutMs: NATIVELY_LONG_TEXT_TIMEOUT_MS }),
-        })
+        execute: () => opts?.preferFast ? this.generateWithNatively(message, undefined, undefined, { purpose: 'extraction', signal }) : askNatively(),
       });
     }
 
@@ -7851,51 +7878,64 @@ let isMultimodal = !!(imagePaths?.length);
     // with Claude — see #185) get a real diagnosis instead of a dead end.
     const lastFailureByProvider = new Map<string, string>();
     const permanentlyDeadProviders = new Set<string>();
-    for (let rotation = 0; rotation < MAX_ROTATIONS; rotation++) {
-      if (aborted()) throw abortError();
-      if (rotation > 0) {
-        const backoffMs = 1000 * rotation;
-        console.log(`[LLMHelper] 🔄 Structured generation rotation ${rotation + 1}/${MAX_ROTATIONS} after ${backoffMs}ms backoff...`);
-        await this.delay(backoffMs);
-        if (aborted()) throw abortError();
+    const stopped = () => aborted() || over.signal.aborted;
+    const askInTurn = async (): Promise<string> => {
+      for (let rotation = 0; rotation < MAX_ROTATIONS; rotation++) {
+        if (stopped()) throw abortError();
+        if (rotation > 0) {
+          const backoffMs = 1000 * rotation;
+          console.log(`[LLMHelper] 🔄 Structured generation rotation ${rotation + 1}/${MAX_ROTATIONS} after ${backoffMs}ms backoff...`);
+          await this.delay(backoffMs);
+          if (stopped()) throw abortError();
+        }
+
+        for (const provider of providers) {
+          if (stopped()) throw abortError();
+          const permanentFailureKey = permanentFailureKeyFor(provider.name);
+          if (permanentlyDeadProviders.has(permanentFailureKey)) {
+            continue;
+          }
+          try {
+            console.log(`[LLMHelper] 🧠 Structured generation: trying ${provider.name}...`);
+            const result = await provider.execute();
+            if (stopped()) throw abortError();
+            if (result && result.trim().length > 0) {
+              console.log(`[LLMHelper] ✅ Structured generation succeeded with ${provider.name}`);
+              return result;
+            }
+            console.warn(`[LLMHelper] ⚠️ ${provider.name} returned empty response`);
+            lastFailureByProvider.set(provider.name, 'empty response');
+          } catch (error: any) {
+            if (stopped()) throw abortError();
+            const reason = (error?.message ?? String(error)).toString().slice(0, 240);
+            console.warn(`[LLMHelper] ⚠️ Structured generation: ${provider.name} failed: ${reason}`);
+            lastFailureByProvider.set(provider.name, reason);
+            if (isPermanentKeyError(error)) {
+              permanentlyDeadProviders.add(permanentFailureKey);
+              console.warn(`[LLMHelper] ${permanentFailureKey} marked unavailable for this structured-generation call after permanent auth/account failure.`);
+            }
+          }
+        }
       }
 
-      for (const provider of providers) {
-        if (aborted()) throw abortError();
-        const permanentFailureKey = permanentFailureKeyFor(provider.name);
-        if (permanentlyDeadProviders.has(permanentFailureKey)) {
-          continue;
-        }
-        try {
-          console.log(`[LLMHelper] 🧠 Structured generation: trying ${provider.name}...`);
-          const result = await provider.execute();
-          if (aborted()) throw abortError();
-          if (result && result.trim().length > 0) {
-            console.log(`[LLMHelper] ✅ Structured generation succeeded with ${provider.name}`);
-            return result;
-          }
-          console.warn(`[LLMHelper] ⚠️ ${provider.name} returned empty response`);
-          lastFailureByProvider.set(provider.name, 'empty response');
-        } catch (error: any) {
-          if (aborted()) throw abortError();
-          const reason = (error?.message ?? String(error)).toString().slice(0, 240);
-          console.warn(`[LLMHelper] ⚠️ Structured generation: ${provider.name} failed: ${reason}`);
-          lastFailureByProvider.set(provider.name, reason);
-          if (isPermanentKeyError(error)) {
-            permanentlyDeadProviders.add(permanentFailureKey);
-            console.warn(`[LLMHelper] ${permanentFailureKey} marked unavailable for this structured-generation call after permanent auth/account failure.`);
-          }
-        }
-      }
+      // Nothing answered in its turn; what still runs may.
+      await Promise.all(stillRunning);
+      if (stopped()) throw abortError();
+      const summary = Array.from(lastFailureByProvider.entries())
+        .map(([name, reason]) => `${name}: ${reason}`)
+        .join(' | ');
+      throw new Error(
+        `All reasoning models failed for structured generation after ${MAX_ROTATIONS} attempts` +
+        (summary ? ` — ${summary}` : '')
+      );
+    };
+    try {
+      const inTurn = askInTurn();
+      inTurn.catch(() => {});   // it also ends, unheard, after a late answer
+      return await Promise.race([inTurn, lateAnswer]);
+    } finally {
+      over.abort();
     }
-
-    const summary = Array.from(lastFailureByProvider.entries())
-      .map(([name, reason]) => `${name}: ${reason}`)
-      .join(' | ');
-    throw new Error(
-      `All reasoning models failed for structured generation after ${MAX_ROTATIONS} attempts` +
-      (summary ? ` — ${summary}` : '')
-    );
   }
 
   /**
