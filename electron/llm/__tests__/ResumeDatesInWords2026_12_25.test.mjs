@@ -27,6 +27,15 @@ test('the months of the languages résumés here are written in', () => {
   for (const [raw, m] of [['2019年3月', 3], ['2019年 12月', 12], ['2019년 3월', 3], ['2019. 3', 3], ['Sept. 2019', 9], ['1er août 2019', 8]]) assert.equal(resumeMonth(raw, true), at(2019, m), raw);
 });
 
+test('"2019-20" is a school year, not the twentieth month: its year counts, and no exact number is said (2026-12-27)', () => {
+  assert.equal(resumeMonth('2019-20'), at(2019, 1));
+  assert.equal(resumeMonth('2019-20', true), null);
+  assert.deepEqual(resumePeriod('2019-20', '2023-05'), { from: at(2019, 1), to: at(2023, 5) });
+  assert.equal(resumeMonth('2019-12'), at(2019, 12));
+  assert.equal(resumeMonth('2012-13'), at(2012, 1));
+  assert.equal(resumeMonth('2019-13'), null, 'no month and no school year');
+});
+
 test('a word that is no month gives no month: the year for a total, nothing for a number that is said', () => {
   for (const raw of ['2019', 'Summer 2019', 'Fall 2019', 'Q3 2019', 'since 2019', 'seit 2019', 'desde 2019', 'fin des années 2019', 'depuis 2019', 'dal 2019', 'Anfang 2019', 'Début 2019', 'Mitte 2019', 'Ende 2019', 'approx. 2019', 'around 2019', 'mid 2019', 'Autumn 2019', 'Automne 2019', 'Otoño 2019', 'Herbst 2019', 'Eylül 2019', 'grudzień 2019', 'июнь 2019']) {
     assert.equal(resumeMonth(raw), at(2019, 1), raw);
