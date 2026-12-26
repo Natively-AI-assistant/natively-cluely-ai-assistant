@@ -139,7 +139,7 @@ describe('an update while something holds its files', () => {
       if (fs.statSync(from).isDirectory() && refuse({ from: path.basename(from), to: path.basename(to), n: ++tries })) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
       return renameSync(from, to);
     };
-    if (also.copyFails) fs.cpSync = (from, to) => { fs.mkdirSync(to, { recursive: true }); throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); };
+    if (also.copyFails) fs.cpSync = (from, to, options) => { if (also.copyFails === 'the new version' && path.basename(from).startsWith('.replaced')) return cpSync(from, to, options); fs.mkdirSync(to, { recursive: true }); throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); };
     try { s.result = await s.install(source('2.0.0')); } finally { Object.assign(fs, { renameSync, cpSync }); }
     await new Promise((r) => setTimeout(r, 5));
     return s;
@@ -163,6 +163,19 @@ describe('an update while something holds its files', () => {
     let refused = 0;
     isAsBefore(await update(({ from, to }) => to === ID && !from.startsWith('.replaced') && ++refused > 0, { copyFails: true }));
     assert.ok(refused > 1);
+  });
+  test('nor what was copied be taken away again: the version in use comes back all the same (2026-12-26)', async () => {
+    const { rmSync } = fs;
+    let held = 0;
+    // The scanner holds a file of the half copied version: that folder can be written into, but not deleted or replaced.
+    fs.rmSync = (dir, options) => {
+      if (path.basename(dir) === ID && path.basename(path.dirname(dir)) === 'extensions') { held++; throw Object.assign(new Error('EBUSY: resource busy or locked, rm'), { code: 'EBUSY' }); }
+      return rmSync(dir, options);
+    };
+    let s;
+    try { s = await update(({ to }) => to === ID, { copyFails: 'the new version' }); } finally { fs.rmSync = rmSync; }
+    assert.ok(held > 0);
+    isAsBefore(s);
   });
 });
 

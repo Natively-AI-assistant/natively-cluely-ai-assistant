@@ -390,8 +390,17 @@ export class ExtensionManager {
         fs.cpSync(staged, destination, { recursive: true });
       }
     } catch (e) {
-      fs.rmSync(destination, { recursive: true, force: true });
-      if (replaces) throughLockSync(() => fs.renameSync(aside, destination));
+      // What stays of the new version is written over by the old one: a file of it that is held
+      // open threw here before, and the version in use was lost with it.
+      try { fs.rmSync(destination, { recursive: true, force: true }); } catch { /* held open */ }
+      if (replaces) {
+        try {
+          throughLockSync(() => fs.renameSync(aside, destination));
+        } catch {
+          fs.cpSync(aside, destination, { recursive: true });
+          try { fs.rmSync(aside, { recursive: true, force: true }); } catch { /* the next update removes it */ }
+        }
+      }
       throw e;
     }
     for (const dir of [aside, staged]) {
