@@ -1,7 +1,11 @@
-// Starts the packaged Windows app on a real Windows and uses it, first the last release, then this version installed
-// over it as an update does, then this version on an empty profile. What worked before has to work after.
+// Starts the packaged Windows app on a real Windows and uses it, first the last release, then this version in its
+// place with the same profile, as after an update, then this version on an empty profile. What worked before has to
+// work after.
 //
-//   node scripts/ci/windows-app-check.mjs <released Setup.exe> <new Setup.exe> <folder for the results>
+//   node scripts/ci/windows-app-check.mjs <released Setup.exe> <release/win-unpacked> <folder for the results>
+//
+// The new version comes unpacked: scripts/package-app.js makes no installer without the calendar secret, which this
+// machine has not. So the released installer is tested here, the new one is not.
 //
 // Only for a throw-away machine (.github/workflows/windows-app-check.yml): it installs and removes the app and deletes
 // its profile. The app is driven through the debugging port, which Chromium opens on a command line switch; no build
@@ -19,7 +23,7 @@ if (process.platform !== 'win32' || !process.env.CI) {
   process.exit(2);
 }
 
-const [oldSetup, newSetup, outDir] = process.argv.slice(2).map((p) => path.resolve(p));
+const [oldSetup, newApp, outDir] = process.argv.slice(2).map((p) => path.resolve(p));
 const APP_DIR = 'C:\\natively-app-check';
 const EXE = path.join(APP_DIR, 'Natively.exe');
 const LOG = path.join(os.homedir(), 'Documents', 'natively_debug.log');
@@ -34,12 +38,20 @@ const sizeOf = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: tr
 const processes = () => { const t = ps("@(Get-Process Natively -ErrorAction SilentlyContinue | Select-Object Id,PrivateMemorySize64,WorkingSet64) | ConvertTo-Json -Compress"); return t ? [JSON.parse(t)].flat() : []; };
 const crashes = () => Number(ps("@(Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'Natively' }).Count") || 0);
 
-function install(setup) {
+/** A Setup.exe is run, silently; an unpacked app takes the place of the installed one. */
+function install(from) {
   const t0 = Date.now();
-  const r = spawnSync(setup, ['/S', `/D=${APP_DIR}`], { timeout: 300_000 });
+  const unpacked = fs.statSync(from).isDirectory();
+  let exit = 0;
+  if (unpacked) {
+    fs.rmSync(APP_DIR, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+    fs.cpSync(from, APP_DIR, { recursive: true });
+  } else {
+    exit = spawnSync(from, ['/S', `/D=${APP_DIR}`], { timeout: 300_000 }).status;
+  }
   const mb = Math.round(sizeOf(APP_DIR) / 1e6);
   ps(`Remove-NetFirewallRule -DisplayName 'natively-check' -ErrorAction SilentlyContinue; Set-NetFirewallProfile -All -Enabled True; New-NetFirewallRule -DisplayName 'natively-check' -Direction Outbound -Program '${EXE}' -RemoteAddress Internet -Action Block`);
-  return { exit: r.status, seconds: Math.round((Date.now() - t0) / 1000), installedMb: mb, setupMb: Math.round(fs.statSync(setup).size / 1e6) };
+  return { exit, seconds: unpacked ? null : Math.round((Date.now() - t0) / 1000), installedMb: mb, setupMb: unpacked ? null : Math.round(fs.statSync(from).size / 1e6) };
 }
 
 function profileDirs() {
@@ -213,7 +225,7 @@ async function use(label, { expectKept }) {
 const results = {};
 results.oldInstall = install(oldSetup);
 results.old = await use('3.3.3', { expectKept: false });
-results.newInstall = install(newSetup);
+results.newInstall = install(newApp);
 results.updated = await use('new, as an update', { expectKept: true });
 for (const dir of profileDirs()) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 results.fresh = await use('new, fresh', { expectKept: false });
@@ -224,9 +236,7 @@ const mark = (r, name) => (r.steps[name] ? `${r.steps[name].ok ? 'ok' : 'FAIL'} 
 const names = [...new Set([old, updated, fresh].flatMap((r) => Object.keys(r.steps)))];
 const table = [
   '| | 3.3.3 | new, as an update | new, fresh |', '|---|---|---|---|',
-  `| Setup file | ${results.oldInstall.setupMb} MB | ${results.newInstall.setupMb} MB | |`,
   `| Installed | ${results.oldInstall.installedMb} MB | ${results.newInstall.installedMb} MB | |`,
-  `| Install time | ${results.oldInstall.seconds} s | ${results.newInstall.seconds} s | |`,
   `| First start | ${old.startMs} ms | ${updated.startMs} ms | ${fresh.startMs} ms |`,
   `| Second start | ${old.secondStartMs} ms | ${updated.secondStartMs} ms | ${fresh.secondStartMs} ms |`,
   `| Memory, idle | ${old.memory?.privateMb} MB in ${old.memory?.processes} | ${updated.memory?.privateMb} MB in ${updated.memory?.processes} | ${fresh.memory?.privateMb} MB in ${fresh.memory?.processes} |`,

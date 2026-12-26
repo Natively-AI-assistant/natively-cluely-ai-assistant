@@ -1,6 +1,6 @@
 name: Windows App Check
 
-# Installs the last release on a real Windows, uses it, installs this version over it as an update does, and uses it
+# Installs the last release on a real Windows, uses it, puts this version in its place as an update does, and uses it
 # again: scripts/ci/windows-app-check.mjs. Build Smoke proves that the package is complete; this proves that it starts,
 # keeps the user's data and does what the release did. Start it by hand before a release. A push runs it only when the
 # check itself changed.
@@ -63,15 +63,15 @@ jobs:
       - name: Build native module
         run: npm run build:native
 
-      - name: Build the installer (unsigned)
-        run: node scripts/package-app.js --win nsis --x64 --publish never
+      - name: Package app (unpacked, unsigned)
+        run: node scripts/package-app.js --win dir --x64
 
       - name: Verify packaged local fallback assets
         run: node scripts/verify-packaged-local-assets.mjs --app release/win-unpacked --platform win32
 
       - name: Use the released app, then this one
         shell: bash
-        run: node scripts/ci/windows-app-check.mjs released/Setup.exe "$(ls release/Natively-Setup-*.exe)" windows-app-check
+        run: node scripts/ci/windows-app-check.mjs released/Setup.exe release/win-unpacked windows-app-check
 
       # Numbers and window pictures of an empty profile; never the app itself, this repository is public.
       - name: Keep the results
