@@ -143,6 +143,8 @@ test('win32 x64: llama.cpp ships for the CPU, without the CUDA and Vulkan builds
   for (const name of ['win-x64-cuda', 'win-x64-cuda-ext', 'win-x64-vulkan']) {
     assert.equal(ships(`node_modules/@node-llama-cpp/${name}/bins/${name}/llama-addon.node`), false, name);
   }
+  // An ARM PC that builds the x64 installer has its own there too (22 MB in the released 3.3.3).
+  assert.equal(ships('node_modules/@node-llama-cpp/win-arm64/bins/win-arm64/llama-addon.node'), false, 'win-arm64');
 });
 
 test('there is one file list, and no include pattern in it names node_modules', () => {

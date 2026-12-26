@@ -192,6 +192,7 @@
       "!**/node_modules/onnxruntime-node{,-decider}/bin/napi-v6/!(${platform})/**",
       "!**/node_modules/onnxruntime-node{,-decider}/bin/napi-v6/*/!(${arch})/**",
       "!**/node_modules/@node-llama-cpp/win-*-{cuda,cuda-ext,vulkan}/**",
+      "!**/node_modules/@node-llama-cpp/win-!(${arch}*)/**",
       "!**/node_modules/@node-llama-cpp/mac-!(${arch}*)/**",
       "!**/node_modules/@img/sharp{,-libvips}-darwin-!(${arch})/**",
       "!**/node_modules/@napi-rs/canvas-darwin-!(${arch})/**",
