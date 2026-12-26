@@ -1,0 +1,241 @@
+// Starts the packaged Windows app on a real Windows and uses it, first the last release, then this version installed
+// over it as an update does, then this version on an empty profile. What worked before has to work after.
+//
+//   node scripts/ci/windows-app-check.mjs <released Setup.exe> <new Setup.exe> <folder for the results>
+//
+// Only for a throw-away machine (.github/workflows/windows-app-check.yml): it installs and removes the app and deletes
+// its profile. The app is driven through the debugging port, which Chromium opens on a command line switch; no build
+// has it on. The app may not reach the internet here: a firewall rule keeps installs, statistics and update checks of
+// this machine out of the real numbers. AI answers come from a small server in this file. No key, no secret.
+
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+
+if (process.platform !== 'win32' || !process.env.CI) {
+  console.error('Only for a Windows CI machine: it deletes the Natively profile of the user it runs as.');
+  process.exit(2);
+}
+
+const [oldSetup, newSetup, outDir] = process.argv.slice(2).map((p) => path.resolve(p));
+const APP_DIR = 'C:\\natively-app-check';
+const EXE = path.join(APP_DIR, 'Natively.exe');
+const LOG = path.join(os.homedir(), 'Documents', 'natively_debug.log');
+const PORT = 9333;
+fs.mkdirSync(outDir, { recursive: true });
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const ps = (script) => (spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' }).stdout ?? '').trim();
+const short = (v, n = 220) => { const s = typeof v === 'string' ? v : JSON.stringify(v); return s === undefined ? 'nothing' : s.length > n ? `${s.slice(0, n)}...` : s; };
+const sizeOf = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile())
+  .reduce((sum, e) => sum + fs.statSync(path.join(e.parentPath, e.name)).size, 0);
+const processes = () => { const t = ps("@(Get-Process Natively -ErrorAction SilentlyContinue | Select-Object Id,PrivateMemorySize64,WorkingSet64) | ConvertTo-Json -Compress"); return t ? [JSON.parse(t)].flat() : []; };
+const crashes = () => Number(ps("@(Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'Natively' }).Count") || 0);
+
+function install(setup) {
+  const t0 = Date.now();
+  const r = spawnSync(setup, ['/S', `/D=${APP_DIR}`], { timeout: 300_000 });
+  const mb = Math.round(sizeOf(APP_DIR) / 1e6);
+  ps(`Remove-NetFirewallRule -DisplayName 'natively-check' -ErrorAction SilentlyContinue; Set-NetFirewallProfile -All -Enabled True; New-NetFirewallRule -DisplayName 'natively-check' -Direction Outbound -Program '${EXE}' -RemoteAddress Internet -Action Block`);
+  return { exit: r.status, seconds: Math.round((Date.now() - t0) / 1000), installedMb: mb, setupMb: Math.round(fs.statSync(setup).size / 1e6) };
+}
+
+function profileDirs() {
+  return ['natively', 'Natively'].map((n) => path.join(process.env.APPDATA, n)).filter((d) => fs.existsSync(d));
+}
+
+/** An OpenAI-style server on this machine: the AI of the test. It keeps the requests, to see what the app sent. */
+async function ownModel() {
+  const asked = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; });
+    req.on('end', () => {
+      asked.push({ url: req.url, bytes: body.length, picture: /[A-Za-z0-9+/]{2000,}/.test(body) });
+      if (/"stream":\s*true/.test(body)) {
+        res.setHeader('content-type', 'text/event-stream');
+        for (const word of ['The ', 'own ', 'server ', 'answers.']) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: word } }] })}\n\n`);
+        return res.end('data: [DONE]\n\n');
+      }
+      res.setHeader('content-type', 'application/json');
+      return res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'The own server answers.' } }] }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { url: `http://127.0.0.1:${server.address().port}`, asked, close: () => server.close() };
+}
+
+async function startApp() {
+  const t0 = Date.now();
+  const app = spawn(EXE, [`--remote-debugging-port=${PORT}`], { stdio: 'ignore' });
+  let ended = null;
+  app.on('exit', (code, signal) => { ended = { code, signal }; });
+  const pages = async () => { try { return (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).filter((t) => t.type === 'page'); } catch { return []; } };
+  const nameOf = (t) => /window=([\w-]+)/.exec(t.url)?.[1] ?? t.url.slice(0, 60);
+  const sockets = new Map();
+  let nextId = 1;
+  async function cdp(win, method, params = {}, ms = 60_000) {
+    let s = sockets.get(win);
+    if (!s || s.ws.readyState !== 1) {
+      const page = (await pages()).find((t) => nameOf(t) === win);
+      if (!page) throw new Error(`no window ${win}`);
+      const ws = new WebSocket(page.webSocketDebuggerUrl);
+      s = { ws, waiting: new Map() };
+      await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error(`window ${win} does not answer`)); });
+      ws.onmessage = (m) => { const d = JSON.parse(m.data); s.waiting.get(d.id)?.(d); s.waiting.delete(d.id); };
+      sockets.set(win, s);
+    }
+    const id = nextId++;
+    const answer = new Promise((resolve) => s.waiting.set(id, resolve));
+    s.ws.send(JSON.stringify({ id, method, params }));
+    const d = await Promise.race([answer, sleep(ms).then(() => ({ error: { message: `${method}: no answer after ${ms} ms` } }))]);
+    if (d.error) throw new Error(d.error.message);
+    return d.result;
+  }
+  const evaluate = async (win, expression, ms) => {
+    const r = await cdp(win, 'Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }, ms);
+    if (r.exceptionDetails) throw new Error((r.exceptionDetails.exception?.description ?? r.exceptionDetails.text).slice(0, 300));
+    return r.result?.value;
+  };
+  const call = async (win, method, args = [], ms) => {
+    const s = await evaluate(win, `Promise.resolve(window.electronAPI[${JSON.stringify(method)}](...${JSON.stringify(args)})).then((v) => JSON.stringify({ v }))`, ms);
+    return JSON.parse(s ?? '{}').v;
+  };
+  let ready = false;
+  while (!ready && !ended && Date.now() - t0 < 90_000) {
+    try { ready = await evaluate('launcher', 'typeof window.electronAPI === "object" && document.body.innerText.trim().length > 5', 3000); } catch { /* not there yet */ }
+    if (!ready) await sleep(100);
+  }
+  return {
+    ready, startMs: Date.now() - t0, call, evaluate,
+    windows: async () => (await pages()).map(nameOf).sort(),
+    picture: async (win, file) => fs.writeFileSync(path.join(outDir, file), Buffer.from((await cdp(win, 'Page.captureScreenshot', { format: 'png' })).data, 'base64')),
+    async quit() {
+      const q0 = Date.now();
+      evaluate('launcher', 'window.electronAPI.quitApp(); 1', 1500).catch(() => {});
+      while ((!ended || processes().length) && Date.now() - q0 < 40_000) await sleep(250);
+      const left = processes().length;
+      const result = { ...ended, ms: Date.now() - q0, processesLeft: left };
+      if (left) ps('Stop-Process -Name Natively -Force');
+      return result;
+    },
+  };
+}
+
+const KEPT = [['modes', 'modesGetAll', (v) => v.some((m) => m.name === 'Windows check')], ['answer language', 'getAiResponseLanguage', (v) => v === 'Spanish'], ['words', 'getUserDictionary', (v) => JSON.stringify(v).includes('Zürich')],
+  ['stored key', 'getStoredCredentials', (v) => v.hasGeminiKey === true], ['own AI', 'getCustomProviders', (v) => v.some((p) => p.id === 'own1')], ['theme', 'getThemeMode', (v) => JSON.stringify(v).includes('light')]];
+
+async function use(label, { expectKept }) {
+  const R = { label, steps: {} };
+  const crashesBefore = crashes();
+  const ai = await ownModel();
+  let app = await startApp();
+  R.startMs = app.startMs;
+  /** One step: it is fine when `good` says so about the answer. A thrown error is not. */
+  const step = async (name, act, good = (v) => v !== undefined && v?.success !== false && !v?.error) => {
+    const t0 = Date.now();
+    let value; let ok;
+    try { value = await act(); ok = !!good(value); } catch (e) { value = `threw ${e.message}`; ok = false; }
+    R.steps[name] = { ok, ms: Date.now() - t0, value: short(value) };
+    console.log(`${label} | ${ok ? 'ok  ' : 'FAIL'} | ${name} | ${Date.now() - t0} ms | ${short(value, 160)}`);
+    return value;
+  };
+  const L = (method, ...args) => app.call('launcher', method, args);
+
+  await step('the app starts', () => app.ready, (v) => v === true);
+  if (!app.ready) { R.quit = await app.quit(); ai.close(); return R; }
+  if (expectKept) for (const [name, get, good] of KEPT) await step(`kept from 3.3.3: ${name}`, () => L(get), good);
+  await step('system', async () => `${await L('getOsVersion')} ${await L('getArch')}`, (v) => /win/i.test(v));
+  await sleep(20_000);
+  const idle = processes();
+  R.memory = { processes: idle.length, privateMb: Math.round(idle.reduce((s, p) => s + p.PrivateMemorySize64, 0) / 1e6) };
+
+  // what only works when the native libraries of the package load
+  await step('local models, database, pictures, sound module', () => L('runLocalFallbackPreflight'), (v) => v.ok === true);
+  await step('providers ready', () => L('getProviderStatuses'), (v) => ['local-embedding', 'local-reranker', 'native-audio'].every((id) => JSON.stringify(v).includes(id)));
+  await step('sound module', () => L('getNativeAudioStatus'));
+  await step('microphones', () => L('getInputDevices'), Array.isArray);
+  await step('notes search model', () => L('testEmbeddingModel', { provider: 'local' }));
+
+  // settings, a key in the Windows credential store, a mode, an own AI
+  await step('statistics off', () => L('setUsageStatistics', false));
+  await step('answer language', () => L('setAiResponseLanguage', 'Spanish'));
+  await step('words', () => L('setUserDictionary', ['Natively', 'Zürich']));
+  await step('theme', () => L('setThemeMode', 'light'), () => true);
+  await step('save a key', () => L('setGeminiApiKey', 'AIzaTESTTESTTESTTESTTESTTESTTESTTEST123'));
+  if (!expectKept) await step('new mode', () => L('modesCreate', { name: 'Windows check', templateType: 'sales' }));
+  await step('own AI', () => L('saveCustomProvider', { id: 'own1', name: 'Own server', responsePath: 'choices[0].message.content',
+    curlCommand: `curl ${ai.url}/v1/chat/completions -H "Content-Type: application/json" -d '{"model":"m","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"{{TEXT}}"},{"type":"image_url","image_url":{"url":"data:image/png;base64,{{IMAGE_BASE64}}"}}]}]}'` }));
+  await step('use the own AI', () => L('setModel', 'own1'));
+
+  // a meeting: windows, a question, pictures
+  await step('meeting starts', () => L('startMeeting', {}));
+  await sleep(4000);
+  await step('meeting windows', () => app.windows(), (v) => v.includes('overlay'));
+  await app.evaluate('overlay', `(() => { window.__seen = []; for (const k of Object.keys(window.electronAPI).filter((k) => /^on[A-Z]/.test(k))) { try { window.electronAPI[k]((...a) => { let s = ''; try { s = JSON.stringify(a); } catch {} window.__seen.push([k, (s ?? '').slice(0, 400)]); }); } catch {} } return 1; })()`).catch(() => {});
+  const seen = async () => JSON.parse(await app.evaluate('overlay', 'JSON.stringify(window.__seen.splice(0))'));
+  const ask = async (question, pictures) => {
+    await seen();
+    await app.call('overlay', 'streamGeminiChat', [question, pictures, null, {}]);
+    for (let i = 0; i < 60; i++) { await sleep(250); const all = await app.evaluate('overlay', 'JSON.stringify(window.__seen)'); if (/StreamDone|StreamError/.test(all)) return all; }
+    return 'no end';
+  };
+  await step('typed question', () => ask('Who answers?', null), (v) => /own/.test(v) && /StreamDone/.test(v));
+  const shot = await step('screenshot', () => app.call('overlay', 'takeScreenshot'), (v) => fs.statSync(v.path).size > 1000);
+  await step('question about a picture', async () => { const before = ai.asked.length; const v = await ask('What is on it?', [shot.path]); return { sentPicture: ai.asked.slice(before).some((a) => a.picture), ended: /StreamDone/.test(v) }; }, (v) => v.ended && v.sentPicture);
+  await step('screenshot deleted from the disk', async () => { await app.call('overlay', 'deleteScreenshot', [shot.path]); await sleep(1500); return fs.existsSync(shot.path) ? 'still there' : 'gone'; }, (v) => v === 'gone');
+  await step('shortcut Ctrl+H from outside', async () => { await seen(); ps("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^h')"); await sleep(3000); return (await seen()).map((e) => e[0]); }, (v) => v.some((k) => /Screenshot/i.test(k)));
+  await step('shortcuts taken', () => L('getKeybindRegistrationFailures'), () => true);
+  await app.picture('overlay', `${label}-overlay.png`).catch(() => {});
+  await step('meeting ends', () => L('endMeeting'));
+  await sleep(2000);
+
+  await app.picture('launcher', `${label}-launcher.png`).catch(() => {});
+  for (const tab of ['general', 'plans', 'ai-providers', 'retrieval', 'overlay', 'calendar', 'keybinds', 'phone-mirror', 'connections', 'intelligence', 'help', 'about']) {
+    await step(`settings ${tab}`, async () => { await L('openSettingsTab', tab); await sleep(900); return app.evaluate('launcher', 'document.body.innerText.length'); }, (v) => v > 200);
+  }
+  await app.picture('launcher', `${label}-settings.png`).catch(() => {});
+  R.quit = await step('quit', () => app.quit(), (v) => v.code === 0 && v.processesLeft === 0);
+
+  app = await startApp();
+  R.secondStartMs = app.startMs;
+  await step('starts again', () => app.ready, (v) => v === true);
+  for (const [name, get, good] of KEPT) await step(`kept after a restart: ${name}`, () => L(get), good);
+  await step('quit again', () => app.quit(), (v) => v.code === 0 && v.processesLeft === 0);
+  await step('no crash in the Windows event log', () => crashes() - crashesBefore, (v) => v === 0);
+  ai.close();
+  try { R.logErrors = fs.readFileSync(LOG, 'utf8').split('\n').filter((l) => /\[ERROR\]|Uncaught|unhandled/i.test(l)).slice(0, 40).map((l) => l.slice(0, 240)); } catch { R.logErrors = ['no log file']; }
+  return R;
+}
+
+const results = {};
+results.oldInstall = install(oldSetup);
+results.old = await use('3.3.3', { expectKept: false });
+results.newInstall = install(newSetup);
+results.updated = await use('new, as an update', { expectKept: true });
+for (const dir of profileDirs()) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+results.fresh = await use('new, fresh', { expectKept: false });
+fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify(results, null, 1));
+
+const { old, updated, fresh } = results;
+const mark = (r, name) => (r.steps[name] ? `${r.steps[name].ok ? 'ok' : 'FAIL'} ${r.steps[name].ms} ms` : '-');
+const names = [...new Set([old, updated, fresh].flatMap((r) => Object.keys(r.steps)))];
+const table = [
+  '| | 3.3.3 | new, as an update | new, fresh |', '|---|---|---|---|',
+  `| Setup file | ${results.oldInstall.setupMb} MB | ${results.newInstall.setupMb} MB | |`,
+  `| Installed | ${results.oldInstall.installedMb} MB | ${results.newInstall.installedMb} MB | |`,
+  `| Install time | ${results.oldInstall.seconds} s | ${results.newInstall.seconds} s | |`,
+  `| First start | ${old.startMs} ms | ${updated.startMs} ms | ${fresh.startMs} ms |`,
+  `| Second start | ${old.secondStartMs} ms | ${updated.secondStartMs} ms | ${fresh.secondStartMs} ms |`,
+  `| Memory, idle | ${old.memory?.privateMb} MB in ${old.memory?.processes} | ${updated.memory?.privateMb} MB in ${updated.memory?.processes} | ${fresh.memory?.privateMb} MB in ${fresh.memory?.processes} |`,
+  ...names.map((n) => `| ${n} | ${mark(old, n)} | ${mark(updated, n)} | ${mark(fresh, n)} |`),
+].join('\n');
+console.log(table);
+if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n`);
+
+// Worse than the release: a step that worked there and does not here, or one that only this version has and fails.
+const worse = names.flatMap((n) => [updated, fresh].filter((r) => r.steps[n] && !r.steps[n].ok && old.steps[n]?.ok !== false).map((r) => `${r.label}: ${n}: ${r.steps[n].value}`));
+if (worse.length) { console.error(`\nWorse than the released version:\n${worse.join('\n')}`); process.exit(1); }
+console.log('\nNothing that worked in the released version fails in this one.');
