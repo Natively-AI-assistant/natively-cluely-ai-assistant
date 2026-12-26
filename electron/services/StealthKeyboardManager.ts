@@ -488,6 +488,16 @@ export class StealthKeyboardManager {
         this.maybeStartGuard();
     }
 
+    /**
+     * The app quits: the hook ends now and stays off. stop() alone hands it back to the
+     * Windows shortcut-guard, which then ran on while the quit waited for a local model
+     * (up to 20 s), swallowed keys and was alive when V8 went away.
+     */
+    public stopForQuit(): void {
+        this.setShortcutGuardEnabled(false);
+        this.stop();
+    }
+
     // ─── Shortcut-guard (Windows only) ───────────────────────────────────
 
     /**

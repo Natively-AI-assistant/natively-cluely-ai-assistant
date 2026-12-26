@@ -11,6 +11,7 @@ import { exec as execShell } from "child_process"
 import { FORMULA_IMAGE_PREFIX } from "./services/formulaScreenshotHandoff"
 import { isDeletableScreenshotPath } from "./utils/screenshotPathPolicy"
 import { deletePicturesNow, removeLeftoverPictures } from "./utils/leftoverPictures"
+import { throughLock } from "./services/outputs/atomicFile"
 
 // Module-level: promisified shell exec created once per process lifetime.
 // Uses the shell-capable exec variant (not execFile) because Linux screenshot
@@ -1008,19 +1009,21 @@ export class ScreenshotHelper {
       console.warn('[ScreenshotHelper] deleteScreenshot: path is not a screenshot, refused')
       return { success: false, error: 'Path not allowed' }
     }
+    // Off the queue first: a file that could not be deleted (on Windows a scanner
+    // may hold it) stayed there, and the next Code hint sent the removed picture.
+    this.formulaImageCaptures = this.formulaImageCaptures.map((paths) => paths.filter((p) => p !== path))
+    this.formulaImageRanges.delete(path)
+    if (this.view === "queue") {
+      this.screenshotQueue = this.screenshotQueue.filter(
+        (filePath) => filePath !== path
+      )
+    } else {
+      this.extraScreenshotQueue = this.extraScreenshotQueue.filter(
+        (filePath) => filePath !== path
+      )
+    }
     try {
-      await fs.promises.unlink(path)
-      this.formulaImageCaptures = this.formulaImageCaptures.map((paths) => paths.filter((p) => p !== path))
-      this.formulaImageRanges.delete(path)
-      if (this.view === "queue") {
-        this.screenshotQueue = this.screenshotQueue.filter(
-          (filePath) => filePath !== path
-        )
-      } else {
-        this.extraScreenshotQueue = this.extraScreenshotQueue.filter(
-          (filePath) => filePath !== path
-        )
-      }
+      await throughLock(() => fs.promises.unlink(path))
       return { success: true }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);

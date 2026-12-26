@@ -14399,6 +14399,18 @@ if (process.env.THINKING_MATRIX === '1') {
   // workers exit in milliseconds, so an ordinary quit is not slowed.
   const ONNX_WORKER_QUIT_WAIT_MS = 15_000;
   let localEmbeddingQuitDrainRunning = false;
+  /** The shortcut and typing hook ends for good, and the keyboard goes back. Joins its thread; safe to call twice. */
+  const endKeyboardHookForQuit = (): void => {
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { StealthKeyboardManager } = require('./services/StealthKeyboardManager');
+        StealthKeyboardManager.getInstance().stopForQuit();
+      } catch (e) {
+        console.error('[main] Failed to stop StealthKeyboardManager during shutdown:', e);
+      }
+    }
+  };
   /** True when the quit was deferred; before-quit returns and re-runs on app.quit(). */
   const deferQuitForLocalEmbeddingDrain = (event: Electron.Event): boolean => {
     // Quit asked for again meanwhile: the drain quits when it is done. Letting
@@ -14416,6 +14428,7 @@ if (process.env.THINKING_MATRIX === '1') {
       event.preventDefault();
       localEmbeddingQuitDrainRunning = true;
       appState.setQuitting(true);
+      endKeyboardHookForQuit(); // now, not after the wait: it swallowed the shortcuts meanwhile
       const startedAt = Date.now();
       console.log(`[Main] Quit deferred: stopping ${liveOnnxWorkerCount()} local model worker(s) before exit...`);
       void LocalEmbeddingProvider.shutdownAllForQuit(LOCAL_EMBEDDING_QUIT_DRAIN_MS)
@@ -14536,19 +14549,12 @@ if (process.env.THINKING_MATRIX === '1') {
     // cleanup (cropper.dispose, ollama.stop, phoneMirror.dispose). Those
     // can spawn their own native threads or release napi resources, which
     // would race with our worker if it's still alive.
-    if (process.platform === 'darwin' || process.platform === 'win32') {
-      // Stop BEFORE the napi-touching cleanup below on Windows too: the Windows
-      // hook worker holds an Arc<ThreadsafeFunction> and calls into napi from a
-      // non-V8 thread exactly like the macOS tap, so a keystroke firing during
-      // V8 teardown would race the same way. (This guard was darwin-only.)
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const { StealthKeyboardManager } = require('./services/StealthKeyboardManager');
-        StealthKeyboardManager.getInstance().stop();
-      } catch (e) {
-        console.error('[main] Failed to stop StealthKeyboardManager during shutdown:', e);
-      }
-    }
+    // Stop BEFORE the napi-touching cleanup below on Windows too: the Windows
+    // hook worker holds an Arc<ThreadsafeFunction> and calls into napi from a
+    // non-V8 thread exactly like the macOS tap, so a keystroke firing during
+    // V8 teardown would race the same way. (This guard was darwin-only.) stop()
+    // alone was not enough there: it left the shortcut-guard's hook running.
+    endKeyboardHookForQuit();
 
     // Dispose CropperWindowHelper to clean up IPC listeners and prevent memory leaks
     // This is critical to prevent resource leaks and ensure proper cleanup
