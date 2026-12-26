@@ -2414,6 +2414,9 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
   // handleWhatToSay() can access it even in React 18 concurrent mode (where
   // a plain setTimeout(0) may fire before setAttachedContext flushes).
   const pendingCaptureRef = useRef<{ path: string; preview: string } | null>(null);
+  // Path of a Capture & Ask screenshot taken while the answer before it was
+  // still being written. It is asked about as soon as that answer is done.
+  const waitingCaptureRef = useRef<string | null>(null);
   // ⌘/Ctrl+H captures still in flight. A send pressed in that ~0.5 s gap waits
   // for them and takes them along (src/lib/pendingScreenshots.mjs).
   const pendingShotsRef = useRef(createPendingScreenshots<{ path: string; preview: string }>());
@@ -9065,8 +9068,12 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       // Surface a brief hint instead of silently doing nothing, so a blocked
       // press is never indistinguishable from a crash / dead hotkey.
       postChatHint('what_to_say');
+      waitingCaptureRef.current = pendingCaptureRef.current?.path ?? waitingCaptureRef.current;
       return;
     }
+    // Read before the first await: the shortcut clears it as soon as this
+    // function has returned its promise.
+    const pending = pendingCaptureRef.current;
     const dynamicPromptInstruction =
       typeof promptInstruction === 'string' ? promptInstruction : undefined;
     setIsExpanded(true);
@@ -9076,7 +9083,6 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // Capture and clear attached image context.
     // Also merge in any screenshot from the capture-and-process shortcut that
     // arrived via pendingCaptureRef before the React state flush (React 18 fix).
-    const pending = pendingCaptureRef.current;
     // The question card's id — kept so the "Page attached" line can be stamped
     // onto it below, once we know whether captured page context was consumed.
     const questionCardId = genMessageId();
@@ -9334,10 +9340,19 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
       pinAnswerPanel();
     } finally {
       endOverlayAction('what_to_say');
+      // After a paint, so that the handler sees the tray as it is by then.
+      if (waitingCaptureRef.current) requestAnimationFrame(() => handlersRef.current.handleWaitingCapture());
       // A Direct stream outlives the start IPC acknowledgement; its correlated
       // terminal event owns the processing state. Legacy WTA is request/response.
       if (!directAssistEnabled) setIsProcessing(false);
     }
+  };
+
+  const handleWaitingCapture = () => {
+    const path = waitingCaptureRef.current;
+    waitingCaptureRef.current = null;
+    // Not when another question took it along, or the user removed it.
+    if (attachedContext.some((shot) => shot.path === path)) void handleWhatToSay();
   };
 
   const handleFollowUp = async (intent: string = 'rephrase') => {
@@ -11630,6 +11645,7 @@ Provide only the answer, nothing else.`;
   // We use a ref to hold the latest handlers to avoid re-binding the event listener on every render
   const handlersRef = useRef({
     handleWhatToSay,
+    handleWaitingCapture,
     handleFollowUp,
     handleFollowUpQuestions,
     handleRecap,
@@ -11642,6 +11658,7 @@ Provide only the answer, nothing else.`;
   // Update ref on every render so the event listener always access latest state/props
   handlersRef.current = {
     handleWhatToSay,
+    handleWaitingCapture,
     handleFollowUp,
     handleFollowUpQuestions,
     handleRecap,
