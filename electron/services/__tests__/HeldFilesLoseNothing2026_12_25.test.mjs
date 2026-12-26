@@ -260,3 +260,16 @@ test('shortcuts: held for three minutes, or until the app quits, nothing is lost
   now.writeNow();
   assert.equal(shortcuts().getKeybind('chat:clarify'), 'CommandOrControl+Shift+6');
 });
+
+test('shortcuts: a file that may be read but not replaced does not hold the app up either', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const now = shortcuts();
+  hold('renameSync', 'keybinds.json', LONG);
+  now.setKeybind('chat:clarify', 'CommandOrControl+Shift+7');
+  const t0 = performance.now();
+  for (let i = 0; i < 3; i++) { held.clear(); hold('renameSync', 'keybinds.json', LONG); t.mock.timers.tick(30_000); }
+  assert.ok(performance.now() - t0 < 400, 'no waiting inside');
+  held.clear();
+  t.mock.timers.tick(30_000);
+  assert.equal(shortcuts().getKeybind('chat:clarify'), 'CommandOrControl+Shift+7');
+});

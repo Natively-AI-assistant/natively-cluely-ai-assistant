@@ -330,10 +330,10 @@ export class KeybindManager {
     private writeLaterTries = 0;
 
     /** The saved shortcuts, with the changes made since on top. */
-    private readAgain(): void {
+    private readAgain(wait = true): void {
         this.load();
         for (const [id, accelerator] of this.unwritten) this.assign(id, accelerator);
-        if (this.unwritten.size > 0 && this.save()) this.unwritten.clear();
+        if (this.unwritten.size > 0 && this.save(wait)) this.unwritten.clear();
     }
 
     /** Asks after 5, 10, 20 seconds and then every 30, for half an hour; and once more when the app quits. */
@@ -342,13 +342,13 @@ export class KeybindManager {
         this.writeLaterTimer = setTimeout(() => {
             this.writeLaterTimer = null;
             if (this.unwritten.size === 0) return;
-            // One look first: the reading and writing below wait half a second for a held file, and the app with them.
+            // One look first, and one try below: waiting for a held file stops the whole app.
             let held = false;
             try { fs.readFileSync(this.filePath); } catch (error: any) { held = error?.code !== 'ENOENT'; }
             if (!held) {
                 const wasUnread = this.unread;
-                if (wasUnread) this.readAgain();
-                else if (this.save()) this.unwritten.clear();
+                if (wasUnread) this.readAgain(false);
+                else if (this.save(false)) this.unwritten.clear();
                 if (wasUnread && !this.unread) {
                     this.registerGlobalShortcuts();
                     this.broadcastUpdate();
@@ -446,15 +446,15 @@ export class KeybindManager {
         }
     }
 
-    /** False when the file could not be written, or must not be: it was never read. */
-    private save(): boolean {
+    /** False when the file could not be written, or must not be: it was never read. `wait`: half a second for a held file, and the app with it. */
+    private save(wait = true): boolean {
         if (this.unread) return false;
         try {
             const data = Array.from(this.keybinds.values()).map(kb => ({
                 id: kb.id,
                 accelerator: kb.accelerator
             }));
-            writeFileAtomicSync(this.filePath, JSON.stringify(data, null, 2));
+            writeFileAtomicSync(this.filePath, JSON.stringify(data, null, 2), wait ? {} : { sleepSync: () => {} });
             return true;
         } catch (error) {
             console.error('[KeybindManager] Failed to save keybinds:', error);
