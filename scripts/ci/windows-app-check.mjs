@@ -38,6 +38,14 @@ const sizeOf = (dir) => fs.readdirSync(dir, { recursive: true, withFileTypes: tr
 const processes = () => { const t = ps("@(Get-Process Natively -ErrorAction SilentlyContinue | Select-Object Id,PrivateMemorySize64,WorkingSet64) | ConvertTo-Json -Compress"); return t ? [JSON.parse(t)].flat() : []; };
 const crashes = () => Number(ps("@(Get-WinEvent -FilterHashtable @{LogName='Application';Id=1000} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'Natively' }).Count") || 0);
 
+/** Stops the check rather than start an app that Windows does not hold back. */
+function noInternet(exe) {
+  const rule = `natively-check ${exe}`;
+  ps(`Remove-NetFirewallRule -DisplayName '${rule}' -ErrorAction SilentlyContinue; Set-NetFirewallProfile -All -Enabled True; New-NetFirewallRule -DisplayName '${rule}' -Direction Outbound -Program '${exe}' -RemoteAddress Internet -Action Block`);
+  const held = ps(`(Get-NetFirewallRule -DisplayName '${rule}' -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' -and $_.Action -eq 'Block' } | Measure-Object).Count`);
+  if (held !== '1') throw new Error(`no firewall rule for ${exe}, so it is not started`);
+}
+
 /** A Setup.exe is run, silently; an unpacked app takes the place of the installed one. */
 function install(from) {
   const t0 = Date.now();
@@ -50,7 +58,7 @@ function install(from) {
     exit = spawnSync(from, ['/S', `/D=${APP_DIR}`], { timeout: 300_000 }).status;
   }
   const mb = Math.round(sizeOf(APP_DIR) / 1e6);
-  ps(`Remove-NetFirewallRule -DisplayName 'natively-check' -ErrorAction SilentlyContinue; Set-NetFirewallProfile -All -Enabled True; New-NetFirewallRule -DisplayName 'natively-check' -Direction Outbound -Program '${EXE}' -RemoteAddress Internet -Action Block`);
+  noInternet(EXE);
   return { exit, seconds: unpacked ? null : Math.round((Date.now() - t0) / 1000), installedMb: mb, setupMb: unpacked ? null : Math.round(fs.statSync(from).size / 1e6) };
 }
 
@@ -79,9 +87,9 @@ async function ownModel() {
   return { url: `http://127.0.0.1:${server.address().port}`, asked, close: () => server.close() };
 }
 
-async function startApp() {
+async function startApp({ exe = EXE, profile } = {}) {
   const t0 = Date.now();
-  const app = spawn(EXE, [`--remote-debugging-port=${PORT}`], { stdio: 'ignore' });
+  const app = spawn(exe, [`--remote-debugging-port=${PORT}`, ...(profile ? [`--user-data-dir=${profile}`] : [])], { stdio: 'ignore' });
   let ended = null;
   app.on('exit', (code, signal) => { ended = { code, signal }; });
   const pages = async () => { try { return (await (await fetch(`http://127.0.0.1:${PORT}/json`)).json()).filter((t) => t.type === 'page'); } catch { return []; } };
@@ -136,7 +144,9 @@ async function startApp() {
   };
 }
 
-const KEPT = [['modes', 'modesGetAll', (v) => v.some((m) => m.name === 'Windows check')], ['answer language', 'getAiResponseLanguage', (v) => v === 'Spanish'], ['words', 'getUserDictionary', (v) => JSON.stringify(v).includes('Zürich')],
+/** Making a mode needs Pro, which this machine has not; a shortcut of one's own is free. */
+const OWN_SHORTCUT = 'CommandOrControl+Shift+F9';
+const KEPT = [['own shortcut', 'getKeybinds', (v) => v.some((k) => k.id === 'general:toggle-visibility' && k.accelerator === OWN_SHORTCUT)], ['answer language', 'getAiResponseLanguage', (v) => v === 'Spanish'], ['words', 'getUserDictionary', (v) => JSON.stringify(v).includes('Zürich')],
   ['stored key', 'getStoredCredentials', (v) => v.hasGeminiKey === true], ['own AI', 'getCustomProviders', (v) => v.some((p) => p.id === 'own1')], ['theme', 'getThemeMode', (v) => JSON.stringify(v).includes('light')]];
 
 async function use(label, { expectKept }) {
@@ -169,7 +179,8 @@ async function use(label, { expectKept }) {
   await step('providers ready', () => L('getProviderStatuses'), (v) => ['local-embedding', 'local-reranker', 'native-audio'].every((id) => JSON.stringify(v).includes(id)));
   await step('sound module', () => L('getNativeAudioStatus'));
   await step('microphones', () => L('getInputDevices'), Array.isArray);
-  await step('notes search model', () => L('testEmbeddingModel', { provider: 'local' }));
+  // The bundled model really runs here. testEmbeddingModel never tries it: it asks only the providers one can choose.
+  await step('notes search model', () => L('testLocalEmbeddingModel', 'multilingual-e5-small'), (v) => v.success === true && v.dimensions === 384);
 
   // settings, a key in the Windows credential store, a mode, an own AI
   await step('statistics off', () => L('setUsageStatistics', false));
@@ -177,7 +188,7 @@ async function use(label, { expectKept }) {
   await step('words', () => L('setUserDictionary', ['Natively', 'Zürich']));
   await step('theme', () => L('setThemeMode', 'light'), () => true);
   await step('save a key', () => L('setGeminiApiKey', 'AIzaTESTTESTTESTTESTTESTTESTTESTTEST123'));
-  if (!expectKept) await step('new mode', () => L('modesCreate', { name: 'Windows check', templateType: 'sales' }));
+  if (!expectKept) await step('own shortcut', () => L('setKeybind', 'general:toggle-visibility', OWN_SHORTCUT));
   await step('own AI', () => L('saveCustomProvider', { id: 'own1', name: 'Own server', responsePath: 'choices[0].message.content',
     curlCommand: `curl ${ai.url}/v1/chat/completions -H "Content-Type: application/json" -d '{"model":"m","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"{{TEXT}}"},{"type":"image_url","image_url":{"url":"data:image/png;base64,{{IMAGE_BASE64}}"}}]}]}'` }));
   await step('use the own AI', () => L('setModel', 'own1'));
@@ -198,7 +209,7 @@ async function use(label, { expectKept }) {
   const shot = await step('screenshot', () => app.call('overlay', 'takeScreenshot'), (v) => fs.statSync(v.path).size > 1000);
   await step('question about a picture', async () => { const before = ai.asked.length; const v = await ask('What is on it?', [shot.path]); return { sentPicture: ai.asked.slice(before).some((a) => a.picture), ended: /StreamDone/.test(v) }; }, (v) => v.ended && v.sentPicture);
   await step('screenshot deleted from the disk', async () => { await app.call('overlay', 'deleteScreenshot', [shot.path]); await sleep(1500); return fs.existsSync(shot.path) ? 'still there' : 'gone'; }, (v) => v === 'gone');
-  await step('shortcut Ctrl+H from outside', async () => { await seen(); ps("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^h')"); await sleep(3000); return (await seen()).map((e) => e[0]); }, (v) => v.some((k) => /Screenshot/i.test(k)));
+  await step('shortcut Ctrl+H from outside', async () => { await seen(); ps("Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^h')"); await sleep(3000); return (await seen()).map((e) => e.join(' ')); }, (v) => v.some((e) => /^onGlobalShortcut .*takeScreenshot/.test(e)));
   await step('shortcuts taken', () => L('getKeybindRegistrationFailures'), () => true);
   await app.picture('overlay', `${label}-overlay.png`).catch(() => {});
   await step('meeting ends', () => L('endMeeting'));
@@ -222,13 +233,43 @@ async function use(label, { expectKept }) {
   return R;
 }
 
+/**
+ * Starts both versions in turn, each on its own profile, so that a busy moment of the machine hits both. The first
+ * start of each is kept apart: there Windows reads (and Defender looks at) every file for the first time.
+ */
+async function compareStarts(folders, rounds = 6) {
+  const runs = Object.fromEntries(Object.keys(folders).map((name) => [name, []]));
+  for (let i = 0; i <= rounds; i++) {
+    for (const [name, folder] of Object.entries(i % 2 ? folders : Object.fromEntries(Object.entries(folders).reverse()))) {
+      const app = await startApp({ exe: path.join(folder, 'Natively.exe'), profile: `${folder}-profile` });
+      await sleep(4000);
+      const quit = await app.quit();
+      let load = '';
+      try { load = /\[Launch\] main\.js loaded in .*/.exec(fs.readFileSync(LOG, 'utf8'))?.[0] ?? ''; } catch { /* no log file */ }
+      runs[name].push({ ready: app.ready, ms: app.startMs, quit: quit.code, load });
+      console.log(`start ${i} | ${name} | ${app.ready ? 'ready' : 'NOT READY'} | ${app.startMs} ms | ${load}`);
+    }
+  }
+  return Object.fromEntries(Object.entries(runs).map(([name, list]) => {
+    const later = list.slice(1).map((x) => x.ms).sort((a, b) => a - b);
+    return [name, { veryFirstMs: list[0].ms, medianMs: later[Math.floor((later.length - 1) / 2)], fromMs: later[0], toMs: later.at(-1), allReady: list.every((x) => x.ready), load: list.at(-1).load }];
+  }));
+}
+
 const results = {};
+results.defender = ps('$d = Get-MpComputerStatus; "real-time protection: $($d.RealTimeProtectionEnabled), on access: $($d.OnAccessProtectionEnabled)"') || 'no answer';
+console.log(`Defender, ${results.defender}`);
 results.oldInstall = install(oldSetup);
 results.old = await use('3.3.3', { expectKept: false });
+const TIMED = { old: 'C:\\natively-timed-old', new: 'C:\\natively-timed-new' };
+fs.cpSync(APP_DIR, TIMED.old, { recursive: true });
+fs.cpSync(newApp, TIMED.new, { recursive: true });
+for (const dir of Object.values(TIMED)) noInternet(path.join(dir, 'Natively.exe'));
 results.newInstall = install(newApp);
 results.updated = await use('new, as an update', { expectKept: true });
 for (const dir of profileDirs()) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 results.fresh = await use('new, fresh', { expectKept: false });
+results.starts = await compareStarts(TIMED);
 fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify(results, null, 1));
 
 const { old, updated, fresh } = results;
@@ -241,11 +282,15 @@ const table = [
   `| Second start | ${old.secondStartMs} ms | ${updated.secondStartMs} ms | ${fresh.secondStartMs} ms |`,
   `| Memory, idle | ${old.memory?.privateMb} MB in ${old.memory?.processes} | ${updated.memory?.privateMb} MB in ${updated.memory?.processes} | ${fresh.memory?.privateMb} MB in ${fresh.memory?.processes} |`,
   ...names.map((n) => `| ${n} | ${mark(old, n)} | ${mark(updated, n)} | ${mark(fresh, n)} |`),
+  '', `Starts in turn, own profile each (Defender: ${results.defender})`, '', '| | 3.3.3 | new |', '|---|---|---|',
+  ...[['Very first start', (x) => `${x.veryFirstMs} ms`], ['Later starts, median of 6', (x) => `${x.medianMs} ms (${x.fromMs} to ${x.toMs})`], ['Every start ready', (x) => x.allReady], ['Loading main.js', (x) => x.load || '-']]
+    .map(([name, of]) => `| ${name} | ${of(results.starts.old)} | ${of(results.starts.new)} |`),
 ].join('\n');
 console.log(table);
 if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${table}\n`);
 
 // Worse than the release: a step that worked there and does not here, or one that only this version has and fails.
 const worse = names.flatMap((n) => [updated, fresh].filter((r) => r.steps[n] && !r.steps[n].ok && old.steps[n]?.ok !== false).map((r) => `${r.label}: ${n}: ${r.steps[n].value}`));
+if (!results.starts.new.allReady) worse.push('new: a start in turn did not get ready');
 if (worse.length) { console.error(`\nWorse than the released version:\n${worse.join('\n')}`); process.exit(1); }
 console.log('\nNothing that worked in the released version fails in this one.');
