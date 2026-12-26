@@ -75,6 +75,27 @@ const PACKED = [
   'dist-electron/electron/audio/fallback/capture.html', 'dist-electron/electron/audio/fallback/captureWindowPreload.js',
 ];
 
+// The libraries themselves, written out by hand from the published packages (the Windows ones: onnxruntime-node 1.22 and
+// 1.24.3, @img/sharp-win32-x64 0.35.5, @napi-rs/canvas-win32-x64-msvc 0.1.80). build.files picks them by the building
+// computer's system, so a Windows app packed on a Mac has none of the onnxruntime ones and must not pass.
+const LIBRARIES = {
+  darwin: [
+    'node_modules/onnxruntime-node/bin/napi-v6/darwin/x64/onnxruntime_binding.node',
+    'node_modules/@napi-rs/canvas-darwin-x64/skia.darwin-x64.node',
+    'node_modules/sqlite-vec-darwin-x64/vec0.dylib',
+  ],
+  win32: [
+    'node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime_binding.node',
+    'node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll',
+    'node_modules/onnxruntime-node/bin/napi-v6/win32/x64/DirectML.dll',
+    'node_modules/onnxruntime-node-decider/bin/napi-v6/win32/x64/onnxruntime_binding.node',
+    'node_modules/onnxruntime-node-decider/bin/napi-v6/win32/x64/onnxruntime.dll',
+    'node_modules/@napi-rs/canvas-win32-x64-msvc/skia.win32-x64-msvc.node',
+    'node_modules/@img/sharp-win32-x64/lib/libvips-42.dll',
+    'node_modules/sqlite-vec-windows-x64/vec0.dll',
+  ],
+};
+
 /** An app.asar whose header lists `files` (the gate reads nothing else of it). */
 function putAsar(unpacked, files) {
   const tree = { files: {} };
@@ -187,6 +208,21 @@ for (const platform of ['darwin', 'win32']) {
       assert.match(output, new RegExp(path.posix.basename(rel).replace('.', '\\.')));
       put(unpacked, rel);
     }
+  });
+
+  test(`${platform}: a package without one of the libraries the app loads is refused`, (t) => {
+    const { app, unpacked } = completePackage(t, platform);
+    for (const rel of LIBRARIES[platform]) {
+      // Only this file: its folder and what else is in it stay (a folder on its own proves nothing).
+      fs.rmSync(path.join(unpacked, ...rel.split('/')), { recursive: true, force: true });
+      put(unpacked, `${path.posix.dirname(rel)}/another-file`);
+      const { status, output } = runGate(app, platform);
+      assert.equal(status, 1, `passed without ${rel}`);
+      assert.ok(output.split('\\').join('/').includes(rel), `${rel} is not named:\n${output}`);
+      put(unpacked, rel);
+    }
+    const { status, output } = runGate(app, platform);
+    assert.equal(status, 0, output);
   });
 
   test(`${platform}: a package with no llama.cpp runtime is refused`, (t) => {

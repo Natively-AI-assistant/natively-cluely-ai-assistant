@@ -14,7 +14,7 @@
  * running app shows its window and takes the focus, in the middle of a call, and
  * the test counts as failed. Twice per model load, and the CPU build was used in
  * the end every time. So the CPU build is asked for directly, and the GPU
- * packages are not shipped (package.json, build.win.files).
+ * packages are not shipped (package.json, build.files).
  *
  * macOS keeps the library's own choice: Metal on Apple silicon, loaded without a
  * child process.
