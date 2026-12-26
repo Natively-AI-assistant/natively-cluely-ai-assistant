@@ -146,11 +146,11 @@ const REQUIRED_UNPACKED_NATIVE_COMMON = [
 // One .app per CPU, each with the libraries of its own (build.files leaves the
 // other CPU's out, 2026-12-25).
 const REQUIRED_UNPACKED_NATIVE_DARWIN = Object.fromEntries(['arm64', 'x64'].map((arch) => [arch, [
-  `node_modules/onnxruntime-node/bin/napi-v6/darwin/${arch}`,
+  `node_modules/onnxruntime-node/bin/napi-v6/darwin/${arch}/onnxruntime_binding.node`,
   // The Auto Answer decider's own onnxruntime 1.24.3 (npm alias; deciderRuntime.ts).
   // Apple Silicon only: 1.24 ships no Intel Mac build, and Intel Macs run the
   // 4-bit graph on the app runtime above.
-  ...(arch === 'arm64' ? ['node_modules/onnxruntime-node-decider/bin/napi-v6/darwin/arm64'] : []),
+  ...(arch === 'arm64' ? ['node_modules/onnxruntime-node-decider/bin/napi-v6/darwin/arm64/onnxruntime_binding.node'] : []),
   `node_modules/@img/sharp-darwin-${arch}/lib`,
   `node_modules/@img/sharp-libvips-darwin-${arch}/lib`,
   `node_modules/@napi-rs/canvas-darwin-${arch}/skia.darwin-${arch}.node`,
@@ -169,8 +169,15 @@ const REQUIRED_UNPACKED_NATIVE_DARWIN = Object.fromEntries(['arm64', 'x64'].map(
 // Requires physical Windows verification before this list can be trusted the
 // way the DARWIN one is.
 const REQUIRED_UNPACKED_NATIVE_WIN32 = [
-  'node_modules/onnxruntime-node/bin/napi-v6/win32',
-  'node_modules/@img/sharp-win32-x64/lib',
+  // The files, not their folder: build.files picks the onnxruntime folder by the
+  // building computer's system (${platform}), so a Windows app packed on a Mac
+  // has none of these, and the four DLLs below would still make the folder.
+  'node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime_binding.node',
+  'node_modules/onnxruntime-node/bin/napi-v6/win32/x64/onnxruntime.dll',
+  // Whisper runs on the graphics card through it.
+  'node_modules/onnxruntime-node/bin/napi-v6/win32/x64/DirectML.dll',
+  'node_modules/@img/sharp-win32-x64/lib/libvips-42.dll',
+  'node_modules/@napi-rs/canvas-win32-x64-msvc/skia.win32-x64-msvc.node',
   'node_modules/sqlite-vec-windows-x64/vec0.dll',
   // The Visual C++ runtime onnxruntime-node's binaries import. Not part of any
   // npm package: scripts/bundle-vc-runtime.cjs copies them in during afterPack.
@@ -182,6 +189,7 @@ const REQUIRED_UNPACKED_NATIVE_WIN32 = [
   'node_modules/onnxruntime-node/bin/napi-v6/win32/x64/vcruntime140_1.dll',
   // The decider's onnxruntime 1.24.3 (utility process), with the same four.
   'node_modules/onnxruntime-node-decider/bin/napi-v6/win32/x64/onnxruntime_binding.node',
+  'node_modules/onnxruntime-node-decider/bin/napi-v6/win32/x64/onnxruntime.dll',
   'node_modules/onnxruntime-node-decider/bin/napi-v6/win32/x64/msvcp140.dll',
   'node_modules/onnxruntime-node-decider/bin/napi-v6/win32/x64/msvcp140_1.dll',
   'node_modules/onnxruntime-node-decider/bin/napi-v6/win32/x64/vcruntime140.dll',
@@ -213,7 +221,7 @@ const REQUIRED_UNPACKED_NATIVE_WIN32_ANY = [
 // Apple-Silicon host (mac-x64 declares cpu: x64), so
 // scripts/ensure-node-llama-cpp-mac-deps.js fetches the other for the Intel app.
 //
-// win32: the CPU build, the only one a package holds: build.win.files leaves
+// win32: the CPU build, the only one a package holds: build.files leaves
 // win-x64-vulkan and win-x64-cuda out, which the packaged app never loads
 // (electron/rag/llamaCppOptions.ts says why).
 //
