@@ -489,6 +489,8 @@ describe('dollar amounts beside formatting (2026-12-26)', () => {
   const words = (html) => html.replace(/<[^>]+>/g, '');
   for (const answer of [
     'With the discount the subtotal goes from $45,000 to **$40,000**. That is right at the line.',
+    "It fell from $45-ish to '$40' in a week.",
+    'Two plans: $10/month|$8/month.',
     'It would add about $1,700 on top of the **base plan**, so the all-in number is **higher**.',
     'It is $10/month (~$8/month a year), **billed yearly**.',
     'From **$100** to **$200**.',
@@ -503,7 +505,7 @@ describe('dollar amounts beside formatting (2026-12-26)', () => {
       }
     });
   }
-  for (const formula of ['$2 + 2 = 4$', '$5$', '$x^*$', '$|x|$', '$3x + 1$', '$2^n$', '$H^+$', '$2H^+$', '$4e^-$', '$0^+$', '$3V^*$', '$2H_2O \\rightarrow 4H^+ + O_2 + 4e^-$']) {
+  for (const formula of ['$2 + 2 = 4$', '$1/|V|$', '$2|x| + |y|$', "$0=f'$", "$1 = f'(x)$", '$5$', '$x^*$', '$|x|$', '$3x + 1$', '$2^n$', '$H^+$', '$2H^+$', '$4e^-$', '$0^+$', '$3V^*$', '$2H_2O \\rightarrow 4H^+ + O_2 + 4e^-$']) {
     test(`${formula} is a formula`, () => assert.match(renderStreamingMarkdown(`So ${formula} here.`), /katex/));
   }
 });
