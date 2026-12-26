@@ -740,7 +740,7 @@ test('LLMHelper Direct boundary contains no legacy stream/fallback entrypoint', 
   assert.match(boundary, /this\.getDeniedOutboundScopes\(request\.userPrompt, imagePaths, directScopes\)/);
   assert.match(boundary, /deniedScopes\.includes\('screenshots'\)[\s\S]*?'SCREENSHOT_BLOCKED_BY_PRIVACY'/);
   assert.match(boundary, /deniedScopes\.includes\('transcript'\)[\s\S]*?'TRANSCRIPT_BLOCKED_BY_PRIVACY'/);
-  assert.match(boundary, /streamWithGroq\(directUserPrompt, model, request\.systemPrompt, abortSignal, true\)/);
+  assert.match(boundary, /streamWithGroq\(directUserPrompt, model, request\.systemPrompt, abortSignal, true[,)]/);
   assert.match(boundary, /streamWithGroqMultimodal\(directUserPrompt, imagePaths, request\.systemPrompt, abortSignal, model\)/);
   assert.match(boundary, /streamWithCodexCli\(directUserPrompt, request\.systemPrompt, false, imagePaths, abortSignal, model\)/);
 });

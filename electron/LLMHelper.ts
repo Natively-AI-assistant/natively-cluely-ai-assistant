@@ -31,6 +31,7 @@ import { getVisionCapabilityStore, normalizeVisionBaseURL, storedVisionAnswer, s
 import { VisionProbe, VISION_PROBE_QUESTION, VISION_PROBE_SYSTEM } from "./llm/visionProbe"
 import { parseOpenRouterVision } from "./llm/providerVisionData"
 import { trimUserContentToFit, userContentRoomChars } from "./llm/localContextTrim"
+import { forgetGroqLimits, sendWithinGroqLimits } from "./llm/groqLimits"
 import { orderNotesRungs, qualifiesForNotes, resolveModelLimits, type ModelLimits } from "./llm/notesModelLimits"
 import { getModelCapabilities, ollamaRequestContext, selectPromptTier, estimateTokens, truncateTranscriptToFit, getOpenAiMaxOutput, getOpenAiReasoningEffort, claudeAcceptsSamplingParams, claudeThinkingParam, claudeLowLatencyEffort, type OpenAiReasoningEffort, type PromptTier, type ModelCapabilities } from "./llm/modelCapabilities"
 import { GeminiPromptCache } from "./llm/GeminiPromptCache"
@@ -1939,6 +1940,7 @@ export class LLMHelper {
   public setGroqApiKey(apiKey: string) {
     const trimmed = (apiKey || '').trim();
     this._groqLocalDisabled = false;
+    forgetGroqLimits(); // another key can be another account's
     this.visionHealth.delete('groq'); // fresh key → retry immediately, skip auth cooldown
     this.textHealth.delete('groq');
     this.judgeDeadKeys?.delete('groq'); this.ownKeyRefusalReported?.delete('groq');
@@ -6488,7 +6490,7 @@ let isMultimodal = !!(imagePaths?.length);
       case 'deepseek': stream = this.streamWithDeepseek(userContent, openaiShaped, modelId, abortSignal); break;
       // strictModel: the user named this model, so a retired id must fail over
       // to the ladder rather than be silently swapped for another Groq one.
-      case 'groq': stream = this.streamWithGroq(userContent, modelId, system(GROQ_SYSTEM_PROMPT), abortSignal, true); break;
+      case 'groq': stream = this.streamWithGroq(userContent, modelId, system(GROQ_SYSTEM_PROMPT), abortSignal, true, { fitToLimits: true }); break;
       case 'gemini': stream = this.streamWithGeminiModel(userContent, modelId, undefined, skipSystemPrompt ? undefined : baseSystemPrompt, abortSignal); break;
       case 'codex': stream = this.streamWithCodexCli(userContent, skipSystemPrompt ? undefined : baseSystemPrompt, true, undefined, abortSignal, this.codexModelForFastPick(modelId)); break;
       // fast_mode rides on groqFastTextMode, which is on whenever this runs.
@@ -7877,7 +7879,7 @@ let isMultimodal = !!(imagePaths?.length);
    * nothing that accepts an image — the vision chain must fall through to
    * another provider rather than silently answer text-only.
    */
-  private async createGroqCompletion(request: any, opts?: { signal?: AbortSignal; strictModel?: boolean; maxRetries?: number }): Promise<any> {
+  private async createGroqCompletion(request: any, opts?: { signal?: AbortSignal; strictModel?: boolean; maxRetries?: number; fitToLimits?: boolean }): Promise<any> {
     if (!this.groqClient) throw new Error("Groq client not initialized");
     const sdkOptions = opts?.signal || opts?.maxRetries !== undefined
       ? { ...(opts?.signal ? { signal: opts.signal } : {}), ...(opts?.maxRetries !== undefined ? { maxRetries: opts.maxRetries } : {}) }
@@ -7907,8 +7909,14 @@ let isMultimodal = !!(imagePaths?.length);
       const { reasoning_effort: _drop, ...rest } = r || {};
       return { ...rest, ...groqReasoningParams(r?.model) };
     };
+    // fitToLimits: a live answer refused for its size is cut to the account's
+    // limit and sent again (llm/groqLimits.ts). Never for notes: a transcript
+    // cut to fit would lose most of the meeting without a word.
+    const client = this.groqClient;
+    const send = (r: any) => client.chat.completions.create(withReasoning(r), sdkOptions as any);
+    const create = (r: any) => (opts?.fitToLimits ? sendWithinGroqLimits(r, send) : send(r));
     try {
-      return await this.groqClient.chat.completions.create(withReasoning(request), sdkOptions as any);
+      return await create(request);
     } catch (err: any) {
       const gone = !opts?.signal?.aborted && isGroqModelGone(err);
       // NOTIFY DISCOVERY BEFORE the exhausted-ladder throw (code-review
@@ -7924,7 +7932,7 @@ let isMultimodal = !!(imagePaths?.length);
       const fallback = gone && !opts?.strictModel ? groqFallbackFor(request?.model) : null;
       if (!fallback) throw err;
       console.warn(`[LLMHelper] Groq model ${request?.model} is gone — retrying on ${fallback}`);
-      return await this.groqClient.chat.completions.create(withReasoning({ ...request, model: fallback }), sdkOptions as any);
+      return await create({ ...request, model: fallback });
     }
   }
 
@@ -13356,7 +13364,7 @@ let isMultimodal = !!(imagePaths?.length);
           const groqModelId = this.isGroqModel(this.cloudSelectionId()) ? this.cloudSelectionId() : GROQ_MODEL;
           this.noteAnsweringAi(abortSignal, 'groq', groqModelId);
           // CACHE: pass system separately so Groq prefix-cache hits across turns.
-          yield* this.trackCommit(this.streamWithGroq(userContent, groqModelId, finalGroqSystem, abortSignal), commit);
+          yield* this.trackCommit(this.streamWithGroq(userContent, groqModelId, finalGroqSystem, abortSignal, false, { fitToLimits: true }), commit);
           return;
         } catch (e: any) {
           // A 401 still disables local Groq for the session even post-commit —
@@ -13717,7 +13725,7 @@ let isMultimodal = !!(imagePaths?.length);
         const groqSystem = systemPromptOverride ? baseSystemPrompt : GROQ_SYSTEM_PROMPT;
         const finalGroqSystem = this.injectLanguageInstruction(groqSystem);
         // CACHE: pass system separately so Groq prefix-cache hits across turns.
-        yield* this.trackCommit(this.streamWithGroq(userContent, this.currentModelId, finalGroqSystem, abortSignal), commit);
+        yield* this.trackCommit(this.streamWithGroq(userContent, this.currentModelId, finalGroqSystem, abortSignal, false, { fitToLimits: true }), commit);
         return;
       } catch (e: any) {
         // 413 / 429 / 5xx on Groq → fall through to Natively / Gemini cascade
@@ -14584,7 +14592,7 @@ let isMultimodal = !!(imagePaths?.length);
    * `userMessage`) so Groq's prefix cache hits across turns. See generateWithGroq
    * for the full rationale. The single-arg form is retained for legacy callers.
    */
-  private async * streamWithGroq(userMessage: string, modelId: string = GROQ_MODEL, systemPrompt?: string, abortSignal?: AbortSignal, strictModel = false): AsyncGenerator<string, void, unknown> {
+  private async * streamWithGroq(userMessage: string, modelId: string = GROQ_MODEL, systemPrompt?: string, abortSignal?: AbortSignal, strictModel = false, opts?: { fitToLimits?: boolean }): AsyncGenerator<string, void, unknown> {
     if (this.isLocalOnlyMode) throw new Error("Cloud providers disabled in local-only mode");
     if (!this.groqClient) throw new Error("Groq client not initialized");
     this.assertOutboundScopes('groq', userMessage);
@@ -14610,7 +14618,7 @@ let isMultimodal = !!(imagePaths?.length);
     require('./llm/providerPayloadCapture').captureProviderPayload({
       provider: 'groq', classification: 'sdk_request_object_before_serialization', payload: request,
     });
-    const stream = await this.createGroqCompletion(request, { signal: abortSignal, strictModel });
+    const stream = await this.createGroqCompletion(request, { signal: abortSignal, strictModel, fitToLimits: opts?.fitToLimits });
 
     try {
       for await (const chunk of stream) {
@@ -14651,10 +14659,11 @@ let isMultimodal = !!(imagePaths?.length);
     messages.push({ role: "user", content: contentParts });
 
     if (abortSignal?.aborted) return;
-    const stream = await this.groqClient.chat.completions.create({
+    const client = this.groqClient;
+    const stream = await sendWithinGroqLimits({
       model: modelId,
       messages,
-      stream: true,
+      stream: true as const,
       max_tokens: 8192,
       temperature: 1,
       top_p: 1,
@@ -14664,7 +14673,7 @@ let isMultimodal = !!(imagePaths?.length);
       // screenshot turn). Applied here rather than via createGroqCompletion
       // because that ladder's fallback rung is text-only.
       ...groqReasoningParams(GROQ_VISION_MODEL),
-    }, { signal: abortSignal });
+    }, (request) => client.chat.completions.create(request, { signal: abortSignal }));
 
     try {
       for await (const chunk of stream) {
@@ -17500,7 +17509,7 @@ let isMultimodal = !!(imagePaths?.length);
         if (imagePaths.length) {
           yield* this.streamWithGroqMultimodal(directUserPrompt, imagePaths, request.systemPrompt, abortSignal, model);
         } else {
-          yield* this.streamWithGroq(directUserPrompt, model, request.systemPrompt, abortSignal, true);
+          yield* this.streamWithGroq(directUserPrompt, model, request.systemPrompt, abortSignal, true, { fitToLimits: true });
         }
         return;
       case 'deepseek':
