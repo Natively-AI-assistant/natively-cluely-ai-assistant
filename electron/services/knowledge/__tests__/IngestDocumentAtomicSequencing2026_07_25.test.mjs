@@ -39,7 +39,7 @@ const require = createRequire(import.meta.url);
 const src = readFileSync(
   path.resolve(repoRoot, 'premium/electron/knowledge/KnowledgeOrchestrator.ts'),
   'utf8',
-);
+).replace(/\r\n/g, '\n'); // a Windows checkout has CRLF
 
 const { isIntelligenceFlagEnabled, __resetIntelligenceFlagsCache } = require(
   path.resolve(repoRoot, 'dist-electron/electron/intelligence/intelligenceFlags.js'),
