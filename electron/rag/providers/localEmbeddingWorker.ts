@@ -13,6 +13,7 @@ import { getBoundedOnnxSessionOptions } from '../../utils/onnxThreadConfig';
 import { classifyWorkerFailure } from '../../utils/workerStatus';
 import { finalizeGgufVector } from './ggufEmbeddingVector';
 import { sliceEmbeddingTensor } from './embeddingTensorSlice';
+import { planEmbedGroups } from './embedBatchPlan';
 import { BUNDLED_LOCAL_EMBEDDING } from '../bundledLocalEmbedding';
 import { BUNDLED_CATALOG_ID } from '../embeddingModelCatalog';
 
@@ -252,12 +253,21 @@ parentPort.on('message', async (msg: any) => {
           vectors.push(sliceEmbeddingTensor(one, 1, currentDimensions, currentModelId)[0]);
         }
       } else {
-        const output = await pipe(texts, { pooling: onnxPooling, normalize: true });
-        // Width from the tensor, and batch x width ASSERTED (embeddingTensorSlice).
-        // A hardcoded width once handed every 768-d vector the bytes of another
-        // batch item; item 0 still looked perfect, so a first-vector check could
-        // not see it.
-        vectors = sliceEmbeddingTensor(output, texts.length, currentDimensions, currentModelId);
+        // Long texts run in smaller groups: memory grows with the square of the
+        // longest, and running out inside ONNX Runtime ends the app (embedBatchPlan).
+        // An ordinary batch is one group, as before.
+        const limit = Number(pipe.tokenizer?.model_max_length) || Infinity;
+        const tokenCounts = texts.map((text) => (texts.length > 1 && pipe.tokenizer?.encode ? Math.min(limit, pipe.tokenizer.encode(text).length) : 1));
+        vectors = [];
+        for (const size of planEmbedGroups(tokenCounts)) {
+          const group = texts.slice(vectors.length, vectors.length + size);
+          const output = await pipe(group, { pooling: onnxPooling, normalize: true });
+          // Width from the tensor, and batch x width ASSERTED (embeddingTensorSlice).
+          // A hardcoded width once handed every 768-d vector the bytes of another
+          // batch item; item 0 still looked perfect, so a first-vector check could
+          // not see it.
+          vectors.push(...sliceEmbeddingTensor(output, size, currentDimensions, currentModelId));
+        }
       }
       parentPort!.postMessage({ type: 'result', requestId: msg.requestId, vectors, dimensions: vectors[0]?.length });
       return;

@@ -372,6 +372,9 @@ export const EMBEDDING_MODEL_CATALOG: LocalEmbeddingModel[] = [
     // SIGTRAP inside ONNX Runtime at batch 16 on real 512-token chunks; batch 4
     // survives (docs/local-embedding-benchmark.md §8, nomic-v1.5).
     maxBatchSize: 4,
+    // The window promised above. Its tokenizer lets 8,192 through, and one such
+    // text needs 16 times the memory of this.
+    maxInputTokens: 2048,
   },
 
   // High-end tier (2026-09-22): the three below are larger than the built-in model and slower to index; measured in the Natively benchmark (docs/local-embedding-benchmark.md §18.13).
