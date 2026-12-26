@@ -10,7 +10,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { EventEmitter } from 'node:events'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import * as esbuild from 'esbuild'
 import { createResourceMonitor, breakdownFromMetrics, MEMORY_STEPS_MB } from '../telemetry/resourceCore.mjs'
@@ -45,7 +45,7 @@ before(async () => {
     bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent',
     external: ['electron', 'better-sqlite3', 'onnxruntime-node', 'sqlite-vec', 'natively-audio', '@huggingface/transformers', 'node-llama-cpp', 'keytar', 'sharp', '*.node'],
   })
-  m = require(pathToFileURL(out).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
+  m = require(out)
   m.telemetryService.track = (e) => { tracked.push(e) }
 })
 

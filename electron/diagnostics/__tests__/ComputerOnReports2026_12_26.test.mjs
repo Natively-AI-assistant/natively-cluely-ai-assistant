@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import * as esbuild from 'esbuild'
 import * as core from '../computerCore.mjs'
@@ -162,7 +162,7 @@ describe('in the app', () => {
       stdin: { contents: `export * as computer from './electron/diagnostics/computer'; export { TelemetryService } from './electron/services/telemetry/TelemetryService'; export { LifecycleTracker } from './electron/utils/lifecycleTracker'; export { lastEvents } from './electron/diagnostics/eventTrail';`, resolveDir: ROOT, loader: 'ts' },
       bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'silent', alias: { electron: path.join(dir, 'electron.cjs') },
     })
-    m = require(pathToFileURL(out).pathname.replace(/^\/([A-Za-z]:)/, '$1'))
+    m = require(out)
   })
   const rows = (file) => fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
 
