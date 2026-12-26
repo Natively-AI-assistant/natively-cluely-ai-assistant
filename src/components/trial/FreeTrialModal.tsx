@@ -8,7 +8,8 @@
 // the trial's time running out.
 //
 // Unlike the rest of the family it has no close: the trial token is gone, so
-// the app has no AI until the user chooses one of the paths below.
+// the app has no AI until the user chooses one of the paths below, or puts in
+// a key they already have ("I have a key" opens KeyArrivalPrompt over it).
 //
 // It pours out of, and back into, the bottom of the window like every other
 // popup (GenieModal).
@@ -118,6 +119,8 @@ interface TrialModalProps {
   /** force: end the trial even if the wipe keeps failing. Says whether data was left behind. */
   onByok:     (opts?: { force?: boolean }) => Promise<{ wipeIncomplete?: boolean } | void>;
   onStandard?: () => Promise<void>;
+  /** They have a key already: where to put it. Only on the ended card, which covers Settings. */
+  onHaveKey?: () => void;
   /**
    * `'byok'` when the user deliberately ended the trial from this card and the
    * wipe has finished; `'dismissed'` when they simply closed it.
@@ -147,7 +150,7 @@ type Step = 'choose' | 'wiping' | 'done';
 // text: the trial is untouched, so trying again is safe.
 const WIPE_FAILED_COPY = "Couldn't finish clearing your trial data. Try again.";
 
-export const FreeTrialModal: React.FC<TrialModalProps> = ({ usage, onByok, onStandard, onDone, activeTrialExpiresAt }) => {
+export const FreeTrialModal: React.FC<TrialModalProps> = ({ usage, onByok, onStandard, onHaveKey, onDone, activeTrialExpiresAt }) => {
   const [step,       setStep]       = useState<Step>('choose');
   const [error,      setError]      = useState<string | null>(null);
   const [plateHover, setPlateHover] = useState(false);
@@ -329,10 +332,29 @@ export const FreeTrialModal: React.FC<TrialModalProps> = ({ usage, onByok, onSta
               style={{ flex: 1, display: 'flex', flexDirection: 'column' }}
             >
               <motion.div variants={item} style={{
+                display: 'flex', justifyContent: 'space-between', gap: '16px',
                 fontSize: '12px', fontWeight: 500, letterSpacing: '-0.005em',
                 color: INK.quiet, margin: '0 0 18px',
               }}>
-                {isActiveTrial ? 'Natively free trial' : 'Natively trial ended'}
+                <span>{isActiveTrial ? 'Natively free trial' : 'Natively trial ended'}</span>
+                {!isActiveTrial && onHaveKey && (
+                  <button
+                    type="button"
+                    onClick={onHaveKey}
+                    style={{
+                      background: 'none', border: 0, padding: '8px 0', margin: '-8px 0',
+                      flex: 'none', cursor: 'pointer', font: 'inherit', letterSpacing: 'inherit',
+                      color: INK.body,
+                      transition: `color 200ms ${EASE_CSS}`,
+                    }}
+                    onMouseEnter={e => (e.currentTarget.style.color = INK.strong)}
+                    onMouseLeave={e => (e.currentTarget.style.color = INK.body)}
+                    onFocus={e => (e.currentTarget.style.color = INK.strong)}
+                    onBlur={e => (e.currentTarget.style.color = INK.body)}
+                  >
+                    I have a key
+                  </button>
+                )}
               </motion.div>
 
               <motion.h2 variants={item} id="trial-end-title" style={{
