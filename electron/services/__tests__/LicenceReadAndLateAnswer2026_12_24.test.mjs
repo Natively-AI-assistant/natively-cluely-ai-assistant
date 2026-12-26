@@ -192,3 +192,20 @@ test('nothing changed meanwhile: the answers do what they always did', { skip },
   assert.equal(await m.isPremiumAsync(), false);
   assert.equal(stored(), null);
 });
+
+for (const [name, late] of [['the plan has ended', ENDED], ['the plan is on a payment hold', HELD]]) {
+  test(`a late answer (${name}) leaves the new licence alone, also while its file cannot be read (2026-12-27)`, { skip }, async () => {
+    write(plan);
+    const m = fresh();
+    const { out, reply } = slow();
+    const check = m.isPremiumAsync();
+    await out;
+    assert.equal((await m.storeLicense('GUM-KEY', 'gumroad', undefined, undefined, { replacePerpetual: true, origin: 'user' })).success, true);
+    storage = 'locked';   // a virus scanner holds the new file
+    console.error = () => {};
+    try { reply(late); assert.equal(await check, true); } finally { console.error = originalError; storage = 'ok'; }
+    assert.equal(stored()?.key, 'GUM-KEY');
+    assert.equal(stored()?.revokedAt, undefined);
+    assert.equal(fresh().isPremium(), true, 'after a restart too');
+  });
+}
