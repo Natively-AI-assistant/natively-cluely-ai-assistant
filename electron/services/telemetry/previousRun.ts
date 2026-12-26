@@ -30,6 +30,7 @@ export function previousRunProps(marker: LifecycleMarker | null | undefined, end
     model_ids: marker.modelIds?.length ? marker.modelIds : undefined,
     main_mb: marker.rssMb,
     app_mb: marker.appMb,
+    ram_free_gb: marker.ramFreeGb,
     last_events: marker.events?.length ? marker.events : undefined,
     audio_start: marker.audioStart ? Object.keys(marker.audioStart) : undefined,
     startup_phase: marker.startedUp ? undefined : marker.startupPhase,

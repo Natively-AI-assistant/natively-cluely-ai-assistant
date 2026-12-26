@@ -16,14 +16,14 @@ export function settingsProps(get: Get, flags?: { flagsOn?: string[]; flagsOff?:
 export function savedKeys(credentials: unknown): string[];
 export function modelWord(provider: unknown, model: unknown): string | undefined;
 export function ollamaModelWord(name: unknown): string | undefined;
-export function ollamaDetails(row: unknown): Props;
+export function ollamaDetails(row: unknown, running?: unknown, here?: boolean): Props;
 export function aiProps(input: {
   provider?: string; model?: string; fastProvider?: string; fastModel?: string;
-  credentials?: unknown; settings?: Get; ollama?: unknown;
+  credentials?: unknown; settings?: Get; ollama?: unknown; ollamaRunning?: unknown; ollamaHere?: boolean;
 }): Props;
 export function speechProps(input: {
   provider: string; model?: string; language?: string; settings?: Get;
-  catalogueIds?: string[]; installed?: Installed; precision?: string;
+  catalogueIds?: string[]; sizes?: Record<string, number>; installed?: Installed; precision?: string;
 }): Props;
 export function fileKinds(names: string[] | undefined): string[];
 export function searchProps(input: {
@@ -33,7 +33,7 @@ export function searchProps(input: {
 }): Props;
 export function gpuList(devices: unknown): string[];
 export function deviceProps(input: {
-  cpus?: Array<{ model?: string }>; totalMem?: number; freeMem?: number; gpu?: unknown; gpuStatus?: unknown; gpuOff?: boolean;
+  memory?: { ram_free_gb?: number; pagefile_free_gb?: number }; gpu?: unknown; gpuStatus?: unknown; gpuOff?: boolean;
   displays?: unknown[]; onBattery?: boolean; translated?: boolean; diskFree?: number; electron?: string; locale?: string; install?: string;
 }): Props;
 export function installPlace(exePath: string, platform: NodeJS.Platform): string;

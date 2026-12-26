@@ -5,7 +5,8 @@
 // ended the app at 5 GB twice and nothing said which model it was. These events
 // say it, once per launch and again after a change:
 //
-//   device_info    the computer: processor, memory, graphics, displays
+//   device_info    the computer: memory, disk, graphics, displays (system, processor and
+//                  memory installed are on it as on every report: diagnostics/computerCore.mjs)
 //   app_settings, meeting_settings   every switch and choice in Settings that is not at its
 //                  default (two events: the server keeps 60 properties of one)
 //   ai_setup       the AI and model picked, the fast model, which keys are saved
@@ -20,6 +21,7 @@
 //
 // Pure: no electron, no fs, no platform branch (the caller passes both in).
 
+import { hardwareName } from '../../diagnostics/computerCore.mjs'
 import { modelToSend, userRunAi } from './userRunAi.mjs'
 
 /** Stored setting → its field in app_settings or meeting_settings, and what it may hold: 'flag', 'number' or a list of words. */
@@ -205,11 +207,21 @@ export function ollamaModelWord(name) {
   return tag.split('-').every((part) => OLLAMA_TAG_PART.test(part)) ? name : `${base}:custom`
 }
 
-/** The setup of the Ollama model in use, from its /api/tags row: sizes and precision, never another name. */
-export function ollamaDetails(row) {
+/**
+ * The setup of the Ollama model in use: sizes and precision, never another name.
+ * `row` is its /api/tags row. `running`, its /api/ps row, is there only while it
+ * is loaded: what it takes with its context, and how much of that the graphics
+ * card holds (the rest runs on the processor, many times slower).
+ */
+export function ollamaDetails(row, running, here = true) {
   const word = (v, re) => (typeof v === 'string' && re.test(v) ? v : undefined)
+  const size = (v) => (here && Number.isFinite(v) && v > 0 ? Math.round(v / 1048576) : undefined)
   return compact({
-    ollama_size_mb: Number.isFinite(row?.size) && row.size > 0 ? Math.round(row.size / 1048576) : undefined,
+    ollama_elsewhere: here ? undefined : true,
+    ollama_size_mb: size(row?.size),
+    ollama_loaded_mb: size(running?.size),
+    ollama_gpu_pct: running?.size > 0 && running.size_vram >= 0 ? Math.round(Math.min(1, running.size_vram / running.size) * 100) : undefined,
+    ollama_context_tokens: Number.isInteger(running?.context_length) && running.context_length > 0 ? running.context_length : undefined,
     ollama_params: word(row?.details?.parameter_size, /^\d{1,6}(\.\d{1,3})?[KMBT]$/i),
     ollama_precision: word(row?.details?.quantization_level, /^[A-Z0-9_]{2,16}$/i),
   })
@@ -221,9 +233,9 @@ const languageWord = (v) => (typeof v === 'string' && v ? (LANGUAGE.test(v) ? v 
 
 /**
  * ai_setup. `credentials` is read for what is saved and never copied.
- * @param {{ provider?: string, model?: string, fastProvider?: string, fastModel?: string, credentials?: Record<string, any>, settings?: (name: string) => unknown, ollama?: unknown }} input
+ * @param {{ provider?: string, model?: string, fastProvider?: string, fastModel?: string, credentials?: Record<string, any>, settings?: (name: string) => unknown, ollama?: unknown, ollamaRunning?: unknown, ollamaHere?: boolean }} input
  */
-export function aiProps({ provider, model, fastProvider, fastModel, credentials = {}, settings = () => undefined, ollama }) {
+export function aiProps({ provider, model, fastProvider, fastModel, credentials = {}, settings = () => undefined, ollama, ollamaRunning, ollamaHere }) {
   const say = (p, m) => (p === 'ollama' ? ollamaModelWord(m) : modelWord(p, m))
   const off = (credentials.disabledProviders || []).filter((p) => typeof p === 'string').map((p) => (userRunAi(p) === 'unknown' ? 'custom' : p))
   const codexInUse = settings('codexCliEnabled') === true || provider === 'codex-cli'
@@ -245,7 +257,7 @@ export function aiProps({ provider, model, fastProvider, fastModel, credentials 
     codex_tier: codexInUse && ['default', 'fast', 'flex'].includes(tier) ? tier : undefined,
     codex_timeout_sec: codexInUse && Number.isFinite(settings('codexCliTimeoutMs')) ? Math.round(settings('codexCliTimeoutMs') / 1000) : undefined,
     answer_language: languageWord(credentials.aiResponseLanguage),
-    ...(provider === 'ollama' ? ollamaDetails(ollama) : {}),
+    ...(provider === 'ollama' ? ollamaDetails(ollama, ollamaRunning, ollamaHere) : {}),
   })
 }
 
@@ -258,12 +270,13 @@ const installedList = (models) => (models || []).slice().sort((a, b) => (b.sizeM
 
 /**
  * @param {{ provider: string, model?: string, language?: string, settings?: (name: string) => unknown, catalogueIds?: string[],
- *   installed?: Array<{ id: string, sizeMb?: number }>, precision?: string }} input `provider` as speechProviderToSend gives it
+ *   sizes?: Record<string, number>, installed?: Array<{ id: string, sizeMb?: number }>, precision?: string }} input `sizes`: MB by catalogue id; `provider` as speechProviderToSend gives it
  */
-export function speechProps({ provider, model, language, settings = () => undefined, catalogueIds = [], installed = [], precision }) {
+export function speechProps({ provider, model, language, settings = () => undefined, catalogueIds = [], sizes = {}, installed = [], precision }) {
   const local = provider === 'local-whisper'
   const perChannel = settings('localWhisperPerChannelEnabled') === true
   const words = settings('userDictionary')
+  const picked = (perChannel ? ['localWhisperModelMic', 'localWhisperModelSystem'] : ['localWhisperModel']).map((s) => sizes[settings(s)]).filter(Number.isFinite)
   return compact({
     provider,
     model: local ? inCatalogue(settings('localWhisperModel'), catalogueIds) : modelWord(provider, model),
@@ -271,6 +284,7 @@ export function speechProps({ provider, model, language, settings = () => undefi
     model_system: local && perChannel ? inCatalogue(settings('localWhisperModelSystem'), catalogueIds) : undefined,
     per_channel: local ? perChannel : undefined,
     shared_copy: local && typeof settings('localCohereSharedWorker') === 'boolean' ? settings('localCohereSharedWorker') : undefined,
+    size_mb: local && picked.length ? picked.reduce((a, b) => a + b, 0) : undefined,
     precision: local ? precision : undefined,
     language: languageWord(language),
     installed_models: installedList(installed.filter((m) => catalogueIds.includes(m.id))),
@@ -342,20 +356,15 @@ export function gpuList(devices) {
 
 const GB = 1073741824
 const gb = (bytes) => (Number.isFinite(bytes) && bytes >= 0 ? Math.round((bytes / GB) * 10) / 10 : undefined)
-/** A processor or computer model as its maker names it, plain characters only. */
-const hardwareName = (v) => (typeof v === 'string' ? v.replace(/\((R|TM)\)/gi, '').replace(/[^A-Za-z0-9 .,@+-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60) || undefined : undefined)
 
 /**
- * @param {{ cpus?: Array<{ model?: string }>, totalMem?: number, freeMem?: number, gpu?: any, gpuStatus?: any, gpuOff?: boolean, displays?: any[],
+ * @param {{ memory?: { ram_free_gb?: number, pagefile_free_gb?: number }, gpu?: any, gpuStatus?: any, gpuOff?: boolean, displays?: any[],
  *   onBattery?: boolean, translated?: boolean, diskFree?: number, electron?: string, locale?: string, install?: string }} d
  */
 export function deviceProps(d) {
   const displays = Array.isArray(d.displays) ? d.displays : []
   return compact({
-    cpu: hardwareName(d.cpus?.[0]?.model),
-    cpu_threads: d.cpus?.length || undefined,
-    ram_gb: gb(d.totalMem),
-    ram_free_gb: gb(d.freeMem),
+    ...d.memory,
     disk_free_gb: gb(d.diskFree),
     machine: hardwareName([d.gpu?.machineModelName, d.gpu?.machineModelVersion].filter(Boolean).join(' ')),
     gpus: gpuList(d.gpu?.gpuDevice),
@@ -404,7 +413,7 @@ export function changedFields(before, after) {
 }
 
 /** Fields that move by themselves: never a reason to send again. */
-const DRIFT = new Set(['ram_free_gb', 'disk_free_gb', 'on_battery', 'files_kb'])
+const DRIFT = new Set(['ram_free_gb', 'pagefile_free_gb', 'disk_free_gb', 'on_battery', 'files_kb'])
 
 /**
  * Sends each kind once (`when: 'launch'`), then only when something in it

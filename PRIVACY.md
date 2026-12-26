@@ -238,24 +238,27 @@ when you have one, your trial, Natively key or Pro licence.
   (your microphone and your computer's sound), how many seconds were captured, how many had sound in
   them, how many transcript lines came out (a count, never the text), which speech service was used
   and the kind of audio device; when a setting changes, which one (the AI or speech service, Auto
-  Answer, the mode, Undetectable) and what it changed to, never a key; whether the app has permission to use the microphone and to record the screen, and when that changes; the kind of audio devices in use (never their names), when they change, and when capture starts, stops or fails; when app windows open, close, stop responding or crash, when one of the app's helper processes crashes (which helper, such as the on-device speech model's own process, the reason and the exit code), and when click-through or Undetectable is turned on or off; whether each keyboard shortcut could be registered; the results of key, licence and update checks; a summary of how much memory and processor time the app used during each meeting and each run, and a note when memory use gets very high, both with how the memory was divided between the parts of the app; when one of the app's processes crashes in native code, a summary the app reads from the crash report on your computer (the kind of crash, the names of the program files involved and the positions in them, the crashing thread's name, which on-device models were loaded, the names of the last events the app recorded and whether a meeting was running; never the crash report itself, which stays on your computer and holds a copy of some of the app's memory); when the app stops responding for several seconds, how long, which window request began just before it, which on-device models were loaded, the names of the last events and whether a meeting was running; an identifier for each launch of the app and each meeting, and the order of events within a launch; the app version, the operating system and its version, the processor type, the random installation identifier, your hardware identifier, and the country your
+  Answer, the mode, Undetectable) and what it changed to, never a key; whether the app has permission to use the microphone and to record the screen, and when that changes; the kind of audio devices in use (never their names), when they change, and when capture starts, stops or fails; when app windows open, close, stop responding or crash, when one of the app's helper processes crashes (which helper, such as the on-device speech model's own process, the reason and the exit code), and when click-through or Undetectable is turned on or off; whether each keyboard shortcut could be registered; the results of key, licence and update checks; a summary of how much memory and processor time the app used during each meeting and each run, and a note when memory use gets very high, both with how the memory was divided between the parts of the app, how busy the whole computer was and how much memory it had left; when one of the app's processes crashes in native code, a summary the app reads from the crash report on your computer (the kind of crash, the names of the program files involved and the positions in them, the crashing thread's name, which on-device models were loaded, the names of the last events the app recorded and whether a meeting was running; never the crash report itself, which stays on your computer and holds a copy of some of the app's memory); when the app stops responding for several seconds, how long, which window request began just before it, which on-device models were loaded, the names of the last events and whether a meeting was running; an identifier for each launch of the app and each meeting, and the order of events within a launch; the app version, the operating system and its version, the processor type, the random installation identifier, your hardware identifier, and the country your
   connection comes from (worked out from the address, which is not kept with the event).
 - **How the app is set up**, sent once each time the app starts and again when something in it
   changes, so we can tell which setup a fault belongs to:
-  - *your computer:* the processor and, on a Mac, the model; how much memory and disk space there is
-    and is free; the graphics card and whether it draws the windows; how many displays, their size and
-    scale; whether it runs on battery; the system language; and the kind of folder the app runs from
-    (such as Applications or a disk image);
+  - *your computer:* the version of macOS or Windows; the processor and, on a Mac, the model; how much
+    memory and disk space there is and is free; the graphics card and whether it draws the windows; how
+    many displays, their size and scale; whether it runs on battery; the system language; and the kind
+    of folder the app runs from (such as Applications or a disk image). The system version, processor,
+    memory and graphics card are also attached to the reports about crashes, freezes, memory, models,
+    answers and meeting audio, so we can see when a model was too large for the computer;
   - *your settings:* the switches and choices in Settings that you changed from their default;
   - *AI, speech-to-text and search:* the provider and model you picked for each, their options (such
     as the language and time limits), which services have a key or login saved (that there is one, never
     the key), which providers you switched off, and how many endpoints of your own you added;
   - *models on your computer:* which are installed, their size and precision, and when one is loaded,
-    fails to load or stops: how long it took, why, and how much memory was free;
+    fails to load or stops: how long it took, why, and how much memory was free. For Ollama, also how
+    much of the model your graphics card holds, and whether Ollama runs on another computer (never which);
   - *counts:* how many words your dictionary has, how many modes there are, and how many files the
     active mode has, with their sizes and types (such as PDF or CSV).
   When the app did not close normally, the next start also says so: how long it had run, its memory
-  use, the on-device models loaded and the names of the last events.
+  use, how much memory was free, the on-device models loaded and the names of the last events.
 - **What they never contain:** anything you say, see or type: no audio, transcript, prompt, answer,
   note, document, résumé, screenshot or clipboard content, and no API key, password, licence key
   or hash of one. That includes what you typed into Settings: not your "About you" text, the words of

@@ -39,6 +39,7 @@ const LOCAL_FILE_CHECK = {
 };
 import type { AudioStartState, CaptureChannel, SystemStartStage } from '../audio/captureStartGuard';
 import { lastEvents } from '../diagnostics/eventTrail';
+import { memoryNow } from '../diagnostics/computer';
 
 // PHASE-2E: a tiny local LogFn alias. We intentionally do NOT import from
 // ./redactForLog here — the tracker is wired into the very first lifecycle
@@ -121,6 +122,8 @@ export interface LifecycleMarker {
   rssMb?: number;
   /** Every process of the app together (MB, app.getAppMetrics) at the last heartbeat. */
   appMb?: number;
+  /** Memory the system could still hand out (GB, diagnostics/computer.ts memoryNow) at the last heartbeat. */
+  ramFreeGb?: number;
   // Added 2026-12-26, for the previous_run report (telemetry/previousRun.ts):
   /** This launch's app_session_id: every event the run sent carries it. */
   launchId?: string;
@@ -692,16 +695,21 @@ export class LifecycleTracker {
   }
 
   /**
-   * The stability heartbeat (every 30 s): the app's memory and its last events,
-   * so a run that vanishes says how it was half a minute before, not five.
+   * The stability heartbeat (every 30 s): the app's memory, what the computer had
+   * left and the last events, so a run that vanishes says how it was half a minute before, not five.
    * Written only when one of them moved.
    */
   noteBeat(appMb: number): void {
     const mb = Number.isFinite(appMb) && appMb > 0 ? Math.round(appMb) : undefined;
     const events = lastEvents();
-    const moved = mb !== undefined && Math.abs(mb - (this.marker.appMb ?? 0)) >= 64;
+    const free = memoryNow().ram_free_gb;
+    const freeBefore = this.marker.ramFreeGb ?? 0;
+    // Free memory moves all the time: a third of it is worth a write, so a run that dies of it says so.
+    const moved = (mb !== undefined && Math.abs(mb - (this.marker.appMb ?? 0)) >= 64)
+      || (free !== undefined && Math.abs(free - freeBefore) >= Math.max(0.2, freeBefore / 3));
     if (!moved && events.join() === (this.marker.events ?? []).join()) return;
     if (mb !== undefined) this.marker.appMb = mb;
+    if (free !== undefined) this.marker.ramFreeGb = free;
     try { this.marker.rssMb = Math.round(process.memoryUsage().rss / 1048576); } catch { /* */ }
     if (this.previous === undefined) return;
     try { this.writeMarker(); } catch { /* best-effort */ }

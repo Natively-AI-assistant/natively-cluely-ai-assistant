@@ -4,7 +4,8 @@
 
 import os from 'os';
 import { getDiagnosticState } from '../../diagnostics/diagnosticState';
-import { getAvailableMemoryGB } from '../../utils/onnxThreadConfig';
+import { memoryNow } from '../../diagnostics/computer';
+import { createCpuLoad } from '../../diagnostics/computerCore.mjs';
 import { telemetryService } from './TelemetryService';
 import { createRendererErrorReporter, windowFromUrl } from './rendererErrorsCore.mjs';
 import { createResourceMonitor, type ResourceMonitor } from './resourceCore.mjs';
@@ -37,13 +38,14 @@ export function rendererErrorFromIpc(event: unknown, payload: unknown): void {
 
 /** The run's memory and CPU monitor, fed by the stability heartbeat (main.ts). */
 export function createResourceUsage(): ResourceMonitor {
+  const cpuLoad = createCpuLoad(() => os.cpus());
   return createResourceMonitor({
     emit: send,
     about: () => {
       const s = getDiagnosticState();
       return { models: s.models, model_ids: s.modelIds };
     },
-    // Measured (macOS asks vm_stat), so only when a step is passed.
-    onHigh: () => ({ ram_free_gb: Math.round(getAvailableMemoryGB() * 10) / 10, ram_gb: Math.round(os.totalmem() / 1073741824) }),
+    onHigh: () => ({ ...memoryNow() }),
+    computer: () => ({ cpuPct: cpuLoad(), freeGb: memoryNow().ram_free_gb }),
   });
 }

@@ -355,7 +355,9 @@ describe('every meeting says what it heard', () => {
       h.audio.end()
       h.audio.end()
       const sent = h.records.filter((r) => r.name === 'meeting_audio')
-      assert.deepEqual(sent.map((r) => r.properties), [
+      assert.ok(sent.every((r) => r.properties.ram_gb > 0), 'and on which computer')
+      const own = ({ system, cpu_name, cpu_threads, ram_gb, ...rest }) => rest
+      assert.deepEqual(sent.map((r) => own(r.properties)), [
         { channel: 'mic', seconds_captured: 0, seconds_with_sound: 0, final_lines: 0, stt_route: 'natively', capture_backend: 'microphone', device_kind: 'bluetooth' },
         { channel: 'system', seconds_captured: 15, seconds_with_sound: 12, loudest_dbfs: -20, final_lines: 1, stt_route: 'own', capture_backend: want, device_kind: 'unknown' },
       ])

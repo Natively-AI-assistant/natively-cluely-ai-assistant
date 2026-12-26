@@ -612,7 +612,9 @@ describe('through TelemetryService and the relay', () => {
     h.stop()
     h.beforeQuit()
     assert.deepEqual(summaries(h), [['meeting', MEETING, 1], ['run', null, 1]])
-    assert.deepEqual(h.named('resource_summary')[0].properties, { scope: 'meeting', mem_peak_mb: 1600, mem_mean_mb: 1600, cpu_peak_pct: 70, cpu_mean_pct: 70, samples: 1, main_mb: 900, gpu_mb: 700, models: '', model_ids: '' })
+    const { system, cpu_name, cpu_threads, ram_gb, ram_share_pct, computer_cpu_peak_pct, computer_cpu_mean_pct, ...own } = h.named('resource_summary')[0].properties
+    assert.equal(ram_share_pct, Math.round((1600 * 1048576 * 1000) / os.totalmem()) / 10, 'next to what the computer has')
+    assert.deepEqual(own, { scope: 'meeting', mem_peak_mb: 1600, mem_mean_mb: 1600, cpu_peak_pct: 70, cpu_mean_pct: 70, samples: 1, main_mb: 900, gpu_mb: 700, models: '', model_ids: '' })
     assert.deepEqual(h.named('memory_high').map((e) => [e.properties.mem_mb, e.meeting_id]), [[1600, MEETING]])
     h.close()
   })

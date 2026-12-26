@@ -63,7 +63,7 @@ test('main uses both, and the catalogue knows the number', () => {
   const at = main.indexOf("app.on('child-process-gone'");
   const handler = main.slice(at, main.indexOf('\n  });', at));
   assert.match(handler, /const nth = props \? childGoneRepeats\(props\) : 0;/);
-  assert.match(handler, /if \(props && nth\)[\s\S]*name: 'child_gone', status: 'error', properties: \{ \.\.\.props, nth \}/);
+  assert.match(handler, /if \(props && nth\)[\s\S]*name: 'child_gone', status: 'error', properties: \{ \.\.\.props, nth, \.\.\.memoryNow\(\) \}/);
   const scan = main.slice(main.indexOf('function scheduleCrashScan('), main.indexOf('function scheduleCrashScan(') + 900);
   assert.match(scan, /crashScanDueAtFor\(/);
   const cat = JSON.parse(read('electron/services/telemetry/eventCatalogue.json'));

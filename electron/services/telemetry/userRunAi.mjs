@@ -172,3 +172,8 @@ export function aiErrorFields(err, { provider, errorKind = 'other', labels }) {
   if (clean !== words) fields.error_message = scrubErrorMessage(clean)
   return fields
 }
+
+/** Whether an address is this computer: a model on another one takes none of this one's memory. */
+export function onThisComputer(url) {
+  try { return /^(localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1?\])$/.test(new URL(url).hostname) } catch { return false }
+}

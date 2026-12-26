@@ -1,7 +1,7 @@
 // electron/services/__tests__/SetupDescribeAi2026_12_26.test.mjs
 //
 // LLMHelper.describeSetup: the AI and fast model the setup report names. Run on
-// the built class with a stand-in for `this`, and a local server for Ollama's list.
+// the built class with a stand-in for `this`, and a local server for Ollama's two lists.
 //
 // Run: node scripts/build-electron.js first (dist-electron).
 
@@ -35,6 +35,7 @@ test('a cloud AI and its fast model; a fast model of an AI the user runs is cust
 
 test('Ollama: only the row of the model in use, and no other model is named; a server that is off changes nothing', async () => {
   const server = http.createServer((req, res) => {
+    if (req.url === '/api/ps') return res.end(JSON.stringify({ models: [{ name: 'johns-secret:latest', size: 9, size_vram: 9 }, { name: 'llama3.1:latest', size: 6_654_289_920, size_vram: 2_329_001_472, context_length: 8192 }] }))
     assert.equal(req.url, '/api/tags')
     res.end(JSON.stringify({ models: [{ name: 'johns-secret:latest', size: 1 }, { name: 'llama3.1:latest', size: 4_920_753_328, details: { parameter_size: '8.0B', quantization_level: 'Q4_K_M' } }] }))
   })
@@ -43,7 +44,8 @@ test('Ollama: only the row of the model in use, and no other model is named; a s
   try {
     const p = aiProps(await describe({ ...over, ollamaUrl: `http://127.0.0.1:${server.address().port}` }))
     assert.deepEqual([p.model, p.ollama_size_mb, p.ollama_params, p.ollama_precision], ['llama3.1', 4693, '8.0B', 'Q4_K_M'])
+    assert.deepEqual([p.ollama_loaded_mb, p.ollama_gpu_pct, p.ollama_context_tokens, p.ollama_elsewhere], [6346, 35, 8192, undefined])
     assert.ok(!JSON.stringify(p).includes('johns'))
   } finally { server.close() }
-  assert.deepEqual(await describe(over), { provider: 'ollama', model: 'llama3.1' })
+  assert.deepEqual(aiProps(await describe(over)), { provider: 'ollama', model: 'llama3.1', keys_saved: [] })
 })

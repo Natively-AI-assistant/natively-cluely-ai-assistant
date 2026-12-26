@@ -80,7 +80,7 @@ import { isPermanentKeyError, PROVIDERS_EXHAUSTED_CODE } from "./llm/providerErr
 import { guardProviderOpen, ProviderCircuitBreaker, sdkRetryOptions, TurnCallBudget } from "./llm/providerCallBudget"
 import { telemetryService } from "./services/telemetry/TelemetryService"
 import { answeringAi, type AnsweringAi, type OwnAis } from "./services/telemetry/answerTraceCore.mjs"
-import { userRunAi } from "./services/telemetry/userRunAi.mjs"
+import { onThisComputer, userRunAi } from "./services/telemetry/userRunAi.mjs"
 import { errorFields } from "./services/telemetry/scrubCore.mjs"
 import {
   ollamaVisionFromShow,
@@ -16664,21 +16664,26 @@ let isMultimodal = !!(imagePaths?.length);
   /**
    * The AI in use and the fast model, for the setup report (telemetry/setupCore.mjs,
    * which sends a model the user runs as 'custom'). With Ollama selected, also that
-   * model's own row of its list: size and precision. Never throws.
+   * model's own row of its list (size, precision) and, while it is loaded, of the
+   * running ones (how much of it the graphics card holds). Never throws.
    */
-  public async describeSetup(): Promise<{ provider?: string; model?: string; fastProvider?: string; fastModel?: string; ollama?: unknown }> {
-    const out: { provider?: string; model?: string; fastProvider?: string; fastModel?: string; ollama?: unknown } = {};
+  public async describeSetup(): Promise<{ provider?: string; model?: string; fastProvider?: string; fastModel?: string; ollama?: unknown; ollamaRunning?: unknown; ollamaHere?: boolean }> {
+    const out: { provider?: string; model?: string; fastProvider?: string; fastModel?: string; ollama?: unknown; ollamaRunning?: unknown; ollamaHere?: boolean } = {};
     try { Object.assign(out, this.getDirectAssistSelection()); } catch { /* none selected */ }
     try {
       const fast = this.fastModelId;
       if (fast) { out.fastModel = fast; out.fastProvider = this.classifyCloudModel(fast)?.provider ?? 'custom'; }
     } catch { /* no fast model */ }
     if (out.provider === 'ollama') {
-      try {
-        const res = await fetch(`${this.ollamaUrl.replace('localhost', '127.0.0.1')}/api/tags`, { signal: AbortSignal.timeout(1500) });
-        const list = res.ok ? ((await res.json()) as { models?: Array<{ name?: string }> }).models : undefined;
-        out.ollama = list?.find((m) => m?.name === out.model || m?.name === `${out.model}:latest`);
-      } catch { /* not running: the name still goes */ }
+      out.ollamaHere = onThisComputer(this.ollamaUrl);
+      const row = async (list: 'tags' | 'ps'): Promise<unknown> => {
+        try {
+          const res = await fetch(`${this.ollamaUrl.replace('localhost', '127.0.0.1')}/api/${list}`, { signal: AbortSignal.timeout(1500) });
+          const models = res.ok ? ((await res.json()) as { models?: Array<{ name?: string }> }).models : undefined;
+          return models?.find((m) => m?.name === out.model || m?.name === `${out.model}:latest`);
+        } catch { return undefined; /* not running: the name still goes */ }
+      };
+      [out.ollama, out.ollamaRunning] = await Promise.all([row('tags'), row('ps')]);
     }
     return out;
   }

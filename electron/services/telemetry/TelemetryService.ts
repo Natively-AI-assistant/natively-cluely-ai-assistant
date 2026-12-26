@@ -1,4 +1,5 @@
 import { noteEvent } from '../../diagnostics/eventTrail';
+import { thisComputer } from '../../diagnostics/computer';
 import fs from 'fs';
 import path from 'path';
 import eventCatalogue from './eventCatalogue.json';
@@ -440,8 +441,9 @@ export class TelemetryService {
 
       // Hold the event to its catalogue entry: only listed fields of the
       // listed type survive; an unknown name is sent with the sanitized fields
-      // and marked uncatalogued (catalogueCore.mjs).
-      const routed = routeByCatalogue({ name: String(input.name), properties: callerProps }, this.catalogue);
+      // and marked uncatalogued (catalogueCore.mjs). A report whose entry asks
+      // for the computer gets it here.
+      const routed = routeByCatalogue({ name: String(input.name), properties: callerProps }, this.catalogue, thisComputer());
       if (!routed.known) this.warnUncatalogued(String(input.name));
 
       if (routed.known) noteEvent(routed.event.name);

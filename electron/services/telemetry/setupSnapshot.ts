@@ -8,10 +8,10 @@
 // No platform branch here: Electron answers for both systems, and the one path
 // rule that differs (installPlace) is told which system it is.
 
-import os from 'os';
 import fs from 'fs';
 import type { App, PowerMonitor, Screen } from 'electron';
 import { telemetryService } from './TelemetryService';
+import { memoryNow, noteGraphics, type MemoryFields } from '../../diagnostics/computer';
 import { aiProps, createSetupReporter, deviceProps, installPlace, searchProps, settingsProps, settingsShare, speechProps } from './setupCore.mjs';
 import { speechProviderToSend } from './userRunAi.mjs';
 import { onSetupChanged } from '../../utils/setupSignal';
@@ -42,7 +42,9 @@ export interface SetupSources {
   platform: NodeJS.Platform;
   gpuOff: boolean;
   /** LLMHelper.describeSetup. */
-  ai: () => Promise<{ provider?: string; model?: string; fastProvider?: string; fastModel?: string; ollama?: unknown }>;
+  ai: () => Promise<{ provider?: string; model?: string; fastProvider?: string; fastModel?: string; ollama?: unknown; ollamaRunning?: unknown; ollamaHere?: boolean }>;
+  /** What a window's drawing says its graphics card is (diagnostics/computer.ts askWindowForGraphics). */
+  graphics: () => Promise<string | undefined>;
   /** EmbeddingPipeline.getActiveProviderDescription. */
   embedding: () => { provider?: string | null; model?: string | null; catalogId?: string | null; dimensions?: number | null } | null | undefined;
 }
@@ -52,18 +54,24 @@ const settings = () => require('../SettingsManager').SettingsManager.getInstance
 const credentials = () => require('../CredentialsManager').CredentialsManager.getInstance();
 const readSetting = (name: string): unknown => settings().get(name);
 
-/** Memory other apps could give up counts as free: on macOS os.freemem() alone reads near zero. */
-function availableBytes(): number {
-  return attempt(() => (require('../../utils/onnxThreadConfig') as typeof import('../../utils/onnxThreadConfig')).getAvailableMemoryGB() * 1073741824) ?? os.freemem();
+let graphicsAsked = false;
+/** Asked until a window answers, before the first event: the later ones carry it too. Not with the card turned off: that names no card. */
+async function askGraphics(s: SetupSources): Promise<void> {
+  if (graphicsAsked || s.gpuOff) return;
+  const said = await s.graphics().catch(() => undefined);
+  if (!said) return;
+  graphicsAsked = true;
+  noteGraphics(said);
 }
 
 type Builder = (s: SetupSources) => Promise<Record<string, unknown>> | Record<string, unknown>;
 
 const BUILDERS: Record<string, Builder> = {
   async device_info(s) {
+    await askGraphics(s);
     const disk = await fs.promises.statfs(s.app.getPath('userData')).catch(() => null);
     return deviceProps({
-      cpus: os.cpus(), totalMem: os.totalmem(), freeMem: availableBytes(),
+      memory: memoryNow(),
       gpu: await s.app.getGPUInfo('basic').catch(() => null), gpuStatus: attempt(() => s.app.getGPUFeatureStatus()), gpuOff: s.gpuOff,
       displays: attempt(() => s.screen.getAllDisplays()), onBattery: attempt(() => s.powerMonitor.isOnBatteryPower()),
       translated: s.app.runningUnderARM64Translation, diskFree: disk ? disk.bavail * disk.bsize : undefined,
@@ -88,6 +96,7 @@ const BUILDERS: Record<string, Builder> = {
     const dtype = attempt(() => resolveInferenceConfig().dtype);
     return speechProps({
       provider, language: all.sttLanguage || 'auto', settings: readSetting, precision: precisionWord(dtype), catalogueIds: [...MODEL_CATALOG_IDS],
+      sizes: Object.fromEntries(MODEL_CATALOG.map((m) => [m.id, m.sizeMb])),
       model: all.sttModels?.[all.sttProvider] ? attempt(() => credentials().getSttModel(all.sttProvider)) : undefined,
       installed: MODEL_CATALOG.filter((m) => attempt(() => isModelCached(m.id, dtype))).map((m) => ({ id: m.id, sizeMb: m.sizeMb })),
     });
@@ -165,12 +174,12 @@ export function startSetupDiagnostics(sources: SetupSources): void {
 const EXPECTED = new Set(['memory', 'no_free_slot', 'network', 'file_missing']);
 
 /** The event for one load, or for a model that ended by itself. */
-export function localModelEvent(load: LocalModelLoad, now: { ramFreeGb?: number; mainMb?: number }): { properties: Record<string, unknown>; bug: boolean } {
+export function localModelEvent(load: LocalModelLoad, now: { memory?: MemoryFields; mainMb?: number }): { properties: Record<string, unknown>; bug: boolean } {
   const a = load.about;
   const properties: Record<string, unknown> = {
     what: load.what, kind: load.kind, model: a?.id, runtime: a?.runtime, precision: a?.precision, size_mb: a?.sizeMb, threads: a?.threads,
     [load.what === 'died' ? 'ran_sec' : 'load_ms']: load.what === 'died' ? Math.round(load.ms / 1000) : Math.round(load.ms),
-    reason: load.reason, exit_code: load.exitCode, ram_free_gb: now.ramFreeGb, main_mb: now.mainMb,
+    reason: load.reason, exit_code: load.exitCode, ...now.memory, main_mb: now.mainMb,
   };
   for (const k of Object.keys(properties)) if (properties[k] === undefined) delete properties[k];
   return { properties, bug: load.what === 'died' || (load.what === 'failed' && !EXPECTED.has(load.reason ?? '')) };
@@ -185,7 +194,7 @@ export function startLocalModelDiagnostics(quitting: () => boolean): () => void 
       try {
         if (quitting() || (load.what === 'loaded' && ++loads > MAX_LOADS)) return;
         const { properties, bug } = localModelEvent(load, {
-          ramFreeGb: Math.round((availableBytes() / 1073741824) * 10) / 10,
+          memory: memoryNow(),
           mainMb: Math.round(process.memoryUsage().rss / 1048576),
         });
         telemetryService.track({ name: 'local_model', ...(bug ? { status: 'error' } : {}), properties });

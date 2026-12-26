@@ -109,7 +109,7 @@ describe('a local model that loads, fails or dies', () => {
     assert.deepEqual(m.registry.liveLocalModelIds(), [])
   })
   test('the event: a death is an error, a full computer is not; nothing while quitting', async () => {
-    const now = { ramFreeGb: 3.2, mainMb: 900 }
+    const now = { memory: { ram_free_gb: 3.2 }, mainMb: 900 }
     const about = { id: 'Xenova/whisper-tiny', runtime: 'onnx', precision: 'encoder_model=fp32 decoder_model_merged=q8', sizeMb: 60, threads: 4 }
     const died = m.snapshot.localModelEvent({ kind: 'stt_whisper', about, what: 'died', ms: 61_400, reason: 'process_ended', exitCode: 139 }, now)
     assert.deepEqual(whole('local_model', died.properties), { what: 'died', kind: 'stt_whisper', model: 'Xenova/whisper-tiny', runtime: 'onnx', precision: about.precision, size_mb: 60, threads: 4, ran_sec: 61, reason: 'process_ended', exit_code: 139, ram_free_gb: 3.2, main_mb: 900 })
@@ -138,11 +138,11 @@ describe('memory by part of the app', () => {
   test('each step once a run with the models loaded; a jump tells the highest; the summary says where the peak was', () => {
     const out = []
     let measured = 0
-    const mon = createResourceMonitor({ emit: (n, p) => out.push([n, p]), about: () => ({ models: ['stt_whisper'], model_ids: ['a*2'] }), onHigh: () => { measured++; return { ram_free_gb: 1.5, ram_gb: 16 } } })
+    const mon = createResourceMonitor({ emit: (n, p) => out.push([n, p]), about: () => ({ models: ['stt_whisper'], model_ids: ['a*2'] }), onHigh: () => { measured++; return { ram_free_gb: 1.5, pagefile_free_gb: 2 } } })
     for (const speech of [10, 300, 9000, 9000, 400, 9000]) mon.sample(at(speech))
     mon.runEnded()
     assert.deepEqual(out.filter(([n]) => n === 'memory_high').map(([, p]) => [p.step_mb, p.speech_mb]), [[1536, 300], [10240, 9000]])
-    assert.equal(measured, 2, 'the costly reading only at a step')
+    assert.equal(measured, 2, 'only at a step')
     whole('memory_high', out[0][1])
     const run = out.at(-1)[1]
     assert.deepEqual([run.scope, run.mem_peak_mb, run.speech_mb, run.model_ids], ['run', 10460, 9000, ['a*2']])
@@ -175,10 +175,10 @@ describe('the reports written when it fails', () => {
     assert.deepEqual([helper.service, helper.model_ids, helper.last_events], ['speech', ['Xenova/whisper-tiny'], ['meeting_start']])
     whole('child_gone', helper)
   })
-  const marker = { pid: 1, startedAt: 'x', lastEvent: 'app-start', lastEventAt: 'x', quitReason: null, startedUp: true, version: '3.3.4', launchId: '0b9f2f5e-7c5e-4a54-9a59-0a4f6f0c1d2e', models: ['embed'], modelIds: ['nomic-embed-text-v1.5'], rssMb: 4900, appMb: 5600, events: ['meeting_start'] }
+  const marker = { pid: 1, startedAt: 'x', lastEvent: 'app-start', lastEventAt: 'x', quitReason: null, startedUp: true, version: '3.3.4', launchId: '0b9f2f5e-7c5e-4a54-9a59-0a4f6f0c1d2e', models: ['embed'], modelIds: ['nomic-embed-text-v1.5'], rssMb: 4900, appMb: 5600, ramFreeGb: 0.2, events: ['meeting_start'] }
   test('a run that vanished is told with its launch id, models, memory and last events', () => {
     const p = m.previous.previousRunProps(marker, { props: { how: 'vanished', minutes: 12, computer_restarted: false } })
-    assert.deepEqual(whole('previous_run', p), { how: 'vanished', minutes: 12, computer_restarted: false, version: '3.3.4', launch: marker.launchId, models: 'embed', model_ids: 'nomic-embed-text-v1.5', main_mb: 4900, app_mb: 5600, last_events: 'meeting_start' })
+    assert.deepEqual(whole('previous_run', p), { how: 'vanished', minutes: 12, computer_restarted: false, version: '3.3.4', launch: marker.launchId, models: 'embed', model_ids: 'nomic-embed-text-v1.5', main_mb: 4900, app_mb: 5600, ram_free_gb: 0.2, last_events: 'meeting_start' })
   })
   test('a normal end says nothing, unless it was frozen', () => {
     for (const how of ['quit', 'update', 'restart', 'os_shutdown']) assert.equal(m.previous.previousRunProps(marker, { props: { how } }), null, how)

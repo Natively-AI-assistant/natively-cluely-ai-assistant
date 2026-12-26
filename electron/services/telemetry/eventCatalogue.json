@@ -29,10 +29,38 @@
       "meaning": "true: the event name is not in this file, so its properties were not checked against an entry. Add the entry."
     }
   },
+  "computer_fields": {
+    "system": {
+      "type": "string",
+      "meaning": "The operating system by the name people know, for example 'macOS 27.0' or 'Windows 11 (26100)' (the build in brackets)."
+    },
+    "cpu_name": {
+      "type": "string",
+      "meaning": "The processor's model name, for example 'Apple M2' or '13th Gen Intel Core i7-1360P'."
+    },
+    "cpu_threads": {
+      "type": "number",
+      "meaning": "Logical processors."
+    },
+    "ram_gb": {
+      "type": "number",
+      "meaning": "Memory installed, whole GB."
+    },
+    "gpu_name": {
+      "type": "string",
+      "meaning": "The graphics card that draws the windows, for example 'NVIDIA GeForce RTX 3060'; 'software': none does. Known from about 15 s after start-up; absent before that, and when graphics are turned off. device_info's gpus lists every card."
+    },
+    "ram_share_pct": {
+      "type": "number",
+      "meaning": "The size in this event (the field its entry names as ram_share_of) as a percentage of the memory installed. For a model it is the size of its files: loaded, it takes more."
+    }
+  },
   "entry_flags": {
     "expected": "Every event of this name is an expected failure (properties.expected = true).",
     "relay": "false: kept in the local log (logs/telemetry.jsonl) only, never sent.",
-    "routine": "A frequent event: at most 150 a day per install are sent (all routine names together), and it is the first kind dropped when the queue is full. One that reports a failure is not limited."
+    "routine": "A frequent event: at most 150 a day per install are sent (all routine names together), and it is the first kind dropped when the queue is full. One that reports a failure is not limited.",
+    "computer": "true: the event also carries computer_fields, which TelemetryService adds, so a question such as 'how do large models do on 8 GB' needs no join with device_info.",
+    "ram_share_of": "The field of this event, in MB, that ram_share_pct is worked out from."
   },
   "field_keys": {
     "type": "'string', 'number' or 'boolean'; a value of another type is dropped.",
@@ -44,6 +72,7 @@
     {
       "name": "app_start",
       "tells": "The app started and telemetry was set up: one per launch. A launch with no app_start after it never got this far.",
+      "computer": true,
       "fields": {
         "platform": {
           "type": "string",
@@ -84,6 +113,7 @@
     {
       "name": "main_error",
       "tells": "A main-process error the code did not catch: an uncaught exception (the app exits after it) or an unhandled promise rejection (the app keeps running). Type, code and our stack frames, no message.",
+      "computer": true,
       "fields": {
         "kind": {
           "type": "string",
@@ -152,6 +182,8 @@
     {
       "name": "resource_summary",
       "tells": "How much memory and CPU the whole app used (every process together: main, GPU, each window, helpers), read every 30 s by the stability heartbeat. scope 'meeting': one when a meeting ends, also when the app quits, restarts or Windows ends the session during it. scope 'run': one when the app quits, restarts or Windows ends the session. A meeting shorter than 30 s has samples: 0 and no numbers. Read it with memory_high when a user says the app or the computer got slow.",
+      "computer": true,
+      "ram_share_of": "mem_peak_mb",
       "fields": {
         "scope": {
           "type": "string",
@@ -176,6 +208,18 @@
         "cpu_mean_pct": {
           "type": "number",
           "meaning": "The mean of the CPU readings of the scope, counted as for cpu_peak_pct (a share of the whole machine, at or under about 100)."
+        },
+        "computer_cpu_peak_pct": {
+          "type": "number",
+          "meaning": "The busiest reading of the whole computer in the scope, every program together, in percent of all its processors. High with a low cpu_peak_pct: another program was the load."
+        },
+        "computer_cpu_mean_pct": {
+          "type": "number",
+          "meaning": "The mean of those readings."
+        },
+        "ram_free_min_gb": {
+          "type": "number",
+          "meaning": "The least memory the system could still hand out at any reading of the scope, GB (macOS: its file cache included)."
         },
         "samples": {
           "type": "number",
@@ -228,6 +272,8 @@
     {
       "name": "memory_high",
       "tells": "The whole app (every process together) passed a step of memory at a 30 s reading: 1,536, 3,072, 6,144 or 10,240 MB. Each step once a run, at the first reading past it, with where the memory was and which local models were loaded; resource_summary has the peak. The record's meeting_id says whether a meeting was running.",
+      "computer": true,
+      "ram_share_of": "mem_mb",
       "fields": {
         "mem_mb": {
           "type": "number",
@@ -281,11 +327,11 @@
         },
         "ram_free_gb": {
           "type": "number",
-          "meaning": "Memory available on the computer then, GB."
+          "meaning": "Memory the system could still hand out then without closing anything, GB (macOS: its file cache included)."
         },
-        "ram_gb": {
+        "pagefile_free_gb": {
           "type": "number",
-          "meaning": "Memory installed, GB."
+          "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
         }
       }
     },
@@ -1431,6 +1477,7 @@
     {
       "name": "answer_finished",
       "tells": "One per answer, when it is over: who answered, how fast and how it ended. Start here when a customer says the AI did not answer, was slow, or was not Natively. A request that ended in an error before any AI was reached is here too, with route 'none'. Not sent when no answer was needed or the question was not asked of an AI (Natively judged that nothing needed an answer, asked a clarifying question, or a newer question replaced this one first).",
+      "computer": true,
       "fields": {
         "request_id": {
           "type": "string",
@@ -2733,6 +2780,7 @@
     {
       "name": "meeting_audio",
       "tells": "What one channel of a meeting heard, and with what. Two per meeting (mic and system), also when a channel got nothing, sent when the last lines are in, or when the app quits or restarts or Windows shuts down during the meeting. Read it first when a user says the app did not hear, and read its fields together, because most of them have an innocent cause too. No seconds_captured: the capture gave nothing (see capture_backend and capture_failed). seconds_with_sound without final_lines: sound came in and no text came back, so look at the speech to text (stt_route, stt_no_text, stt_error), unless it was music or noise. No seconds_with_sound: nothing as loud as normal speech came through, which is also what a channel looks like on which nobody spoke. Then final_lines say whether speech was heard all the same, loudest_dbfs whether something quieter was there, and the other channel whether the meeting had speech at all. If that one has lines and this one has nothing, it is a muted or wrong device or somebody who only listened, and these numbers cannot say which.",
+      "computer": true,
       "fields": {
         "channel": {
           "type": "string",
@@ -3247,6 +3295,7 @@
     {
       "name": "renderer_gone",
       "tells": "A window's page process ended: crashed, ran out of memory, was killed, or exited. One per time it happens. A crash (crashed, abnormal-exit, oom, launch-failed, integrity-failure) is an error; a clean exit or a kill is not.",
+      "computer": true,
       "fields": {
         "window": {
           "type": "string",
@@ -3289,6 +3338,7 @@
     {
       "name": "child_gone",
       "tells": "A helper process of the app crashed: the graphics process, or a utility process such as the local speech model's own process (electron/utils/modelWorkerHost.ts) or the network service. Sent at once, also when no crash dump was written (out of memory, a helper that could not start); native_crash follows when there is a dump. Crashes only, never while the app quits. A helper that keeps dying the same way is told the 1st, 2nd, 3rd, 10th, 100th and 1000th time of a run (nth), not every time.",
+      "computer": true,
       "fields": {
         "process": {
           "type": "string",
@@ -3348,12 +3398,21 @@
           "type": "string",
           "meaning": "The names of the last events the app recorded before it, oldest first (at most eight). The way to see what it was in the middle of when those events were never sent.",
           "list": true
+        },
+        "ram_free_gb": {
+          "type": "number",
+          "meaning": "Memory the system could still hand out then without closing anything, GB (macOS: its file cache included)."
+        },
+        "pagefile_free_gb": {
+          "type": "number",
+          "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
         }
       }
     },
     {
       "name": "native_crash",
       "tells": "A process of the app crashed in native code (the audio module, a local model's runtime, Electron, a graphics driver): the summary the app read from the crash dump at its next scan, minutes or a launch later. Never the dump itself, which stays on the computer. One per dump, at most eight for one crash site in a run (the 1st to 5th, 10th, 100th and 1000th). electron/diagnostics/crashReports.ts.",
+      "computer": true,
       "fields": {
         "signature": {
           "type": "string",
@@ -3485,6 +3544,7 @@
     {
       "name": "main_freeze",
       "tells": "The app's main process did not answer for at least 6 s and then came back: every window stopped meanwhile (a spinning cursor, 'Not responding'). Measured from a worker thread; a computer asleep or a dialog the app opened on purpose is not counted. 10 s or more is an error. electron/diagnostics/freezeWatch.ts.",
+      "computer": true,
       "fields": {
         "freeze_sec": {
           "type": "number",
@@ -3517,12 +3577,21 @@
           "type": "string",
           "meaning": "The names of the last events the app recorded before it, oldest first (at most eight). The way to see what it was in the middle of when those events were never sent.",
           "list": true
+        },
+        "ram_free_gb": {
+          "type": "number",
+          "meaning": "Memory the system could still hand out then without closing anything, GB (macOS: its file cache included)."
+        },
+        "pagefile_free_gb": {
+          "type": "number",
+          "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
         }
       }
     },
     {
       "name": "renderer_unresponsive",
       "tells": "A window stopped answering (its page was busy for several seconds). Once until it answers again (renderer_responsive), reloads, crashes or closes. At most 20 a launch.",
+      "computer": true,
       "fields": {
         "window": {
           "type": "string",
@@ -3880,7 +3949,8 @@
     },
     {
       "name": "device_info",
-      "tells": "The computer the app runs on, once a launch, 15 s after start-up. Read it first when an app is slow, runs out of memory or draws wrongly. app_start has the system version and the build. Never a device, computer or user name.",
+      "tells": "The computer the app runs on, once a launch, 15 s after start-up: what the shared computer_fields leave out. Read it when an app is slow, runs out of memory or draws wrongly. Never a device, computer or user name.",
+      "computer": true,
       "fields": {
         "when": {
           "type": "string",
@@ -3895,21 +3965,13 @@
           "meaning": "Which of this event's fields changed. Only with when 'changed'.",
           "list": true
         },
-        "cpu": {
-          "type": "string",
-          "meaning": "The processor's model name, for example 'Apple M2' or '13th Gen Intel Core i7-1360P'."
-        },
-        "cpu_threads": {
-          "type": "number",
-          "meaning": "Logical processors."
-        },
-        "ram_gb": {
-          "type": "number",
-          "meaning": "Memory installed, GB."
-        },
         "ram_free_gb": {
           "type": "number",
-          "meaning": "Memory available at that moment, GB, what other apps could give back included."
+          "meaning": "Memory the system could still hand out then without closing anything, GB (macOS: its file cache included)."
+        },
+        "pagefile_free_gb": {
+          "type": "number",
+          "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
         },
         "disk_free_gb": {
           "type": "number",
@@ -4288,6 +4350,8 @@
     {
       "name": "ai_setup",
       "tells": "The AI the user picked and how it is set up, once a launch and again after a change. An AI the user runs (Ollama, a gateway, an endpoint of their own) is named by kind only and its model is 'custom', except an Ollama model from Ollama's public library. Never a key, an address or a name the user gave.",
+      "computer": true,
+      "ram_share_of": "ollama_size_mb",
       "fields": {
         "when": {
           "type": "string",
@@ -4384,6 +4448,22 @@
           "type": "number",
           "meaning": "Ollama: the size of the model in use, MB."
         },
+        "ollama_loaded_mb": {
+          "type": "number",
+          "meaning": "Ollama: what the model takes in memory with its context, MB. Only when it was loaded at that moment."
+        },
+        "ollama_gpu_pct": {
+          "type": "number",
+          "meaning": "Ollama: how much of the loaded model the graphics card holds, percent. Under 100, the rest runs on the processor and answers are many times slower: the model is too large for the card."
+        },
+        "ollama_context_tokens": {
+          "type": "number",
+          "meaning": "Ollama: the context length it was loaded with."
+        },
+        "ollama_elsewhere": {
+          "type": "boolean",
+          "meaning": "true: Ollama runs on another computer, so its model takes none of this one's memory and no size is given."
+        },
         "ollama_params": {
           "type": "string",
           "meaning": "Ollama: how many parameters it has, for example '8.0B'."
@@ -4397,6 +4477,8 @@
     {
       "name": "speech_setup",
       "tells": "How speech is turned into text, once a launch and again after a change: the provider, and for a local model which one, for which channel and at what precision. local_model says how each load went.",
+      "computer": true,
+      "ram_share_of": "size_mb",
       "fields": {
         "when": {
           "type": "string",
@@ -4426,6 +4508,10 @@
         "model_system": {
           "type": "string",
           "meaning": "Local: the model for the other side, when each channel has its own."
+        },
+        "size_mb": {
+          "type": "number",
+          "meaning": "Local: the size of the picked model in our catalogue, MB; with one for each channel, both together. Absent for the default model."
         },
         "per_channel": {
           "type": "boolean",
@@ -4469,6 +4555,8 @@
     {
       "name": "search_setup",
       "tells": "How the user's documents are searched, once a launch and again after a change: the search (embedding) model that really runs, the reranker, and how much there is to search. Read it when the app's memory is high: a search model runs inside the app's own process.",
+      "computer": true,
+      "ram_share_of": "embed_size_mb",
       "fields": {
         "when": {
           "type": "string",
@@ -4570,6 +4658,8 @@
     {
       "name": "local_model",
       "tells": "A model on the user's own computer finished loading, failed to load, or ended by itself. At most 40 loads a run; every failure is told. status is 'error' for one that ended by itself or failed for no reason of the computer's or the network's.",
+      "computer": true,
+      "ram_share_of": "size_mb",
       "fields": {
         "what": {
           "type": "string",
@@ -4650,7 +4740,11 @@
         },
         "ram_free_gb": {
           "type": "number",
-          "meaning": "Memory available on the computer right after, GB."
+          "meaning": "Memory the system could still hand out then without closing anything, GB (macOS: its file cache included)."
+        },
+        "pagefile_free_gb": {
+          "type": "number",
+          "meaning": "Windows: memory and page file together that programs could still ask for then, GB. Near 0, they fail to get memory although some is free."
         },
         "main_mb": {
           "type": "number",
@@ -4661,6 +4755,8 @@
     {
       "name": "previous_run",
       "tells": "The launch before this one did not end the normal way: it vanished (a native crash, a force quit, the system ending it, a power cut), crashed or was ended while frozen. Told at the next launch. `launch` is that run's app_session_id: query it for the run's own events.",
+      "computer": true,
+      "ram_share_of": "app_mb",
       "fields": {
         "how": {
           "type": "string",
@@ -4703,6 +4799,10 @@
         "app_mb": {
           "type": "number",
           "meaning": "Every process of the app together at the last note, MB."
+        },
+        "ram_free_gb": {
+          "type": "number",
+          "meaning": "Memory the system could still hand out at the last note (every 30 s), GB. Near 0 with a 'vanished' run: it probably ran out of memory."
         },
         "last_events": {
           "type": "string",

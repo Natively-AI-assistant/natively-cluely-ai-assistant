@@ -344,17 +344,18 @@ describe('every entry is well formed', () => {
         if (spec.list !== undefined) assert.equal(spec.list, true, `${e.name}.${f}: list is true or absent`)
         for (const k of Object.keys(spec)) assert.ok(['type', 'meaning', 'values', 'list'].includes(k), `${e.name}.${f}: unknown key ${k}`)
       }
-      for (const k of Object.keys(e)) assert.ok(['name', 'tells', 'fields', 'expected', 'routine', 'relay'].includes(k), `${e.name}: unknown key ${k}`)
+      for (const k of Object.keys(e)) assert.ok(['name', 'tells', 'fields', 'expected', 'routine', 'relay', 'computer', 'ram_share_of'].includes(k), `${e.name}: unknown key ${k}`)
       if ('expected' in e) assert.equal(e.expected, true, `${e.name}: expected is true or absent`)
       if ('routine' in e) assert.equal(e.routine, true, `${e.name}: routine is true or absent`)
       if ('relay' in e) assert.equal(e.relay, false, `${e.name}: relay is false or absent`)
+      if ('computer' in e) assert.equal(e.computer, true, `${e.name}: computer is true or absent`)
     }
   })
 
   test('no field is named like a hardware id, a licence or a key (the server drops those; C8 keeps device ids out of events)', () => {
     const LITERAL = new Set(['device_id', 'deviceId', 'hardware_id', 'hwid', 'machine_id', 'machineGuid', 'licence', 'license', 'serial'])
     const bad = []
-    for (const e of ENTRIES) {
+    for (const e of [...ENTRIES, { name: 'computer_fields', fields: CATALOGUE.computer_fields }]) {
       for (const [f, spec] of Object.entries(e.fields)) {
         const why = LITERAL.has(f) ? 'forbidden name'
           : /licen[cs]e_?key$/i.test(f) ? 'licence key'

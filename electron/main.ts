@@ -38,6 +38,7 @@ import { recordFreezeLocally, scanCrashDumps, startCrashReporter } from "./diagn
 import { childGoneProps, crashScanDueAt as crashScanDueAtFor, createRepeatGate } from "./diagnostics/crashReportsCore.mjs"
 import { getDiagnosticState, noteAudioStarting, onDiagnosticState, updateDiagnosticState, type DiagnosticState } from "./diagnostics/diagnosticState"
 import { lastEvents } from "./diagnostics/eventTrail"
+import { askWindowForGraphics, memoryNow } from "./diagnostics/computer"
 import { holdFreezeWatch, setFreezeWatchState, startFreezeWatch, takePreviousRunFreeze, type FreezeState } from "./diagnostics/freezeWatch"
 import { onLocalModelsChanged } from "./utils/onnxWorkerShutdown"
 import { installResilientDnsLookup } from "./utils/resilientDnsLookup"
@@ -12314,7 +12315,7 @@ function startFreezeWatchSafely(): void {
       onFreeze: (ms, state, suspects) => {
         const sec = Math.round(ms / 100) / 10;
         logToFile(`[FreezeWatch] the main process did not answer for ${sec} s (meeting=${state.meeting}, models=${state.models.join(',') || 'none'}, phase=${state.phase}${suspects.length ? `; began as ${suspects.join(', ')} started` : ''})`);
-        const seen = { freeze_sec: sec, meeting: state.meeting, models: state.models, model_ids: state.modelIds ?? [], phase: state.phase, ipc_before: suspects, last_events: lastEvents() };
+        const seen = { freeze_sec: sec, meeting: state.meeting, models: state.models, model_ids: state.modelIds ?? [], phase: state.phase, ipc_before: suspects, last_events: lastEvents(), ...memoryNow() };
         recordFreezeLocally(userDataDir, seen);
         try {
           require('./services/telemetry/TelemetryService').telemetryService.track({
@@ -13808,6 +13809,7 @@ if (process.env.THINKING_MATRIX === '1') {
     setup.startSetupDiagnostics({
       app, screen, powerMonitor: require('electron').powerMonitor, platform: process.platform, gpuOff: gpuOffThisRun,
       ai: async () => (await appState.processingHelper.getLLMHelper()?.describeSetup()) ?? {},
+      graphics: () => askWindowForGraphics(appState.getWindowHelper().getLauncherWindow()),
       embedding: () => appState.getRAGManager()?.getEmbeddingPipeline().getActiveProviderDescription(),
     });
     setup.startLocalModelDiagnostics(() => getDiagnosticState().phase === 'quitting');
@@ -14153,7 +14155,7 @@ if (process.env.THINKING_MATRIX === '1') {
       try {
         const props = childGoneProps(details, { ...getDiagnosticState(), lastEvents: lastEvents() });
         const nth = props ? childGoneRepeats(props) : 0;
-        if (props && nth) require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'child_gone', status: 'error', properties: { ...props, nth } });
+        if (props && nth) require('./services/telemetry/TelemetryService').telemetryService.track({ name: 'child_gone', status: 'error', properties: { ...props, nth, ...memoryNow() } });
       } catch { /* telemetry never into crash handling */ }
       scheduleCrashScan(20_000);
     }

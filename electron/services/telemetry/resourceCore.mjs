@@ -16,6 +16,10 @@
 // models were loaded (`about`), at the reading that passed a step and at the
 // peak. "12 GB" alone never said whether a model or a window held it.
 //
+// And what the whole COMPUTER was doing (`computer`, diagnostics/computerCore.mjs):
+// how busy its processor was with every program together and how little memory was
+// left. A slow app on a computer that something else filled is not our leak.
+//
 // The run's first reading is only a baseline: percentCPUUsage is measured since
 // the call before, and the first call of a process reports 0. It can still send
 // memory_high. A meeting shorter than one heartbeat has no sample: its summary
@@ -61,6 +65,10 @@ export function createResourceSummary() {
   let cpuPeak = 0
   let cpuSum = 0
   let atPeak = {}
+  let busyPeak = 0
+  let busySum = 0
+  let busyCount = 0
+  let freeMin = Infinity
   return {
     add(sample) {
       const memMb = sample?.memMb
@@ -71,6 +79,9 @@ export function createResourceSummary() {
       cpuSum += cpuPct
       if (memMb > memPeak) { memPeak = memMb; atPeak = typeof sample.detail === 'function' ? sample.detail() : {} }
       if (cpuPct > cpuPeak) cpuPeak = cpuPct
+      const { cpuPct: busy, freeGb } = sample.computer || {}
+      if (Number.isFinite(busy)) { busyCount++; busySum += busy; if (busy > busyPeak) busyPeak = busy }
+      if (Number.isFinite(freeGb) && freeGb < freeMin) freeMin = freeGb
     },
     summary() {
       if (!samples) return { samples: 0 }
@@ -80,6 +91,8 @@ export function createResourceSummary() {
         cpu_peak_pct: round1(cpuPeak),
         cpu_mean_pct: round1(cpuSum / samples),
         samples,
+        ...(busyCount ? { computer_cpu_peak_pct: round1(busyPeak), computer_cpu_mean_pct: round1(busySum / busyCount) } : {}),
+        ...(freeMin < Infinity ? { ram_free_min_gb: freeMin } : {}),
         ...atPeak,
       }
     },
@@ -110,10 +123,10 @@ export function totalsFromMetrics(metrics) {
  * meetingEnded() around a meeting; runEnded() at the exit (it ends a meeting
  * still running first). Each summary is sent once. Never throws.
  *
- * @param {{ emit: (name: 'resource_summary' | 'memory_high', props: Record<string, unknown>) => void, about?: () => Record<string, unknown>, onHigh?: () => Record<string, unknown>, steps?: readonly number[] }} deps
- * `about`: what else to say at a peak or a step (the models loaded). `onHigh`: more, for a step only (a reading that costs something)
+ * @param {{ emit: (name: 'resource_summary' | 'memory_high', props: Record<string, unknown>) => void, about?: () => Record<string, unknown>, onHigh?: () => Record<string, unknown>, computer?: () => { cpuPct?: number, freeGb?: number }, steps?: readonly number[] }} deps
+ * `about`: what else to say at a peak or a step (the models loaded). `onHigh`: more, for a step only. `computer`: the whole computer now, read at every sample
  */
-export function createResourceMonitor({ emit, about = () => ({}), onHigh = () => ({}), steps = MEMORY_STEPS_MB }) {
+export function createResourceMonitor({ emit, about = () => ({}), onHigh = () => ({}), computer = () => ({}), steps = MEMORY_STEPS_MB }) {
   const run = createResourceSummary()
   let meeting = null
   let stepSent = 0
@@ -132,6 +145,8 @@ export function createResourceMonitor({ emit, about = () => ({}), onHigh = () =>
         if (runSent) return
         const t = totalsFromMetrics(metrics)
         if (!t) return
+        let whole = {}
+        try { whole = computer() || {} } catch { /* the app's own numbers still count */ }
         // Read at most once a sample, and only when something is told or a peak moves.
         let read = null
         const detail = () => {
@@ -139,7 +154,7 @@ export function createResourceMonitor({ emit, about = () => ({}), onHigh = () =>
           return read
         }
         if (baseline) baseline = false
-        else { run.add({ ...t, detail }); meeting?.add({ ...t, detail }) }
+        else { run.add({ ...t, detail, computer: whole }); meeting?.add({ ...t, detail, computer: whole }) }
         const step = steps.filter((mb) => t.memMb > mb).pop() || 0
         if (step > stepSent) {
           stepSent = step

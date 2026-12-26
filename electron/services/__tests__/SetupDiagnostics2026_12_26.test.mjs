@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 import * as core from '../telemetry/setupCore.mjs'
 import { filterByCatalogue, catalogueEntry } from '../telemetry/catalogueCore.mjs'
 import { scrubDiagnosticText } from '../telemetry/scrubCore.mjs'
+import { onThisComputer } from '../telemetry/userRunAi.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
@@ -42,14 +43,14 @@ const STT = ['distil-whisper/distil-small.en', 'Xenova/whisper-tiny']
 const EMBED = [{ id: 'nomic-embed-text-v1.5', repo: 'nomic-ai/nomic-embed-text-v1.5', runtime: 'onnx', bytes: 138_000_000, contextLength: 2048, maxInputTokens: 2048, maxBatchSize: 4 }]
 const all = () => ({
   device_info: core.deviceProps({
-    cpus: Array(8).fill({ model: '13th Gen Intel(R) Core(TM) i7-1360P' }), totalMem: 16 * 2 ** 30, freeMem: 5.25 * 2 ** 30, diskFree: 120 * 2 ** 30, onBattery: false, electron: '43.7.7', locale: 'en-GB',
+    memory: { ram_free_gb: 5.3, pagefile_free_gb: 9.1 }, diskFree: 120 * 2 ** 30, onBattery: false, electron: '43.7.7', locale: 'en-GB',
     gpu: { gpuDevice: [{ vendorId: 0x8086, deviceId: 0xa7a0 }, { active: true, vendorId: 0x10de, deviceId: 0x2684 }], machineModelName: 'MacBookAir', machineModelVersion: '16.12' }, gpuStatus: { gpu_compositing: 'enabled' },
     displays: [{ label: "John's display", size: { width: 1470, height: 956 }, scaleFactor: 2 }], install: core.installPlace('C:\\Users\\John\\AppData\\Local\\Programs\\natively\\Natively.exe', 'win32'),
   }),
   app_settings: core.settingsShare(core.settingsProps(get, { flagsOn: ['calibration'], flagsOff: ['adaptiveTtft'] }), 'app_settings'),
   meeting_settings: core.settingsShare(core.settingsProps(get), 'meeting_settings'),
   ai_setup: core.aiProps({ provider: 'custom', model: 'John server', fastProvider: 'groq', fastModel: 'openai/gpt-oss-120b', credentials, settings: get }),
-  speech_setup: core.speechProps({ provider: 'local-whisper', language: 'en', settings: get, catalogueIds: STT, installed: [{ id: 'Xenova/whisper-tiny', sizeMb: 60 }, { id: 'distil-whisper/distil-small.en', sizeMb: 412 }, { id: 'John/own', sizeMb: 9 }], precision: 'encoder_model=fp32' }),
+  speech_setup: core.speechProps({ provider: 'local-whisper', language: 'en', settings: get, catalogueIds: STT, sizes: { 'Xenova/whisper-tiny': 60, 'distil-whisper/distil-small.en': 412 }, installed: [{ id: 'Xenova/whisper-tiny', sizeMb: 60 }, { id: 'distil-whisper/distil-small.en', sizeMb: 412 }, { id: 'John/own', sizeMb: 9 }], precision: 'encoder_model=fp32' }),
   search_setup: core.searchProps({ settings: get, active: { provider: 'local', model: 'nomic-ai/nomic-embed-text-v1.5', dimensions: 768 }, embedCatalogue: EMBED, installed: [{ id: 'nomic-embed-text-v1.5', sizeMb: 132 }], library: { files: 3, totalBytes: 2_500_000, largestBytes: 2_000_000, names: ['John dossier.csv', 'a.CSV', 'x.pages'], modes: 9, ownModes: 2 } }),
 })
 
@@ -57,7 +58,7 @@ describe('what the setup events say', () => {
   const e = all()
   test('the computer', () => {
     assert.deepEqual(e.device_info, {
-      cpu: '13th Gen Intel Core i7-1360P', cpu_threads: 8, ram_gb: 16, ram_free_gb: 5.3, disk_free_gb: 120, machine: 'MacBookAir 16.12', gpus: ['nvidia:2684', 'intel:a7a0'], gpu_drawing: true,
+      ram_free_gb: 5.3, pagefile_free_gb: 9.1, disk_free_gb: 120, machine: 'MacBookAir 16.12', gpus: ['nvidia:2684', 'intel:a7a0'], gpu_drawing: true,
       displays: 1, display_sizes: ['1470x956@2'], on_battery: false, electron: '43.7.7', system_language: 'en', installed_in: 'user_programs',
     })
   })
@@ -75,7 +76,7 @@ describe('what the setup events say', () => {
   })
   test('speech: the local models, their sizes and precision', () => {
     assert.deepEqual(e.speech_setup, {
-      provider: 'local-whisper', model: 'distil-whisper/distil-small.en', model_mic: 'Xenova/whisper-tiny', model_system: 'custom', per_channel: true, precision: 'encoder_model=fp32', language: 'en',
+      provider: 'local-whisper', model: 'distil-whisper/distil-small.en', model_mic: 'Xenova/whisper-tiny', model_system: 'custom', per_channel: true, size_mb: 60, precision: 'encoder_model=fp32', language: 'en',
       installed_models: ['distil-whisper/distil-small.en:412', 'Xenova/whisper-tiny:60'], dictionary_words: 2,
     })
   })
@@ -91,6 +92,23 @@ describe('what the setup events say', () => {
     for (const own of ['johns-model', 'John/llama3', 'hf.co/John/x:Q4_K_M', 'llama3:8b:x']) assert.equal(core.ollamaModelWord(own), 'custom')
     const p = core.aiProps({ provider: 'ollama', model: 'llama3.1:8b', ollama: { name: 'llama3.1:8b', size: 4_920_753_328, details: { parameter_size: '8.0B', quantization_level: 'Q4_K_M', family: 'John' } } })
     assert.deepEqual(p, { provider: 'ollama', model: 'llama3.1:8b', keys_saved: [], ollama_size_mb: 4693, ollama_params: '8.0B', ollama_precision: 'Q4_K_M' })
+  })
+  test('Ollama: how much of the loaded model the graphics card holds; on another computer no size of it', () => {
+    const row = { size: 4_920_753_328, details: { parameter_size: '8.0B' } }
+    const running = { size: 6_654_289_920, size_vram: 2_329_001_472, context_length: 8192 }
+    assert.deepEqual(core.ollamaDetails(row, running), { ollama_size_mb: 4693, ollama_loaded_mb: 6346, ollama_gpu_pct: 35, ollama_context_tokens: 8192, ollama_params: '8.0B' })
+    assert.deepEqual(core.ollamaDetails(row, { size: 6_654_289_920, size_vram: 0 }), { ollama_size_mb: 4693, ollama_loaded_mb: 6346, ollama_gpu_pct: 0, ollama_params: '8.0B' }, 'none of it on the card is an answer')
+    assert.deepEqual(core.ollamaDetails(row, running, false), { ollama_elsewhere: true, ollama_gpu_pct: 35, ollama_context_tokens: 8192, ollama_params: '8.0B' })
+    for (const here of ['http://127.0.0.1:11434', 'http://localhost:11434', 'http://[::1]:11434', 'http://0.0.0.0:11434']) assert.equal(onThisComputer(here), true, here)
+    for (const there of ['http://192.168.1.4:11434', 'https://acme.example', 'http://127.example.com', 'nonsense', '']) assert.equal(onThisComputer(there), false, there)
+  })
+  test('speech: the size of what was picked, both channels together', () => {
+    const sizes = { a: 100, b: 40 }
+    const say = (s) => core.speechProps({ provider: 'local-whisper', settings: (n) => s[n], catalogueIds: ['a', 'b'], sizes }).size_mb
+    assert.equal(say({ localWhisperModel: 'a' }), 100)
+    assert.equal(say({ localWhisperModel: 'a', localWhisperPerChannelEnabled: true, localWhisperModelMic: 'b', localWhisperModelSystem: 'a' }), 140)
+    assert.equal(say({}), undefined)
+    assert.equal(core.speechProps({ provider: 'deepgram', settings: (n) => ({ localWhisperModel: 'a' })[n], catalogueIds: ['a'], sizes }).size_mb, undefined)
   })
   test('where the app runs from, on both systems', () => {
     const mac = (p) => core.installPlace(p, 'darwin'), win = (p) => core.installPlace(p, 'win32')
