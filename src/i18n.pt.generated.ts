@@ -760,6 +760,7 @@ export const PT_GENERATED: Record<string, string> = {
     "This model transcribes English only.": "Este modelo transcreve apenas inglês.",
     "300 ms endpointing": "Detecção de fim de fala em 300 ms",
     "Transcribes on this Mac. “Auto” follows your system language.": "Transcreve neste Mac. “Auto” segue o idioma do sistema.",
+    "Apple Speech needs macOS 26 or later. Choose another speech provider.": "O Apple Speech precisa do macOS 26 ou posterior. Escolha outro provedor de voz.",
     "macOS fetches languages marked Download the first time you use them.": "O macOS busca os idiomas marcados como Baixar na primeira vez que você os usar.",
     "Select a disguise to be automatically applied when Undetectable mode is on.": "Selecione um disfarce para ser aplicado automaticamente quando o modo Indetectável estiver ativado.",
     "Select any mode in the left sidebar": "Selecione qualquer modo na barra lateral esquerda",

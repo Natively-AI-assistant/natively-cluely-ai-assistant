@@ -493,7 +493,7 @@ async function observeUnrefedTimeout(work, keepAliveMs = 100) {
 
 test('locales query parses the helper answer', async () => {
   const result = await readAppleSpeechLocales('/fake/helper', {
-    platform: 'darwin',
+    platform: 'darwin', osRelease: () => '25.0.0',
     spawn: stubSpawn((c) => {
       c.stdout.emit('data', JSON.stringify({
         type: 'locales', available: true, supported: ['en-US', 'es-ES'], installed: ['en-US'],
@@ -518,20 +518,20 @@ test('locales query never spawns anything off macOS', async () => {
 
 test('a missing helper, garbage output, or a hang all degrade to unavailable', async () => {
   const missing = await readAppleSpeechLocales('/fake/helper', {
-    platform: 'darwin',
+    platform: 'darwin', osRelease: () => '25.0.0',
     spawn: stubSpawn((c) => c.emit('error', new Error('ENOENT'))),
   });
   assert.deepEqual(missing, { available: false, supported: [], installed: [], reserved: [], maxReserved: 0 });
 
   const garbage = await readAppleSpeechLocales('/fake/helper', {
-    platform: 'darwin',
+    platform: 'darwin', osRelease: () => '25.0.0',
     spawn: stubSpawn((c) => { c.stdout.emit('data', 'not json\n'); c.emit('close', 1, null); }),
   });
   assert.deepEqual(garbage, { available: false, supported: [], installed: [], reserved: [], maxReserved: 0 });
 
   const hung = await observeUnrefedTimeout(() =>
     readAppleSpeechLocales('/fake/helper', {
-      platform: 'darwin',
+      platform: 'darwin', osRelease: () => '25.0.0',
       timeoutMs: 20,
       spawn: stubSpawn(() => { /* never answers, never closes */ }),
     }),
@@ -541,7 +541,7 @@ test('a missing helper, garbage output, or a hang all degrade to unavailable', a
 
 test('an unavailable Mac reports no locales rather than an empty supported list it might act on', async () => {
   const result = await readAppleSpeechLocales('/fake/helper', {
-    platform: 'darwin',
+    platform: 'darwin', osRelease: () => '25.0.0',
     spawn: stubSpawn((c) => {
       c.stdout.emit('data', JSON.stringify({ type: 'locales', available: false, supported: [], installed: [] }) + '\n');
       c.emit('close', 0, null);
@@ -551,14 +551,14 @@ test('an unavailable Mac reports no locales rather than an empty supported list 
 });
 
 // --- installAppleSpeechLocale: the Settings download button --------------
-const { installAppleSpeechLocale } = await import(
+const { installAppleSpeechLocale, appleSpeechRunsOn } = await import(
   pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/audio/AppleSpeechSTT.js')).href
 );
 
 test('install streams progress fractions and resolves ok on install-done', async () => {
   const seen = [];
   const result = await installAppleSpeechLocale('ko-KR', (f) => seen.push(f), '/fake/helper', {
-    platform: 'darwin',
+    platform: 'darwin', osRelease: () => '25.0.0',
     spawn: stubSpawn((c) => {
       c.stdout.emit('data', '{"type":"install-progress","locale":"ko-KR","fraction":0.15}\n');
       c.stdout.emit('data', '{"type":"install-progress","locale":"ko-KR","fraction":0.8}\n{"type":"install-done","locale":"ko-KR"}\n');
@@ -572,7 +572,7 @@ test('install streams progress fractions and resolves ok on install-done', async
 test('a fraction outside 0..1 is clamped before it reaches a progress bar', async () => {
   const seen = [];
   await installAppleSpeechLocale('ko-KR', (f) => seen.push(f), '/fake/helper', {
-    platform: 'darwin',
+    platform: 'darwin', osRelease: () => '25.0.0',
     spawn: stubSpawn((c) => {
       c.stdout.emit('data', '{"type":"install-progress","fraction":-3}\n{"type":"install-progress","fraction":42}\n{"type":"install-done"}\n');
       c.emit('close', 0, null);
@@ -583,7 +583,7 @@ test('a fraction outside 0..1 is clamped before it reaches a progress bar', asyn
 
 test('an exit without install-done is a failure, not a silent success', async () => {
   const result = await installAppleSpeechLocale('ko-KR', () => {}, '/fake/helper', {
-    platform: 'darwin',
+    platform: 'darwin', osRelease: () => '25.0.0',
     spawn: stubSpawn((c) => {
       c.stdout.emit('data', '{"type":"error","message":"network unreachable"}\n');
       c.emit('close', 1, null);
@@ -615,7 +615,7 @@ const { releaseAppleSpeechLocale } = await import(
 
 test('release resolves ok only when the helper confirms release-done', async () => {
   const ok = await releaseAppleSpeechLocale('zh-CN', '/fake/helper', {
-    platform: 'darwin',
+    platform: 'darwin', osRelease: () => '25.0.0',
     spawn: stubSpawn((c) => {
       c.stdout.emit('data', '{"type":"release-done","locale":"zh-CN","released":true}\n');
       c.emit('close', 0, null);
@@ -626,7 +626,7 @@ test('release resolves ok only when the helper confirms release-done', async () 
 
 test('an exit without release-done is a failure, never a silent success', async () => {
   const r = await releaseAppleSpeechLocale('zh-CN', '/fake/helper', {
-    platform: 'darwin',
+    platform: 'darwin', osRelease: () => '25.0.0',
     spawn: stubSpawn((c) => {
       c.stdout.emit('data', '{"type":"error","message":"not reserved"}\n');
       c.emit('close', 1, null);
@@ -639,7 +639,7 @@ test('an exit without release-done is a failure, never a silent success', async 
 test('release times out rather than leaving Settings stuck on "Removing…"', async () => {
   const r = await observeUnrefedTimeout(() =>
     releaseAppleSpeechLocale('zh-CN', '/fake/helper', {
-      platform: 'darwin',
+      platform: 'darwin', osRelease: () => '25.0.0',
       timeoutMs: 20,
       spawn: stubSpawn(() => { /* never answers */ }),
     }),
@@ -660,7 +660,7 @@ test('release never spawns a Mach-O helper off macOS', async () => {
 
 test('the locales probe carries the reservation budget the picker gates on', async () => {
   const r = await readAppleSpeechLocales('/fake/helper', {
-    platform: 'darwin',
+    platform: 'darwin', osRelease: () => '25.0.0',
     spawn: stubSpawn((c) => {
       c.stdout.emit('data', JSON.stringify({
         type: 'locales', available: true, supported: ['en-US'], installed: ['en-US'],
@@ -677,7 +677,7 @@ test('a helper that omits the reservation fields degrades to an empty budget', a
   // An older helper binary next to a newer app must not make the picker think
   // zero slots exist and block every download.
   const r = await readAppleSpeechLocales('/fake/helper', {
-    platform: 'darwin',
+    platform: 'darwin', osRelease: () => '25.0.0',
     spawn: stubSpawn((c) => {
       c.stdout.emit('data', '{"type":"locales","available":true,"supported":["en-US"],"installed":["en-US"]}\n');
       c.emit('close', 0, null);
@@ -685,4 +685,28 @@ test('a helper that omits the reservation fields degrades to an empty budget', a
   });
   assert.deepEqual(r.reserved, []);
   assert.equal(r.maxReserved, 0);
+});
+
+// 2026-12-26: three users on macOS 14 and 15 had the helper killed by dyld every
+// time Settings asked it for its languages: it is built for macOS 26. Only a
+// meeting's start() looked at the version.
+test('nothing starts the helper on macOS 14 or 15', async () => {
+  for (const release of ['23.6.0', '24.0.0', '24.6.0']) {
+    let spawned = 0;
+    const deps = { platform: 'darwin', osRelease: () => release, spawn: () => { spawned++; throw new Error('must not spawn'); } };
+    assert.deepEqual(await readAppleSpeechLocales('/fake/helper', deps), { available: false, supported: [], installed: [], reserved: [], maxReserved: 0 });
+    const install = await installAppleSpeechLocale('en-US', () => {}, '/fake/helper', deps);
+    const release_ = await releaseAppleSpeechLocale('en-US', '/fake/helper', deps);
+    assert.equal(install.ok, false); assert.match(install.error, /macOS 26 or later/);
+    assert.equal(release_.ok, false); assert.match(release_.error, /macOS 26 or later/);
+    assert.equal(spawned, 0, `${release} must not start the helper`);
+  }
+});
+
+test('which systems can run Apple Speech', () => {
+  assert.equal(appleSpeechRunsOn('darwin', '24.6.0'), false);
+  assert.equal(appleSpeechRunsOn('darwin', '25.0.0'), true);
+  assert.equal(appleSpeechRunsOn('darwin', '27.3.0'), true);
+  assert.equal(appleSpeechRunsOn('darwin', ''), false);
+  assert.equal(appleSpeechRunsOn('win32', '10.0.26300'), false);
 });

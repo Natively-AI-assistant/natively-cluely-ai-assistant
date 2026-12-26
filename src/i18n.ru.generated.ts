@@ -189,6 +189,7 @@ export const RU_GENERATED: Record<string, string> = {
     "This model transcribes English only.": "Эта модель расшифровывает только английский.",
     "300 ms endpointing": "конец фразы за 300 мс",
     "Transcribes on this Mac. “Auto” follows your system language.": "Расшифровывает на этом Mac. «Авто» следует языку системы.",
+    "Apple Speech needs macOS 26 or later. Choose another speech provider.": "Для Apple Speech нужна macOS 26 или новее. Выберите другого поставщика распознавания речи.",
     "macOS fetches languages marked Download the first time you use them.": "Языки с пометкой «Скачать» macOS загрузит при первом использовании.",
     'Auto mode — detected:': 'Автоматический режим — определён:',
     'Auto mode — language will be detected from the first few seconds of audio.': 'Автоматический режим — язык будет определён по первым секундам аудио.',

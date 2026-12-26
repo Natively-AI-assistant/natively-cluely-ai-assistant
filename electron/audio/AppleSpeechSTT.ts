@@ -57,6 +57,15 @@ export function appleSpeechExecutablePath(): string {
     : path.join(app.getAppPath(), 'resources', 'apple-speech', APPLE_SPEECH_HELPER);
 }
 
+/** The helper is built for macOS 26 (Darwin 25): on an older one dyld kills it at every start. */
+const APPLE_SPEECH_MIN_DARWIN = 25;
+const NEEDS_NEWER_MACOS = 'Apple Speech requires macOS 26 or later.';
+
+/** Whether this system can start the helper at all. Every spawn below asks first. */
+export function appleSpeechRunsOn(platform: NodeJS.Platform, osRelease: string): boolean {
+  return platform === 'darwin' && Number.parseInt(osRelease, 10) >= APPLE_SPEECH_MIN_DARWIN;
+}
+
 const UNAVAILABLE: AppleSpeechLocales = { available: false, supported: [], installed: [], reserved: [], maxReserved: 0 };
 
 /**
@@ -70,10 +79,10 @@ const UNAVAILABLE: AppleSpeechLocales = { available: false, supported: [], insta
  */
 export function readAppleSpeechLocales(
   executable = appleSpeechExecutablePath(),
-  deps: { platform?: NodeJS.Platform; spawn?: typeof spawn; timeoutMs?: number } = {},
+  deps: { platform?: NodeJS.Platform; osRelease?: () => string; spawn?: typeof spawn; timeoutMs?: number } = {},
 ): Promise<AppleSpeechLocales> {
   const platform = deps.platform ?? process.platform;
-  if (platform !== 'darwin') return Promise.resolve(UNAVAILABLE);
+  if (!appleSpeechRunsOn(platform, (deps.osRelease ?? os.release)())) return Promise.resolve(UNAVAILABLE);
   const spawnFn = deps.spawn ?? spawn;
   const timeoutMs = deps.timeoutMs ?? 10_000;
   return new Promise<AppleSpeechLocales>((resolve) => {
@@ -138,10 +147,11 @@ export function installAppleSpeechLocale(
   locale: string,
   onProgress: (fraction: number) => void,
   executable = appleSpeechExecutablePath(),
-  deps: { platform?: NodeJS.Platform; spawn?: typeof spawn } = {},
+  deps: { platform?: NodeJS.Platform; osRelease?: () => string; spawn?: typeof spawn } = {},
 ): Promise<{ ok: boolean; error?: string }> {
   const platform = deps.platform ?? process.platform;
   if (platform !== 'darwin') return Promise.resolve({ ok: false, error: 'Apple Speech is macOS-only.' });
+  if (!appleSpeechRunsOn(platform, (deps.osRelease ?? os.release)())) return Promise.resolve({ ok: false, error: NEEDS_NEWER_MACOS });
   const spawnFn = deps.spawn ?? spawn;
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
@@ -197,10 +207,11 @@ export function installAppleSpeechLocale(
 export function releaseAppleSpeechLocale(
   locale: string,
   executable = appleSpeechExecutablePath(),
-  deps: { platform?: NodeJS.Platform; spawn?: typeof spawn; timeoutMs?: number } = {},
+  deps: { platform?: NodeJS.Platform; osRelease?: () => string; spawn?: typeof spawn; timeoutMs?: number } = {},
 ): Promise<{ ok: boolean; error?: string }> {
   const platform = deps.platform ?? process.platform;
   if (platform !== 'darwin') return Promise.resolve({ ok: false, error: 'Apple Speech is macOS-only.' });
+  if (!appleSpeechRunsOn(platform, (deps.osRelease ?? os.release)())) return Promise.resolve({ ok: false, error: NEEDS_NEWER_MACOS });
   const spawnFn = deps.spawn ?? spawn;
   const timeoutMs = deps.timeoutMs ?? 30_000;
   return new Promise((resolve) => {
@@ -298,8 +309,8 @@ export class AppleSpeechSTT extends EventEmitter {
       // troubleshooting — tell them to pick a provider that exists there.
       this.fail('Apple Speech is macOS-only. Choose a different speech provider in Audio settings.'); return;
     }
-    if (Number(this.runtime.osRelease().split('.')[0]) < 25) {
-      this.fail('Apple Speech requires macOS 26 or later.'); return;
+    if (!appleSpeechRunsOn(this.runtime.platform, this.runtime.osRelease())) {
+      this.fail(NEEDS_NEWER_MACOS, 'needs_newer_macos'); return;
     }
     const generation = ++this.generation;
     const child = this.child = this.runtime.spawn(this.executable, [], { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -466,11 +477,12 @@ export class AppleSpeechSTT extends EventEmitter {
     this.startupTimer = this.runtime.scheduleTimeout(() => this.fail(message), delayMs);
     this.startupTimer.unref?.();
   }
-  private fail(message: string) {
+  /** `reason`: for the stt_error event, a fixed word and never the helper's own. */
+  private fail(message: string, reason: 'needs_newer_macos' | 'apple_speech' = 'apple_speech') {
     if (!this.active) return;
     const child = this.child;
     this.stop(); this.child = null;
     child?.kill();
-    this.emit('error', Object.assign(new Error(message), { code: 'local_stt_unavailable' }));
+    this.emit('error', Object.assign(new Error(message), { code: 'local_stt_unavailable', reason }));
   }
 }

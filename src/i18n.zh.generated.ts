@@ -761,6 +761,7 @@ export const ZH_GENERATED: Record<string, string> = {
     "This model transcribes English only.": "此模型仅转录英语。",
     "300 ms endpointing": "300 毫秒断句",
     "Transcribes on this Mac. “Auto” follows your system language.": "在这台 Mac 上转录。“自动”跟随系统语言。",
+    "Apple Speech needs macOS 26 or later. Choose another speech provider.": "Apple Speech 需要 macOS 26 或更高版本。请选择其他语音提供商。",
     "macOS fetches languages marked Download the first time you use them.": "标有“下载”的语言会在首次使用时由 macOS 获取。",
     "Select a disguise to be automatically applied when Undetectable mode is on.": "Select a disguise to be automatically applied when Undetectable mode is on.",
     "Select any mode in the left sidebar": "Select any mode in the left sidebar",

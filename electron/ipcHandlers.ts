@@ -10753,11 +10753,9 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle('get-os-version', async () => {
     const platform = process.platform;
     if (platform === 'darwin') {
-      const darwinMajor = parseInt(os.release().split('.')[0] || '0', 10);
-      // Darwin 25+ = macOS 26+ (calendar-year scheme), Darwin 20-24 = macOS 11-15
-      const macosMajor =
-        darwinMajor >= 25 ? darwinMajor + 1 : darwinMajor >= 20 ? darwinMajor - 9 : null;
-      return macosMajor ? `macOS ${macosMajor}` : `macOS ${os.release()}`;
+      // The system's own number, not one worked out from the kernel's: macOS 26
+      // is Darwin 25 but macOS 27 is Darwin 27, which came out as "macOS 28".
+      return `macOS ${process.getSystemVersion().split('.')[0]}`;
     }
     if (platform === 'win32') {
       const release = os.release();

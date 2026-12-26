@@ -33,6 +33,8 @@ import { LocalWhisperModelPanel, type ChannelConfig as LocalWhisperChannelConfig
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useShortcuts } from '../hooks/useShortcuts';
 import { isLinux, isMac, isWindows } from '../utils/platformUtils';
+import { macRunsAppleSpeech } from '../lib/audio/appleSpeechSupport';
+import { playTestSound } from '../lib/audio/testSound';
 import { SettingsToggle } from './settings/SettingsToggle';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import { useXmasTheme } from '../hooks/useXmasTheme';
@@ -1045,6 +1047,16 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     // and no transfer size, so the bar is a percentage — there is no MB figure
     // to show (Progress.totalUnitCount is 1, not bytes).
     const [appleInstall, setAppleInstall] = useState<{ locale: string; fraction: number } | null>(null);
+    // Apple Speech needs macOS 26; on an older Mac it can only fail.
+    const [appleSpeechRuns, setAppleSpeechRuns] = useState(true);
+    useEffect(() => {
+        if (!isMac) return;
+        let cancelled = false;
+        window.electronAPI?.getOsVersion?.()
+            .then((v) => { if (!cancelled) setAppleSpeechRuns(macRunsAppleSpeech(v)); })
+            .catch(() => { /* stays offered; the main process checks again */ });
+        return () => { cancelled = true; };
+    }, []);
     const [appleInstallError, setAppleInstallError] = useState<string>('');
 
     // AI Response Language
@@ -3873,9 +3885,11 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             ...(hasNativelyKey ? [{ id: 'natively', label: 'Natively API', badge: 'Saved' as const, desc: t('Managed transcription via Natively backend'), color: 'blue', icon: <BrandMark provider="natively" />, neutralTile: true }] : []),
                                                             /* Directly under Natively API: both are turnkey — no key to paste,
                                                                nothing to configure — so they belong together at the top, ahead
-                                                               of the bring-your-own-key providers. macOS only; the mark is
+                                                               of the bring-your-own-key providers. macOS 26 and later only (an
+                                                               older Mac that has it selected still sees it, with a note to
+                                                               choose another); the mark is
                                                                Apple's because the model runs on this machine. */
-                                                            ...(isMac ? [{ id: 'apple-speech', label: 'Apple Speech', badge: null, desc: t('On-device · macOS 26+'), color: 'green', icon: <BrandMark provider="apple" />, neutralTile: true }] : []),
+                                                            ...(isMac && (appleSpeechRuns || sttProvider === 'apple-speech') ? [{ id: 'apple-speech', label: 'Apple Speech', badge: null, desc: t('On-device · macOS 26+'), color: 'green', icon: <BrandMark provider="apple" />, neutralTile: true }] : []),
                                                             { id: 'google', label: 'Google Cloud', badge: googleServiceAccountPath ? 'Saved' : null, desc: t('gRPC streaming via Service Account'), color: 'blue', icon: <BrandMark provider="google" />, neutralTile: true },
                                                             { id: 'groq', label: 'Groq Whisper', badge: hasStoredSttGroqKey ? 'Saved' : null, desc: t('Ultra-fast REST transcription'), color: 'orange', icon: <BrandMark provider="groq" />, neutralTile: true },
                                                             { id: 'nvidia_nim', label: 'Nvidia Nim', badge: hasStoredNvidiaNimKey ? 'Saved' : null, desc: t('Low-latency Nemotron / Parakeet streaming ASR'), color: 'green', icon: <BrandMark provider="nvidia_nim" />, neutralTile: true },
@@ -4283,7 +4297,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                             })()}
 
                                             {sttProvider === 'apple-speech' && (
-                                                <p className="text-xs text-text-secondary settings-swap-in">{t('Transcribes on this Mac. “Auto” follows your system language.')}</p>
+                                                <p className="text-xs text-text-secondary settings-swap-in">{appleSpeechRuns ? t('Transcribes on this Mac. “Auto” follows your system language.') : t('Apple Speech needs macOS 26 or later. Choose another speech provider.')}</p>
                                             )}
                                             {/* Local Whisper Model Panel */}
                                             {sttProvider === 'local-whisper' && (
@@ -4570,39 +4584,15 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                     clearTimeout(testSoundTimer.current);
                                                     testSoundTimer.current = setTimeout(() => setTestSoundPlaying(false), 1000);
                                                     try {
-                                                        const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
-                                                        if (!AudioContext) {
-                                                            console.error("Web Audio API not supported");
-                                                            return;
-                                                        }
-
-                                                        const ctx = new AudioContext();
-
-                                                        if (ctx.state === 'suspended') {
-                                                            await ctx.resume();
-                                                        }
-
-                                                        const oscillator = ctx.createOscillator();
-                                                        const gainNode = ctx.createGain();
-
-                                                        oscillator.connect(gainNode);
-                                                        gainNode.connect(ctx.destination);
-
-                                                        oscillator.type = 'sine';
-                                                        oscillator.frequency.setValueAtTime(523.25, ctx.currentTime);
-                                                        gainNode.gain.setValueAtTime(0.5, ctx.currentTime);
-                                                        gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 1.0);
-
-                                                        if (selectedOutput && (ctx as any).setSinkId) {
-                                                            try {
-                                                                await (ctx as any).setSinkId(selectedOutput);
-                                                            } catch (e) {
-                                                                console.warn("Error setting sink for AudioContext", e);
-                                                            }
-                                                        }
-
-                                                        oscillator.start();
-                                                        oscillator.stop(ctx.currentTime + 1.0);
+                                                        // Where a meeting listens: the picked output, or the system's own
+                                                        // when none was ever picked (the list then only shows its first).
+                                                        const picked = localStorage.getItem('preferredOutputDeviceId');
+                                                        const device = picked ? outputDevices.find((d) => d.deviceId === picked) : undefined;
+                                                        await playTestSound({
+                                                            AudioContextCtor: window.AudioContext,
+                                                            output: device ? { id: device.deviceId, name: device.label } : null,
+                                                            listDevices: () => navigator.mediaDevices.enumerateDevices(),
+                                                        });
                                                     } catch (e) {
                                                         console.error("Error playing test sound", e);
                                                     }

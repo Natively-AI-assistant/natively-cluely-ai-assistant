@@ -762,6 +762,7 @@ export const JA_GENERATED: Record<string, string> = {
     "This model transcribes English only.": "このモデルは英語のみを文字起こしします。",
     "300 ms endpointing": "300 ms で発話終了を検出",
     "Transcribes on this Mac. “Auto” follows your system language.": "この Mac 上で文字起こしします。「自動」はシステムの言語に従います。",
+    "Apple Speech needs macOS 26 or later. Choose another speech provider.": "Apple Speech には macOS 26 以降が必要です。別の音声プロバイダーを選んでください。",
     "macOS fetches languages marked Download the first time you use them.": "「ダウンロード」と表示された言語は、初めて使うときに macOS が取得します。",
     'Select a disguise to be automatically applied when Undetectable mode is on.': 'Undetectable モードがオンのときに自動的に適用されるなりすましを選択してください。',
     'Select any mode in the left sidebar': '左サイドバーから任意のモードを選択',
