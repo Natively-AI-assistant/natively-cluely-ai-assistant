@@ -295,7 +295,9 @@ export function sha256File(filePath: string): Promise<string> {
     };
     stream.on('error', fail);
     stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex')));
+    // 'close', not 'end': at 'end' the file is still open, and Windows can refuse
+    // the rename or delete that follows. After an error this resolves nothing.
+    stream.on('close', () => resolve(hash.digest('hex')));
   });
 }
 
