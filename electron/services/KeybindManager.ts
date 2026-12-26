@@ -336,9 +336,9 @@ export class KeybindManager {
         if (this.unwritten.size > 0 && this.save()) this.unwritten.clear();
     }
 
-    /** Asks after 5, 10, 20 … seconds, eight times: a file that is never free is not asked for until the app quits. */
+    /** Asks after 5, 10, 20 seconds and then every 30, for half an hour; and once more when the app quits. */
     private writeLater(): void {
-        if (this.writeLaterTimer || this.writeLaterTries >= 8) return;
+        if (this.writeLaterTimer || this.writeLaterTries >= 60) return;
         this.writeLaterTimer = setTimeout(() => {
             this.writeLaterTimer = null;
             if (this.unwritten.size === 0) return;
@@ -356,8 +356,17 @@ export class KeybindManager {
                 }
             }
             if (this.unwritten.size > 0) this.writeLater();
-        }, 5000 * 2 ** this.writeLaterTries++);
+        }, Math.min(5000 * 2 ** this.writeLaterTries++, 30_000));
         this.writeLaterTimer.unref?.();
+    }
+
+    /** The app quits: the last chance for what is not in the file yet. */
+    public writeNow(): void {
+        if (this.writeLaterTimer) clearTimeout(this.writeLaterTimer);
+        this.writeLaterTimer = null;
+        if (this.unwritten.size === 0) return;
+        if (this.unread) this.readAgain();
+        else if (this.save()) this.unwritten.clear();
     }
 
     private load() {
@@ -484,6 +493,8 @@ export class KeybindManager {
         if (this.save()) {
             this.unwritten.clear();
         } else {
+            if (this.writeLaterTimer) clearTimeout(this.writeLaterTimer);
+            this.writeLaterTimer = null;
             this.writeLaterTries = 0;
             this.writeLater();
         }
