@@ -821,3 +821,17 @@ export function otherPartyLinesBefore(
     if (String(pickedQuestion ?? '').trim()) said.push(String(pickedQuestion).trim());
     return said.join('\n');
 }
+
+/**
+ * Whether a line of the user has the shape of a question of their own, which a
+ * manual press answers instead of the other party's. A clarification thrown
+ * back at the other party ("what do you mean by that?") has not.
+ */
+export function looksLikeUserQuestion(userText: string): boolean {
+    return userText.length >= 12
+        // Auxiliary-first questions too (2026-09-11, team-meet simulation): "did
+        // anyone mention the elasticsearch window" matched nothing here, so the
+        // extractor kept the other party's "thanks, bye" and retrieval ran on THAT.
+        && /\b(?:what|which|how (?:many|much|long|often)|who|whom|when|where|remind (?:me|us)|do we (?:know|have)|does (?:it|the \w+) say|what'?s|(?:did|does|do|has|have|had|is|are|was|were|will|can|could|should|would)\s+(?:anyone|anybody|someone|somebody|we|they|he|she|it|you|i|the\s+\w+|that|this|there))\b/i.test(userText)
+        && !/\b(?:what do you mean|could you (?:repeat|clarify|rephrase)|say (?:that )?again|sorry,? (?:what|i (?:didn'?t|did not) (?:catch|get)))\b/i.test(userText);
+}

@@ -24,7 +24,7 @@ import {
     FollowUpQuestionsLLM, WhatToAnswerLLM,
     prepareTranscriptForWhatToAnswer, buildTemporalContext,
     AssistantResponse as LLMAssistantResponse, classifyIntent, hasQuestionSignal, planNextAssistantAction, PlannerDecision,
-    extractLatestQuestion, isEchoOfOtherPartyQuestion, otherPartyLinesBefore, toCandidateFraming, planAnswer, validateAnswerStructure, isClarifyingQuestionsAnswer, CLARIFYING_QUESTIONS_MODE, isClarificationReply, withAnsweredClarification, isCompleteShortAnswer, detectExplicitCodingContract, isCodingContinuation, withActiveCodingProblem, detectAndExtractScaffoldMisfire, hasUnrecoveredScaffoldContamination, isScaffoldRegenerationEligible, isCodingAnswerType, isJdFactualLookupNotNegotiationAdvice, resolveFollowUp, resolveFollowUpOrClarify,
+    extractLatestQuestion, isEchoOfOtherPartyQuestion, looksLikeUserQuestion, otherPartyLinesBefore, toCandidateFraming, planAnswer, validateAnswerStructure, isClarifyingQuestionsAnswer, CLARIFYING_QUESTIONS_MODE, isClarificationReply, withAnsweredClarification, isCompleteShortAnswer, detectExplicitCodingContract, isCodingContinuation, withActiveCodingProblem, detectAndExtractScaffoldMisfire, hasUnrecoveredScaffoldContamination, isScaffoldRegenerationEligible, isCodingAnswerType, isJdFactualLookupNotNegotiationAdvice, resolveFollowUp, resolveFollowUpOrClarify,
     isLiveSessionMemoryEnabled, resolveLiveFollowup, toMemoryMode, toSurface, effectiveMemoryMode,
     resolveLiveSessionMemoryConfig, piTelemetry, ageBucket,
     buildContextRoute, summarizeContextRoute, shouldThrottleTrigger,
@@ -217,6 +217,12 @@ interface PressCompletionWatch {
     /** The press's run; -1 until it reads the transcript. */
     generationId: number;
     snapshot: PressTranscriptSnapshot | null;
+    /**
+     * The press answers the user's own words, or a question that already has its
+     * answer: a question the user has just said is then what it was made for.
+     * Over a new question of the other party, it is the user replying to them.
+     */
+    takesUserQuestion?: boolean;
     /** Starts the press again with the same arguments (a new generation). */
     restart: () => Promise<string | null>;
     restarted: Promise<string | null> | null;
@@ -1392,9 +1398,10 @@ export class IntelligenceEngine extends EventEmitter {
      * way a second press does (its open row is discarded), and the press's
      * caller awaits the new run (see runWhatShouldISay).
      */
-    private restartPressOnCompletedQuestion(segment: TranscriptSegment): void {
+    private restartPressOnCompletedQuestion(segment: TranscriptSegment, role: 'interviewer' | 'user'): void {
         const watch = this.pressAwaitingQuestionEnd;
         if (!watch?.snapshot || watch.restarted || watch.updated || watch.finishedWhileReturning) return;
+        if (role === 'user' && !(watch.takesUserQuestion && this.wouldAnswerUserLine(segment))) return;
         // Any run since the press (a second press, Auto Answer) read the
         // transcript after this press did: the watch has nothing left to do.
         if (watch.generationId !== this.currentGenerationId
@@ -1412,7 +1419,8 @@ export class IntelligenceEngine extends EventEmitter {
             return;
         }
         this.pressAwaitingQuestionEnd = null;
-        console.log('[IntelligenceEngine] the interviewer finished the question after the press — answering the finished question', {
+        console.log('[IntelligenceEngine] the question was finished after the press — answering the finished question', {
+            by: role,
             msAfterPress: segment.timestamp - watch.snapshot.readAt,
             heardInterimChars: watch.snapshot.heardInterim.length,
             finalChars: segment.text.length,
@@ -1437,6 +1445,23 @@ export class IntelligenceEngine extends EventEmitter {
         });
     }
 
+    /**
+     * Whether a press made now would take this line of the user as its question,
+     * by the same rules as runWhatShouldISayInner. Any other line ("Thanks.",
+     * "What do you mean by that?") would only answer the old question again.
+     */
+    private wouldAnswerUserLine(line: TranscriptSegment): boolean {
+        const turns = this.session.getContext(180);
+        const picked = extractLatestQuestion(turns).latestQuestion;
+        if (!picked && !this.session.getLastInterviewerTurn()) {
+            // Nobody else has spoken: the last line is answered whatever it is, so it has to look like a question.
+            return extractLatestQuestion([{ role: 'interviewer', text: line.text, timestamp: line.timestamp }]).confidence >= 0.6;
+        }
+        const userIndex = turns.map((t) => t.role).lastIndexOf('user');
+        return looksLikeUserQuestion(line.text.trim())
+            && !isEchoOfOtherPartyQuestion(line.text, otherPartyLinesBefore(turns, userIndex, picked));
+    }
+
     /** Discard a replaced run's open row (reason: see pressRestartReplacedGenerationId). */
     private emitSupersededDiscard(generationId: number): void {
         const reason = generationId === this.pressRestartReplacedGenerationId ? 'restarted' : 'superseded';
@@ -1456,7 +1481,7 @@ export class IntelligenceEngine extends EventEmitter {
     handleTranscript(segment: TranscriptSegment, skipRefinementCheck: boolean = false): void {
         const result = this.session.handleTranscript(segment);
         this.lastTranscriptTime = Date.now();
-        if (segment.final && result?.role === 'interviewer') this.restartPressOnCompletedQuestion(segment);
+        if (segment.final && (result?.role === 'interviewer' || result?.role === 'user')) this.restartPressOnCompletedQuestion(segment, result.role);
 
         // QUESTION LEDGER SHADOW (WTA audit Phase 2, 2026-08-18): behind the
         // default-OFF questionLedgerShadow flag, feed every FINAL turn into a
@@ -3164,13 +3189,7 @@ export class IntelligenceEngine extends EventEmitter {
                 const lastIdx = (role: 'user' | 'interviewer') => { for (let i = transcriptTurns.length - 1; i >= 0; i--) if (transcriptTurns[i].role === role && !isTypedLineOnScreenPress(transcriptTurns[i], _wtaHasVisualContext) && String(transcriptTurns[i].text || '').trim()) return i; return -1; };
                 const ui = lastIdx('user'), ii = lastIdx('interviewer');
                 const userText = ui >= 0 ? String(transcriptTurns[ui].text).trim() : '';
-                const userAskedLast = ui > ii && userText.length >= 12
-                    // Auxiliary-first questions too (2026-09-11, team-meet
-                    // simulation): "did anyone mention the elasticsearch window"
-                    // matched nothing here, so the extractor kept the other
-                    // party's "thanks, bye" and retrieval ran on THAT.
-                    && /\b(?:what|which|how (?:many|much|long|often)|who|whom|when|where|remind (?:me|us)|do we (?:know|have)|does (?:it|the \w+) say|what'?s|(?:did|does|do|has|have|had|is|are|was|were|will|can|could|should|would)\s+(?:anyone|anybody|someone|somebody|we|they|he|she|it|you|i|the\s+\w+|that|this|there))\b/i.test(userText)
-                    && !/\b(?:what do you mean|could you (?:repeat|clarify|rephrase)|say (?:that )?again|sorry,? (?:what|i (?:didn'?t|did not) (?:catch|get)))\b/i.test(userText)
+                const userAskedLast = ui > ii && looksLikeUserQuestion(userText)
                     // The user saying the other party's question back while they think ("Like, how long is your
                     // sprint? We... Our sprint") is not a question of their own. Taken as one, it was labelled as
                     // said by the user and "your sprint" was answered as the interviewer's team (issue #777).
@@ -3194,6 +3213,14 @@ export class IntelligenceEngine extends EventEmitter {
                     questionSpokenByUser = true;
                     console.log('[IntelligenceEngine] the user asked after the other party — answering the user\'s own question', { chars: userText.length });
                 }
+            }
+            // The recognizer can be later than the key: the user's question landed
+            // 0.17 s after the press, and the one before it was answered again.
+            if (pressWatch) {
+                const lastSaidAt = [...transcriptTurns].reverse().find((t) => t.role !== 'assistant')?.timestamp;
+                const lastAnsweredAt = this.session.getAssistantResponseHistory().at(-1)?.timestamp;
+                pressWatch.takesUserQuestion = questionSpokenByUser
+                    || (lastSaidAt !== undefined && lastAnsweredAt !== undefined && lastSaidAt <= lastAnsweredAt);
             }
             // A SPOKEN QUESTION THAT ALREADY HAS ITS ANSWER GIVES WAY TO A NEW
             // SCREENSHOT (owner, 2026-12-02): "what is an api" was asked aloud

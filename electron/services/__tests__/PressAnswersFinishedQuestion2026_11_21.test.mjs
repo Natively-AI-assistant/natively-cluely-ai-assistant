@@ -330,3 +330,73 @@ describe('the engine answers the finished question', () => {
         await pressed;
     });
 });
+
+// ── The user asks into their own microphone (2026-12-24, macOS) ─────────────
+//
+// The key was pressed 0.17 s before the recognizer sent the user's question.
+// The press found the question before it and answered that one a second time.
+
+describe('a question the user says themselves', () => {
+    const ASKED = 'How does a letter leave the queue?';
+    const LATE = 'And what happens when every line is busy?';
+
+    /** `asker` asked and was answered; `since` was said after that. Then the key is pressed. */
+    async function pressed(asker, since = []) {
+        const h = await makeEngine();
+        const recorded = [];
+        h.engine.recordLiveTurn = (answer, _screen, heard) => recorded.push({ answer, heard });
+        h.session.reset();
+        h.session.addTranscript({ speaker: asker, text: ASKED, timestamp: Date.now() - 20_000, final: true });
+        h.session.addAssistantMessage('It goes out with the next batch, a minute later at most.');
+        await new Promise((r) => setTimeout(r, 5));
+        for (const [speaker, text] of since) h.session.addTranscript({ speaker, text, timestamp: Date.now(), final: true });
+        const answer = press(h.engine);
+        await until(() => h.transcripts.length === 1);
+        const userFinal = async (text, msAfterPress) => {
+            h.engine.handleTranscript({ speaker: 'user', text, timestamp: Date.now() + msAfterPress, final: true, confidence: 0.9 });
+            await new Promise((r) => setTimeout(r, 50));
+        };
+        const finish = () => { h.releaseFirst(); return answer; };
+        return { ...h, recorded, userFinal, finish };
+    }
+
+    test('it lands just after the press: it is answered, and the question before it is not answered again', async () => {
+        const goesOn = [['user', 'How often is a letter tried again?']];
+        for (const [asker, since] of [['user', []], ['interviewer', []], ['user', goesOn]]) {
+            const h = await pressed(asker, since);
+            await h.userFinal(LATE, 170);
+            assert.equal(h.transcripts.length, 2, `${asker} asked before, ${since.length} lines since`);
+            assert.equal(await h.finish(), FINISHED_ANSWER);
+            assert.deepEqual(h.finals.map((f) => f.text), [FINISHED_ANSWER]);
+            assert.deepEqual(h.recorded, [{ answer: FINISHED_ANSWER, heard: LATE }]);
+        }
+    });
+
+    test('thanks, a remark, or a question long after the press leaves the answer alone', async () => {
+        for (const [text, after] of [['Thanks.', 300], ['Okay, let me think about it.', 300], [LATE, FINAL_AFTER_QUIET_PRESS_MS + 500]]) {
+            const h = await pressed('user');
+            await h.userFinal(text, after);
+            assert.equal(h.transcripts.length, 1, text);
+            assert.match(await h.finish(), /empty list works too/);
+        }
+    });
+
+    test('a line that the press would not take as its question never makes it answer the old one again', async () => {
+        for (const asker of ['user', 'interviewer']) {
+            for (const text of [LATE, ASKED, 'Why does it stop after that?', 'What do you mean by that?', 'Und was passiert, wenn alle Leitungen belegt sind?', 'So how does a letter leave the queue, well...']) {
+                const h = await pressed(asker);
+                await h.userFinal(text, 170);
+                await h.finish();
+                const { heard } = h.recorded[0];
+                assert.ok(h.transcripts.length === 1 || heard === text, `${asker} asked before, then "${text}": started again and answered "${heard}"`);
+            }
+        }
+    });
+
+    test('over a new question of the other party the user is replying, not asking', async () => {
+        const h = await pressed('interviewer', [['interviewer', 'Why did you choose Postgres for this?']]);
+        await h.userFinal('So, what did we choose it for?', 300);
+        assert.equal(h.transcripts.length, 1);
+        assert.match(await h.finish(), /empty list works too/);
+    });
+});
