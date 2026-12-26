@@ -22,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { removeProfile } from '../../db/__tests__/_closeDatabases.mjs';
 
 const require = createRequire(import.meta.url);
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -81,7 +82,7 @@ beforeEach(() => quiet(() => {
 afterEach(() => quiet(() => {
     pipeline.stop();
     manager.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeProfile(dir);
 }));
 
 test('one text of each meeting is refused: every meeting stays with its provider (2026-12-26)', async () => {

@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { removeProfile } from '../../db/__tests__/_closeDatabases.mjs';
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'local-trim-'));
 process.env.NATIVELY_TEST_USERDATA = userData;
@@ -51,7 +52,7 @@ before(async () => {
   const text = `TASK Two Sum II: find two numbers in a sorted array.\n\n${Array.from({ length: 200 }, (_, i) => `comment ${i}: I solved this one with a dictionary first, then read what the others did.`).join('\n\n')}`;
   page = (await buildV3Prompt({ ...common, question: 'How would you solve this problem?', modeTemplateType: 'technical-interview', hasScreenContext: true, codingTask: true, conversationSummary: speech(6), screenText: text, retrieval: createScreenRetrievalPort({ description: text, userId: 'local', sessionId: 's' }) })).user;
 });
-after(() => fs.rmSync(userData, { recursive: true, force: true, maxRetries: 3 }));
+after(() => removeProfile(userData));
 
 test('the résumé keeps its top, and the user\'s own words, the warning and the newest talk stay', () => {
   assert.deepEqual(items(interview).map((i) => i.type), ['RESUME', 'JOB_DESCRIPTION'], 'precondition: both are in the prompt whole');
