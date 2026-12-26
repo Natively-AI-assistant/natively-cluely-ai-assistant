@@ -193,8 +193,54 @@ test('shortcuts: changed while the file is held, they are written once it is fre
   assert.deepEqual(['general:process-screenshots', 'chat:clarify'].map((id) => next.getKeybind(id)), ['CommandOrControl+Shift+7', 'CommandOrControl+Shift+6'], 'the second change keeps the first');
   t.mock.timers.tick(5000);
   held.clear();
-  t.mock.timers.tick(5000);
+  t.mock.timers.tick(10_000);
   const after = shortcuts();
   assert.deepEqual(['chat:whatToAnswer', 'general:process-screenshots', 'chat:clarify'].map((id) => after.getKeybind(id)),
     ['CommandOrControl+Shift+9', 'CommandOrControl+Shift+7', 'CommandOrControl+Shift+6']);
+});
+
+test('shortcuts: the last of several changes made meanwhile is the one that is kept', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  shortcuts().setKeybind('chat:whatToAnswer', 'CommandOrControl+Shift+9');
+  hold('readFileSync', 'keybinds.json', LONG);
+  const next = shortcuts();
+  for (const id of ['chat:clarify', 'general:process-screenshots', 'chat:clarify']) next.setKeybind(id, 'CommandOrControl+Shift+7');
+  held.clear();
+  t.mock.timers.tick(5000);
+  for (const m of [next, shortcuts()]) {
+    assert.equal(m.getKeybind('chat:clarify'), 'CommandOrControl+Shift+7');
+    assert.notEqual(m.getKeybind('general:process-screenshots'), 'CommandOrControl+Shift+7');
+  }
+});
+
+test('shortcuts: a file that may be read but not replaced is tried again', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const now = shortcuts();
+  hold('renameSync', 'keybinds.json', LONG);
+  now.setKeybind('chat:clarify', 'CommandOrControl+Shift+7');
+  held.clear();
+  t.mock.timers.tick(5000);
+  assert.equal(shortcuts().getKeybind('chat:clarify'), 'CommandOrControl+Shift+7');
+});
+
+test('shortcuts: waiting for the file never holds the app up, and it ends', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  shortcuts().setKeybind('chat:whatToAnswer', 'CommandOrControl+Shift+9');
+  hold('readFileSync', 'keybinds.json', LONG);
+  const next = shortcuts();
+  next.setKeybind('chat:clarify', 'CommandOrControl+Shift+7');
+  let chords = 0;
+  next.notifyChordsChanged = () => { chords++; };
+  const looks = fs.readFileSync; let asked = 0;
+  fs.readFileSync = (file, ...rest) => { if (String(file).endsWith('keybinds.json')) asked++; return looks(file, ...rest); };
+  const t0 = performance.now();
+  try { for (let i = 0; i < 400; i++) t.mock.timers.tick(5000); } finally { fs.readFileSync = looks; }
+  assert.equal(asked, 8, 'one look each time, eight times');
+  assert.ok(performance.now() - t0 < 400, 'no waiting inside');
+  assert.equal(chords, 0);
+  next.setKeybind('chat:clarify', 'CommandOrControl+Shift+6');
+  held.clear();
+  t.mock.timers.tick(5000);
+  assert.equal(chords, 1, 'the keyboard hook of Windows gets the saved shortcuts too');
+  assert.equal(shortcuts().getKeybind('chat:whatToAnswer'), 'CommandOrControl+Shift+9');
 });
