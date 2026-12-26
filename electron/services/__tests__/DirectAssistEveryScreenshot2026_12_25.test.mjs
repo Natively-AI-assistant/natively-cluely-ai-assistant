@@ -120,7 +120,7 @@ for (const [what, first, reads] of [
     const history = await shown([await shot(...first), await shot()], reads);
     const local = await ask('What was the limit on k?', { history });
     // A custom endpoint is sent one picture: the latest, and the prompt announces that one.
-    assert.deepEqual([...local.historyImagePaths], history[0].imagePaths.slice(1));
+    assert.deepEqual([...local.historyImagePaths], history[0].imagePaths.slice(1).map((p) => fs.realpathSync.native(p))); // the disk's name for it
     assert.match(local.userPrompt, /1 screenshot from earlier turns follows[^]*attached 2 screenshots: re-sent here as earlier screenshot 1; 1 not included in this request/);
     selection = CLOUD; setMode('vision_first');
     for (const when of ['both files are there', 'the first one was deleted']) {
