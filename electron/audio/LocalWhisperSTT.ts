@@ -57,7 +57,7 @@ import { resolveWhisperWorkerPath } from './whisper/workerPathResolver';
 import type { WhisperModelId, WorkerOutMessage } from './whisper/types';
 import { acquireOnnxSlotWithin, checkMemoryForModelSize, describeModelMemoryShortfall, type ModelMemoryCheck } from '../utils/onnxThreadConfig';
 import { retireOnnxWorker, trackOnnxWorker } from '../utils/onnxWorkerShutdown';
-import { classifyLocalModelLoadFailure, describeLocalModelLoadFailure } from './whisper/loadFailure';
+import { classifyLocalModelLoadFailure, describeLocalModelLoadFailure, type LocalModelLoadFailureKind } from './whisper/loadFailure';
 import { listMissingVcRuntimeDlls, resolveOnnxBindingDir } from './whisper/windowsVcRuntime';
 
 /**
@@ -81,9 +81,12 @@ const WORKER_SLOW_LOAD_WARN_MS = 30_000;
  * LocalWhisperSTT instance mid-meeting.
  */
 export const LOCAL_STT_UNAVAILABLE_CODE = 'local_stt_unavailable';
-function markLocalSttUnavailable(err: unknown): Error {
+/** Why it could not start, as the stt_error event may say it: ours, never the engine's words. */
+type LocalSttFailure = 'low_memory' | 'no_free_slot' | 'download' | 'load_timeout' | 'worker_stopped' | `load_${LocalModelLoadFailureKind}`;
+function markLocalSttUnavailable(err: unknown, reason: LocalSttFailure): Error {
     const e = err instanceof Error ? err : new Error(String(err));
     (e as any).code = LOCAL_STT_UNAVAILABLE_CODE;
+    (e as any).reason = reason;
     return e;
 }
 
@@ -122,7 +125,7 @@ function localSttMemoryRefusal(check: ModelMemoryCheck): Error {
     return markLocalSttUnavailable(new Error(
         `Local STT could not start: insufficient available memory (${describeModelMemoryShortfall(check)}). ` +
         `Close other apps to free memory, choose a smaller local model, or use a cloud STT provider.`,
-    ));
+    ), 'low_memory');
 }
 import { NEMOTRON_AUTO_LANG_ID, resolveNemotronLangId } from './whisper/nemotron/languageTable';
 import { acquireSharedNemotronWorker } from './whisper/nemotron/sharedWorkerRegistry';
@@ -647,18 +650,24 @@ export class LocalWhisperSTT extends EventEmitter {
 
     start(): void {
         if (this.isActive) return;
-        // Restarted while the previous stop() still holds a SHARED worker for
-        // its last sentence (Nemotron, or Cohere Transcribe with shared
-        // channels). Give that hold back first. Without this, spawnWorker
-        // joined the worker a second time under the same channel id and the
-        // old drain limit stayed armed: when it came up it compared workers,
-        // found the same shared one, and closed the channel the NEW meeting
-        // was using, 15 s in and without an error. The first hold was never
-        // released either, so the worker outlived every meeting. The sentence
-        // still in flight belongs to the meeting that ended; it is dropped,
-        // which is what the drain limit would have done with it.
-        // A worker of this channel's own is not shared and is left to its drain.
-        if (this.sharesWorker && this.worker) this.beginWorkerTermination(this.worker);
+        // Restarted while the previous stop() still holds the worker for its
+        // last sentence. Give that hold back first. The sentence still in
+        // flight belongs to the meeting that ended; it is dropped, which is
+        // what the drain limit would have done with it.
+        //
+        // A SHARED worker (Nemotron, or Cohere Transcribe with shared
+        // channels): spawnWorker joined it a second time under the same
+        // channel id and the old drain limit stayed armed: when it came up it
+        // compared workers, found the same shared one, and closed the channel
+        // the NEW meeting was using, 15 s in and without an error. The first
+        // hold was never released either, so the worker outlived every meeting.
+        //
+        // A worker of this channel's own: the new one and its slot were put
+        // over it, so the drain limit found another worker and left. The old
+        // model stayed loaded and kept one of the two speech slots until the
+        // app was restarted, and in every later meeting the system-audio
+        // channel failed after 20 s (two Windows PCs on 3.3.3, 2026-12-25).
+        if (this.worker) this.beginWorkerTermination(this.worker);
         this.isDrainingFinals = false;
         this.drainingFinalsInFlight = 0;
         this.isActive = true;
@@ -1374,7 +1383,7 @@ export class LocalWhisperSTT extends EventEmitter {
                         `Local STT model ${this.modelId} is still downloading (${lastProgress}%) and has made no progress for ` +
                         `${Math.round(WORKER_READY_TIMEOUT_MS / 1000)}s — nothing on the ${label} channel was transcribed. ` +
                         `Check the internet connection, or choose a cloud STT provider for this meeting.`,
-                    )));
+                    ), 'download'));
                 }), WORKER_READY_TIMEOUT_MS);
                 (stallTimer as any).unref?.();
             };
@@ -1392,7 +1401,7 @@ export class LocalWhisperSTT extends EventEmitter {
                 () => finish(resolve),
                 (err: unknown) => finish(() => {
                     if (abandoned()) { resolve(); return; }
-                    reject(markLocalSttUnavailable(err instanceof Error ? err : new Error(String(err))));
+                    reject(markLocalSttUnavailable(err, 'download'));
                 }),
             );
         });
@@ -1420,14 +1429,15 @@ export class LocalWhisperSTT extends EventEmitter {
         // Every OTHER cause (memory, network, a missing runtime, an
         // unsupported OS) leaves a good download exactly where it is.
         let purged = false;
-        if (classifyLocalModelLoadFailure(message, ctx) === 'corrupt-files') {
+        const kind = classifyLocalModelLoadFailure(message, ctx);
+        if (kind === 'corrupt-files') {
             try {
                 purged = purgeCorruptModel(this.modelId as WhisperModelId, message);
             } catch (e) {
                 console.error('[LocalWhisperSTT] Corrupt-model purge failed:', e);
             }
         }
-        return markLocalSttUnavailable(new Error(describeLocalModelLoadFailure(message, { ...ctx, purged })));
+        return markLocalSttUnavailable(new Error(describeLocalModelLoadFailure(message, { ...ctx, purged })), `load_${kind}`);
     }
 
     private async spawnWorker(): Promise<void> {
@@ -1505,7 +1515,7 @@ export class LocalWhisperSTT extends EventEmitter {
                         `Local STT model ${this.modelId} did not finish loading within ${Math.round(WORKER_READY_TIMEOUT_MS / 1000)}s ` +
                         `on the ${channelId} channel — nothing from this channel was transcribed. ` +
                         `Choose a smaller local model or a cloud STT provider.`,
-                    ));
+                    ), 'load_timeout');
                 }
                 ({ worker, release } = outcome);
             } catch (err: any) {
@@ -1543,7 +1553,7 @@ export class LocalWhisperSTT extends EventEmitter {
                 }
                 // Slot timeout, a second Nemotron model, a worker that died
                 // mid-join: nothing restarts this instance either.
-                throw markLocalSttUnavailable(err);
+                throw markLocalSttUnavailable(err, /no ONNX session slot/.test(message) ? 'no_free_slot' : 'worker_stopped');
             } finally {
                 if (deadline) clearTimeout(deadline);
             }
@@ -1599,13 +1609,18 @@ export class LocalWhisperSTT extends EventEmitter {
         // the instance down and emits 'error' so main shows an STT failure.
         // A preload that is still loading (or warm for a model this channel
         // cannot take) must not hold the slot this LIVE channel needs.
-        modelPreloader.yieldUnclaimedWorkerIfStarving();
+        // One that is still loading gives its slot back when the load is over,
+        // which can take as long as any load may: longer than the 20 s a slot
+        // that nobody has promised is waited for.
+        const slotWaitMs = modelPreloader.yieldUnclaimedWorkerIfStarving() === 'deferred'
+            ? WORKER_READY_TIMEOUT_MS
+            : LocalWhisperSTT.ONNX_SLOT_WAIT_MS;
         let slotRelease: () => void;
         try {
             slotRelease = await acquireOnnxSlotWithin(
                 'high',
                 1,
-                LocalWhisperSTT.ONNX_SLOT_WAIT_MS,
+                slotWaitMs,
                 `LocalWhisperSTT/${this.channelLabel}`,
             );
         } catch (err) {
@@ -1613,7 +1628,7 @@ export class LocalWhisperSTT extends EventEmitter {
             // session that no longer exists — swallowing it is correct; the
             // live session has its own wait.
             if (generation !== this.spawnGeneration || !this.isActive) return;
-            throw markLocalSttUnavailable(err);
+            throw markLocalSttUnavailable(err, 'no_free_slot');
         }
         if (generation !== this.spawnGeneration || !this.isActive) {
             // stop() ran while we waited: hand the slot straight back instead
@@ -1688,7 +1703,7 @@ export class LocalWhisperSTT extends EventEmitter {
                 `Local STT model ${this.modelId} did not finish loading within ${Math.round(WORKER_READY_TIMEOUT_MS / 1000)}s ` +
                 `on the ${label} channel — nothing from this channel was transcribed. ` +
                 `Choose a smaller local model or a cloud STT provider.`,
-            )));
+            ), 'load_timeout'));
         }, WORKER_READY_TIMEOUT_MS);
         (this.workerReadyTimer as any).unref?.();
     }
@@ -1982,7 +1997,7 @@ export class LocalWhisperSTT extends EventEmitter {
                     `The local STT engine stopped unexpectedly on the ${label} channel (worker exited unexpectedly, code=${code}) — ` +
                     `nothing further will be transcribed on it. End and restart the meeting; if it keeps happening, ` +
                     `choose a smaller local model or use a cloud STT provider.`,
-                )));
+                ), 'worker_stopped'));
             }
         };
         this.worker.on('exit', exitHandler);
