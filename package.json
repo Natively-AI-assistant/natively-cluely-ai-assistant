@@ -184,6 +184,7 @@
       "!**/node_modules/node-llama-cpp/llama/gitRelease.bundle",
       "!**/node_modules/better-sqlite3/{bin,deps,src}/**",
       "!**/node_modules/better-sqlite3/build/Release/obj/**",
+      "!**/node_modules/{better-sqlite3,keytar}/build/**/*.{iobj,ipdb,pdb,lib,exp,recipe,tlog,lastbuildstate,vcxproj,filters}",
       "!**/node_modules/{openai,zod,@anthropic-ai/sdk,@google/genai,tesseract.js,tesseract.js-core,zlibjs,idb-keyval,pngjs}/**",
       "!**/node_modules/js-tiktoken/dist/{index.js,ranks/**}",
       "!**/node_modules/pdfjs-dist/{build,image_decoders,web,legacy/image_decoders,legacy/web}/**",
