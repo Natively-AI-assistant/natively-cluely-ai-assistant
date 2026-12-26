@@ -22,6 +22,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { removeProfile } from '../../db/__tests__/_closeDatabases.mjs';
 
 const require = createRequire(import.meta.url);
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -74,7 +75,7 @@ afterEach(() => quiet(() => {
     pipeline.stop();
     pipeline.stopPrimaryReprobe();
     manager.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeProfile(dir);
 }));
 
 const CHOSEN = 7, STAND_IN = 3, OTHER = 5;

@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { removeProfile } from '../../db/__tests__/_closeDatabases.mjs';
 
 const require = createRequire(import.meta.url);
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -35,7 +36,7 @@ const { LLMHelper } = dist('LLMHelper.js');
 const { attachedPictures, resumedPartAddedNothing } = dist('services/meeting/meetingResume.js');
 const { settlePick } = dist('services/meeting/notesCompare.js');
 const { ON_DEVICE_SCREEN_MARK } = dist('context-intelligence/question/on-device-screen.js');
-after(() => { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }); });
+after(() => { removeProfile(dir); });
 
 const db = () => DatabaseManager.getInstance();
 const TALK = ['Can we hold the launch until the billing fix is in?', 'Yes, we move it to the 18th, and the fix goes first.', 'Then I will draft the release notes this week.', 'Agreed, and the demo video comes after that.'];

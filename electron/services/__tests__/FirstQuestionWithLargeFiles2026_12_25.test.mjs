@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { removeProfile } from '../../db/__tests__/_closeDatabases.mjs';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -35,7 +36,7 @@ Database.prototype.prepare = function (sql) {
 after(() => {
   Database.prototype.prepare = prepare;
   if (before === undefined) delete process.env.NATIVELY_TEST_USERDATA; else process.env.NATIVELY_TEST_USERDATA = before;
-  fs.rmSync(tmp, { recursive: true, force: true });
+  removeProfile(tmp);
 });
 
 const DIM = 32, SPACE = `natively:test:${DIM}`;
