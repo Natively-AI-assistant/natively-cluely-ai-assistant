@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { app, globalShortcut, Menu, BrowserWindow, ipcMain } from 'electron';
 import path from 'path';
 import {
@@ -320,30 +321,43 @@ export class KeybindManager {
 
     /** The user's shortcuts are saved but could not be read (another program held the file): read again before the next change, never written over. */
     private unread = false;
-    /** Changed while the file could not be read: written as soon as it can. They were for the session only, and nothing said so (2026-12-27). */
+    /**
+     * Changed, and not in the file yet, because another program held it: in the order of the changes. They were for
+     * the session only, and nothing said so (2026-12-27).
+     */
     private readonly unwritten = new Map<string, string>();
-    private readAgainTimer: ReturnType<typeof setTimeout> | null = null;
+    private writeLaterTimer: ReturnType<typeof setTimeout> | null = null;
+    private writeLaterTries = 0;
 
     /** The saved shortcuts, with the changes made since on top. */
     private readAgain(): void {
         this.load();
         for (const [id, accelerator] of this.unwritten) this.assign(id, accelerator);
-        if (this.unread) return;
-        if (this.unwritten.size > 0) this.save();
-        this.unwritten.clear();
+        if (this.unwritten.size > 0 && this.save()) this.unwritten.clear();
     }
 
-    private readAgainSoon(): void {
-        if (this.readAgainTimer) return;
-        this.readAgainTimer = setTimeout(() => {
-            this.readAgainTimer = null;
-            if (!this.unread) return;
-            this.readAgain();
-            if (this.unread) { this.readAgainSoon(); return; }
-            this.registerGlobalShortcuts();
-            this.broadcastUpdate();
-        }, 5000);
-        this.readAgainTimer.unref?.();
+    /** Asks after 5, 10, 20 … seconds, eight times: a file that is never free is not asked for until the app quits. */
+    private writeLater(): void {
+        if (this.writeLaterTimer || this.writeLaterTries >= 8) return;
+        this.writeLaterTimer = setTimeout(() => {
+            this.writeLaterTimer = null;
+            if (this.unwritten.size === 0) return;
+            // One look first: the reading and writing below wait half a second for a held file, and the app with them.
+            let held = false;
+            try { fs.readFileSync(this.filePath); } catch (error: any) { held = error?.code !== 'ENOENT'; }
+            if (!held) {
+                const wasUnread = this.unread;
+                if (wasUnread) this.readAgain();
+                else if (this.save()) this.unwritten.clear();
+                if (wasUnread && !this.unread) {
+                    this.registerGlobalShortcuts();
+                    this.broadcastUpdate();
+                    this.notifyChordsChanged();
+                }
+            }
+            if (this.unwritten.size > 0) this.writeLater();
+        }, 5000 * 2 ** this.writeLaterTries++);
+        this.writeLaterTimer.unref?.();
     }
 
     private load() {
@@ -423,16 +437,19 @@ export class KeybindManager {
         }
     }
 
-    private save() {
-        if (this.unread) return;
+    /** False when the file could not be written, or must not be: it was never read. */
+    private save(): boolean {
+        if (this.unread) return false;
         try {
             const data = Array.from(this.keybinds.values()).map(kb => ({
                 id: kb.id,
                 accelerator: kb.accelerator
             }));
             writeFileAtomicSync(this.filePath, JSON.stringify(data, null, 2));
+            return true;
         } catch (error) {
             console.error('[KeybindManager] Failed to save keybinds:', error);
+            return false;
         }
     }
 
@@ -462,12 +479,14 @@ export class KeybindManager {
         }
 
         this.assign(id, accelerator);
-        if (this.unread) {
-            this.unwritten.set(id, accelerator);
-            this.readAgainSoon();
+        this.unwritten.delete(id); // the newest change comes last
+        this.unwritten.set(id, accelerator);
+        if (this.save()) {
+            this.unwritten.clear();
+        } else {
+            this.writeLaterTries = 0;
+            this.writeLater();
         }
-
-        this.save();
         this.registerGlobalShortcuts(); // Re-register if it was a global one
         this.broadcastUpdate();
     }
