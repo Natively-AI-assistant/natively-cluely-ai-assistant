@@ -1790,6 +1790,7 @@ export class AppState {
   public endMeetingAudioForQuit(): void {
     this.meetingAudio.end();
     try { this.resourceUsage.runEnded(); } catch { /* never in the way of the exit */ }
+    try { KeybindManager.getInstance().writeNow(); } catch { /* never in the way of the exit */ }
   }
   /** The process ends without a before-quit (restart-app, Windows ending the session): the same, and what is still queued is saved here. */
   public saveMeetingAudioForExit(): void {

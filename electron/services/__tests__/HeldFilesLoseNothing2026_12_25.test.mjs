@@ -234,8 +234,8 @@ test('shortcuts: waiting for the file never holds the app up, and it ends', (t) 
   const looks = fs.readFileSync; let asked = 0;
   fs.readFileSync = (file, ...rest) => { if (String(file).endsWith('keybinds.json')) asked++; return looks(file, ...rest); };
   const t0 = performance.now();
-  try { for (let i = 0; i < 400; i++) t.mock.timers.tick(5000); } finally { fs.readFileSync = looks; }
-  assert.equal(asked, 8, 'one look each time, eight times');
+  try { for (let i = 0; i < 1000; i++) t.mock.timers.tick(5000); } finally { fs.readFileSync = looks; }
+  assert.equal(asked, 60, 'one look each time, for half an hour');
   assert.ok(performance.now() - t0 < 400, 'no waiting inside');
   assert.equal(chords, 0);
   next.setKeybind('chat:clarify', 'CommandOrControl+Shift+6');
@@ -243,4 +243,20 @@ test('shortcuts: waiting for the file never holds the app up, and it ends', (t) 
   t.mock.timers.tick(5000);
   assert.equal(chords, 1, 'the keyboard hook of Windows gets the saved shortcuts too');
   assert.equal(shortcuts().getKeybind('chat:whatToAnswer'), 'CommandOrControl+Shift+9');
+});
+
+test('shortcuts: held for three minutes, or until the app quits, nothing is lost', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const now = shortcuts();
+  hold('renameSync', 'keybinds.json', LONG);
+  now.setKeybind('chat:clarify', 'CommandOrControl+Shift+7');
+  for (let i = 0; i < 36; i++) { hold('readFileSync', 'keybinds.json', LONG); t.mock.timers.tick(5000); }
+  held.clear();
+  for (let i = 0; i < 6; i++) t.mock.timers.tick(5000);
+  assert.equal(shortcuts().getKeybind('chat:clarify'), 'CommandOrControl+Shift+7');
+  hold('renameSync', 'keybinds.json', LONG);
+  now.setKeybind('chat:clarify', 'CommandOrControl+Shift+6');
+  held.clear();
+  now.writeNow();
+  assert.equal(shortcuts().getKeybind('chat:clarify'), 'CommandOrControl+Shift+6');
 });
