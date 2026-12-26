@@ -491,6 +491,8 @@ describe('dollar amounts beside formatting (2026-12-26)', () => {
     'With the discount the subtotal goes from $45,000 to **$40,000**. That is right at the line.',
     "It fell from $45-ish to '$40' in a week.",
     'Two plans: $10/month|$8/month.',
+    'Basic|$10/month|Pro|$20/month',
+    'Basic|$10/month |Pro|$20/month',
     'It would add about $1,700 on top of the **base plan**, so the all-in number is **higher**.',
     'It is $10/month (~$8/month a year), **billed yearly**.',
     'From **$100** to **$200**.',
