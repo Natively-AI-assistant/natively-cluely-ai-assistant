@@ -569,6 +569,19 @@ export function validateImagePath(imagePath: string, userDataPath: string): { is
         return { isValid: true };
     }
 
+    // One folder can have several names: "natively" on disk and "Natively" in
+    // the packaged app, a short Windows name (C:\Users\RUNNER~1), a profile moved
+    // with a junction. So also compare the names the disk itself gives both.
+    // Both have to exist; a name that cannot be read decides nothing.
+    if (userDataPath) {
+        try {
+            const inside = path.relative(fs.realpathSync.native(userDataPath), fs.realpathSync.native(imagePath));
+            if (inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) {
+                return { isValid: true };
+            }
+        } catch { /* judged by the rules below */ }
+    }
+
     // Block Windows drive paths that are outside userData (e.g. C:\Windows\System32,
     // D:\secrets, or another user's profile). Legitimate Windows screenshot paths
     // live under <userData> and were already allowed by the allowlist above.
