@@ -1379,7 +1379,7 @@ import { IntelligenceManager } from "./IntelligenceManager"
 import { SystemAudioCapture } from "./audio/SystemAudioCapture"
 import { MicrophoneCapture } from "./audio/MicrophoneCapture"
 import { AudioDevices } from "./audio/AudioDevices"
-import { isInternalCaptureDevice, resolveRequestedInputDevice } from "./audio/audioDeviceSelection.mjs"
+import { isInternalCaptureDevice, isOutputDeviceGone, resolveRequestedInputDevice } from "./audio/audioDeviceSelection.mjs"
 import { loadNativeModule } from "./audio/nativeModuleLoader"
 import { pickActiveWindow, activeWindowCaptureArea } from "./activeWindowCapture"
 import { GoogleSTT } from "./audio/GoogleSTT"
@@ -6722,6 +6722,22 @@ export class AppState {
     }
   }
 
+  /**
+   * The saved output for a meeting that starts, or none while it is not
+   * connected. The native side opens the default for a missing device anyway
+   * (core_audio.rs, loopback_target.rs), but with its id on record the meeting
+   * does not follow the default from there: headphones connected later take the
+   * other side with them. The choice stays saved for the next meeting.
+   * Not for captures opened later in a meeting: the default-output watcher still
+   * holds the default from its start then, and would open them a second time.
+   */
+  private connectedOutputDeviceId(requested?: string | null): string | null | undefined {
+    const id = this.normalizeDeviceId(requested);
+    if (!id || id === 'sck' || !isOutputDeviceGone(id, AudioDevices.getOutputDevices())) return requested;
+    console.warn(`[Main] Output device "${id}" is not connected. Following the system default.`);
+    return undefined;
+  }
+
   private async reconfigureAudio(
     inputDeviceId?: string | null,
     outputDeviceId?: string | null,
@@ -8944,7 +8960,8 @@ export class AppState {
           if (metadata?.audio) {
             // Follow the meeting app's microphone when the setting is on and no device is pinned (no-op otherwise).
             const followedInput = this.followedInputDeviceId(metadata.audio.inputDeviceId);
-            await this.reconfigureAudio(followedInput, metadata.audio.outputDeviceId);
+            const connectedOutput = this.connectedOutputDeviceId(metadata.audio.outputDeviceId);
+            await this.reconfigureAudio(followedInput, connectedOutput);
             if (!isCurrentMeeting()) {
               abortStaleAudioInit();
               return;
