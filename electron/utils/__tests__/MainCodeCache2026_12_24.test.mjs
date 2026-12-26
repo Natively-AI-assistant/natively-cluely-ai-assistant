@@ -20,7 +20,8 @@ const dist = path.join(repoRoot, 'dist-electron/electron');
 const { codeCachePath, readCodeCache, runWithCodeCache, writeCodeCache } = require(path.join(dist, 'utils/mainCodeCache.js'));
 
 function app(source) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'natively cache '));
+  // require() reports the real path, and macOS's temp folder is a link (/var -> /private/var).
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'natively cache ')));
   const file = path.join(dir, 'main.js');
   fs.writeFileSync(file, source);
   fs.writeFileSync(path.join(dir, 'side.js'), 'module.exports = "side";');
