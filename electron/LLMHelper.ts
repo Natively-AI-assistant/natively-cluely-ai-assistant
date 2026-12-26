@@ -18206,7 +18206,12 @@ let isMultimodal = !!(imagePaths?.length);
             // summaries, which then passed the length check below and were
             // persisted as complete. `outcome` also lets that be DETECTED rather
             // than inferred from the text.
-            const { stream, outcome } = this.streamChatLongForm(`Context:\n${context}`, undefined, undefined, systemPrompt, true);
+            // The stream gives {{TEXT}} the question alone, and a command with only
+            // {{TEXT}} is what Settings asks for: the notes went out as a bare
+            // transcript, without a word of what to write (2026-12-27).
+            const own = this.customProvider;
+            const instructions = own && systemPrompt && !/\{\{\s*SYSTEM_PROMPT\s*\}\}/i.test(own.curlCommand) ? `${systemPrompt}\n\n` : '';
+            const { stream, outcome } = this.streamChatLongForm(`${instructions}Context:\n${context}`, undefined, undefined, systemPrompt, true);
             const collectChunks = async (): Promise<string> => {
               let result = '';
               for await (const chunk of stream) {
