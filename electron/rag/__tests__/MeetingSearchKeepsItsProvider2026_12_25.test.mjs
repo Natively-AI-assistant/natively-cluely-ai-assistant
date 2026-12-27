@@ -98,6 +98,24 @@ test('one text of each meeting is refused: every meeting stays with its provider
     assert.deepEqual(pipeline.fallbackProvider.requests, []);
 });
 
+for (const [name, times] of [
+    ['meetings of different days', (m) => `2026-12-${String(m + 1).padStart(2, '0')} 10:00:00`],
+    ['a second that ends after the first piece', (m, i) => (m < 5 || (m === 5 && i === 0) ? '2026-12-01 10:00:00' : '2026-12-01 10:00:01')],
+]) test(`one refused text in each of several meetings, ${name}: every meeting stays with its provider (2026-12-27)`, async () => {
+    const refuses = provider('natively', HOSTED, (texts) => { if (texts.includes('piece 0 of the meeting')) throw failure(400); });
+    pipeline.provider = refuses;
+    pipeline.fallbackProvider = provider('local', LOCAL);
+    const all = Array.from({ length: 12 }, (_, i) => `m${i}`);
+    all.forEach((id, m) => {
+        meeting(id, 10);
+        db.prepare('SELECT id FROM embedding_queue WHERE meeting_id = ? ORDER BY id').all(id).forEach((row, i) => db.prepare('UPDATE embedding_queue SET created_at = ? WHERE id = ?').run(times(m, i), row.id));
+    });
+    await quiet(() => pipeline.processQueue());
+    assert.deepEqual(all.map(spaceOf), all.map(() => refuses.space));
+    for (const id of all) assert.equal(vectors(id).filter(({ v }) => v).length, 9);
+    assert.deepEqual(pipeline.fallbackProvider.requests, []);
+});
+
 test('a provider that refuses every text is given up after three', async () => {
     const refuses = provider('natively', HOSTED, () => { throw failure(400); });
     pipeline.provider = refuses;
