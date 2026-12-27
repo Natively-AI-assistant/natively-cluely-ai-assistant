@@ -129,7 +129,7 @@ test('a new résumé: nothing prepared from the old one is left, and the job is 
 // Ollama works on one request at a time and gives each up after two minutes, the waiting included. The salary
 // estimate of a new résumé ran beside the preparation of the job: at 65 s an answer only one step was left.
 test('a new résumé on a local model: one request at a time, the salary estimate last, and only for a résumé still in use', { skip }, async () => {
-  const { o, m, calls } = engine();
+  const { o, db, m, calls } = engine();
   await o.ingestDocument(ANNA, 'resume'); await o.ingestDocument(ACME, 'job_description');
   await new Promise((r) => setTimeout(r, 60));
   o.setOneCallAtATimeFn(() => true);
@@ -148,12 +148,29 @@ test('a new résumé on a local model: one request at a time, the salary estimat
   await o.ingestDocument(ANNA, 'resume'); for (let i = 0; i < 400 && !held.reached; i++) await new Promise((r) => setTimeout(r, 5));
   assert.ok(held.reached, 'the preparation is under way'); m.before = async () => {};
   const asked = []; o._estimateAndPersistSalary = async (resume) => { asked.push(resume.identity.name); return null; };
-  const again = o.ingestDocument(BEN, 'resume'); const inUse = () => o.activeResume?.structured_data?.identity?.name;
-  for (let i = 0; i < 400 && inUse() !== 'Ben Ortiz'; i++) await new Promise((r) => setTimeout(r, 5));
-  assert.equal(inUse(), 'Ben Ortiz', 'replaced while the first is still being prepared'); held.open(); await again;
+  // It ends while the new one is stored but not in use yet: its embeddings and stories are still being made.
+  const stored = gate(); o.setEmbedFn(async () => { await stored.wait; return [1, 0, 0, 0]; });
+  const names = () => [db.getDocumentByType('resume')?.structured_data?.identity?.name, o.activeResume?.structured_data?.identity?.name];
+  const again = o.ingestDocument(BEN, 'resume');
+  for (let i = 0; i < 400 && names()[0] !== 'Ben Ortiz'; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(names(), ['Ben Ortiz', 'Anna Kovacs']);
+  held.open(); await new Promise((r) => setTimeout(r, 80)); assert.deepEqual(asked, [], 'not for the one just replaced');
+  stored.open(); await again;
   for (let i = 0; i < 400 && !asked.length; i++) await new Promise((r) => setTimeout(r, 5));
   await new Promise((r) => setTimeout(r, 80));
   assert.deepEqual(asked, ['Ben Ortiz']);
+});
+
+// The amount in memory was given out for whoever's résumé was in use, and after a failed try saved under the new name.
+test('a new résumé: the salary estimate of the old one is not given out, nor stored under the new name', { skip }, async () => {
+  const { o, db } = engine(); const model = o.generateContentFn; let fails = false;
+  o.setGenerateContentFn(async (contents) => { const t = contents.map((c) => c?.text ?? c).join('\n'); if (!/fair market salary range/.test(t)) return model(contents); if (fails) throw new Error('no answer'); return JSON.stringify({ role: 'Engineer', location: 'Lisbon', min: /Anna/.test(t) ? 111 : 222, max: 333, currency: 'EUR', confidence: 'medium' }); });
+  const wait = async (want) => { for (let i = 0; i < 400 && !want(); i++) await new Promise((r) => setTimeout(r, 5)); };
+  await o.ingestDocument(ANNA, 'resume'); await wait(() => o.getResumeSalaryEstimate()); assert.equal(o.getResumeSalaryEstimate().min, 111);
+  fails = true; await o.ingestDocument(BEN, 'resume'); await new Promise((r) => setTimeout(r, 60));
+  assert.equal(o.getResumeSalaryEstimate(), null, 'nothing rather than the amount of someone else');
+  fails = false; const ben = o.activeResume.structured_data;
+  assert.equal((await o._estimateAndPersistSalary(ben, 7, o.generateContentFn)).min, 222); assert.equal(o.getResumeSalaryEstimate().min, 222); assert.equal(db.getSalaryEstimate().estimate.min, 222);
 });
 
 test('a new résumé with a cloud provider: the salary estimate does not wait for the preparation', { skip }, async () => {
@@ -345,7 +362,7 @@ test('a provider that never answers: the job upload comes back after two minutes
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     let done = null;
-    const spin = async (until) => { for (let i = 0; i < 2000 && !until(); i++) await new Promise((r) => setImmediate(r)); };
+    const spin = async (until, turns = Infinity) => { const end = performance.now() + 5000; for (let i = 0; i < turns && performance.now() < end && !until(); i++) await new Promise((r) => setImmediate(r)); };
     void o.ingestDocument(ACME, 'job_description').then((r) => { done = r; });
     await spin(() => o.getAOTPipeline().getStatus().companyResearch === 'running');
     mock.timers.tick(119_000);
@@ -361,7 +378,7 @@ test('a provider that never answers: the job upload comes back after two minutes
     assert.deepEqual(next, { success: true });
     assert.equal(o.activeJD.structured_data.company, 'Nordwind');
     mock.timers.tick(200_000);
-    await spin(() => false);
+    await spin(() => false, 2000);
     assert.equal(o.getAOTPipeline().getStatus().companyResearch, 'done', 'the old one giving up does not mark the new one as failed');
   } finally { mock.timers.reset(); }
 });
