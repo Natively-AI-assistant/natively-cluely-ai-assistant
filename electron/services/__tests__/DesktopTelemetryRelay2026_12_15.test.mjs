@@ -51,6 +51,39 @@ function harness({ statuses = [], token = 'fit1.tok.sig', installId = INSTALL, e
 }
 const rec = (name = 'stt_error', extra = {}) => ({ name, timestamp: new Date('2026-12-15T02:59:00Z').toISOString(), status: 'error', properties: { kind: 'auth' }, ...extra });
 
+// Before the first test: a file that still waits here while its tests already run has no `tmp` yet (seen on a busy PC).
+// ── TelemetryService, the meeting id and the build, bundled from source ──────
+// The private premium folder may be absent (a fork's checkout): never followed, loaded only if something asks.
+const noPremium = { name: 'no-premium', setup(b) { b.onResolve({ filter: /^(?:\.\.\/)+premium(?:\/|$)/ }, (a) => ({ path: a.path, external: true })); } };
+async function bundle(contents, plugins = []) {
+  const out = await build({ stdin: { contents, resolveDir: ROOT, loader: 'ts' }, bundle: true, format: 'cjs', platform: 'node', write: false, logLevel: 'silent', external: ['better-sqlite3', 'keytar', 'sqlite-vec', 'onnxruntime-node', 'onnxruntime-node-decider', 'pdfjs-dist', 'pdf-parse', 'mammoth', 'sharp', '@vectorize-io/hindsight-client', '@huggingface/transformers', 'node-llama-cpp'], plugins: [...plugins, noPremium] });
+  const dir = path.join(ROOT, 'node_modules', '.cache', 'natively-tests');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(fs.mkdtempSync(path.join(dir, 'relay-')), 'bundle.cjs');
+  fs.writeFileSync(file, out.outputFiles[0].text);
+  try { return require(file); } finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
+}
+const stub = (filter, contents) => ({ name: `stub ${filter}`, setup(b) {
+  b.onResolve({ filter }, (a) => ({ path: a.path, namespace: `stub${filter}` }));
+  b.onLoad({ filter: /.*/, namespace: `stub${filter}` }, () => ({ contents, loader: 'js' }));
+} });
+const fakeElectron = (userData) => stub(/^electron$/, `exports.app = { isPackaged: false, getPath: () => ${JSON.stringify(userData)}, getVersion: () => '0', getAppPath: () => '.', isReady: () => true, on() {} }; exports.BrowserWindow = { getAllWindows: () => [] }; exports.safeStorage = { isEncryptionAvailable: () => false }; exports.ipcMain = { handle() {}, on() {} };`);
+const SVC_ENTRY = "export { TelemetryService, telemetryService } from './electron/services/telemetry/TelemetryService';";
+const svcModule = await bundle(SVC_ENTRY);
+const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+const CATALOGUE = [
+  { name: 'rag_hit', tells: 'x', fields: { n: { type: 'number', meaning: 'n' } } },
+  { name: 'overlay_visibility', tells: 'x', routine: true, fields: { n: { type: 'number', meaning: 'n' } } },
+  { name: 'local_only', tells: 'x', relay: false, fields: {} },
+  { name: 'diagnostics_dropped', tells: 'x', fields: { count: { type: 'number', meaning: 'n' }, reason: { type: 'string', meaning: 'r' } } },
+];
+function service(relay, over = {}) {
+  const logFilePath = path.join(tmp('relay-svc-'), 'telemetry.jsonl');
+  const svc = new svcModule.TelemetryService({ logFilePath, catalogue: CATALOGUE, sinks: [{ name: 'natively', enabled: true }], ...over });
+  svc.setRelay(relay);
+  return { svc, local: () => fs.readFileSync(logFilePath, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
+}
+
 describe('desktopRelayCore', () => {
   test('a batch goes to our server with the install token and nothing else that authenticates', async () => {
     const h = harness();
@@ -835,38 +868,6 @@ describe('a long offline spell', () => {
     assert.equal(h.relay.size(), 110);
   });
 });
-
-// ── TelemetryService, the meeting id and the build, bundled from source ──────
-// The private premium folder may be absent (a fork's checkout): never followed, loaded only if something asks.
-const noPremium = { name: 'no-premium', setup(b) { b.onResolve({ filter: /^(?:\.\.\/)+premium(?:\/|$)/ }, (a) => ({ path: a.path, external: true })); } };
-async function bundle(contents, plugins = []) {
-  const out = await build({ stdin: { contents, resolveDir: ROOT, loader: 'ts' }, bundle: true, format: 'cjs', platform: 'node', write: false, logLevel: 'silent', external: ['better-sqlite3', 'keytar', 'sqlite-vec', 'onnxruntime-node', 'onnxruntime-node-decider', 'pdfjs-dist', 'pdf-parse', 'mammoth', 'sharp', '@vectorize-io/hindsight-client', '@huggingface/transformers', 'node-llama-cpp'], plugins: [...plugins, noPremium] });
-  const dir = path.join(ROOT, 'node_modules', '.cache', 'natively-tests');
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(fs.mkdtempSync(path.join(dir, 'relay-')), 'bundle.cjs');
-  fs.writeFileSync(file, out.outputFiles[0].text);
-  try { return require(file); } finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
-}
-const stub = (filter, contents) => ({ name: `stub ${filter}`, setup(b) {
-  b.onResolve({ filter }, (a) => ({ path: a.path, namespace: `stub${filter}` }));
-  b.onLoad({ filter: /.*/, namespace: `stub${filter}` }, () => ({ contents, loader: 'js' }));
-} });
-const fakeElectron = (userData) => stub(/^electron$/, `exports.app = { isPackaged: false, getPath: () => ${JSON.stringify(userData)}, getVersion: () => '0', getAppPath: () => '.', isReady: () => true, on() {} }; exports.BrowserWindow = { getAllWindows: () => [] }; exports.safeStorage = { isEncryptionAvailable: () => false }; exports.ipcMain = { handle() {}, on() {} };`);
-const SVC_ENTRY = "export { TelemetryService, telemetryService } from './electron/services/telemetry/TelemetryService';";
-const svcModule = await bundle(SVC_ENTRY);
-const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
-const CATALOGUE = [
-  { name: 'rag_hit', tells: 'x', fields: { n: { type: 'number', meaning: 'n' } } },
-  { name: 'overlay_visibility', tells: 'x', routine: true, fields: { n: { type: 'number', meaning: 'n' } } },
-  { name: 'local_only', tells: 'x', relay: false, fields: {} },
-  { name: 'diagnostics_dropped', tells: 'x', fields: { count: { type: 'number', meaning: 'n' }, reason: { type: 'string', meaning: 'r' } } },
-];
-function service(relay, over = {}) {
-  const logFilePath = path.join(tmp('relay-svc-'), 'telemetry.jsonl');
-  const svc = new svcModule.TelemetryService({ logFilePath, catalogue: CATALOGUE, sinks: [{ name: 'natively', enabled: true }], ...over });
-  svc.setRelay(relay);
-  return { svc, local: () => fs.readFileSync(logFilePath, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
-}
 
 describe('every event says its order and its meeting', () => {
   test('seq starts at 1 and rises by one for each event that goes to the relay, and for no other', () => {
