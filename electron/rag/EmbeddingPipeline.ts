@@ -959,7 +959,7 @@ export class EmbeddingPipeline {
                 // (the rule scheduleAutoReindex follows for the whole corpus).
                 // reprobePrimaryOnce starts the queue again when it is back.
                 const standInSpace = this.isRunningOnStandIn() ? (this.provider?.space ?? null) : null;
-                const pending = this.db.prepare(`
+                const next = (again: boolean) => this.db.prepare(`
                     SELECT * FROM embedding_queue
                     WHERE status = 'pending'
                       AND (retry_count < @maxRetries OR retry_count = -1)
@@ -968,9 +968,13 @@ export class EmbeddingPipeline {
                           WHERE m.id = embedding_queue.meeting_id
                             AND m.embedding_space IS NOT NULL AND m.embedding_space != @standInSpace
                       ))
-                    ORDER BY created_at ASC, id IN (SELECT value FROM json_each(@refused)) ASC
+                      AND id ${again ? '' : 'NOT '}IN (SELECT value FROM json_each(@refused))
+                    ORDER BY created_at ASC
                     LIMIT 1
                 `).get({ maxRetries: MAX_RETRIES, standInSpace, refused: JSON.stringify([...refused]) }) as any;
+                // Tried again before the texts of the next meeting, a refused one of an older meeting made three in a row
+                // with them, and that meeting went to the on-device model (2026-12-27).
+                const pending = next(false) ?? (refused.size > 0 ? next(true) : undefined);
 
                 if (!pending) {
                     console.log('[EmbeddingPipeline] Queue empty');
@@ -1067,7 +1071,7 @@ export class EmbeddingPipeline {
                     // outage either. The whole meeting went to the on-device model, was not found, and was
                     // paid for again at every start (2026-12-26). Three in a row and nothing taken: it is not the text.
                     const refusesText = !useFallback && pieces.length === 1 && [400, 413, 422].includes(error?.status);
-                    if (refusesText) { refused.add(pending.id); refusedInARow += 1; }
+                    if (refusesText && !refused.has(pending.id)) { refused.add(pending.id); refusedInARow += 1; }
                     if (error?.unusableEmbedding || (refusesText && stamped)) {
                         // The provider answered, with a vector that cannot be
                         // searched (all zeros, or a NaN). It is retried like any
