@@ -1,0 +1,42 @@
+// A request that asks for JSON gets the JSON an own AI wrote. With a response path set, an answer with exactly one
+// list was turned into bullet points for reading, and the part of the app that had asked could not read it any more.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const Module = require('node:module');
+const load = Module._load;
+const home = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-own-json-'));
+Module._load = function (name, ...rest) {
+  return name === 'electron' ? { app: { getPath: () => home, getVersion: () => '0', isPackaged: false, on() {}, whenReady: () => new Promise(() => {}) }, ipcMain: { handle() {}, on() {} }, BrowserWindow: { getAllWindows: () => [] }, safeStorage: { isEncryptionAvailable: () => false }, net: {}, shell: {} } : load.call(this, name, ...rest);
+};
+const { LLMHelper } = require(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../dist-electron/electron/LLMHelper.js'));
+
+let says = '';
+const server = http.createServer((q, r) => { q.resume(); q.on('end', () => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ choices: [{ message: { content: says } }] })); }); });
+await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+after(() => { server.closeAllConnections(); server.close(); fs.rmSync(home, { recursive: true, force: true }); });
+const own = { id: 'own', name: 'Own', responsePath: 'choices[0].message.content', curlCommand: `curl http://127.0.0.1:${server.address().port}/v1 -H "Content-Type: application/json" -d '{"messages":[{"role":"user","content":"{{TEXT}}"}]}'` };
+const helper = (field) => Object.assign(new LLMHelper(), { [field]: own });
+
+for (const field of ['customProvider', 'activeCurlProvider']) {
+  test(`${field}: a list asked for as JSON arrives as JSON`, async () => {
+    for (const answer of [{ facts: [{ person: 'Dana', kind: 'title' }] }, { opening_line: 'Hello', sources: [] }, ['one', 'two'], { query: 'launch date' }]) {
+      says = JSON.stringify(answer);
+      assert.deepEqual(JSON.parse(await helper(field).generateContentStructured('Return JSON only.')), answer);
+    }
+  });
+}
+
+test('an answer a person reads is still shown as text', async () => {
+  says = JSON.stringify({ bullet_points: ['a', 'b'] });
+  const h = helper('customProvider');
+  assert.equal(await h.executeCustomProvider(own.curlCommand, 'q', '', 'q', '', [], own.responsePath), '- a\n- b');
+  assert.equal(await helper('activeCurlProvider').chatWithCurl('q'), '- a\n- b');
+});
