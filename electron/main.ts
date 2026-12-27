@@ -3336,6 +3336,8 @@ export class AppState {
             .filter(Boolean)
             .join('\n\n');
         this.knowledgeOrchestrator.setGenerateContentFn(async (contents: any[]) => {
+          // `plainText`: a sentence to read (the introduction), not JSON.
+          if (contents.some?.((c: any) => c?.plainText === true)) return await llmHelper.generateContentStructured(joinContents(contents), { plainText: true, dataScopes: ['profile_history'] });
           return await llmHelper.generateContentStructured(joinContents(contents), { dataScopes: ['profile_history'] });
         });
 
