@@ -654,21 +654,3 @@ export function flattenStructuredJsonAnswer(answer: string): string | null {
 
     return null;
 }
-
-/**
- * For a caller that asked for JSON: true for the two shapes flattenStructuredJsonAnswer takes apart for good, an object
- * with one list beside other fields (they are lost) and a list of several objects (no JSON is left). Every other shape,
- * a frame around the answer for one, is read as before, because the callers' own readers count on it.
- */
-export function losesFieldsAsText(answer: string): boolean {
-    try {
-        const parsed = JSON.parse(answer);
-        if (!parsed || typeof parsed !== 'object') return false;
-        const values = Object.values(parsed);
-        if (!Array.isArray(parsed) && values.length > 1) return true;
-        const list = Array.isArray(parsed) ? parsed : values[0];
-        return Array.isArray(list) && list.length > 1 && list.every(item => item && typeof item === 'object');
-    } catch {
-        return false;
-    }
-}

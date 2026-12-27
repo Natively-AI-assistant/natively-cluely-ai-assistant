@@ -114,7 +114,7 @@ import { resolveVisionPolicy, readScreenUnderstandingMode, isLocalVisionProvider
 import { profileInterceptAllowedByRoute, modeAnswerType, type StreamRouteOptions } from "./llm/streamContextPolicy"
 import type { ActiveModeDocumentGroundingInfo } from "./services/ModesManager"
 import type { TranscriptTurn } from "./llm/transcriptCleaner"
-import { applyCurlVariables, getByPath, flattenStructuredJsonAnswer, losesFieldsAsText, blockedInfrastructureHost, imageMimeTypeFromPath, type CurlPicture } from './utils/curlUtils';
+import { applyCurlVariables, getByPath, flattenStructuredJsonAnswer, blockedInfrastructureHost, imageMimeTypeFromPath, type CurlPicture } from './utils/curlUtils';
 import { getImageOptimizer } from './services/screen/ImageOptimizer';
 import { isPhoneImagePath, visionImageEdge } from './utils/phoneImage';
 import { NATIVELY_API_JPEG, isPngOrJpeg, preparedJpeg } from './services/screen/preparedJpeg';
@@ -7607,8 +7607,7 @@ let isMultimodal = !!(imagePaths?.length);
     // research, résumé/JD extraction) declares `profile_history`; a denied scope
     // routes to the local model or the call fails — the message IS the profile,
     // so there is nothing to strip and still send.
-    // `opts.plainText`: the answer is a sentence to read, so an own AI's JSON frame around it is taken off.
-    opts?: { preferFast?: boolean; signal?: AbortSignal; dataScopes?: ProviderDataScope[]; plainText?: boolean },
+    opts?: { preferFast?: boolean; signal?: AbortSignal; dataScopes?: ProviderDataScope[] },
   ): Promise<string> {
     const signal = opts?.signal;
     const aborted = () => signal?.aborted === true;
@@ -7754,14 +7753,13 @@ let isMultimodal = !!(imagePaths?.length);
           message,
           '',
           undefined,
-          this.customProvider!.responsePath,
-          !opts?.plainText
+          this.customProvider!.responsePath
         )
       });
     } else if (this.activeCurlProvider && !customProvidersOff) {
       providers.push({
         name: `cURL Provider (${this.activeCurlProvider.name})`,
-        execute: () => this.chatWithCurl(message, undefined, [], !opts?.plainText)
+        execute: () => this.chatWithCurl(message)
       });
     }
 
@@ -9775,7 +9773,7 @@ let isMultimodal = !!(imagePaths?.length);
   private static readonly MAYBE_TOO_MANY_PICTURES = new Set([400, 413, 422]);
 
   // The handler for cURL requests
-  public async chatWithCurl(userMessage: string, systemPrompt?: string, imagePaths: string[] = [], asWritten = false): Promise<string> {
+  public async chatWithCurl(userMessage: string, systemPrompt?: string, imagePaths: string[] = []): Promise<string> {
     if (!this.activeCurlProvider) throw new Error("No cURL provider active");
     this.assertOutboundScopes('custom_curl', userMessage, imagePaths);
 
@@ -9869,12 +9867,12 @@ let isMultimodal = !!(imagePaths?.length);
 
       const answer = getByPath(response.data, responsePath);
 
-      if (typeof answer === 'string') return asWritten && losesFieldsAsText(answer) ? answer : flattenStructuredJsonAnswer(answer) ?? answer;
+      if (typeof answer === 'string') return flattenStructuredJsonAnswer(answer) ?? answer;
       return JSON.stringify(answer); // Fallback if they pointed to an object
 
     } catch (error: any) {
       if (pictures.length > 1 && LLMHelper.MAYBE_TOO_MANY_PICTURES.has(error?.response?.status)) {
-        return this.chatWithCurl(userMessage, systemPrompt, imagePaths.slice(0, 1), asWritten);
+        return this.chatWithCurl(userMessage, systemPrompt, imagePaths.slice(0, 1));
       }
       console.error("[LLMHelper] cURL Execution Error:", error.message);
       return `Error: ${error.message}`;
@@ -9994,8 +9992,6 @@ let isMultimodal = !!(imagePaths?.length);
     context: string,
     imagePaths: string[] = [],
     responsePath?: string,
-    /** The caller reads JSON: see losesFieldsAsText. */
-    asWritten = false,
   ): Promise<string> {
     this.assertOutboundScopes('custom_provider', combinedMessage, imagePaths);
 
@@ -10073,7 +10069,7 @@ let isMultimodal = !!(imagePaths?.length);
         // Before the body is read: an error page that is not JSON hid the status.
         void response.body?.cancel().catch(() => {});
         if (pictures.length > 1 && LLMHelper.MAYBE_TOO_MANY_PICTURES.has(response.status)) {
-          return await this.executeCustomProvider(curlCommand, combinedMessage, systemPrompt, rawUserMessage, context, imagePaths.slice(0, 1), responsePath, asWritten);
+          return await this.executeCustomProvider(curlCommand, combinedMessage, systemPrompt, rawUserMessage, context, imagePaths.slice(0, 1), responsePath);
         }
         throw new Error(`Custom Provider HTTP ${response.status}`);
       }
@@ -10081,7 +10077,7 @@ let isMultimodal = !!(imagePaths?.length);
 
       // 6. Extract Answer — the user's configured responsePath first, then the
       //    shape heuristics. See extractCustomAnswer.
-      const extracted = this.extractCustomAnswer(data, responsePath, true, asWritten);
+      const extracted = this.extractCustomAnswer(data, responsePath);
       console.log(`[LLMHelper] Custom Provider extracted text length: ${extracted.length}`);
       return extracted;
     } catch (error) {
@@ -10106,7 +10102,7 @@ let isMultimodal = !!(imagePaths?.length);
    * to shape detection rather than surfacing raw JSON, so a stale path degrades
    * to the previous behavior instead of breaking a working provider.
    */
-  private extractCustomAnswer(data: any, responsePath?: string, warnOnMiss = true, asWritten = false): string {
+  private extractCustomAnswer(data: any, responsePath?: string, warnOnMiss = true): string {
     if (responsePath) {
       const answer = getByPath(data, responsePath);
       // A path that resolves to an EMPTY string is treated as a miss, not as an
@@ -10116,7 +10112,7 @@ let isMultimodal = !!(imagePaths?.length);
       // still produced text via shape detection. Returning '' here would make
       // a working provider start yielding blank answers.
       if (typeof answer === 'string' && answer.length > 0) {
-        return asWritten && losesFieldsAsText(answer) ? answer : flattenStructuredJsonAnswer(answer) ?? answer;
+        return flattenStructuredJsonAnswer(answer) ?? answer;
       }
       // A non-string hit is serialized only on the WHOLE-RESPONSE path. On the
       // per-line streaming path this same branch emitted raw JSON straight into
