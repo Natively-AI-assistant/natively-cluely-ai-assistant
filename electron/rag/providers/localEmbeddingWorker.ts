@@ -198,6 +198,9 @@ async function ensureLoaded(msg: any): Promise<void> {
   }
 }
 
+/** Groups of documents, one after the other: taking turns they would all end late, each past the deadline of its request. */
+let groups: Promise<unknown> = Promise.resolve();
+
 parentPort.on('message', async (msg: any) => {
   if (msg?.type === 'shutdown') {
     // Cooperative stop — see electron/utils/onnxWorkerShutdown.ts. The host
@@ -254,11 +257,17 @@ parentPort.on('message', async (msg: any) => {
       // on the q8 ONNX, a mixed-length batch gives each text a different vector from the same text embedded alone
       // (cosine 0.934-0.957), and queries embed singly, so documents and queries would lie in inconsistent spaces. The
       // others differ less (0.997) but gain more: a group of 16 full pages held a question back for 5.5 s, past its limit
-      // of three, and one by one it is also faster, nothing is padded (16 pages 5.7 -> 5.1 s, 16 paragraphs
-      // 0.48 -> 0.32 s, 2026-12-27). Enforced here so no caller's batch size can undo it.
+      // of three, and one by one is not slower, nothing is padded
+      // (2026-12-27). Enforced here so no caller's batch size can undo it.
       const vectors: number[][] = [];
-      for (const text of texts) {
-        // Whoever asked meanwhile comes first.
+      let endOfGroup = () => {};
+      if (texts.length > 1) {
+        const before = groups;
+        groups = new Promise<void>((resolve) => { endOfGroup = resolve; });
+        await before;
+      }
+      try { for (const text of texts) {
+        // A question asked meanwhile comes first.
         if (vectors.length > 0) await new Promise((resolve) => setImmediate(resolve));
         const one = await pipe([text], { pooling: onnxPooling, normalize: true });
         // Width from the tensor, and batch x width ASSERTED (embeddingTensorSlice).
@@ -266,7 +275,7 @@ parentPort.on('message', async (msg: any) => {
         // batch item; item 0 still looked perfect, so a first-vector check could
         // not see it.
         vectors.push(sliceEmbeddingTensor(one, 1, currentDimensions, currentModelId)[0]);
-      }
+      } } finally { endOfGroup(); }
       parentPort!.postMessage({ type: 'result', requestId: msg.requestId, vectors, dimensions: vectors[0]?.length });
       textsSinceCollected += texts.length;
       const many = textsSinceCollected >= TEXTS_WORTH_COLLECTING;
