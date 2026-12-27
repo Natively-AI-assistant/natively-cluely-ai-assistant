@@ -114,7 +114,7 @@ import { resolveVisionPolicy, readScreenUnderstandingMode, isLocalVisionProvider
 import { profileInterceptAllowedByRoute, modeAnswerType, type StreamRouteOptions } from "./llm/streamContextPolicy"
 import type { ActiveModeDocumentGroundingInfo } from "./services/ModesManager"
 import type { TranscriptTurn } from "./llm/transcriptCleaner"
-import { applyCurlVariables, getByPath, flattenStructuredJsonAnswer, blockedInfrastructureHost, imageMimeTypeFromPath, type CurlPicture } from './utils/curlUtils';
+import { applyCurlVariables, getByPath, flattenStructuredJsonAnswer, jsonInsideOneField, blockedInfrastructureHost, imageMimeTypeFromPath, type CurlPicture } from './utils/curlUtils';
 import { getImageOptimizer } from './services/screen/ImageOptimizer';
 import { isPhoneImagePath, visionImageEdge } from './utils/phoneImage';
 import { NATIVELY_API_JPEG, isPngOrJpeg, preparedJpeg } from './services/screen/preparedJpeg';
@@ -7607,7 +7607,8 @@ let isMultimodal = !!(imagePaths?.length);
     // research, résumé/JD extraction) declares `profile_history`; a denied scope
     // routes to the local model or the call fails — the message IS the profile,
     // so there is nothing to strip and still send.
-    opts?: { preferFast?: boolean; signal?: AbortSignal; dataScopes?: ProviderDataScope[] },
+    // `opts.plainText`: the answer is a sentence to read, so an own AI's JSON frame around it is taken off.
+    opts?: { preferFast?: boolean; signal?: AbortSignal; dataScopes?: ProviderDataScope[]; plainText?: boolean },
   ): Promise<string> {
     const signal = opts?.signal;
     const aborted = () => signal?.aborted === true;
@@ -7754,13 +7755,13 @@ let isMultimodal = !!(imagePaths?.length);
           '',
           undefined,
           this.customProvider!.responsePath,
-          true
+          !opts?.plainText
         )
       });
     } else if (this.activeCurlProvider && !customProvidersOff) {
       providers.push({
         name: `cURL Provider (${this.activeCurlProvider.name})`,
-        execute: () => this.chatWithCurl(message, undefined, [], true)
+        execute: () => this.chatWithCurl(message, undefined, [], !opts?.plainText)
       });
     }
 
@@ -9868,7 +9869,7 @@ let isMultimodal = !!(imagePaths?.length);
 
       const answer = getByPath(response.data, responsePath);
 
-      if (typeof answer === 'string') return asWritten ? answer : flattenStructuredJsonAnswer(answer) ?? answer;
+      if (typeof answer === 'string') return (asWritten ? jsonInsideOneField(answer) : flattenStructuredJsonAnswer(answer)) ?? answer;
       return JSON.stringify(answer); // Fallback if they pointed to an object
 
     } catch (error: any) {
@@ -10115,7 +10116,7 @@ let isMultimodal = !!(imagePaths?.length);
       // still produced text via shape detection. Returning '' here would make
       // a working provider start yielding blank answers.
       if (typeof answer === 'string' && answer.length > 0) {
-        return asWritten ? answer : flattenStructuredJsonAnswer(answer) ?? answer;
+        return (asWritten ? jsonInsideOneField(answer) : flattenStructuredJsonAnswer(answer)) ?? answer;
       }
       // A non-string hit is serialized only on the WHOLE-RESPONSE path. On the
       // per-line streaming path this same branch emitted raw JSON straight into

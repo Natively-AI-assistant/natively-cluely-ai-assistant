@@ -654,3 +654,19 @@ export function flattenStructuredJsonAnswer(answer: string): string | null {
 
     return null;
 }
+
+/**
+ * For a caller that asked for JSON: an endpoint with a fixed schema puts it, as text, into its one field
+ * ('{"answer": "{\"jobs\": []}"}'). Gives what is inside, or null when the answer is not such a frame.
+ */
+export function jsonInsideOneField(answer: string): string | null {
+    try {
+        const parsed = JSON.parse(answer);
+        const values = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.values(parsed) : [];
+        if (values.length !== 1 || typeof values[0] !== 'string') return null;
+        const inside = JSON.parse(values[0]);
+        return inside && typeof inside === 'object' ? values[0] : null;
+    } catch {
+        return null;
+    }
+}
