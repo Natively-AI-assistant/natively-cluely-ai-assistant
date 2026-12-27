@@ -27,7 +27,7 @@ const helper = (field) => Object.assign(new LLMHelper(), { [field]: own });
 
 for (const field of ['customProvider', 'activeCurlProvider']) {
   test(`${field}: a list asked for as JSON arrives as JSON`, async () => {
-    for (const answer of [{ facts: [{ person: 'Dana', kind: 'title' }] }, { opening_line: 'Hello', sources: [] }, ['one', 'two'], { query: 'launch date' }]) {
+    for (const answer of [{ facts: [{ person: 'Dana' }, { person: 'Lee' }] }, { opening_line: 'Hello', sources: [] }, [{ gap: 'Go' }, { gap: 'Kafka' }]]) {
       says = JSON.stringify(answer);
       assert.deepEqual(JSON.parse(await helper(field).generateContentStructured('Return JSON only.')), answer);
     }
@@ -56,4 +56,12 @@ test('the introduction and the line above a passage are asked for as text', () =
   assert.match(src('premium/electron/knowledge/ContextAssembler.ts'), /generateContentFn\(\[\{ text: prompt, plainText: true \}\]\);\s*return response\.trim\(\)/);
   assert.match(src('premium/electron/knowledge/KnowledgeOrchestrator.ts'), /const header = await this\.generateContentFn\(\[\{ text: prompt, plainText: true \}\]\)/);
   assert.match(src('electron/main.ts'), /setGenerateContentFn\([\s\S]{0,200}c\?\.plainText === true\)\) return await llmHelper\.generateContentStructured\(joinContents\(contents\), \{ plainText: true, dataScopes: \['profile_history'\] \}\)/);
+});
+
+test('every other shape reaches the reader as in 3.3.3', async () => {
+  const letter = '{"greeting":"Dear team","closing":"Thanks"}';
+  for (const [answer, read] of [
+    [{ answer: '```json\n' + letter + '\n```' }, '```json\n' + letter + '\n```'], [{ answer: `Here it is: ${letter}` }, `Here it is: ${letter}`], [{ query: 'launch date' }, 'launch date'],
+    [[JSON.parse(letter)], `- ${letter}`], [{ result: [JSON.parse(letter)] }, `- ${letter}`], [{ bullet_points: [letter] }, `- ${letter}`], [{ bullet_points: ['one', 'two'] }, '- one\n- two'], [['one', 'two'], '- one\n- two'],
+  ]) { says = JSON.stringify(answer); for (const field of ['customProvider', 'activeCurlProvider']) assert.equal((await helper(field).generateContentStructured('Return JSON only.')).trim(), read); }
 });
