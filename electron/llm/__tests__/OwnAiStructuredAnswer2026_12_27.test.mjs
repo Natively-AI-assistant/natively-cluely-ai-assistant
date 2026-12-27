@@ -40,3 +40,20 @@ test('an answer a person reads is still shown as text', async () => {
   assert.equal(await h.executeCustomProvider(own.curlCommand, 'q', '', 'q', '', [], own.responsePath), '- a\n- b');
   assert.equal(await helper('activeCurlProvider').chatWithCurl('q'), '- a\n- b');
 });
+
+for (const field of ['customProvider', 'activeCurlProvider']) {
+  test(`${field}: an AI that puts every answer into one field`, async () => {
+    const inner = { identity: { name: 'Dana' }, experience: [{ role: 'Engineer' }] };
+    says = JSON.stringify({ answer: JSON.stringify(inner) });
+    assert.deepEqual(JSON.parse(await helper(field).generateContentStructured('Return JSON only.')), inner);
+    says = JSON.stringify({ answer: "I'm Dana, an engineer." });
+    assert.equal(await helper(field).generateContentStructured('Introduce yourself.', { plainText: true }), "I'm Dana, an engineer.");
+  });
+}
+
+test('the introduction and the line above a passage are asked for as text', () => {
+  const src = (f) => fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..', f), 'utf8');
+  assert.match(src('premium/electron/knowledge/ContextAssembler.ts'), /generateContentFn\(\[\{ text: prompt, plainText: true \}\]\);\s*return response\.trim\(\)/);
+  assert.match(src('premium/electron/knowledge/KnowledgeOrchestrator.ts'), /const header = await this\.generateContentFn\(\[\{ text: prompt, plainText: true \}\]\)/);
+  assert.match(src('electron/main.ts'), /setGenerateContentFn\([\s\S]{0,200}c\?\.plainText === true\)\) return await llmHelper\.generateContentStructured\(joinContents\(contents\), \{ plainText: true, dataScopes: \['profile_history'\] \}\)/);
+});
