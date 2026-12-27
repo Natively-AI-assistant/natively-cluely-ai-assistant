@@ -81,7 +81,7 @@ describe('recordLiveTurn', () => {
     // …and the record really is still being written: its request reaches the
     // daemon and is held open, with the turn already in history. (`<= 1` was
     // true for 0, so "in flight" was never observed.)
-    assert.equal(await until(() => ollama.chats().length === 1, 15_000), true, 'the record request never reached the daemon');
+    assert.equal(await until(() => ollama.chats().length === 1, 2000), true, 'the record request never reached the daemon');
     assert.equal(turns()[0].screen, SCREEN_BEING_READ, 'still pending while the request is held');
     // The slow model finishes: its text lands on that same turn. (Also ends
     // the request inside this test — one left in flight fails when the daemon
