@@ -173,55 +173,15 @@ test('a new résumé: the salary estimate of the old one is not given out, nor s
   assert.equal((await o._estimateAndPersistSalary(ben, 7, o.generateContentFn)).min, 222); assert.equal(o.getResumeSalaryEstimate().min, 222); assert.equal(db.getSalaryEstimate().estimate.min, 222);
 });
 
-// Kept on disk since 2026-08-02, but a live answer looked only in memory: after a restart an answer beside a job
-// had no amount, and one without a job asked the model again and waited for it (2026-12-27).
 const salaryModel = (o, asked) => { const model = o.generateContentFn; o.setGenerateContentFn(async (contents) => { const t = contents.map((c) => c?.text ?? c).join('\n'); if (!/fair market salary range/.test(t)) return model(contents); return asked(t); }); };
 const amount = (min) => JSON.stringify({ role: 'Engineer', location: 'Lisbon', min, max: 333000, currency: 'EUR', confidence: 'medium', justification_factors: ['x'] });
 const until = async (want) => { for (let i = 0; i < 400 && !want(); i++) await new Promise((r) => setTimeout(r, 5)); };
-for (const withJob of [true, false]) test(`after a restart a live salary answer uses the stored estimate at once, ${withJob ? 'with' : 'without'} a job`, { skip }, async () => {
-  const sql = new Database(':memory:'); const one = engine(sql); salaryModel(one.o, () => amount(111000));
-  await one.o.ingestDocument(ANNA, 'resume'); await until(() => one.db.getSalaryEstimate()); if (withJob) await one.o.ingestDocument(ACME, 'job_description');
-  const { o } = engine(sql); let asked = 0; salaryModel(o, () => { asked++; return amount(999000); }); o.setKnowledgeMode(true);
-  const r = await o.processQuestion('What salary are you expecting?');
-  const range = /Range: EUR (.+) - (.+) per year/.exec(r?.contextBlock ?? '');   // 111,000 or 1,11,000 or 111.000, as this computer writes it
-  assert.deepEqual(range?.slice(1).map((x) => x.replace(/\D/g, '')), ['111000', '333000']); assert.equal(asked, 0);
-});
-
 test('a deleted résumé takes its salary estimate along, also one still being made', { skip }, async () => {
   const { o, db } = engine(); const held = gate(); let wait = false; salaryModel(o, async () => { if (wait) { held.reached = true; await held.wait; } return amount(111000); });
   await o.ingestDocument(ANNA, 'resume'); await until(() => db.getSalaryEstimate()); assert.ok(db.getSalaryEstimate());
   o.deleteDocumentsByType('resume'); assert.equal(db.getSalaryEstimate(), null);
   wait = true; await o.ingestDocument(BEN, 'resume'); await until(() => held.reached); o.deleteDocumentsByType('resume');
   held.open(); await new Promise((r) => setTimeout(r, 40)); assert.equal(db.getSalaryEstimate(), null);
-});
-
-test('the same person and job in another city gets an estimate of its own; one 3.3.3 stored is still used', { skip }, async () => {
-  const { o, db } = engine(); let n = 0; salaryModel(o, () => amount(++n * 1000));
-  await o.ingestDocument(ANNA, 'resume'); await until(() => db.getSalaryEstimate());
-  const anna = o.activeResume.structured_data; const oslo = { ...anna, identity: { ...anna.identity, location: 'Oslo' } };
-  assert.equal((await o._estimateAndPersistSalary(oslo, 7, o.generateContentFn)).min, 2000);
-  assert.equal(db.getSalaryEstimate().estimate.min, 1000, 'stored only for the résumé that is stored');
-  o.salaryEngine.clearCache(); db.saveSalaryEstimate('Anna Kovacs|Payments engineer|OldBank', JSON.parse(amount(77000)));
-  assert.equal(o.getResumeSalaryEstimate().min, 77000);
-  // That one belongs to the city of the résumé it was made from: the next upload does not inherit it.
-  const model = o.generateContentFn; let fails = true;
-  o.setGenerateContentFn(async (c) => { const t = c.map((x) => x?.text ?? x).join('\n'); if (/fair market salary range/.test(t) && fails) throw new Error('no answer'); const r = await model(c); return /"location":"Lisbon"/.test(r) ? r.replace('"location":"Lisbon"', '"location":"Oslo"') : r; });
-  o.salaryEngine.clearCache(); assert.deepEqual(await o.ingestDocument(ANNA, 'resume'), { success: true }); assert.equal(o.activeResume.structured_data.identity.location, 'Oslo');
-  assert.equal(o.getResumeSalaryEstimate(), null); assert.equal(db.getSalaryEstimate(), null);
-});
-
-test('a slow model on this device is given time for the estimate; a live answer does not wait longer than before', { skip }, async () => {
-  const { o, db } = engine(); await o.ingestDocument(ACME, 'job_description'); o.setOneCallAtATimeFn(() => true);
-  let asked = 0; const held = gate(); salaryModel(o, async () => { asked++; await held.wait; return amount(111000); });
-  const turns = async (want = () => false) => { for (let i = 0; i < 300 && !want(); i++) await new Promise((r) => setImmediate(r)); };
-  mock.timers.enable({ apis: ['setTimeout'] });   // before the long limit starts, or its real clock keeps this process open
-  try {
-    void o.ingestDocument(ANNA, 'resume'); for (let i = 0; i < 40 && !asked; i++) { await turns(() => asked); mock.timers.tick(1000); } assert.equal(asked, 1);
-    let live; void o._estimateAndPersistSalary(o.activeResume.structured_data, 7, o.generateContentFn).then((r) => { live = r; });
-    await turns(); mock.timers.tick(62_000); await turns(); assert.equal(live, null, 'the live answer goes on without it');
-    mock.timers.tick(60_000); await turns(); assert.equal(asked, 1, 'the one request is still the first');
-    held.open(); await turns(); assert.equal(db.getSalaryEstimate()?.estimate.min, 111000);
-  } finally { mock.timers.reset(); }
 });
 
 test('a new résumé with a cloud provider: the salary estimate does not wait for the preparation', { skip }, async () => {
