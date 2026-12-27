@@ -114,7 +114,7 @@ import { resolveVisionPolicy, readScreenUnderstandingMode, isLocalVisionProvider
 import { profileInterceptAllowedByRoute, modeAnswerType, type StreamRouteOptions } from "./llm/streamContextPolicy"
 import type { ActiveModeDocumentGroundingInfo } from "./services/ModesManager"
 import type { TranscriptTurn } from "./llm/transcriptCleaner"
-import { applyCurlVariables, getByPath, flattenStructuredJsonAnswer, jsonInsideOneField, blockedInfrastructureHost, imageMimeTypeFromPath, type CurlPicture } from './utils/curlUtils';
+import { applyCurlVariables, getByPath, flattenStructuredJsonAnswer, losesFieldsAsText, blockedInfrastructureHost, imageMimeTypeFromPath, type CurlPicture } from './utils/curlUtils';
 import { getImageOptimizer } from './services/screen/ImageOptimizer';
 import { isPhoneImagePath, visionImageEdge } from './utils/phoneImage';
 import { NATIVELY_API_JPEG, isPngOrJpeg, preparedJpeg } from './services/screen/preparedJpeg';
@@ -9869,7 +9869,7 @@ let isMultimodal = !!(imagePaths?.length);
 
       const answer = getByPath(response.data, responsePath);
 
-      if (typeof answer === 'string') return (asWritten ? jsonInsideOneField(answer) : flattenStructuredJsonAnswer(answer)) ?? answer;
+      if (typeof answer === 'string') return asWritten && losesFieldsAsText(answer) ? answer : flattenStructuredJsonAnswer(answer) ?? answer;
       return JSON.stringify(answer); // Fallback if they pointed to an object
 
     } catch (error: any) {
@@ -9994,7 +9994,7 @@ let isMultimodal = !!(imagePaths?.length);
     context: string,
     imagePaths: string[] = [],
     responsePath?: string,
-    /** The caller reads JSON: a list stays a list and is not made into bullet points. */
+    /** The caller reads JSON: see losesFieldsAsText. */
     asWritten = false,
   ): Promise<string> {
     this.assertOutboundScopes('custom_provider', combinedMessage, imagePaths);
@@ -10116,7 +10116,7 @@ let isMultimodal = !!(imagePaths?.length);
       // still produced text via shape detection. Returning '' here would make
       // a working provider start yielding blank answers.
       if (typeof answer === 'string' && answer.length > 0) {
-        return (asWritten ? jsonInsideOneField(answer) : flattenStructuredJsonAnswer(answer)) ?? answer;
+        return asWritten && losesFieldsAsText(answer) ? answer : flattenStructuredJsonAnswer(answer) ?? answer;
       }
       // A non-string hit is serialized only on the WHOLE-RESPONSE path. On the
       // per-line streaming path this same branch emitted raw JSON straight into
