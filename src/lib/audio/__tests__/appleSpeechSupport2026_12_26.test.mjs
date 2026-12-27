@@ -29,5 +29,8 @@ test('the note for an older Mac is translated in every language', () => {
 test('the version Settings reads is the system\'s own number', () => {
   const src = read('electron/ipcHandlers.ts');
   const at = src.indexOf("safeHandle('get-os-version'");
-  assert.match(src.slice(at, at + 500), /macOS \$\{process\.getSystemVersion\(\)\.split\('\.'\)\[0\]\}/);
+  const handler = src.slice(at, src.indexOf("platform === 'win32'", at));
+  assert.match(handler, /\.getSystemVersion\?\.\(\)/);
+  assert.match(handler, /macOS \$\{version\.split\('\.'\)\[0\]/);
+  assert.doesNotMatch(handler, /os\.release\(\)\.split/, 'worked out from the kernel, macOS 27 came out as 28');
 });
