@@ -656,17 +656,19 @@ export function flattenStructuredJsonAnswer(answer: string): string | null {
 }
 
 /**
- * For a caller that asked for JSON: an endpoint with a fixed schema puts it, as text, into its one field
- * ('{"answer": "{\"jobs\": []}"}'). Gives what is inside, or null when the answer is not such a frame.
+ * For a caller that asked for JSON: true for the two shapes flattenStructuredJsonAnswer takes apart for good, an object
+ * with one list beside other fields (they are lost) and a list of several objects (no JSON is left). Every other shape,
+ * a frame around the answer for one, is read as before, because the callers' own readers count on it.
  */
-export function jsonInsideOneField(answer: string): string | null {
+export function losesFieldsAsText(answer: string): boolean {
     try {
         const parsed = JSON.parse(answer);
-        const values = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? Object.values(parsed) : [];
-        if (values.length !== 1 || typeof values[0] !== 'string') return null;
-        const inside = JSON.parse(values[0]);
-        return inside && typeof inside === 'object' ? values[0] : null;
+        if (!parsed || typeof parsed !== 'object') return false;
+        const values = Object.values(parsed);
+        if (!Array.isArray(parsed) && values.length > 1) return true;
+        const list = Array.isArray(parsed) ? parsed : values[0];
+        return Array.isArray(list) && list.length > 1 && list.every(item => item && typeof item === 'object');
     } catch {
-        return null;
+        return false;
     }
 }
