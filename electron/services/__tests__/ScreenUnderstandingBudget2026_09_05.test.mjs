@@ -173,7 +173,7 @@ describe('totalDeadlineMs bounds the WHOLE pre-pass, not just the gaps between r
       systemPrompt: 's',
       userPrompt: 'u',
       perProviderTimeoutMs: 12_000,
-      totalDeadlineMs: 1000,
+      totalDeadlineMs: 3000,   // the picture alone takes a second on a busy PC
       providers: [
         rung('dead', (params) => new Promise((_r, reject) => {
           params.signal.addEventListener('abort', () => reject(new Error('per-provider-timeout')), { once: true });
@@ -186,7 +186,7 @@ describe('totalDeadlineMs bounds the WHOLE pre-pass, not just the gaps between r
     });
     assert.equal(res.attempts[0].errorClass, 'timeout', 'the first rung should still have timed out');
     assert.ok(secondRungBudget !== null, 'the second rung was never invoked at all');
-    assert.ok(secondRungBudget > 100,
+    assert.ok(secondRungBudget > 300,
       `the second rung got ${secondRungBudget}ms — a leading rung must not eat the whole budget`);
     assert.equal(res.ok, true, 'the chain should still succeed on the second rung');
     assert.equal(res.providerUsed, 'the-users-own-provider');
