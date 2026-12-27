@@ -126,6 +126,9 @@ describe('LocalEmbeddingProvider — real bundled model, real Worker (no mocks)'
       const question = provider.embedQuery('Which part does page 3 describe?').then((v) => { order.push('question'); return v; });
       const [vectors] = await Promise.all([group, question]);
       assert.deepEqual(order, ['question', 'group']);
+      // Two groups do not take turns: the first is ready well before the second.
+      const t0 = performance.now(); const ready = await Promise.all([provider.embedBatch(pages), provider.embedBatch(pages)].map((g) => g.then(() => performance.now() - t0)));
+      assert.ok(ready[0] < ready[1] * 0.75, `${ready.map(Math.round)}`);
       assert.equal(vectors.length, 12);
       assert.ok(cosineSim(vectors[3], await provider.embed(pages[3])) > 0.99999, 'in a group a text has the vector it has alone');
     },
