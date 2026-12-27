@@ -68,9 +68,10 @@ describe('LocalEmbeddingProvider — real bundled model, real Worker (no mocks)'
   test(
     'embed() delegates to the actual worker_threads.Worker and produces normalized, semantically-sane vectors',
     { skip: !MODEL_PRESENT ? `${BUNDLED_LOCAL_EMBEDDING.modelId} not downloaded` : false },
-    async () => {
+    async (t) => {
       const { LocalEmbeddingProvider } = await loadProvider();
       const provider = new LocalEmbeddingProvider();
+      t.after(() => provider.dispose());   // only two models may be loaded at once
 
       const available = await provider.isAvailable();
       assert.equal(available, true, 'bundled embedder should load through the real worker');
@@ -100,13 +101,33 @@ describe('LocalEmbeddingProvider — real bundled model, real Worker (no mocks)'
   test(
     'embedBatch() batches multiple texts through the same worker round-trip',
     { skip: !MODEL_PRESENT ? `${BUNDLED_LOCAL_EMBEDDING.modelId} not downloaded` : false },
-    async () => {
+    async (t) => {
       const { LocalEmbeddingProvider } = await loadProvider();
       const provider = new LocalEmbeddingProvider();
+      t.after(() => provider.dispose());   // only two models may be loaded at once
 
       const vectors = await provider.embedBatch(['one', 'two', 'three']);
       assert.equal(vectors.length, 3);
       for (const v of vectors) assert.equal(v.length, WIDTH);
+    },
+  );
+
+  test(
+    'a question asked while a group of documents is read is answered before the group (2026-12-27)',
+    { skip: !MODEL_PRESENT ? `${BUNDLED_LOCAL_EMBEDDING.modelId} not downloaded` : false },
+    async (t) => {
+      const { LocalEmbeddingProvider } = await loadProvider();
+      const provider = new LocalEmbeddingProvider();
+      t.after(() => provider.dispose());   // only two models may be loaded at once
+      await provider.embed('warm');
+      const pages = Array.from({ length: 12 }, (_, i) => `Page ${i}: the report describes part ${i} of the plant. `.repeat(30));
+      const order = [];
+      const group = provider.embedBatch(pages).then((v) => { order.push('group'); return v; });
+      const question = provider.embedQuery('Which part does page 3 describe?').then((v) => { order.push('question'); return v; });
+      const [vectors] = await Promise.all([group, question]);
+      assert.deepEqual(order, ['question', 'group']);
+      assert.equal(vectors.length, 12);
+      assert.ok(cosineSim(vectors[3], await provider.embed(pages[3])) > 0.99999, 'in a group a text has the vector it has alone');
     },
   );
 });

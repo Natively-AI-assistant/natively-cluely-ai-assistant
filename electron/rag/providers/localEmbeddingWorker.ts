@@ -250,27 +250,22 @@ parentPort.on('message', async (msg: any) => {
       // left padding, which the Qwen3 tokenizer config declares and
       // transformers.js reads.
       const onnxPooling = currentPooling === 'last' ? 'last_token' : currentPooling;
-      // Last-token (decoder, Qwen3-Embedding) models are embedded ONE TEXT PER
-      // RUN. Measured 2026-09-22 on the q8 ONNX: a mixed-length batch gives each
-      // text a different vector from the same text embedded alone (cosine
-      // 0.934-0.957; identical-length texts: 1.00000), even for the unpadded
-      // longest item, so it is not only pad positions. Indexing batches and
-      // queries embed singly, so batching would put documents and queries in
-      // inconsistent spaces. Enforced here so no caller's batch size can undo it.
-      let vectors: number[][];
-      if (onnxPooling === 'last_token' && texts.length > 1) {
-        vectors = [];
-        for (const text of texts) {
-          const one = await pipe([text], { pooling: onnxPooling, normalize: true });
-          vectors.push(sliceEmbeddingTensor(one, 1, currentDimensions, currentModelId)[0]);
-        }
-      } else {
-        const output = await pipe(texts, { pooling: onnxPooling, normalize: true });
+      // ONE TEXT PER RUN, for every model. Last-token (decoder, Qwen3-Embedding) models always were: measured 2026-09-22
+      // on the q8 ONNX, a mixed-length batch gives each text a different vector from the same text embedded alone
+      // (cosine 0.934-0.957), and queries embed singly, so documents and queries would lie in inconsistent spaces. The
+      // others differ less (0.997) but gain more: a group of 16 full pages held a question back for 5.5 s, past its limit
+      // of three, and one by one it is also faster, nothing is padded (16 pages 5.7 -> 5.1 s, 16 paragraphs
+      // 0.48 -> 0.32 s, 2026-12-27). Enforced here so no caller's batch size can undo it.
+      const vectors: number[][] = [];
+      for (const text of texts) {
+        // Whoever asked meanwhile comes first.
+        if (vectors.length > 0) await new Promise((resolve) => setImmediate(resolve));
+        const one = await pipe([text], { pooling: onnxPooling, normalize: true });
         // Width from the tensor, and batch x width ASSERTED (embeddingTensorSlice).
         // A hardcoded width once handed every 768-d vector the bytes of another
         // batch item; item 0 still looked perfect, so a first-vector check could
         // not see it.
-        vectors = sliceEmbeddingTensor(output, texts.length, currentDimensions, currentModelId);
+        vectors.push(sliceEmbeddingTensor(one, 1, currentDimensions, currentModelId)[0]);
       }
       parentPort!.postMessage({ type: 'result', requestId: msg.requestId, vectors, dimensions: vectors[0]?.length });
       textsSinceCollected += texts.length;
