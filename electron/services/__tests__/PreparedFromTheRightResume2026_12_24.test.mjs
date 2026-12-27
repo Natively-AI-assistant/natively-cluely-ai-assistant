@@ -144,10 +144,13 @@ test('a new résumé on a local model: one request at a time, the salary estimat
   assert.equal(estimates, 1); assert.equal(most, 1, 'never two requests at once');
 
   // Replaced again before the preparation ended: the first one's salary is not asked for any more.
-  estimates = 0; const held = gate(); m.before = async (kind, who) => { if (kind === 'intro' && who === 'Anna') await held.wait; };
-  await o.ingestDocument(ANNA, 'resume'); await new Promise((r) => setTimeout(r, 40)); m.before = async () => {};
+  estimates = 0; const held = gate(); m.before = async (kind, who) => { if (kind === 'intro' && who === 'Anna') { held.reached = true; await held.wait; } };
+  await o.ingestDocument(ANNA, 'resume'); for (let i = 0; i < 400 && !held.reached; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(held.reached, 'the preparation is under way'); m.before = async () => {};
   const asked = []; o._estimateAndPersistSalary = async (resume) => { asked.push(resume.identity.name); return null; };
-  const again = o.ingestDocument(BEN, 'resume'); await new Promise((r) => setTimeout(r, 40)); held.open(); await again;
+  const again = o.ingestDocument(BEN, 'resume'); const inUse = () => o.activeResume?.structured_data?.identity?.name;
+  for (let i = 0; i < 400 && inUse() !== 'Ben Ortiz'; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(inUse(), 'Ben Ortiz', 'replaced while the first is still being prepared'); held.open(); await again;
   for (let i = 0; i < 400 && !asked.length; i++) await new Promise((r) => setTimeout(r, 5));
   await new Promise((r) => setTimeout(r, 80));
   assert.deepEqual(asked, ['Ben Ortiz']);
