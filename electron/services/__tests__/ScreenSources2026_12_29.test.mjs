@@ -7,6 +7,7 @@
 // Run: npm run build:electron && node --test electron/services/__tests__/ScreenSources2026_12_29.test.mjs
 import { test, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import Module, { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -79,4 +80,11 @@ test('macOS: desktopCapturer as before, the copy is never asked', async () => {
   assert.equal(await getScreenSources([LEFT], size, 'darwin'), FROM_ELECTRON);
   assert.deepEqual(asked, [{ types: ['screen'], thumbnailSize: size }]);
   assert.equal(grabbed.length, 0);
+});
+
+test('an area on Windows is copied only after the selection window has left the screen; macOS waits no longer than before', () => {
+  const main = fs.readFileSync(path.join(REPO, 'electron/main.ts'), 'utf8');
+  const body = main.slice(main.indexOf('public async takeSelectiveScreenshot('), main.indexOf('public async takeActiveWindowScreenshot('));
+  const [chosen, waits, copied] = [body.indexOf('showCropper()'), body.search(/if \(process\.platform === 'win32'\) await new Promise\(resolve => setTimeout\(resolve, 40\)\)/), body.indexOf('screenshotHelper.takeSelectiveScreenshot(')];
+  assert.ok(chosen > 0 && chosen < waits && waits < copied);
 });
