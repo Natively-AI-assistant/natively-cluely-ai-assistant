@@ -115,6 +115,7 @@ function again({ photo, picture }: Pictures): Cell[] {
   const image = `background:url(${picture}) 0/20px;`;
   return [
     ['<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#89a" stroke-width="2"><path d="M4 12a8 8 0 1 0 16 0"/></svg>'], [text()], [box('background:#456')], [box(`${ROUND}background:#456`)],
+    [box(`background:${LINE}`)], [box(`${ROUND}background:${LINE}`)], [box(`${ROUND}background:${SPOT}`)], [box(`${ROUND}background:${SPOT};opacity:.5`)], [clipped(box(`background:${SPOT};${OVER}`))],
     [box(`background:url(${photo}) 0/20px`)], [box(`background:${LINE} 0/${TILE}`)], [box(`${image}opacity:.5`)], [box(`${ROUND}${image}opacity:.5`)], [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(image + OVER))],
     [box('filter:brightness(1.1)', box(image))], [box(`${ROUND}border:1px solid rgba(255,255,255,.1);background:#345`)], [clipped(box(`${ROUND}inset:3px;box-shadow:0 1px 4px #000`))],
     [clipped(box('border-radius:2px;inset:3px;box-shadow:0 1px 2px #000')), 44, 24], [box('border-radius:2px;background:#456;box-shadow:0 1px 2px #000'), 44, 24], [BESIDE, 46],
@@ -177,7 +178,7 @@ export function paletteMarkup(pictures: Pictures): string {
     + sheet(rows(flat(pictures)))
     // A curve makes Chromium draw the whole piece with four samples, by other programs.
     + sheet(PATHS + rows(curved(pictures)))
-    + sheet('<div class="fx-touch" style="position:absolute;inset:0 0 4px 0;background:#234"></div>' + drawing(`${HOLED}<path d="M10 10C200 200 210 0 390 290Q100 280 10 10Z" fill="#345"/>`) + CLIPPED_WAVE + rows(again(pictures)))
+    + sheet('<div class="fx-touch" style="position:absolute;inset:0 0 4px 0;background:#234"></div>' + drawing(`${HOLED}<path d="${WAVE}" fill="url(#fx-l)"/><path d="M10 10C200 200 210 0 390 290Q100 280 10 10Z" fill="#345"/>`) + CLIPPED_WAVE + rows(again(pictures)))
     + sheet(rows(layers(pictures)))
     // Cards are drawn into a canvas as they lie on the page (cardPicture.ts), with a photo in round corners.
     + `<canvas layoutsubtree width="${SHEET_PX.width}" height="${SHEET_PX.height}" style="${SHEET}"><div style="width:60px;height:24px"><img src="${pictures.photo}" width="40" height="24" style="border-radius:6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#89a" stroke-width="2"><path d="M4 12a8 8 0 1 0 16 0"/></svg></div></canvas>`
