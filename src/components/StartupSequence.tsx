@@ -3,7 +3,7 @@ import { useIsPresent } from 'framer-motion';
 import appIcon from './icon.png';
 import { prepareSplash, renderSplash, type SplashScene } from './startup/splashRenderer';
 import {
-    INTRO_BUSY_CAP_MS, INTRO_CALM_MS, INTRO_CAP_MS, LIFT, LOGO_OUT, SPLASH_DISMISS_MS, SPLASH_HARD_CAP_MS, SPLASH_SETTLE_MS, introStart,
+    INTRO_BUSY_CAP_MS, INTRO_CALM_MS, INTRO_CAP_MS, LIFT, LOGO_OUT, LOGO_READY, SPLASH_DISMISS_MS, SPLASH_HARD_CAP_MS, SPLASH_SETTLE_MS, introStart,
 } from './startup/splashTimeline';
 import { whenDrawn } from '../lib/whenDrawn';
 
@@ -48,6 +48,8 @@ const StartupSequence: React.FC<StartupSequenceProps> = ({ onComplete }) => {
         const begin = () => {
             startedAtRef.current = introStart(mountedAt, performance.now());
             timer = setTimeout(() => {
+                const logo = boxRef.current?.firstElementChild as HTMLElement | null | undefined;
+                if (logo && !reduced) Object.assign(logo.style, { transform: `scale(${LOGO_READY.scale})`, opacity: `${LOGO_READY.opacity}` });
                 onCompleteRef.current();
             }, startedAtRef.current + SPLASH_DISMISS_MS - performance.now());
         };
@@ -96,8 +98,8 @@ const StartupSequence: React.FC<StartupSequenceProps> = ({ onComplete }) => {
         // launcher underneath. The canvas is a finished frame by now, so this is
         // transform and opacity only: it runs on the compositor and stays smooth
         // while the launcher mounts on the main thread.
-        logo.animate([{ transform: 'scale(1)' }, { transform: `scale(${LOGO_OUT.scale})` }], { duration: LOGO_OUT.moveMs, easing: LOGO_OUT.moveEase, fill: 'forwards' });
-        logo.animate([{ opacity: 1 }, { opacity: 0 }], { duration: LOGO_OUT.fadeMs, easing: LOGO_OUT.fadeEase, fill: 'forwards' });
+        logo.animate([{ transform: `scale(${LOGO_READY.scale})` }, { transform: `scale(${LOGO_OUT.scale})` }], { duration: LOGO_OUT.moveMs, easing: LOGO_OUT.moveEase, fill: 'forwards' });
+        logo.animate([{ opacity: LOGO_READY.opacity }, { opacity: 0 }], { duration: LOGO_OUT.fadeMs, easing: LOGO_OUT.fadeEase, fill: 'forwards' });
         box.animate([{ opacity: 1 }, { opacity: 0 }], { delay: LIFT.at, duration: LIFT.ms, easing: LIFT.ease, fill: 'forwards' });
     }, [isPresent]);
 
@@ -110,7 +112,7 @@ const StartupSequence: React.FC<StartupSequenceProps> = ({ onComplete }) => {
         }
         const reduced = prefersReducedMotion();
         let scene: SplashScene | null = null;
-        let raf = 0, prepared = 0;
+        let raf = 0, prepared = 0, unseen = false;
 
         const draw = () => {
             raf = 0;
@@ -118,12 +120,16 @@ const StartupSequence: React.FC<StartupSequenceProps> = ({ onComplete }) => {
             const startedAt = startedAtRef.current;
             if (!reduced && startedAt === null) {
                 // a quarter of one step out of 255: drawn, and not to be seen on the black
+                unseen = true;
                 canvas.style.opacity = '0.001';
                 renderSplash(ctx, scene, PREPARE_FRAMES_MS[prepared++ % PREPARE_FRAMES_MS.length]);
                 raf = requestAnimationFrame(draw);
                 return;
             }
-            canvas.style.opacity = '';
+            if (unseen) {
+                unseen = false;
+                canvas.style.opacity = '';
+            }
             // reduced motion: the settled frame, once
             const t = reduced ? SPLASH_SETTLE_MS : performance.now() - (startedAt ?? 0);
             renderSplash(ctx, scene, t);

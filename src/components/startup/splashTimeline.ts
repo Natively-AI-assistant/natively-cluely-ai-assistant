@@ -108,6 +108,11 @@ export function churnClock(t: number, lockAt: number): number {
 
 // The logo falls back into the black: it shrinks and fades.
 export const LOGO_OUT = { scale: 0.8, moveMs: 300, moveEase: 'cubic-bezier(0.3, 0, 0.3, 1)', fadeMs: 220, fadeEase: 'ease-out' };
+// The logo at rest, from the handover on. Smaller and see-through it is drawn by other
+// programs, and building them held the landing's first frame for 0.2 s. So it is both
+// before it leaves, by too little to be seen (one step out of 255; what rounds to 255
+// counts as solid, and prepares nothing).
+export const LOGO_READY = { scale: 0.9999, opacity: 0.996 };
 // The black lifts off the launcher. It starts once the logo has gone.
 export const LIFT = { at: 220, ms: 400, ease: 'cubic-bezier(0.3, 0, 0.3, 1)' };
 // The launcher lands from in front of the viewer: 9 % larger, then to its size on a spring.
@@ -139,3 +144,8 @@ export function launcherLanding(): { keyframes: { transform: string; easing: str
     }));
     return { keyframes, delay: LANDING.at, duration: LANDING_MS };
 }
+
+/** Without the landing (after the welcome, and with reduced motion) the launcher fades up into place. */
+export const LAUNCHER_FADE_UP_MS = 600;
+/** When the launcher stands, counted from the start of its entrance. */
+export const landingEndsMs = (lands: boolean) => (lands ? LANDING.at + LANDING_MS : LAUNCHER_FADE_UP_MS);

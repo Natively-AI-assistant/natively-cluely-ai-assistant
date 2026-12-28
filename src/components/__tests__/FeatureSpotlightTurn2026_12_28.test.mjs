@@ -44,3 +44,10 @@ test('a turn moves the slides as one transform the compositor can play, and neve
   const moved = played.filter((p) => p.keyframes.transform);
   assert.deepEqual(moved.map((m) => m.keyframes.transform.join(' to ')).sort(), ['scale(0.95) to scale(1)', 'scale(1) to scale(1.05)']);
 });
+
+test('the light comes up to one step below full: solid it is drawn by another program, built as it gets there', async () => {
+  for (let ms = 0; ms < 3000; ms += 100) await app.pass(100);
+  const lit = glows().filter((g) => Number(g.style.opacity) > 0.5);
+  assert.equal(lit.length, 1);
+  assert.equal(Math.round(255 * Number(lit[0].style.opacity)), 254, `${lit[0].style.opacity}`);
+});

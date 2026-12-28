@@ -331,7 +331,9 @@ export const FeatureSpotlight: React.FC<{
                     {isPremium && (
                         <motion.div
                             initial={{ opacity: 0 }}
-                            animate={{ opacity: 1 }}
+                            // One step out of 255 below full: once solid it would be drawn by another
+                            // program, 146 ms the first time, at the end of this fade.
+                            animate={{ opacity: 0.996 }}
                             exit={{ opacity: 0 }}
                             transition={{ duration: 0.8 }}
                             className="absolute inset-0 z-[-1] flex items-center justify-center pointer-events-none"
