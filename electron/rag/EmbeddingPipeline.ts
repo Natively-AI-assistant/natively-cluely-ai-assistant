@@ -220,6 +220,10 @@ const isRateLimited = (err: unknown): boolean => {
         err instanceof Error ? err.message : String(err ?? ''));
 };
 
+/** The plan's allowance is used up: the same request is refused until it is renewed, so asking again only costs time. */
+const allowanceUsedUp = (err: unknown): boolean =>
+    (err as { quotaExhausted?: boolean } | null)?.quotaExhausted === true;
+
 interface QueueRow { id: number; meeting_id: string; chunk_id: number | null; retry_count: number }
 
 /**
@@ -1297,7 +1301,7 @@ export class EmbeddingPipeline {
             // same outage the query path is seeing, and two independent counters
             // would each need five failures to agree on one fact.
             let primaryError: unknown = firstError;
-            for (let attempt = 0; attempt < QUERY_RETRY_ATTEMPTS; attempt++) {
+            for (let attempt = 0; attempt < QUERY_RETRY_ATTEMPTS && !allowanceUsedUp(primaryError); attempt++) {
                 const base = retryAfterMs(primaryError) ?? this.queryRetryBackoffMs[attempt] ?? 3_000;
                 const wait = base + Math.floor(Math.random() * QUERY_RETRY_JITTER_MS);
                 console.warn(
@@ -1589,7 +1593,7 @@ export class EmbeddingPipeline {
                 return embedding;
             } catch (err) {
                 primaryError = err;
-                if (attempt === QUERY_RETRY_ATTEMPTS) break;
+                if (attempt === QUERY_RETRY_ATTEMPTS || allowanceUsedUp(err)) break;
                 const budget = opts?.retryBudgetMs;
                 const plan = planQueryEmbedRetry({
                     attempt,
