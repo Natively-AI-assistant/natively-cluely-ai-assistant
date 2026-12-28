@@ -93,7 +93,7 @@ function curved({ photo, picture }: Pictures): Cell[] {
   const icon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#89a" stroke-width="2"><path d="M4 12a8 8 0 1 0 16 0"/><path d="M12 3v9" stroke-linecap="round"/><circle cx="12" cy="17" r="2" fill="#89a"/></svg>';
   const image = `background:url(${picture}) 0/20px;`, tile = (g: string) => `background:${g} 0/${TILE};`;
   return [
-    [GROUP_IN_TWO], [box(`${ROUND}background:${svgUrl('<rect width="24" height="16" fill="#89a"/>')} center/cover;opacity:.5`)],
+    [box(`${ROUND}box-shadow:inset 0 2px 60px #000`), 60, 30], [GROUP_IN_TWO], [box(`${ROUND}background:${svgUrl('<rect width="24" height="16" fill="#89a"/>')} center/cover;opacity:.5`)],
     [icon], [clipped(icon)], [text()], [clipped(text())],
     ...['background:#456;', `background:${LINE};`, image, `background:url(${photo}) 0/20px;`, tile(LINE)].flatMap((f): Cell[] => [[box(f)], [box(ROUND + f)]]),
     [box(`${ROUND}background:${SPOT}`)], [box(`${ROUND}background:${SPOT};opacity:.5`)], [box(`${ROUND}${image}opacity:.5`)], [box(`${image}opacity:.5`)], [box(`${ROUND}${tile(LINE)}opacity:.5`)],
@@ -152,6 +152,12 @@ function layers({ picture }: Pictures): Cell[] {
   // A layer higher than a piece of the page (a quarter of the window) does not fill its last picture. Its lower edge is what shows.
   const TALL = 'inset:-700px 6px 4px 3px;';
   for (const t of ['transform:scale(.97);', turned]) out.push([layer(round, layer(t + TALL)), 20, 12], [layer(round, layer(`${t}${TALL}opacity:.5`)), 20, 12]);
+  // Its upper edge does: the first picture is full.
+  const LONG = 'inset:0 0 -700px 0;', cut = (inside: string) => box('overflow:hidden', inside);
+  out.push([cut(layer(`transform:scale(.97);${LONG}mask-image:${LINE}`, layer(''))), 20, 12], [cut(layer(`transform:translate(.3px,.4px);${LONG}filter:saturate(1.2) brightness(.9)`)), 32, 16]);
+  // A shadow that fades at the edge of a round clip, and glass that fades and shrinks as one.
+  out.push([clipped(layer('will-change:transform,opacity;inset:2px -5px;opacity:.5;filter:drop-shadow(0 1px 0 #000)')), 20, 12]);
+  for (const [w, h] of [[20, 12], [32, 16]]) out.push([layer('will-change:transform,opacity;transform:scale(.97);opacity:.5', glass('blur(8px) saturate(1.6)') + (w > 20 ? glass('blur(3.5px)', 'inset:2px;') : '')), w, h]);
   // The launcher as it starts to land: a little smaller, glass and all.
   for (const inside of [glass('blur(8px) saturate(1.6)'), glass('blur(12px) saturate(1.6) brightness(1.1)'), layer('opacity:.5;mix-blend-mode:soft-light')]) out.push([layer('transform:scale(.97);', PLAIN + inside), 41, 23]);
   return out;
@@ -243,8 +249,16 @@ export function putUpPalette(pictures: Pictures, under: HTMLElement = document.b
   };
 }
 
-/** How often a part is drawn again while the rest is being drawn. */
-const TOUCH_MS = 250;
+/** How often a part is drawn again: twice in the calm that ends the wait. */
+const TOUCH_FRAMES = 6;
+
+/** By frames and not by a clock: while the graphics process stands still nothing is drawn, and a change that is taken back meanwhile never is. */
+export function touchByFrames(touch: () => void): () => void {
+  let n = 0, raf = 0;
+  const beat = () => { raf = requestAnimationFrame(beat); if (++n % TOUCH_FRAMES === 0) touch(); };
+  raf = requestAnimationFrame(beat);
+  return () => cancelAnimationFrame(raf);
+}
 
 /**
  * Draws the picture and takes it away again, then calls `done`: true when all of it was drawn, false when
@@ -252,8 +266,8 @@ const TOUCH_MS = 250;
  */
 export function drawPalette(pictures: Pictures, done: (whole: boolean) => void, { under, capMs, ...wait }: WhenDrawnOptions & { capMs?: number; under?: HTMLElement } = {}): () => void {
   const palette = putUpPalette(pictures, under);
-  const again = setInterval(palette.touch, TOUCH_MS);
-  const end = () => { clearInterval(again); palette.remove(); };
+  const leave = touchByFrames(palette.touch);
+  const end = () => { leave(); palette.remove(); };
   const cancel = whenDrawn((whole) => { end(); done(whole); }, capMs, { still: true, ...wait });
   return () => { cancel(); end(); };
 }
