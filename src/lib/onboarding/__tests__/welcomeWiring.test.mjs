@@ -11,9 +11,9 @@ const app = fs.readFileSync(path.resolve(here, '../../../App.tsx'), 'utf8');
 
 test('the splash holds until the welcome decision lands', () => {
   // no screen is even mounted behind the splash before it, and the splash leaves only for one that is
-  assert.match(app, /const screen = \(showStartup && !logoSet\) \|\| showWelcome === null \? 'splash' : showWelcome \? 'welcome' : 'main';/);
-  assert.match(app, /if \(screen === 'splash'\) return;\s*return whenDrawn\(\(\) => setDrawnScreen\(screen\)\);/);
-  assert.match(app, /const shownScreen = showStartup \? 'splash' : drawnScreen;/);
+  assert.match(app, /const screen = showStartup \|\| showWelcome === null \? 'splash' : showWelcome \? 'welcome' : 'main';/);
+  assert.match(app, /if \(screen === 'splash'\) return;\s*return whenDrawn\(\(\) => setDrawnScreen\(screen\), /);
+  assert.match(app, /const shownScreen = drawnScreen;/);
 });
 
 test('a hung flag read is bounded and decided from the local mirrors', () => {

@@ -59,14 +59,22 @@ describe('the intro', () => {
     }
   });
 
-  test('the next screen is drawn behind the splash only once every logo cell is set', () => {
-    // Drawing it stops every movement for a while: from here on only the faint field still moves.
-    for (const h of [0, 1]) for (const h2 of [0, 1]) {
-      const { lockAt } = tl.cellTimes(FARTHEST_LOGO_CELL, h, h2, false);
-      assert.ok(lockAt + tl.FOCUS_MS <= tl.LOGO_SET_AT_MS, `a logo cell is still settling at ${lockAt + tl.FOCUS_MS}`);
-    }
-    assert.ok(tl.LOGO_SET_AT_MS < tl.HANDOVER_AT_MS);
-    assert.equal(tl.animationTime(tl.SPLASH_LOGO_SET_MS), tl.LOGO_SET_AT_MS);
+  test('the next screen is drawn behind the splash only once nothing on it moves any more', () => {
+    // Drawing it stops every movement on the screen for a while. At 1200 the last
+    // characters round the logo were still fading, and stood still for 470 ms.
+    assert.equal(tl.HANDOVER_AT_MS, tl.SETTLE_AT_MS);
+    assert.match(app, /const screen = showStartup \|\| showWelcome === null \? 'splash' : showWelcome \? 'welcome' : 'main';/);
+    assert.match(app, /return whenDrawn\(\(\) => setDrawnScreen\(screen\), DRAWN_CAP_MS, \{ busyCapMs: SCREEN_BUSY_CAP_MS \}\);/);
+    assert.match(app, /const shownScreen = drawnScreen;/);
+  });
+
+  test('the first character shows up when it was meant to, or as soon as it can be drawn smoothly', () => {
+    let first = Infinity;
+    for (const dist of [0, 0.5, 2, 6]) for (const h of [0, 1]) for (const field of [true, false]) first = Math.min(first, tl.cellTimes(dist, h, 0, field).appear);
+    assert.equal(tl.FIRST_CELL_MS, first * tl.PACE, 'until then the splash is black');
+    assert.equal(tl.introStart(1000, 1000), 1000);
+    assert.equal(tl.introStart(1000, 1000 + tl.FIRST_CELL_MS), 1000, 'ready within the black: not one frame later than designed');
+    assert.equal(tl.introStart(1000, 1700), 1700 - tl.FIRST_CELL_MS, 'ready later: the first character comes at once, none is skipped');
   });
 
   test('the pace slows the intro by one factor and leaves the safety net well clear', () => {
@@ -165,7 +173,7 @@ describe('the exit', () => {
   test('App removes the splash as soon as the exit has ended', () => {
     assert.ok(Number.isFinite(appFadeMs), 'could not read how App removes the leaving splash');
     assert.ok(appFadeMs <= 100, 'an invisible splash must not linger over the launcher');
-    assert.match(app, /import \{ EXIT_MS, SPLASH_LOGO_SET_MS, launcherLanding \} from "\.\/components\/startup\/splashTimeline"/);
+    assert.match(app, /import \{ EXIT_MS, launcherLanding \} from "\.\/components\/startup\/splashTimeline"/);
   });
 
   test('the reveal is reported to main only after the splash has been removed', () => {
@@ -177,12 +185,15 @@ describe('the exit', () => {
 
 describe('splash wiring', () => {
   test('the splash is dismissed by timers armed once, with the hard cap intact', () => {
-    assert.match(component, /setTimeout\(\(\) => \{\s*onCompleteRef\.current\(\);\s*\}, SPLASH_DISMISS_MS\)/);
+    // the handover is on the intro's own clock, which starts once and always starts: whenDrawn ends with a timer
+    assert.match(component, /const begin = \(\) => \{\s*startedAtRef\.current = introStart\(mountedAt, performance\.now\(\)\);\s*timer = setTimeout\(\(\) => \{\s*onCompleteRef\.current\(\);\s*\}, startedAtRef\.current \+ SPLASH_DISMISS_MS - performance\.now\(\)\);/);
+    assert.match(component, /const cancel = reduced \|\| !canvasRef\.current \? \(begin\(\), undefined\) : whenDrawn\(begin, INTRO_CAP_MS, \{ busyCapMs: INTRO_BUSY_CAP_MS, calmMs: INTRO_CALM_MS \}\);/);
+    assert.ok(tl.INTRO_BUSY_CAP_MS + tl.SPLASH_DISMISS_MS < tl.SPLASH_HARD_CAP_MS, 'even the longest wait hands over by itself');
     assert.match(component, /try \{ onCompleteRef\.current\(\); \} catch \{[^}]*\}\s*\}, SPLASH_HARD_CAP_MS\)/);
     assert.equal(tl.SPLASH_HARD_CAP_MS, 5000);
-    const timers = component.slice(component.indexOf('useEffect(() => {'), component.indexOf('const canvasRef'));
+    const timers = component.slice(component.indexOf('// The intro, once it can be drawn smoothly'), component.indexOf('// The exit starts when'));
     assert.match(timers, /\}, \[\]\);/, 'deps other than [] re-arm the hard cap on every boot re-render');
-    assert.match(timers, /clearTimeout\(timer\);\s*clearTimeout\(hardCap\);/);
+    assert.match(timers, /cancel\?\.\(\);\s*clearTimeout\(timer\);\s*clearTimeout\(hardCap\);/);
   });
 
   test('no frame callback and no exit animation can dismiss the splash', () => {
@@ -221,7 +232,8 @@ describe('splash wiring', () => {
   });
 
   test('reduced motion shows the settled frame, and it fades in and out without moving', () => {
-    assert.match(component, /const t = reduced \? SPLASH_SETTLE_MS : performance\.now\(\) - startedAt;/);
+    assert.match(component, /const t = reduced \? SPLASH_SETTLE_MS : performance\.now\(\) - \(startedAt \?\? 0\);/);
+    assert.match(component, /reduced \|\| !canvasRef\.current \? \(begin\(\), undefined\)/, 'nothing to prepare for a still frame');
     // App adds no entrance any more, so without this the still frame would cut in
     assert.match(component, /if \(reduced\) canvas\.animate\(\[\{ opacity: 0 \}, \{ opacity: 1 \}\]/, 'reduced motion means gentler, not a hard cut');
     // ...and on the way out the still frame dissolves instead of moving

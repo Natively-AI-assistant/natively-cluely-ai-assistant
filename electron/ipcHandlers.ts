@@ -10554,6 +10554,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     // Sender-validated: only the launcher may relax its own throttling.
     if (!launcher || launcher.isDestroyed()) return;
     if (event.sender.id !== launcher.webContents.id) return;
+    appState.getWindowHelper().launcherRevealed();
     try {
       launcher.webContents.setBackgroundThrottling(true);
       console.log('[launcher] boot reveal complete — background throttling restored');

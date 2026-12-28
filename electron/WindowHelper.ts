@@ -24,6 +24,7 @@ import { HOVER_PROBE_INTERVAL_MS, hoverProbePoint, shouldProbeHover } from './ut
 import { setVisibleOnAllWorkspacesKeepingDock } from './utils/macDockPolicy';
 import { clearStaleHover } from './utils/overlayAuxHover';
 import { revivePages } from './utils/rendererLiveness';
+import { OverlayPageLoads } from './utils/overlayPageLoads';
 import { resizeEnvelopeFor, OVERLAY_PANEL_INSET } from '../src/lib/overlayCustomSize.mjs';
 import { decideLauncherClose } from '../src/lib/launcherCloseDecision.mjs';
 import { SettingsManager } from './services/SettingsManager';
@@ -1021,8 +1022,15 @@ export class WindowHelper {
       this.overlayWindow.setAlwaysOnTop(true, 'screen-saver');
     }
 
-    this.overlayWindow.loadURL(`${startUrl}?window=overlay`).catch((e) => {
-      console.error('[WindowHelper] Failed to load Overlay URL:', e);
+    // Not before the launcher stands (utils/overlayPageLoads.ts).
+    this.overlayPages?.dispose();
+    this.overlayPages = new OverlayPageLoads();
+    const overlay = this.overlayWindow;
+    this.loadOverlayPage(() => {
+      if (overlay.isDestroyed()) return;
+      overlay.loadURL(`${startUrl}?window=overlay`).catch((e) => {
+        console.error('[WindowHelper] Failed to load Overlay URL:', e);
+      });
     });
 
     this.attachRendererDiagnostics(this.overlayWindow, 'overlay');
@@ -1031,6 +1039,7 @@ export class WindowHelper {
 
     // --- 2b. Overlay auxiliary windows (pill + resize toggle) ---
     this.createOverlayAuxWindows(startUrl);
+    if (opts?.forMeeting) this.overlayPages.now();
 
     // --- 3. Startup Sequence ---
     this.launcherWindow.once('ready-to-show', () => {
@@ -1953,8 +1962,11 @@ export class WindowHelper {
       } else if (process.platform === 'win32') {
         win.setAlwaysOnTop(true, 'screen-saver');
       }
-      win.loadURL(`${startUrl}?window=${name}`).catch((e) => {
-        console.error(`[WindowHelper] Failed to load ${name} URL:`, e);
+      this.loadOverlayPage(() => {
+        if (win.isDestroyed()) return;
+        win.loadURL(`${startUrl}?window=${name}`).catch((e) => {
+          console.error(`[WindowHelper] Failed to load ${name} URL:`, e);
+        });
       });
       this.attachRendererDiagnostics(win, name);
       // No replay of the last UI-state broadcast on (re)load: the aux renderer
@@ -2767,6 +2779,16 @@ export class WindowHelper {
    * the state Cmd/Ctrl+B's hide leaves (hideMainWindow), so the same shortcut
    * shows it later through this path.
    */
+  private overlayPages: OverlayPageLoads | null = null;
+  private loadOverlayPage(load: () => void): void {
+    if (this.overlayPages) this.overlayPages.add(load);
+    else load();
+  }
+  /** The launcher's entrance is over: the pages that kept out of its way load now. */
+  public launcherRevealed(): void {
+    this.overlayPages?.release();
+  }
+
   public switchToOverlay(inactive?: boolean, opts?: { hidden?: boolean }): void {
     console.log(`[WindowHelper] Switching to OVERLAY (inactive: ${!!inactive}${opts?.hidden ? ', hidden' : ''})`);
     this.currentWindowMode = 'overlay';
@@ -2775,6 +2797,7 @@ export class WindowHelper {
     this.overlayHeldHidden = !!opts?.hidden;
     this.launcherShowOwed = false;
     KeybindManager.getInstance().setMode('overlay'); // Adapted from public PR #123 — verify premium interaction
+    this.overlayPages?.now();
 
     // Show Overlay FIRST
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
