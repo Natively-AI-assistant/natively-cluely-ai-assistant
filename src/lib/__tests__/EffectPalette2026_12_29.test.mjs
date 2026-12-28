@@ -58,3 +58,37 @@ test('each sheet is drawn in one piece, on a 2x display and in the smallest laun
   for (const [left, top, w, h] of cells) { assert.ok(left + w <= SHEET_PX.width, 'outside, so never drawn'); assert.ok(top + h <= SHEET_PX.height, `a cell ends at ${top + h}`); }
   assert.ok(SHEET_PX.height * 2 <= 512 && SHEET_PX.width * 2 <= 1024, 'more than one piece');
 });
+
+// Found on 29 Dec in the first meeting and the first popups: each of these stopped the screen for 0.1 to 0.2 s.
+// With a curve anywhere in it a canvas is drawn with four samples, and the photo of a card by another program.
+test('a card is drawn into a canvas both ways: without a curve, and with a large one', () => {
+  const canvases = [...markup.matchAll(/<canvas layoutsubtree[^>]*>([\s\S]*?)<\/canvas>/g)].map((m) => m[1]);
+  assert.equal(canvases.length, 2);
+  const [flat, curved] = canvases;
+  assert.match(flat, /<img src="photo\.jpg"[^>]*border-radius/, 'a photo cut to round corners');
+  assert.match(curved, /border-radius:6px;background:url\(photo\.jpg\)/, 'and one that fills them, which is another program');
+  assert.doesNotMatch(flat, /<path|<svg/, 'one of them has no curve at all');
+  for (const how of ['exclude', 'intersect']) assert.match(flat, new RegExp(`mask-composite:${how}`), `the rim of a card: ${how}`);
+  assert.ok((curved.match(/q3\.3/g) ?? []).length > 30, 'the other has one that is always filled with four samples');
+  assert.match(curved, /<svg style="position:absolute;inset:0" width="100%" height="100%"/, 'as large as the sheet: a small one is filled another way');
+});
+
+test('a filtered layer is also drawn while it shrinks and while it fades', () => {
+  const layers = [...markup.matchAll(/will-change:transform;([^"]*)"/g)].map((m) => m[1]);
+  const has = (...parts) => layers.some((s) => parts.every((p) => s.includes(p)));
+  assert.ok(has('scale(.97)', 'drop-shadow('), 'a hard shadow, shrinking');
+  assert.ok(has('scale(.97)', 'saturate(', 'brightness('), 'a switched-off button, shrinking');
+  assert.ok(has('opacity:.5', 'saturate(', 'brightness('), 'a switched-off button, fading');
+});
+
+test('a half transparent group in a round clip, and in two, also over what is there already', () => {
+  const group = 'border-radius:5px;overflow:hidden;opacity:.6"';
+  assert.ok(markup.split(group).length - 1 >= 3, 'in one clip and in two, with one sample and with four');
+  assert.match(markup, /overflow:hidden"><i style="inset:2px -4px"><i style="border-radius:5px;overflow:hidden"><i style="inset:-4px"><i style="border-radius:5px;overflow:hidden;opacity:\.6"/);
+});
+
+test('grey noise, a half transparent drawing in round corners, and a wide soft shadow of a nearly square box', () => {
+  assert.match(markup, /feColorMatrix/);
+  assert.match(markup, /background:url\('data:image\/svg\+xml[^"]*center\/cover;opacity:\.5/);
+  assert.match(markup, /width:100px;height:60px"><i style="border-radius:2px;box-shadow:0 4px 12px/);
+});
