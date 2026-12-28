@@ -1,0 +1,246 @@
+// Every kind of drawing Natively uses, in one small picture nobody sees.
+//
+// The graphics process builds a small program for each new kind of drawing (whenDrawn.ts).
+// On a Mac that takes 110 ms each the first time, and it waits for them at the end of every
+// piece of the page it draws: 154 programs in about 45 pieces, 5.2 s in which nothing on the
+// screen moves, more than half of it with a single one being built. Asked for in one piece
+// they are built nine at a time, 17 to 27 ms each (M4, 2026-12-29).
+//
+// So on the first start on a computer the picture below is drawn under the resting logo. It
+// holds what the launcher is drawn with, and what comes later: the overlay, Plans, notices,
+// cards, snow. What it leaves out is built when it is first needed, as before.
+//
+// A program belongs to a shape (rectangle, round corners, path, text), a colour source (plain,
+// gradient of up to 4 or up to 8 stops, picture, photo), a way of laying it over what is there,
+// a clip, and the kind of picture it is drawn into. Sizes and colours do not matter, with one
+// exception: a blur is drawn by one of six programs, by its size (blurKernel).
+
+import { whenDrawn, type WhenDrawnOptions } from './whenDrawn.ts';
+
+/** Blurs in CSS px. Between them they need every blur program, on a 1x and on a 2x display. */
+export const PALETTE_BLURS = [0.15, 0.3, 0.5, 1, 1.75, 3.5, 8];
+
+/** Which of Skia's blur programs draws a blur of this many device pixels (its BlurUtils.h). */
+export function blurKernel(sigma: number): string {
+  // More than 4 is drawn smaller first, then blurred by up to 4.
+  const radius = Math.ceil(3 * Math.min(sigma, 4));
+  const area = (2 * radius + 1) ** 2;
+  if (area <= 28) return `2D ${[4, 8, 12, 16, 20, 28].find((n) => area <= n)}`;
+  return `1D ${[4, 8, 12, 16, 20, 28].find((n) => radius + 1 <= n)}`;
+}
+
+/** Small enough to be drawn in one piece: Chromium waits for the programs of each piece at its end. */
+export const SHEET_PX = { width: 400, height: 200 };
+
+/** One drawing and the room it needs, in CSS px. */
+type Cell = [html: string, width?: number, height?: number];
+
+const LINE = 'linear-gradient(90deg,#345,#89a)';
+const LINE_8 = 'linear-gradient(90deg,#345,#456 20%,#567 40%,#678 60%,#789 80%,#89a)';
+const SPOT = 'radial-gradient(circle,#89a,#345)';
+// A gradient that is repeated, or stands in an SVG picture, is drawn without the change of colour space.
+const TILE = '8px 8px';
+const svgUrl = (inside: string) => `url('data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="16">${inside}</svg>`).replace(/'/g, '%27')}')`;
+const NOISE = svgUrl('<filter id="n"><feTurbulence type="fractalNoise" baseFrequency=".8"/></filter><rect width="24" height="16" filter="url(#n)"/>');
+const STOPS = '<stop stop-color="#89a"/><stop offset="1" stop-color="#345"/>', STOPS_8 = '<stop stop-color="#89a"/><stop offset=".2" stop-color="#789"/><stop offset=".4" stop-color="#678"/><stop offset=".6" stop-color="#567"/><stop offset="1" stop-color="#345"/>';
+const DRAWN = svgUrl(`<defs><radialGradient id="r">${STOPS}</radialGradient><linearGradient id="l">${STOPS}</linearGradient><linearGradient id="m">${STOPS_8}</linearGradient></defs><rect width="24" height="16" fill="url(#r)"/><rect width="20" height="12" rx="5" fill="url(#r)" opacity=".5"/><rect width="16" height="9" rx="4" fill="url(#l)"/><rect width="12" height="8" rx="3" fill="url(#m)"/>`);
+const ROUND = 'border-radius:5px;';
+
+const box = (style: string, inside = '') => `<i style="${style}">${inside}</i>`;
+const clipped = (inside: string) => box(`${ROUND}overflow:hidden`, inside);
+/** Reaches over one corner of the round clip around it, so that the clip is drawn and not only the shape cut to size. */
+const OVER = 'inset:3px -6px -6px 3px;';
+const text = (style = '') => `<b style="color:#89a;${style}">Ag</b>`;
+
+/** A shadow beside its box. */
+const BESIDE = '<div style="position:absolute;width:20px;height:12px;box-shadow:24px 0 2px #000"></div>';
+
+/** What is drawn into the page itself with one sample per pixel. No curve among them, and no shadow in a clip: one would turn the whole sheet to four samples. */
+function flat({ photo, picture }: Pictures): Cell[] {
+  const image = `background:url(${picture}) 0/20px;`, tile = (g: string) => `background:${g} 0/${TILE};`, noise = `background:${NOISE};opacity:.4;mix-blend-mode:overlay;`;
+  return [
+    ...['background:#456;', `background:${LINE};`, image, `background:url(${photo}) 0/20px;`, tile(LINE)].flatMap((f): Cell[] => [[box(f)], [box(ROUND + f)]]),
+    ...[LINE_8, SPOT].flatMap((g): Cell[] => [[box(`${ROUND}background:${g}`)], [box(tile(g))]]),
+    [box(`${ROUND}${image}opacity:.5`)], [box(`${tile(LINE)}opacity:.5`)], [box(`${ROUND}background:${DRAWN}`)],
+    [box(`background:${NOISE}`)], [clipped(box(`${noise}inset:-1px`))], [clipped(box(noise + OVER))],
+    [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(`${ROUND}${image}${OVER}`))], [clipped(box(`${ROUND}${image}${OVER}opacity:.5`))], [clipped(box(`background:#456;${OVER}`))], [clipped(box(`${image}${OVER}opacity:.5`))],
+    [text()], [clipped(text())], [clipped(`<img src="${picture}" width="20" height="12" style="opacity:.5">`)], [clipped(`<img src="${photo}" width="20" height="12" style="transform:rotate(3deg)">`)],
+    // Shadows: of a large even shape without a picture in between, of the others as a blurred mask. Under a box that can be seen through, the box is cut out of its shadow.
+    ...PALETTE_BLURS.map((px): Cell => [box(`${ROUND}box-shadow:0 1px ${2 * px}px #000`)]),
+    ...[0.5, 1, 1.75].map((px): Cell => [box(`${ROUND}box-shadow:0 0 ${2 * px}px #000`), 32 - 6 * px, 16 - 6 * px]), [box(`${ROUND}box-shadow:0 0 7px #000`), 43, 11],
+    [box('box-shadow:0 1px 4px #000')], [box(`${ROUND}background:#456;box-shadow:0 1px 4px #000`)], [box(`${ROUND}box-shadow:inset 0 1px 4px #000`)], [box('box-shadow:inset 0 1px 4px #000')],
+    [box(`${ROUND}box-shadow:0 1px 2px #000,0 4px 12px #000,inset 0 1px 2px #fff`), 60, 30],
+    // At this size the mask fills its picture to the edge, and is read by a simpler program.
+    ...[2, 3, 4].map((px): Cell => [box(`${ROUND}box-shadow:0 0 ${px}px #000`), 31, 15]),
+    [box('border-radius:2px;box-shadow:0 1px 2px #000'), 44, 24], [box('border-radius:2px;background:#456;box-shadow:0 1px 2px #000'), 44, 24],
+    // Beside its box nothing is cut out of it.
+    [BESIDE, 46], [box('border-radius:2px;background:#456;box-shadow:0 1px 8px #000'), 120, 60],
+    // Rims and fades: a second picture cut out of the first.
+    ...['exclude', 'intersect'].flatMap((how) => ['linear-gradient(#000 0 0)', LINE_8, `${LINE} 0/${TILE}`, `${LINE_8} 0/${TILE}`, DRAWN].map((m): Cell => [box(`${ROUND}background:#456;padding:1px;mask:${m},linear-gradient(#000 0 0) content-box;mask-composite:${how}`)])),
+    [box(`background:#456;mask-image:${LINE}`)], [box(`${ROUND}opacity:.5;${image}mix-blend-mode:soft-light`)],
+    [box('filter:brightness(1.1)', box(image))], [box('filter:saturate(1.2) brightness(.9)', box(image))],
+  ];
+}
+
+/** What is drawn into the page where a curve is near: with four samples per pixel, by other programs. */
+function curved({ photo, picture }: Pictures): Cell[] {
+  const icon = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#89a" stroke-width="2"><path d="M4 12a8 8 0 1 0 16 0"/><path d="M12 3v9" stroke-linecap="round"/><circle cx="12" cy="17" r="2" fill="#89a"/></svg>';
+  const image = `background:url(${picture}) 0/20px;`, tile = (g: string) => `background:${g} 0/${TILE};`;
+  return [
+    [icon], [clipped(icon)], [text()], [clipped(text())],
+    ...['background:#456;', `background:${LINE};`, image, `background:url(${photo}) 0/20px;`, tile(LINE)].flatMap((f): Cell[] => [[box(f)], [box(ROUND + f)]]),
+    [box(`${ROUND}background:${SPOT}`)], [box(`${ROUND}background:${SPOT};opacity:.5`)], [box(`${ROUND}${image}opacity:.5`)], [box(`${image}opacity:.5`)], [box(`${ROUND}${tile(LINE)}opacity:.5`)],
+    [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(`${ROUND}background:${SPOT};${OVER}`))], [clipped(box(`${ROUND}background:${SPOT};${OVER}opacity:.5`))], [clipped(box(`${ROUND}${image}${OVER}opacity:.5`))],
+    [clipped(box(`background:#456;${OVER}`))], [clipped(box(`background:${SPOT};${OVER}`))], [clipped(box(`${image}${OVER}opacity:.5`))], [clipped(box(`${image}${OVER}`))],
+    [BESIDE, 46], [box('border-radius:6px 2px;box-shadow:0 1px 4px #000')], [box('border-radius:3px 2px;box-shadow:0 0 1px #000'), 31, 15], [clipped(box(`${ROUND}inset:3px;box-shadow:0 1px 4px #000`))], [box(`${ROUND}box-shadow:inset 0 1px 4px #000`)],
+    [clipped(box('border-radius:2px;inset:3px;box-shadow:0 1px 2px #000')), 44, 24], [box('border-radius:2px;background:#456;box-shadow:0 1px 2px #000'), 44, 24],
+    [`<img src="${picture}" width="16" height="10">`], [clipped(`<img src="${picture}" width="20" height="12" style="opacity:.5">`)],
+    [box(`${ROUND}border:1px solid rgba(255,255,255,.1);background:#345`)], [box('border-radius:6px 2px;overflow:hidden', box(`background:${LINE}`))],
+    [box('filter:brightness(1.1)', box(image))],
+  ];
+}
+
+// A curve of many parts over a large area is filled another way than an icon.
+const WAVE = `M0 60${Array.from({ length: 60 }, (_, i) => `q3.3 ${i % 2 ? 40 : -40} 6.6 0`).join('')}V300H0Z`;
+const drawing = (inside: string) => `<svg style="position:absolute;inset:0" width="100%" height="100%" viewBox="0 0 400 300" preserveAspectRatio="none">${inside}</svg>`;
+const CLIPPED_WAVE = `<div style="position:absolute;inset:4px;border-radius:20px;overflow:hidden">${drawing(`<path d="${WAVE}" fill="#345"/><path d="${WAVE}" fill="url(#fx-l)"/>`)}</div>`;
+const HOLED = `<path fill-rule="evenodd" d="${WAVE}M60 90H340V250H60Z" fill="#345"/>`;
+const PATHS = drawing(`<defs><linearGradient id="fx-l">${STOPS}</linearGradient><linearGradient id="fx-m">${STOPS_8}</linearGradient></defs>`
+  + '<path d="M0 0C120 300 280 -40 400 300" fill="none" stroke="#456" stroke-width="3"/><path d="M0 300C120 0 280 340 400 0" fill="none" stroke="url(#fx-l)" stroke-width="3"/>'
+  + `<path d="${WAVE}" fill="#345"/><path d="${WAVE}" fill="url(#fx-l)"/><path d="${WAVE}" fill="url(#fx-m)"/>${HOLED}<path d="M200 10L390 290H10Z" fill="url(#fx-l)"/>`)
+  + CLIPPED_WAVE;
+
+/** What is drawn once more over what is there already: a hovered row, a counting clock. */
+function again({ photo, picture }: Pictures): Cell[] {
+  const image = `background:url(${picture}) 0/20px;`;
+  return [
+    ['<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#89a" stroke-width="2"><path d="M4 12a8 8 0 1 0 16 0"/></svg>'], [text()], [box('background:#456')], [box(`${ROUND}background:#456`)],
+    [box(`background:url(${photo}) 0/20px`)], [box(`background:${LINE} 0/${TILE}`)], [box(`${image}opacity:.5`)], [box(`${ROUND}${image}opacity:.5`)], [clipped(box(`${ROUND}background:#456;${OVER}`))], [clipped(box(image + OVER))],
+    [box('filter:brightness(1.1)', box(image))], [box(`${ROUND}border:1px solid rgba(255,255,255,.1);background:#345`)], [clipped(box(`${ROUND}inset:3px;box-shadow:0 1px 4px #000`))],
+    [clipped(box('border-radius:2px;inset:3px;box-shadow:0 1px 2px #000')), 44, 24], [box('border-radius:2px;background:#456;box-shadow:0 1px 2px #000'), 44, 24], [BESIDE, 46],
+  ];
+}
+
+/** What Chromium puts together out of finished pictures: layers that move, fade, are blurred, cut or lie on glass. */
+function layers({ picture }: Pictures): Cell[] {
+  const PICTURE = `<i style="background:url(${picture}) 0/20px"></i>`, PLAIN = '<i style="background:#456"></i>';
+  const layer = (style: string, inside = PICTURE) => `<div style="position:absolute;inset:0;will-change:transform;${style}">${inside}</div>`;
+  const turned = 'transform:rotate(3deg);', round = `${ROUND}overflow:hidden;`;
+  const glass = (filter: string, more = '') => `<div style="position:absolute;inset:0;${ROUND}${more}backdrop-filter:${filter};background:rgba(60,70,90,.4)"></div>`;
+  const out: Cell[] = [];
+  // A picture that fills its texture to the edge is read by a simpler program than one that does not.
+  for (const [w, h] of [[20, 12], [32, 16]]) {
+    const add = (...cells: string[]) => out.push(...cells.map((c): Cell => [c, w, h]));
+    for (const t of ['', turned]) {
+      add(layer(t), layer(t, PLAIN), layer(`${t}opacity:.5`), layer(`${t}opacity:.5`, PICTURE + layer('inset:3px')));
+      add(layer(`${t}${round}`, layer('inset:-2px')), layer(round, layer(t + OVER)), layer(round, layer(`${t}${OVER}opacity:.5`)), layer(`${t}${round}opacity:.5`, layer(OVER) + layer('inset:4px')));
+      add(layer(`${t || 'transform:scale(1.07);'}mask-image:${LINE}`, layer('')), layer(`will-change:transform,filter;${t}opacity:.5;filter:blur(1.75px)`));
+    }
+    for (const px of PALETTE_BLURS) add(layer(`will-change:transform,filter;filter:blur(${px}px)`), glass(`blur(${px}px)`));
+    add(glass('blur(8px) saturate(1.6)'), glass('blur(8px)', `opacity:.6;mask-image:${LINE};`), glass('blur(8px)', `mask-image:${LINE};`));
+    add(layer('filter:brightness(1.05)'), layer('filter:saturate(1.2) brightness(.9)'), layer('filter:drop-shadow(0 1px 2px #000)'), ...['soft-light', 'overlay', 'screen'].map((mode) => layer(`opacity:.5;mix-blend-mode:${mode}`, layer(''))));
+  }
+  // A layer higher than a piece of the page (a quarter of the window) does not fill its last picture. Its lower edge is what shows.
+  const TALL = 'inset:-700px 6px 4px 3px;';
+  for (const t of ['transform:scale(.97);', turned]) out.push([layer(round, layer(t + TALL)), 20, 12], [layer(round, layer(`${t}${TALL}opacity:.5`)), 20, 12]);
+  // The launcher as it starts to land: a little smaller, glass and all.
+  for (const inside of [glass('blur(8px) saturate(1.6)'), glass('blur(12px) saturate(1.6) brightness(1.1)'), layer('opacity:.5;mix-blend-mode:soft-light')]) out.push([layer('transform:scale(.97);', PLAIN + inside), 41, 23]);
+  return out;
+}
+
+/** Puts the cells side by side, row under row, the tall ones first. */
+function rows(cells: Cell[]): string {
+  let x = 3, y = 3, tall = 0;
+  return [...cells].sort((a, b) => (b[2] ?? 12) - (a[2] ?? 12)).map(([html, w = 20, h = 12]) => {
+    if (x + w + 3 > SHEET_PX.width) { x = 3; y += tall + 5; tall = 0; }
+    const at = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+    x += w + 5;
+    tall = Math.max(tall, h);
+    return `<div style="position:absolute;${at}">${html}</div>`;
+  }).join('');
+}
+
+export interface Pictures {
+  /** A JPEG: photos are drawn from their own three planes. */
+  photo: string;
+  /** Any picture with a transparent ground. */
+  picture: string;
+}
+
+const SIZE = `width:${SHEET_PX.width}px;height:${SHEET_PX.height}px`;
+const SHEET = `position:absolute;left:0;top:0;${SIZE};contain:strict;will-change:transform;`;
+
+export function paletteMarkup(pictures: Pictures): string {
+  const sheet = (inside: string) => `<div style="${SHEET}">${inside}</div>`;
+  return '<div class="fx-palette" aria-hidden="true" inert style="position:fixed;left:0;top:0;' + SIZE + ';overflow:hidden;pointer-events:none;font:10px sans-serif">'
+    + '<style>.fx-palette i{position:absolute;inset:0;font-style:normal}</style>'
+    + sheet(rows(flat(pictures)))
+    // A curve makes Chromium draw the whole piece with four samples, by other programs.
+    + sheet(PATHS + rows(curved(pictures)))
+    + sheet('<div class="fx-touch" style="position:absolute;inset:0 0 4px 0;background:#234"></div>' + drawing(`${HOLED}<path d="M10 10C200 200 210 0 390 290Q100 280 10 10Z" fill="#345"/>`) + CLIPPED_WAVE + rows(again(pictures)))
+    + sheet(rows(layers(pictures)))
+    // Cards are drawn into a canvas as they lie on the page (cardPicture.ts), with a photo in round corners.
+    + `<canvas layoutsubtree width="${SHEET_PX.width}" height="${SHEET_PX.height}" style="${SHEET}"><div style="width:60px;height:24px"><img src="${pictures.photo}" width="40" height="24" style="border-radius:6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#89a" stroke-width="2"><path d="M4 12a8 8 0 1 0 16 0"/></svg></div></canvas>`
+    + '</div>';
+}
+
+type ElementContext = CanvasRenderingContext2D & { drawElementImage?: (element: Element, x: number, y: number) => void };
+
+/** What the winter scene and the cards draw on a canvas: light added to light, gradients in the canvas's own colours, pictures. */
+function drawCanvas(palette: HTMLElement, afresh: boolean): void {
+  const x = palette.querySelector('canvas')?.getContext('2d');
+  if (!x) return;
+  const line = x.createLinearGradient(0, 0, 400, 0), spot = x.createRadialGradient(60, 60, 0, 60, 60, 50);
+  for (const g of [line, spot]) { g.addColorStop(0, '#89a'); g.addColorStop(1, 'rgba(50,60,80,0)'); }
+  const circle = (cx: number) => { x.beginPath(); x.arc(cx, 60, 40, 0, 7); x.fill(); };
+  const leaf = () => { x.beginPath(); x.moveTo(200, 10); x.quadraticCurveTo(380, 90, 200, 180); x.quadraticCurveTo(20, 90, 200, 10); x.fill(); };
+  // A cleared canvas is drawn by other programs than one that is added to.
+  if (afresh) {
+    x.clearRect(0, 0, SHEET_PX.width, SHEET_PX.height);
+    const card = x.canvas.firstElementChild;
+    try { if (card) (x as ElementContext).drawElementImage?.(card, 200, 100); } catch { /* not laid out yet */ }
+    x.fillStyle = line; x.fillRect(0, 0, 400, 200); leaf(); circle(300); x.fill(new Path2D(WAVE));
+    x.fillStyle = spot; circle(60);
+    x.fillStyle = 'rgba(80,90,120,.5)'; circle(160); leaf();
+    x.globalCompositeOperation = 'lighter'; circle(200); leaf();
+    x.globalCompositeOperation = 'source-over';
+  }
+  leaf(); // with a curve in it, pictures are drawn with four samples as well
+  for (const picture of palette.querySelectorAll('img')) {
+    if (!picture.complete || !picture.naturalWidth) continue;
+    const photo = picture.src.includes('.jpg');
+    if (photo && !afresh) continue;
+    x.drawImage(picture, 20, 100, 40, 24);
+    if (photo) continue;
+    x.save(); x.globalAlpha = 0.5; x.drawImage(picture, 20, 130, 40, 24); x.rotate(0.1); x.drawImage(picture, 140, 100, 40, 24); x.restore();
+  }
+}
+
+/** Puts the picture on the page, under the splash. `touch`: part of it is drawn again, over what is there. */
+export function putUpPalette(pictures: Pictures, under: HTMLElement = document.body): { touch: () => void; remove: () => void } {
+  const holder = document.createElement('div');
+  holder.innerHTML = paletteMarkup(pictures);
+  const palette = holder.firstElementChild as HTMLElement;
+  under.append(palette);
+  let turn = false;
+  return {
+    // The canvas waits for the first of these as well: by then its pictures are there.
+    touch() { turn = !turn; (palette.querySelector('.fx-touch') as HTMLElement).style.background = turn ? '#235' : '#234'; drawCanvas(palette, turn); },
+    remove: () => palette.remove(),
+  };
+}
+
+/** How often a part is drawn again while the rest is being drawn. */
+const TOUCH_MS = 250;
+
+/**
+ * Draws the picture and takes it away again, then calls `done`: true when all of it was drawn, false when
+ * that took too long. Whatever lies over it has to stand still in the meantime. Returns a cancel.
+ */
+export function drawPalette(pictures: Pictures, done: (whole: boolean) => void, { under, capMs, ...wait }: WhenDrawnOptions & { capMs?: number; under?: HTMLElement } = {}): () => void {
+  const palette = putUpPalette(pictures, under);
+  const again = setInterval(palette.touch, TOUCH_MS);
+  const end = () => { clearInterval(again); palette.remove(); };
+  const cancel = whenDrawn((whole) => { end(); done(whole); }, capMs, { still: true, ...wait });
+  return () => { cancel(); end(); };
+}
