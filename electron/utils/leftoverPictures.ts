@@ -29,7 +29,8 @@ export async function removeLeftoverPictures(dir: string, before: number = proce
     const file = path.join(dir, name);
     try {
       const stat = await fs.promises.lstat(file);
-      if (!stat.isFile() || stat.mtimeMs >= before) continue;
+      // The time in an attached copy's name counts too: Windows gives a copy the file time of its source.
+      if (!stat.isFile() || Math.max(stat.mtimeMs, Number(/^\d{13}(?=-)/.exec(name)?.[0] ?? 0)) >= before) continue;
       await fs.promises.unlink(file);
       removed += 1;
     } catch { /* gone already, or open elsewhere: the next launch tries again */ }
