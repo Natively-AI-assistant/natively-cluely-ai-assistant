@@ -23,6 +23,7 @@ const { decide } = await load('orchestration/orchestrator.js');
 const { composePrompt } = await load('generation/prompt-composer.js');
 const { resolveModePolicy } = await load('policies/mode-policy-registry.js');
 const { stripSttFillers } = await load('question/turn-classifier.js');
+const { cleanUtterance } = await load('question/question-resolver.js');
 const { createLegacyRetrievalPort } = await load('retrieval/legacy-retrieval-port.js');
 
 const heard = (q, modeId = 'technical-interview', field = 'transcriptQuestion') => {
@@ -96,4 +97,16 @@ test('the second lookup, for an exact code, searches the code as it was said', a
   });
   await port.retrieve({ decision: heard('What does ERR-40-12 mean?', 'general').decision });
   assert.deepEqual(searched, ['What does ERR-40-12 mean?', 'ERR-40-12']);
+});
+
+// 2026-12-28: "What is an HMM?" reached the model as "What is an?".
+test('a name in capitals and Go\'s "err" are no hesitation; the sounds still go', () => {
+  for (const q of ['What is an HMM?', 'What does the AH protocol do in IPsec?', 'What is a UM in SAP?', 'How do you handle err in Go?', 'Compare a CRF, HMM, and an LSTM.']) assert.equal(stripSttFillers(q), q);
+  assert.equal(cleanUtterance('Compare a CRF, HMM, and an LSTM.'), 'Compare a CRF, HMM, and an LSTM.');
+  assert.equal(stripSttFillers('Hmm, what is a mutex?'), 'what is a mutex?');
+  assert.equal(stripSttFillers('What is, uh, a mutex?'), 'What is a mutex?');
+  assert.equal(stripSttFillers('Er, what is errr a mutex?'), 'what is a mutex?');
+  assert.equal(stripSttFillers('UM, WHAT IS HMM A MUTEX?'), 'WHAT IS A MUTEX?', 'a transcript all in capitals is read as before');
+  assert.equal(stripSttFillers('CAN YOU DRAW AN ER DIAGRAM?'), 'CAN YOU DRAW AN ER DIAGRAM?');
+  assert.equal(cleanUtterance('Have you, uh, used GraphQL?'), 'Have you used GraphQL?');
 });

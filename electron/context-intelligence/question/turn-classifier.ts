@@ -331,7 +331,7 @@ export const stripSttFillersForRouting = (s: string): string =>
 // two" was "twenty two", "an ER diagram" was "an diagram". A filler that stays does no harm here and a lost word does, so
 // a word goes only where it cannot be part of the question.
 // \b knows ASCII letters only: "créer" lost its "er", "večer" and "tłum" their ends.
-const HESITATION_RE = /(?<![\p{L}\p{N}_])(?:um+|uh+|uhm|erm+|hmm+|hm+|arh+|ah+|er+|basically)(?![\p{L}\p{N}_])[,]?\s*/giu;
+const HESITATION_RE = /(?<![\p{L}\p{N}_])(?:um+|uh+|uhm|erm+|hmm+|hm+|arh+|ah+|er(?:rr+)?|basically)(?![\p{L}\p{N}_])[,]?\s*/giu;
 /** "er" and "um" are ordinary words in German, Dutch, Danish, Norwegian and Portuguese ("Wie lange ist er im Team?"). */
 const ER_UM_ARE_WORDS_RE = /[äöüßãõçåøæêéáíóúâôàèñ]|\b(?:ist|und|oder|aber|von|nach|uhr|sein|seine[mnrs]?|ihr|ihre[mnrs]?|wer|schon|nur|mehr|gibt|spricht|kommt|macht|geht|arbeitet|kennt|sagt|wird|wurde|hatte|du|mich|mir|dich|dir|uns|deutsch|tem|voce|nao|seu|sua|meu|minha|muito|mais|klar|nicht|ich|sie|wir|wie|warum|wann|welche[rsn]?|haben|kann|sind|eine[nmr]?|auch|noch|dass|(?:hat|war|soll|muss|ob|wenn|weil) er|het|een|niet|wat|hoe|waarom|zijn|heeft|voor|ook|kunnen|og|ikke|hvad|hvordan|hvorfor|det|som|jeg|que|para|uma|como|qual|quais|isso|pode|quando)\b/i;
 /** "you know" is the verb after a helper verb, a conjunction or "what" ("would you know", "if you know"), and before "about". */
@@ -347,12 +347,14 @@ const LIKE_BEFORE_NUMBER_RE = new RegExp(String.raw`\b(for|about|in|on|(?<!\b(?:
 const OKAY_SO_RE = new RegExp(String.raw`\b(${WEDGE_AFTER}|to|the)\s+(?:right|okay|ok)[,\s]+so[,\s]+(?!(?:far|much|many|called)\b)(?=[a-z0-9$])`, 'gi');
 /** A repeated number, single letter or "log" is meant ("port eighty eighty", "1 1 2 3", "log log n"); any other repeated word is a stutter. */
 const repeatIsMeant = (w: string): boolean => /^(?:\d+|[^\WaiI])$/.test(w) || NUMBER_WORD_ONLY_RE.test(w.toLowerCase()) || /^(?:log|long)$/i.test(w);
+/** "What is an HMM?", "the AH protocol", "a UM in SAP": capitals in a normal sentence are a name, not a sound (2026-12-28). */
+export const nameInCapitals = (sound: string, sentence: string): boolean => /^[,\s]*[A-Z]{2,}\b/.test(sound) && /[a-z]/.test(sentence);
 /** Fillers are noise from the transcriber: "What is arh the discount pct?" reached the model verbatim and it answered about
  *  an "ARH percentage". main.ts warms the query embedding with this same text. */
 export const stripSttFillers = (s: string): string => {
   const erUmAreWords = ER_UM_ARE_WORDS_RE.test(s);
-  return canonicalizeSttSpellings(s).replace(COMMA_HESITATION_RE, ' ')
-    .replace(HESITATION_RE, (m) => (/^(?:ERR?|ERM|HM)\b/.test(m) || (erUmAreWords && /^(?:er|um)\b/i.test(m)) ? m : ' '))
+  return canonicalizeSttSpellings(s).replace(COMMA_HESITATION_RE, (m) => (nameInCapitals(m, s) ? m : ' '))
+    .replace(HESITATION_RE, (m) => (/^(?:ERR?|ERM|HM)\b/.test(m) || nameInCapitals(m, s) || (erUmAreWords && /^(?:er|um)\b/i.test(m)) ? m : ' '))
     .replace(YOU_KNOW_BEFORE_HELPER_RE, '$1').replace(YOU_KNOW_FILLER_RE, ' ').replace(I_MEAN_FILLER_RE, ' ')
     .replace(WEDGED_FILLER_RE, '$1 ').replace(LIKE_BEFORE_NUMBER_RE, '$1 ').replace(OKAY_SO_RE, '$1 ')
     .replace(new RegExp(STUTTER_RE.source, 'gi'), (m, w: string) => (repeatIsMeant(w) ? m : w))

@@ -23,6 +23,7 @@
 // user literally typed is a bug, not a feature.
 
 import { ENDS_ASKING, THAI_QUESTION, spokenWords } from '../../utils/spokenWords';
+import { nameInCapitals } from './turn-classifier';
 
 export type QuestionSource = 'manual' | 'selection' | 'transcript' | 'follow-up' | 'none';
 
@@ -76,7 +77,7 @@ export const COMMA_HESITATION_RE = /,\s*\b(?:um+|uh+|uhm|erm+|er+|ah+|hmm+|hm+)\
 
 export function cleanUtterance(text: string): string {
   return dedupeStutter(String(text))
-    .replace(COMMA_HESITATION_RE, ' ')
+    .replace(COMMA_HESITATION_RE, (m) => (nameInCapitals(m, text) ? m : ' '))
     .replace(FILLER, ' ')
     // Removing a filler word strips the word but leaves its punctuation behind:
     // "so um, like, why…" becomes "so ,, why…". Collapse the orphans, or the
