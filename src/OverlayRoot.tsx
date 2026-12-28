@@ -10,7 +10,6 @@
  * What the overlay uses of all that is here, and nothing else.
  */
 import React from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ErrorBoundary from './components/ErrorBoundary';
 import HindsightStatusBanner from './components/HindsightStatusBanner';
 import { ToastProvider, ToastViewport } from './components/ui/toast';
@@ -26,8 +25,6 @@ const loadNativelyInterface = () => import('./components/NativelyInterface');
 const NativelyInterface = React.lazy(loadNativelyInterface);
 markJustLoaded(document.documentElement, window.electronAPI?.onSessionReset);
 void loadNativelyInterface().catch(() => { /* surfaced by the lazy boundary on render */ });
-
-const queryClient = new QueryClient();
 
 // The pill's Stop is ended in main (it used to round-trip through this renderer, so a busy or
 // reloading overlay delayed or dropped it); main then tells this window the meeting ended.
@@ -46,23 +43,21 @@ const OverlayRoot: React.FC = () => {
   return (
     <ErrorBoundary context="Overlay">
       <div className="w-full h-full relative overflow-hidden bg-transparent">
-        <QueryClientProvider client={queryClient}>
-          <ToastProvider>
-            <div
-              style={{
-                ['--overlay-opacity' as '--overlay-opacity']: String(opacity),
-                transition: 'background-color 75ms ease, border-color 75ms ease, box-shadow 75ms ease',
-              } as React.CSSProperties}
-            >
-              <HindsightStatusBanner />
-              {/* fallback={null}: the window is transparent, so anything painted while the chunk loads would flash. */}
-              <React.Suspense fallback={null}>
-                <NativelyInterface onMeetingEnded={handleMeetingEnded} overlayOpacity={opacity} interfaceTheme={theme} />
-              </React.Suspense>
-            </div>
-            <ToastViewport />
-          </ToastProvider>
-        </QueryClientProvider>
+        <ToastProvider>
+          <div
+            style={{
+              ['--overlay-opacity' as '--overlay-opacity']: String(opacity),
+              transition: 'background-color 75ms ease, border-color 75ms ease, box-shadow 75ms ease',
+            } as React.CSSProperties}
+          >
+            <HindsightStatusBanner />
+            {/* fallback={null}: the window is transparent, so anything painted while the chunk loads would flash. */}
+            <React.Suspense fallback={null}>
+              <NativelyInterface onMeetingEnded={handleMeetingEnded} overlayOpacity={opacity} interfaceTheme={theme} />
+            </React.Suspense>
+          </div>
+          <ToastViewport />
+        </ToastProvider>
       </div>
     </ErrorBoundary>
   );
