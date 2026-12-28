@@ -1272,6 +1272,8 @@ export interface SttGapRecoveryDeps {
     saysWhenOpen?: (source: SttSource) => boolean;
     /** The microphone's provider leaves out what it hears while the other side speaks: their voice out of the loudspeakers. */
     holdsEchoBack?: () => boolean;
+    /** False while the microphone's client keeps the sound for a connection that is not open yet, whatever closed the last one. */
+    micLineOpen?: () => boolean;
     now?: () => number;
     schedule?: (fn: () => void, ms: number) => unknown;
     cancel?: (handle: unknown) => void;
@@ -1314,7 +1316,6 @@ export class SttGapRecoveryCoordinator {
     startMeeting(): void {
         this.reset();
         this.active = true;
-        this.micOpening = true;
     }
 
     endMeeting(): void {
@@ -1352,13 +1353,10 @@ export class SttGapRecoveryCoordinator {
     forMicConnection(chunk: Buffer): Buffer {
         if (!this.active || !this.deps.holdsEchoBack?.()) return chunk;
         const now = this.now();
-        if (!this.micOpening && now - this.trackers.mic.openedAtMs >= this.opts.freshMs) return chunk;
+        if (this.deps.micLineOpen?.() !== false && now - this.trackers.mic.openedAtMs >= this.opts.freshMs) return chunk;
         if (this.trackers.system.heardAt(now, this.opts.freshTailMs) !== 'voice' || this.onHeadset(now)) return chunk;
         return Buffer.alloc(chunk.length);
     }
-
-    /** The microphone's connection was lost or replaced, and the next one is not open yet. */
-    private micOpening = false;
 
     /** The headset was taken off, or put on: from now on the microphone tells anew which it is. */
     outputChanged(): void {
@@ -1385,7 +1383,6 @@ export class SttGapRecoveryCoordinator {
 
     private restart(source: SttSource): void {
         this.restarting = source;
-        if (source === 'mic') this.micOpening = true;
         const unanswered = () => this.trackers[source].unansweredAudio(this.now(), source === 'mic' ? this.trackers.system : undefined);
         try { this.deps.restartStt(source, unanswered); } catch (e: any) { this.log('warn', `[SttGap] ${source}: reconnect failed: ${e?.message ?? e}`); }
         this.restarting = null;
@@ -1396,7 +1393,6 @@ export class SttGapRecoveryCoordinator {
     onProviderError(source: SttSource): void {
         if (!this.active) return;
         const tracker = this.trackers[source];
-        if (source === 'mic') this.micOpening = true;
         tracker.onProviderError(this.now());
         // The connection may have survived the error, and the sentence's final still come.
         const live = tracker.live;
@@ -1475,7 +1471,6 @@ export class SttGapRecoveryCoordinator {
         }
         tracker.reopened = true;
         tracker.openedAtMs = this.now();
-        if (source === 'mic') this.micOpening = false;
         const outage = tracker.outage;
         // What waited for the connection comes as text by then, or nothing was said lately.
         if (outage) this.later(() => { if (tracker.reopened) this.closeQuietly(source, outage); }, this.opts.settleMs);
@@ -1525,8 +1520,6 @@ export class SttGapRecoveryCoordinator {
             if (isFinal) this.trackers[source].noteFinal(text ?? '', this.now());
             return;
         }
-        // An error the connection survived: it is an old one, and hears as before.
-        if (source === 'mic' && text?.trim()) this.micOpening = false;
         const tracker = this.trackers[source];
         // The first text after an outage, and it is not the sentence that was on screen.
         if (tracker.outage && tracker.live && text?.trim() && !isCoveredByLive(tracker.live.text, [text])) this.keepCutOff(source);

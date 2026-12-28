@@ -24,7 +24,7 @@ function meeting({ holdsEchoBack = true } = {}) {
     let now = 1_000_000, opensAt = now + 500, openedAt = null;
     const m = { took: { theirs: 0, mine: 0 }, restarts: 0, silenced: 0 };
     const c = m.c = new gap.SttGapRecoveryCoordinator({
-        transcribers: () => [], onRecovered() {}, watchdogEnabled: () => true, holdsEchoBack: () => holdsEchoBack,
+        transcribers: () => [], onRecovered() {}, watchdogEnabled: () => true, holdsEchoBack: () => holdsEchoBack, micLineOpen: () => openedAt !== null,
         restartStt: () => { m.restarts++; openedAt = null; opensAt = now + 500; },
         now: () => now, schedule: () => 0, cancel() {}, log() {},
     });
@@ -48,7 +48,7 @@ function meeting({ holdsEchoBack = true } = {}) {
             waiting = [];
         }
     };
-    m.lose = () => { openedAt = null; opensAt = now + 500; c.onProviderError('mic'); };
+    m.lose = (error = true) => { openedAt = null; opensAt = now + (error ? 500 : 1_800); if (error) c.onProviderError('mic'); };
     return m;
 }
 
@@ -97,12 +97,18 @@ test('a connection that is no longer new, and another service, get every sound a
     assert.equal(other.silenced, 0);
 });
 
-test('an error the connection survived ends it with the next text', () => {
+test('the server ends the connection without an error: nobody says so, and the client keeps 1.8 s for the next', () => {
+    const m = meeting();
+    m.run(10_000, { system: 8_000, mic: THEIRS });
+    m.lose(false);
+    m.run(5_000, { system: 8_000, mic: THEIRS });
+    assert.equal(m.took.theirs, 0);
+});
+
+test('an error the connection survived changes nothing', () => {
     const m = meeting();
     m.run(10_000, { system: 8_000, mic: THEIRS });
     m.c.onProviderError('mic');
-    m.run(1_000, { mic: MINE });
-    m.c.onTranscript('mic', 'words of the user', true);
     m.silenced = 0;
     m.run(1_000, { system: 8_000, mic: THEIRS });
     assert.equal(m.silenced, 0);
@@ -111,5 +117,6 @@ test('an error the connection survived ends it with the next text', () => {
 test('the microphone\'s path asks for it, and gap recovery keeps the sound itself', () => {
     const main = fs.readFileSync(path.join(REPO, 'electron/main.ts'), 'utf8');
     assert.match(main, /googleSTT_User\?\.write\(this\.sttGap\.forMicConnection\(heard\)\);/);
+    assert.match(main, /micLineOpen: \(\) => \(this\.googleSTT_User as [^)]*\) => boolean \} \| null\)\?\.isLineOpen\?\.\(\) \?\? true,/);
     assert.match(main, /this\.sttGap\.onAudio\('mic', heard, gapRate, heard !== chunk\);/);
 });
