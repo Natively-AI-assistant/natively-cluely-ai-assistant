@@ -175,8 +175,8 @@ test('the report fires once, however many ways out are taken', () => {
 
 test('clicks pass through while the card drains away', () => {
   // Otherwise "Add to Chrome" could still be hit mid-close.
-  assert.ok(modal.includes("pointerEvents: closing ? 'none' : 'auto'"));
-  assert.ok(modal.includes("...(closing ? { pointerEvents: 'none' } : null)"), 'the dim too');
+  assert.ok(modal.includes("pointerEvents: closing || drawing ? 'none' : 'auto'"));
+  assert.ok(modal.includes("...(closing || drawing ? { pointerEvents: 'none' } : null)"), 'the dim too');
 });
 
 test('the genie is drawn by one per-frame write, straight to the DOM', () => {

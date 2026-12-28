@@ -2527,6 +2527,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             <GenieModal
                 open={isOpen}
                 label="SettingsOverlay"
+                answersClick
                 snapshotKey="settings"
                 // The tab this open lands on: activeTab only catches up in an
                 // effect after the card mounts, too late to pick its picture.

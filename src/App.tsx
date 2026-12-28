@@ -1583,6 +1583,7 @@ const App: React.FC = () => {
                 <GenieModal
                   open={activeManagerPanel !== null}
                   label="ManagerPanel"
+                  answersClick
                   // One picture set per panel. On close the panel is already
                   // null, so the last one shown names it.
                   snapshotKey={`manager:${activeManagerPanel ?? lastManagerPanelRef.current}`}
